@@ -13,6 +13,8 @@ from vector2.core.lifecycle import on_start, on_stop
 from vector2.core.middleware import Call, Outcome, after, before
 from vector2.core.rules import rules
 from vector2.data.db import Db
+from vector2.data.repo import Repo, repo
+from vector2.storage import FileRef, Storage
 from vector2.core.errors import (
     BoundaryError,
     Conflict,
@@ -77,14 +79,17 @@ __all__ = [
     "NotFound",
     "Outcome",
     "Overloaded",
+    "FileRef",
     "Pool",
     "Range",
+    "Repo",
     "Ref",
     "ScopeError",
     "Secret",
     "Select",
     "Seq",
     "Server",
+    "Storage",
     "StartupError",
     "Unavailable",
     "Unique",
@@ -110,6 +115,7 @@ __all__ = [
     "live_events",
     "now",
     "on",
+    "repo",
     "outside",
     "provider",
     "publish",

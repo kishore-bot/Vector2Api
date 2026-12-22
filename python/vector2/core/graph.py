@@ -23,6 +23,8 @@ from vector2.core.caching import bind_cached, cached_methods
 from vector2.core.contract import contract_of, view_of
 from vector2.data.cache import QueryCache
 from vector2.data.db import Db, open_db
+from vector2.data.repo import is_repo
+from vector2.storage import Storage, StorageSettings, open_storage
 from vector2.core.errors import StartupError
 from vector2.data.page import pages_of
 from vector2.core.types import hints, type_name
@@ -167,6 +169,9 @@ class Graph:
         need = f"{place} needs {type_name(wanted)}"
         if wanted is Caller:
             found = [CALLER]
+        elif is_repo(wanted):
+            # Exact match only: a custom repo must not stand in for Repo[Model].
+            found = [node for node in self._nodes if node.provides is wanted] or [self._repo(wanted, need)]
         else:
             found = [node for node in self._nodes if _is_a(node.provides, wanted, need)]
         if not found and (section := section_of(wanted)):
@@ -175,6 +180,10 @@ class Graph:
             self.providers += found
         if not found and wanted is Db:
             found = [self._database(need)]
+            self._nodes += found
+            self.providers += found
+        if not found and wanted is Storage:
+            found = [self._storage(need)]
             self._nodes += found
             self.providers += found
         if not found:
@@ -191,6 +200,19 @@ class Graph:
         if node is not CALLER:
             node.used_by.append(place)
         return node
+
+    def _repo(self, wanted: type, need: str) -> Node:
+        """A repository class that nobody listed: the app makes it, with the Db."""
+        node = Node(wanted.__name__, "class", wanted, "app", wanted)
+        node.needs["db"] = self.find(Db, need, "app")
+        self._nodes.append(node)
+        self.providers.append(node)
+        return node
+
+    def _storage(self, need: str) -> Node:
+        """The `[storage]` provider of vector.toml. It holds no open resources."""
+        settings = self._read("storage", StorageSettings, need)
+        return Node("Storage", "object", Storage, "app", open_storage(settings, self._config.folder))
 
     def _database(self, need: str) -> Node:
         settings, folder = self._config.database, self._config.folder
