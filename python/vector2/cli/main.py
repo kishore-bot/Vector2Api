@@ -20,7 +20,10 @@ from vector2.cli.doctor import any_failed, diagnose, report
 from vector2.core.errors import CliError, StartupError
 from vector2.api.explain import explain, operation_info, render_operation
 from vector2.cli.load import folder_of, load_app
-from vector2.cli.new import class_name, new_project, new_unit
+from vector2.cli.new import DEFAULT_SHAPE, SHAPES, class_name, new_project, new_unit
+from vector2.cli.shapes import FEATURE, services_project
+from vector2.cli.addons import add_addons, remove_addons, write_changes
+from vector2.cli.borders import borders_report, split_plan
 from vector2.config.vault import Vault
 from vector2.cli.venv import make_venv
 
@@ -91,6 +94,18 @@ def main(argv: list[str] | None = None) -> int:
     new_parser.add_argument("name")
     new_parser.add_argument("--no-venv", action="store_true", help="only write the files")
     new_parser.add_argument("--docker", action="store_true", help="also write a Dockerfile and .dockerignore")
+    new_parser.add_argument("--shape", choices=SHAPES, default=DEFAULT_SHAPE,
+                            help=f"monolith, modular or services (default {DEFAULT_SHAPE})")
+    add_parser = subparsers.add_parser("add", help="Add an add-on: its extra in pyproject.toml and a block in vector.toml")
+    add_parser.add_argument("names", nargs="+", metavar="addon", help="for example grpc or graphql")
+    add_parser.add_argument("--dry-run", action="store_true", help="show the changes, write nothing")
+    remove_parser = subparsers.add_parser("remove", help="Remove an add-on that no code uses")
+    remove_parser.add_argument("names", nargs="+", metavar="addon")
+    remove_parser.add_argument("--dry-run", action="store_true", help="show the changes, write nothing")
+    split_parser = subparsers.add_parser("split", help="Plan moving a feature into its own service. Writes nothing")
+    split_parser.add_argument("feature")
+    join_parser = subparsers.add_parser("join", help="Plan moving a service back into the monolith")
+    join_parser.add_argument("service")
     generate = subparsers.add_parser("g", aliases=["generate"], help="Make a part of a project")
     generate.add_argument("kind", choices=["unit"])
     generate.add_argument("name")
@@ -145,9 +160,11 @@ def main(argv: list[str] | None = None) -> int:
         action_parser.add_argument("--app", default="app.py", help="file or module with the app")
     subparsers.add_parser("doctor", help="Check that this computer can run Vector2API")
     explain_parser = subparsers.add_parser("explain", help="Print how an app is wired")
-    explain_parser.add_argument("target")
+    explain_parser.add_argument("target", nargs="?", default="app.py")
     explain_parser.add_argument("operation", nargs="?", help="show one operation, for example Orders.place")
     explain_parser.add_argument("--json", action="store_true", help="print one operation as JSON")
+    explain_parser.add_argument("--borders", action="store_true",
+                                help="show the calls between features and the ones that break the shape's rules")
     call_parser = subparsers.add_parser("call", help="Call an operation over HTTP/3")
     call_parser.add_argument("operation", help="for example Orders.recent")
     call_parser.add_argument("values", nargs="*", metavar="name=value")
@@ -171,16 +188,62 @@ def main(argv: list[str] | None = None) -> int:
 
 def _new(args: argparse.Namespace) -> int:
     root = Path(args.name)
-    for path in new_project(args.name, Path(), docker=args.docker):
+    if args.shape == "services":
+        files = services_project(args.name, Path(), docker=args.docker)
+        # Each service runs on its own, so it gets its own app folder, docs and .venv.
+        home = root / "services" / FEATURE
+    else:
+        files = new_project(args.name, Path(), docker=args.docker, shape=args.shape)
+        home = root
+    for path in files:
         print(f"wrote  {path}")
-    app = load_app(str(root / "app.py"))
-    write_docs(app, root / "docs" / "api.md")
-    print(f"wrote  {root / 'docs' / 'api.md'}")
+    app = load_app(str(home / "app.py"))
+    write_docs(app, home / "docs" / "api.md")
+    print(f"wrote  {home / 'docs' / 'api.md'}")
     if not args.no_venv:
-        make_venv(root)
-        print(f"made   {root / '.venv'}")
-    print(f"\nNext: cd {root}, then read README.md")
+        make_venv(home)
+        print(f"made   {home / '.venv'}")
+    print(f"\nNext: cd {home}, then read README.md")
     return 0
+
+
+def _add(args: argparse.Namespace) -> int:
+    return _addons(args, add_addons)
+
+
+def _remove(args: argparse.Namespace) -> int:
+    return _addons(args, remove_addons)
+
+
+def _addons(args: argparse.Namespace, plan_for) -> int:
+    plan = plan_for(args.names, Path())
+    for note in plan.notes:
+        print(note)
+    if not plan.changes:
+        print("nothing to change")
+        return 0
+    for change in plan.changes:
+        print(change.diff(), end="")
+    if args.dry_run:
+        print("dry run: nothing was written")
+        return 0
+    write_changes(plan.changes)
+    for change in plan.changes:
+        print(f"wrote  {change.path}")
+    return 0
+
+
+def _split(args: argparse.Namespace) -> int:
+    text, blocked = split_plan(args.feature, Path())
+    print(text)
+    return 1 if blocked else 0
+
+
+def _join(args: argparse.Namespace) -> int:
+    raise CliError(
+        f"vector join {args.service} is not built yet. Only the split plan exists "
+        "(vector split). Nothing was changed"
+    )
 
 
 def _generate(args: argparse.Namespace) -> int:
@@ -326,6 +389,12 @@ def _doctor(args: argparse.Namespace) -> int:
 
 
 def _explain(args: argparse.Namespace) -> int:
+    if args.borders:
+        if args.operation or args.json:
+            raise CliError("--borders shows the whole project. Leave out the operation and --json.")
+        text, problems = borders_report(Path())
+        print(text)
+        return 1 if problems else 0
     app = load_app(args.target)
     if args.operation is None:
         if args.json:
@@ -458,6 +527,10 @@ _COMMANDS = {
     "ai": _ai,
     "jobs": _jobs,
     "new": _new,
+    "add": _add,
+    "remove": _remove,
+    "split": _split,
+    "join": _join,
     "g": _generate,
     "generate": _generate,
     "check": _check,
