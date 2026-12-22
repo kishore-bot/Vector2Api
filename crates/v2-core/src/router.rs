@@ -191,15 +191,15 @@ mod tests {
     }
 
     #[test]
-    fn a_fixed_route_takes_one_trailing_slash() {
-        let router = router(&["/dav", "/dav/{path:*}"]);
-        let (methods, values) = router.find("/dav/").unwrap();
+    fn a_folder_with_a_catch_all_takes_one_trailing_slash() {
+        let dav = router(&["/dav", "/dav/{path:*}"]);
+        let (methods, values) = dav.find("/dav/").unwrap();
         assert_eq!(methods.find(&Method::GET), Some(0));
         assert!(values.is_empty());
-        let (methods, _) = router.find("/dav/a").unwrap();
+        let (methods, _) = dav.find("/dav/a").unwrap();
         assert_eq!(methods.find(&Method::GET), Some(1));
-        assert!(router.find("/dav//").is_none());
-        assert!(router.find("/").is_none());
+        assert!(dav.find("/dav//").is_none());
+        assert!(dav.find("/").is_none());
         // A route without a `{name:*}` folder keeps `/x/` as another path.
         let plain = router(&["/orders"]);
         assert!(plain.find("/orders/").is_none());
