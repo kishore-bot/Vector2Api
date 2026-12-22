@@ -10,6 +10,8 @@ from vector2.runtime.breaker import Breaker
 from vector2.config.settings import settings
 from vector2.core.caching import cached, invalidate
 from vector2.data.db import Db
+from vector2.data.repo import Repo, repo
+from vector2.storage import FileRef, Storage
 from vector2.core.errors import (
     BoundaryError,
     Conflict,
@@ -72,14 +74,17 @@ __all__ = [
     "Model",
     "NotFound",
     "Overloaded",
+    "FileRef",
     "Pool",
     "Range",
+    "Repo",
     "Ref",
     "ScopeError",
     "Secret",
     "Select",
     "Seq",
     "Server",
+    "Storage",
     "StartupError",
     "Unavailable",
     "Unique",
@@ -101,6 +106,7 @@ __all__ = [
     "live_events",
     "now",
     "on",
+    "repo",
     "outside",
     "provider",
     "publish",
