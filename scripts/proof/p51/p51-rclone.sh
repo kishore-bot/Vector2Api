@@ -1,3 +1,4 @@
+# Set SCRATCH to the folder with the copied proof app files (p51_appmod.py etc.) before use.
 #!/bin/bash -l
 P=$HOME/vector2/proof/files-app; cd $P
 pgrep -f "serve.py $P" >/dev/null || { echo "app not running"; exit 1; }

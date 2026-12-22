@@ -1,3 +1,4 @@
+# Set SCRATCH to the folder with the copied proof app files (p51_appmod.py etc.) before use.
 #!/bin/bash -l
 P=$HOME/vector2/proof/files-app; cd $P
 C="curl -s --http3-only --max-time 30 --cacert cert.pem --resolve localhost:4434:127.0.0.1"

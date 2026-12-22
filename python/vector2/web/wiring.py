@@ -250,11 +250,13 @@ def _preflights(served: list[Operation], cors: Any) -> list[Operation]:
         if shape in made or ("OPTIONS", shape) in taken:
             continue
         made.add(shape)
-        found.append(_preflight(op.path, cors))
+        found.append(_preflight(op.path, cors, op.query_params))
     return found
 
 
-def _preflight(path: str, cors: Any) -> Operation:
+def _preflight(path: str, cors: Any, query_params: list) -> Operation:
+    # A browser sends the preflight to the same URL, query string included, so the preflight
+    # takes the query parameters of the operation it stands for. Otherwise the engine refuses them.
     def call(parts: tuple) -> Reply:
         request = Request.from_parts(parts)
         origin = request.header("origin")
@@ -282,7 +284,7 @@ def _preflight(path: str, cors: Any) -> Operation:
         essential=False,
         gate=None,
         path_params=[],
-        query_params=[],
+        query_params=[replace(param, optional=True, default=None) for param in query_params],
         body=None,
         sources=[("request", 0)],
         needs={},

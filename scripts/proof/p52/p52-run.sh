@@ -1,7 +1,8 @@
+# Set SCRATCH to the folder with the copied proof app files (p51_appmod.py etc.) before use.
 #!/bin/bash -l
 # P52 proof driver: mailpit (STARTTLS + AUTH) in podman, our app over HTTP/3, independent curl client.
 set -u
-SP=/mnt/c/Users/kisho/AppData/Local/Temp/claude/s/416984466404/scratchpad
+SP=$SCRATCH
 V=$HOME/vector2/venv-wprf1/bin
 export PATH="$V:$HOME/.local/bin:$PATH"
 A=$HOME/vector2/proof/mail-app; mkdir -p $A && cd $A || exit 1

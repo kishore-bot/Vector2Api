@@ -1,3 +1,4 @@
+# Set SCRATCH to the folder with the copied proof app files (p51_appmod.py etc.) before use.
 #!/bin/bash -l
 export PATH="$HOME/vector2/venv-wprf1/bin:$HOME/.local/bin:$PATH"
 A=$HOME/vector2/proof/mail-app; cd $A

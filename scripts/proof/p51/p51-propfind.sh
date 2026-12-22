@@ -1,3 +1,4 @@
+# Set SCRATCH to the folder with the copied proof app files (p51_appmod.py etc.) before use.
 #!/bin/bash -l
 P=$HOME/vector2/proof/files-app; cd $P
 for u in /dav /dav/ /dav/proof /dav/proof/ /dav/rclone; do
