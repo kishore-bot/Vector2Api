@@ -21,6 +21,7 @@ def test_read_probe_verifies_permissions_without_importing_project(tmp_path, mon
         ("unknown", "DENY", ("G001",)),
         ("check_database", "DENY", ("G001",)),
         ("create_unit", "DENY", ("G001",)),
+        ("propose_change", "DENY", ("G001",)),
         ("run_tests", "DENY", ("G001",)),
         ("inspect_config", "ALLOW", ()),
     }

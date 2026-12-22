@@ -1,8 +1,11 @@
 """Reviewed agent changes: proposals are staged and checked, and only the operator applies them."""
 
 import json
+import os
+import subprocess
 
 import pytest
+from test_dev import VECTOR
 
 from vector2.cli import agent_change, guard_store
 from vector2.cli.agent_perm import Policy
@@ -17,6 +20,7 @@ FAILING = "def test_new_rule():\n    assert False\n"
 def project(tmp_path):
     new_project("sample", tmp_path)
     root = tmp_path / "sample"
+    (root / "vector.guard.toml").write_text("forbidden_imports = []\n")
     guard_store.approve(root, guard_store.preview(root)["digest"])
     return root
 
@@ -37,7 +41,7 @@ def proposal(path=None, content=PASSING, **extra):
     proposal("features/../../escape.py"), proposal("/etc/escape.py"), proposal("app.py"),
     proposal("tests/readme.txt"), proposal("features/secrets/unit.py"), proposal("vector.guard.toml"),
     proposal("tests/test_a.py", content="x" * (agent_change._FILE_LIMIT + 1)),
-    proposal(content="password = 'hunter2-hunter2-hunter2'\n"),
+    proposal(content="KEY = 'AKIAABCDEFGHIJKLMNOP'\n"),
     {"reason": "   ", "files": []}, {"reason": "x"}, {"reason": "x", "files": [], "shell": "ls"},
     {"reason": "x", "generate": {"kind": "service", "name": "reports"}},
     {"reason": "x", "generate": {"kind": "unit", "name": "reports"},
@@ -116,6 +120,37 @@ def test_failed_commit_restores_earlier_files(project):
     with pytest.raises(ValueError):
         agent_change._commit(project, record)
     assert not (project / "tests/test_first.py").exists()
+
+
+def operator(root, *args):
+    return subprocess.run([VECTOR, "agent", *args], cwd=root, text=True, capture_output=True, timeout=180)
+
+
+def test_cli_apply_is_refused_without_a_terminal_and_works_through_one(project, tmp_path):
+    change = tmp_path / "change.json"
+    change.write_text(json.dumps(proposal()))
+    pending = operator(project, "propose", str(change))
+    assert pending.returncode == 0, pending.stderr
+    proposal_id = json.loads(pending.stdout)["id"]
+    refused = subprocess.run([VECTOR, "agent", "apply", proposal_id], cwd=project, text=True,
+                             input="APPROVE\n", capture_output=True, timeout=180)
+    assert refused.returncode == 1 and "interactive terminal" in refused.stderr
+    assert not (project / "tests/test_new_rule.py").exists()
+    assert json.loads(operator(project, "list").stdout)["proposals"][0]["status"] == "pending"
+
+    pty = pytest.importorskip("pty")
+    master, terminal = pty.openpty()
+    try:
+        with subprocess.Popen([VECTOR, "agent", "apply", proposal_id], cwd=project, stdin=terminal,
+                              stdout=subprocess.PIPE, stderr=terminal) as process:
+            os.write(master, b"APPROVE\n")
+            output, _ = process.communicate(timeout=180)
+    finally:
+        os.close(terminal)
+        os.close(master)
+    assert process.returncode == 0, output
+    assert json.loads(output)["decision"] == "ALLOW"
+    assert (project / "tests/test_new_rule.py").read_text() == PASSING
 
 
 def test_reject_and_guard_visibility(project):
