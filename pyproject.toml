@@ -28,6 +28,7 @@ manifest-path = "crates/v2-python/Cargo.toml"
 module-name = "vector2._native"
 python-source = "python"
 features = ["pyo3/extension-module"]
+include = [{path = "native/include/vector2.h", format = "wheel"}, {path = "native/include/vector2.hpp", format = "wheel"}]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

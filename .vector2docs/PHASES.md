@@ -5,7 +5,7 @@ Follow the row order. P41 comes before P40 because gRPC uses HTTP/2.
 P49 and P50 come before P44. P51 through P53 come after P48.
 Commands marked *(planned)* do not exist yet and may change when the phase is designed. All commands run in WSL Arch Linux.
 
-**Next action:** P44, Linux wheels. P49's optional LangGraph package awaits a license decision.
+**Next action:** P45, strict release check and SBOM. P49's optional LangGraph package awaits a license decision.
 
 ## Stage 0: Reset
 
@@ -107,7 +107,7 @@ Commands marked *(planned)* do not exist yet and may change when the phase is de
 
 | ID | Status | Build | Proof |
 | --- | --- | --- | --- |
-| P44 | PENDING | Linux wheels | Install wheel in a clean venv, run example *(planned)* |
+| P44 | DONE | Audited CPython 3.15 Linux wheels and SDK headers | [Record](records/P44.md), matching clean builds, HTTP/3 from a clean install and 12 mutations |
 | P45 | PENDING | `vector release check` strict check | Check fails on planted violations *(planned)* |
 | P46 | PENDING | One-hour soak | No leak, no error growth *(planned)* |
 | P47 | PENDING | Full Go comparison on real Linux (30 s warmup, 120 s runs) | `"../Vector Test/Test 3/run.sh" gate-full` *(planned)* |

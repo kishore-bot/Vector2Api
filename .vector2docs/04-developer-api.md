@@ -279,6 +279,22 @@ permission. The audit records decisions and outcomes. Choose up to 32
 tools. Each call uses a trusted loopback HTTPS origin and a 64 KiB
 request and result limit.
 
+## Linux wheel (P44)
+
+On x86-64 Linux with glibc 2.39 or later, install the matching CPython
+3.15 wheel into a clean virtual environment. Use the wheel file created
+by your build.
+
+```sh
+uv venv --python 3.15
+uv pip install --offline ./vector2api-0.1.0-cp315-cp315-manylinux_2_39_x86_64.whl
+```
+
+The C23 header is installed at `native/include/vector2.h` under the
+environment's `site-packages` directory. The C++26 wrapper is in the
+same directory. `python -m vector2.cli.wheel PATH` checks the wheel
+manifest and prints its SHA-256 checksum.
+
 ## Document retrieval (P50)
 
 Use a `Rag` provider for tenant-scoped document storage and search.

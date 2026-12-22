@@ -38,7 +38,12 @@ Generate OpenAPI plus Postman and Bruno files. Rules from the notes: no account 
 
 ## Linux packaging (P44)
 
-Python wheels built with Maturin for `manylinux` x86-64 (aarch64 after). Test in a clean venv. Include the C23 header. Record Python and glibc versions.
+Build CPython 3.15 wheels for x86-64 Linux with Maturin. The
+`manylinux_2_39_x86_64` wheel targets glibc 2.39 or later and includes
+`native/include/vector2.h` and `native/include/vector2.hpp`. Require the
+manylinux audit and verify the archive before installing it in a clean
+virtual environment. See [P44](records/P44.md) for the commands and
+observed toolchain versions. Other architectures follow Linux sign-off.
 
 ## Strict release check (P45)
 
