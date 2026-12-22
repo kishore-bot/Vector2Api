@@ -20,6 +20,7 @@ mod schema;
 mod server;
 mod sqlguard;
 mod vault;
+mod wake;
 
 use pyo3::prelude::*;
 

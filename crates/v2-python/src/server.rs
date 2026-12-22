@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::net::{SocketAddr, UdpSocket};
-use std::os::fd::{FromRawFd, IntoRawFd, RawFd};
+use crate::wake::{Fd, udp_from_raw, udp_into_raw};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread::{self, JoinHandle, ThreadId};
@@ -15,6 +15,7 @@ use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::pybacked::PyBackedBytes;
 use pyo3::types::{PyDict, PyTuple};
+#[cfg(target_os = "linux")]
 use rustix::process::{Signal, set_parent_process_death_signal};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
@@ -489,7 +490,7 @@ impl Server {
         addr: &str,
         cert: PathBuf,
         key: PathBuf,
-        seat: Option<(RawFd, usize, usize)>,
+        seat: Option<(Fd, usize, usize)>,
         websocket_origins: Option<Vec<String>>,
         webtransport_port: Option<u16>,
         http_tcp: bool,
@@ -524,7 +525,7 @@ impl Server {
                     .ok_or_else(|| PyValueError::new_err("there is no such seat"))?;
                 // SAFETY: `own_seat` received this descriptor from the
                 // supervisor for this call alone. Nothing else closes it.
-                let socket = unsafe { UdpSocket::from_raw_fd(fd) };
+                let socket = unsafe { udp_from_raw(fd) };
                 Listen::Shared(socket, seat)
             }
         };
@@ -1166,15 +1167,23 @@ fn parse(addr: &str) -> PyResult<SocketAddr> {
 
 /// Opens one socket per worker on the same port. The caller owns them.
 #[pyfunction]
-pub(crate) fn open_group(addr: &str, count: usize) -> PyResult<Vec<RawFd>> {
+pub(crate) fn open_group(addr: &str, count: usize) -> PyResult<Vec<Fd>> {
     let sockets = v2_transport::open_group(parse(addr)?, count)?;
-    Ok(sockets.into_iter().map(IntoRawFd::into_raw_fd).collect())
+    Ok(sockets.into_iter().map(udp_into_raw).collect())
 }
 
 /// This process gets SIGTERM when its parent ends, however that happens.
+/// Only Linux can do that. Elsewhere the parent must stop its workers itself.
+#[cfg(target_os = "linux")]
 #[pyfunction]
 pub(crate) fn end_with_parent() -> PyResult<()> {
     set_parent_process_death_signal(Some(Signal::TERM)).map_err(|e| std::io::Error::from(e).into())
+}
+
+#[cfg(not(target_os = "linux"))]
+#[pyfunction]
+pub(crate) fn end_with_parent() -> PyResult<()> {
+    Ok(())
 }
 
 struct Upgrades {
