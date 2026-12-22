@@ -239,6 +239,8 @@ async def test_the_app_does_not_outlive_it(dev):
         async with asyncio.timeout(10):
             while not gone(child):
                 await asyncio.sleep(0.01)
+            await it.process.communicate()
+        assert it.process.returncode == -signal.SIGKILL
 
     await dev(body)
 

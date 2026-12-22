@@ -260,10 +260,10 @@ def test_a_client_that_leaves_cancels_the_handler(tls, caplog):
         for n in (1, 2, 3):
             curl = await tls.start(server.port, "/wait", "--max-time", "0.5")
             await until(lambda n=n: slow.started == n and slow.children == 1)
-            await curl.wait()
+            await curl.communicate()
             await until(lambda n=n: slow.cancelled == n, seconds=2)
             assert slow.children == 0
-        await until(lambda: server.stats().in_flight == 0)
+        await until(lambda: server.stats().in_flight == 0 and not server._native.tasks(), seconds=2)
         assert server.stats().cancelled == 3
         assert server._native.tasks() == []
         assert (await tls.get(server.port, "/ping")).json == "pong"
@@ -279,7 +279,7 @@ def test_a_client_that_vanishes_is_noticed_by_the_idle_timeout(tls):
         curl = await tls.start(server.port, "/wait")
         await until(lambda: slow.started == 1)
         curl.kill()  # no goodbye reaches the server
-        await curl.wait()
+        await curl.communicate()
         await until(lambda: slow.cancelled == 1, seconds=5)
         assert slow.children == 0
 

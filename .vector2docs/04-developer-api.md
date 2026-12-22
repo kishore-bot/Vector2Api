@@ -437,6 +437,44 @@ Exact searches use at most 100 results. A document can contain 128
 chunks and 1 MiB of text, with up to 16 KiB per chunk. Vectors must have
 the configured size from 1 to 2,000 dimensions.
 
+For an existing v1 installation, run `vector rag upgrade` and review the
+SQL before applying it with the deployment role. Upgrade the schema
+before starting the new app. Existing rows keep their tenants and are
+assigned version 1 and the reserved source `legacy`. Their dates remain
+unknown. The `put` API continues to replace legacy documents, advancing
+their version and recording the database date.
+
+Use versioned ingestion when a document has a configured source. Register
+exact source IDs in app code and enforce source-specific access in the
+operation that ingests documents. The store accepts only pre-split
+`text/plain` chunks from those sources and performs no source fetching.
+
+```python
+from datetime import date
+
+storage = Rag(db, embedder, dimensions=2, allowed_sources=("handbook",))
+await storage.ingest(
+    "returns", ["Items can be returned within 30 days."],
+    source="handbook", version=3, dated=date(2026, 12, 22), media_type="text/plain",
+)
+context = await storage.context("When can I return an item?", token_budget=800, min_score=0.35)
+```
+
+These calls run inside an authenticated operation. Each document keeps
+its original source, and an accepted version must be strictly newer.
+The replacement updates the document and all its chunks in one
+transaction. Citations identify the tenant, document, source, version,
+date and zero-based chunk index. Replaced text is no longer stored.
+
+Include `context.quoted_text` as untrusted data in a user message. Each
+JSON line contains the passage and a one-based citation number into
+`context.citations`. Keep the operation's permissions and tenant bound
+to the authenticated caller. The context builder filters candidates by
+cosine similarity, drops identical text and skips passages too large to
+fit. It charges one estimated token per serialized UTF-8 byte, including
+JSON escaping and the data header. Reserve the rest of the model input
+limit for the conversation, tool definitions and message framing.
+
 ## Background jobs (P35)
 
 ```python

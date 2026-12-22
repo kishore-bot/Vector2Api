@@ -33,7 +33,7 @@ def main(argv: list[str] | None = None) -> int:
     ai = subparsers.add_parser("ai", help="Review the model gateway ledger migration")
     ai.add_argument("action", choices=("schema",), help="Print the PostgreSQL ledger SQL")
     rag = subparsers.add_parser("rag", help="Review the tenant-scoped retrieval migration")
-    rag.add_argument("action", choices=("schema",), help="Print the versioned PostgreSQL setup SQL")
+    rag.add_argument("action", choices=("schema", "upgrade"), help="Print the fresh or v1 upgrade SQL")
     from vector2.cli.jobs import register as register_jobs
     register_jobs(subparsers)
     from vector2.cli.test_command import register as register_tests
@@ -390,7 +390,7 @@ def _jobs(args: argparse.Namespace) -> int:
 def _rag(args: argparse.Namespace) -> int:
     from vector2.rag import schema_sql
 
-    print(schema_sql(), end="")
+    print(schema_sql(upgrade=args.action == "upgrade"), end="")
     return 0
 
 
