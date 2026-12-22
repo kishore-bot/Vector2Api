@@ -23,6 +23,7 @@ Vector2API is a Python backend framework. You write units (classes) in Python. A
 | [🧩 VS Code](vscode.md) | The editor extension and Vector Studio |
 | [🧪 Testing](testing.md) | `vector test`, `TestApp`, `expect`, `scenario` |
 | [📈 Performance](performance.md) | Measured numbers, and what they do and do not prove |
+| [🚀 Releasing](releasing.md) | Signed Windows wheel, build attestations, the secret and variable names, how to verify |
 | [🤝 Contributing](contributing.md) | Repository layout, build, rules |
 
 > [!TIP]
