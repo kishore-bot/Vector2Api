@@ -106,3 +106,51 @@ class H3Front:
         if not any(name == "content-type" for name, _ in out):
             out.append(("content-type", "application/octet-stream"))
         return status, out, data.read_bytes()
+
+
+def free_port() -> int:
+    """A TCP port that is free right now, for the front."""
+    import socket
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+async def fronted(make_app):
+    """Async context manager: serve the app over HTTP/3 and front it over HTTPS.
+
+    `make_app(base)` builds the App; `base` is the front's https origin, known before the app is built
+    (the A2A card and the UTCP manual name it). Yields (base, certificate path for clients to trust).
+    The front's certificate is also trusted by aiohttp's default context, which the UTCP plugin uses.
+    """
+    import os
+    from contextlib import asynccontextmanager
+
+    from vector2.api.certificate import dev_certificate
+    from vector2.testing import TestApp
+
+    @asynccontextmanager
+    async def run():
+        port = free_port()
+        base = f"https://127.0.0.1:{port}"
+        async with TestApp(make_app(base)) as engine:
+            origin, engine_cert = engine._endpoint
+            front_cert, front_key = dev_certificate(Path(tempfile.mkdtemp(prefix="front-cert-")))
+            front = H3Front(origin, str(engine_cert), str(front_cert), str(front_key), port).start()
+            import aiohttp.connector
+
+            aiohttp.connector._SSL_CONTEXT_VERIFIED.load_verify_locations(cafile=str(front_cert))
+            saved = {name: os.environ.get(name) for name in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE")}
+            os.environ["SSL_CERT_FILE"] = os.environ["REQUESTS_CA_BUNDLE"] = str(front_cert)
+            try:
+                yield base, str(front_cert)
+            finally:
+                front.stop()
+                for name, value in saved.items():
+                    if value is None:
+                        os.environ.pop(name, None)
+                    else:
+                        os.environ[name] = value
+
+    return run()

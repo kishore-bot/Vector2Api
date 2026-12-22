@@ -9,9 +9,7 @@ Skips when a client is missing or curl has no HTTP/3.
 import asyncio
 import json
 import os
-import socket
 import sys
-import tempfile
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -26,14 +24,12 @@ utcp_client = pytest.importorskip("utcp.utcp_client", reason="install the proof 
 pytest.importorskip("utcp_http", reason="install the proof extra (utcp-http)")
 
 sys.path.insert(0, str(Path(__file__).parent / "proof"))
-from h3_proxy import H3Front, curl_with_http3  # noqa: E402
+from h3_proxy import curl_with_http3, fronted  # noqa: E402
 
 from vector2 import App, Caller  # noqa: E402
-from vector2.api.certificate import dev_certificate  # noqa: E402
 from vector2.protocols.a2a import A2AServer  # noqa: E402
 from vector2.protocols.policy import Operation, Policy  # noqa: E402
 from vector2.protocols.serve import a2a_card_unit, a2a_unit, agui_unit, jsonrpc_unit, utcp_unit  # noqa: E402
-from vector2.testing import TestApp  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not curl_with_http3(), reason="curl with HTTP/3 is needed to reach the engine")
 
@@ -53,34 +49,18 @@ def _free_port() -> int:
 @asynccontextmanager
 async def running():
     """Start the app (engine over HTTP/3) and its HTTPS front. Yields (base URL, certificate path)."""
-    port = _free_port()
-    base = f"https://127.0.0.1:{port}"
-    policy = Policy([Operation(name="add", handler=add, permission="math", params={"a": int, "b": int},
-                               required=frozenset({"a", "b"}), description="Add two integers.")])
-    server = A2AServer(policy, name="Vector2 proof", description="P54 proof agent", url=base + "/protocols/a2a",
-                       skills=["add"])
-    app = App(jsonrpc_unit(policy), a2a_unit(server), a2a_card_unit(server), agui_unit(policy),
-              utcp_unit(policy, base_url=base), tokens={TOKEN: Caller("proof", "alice", ("math",))})
-    async with TestApp(app) as engine:
-        origin, cert = engine._endpoint
-        front_dir = Path(tempfile.mkdtemp(prefix="p54-front-"))
-        front_cert, front_key = dev_certificate(front_dir)
-        front = H3Front(origin, str(cert), str(front_cert), str(front_key), port).start()
-        # The clients trust the front's dev certificate (httpx and the UTCP client read SSL_CERT_FILE).
-        # aiohttp (used by the UTCP HTTP plugin) builds its default context at import: trust the dev cert there.
-        import aiohttp.connector
 
-        aiohttp.connector._SSL_CONTEXT_VERIFIED.load_verify_locations(cafile=str(front_cert))
-        saved = os.environ.get("SSL_CERT_FILE")
-        os.environ["SSL_CERT_FILE"] = str(front_cert)
-        try:
-            yield base, str(front_cert)
-        finally:
-            front.stop()
-            if saved is None:
-                os.environ.pop("SSL_CERT_FILE", None)
-            else:
-                os.environ["SSL_CERT_FILE"] = saved
+    def make_app(base):
+        policy = Policy([Operation(name="add", handler=add, permission="math", params={"a": int, "b": int},
+                                   required=frozenset({"a", "b"}), description="Add two integers.")])
+        server = A2AServer(policy, name="Vector2 proof", description="P54 proof agent",
+                           url=base + "/protocols/a2a", skills=["add"])
+        return App(jsonrpc_unit(policy), a2a_unit(server), a2a_card_unit(server), agui_unit(policy),
+                   utcp_unit(policy, base_url=base), tokens={TOKEN: Caller("proof", "alice", ("math",))})
+
+    context = await fronted(make_app)
+    async with context as value:
+        yield value
 
 
 def _context(cert: str):
