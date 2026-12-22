@@ -80,7 +80,9 @@ def test_jsonrpc_standard_error_codes_over_http(tls):
     async def main(server):
         for body, code in cases:
             _, _, out = await call(tls, server.port, "POST", "/protocols/jsonrpc", token=ALICE_TOKEN, body=body)
-            assert json.loads(out)["error"]["code"] == code, body
+            reply = json.loads(out)
+            reply = reply[0] if type(reply) is list else reply
+            assert reply["error"]["code"] == code, body
 
     serve(App(jsonrpc_unit(build_policy()), tokens=TOKENS, config={}), tls, main)
 
