@@ -135,7 +135,9 @@ class A2AServer:
             task["status"] = {"state": "completed"}
         except PolicyDenied as denied:
             # A refused operation is a failed task, not a transport error.
+            # A2A 0.3.0 requires messageId on every Message, including the failure message.
             task["status"] = {"state": "failed", "message": {"kind": "message", "role": "agent",
+                                                              "messageId": uuid.uuid4().hex,
                                                               "parts": [{"kind": "text",
                                                                          "text": denied.message}]}}
 
