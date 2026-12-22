@@ -43,6 +43,8 @@ def raw_route(method: str, path: str, call: Callable, *, is_async: bool) -> Oper
         sources=[("request", 0)],
         needs={},
         mcp=False,
+        # Raw: the engine passes the body as bytes, which the mail signature needs.
+        raw=True,
         request=True,
         reply_type=Reply,
     )
