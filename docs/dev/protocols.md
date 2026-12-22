@@ -1,0 +1,123 @@
+# 🔌 Protocols
+
+Every operation of your app is typed and has a permission. The protocol modules expose the **same** operations in other formats. None of them is a second copy of your logic.
+
+| Protocol | Module | Status |
+| --- | --- | --- |
+| HTTP/3 (REST: GET and POST routes) | Rust engine, `vector2.api` | ✅ Main transport |
+| OpenAPI, Postman, Bruno, Proto, GraphQL export | `vector export` | ✅ Export |
+| gRPC | `[server] grpc = true` | 🧪 Needs `http_tcp = true` and the `grpc` extra |
+| GraphQL | `[server] graphql = true` | 🧪 Needs `http_tcp = true` and the `graphql` extra |
+| JSON-RPC 2.0 | `vector2.protocols.jsonrpc` | ✅ Code |
+| A2A (agent-to-agent) | `vector2.protocols.a2a`, `agent_card` | ✅ Code |
+| AG-UI (agent UI events) | `vector2.protocols.agui` | ✅ Code |
+| A2UI (declarative UI) | `vector2.protocols.a2ui` | ✅ Code (validation) |
+| NLWeb | `vector2.protocols.nlweb` | ✅ Code |
+| OASF, UTCP | `vector2.protocols.oasf`, `utcp` | ✅ Code |
+| AuthZEN | `vector2.authz.authzen` | ✅ Client |
+| OpenTelemetry | `vector2.observe.otel` | ✅ Code (OTLP) |
+| CloudEvents | `vector2.events.cloudevents` | ✅ Code |
+| AsyncAPI 3.0 | `vector2.api.asyncapi`, `vector export --asyncapi` | ✅ Export |
+| MQTT 5 | `vector2.mqtt`, `[mqtt]` | 🧪 Needs a client library, see the warning below |
+| OGC API Features | `vector2.ogc` | ✅ Code |
+| PostGIS geometry | `vector2.geo` | ✅ Code |
+
+> [!NOTE]
+> "✅ Code" means the module and its tests exist. Check the tests in `tests/` for how each is wired into an app.
+
+## 🧰 Policy: one declaration, many protocols
+
+`vector2.protocols.policy` turns declared operations into a `Policy` that the protocol modules share. Each `Operation` has a name, a schema from its types, and a permission. Calls that are not allowed raise `PolicyDenied`. Results are bounded in size before they leave.
+
+## 🧾 JSON-RPC
+
+`vector2.protocols.jsonrpc.Rpc` serves JSON-RPC 2.0 requests. `operations_methods(policy)` maps each operation to a method name. Malformed requests get the standard JSON-RPC error codes.
+
+## 🤝 A2A and the agent card
+
+- `vector2.protocols.agent_card.AgentCard` describes the agent, its skills and capabilities.
+- `agent_card_unit(card, path="/.well-known")` serves it as a unit.
+- `vector2.protocols.a2a` has `card(...)`, `A2AServer` and `A2AClient` for task exchange between agents.
+
+## 🖥️ AG-UI
+
+`vector2.protocols.agui.run(policy, operation, arguments, caller, ...)` runs an operation and returns its AG-UI events as a list, in order. It never raises; a denied or invalid call becomes a `RUN_ERROR` event. `sse_frame` and `websocket_text` encode them for Server-Sent Events or WebSocket.
+
+## 🧩 A2UI
+
+`vector2.protocols.a2ui.validate(description, operations=...)` checks a declarative UI description that an agent sends. It rejects unknown nodes and operations that are not declared.
+
+## 🔎 NLWeb, OASF and UTCP
+
+- `nlweb_unit(path="/nlweb")` serves a natural-language question over a retrieval operation (`ask_operation`, permission `rag:search` by default).
+- `oasf.record(...)` describes an agent record for OASF.
+- `utcp.manual(policy, caller, base_url=...)` builds a UTCP tool manual.
+
+## 🔐 AuthZEN
+
+`vector2.authz.authzen.PolicyClient` asks an external policy decision point (PDP) whether a subject may do an action. Use it when permissions live outside the app.
+
+## 📡 OpenTelemetry
+
+`vector2.observe.otel` turns Pulse records into OTLP traces (`trace_spans`, `otlp_traces`) and metrics (`otlp_metrics`). `Exporter` sends them. Trace context uses the W3C `traceparent` header only; `tracestate` is not handled (`vector2.observe.trace_context`).
+
+## ☁️ CloudEvents
+
+`vector2.events.cloudevents` builds, validates and converts CloudEvents, in structured or binary mode:
+
+```python
+from vector2.events import cloudevents
+
+event = cloudevents.build("order.created", "/shop", {"order": 7})
+headers, body = cloudevents.to_structured(event)   # (headers, body)
+```
+
+`CloudEventRelay` connects them to the event bus. Events have a maximum size (`max_bytes`).
+
+## 📘 AsyncAPI and OpenAPI
+
+```sh
+vector export openapi
+vector export postman
+vector export bruno
+vector export proto
+vector export graphql
+vector export --asyncapi        # AsyncAPI 3.0 description of the events
+```
+
+`vector docs` writes `docs/api.md`, a Markdown description of the app made from its code (see [CLI](cli.md)).
+
+## 🛰️ MQTT
+
+`vector2.mqtt` is an MQTT 5 bridge over TLS, with a durable inbox and outbox and per-tenant topic prefixes. Settings are in `[mqtt]`:
+
+```toml
+[mqtt]
+host = "broker.internal"
+port = 8883
+tls = true
+client_id = "shop"
+keepalive = 60
+session_expiry_seconds = 86400
+```
+
+Secrets: `vector secrets set mqtt.password`.
+
+> [!WARNING]
+> The MQTT transport needs a client library. The code says `pip install 'vector2[mqtt]'`, but **`pyproject.toml` declares no `mqtt` extra yet**. Install the client library yourself until the extra is added.
+
+## 🗺️ OGC API Features and geo
+
+`vector2.ogc.api.ogc_unit(exposures, path="/ogc")` serves collections, items and conformance as OGC API Features. `vector2.geo` has the geometry types (`Point`, `LineString`, `Polygon`, `BBox`), GeoJSON conversion, and PostGIS query helpers (`intersects`, `within_distance`, `in_bbox`).
+
+## 🔗 gRPC and GraphQL
+
+```toml
+[server]
+http_tcp = true
+grpc = true
+graphql = true
+graphql_introspection = false   # true only for development
+```
+
+Install the extras first: `uv sync --extra grpc --extra graphql`. `graphql_introspection` needs `graphql = true`.
