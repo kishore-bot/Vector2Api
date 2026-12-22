@@ -97,6 +97,19 @@ PY
     run vector2-test-azurite "$IMG_AZURITE" -p 127.0.0.1:10000:10000 -- \
         azurite-blob --blobHost 0.0.0.0 --blobPort 10000 --skipApiVersionCheck
     wait_port 127.0.0.1 10000 60
+    # Create the Azurite container with the SDK in a throwaway Python container (host network).
+    $PODMAN run --rm -i --net=host -e KEY="$AZURITE_KEY" "$IMG_PYTHON" \
+        sh -c 'pip install -q azure-storage-blob >/dev/null 2>&1 && exec python -' >/dev/null <<'PY' || die "could not create the Azurite container"
+import os
+from azure.storage.blob import BlobServiceClient
+url = "http://127.0.0.1:10000/devstoreaccount1"
+service = BlobServiceClient(account_url=url, credential={"account_name": "devstoreaccount1", "account_key": os.environ["KEY"]})
+try:
+    service.create_container("vector-test")
+except Exception as error:
+    if "ContainerAlreadyExists" not in str(error):
+        raise
+PY
 
     cat >"$STATE/storage.env" <<EOF
 VECTOR_TEST_S3_ENDPOINT=http://127.0.0.1:9000
