@@ -997,6 +997,8 @@ impl Policy {
                     | "cidr"
                     | "bit"
                     | "varbit"
+                    | "geography"
+                    | "geometry"
             )
         {
             return None;
