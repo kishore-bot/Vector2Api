@@ -1,5 +1,6 @@
 """The test command provisions and removes its own PostgreSQL clusters."""
 
+import os
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,8 @@ from vector2.data.db import open_db
 
 
 async def test_isolated_cluster_is_private_and_removed_on_failure(monkeypatch):
+    if os.environ.get("VECTOR_TEST_POSTGRES") == "skip":
+        pytest.skip("VECTOR_TEST_POSTGRES=skip: no PostgreSQL on this machine")
     monkeypatch.setenv("PGHOSTADDR", "192.0.2.1")
     monkeypatch.setenv("PGSERVICE", "unrelated")
     with pytest.raises(RuntimeError, match="scenario failed"):

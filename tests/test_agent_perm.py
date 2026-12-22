@@ -1,6 +1,7 @@
 """Operator permissions must hold over the installed CLI, including direct calls."""
 
 import json
+import sys
 
 import pytest
 from test_mcp_cli import session
@@ -11,6 +12,7 @@ from vector2.cli.new import new_project
 
 @pytest.mark.parametrize("role", ["coding", "security", "performance", "release"])
 @pytest.mark.parametrize("level", ["read", "execute", "write"])
+@pytest.mark.skipif(sys.platform != "linux", reason="Guard runs only on Linux")
 def test_discovery_and_invocation_agree(tmp_path, role, level):
     (tmp_path / "features").mkdir()
     tools, replies = session(tmp_path, ["--role", role, "--level", level, "--allow-tests", "--allow-db-doctor"], [
@@ -28,6 +30,7 @@ def test_discovery_and_invocation_agree(tmp_path, role, level):
     assert (tmp_path / "features/reports/unit.py").is_file() == write
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Guard runs only on Linux")
 def test_config_redaction_and_read_ceiling(tmp_path):
     new_project("sample", tmp_path)
     root = tmp_path / "sample"
@@ -44,6 +47,7 @@ def test_config_redaction_and_read_ceiling(tmp_path):
     assert "private-marker" not in json.dumps(replies)
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="The MCP test runner uses Linux process groups")
 def test_runner_stages_only_project_python_and_discards_changes(tmp_path):
     (tmp_path / "tests").mkdir()
     for name in (".env", "secrets.py", "vector.toml", "data.json"):

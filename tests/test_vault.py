@@ -212,7 +212,8 @@ def test_set_list_and_remove(folder, vector):
     assert code == 1 and "the key for dev is missing" in err and "vector secrets init" in err
     assert vector("secrets", "init")[0] == 0
     key = folder / ".vector/keys/dev.key"
-    assert stat.S_IMODE(key.stat().st_mode) == 0o600
+    if os.name == "posix":  # Windows has no POSIX mode bits
+        assert stat.S_IMODE(key.stat().st_mode) == 0o600
     assert (folder / ".vector/.gitignore").read_text() == "*\n"
     code, out, err = vector("secrets", "set", "shop.api_key", text=VALUE + "\n")
     assert code == 0 and VALUE not in out + err

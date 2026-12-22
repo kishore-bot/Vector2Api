@@ -11,6 +11,7 @@ from uuid import UUID
 
 import pytest
 
+import vector2
 from vector2 import (
     App, Caller, Contended, Db, Model, Secret, command, event, event_id, job_id,
     key, listen, live_events, publish, query, unit, unscoped,
@@ -177,7 +178,8 @@ async def test_failure_rolls_back_one_listener_without_affecting_two_others(data
     tests_dir = Path(__file__).resolve().parent
     env = os.environ | {
         "VECTOR_TEST_EVENT_DATABASE": json.dumps(database),
-        "PYTHONPATH": os.pathsep.join((str(tests_dir), str(tests_dir.parent / "python"))),
+        # The folder vector2 was loaded from: the source tree or the installed wheel.
+        "PYTHONPATH": os.pathsep.join((str(tests_dir), str(Path(vector2.__file__).resolve().parents[1]))),
     }
     child = await asyncio.create_subprocess_exec(
         sys.executable, "-m", "vector2.cli.main", "jobs", "dead", cwd=tmp_path, env=env,

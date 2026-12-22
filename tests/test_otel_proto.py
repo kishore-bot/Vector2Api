@@ -7,6 +7,7 @@ no `otelcol-contrib` binary is on PATH (its file exporter is in the contrib buil
 """
 
 import asyncio
+import importlib.util
 import shutil
 import socket
 import subprocess
@@ -26,6 +27,16 @@ from test_otel import GOOD, _record
 TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736"
 PROTO_TRACES = "opentelemetry.proto.collector.trace.v1.trace_service_pb2"
 PROTO_METRICS = "opentelemetry.proto.collector.metrics.v1.metrics_service_pb2"
+
+
+def _installed(name: str) -> bool:
+    try:
+        return importlib.util.find_spec(name) is not None
+    except ModuleNotFoundError:
+        return False
+
+
+needs_otel = pytest.mark.skipif(not _installed("opentelemetry.proto"), reason="the otel extra is not installed")
 
 
 class FakeCollector:
@@ -64,6 +75,7 @@ def _exporter(port: int, **options) -> Exporter:
                     encoding="protobuf", **options)
 
 
+@needs_otel
 def test_protobuf_traces_decode_with_the_official_messages():
     from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 
@@ -94,6 +106,7 @@ def test_protobuf_traces_decode_with_the_official_messages():
     assert [event.name for event in child.events] == ["slow_query"]
 
 
+@needs_otel
 def test_protobuf_metrics_keep_counters_monotonic_and_gauges_as_gauges():
     from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import ExportMetricsServiceRequest
 
@@ -137,6 +150,7 @@ def test_missing_extra_is_refused_at_startup(monkeypatch):
         Exporter("http://127.0.0.1:4318", service="shop", insecure=True, encoding="protobuf")
 
 
+@needs_otel
 def test_a_body_that_breaks_the_schema_counts_as_failed(monkeypatch):
     from vector2.observe import otel
 

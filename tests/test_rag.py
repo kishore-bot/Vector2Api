@@ -5,6 +5,7 @@ import json
 import os
 import statistics
 import subprocess
+import sys
 import time
 from dataclasses import FrozenInstanceError
 from datetime import date
@@ -32,6 +33,7 @@ class Fake(Embedder):
         return [[1.0, 0.0] if "apple" in text else [0.0, 1.0] for text in texts]
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Guard runs only on Linux")
 def test_migration_and_metadata_expose_the_backend_without_input_values(tmp_path, capsys):
     assert main(["rag", "schema"]) == 0
     assert capsys.readouterr().out == schema_sql()

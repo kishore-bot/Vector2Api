@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import sys
 import time
 
 import pytest
@@ -77,6 +78,7 @@ async def test_dashboard_shows_real_database_pool(tls, database, tmp_path, monke
         assert sample["pool"] == {"capacity": 3, "in_use": 0, "waiting": 0, "oldest_ms": 0, "timeouts": 0}
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Pulse store needs O_NOFOLLOW and POSIX modes (refused on Windows by design)")
 def test_dashboard_heartbeat_ttl_limit_and_legacy_store(tmp_path, monkeypatch):
     assert pulse_store.read_live(tmp_path) == []
     pulse_store._write(tmp_path, "0" * 32, [], 20)

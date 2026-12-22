@@ -2,9 +2,14 @@
 
 import json
 import subprocess
+import sys
 
+import pytest
 from test_dev import VECTOR
 from test_mcp_protocol import handshake, request
+
+# Each MCP call is recorded by Guard, which runs only on Linux.
+pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Guard runs only on Linux")
 
 
 def session(root, options, calls):

@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import sys
 
 import pytest
 from test_dev import VECTOR
@@ -18,6 +19,8 @@ FAILING = "def test_new_rule():\n    assert False\n"
 
 @pytest.fixture
 def project(tmp_path):
+    if sys.platform != "linux":
+        pytest.skip("Guard runs only on Linux")
     new_project("sample", tmp_path)
     root = tmp_path / "sample"
     (root / "vector.guard.toml").write_text("forbidden_imports = []\n")

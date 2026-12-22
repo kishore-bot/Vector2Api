@@ -6,6 +6,7 @@ other GCS emulator is given:
     (and google-cloud-storage installed; the emulator needs no credentials)
 """
 
+import importlib.util
 import io
 import os
 import uuid
@@ -20,6 +21,16 @@ from vector2.storage.gcs import GCSBackend
 from vector2.storage.settings import StorageSettings
 
 KEY = ("tenant1", "farms", "cow.jpg")
+
+
+def _installed(name: str) -> bool:
+    try:
+        return importlib.util.find_spec(name) is not None
+    except ModuleNotFoundError:
+        return False
+
+
+needs_gcs = pytest.mark.skipif(not _installed("google.cloud.storage"), reason="the gcs extra is not installed")
 
 
 class FakeBlob:
@@ -79,6 +90,7 @@ async def read_all(backend: GCSBackend, key) -> bytes:
     return b"".join([chunk async for chunk in backend.read(key)])
 
 
+@needs_gcs
 async def test_round_trip_under_the_prefix() -> None:
     bucket = FakeBucket()
     backend = GCSBackend(settings(), bucket=bucket)
@@ -89,6 +101,7 @@ async def test_round_trip_under_the_prefix() -> None:
     assert await backend.size(KEY) == len(data)
 
 
+@needs_gcs
 async def test_abort_sends_nothing() -> None:
     bucket = FakeBucket()
     backend = GCSBackend(settings(), bucket=bucket)
@@ -98,6 +111,7 @@ async def test_abort_sends_nothing() -> None:
     assert bucket.data == {}
 
 
+@needs_gcs
 async def test_missing_file_and_delete() -> None:
     backend = GCSBackend(settings(), bucket=FakeBucket())
     with pytest.raises(NotFound):
@@ -107,6 +121,7 @@ async def test_missing_file_and_delete() -> None:
     assert await backend.size(KEY) is None
 
 
+@needs_gcs
 async def test_listing_skips_other_tenants_and_hidden_names() -> None:
     bucket = FakeBucket()
     backend = GCSBackend(settings(), bucket=bucket)
@@ -118,6 +133,7 @@ async def test_listing_skips_other_tenants_and_hidden_names() -> None:
         await backend.files(("tenant1",), 0)
 
 
+@needs_gcs
 def test_native_link_is_signed_by_the_provider() -> None:
     backend = GCSBackend(settings(), bucket=FakeBucket())
     assert backend.native_link(KEY, 120) == "https://gcs.example/vector/tenant1/farms/cow.jpg?v=v4&ttl=120"

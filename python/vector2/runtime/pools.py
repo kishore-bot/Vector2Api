@@ -83,10 +83,12 @@ class Pool:
 class _Processes(Pool):
     def _start(self) -> "Executor":
         from concurrent.futures import ProcessPoolExecutor
-        from multiprocessing import get_context
+        from multiprocessing import get_all_start_methods, get_context
 
         # Never a fork: this process has threads that would be missing in it.
-        return ProcessPoolExecutor(self.size, mp_context=get_context("forkserver"))
+        # Windows has no forkserver, so it starts fresh processes instead.
+        method = "forkserver" if "forkserver" in get_all_start_methods() else "spawn"
+        return ProcessPoolExecutor(self.size, mp_context=get_context(method))
 
     def _call(self, function: Callable, args: tuple, kwargs: dict) -> tuple:
         self._check(function)
@@ -113,7 +115,9 @@ _PLAIN = "__vector_plain__"
 blocking = Pool("blocking", size=4, queue=64)
 """Threads for libraries and files that make the caller wait."""
 
-cpu = _Processes("cpu", size=os.process_cpu_count() or 1, queue=64)
+_CPUS = os.process_cpu_count() or 1
+# Windows allows at most 61 processes in one pool.
+cpu = _Processes("cpu", size=min(_CPUS, 61) if os.name == "nt" else _CPUS, queue=64)
 """Processes for calculations. Arguments and results are copied."""
 
 

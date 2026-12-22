@@ -213,6 +213,8 @@ class Replica:
 @pytest.fixture
 def replica():
     """An isolated primary and physical standby with an ordinary application login."""
+    if os.environ.get("VECTOR_TEST_POSTGRES") == "skip":
+        pytest.skip("VECTOR_TEST_POSTGRES=skip: no PostgreSQL on this machine")
     command = ["sh", Path(__file__).with_name("replica.sh")]
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as server:
         words = server.stdout.readline().split()

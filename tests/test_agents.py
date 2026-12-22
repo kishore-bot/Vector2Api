@@ -8,6 +8,7 @@ from typing import Annotated
 
 import pytest
 
+import vector2
 from vector2 import App, Caller, Flow, MaxLen, agent_flow, command, query, stream, unit
 from vector2.api.docs import render
 from vector2.api.explain import explain
@@ -196,6 +197,7 @@ async def test_native_bounded_client_refuses_large_app_response(tls):
             await asyncio.to_thread(mcp_operations._native.call, *args, max_body_bytes=65536)
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Guard runs only on Linux")
 def test_mcp_approved_guard_denial_blocks_dispatch(tmp_path):
     (tmp_path / "vector.guard.toml").write_text('deny_tools = ["call_operation"]\n', encoding="utf-8")
     approve(tmp_path, preview(tmp_path)["digest"])
@@ -205,6 +207,7 @@ def test_mcp_approved_guard_denial_blocks_dispatch(tmp_path):
     assert any(row["action"] == "call_operation" and row["decision"] == "DENY" for row in activity(tmp_path))
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Guard runs only on Linux")
 def test_agent_metadata_uses_declarations_only(tmp_path):
     @unit
     class Reports:
@@ -252,7 +255,8 @@ async def test_official_mcp_client_lists_calls_and_audits_application_permission
         executable = str(Path(sys.executable).with_name("vector"))
         env = dict(os.environ)
         env.pop("PYTHONPATH", None)
-        env["VECTOR_MCP_SERVER_PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "python")
+        # The folder vector2 was loaded from: the source tree or the installed wheel.
+        env["VECTOR_MCP_SERVER_PYTHONPATH"] = str(Path(vector2.__file__).resolve().parents[1])
         process = await asyncio.create_subprocess_exec(
             client_python, Path(__file__).with_name("agents_mcp_client.py"), tmp_path,
             f"https://localhost:{server.port}", tls.cert, executable,

@@ -1,7 +1,9 @@
 """Cache declarations and value-free counters through operator tools."""
 
 import json
+import sys
 
+import pytest
 from conftest import until
 
 from vector2 import App, cached, query, unit
@@ -22,6 +24,7 @@ class Products:
         return f"private-result-{label}"
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Guard runs only on Linux")
 def test_runtime_and_static_tools_show_only_cache_declarations(tmp_path):
     app = App(Products, config={})
     for view in (render(app), explain(app)):
