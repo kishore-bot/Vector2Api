@@ -19,6 +19,7 @@ from urllib.parse import parse_qs
 
 from vector2.core.errors import VectorError
 from vector2.core.reply import ENGINE_HEADERS, Reply, Request
+from vector2.data import batch
 from vector2.core.unit import raw, unit
 from vector2.files.http import RangeNotSatisfiable, parse_range, problem
 from vector2.files.http import Reply as FileReply
@@ -108,7 +109,9 @@ def _webdav_unit(settings: FilesSettings, quotas: Quotas) -> type:
     async def serve(self, request: Request) -> Reply:
         dav = DavRequest(request.method, request.path, _headers(request), _chunks(request.body),
                          request.header("host"))
-        return await _answer(await handle(self.files, request.caller, dav, quotas=quotas, prefix=prefix))
+        with batch.caller_request(request.caller):
+            reply = await handle(self.files, request.caller, dav, quotas=quotas, prefix=prefix)
+        return await _answer(reply)
 
     for depth in range(MAX_DEPTH + 1):
         for method in DAV_METHODS:
@@ -133,7 +136,9 @@ def _tus_unit(settings: FilesSettings, quotas: Quotas, folder: Any) -> type:
     async def serve(self, request: Request) -> Reply:
         dav = DavRequest(request.method, request.path, _headers(request), _chunks(request.body),
                          request.header("host"))
-        return await _answer(await uploads.handle(self.files, request.caller, dav, prefix=prefix))
+        with batch.caller_request(request.caller):
+            reply = await uploads.handle(self.files, request.caller, dav, prefix=prefix)
+        return await _answer(reply)
 
     for depth in (0, 1):
         for method in TUS_METHODS:
