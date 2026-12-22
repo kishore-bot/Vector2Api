@@ -1,8 +1,9 @@
 """CloudEvents 1.0 envelopes for published events, and for webhooks later.
 
-Spec: CloudEvents Version 1.0 (1.0.2 at writing), JSON event format and HTTP
-protocol binding, in structured mode (`application/cloudevents+json`) and binary
-mode (`ce-` headers, data in the body). Check the spec version before release.
+Spec: CloudEvents 1.0 (JSON event format and HTTP protocol binding, structured
+mode `application/cloudevents+json` and binary mode with `ce-` headers). The
+exact patch version was NOT verified in the session that wrote this code.
+Binary mode refuses non-ASCII attribute values instead of encoding them.
 
 Use `CloudEventRelay` as the `relay=` of an App. It gets every published event
 through the existing EventRelay hook and hands the envelope to a sink. Webhook
@@ -127,7 +128,10 @@ def to_binary(event: Mapping, *, max_bytes: int = DEFAULT_MAX_BYTES) -> tuple[di
     for name, value in checked.items():
         if name in ("datacontenttype", "data", "data_base64"):
             continue
-        headers[BINARY_PREFIX + name] = str(value)
+        text = ("true" if value else "false") if isinstance(value, bool) else str(value)
+        if not text.isascii():
+            raise CloudEventError(f"Use ASCII for the binary header {name!r}, or send structured mode.")
+        headers[BINARY_PREFIX + name] = text
     if "data_base64" in checked:
         body = base64.b64decode(checked["data_base64"])
         content_type = checked.get("datacontenttype", "application/octet-stream")
@@ -217,8 +221,13 @@ class CloudEventRelay:
         """Wrap the event with its stable ID and send it."""
         if not dataclasses.is_dataclass(event) or isinstance(event, type):
             raise CloudEventError("Publish events declared with @event.")
-        name = type(event).__name__
-        envelope = build(f"vector2.event.{name}", self._source, dataclasses.asdict(event),
+        if isinstance(event, Mapping):
+            name, payload = "Event", dict(event)  # The bus may pass decoded values.
+        elif dataclasses.is_dataclass(event) and not isinstance(event, type):
+            name, payload = type(event).__name__, dataclasses.asdict(event)
+        else:
+            raise CloudEventError("Publish events declared with @event.")
+        envelope = build(f"vector2.event.{name}", self._source, payload,
                          id=str(event_id), max_bytes=self._max_bytes)
         if self._mode == "structured":
             headers, body = to_structured(envelope, max_bytes=self._max_bytes)

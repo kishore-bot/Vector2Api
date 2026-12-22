@@ -1,9 +1,10 @@
 """AsyncAPI 3.0 description of declared events and their listeners.
 
-Spec: AsyncAPI 3.0.0 (channels, operations and components). Each event is one
+Spec: AsyncAPI 3.0 (channels, operations and components); the exact 3.0.x patch
+version was NOT verified in the session that wrote this code. Each event is one
 channel and one message. The message is a CloudEvents 1.0 envelope
 (see vector2.events.cloudevents) whose `data` uses the same JSON schema as the
-OpenAPI export. Check the spec version before release.
+OpenAPI export.
 
 Built offline from the app declaration, like the OpenAPI export.
 """
@@ -40,7 +41,12 @@ def _envelope(name: str, payload: dict) -> dict:
 
 def asyncapi(app: "App") -> dict[str, Any]:
     """Build an AsyncAPI document for the app's events. Empty when the app declares none."""
-    bus = app._graph.events
+    return asyncapi_from_bus(app._graph.events)
+
+
+def asyncapi_from_bus(bus) -> dict[str, Any]:
+    """Build the document from a compiled EventBus, or None when there are no events.
+    Listeners need a database when the app starts, so tests use this function directly."""
     channels: dict[str, Any] = {}
     operations: dict[str, Any] = {}
     messages: dict[str, Any] = {}

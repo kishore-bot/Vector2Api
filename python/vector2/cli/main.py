@@ -98,8 +98,8 @@ def main(argv: list[str] | None = None) -> int:
     docs_parser = subparsers.add_parser("docs", help="Write docs/api.md from the code")
     export_parser = subparsers.add_parser("export", help="Export the API without starting the app")
     export_parser.add_argument("format", nargs="?", default=None,
-                               choices=("openapi", "postman", "bruno", "proto", "graphql"))
-    export_parser.add_argument("target", nargs="?", default="app.py")
+                               help="openapi, postman, bruno, proto or graphql; or the target with --asyncapi")
+    export_parser.add_argument("target", nargs="?", default=None)
     export_parser.add_argument("--output", type=Path, metavar="PATH")
     export_parser.add_argument("--asyncapi", action="store_true", help="Export the AsyncAPI 3.0 event description")
     for name_parser in (check_parser, docs_parser):
@@ -229,11 +229,20 @@ def _export(args: argparse.Namespace) -> int:
 
     names = {"openapi": "openapi.json", "postman": "postman.json", "bruno": "bruno",
              "proto": "vector.proto", "graphql": "schema.graphql", "asyncapi": "asyncapi.json"}
-    if args.asyncapi and args.format is not None:
-        raise CliError("Use either a format or --asyncapi, not both.")
-    kind = "asyncapi" if args.asyncapi else (args.format or "openapi")
-    destination = args.output if args.output is not None else folder_of(args.target) / "docs" / names[kind]
-    files = write_export(load_app(args.target), kind, destination)
+    formats = ("openapi", "postman", "bruno", "proto", "graphql")
+    positional = [item for item in (args.format, args.target) if item is not None]
+    if args.asyncapi:
+        if len(positional) > 1 or any(item in formats for item in positional):
+            raise CliError("Use --asyncapi with a target only, for example: vector export --asyncapi app.py")
+        kind = "asyncapi"
+        target = positional[0] if positional else "app.py"
+    else:
+        if not positional or positional[0] not in formats:
+            raise CliError("Choose a format: openapi, postman, bruno, proto or graphql, or use --asyncapi.")
+        kind = positional[0]
+        target = positional[1] if len(positional) > 1 else "app.py"
+    destination = args.output if args.output is not None else folder_of(target) / "docs" / names[kind]
+    files = write_export(load_app(target), kind, destination)
     print(f"Exported {len(files)} files to {destination}.")
     return 0
 

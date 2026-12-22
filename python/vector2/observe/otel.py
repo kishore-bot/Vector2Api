@@ -1,9 +1,10 @@
 """OpenTelemetry export of Pulse traces and metrics over OTLP/HTTP with JSON bodies.
 
-Spec: OpenTelemetry Protocol (OTLP) 1.x, HTTP transport with JSON encoding
+Spec: OpenTelemetry Protocol (OTLP), HTTP transport with JSON encoding
 (POST `/v1/traces` and `/v1/metrics`, `application/json`). Field names follow the
 OTLP JSON mapping: camelCase, IDs as lowercase hex, 64-bit times as strings.
-Protobuf encoding is not implemented. Check the spec version before release.
+The exact OTLP version was NOT verified in the session that wrote this code.
+Protobuf encoding is not implemented.
 
 Pulse records have no wall-clock start. Span times are anchored to the export
 time minus the record duration, so they are approximate.
@@ -14,6 +15,7 @@ is counted as dropped. A slow or failing collector only costs the batch in fligh
 
 import asyncio
 import json
+import secrets
 import time
 from collections import deque
 from collections.abc import Iterable, Mapping, Sequence
@@ -60,7 +62,8 @@ def trace_spans(record: Mapping, now_ns: int, context: TraceContext | None = Non
     record_id = int(record["id"])
     duration = int(record["duration_ns"])
     start = now_ns - duration
-    trace_id = context.trace_id if context is not None else _hex(record_id, 32)
+    # Pulse IDs restart with each process, so a new trace gets a random ID.
+    trace_id = context.trace_id if context is not None else secrets.token_hex(16)
     root_id = _hex(record_id, 16)
     root_attributes = [_attribute("vector.outcome", record["outcome"])]
     if record["route"] is not None:

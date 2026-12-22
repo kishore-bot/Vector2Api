@@ -3,8 +3,8 @@
 Spec: OpenID AuthZEN Authorization API, Access Evaluation request:
 POST {endpoint}/access/v1/evaluation with a JSON body of subject, action,
 resource and context, and a JSON answer {"decision": true | false}.
-The version this code was written against is a working draft; check the final
-text before release.
+The spec version was NOT verified in the session that wrote this code. Check
+the published text before release.
 
 Fail closed. A timeout, a network error, a non-200 answer, a non-boolean
 decision, an invalid input, or a missing user all deny. Only real answers from

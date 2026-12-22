@@ -180,7 +180,26 @@ def test_relay_refuses_bad_setup_and_non_events():
         CloudEventRelay(sink, source="/has space")
     relay = CloudEventRelay(sink, source="/shop")
     with pytest.raises(CloudEventError):
-        asyncio.run(relay.send("abc", {"not": "a dataclass"}))
+        asyncio.run(relay.send("abc", "not an event"))
+
+
+def test_relay_accepts_decoded_mapping_values():
+    sent = []
+
+    async def sink(headers, body):
+        sent.append(body)
+
+    relay = CloudEventRelay(sink, source="/shop")
+    asyncio.run(relay.send("abc", {"order_id": 9}))
+    assert json.loads(sent[0])["data"] == {"order_id": 9}
+
+
+def test_binary_booleans_use_the_canonical_text_and_non_ascii_is_refused():
+    headers, _ = to_binary(_event(urgent=True, rush=False))
+    assert headers["ce-urgent"] == "true"
+    assert headers["ce-rush"] == "false"
+    with pytest.raises(CloudEventError):
+        to_binary(_event(region="café"))
 
 
 def test_module_exposes_the_spec_version():

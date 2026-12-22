@@ -3,9 +3,10 @@
 import json
 from dataclasses import dataclass
 
-from vector2 import App, event, listen, unit
-from vector2.cli.export import write_export
-from vector2.api.asyncapi import asyncapi
+from vector2 import event, listen, unit
+from vector2.api.asyncapi import asyncapi_from_bus
+from vector2.cli.main import main
+from vector2.events.bus import EventBus
 
 
 @event
@@ -27,28 +28,29 @@ class Mailer:
         return None
 
 
-def _app():
-    return App(Orders, Mailer, config={})
+def _document(*units):
+    # Build the bus directly: a durable listener needs a database when an App starts.
+    return asyncapi_from_bus(EventBus.build(units))
 
 
 def test_document_is_asyncapi_3_with_one_channel_per_event():
-    document = asyncapi(_app())
+    document = _document(Orders, Mailer)
     assert document["asyncapi"] == "3.0.0"
     assert document["channels"]["Placed"]["address"] == "vector2.events.Placed"
     assert document["operations"]["publish.Placed"]["action"] == "send"
 
 
 def test_listeners_receive_from_the_event_channel():
-    document = asyncapi(_app())
-    listener = [key for key in document["operations"] if key.startswith("listen.")]
-    assert len(listener) == 1
-    operation = document["operations"][listener[0]]
+    document = _document(Orders, Mailer)
+    listeners = [key for key in document["operations"] if key.startswith("listen.")]
+    assert len(listeners) == 1
+    operation = document["operations"][listeners[0]]
     assert operation["action"] == "receive"
     assert operation["channel"] == {"$ref": "#/channels/Placed"}
 
 
 def test_messages_are_cloudevents_with_the_payload_schema():
-    document = asyncapi(_app())
+    document = _document(Orders, Mailer)
     assert document["defaultContentType"] == "application/cloudevents+json"
     message = document["components"]["messages"]["Placed"]
     assert message["contentType"] == "application/cloudevents+json"
@@ -62,31 +64,37 @@ def test_messages_are_cloudevents_with_the_payload_schema():
 
 
 def test_references_resolve_inside_the_document():
-    document = asyncapi(_app())
+    document = _document(Orders, Mailer)
     assert "Placed" in document["components"]["schemas"]
     assert "Placed" in document["components"]["messages"]
     assert "Placed" in document["channels"]
 
 
-def test_app_without_events_gives_empty_sections():
-    document = asyncapi(_empty_app())
+def test_no_events_gives_empty_sections():
+    document = asyncapi_from_bus(None)
     assert document["channels"] == {}
     assert document["operations"] == {}
 
 
-def _empty_app():
-    @unit
-    class Quiet:
-        pass
-
-    return App(Quiet, config={})
-
-
-def test_export_writes_deterministic_json(tmp_path):
-    destination = tmp_path / "asyncapi.json"
-    first = write_export(_app(), "asyncapi", destination)
-    content = destination.read_bytes()
-    assert first == [destination]
-    assert json.loads(content)["asyncapi"] == "3.0.0"
-    write_export(_app(), "asyncapi", destination)
-    assert destination.read_bytes() == content
+def test_cli_exports_with_and_without_an_explicit_target(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "app.py").write_text(
+        "from vector2 import App, event, unit\n"
+        "from dataclasses import dataclass\n"
+        "@event\n"
+        "@dataclass(frozen=True)\n"
+        "class Placed:\n"
+        "    order_id: int\n"
+        "@unit\n"
+        "class Orders:\n"
+        "    publishes = (Placed,)\n"
+        "app = App(Orders, config={})\n",
+        encoding="utf-8",
+    )
+    default_out = tmp_path / "default.json"
+    assert main(["export", "--asyncapi", "--output", str(default_out)]) == 0
+    assert json.loads(default_out.read_text(encoding="utf-8"))["asyncapi"] == "3.0.0"
+    explicit_out = tmp_path / "explicit.json"
+    assert main(["export", "--asyncapi", "app.py", "--output", str(explicit_out)]) == 0
+    assert explicit_out.read_bytes() == default_out.read_bytes()
+    assert main(["export", "openapi", "app.py", "--output", str(tmp_path / "o.json")]) == 0
