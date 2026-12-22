@@ -17,8 +17,17 @@ def private_folder(project: Path, *parts: str) -> Path:
 
 
 def write_private(path: Path, text: str) -> None:
-    """Replaces `path`. The new file is never readable by others, not even for
-    a moment."""
-    path.unlink(missing_ok=True)
-    with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as file:
-        file.write(text)
+    """Replaces `path` in one step. The new file is never readable by others,
+    not even for a moment, and a crash leaves the old file or the new one, never
+    none. The text is written to a sibling file first, then moved over `path`."""
+    temp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    temp.unlink(missing_ok=True)
+    try:
+        with os.fdopen(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as file:
+            file.write(text)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(temp, path)
+    except BaseException:
+        temp.unlink(missing_ok=True)
+        raise
