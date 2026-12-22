@@ -14,6 +14,7 @@ from pathlib import Path
 
 from vector2 import _native
 from vector2.config.settings import FILE, Config, Source
+from vector2.web.settings import read_web
 from vector2.core.errors import StartupError, VectorError
 from vector2.core.graph import Graph
 from vector2.core.plan import compile_units
@@ -193,6 +194,8 @@ class App:
             from vector2.jobs.runner import JobSettings
 
             self._job_settings = self._config.read("jobs", JobSettings)
+        # [cors], [session], [compression], [uploads], [http_client], [metrics]. See vector2.web.
+        self.web = read_web(self._config)
         self._config.refuse_unused()
         closed = next((o for o in self._operations if not o.public), None)
         if closed and not self._tokens and self._config.auth is None:

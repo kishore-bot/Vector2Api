@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 
 from vector2.core.errors import CliError
+from vector2.web.docker import DOCKERFILE, DOCKERIGNORE
 
 APP_PY = """\
 from vector2 import App
@@ -122,12 +123,16 @@ class CLASS:
 """
 
 
-def new_project(name: str, folder: Path) -> list[Path]:
-    """Make a new project `name` in `folder`; return the files written, in order."""
+def new_project(name: str, folder: Path, *, docker: bool = False) -> list[Path]:
+    """Make a new project `name` in `folder`; return the files written, in order.
+    `docker` adds a Dockerfile and a .dockerignore, see vector2.web.docker."""
     _check_name(name)
     root = folder / name
     if root.exists():
         raise CliError(f"{root} exists already. Nothing was changed. Choose another name")
+    extra = []
+    if docker:
+        extra = [("Dockerfile", DOCKERFILE.replace("NAME", name)), (".dockerignore", DOCKERIGNORE)]
     return [
         _write(root / path, text)
         for path, text in (
@@ -141,6 +146,7 @@ def new_project(name: str, folder: Path) -> list[Path]:
             ("vector.toml", VECTOR_TOML.replace("NAME", name)),
             ("README.md", README_MD.replace("NAME", name)),
             (".gitignore", GITIGNORE),
+            *extra,
         )
     ]
 
