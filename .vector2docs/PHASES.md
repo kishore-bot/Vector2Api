@@ -5,7 +5,7 @@ Follow the row order. P41 comes before P40 because gRPC uses HTTP/2.
 P49 and P50 come before P44. P51 through P53 come after P48.
 Commands marked *(planned)* do not exist yet and may change when the phase is designed. All commands run in WSL Arch Linux.
 
-**Next action:** P47 gate running in WSL. P57 to P60 being written; build and test after the gate.
+**Next action:** P47 WSL gate ran on 22 December 2026 and does not pass every rule (see the P47 row). P51 to P68 code is merged on `new-feat` and the full suite passes; each phase still needs its record. The engine hooks for response headers and extra methods are on branch `engine-hooks` and do not pass yet.
 
 ## Stage 0: Reset
 
@@ -110,7 +110,7 @@ Commands marked *(planned)* do not exist yet and may change when the phase is de
 | P44 | DONE | Audited CPython 3.15 Linux wheels and SDK headers | [Record](records/P44.md), matching clean builds, HTTP/3 from a clean install and 12 mutations |
 | P45 | DONE | `vector release check` and deterministic CycloneDX SBOM | [Record](records/P45.md), nine checked areas, validated SBOM and 14 mutations |
 | P46 | DONE | One-hour soak | [Record](records/P46.md), 98,610,646 verified responses, zero errors and full resource drain |
-| P47 | PENDING | Full Go comparison on real Linux (30 s warmup, 120 s runs) | `"../Vector Test/Test 3/run.sh" gate-full` *(planned)* |
+| P47 | BLOCKED | Full Go comparison on real Linux (30 s warmup, 120 s runs) | WSL gate, 22 December 2026 (5 s warmup, 20 s runs): native beats Go HTTP/3 at 1 and 64 clients, but its 8-client trials were all invalid (client-bound). Python and the database lanes use 140 to 230 percent of Go peak RSS (rule: at most 125). Python with PostgreSQL reaches only 79 to 81 percent of Go at 1 and 8 clients. Results in `../Vector Test/Test 3/results/gate-20261222T092659Z` and `gate-db-20261222T101259Z` |
 | P48 | PENDING | Linux completion sign-off | All records present, owner approves |
 
 ## After Linux
@@ -121,12 +121,12 @@ before implementation.
 
 | ID | Status | Build | Proof |
 | --- | --- | --- | --- |
-| P51 | PENDING | File sharing and transfers over HTTPS and WebDAV, with SFTP and SMB interoperability | Upload, list, download and resume with independent clients. Verify access, quotas and share boundaries *(planned)* |
-| P52 | PENDING | SMTP submission and relay integration, plus inbound mail through a configured gateway | Deliver through a test relay, receive through the gateway, verify TLS and authentication, and retry temporary failures *(planned)* |
-| P53 | PENDING | FTP and FTPS interoperability for existing file workflows | List, upload, download and resume with independent clients. Verify protected data connections, path confinement and explicit FTP opt-in *(planned)* |
-| P54 | PENDING | JSON-RPC 2.0 and bounded batch requests, A2A client and server, AG-UI over SSE and WebSocket, validated A2UI descriptions, OASF, UTCP and NLWeb | Independent A2A and AG-UI clients, protocol checks, remote allowlists and shared operation policy *(planned)* |
-| P55 | PENDING | AuthZEN policy decisions, OpenTelemetry OTLP export, CloudEvents envelopes and AsyncAPI export | Collector or official receiver proof, independent format validators and fail-closed decision checks *(planned)* |
-| P56 | PENDING | MQTT 5 over TLS, typed PostGIS support and tenant-scoped OGC API Features | 10,000 durable messages, worker recovery, tenant isolation and independent OGC client *(planned)* |
+| P51 | ACTIVE | File sharing and transfers over HTTPS and WebDAV, with SFTP and SMB interoperability | Upload, list, download and resume with independent clients. Verify access, quotas and share boundaries *(planned)* |
+| P52 | ACTIVE | SMTP submission and relay integration, plus inbound mail through a configured gateway | Deliver through a test relay, receive through the gateway, verify TLS and authentication, and retry temporary failures *(planned)* |
+| P53 | ACTIVE | FTP and FTPS interoperability for existing file workflows | List, upload, download and resume with independent clients. Verify protected data connections, path confinement and explicit FTP opt-in *(planned)* |
+| P54 | ACTIVE | JSON-RPC 2.0 and bounded batch requests, A2A client and server, AG-UI over SSE and WebSocket, validated A2UI descriptions, OASF, UTCP and NLWeb | Independent A2A and AG-UI clients, protocol checks, remote allowlists and shared operation policy *(planned)* |
+| P55 | ACTIVE | AuthZEN policy decisions, OpenTelemetry OTLP export, CloudEvents envelopes and AsyncAPI export | Collector or official receiver proof, independent format validators and fail-closed decision checks *(planned)* |
+| P56 | ACTIVE | MQTT 5 over TLS, typed PostGIS support and tenant-scoped OGC API Features | 10,000 durable messages, worker recovery, tenant isolation and independent OGC client *(planned)* |
 
 Later than P56. WebRTC audio, video and data channels, WebMCP, editor
 Agent Client Protocol, ANP and SLIM maturity review, UCP, Agentic
@@ -147,11 +147,11 @@ while the P47 gate runs; builds and tests run after it, one branch at a time.
 | P58 | ACTIVE | Fundamentals: `@before`/`@after` middleware, `@on_start`/`@on_stop` hooks, named rule sets, `vector explain` for one operation, `mcp=False` | Order, error and cancel tests, explain output checks *(planned)* |
 | P59 | ACTIVE | `Repo[T]` generic repository and `Storage` with the local provider and tenant prefixes | Real PostgreSQL, tenant isolation, path confinement, signed URL checks *(planned)* |
 | P60 | ACTIVE | Config: release rules per flavor, key rotation, `vector config explain` and `vector config check` | Release refuses unsafe settings, rotation keeps old secrets readable *(planned)* |
-| P61 | PENDING | S3, GCS and Azure storage providers | Test servers such as MinIO and emulators *(planned)* |
-| P62 | PENDING | Project shapes and add-ons: `--shape`, `vector add`, `vector remove`, `vector split` | *(planned)* |
-| P63 | PENDING | Background work: flows (sagas), outgoing webhooks, locks, schedule policies, batch, brokers | *(planned)* |
-| P64 | PENDING | AI: agent memory, MCP improvements, `@agent`, evals, sandbox | *(planned)* |
-| P65 | PENDING | SQLite, MySQL and MongoDB | *(planned)* |
+| P61 | ACTIVE | S3, GCS and Azure storage providers | Test servers such as MinIO and emulators *(planned)* |
+| P62 | ACTIVE | Project shapes and add-ons: `--shape`, `vector add`, `vector remove`, `vector split` | *(planned)* |
+| P63 | ACTIVE | Background work: flows (sagas), outgoing webhooks, locks, schedule policies, batch, brokers | *(planned)* |
+| P64 | ACTIVE | AI: agent memory, MCP improvements, `@agent`, evals, sandbox | *(planned)* |
+| P65 | ACTIVE | SQLite, MySQL and MongoDB | *(planned)* |
 | P66 | PENDING | Move measured hot paths to Rust | *(planned)* |
-| P67 | PENDING | Developer features: API versioning, accounts, flags, i18n, audit | *(planned)* |
-| P68 | PENDING | VS Code extension and Vector Studio | *(planned)* |
+| P67 | ACTIVE | Developer features: API versioning, accounts, flags, i18n, audit | *(planned)* |
+| P68 | ACTIVE | VS Code extension and Vector Studio | *(planned)* |
