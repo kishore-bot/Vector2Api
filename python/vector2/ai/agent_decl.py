@@ -112,9 +112,16 @@ class Agent:
         self.tools, self.approve = frozenset(tools), frozenset(approve)
         self.steps, self.tool_calls, self.tokens, self.deadline = steps, tool_calls, tokens, duration
 
-    async def run(self, *, invoke: Invoke, review: Review | None = None) -> Result:
-        """Plan and act until the planner gives a final answer or a budget stops the run."""
-        observations: list[dict] = []
+    async def run(self, *, invoke: Invoke, review: Review | None = None,
+                  context: Sequence[dict] = ()) -> Result:
+        """Plan and act until the planner gives a final answer or a budget stops the run.
+
+        `context` holds observations the app adds before the first turn, such as recalled memory
+        (`memory.recall_observation`). They are data, the same as tool results.
+        """
+        if len(context) > 16 or any(type(item) is not dict for item in context):
+            raise Invalid("Context must be up to 16 observation objects.")
+        observations: list[dict] = list(context)
         calls: list[tuple[str, dict]] = []
         async with budget.run(steps=self.steps, tools=self.tool_calls, tokens=self.tokens,
                               deadline=self.deadline):

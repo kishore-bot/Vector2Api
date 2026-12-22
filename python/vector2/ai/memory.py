@@ -9,15 +9,15 @@ Recalled text is quoted JSON data. It never grants tools, roles or tenants.
 import json
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
 from importlib.resources import files
-from typing import Protocol
+from typing import Any, Protocol
 from uuid import uuid4
 
-from vector2.ai.gateway import caller
+from vector2.ai.gateway import Message, caller
 from vector2.core.errors import Conflict, Invalid
 from vector2.data.db import Db
 
@@ -239,3 +239,49 @@ class Memory:
 
 def _note(row) -> Note:
     return Note(row["id"], row["content"], row["created_at"], row["expires_at"])
+
+
+MEMORY_REMEMBER = "memory.remember"
+MEMORY_RECALL = "memory.recall"
+
+
+async def recall_messages(memory: Memory, query: str, messages: Sequence[Message], *,
+                          limit: int = 5) -> tuple[Message, ...]:
+    """Put the closest notes ahead of a chat, as one system message of quoted JSON data.
+
+    Pass the result to `AI.chat`. The notes never grant tools, roles or tenants.
+    """
+    found = await memory.recall(query, limit=limit)
+    messages = tuple(messages)
+    if not found:
+        return messages
+    return (Message("system", quote([item.note for item in found])),) + messages
+
+
+async def recall_observation(memory: Memory, query: str, *, limit: int = 5) -> dict:
+    """The same notes as one agent observation, for `Agent.run(context=[...])`."""
+    found = await memory.recall(query, limit=limit)
+    return {"tool": MEMORY_RECALL, "untrusted_result_json": json.dumps(quote([item.note for item in found]))}
+
+
+def agent_memory(memory: Memory, fallback: Callable[[str, dict], Awaitable[Any]]):
+    """An `invoke` for `Agent.run` that serves the two memory tools and sends every other tool to `fallback`.
+
+    Declare `MEMORY_REMEMBER` in the agent's `tools` and in `approve` to need a human reviewer
+    before each note is stored. `fallback` is usually `Tools.call` bound to the request token.
+    """
+    async def invoke(tool: str, arguments: dict):
+        if tool == MEMORY_REMEMBER:
+            text = arguments.get("text")
+            if type(text) is not str:
+                raise Invalid("memory.remember needs a text argument")
+            return {"id": await memory.remember(text, ttl_days=arguments.get("ttl_days"))}
+        if tool == MEMORY_RECALL:
+            text = arguments.get("text")
+            if type(text) is not str:
+                raise Invalid("memory.recall needs a text argument")
+            found = await memory.recall(text, limit=arguments.get("limit", 5))
+            return [{"id": item.note.id, "text": item.note.text} for item in found]
+        return await fallback(tool, arguments)
+
+    return invoke
