@@ -90,6 +90,13 @@ impl Router {
         if let Some(methods) = self.exact.get(path) {
             return Some((methods, Vec::new()));
         }
+        // One trailing `/` is allowed here too: `/dav/` is the route `/dav`.
+        // Only a miss pays for this lookup.
+        if let Some(trimmed) = path.strip_suffix('/').filter(|rest| !rest.is_empty())
+            && let Some(methods) = self.exact.get(trimmed)
+        {
+            return Some((methods, Vec::new()));
+        }
         let segments: Vec<&str> = path.strip_prefix('/')?.split('/').collect();
         let mut values = Vec::new();
         let methods = walk(&self.tree, &segments, &mut values)?;
@@ -172,6 +179,18 @@ mod tests {
         assert_eq!(values, vec!["docs".into()]);
         assert!(router.find("/dav").is_none());
         assert!(router.find("/dav/").is_none());
+    }
+
+    #[test]
+    fn a_fixed_route_takes_one_trailing_slash() {
+        let router = router(&["/dav", "/dav/{path:*}"]);
+        let (methods, values) = router.find("/dav/").unwrap();
+        assert_eq!(methods.find(&Method::GET), Some(0));
+        assert!(values.is_empty());
+        let (methods, _) = router.find("/dav/a").unwrap();
+        assert_eq!(methods.find(&Method::GET), Some(1));
+        assert!(router.find("/dav//").is_none());
+        assert!(router.find("/").is_none());
     }
 
     #[test]
