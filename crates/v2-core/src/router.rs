@@ -73,7 +73,8 @@ impl Router {
         if catch_all {
             segments.pop();
             if !segments.is_empty() && !segments.iter().any(|segment| segment.starts_with('{')) {
-                self.folders.insert(format!("/{}", segments.join("/")).into());
+                self.folders
+                    .insert(format!("/{}", segments.join("/")).into());
             }
         }
         let mut node = &mut self.tree;
@@ -200,8 +201,8 @@ mod tests {
         assert!(router.find("/dav//").is_none());
         assert!(router.find("/").is_none());
         // A route without a `{name:*}` folder keeps `/x/` as another path.
-        let router = router(&["/orders"]);
-        assert!(router.find("/orders/").is_none());
+        let plain = router(&["/orders"]);
+        assert!(plain.find("/orders/").is_none());
     }
 
     #[test]
