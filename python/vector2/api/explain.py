@@ -286,7 +286,22 @@ def app_info(app: App) -> dict:
             "body": operation.body is not None,
         }
         operations.append(info)
-    return {"version": 1, "units": units, "operations": operations}
+    return {"version": 1, "units": units, "operations": operations, "error_codes": error_codes()}
+
+
+def error_codes() -> list[dict]:
+    """The framework's error codes: the code a client gets, its HTTP status and what it means."""
+    from vector2.core.errors import VectorError
+
+    found: dict[str, dict] = {}
+    pending = [VectorError]
+    while pending:
+        cls = pending.pop()
+        pending.extend(cls.__subclasses__())
+        if "code" in cls.__dict__ and cls.code not in found:
+            meaning = (cls.__doc__ or "").strip().split("\n")[0]
+            found[cls.code] = {"code": cls.code, "status": cls.status, "meaning": meaning}
+    return sorted(found.values(), key=lambda item: (item["status"], item["code"]))
 
 
 def render_operation(info: dict) -> str:

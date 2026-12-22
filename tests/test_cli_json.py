@@ -155,3 +155,61 @@ def test_explain_json_for_one_operation_has_a_version(folder, capsys):
     info = json.loads(capsys.readouterr().out)
     assert info["version"] == 1
     assert info["name"] == "Notes.echo"
+
+
+def test_explain_json_lists_the_framework_error_codes(folder, capsys):
+    write_app(folder, CLEAN)
+    assert main(["explain", "app.py", "--json"]) == 0
+    codes = {item["code"]: item for item in json.loads(capsys.readouterr().out)["error_codes"]}
+    assert codes["E_NOT_FOUND"]["status"] == 404
+    assert codes["E_VALIDATION"]["status"] == 400
+    assert codes["E_DEADLINE"]["status"] == 504
+    assert all(item["meaning"] for item in codes.values())
+
+
+def test_call_load_prints_count_errors_and_percentiles(folder, monkeypatch, capsys):
+    statuses = iter([200, 200, 500, 200])
+    monkeypatch.setattr(cli, "call", lambda app, name, values, **options: (next(statuses), "{}"))
+    monkeypatch.setattr(cli, "load_app", lambda path: None)
+    cert = folder / "dev.pem"
+    cert.write_text("", encoding="utf-8")
+    assert main(["call", "Notes.echo", "word=x", "--load", "4", "--json", "--ca", str(cert)]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["version"] == 1
+    assert report["operation"] == "Notes.echo"
+    load = report["load"]
+    assert load["count"] == 4
+    assert load["errors"] == 1
+    assert set(load) == {"count", "errors", "p50_ms", "p95_ms", "max_ms"}
+    assert 0 <= load["p50_ms"] <= load["p95_ms"] <= load["max_ms"]
+
+
+def test_call_load_needs_json(folder, monkeypatch):
+    monkeypatch.setattr(cli, "load_app", lambda path: None)
+    assert main(["call", "Notes.echo", "--load", "2", "--ca", "x.pem"]) == 1
+
+
+def test_summarize_durations_uses_nearest_rank():
+    from vector2.cli.call import summarize_durations
+
+    values = [float(n) for n in range(1, 21)]  # 1..20 ms
+    assert summarize_durations(values) == {"p50_ms": 10.0, "p95_ms": 19.0, "max_ms": 20.0}
+    assert summarize_durations([]) == {"p50_ms": 0.0, "p95_ms": 0.0, "max_ms": 0.0}
+
+
+def test_pulse_route_keeps_only_that_route(monkeypatch, capsys):
+    import vector2.runtime.pulse_store as store
+
+    records = [{"route": "/orders/{id}", "id": 1}, {"route": "/health", "id": 2}, {"route": "/orders/{id}", "id": 3}]
+    monkeypatch.setattr(store, "read_records", lambda folder, limit: records)
+    assert main(["pulse", "--route", "/orders/{id}"]) == 0
+    assert [item["id"] for item in json.loads(capsys.readouterr().out)] == [1, 3]
+
+
+def test_pulse_without_route_prints_every_record(monkeypatch, capsys):
+    import vector2.runtime.pulse_store as store
+
+    records = [{"route": "/health", "id": 2}]
+    monkeypatch.setattr(store, "read_records", lambda folder, limit: records)
+    assert main(["pulse", "--limit", "5"]) == 0
+    assert json.loads(capsys.readouterr().out) == records
