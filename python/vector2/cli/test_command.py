@@ -119,7 +119,7 @@ def _signals():
 
     previous = {}
     try:
-        for code in (signal.SIGTERM, signal.SIGHUP):
+        for code in (signal.SIGTERM, getattr(signal, "SIGHUP", signal.SIGTERM)):
             previous[code] = signal.signal(code, interrupted)
         yield
     finally:

@@ -33,7 +33,7 @@ def _commands() -> tuple[list[str], list[str]]:
             "with initdb and postgres."
         )
     prefix = []
-    if os.getuid() == 0:
+    if hasattr(os, "getuid") and os.getuid() == 0:
         unshare = shutil.which("unshare")
         if not unshare:
             raise CliError("E_TEST_DATABASE: Run as a regular Linux user or install unshare.")

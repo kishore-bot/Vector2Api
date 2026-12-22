@@ -10,9 +10,16 @@ from pathlib import Path
 from vector2.core.errors import CliError
 
 
+def venv_python(root: Path, platform: str = sys.platform) -> Path:
+    """The Python inside `root/.venv`: Scripts\\python.exe on Windows, bin/python elsewhere."""
+    if platform == "win32":
+        return root / ".venv" / "Scripts" / "python.exe"
+    return root / ".venv" / "bin" / "python"
+
+
 def make_venv(root: Path) -> Path:
     """Creates `root/.venv` and returns the path of its Python."""
-    python = root / ".venv" / "bin" / "python"
+    python = venv_python(root)
     _run([sys.executable, "-I", "-m", "venv", str(root / ".venv")])
     with tempfile.TemporaryDirectory() as folder:
         wheel = _pack(Path(folder))

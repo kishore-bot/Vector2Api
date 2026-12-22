@@ -4,17 +4,16 @@
 //! eventfd that the asyncio loop watches.
 
 use std::collections::VecDeque;
-use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use bytes::Bytes;
-use rustix::event::{EventfdFlags, eventfd};
 use tokio::sync::oneshot;
 use v2_core::{Call, Data, Error, Identity, RawRequest, Reply, Response, Value};
 
 use crate::pipe::{self, Pipe};
 use crate::pulse::Trace;
+use crate::wake::{Fd, Wake};
 
 /// One request for a Python handler.
 pub(crate) struct Job {
@@ -70,7 +69,7 @@ struct State {
 pub(crate) struct Inbox {
     state: Mutex<State>,
     capacity: usize,
-    event: OwnedFd,
+    event: Wake,
 }
 
 impl State {
@@ -84,12 +83,12 @@ impl Inbox {
         Ok(Arc::new(Self {
             state: Mutex::default(),
             capacity,
-            event: eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)?,
+            event: Wake::new()?,
         }))
     }
 
-    pub(crate) fn fd(&self) -> RawFd {
-        self.event.as_raw_fd()
+    pub(crate) fn fd(&self) -> Fd {
+        self.event.fd()
     }
 
     /// Requests waiting to reach Python, excluding control messages.
@@ -109,7 +108,7 @@ impl Inbox {
 
     fn signal(&self) {
         // Fails only when the counter is full, and then a signal is pending.
-        let _ = rustix::io::write(&self.event, &1u64.to_ne_bytes());
+        self.event.signal();
     }
 
     /// Adds a message. Only the first one after an empty queue costs a signal.
@@ -188,8 +187,7 @@ impl Inbox {
     /// Takes up to `max` messages. Signals again when some are left, so other
     /// asyncio work gets a turn in between.
     pub(crate) fn take(&self, max: usize) -> Vec<Message> {
-        let mut counter = [0; 8];
-        let _ = rustix::io::read(&self.event, &mut counter);
+        self.event.clear();
         let mut state = self.lock();
         let first = state.essential.len().min(max);
         let mut messages: Vec<_> = state.essential.drain(..first).map(Message::Call).collect();

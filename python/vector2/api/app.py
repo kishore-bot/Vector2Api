@@ -464,7 +464,10 @@ class App:
                     seat.ready()
                 else:
                     for sig in (signal.SIGTERM, signal.SIGINT):
-                        loop.add_signal_handler(sig, server.stop)
+                        try:
+                            loop.add_signal_handler(sig, server.stop)
+                        except NotImplementedError:  # Windows loops cannot watch signals
+                            pass
                     print(f"listening on https://{_address(host, server.port)}", flush=True)
                     if server.webtransport_port is not None:
                         print(f"WebTransport on {_address(host, server.webtransport_port)}", flush=True)

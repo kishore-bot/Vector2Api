@@ -1,0 +1,57 @@
+name: wheels
+
+# Builds wheels only. Nothing is published here: no upload to PyPI, no release.
+on:
+  workflow_dispatch:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  wheels:
+    name: wheel ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-latest
+          - name: linux-aarch64
+            os: ubuntu-24.04-arm
+          - name: windows-x86_64
+            os: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.15"
+
+      - name: Build wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          command: build
+          args: --release --out dist
+          manylinux: ${{ startsWith(matrix.os, 'ubuntu') && 'auto' || '' }}
+          maturin-version: "1.16.0"
+
+      - name: Smoke test (import the native module from the wheel)
+        shell: bash
+        run: |
+          python -m venv "$RUNNER_TEMP/smoke"
+          if [ -x "$RUNNER_TEMP/smoke/Scripts/python.exe" ]; then
+            py="$RUNNER_TEMP/smoke/Scripts/python.exe"
+          else
+            py="$RUNNER_TEMP/smoke/bin/python"
+          fi
+          "$py" -m pip install --quiet dist/*.whl
+          cd "$RUNNER_TEMP"
+          "$py" -c "import vector2, vector2._native; print('ok', vector2.__file__)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-${{ matrix.name }}
+          path: dist/*.whl
+          if-no-files-found: error

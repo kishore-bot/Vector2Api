@@ -6,18 +6,17 @@
 //! become Python objects.
 
 use std::collections::HashMap;
-use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use crate::wake::Wake;
 use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple, PyType};
-use rustix::event::{EventfdFlags, eventfd};
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 use tokio::task::AbortHandle;
@@ -94,7 +93,7 @@ impl SettingsSpec {
 /// Answers on their way to the asyncio thread.
 struct Done {
     queue: Mutex<Vec<(u64, Result<Rows, Error>)>>,
-    event: OwnedFd,
+    event: Wake,
 }
 
 impl Done {
@@ -105,12 +104,12 @@ impl Done {
         drop(queue);
         if first {
             // Fails only when the counter is full, and then a signal is pending.
-            let _ = rustix::io::write(&self.event, &1u64.to_ne_bytes());
+            self.event.signal();
         }
     }
 
     fn take(&self) -> Vec<(u64, Result<Rows, Error>)> {
-        let _ = rustix::io::read(&self.event, &mut [0; 8]);
+        self.event.clear();
         std::mem::take(&mut lock(&self.queue))
     }
 }
@@ -205,8 +204,7 @@ impl Database {
             thread: Mutex::new(Some(Thread { handle, stop })),
             done: Arc::new(Done {
                 queue: Mutex::default(),
-                event: eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)
-                    .map_err(std::io::Error::from)?,
+                event: Wake::new()?,
             }),
             waiting: Mutex::default(),
             transactions: Arc::default(),
@@ -250,7 +248,7 @@ impl Database {
 
     /// File descriptor that becomes readable when `drain` has work.
     fn fileno(&self) -> i32 {
-        self.done.event.as_raw_fd()
+        self.done.event.fd()
     }
 
     /// Starts a statement. `future` gets `(rows, changed)`. Without a reader
