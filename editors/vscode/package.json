@@ -1,0 +1,214 @@
+{
+  "name": "vector2api-vscode",
+  "displayName": "Vector2API",
+  "description": "Run, debug, explore and call Vector2API apps from VS Code. Includes Vector Studio, our own API screen.",
+  "version": "0.1.0",
+  "publisher": "vector2api-local",
+  "private": true,
+  "engines": {
+    "vscode": "^1.150.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Testing",
+    "Other"
+  ],
+  "keywords": [
+    "vector2api",
+    "api",
+    "http3",
+    "debugging"
+  ],
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "workspaceContains:vector.toml"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "vector2api",
+          "title": "Vector2API",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "vector2api": [
+        {
+          "id": "vector2api.operations",
+          "name": "Operations",
+          "when": "vector2api.isProject"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "vector2api.openStudio",
+        "title": "Vector2API: Open Vector Studio",
+        "category": "Vector2API"
+      },
+      {
+        "command": "vector2api.run",
+        "title": "Vector2API: Run app (vector dev)",
+        "category": "Vector2API"
+      },
+      {
+        "command": "vector2api.debug",
+        "title": "Vector2API: Debug app (add launch config and start)",
+        "category": "Vector2API"
+      },
+      {
+        "command": "vector2api.check",
+        "title": "Vector2API: Check project for problems",
+        "category": "Vector2API"
+      },
+      {
+        "command": "vector2api.refresh",
+        "title": "Vector2API: Reload operations",
+        "category": "Vector2API",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "vector2api.goToOperation",
+        "title": "Vector2API: Go to code",
+        "category": "Vector2API"
+      },
+      {
+        "command": "vector2api.callOperation",
+        "title": "Call in Vector Studio",
+        "category": "Vector2API",
+        "icon": "$(play)"
+      },
+      {
+        "command": "vector2api.copyCurl",
+        "title": "Copy as curl",
+        "category": "Vector2API",
+        "icon": "$(copy)"
+      },
+      {
+        "command": "vector2api.generateUnit",
+        "title": "Vector2API: New unit (vector g unit)",
+        "category": "Vector2API"
+      },
+      {
+        "command": "vector2api.secrets",
+        "title": "Vector2API: Secrets (names and set only)",
+        "category": "Vector2API"
+      },
+      {
+        "command": "vector2api.setToken",
+        "title": "Vector2API: Store a token for a Studio identity",
+        "category": "Vector2API"
+      },
+      {
+        "command": "vector2api.export",
+        "title": "Vector2API: Export the API (OpenAPI, Postman, Bruno)",
+        "category": "Vector2API"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "vector2api.refresh",
+          "when": "view == vector2api.operations",
+          "group": "navigation"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "vector2api.callOperation",
+          "when": "view == vector2api.operations && viewItem == operation",
+          "group": "inline"
+        },
+        {
+          "command": "vector2api.copyCurl",
+          "when": "view == vector2api.operations && viewItem == operation",
+          "group": "inline"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "vector2api.callOperation",
+          "when": "false"
+        },
+        {
+          "command": "vector2api.copyCurl",
+          "when": "false"
+        },
+        {
+          "command": "vector2api.goToOperation",
+          "when": "false"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Vector2API",
+      "properties": {
+        "vector2api.cliPath": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Path to the `vector` command. Empty means: `.venv` of the project first, then `vector` on the PATH. The extension never installs anything."
+        },
+        "vector2api.studio.url": {
+          "type": "string",
+          "default": "https://localhost:8443",
+          "description": "Base URL of the running app that Vector Studio calls over HTTP/3."
+        },
+        "vector2api.studio.caFile": {
+          "type": "string",
+          "default": "",
+          "description": "Optional PEM certificate to trust for the app. Empty uses the dev certificate of the project."
+        },
+        "vector2api.studio.identities": {
+          "type": "array",
+          "default": [],
+          "description": "Users to choose from in Vector Studio's \"Call as\". Store each token with the command \"Store a token for a Studio identity\". Tokens are never written to settings or shown.",
+          "items": {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "tenant": {
+                "type": "string"
+              },
+              "role": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "vector2api.checkOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run `vector check --json` after each save of a Python file in the project."
+        },
+        "vector2api.requestTimeoutSeconds": {
+          "type": "number",
+          "default": 10,
+          "minimum": 1,
+          "maximum": 120,
+          "description": "Seconds to wait for one call from Vector Studio."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "test:unit": "tsc -p ./ && mocha --ui tdd out/test/suite/core.test.js",
+    "test:vscode": "tsc -p ./ && node ./out/test/runTest.js"
+  },
+  "devDependencies": {
+    "@types/mocha": "^10.0.10",
+    "@types/node": "^26.6.12",
+    "@types/vscode": "^1.150.0",
+    "@vscode/test-electron": "^4.0.0",
+    "mocha": "^12.0.3",
+    "typescript": "^7.1.2"
+  }
+}

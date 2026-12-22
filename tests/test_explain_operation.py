@@ -95,9 +95,12 @@ def test_unknown_operation_is_a_clear_error(shop, capsys):
     assert "Shop.recent" in err
 
 
-def test_json_without_an_operation_is_refused(shop, capsys):
-    assert main(["explain", shop, "--json"]) == 1
-    assert "--json shows one operation" in capsys.readouterr().err
+def test_json_without_an_operation_prints_the_whole_app(shop, capsys):
+    assert main(["explain", shop, "--json"]) == 0
+    info = json.loads(capsys.readouterr().out)
+    assert info["version"] == 1
+    assert "Shop" in [unit["name"] for unit in info["units"]]
+    assert "Shop.place" in [operation["name"] for operation in info["operations"]]
 
 
 def test_whole_app_explain_still_prints_the_app(shop, capsys):
