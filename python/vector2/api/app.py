@@ -252,11 +252,19 @@ class App:
 
                 contract = grpc_contracts(self)
                 protocols = (contract.descriptor, contract.methods)
+            graphql = None
+            if network.graphql:
+                from vector2.api.graphql import graphql_contracts
+
+                if any(operation.path == "/graphql" for operation in self._operations):
+                    raise StartupError("Choose another path for operations at /graphql.")
+                graphql = graphql_contracts(self, introspection=network.graphql_introspection)
             port, webtransport_port = native.start(
                 loop, _address(host, port), cert, key, place,
                 websocket_origins=network.websocket_origins, webtransport_port=network.webtransport_port,
                 http_tcp=network.http_tcp,
                 grpc=protocols,
+                graphql=graphql,
             )
             cache_stats = None
             if pulse is not None and (self._graph.cache is not None or self._graph._db_query_cache() is not None):

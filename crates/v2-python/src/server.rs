@@ -25,8 +25,8 @@ use v2_core::{
     Response, Route, StaticTokens, TenantLimits, Tenants, Value, valid_permission,
 };
 use v2_transport::{
-    GrpcMethodSpec, GrpcPlan, Http3, Limits, Listen, Running, Seat, Sessions, Stats, TcpOptions,
-    TcpServer, Tls, Transport, WebTransport,
+    GraphqlPlan, GrpcMethodSpec, GrpcPlan, Http3, Limits, Listen, Running, Seat, Sessions, Stats,
+    TcpOptions, TcpServer, Tls, Transport, WebTransport,
 };
 
 use crate::database::Database;
@@ -458,7 +458,7 @@ impl Server {
     }
 
     /// Opens the port and returns its number. `event_loop` runs the handlers.
-    #[pyo3(signature = (event_loop, addr, cert, key, seat, *, websocket_origins=None, webtransport_port=None, http_tcp=false, grpc=None))]
+    #[pyo3(signature = (event_loop, addr, cert, key, seat, *, websocket_origins=None, webtransport_port=None, http_tcp=false, grpc=None, graphql=None))]
     #[allow(clippy::too_many_arguments)] // Python bridge.
     fn start(
         &self,
@@ -472,11 +472,13 @@ impl Server {
         webtransport_port: Option<u16>,
         http_tcp: bool,
         grpc: Option<(PyBackedBytes, Vec<GrpcOperationSpec>)>,
+        graphql: Option<Bound<'_, PyAny>>,
     ) -> PyResult<(u16, Option<u16>)> {
         self.check_owner()?;
-        if grpc.is_some() && !http_tcp {
-            return Err(PyValueError::new_err("gRPC needs HTTP/2 over TCP"));
+        if (grpc.is_some() || graphql.is_some()) && !http_tcp {
+            return Err(PyValueError::new_err("gRPC and GraphQL need HTTP over TCP"));
         }
+        let graphql = graphql.as_ref().map(crate::graphql::new).transpose()?;
         let grpc = grpc
             .map(|(descriptor, methods)| {
                 GrpcPlan::new(
@@ -542,6 +544,7 @@ impl Server {
                         webtransport_port,
                         http_tcp,
                         grpc,
+                        graphql,
                     },
                 )
             })?;
@@ -1129,6 +1132,7 @@ struct Upgrades {
     webtransport_port: Option<u16>,
     http_tcp: bool,
     grpc: Option<GrpcPlan>,
+    graphql: Option<GraphqlPlan>,
 }
 
 type NetStarted = mpsc::Sender<std::io::Result<(u16, Option<u16>, StatsReader)>>;
@@ -1178,6 +1182,7 @@ fn net_thread(
                         http: upgrades.http_tcp,
                         websocket_origins: upgrades.websocket_origins,
                         grpc: upgrades.grpc,
+                        graphql: upgrades.graphql,
                     },
                 )
                 .await

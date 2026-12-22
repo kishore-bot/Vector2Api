@@ -86,10 +86,16 @@ class ServerSettings:
     webtransport_port: Annotated[int, Range(0, 65535)] | None = None
     http_tcp: bool = False
     grpc: bool = False
+    graphql: bool = False
+    graphql_introspection: bool = False
 
     def __post_init__(self):
         if self.grpc and not self.http_tcp:
             raise StartupError("Set [server].http_tcp to true to enable gRPC.")
+        if self.graphql and not self.http_tcp:
+            raise StartupError("Set [server].http_tcp to true to enable GraphQL.")
+        if self.graphql_introspection and not self.graphql:
+            raise StartupError("Set [server].graphql to true to enable GraphQL introspection.")
         if self.websocket_origins is None:
             return
         from urllib.parse import urlsplit

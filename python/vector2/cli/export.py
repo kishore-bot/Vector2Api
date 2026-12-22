@@ -27,6 +27,10 @@ def write_export(app, kind: str, destination: Path) -> list[Path]:
         from vector2.api.grpc import grpc_contracts
 
         files = {destination: grpc_contracts(app).proto.encode("utf-8")}
+    elif kind == "graphql":
+        from vector2.api.graphql import graphql_contracts
+
+        files = {destination: graphql_contracts(app).sdl.encode("utf-8")}
     else:
         from vector2.api.openapi import openapi
 

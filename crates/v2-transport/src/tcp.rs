@@ -28,6 +28,7 @@ use tokio::time::{MissedTickBehavior, Sleep, interval, sleep, timeout};
 use tokio_rustls::{TlsAcceptor, server::TlsStream};
 use v2_core::Service;
 
+use crate::GraphqlPlan;
 use crate::grpc::GrpcPlan;
 use crate::h1_head::{read_head, rejection_bytes};
 use crate::session::{SessionRoute, Sessions};
@@ -55,6 +56,7 @@ pub struct TcpOptions {
     pub http: bool,
     pub websocket_origins: Option<Vec<String>>,
     pub grpc: Option<GrpcPlan>,
+    pub graphql: Option<GraphqlPlan>,
 }
 
 impl TcpServer {
@@ -75,7 +77,9 @@ impl TcpServer {
         alpn.push(b"http/1.1".to_vec());
         let tls = TlsAcceptor::from(Arc::new(tls.into_rustls(alpn)?));
         let requests = options.http.then(|| {
-            TcpRequests::new(service.clone(), limits.clone(), addr.port()).with_grpc(options.grpc)
+            TcpRequests::new(service.clone(), limits.clone(), addr.port())
+                .with_grpc(options.grpc)
+                .with_graphql(options.graphql)
         });
         let state = Arc::new(State {
             tls,

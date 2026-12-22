@@ -168,6 +168,36 @@ validation and default behavior. The HTTP/2 service uses the existing
 bearer permission and tenant checks, and `grpc-timeout` can shorten
 the operation deadline. Reflection is disabled in every flavor.
 
+## GraphQL (P42)
+
+Install the `graphql` extra and enable the GraphQL endpoint on the TLS
+TCP listener.
+
+```toml
+[server]
+http_tcp = true
+graphql = true
+```
+
+Export the schema with `vector export graphql app.py`. Send a JSON
+document with `query` and optional `variables` to `POST /graphql`.
+Operation fields use `Unit_method` names and the same bearer token as
+HTTP/3. Path and query arguments use `path_` and `query_` prefixes.
+
+```graphql
+query {
+  Products_price(query_product_id: "7") {
+    amount
+  }
+}
+```
+
+GraphQL `Int64` values can be sent as decimal text and return as
+decimal text. A command's input is its `body` argument. Each field
+checks its own permissions. Validation happens before the first
+operation runs. Errors contain codes. Introspection is disabled
+unless `graphql_introspection = true` is configured.
+
 ## Background jobs (P35)
 
 ```python

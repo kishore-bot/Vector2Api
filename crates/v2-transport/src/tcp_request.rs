@@ -21,6 +21,7 @@ use v2_core::limits::Permit;
 use v2_core::pulse::{Outcome, Pulse, Request as PulseRequest, Span, SpanKind};
 use v2_core::{BodyRule, Error, Head, Parts, Reply, Response as AppResponse, Service};
 
+use crate::graph_http::{self, GraphqlFailure, GraphqlPlan, GraphqlResult};
 use crate::grpc::{self, GrpcMethod, GrpcPlan, GrpcStatus};
 use crate::session::{Seat, Sessions};
 use crate::{Limits, Stats};
@@ -43,6 +44,7 @@ pub(crate) struct TcpRequests {
     events: Arc<OnceLock<Arc<Sessions>>>,
     authenticated: Arc<Sessions>,
     grpc: Option<Arc<GrpcPlan>>,
+    graphql: Option<Arc<GraphqlPlan>>,
 }
 
 impl TcpRequests {
@@ -61,11 +63,17 @@ impl TcpRequests {
                 (inflight / 8).max(1),
             )),
             grpc: None,
+            graphql: None,
         }
     }
 
     pub(crate) fn with_grpc(mut self, grpc: Option<GrpcPlan>) -> Self {
         self.grpc = grpc.map(Arc::new);
+        self
+    }
+
+    pub(crate) fn with_graphql(mut self, graphql: Option<GraphqlPlan>) -> Self {
+        self.graphql = graphql.map(Arc::new);
         self
     }
 
@@ -86,6 +94,11 @@ impl TcpRequests {
     }
 
     pub(crate) async fn respond(&self, req: Request<Incoming>) -> Response<TcpBody> {
+        if let Some(plan) = &self.graphql
+            && req.uri().path() == "/graphql"
+        {
+            return self.respond_graphql(req, plan).await;
+        }
         if req.version() == Version::HTTP_2
             && let Some(plan) = &self.grpc
             && grpc::is_grpc(req.headers())
@@ -116,6 +129,133 @@ impl TcpRequests {
         };
         let close = head.version != Version::HTTP_2 && !incoming.is_end_stream();
         self.response(response, finish, head.method == Method::HEAD, close)
+    }
+
+    async fn respond_graphql(
+        &self,
+        request: Request<Incoming>,
+        plan: &GraphqlPlan,
+    ) -> Response<TcpBody> {
+        let deadline = Instant::now() + self.limits.request_deadline;
+        let max = self.limits.max_body_bytes;
+        let (head, mut input) = request.into_parts();
+        let mut outer = Finish::new(
+            self.counters.clone(),
+            self.service.pulse().map(Pulse::start),
+        );
+        let result = async {
+            if !outer.enter(self.limits.max_inflight) {
+                outer.shed = true;
+                return Err(GraphqlFailure::Overload);
+            }
+            if head.method != Method::POST
+                || head.uri.query().is_some()
+                || !graph_http::is_json(&head.headers)
+            {
+                return Err(GraphqlFailure::Validation);
+            }
+            if !header_size_fits(&head, self.limits.max_header_bytes) {
+                return Err(GraphqlFailure::TooLarge);
+            }
+            let data = timeout_at(deadline, graph_http::read_document(&mut input, max))
+                .await
+                .map_err(|_| GraphqlFailure::Deadline)??;
+            let prepared = plan.prepare(data, deadline, max).await?;
+            let mut targets = Vec::with_capacity(prepared.calls.len());
+            for call in &prepared.calls {
+                let (method, uri) = plan.target(
+                    call.index,
+                    &call.values,
+                    self.limits.max_header_bytes as usize,
+                )?;
+                let mut target = http::Request::new(());
+                *target.method_mut() = method;
+                *target.uri_mut() = uri;
+                *target.version_mut() = head.version;
+                if let Some(value) = head.headers.get(http::header::HOST) {
+                    target
+                        .headers_mut()
+                        .insert(http::header::HOST, value.clone());
+                }
+                for field in ["authorization", "idempotency-key"] {
+                    for value in head.headers.get_all(field) {
+                        target.headers_mut().append(field, value.clone());
+                    }
+                }
+                target
+                    .headers_mut()
+                    .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+                let (target, ()) = target.into_parts();
+                if !header_size_fits(&target, self.limits.max_header_bytes) {
+                    return Err(GraphqlFailure::TooLarge);
+                }
+                targets.push(target);
+            }
+            outer.entered = false;
+            self.counters.in_flight.fetch_sub(1, Relaxed);
+            let mut replies = Vec::with_capacity(targets.len());
+            let mut result_bytes = 0usize;
+            for (target, input) in targets.into_iter().zip(prepared.calls) {
+                if Instant::now() >= deadline {
+                    return Err(GraphqlFailure::Deadline);
+                }
+                let mut finish = Finish::new(
+                    self.counters.clone(),
+                    self.service.pulse().map(Pulse::start),
+                );
+                let response = if !finish.enter(self.limits.max_inflight) {
+                    finish.shed = true;
+                    Error::Busy.into()
+                } else {
+                    match self.admit(&target, &mut finish) {
+                        Ok(call) => self.execute(call, input.body, deadline, &mut finish).await,
+                        Err(refusal) => refusal,
+                    }
+                };
+                finish.status = Some(response.status);
+                finish.handled();
+                let result = if response.status.is_success() && response.parts.is_none() {
+                    result_bytes = result_bytes.saturating_add(response.body.len());
+                    if result_bytes > max {
+                        return Err(GraphqlFailure::TooLarge);
+                    }
+                    GraphqlResult {
+                        code: None,
+                        response: response.body,
+                    }
+                } else {
+                    GraphqlResult {
+                        code: Some(field_error_code(response.status).into()),
+                        response: Bytes::new(),
+                    }
+                };
+                replies.push(result);
+            }
+            plan.finish(prepared.finish, replies, deadline, max).await
+        }
+        .await;
+        outer.result = Some(match result {
+            Err(GraphqlFailure::Overload) => Outcome::Overload,
+            Err(GraphqlFailure::Deadline) => Outcome::Deadline,
+            Err(_) => Outcome::Error,
+            Ok(_) => Outcome::Completed,
+        });
+        let response = match result {
+            Ok(json) => AppResponse::empty(StatusCode::OK).body(json),
+            Err(error) => {
+                let code = error.code();
+                AppResponse::empty(error.status()).body(format!(
+                    r#"{{"errors":[{{"message":"{code}","extensions":{{"code":"{code}"}}}}]}}"#
+                ))
+            }
+        }
+        .header(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        self.response(
+            response,
+            outer,
+            false,
+            head.version != Version::HTTP_2 && !input.is_end_stream(),
+        )
     }
 
     async fn respond_grpc(&self, request: Request<Incoming>, plan: &GrpcPlan) -> Response<TcpBody> {
@@ -739,6 +879,21 @@ impl Stream {
             }
             Ok(Poll::Pending) => Poll::Pending,
         }
+    }
+}
+
+fn field_error_code(status: StatusCode) -> &'static str {
+    match status {
+        StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY => "E_VALIDATION",
+        StatusCode::UNAUTHORIZED => "E_UNAUTHORIZED",
+        StatusCode::FORBIDDEN => "E_FORBIDDEN",
+        StatusCode::NOT_FOUND => "E_NOT_FOUND",
+        StatusCode::CONFLICT => "E_CONFLICT",
+        StatusCode::PAYLOAD_TOO_LARGE => "E_TOO_LARGE",
+        StatusCode::TOO_MANY_REQUESTS => "E_RATE_LIMIT",
+        StatusCode::GATEWAY_TIMEOUT => "E_DEADLINE",
+        StatusCode::SERVICE_UNAVAILABLE => "E_OVERLOAD",
+        _ => "E_INTERNAL",
     }
 }
 

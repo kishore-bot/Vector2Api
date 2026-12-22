@@ -3,10 +3,12 @@
 //! Every queue and count has a limit, and every wait has a deadline.
 
 mod client;
+mod graph_http;
 mod group;
 mod grpc;
 mod h1_head;
 mod http3;
+mod operation_uri;
 mod quic;
 mod session;
 mod tcp;
@@ -26,6 +28,10 @@ use tokio::task::JoinHandle;
 use v2_core::Service;
 
 pub use client::call;
+pub use graph_http::{
+    GraphqlCall, GraphqlFailure, GraphqlFieldSpec, GraphqlPlan, GraphqlPlanner, GraphqlPrepared,
+    GraphqlResult,
+};
 pub use group::{MAX_SEATS, Seat, open_group};
 pub use grpc::{GrpcMethodSpec, GrpcPlan};
 pub use http3::{Http3, Listen};

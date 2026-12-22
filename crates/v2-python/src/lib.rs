@@ -5,6 +5,7 @@ mod client;
 mod dashboard;
 mod database;
 mod encode;
+mod graphql;
 mod inbox;
 mod jwt;
 mod kernels;
