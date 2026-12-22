@@ -5,7 +5,7 @@ Follow the row order. P41 comes before P40 because gRPC uses HTTP/2.
 P49 and P50 come before P44. P51 through P53 come after P48.
 Commands marked *(planned)* do not exist yet and may change when the phase is designed. All commands run in WSL Arch Linux.
 
-**Next action:** Repeat Linux wheel and release gate proof for the expanded P49 and P50, then complete the P46 soak.
+**Next action:** Recheck the release gate against the expanded Linux wheel, then complete the P46 soak.
 
 ## Stage 0: Reset
 
