@@ -187,6 +187,8 @@ class Guard:
             report["native_extensions"] = extensions
         if project.get("agent_streams"):
             report["agent_streams"] = True
+        if retrieval := project.get("retrieval"):
+            report["retrieval"] = retrieval
         return report
 
 

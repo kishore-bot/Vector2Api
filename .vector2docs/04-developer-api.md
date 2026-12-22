@@ -279,6 +279,62 @@ permission. The audit records decisions and outcomes. Choose up to 32
 tools. Each call uses a trusted loopback HTTPS origin and a 64 KiB
 request and result limit.
 
+## Document retrieval (P50)
+
+Use a `Rag` provider for tenant-scoped document storage and search.
+The embedder implements one async method. This example uses two
+coordinates and fixed text to illustrate the API.
+
+```python
+from collections.abc import Sequence
+
+from vector2 import App, Db, command, query, unit
+from vector2.rag import Passage, Rag
+
+class DemoEmbedder:
+    async def embed(self, texts: Sequence[str]) -> Sequence[Sequence[float]]:
+        return [[1.0, 0.0] if "apple" in text else [0.0, 1.0] for text in texts]
+
+def retrieval(db: Db) -> Rag:
+    return Rag(db, DemoEmbedder(), dimensions=2)
+
+@unit
+class Knowledge:
+    rag: Rag
+
+    @command(allow="knowledge:write")
+    async def put(self, document: str, chunks: list[str]) -> None:
+        await self.rag.put(document, chunks)
+
+    @query(allow="knowledge:read")
+    async def search(self, text: str) -> list[Passage]:
+        return await self.rag.search(text, top_k=5)
+
+app = App(Knowledge, provide=[retrieval])
+```
+
+Configure a PostgreSQL primary and caller authentication in the app.
+Install pgvector for the server, then export and review the bundled
+migration before applying it with your deployment role. `rag-deploy`
+stands for a locally configured libpq service.
+
+```sh
+vector rag schema > reviewed-rag.sql
+PGSERVICE=rag-deploy psql -X -v ON_ERROR_STOP=1 -f reviewed-rag.sql
+```
+
+Run the app with a role without superuser or `BYPASSRLS` privileges.
+Grant it `USAGE` on `vector2_rag` and the table privileges it needs
+for reads and writes. `put` replaces all chunks for that
+document in one transaction. A passage returns its document ID, a
+zero-based chunk index, text and cosine distance. Every RAG operation
+requires a verified caller. PostgreSQL row policies also restrict SQL
+to the tenant of the current RAG transaction. `unscoped()` leaves both
+filters active.
+Exact searches use at most 100 results. A document can contain 128
+chunks and 1 MiB of text, with up to 16 KiB per chunk. Vectors must have
+the configured size from 1 to 2,000 dimensions.
+
 ## Background jobs (P35)
 
 ```python

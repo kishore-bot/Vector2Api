@@ -433,6 +433,7 @@ def inspect_project(root: Path, *, include_routes: bool = False) -> dict:
     files = _ProjectFiles(root)
     native_extensions = False
     agents = False
+    retrieval = False
     for path, data in files:
         try:
             _, tree = files.source(data)
@@ -443,6 +444,10 @@ def inspect_project(root: Path, *, include_routes: bool = False) -> dict:
             )
             agents |= any(
                 isinstance(node, ast.Call) and security._resolve(node.func, aliases) == "vector2.agent_flow"
+                for node in ast.walk(tree)
+            )
+            retrieval |= any(
+                isinstance(node, ast.Call) and security._resolve(node.func, aliases) == "vector2.rag.Rag"
                 for node in ast.walk(tree)
             )
             for node in tree.body:
@@ -476,6 +481,8 @@ def inspect_project(root: Path, *, include_routes: bool = False) -> dict:
         project["native_extensions"] = {"mode": "trusted", "abi": "1.0"}
     if agents:
         project["agent_streams"] = True
+    if retrieval:
+        project["retrieval"] = {"backend": "pgvector", "tenant_scoped": True}
     transports = config_summary(root).get("transports", [])
     if any(op["kind"] == "stream" for unit in units for op in unit["operations"]):
         transports.append("SSE")

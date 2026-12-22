@@ -29,6 +29,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="vector")
     subparsers = parser.add_subparsers(dest="command", required=True)
     database.register(subparsers)
+    rag = subparsers.add_parser("rag", help="Review the tenant-scoped retrieval migration")
+    rag.add_argument("action", choices=("schema",), help="Print the versioned PostgreSQL setup SQL")
     from vector2.cli.jobs import register as register_jobs
     register_jobs(subparsers)
     from vector2.cli.test_command import register as register_tests
@@ -382,6 +384,13 @@ def _jobs(args: argparse.Namespace) -> int:
     return command(args)
 
 
+def _rag(args: argparse.Namespace) -> int:
+    from vector2.rag import schema_sql
+
+    print(schema_sql(), end="")
+    return 0
+
+
 _COMMANDS = {
     "test": _test,
     "dashboard": _dashboard,
@@ -393,6 +402,7 @@ _COMMANDS = {
     "mcp": _mcp,
     "audit": _audit,
     "db": database.command,
+    "rag": _rag,
     "jobs": _jobs,
     "new": _new,
     "g": _generate,
