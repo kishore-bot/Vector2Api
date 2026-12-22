@@ -8,12 +8,14 @@
 
 use std::io;
 use std::net::{SocketAddr, UdpSocket};
+#[cfg(target_os = "linux")]
 use std::os::fd::AsRawFd;
 use std::time::Duration;
 
 use quinn::{ConnectionId, ConnectionIdGenerator};
 use quinn_proto::InvalidCid;
 use ring::rand::{SecureRandom, SystemRandom};
+#[cfg(unix)]
 use socket2::SockRef;
 
 use crate::http3::bind;
@@ -50,15 +52,26 @@ pub fn open_group(addr: SocketAddr, count: usize) -> io::Result<Vec<UdpSocket>> 
             format!("a group has 1 to {MAX_SEATS} processes, not {count}"),
         ));
     }
+    // The kernel routes packets to the sockets of a group only on Linux (the
+    // BPF filter below). Elsewhere a group of one is the only thing we can do.
+    #[cfg(not(target_os = "linux"))]
+    if count > 1 {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "several processes on one UDP port need Linux",
+        ));
+    }
     // The first one takes the port alone. So a second server on the same port
     // is refused, and does not silently take a part of the clients.
     let first = bind(addr, false)?;
     let addr = first.local_addr()?;
+    #[cfg(unix)]
     SockRef::from(&first).set_reuse_port(true)?;
     let mut group = vec![first];
     for _ in 1..count {
         group.push(bind(addr, true)?);
     }
+    #[cfg(target_os = "linux")]
     if count > 1 {
         route_by_connection_id(&group[0], count)?;
     }
@@ -66,6 +79,7 @@ pub fn open_group(addr: SocketAddr, count: usize) -> io::Result<Vec<UdpSocket>> 
 }
 
 /// Tells the kernel how to choose among the sockets of the group.
+#[cfg(target_os = "linux")]
 fn route_by_connection_id(socket: &UdpSocket, count: usize) -> io::Result<()> {
     // Classic BPF. The program sees the UDP payload and returns a seat.
     const LOAD_BYTE: u16 = (libc::BPF_LD | libc::BPF_B | libc::BPF_ABS) as u16;
@@ -179,9 +193,12 @@ mod tests {
             assert!(open_group(addr, count).is_err());
         }
         // Neither a second group nor a single server may join.
-        let group = open_group(addr, 2).unwrap();
-        let taken = group[0].local_addr().unwrap();
-        assert!(open_group(taken, 2).is_err());
-        assert!(bind(taken, false).is_err());
+        #[cfg(target_os = "linux")]
+        {
+            let group = open_group(addr, 2).unwrap();
+            let taken = group[0].local_addr().unwrap();
+            assert!(open_group(taken, 2).is_err());
+            assert!(bind(taken, false).is_err());
+        }
     }
 }

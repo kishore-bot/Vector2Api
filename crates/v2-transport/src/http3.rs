@@ -120,7 +120,15 @@ pub(crate) fn bind(addr: SocketAddr, shared: bool) -> io::Result<UdpSocket> {
     // Larger buffers absorb bursts. Linux lowers the value to its own limit.
     socket.set_recv_buffer_size(4 << 20)?;
     socket.set_send_buffer_size(4 << 20)?;
+    #[cfg(unix)]
     socket.set_reuse_port(shared)?;
+    #[cfg(not(unix))]
+    if shared {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "several processes on one UDP port need Linux or another Unix",
+        ));
+    }
     socket
         .bind(&addr.into())
         .map_err(|e| io::Error::new(e.kind(), format!("cannot listen on UDP {addr}: {e}")))?;
