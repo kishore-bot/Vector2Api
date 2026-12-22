@@ -5,7 +5,7 @@ Follow the row order. P41 comes before P40 because gRPC uses HTTP/2.
 P49 and P50 come before P44. P51 through P53 come after P48.
 Commands marked *(planned)* do not exist yet and may change when the phase is designed. All commands run in WSL Arch Linux.
 
-**Next action:** Owner review. P47 and P48 require the owner.
+**Next action:** P47 gate running in WSL. P57 to P60 being written; build and test after the gate.
 
 ## Stage 0: Reset
 
@@ -133,3 +133,25 @@ Agent Client Protocol, ANP and SLIM maturity review, UCP, Agentic
 Commerce Protocol, AP2, x402 and MPP payments, isolated execution for
 generated code, AI evaluations and long-term agent memory. Payments
 require owner decisions on providers, accounts and legal checks.
+
+## New design
+
+Owner decision, 22 December 2026: build the design in `.new-vector-md/`.
+WSL evidence is accepted for P48; a real Linux run is still needed
+before any public speed claim. Wave 1 is P57 to P60. Agents write code
+while the P47 gate runs; builds and tests run after it, one branch at a time.
+
+| ID | Status | Build | Proof |
+| --- | --- | --- | --- |
+| P57 | ACTIVE | Web basics: CORS, uploads, sessions, compression, outbound HTTP client, metrics endpoint, Docker image | Tests for each part, independent HTTP/3 client *(planned)* |
+| P58 | ACTIVE | Fundamentals: `@before`/`@after` middleware, `@on_start`/`@on_stop` hooks, named rule sets, `vector explain` for one operation, `mcp=False` | Order, error and cancel tests, explain output checks *(planned)* |
+| P59 | ACTIVE | `Repo[T]` generic repository and `Storage` with the local provider and tenant prefixes | Real PostgreSQL, tenant isolation, path confinement, signed URL checks *(planned)* |
+| P60 | ACTIVE | Config: release rules per flavor, key rotation, `vector config explain` and `vector config check` | Release refuses unsafe settings, rotation keeps old secrets readable *(planned)* |
+| P61 | PENDING | S3, GCS and Azure storage providers | Test servers such as MinIO and emulators *(planned)* |
+| P62 | PENDING | Project shapes and add-ons: `--shape`, `vector add`, `vector remove`, `vector split` | *(planned)* |
+| P63 | PENDING | Background work: flows (sagas), outgoing webhooks, locks, schedule policies, batch, brokers | *(planned)* |
+| P64 | PENDING | AI: agent memory, MCP improvements, `@agent`, evals, sandbox | *(planned)* |
+| P65 | PENDING | SQLite, MySQL and MongoDB | *(planned)* |
+| P66 | PENDING | Move measured hot paths to Rust | *(planned)* |
+| P67 | PENDING | Developer features: API versioning, accounts, flags, i18n, audit | *(planned)* |
+| P68 | PENDING | VS Code extension and Vector Studio | *(planned)* |
