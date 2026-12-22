@@ -128,11 +128,9 @@ before implementation.
 | P55 | ACTIVE | AuthZEN policy decisions, OpenTelemetry OTLP export, CloudEvents envelopes and AsyncAPI export | Collector or official receiver proof, independent format validators and fail-closed decision checks. [Record](records/P55.md): 51 passed; no collector or validator run, no protobuf OTLP |
 | P56 | ACTIVE | MQTT 5 over TLS, typed PostGIS support and tenant-scoped OGC API Features | 10,000 durable messages, worker recovery, tenant isolation and independent OGC client. [Record](records/P56.md): 65 passed, 5 skipped (no broker, no PostGIS); OGC routes not wired |
 
-Later than P56. WebRTC audio, video and data channels, WebMCP, editor
-Agent Client Protocol, ANP and SLIM maturity review, UCP, Agentic
-Commerce Protocol, AP2, x402 and MPP payments, isolated execution for
-generated code, AI evaluations and long-term agent memory. Payments
-require owner decisions on providers, accounts and legal checks.
+Dropped, owner decision 22 December 2026 (backend only): WebRTC, WebMCP,
+editor Agent Client Protocol and ANP. Agent payments became P69 and code
+signing P70. Isolated execution, evals and agent memory are in P64.
 
 ## New design
 
@@ -155,3 +153,5 @@ while the P47 gate runs; builds and tests run after it, one branch at a time.
 | P66 | ACTIVE | Move measured hot paths to Rust. Owner decision, 22 December 2026: the major paths run on Rust with no Python. First step: `vector build --native` exports the declared parts of an app and a standalone `vector2-server` binary (no CPython in the process) serves them | Same answers as the Python-hosted lane on real PostgreSQL; peak RSS within the P47 rule. Measured: native-db lane is 38–47 MB because the process hosts CPython, so answering in Rust inside Python saves CPU but not memory |
 | P67 | ACTIVE | Developer features: API versioning, accounts, flags, i18n, audit | Proposed: version routing, accounts and flags on real PostgreSQL, i18n fallbacks, audit rows not lost under conflict. [Record](records/P67.md): 120 passed |
 | P68 | ACTIVE | VS Code extension and Vector Studio | Proposed: extension builds, 60 unit tests pass, Studio views load against a running app |
+| P69 | ACTIVE | Optional `payments` add-on: x402 (HTTP 402) and AP2 mandates behind one provider-neutral API, price per operation | Fake facilitator tests: 402 answer, verify, settle, replay refused, nothing served before payment. Real providers, accounts and legal checks need the owner |
+| P70 | ACTIVE | Release signing: Authenticode for the Windows engine file and build attestations for every wheel | Signing runs when the owner adds a certificate or signing service, and is skipped cleanly without one; attestations verify with `gh attestation verify` |
