@@ -9,7 +9,9 @@ import hashlib
 import json
 import os
 import shutil
+import socket
 import subprocess
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -151,6 +153,8 @@ async def fetch(tls, port, path, token=None):
     )
     out, _ = await process.communicate()
     head, _, body = out.partition(b"\r\n\r\n")
+    if not head:
+        return 0, {}, ""  # nothing listens there (yet)
     lines = head.decode().split("\r\n")
     status = int(lines[0].split()[1])
     found = {}
@@ -168,7 +172,9 @@ def high_water(pid: int) -> int:
     raise AssertionError("no VmHWM")
 
 
-async def test_the_same_answers_as_the_python_hosted_server(server_binary, database, tls, monkeypatch, tmp_path) -> None:
+async def test_the_same_answers_as_the_python_hosted_server(
+    server_binary, database, tls, monkeypatch, tmp_path,
+) -> None:
     app_py = project(tmp_path, database)
     await fill(database, app_py)
     manifest = build(app_py, monkeypatch)
@@ -227,23 +233,56 @@ async def test_the_same_answers_as_the_python_hosted_server(server_binary, datab
         assert {row["name"].split()[0] for row in json.loads(body)["rows"]} == {"green"}
 
         # A short load, many connections at once, then the most memory so far.
-        url = f"https://localhost:{port}/tickets?limit=3"
-
-        def one(_):
-            answer = _native.call("GET", url, [("authorization", "Bearer blue")], b"", tls.cert, 10.0)
-            return answer[0]
-
-        started = time.monotonic()
-        with ThreadPoolExecutor(32) as pool:
-            codes = list(pool.map(one, range(600)))
-        seconds = time.monotonic() - started
-        assert codes == [200] * 600
+        seconds = load(port, tls)
         loaded = high_water(process.pid)
-    report = {"idle_kb": idle, "loaded_kb": loaded, "requests": 600, "seconds": round(seconds, 2)}
+    report = {"native": {"idle_kb": idle, "loaded_kb": loaded, "seconds": seconds}, "requests": LOAD}
     if path := os.environ.get("VECTOR2_RSS_REPORT"):
+        # The same app and load in the Python-hosted server, in a process of its own.
+        report["python_hosted"] = await hosted_memory(app_py, tls)
         Path(path).write_text(json.dumps(report) + "\n", encoding="utf-8")
     # Python with asyncio is 38 MB or more. Without it, far less.
     assert loaded < 30_000, report
+
+
+LOAD = 600
+
+
+def load(port, tls) -> float:
+    """LOAD requests, each on a new connection, 32 at a time. Returns the seconds."""
+    url = f"https://localhost:{port}/tickets?limit=3"
+
+    def one(_):
+        return _native.call("GET", url, [("authorization", "Bearer blue")], b"", tls.cert, 10.0)[0]
+
+    started = time.monotonic()
+    with ThreadPoolExecutor(32) as pool:
+        codes = list(pool.map(one, range(LOAD)))
+    assert codes == [200] * LOAD
+    return round(time.monotonic() - started, 2)
+
+
+async def hosted_memory(app_py, tls) -> dict:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    code = ("import sys; sys.path.insert(0, sys.argv[1]); from vector2.cli.load import load_app; "
+            "load_app(sys.argv[2]).run('127.0.0.1', int(sys.argv[3]), cert=sys.argv[4], key=sys.argv[5])")
+    process = await asyncio.create_subprocess_exec(
+        sys.executable, "-c", code, str(ROOT / "tests"), str(app_py), str(port), tls.cert, tls.key,
+        env=os.environ | {"VECTOR_FLAVOR": "dev"},
+        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        for _ in range(300):
+            if process.returncode is None and (await fetch(tls, port, "/tickets", "blue"))[0] == 200:
+                break
+            await asyncio.sleep(0.1)
+        idle = high_water(process.pid)
+        seconds = await asyncio.to_thread(load, port, tls)
+        return {"idle_kb": idle, "loaded_kb": high_water(process.pid), "seconds": seconds}
+    finally:
+        process.terminate()
+        await asyncio.wait_for(process.wait(), 20)
 
 
 async def test_python_routes_need_allow_partial(server_binary, database, tls, monkeypatch, tmp_path) -> None:
@@ -270,7 +309,9 @@ async def test_python_routes_need_allow_partial(server_binary, database, tls, mo
         assert (await fetch(tls, port, "/tickets?limit=1", "blue"))[0] == 200
 
 
-async def test_a_changed_manifest_or_another_key_is_refused(server_binary, database, tls, monkeypatch, tmp_path) -> None:
+async def test_a_changed_manifest_or_another_key_is_refused(
+    server_binary, database, tls, monkeypatch, tmp_path,
+) -> None:
     app_py = project(tmp_path, database)
     manifest = build(app_py, monkeypatch)
     start = [server_binary, str(manifest), "--port", "0", "--cert", tls.cert, "--key", tls.key]

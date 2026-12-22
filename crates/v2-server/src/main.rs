@@ -115,6 +115,9 @@ fn run() -> Result<(), String> {
             manifest.flavor
         ));
     }
+    if matches!(manifest.auth, Some(Auth::Tokens { .. })) && manifest.flavor != "dev" {
+        return Err("fixed tokens are for the dev flavor only. Configure [auth]".into());
+    }
     let missing = not_native(&manifest);
     if !missing.is_empty() && !options.allow_partial {
         return Err(format!(
@@ -206,9 +209,6 @@ async fn serve(
     let bearers = match &manifest.auth {
         None => Bearers::None,
         Some(Auth::Tokens { tokens }) => {
-            if manifest.flavor != "dev" {
-                return Err("fixed tokens are for the dev flavor only. Configure [auth]".into());
-            }
             let (tokens, names) = DigestTokens::new(tokens)?;
             Bearers::Fixed(Arc::new(tokens), names.into())
         }

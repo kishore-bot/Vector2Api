@@ -46,7 +46,7 @@ _OIDC = (
 
 
 def register(subparsers: Any) -> None:
-    build = subparsers.add_parser("build", help="Build what runs without Python: --native writes the manifest of vector2-server")
+    build = subparsers.add_parser("build", help="Write what runs without Python (--native: for vector2-server)")
     build.add_argument("target", nargs="?", default="app.py")
     build.add_argument("--native", action="store_true", required=True,
                        help="write .vector/native/app.manifest for vector2-server")
@@ -76,13 +76,14 @@ def command(args: argparse.Namespace) -> int:
 
 def not_native(manifest: dict) -> list[str]:
     """The routes and parts that need Python, as `vector2-server` lists them."""
-    routes = [f"{r['method']} {r['path']} ({r['name']}): {r['reason']}" for r in manifest["routes"] if r["page"] is None]
+    routes = [f"{r['method']} {r['path']} ({r['name']}): {r['reason']}"
+              for r in manifest["routes"] if r["page"] is None]
     return routes + [f"{m['part']}: {m['reason']}" for m in manifest["missing"]]
 
 
 def render(manifest: dict) -> bytes:
-    body = json.dumps(manifest, ensure_ascii=False, allow_nan=False, sort_keys=True, indent=1).encode("utf-8")
-    return f"{FORMAT} {VERSION} sha256:{hashlib.sha256(body).hexdigest()}\n".encode("ascii") + body + b"\n"
+    body = json.dumps(manifest, ensure_ascii=False, allow_nan=False, sort_keys=True, indent=1).encode("utf-8") + b"\n"
+    return f"{FORMAT} {VERSION} sha256:{hashlib.sha256(body).hexdigest()}\n".encode("ascii") + body
 
 
 def write_manifest(manifest: dict, destination: Path) -> None:
