@@ -13,7 +13,7 @@ export interface CallInput {
   timeoutSeconds: number;
 }
 
-export function buildCallArgs(input: CallInput): string[] {
+export function buildCallArgs(input: CallInput & { load?: number }): string[] {
   if (!OPERATION.test(input.operation)) {
     throw new Error(`"${input.operation}" is not an operation name such as Orders.place`);
   }
@@ -31,6 +31,10 @@ export function buildCallArgs(input: CallInput): string[] {
     args.push(`--data=${input.body}`);
   }
   args.push("--json", "--url", input.url, "--timeout", String(input.timeoutSeconds));
+  if (input.load !== undefined) {
+    // The CLI calls the operation this many times and prints the p50 and p95 instead of one answer.
+    args.push("--load", String(input.load));
+  }
   if (input.ca) {
     args.push("--ca", input.ca);
   }

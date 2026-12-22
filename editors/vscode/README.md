@@ -4,7 +4,7 @@ An extension for Vector2API projects (folders with `vector.toml`). It runs and d
 
 The extension holds no framework logic. It runs the `vector` CLI and reads its JSON, so the extension and the framework cannot disagree.
 
-Status: **0.1.0, not built or tested yet.** Not published to any marketplace.
+Status: **0.1.0. Compiles and its 50 unit tests pass (WSL, Node 26, TypeScript 5.9). Not yet run in VS Code (`test:vscode`). Not published to any marketplace.**
 
 ## What it does
 
@@ -28,9 +28,9 @@ Status: **0.1.0, not built or tested yet.** Not published to any marketplace.
 
 Open with **Vector2API: Open Vector Studio**, or **Call in Vector Studio** on an operation.
 
-- **Left:** search (Ctrl+K), the operations, saved requests in `.vector/requests/`, and the last 20 calls.
-- **Middle:** "Call as" identity, transport, one field per path and query value, a JSON body, Send (Ctrl+Enter) and Save.
-- **Right:** status and time, then tabs for Body, Timing, SQL, Events, Jobs and Trace.
+- **Left:** search (Ctrl+K), the operations, saved requests in `.vector/requests/`, scenarios in `.vector/scenarios/`, and the last 20 calls.
+- **Middle:** one work area with six views: **Request** ("Call as" identity, one field per path and query value, a JSON body, Send with Ctrl+Enter, Save), **Scenario**, **API diff**, **Errors**, **MCP** and **Load test**.
+- **Right:** status and time, then tabs for Body, Timing, SQL, Events, Jobs, Trace and Stream.
 
 Rules:
 
@@ -40,16 +40,27 @@ Rules:
 - The page uses a strict Content Security Policy. It loads no remote scripts, and it builds all text with `textContent`.
 - Colors come from the VS Code theme, so light and dark themes both work.
 
+### Views and what they use
+
+| View | What it does | Comes from |
+| --- | --- | --- |
+| Scenario | Saved requests in order. Each step has checks (`status = 201`, `exists = id`, `total = 12`, `under = 50`) and captures (`orderId = id`). Later steps use `{{orderId}}`. A failing step stops the run. Saved in `.vector/scenarios/` | Saved requests; `vector call --json` |
+| API diff | Compares the app now with a snapshot: the saved `.vector/api-snapshot.json`, or the same file at a git ref (for example `HEAD~1`). Breaking changes come first | `vector explain --json` |
+| Errors | The framework's error codes with their HTTP status and meaning | `vector explain --json` (`error_codes`) |
+| MCP | Which operations are exposed to agents, and which are not (`mcp=False`) | `vector explain --json` |
+| Load test | N calls (1 to 1,000) of the selected operation. Errors, p50, p95 and max | `vector call --load N --json` |
+| SQL, Events, Jobs, Trace, Timing | Shown for the last call of its route, from the local Pulse records | `vector pulse --route PATH` |
+| Stream | The events of a server-sent stream that ended | The answer text |
+
 ### Not in this version
 
-- **SQL, Events, Jobs and Trace tabs** show a note only. The CLI call returns the status, the time and the body. These tabs need the local Pulse stream, which is not built yet.
-- **Transports other than HTTP/3** are shown but disabled. The CLI calls over HTTP/3 only.
-- **Live streams, scenarios, API diff, error-code view and the MCP view** are not built.
-- **Timing** shows the call time measured by the CLI. It does not split database and Python time.
-- **Send 1,000 calls** (p50 and p95) is not built.
-- **Quick fixes** in the Problems panel are not built.
-- **Right-click generators** on folders are not built. Use the command palette.
-- The status of a declared but unset secret is not shown. The list shows only the names that are stored.
+- **Live streams** show a stream only after it ends. The CLI returns when the stream ends, so a stream that stays open runs into the timeout. Reading it as it arrives needs a streaming call in the native layer (Rust, not changed here).
+- **Transports other than HTTP/3** are shown but disabled.
+- **SQL** shows the time of each database call, not the SQL text. Pulse keeps no SQL text.
+- **Error codes** are the framework's list. The codes an operation can send are not known per operation.
+- **Timing** adds the Pulse span times per kind. Spans can nest, so the rows can add up to more than the server time.
+- **Quick fixes** in the Problems panel, **right-click generators** on folders, and **Studio in the browser** are not built.
+- The status of a declared but unset secret is not shown.
 
 ## Requirements
 
@@ -77,12 +88,14 @@ Each object has `"version": 1`. The extension refuses a version it does not know
 | `vector explain app.py --json` | Units with their source, and every operation with route, access, rules, injected values, parameters and the source of its method. Added in this phase. |
 | `vector explain app.py Orders.place --json` | One operation, with `version`. |
 | `vector check app.py --json` | `ok` and findings with `file`, `line`, `message`, `level`. Added in this phase. |
+| `vector explain app.py --json` also has `error_codes`: the framework's codes with `status` and `meaning`. |
 | `vector call Orders.place name=value --json` | `status`, `elapsed_ms`, `body`. Added in this phase. |
-| `vector pulse --limit N` | Recent execution records as a JSON array (already there). |
+| `vector call Orders.place name=value --load N --json` | `load`: `count`, `errors`, `p50_ms`, `p95_ms`, `max_ms`. |
+| `vector pulse --limit N` | Recent execution records as a JSON array. `--route PATH` keeps one route. |
 
 ## Build, test and try it
 
-Nothing here has been run yet. The steps are for later, in a shell where you may install packages.
+Checked in WSL Arch (`npm install`, `npm run compile`, `npm run test:unit` all pass). `npm run test:vscode` has not been run yet.
 
 ```sh
 cd editors/vscode
@@ -107,4 +120,5 @@ Packaging (a `.vsix`) and publishing are not set up. The project's rules say pub
 - `src/studio/`: the Studio host (`panel.ts`), its page (`html.ts`) and the message types (`protocol.ts`).
 - `src/webview/studio.ts`: the Studio page script. Compiled to `out/webview/studio.js`.
 - `media/studio.css`: the Studio styles. `media/icon.svg`: the activity bar icon.
-- `src/test/`: the unit suite and the VS Code test runner.
+- `src/core/scenario.ts`, `diff.ts`, `pulse.ts`, `sse.ts`: the pure logic of the Studio views (unit tested).
+- `src/test/`: the unit suites (`suite/core.test.ts`, `suite/studio.test.ts`) and the VS Code test runner.

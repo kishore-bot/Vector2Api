@@ -46,6 +46,7 @@ export interface AppInfo {
   version: number;
   units: UnitInfo[];
   operations: OperationInfo[];
+  error_codes: ErrorCodeInfo[]; // the framework's codes; [] from an older CLI
 }
 
 export interface CheckFinding {
@@ -77,4 +78,45 @@ export interface SavedRequest {
   body: string;
   identity: string | null;
   transport: "http3";
+}
+
+export interface ErrorCodeInfo {
+  code: string; // "E_NOT_FOUND"
+  status: number;
+  meaning: string;
+}
+
+// `vector call --load COUNT --json`: the times of COUNT calls, in milliseconds.
+export interface LoadResult {
+  version: number;
+  operation: string;
+  load: { count: number; errors: number; p50_ms: number; p95_ms: number; max_ms: number };
+}
+
+// One record of `vector pulse --json`. Times are nanoseconds. Spans can nest.
+export interface PulseSpan {
+  id: number;
+  parent: number | null;
+  kind: string;
+  start_ns: number;
+  duration_ns: number;
+}
+
+export interface PulseEvent {
+  parent: number | null;
+  kind: string;
+  at_ns: number;
+}
+
+export interface PulseRecord {
+  session: string;
+  id: number;
+  sequence: number;
+  route: string | null;
+  status: number | null;
+  outcome: string;
+  duration_ns: number;
+  tenant: number | null;
+  spans: PulseSpan[];
+  events: PulseEvent[];
 }

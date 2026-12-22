@@ -1,22 +1,56 @@
 import * as crypto from "crypto";
+import { execFile } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
 import { RunResult, runCli } from "../cli";
-import { buildCallArgs, isLocalUrl } from "../core/args";
-import { parseCall, ParseError } from "../core/parse";
+import { buildCallArgs, buildExplainArgs, isLocalUrl } from "../core/args";
+import { OperationChange, diffApi, shapeOf } from "../core/diff";
+import { parseLoad, parseCall, parseExplain, parsePulse, ParseError } from "../core/parse";
 import { parseRequest, requestFileName, serializeRequest } from "../core/requests";
-import { CallResult, SavedRequest } from "../core/types";
-import { findProjectRoot } from "../project";
+import {
+  Scenario,
+  captureVariables,
+  evaluateChecks,
+  fillTemplate,
+  formatCaptureLines,
+  formatCheckLines,
+  parseCaptureLines,
+  parseCheckLines,
+  parseScenario,
+  serializeScenario,
+  MAX_STEPS,
+} from "../core/scenario";
+import { pickRecord } from "../core/pulse";
+import { CallResult, AppInfo, PulseRecord, SavedRequest } from "../core/types";
+import { appTarget, findProjectRoot } from "../project";
 import { ProjectState } from "../state";
 import { TOKEN_PREFIX } from "../commands";
-import { SavedDraft, HostMessage, StudioIdentity, StudioOperation, WebviewMessage } from "./protocol";
+import {
+  HostMessage,
+  LoadSummary,
+  SavedDraft,
+  StepDraft,
+  StudioIdentity,
+  StudioOperation,
+  WebviewMessage,
+} from "./protocol";
 import { studioHtml } from "./html";
 
 // Vector Studio: one webview panel. The host runs the CLI and owns tokens; the page
 // only builds requests and shows answers.
 
 const REQUESTS_DIR = path.join(".vector", "requests");
+const SCENARIOS_DIR = path.join(".vector", "scenarios");
+const SNAPSHOT_FILE = path.join(".vector", "api-snapshot.json");
+const MAX_LOAD = 1000;
+const REF = /^[A-Za-z0-9][A-Za-z0-9._/~^-]{0,199}$/;
+
+interface Prepared {
+  args: string[];
+  env?: NodeJS.ProcessEnv;
+  timeoutMs: number;
+}
 
 export class StudioPanel {
   private static current: StudioPanel | undefined;
@@ -40,6 +74,7 @@ export class StudioPanel {
   private readonly disposables: vscode.Disposable[] = [];
   private pageReady = false;
   private pendingOperation: string | undefined;
+  private running = false;
 
   private constructor(
     private readonly context: vscode.ExtensionContext,
@@ -111,6 +146,27 @@ export class StudioPanel {
       case "load":
         await this.load(message.name);
         return;
+      case "scenarioList":
+        this.sendScenarioNames();
+        return;
+      case "scenarioLoad":
+        this.loadScenario(message.name);
+        return;
+      case "scenarioSave":
+        this.saveScenario(message.name, message.steps);
+        return;
+      case "scenarioRun":
+        await this.runScenario(message.steps);
+        return;
+      case "loadTest":
+        await this.loadTest(message.draft, message.count);
+        return;
+      case "snapshotSave":
+        await this.saveSnapshot();
+        return;
+      case "diff":
+        await this.diff(message.ref);
+        return;
       default:
         return;
     }
@@ -124,6 +180,7 @@ export class StudioPanel {
       path: operation.path,
       access: operation.access,
       streams: operation.streams,
+      mcp: operation.mcp,
       params: operation.params,
     }));
   }
@@ -146,10 +203,12 @@ export class StudioPanel {
       type: "init",
       operations: this.operations(),
       identities: await this.identities(),
+      errorCodes: this.state.app?.error_codes ?? [],
       url: vscode.workspace.getConfiguration("vector2api").get<string>("studio.url", "https://localhost:8443"),
       projectOpen: this.state.projectRoot !== undefined,
     });
     this.sendSaved();
+    this.sendScenarioNames();
   }
 
   private savedDirectory(): string | undefined {
@@ -157,92 +216,161 @@ export class StudioPanel {
     return root ? path.join(root, REQUESTS_DIR) : undefined;
   }
 
-  private sendSaved(): void {
-    const directory = this.savedDirectory();
-    const names = directory && fs.existsSync(directory)
+  private listNames(directory: string | undefined): string[] {
+    return directory && fs.existsSync(directory)
       ? fs.readdirSync(directory).filter((file) => file.endsWith(".json")).map((file) => file.slice(0, -5)).sort()
       : [];
-    this.post({ type: "saved", names });
   }
 
-  private async send(draft: SavedDraft, transport: string): Promise<void> {
-    const root = this.state.projectRoot;
+  private sendSaved(): void {
+    this.post({ type: "saved", names: this.listNames(this.savedDirectory()) });
+  }
+
+  private scenariosDirectory(): string | undefined {
+    const root = this.state.projectRoot ?? findProjectRoot();
+    return root ? path.join(root, SCENARIOS_DIR) : undefined;
+  }
+
+  private sendScenarioNames(): void {
+    this.post({ type: "scenarios", names: this.listNames(this.scenariosDirectory()) });
+  }
+
+  // Checks the target once: a non-local address needs a confirm, and the CLI call is built.
+  private async prepare(draft: SavedDraft, transport: string, options: { load?: number; confirmed?: boolean }): Promise<Prepared | string> {
     const app = this.state.app;
-    if (!root || !app) {
-      this.post({ type: "error", message: "No Vector2API project is open." });
-      return;
+    if (!this.state.projectRoot || !app) {
+      return "No Vector2API project is open.";
     }
     if (transport !== "http3") {
-      this.post({ type: "error", message: "The CLI sends HTTP/3 only for now." });
-      return;
+      return "The CLI sends HTTP/3 only for now.";
     }
     const operation = app.operations.find((item) => item.name === draft.operation);
     if (!operation) {
-      this.post({ type: "error", message: `${draft.operation} is not an operation of this app.` });
-      return;
+      return `${draft.operation} is not an operation of this app.`;
     }
     const config = vscode.workspace.getConfiguration("vector2api");
     const url = config.get<string>("studio.url", "https://localhost:8443");
     const timeout = config.get<number>("requestTimeoutSeconds", 10);
-    if (!isLocalUrl(url)) {
+    if (!isLocalUrl(url) && !options.confirmed) {
       const choice = await vscode.window.showWarningMessage(`Send this call to ${url}? It is not this computer.`, { modal: true }, "Send");
       if (choice !== "Send") {
-        this.post({ type: "notice", message: "Cancelled. Nothing was sent." });
-        return;
+        return "Cancelled. Nothing was sent.";
       }
     }
     let env: NodeJS.ProcessEnv | undefined;
     if (draft.identity) {
       const token = await this.context.secrets.get(`${TOKEN_PREFIX}${draft.identity}`);
       if (token === undefined) {
-        this.post({ type: "error", message: `Store a token for ${draft.identity} first (command: Store a token for a Studio identity).` });
-        return;
+        return `Store a token for ${draft.identity} first (command: Store a token for a Studio identity).`;
       }
       // The token goes to the CLI through its environment, never on the command line.
       env = { VECTOR_TOKEN: token };
     }
     const ca = config.get<string>("studio.caFile", "");
-    let args: string[];
     try {
-      args = buildCallArgs({
+      const args = buildCallArgs({
         operation: draft.operation,
         values: draft.values,
         body: draft.body,
         url,
         ca: ca || undefined,
         timeoutSeconds: timeout,
+        load: options.load,
       });
+      const calls = options.load ?? 1;
+      return { args, env, timeoutMs: Math.min((timeout + 1) * calls * 1000 + 10_000, 30 * 60 * 1000) };
     } catch (error) {
-      this.post({ type: "error", message: (error as Error).message });
-      return;
+      return (error as Error).message;
     }
-    let outcome: RunResult;
+  }
+
+  private async run(prepared: Prepared): Promise<RunResult | string> {
     try {
-      outcome = await runCli(args, { cwd: root, env, timeoutMs: (timeout + 10) * 1000 });
+      const result = await runCli(prepared.args, {
+        cwd: this.state.projectRoot ?? "",
+        env: prepared.env,
+        timeoutMs: prepared.timeoutMs,
+      });
+      return result.timedOut ? `No answer within ${prepared.timeoutMs / 1000} seconds.` : result;
     } catch (error) {
-      this.post({ type: "error", message: (error as Error).message });
+      return (error as Error).message;
+    }
+  }
+
+  private async send(draft: SavedDraft, transport: string): Promise<void> {
+    if (this.running) {
+      this.post({ type: "error", message: "Wait for the running call or scenario to finish." });
       return;
     }
-    if (outcome.timedOut) {
-      this.post({ type: "error", message: `No answer within ${timeout} seconds.` });
+    const prepared = await this.prepare(draft, transport, {});
+    if (typeof prepared === "string") {
+      this.post({ type: "error", message: prepared });
       return;
     }
-    let answer: CallResult;
+    this.running = true;
     try {
-      answer = parseCall(outcome.stdout);
-    } catch (error) {
-      // The CLI printed no JSON: a refused call, a connection error or a bad flag.
-      const detail = outcome.stderr.trim() || (error instanceof ParseError ? error.message : "The call returned no answer.");
-      this.post({ type: "error", message: detail });
-      return;
+      const outcome = await this.run(prepared);
+      if (typeof outcome === "string") {
+        this.post({ type: "error", message: outcome });
+        return;
+      }
+      let answer: CallResult;
+      try {
+        answer = parseCall(outcome.stdout);
+      } catch (error) {
+        // The CLI printed no JSON: a refused call, a connection error or a bad flag.
+        const detail = outcome.stderr.trim() || (error instanceof ParseError ? error.message : "The call returned no answer.");
+        this.post({ type: "error", message: detail });
+        return;
+      }
+      const operation = this.state.app?.operations.find((item) => item.name === answer.operation);
+      const pulse = operation ? await this.pulseFor(operation.path) : { record: null, note: "" };
+      this.post({
+        type: "response",
+        operation: answer.operation,
+        status: answer.status,
+        elapsedMs: answer.elapsed_ms,
+        body: answer.body,
+        pulse: pulse.record,
+        pulseNote: pulse.note,
+      });
+    } finally {
+      this.running = false;
     }
-    this.post({
-      type: "response",
-      operation: answer.operation,
-      status: answer.status,
-      elapsedMs: answer.elapsed_ms,
-      body: answer.body,
-    });
+  }
+
+  // Pulse writes its records a moment after the answer, so the host looks a few times.
+  private async pulseFor(route: string): Promise<{ record: PulseRecord | null; note: string }> {
+    const root = this.state.projectRoot;
+    if (!root) {
+      return { record: null, note: "" };
+    }
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (attempt > 0) {
+        await delay(250);
+      }
+      let outcome: RunResult;
+      try {
+        outcome = await runCli(["pulse", "--route", route, "--limit", "100"], { cwd: root, timeoutMs: 10_000 });
+      } catch (error) {
+        return { record: null, note: `Pulse could not be read: ${(error as Error).message}` };
+      }
+      if (outcome.code !== 0) {
+        return { record: null, note: `Pulse could not be read: ${outcome.stderr.trim() || "unknown error"}` };
+      }
+      try {
+        const record = pickRecord(parsePulse(outcome.stdout), route);
+        if (record) {
+          return { record, note: "" };
+        }
+      } catch (error) {
+        return { record: null, note: (error as Error).message };
+      }
+    }
+    return {
+      record: null,
+      note: "No Pulse record for this route yet. The app writes a record for each request it serves while it runs.",
+    };
   }
 
   private async save(name: string, draft: SavedDraft): Promise<void> {
@@ -304,6 +432,299 @@ export class StudioPanel {
       this.post({ type: "error", message: (error as Error).message });
     }
   }
+
+  // ---- scenarios -----------------------------------------------------------
+
+  // The editor's steps as a scenario. Any bad line stops the save or the run before anything is sent.
+  private scenarioFrom(steps: StepDraft[]): Scenario {
+    if (!Array.isArray(steps) || steps.length === 0 || steps.length > MAX_STEPS) {
+      throw new Error(`A scenario has 1 to ${MAX_STEPS} steps.`);
+    }
+    return {
+      version: 1,
+      steps: steps.map((step, index) => {
+        if (typeof step.request !== "string") {
+          throw new Error(`Step ${index + 1} has no saved request.`);
+        }
+        try {
+          requestFileName(step.request);
+          return {
+            request: step.request,
+            checks: parseCheckLines(step.checks ?? ""),
+            capture: parseCaptureLines(step.capture ?? ""),
+          };
+        } catch (error) {
+          throw new Error(`Step ${index + 1} (${step.request}): ${(error as Error).message}`);
+        }
+      }),
+    };
+  }
+
+  private saveScenario(name: string, steps: StepDraft[]): void {
+    const directory = this.scenariosDirectory();
+    if (!directory) {
+      this.post({ type: "error", message: "No Vector2API project is open." });
+      return;
+    }
+    try {
+      const file = requestFileName(name);
+      const scenario = this.scenarioFrom(steps);
+      fs.mkdirSync(directory, { recursive: true });
+      fs.writeFileSync(path.join(directory, file), serializeScenario(scenario), "utf8");
+      this.post({ type: "notice", message: `Saved ${SCENARIOS_DIR}/${file}. Commit it with the code.` });
+      this.sendScenarioNames();
+    } catch (error) {
+      this.post({ type: "error", message: (error as Error).message });
+    }
+  }
+
+  private loadScenario(name: string): void {
+    const directory = this.scenariosDirectory();
+    if (!directory) {
+      return;
+    }
+    try {
+      const file = requestFileName(name);
+      const scenario = parseScenario(fs.readFileSync(path.join(directory, file), "utf8"));
+      this.post({
+        type: "scenario",
+        name,
+        steps: scenario.steps.map((step) => ({
+          request: step.request,
+          checks: formatCheckLines(step.checks),
+          capture: formatCaptureLines(step.capture),
+        })),
+      });
+    } catch (error) {
+      this.post({ type: "error", message: (error as Error).message });
+    }
+  }
+
+  // Runs the steps in order. Each step fills {{name}} from the answers before it, sends one
+  // saved request, and checks the answer. The first failing step stops the run.
+  private async runScenario(steps: StepDraft[]): Promise<void> {
+    if (this.running) {
+      this.post({ type: "error", message: "Wait for the running call or scenario to finish." });
+      return;
+    }
+    let scenario: Scenario;
+    try {
+      scenario = this.scenarioFrom(steps);
+    } catch (error) {
+      this.post({ type: "error", message: (error as Error).message });
+      return;
+    }
+    const directory = this.savedDirectory();
+    const variables: Record<string, string> = {};
+    this.running = true;
+    let confirmed = false;
+    let stoppedAt: number | null = null;
+    try {
+      for (let index = 0; index < scenario.steps.length; index++) {
+        const step = scenario.steps[index];
+        const fail = (problem: string) => {
+          this.post({
+            type: "scenarioStep",
+            index,
+            request: step.request,
+            ok: false,
+            status: null,
+            elapsedMs: null,
+            checks: [],
+            captured: {},
+            problem,
+          });
+          stoppedAt = index;
+        };
+        let request: SavedRequest;
+        try {
+          if (!directory) {
+            throw new Error("No Vector2API project is open.");
+          }
+          request = parseRequest(fs.readFileSync(path.join(directory, requestFileName(step.request)), "utf8"));
+        } catch (error) {
+          fail(`Cannot read the saved request ${step.request}: ${(error as Error).message}`);
+          break;
+        }
+        const values: Record<string, string> = {};
+        const missing: string[] = [];
+        for (const [key, value] of Object.entries(request.values)) {
+          const filled = fillTemplate(value, variables);
+          values[key] = filled.text;
+          missing.push(...filled.missing);
+        }
+        const body = fillTemplate(request.body, variables);
+        missing.push(...body.missing);
+        if (missing.length > 0) {
+          fail(`No earlier step captured ${[...new Set(missing)].join(", ")}.`);
+          break;
+        }
+        const draft: SavedDraft = { operation: request.operation, values, body: body.text, identity: request.identity };
+        const prepared = await this.prepare(draft, "http3", { confirmed });
+        if (typeof prepared === "string") {
+          fail(prepared);
+          break;
+        }
+        confirmed = true;
+        const outcome = await this.run(prepared);
+        if (typeof outcome === "string") {
+          fail(outcome);
+          break;
+        }
+        let answer: CallResult;
+        try {
+          answer = parseCall(outcome.stdout);
+        } catch {
+          fail(outcome.stderr.trim() || "The call returned no answer.");
+          break;
+        }
+        const checks = evaluateChecks(step.checks, { status: answer.status, elapsedMs: answer.elapsed_ms, body: answer.body });
+        const captured = captureVariables(answer.body, step.capture);
+        Object.assign(variables, captured);
+        const ok = checks.every((item) => item.ok);
+        this.post({
+          type: "scenarioStep",
+          index,
+          request: step.request,
+          ok,
+          status: answer.status,
+          elapsedMs: answer.elapsed_ms,
+          checks,
+          captured,
+          problem: ok ? "" : "A check failed. The steps after it did not run.",
+        });
+        if (!ok) {
+          stoppedAt = index;
+          break;
+        }
+      }
+    } finally {
+      this.running = false;
+    }
+    this.post({ type: "scenarioDone", passed: stoppedAt === null, stoppedAt });
+  }
+
+  // ---- load test -----------------------------------------------------------
+
+  private async loadTest(draft: SavedDraft, count: number): Promise<void> {
+    if (this.running) {
+      this.post({ type: "error", message: "Wait for the running call or scenario to finish." });
+      return;
+    }
+    if (!Number.isInteger(count) || count < 1 || count > MAX_LOAD) {
+      this.post({ type: "error", message: `Choose between 1 and ${MAX_LOAD} calls.` });
+      return;
+    }
+    const prepared = await this.prepare(draft, "http3", { load: count });
+    if (typeof prepared === "string") {
+      this.post({ type: "error", message: prepared });
+      return;
+    }
+    this.running = true;
+    try {
+      const outcome = await this.run(prepared);
+      if (typeof outcome === "string") {
+        this.post({ type: "error", message: outcome });
+        return;
+      }
+      try {
+        const result = parseLoad(outcome.stdout);
+        const summary: LoadSummary = {
+          operation: result.operation,
+          count: result.load.count,
+          errors: result.load.errors,
+          p50Ms: result.load.p50_ms,
+          p95Ms: result.load.p95_ms,
+          maxMs: result.load.max_ms,
+        };
+        this.post({ type: "load", summary });
+      } catch (error) {
+        this.post({ type: "error", message: outcome.stderr.trim() || (error as Error).message });
+      }
+    } finally {
+      this.running = false;
+    }
+  }
+
+  // ---- API snapshots and diff ---------------------------------------------
+
+  private async saveSnapshot(): Promise<void> {
+    const root = this.state.projectRoot;
+    if (!root) {
+      this.post({ type: "error", message: "No Vector2API project is open." });
+      return;
+    }
+    const outcome = await this.run({ args: buildExplainArgs(appTarget()), timeoutMs: 30_000 });
+    if (typeof outcome === "string" || outcome.code !== 0) {
+      this.post({ type: "error", message: typeof outcome === "string" ? outcome : outcome.stderr.trim() || "explain failed" });
+      return;
+    }
+    try {
+      parseExplain(outcome.stdout); // refuse to save what this extension cannot read
+      const file = path.join(root, SNAPSHOT_FILE);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, outcome.stdout, "utf8");
+      this.post({ type: "snapshot", path: SNAPSHOT_FILE });
+    } catch (error) {
+      this.post({ type: "error", message: (error as Error).message });
+    }
+  }
+
+  // Compares the app now with a snapshot: the saved file (ref "") or the file as it was at a git ref.
+  private async diff(ref: string): Promise<void> {
+    const root = this.state.projectRoot;
+    const app = this.state.app;
+    if (!root || !app) {
+      this.post({ type: "error", message: "No Vector2API project is open." });
+      return;
+    }
+    let text: string;
+    let source: string;
+    try {
+      if (ref.trim() === "") {
+        source = `the saved snapshot ${SNAPSHOT_FILE}`;
+        text = fs.readFileSync(path.join(root, SNAPSHOT_FILE), "utf8");
+      } else {
+        if (!REF.test(ref.trim()) || ref.includes("..")) {
+          throw new Error("Write a git ref such as HEAD~1, main or a commit id.");
+        }
+        source = `${ref.trim()} (${SNAPSHOT_FILE})`;
+        text = await gitShow(root, ref.trim(), `./${SNAPSHOT_FILE.split(path.sep).join("/")}`);
+      }
+      const before: AppInfo = parseExplain(text);
+      const changes: OperationChange[] = diffApi(
+        before.operations.map(shapeOf),
+        app.operations.map(shapeOf),
+      );
+      this.post({ type: "diff", source, changes });
+    } catch (error) {
+      const message = (error as NodeJS.ErrnoException).code === "ENOENT"
+        ? "No snapshot yet. Save one first, and commit it to compare with a git ref later."
+        : (error as Error).message;
+      this.post({ type: "error", message });
+    }
+  }
+}
+
+function gitShow(cwd: string, ref: string, file: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      "git",
+      ["show", `${ref}:${file}`],
+      { cwd, timeout: 15_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
+      (error, stdout, stderr) => {
+        if (error) {
+          reject(new Error(stderr.trim() || `git could not show ${ref}:${file}`));
+          return;
+        }
+        resolve(stdout);
+      },
+    );
+  });
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function isDraft(value: unknown): value is SavedDraft {

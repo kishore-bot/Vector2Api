@@ -198,9 +198,10 @@
     }
   },
   "scripts": {
-    "compile": "tsc -p ./",
+    "compile": "tsc -p ./ && tsc -p tsconfig.webview.json && esbuild src/webview/studio.ts --bundle --format=iife --target=es2022 --outfile=out/webview/studio.js --log-level=warning",
     "watch": "tsc -watch -p ./",
-    "test:unit": "tsc -p ./ && mocha --ui tdd out/test/suite/core.test.js",
+    "watch:webview": "esbuild src/webview/studio.ts --bundle --format=iife --target=es2022 --outfile=out/webview/studio.js --watch --log-level=warning",
+    "test:unit": "tsc -p ./ && mocha --ui tdd out/test/suite/core.test.js out/test/suite/studio.test.js",
     "test:vscode": "tsc -p ./ && node ./out/test/runTest.js"
   },
   "devDependencies": {
@@ -208,7 +209,8 @@
     "@types/node": "^26.6.12",
     "@types/vscode": "^1.150.0",
     "@vscode/test-electron": "^4.0.0",
+    "esbuild": "^0.25.12",
     "mocha": "^12.0.3",
-    "typescript": "^7.1.2"
+    "typescript": "~5.9"
   }
 }
