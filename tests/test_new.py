@@ -9,6 +9,13 @@ import pytest
 from vector2.cli.main import load_app, main
 from vector2.core.errors import CliError
 from vector2.cli.new import new_project, new_unit
+from vector2.cli.venv import venv_python
+
+
+def test_venv_python_path_per_platform(tmp_path):
+    assert venv_python(tmp_path, "win32") == tmp_path / ".venv" / "Scripts" / "python.exe"
+    assert venv_python(tmp_path, "linux") == tmp_path / ".venv" / "bin" / "python"
+    assert venv_python(tmp_path, "darwin") == tmp_path / ".venv" / "bin" / "python"
 
 
 @pytest.fixture
@@ -116,6 +123,7 @@ def test_new_unit_works(folder):
     assert isinstance(module.StockList, type)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="runs .venv/bin tools; Windows layout is covered by test_venv_python_path_per_platform")
 def test_a_new_project_works_alone(folder, capsys):
     """Its own .venv, no network, and nothing from the Python that made it."""
     assert main(["new", "shop"]) == 0
