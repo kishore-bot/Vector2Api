@@ -68,6 +68,15 @@ async def test_both_formats(tls):
         code, body, head = await read(tls, port, "/clock/flow", *accept)
         assert (code, head) == (0, "200 text/event-stream")
         assert body == "".join(f"data: {line}\n\n" for line in lines.splitlines())
+        assert await read(
+            tls, port, "/clock/flow", "-H", "Accept: text/event-stream;q=0.000, */*"
+        ) == (0, lines, "200 application/x-ndjson")
+        assert await read(
+            tls, port, "/clock/flow", "-H", "Accept: text/event-stream;q=1.001"
+        ) == (0, lines, "200 application/x-ndjson")
+        assert await read(
+            tls, port, "/clock/flow", "-H", 'Accept: text/html;tag="a,text/event-stream,z"'
+        ) == (0, lines, "200 application/x-ndjson")
         assert await read(tls, port, "/clock/flow?count=0") == (0, "", "200 application/x-ndjson")
         assert (await read(tls, port, "/clock/own"))[1] == '{"n":7,"text":"a\\nb"}\n'
         assert len((await read(tls, port, "/clock/later"))[1].splitlines()) == 3
@@ -111,7 +120,51 @@ async def test_a_large_stream_is_complete(tls):
     assert [n for n, _ in rows] == list(range(20_000))
 
 
-async def test_a_slow_client_slows_the_source(tls):
+async def test_sse_order_and_response_headers(tls):
+    @unit
+    class Feed:
+        @stream(public=True)
+        async def items(self):
+            for n in range(10_000):
+                yield n, "雪\r\n"
+
+    async with App(Feed).serve(**tls.files) as server:
+        process = await tls.start(
+            server.port, "/feed/items", "-N", "-i", "-H", "Accept: text/event-stream"
+        )
+        out, _ = await process.communicate()
+        assert process.returncode == 0
+    head, body = out.split(b"\r\n\r\n", 1)
+    assert b"content-type: text/event-stream" in head.lower()
+    assert b"cache-control: no-store" in head.lower()
+    assert b"vary: accept" in head.lower()
+    assert body == b"".join(
+        f'data: [{n},"雪\\r\\n"]\n\n'.encode() for n in range(10_000)
+    )
+
+
+async def test_sse_frame_limit(tls):
+    @unit
+    class Feed:
+        @stream(public=True)
+        async def items(self, extra: int):
+            # Quotes use two bytes each. With the prefix, quotes and line
+            # endings, this has a total size of 64 KiB plus extra bytes.
+            yield '"' * ((64 * 1024 - 10) // 2) + "x" * extra
+
+    accept = ("-H", "Accept: text/event-stream")
+    async with App(Feed).serve(**tls.files) as server:
+        code, body, head = await read(tls, server.port, "/feed/items?extra=0", *accept)
+        assert (code, len(body), head) == (0, 64 * 1024, "200 text/event-stream")
+        code, body, head = await read(tls, server.port, "/feed/items?extra=1", *accept)
+        assert code == 0 and head.startswith("500 ")
+        assert json.loads(body)["error"]["code"] == "E_INTERNAL"
+        code, body, head = await read(tls, server.port, "/feed/items?extra=1")
+        assert (code, len(body), head) == (0, 64 * 1024 - 6, "200 application/x-ndjson")
+
+
+@pytest.mark.parametrize("events", [False, True])
+async def test_a_slow_client_slows_the_source(tls, events):
     made = 0
 
     @unit
@@ -123,11 +176,21 @@ async def test_a_slow_client_slows_the_source(tls):
                 made += 1
                 yield "x" * 1000
 
+        @stream(public=True)
+        async def other(self):
+            yield "ready"
+
     async with App(Big).serve(**tls.files) as server, asyncio.timeout(20):
-        process = await tls.start(server.port, "/big/own", "-N", "--limit-rate", "20k", "--max-time", "4")
+        accept = ("-H", "Accept: text/event-stream") if events else ()
+        process = await tls.start(
+            server.port, "/big/own", "-N", "--limit-rate", "20k", "--max-time", "4", *accept
+        )
         await until(lambda: made > 0)
         await asyncio.sleep(1)
         before = made
+        async with asyncio.timeout(1):
+            code, body, _ = await read(tls, server.port, "/big/other", *accept)
+        assert (code, body) == (0, 'data: "ready"\n\n' if events else '"ready"\n')
         await asyncio.sleep(1)
         # 64 KiB here, 1 MiB in QUIC and what curl takes. Never without end.
         assert made < 4000
@@ -140,7 +203,8 @@ async def test_a_slow_client_slows_the_source(tls):
         assert made == after
 
 
-async def test_the_source_closes_when_the_client_leaves(tls):
+@pytest.mark.parametrize("events", [False, True])
+async def test_the_source_closes_when_the_client_leaves(tls, events):
     closed = []
 
     @provider(scope="request")
@@ -164,15 +228,18 @@ async def test_the_source_closes_when_the_client_leaves(tls):
 
     app = App(Clock, provide=[session], tokens={"t": Caller("blue")})
     async with app.serve(**tls.files) as server, asyncio.timeout(10):
-        code, body, _ = await read(tls, server.port, "/clock/waits", "--max-time", "1", token="t")
-        assert (code, body) == (28, '["blue",1]\n')
+        accept = ("-H", "Accept: text/event-stream") if events else ()
+        code, body, _ = await read(
+            tls, server.port, "/clock/waits", "--max-time", "1", *accept, token="t"
+        )
+        assert (code, body) == (28, 'data: ["blue",1]\n\n' if events else '["blue",1]\n')
         await until(lambda: len(closed) == 2)
         assert closed == ["source", "session"], "the session outlives the stream"
         assert server.stats().cancelled == 1
         closed.clear()
-        code, _, _ = await read(tls, server.port, "/clock/waits?broken=true", token="t")
+        code, _, _ = await read(tls, server.port, "/clock/waits?broken=true", *accept, token="t")
         assert code != 0 and closed == ["source", "session"]
-        assert (await tls.get(server.port, "/clock/waits")).status == 401
+        assert (await read(tls, server.port, "/clock/waits", *accept))[2].startswith("401 ")
 
 
 async def test_failures(tls, caplog):

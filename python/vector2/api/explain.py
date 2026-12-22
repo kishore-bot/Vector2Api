@@ -28,12 +28,22 @@ def explain(app: App) -> str:
         ("CACHED METHODS", [f"  {name}  TTL {method.ttl:g}s  tags {', '.join(method.tags) or 'none'}"
                             for name, method in sorted(graph.cached_methods.items())]),
         ("EVENTS", _event_section(graph)),
+        ("TRANSPORTS", [f"  {name}" for name in _transports(app)]),
         ("PROVIDED", _provider_section(graph)),
         ("START ORDER", _start_order_section(graph)),
     ):
         if lines:
             sections.append(f"{heading}\n" + "\n".join(lines))
     return "\n\n".join(sections)
+
+
+def _transports(app: App) -> list[str]:
+    settings = app._config.server
+    return [name for name, enabled in (
+        ("WebSocket", settings.websocket_origins is not None),
+        ("WebTransport", settings.webtransport_port is not None),
+        ("SSE", any(operation.streams for operation in app._operations)),
+    ) if enabled]
 
 
 def _event_section(graph: Graph) -> list[str]:

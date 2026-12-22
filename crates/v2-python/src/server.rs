@@ -23,7 +23,9 @@ use v2_core::{
     App, Authenticator, Caller, Data, Error, Gate, Identity, MAX_PERMISSIONS, Param, QuerySchema,
     Response, Route, StaticTokens, TenantLimits, Tenants, Value, valid_permission,
 };
-use v2_transport::{Http3, Limits, Listen, Running, Seat, Stats, Tls, Transport};
+use v2_transport::{
+    Http3, Limits, Listen, Running, Seat, Sessions, Stats, Tls, Transport, WebSockets, WebTransport,
+};
 
 use crate::database::Database;
 use crate::encode::Encoder;
@@ -359,6 +361,7 @@ impl Server {
                 .json_body(body_type)
                 .essential(spec.essential)
                 .keyed(spec.keyed)
+                .streams(spec.streams)
                 .tenants(tenants.clone());
             if let Some((unit, max)) = spec.gate {
                 route = route.gate(gates.entry(unit).or_insert_with(|| Gate::new(max)).clone());
@@ -424,6 +427,8 @@ impl Server {
     }
 
     /// Opens the port and returns its number. `event_loop` runs the handlers.
+    #[pyo3(signature = (event_loop, addr, cert, key, seat, *, websocket_origins=None, webtransport_port=None))]
+    #[allow(clippy::too_many_arguments)] // Python bridge.
     fn start(
         &self,
         py: Python<'_>,
@@ -432,8 +437,15 @@ impl Server {
         cert: PathBuf,
         key: PathBuf,
         seat: Option<(RawFd, usize, usize)>,
-    ) -> PyResult<u16> {
+        websocket_origins: Option<Vec<String>>,
+        webtransport_port: Option<u16>,
+    ) -> PyResult<(u16, Option<u16>)> {
         self.check_owner()?;
+        if seat.is_some() && (websocket_origins.is_some() || webtransport_port.is_some()) {
+            return Err(PyValueError::new_err(
+                "WebSocket and WebTransport need one worker",
+            ));
+        }
         let listen = match seat {
             None => Listen::On(parse(addr)?),
             Some((fd, index, count)) => {
@@ -471,9 +483,21 @@ impl Server {
         let inbox = self.inbox.lock().unwrap().clone().ok_or_else(not_started)?;
         let thread = std::thread::Builder::new()
             .name("vector2-net".into())
-            .spawn(move || net_thread(http3, app, stops, started, &inbox))?;
+            .spawn(move || {
+                net_thread(
+                    http3,
+                    app,
+                    stops,
+                    started,
+                    &inbox,
+                    Upgrades {
+                        websocket_origins,
+                        webtransport_port,
+                    },
+                )
+            })?;
         let result = py.detach(move || start_result.recv());
-        let (port, stats) =
+        let (port, wt_port, stats) =
             result.map_err(|_| PyRuntimeError::new_err("the network thread died"))??;
         *self.event_loop.lock().unwrap() = Some(Arc::new(event_loop));
         *self.net.lock().unwrap() = Some(Net {
@@ -481,7 +505,7 @@ impl Server {
             stop,
             stats,
         });
-        Ok(port)
+        Ok((port, wt_port))
     }
 
     /// File descriptor that becomes readable when `drain` has work.
@@ -1051,12 +1075,20 @@ pub(crate) fn end_with_parent() -> PyResult<()> {
     set_parent_process_death_signal(Some(Signal::TERM)).map_err(|e| std::io::Error::from(e).into())
 }
 
+struct Upgrades {
+    websocket_origins: Option<Vec<String>>,
+    webtransport_port: Option<u16>,
+}
+
+type NetStarted = mpsc::Sender<std::io::Result<(u16, Option<u16>, StatsReader)>>;
+
 fn net_thread(
     http3: Http3,
     app: App,
     mut stops: UnboundedReceiver<()>,
-    started: mpsc::Sender<std::io::Result<(u16, StatsReader)>>,
+    started: NetStarted,
     inbox: &Inbox,
+    upgrades: Upgrades,
 ) -> Option<usize> {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -1069,14 +1101,51 @@ fn net_thread(
         }
     };
     let cut_off = runtime.block_on(async {
-        let mut running: Running = match http3.serve(Arc::new(app)) {
+        let app = Arc::new(app);
+        let extras = upgrades.websocket_origins.is_some() || upgrades.webtransport_port.is_some();
+        let extra = extras.then(|| (http3.tls.clone_identity(), http3.limits.clone()));
+        let mut running: Running = match http3.serve(app.clone()) {
             Ok(running) => running,
             Err(e) => {
                 let _ = started.send(Err(e));
                 return None;
             }
         };
-        let _ = started.send(Ok((running.addr().port(), running.stats_reader())));
+        let mut sockets = None;
+        let mut webtransport = None;
+        if let Some((tls, limits)) = extra {
+            let sessions = Arc::new(Sessions::default());
+            if let Some(origins) = upgrades.websocket_origins {
+                match WebSockets::serve(
+                    running.addr(),
+                    tls.clone_identity(),
+                    limits.clone(),
+                    app.clone(),
+                    sessions.clone(),
+                    origins,
+                )
+                .await
+                {
+                    Ok(listener) => sockets = Some(listener),
+                    Err(error) => {
+                        let _ = started.send(Err(error));
+                        return None;
+                    }
+                }
+            }
+            if let Some(port) = upgrades.webtransport_port {
+                let address = std::net::SocketAddr::new(running.addr().ip(), port);
+                match WebTransport::serve(address, tls, limits, app, sessions) {
+                    Ok(listener) => webtransport = Some(listener),
+                    Err(error) => {
+                        let _ = started.send(Err(error));
+                        return None;
+                    }
+                }
+            }
+        }
+        let wt_port = webtransport.as_ref().map(|listener| listener.addr().port());
+        let _ = started.send(Ok((running.addr().port(), wt_port, running.stats_reader())));
         let mut open = true;
         loop {
             tokio::select! {
@@ -1085,6 +1154,8 @@ fn net_thread(
                 }
                 stop = stops.recv(), if open => {
                     open = stop.is_some();
+                    drop(sockets.take());
+                    drop(webtransport.take());
                     running.stop();
                 }
             }

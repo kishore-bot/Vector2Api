@@ -462,6 +462,11 @@ def inspect_project(root: Path, *, include_routes: bool = False) -> dict:
         project["events"] = events
     if caches := [cache for unit in units for cache in unit.get("cached_methods", ())]:
         project["cached_methods"] = caches
+    transports = config_summary(root).get("transports", [])
+    if any(op["kind"] == "stream" for unit in units for op in unit["operations"]):
+        transports.append("SSE")
+    if transports:
+        project["transports"] = transports
     return project
 
 
@@ -508,6 +513,14 @@ def config_summary(root: Path) -> dict:
             os.close(fd)
     summary["complete"] = True
     summary["sections"] = [name for name in _CONFIG_SECTIONS if isinstance(config.get(name), dict)]
+    server = config.get("server")
+    if isinstance(server, dict):
+        transports = [name for name, enabled in (
+            ("WebSocket", type(server.get("websocket_origins")) is list),
+            ("WebTransport", type(server.get("webtransport_port")) is int),
+        ) if enabled]
+        if transports:
+            summary["transports"] = transports
     if _has_sensitive_config(config):
         summary["secrets"] = _REDACTED
     return summary

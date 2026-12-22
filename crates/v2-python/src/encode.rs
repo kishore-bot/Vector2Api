@@ -78,38 +78,58 @@ impl Encoder {
     }
 
     pub(crate) fn encode_into(&self, out: &mut Vec<u8>, value: &Bound<'_, PyAny>) -> PyResult<()> {
-        // A whole answer that was written before, such as a repeated one.
-        if let Ok(json) = value.cast_exact::<Json>() {
-            out.extend_from_slice(&json.get().0);
-            return Ok(());
-        }
-        self.write(out, value, 0)
+        self.encode_bounded::<{ usize::MAX }>(out, value)
     }
 
-    fn write(&self, out: &mut Vec<u8>, value: &Bound<'_, PyAny>, depth: usize) -> PyResult<()> {
+    pub(crate) fn encode_bounded<const MAX: usize>(
+        &self,
+        out: &mut Vec<u8>,
+        value: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        // A whole answer that was written before, such as a repeated one.
+        if let Ok(json) = value.cast_exact::<Json>() {
+            let bytes = &json.get().0;
+            check_size::<MAX>(out.len().saturating_add(bytes.len()))?;
+            out.extend_from_slice(bytes);
+            return Ok(());
+        }
+        self.write::<MAX>(out, value, 0)
+    }
+
+    fn write<const MAX: usize>(
+        &self,
+        out: &mut Vec<u8>,
+        value: &Bound<'_, PyAny>,
+        depth: usize,
+    ) -> PyResult<()> {
         if depth > MAX_DEPTH {
             return Err(PyValueError::new_err(format!(
                 "the result is nested deeper than {MAX_DEPTH} levels"
             )));
         }
         if let Ok(text) = value.cast_exact::<PyString>() {
-            json::write_str(out, text.to_str()?);
+            write_string::<MAX>(out, text.to_str()?)?;
         } else if let Ok(number) = value.cast_exact::<PyInt>() {
             match number.extract::<i64>() {
                 Ok(n) => json::write_value(out, &v2_core::Value::Int(n)),
                 // Larger than 64 bits. JSON has no size limit.
-                Err(_) => out.extend_from_slice(number.str()?.to_str()?.as_bytes()),
+                Err(_) => {
+                    let text = number.str()?;
+                    let bytes = text.to_str()?.as_bytes();
+                    check_size::<MAX>(out.len().saturating_add(bytes.len()))?;
+                    out.extend_from_slice(bytes);
+                }
             }
         } else if value.is_none() {
             out.extend_from_slice(b"null");
         } else if let Ok(flag) = value.cast_exact::<PyBool>() {
             out.extend_from_slice(if flag.is_true() { b"true" } else { b"false" });
         } else if let Ok(list) = value.cast_exact::<PyList>() {
-            self.write_items(out, list.iter(), depth)?;
+            self.write_items::<MAX>(out, list.iter(), depth)?;
         } else if let Ok(tuple) = value.cast_exact::<PyTuple>() {
-            self.write_items(out, tuple.iter(), depth)?;
+            self.write_items::<MAX>(out, tuple.iter(), depth)?;
         } else if let Ok(dict) = value.cast_exact::<PyDict>() {
-            self.write_dict(out, dict, depth)?;
+            self.write_dict::<MAX>(out, dict, depth)?;
         } else if let Ok(number) = value.cast_exact::<PyFloat>() {
             let number = number.value();
             if !number.is_finite() {
@@ -117,12 +137,12 @@ impl Encoder {
             }
             out.extend_from_slice(ryu::Buffer::new().format_finite(number).as_bytes());
         } else {
-            self.write_object(out, value, depth)?;
+            self.write_object::<MAX>(out, value, depth)?;
         }
-        Ok(())
+        check_size::<MAX>(out.len())
     }
 
-    fn write_items<'py>(
+    fn write_items<'py, const MAX: usize>(
         &self,
         out: &mut Vec<u8>,
         items: impl Iterator<Item = Bound<'py, PyAny>>,
@@ -133,13 +153,13 @@ impl Encoder {
             if i > 0 {
                 out.push(b',');
             }
-            self.write(out, &item, depth + 1)?;
+            self.write::<MAX>(out, &item, depth + 1)?;
         }
         out.push(b']');
         Ok(())
     }
 
-    fn write_dict(
+    fn write_dict<const MAX: usize>(
         &self,
         out: &mut Vec<u8>,
         dict: &Bound<'_, PyDict>,
@@ -153,15 +173,15 @@ impl Encoder {
             let key = key
                 .cast_exact::<PyString>()
                 .map_err(|_| PyTypeError::new_err("JSON object keys must be str"))?;
-            json::write_str(out, key.to_str()?);
+            write_string::<MAX>(out, key.to_str()?)?;
             out.push(b':');
-            self.write(out, &value, depth + 1)?;
+            self.write::<MAX>(out, &value, depth + 1)?;
         }
         out.push(b'}');
         Ok(())
     }
 
-    fn write_object(
+    fn write_object<const MAX: usize>(
         &self,
         out: &mut Vec<u8>,
         value: &Bound<'_, PyAny>,
@@ -169,15 +189,16 @@ impl Encoder {
     ) -> PyResult<()> {
         let plan = self.plan(&value.get_type())?;
         let Form::Fields(fields) = &plan.form else {
-            return self.write(out, &simplify(&plan.form, value)?, depth + 1);
+            return self.write::<MAX>(out, &simplify(&plan.form, value)?, depth + 1);
         };
         out.push(b'{');
         for (i, (key, name)) in fields.iter().enumerate() {
             if i > 0 {
                 out.push(b',');
             }
+            check_size::<MAX>(out.len().saturating_add(key.len()))?;
             out.extend_from_slice(key);
-            self.write(out, &value.getattr(name.bind(value.py()))?, depth + 1)?;
+            self.write::<MAX>(out, &value.getattr(name.bind(value.py()))?, depth + 1)?;
         }
         out.push(b'}');
         Ok(())
@@ -210,6 +231,24 @@ impl Encoder {
         drop(previous);
         Ok(plan)
     }
+}
+
+#[inline]
+fn check_size<const MAX: usize>(bytes: usize) -> PyResult<()> {
+    if bytes > MAX {
+        return Err(PyValueError::new_err(
+            "an event exceeds the stream frame limit",
+        ));
+    }
+    Ok(())
+}
+
+#[inline]
+fn write_string<const MAX: usize>(out: &mut Vec<u8>, text: &str) -> PyResult<()> {
+    // Give the string writer a bounded input even when every byte needs escaping.
+    check_size::<MAX>(out.len().saturating_add(text.len()))?;
+    json::write_str(out, text);
+    check_size::<MAX>(out.len())
 }
 
 fn simplify<'py>(form: &Form, value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {

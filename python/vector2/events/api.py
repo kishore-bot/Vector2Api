@@ -87,11 +87,11 @@ def _context():
     return frame
 
 
-async def publish(value: object) -> str:
-    """Publish a declared event in the current transaction and return its stable ID."""
+async def publish(value: object, *, room: str | None = None) -> str:
+    """Publish a declared event and return its stable ID. A room scopes live delivery."""
     frame = _context()
     with _during("event"):
-        return await frame.bus.publish(frame, value)
+        return await frame.bus.publish(frame, value, room)
 
 
 def event_id() -> str:
@@ -101,7 +101,7 @@ def event_id() -> str:
     return identifier
 
 
-def live_events[T](event_type: type[T], *, buffer: int = 16) -> Flow[T]:
-    """Read best-effort events from this worker for the active caller's tenant."""
+def live_events[T](event_type: type[T], *, buffer: int = 16, room: str | None = None) -> Flow[T]:
+    """Read local events from the active caller's tenant and the requested room."""
     frame = _context()
-    return frame.bus.live(frame, event_type, buffer)
+    return frame.bus.live(frame, event_type, buffer, room)

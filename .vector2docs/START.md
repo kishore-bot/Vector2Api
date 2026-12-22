@@ -52,12 +52,12 @@ Source files stay in the repo. Sync or build from the repo path into `~/vector2`
 2. Record: tool versions, date, what was built, what was not built, known limits.
 3. Run the standard checks that apply: `cargo fmt --check`, `cargo clippy --workspace -- -D warnings`, `cargo test --workspace`, `pytest tests`, sanitizer runs for C and C++. The database tests need PostgreSQL: set `VECTOR_TEST_PG` to the folder with `initdb`, here `~/vector2/pg/19/bin`.
 4. Only if every check passed: set the phase to DONE in [PHASES.md](PHASES.md) and write the next action in the "Next action" line.
-5. If anything failed or is unverified, set BLOCKED, record why, and stop. Never move to a later phase.
-6. Commit and push a verified phase to `origin/vector-api-2-codex` only. Scan it for keys and personal details first, because the repo is public. Never publish a package unless the owner asks.
+5. Record failed and unverified checks. If a phase needs the owner, mark it BLOCKED and continue with independent phases when the owner has authorized that order.
+6. Commit a verified phase on `dev` when the owner asks. Scan it for keys and personal details. Push or publish only with explicit authorization.
 
 ## Stop rules
 
-- The owner authorized work through the phases in order. From P23 onward the owner selected `vector-api-2-codex` for all pushes, superseding older branch instructions. P47 and P48 still need the owner.
+- The owner authorized local commits on `dev` through P46. P47 and P48 still need the owner.
 - Stop if a phase needs a decision that is not in the docs. Ask the owner.
 - Stop if a test cannot be run. Record it as BLOCKED. Do not mark it DONE on reasoning alone.
 - Stop if a step would delete data, change system packages, or touch files outside the repo and `~/vector2`.

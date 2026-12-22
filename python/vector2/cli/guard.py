@@ -168,6 +168,8 @@ class Guard:
             report["event_declarations"] = events
         if caches := project.get("cached_methods"):
             report["cache_declarations"] = caches
+        if transports := project.get("transports"):
+            report["transports"] = transports
         return report
 
 

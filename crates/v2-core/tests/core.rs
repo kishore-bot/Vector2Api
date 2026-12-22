@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
-use http::header::{ALLOW, AUTHORIZATION, WWW_AUTHENTICATE};
+use http::header::{ACCEPT, ALLOW, AUTHORIZATION, WWW_AUTHENTICATE};
 use http::{HeaderMap, HeaderName, HeaderValue, Method};
 use v2_core::native::{ListQuery, MemoryTable};
 use v2_core::{
@@ -65,6 +65,37 @@ fn header(response: &Response, wanted: HeaderName) -> &HeaderValue {
 
 fn get(app: &App, query: &str, auth: &[&str]) -> Response {
     send(app, Method::GET, "/v1/orders", query, auth)
+}
+
+#[test]
+fn only_streaming_routes_negotiate_events() {
+    let app = App::new(
+        [("/unary", false), ("/stream", true)]
+            .into_iter()
+            .map(|(path, streams)| {
+                Route::new(Method::GET, path, |_, _| unreachable!()).streams(streams)
+            })
+            .collect(),
+    )
+    .unwrap();
+    let mut headers = HeaderMap::new();
+    headers.append(ACCEPT, HeaderValue::from_static("*/*"));
+    headers.append(
+        ACCEPT,
+        HeaderValue::from_static("text/event-stream;q=0.001"),
+    );
+    let admit = |path| {
+        app.admit(&Head {
+            method: &Method::GET,
+            path,
+            query: "",
+            headers: &headers,
+        })
+        .unwrap()
+    };
+
+    assert!(!admit("/unary").events);
+    assert!(admit("/stream").events);
 }
 
 #[test]

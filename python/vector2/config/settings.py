@@ -19,7 +19,7 @@ from vector2 import _native
 from vector2.core.errors import Invalid, StartupError
 from vector2.config.secret import REDACTED, Secret, hide
 from vector2.core.types import Shape, shape_of
-from vector2.core.unit import Range
+from vector2.core.unit import MaxLen, Range
 from vector2.config.vault import Vault
 from vector2.config.vault import FILE as SECRETS_FILE
 
@@ -82,6 +82,25 @@ class ServerSettings:
     # Relative to the folder of vector.toml.
     cert: str | None = None
     key: str | None = None
+    websocket_origins: Annotated[list[str], MaxLen(32)] | None = None
+    webtransport_port: Annotated[int, Range(0, 65535)] | None = None
+
+    def __post_init__(self):
+        if self.websocket_origins is None:
+            return
+        from urllib.parse import urlsplit
+
+        for origin in self.websocket_origins:
+            try:
+                url = urlsplit(origin)
+                if (url.scheme in ("http", "https") and url.hostname and url.username is None
+                        and not (url.path or url.query or url.fragment)
+                        and all(ch.isascii() and not ch.isspace() for ch in origin)
+                        and "*" not in url.netloc and url.port != 0):
+                    continue
+            except ValueError:
+                pass
+            raise StartupError("vector.toml [server].websocket_origins needs exact HTTP or HTTPS origins.")
 
 
 @dataclasses.dataclass(frozen=True)

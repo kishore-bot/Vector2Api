@@ -56,10 +56,10 @@ def changes(self) -> Flow[Order]:
 ```
 
 - A `@stream` method returns a `Flow`, or is an `async def` with `yield`.
-- Format: one JSON value per line (`application/x-ndjson`), or server-sent events when the client sends `accept: text/event-stream`.
-- Items go into one buffer of 64 KiB per request. The network takes everything in it at once. When it is full, the source waits, so a slow client never fills the memory.
+- Format: one JSON value per line (`application/x-ndjson`), or server-sent events when the client explicitly accepts `text/event-stream` with positive quality.
+- Items go into one buffer per request. The network drains it together. The source waits after the buffer reaches 64 KiB. Each SSE frame is at most 64 KiB including the prefix and terminator, so queued SSE data stays below 128 KiB.
 - An error before the first item is an ordinary error answer. After that the stream is broken off, so it never looks complete, and the error is logged.
-- The response starts with the first item, or after 1 second without one. The request deadline ends there. After that only a single write has a time limit (`write_timeout`).
+- The response starts with the first item, or after 1 second without one. The request deadline ends there. Writes have a `write_timeout` and SSE streams end after one hour.
 - A quiet stream sends an empty line (an empty comment in events) after a third of `idle_timeout`, so the connection stays open. Readers of lines must skip empty ones.
 - When the client leaves, the method is cancelled and its `finally` runs. `request` resources close after it.
 - At shutdown a stream gets the normal `drain` time. One without an end is cut off then, and counts as cut off.

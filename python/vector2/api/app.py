@@ -90,12 +90,14 @@ class Server:
     """A running server. Comes from `App.serve`."""
 
     def __init__(self, native: _native.Server, host: str, port: int, stopped: asyncio.Future[int],
-                 pulse=None, database=None, *, cache_stats=None, cached_methods=None):
+                 pulse=None, database=None, *, cache_stats=None, cached_methods=None,
+                 webtransport_port=None):
         self._native = native
         self._final_stats: Stats | None = None
         self._stopped = stopped
         self.host = host
         self.port = port
+        self.webtransport_port = webtransport_port
         self._pulse = pulse
         self._jobs: Runner | None = None
         self._database = database
@@ -243,12 +245,17 @@ class App:
                 trace_context=_trace if pulse is not None else None,
             )
             place = (seat.fd, seat.index, seat.count) if seat else None
-            port = native.start(loop, _address(host, port), cert, key, place)
+            network = self._config.server
+            port, webtransport_port = native.start(
+                loop, _address(host, port), cert, key, place,
+                websocket_origins=network.websocket_origins, webtransport_port=network.webtransport_port,
+            )
             cache_stats = None
             if pulse is not None and (self._graph.cache is not None or self._graph._db_query_cache() is not None):
                 cache_stats = self._cache_metrics
             server = Server(native, host, port, stopped, pulse, pulse_database, cache_stats=cache_stats,
-                            cached_methods=self._graph.cached_methods if pulse is not None else None)
+                            cached_methods=self._graph.cached_methods if pulse is not None else None,
+                            webtransport_port=webtransport_port)
             runtime.callback(server._release)
             fd = native.fileno()
             reading = False
@@ -380,6 +387,9 @@ class App:
         and counts its own limits. One that dies is replaced."""
         if not 1 <= workers <= 64:
             raise ValueError(f"workers must be 1 to 64, not {workers}")
+        if workers > 1 and (self._config.server.websocket_origins is not None
+                            or self._config.server.webtransport_port is not None):
+            raise StartupError("WebSocket and WebTransport need one worker.")
         seat = own_seat()
         if workers > 1 and not seat:
             supervise(_address(host, port), host, workers)
@@ -393,7 +403,10 @@ class App:
                 else:
                     for sig in (signal.SIGTERM, signal.SIGINT):
                         loop.add_signal_handler(sig, server.stop)
-                    print(f"listening on https://{host}:{server.port} (HTTP/3 only)", flush=True)
+                    protocols = "HTTP/3 and WebSocket" if self._config.server.websocket_origins is not None else "HTTP/3 only"
+                    print(f"listening on https://{host}:{server.port} ({protocols})", flush=True)
+                    if server.webtransport_port is not None:
+                        print(f"WebTransport on {_address(host, server.webtransport_port)}", flush=True)
                 return await server.finished()
 
         cut_off = asyncio.run(main())

@@ -43,6 +43,65 @@ No controller, service or repository layers. No base classes. No constructors. N
 | `listen` | Durable event listener | Independent retries, deadline and dead letter [P36] |
 | `stream` | Flow of values ([06](06-coroutines.md)) | HTTP GET. Back-pressure. Closed on client leave [P09] |
 
+## Server-sent events (P38)
+
+Request SSE from any `@stream` GET route with `Accept: text/event-stream`.
+The route uses its normal bearer authentication and permissions. Use
+`curl` against the `changes` operation in the example above:
+
+```sh
+curl --http3-only --cacert dev-cert.pem --no-buffer \
+  -H "Authorization: Bearer ${VECTOR_TOKEN}" \
+  -H 'Accept: text/event-stream' https://localhost:8443/orders/changes
+```
+
+Each SSE event carries one JSON value on its `data:` line. Its full frame
+can use up to 64 KiB. Quiet streams send an SSE comment. SSE streams have a
+one-hour lifetime. Requests without an explicit acceptable SSE media type
+get JSON lines. Resume from a previous event ID is unavailable.
+
+## WebSocket and WebTransport (P38)
+
+Enable the listeners in `vector.toml` and keep the same operations.
+
+```toml
+[server]
+websocket_origins = ["https://client.example"]
+webtransport_port = 8444
+```
+
+Connect to the operation path and supply the same bearer token as on HTTP/3.
+WebSocket uses TLS on the same numeric TCP port as HTTP/3. A browser Origin
+must match one of the configured values exactly. An empty list permits
+clients that send no Origin. WebTransport uses the configured UDP port and
+accepts one draft02 session per connection.
+
+The upgrade selects the route and query arguments. It defaults to GET.
+To call a command, send its method in the `Vector-Method` header. For a GET,
+send an empty message. For a command, send the operation's JSON body.
+Each reply begins with a two-byte big-endian HTTP status. Stream replies
+can carry several JSON lines in one message. Status zero ends a stream.
+WebTransport bidirectional streams prefix each message with a four-byte
+big-endian length. WebTransport datagrams work for GET operations that
+return a single small response. Datagrams can be lost or reordered.
+
+Use an authenticated stream to listen inside a tenant room. The command
+publishes after the transaction commits.
+
+```python
+@stream(allow="orders:read")
+def west(self) -> Flow[OrderChanged]:
+    return live_events(OrderChanged, room="west")
+
+@command(allow="orders:write")
+async def update_west(self, update: OrderChanged) -> str:
+    return await publish(update, room="west")
+```
+
+Room membership is local to a worker. Publishers still declare their
+event types in `publishes`. A room changes live delivery and durable
+listeners still receive their declared events.
+
 ## Background jobs (P35)
 
 ```python

@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from vector2.api.app import App
+from vector2.api.explain import _transports
 from vector2.core.errors import CliError, StartupError
 from vector2.runtime.flow import Flow
 from vector2.cli.load import folder_of
@@ -49,6 +50,8 @@ def render(app: App) -> str:
     types: Types = {}
     parts = [FIRST_LINE, "# API", "All answers are JSON over HTTP/3. Errors look like this:"]
     parts.append('```json\n{"error": {"code": "not_found", "message": "..."}}\n```')
+    if transports := _transports(app):
+        parts.append("## Additional transports\n\n" + ", ".join(transports) + ".")
     unit = None
     for operation in app._operations:
         name, _, _ = operation.name.rpartition(".")

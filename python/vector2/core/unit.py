@@ -171,10 +171,11 @@ def stream[F: Callable](
 def stream(fn=None, /, *, path=None, public=False, allow=None):
     """Marks a method whose items go to the client one by one, served with GET.
 
-    It returns a `Flow`, or it is an `async def` with `yield`. A client that
-    sends `accept: text/event-stream` gets server-sent events, every other one
-    gets one JSON value per line. A slow client slows the method down. When the
-    client leaves, the method is cancelled. Set `allow` to require a permission.
+    It returns a `Flow`, or it is an `async def` with `yield`. Clients that
+    explicitly accept `text/event-stream` get server-sent events with frames
+    up to 64 KiB. The default format is one JSON value per line. A slow client
+    slows the method down. When the client leaves, the method is cancelled.
+    Set `allow` to require a permission.
     """
     return _mark(fn, "GET", path, public, allow=allow, streams=True)
 

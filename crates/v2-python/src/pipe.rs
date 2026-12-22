@@ -8,7 +8,7 @@ use std::task::{Context, Poll, Waker};
 use std::thread::{self, ThreadId};
 
 use bytes::{Bytes, BytesMut};
-use http::header::{CACHE_CONTROL, CONTENT_TYPE};
+use http::header::{ACCEPT, CACHE_CONTROL, CONTENT_TYPE, VARY};
 use http::{HeaderValue, StatusCode};
 use pyo3::prelude::*;
 use pyo3::{exceptions::PyRuntimeError, intern};
@@ -22,6 +22,10 @@ use crate::pulse::Trace;
 
 /// The Python side waits when this much is buffered.
 const FULL: usize = 64 * 1024;
+/// Includes the SSE prefix and both trailing newlines.
+const EVENT_MAX: usize = 64 * 1024;
+const EVENT_PREFIX: &[u8] = b"data: ";
+const EVENT_END: &[u8] = b"\n\n";
 
 #[derive(Default)]
 struct State {
@@ -113,6 +117,7 @@ pub(crate) fn response(
     Response::empty(StatusCode::OK)
         .header(CONTENT_TYPE, HeaderValue::from_static(content_type))
         .header(CACHE_CONTROL, HeaderValue::from_static("no-store"))
+        .header(VARY, HeaderValue::from_static(ACCEPT.as_str()))
         .parts(parts)
 }
 
@@ -146,17 +151,21 @@ impl Sink {
         self.check_owner()?;
         let py = item.py();
         let mut out = Vec::with_capacity(256);
-        if self.events {
-            out.extend_from_slice(b"data: ");
-        }
         {
             let _span = self
                 .trace
                 .as_ref()
                 .map(|trace| trace.step(SpanKind::Serialization));
-            self.encoder.encode_into(&mut out, item)?;
+            if self.events {
+                out.extend_from_slice(EVENT_PREFIX);
+                self.encoder
+                    .encode_bounded::<{ EVENT_MAX - EVENT_END.len() }>(&mut out, item)?;
+                out.extend_from_slice(EVENT_END);
+            } else {
+                self.encoder.encode_into(&mut out, item)?;
+                out.push(b'\n');
+            }
         }
-        out.extend_from_slice(if self.events { b"\n\n" } else { b"\n" });
         self.start_response();
         if !self.pipe.push(&out) {
             return Ok(None);

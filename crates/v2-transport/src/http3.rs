@@ -5,7 +5,7 @@ use std::io;
 use std::net::{SocketAddr, UdpSocket};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 use bytes::{Buf, Bytes, BytesMut};
@@ -25,6 +25,7 @@ use v2_core::{BodyRule, Error, Head, Parts, Reply, Response, Service};
 
 use crate::group::{Seat, SeatIds};
 use crate::quic::{BidiStream, ClientGone, Connection, LastAccepted};
+use crate::session::Sessions;
 use crate::{Limits, Phase, Report, Running, Stats, Tls, Transport};
 
 /// HTTP/3 over QUIC. There is no TCP fallback: when UDP is blocked, clients
@@ -68,6 +69,7 @@ impl Transport for Http3 {
             service,
             pulse,
             limits,
+            event_sessions: OnceLock::new(),
             in_flight: AtomicUsize::new(0),
             served: AtomicU64::new(0),
             shed: AtomicU64::new(0),
@@ -91,7 +93,7 @@ impl Transport for Http3 {
     }
 }
 
-fn quic_settings(limits: &Limits) -> io::Result<quinn::TransportConfig> {
+pub(crate) fn quic_settings(limits: &Limits) -> io::Result<quinn::TransportConfig> {
     let mut quic = quinn::TransportConfig::default();
     quic.max_concurrent_bidi_streams(limits.max_streams_per_connection.into())
         // HTTP/3 clients need three: control and two QPACK streams.
@@ -123,6 +125,7 @@ struct Shared {
     service: Arc<dyn Service>,
     pulse: Option<Arc<Pulse>>,
     limits: Limits,
+    event_sessions: OnceLock<Arc<Sessions>>,
     in_flight: AtomicUsize,
     served: AtomicU64,
     shed: AtomicU64,
@@ -386,6 +389,7 @@ async fn request(
     let mut gone = client_gone(gone);
     let trace = record.as_ref().map(|record| record.trace());
     let mut endpoint = None;
+    let mut event_seat = None;
     let admitted = catch_unwind(AssertUnwindSafe(|| match trace {
         None => shared.service.admit(&view),
         Some(trace) => {
@@ -393,6 +397,17 @@ async fn request(
             shared.service.admit_traced(&view, trace, admission.id())
         }
     }));
+    let admitted = admitted.map(|result| {
+        result.and_then(|call| {
+            if call.events {
+                let sessions = shared
+                    .event_sessions
+                    .get_or_init(|| Arc::new(Sessions::default()));
+                event_seat = Some(sessions.enter(&call)?);
+            }
+            Ok(call)
+        })
+    });
     let mut response = match admitted {
         Err(_) => Error::Internal.into(),
         Ok(Err(refusal)) => {
@@ -465,9 +480,29 @@ async fn request(
         None => {
             WriteEnd::sent(send(&mut stream, head.method(), response, limits.write_timeout).await)
         }
+        Some(parts)
+            if response.headers.iter().any(|(name, value)| {
+                name == http::header::CONTENT_TYPE && value == "text/event-stream"
+            }) =>
+        {
+            match timeout(
+                Duration::from_secs(3600),
+                send_parts(&mut stream, response, parts, gone, limits),
+            )
+            .await
+            {
+                Ok(written) => written,
+                Err(_) => {
+                    timed_out = true;
+                    stream.stop_stream(Code::H3_REQUEST_CANCELLED);
+                    WriteEnd::Cancelled
+                }
+            }
+        }
         Some(parts) => send_parts(&mut stream, response, parts, gone, limits).await,
     };
     drop(permits);
+    drop(event_seat);
     place.end = match (shed, written == WriteEnd::Sent) {
         (true, _) => End::Shed,
         (false, true) => End::Served,

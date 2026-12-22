@@ -26,6 +26,9 @@ _Depth = Annotated[int, Range(0, MAX_DEPTH)]
 _MAX_DECLARATIONS = 256
 _MAX_BUFFER = 32
 _MAX_RECEIPTS = 1024
+_MAX_ROOM_NAME = 64
+_MAX_ROOM_READERS = 8
+type _ReaderKey = tuple[type, str | None] | tuple[type, str, str]
 
 
 @dataclass(frozen=True)
@@ -46,7 +49,7 @@ class _Context:
     can_publish: bool
     handler: "_Context | None" = None
     closed: bool = False
-    readers: dict[asyncio.Queue, tuple[type, str | None]] | None = None
+    readers: dict[asyncio.Queue, _ReaderKey] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,6 +79,15 @@ class _Listener:
 def _caller():
     request = batch.request()
     return request.caller if request is not None and not request.public else None
+
+
+def _room_key(event_type: type, tenant: str | None, room: str) -> tuple[type, str, str]:
+    if not tenant:
+        raise EventError("Use named event rooms from an authenticated tenant handler.")
+    if (type(room) is not str or not 1 <= len(room) <= _MAX_ROOM_NAME or not room.isascii()
+            or not all(ch.isalnum() or ch in "_-" for ch in room)):
+        raise EventError("Use a room name of 1 to 64 ASCII letters, digits, underscores or hyphens.")
+    return event_type, tenant, room
 
 
 def _listeners(cls):
@@ -117,6 +129,7 @@ class EventBus:
         self._readers = defaultdict(set)
         self._reader_count = 0
         self._tenant_readers: dict[str | None, int] = {}
+        self._room_readers: dict[tuple[str, str], int] | None = None
         self._settings = settings
         self._receipts = None
 
@@ -226,7 +239,7 @@ class EventBus:
                 frame.readers.clear()
             _active.reset(token)
 
-    async def publish(self, frame, value):
+    async def publish(self, frame, value, room):
         if not frame.can_publish:
             raise EventError("Publish events from a command, job, or event listener.")
         event_type = type(value)
@@ -236,20 +249,20 @@ class EventBus:
         depth = frame.depth + 1
         if depth > MAX_DEPTH:
             raise EventError(f"Event chains can reach depth {MAX_DEPTH}. Break the listener publish cycle.")
+        caller = _caller()
+        tenant = caller.tenant if caller else None
+        key = (event_type, tenant) if room is None else _room_key(event_type, tenant, room)
         identifier = str(uuid4())
         try:
             payload = _arguments_json({"event": value, "event_id": identifier, "depth": depth})
         except JobArguments:
             raise EventError("Publish values matching the declared event type within 64 KiB without Secret.") from None
         definition.decode(payload)
-        caller = _caller()
-        tenant = caller.tenant if caller else None
         if jobs := self._jobs.get(event_type):
             db, offset = self._queue()
             await JobStore(db).enqueue_listeners(
                 jobs, payload, tenant=tenant, user_id=caller.user_id if caller else None, offset=offset,
             )
-        key = event_type, tenant
         register_after_commit(lambda: self._delivered(key, identifier, payload))
         return identifier
 
@@ -262,14 +275,15 @@ class EventBus:
             except (asyncio.QueueFull, asyncio.QueueShutDown):
                 pass
 
-    def live(self, frame, event_type, buffer):
+    def live(self, frame, event_type, buffer, room):
         if not isinstance(event_type, type) or event_type not in self._events:
             raise EventError("Choose a published @event type for live_events().")
         if type(buffer) is not int or not 1 <= buffer <= _MAX_BUFFER:
             raise EventError(f"Set live_events buffer to an integer from 1 to {_MAX_BUFFER}.")
         caller = _caller()
         tenant = caller.tenant if caller else None
-        key = event_type, tenant
+        key = (event_type, tenant) if room is None else _room_key(event_type, tenant, room)
+        room_key = key[1:] if len(key) == 3 else None
         handler = frame.handler or frame
 
         async def read():
@@ -280,6 +294,15 @@ class EventBus:
             tenant_count = self._tenant_readers.get(tenant, 0)
             if tenant_count >= self._settings.live_readers_per_tenant:
                 raise Overloaded("This tenant has too many live event readers. Retry later.")
+            if room_key is not None:
+                rooms = self._room_readers
+                count = rooms.get(room_key, 0) if rooms is not None else 0
+                cap = max(1, min(_MAX_ROOM_READERS, self._settings.live_readers_per_tenant // 2))
+                if count >= cap:
+                    raise Overloaded("This room has too many live event readers. Retry later.")
+                if rooms is None:
+                    rooms = self._room_readers = {}
+                rooms[room_key] = count + 1
             reader = asyncio.Queue(buffer)
             self._readers[key].add(reader)
             if handler.readers is None:
@@ -308,6 +331,16 @@ class EventBus:
             del self._tenant_readers[tenant]
         else:
             self._tenant_readers[tenant] -= 1
+        if len(key) == 3:
+            room = key[1:]
+            rooms = self._room_readers
+            assert rooms is not None
+            if rooms[room] == 1:
+                del rooms[room]
+                if not rooms:
+                    self._room_readers = None
+            else:
+                rooms[room] -= 1
         self._readers[key].remove(reader)
         if not self._readers[key]:
             del self._readers[key]

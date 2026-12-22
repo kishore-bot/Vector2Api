@@ -20,6 +20,11 @@ impl Tls {
         Self { chain, key }
     }
 
+    /// Copy the identity when multiple listeners use the same certificate.
+    pub fn clone_identity(&self) -> Self {
+        Self::new(self.chain.clone(), self.key.clone_key())
+    }
+
     pub fn from_pem_files(cert: &Path, key: &Path) -> io::Result<Self> {
         let bad = |path: &Path, e: &dyn std::fmt::Display| {
             io::Error::other(format!("cannot read {}: {e}", path.display()))
@@ -50,7 +55,10 @@ impl Tls {
     // The ring provider is marked deprecated because it has no post-quantum
     // key exchange. It is the provider measured in P02.
     #[allow(deprecated)]
-    pub(crate) fn into_quic(self) -> io::Result<Arc<QuicServerConfig>> {
+    pub(crate) fn into_rustls(
+        self,
+        alpn_protocols: Vec<Vec<u8>>,
+    ) -> io::Result<rustls::ServerConfig> {
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let mut config = rustls::ServerConfig::builder_with_provider(provider)
             .with_protocol_versions(&[&rustls::version::TLS13])
@@ -58,8 +66,12 @@ impl Tls {
             .with_no_client_auth()
             .with_single_cert(self.chain, self.key)
             .map_err(io::Error::other)?;
-        config.alpn_protocols = vec![b"h3".to_vec()];
-        QuicServerConfig::try_from(config)
+        config.alpn_protocols = alpn_protocols;
+        Ok(config)
+    }
+
+    pub(crate) fn into_quic(self) -> io::Result<Arc<QuicServerConfig>> {
+        QuicServerConfig::try_from(self.into_rustls(vec![b"h3".to_vec()])?)
             .map(Arc::new)
             .map_err(io::Error::other)
     }

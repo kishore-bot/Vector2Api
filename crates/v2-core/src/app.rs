@@ -216,6 +216,7 @@ pub struct Route {
     gate: Option<Arc<Gate>>,
     essential: bool,
     keyed: bool,
+    streams: bool,
     operation: Operation,
 }
 
@@ -243,6 +244,7 @@ impl Route {
             gate: None,
             essential: false,
             keyed: false,
+            streams: false,
             operation: Box::new(operation),
         }
     }
@@ -297,6 +299,12 @@ impl Route {
     /// Reads the `Idempotency-Key` header into `Call::key`.
     pub fn keyed(mut self, keyed: bool) -> Self {
         self.keyed = keyed;
+        self
+    }
+
+    /// Negotiates the event-stream representation for a streaming route.
+    pub fn streams(mut self, streams: bool) -> Self {
+        self.streams = streams;
         self
     }
 
@@ -563,7 +571,7 @@ impl App {
             args,
             path,
             data: None,
-            events: wants_events(head.headers),
+            events: route.streams && wants_events(head.headers),
             essential: route.essential,
             permits,
             key,
@@ -597,11 +605,52 @@ fn idempotency_key(head: &Head<'_>) -> Result<Option<Keyed>, Problem> {
 
 fn wants_events(headers: &HeaderMap) -> bool {
     headers.get_all(ACCEPT).iter().any(|value| {
-        value.as_bytes().split(|b| *b == b',').any(|one| {
-            let name = one.split(|b| *b == b';').next().unwrap_or(one);
-            name.trim_ascii().eq_ignore_ascii_case(b"text/event-stream")
+        split_media(value.as_bytes(), b',').any(|one| {
+            let mut parts = split_media(one, b';');
+            let name = parts.next().unwrap_or(one).trim_ascii();
+            name.eq_ignore_ascii_case(b"text/event-stream")
+                && parts.all(|part| {
+                    let mut fields = part.splitn(2, |b| *b == b'=');
+                    let name = fields.next().unwrap_or(part).trim_ascii();
+                    !name.eq_ignore_ascii_case(b"q")
+                        || fields
+                            .next()
+                            .is_some_and(|q| positive_quality(q.trim_ascii()))
+                })
         })
     })
+}
+
+fn split_media(value: &[u8], separator: u8) -> impl Iterator<Item = &[u8]> {
+    let mut quoted = false;
+    let mut escaped = false;
+    value.split(move |byte| match *byte {
+        _ if std::mem::take(&mut escaped) => false,
+        b'"' => {
+            quoted = !quoted;
+            false
+        }
+        b'\\' if quoted => {
+            escaped = true;
+            false
+        }
+        byte => !quoted && byte == separator,
+    })
+}
+
+fn positive_quality(q: &[u8]) -> bool {
+    match q {
+        b"1" => true,
+        [whole @ (b'0' | b'1'), b'.', decimals @ ..] if decimals.len() <= 3 => {
+            if *whole == b'1' {
+                decimals.iter().all(|digit| *digit == b'0')
+            } else {
+                decimals.iter().all(u8::is_ascii_digit)
+                    && decimals.iter().any(|digit| *digit != b'0')
+            }
+        }
+        _ => false,
+    }
 }
 
 /// Exactly one `content-type`, and it says JSON. Parameters such as
