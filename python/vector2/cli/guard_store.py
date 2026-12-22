@@ -20,11 +20,11 @@ from vector2.cli.mcp_write import _open_directory, _project_directory
 _REVIEW_TOOLS = {"create_unit", "run_tests", "check_database"}
 _TOOLS = _REVIEW_TOOLS | {
     "project_map", "explain", "inspect_unit", "explain_contract",
-    "check_architecture", "security_scan", "inspect_config",
+    "check_architecture", "security_scan", "inspect_config", "propose_change",
 }
 _DENY_TOOLS = _TOOLS | {"call_operation"}
-_ACTIONS = _DENY_TOOLS | {"resource", "prompt", "unknown", "check", "approve"}
-_STAGES = {"pre", "live", "task", "rules", "result"}
+_ACTIONS = _DENY_TOOLS | {"resource", "prompt", "unknown", "check", "approve", "apply", "reject"}
+_STAGES = {"pre", "live", "task", "rules", "result", "proposal"}
 _DECISIONS = {"ALLOW", "ASK", "DENY"}
 _RULE_FIELDS = {"forbidden_imports", "deny_tools", "review_tools"}
 _EVENT_FIELDS = {"timestamp", "stage", "action", "decision", "codes"}

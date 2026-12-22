@@ -72,6 +72,13 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("client", choices=("claude", "codex", "copilot"))
     hook.add_argument("--pre", action="store_true", help="Check a tool request before it executes")
     setup.add_argument("--dry-run", action="store_true", help="Show changes without writing files or starting MCP")
+    change_propose = agent_commands.add_parser("propose", allow_abbrev=False, help="Stage a reviewed change from a JSON file")
+    change_propose.add_argument("file", type=Path, metavar="FILE")
+    agent_commands.add_parser("list", allow_abbrev=False, help="List proposed changes and their checks")
+    for name, help_text in (("apply", "Apply one proposal after you type APPROVE at the terminal"),
+                            ("reject", "Reject one pending proposal")):
+        change = agent_commands.add_parser(name, allow_abbrev=False, help=help_text)
+        change.add_argument("id", metavar="ID")
     mcp = subparsers.add_parser("mcp", allow_abbrev=False,
                                 help="Serve the current project to a local MCP client over stdio")
     guard = subparsers.add_parser("guard", help="Review agent permissions, project checks and activity")
@@ -543,6 +550,9 @@ def _pulse(args: argparse.Namespace) -> int:
 
 
 def _agent(args: argparse.Namespace) -> int:
+    if args.action in {"propose", "list", "apply", "reject"}:
+        from vector2.cli.agent_change import command as change_command
+        return change_command(Path.cwd(), args)
     from vector2.cli.agent_setup import command
     return command(Path.cwd(), args)
 
