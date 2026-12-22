@@ -219,6 +219,24 @@ jobs:
           sudo apt-get install -y --no-install-recommends postgresql-18 postgresql-18-pgvector postgresql-18-postgis-3
           echo "VECTOR_TEST_PG=/usr/lib/postgresql/18/bin" >> "$GITHUB_ENV"
 
+      # The tests use curl --http3-only as an independent client. Ubuntu's curl has no
+      # HTTP/3, so the Linux job uses a pinned static build, checked by its SHA-256.
+      - name: curl with HTTP/3 (Linux)
+        if: runner.os == 'Linux'
+        env:
+          CURL_URL: https://github.com/stunnel/static-curl/releases/download/8.24.0/curl-linux-x86_64-musl-8.24.0.tar.xz
+          CURL_SHA256: baedef270fcafd7aa5cbf45a53848ac50d8ad26478a205bc1eb5c0c79155b7a6
+        run: |
+          dir="$RUNNER_TEMP/curl-h3"
+          mkdir -p "$dir"
+          curl -fsSL --retry 3 -o "$dir/curl.tar.xz" "$CURL_URL"
+          echo "$CURL_SHA256  $dir/curl.tar.xz" | sha256sum -c -
+          tar -xJf "$dir/curl.tar.xz" -C "$dir"
+          bin="$(dirname "$(find "$dir" -type f -name curl | head -n 1)")"
+          "$bin/curl" --version
+          "$bin/curl" --version | grep -q HTTP3
+          echo "$bin" >> "$GITHUB_PATH"
+
       - name: No PostgreSQL on Windows, so its tests are skipped
         if: runner.os == 'Windows'
         shell: bash
