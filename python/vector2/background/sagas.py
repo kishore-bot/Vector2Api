@@ -55,8 +55,8 @@ class Step:
     def __post_init__(self):
         if type(self.name) is not str or not 1 <= len(self.name) <= 128:
             raise Invalid("a step name must be text of 1 to 128 characters")
-        if not 0 < self.timeout <= 3600:
-            raise Invalid(f"step {self.name} timeout must be more than 0 and up to 3600 seconds")
+        if not 0 < self.timeout <= 3500:
+            raise Invalid(f"step {self.name} timeout must be more than 0 and up to 3500 seconds")
 
 
 def _encode(value: Any) -> str:
@@ -67,6 +67,11 @@ def _encode(value: Any) -> str:
     if len(text.encode("utf-8")) > MAX_JSON:
         raise Invalid("a step output is larger than 65536 bytes")
     return text
+
+
+def _hold(seconds: float, timeout: float) -> float:
+    """Lease length for one step: long enough to cover the step's own time limit."""
+    return min(3600.0, max(seconds, timeout + 5.0))
 
 
 def _label(error: BaseException) -> str:
@@ -140,7 +145,7 @@ class Saga:
                 if row is not None and row["state"] == "done":
                     outputs[step.name] = json.loads(row["output"]) if row["output"] else None
                     continue
-                if not await leases.renew(lease, seconds=seconds):
+                if not await leases.renew(lease, seconds=_hold(seconds, step.timeout)):
                     raise LeaseLost("the run lease was lost, another worker can take over")
                 context = StepContext(run["id"], lease.tenant, f"{run['id']}/{step.name}",
                                       run_input, dict(outputs))
@@ -167,7 +172,7 @@ class Saga:
             row = recorded.get(position)
             if step.undo is None or row is None or row["state"] != "done":
                 continue
-            if not await leases.renew(lease, seconds=seconds):
+            if not await leases.renew(lease, seconds=_hold(seconds, step.timeout)):
                 raise LeaseLost("the run lease was lost, another worker can take over")
             output = json.loads(row["output"]) if row["output"] else None
             context = StepContext(run["id"], lease.tenant, f"{run['id']}/{step.name}:undo", run_input)

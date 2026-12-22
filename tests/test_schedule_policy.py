@@ -48,14 +48,27 @@ def test_nothing_due_before_the_next_slot():
 
 
 def test_long_outage_scan_is_bounded_and_the_cursor_continues_from_it():
-    # Every second for two days is far more than the scan limit. The scan stops
-    # after 10 000 slots, runs the last one scanned, and the cursor moves there.
+    # Every second for two days is far more than the scan limit. A call that stops
+    # early runs nothing and moves the cursor, so the policy is applied only once.
     every_second = Schedule(every="1s")
     far_back = START - timedelta(days=2)
     scanned_to = far_back + timedelta(seconds=10_000)
     result = due_runs(every_second, far_back, START, SchedulePolicy(misfire="run_once"))
-    assert result.runs == [scanned_to]
+    assert result.runs == []
     assert result.cursor == scanned_to
+
+
+def test_the_policy_applies_on_the_call_that_reaches_now():
+    every_second = Schedule(every="1s")
+    cursor = START - timedelta(seconds=25_000)
+    cursor_after_first_call = cursor
+    while True:
+        result = due_runs(every_second, cursor_after_first_call, START, SchedulePolicy(misfire="catch_up", max_catch_up=3))
+        if result.runs:
+            break
+        cursor_after_first_call = result.cursor
+    assert result.runs == [START - timedelta(seconds=2), START - timedelta(seconds=1), START]
+    assert result.cursor == START
 
 
 def test_naive_datetimes_are_refused():

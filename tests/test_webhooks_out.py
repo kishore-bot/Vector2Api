@@ -102,9 +102,11 @@ async def test_failures_retry_with_backoff_then_dead_letter(database):
         await subscribe(db, "t1", "order.created", URL, SECRET)
         await publish(db, store, "t1", "order.created", {"order": 1})
         states = []
-        for _ in range(WEBHOOK_RETRIES + 1):
-            # Each call moves the clock past the longest backoff, so the job is due again.
-            states.append(await deliver_once(db, store, _client([500] * 10, seen), offset=4000))
+        for number in range(WEBHOOK_RETRIES + 1):
+            # The clock moves forward by more than the last backoff each round (the
+            # longest is 160 s). The offset grows, so the retry is due by then.
+            offset = 4000.0 * (number + 1)
+            states.append(await deliver_once(db, store, _client([500] * 10, seen), offset=offset))
         rows, _ = await db._run("SELECT state, attempts, last_status FROM vector2_webhook_deliveries", [])
     assert states == ["pending"] * WEBHOOK_RETRIES + ["dead"]
     assert rows == [{"state": "dead", "attempts": WEBHOOK_RETRIES + 1, "last_status": 500}]

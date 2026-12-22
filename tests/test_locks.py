@@ -5,10 +5,18 @@ import asyncio
 import pytest
 
 from vector2.background.locks import LeaseStore
-from vector2.background.schema import install
+from vector2.background.schema import check, install
 from vector2.config.settings import Config
-from vector2.core.errors import Invalid
+from vector2.core.errors import Invalid, StartupError
 from vector2.data.db import open_db
+
+
+async def test_check_requires_every_background_table(database):
+    async with open_db(Config({"database": database}).database) as db:
+        with pytest.raises(StartupError, match="install"):
+            await check(db)
+        await install(db)
+        await check(db)
 
 
 async def test_only_one_holder_while_the_lease_is_live(database):

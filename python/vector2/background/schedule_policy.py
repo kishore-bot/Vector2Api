@@ -76,6 +76,11 @@ def due_runs(schedule, cursor: datetime, now: datetime, policy: SchedulePolicy) 
             break
         recent.append(slot)
         last = slot
+    else:
+        # The scan used up MAX_SCAN slots. If more are still due, move the cursor and
+        # run nothing yet, so the policy applies once, on the call that reaches now.
+        if schedule.next_after(last) <= now:
+            return DueRuns([], last)
     runs = list(recent)
     if policy.misfire == "skip":
         runs = [slot for slot in runs[-1:] if (now - slot).total_seconds() <= policy.grace_seconds]
