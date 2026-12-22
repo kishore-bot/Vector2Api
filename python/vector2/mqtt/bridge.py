@@ -81,7 +81,7 @@ class MqttBridge:
         sent = 0
         for row in await self._store.outbox_pending(MAX_BATCH):
             try:
-                await self._transport.publish(row.topic, row.payload, QOS_AT_LEAST_ONCE)
+                await self._transport.publish(row.topic, row.payload, QOS_AT_LEAST_ONCE, key=row.key)
             except Exception:
                 attempts = await self._store.outbox_failed(row.tenant, row.key)
                 _LOG.warning("mqtt publish failed tenant=%s attempts=%d", row.tenant, attempts)

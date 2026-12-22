@@ -3,7 +3,7 @@
 The fake broker keeps unacknowledged messages across a "restart" the way a
 persistent MQTT 5 session does. The load test (10,000 messages with a crash in
 the middle) runs only when VECTOR_TEST_MQTT_LOAD=1. A real-broker test is not
-written, because the aiomqtt transport is not verified yet.
+written here; the paho transport has its own tests in test_mqtt_transport.py.
 """
 
 import collections
@@ -48,7 +48,7 @@ class FakeTransport:
         assert qos == 1
         self.broker.subscriptions.append(topic_filter)
 
-    async def publish(self, topic, payload, qos):
+    async def publish(self, topic, payload, qos, *, key=None):
         assert qos == 1
         if self.broker.fail_publishes:
             self.broker.fail_publishes -= 1
