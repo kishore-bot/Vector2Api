@@ -228,11 +228,14 @@ def test_the_response_size_limit_is_enforced_on_a_real_loopback_server():
     def serve():
         try:
             conn, _ = server.accept()
-            conn.recv(65536)
-            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2000000\r\nConnection: close\r\n\r\n" + b"x" * 2_000_000)
-            conn.close()
         except OSError:
-            pass  # the client stopped reading, as it should
+            return
+        with conn:
+            try:
+                conn.recv(65536)
+                conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2000000\r\nConnection: close\r\n\r\n" + b"x" * 2_000_000)
+            except OSError:
+                pass  # the client stopped reading, as it should
 
     thread = threading.Thread(target=serve, daemon=True)
     thread.start()
@@ -254,14 +257,17 @@ def test_a_slow_drip_server_cannot_hold_the_call_past_its_deadline():
     def drip():
         try:
             conn, _ = server.accept()
-            conn.recv(65536)
-            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\nConnection: close\r\n\r\n")
-            for _ in range(200):
-                conn.sendall(b"x")
-                time.sleep(0.05)
-            conn.close()
         except OSError:
-            pass
+            return
+        with conn:
+            try:
+                conn.recv(65536)
+                conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\nConnection: close\r\n\r\n")
+                for _ in range(200):
+                    conn.sendall(b"x")
+                    time.sleep(0.05)
+            except OSError:
+                pass  # the client gave up, as it should
 
     thread = threading.Thread(target=drip, daemon=True)
     thread.start()
