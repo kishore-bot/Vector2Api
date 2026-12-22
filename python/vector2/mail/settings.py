@@ -7,7 +7,7 @@ certificates that are not checked. The password comes from the vault:
 
 from typing import Annotated, Literal
 
-from vector2.config.rules import refused
+from vector2.config.levels import refused
 from vector2.config.secret import Secret
 from vector2.config.settings import settings
 from vector2.core.errors import StartupError

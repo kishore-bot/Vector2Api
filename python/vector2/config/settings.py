@@ -17,6 +17,7 @@ from typing import Annotated, Any, Literal, dataclass_transform
 
 from vector2 import _native
 from vector2.core.errors import Invalid, StartupError
+from vector2.config.levels import refused
 from vector2.config.secret import REDACTED, Secret, hide
 from vector2.core.types import Shape, shape_of
 from vector2.core.unit import MaxLen, Range
@@ -290,8 +291,6 @@ class Config:
             self.database = self.read("database", DatabaseSettings)
             if self.flavor == "dev" and "allow_admin_sql" not in self.sections["database"]:
                 self.database = dataclasses.replace(self.database, allow_admin_sql=True)
-            from vector2.config.rules import refused  # rules imports this module, so import late
-
             if self.database.kind == "mysql" and refused("tls.mysql_off", self.flavor) and self.database.tls == "off":
                 raise StartupError('MySQL in the release flavor needs TLS. Remove tls = "off" from [database]')
             if self.database.kind == "postgres":

@@ -10,7 +10,7 @@ import ipaddress
 from pathlib import Path
 from typing import Annotated, Literal
 
-from vector2.config.rules import refused
+from vector2.config.levels import refused
 from vector2.config.secret import Secret
 from vector2.core.errors import StartupError
 from vector2.core.unit import MaxLen, MinLen, Range

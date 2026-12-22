@@ -27,7 +27,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from vector2.config.rules import refused
+from vector2.config.levels import refused
 from vector2.core.errors import StartupError
 from vector2.files.access import require
 from vector2.files.quota import Quotas
