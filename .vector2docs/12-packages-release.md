@@ -61,7 +61,14 @@ observed toolchain versions. Other architectures follow Linux sign-off.
 | Native | Compiler warnings as errors, unsafe policy, sanitizer run |
 | Package | Reproducible build, checksum |
 
-SBOM generation is part of this phase.
+The gate uses local lockfiles, caches, and the tools installed in the
+release environment. Supply the previous Vector OpenAPI export, a
+coverage floor, native sources and two independently built audited
+Linux wheels. Run the independent wheel builds at the same canonical
+target path so the vendored C source paths stay stable. The gate emits
+one deterministic CycloneDX 1.6 SBOM after all checks pass. See the
+[developer command](04-developer-api.md#local-release-gate-p45) and
+[P45 proof](records/P45.md).
 
 ## Soak and Go comparison (P46, P47)
 

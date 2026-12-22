@@ -10,7 +10,7 @@ from vector2.config import settings as settings_file
 from vector2.cli.call import call
 from vector2.api.certificate import dev_certificate, trusted_for
 from vector2.cli.check import check_unit
-from vector2.cli import database
+from vector2.cli import database, release
 from vector2.cli.agent_perm import LEVELS, ROLES, Policy
 from vector2.config.settings import FLAVOR_VARIABLE, FLAVORS
 from vector2.cli.dev import develop
@@ -29,6 +29,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="vector")
     subparsers = parser.add_subparsers(dest="command", required=True)
     database.register(subparsers)
+    release.register(subparsers)
     rag = subparsers.add_parser("rag", help="Review the tenant-scoped retrieval migration")
     rag.add_argument("action", choices=("schema",), help="Print the versioned PostgreSQL setup SQL")
     from vector2.cli.jobs import register as register_jobs
@@ -402,6 +403,7 @@ _COMMANDS = {
     "mcp": _mcp,
     "audit": _audit,
     "db": database.command,
+    "release": release.command,
     "rag": _rag,
     "jobs": _jobs,
     "new": _new,

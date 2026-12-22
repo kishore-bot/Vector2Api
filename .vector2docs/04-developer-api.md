@@ -295,6 +295,33 @@ environment's `site-packages` directory. The C++26 wrapper is in the
 same directory. `python -m vector2.cli.wheel PATH` checks the wheel
 manifest and prints its SHA-256 checksum.
 
+## Local release gate (P45)
+
+Run the gate from the application project with Ruff, ty, Coverage.py,
+pytest, uv and the native toolchain available. Supply the previous
+Vector OpenAPI JSON, a source checkout for the native checks, and
+two independently built wheels.
+
+```sh
+vector release check --app app.py --native-root ../vector2api \
+  --previous-api releases/previous-openapi.json \
+  --wheel releases/first/vector2api-0.1.0-cp315-cp315-manylinux_2_39_x86_64.whl \
+  --rebuilt-wheel releases/rebuilt/vector2api-0.1.0-cp315-cp315-manylinux_2_39_x86_64.whl \
+  --min-coverage 90 --sbom release-sbom.json
+```
+
+Choose your coverage floor and provide release TLS settings in the
+project configuration. The gate checks the published operations and
+their referenced schemas and security schemes. It accepts added
+unrelated operations and documentation edits. Approve an exact
+destructive migration revision with `--approve-migration SHA256`.
+Supply `--licenses` with a JSON mapping of exact package PURLs to
+reviewed SPDX expressions when locked package metadata is unavailable.
+`--allow-license PURL` records a reviewed exception for that version.
+The gate writes the SBOM only after all areas pass. It uses local
+lockfiles and caches. Package vulnerability lookup remains a separate
+`vector audit` command.
+
 ## Document retrieval (P50)
 
 Use a `Rag` provider for tenant-scoped document storage and search.

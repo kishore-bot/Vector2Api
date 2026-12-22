@@ -393,7 +393,7 @@ def _migration_files(root):
             yield name, raw
 
 
-def _migrations(root, codes):
+def _migrations(root, codes, *, approved_destructive=frozenset()):
     previous = []
     files = _migration_files(root)
     with ExitStack() as stack:
@@ -413,7 +413,9 @@ def _migrations(root, codes):
                 before = previous[-1].schema if previous else {}
                 if revision.schema[history.KEYS] not in (_KEYS_SCHEMA, _KEYS_SCHEMA | {"indexes": KEYS_MADE_INDEX}):
                     codes.add("G221")
-                if any(step.risk == "destructive" for step in plan(before, revision.schema, revision.renames)):
+                steps = plan(before, revision.schema, revision.renames)
+                if (revision.checksum not in approved_destructive
+                        and any(step.risk == "destructive" for step in steps)):
                     codes.add("G221")
                 previous.append(revision)
         except (OSError, CliError, ValueError, KeyError, TypeError, RecursionError):
