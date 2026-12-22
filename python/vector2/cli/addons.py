@@ -42,6 +42,9 @@ AGENT_REQUIRES = (
     '"typing-extensions==4.16.0"',
 )
 
+# The extras below copy the lines of pyproject.toml. A `requires` entry is used only when
+# the extra is missing from pyproject. TODO: mysql, mongodb and brokers-redis are version
+# ranges there, not exact pins. Pin them after checking PyPI (not done in this change).
 ADDONS: dict[str, Addon] = {
     "ai": Addon("P49", True, modules=("vector2.ai.gateway",)),
     "langchain": Addon("P49", True, modules=("vector2.ai.langchain",), extra="agents", requires=AGENT_REQUIRES),
@@ -52,16 +55,25 @@ ADDONS: dict[str, Addon] = {
         "P42", True, modules=("vector2.api.graphql",), extra="graphql", requires=('"graphql-core==3.3.2"',)
     ),
     "realtime": Addon("P38", True),
-    "storage": Addon("P61", False),
-    "mysql": Addon("P65", False),
+    # Local disk ships in the core. Each cloud provider is its own extra, imported only when used.
+    "storage": Addon("P61", True, modules=("vector2.storage",)),
+    "s3": Addon("P61", True, modules=("vector2.storage.s3",), extra="s3", requires=('"boto3==1.45.6"',)),
+    "gcs": Addon("P61", True, modules=("vector2.storage.gcs",), extra="gcs",
+                 requires=('"google-cloud-storage==3.18.2"',)),
+    "azure": Addon("P61", True, modules=("vector2.storage.azure",), extra="azure",
+                   requires=('"azure-storage-blob==12.31.1"', '"azure-identity==1.27.1"')),
+    "mysql": Addon("P65", True, modules=("vector2.data.port.mysql",), extra="mysql",
+                   requires=('"PyMySQL>=1.1.1,<2"',)),
     "sqlite": Addon("P65", False),
-    "mongo": Addon("P65", False),
-    "mail": Addon("P52", False),
-    "files": Addon("P51", False),
-    "mqtt": Addon("P56", False),
-    "geo": Addon("P56", False),
-    "otel": Addon("P55", False),
-    "broker": Addon("", False),
+    "mongodb": Addon("P65", True, modules=("vector2.data.port.mongo",), extra="mongodb",
+                     requires=('"pymongo>=4.9,<5"',)),
+    "mail": Addon("P52", True, modules=("vector2.mail",)),
+    "files": Addon("P51", True, modules=("vector2.files",)),
+    "mqtt": Addon("P56", True, modules=("vector2.mqtt",)),
+    "geo": Addon("P56", True, modules=("vector2.geo",)),
+    "otel": Addon("P55", True, modules=("vector2.observe.otel",)),
+    "brokers": Addon("P63", True, modules=("vector2.background.brokers",), extra="brokers-redis",
+                     requires=('"redis>=5"',)),
 }
 
 
