@@ -63,7 +63,10 @@ def test_json_for_one_operation_shows_rules_transaction_middleware_and_access(sh
     assert info["method"] == "POST"
     assert info["path"] == "/shop/place"
     assert info["access"] == "public"
-    assert info["rules"] == "public=True, isolation='serializable'"
+    assert info["rules"] == {
+        "public": {"value": True, "from": "rule set"},
+        "isolation": {"value": "serializable", "from": "rule set"},
+    }
     assert info["transaction"] == "serializable"
     assert info["middleware"] == ["before audit"]
     assert info["mcp"] is True
@@ -116,5 +119,5 @@ def test_mcp_false_operation_cannot_be_chosen_as_an_mcp_tool(shop):
 
 def test_mcp_visible_operation_can_still_be_chosen(shop):
     app = load_app(shop)
-    tools = AppTools(app, ["Shop.recent"], url="https://127.0.0.1:8443", ca=None, token=None, level="read")
+    tools = AppTools(app, ["Shop.recent"], url="https://127.0.0.1:8443", ca=None, token=None, level="execute")
     assert [tool["name"] for tool in tools.tools] == ["app.Shop.recent"]

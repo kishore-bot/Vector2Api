@@ -98,7 +98,7 @@ def apply_middleware(operations: list[Operation], graph: Any,
         befores = tuple(item.hook for item in chain if item.kind == "before")
         afters = tuple(item.hook for item in reversed(chain) if item.kind == "after")
         labels = tuple(f"{item.kind} {item.hook.__name__}" for item in chain)
-        wrapped = _wrap(operation.name, operation.call, befores, afters)
+        wrapped = _wrap(operation.name, operation.call, befores, afters, operation.fresh)
         result.append(replace(operation, call=wrapped, is_async=True, middleware=labels))
     return result
 
@@ -123,9 +123,9 @@ def _refuse_stray_marks(graph: Any) -> None:
                 )
 
 
-def _wrap(name: str, inner: Callable[..., Any], befores: tuple, afters: tuple) -> Callable[..., Any]:
+def _wrap(name: str, inner: Callable[..., Any], befores: tuple, afters: tuple, fresh: bool) -> Callable[..., Any]:
     async def run(*args: Any) -> Any:
-        call = Call(name, next((arg for arg in args if type(arg) is Caller), None))
+        call = Call(name, _caller_of(args, fresh))
         outcome = Outcome()
         try:
             for hook in befores:
@@ -146,3 +146,11 @@ def _wrap(name: str, inner: Callable[..., Any], befores: tuple, afters: tuple) -
         return outcome.result
 
     return run
+
+
+def _caller_of(args: tuple, fresh: bool) -> Caller | None:
+    """A command gets one `Again`, which knows the caller of the request. Other
+    operations get the caller among their arguments."""
+    if fresh:
+        return args[0].caller
+    return next((arg for arg in args if type(arg) is Caller), None)

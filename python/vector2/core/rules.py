@@ -1,5 +1,6 @@
 """Named rule sets: one bundle of operation options, written once and applied
-by name. A rule set is plain data. It creates no class, and nothing is inherited."""
+by name. A rule set is plain data. It creates no class, and nothing is inherited.
+A keyword on the operation that differs from its default overrides one option."""
 
 from dataclasses import dataclass
 from typing import Any
@@ -14,11 +15,6 @@ class RuleSet:
     """The options of a rule set, in the order they were written."""
 
     options: tuple[tuple[str, Any], ...]
-
-    def describe(self) -> str:
-        """`allow=admin, isolation=serializable`, as `vector explain` shows it."""
-        return ", ".join(f"{name}={value!r}" if isinstance(value, str) else f"{name}={value}"
-                         for name, value in self.options)
 
 
 def rules(**options: Any) -> RuleSet:

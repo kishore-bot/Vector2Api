@@ -67,10 +67,10 @@ class Operation:
     # Reads an `Idempotency-Key`.
     keyed: bool = False
     allow: str | None = None
-    # For `vector explain`: the transaction isolation, the rule set that set
-    # the options (as text), whether MCP may use it, and the middleware labels.
+    # For `vector explain`: the transaction isolation, the options with their sources,
+    # whether MCP may use it, and the middleware labels.
     isolation: str = "read committed"
-    rules: str | None = None
+    rules: tuple = ()
     mcp: bool = True
     middleware: tuple[str, ...] = ()
 

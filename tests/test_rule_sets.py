@@ -12,7 +12,7 @@ TOKENS = {"admin": Caller("admin")}
 
 def test_a_rule_set_is_plain_data_and_only_takes_known_options():
     assert isinstance(Admin, RuleSet)
-    assert Admin.describe() == "allow='orders:admin', isolation='serializable'"
+
     with pytest.raises(TypeError, match="cannot set deadline"):
         rules(deadline="2s")
     with pytest.raises(TypeError, match="at least one option"):
@@ -41,7 +41,7 @@ def test_a_rule_set_sets_the_options_of_each_operation_that_uses_it():
     close = by_name["Orders.close_month"]
     assert close.allow == "orders:admin"
     assert close.isolation == "serializable"
-    assert close.rules == Admin.describe()
+    assert close.rules == (("allow", "orders:admin", "rule set"), ("isolation", "serializable", "rule set"))
     assert close.path == "/orders/close-month"
     assert by_name["Orders.recent"].path == "/orders/list"
     assert by_name["Orders.recent"].allow == "orders:read"
@@ -57,16 +57,24 @@ def test_an_operation_without_a_rule_set_has_no_rules_text():
             pass
 
     app = App(Orders, config={}, tokens=TOKENS)
-    assert app._operations[0].rules is None
+    assert app._operations[0].rules == ()
 
 
-def test_keywords_next_to_a_rule_set_are_refused_so_the_set_stays_the_whole_bundle():
-    with pytest.raises(TypeError, match="isolation conflict with the rule set"):
-        @unit
-        class Orders:
-            @command(Admin, isolation="repeatable read")
-            async def close_month(self) -> None:
-                pass
+def test_a_keyword_overrides_one_option_and_the_others_stay():
+    @unit
+    class Orders:
+        @command(Admin, isolation="repeatable read")
+        async def close_month(self) -> None:
+            pass
+
+    app = App(Orders, config={}, tokens=TOKENS)
+    close = app._operations[0]
+    assert close.isolation == "repeatable read"
+    assert close.allow == "orders:admin"
+    assert close.rules == (
+        ("allow", "orders:admin", "rule set"),
+        ("isolation", "repeatable read", "decorator"),
+    )
 
 
 def test_a_rule_set_option_the_decorator_does_not_take_is_refused():

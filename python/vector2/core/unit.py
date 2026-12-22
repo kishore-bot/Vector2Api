@@ -64,8 +64,8 @@ class OperationMark:
     idempotent: bool = False
     replica: bool = False
     allow: str | None = None
-    # The rule set that gave these options, as text, for `vector explain`.
-    rules: str | None = None
+    # The options as (name, value, source), where source is "rule set" or "decorator".
+    rules: tuple = ()
     # False keeps the operation out of the MCP tools.
     mcp: bool = True
 
@@ -257,22 +257,25 @@ def contract[F: Callable](fn: F, /) -> F:
 
 
 def _from_rules(rules: RuleSet, decorator, **given):
-    """Applies a rule set. Only `path` and `mcp` may be given next to it, because
-    the rule set is the whole bundle of options."""
+    """Applies a rule set. A keyword that differs from its default overrides the
+    rule set for that one operation. Without a way to see an explicit default,
+    a keyword set to its default value does not override. `path`, `mcp` and
+    `method` belong to the decorator, not to the rule set."""
     defaults = inspect.signature(decorator).parameters
-    kept = ("path", "mcp", "method")
-    clash = sorted(name for name, value in given.items()
-                   if name not in kept and value != defaults[name].default)
-    if clash:
-        raise TypeError(f"{', '.join(clash)} conflict with the rule set. Change the rule set or drop the keyword.")
-    apply = decorator(**dict(rules.options), **{name: given[name] for name in kept if name in given})
+    kept = {name: given[name] for name in ("path", "mcp", "method") if name in given}
+    overrides = {name: value for name, value in given.items()
+                 if name not in kept and value != defaults[name].default}
+    merged = {**dict(rules.options), **overrides}
+    sources = tuple((name, value, "decorator" if name in overrides else "rule set")
+                    for name, value in merged.items())
+    apply = decorator(**merged, **kept)
 
     def mark(target):
         target = apply(target)
         found = getattr(target, OPERATION_MARK, None)
         if found is None:
             raise TypeError("a rule set goes on a method, not on a class or a model")
-        setattr(target, OPERATION_MARK, replace(found, rules=rules.describe()))
+        setattr(target, OPERATION_MARK, replace(found, rules=sources))
         return target
 
     return mark

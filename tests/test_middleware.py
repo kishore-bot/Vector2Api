@@ -5,8 +5,8 @@ import asyncio
 
 import pytest
 
-from vector2 import App, StartupError, after, before, command, query, unit
-from vector2.core.middleware import Call, Outcome
+from vector2 import App, Caller, StartupError, after, before, query, unit
+from vector2.core.middleware import Call, Outcome, _caller_of
 
 
 def operation(app, name):
@@ -112,7 +112,7 @@ def test_after_sees_the_result_and_may_change_it():
     @unit
     class Orders:
         @after(record)
-        @command(public=True)
+        @query(public=True)
         async def count(self) -> int:
             return 21
 
@@ -293,3 +293,30 @@ def test_middleware_cannot_be_placed_on_a_value_that_is_not_a_unit_or_method():
 
     with pytest.raises(TypeError):
         before(note)("not a method")
+
+
+def test_before_sees_the_caller_of_a_query():
+    seen = []
+
+    async def note(call: Call):
+        seen.append(call.caller)
+
+    @unit
+    class Orders:
+        @before(note)
+        @query(allow="orders:read")
+        def recent(self, caller: Caller) -> str:
+            return caller.tenant
+
+    app = App(Orders, config={}, tokens={"blue": Caller("blue")})
+    assert run(app, "Orders.recent", Caller("blue")) == "blue"
+    assert seen == [Caller("blue")]
+
+
+def test_a_command_takes_its_caller_from_the_again_handle():
+    class FakeAgain:
+        caller = Caller("red")
+
+    assert _caller_of((FakeAgain(),), True) == Caller("red")
+    assert _caller_of((Caller("red"), 1), False) == Caller("red")
+    assert _caller_of((1,), False) is None

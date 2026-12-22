@@ -240,7 +240,7 @@ def operation_info(app: App, name: str) -> dict:
         "essential": operation.essential,
         "native_page": operation.page is not None,
         "access": access,
-        "rules": operation.rules,
+        "rules": {name: {"value": value, "from": source} for name, value, source in operation.rules},
         "transaction": operation.isolation if operation.fresh else None,
         "idempotent": operation.keyed,
         "middleware": list(operation.middleware),
@@ -258,7 +258,7 @@ def render_operation(info: dict) -> str:
     rows = [
         ("route", f"{info['method']} {info['path']}"),
         ("access", info["access"]),
-        ("rules", info["rules"] or "none"),
+        ("rules", _rules_text(info["rules"])),
         ("transaction", info["transaction"] or "none"),
         ("middleware", ", ".join(info["middleware"]) or "none"),
         ("cache", "none" if info["cache"] is None
@@ -275,3 +275,9 @@ def render_operation(info: dict) -> str:
     lines = [info["name"]]
     lines.extend(f"  {label:<{width}}  {value}" for label, value in rows)
     return "\n".join(lines)
+
+
+def _rules_text(rules: dict) -> str:
+    if not rules:
+        return "none"
+    return ", ".join(f"{name}={found['value']!r} ({found['from']})" for name, found in rules.items())
