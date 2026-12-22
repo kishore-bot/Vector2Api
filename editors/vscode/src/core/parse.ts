@@ -1,4 +1,4 @@
-import { AppInfo, CallResult, CheckReport, SUPPORTED_VERSION, SourceLocation } from "./types";
+import { AppInfo, CallResult, CheckReport, LoadResult, PulseRecord, SUPPORTED_VERSION, SourceLocation } from "./types";
 
 export class ParseError extends Error {}
 
@@ -52,6 +52,7 @@ export function parseExplain(text: string): AppInfo {
     ...(operation as unknown as AppInfo["operations"][number]),
     source: parseSource(operation.source),
   }));
+  info.error_codes = Array.isArray(info.error_codes) ? info.error_codes : [];
   return info;
 }
 
@@ -65,4 +66,19 @@ export function parseCall(text: string): CallResult {
   const value = parseJson(text, "vector call --json");
   checkVersion(value, "vector call --json");
   return value as CallResult;
+}
+
+export function parseLoad(text: string): LoadResult {
+  const value = parseJson(text, "vector call --load --json");
+  checkVersion(value, "vector call --load --json");
+  return value as LoadResult;
+}
+
+// `vector pulse` prints a plain JSON array of records. It has no version.
+export function parsePulse(text: string): PulseRecord[] {
+  const value = parseJson(text, "vector pulse");
+  if (!Array.isArray(value)) {
+    throw new ParseError("vector pulse did not print a list of records");
+  }
+  return value as PulseRecord[];
 }

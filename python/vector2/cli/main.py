@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 from vector2.config import settings as settings_file
-from vector2.cli.call import call
+from vector2.cli.call import call, summarize_durations
 from vector2.api.certificate import dev_certificate, trusted_for
 from vector2.cli.check import Finding, check_unit
 from vector2.cli import database, release
@@ -63,6 +63,7 @@ def main(argv: list[str] | None = None) -> int:
     profile.add_argument("--output", type=Path, metavar="HTML")
     pulse = subparsers.add_parser("pulse", help="Read recent local execution records as JSON")
     pulse.add_argument("--limit", type=int, choices=range(1, 1001), metavar="COUNT", default=100)
+    pulse.add_argument("--route", metavar="PATH", help="only the records of one route, for example /orders/{id}")
     agent = subparsers.add_parser("agent", help="Connect a local coding client to Vector")
     agent_commands = agent.add_subparsers(dest="action", required=True)
     setup = agent_commands.add_parser("setup", allow_abbrev=False, help="Configure project MCP, instructions and hooks")
@@ -184,6 +185,8 @@ def main(argv: list[str] | None = None) -> int:
     call_parser.add_argument("--ca", help="certificate file to trust")
     call_parser.add_argument("--timeout", type=float, default=10, metavar="SECONDS")
     call_parser.add_argument("--json", action="store_true", help="print status, time and body as JSON")
+    call_parser.add_argument("--load", type=int, choices=range(1, 1001), metavar="COUNT",
+                             help="call COUNT times and print the count, errors, p50 and p95 (with --json)")
     args = parser.parse_args(argv)
 
     try:
@@ -442,17 +445,13 @@ def _explain(args: argparse.Namespace) -> int:
 
 
 def _call(args: argparse.Namespace) -> int:
-    started = time.perf_counter()
-    status, text = call(
-        load_app(args.app),
-        args.operation,
-        args.values,
-        url=args.url,
-        data=args.data,
-        token=args.token,
-        ca=args.ca or trusted_for(folder_of(args.app), args.url),
-        timeout=args.timeout,
-    )
+    if args.load is not None:
+        if not args.json:
+            raise CliError("--load prints its summary as JSON. Add --json.")
+        return _load(args)
+    app, ca = _target(args)
+    started = time.perf_counter()  # the app is loaded before the clock starts: only the call is timed
+    status, text = _call_once(args, app, ca)
     if args.json:
         try:
             body = json.loads(text)
@@ -468,6 +467,43 @@ def _call(args: argparse.Namespace) -> int:
         print(f"status {status}", file=sys.stderr)
         return 1
     return 0
+
+
+def _target(args: argparse.Namespace):
+    return load_app(args.app), args.ca or trusted_for(folder_of(args.app), args.url)
+
+
+def _call_once(args: argparse.Namespace, app, ca: str | None) -> tuple[int, str]:
+    return call(
+        app,
+        args.operation,
+        args.values,
+        url=args.url,
+        data=args.data,
+        token=args.token,
+        ca=ca,
+        timeout=args.timeout,
+    )
+
+
+def _load(args: argparse.Namespace) -> int:
+    app, ca = _target(args)
+    durations: list[float] = []
+    errors = 0
+    for index in range(args.load):
+        started = time.perf_counter()
+        try:
+            status, _ = _call_once(args, app, ca)
+        except CliError:
+            if index == 0:
+                raise  # the first call shows a wrong address or a missing certificate
+            status = 599  # a later call that cannot reach the app counts as an error
+        durations.append((time.perf_counter() - started) * 1000)
+        errors += status >= 400
+    payload = {"version": 1, "operation": args.operation,
+               "load": {"count": args.load, "errors": errors, **summarize_durations(durations)}}
+    print(json.dumps(payload, ensure_ascii=False))
+    return 0 if errors == 0 else 1
 
 
 def _test(args: argparse.Namespace) -> int:
@@ -496,6 +532,8 @@ def _pulse(args: argparse.Namespace) -> int:
 
     try:
         records = read_records(Path.cwd(), limit=args.limit)
+        if args.route is not None:
+            records = [record for record in records if record["route"] == args.route]
     except PulseStoreBusy as error:
         raise CliError(str(error)) from None
     except (ValueError, OSError):

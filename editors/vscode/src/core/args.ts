@@ -13,7 +13,7 @@ export interface CallInput {
   timeoutSeconds: number;
 }
 
-export function buildCallArgs(input: CallInput): string[] {
+export function buildCallArgs(input: CallInput & { load?: number }): string[] {
   if (!OPERATION.test(input.operation)) {
     throw new Error(`"${input.operation}" is not an operation name such as Orders.place`);
   }
@@ -31,6 +31,10 @@ export function buildCallArgs(input: CallInput): string[] {
     args.push(`--data=${input.body}`);
   }
   args.push("--json", "--url", input.url, "--timeout", String(input.timeoutSeconds));
+  if (input.load !== undefined) {
+    // The CLI calls the operation this many times and prints the p50 and p95 instead of one answer.
+    args.push("--load", String(input.load));
+  }
   if (input.ca) {
     args.push("--ca", input.ca);
   }
@@ -62,4 +66,26 @@ export function curlFor(method: string, url: string, path: string, body: boolean
     parts.push("-H", "'content-type: application/json'", "-d", "'{}'");
   }
   return parts.join(" ");
+}
+
+// The path and query of a streaming call, for a request the extension sends itself.
+// Every path placeholder must have a value. Query values that are empty are left out.
+export function streamTarget(
+  path: string,
+  pathParams: string[],
+  queryParams: string[],
+  values: Record<string, string>,
+): string {
+  let target = path;
+  for (const name of pathParams) {
+    const value = values[name] ?? "";
+    if (value.trim() === "") {
+      throw new Error(`${name} is needed in the path`);
+    }
+    target = target.replace(`{${name}}`, encodeURIComponent(value));
+  }
+  const query = queryParams
+    .filter((name) => (values[name] ?? "") !== "")
+    .map((name) => `${encodeURIComponent(name)}=${encodeURIComponent(values[name])}`);
+  return query.length > 0 ? `${target}?${query.join("&")}` : target;
 }
