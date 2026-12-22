@@ -5,7 +5,7 @@ Follow the row order. P41 comes before P40 because gRPC uses HTTP/2.
 P49 and P50 come before P44. P51 through P53 come after P48.
 Commands marked *(planned)* do not exist yet and may change when the phase is designed. All commands run in WSL Arch Linux.
 
-**Next action:** P46, one-hour HTTP/3 soak. P49's optional LangGraph package awaits a license decision.
+**Next action:** Extend P49 and P50 under the owner decision of 22 December 2026, then reverify the Linux wheel, release gate and soak against the expanded scope.
 
 ## Stage 0: Reset
 
@@ -100,8 +100,8 @@ Commands marked *(planned)* do not exist yet and may change when the phase is de
 | P40 | DONE | gRPC over TLS HTTP/2 | [Record](records/P40.md), grpcurl and SDK, deadline and cancellation, 14 mutations |
 | P42 | DONE | GraphQL on TLS with compiled query and command fields | [Record](records/P42.md), independent client, PostgreSQL isolation and batching, 11 mutations |
 | P43 | DONE | C23, C++26 and Rust SDK for trusted extensions | [Record](records/P43.md), three loaded libraries, sanitizers and 11 mutations |
-| P49 | BLOCKED | AI package 1: agent streams and MCP app operations | [Record](records/P49.md), fake graph, official MCP client and 13 mutations pass. Optional LangGraph dependency licenses need owner review |
-| P50 | DONE | Tenant-scoped document retrieval on PostgreSQL `pgvector` | [Record](records/P50.md), two tenants, enforced row policies, 100,000 chunks and 14 mutations |
+| P49 | ACTIVE | AI model gateway, PostgreSQL usage ledger and quotas, LangChain and LangGraph adapters, tool approvals, and MCP server and client | [Initial record](records/P49.md). Expanded proof uses fakes and both MCP transports. Optional dependency licenses need owner review |
+| P50 | PENDING | Tenant-scoped `pgvector` retrieval with source metadata, citations, versioned ingestion and bounded context | [Initial record](records/P50.md). Expanded proof exercises source controls and untrusted retrieved text |
 
 ## Stage 10: Linux complete
 
@@ -115,8 +115,21 @@ Commands marked *(planned)* do not exist yet and may change when the phase is de
 
 ## After Linux
 
+Owner decision, 22 December 2026. Build P51 through P56 after P48.
+Verify each protocol's official specification and record the version
+before implementation.
+
 | ID | Status | Build | Proof |
 | --- | --- | --- | --- |
 | P51 | PENDING | File sharing and transfers over HTTPS and WebDAV, with SFTP and SMB interoperability | Upload, list, download and resume with independent clients. Verify access, quotas and share boundaries *(planned)* |
 | P52 | PENDING | SMTP submission and relay integration, plus inbound mail through a configured gateway | Deliver through a test relay, receive through the gateway, verify TLS and authentication, and retry temporary failures *(planned)* |
 | P53 | PENDING | FTP and FTPS interoperability for existing file workflows | List, upload, download and resume with independent clients. Verify protected data connections, path confinement and explicit FTP opt-in *(planned)* |
+| P54 | PENDING | JSON-RPC 2.0 and bounded batch requests, A2A client and server, AG-UI over SSE and WebSocket, validated A2UI descriptions, OASF, UTCP and NLWeb | Independent A2A and AG-UI clients, protocol checks, remote allowlists and shared operation policy *(planned)* |
+| P55 | PENDING | AuthZEN policy decisions, OpenTelemetry OTLP export, CloudEvents envelopes and AsyncAPI export | Collector or official receiver proof, independent format validators and fail-closed decision checks *(planned)* |
+| P56 | PENDING | MQTT 5 over TLS, typed PostGIS support and tenant-scoped OGC API Features | 10,000 durable messages, worker recovery, tenant isolation and independent OGC client *(planned)* |
+
+Later than P56. WebRTC audio, video and data channels, WebMCP, editor
+Agent Client Protocol, ANP and SLIM maturity review, UCP, Agentic
+Commerce Protocol, AP2, x402 and MPP payments, isolated execution for
+generated code, AI evaluations and long-term agent memory. Payments
+require owner decisions on providers, accounts and legal checks.

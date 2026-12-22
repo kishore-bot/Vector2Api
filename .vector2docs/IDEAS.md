@@ -147,7 +147,7 @@ Source: `reference/VECTOR-IDEAS-ORIGINAL.txt` (private, kept only on the owner's
 | Automatic instrumentation and `ctx.pulse.mark` (L5915) | P31 |
 | Pulse architecture, sensitive filter, buffer, trace, metrics (L5950, L6013) | P31 |
 | Live view, execution explorer, performance studio, flame graphs (L5965 to L6010) | P33 (terminal). Desktop **After Linux** |
-| Pulse protocol, OpenTelemetry, local store (L6038) | P31 (OpenTelemetry export optional) |
+| Pulse protocol, OpenTelemetry, local store (L6038) | P31 for local tracing and storage. OpenTelemetry export in P55 after Linux |
 | Anomaly indicators (L5965) | P33 basic. Smart anomaly **After Linux** |
 | Deadlock detection and runtime health analysis (L6939) | P32 |
 
@@ -165,7 +165,7 @@ Source: `reference/VECTOR-IDEAS-ORIGINAL.txt` (private, kept only on the owner's
 
 | Idea | Decision |
 | --- | --- |
-| AI Fabric: gateway, provider choice, agents, tools, RAG, memory, embeddings, knowledge, evals (L6340) | LangGraph, MCP tools and RAG: P49, P50 (owner moved them into Linux). Gateway, evals, memory **After Linux** |
+| AI Fabric: gateway, provider choice, agents, tools, RAG, memory, embeddings, knowledge, evals (L6340) | Owner decision, 22 December 2026. P49 includes the model gateway, token and spend controls, LangChain, LangGraph, tool approvals and MCP. P50 covers RAG. Evals and long-term memory follow P56 |
 | AI observability, AI security, AI testing (L6420 to L6486) | **After Linux** |
 | Native inference workers (L2000) | **After Linux** |
 
@@ -176,7 +176,7 @@ Source: `reference/VECTOR-IDEAS-ORIGINAL.txt` (private, kept only on the owner's
 | Communication Fabric: REST, streaming, SSE, WebSocket, gRPC, events (L7162 to L7215) | P38, P40, P36 |
 | One operation, many transports (L7215) | P38 to P42, [07](07-transport.md) |
 | Interface Studio: API, WebSocket, event, gRPC explorers (L7267) | **After Linux** |
-| OpenAPI, AsyncAPI, CloudEvents, Protobuf, RFC 6455 (L7308) | OpenAPI P39. Protobuf P40. AsyncAPI, CloudEvents **After Linux** |
+| OpenAPI, AsyncAPI, CloudEvents, Protobuf, RFC 6455 (L7308) | OpenAPI P39. Protobuf P40. AsyncAPI and CloudEvents P55 after Linux |
 | Protocol bound to execution: WebSocket to ORM to event to worker (L7355) | P36, P38 |
 | Do not make protocols the architecture (L7397) | Rule in [07](07-transport.md) |
 | Vector Connect: Postman, Bruno, Insomnia, free and offline rules (L7435 to L7590) | P39 (Postman, Bruno). Insomnia **After Linux** |
@@ -199,9 +199,9 @@ Source: `reference/VECTOR-IDEAS-ORIGINAL.txt` (private, kept only on the owner's
 | Modular engine, `vector add` (L7855) | P13, P38 |
 | Release Guard `vector release check` (L7893) | P45 |
 | Vector MCP: resources, tools, prompts, five categories, three permission levels (L7954) | P27, P28 |
-| STDIO and Streamable HTTP, Claude Code, Codex, Copilot (L8040) | STDIO P27. HTTP **After Linux** |
+| STDIO and Streamable HTTP, Claude Code, Codex, Copilot (L8040) | Stdio in P27. Streamable HTTP and OAuth-backed remote app tools in P49 |
 | Project Intelligence for agents (L8079) | P27 |
-| Connect external MCP servers (GitHub, DB, files, docs, cloud) (L8194) | **After Linux**. Security risk. Needs Guard first |
+| Connect external MCP servers (GitHub, DB, files, docs, cloud) (L8194) | P49 adds an allowlisted MCP client. Individual services require their own authorization |
 | `vector agent setup` and `vector mcp add` (L8225) | P30 (`agent setup`). `mcp add` **After Linux** |
 | Vector Guard: stages, mandatory denials, report, protected constitution (L8290 to L8470) | P29 |
 | Agent Activity Monitor (L8471) | P29 |
@@ -226,3 +226,18 @@ Source: `reference/VECTOR-IDEAS-ORIGINAL.txt` (private, kept only on the owner's
 
 - "Flows" (workflow orchestration), "Vector State": no clear owner need, parked.
 - Notes lines near L9230 to L9400 (market advice) were skimmed, not read in full.
+
+## Protocol schedule after Linux
+
+Owner decision, 22 December 2026. P54 through P56 follow Linux sign-off
+in P48. Check the official specifications before implementation.
+
+| Phase | Planned scope |
+| --- | --- |
+| P54 | JSON-RPC 2.0, A2A, AG-UI, A2UI, OASF, UTCP and NLWeb |
+| P55 | AuthZEN, OpenTelemetry, CloudEvents and AsyncAPI |
+| P56 | MQTT 5, PostGIS and OGC API Features |
+| Later | WebRTC, WebMCP, editor Agent Client Protocol, ANP and SLIM review, UCP, Agentic Commerce Protocol, AP2, x402 and MPP, sandboxed generated code, AI evaluations and long-term agent memory |
+
+Payment protocols need decisions on providers, accounts and legal
+checks. Generated code isolation includes separate processes and WASM.
