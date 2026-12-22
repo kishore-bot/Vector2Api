@@ -2,7 +2,7 @@
 //! asyncio thread.
 
 use std::collections::HashMap;
-use std::net::{SocketAddr, UdpSocket};
+use std::net::SocketAddr;
 use crate::wake::{Fd, udp_from_raw, udp_into_raw};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
