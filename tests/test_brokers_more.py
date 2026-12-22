@@ -220,12 +220,15 @@ async def test_kafka_real_round_trip_when_a_server_is_given():
     pytest.importorskip("aiokafka")
     broker = await KafkaBroker.start(servers)
     topic = f"vector2-test-{uuid4().hex}"
-    await broker.consume(topic, "g1", limit=1)  # join the group first
-    await broker.publish(topic, b"hello", {"k": "v"})
-    message = await _first_message(broker, topic, "g1")
-    assert message.payload == b"hello"
-    assert message.headers == {"k": "v"}
-    await broker.ack(topic, "g1", message.id)
+    try:
+        await broker.consume(topic, "g1", limit=1)  # join the group first
+        await broker.publish(topic, b"hello", {"k": "v"})
+        message = await _first_message(broker, topic, "g1")
+        assert message.payload == b"hello"
+        assert message.headers == {"k": "v"}
+        await broker.ack(topic, "g1", message.id)
+    finally:
+        await broker.close()
 
 
 async def test_rabbit_real_round_trip_when_a_server_is_given():

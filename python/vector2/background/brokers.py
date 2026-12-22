@@ -302,6 +302,13 @@ class KafkaBroker:
             await state.consumer.commit({TopicPartition(topic, partition): OffsetAndMetadata(point, "")})
             state.committed[partition] = point
 
+    async def close(self) -> None:
+        """Stop every group consumer and the producer."""
+        for state in self._groups.values():
+            await state.consumer.stop()
+        self._groups.clear()
+        await self._producer.stop()
+
     async def _group(self, topic: str, group: str) -> _KafkaGroup:
         key = (topic, group)
         if key not in self._groups:
