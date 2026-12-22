@@ -145,3 +145,22 @@ async def test_bad_input_and_auth(tls):
         assert (await _get(tls, server.port, "/ogc/conformance?f=geojson"))[0] == 400
         assert (await _get(tls, server.port, items, token="no-read"))[0] == 403
         assert (await _get(tls, server.port, items, token=None))[0] == 401
+
+
+async def test_an_apps_own_database_reaches_a_query(database, tls):
+    """No Db is provided, so the graph makes the one from [database]. A query that asks for Db must get it."""
+    from vector2 import Inject, query, unit
+    from vector2.data.db import Db
+
+    @unit(path="/probe")
+    class Probe:
+        @query(public=True)
+        async def one(self, db: Inject[Db]) -> int:
+            rows = await db.sql(t"SELECT 1 AS n")
+            return rows[0]["n"]
+
+    app = App(Probe, config={"database": database}, tokens={})
+    async with asyncio.timeout(60), app.serve(**tls.files) as server:
+        status, _, body = await _get(tls, server.port, "/probe/one", token=None)
+        assert status == 200, body
+        assert body == b"1"
