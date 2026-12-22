@@ -20,6 +20,10 @@ mysql = ["PyMySQL>=1.1.1,<2"]
 mongodb = ["pymongo>=4.9,<5"]
 # Lower bound only: the latest release was not checked against PyPI in P63.
 brokers-redis = ["redis>=5"]
+brokers-kafka = ["aiokafka>=0.12,<1"]
+brokers-rabbitmq = ["aio-pika>=9,<10"]
+brokers-nats = ["nats-py>=2.7,<3"]
+mqtt = ["paho-mqtt>=2,<3"]
 # Storage providers. Optional: imported only when [storage] names the provider.
 s3 = ["boto3==1.45.6"]
 gcs = ["google-cloud-storage==3.18.2"]
