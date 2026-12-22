@@ -90,6 +90,7 @@ def main(argv: list[str] | None = None) -> int:
     new_parser = subparsers.add_parser("new", help="Make a project with its .venv and docs")
     new_parser.add_argument("name")
     new_parser.add_argument("--no-venv", action="store_true", help="only write the files")
+    new_parser.add_argument("--docker", action="store_true", help="also write a Dockerfile and .dockerignore")
     generate = subparsers.add_parser("g", aliases=["generate"], help="Make a part of a project")
     generate.add_argument("kind", choices=["unit"])
     generate.add_argument("name")
@@ -170,7 +171,7 @@ def main(argv: list[str] | None = None) -> int:
 
 def _new(args: argparse.Namespace) -> int:
     root = Path(args.name)
-    for path in new_project(args.name, Path()):
+    for path in new_project(args.name, Path(), docker=args.docker):
         print(f"wrote  {path}")
     app = load_app(str(root / "app.py"))
     write_docs(app, root / "docs" / "api.md")
