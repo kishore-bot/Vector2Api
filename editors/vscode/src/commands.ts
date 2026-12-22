@@ -40,7 +40,16 @@ export function runDev(): void {
 
 interface LaunchFile {
   version?: string;
-  configurations?: Array<{ name?: string }>;
+  configurations?: Array<{ name?: string; [key: string]: unknown }>;
+}
+
+// The project's own interpreter, so debugpy runs the same Python as the CLI.
+function venvPython(root: string): string | undefined {
+  const candidate =
+    process.platform === "win32"
+      ? path.join(root, ".venv", "Scripts", "python.exe")
+      : path.join(root, ".venv", "bin", "python");
+  return fs.existsSync(candidate) ? candidate : undefined;
 }
 
 // Adds a debugpy launch configuration for `vector dev`, then starts it.
@@ -72,12 +81,14 @@ export async function debugDev(): Promise<void> {
   }
   const configurations = launch.configurations ?? [];
   if (!configurations.some((item) => item.name === name)) {
+    const python = venvPython(root);
     configurations.push({
       name,
       type: "debugpy",
       request: "launch",
       program: bin,
       args: ["dev", appTarget()],
+      ...(python ? { python } : {}),
       console: "integratedTerminal",
       cwd: "${workspaceFolder}",
       justMyCode: false,

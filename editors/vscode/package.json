@@ -200,7 +200,7 @@
   "scripts": {
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
-    "test:unit": "tsc -p ./ && mocha --ui bdd out/test/suite/core.test.js",
+    "test:unit": "tsc -p ./ && mocha --ui tdd out/test/suite/core.test.js",
     "test:vscode": "tsc -p ./ && node ./out/test/runTest.js"
   },
   "devDependencies": {

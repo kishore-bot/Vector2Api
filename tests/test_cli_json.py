@@ -29,7 +29,7 @@ class Notes:
     def echo(self, word: str, times: int = 1) -> list[str]:
         return [word] * times
 
-    @command
+    @command(public=True)
     async def add(self, note: Note) -> Note:
         return note
 

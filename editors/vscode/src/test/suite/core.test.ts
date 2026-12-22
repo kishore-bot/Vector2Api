@@ -163,21 +163,24 @@ suite("finding the operation of a line", () => {
     operation("Payments.charge", "pay.py", 4),
   ];
 
-  test("a decorator line above the method finds that method", () => {
-    const found = operationAt(operations, "/proj", "/proj/app.py", 27);
-    assert.strictEqual(found?.name, "Orders.place");
+  test("the top decorator line of a method finds that method", () => {
+    assert.strictEqual(operationAt(operations, "/proj", "/proj/app.py", 30)?.name, "Orders.place");
   });
 
-  test("the method line itself finds the method", () => {
+  test("the def line, a few lines below the decorators, finds the method", () => {
+    assert.strictEqual(operationAt(operations, "/proj", "/proj/app.py", 33)?.name, "Orders.place");
+  });
+
+  test("the first line of the earlier method finds that method", () => {
     assert.strictEqual(operationAt(operations, "/proj", "/proj/app.py", 20)?.name, "Orders.recent");
   });
 
-  test("a line far from any method finds nothing", () => {
-    assert.strictEqual(operationAt(operations, "/proj", "/proj/app.py", 10), undefined);
+  test("a line between two methods, out of reach of both, finds nothing", () => {
+    assert.strictEqual(operationAt(operations, "/proj", "/proj/app.py", 26), undefined);
   });
 
-  test("a line below a method finds nothing", () => {
-    assert.strictEqual(operationAt(operations, "/proj", "/proj/app.py", 31), undefined);
+  test("a line well below a method's decorators finds nothing", () => {
+    assert.strictEqual(operationAt(operations, "/proj", "/proj/app.py", 35), undefined);
   });
 
   test("only the file of the operation counts", () => {

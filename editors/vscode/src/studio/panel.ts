@@ -25,18 +25,21 @@ export class StudioPanel {
     if (!StudioPanel.current) {
       StudioPanel.current = new StudioPanel(context, state);
     }
-    StudioPanel.current.panel.reveal(vscode.ViewColumn.One);
+    const studio = StudioPanel.current;
+    studio.panel.reveal(vscode.ViewColumn.One);
     if (operation) {
-      StudioPanel.current.post({
-        type: "draft",
-        name: "",
-        draft: { operation, values: {}, body: "", identity: null },
-      });
+      // Sent once the page says it is ready, so it arrives after the operations.
+      studio.pendingOperation = operation;
+      if (studio.pageReady) {
+        studio.focusPending();
+      }
     }
   }
 
   private readonly panel: vscode.WebviewPanel;
   private readonly disposables: vscode.Disposable[] = [];
+  private pageReady = false;
+  private pendingOperation: string | undefined;
 
   private constructor(
     private readonly context: vscode.ExtensionContext,
@@ -64,6 +67,15 @@ export class StudioPanel {
     );
   }
 
+  private focusPending(): void {
+    const name = this.pendingOperation;
+    if (name === undefined) {
+      return;
+    }
+    this.pendingOperation = undefined;
+    this.post({ type: "draft", name: "", draft: { operation: name, values: {}, body: "", identity: null } });
+  }
+
   private dispose(): void {
     StudioPanel.current = undefined;
     while (this.disposables.length > 0) {
@@ -79,7 +91,9 @@ export class StudioPanel {
     const message = raw as WebviewMessage;
     switch (message?.type) {
       case "ready":
+        this.pageReady = true;
         await this.sendInit();
+        this.focusPending();
         return;
       case "send":
         if (!isDraft(message.draft)) {

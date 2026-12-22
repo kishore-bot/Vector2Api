@@ -2,12 +2,20 @@
 // Builds every node with textContent, never innerHTML, so text from the app cannot
 // inject markup. Talks to the host only through the messages in ../studio/protocol.
 
-import type { HostMessage, SavedDraft, StudioIdentity, StudioOperation, WebviewMessage } from "../studio/protocol";
+// Type-only aliases. No import or export statement, so tsc emits a plain script with no
+// `exports` or `require`, which the webview cannot run.
+type HostMessage = import("../studio/protocol").HostMessage;
+type SavedDraft = import("../studio/protocol").SavedDraft;
+type StudioIdentity = import("../studio/protocol").StudioIdentity;
+type StudioOperation = import("../studio/protocol").StudioOperation;
+type WebviewMessage = import("../studio/protocol").WebviewMessage;
 
 declare function acquireVsCodeApi(): {
   postMessage(message: WebviewMessage): void;
 };
 
+// Everything below stays inside one function, so no name becomes a page global.
+(() => {
 const vscodeApi = acquireVsCodeApi();
 
 type Tab = "body" | "timing" | "sql" | "events" | "jobs" | "trace";
@@ -428,3 +436,4 @@ document.addEventListener("keydown", (event) => {
 
 vscodeApi.postMessage({ type: "ready" });
 renderTab();
+})();
