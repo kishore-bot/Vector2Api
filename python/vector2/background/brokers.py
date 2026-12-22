@@ -341,6 +341,7 @@ class RabbitBroker:
         self._exchanges: dict[str, Any] = {}
         self._queues: dict[tuple[str, str], Any] = {}
         self._inflight: dict[tuple[str, str, str], Any] = {}
+        self._connection: Any = None
 
     @classmethod
     async def open(cls, url: str, **options: Any) -> "RabbitBroker":
@@ -349,7 +350,15 @@ class RabbitBroker:
         except ImportError as error:
             raise StartupError("RabbitMQ needs the extra: pip install 'vector2[brokers-rabbitmq]'") from error
         connection = await aio_pika.connect_robust(url)
-        return cls(await connection.channel(), **options)
+        broker = cls(await connection.channel(), **options)
+        broker._connection = connection
+        return broker
+
+    async def close(self) -> None:
+        """Close the channel and the connection. Unacknowledged messages go back to their queues."""
+        await self._channel.close()
+        if self._connection is not None:
+            await self._connection.close()
 
     async def _exchange(self, topic: str) -> Any:
         if topic not in self._exchanges:

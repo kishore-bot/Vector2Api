@@ -238,11 +238,14 @@ async def test_rabbit_real_round_trip_when_a_server_is_given():
     pytest.importorskip("aio_pika")
     broker = await RabbitBroker.open(url)
     topic = f"vector2-test-{uuid4().hex}"
-    await broker.consume(topic, "g1", limit=1)  # declare the group's queue before publishing
-    await broker.publish(topic, b"hello")
-    message = await _first_message(broker, topic, "g1")
-    assert message.payload == b"hello"
-    await broker.ack(topic, "g1", message.id)
+    try:
+        await broker.consume(topic, "g1", limit=1)  # declare the group's queue before publishing
+        await broker.publish(topic, b"hello")
+        message = await _first_message(broker, topic, "g1")
+        assert message.payload == b"hello"
+        await broker.ack(topic, "g1", message.id)
+    finally:
+        await broker.close()
 
 
 async def test_nats_real_round_trip_when_a_server_is_given():
