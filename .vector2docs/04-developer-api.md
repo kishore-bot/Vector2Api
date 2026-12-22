@@ -283,8 +283,8 @@ request and result limit.
 Supply an `AI` provider backed by the app's PostgreSQL `Db`. Review
 `vector ai schema` and apply its SQL as the deployment role before
 starting an app that uses the gateway. In the following handler, `ai`
-is an injected provider and `model` is a configured `Model` whose
-over-the-wire credentials come from P16 vault settings.
+is an injected provider and `model` is a configured `Llm` from
+`vector2.ai.gateway`. Provider credentials come from P16 vault settings.
 
 ```python
 from dataclasses import dataclass

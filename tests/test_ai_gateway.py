@@ -10,7 +10,7 @@ import pytest
 
 from test_ai_ledger import migrate, rows
 from vector2 import App, Caller, command, query, unit
-from vector2.ai.gateway import AI, Message, Model, Rejected, Reply, context
+from vector2.ai.gateway import AI, Llm, Message, Rejected, Reply, context
 from vector2.ai.ledger import DuplicateRequest, Ledger, Quota, SpendLimit, Usage
 from vector2.ai.providers import Anthropic, Gemini, OpenAI
 from vector2.ai.run import run
@@ -60,7 +60,7 @@ class Data:
 
 
 def model(fake):
-    return Model(fake, "test-model", max_input=128, max_output=16, input_price=2, output_price=2)
+    return Llm(fake, "test-model", max_input=128, max_output=16, input_price=2, output_price=2)
 
 
 async def test_typed_output_retry_and_usage_ledger(database):

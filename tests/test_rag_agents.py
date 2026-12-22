@@ -10,7 +10,7 @@ pytest.importorskip("langchain")
 from test_ai_ledger import migrate, rows
 from test_rag import Fake as FakeEmbedder, as_tenant, rag_database
 from vector2 import App, Caller, Forbidden, query, unit
-from vector2.ai.gateway import AI, Model, Reply
+from vector2.ai.gateway import AI, Llm, Reply
 from vector2.ai.langchain import app_tools, chat_model
 from vector2.ai.ledger import Ledger, Quota, Usage
 from vector2.ai.run import run
@@ -70,7 +70,7 @@ async def test_quoted_document_cannot_grant_a_private_tool_or_other_tenant(rag_d
             assert "green-only" not in selected.quoted_text
             safe = app_tools(tools, token=Secret("blue-test"))
             assert [tool.name for tool in safe] == ["app.Catalog.item"]
-            model = chat_model(ai, Model(FollowingModel(), "model"), key="rag-fixture").bind_tools(safe)
+            model = chat_model(ai, Llm(FollowingModel(), "model"), key="rag-fixture").bind_tools(safe)
             async with run():
                 with pytest.raises(Forbidden):
                     await model.ainvoke(selected.quoted_text)

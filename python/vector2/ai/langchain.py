@@ -12,7 +12,7 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.tools import StructuredTool
 from pydantic import PrivateAttr
 
-from vector2.ai.gateway import AI, Message, Model, _bytes, _estimate
+from vector2.ai.gateway import AI, Llm, Message, _bytes, _estimate
 from vector2.ai.run import use
 from vector2.ai.tools import Tools, _payload
 from vector2.config.secret import Secret
@@ -69,9 +69,9 @@ class _Operation(StructuredTool):
 
 class _Chat(BaseChatModel):
     _ai: AI = PrivateAttr()
-    _model: Model = PrivateAttr()
+    _model: Llm = PrivateAttr()
     _key: str = PrivateAttr()
-    _fallback: Model | None = PrivateAttr()
+    _fallback: Llm | None = PrivateAttr()
     _selected: tuple[dict, ...] = PrivateAttr(default=())
 
     @property
@@ -135,7 +135,7 @@ class _Chat(BaseChatModel):
         return AIMessage(content=plan.answer, tool_calls=[{"id": "call_" + key, "name": plan.tool, "args": arguments}])
 
 
-def chat_model(ai: AI, model: Model, *, key: str, fallback: Model | None = None) -> BaseChatModel:
+def chat_model(ai: AI, model: Llm, *, key: str, fallback: Llm | None = None) -> BaseChatModel:
     """Create an async model using a request-stable namespace for metered calls."""
     result = _Chat(cache=False)
     result._ai, result._model, result._key, result._fallback = ai, model, key, fallback
@@ -145,7 +145,7 @@ def chat_model(ai: AI, model: Model, *, key: str, fallback: Model | None = None)
 @dataclass(frozen=True, slots=True)
 class _Embeddings(Embeddings):
     ai: AI
-    model: Model
+    model: Llm
     key: str
 
     def embed_documents(self, texts):
@@ -166,7 +166,7 @@ class _Embeddings(Embeddings):
         return vector
 
 
-def embeddings(ai: AI, model: Model, *, key: str) -> Embeddings:
+def embeddings(ai: AI, model: Llm, *, key: str) -> Embeddings:
     """Create async embeddings that use the caller's model quota."""
     return _Embeddings(ai, model, key)
 

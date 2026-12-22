@@ -15,7 +15,7 @@ from langgraph.prebuilt import ToolNode
 
 from test_ai_ledger import migrate, rows
 from vector2 import App, Caller, Db, Forbidden, Invalid, query, stream, unit
-from vector2.ai.gateway import AI, Model, Reply
+from vector2.ai.gateway import AI, Llm, Reply
 from vector2.ai.langchain import app_tools, chat_model, embeddings
 from vector2.ai.ledger import Ledger, Quota, Usage
 from vector2.ai.run import run
@@ -67,7 +67,7 @@ async def test_langchain_langgraph_use_checked_http3_tools(database, tls, tmp_pa
     async with open_db(Config({"database": database}).database) as db, app.serve(**tls.files) as server:
         await migrate(db)
         ai = AI(Ledger(db), tenant=Quota(), user=Quota())
-        model = Model(provider, "test-model")
+        model = Llm(provider, "test-model")
         operations = Tools(app, "Catalog.item", "Catalog.private", origin=f"https://localhost:{server.port}",
                            ca=tls.cert, root=tmp_path, results={
                                "Catalog.item": ("catalog", "number", "note"), "Catalog.private": ("note",),
@@ -133,7 +133,7 @@ async def test_agent_model_refuses_invalid_plan_before_any_tool(database, tls, t
                       results={"Catalog.item": ("catalog", "number")})
 
         async def operation(caller):
-            bound = chat_model(ai, Model(Fake(proposal=proposal), "test-model"), key="bad-plan")
+            bound = chat_model(ai, Llm(Fake(proposal=proposal), "test-model"), key="bad-plan")
             bound = bound.bind_tools(app_tools(tools, token=Secret("blue-token")))
             async with run():
                 with pytest.raises(error):
@@ -157,7 +157,7 @@ async def test_disconnected_http3_stream_cancels_model_and_settles_charge(databa
 
     async with open_db(Config({"database": database}).database) as db:
         await migrate(db)
-        model = Model(Slow(), "test-model", max_input=1024, max_output=16, input_price=2, output_price=3)
+        model = Llm(Slow(), "test-model", max_input=1024, max_output=16, input_price=2, output_price=3)
 
         def gateway(db: Db) -> AI:
             return AI(Ledger(db), tenant=Quota(parallel=1), user=Quota(parallel=1))

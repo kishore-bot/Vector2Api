@@ -59,7 +59,7 @@ class Provider(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
-class Model:
+class Llm:
     """Model limits and estimated pricing in integer micro-units per token."""
 
     provider: Provider
@@ -127,8 +127,8 @@ class AI:
         self._ledger, self._tenant, self._user = ledger, tenant, user
         self._timeout, self._retries = duration, retries
 
-    async def chat[T](self, model: Model, messages: Sequence[Message], *, key: str,
-                      output: type[T] | None = None, fallback: Model | None = None) -> T | str:
+    async def chat[T](self, model: Llm, messages: Sequence[Message], *, key: str,
+                      output: type[T] | None = None, fallback: Llm | None = None) -> T | str:
         """Run one metered chat call, optionally decoding a P06 response type."""
         if not isinstance(messages, Sequence) or not 1 <= len(messages) <= _MAX_TEXTS:
             raise Invalid("Supply from 1 to 128 model messages.")
@@ -142,7 +142,7 @@ class AI:
             raise Invalid("The model returned unsupported or oversized chat content.")
         return text if output is None else _structured(output, text)
 
-    async def embed(self, model: Model, texts: Sequence[str], *, key: str) -> list[list[float]]:
+    async def embed(self, model: Llm, texts: Sequence[str], *, key: str) -> list[list[float]]:
         """Run one metered embedding batch with finite bounded vectors."""
         if not isinstance(texts, Sequence) or isinstance(texts, str) or not 1 <= len(texts) <= _MAX_TEXTS:
             raise Invalid("Supply from 1 to 128 model inputs.")
