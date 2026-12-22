@@ -54,8 +54,8 @@ jobs:
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           command: build
-          args: --release --out dist
-          manylinux: ${{ startsWith(matrix.os, 'ubuntu') && 'auto' || '' }}
+          args: --release --out dist ${{ startsWith(matrix.os, 'ubuntu') && '-i python3.15' || '' }}
+          manylinux: ${{ startsWith(matrix.os, 'ubuntu') && '2_28' || '' }}
           maturin-version: "1.16.0"
 
       # Reads the secret and variable NAMES only. Values go through env and are never printed.
@@ -197,8 +197,8 @@ jobs:
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           command: build
-          args: --release --out dist
-          manylinux: ${{ startsWith(matrix.os, 'ubuntu') && 'auto' || '' }}
+          args: --release --out dist ${{ startsWith(matrix.os, 'ubuntu') && '-i python3.15' || '' }}
+          manylinux: ${{ startsWith(matrix.os, 'ubuntu') && '2_28' || '' }}
           maturin-version: "1.16.0"
 
       - name: Install the wheel and test tools in a clean venv
