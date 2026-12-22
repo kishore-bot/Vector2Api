@@ -255,7 +255,10 @@ async def test_nats_real_round_trip_when_a_server_is_given():
     pytest.importorskip("nats")
     broker = await NatsBroker.open(url)
     topic = f"vector2.test.{uuid4().hex}"
-    await broker.publish(topic, b"hello")
-    [message] = await broker.consume(topic, "g1", limit=1)
-    assert message.payload == b"hello"
-    await broker.ack(topic, "g1", message.id)
+    try:
+        await broker.publish(topic, b"hello")
+        [message] = await broker.consume(topic, "g1", limit=1)
+        assert message.payload == b"hello"
+        await broker.ack(topic, "g1", message.id)
+    finally:
+        await broker.close()

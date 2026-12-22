@@ -418,6 +418,7 @@ class NatsBroker:
 
     def __init__(self, jetstream: Any, *, max_inflight: int = MAX_INFLIGHT):
         self._js = jetstream
+        self._connection: Any = None
         self._max = max_inflight
         self._streams: set[str] = set()
         self._pulls: dict[tuple[str, str], Any] = {}
@@ -430,7 +431,14 @@ class NatsBroker:
         except ImportError as error:
             raise StartupError("NATS needs the extra: pip install 'vector2[brokers-nats]'") from error
         connection = await nats.connect(url)
-        return cls(connection.jetstream(), **options)
+        broker = cls(connection.jetstream(), **options)
+        broker._connection = connection
+        return broker
+
+    async def close(self) -> None:
+        """Drain and close the NATS connection."""
+        if self._connection is not None:
+            await self._connection.close()
 
     @staticmethod
     def _subject(topic: str) -> str:
