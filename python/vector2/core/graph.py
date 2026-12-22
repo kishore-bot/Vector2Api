@@ -178,20 +178,16 @@ class Graph:
             found = [node for node in self._nodes if _is_a(node.provides, wanted, need)]
         if not found and (section := section_of(wanted)):
             found = [Node(wanted.__name__, "settings", wanted, "app", self._read(section, wanted, need))]
-            self._nodes += found
-            self.providers += found
+            self._add(found[0])
         if not found and wanted is Db:
             found = [self._database(need)]
-            self._nodes += found
-            self.providers += found
+            self._add(found[0])
         if not found and wanted is Storage:
             found = [self._storage(need)]
-            self._nodes += found
-            self.providers += found
+            self._add(found[0])
         if not found and wanted is Mailer:
             found = [self._mailer(need)]
-            self._nodes += found
-            self.providers += found
+            self._add(found[0])
         if not found:
             raise StartupError(f"{need}, but nothing provides it. Add it to App(..., provide=[...]).")
         if len(found) > 1:
@@ -207,12 +203,30 @@ class Graph:
             node.used_by.append(place)
         return node
 
+    def _add(self, node: Node) -> None:
+        """Registers a provider made on demand.
+
+        Handlers are compiled after the graph is built, so a handler can be
+        the first to ask for something. Such a node joins the start order and,
+        unless it opens at start, the value tables, like one found at build.
+        """
+        self._nodes.append(node)
+        self.providers.append(node)
+        if not hasattr(self, "_shown"):
+            return
+        if self._running:
+            raise StartupError(f"{node.name} is asked for after the app started. Ask for it at startup.")
+        self.order.append(node)
+        if node.scope == "app" and node.kind != "function":
+            ready = node.kind in ("object", "settings")
+            self.values[node] = self._shown[node] = node.source if ready else node.source()
+            self._fill(node)
+
     def _repo(self, wanted: type, need: str) -> Node:
         """A repository class that nobody listed: the app makes it, with the Db."""
         node = Node(wanted.__name__, "class", wanted, "app", wanted)
         node.needs["db"] = self.find(Db, need, "app")
-        self._nodes.append(node)
-        self.providers.append(node)
+        self._add(node)
         return node
 
     def _storage(self, need: str) -> Node:

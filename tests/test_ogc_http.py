@@ -149,7 +149,6 @@ async def test_bad_input_and_auth(tls):
         assert (await _get(tls, server.port, items, token=None))[0] == 401
 
 
-@pytest.mark.xfail(strict=True, reason="core defect: a Db made from [database] is not in the graph value table when a query injects it (KeyError in Graph.bind)")
 async def test_an_apps_own_database_reaches_a_query(database, tls):
     """No Db is provided, so the graph makes the one from [database]. A query that asks for Db must get it."""
     from vector2 import Inject, query, unit
