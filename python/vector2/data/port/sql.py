@@ -21,7 +21,8 @@ from string.templatelib import Interpolation, Template
 from typing import Any
 
 from vector2.core.errors import Conflict, DatabaseError, Forbidden, Invalid, NotFound, Unavailable, VectorError
-from vector2.data import codec, tenant
+from vector2.data import tenant
+from vector2.data.port import codec
 from vector2.data.db import UNLIMITED, Db
 from vector2.data.model import Meta, Model, meta_of, quoted
 from vector2.data.port import ddl, features, guard, query

@@ -30,7 +30,7 @@ FLAVORS = ("dev", "uat", "release")
 # vector.toml without a class in the app. `refuse_unused` accepts them.
 KNOWN_SECTIONS = frozenset({
     "cors", "session", "compression", "uploads", "http_client", "metrics", "mail", "storage",
-    "mqtt", "flags", "otel", "ftp", "files", "geo", "brokers",
+    "mqtt", "flags", "otel", "ftp", "files", "geo", "brokers", "shape",
 })
 # Set by `vector dev` and `vector run`.
 FLAVOR_VARIABLE = "VECTOR_FLAVOR"

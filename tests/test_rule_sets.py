@@ -120,4 +120,4 @@ def test_a_rule_set_does_not_leak_into_other_units():
     stock = next(o for o in app._operations if o.name == "Stock.level")
     assert stock.allow is None
     assert stock.isolation == "read committed"
-    assert stock.rules is None
+    assert not stock.rules

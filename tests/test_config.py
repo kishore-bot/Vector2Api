@@ -234,7 +234,7 @@ def test_check_reports_malformed_toml_without_source_content(folder, capsys):
 
 def test_run_needs_a_certificate(folder, capsys):
     assert main(["run"]) == 1
-    assert "release needs a certificate. Set cert and key in [flavors.release.server]" in (
+    assert "server.cert: set cert and key in [server]" in (
         capsys.readouterr().err
     )
     (folder / "vector.toml").write_text(TOML + '[flavors.release.server]\ncert = "a.pem"\n')

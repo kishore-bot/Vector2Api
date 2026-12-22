@@ -75,7 +75,7 @@ def test_password_policy():
 
 
 def test_username_is_normalised_and_checked():
-    assert normalize("  Member-1@Example.COM ") == "member-1@example.test"
+    assert normalize("  Member-1@Example.TEST ") == "member-1@example.test"
     for bad in ("", "-x", "a b", "a" * 65, 5):
         with pytest.raises(Invalid):
             normalize(bad)

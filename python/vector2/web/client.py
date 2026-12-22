@@ -129,7 +129,7 @@ def send_once(target: Target, method: str, headers: Mapping[str, str], body: byt
         collected = bytearray()
         while True:
             budget()
-            piece = reply.read(_CHUNK)
+            piece = reply.read1(_CHUNK)  # returns what has arrived, so the deadline is checked often
             if not piece:
                 break
             collected += piece

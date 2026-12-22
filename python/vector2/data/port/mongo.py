@@ -15,7 +15,8 @@ from typing import Any
 
 from vector2.config.settings import DatabaseSettings
 from vector2.core.errors import Conflict, DatabaseError, Invalid, NotFound, StartupError, Unavailable
-from vector2.data import codec, tenant
+from vector2.data import tenant
+from vector2.data.port import codec
 from vector2.data.db import UNLIMITED, Db
 from vector2.data.model import Meta, Model, meta_of
 from vector2.data.select import Both, Compare, Condition, In, Like, Not, Select

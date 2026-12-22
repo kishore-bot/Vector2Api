@@ -8,7 +8,7 @@ here. Values pass through `codec.to_sql` and become parameters.
 from collections.abc import Callable
 from typing import Any
 
-from vector2.data import codec
+from vector2.data.port import codec
 from vector2.data.model import quoted
 from vector2.data.select import Both, Compare, Condition, In, Like, Not
 

@@ -119,6 +119,8 @@ async def record(db: Any, *, tenant: str, actor: str, action: str, target: str =
                 digest = digest_of(prev, seq, tenant, at, actor, action, target, text)
                 row = await db.add(AuditRow(tenant=tenant, seq=seq, at=at, actor=actor, action=action,
                                             target=target, detail=text, prev=prev, digest=digest))
+        except Conflict:
+            continue  # Db reports the unique key as Conflict: another writer took this seq
         except DatabaseError as error:
             if error.code != "23505":
                 raise
