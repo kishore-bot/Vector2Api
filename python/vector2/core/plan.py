@@ -275,6 +275,8 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
         isolation=mark.isolation,
         rules=mark.rules,
         mcp=mark.mcp,
+        # A handler that returns a Reply sets its own status and headers.
+        reply_type=Reply if found.get("return") is Reply else None,
     )
 
 
@@ -290,6 +292,9 @@ def _raw_operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> O
     if len(params) != 1 or params[0].kind is not params[0].POSITIONAL_OR_KEYWORD:
         raise StartupError(f"{where} takes one parameter, request: Request, and nothing else")
     path = _join(getattr(cls, UNIT_PATH), mark.path, where)
+    if _uses_db([graph.units[cls]]):
+        # A raw route runs outside the database's tenant and transaction wrappers.
+        raise StartupError(f"{where}: a raw route cannot use the database yet. Use @query or @command")
     bound = getattr(graph.values[graph.units[cls]], name)
     is_async = inspect.iscoroutinefunction(function)
     sources = [("request", 0)] if mark.public else [("request", 0), ("caller", 0)]

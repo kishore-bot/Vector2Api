@@ -121,6 +121,12 @@ def set_request(request: Request | None) -> None:
     _REQUEST.set(request)
 
 
+def answer_hint(hint: Any) -> Any:
+    """The type that the docs show for a route's answer. A Reply sets its own body,
+    so its type is shown as Any."""
+    return Any if hint is Reply else hint
+
+
 def as_reply(value: Any) -> Reply:
     """A raw route's answer as a Reply. A WebDAV or upload `Reply` from vector2.files
     is converted by its shape, so core does not import files."""

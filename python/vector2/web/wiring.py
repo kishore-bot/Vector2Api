@@ -21,6 +21,7 @@ import re
 from dataclasses import replace
 from typing import Any
 
+from vector2 import _native
 from vector2.core.errors import StartupError
 from vector2.core.plan import Operation
 from vector2.core.reply import Reply, Request, as_reply, set_request
@@ -91,7 +92,12 @@ def wire(operations: list[Operation], web: Any, *, classes: dict[str, type], sec
     cors = web.cors if web.cors.origins else None
     sessions = Sessions.from_settings(web.session) if web.session is not None else None
     compression = web.compression if "compression" in sections and web.compression.enabled else None
-    versions = {name: info for name, cls in classes.items() if (info := version_of(cls)) is not None}
+    # Only a version with a date changes an answer. Without one, nothing is wrapped.
+    versions = {}
+    for name, cls in classes.items():
+        info = version_of(cls)
+        if info is not None and (info.deprecated is not None or info.sunset is not None):
+            versions[name] = info
     if cors is None and sessions is None and compression is None and not versions:
         return list(operations)
     served: list[Operation] = []
@@ -118,6 +124,15 @@ def wire(operations: list[Operation], web: Any, *, classes: dict[str, type], sec
 def _around(op: Operation, cors: Any, sessions: Sessions | None, compression: Any, info: Any) -> Operation:
     inner = op.call
     raw = op.raw
+    # Worked out once, at startup.
+    vheaders = _pairs(version_headers(info)) if info is not None else []
+
+    def retired() -> bool:
+        return info is not None and info.sunset is not None and is_retired(info, dt.date.today())
+
+    def gone() -> Reply:
+        message = "this version has been retired. Use a newer version of the API"
+        return Reply.json({"error": {"code": "E_RETIRED", "message": message}}, status=410)
 
     def enter(parts: tuple, caller: Any) -> tuple[Request, Session | None]:
         request = Request.from_parts(parts, caller)
@@ -134,40 +149,49 @@ def _around(op: Operation, cors: Any, sessions: Sessions | None, compression: An
         extra: list[tuple[str, str]] = []
         if cors is not None:
             extra += _pairs(simple_headers(cors, request.header("origin")))
-        if info is not None:
-            if is_retired(info, dt.date.today()):
-                body = b"E_RETIRED: this version has been retired. Use a newer version of the API.\n"
-                return Reply(410, (("content-type", "text/plain; charset=utf-8"),), body)
-            extra += _pairs(version_headers(info))
+        extra += vheaders
         if state is not None and state.changed:
             extra.append(("set-cookie", state.cookie()))
         pairs = [*reply.headers, *extra]
         body = reply.body
-        if compression is not None and body and reply.header("content-encoding") is None:
-            hdrs: dict[str, str] = {}
-            if (kind := reply.header("content-type")) is not None:
-                hdrs["Content-Type"] = kind
-            if vary := ", ".join(value for name, value in pairs if name == "vary"):
-                hdrs["Vary"] = vary
-            body, out = compress.respond(compression, body, hdrs, request.header("accept-encoding"))
-            pairs = [pair for pair in pairs if pair[0] != "vary"]
-            pairs.append(("vary", out["Vary"]))
-            if "Content-Encoding" in out:
-                pairs.append(("content-encoding", out["Content-Encoding"]))
+        if compression is not None and reply.status not in (204, 304):
+            if body is None:
+                # The engine's own JSON text, so the bytes match a plain answer.
+                body = str(_native.encode(reply.value)).encode("utf-8")
+                if _find(pairs, "content-type") is None:
+                    pairs.append(("content-type", "application/json"))
+            if body and _find(pairs, "content-encoding") is None:
+                hdrs: dict[str, str] = {}
+                if (kind := _find(pairs, "content-type")) is not None:
+                    hdrs["Content-Type"] = kind
+                if vary := ", ".join(value for name, value in pairs if name == "vary"):
+                    hdrs["Vary"] = vary
+                body, out = compress.respond(compression, body, hdrs, request.header("accept-encoding"))
+                pairs = [pair for pair in pairs if pair[0] != "vary"]
+                pairs.append(("vary", out["Vary"]))
+                if "Content-Encoding" in out:
+                    pairs.append(("content-encoding", out["Content-Encoding"]))
         return replace(reply, headers=tuple(pairs), body=body)
 
+    # A retired version answers 410 before the handler runs, so nothing is changed.
     if op.fresh:
         async def run(again: Any) -> Reply:
             request, state = enter(again()[0], again.caller)
+            if retired():
+                return leave(request, state, gone())
             return leave(request, state, await inner(_Without(again)))
     elif op.is_async:
         async def run(parts: tuple, *args: Any) -> Reply:
             request, state = enter(parts, _caller_in(args))
+            if retired():
+                return leave(request, state, gone())
             pending = inner(parts, *args) if raw else inner(*args)
             return leave(request, state, await pending)
     else:
         def run(parts: tuple, *args: Any) -> Reply:
             request, state = enter(parts, _caller_in(args))
+            if retired():
+                return leave(request, state, gone())
             return leave(request, state, inner(parts, *args) if raw else inner(*args))
 
     sources = op.sources if op.request else [("request", 0), *op.sources]
@@ -177,6 +201,11 @@ def _around(op: Operation, cors: Any, sessions: Sessions | None, compression: An
 def _pairs(headers: dict[str, str]) -> list[tuple[str, str]]:
     """Header pairs with lower-case names, as `Reply` keeps them."""
     return [(name.lower(), value) for name, value in headers.items()]
+
+
+def _find(pairs: list[tuple[str, str]], name: str) -> str | None:
+    """The first value of a header pair list, by lower-case name."""
+    return next((value for key, value in pairs if key == name), None)
 
 
 def _caller_in(args: tuple) -> Caller | None:
