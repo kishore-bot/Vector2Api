@@ -1,0 +1,205 @@
+# Vector2API for AI coding tools
+
+Short guide for AI tools (Claude, Codex, Copilot, others). Human docs: [`docs/dev/`](../dev/README.md). Machine index: [`llms.txt`](../../llms.txt).
+
+## Rules
+
+- Python 3.15. Units are `@unit` classes. Routes are `@query` (read) or `@command` (write).
+- Every route has `allow="scope:action"` unless it is `public=True`.
+- Get the caller with `caller: Caller`. Use `caller.tenant`. Never trust a tenant from the request body.
+- Get dependencies by type: `db: Db`, `orders: Repo[Order]`, `storage: Storage`.
+- Use `async def` for anything that waits. A plain `def` must return quickly.
+- Errors: raise `NotFound`, `Conflict`, `Invalid`, `Forbidden`, `Unavailable` from `vector2`.
+- Config goes in `vector.toml`. Typed settings use `@settings("section")` (`from vector2.config.settings import settings`).
+- Secrets go in the vault: `vector secrets set section.field`. Never in code or `vector.toml`.
+- Check your work: `vector check`, then `vector test`.
+- Import only from `vector2` (top level) or documented modules. Do not import private names (`_x`).
+
+## Layout of a generated app
+
+`vector new my_shop` writes (default shape `modular`):
+
+```text
+app.py                  # App(Hello)
+vector.toml             # [app], [server], [shape]
+features/
+  hello/
+    models.py           # Model classes (tables)
+    schemas.py          # request and answer types (dataclasses)
+    unit.py             # @unit class with routes
+    repo.py             # only when you need custom queries (@repo)
+tests/test_hello.py
+```
+
+- `vector g unit orders` adds `features/orders/` with `models.py`, `schemas.py`, `unit.py`.
+- Add `repo.py` only when `Repo[Model]` is not enough.
+- A feature uses another feature only through its `unit.py` and `schemas.py` (`modular` shape).
+
+## Recipes
+
+### New route
+
+```python
+from vector2 import Caller, Invalid, NotFound, Repo, command, query, unit
+
+from features.orders.models import Order
+
+@unit
+class Orders:
+    orders: Repo[Order]
+
+    @query(path="/{id}", allow="orders:read")
+    async def one(self, caller: Caller, id: int) -> Order:
+        order = await self.orders.get(id)
+        if order.tenant_id != caller.tenant:
+            raise NotFound(f"no order {id}")
+        return order
+
+    @command(path="/", allow="orders:create")
+    async def create(self, caller: Caller, customer: str) -> Order:
+        if not customer:
+            raise Invalid("a customer is needed")
+        return await self.orders.add(Order(tenant_id=caller.tenant, customer=customer))
+```
+
+Check the names with `vector explain app.py` before you rely on them.
+
+### New table
+
+```python
+# features/orders/models.py
+from vector2 import Model, key
+
+class Order(Model, tenant=True):
+    id: int = key()
+    tenant_id: str
+    customer: str
+    status: str = "open"
+```
+
+Then `vector db generate`, `vector db inspect`, `vector db apply`.
+
+### Repository
+
+```python
+from vector2 import Repo, repo
+
+@repo
+class OrderRepo(Repo[Order]):
+    async def open_for(self, customer: str) -> list[Order]:
+        return await self.find(customer=customer, status="open").newest().all()
+```
+
+### Typed settings
+
+```toml
+# vector.toml
+[shop]
+currency = "EUR"
+```
+
+```python
+from typing import Literal
+
+from vector2.config.settings import settings
+
+@settings("shop")
+class Shop:
+    currency: Literal["EUR", "USD"]
+```
+
+### Secret
+
+```sh
+vector secrets set shop.api_key
+```
+
+```python
+from vector2 import Secret
+
+class Shop:
+    api_key: Secret   # from the vault
+```
+
+### Background job
+
+```python
+from vector2 import job, unit
+
+@unit
+class Orders:
+    @job(retries=3, deadline="30s")
+    async def send_receipt(self, order_id: int) -> None:
+        ...
+
+    @command(path="/{id}/receipt", allow="orders:create")
+    async def request_receipt(self, id: int) -> str:
+        return await self.send_receipt.later(id)   # returns the job ID
+```
+
+Run workers with `vector jobs run`.
+
+### File storage
+
+```python
+from vector2 import FileRef, Storage
+
+async def save(storage: Storage, name: str, data: bytes) -> FileRef:
+    return await storage.put(f"receipts/{name}.pdf", data)
+```
+
+### Test
+
+```python
+from vector2.testing import TestApp, expect, scenario
+
+from app import app
+
+@scenario
+async def order_is_created():
+    async with TestApp(app) as client:
+        reply = await client.call("Orders.create", token="demo", data={"customer": "Ana", "lines": [...]})
+        expect(reply).success()
+```
+
+Run: `vector test`.
+
+### Feature flag
+
+```toml
+[flags]
+new_search = true
+```
+
+```python
+from vector2 import flag
+
+if await flag("new_search"):
+    ...
+```
+
+## MCP and Guard flow
+
+Agents use the app through MCP. The operator controls the access.
+
+1. Operator: `vector agent setup claude --role coding --level read` (add `--dry-run` first). Writes project MCP config, instructions and hooks.
+2. The agent talks to `vector mcp` over stdio. It sees only the operations the operator exposed (`--expose Unit.method`).
+3. Each request is checked by Guard (`vector guard pre TOOL ...`). Hooks run `vector agent hook <client> --pre`.
+4. To change code, the agent calls `propose_change`. It does not write files directly.
+5. The operator reviews: `vector agent list`, then `vector agent apply ID` and types `APPROVE`. Or `vector agent reject ID`.
+6. Check the activity: `vector guard activity`.
+
+Tools Guard knows: `project_map`, `explain`, `inspect_unit`, `explain_contract`, `check_architecture`, `security_scan`, `inspect_config`, `create_unit`, `run_tests`, `check_database`, `propose_change`.
+
+## What NOT to do
+
+- Do not invent names. Check each name in `vector explain` or in the code. If a name is not there, it does not exist.
+- Do not use `vector split` or `vector join` expecting files to change. They only print a plan.
+- Do not add `@query`/`@command` without `allow=` (unless `public=True` is on purpose).
+- Do not put tokens, keys or passwords in code, `vector.toml`, logs, or tests. Use the vault.
+- Do not trust tenant or user IDs from the request body. Use `Caller`.
+- Do not call `unscoped()` or `admin_sql` in app code without a reason written next to it.
+- Do not expose every operation to MCP. Use `--expose` for the ones you need.
+- Do not apply proposals or run `vector db apply --approve` on your own. The operator does.
+- Do not describe a feature as built unless the code has it. Mark anything else as planned.
+- Do not build or deploy as if the framework is on PyPI. It is alpha and built from source.

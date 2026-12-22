@@ -1,0 +1,33 @@
+# Vector2API
+
+> Vector2API is an alpha Python backend framework with an HTTP/3 engine written in Rust (PyO3, maturin). You write typed `@unit` classes; the engine does networking, routing, validation, JSON and database work. Every route declares a permission. Agents reach the app through MCP, and the operator controls what they may do with Guard. Not on PyPI yet; build from source on Linux or WSL. Python 3.15.
+
+## Start here
+
+- [AI tool guide](docs/ai/README.md): rules, generated layout, copy-ready recipes, MCP and Guard flow, what not to do
+- [Getting started](docs/dev/getting-started.md): install from source, `vector new`, first route, first call
+- [Full text for AI tools](llms-full.txt): the AI guide and the key API reference in one file
+
+## Developer docs
+
+- [Developer index](docs/dev/README.md): all developer pages
+- [Project shapes](docs/dev/project-shapes.md): monolith, modular and services layouts, the borders between features
+- [Config](docs/dev/config.md): vector.toml sections, flavors dev, uat and release, feature flags, secrets and the vault
+- [Routing and web](docs/dev/routing-and-web.md): units, `@query`, `@command`, `@stream`, middleware, CORS, sessions, uploads, metrics
+- [Data](docs/dev/data.md): `Model`, `Db`, `Repo`, soft delete, audit log, database adapters, migrations
+- [Storage](docs/dev/storage.md): local, S3, GCS and Azure; share links, quotas, tus, WebDAV, FTP client
+- [Background](docs/dev/background.md): `@job`, schedules, sagas with undo, outgoing webhooks, events and brokers
+- [AI and MCP](docs/dev/ai-and-mcp.md): `vector mcp`, Guard, proposed changes, AI gateway, memory, evals, sandbox
+- [Protocols](docs/dev/protocols.md): JSON-RPC, A2A, AG-UI, AuthZEN, OpenTelemetry, CloudEvents, AsyncAPI, MQTT, OGC
+- [CLI](docs/dev/cli.md): every `vector` command and its flags
+- [VS Code](docs/dev/vscode.md): the editor extension and Vector Studio
+- [Testing](docs/dev/testing.md): `vector test`, `TestApp`, `expect`, `scenario`
+- [Performance](docs/dev/performance.md): measured WSL2 numbers and their limits
+- [Contributing](docs/dev/contributing.md): repository layout, build, rules
+
+## Project
+
+- [README](README.md): overview, quick start, architecture
+- [AGENTS.md](AGENTS.md): instructions for AI tools working in this repository
+- [LICENSE](LICENSE): Apache License 2.0
+- [VS Code extension README](editors/vscode/README.md): extension features, settings and build steps

@@ -1,12 +1,21 @@
-# Vector2API for VS Code
+# 🧩 Vector2API for VS Code
+
+![Version](https://img.shields.io/badge/version-0.1.0-blue)
+![Status](https://img.shields.io/badge/status-alpha-orange)
+![VS Code](https://img.shields.io/badge/VS%20Code-extension-007ACC?logo=visualstudiocode&logoColor=white)
+![Node](https://img.shields.io/badge/node-TypeScript%205.9-3178C6?logo=typescript&logoColor=white)
 
 An extension for Vector2API projects (folders with `vector.toml`). It runs and debugs the app, shows every operation, opens the code, reports problems, and calls the API from **Vector Studio**, our own API screen. Nothing leaves the machine.
 
 The extension holds no framework logic. It runs the `vector` CLI and reads its JSON, so the extension and the framework cannot disagree.
 
-Status: **0.1.0. Compiles and its 50 unit tests pass (WSL, Node 26, TypeScript 5.9). Not yet run in VS Code (`test:vscode`). Not published to any marketplace.**
+> [!WARNING]
+> **Status: 0.1.0.** Compiles and its 50 unit tests pass (WSL, Node 26, TypeScript 5.9). Not yet run in VS Code (`test:vscode`). Not published to any marketplace.
 
-## What it does
+> [!TIP]
+> Full developer docs for the framework behind this extension: [`docs/dev/vscode.md`](../../docs/dev/vscode.md).
+
+## ✨ What it does
 
 | Feature | How |
 | --- | --- |
@@ -24,7 +33,7 @@ Status: **0.1.0. Compiles and its 50 unit tests pass (WSL, Node 26, TypeScript 5
 | Copy as curl | From an operation in the view. Path placeholders stay as `{name}`. |
 | Vector Studio | Three panes: operations, request builder, response. See below. |
 
-## Vector Studio
+## 🖥️ Vector Studio
 
 Open with **Vector2API: Open Vector Studio**, or **Call in Vector Studio** on an operation.
 
@@ -52,7 +61,10 @@ Rules:
 | SQL, Events, Jobs, Trace, Timing | Shown for the last call of its route, from the local Pulse records | `vector pulse --route PATH` |
 | Stream | **Start live stream** reads the items of a streaming operation as they arrive, over https. Stops at the server's end, on Stop, after 500 items or 60 seconds. Also shows the items of a finished call | Node https (`src/studio/live.ts`); needs `[server] http_tcp = true` |
 
-### Not in this version
+### 🚧 Not in this version
+
+> [!NOTE]
+> The points below are known limits of 0.1.0, listed so nobody is surprised.
 
 - **Live streams** need `[server] http_tcp = true` in `vector.toml`, because they read over https. The app's HTTP/3 calls (Send, scenarios, load test) still go through the CLI and wait for the answer. A send of a stream waits until the stream ends.
 - **Live stream certificate:** the project's `.vector/cert.pem` for this computer, or `vector2api.studio.caFile`.
@@ -63,13 +75,13 @@ Rules:
 - **Quick fixes** in the Problems panel, **right-click generators** on folders, and **Studio in the browser** are not built.
 - The status of a declared but unset secret is not shown.
 
-## Requirements
+## 📋 Requirements
 
 - A project `.venv` with the `vector` CLI installed (the extension looks in `.venv/bin/vector` or `.venv\Scripts\vector.exe`). Or set `vector2api.cliPath`.
 - For debugging, `debugpy` in the same `.venv`. The extension never installs anything.
 - Node.js and npm, to build the extension (see below).
 
-## Settings
+## 🎛️ Settings
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -80,7 +92,7 @@ Rules:
 | `vector2api.requestTimeoutSeconds` | `10` | Seconds to wait for one call. |
 | `vector2api.checkOnSave` | `true` | Run `vector check` after saving a Python file. |
 
-## The CLI JSON this extension reads
+## 🧾 The CLI JSON this extension reads
 
 Each object has `"version": 1`. The extension refuses a version it does not know.
 
@@ -94,9 +106,10 @@ Each object has `"version": 1`. The extension refuses a version it does not know
 | `vector call Orders.place name=value --load N --json` | `load`: `count`, `errors`, `p50_ms`, `p95_ms`, `max_ms`. |
 | `vector pulse --limit N` | Recent execution records as a JSON array. `--route PATH` keeps one route. |
 
-## Build, test and try it
+## 🛠️ Build, test and try it
 
-Checked in WSL Arch (`npm install`, `npm run compile`, `npm run test:unit` all pass). `npm run test:vscode` has not been run yet.
+> [!NOTE]
+> Checked in WSL Arch (`npm install`, `npm run compile`, `npm run test:unit` all pass). `npm run test:vscode` has not been run yet.
 
 ```sh
 cd editors/vscode
@@ -112,7 +125,7 @@ The Python tests for the new JSON are in `tests/test_cli_json.py`. Run them with
 
 Packaging (a `.vsix`) and publishing are not set up. The project's rules say publish only when the owner asks.
 
-## Files
+## 📁 Files
 
 - `src/extension.ts`: entry point, commands and events.
 - `src/core/`: pure logic (argument building, JSON parsing, saved requests, finding an operation by line). No `vscode` import, so it is unit tested.

@@ -1,0 +1,236 @@
+# 🌐 Routing and web
+
+## 🧭 Units and routes
+
+A **unit** is a class with `@unit`. Its methods are routes.
+
+```python
+from dataclasses import dataclass
+from uuid import UUID
+
+from vector2 import Caller, NotFound, command, query, unit
+
+
+@dataclass
+class Order:
+    id: UUID
+    product: str
+
+
+@unit
+class Orders:
+    @query(path="/", allow="orders:read")
+    async def recent(self, caller: Caller, limit: int = 20) -> list[Order]:
+        ...
+
+    @query(path="/{id}", allow="orders:read")
+    async def one(self, caller: Caller, id: UUID) -> Order:
+        ...
+
+    @command(path="/", allow="orders:create")
+    async def create(self, caller: Caller, product: str) -> Order:
+        ...
+```
+
+| Decorator | Meaning |
+| --- | --- |
+| `@unit` | Marks the class. Path from the name: `Orders` is `/orders`. `@unit(path=..., max_inflight=...)` for options. |
+| `@query` | A read, served with GET. Path from the method name: `recent` is `/orders/recent`. |
+| `@command` | A write, served with POST. `method=` can change it. Also `isolation=` (transaction level) and `idempotent=`. |
+| `@stream` | Items go to the client one by one. Server-sent events when the client accepts `text/event-stream`. |
+| `@job` | Runs in the background queue, see [background](background.md). |
+
+Options on `@query`, `@command` and `@stream`:
+
+| Option | Meaning |
+| --- | --- |
+| `path` | Route path. `"/"` is the unit's own path. |
+| `allow` | Permission the caller needs. |
+| `public` | No caller needed. |
+| `essential` | Still served when the server is overloaded. |
+| `replica` | (query) May read from a database replica. |
+| `mcp` | (query and stream) Exposed to MCP clients. Default `True`. |
+
+Use `async def` when the method waits. A plain `def` must return quickly, because it holds up other requests.
+
+### 🎁 Dependencies
+
+Annotated attributes are filled in by type:
+
+```python
+from vector2 import Db, unit
+
+
+@unit
+class Orders:
+    db: Db
+```
+
+Provide objects to the app with `App(..., provide=[...])`. `@provider(scope="request")` makes a value that lives for one request. Handlers ask for it with `Inject[...]`.
+
+### 🧱 Middleware
+
+```python
+from vector2 import Call, Outcome, after, before
+
+
+async def check_start(call: Call) -> None:
+    ...
+
+
+async def check_end(call: Call, outcome: Outcome) -> None:
+    ...
+
+
+@before(check_start)
+@after(check_end)
+@unit
+class Orders:
+    ...
+```
+
+`before(hook)` and `after(hook)` build middleware. Apply it as a decorator on a unit class or on one method (`python/vector2/core/middleware.py`).
+
+### 🔢 Versions and caching
+
+```python
+from vector2 import cached, versioned
+
+
+@versioned(2)        # put above @unit: adds a version prefix to the path
+@unit
+class Orders:
+    @cached(ttl="30s", tags=("orders",))
+    async def summary(self) -> dict:
+        ...
+```
+
+`cached` caches a typed async method for `ttl`. `invalidate` clears entries by tag (`python/vector2/core/caching.py`). `versioned` is in `python/vector2/core/versions.py`.
+
+### 🚦 Limits
+
+```python
+from vector2 import App
+from vector2.api.app import Limits
+
+app = App(Orders, limits=Limits(max_inflight=512, request_deadline=10))
+```
+
+Requests over a limit get **503**. A `tenant_` limit gives **429**. A request that waits too long for Python is not started. Routes marked `essential` still work when others are refused.
+
+### 🚀 Start and stop
+
+```python
+from vector2 import on_start, on_stop
+```
+
+`on_start` and `on_stop` register code that runs when the app starts and stops (`python/vector2/core/lifecycle.py`).
+
+### 🏁 Running
+
+```python
+app = App(Orders, provide=[...], tokens={"demo": Caller("demo", "one", ("orders:read",))})
+
+if __name__ == "__main__":
+    app.run(cert="cert.pem", key="key.pem")
+```
+
+`vector dev` and `vector run` start the app from `vector.toml` instead. See [CLI](cli.md).
+
+## 🔀 CORS
+
+Off until you list origins. Exact origins only (`python/vector2/web/cors.py`).
+
+```toml
+[cors]
+origins = ["https://shop.example.com"]
+methods = ["GET", "POST"]
+headers = ["content-type", "authorization"]
+credentials = false
+max_age = 600
+```
+
+Defaults: `methods` GET, HEAD, POST, PUT, PATCH, DELETE; `headers` content-type and authorization; `max_age` 600 seconds.
+
+## 🍪 Sessions
+
+Signed cookie sessions. The key comes from the vault:
+
+```toml
+[session]
+max_age = 86400
+same_site = "Lax"        # or "Strict"
+```
+
+```sh
+vector secrets set session.key   # at least 32 characters
+```
+
+`previous_key` still opens cookies made with the old key, so you can rotate it. Code: `vector2.web.sessions.Sessions`.
+
+## 📦 Compression
+
+On by default. Bodies smaller than `threshold` (1024 bytes) are sent as they are.
+
+```toml
+[compression]
+enabled = true
+threshold = 1024
+codings = ["zstd", "br", "gzip"]   # the default order; a coding is used only if its module is installed
+```
+
+The server picks the first coding in `codings` that the client accepts (`python/vector2/web/compression.py`).
+
+## ⬆️ Uploads
+
+Files from multipart forms. Written to a folder relative to `vector.toml`.
+
+```toml
+[uploads]
+folder = "uploads"
+max_file_bytes = 26214400      # 25 MiB
+max_total_bytes = 104857600    # 100 MiB
+max_parts = 20
+max_field_bytes = 65536
+```
+
+Names are made safe (`safe_name`). A request over a limit is refused with `TooLarge`.
+
+## 📤 Outgoing HTTP client
+
+```toml
+[http_client]
+timeout = 10.0
+retries = 2
+max_response_bytes = 10485760
+max_redirects = 5
+allow_private = false          # refused in release
+```
+
+Build it from settings with `vector2.web.client.Client.from_settings(...)`. Calls to private or loopback addresses are refused unless `allow_private` is set.
+
+## 📊 Metrics
+
+```toml
+[metrics]
+enabled = true
+path = "/metrics"
+allow = ["127.0.0.1/32", "::1/128"]
+public = false                 # refused in release
+```
+
+`/metrics` is off by default. It is served only to the networks in `allow`. The text is Prometheus format (`vector2.web.metrics.render`).
+
+## 🐳 Docker
+
+`vector new my_shop --docker` writes a `Dockerfile` and `.dockerignore` (`python/vector2/web/docker.py`).
+
+## 🔧 WebSocket and gRPC
+
+```toml
+[server]
+websocket_origins = ["https://shop.example.com"]   # exact origins
+http_tcp = true                                    # needed for grpc and graphql
+grpc = true
+graphql = true
+```
