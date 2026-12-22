@@ -130,3 +130,23 @@ def test_read_cookie_finds_the_session_among_others():
 
 def test_session_ids_are_random():
     assert sessions.new_session_id() != sessions.new_session_id()
+
+
+def test_sessions_take_their_key_and_flags_from_settings():
+    from vector2.config.secret import Secret
+    from vector2.web.settings import SessionSettings
+
+    settings = SessionSettings(key=Secret("k" * 40), previous_key=Secret("o" * 40), max_age=600,
+                               same_site="Strict")
+    built = Sessions.from_settings(settings, clock=Clock())
+    token = built.seal({"user": "u1"})
+    assert built.open(token) == {"user": "u1"}
+    assert "SameSite=Strict" in built.set_cookie(token)
+    assert "SameSite=Strict" in built.clear_cookie()
+    old = Sessions(b"o" * 40, max_age=600, clock=Clock()).seal({"user": "old"})
+    assert built.open(old) == {"user": "old"}
+
+
+def test_a_bad_same_site_is_refused():
+    with pytest.raises(Invalid):
+        Sessions(KEY, same_site="None")

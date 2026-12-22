@@ -43,3 +43,13 @@ def test_the_dockerignore_keeps_secrets_keys_and_local_data_out():
     lines = {line.strip() for line in DOCKERIGNORE.splitlines()}
     for entry in (".git", ".venv", ".vector/", "secrets.toml", "*.pem", "*.key", "*.db", "*.sqlite", ".env"):
         assert entry in lines, entry
+
+
+def test_the_image_installs_the_wheel_not_the_project():
+    assert "pip install ." not in DOCKERFILE
+    assert "COPY wheels/ /wheels/" in DOCKERFILE
+    assert "--no-index --find-links /wheels vector2api" in DOCKERFILE
+
+
+def test_uploads_are_kept_out_of_the_image():
+    assert "uploads/" in {line.strip() for line in DOCKERIGNORE.splitlines()}

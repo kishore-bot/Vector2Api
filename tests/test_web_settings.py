@@ -125,3 +125,13 @@ def test_a_web_section_read_by_read_web_is_not_unused():
     config = Config({"cors": {"origins": []}}, flavor="dev")
     read_web(config)
     config.refuse_unused()
+
+
+def test_the_session_key_declares_a_minimum_length():
+    import typing
+
+    from vector2.core.unit import MinLen
+    from vector2.web.settings import SessionSettings
+
+    hints = typing.get_type_hints(SessionSettings, include_extras=True)
+    assert MinLen(32) in typing.get_args(hints["key"])

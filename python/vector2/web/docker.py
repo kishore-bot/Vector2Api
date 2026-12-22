@@ -10,11 +10,10 @@ ARG BUILD_IMAGE=python:3.15
 ARG RUN_IMAGE=python:3.15-slim
 
 FROM ${BUILD_IMAGE} AS build
-WORKDIR /src
-COPY . .
-# The native module is built here, so this stage needs a Rust toolchain.
+# Put the vector2api wheel in ./wheels before the build. The image installs it from there.
+COPY wheels/ /wheels/
 RUN python -m venv /opt/venv \\
-    && /opt/venv/bin/pip install --no-cache-dir .
+    && /opt/venv/bin/pip install --no-cache-dir --no-index --find-links /wheels vector2api
 
 FROM ${RUN_IMAGE}
 RUN groupadd --system --gid 10001 vector \\
@@ -51,5 +50,6 @@ __pycache__/
 target/
 dist/
 build/
+uploads/
 *.log
 """

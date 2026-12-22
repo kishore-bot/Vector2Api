@@ -189,3 +189,14 @@ def test_a_bad_content_type_is_refused(content_type):
     with pytest.raises(Invalid):
         boundary_of(content_type)
 
+
+
+def test_upload_limits_come_from_settings(tmp_path):
+    from vector2.web.settings import UploadSettings
+
+    limits = uploads.limits_from(UploadSettings(max_file_bytes=10, max_total_bytes=20, max_parts=2,
+                                                max_field_bytes=5))
+    assert (limits.max_file, limits.max_total, limits.max_parts, limits.max_field) == (10, 20, 2, 5)
+    with pytest.raises(TooLarge):
+        read_multipart([body(part("a", b"x" * 11, filename="a"))], B, tmp_path,
+                       uploads.limits_from(UploadSettings(max_file_bytes=10)))

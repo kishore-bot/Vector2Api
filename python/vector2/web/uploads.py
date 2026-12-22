@@ -38,6 +38,12 @@ class Limits:
     max_header: int = 8 * 1024
 
 
+def limits_from(settings) -> Limits:
+    """Build from an `UploadSettings` (see vector2.web.settings)."""
+    return Limits(max_file=settings.max_file_bytes, max_total=settings.max_total_bytes,
+                  max_parts=settings.max_parts, max_field=settings.max_field_bytes)
+
+
 @dataclass(frozen=True, slots=True)
 class Upload:
     """One stored file. `path` is random; `filename` is what the client sent, cleaned."""

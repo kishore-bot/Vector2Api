@@ -38,14 +38,24 @@ class Sessions:
     """Seals and opens session data. Build one per app with the key from the vault."""
 
     def __init__(self, key: bytes, *, previous: bytes | None = None, max_age: int = 86400,
-                 clock: Callable[[], float] = time.time):
+                 same_site: str = "Lax", clock: Callable[[], float] = time.time):
         if len(key) < MIN_KEY_BYTES or (previous is not None and len(previous) < MIN_KEY_BYTES):
             raise Invalid(f"the session key needs at least {MIN_KEY_BYTES} bytes. Create a longer one")
         if not MIN_AGE <= max_age <= MAX_AGE:
             raise Invalid(f"session max_age must be from {MIN_AGE} to {MAX_AGE} seconds")
+        if same_site not in ("Lax", "Strict"):
+            raise Invalid('session same_site must be "Lax" or "Strict"')
         self._keys = [key] + ([previous] if previous is not None else [])
         self._max_age = max_age
+        self._same_site = same_site
         self._clock = clock
+
+    @classmethod
+    def from_settings(cls, settings, *, clock: Callable[[], float] = time.time) -> "Sessions":
+        """Build from a `SessionSettings` (see vector2.web.settings)."""
+        previous = settings.previous_key.reveal().encode("utf-8") if settings.previous_key is not None else None
+        return cls(settings.key.reveal().encode("utf-8"), previous=previous, max_age=settings.max_age,
+                   same_site=settings.same_site, clock=clock)
 
     def _sign(self, key: bytes, payload: str) -> str:
         return _b64(hmac.new(key, b"session:" + payload.encode("ascii"), hashlib.sha256).digest())
@@ -81,10 +91,10 @@ class Sessions:
     def set_cookie(self, token: str) -> str:
         """The Set-Cookie header value for `token`."""
         return (f"{COOKIE}={token}; Path=/; Max-Age={self._max_age}; "
-                "HttpOnly; Secure; SameSite=Lax")
+                f"HttpOnly; Secure; SameSite={self._same_site}")
 
     def clear_cookie(self) -> str:
-        return f"{COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax"
+        return f"{COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite={self._same_site}"
 
     def csrf_token(self, session_id: str) -> str:
         """A token tied to one session. Send it with each unsafe request."""

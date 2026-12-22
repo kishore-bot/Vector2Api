@@ -12,7 +12,7 @@ from typing import Annotated, Literal
 
 from vector2.config.secret import Secret
 from vector2.core.errors import StartupError
-from vector2.core.unit import MaxLen, Range
+from vector2.core.unit import MaxLen, MinLen, Range
 from vector2.web import cors
 from vector2.web.compression import ORDER as CODINGS
 
@@ -38,7 +38,7 @@ class SessionSettings:
     """Signed cookie sessions. `key` comes from the vault. `previous_key` still
     opens cookies made with the old key, so the key can be rotated."""
 
-    key: Secret
+    key: Annotated[Secret, MinLen(32)]
     previous_key: Secret | None = None
     max_age: Annotated[int, Range(60, 2592000)] = 86400
     same_site: Literal["Lax", "Strict"] = "Lax"

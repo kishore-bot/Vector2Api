@@ -4,6 +4,7 @@ import asyncio
 import ipaddress
 import socket
 import threading
+import time
 
 import pytest
 
@@ -225,10 +226,13 @@ def test_the_response_size_limit_is_enforced_on_a_real_loopback_server():
     port = server.getsockname()[1]
 
     def serve():
-        conn, _ = server.accept()
-        conn.recv(65536)
-        conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2000000\r\nConnection: close\r\n\r\n" + b"x" * 2_000_000)
-        conn.close()
+        try:
+            conn, _ = server.accept()
+            conn.recv(65536)
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2000000\r\nConnection: close\r\n\r\n" + b"x" * 2_000_000)
+            conn.close()
+        except OSError:
+            pass  # the client stopped reading, as it should
 
     thread = threading.Thread(target=serve, daemon=True)
     thread.start()
@@ -239,3 +243,44 @@ def test_the_response_size_limit_is_enforced_on_a_real_loopback_server():
     finally:
         server.close()
         thread.join(timeout=5)
+
+
+def test_a_slow_drip_server_cannot_hold_the_call_past_its_deadline():
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    port = server.getsockname()[1]
+
+    def drip():
+        try:
+            conn, _ = server.accept()
+            conn.recv(65536)
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\nConnection: close\r\n\r\n")
+            for _ in range(200):
+                conn.sendall(b"x")
+                time.sleep(0.05)
+            conn.close()
+        except OSError:
+            pass
+
+    thread = threading.Thread(target=drip, daemon=True)
+    thread.start()
+    target = client.Target("http", "localhost", port, "/", "127.0.0.1")
+    started = time.monotonic()
+    try:
+        with pytest.raises(TimeoutError):
+            send_once(target, "GET", {}, None, 0.5, 10_000_000)
+        assert time.monotonic() - started < 2.0
+    finally:
+        server.close()
+        thread.join(timeout=5)
+
+
+def test_the_client_takes_its_limits_from_settings():
+    from vector2.web.settings import HttpClientSettings
+
+    settings = HttpClientSettings(timeout=2.5, retries=1, max_response_bytes=1000, max_redirects=3,
+                                  allow_private=False)
+    built = Client.from_settings(settings, transport=Recorder([]), resolve=fake_resolver(PUBLIC))
+    assert built._timeout == 2.5 and built._retries == 1 and built._max_response == 1000
+    assert built._max_redirects == 3 and built._allow_private is False

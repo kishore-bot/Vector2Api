@@ -113,16 +113,35 @@ def vary(existing: str | None) -> str:
     return ", ".join(names)
 
 
+def _header(headers: Mapping[str, str], name: str) -> str | None:
+    """A header value, whatever the case of its name."""
+    wanted = name.lower()
+    return next((value for key, value in headers.items() if key.lower() == wanted), None)
+
+
 def compress_response(body: bytes, headers: Mapping[str, str], accept: str | None,
                       threshold: int, offered: Iterable[str] | None = None) -> tuple[bytes, dict[str, str]]:
-    """Return the body and headers to send. Unchanged when no coding applies."""
-    encoded = any(name.lower() == "content-encoding" for name in headers)
+    """Return the body and headers to send. Unchanged when no coding applies.
+    Header names are matched in any case."""
+    encoded = _header(headers, "Content-Encoding") is not None
     chosen = negotiate(accept, tuple(offered) if offered is not None else available())
     out = dict(headers)
-    if chosen is None or not should_compress(headers.get("Content-Type"), len(body), threshold, encoded=encoded):
-        out["Vary"] = vary(out.get("Vary"))
+    out["Vary"] = vary(_header(headers, "Vary"))
+    for key in [k for k in out if k.lower() == "vary" and k != "Vary"]:
+        del out[key]
+    if chosen is None or not should_compress(_header(headers, "Content-Type"), len(body), threshold,
+                                             encoded=encoded):
         return body, out
     out["Content-Encoding"] = chosen
-    out["Vary"] = vary(out.get("Vary"))
-    out.pop("Content-Length", None)
+    for key in [k for k in out if k.lower() == "content-length"]:
+        del out[key]
     return encode(body, chosen), out
+
+
+def respond(settings, body: bytes, headers: Mapping[str, str], accept: str | None) -> tuple[bytes, dict[str, str]]:
+    """`compress_response` with the choices of a `CompressionSettings`: off when
+    `enabled` is false, and only the codings it lists, in its order."""
+    if not settings.enabled:
+        return body, dict(headers)
+    usable = [coding for coding in settings.codings if coding in available()]
+    return compress_response(body, headers, accept, settings.threshold, usable)

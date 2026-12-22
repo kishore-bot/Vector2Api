@@ -12,6 +12,7 @@ import ipaddress
 import random
 import socket
 import ssl
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
@@ -104,15 +105,29 @@ def send_once(target: Target, method: str, headers: Mapping[str, str], body: byt
     if body is not None:
         lines.append(f"Content-Length: {len(body)}")
     head = ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1")
+    # One deadline for the whole call. Each socket step gets only what is left,
+    # so a slow server cannot keep the call open by trickling bytes.
+    deadline = time.monotonic() + timeout
+
+    def budget() -> None:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("the call took longer than its time limit")
+        sock.settimeout(left)
+
     sock = socket.create_connection((target.ip, target.port), timeout=timeout)
     try:
         if target.scheme == "https":
+            budget()
             sock = ssl.create_default_context().wrap_socket(sock, server_hostname=target.host)
+        budget()
         sock.sendall(head + (body or b""))
         reply = http.client.HTTPResponse(sock, method=method)
+        budget()
         reply.begin()
         collected = bytearray()
         while True:
+            budget()
             piece = reply.read(_CHUNK)
             if not piece:
                 break
@@ -133,6 +148,13 @@ class Client:
     `backoff_cap` is not waited for. `transport`, `sleep` and `resolve` can be
     replaced in tests.
     """
+
+    @classmethod
+    def from_settings(cls, settings, *, breaker=None, **changes) -> "Client":
+        """Build from an `HttpClientSettings` (see vector2.web.settings)."""
+        return cls(timeout=settings.timeout, retries=settings.retries,
+                   max_response=settings.max_response_bytes, max_redirects=settings.max_redirects,
+                   allow_private=settings.allow_private, breaker=breaker, **changes)
 
     def __init__(self, *, timeout: float = 10.0, retries: int = 2, max_response: int = 10 * 1024 * 1024,
                  max_redirects: int = 5, allow_private: bool = False, backoff: float = 0.2,

@@ -87,3 +87,35 @@ def test_an_already_encoded_response_is_not_encoded_twice():
         b"a" * 4096, {"Content-Type": "text/plain", "Content-Encoding": "br"}, "gzip", 1024, ("gzip",))
     assert out == b"a" * 4096
     assert headers["Content-Encoding"] == "br"
+
+
+def test_header_names_are_matched_in_any_case():
+    out, headers = compression.compress_response(
+        b"a" * 4096, {"content-type": "image/png"}, "gzip", 1024, ("gzip",))
+    assert out == b"a" * 4096 and "Content-Encoding" not in headers
+    assert headers["Vary"] == "Accept-Encoding"
+
+
+def test_an_encoded_header_in_lower_case_is_respected():
+    out, headers = compression.compress_response(
+        b"a" * 4096, {"content-encoding": "br", "content-type": "text/plain"}, "gzip", 1024, ("gzip",))
+    assert out == b"a" * 4096 and headers["content-encoding"] == "br"
+
+
+def test_settings_can_turn_compression_off():
+    from vector2.web.settings import CompressionSettings
+
+    off = CompressionSettings(enabled=False)
+    out, headers = compression.respond(off, b"a" * 4096, {"Content-Type": "text/plain"}, "gzip")
+    assert out == b"a" * 4096 and "Content-Encoding" not in headers
+
+
+def test_settings_choose_only_the_listed_codings_in_their_order():
+    from vector2.web.settings import CompressionSettings
+
+    only_gzip = CompressionSettings(codings=["gzip"], threshold=10)
+    out, headers = compression.respond(only_gzip, b"a" * 4096, {"Content-Type": "text/plain"}, "zstd, gzip")
+    assert headers["Content-Encoding"] == "gzip"
+    none_listed = CompressionSettings(codings=["br"], threshold=10)
+    out, headers = compression.respond(none_listed, b"a" * 4096, {"Content-Type": "text/plain"}, "gzip")
+    assert "Content-Encoding" not in headers or headers["Content-Encoding"] == "br"
