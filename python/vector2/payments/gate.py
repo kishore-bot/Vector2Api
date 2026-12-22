@@ -203,6 +203,8 @@ def paid(gate: PaymentGate, amount: str):
         async def run(*args, **kwargs):
             return await gate.charge(name, units, lambda: operation(*args, **kwargs))
 
+        run.__vector_paid__ = True  # read by web/wiring.py: the request must reach the gate
+
         return run
 
     return wrap
