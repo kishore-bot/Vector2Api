@@ -30,7 +30,7 @@ def explain(app: App) -> str:
         ("EVENTS", _event_section(graph)),
         ("TRANSPORTS", [f"  {name}" for name in _transports(app)]),
         ("NATIVE EXTENSIONS", ["  Trusted ABI 1.0"] if _native_extensions(app) else []),
-        ("AGENTS", ["  Streaming handlers and opt-in MCP app tools"] if _agent_capabilities(app) else []),
+        ("AGENTS", _agent_lines(app)),
         ("RETRIEVAL", ["  Tenant-scoped PostgreSQL pgvector"] if _retrieval(app) else []),
         ("EXPORTS", ["  OpenAPI 3.1, Postman 2.1 and Bruno"] if routes else []),
         ("PROVIDED", _provider_section(graph)),
@@ -69,6 +69,19 @@ def _agent_capabilities(app: App) -> bool:
             if "agent_flow" in getattr(getattr(function, "__code__", None), "co_names", ()):
                 return True
     return False
+
+
+def _agent_lines(app: App) -> list[str]:
+    lines = ["  Streaming handlers and opt-in MCP app tools"] if _agent_capabilities(app) else []
+    if _model_gateway(app):
+        lines.append("  Model gateway with PostgreSQL usage and quotas")
+    return lines
+
+
+def _model_gateway(app: App) -> bool:
+    from vector2.ai.gateway import AI
+
+    return app._graph.provider_of(AI) is not None
 
 
 def _retrieval(app: App) -> bool:

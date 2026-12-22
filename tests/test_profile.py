@@ -159,7 +159,8 @@ def test_worker_group_cleanup_after_leader_exits(tmp_path):
     while time.monotonic() < deadline:
         try:
             status = Path(f"/proc/{child}/stat").read_text().rsplit(") ", 1)[1].split()[0]
-        except FileNotFoundError:
+        except (FileNotFoundError, ProcessLookupError):
+            # procfs can open the entry before the child exits and fail on read.
             return
         if status == "Z":
             return

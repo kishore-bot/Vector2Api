@@ -19,6 +19,7 @@ Core is small: transport, router, units, injection, config, basic security, test
 | `http2` (HTTP/2 and HTTP/1.1) | Legacy protocols | P41 |
 | `graphql` | GraphQL | P42 |
 | `sdk` | C23 header, C++26 and Rust extension SDK | P43 |
+| `agents` | LangChain, LangGraph, the model gateway and MCP integration | P49 |
 | `orm-postgres` | Part of core ORM, see [08](08-orm.md) | P17+ |
 
 `vector add` installs only curated, version-checked packages with a checksum.
@@ -86,7 +87,7 @@ and the Go comparison before Windows and macOS work starts.
 File sharing (P51), SMTP (P52), and FTP and FTPS (P53) follow P48.
 See the [transport plan](07-transport.md#file-and-mail-integrations-after-linux).
 
-Windows and macOS, AI gateway and evals, desktop Studio, WASM sandbox, microservice mode and service mesh, RedTeam, DevFlow, kernel QUIC, post-quantum crypto, Docker and Kubernetes tooling.
+Windows and macOS, AI evaluations, desktop Studio, WASM sandbox, microservice mode and service mesh, RedTeam, DevFlow, kernel QUIC, post-quantum crypto, Docker and Kubernetes tooling.
 
 ## Open source
 

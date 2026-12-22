@@ -46,6 +46,8 @@ def _graph(project: dict, kind: str) -> list[str]:
         lines.append("Native extensions  trusted ABI 1.0")
     if project.get("agent_streams"):
         lines.append("Agents  streaming handlers")
+    if project.get("model_gateway"):
+        lines.append("Model gateway  tenant and user quotas")
     if project.get("retrieval"):
         lines.append("Retrieval  tenant-scoped pgvector")
     lines.sort()

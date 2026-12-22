@@ -30,6 +30,8 @@ def main(argv: list[str] | None = None) -> int:
     subparsers = parser.add_subparsers(dest="command", required=True)
     database.register(subparsers)
     release.register(subparsers)
+    ai = subparsers.add_parser("ai", help="Review the model gateway ledger migration")
+    ai.add_argument("action", choices=("schema",), help="Print the PostgreSQL ledger SQL")
     rag = subparsers.add_parser("rag", help="Review the tenant-scoped retrieval migration")
     rag.add_argument("action", choices=("schema",), help="Print the versioned PostgreSQL setup SQL")
     from vector2.cli.jobs import register as register_jobs
@@ -392,6 +394,13 @@ def _rag(args: argparse.Namespace) -> int:
     return 0
 
 
+def _ai(args: argparse.Namespace) -> int:
+    from vector2.ai.ledger import schema_sql
+
+    print(schema_sql(), end="")
+    return 0
+
+
 _COMMANDS = {
     "test": _test,
     "dashboard": _dashboard,
@@ -405,6 +414,7 @@ _COMMANDS = {
     "db": database.command,
     "release": release.command,
     "rag": _rag,
+    "ai": _ai,
     "jobs": _jobs,
     "new": _new,
     "g": _generate,

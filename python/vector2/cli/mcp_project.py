@@ -433,6 +433,7 @@ def inspect_project(root: Path, *, include_routes: bool = False) -> dict:
     files = _ProjectFiles(root)
     native_extensions = False
     agents = False
+    gateway = False
     retrieval = False
     for path, data in files:
         try:
@@ -444,6 +445,10 @@ def inspect_project(root: Path, *, include_routes: bool = False) -> dict:
             )
             agents |= any(
                 isinstance(node, ast.Call) and security._resolve(node.func, aliases) == "vector2.agent_flow"
+                for node in ast.walk(tree)
+            )
+            gateway |= any(
+                isinstance(node, ast.Call) and security._resolve(node.func, aliases) == "vector2.ai.gateway.AI"
                 for node in ast.walk(tree)
             )
             retrieval |= any(
@@ -481,6 +486,8 @@ def inspect_project(root: Path, *, include_routes: bool = False) -> dict:
         project["native_extensions"] = {"mode": "trusted", "abi": "1.0"}
     if agents:
         project["agent_streams"] = True
+    if gateway:
+        project["model_gateway"] = {"metering": "postgresql", "scope": "tenant-and-user"}
     if retrieval:
         project["retrieval"] = {"backend": "pgvector", "tenant_scoped": True}
     transports = config_summary(root).get("transports", [])

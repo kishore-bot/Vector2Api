@@ -53,4 +53,10 @@ impl Oidc {
     fn take_refresh(&self) -> bool {
         self.0.take_refresh()
     }
+
+    /// Verifies an access token for another transport using the same configured resource.
+    fn authenticate(&self, token: &[u8]) -> Option<(String, String, Vec<String>)> {
+        let identity = self.0.verify(token)?;
+        Some((identity.tenant, identity.user_id, identity.permissions))
+    }
 }

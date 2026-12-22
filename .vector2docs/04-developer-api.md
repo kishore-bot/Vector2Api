@@ -230,11 +230,10 @@ and the three examples in `native/examples/`.
 
 ## Agent streams and app tools (P49)
 
-Pass a compiled graph or any adapter with an async `astream` method to
-`agent_flow` inside a `@stream` handler. This example uses LangGraph
-from the application's own environment and runs a node with fixed text.
-The Vector2API distribution has no LangGraph extra pending dependency
-license review.
+Install the optional `agents` extra to use LangChain, LangGraph and
+the HTTPS model providers. Pass a compiled graph or an adapter with
+an async `astream` method to `agent_flow` inside `@stream`. The graph
+below runs a node with fixed text.
 
 ```python
 from langgraph.graph import END, START, StateGraph
@@ -278,6 +277,66 @@ commands. Guard can deny all app delegation with `deny_tools =
 permission. The audit records decisions and outcomes. Choose up to 32
 tools. Each call uses a trusted loopback HTTPS origin and a 64 KiB
 request and result limit.
+
+### Model calls and budgets
+
+Supply an `AI` provider backed by the app's PostgreSQL `Db`. Review
+`vector ai schema` and apply its SQL as the deployment role before
+starting an app that uses the gateway. In the following handler, `ai`
+is an injected provider and `model` is a configured `Model` whose
+over-the-wire credentials come from P16 vault settings.
+
+```python
+from dataclasses import dataclass
+from vector2.ai.gateway import Message
+from vector2.ai.run import run
+
+@dataclass
+class Answer:
+    summary: str
+
+async with run(steps=8, tools=4, tokens=16384, deadline="20s"):
+    answer = await ai.chat(model, [Message("user", checked_question)],
+                           key=request_key, output=Answer)
+```
+
+Declare a `Db` dependency in the provider and inject its `AI` result
+into the unit. For example, `def gateway(db: Db) -> AI` creates
+`AI(Ledger(db), tenant=Quota(...), user=Quota(...))`. Quota cost is an estimated integer count of micro-units
+in your configured currency. Every call reserves its configured
+worst-case token counts and prices before reaching the provider.
+The default estimator charges one token per UTF-8 byte plus framing
+space when deciding whether an input is small enough. The ledger stores
+provider usage where available. Unknown usage retains the estimate.
+Use a stable key for the same call. Retries happen after definitive
+provider rejection. After an ambiguous timeout, the gateway keeps the
+reservation charge and refuses another call with the same key.
+
+The `context` helper accepts explicit scalar fields for model input.
+The LangChain adapters are `chat_model`, `embeddings` and `app_tools`
+in `vector2.ai.langchain`. The chat model proposes a structured tool
+call. `Tools` checks the authenticated caller, Guard, arguments and
+the target app, then projects explicitly declared result fields.
+Commands also require a short-lived one-use approval for the exact
+arguments. Issue approvals from a trusted, authenticated human-review
+operation. Service instances keep these permits in the worker that
+issued them.
+
+Run `agent.ainvoke` or `agent.astream` within `async with run(...)`.
+Create the adapter with a stable namespace per request. The provider
+returns one complete result per turn and the agent can stream those
+results and tool updates. Use `aembed_query` and `aembed_documents` for
+embeddings. Disable third-party tracing for private app inputs.
+
+### Remote MCP
+
+`MCPServer` in `vector2.ai.mcp` provides opt-in Streamable HTTP as an
+ASGI app. Run it at an explicitly configured HTTPS resource and set
+the P24 audience to that resource URL. The server uses the caller's
+existing OAuth access token and dispatches explicitly selected queries
+through the normal app. Protected resources and prompts use explicit
+registrations. `MCPClient` in `vector2.ai.mcp_client` takes exact
+allowed endpoints, tool names and typed response contracts.
 
 ## Linux wheel (P44)
 
