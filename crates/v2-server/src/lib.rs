@@ -1,0 +1,338 @@
+//! `vector2-server`: serves the parts of an app that need no Python, from the
+//! manifest of `vector build --native`, with no interpreter in the process.
+//!
+//! The routes, checks, auth, tenant limits and pages are the engine's own
+//! (`v2-core`, `v2-db`, `v2-transport`). Only the wiring that `server.rs` of
+//! `v2-python` does from Python objects is done here from the manifest.
+
+// The token verifier of the Python-hosted server, compiled here as well so
+// both check tokens with the same code. It has no Python in it.
+#[path = "../../v2-python/src/jwt.rs"]
+mod jwt;
+
+pub mod fetch;
+pub mod manifest;
+pub mod oidc;
+pub mod page;
+pub mod shape;
+pub mod tokens;
+pub mod vault;
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use http::{Method, StatusCode};
+use tokio::runtime::Handle;
+use v2_core::error::error_response;
+use v2_core::{App, Gate, Param, QuerySchema, Reply, Route, TenantLimits, Tenants, Value};
+use v2_db::{Pool, Settings, Tls};
+
+use crate::manifest::{Database, Limits, Manifest, RouteSpec};
+use crate::oidc::Oidc;
+use crate::tokens::DigestTokens;
+
+/// How callers prove who they are.
+pub enum Bearers {
+    /// Every route is public.
+    None,
+    /// Dev tokens, and the name of each tenant number.
+    Fixed(Arc<DigestTokens>, Arc<[Box<str>]>),
+    Identity(Arc<Oidc>),
+}
+
+/// The routes that need Python, and the other parts this server does not
+/// run, as lines for the person. Empty when the app is fully native.
+pub fn not_native(manifest: &Manifest) -> Vec<String> {
+    let routes = manifest
+        .routes
+        .iter()
+        .filter(|r| r.page.is_none())
+        .map(|r| {
+            let reason = r.reason.as_deref().unwrap_or("it runs Python");
+            format!("{} {} ({}): {reason}", r.method, r.path, r.name)
+        });
+    let parts = manifest
+        .missing
+        .iter()
+        .map(|m| format!("{}: {}", m.part, m.reason));
+    routes.chain(parts).collect()
+}
+
+/// Settings of the database. `password` comes from the vault.
+pub fn database_settings(
+    spec: &Database,
+    folder: &Path,
+    password: Option<String>,
+) -> Result<Settings, String> {
+    let seconds = |name: &str, value: f64| {
+        Duration::try_from_secs_f64(value).map_err(|_| format!("database.{name} must be 0 or more"))
+    };
+    Ok(Settings {
+        host: spec.host.clone(),
+        port: spec.port,
+        database: spec.name.clone(),
+        user: spec.user.clone(),
+        password,
+        tls: match &spec.ca {
+            _ if !spec.tls => Tls::Off,
+            Some(path) => Tls::Ca(folder.join(path)),
+            None => Tls::Auto,
+        },
+        size: spec.pool,
+        wait: seconds("wait", spec.wait)?,
+        statement: seconds("statement_timeout", spec.statement_timeout)?,
+    })
+}
+
+/// `vector2.Limits` for the transport.
+pub fn limits(spec: &Limits) -> Result<v2_transport::Limits, String> {
+    let seconds = |name: &str, value: f64| {
+        Duration::try_from_secs_f64(value).map_err(|_| format!("Limits.{name} must be 0 or more"))
+    };
+    Ok(v2_transport::Limits {
+        max_connections: spec.max_connections,
+        max_streams_per_connection: spec.max_streams_per_connection,
+        max_inflight: spec.max_inflight,
+        max_memory: spec.max_memory,
+        max_header_bytes: spec.max_header_bytes,
+        max_body_bytes: spec.max_body_bytes,
+        handshake_timeout: seconds("handshake_timeout", spec.handshake_timeout)?,
+        idle_timeout: seconds("idle_timeout", spec.idle_timeout)?,
+        request_deadline: seconds("request_deadline", spec.request_deadline)?,
+        write_timeout: seconds("write_timeout", spec.write_timeout)?,
+        drain: seconds("drain", spec.drain)?,
+    })
+}
+
+/// The application, route for route in the order of the manifest. A page
+/// needs `database`, the pool and the runtime of its thread. A route that
+/// needs Python answers 501, and is only built when the caller allowed it.
+///
+/// # Errors
+/// A manifest whose parts do not fit together.
+pub fn app(
+    manifest: &Manifest,
+    bearers: &Bearers,
+    database: Option<(&Pool, &Handle)>,
+) -> Result<App, String> {
+    let per_tenant = TenantLimits {
+        inflight: manifest.limits.tenant_inflight,
+        rate: manifest
+            .limits
+            .tenant_rate
+            .map(|rate| (rate, manifest.limits.tenant_burst)),
+    };
+    let (tenants, names) = match bearers {
+        Bearers::Fixed(_, names) => (Tenants::new(names.len(), per_tenant), names.clone()),
+        Bearers::Identity(_) => (Tenants::dynamic(per_tenant), Arc::from([])),
+        Bearers::None => (Tenants::new(0, per_tenant), Arc::from([])),
+    };
+    let tenants = Arc::new(tenants);
+    let mut gates = HashMap::new();
+    let mut routes = Vec::with_capacity(manifest.routes.len());
+    for spec in &manifest.routes {
+        let method = Method::from_bytes(spec.method.as_bytes())
+            .map_err(|e| format!("{}: {e}", spec.name))?;
+        let route = match &spec.page {
+            Some(page) => {
+                let Some((pool, runtime)) = database else {
+                    return Err(format!(
+                        "{} is a page, so the manifest needs [database]",
+                        spec.name
+                    ));
+                };
+                let built = page::build(page).map_err(|e| format!("{}: {e}", spec.name))?;
+                let query = page
+                    .query
+                    .iter()
+                    .map(|param| {
+                        let ty = shape::shape(&param.shape)?;
+                        let made = Param::new(&param.name, ty);
+                        // A sent value is never null, so null stands for the default.
+                        Ok(if param.optional {
+                            made.or(Value::Null)
+                        } else {
+                            made
+                        })
+                    })
+                    .collect::<Result<Vec<_>, String>>()
+                    .map_err(|e| format!("{}: {e}", spec.name))?;
+                let run = page::operation(
+                    built,
+                    pool.clone(),
+                    runtime.clone(),
+                    names.clone(),
+                    spec.name.as_str().into(),
+                );
+                Route::new(method, &spec.path, run)
+                    .query(QuerySchema::new(query))
+                    .json_body(None)
+            }
+            None => python_route(spec, method),
+        };
+        let mut route = route.essential(spec.essential).tenants(tenants.clone());
+        if let Some((unit, max)) = spec.gate {
+            route = route.gate(gates.entry(unit).or_insert_with(|| Gate::new(max)).clone());
+        }
+        if !spec.public {
+            route = match bearers {
+                Bearers::Fixed(tokens, _) => route.bearer(tokens.clone()),
+                Bearers::Identity(verifier) => route.identity_bearer(verifier.clone()),
+                Bearers::None => {
+                    return Err(format!(
+                        "{} needs a known caller, but there is no auth",
+                        spec.name
+                    ));
+                }
+            };
+        }
+        if let Some(permission) = &spec.allow {
+            route = route.allow(permission);
+        }
+        routes.push(route);
+    }
+    App::new(routes).map_err(|e| e.to_string())
+}
+
+/// A route that needs Python: 501, after the same auth as its real route.
+/// Its query string is not checked, so the answer says what is missing
+/// instead of naming a parameter.
+fn python_route(spec: &RouteSpec, method: Method) -> Route {
+    let message: Arc<str> = format!(
+        "{} needs Python, and this server runs only the native parts of the app",
+        spec.name
+    )
+    .into();
+    Route::new(method, &spec.path, move |_, _| {
+        Reply::Now(error_response(
+            StatusCode::NOT_IMPLEMENTED,
+            "E_NOT_NATIVE",
+            &message,
+            &[],
+        ))
+    })
+    .raw_query(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use bytes::Bytes;
+    use http::HeaderMap;
+    use v2_core::{Head, Service};
+
+    use super::*;
+    use crate::manifest::{FORMAT, VERSION, sha256_hex};
+
+    fn manifest(routes: &str) -> Manifest {
+        let body = format!(
+            r#"{{"app":"app.py","flavor":"dev",
+            "server":{{"host":"127.0.0.1","port":0,"cert":null,"key":null}},
+            "limits":{{"max_connections":10,"max_streams_per_connection":10,"max_inflight":10,
+                "max_memory":null,"tenant_inflight":null,"tenant_rate":null,"tenant_burst":20,
+                "max_header_bytes":16384,"max_body_bytes":1024,"handshake_timeout":10,
+                "idle_timeout":30,"request_deadline":30,"write_timeout":10,"drain":10}},
+            "auth":{{"kind":"tokens","tokens":[{{"sha256":"{}","tenant":"blue","permissions":["orders.write"]}}]}},
+            "database":null,"routes":[{routes}],
+            "missing":[{{"part":"jobs","reason":"jobs run in Python"}}],"warnings":[]}}"#,
+            sha256_hex(b"blue")
+        );
+        let file = format!(
+            "{FORMAT} {VERSION} sha256:{}\n{body}",
+            sha256_hex(body.as_bytes())
+        );
+        Manifest::parse(file.as_bytes()).unwrap()
+    }
+
+    const PYTHON: &str = r#"{"name":"Orders.create","method":"POST","path":"/orders/{id}",
+        "public":false,"allow":"orders.write","essential":false,"gate":null,"page":null,
+        "reason":"a @command runs a Python handler"}"#;
+
+    fn bearers(manifest: &Manifest) -> Bearers {
+        let Some(manifest::Auth::Tokens { tokens }) = &manifest.auth else {
+            panic!("tokens")
+        };
+        let (tokens, names) = DigestTokens::new(tokens).unwrap();
+        Bearers::Fixed(Arc::new(tokens), names.into())
+    }
+
+    fn status(
+        app: &App,
+        method: &Method,
+        path: &str,
+        query: &str,
+        token: Option<&str>,
+    ) -> (u16, Bytes) {
+        let mut headers = HeaderMap::new();
+        if let Some(token) = token {
+            headers.insert("authorization", format!("Bearer {token}").parse().unwrap());
+        }
+        let head = Head {
+            method,
+            path,
+            query,
+            headers: &headers,
+        };
+        let response = match app.admit(&head) {
+            Err(response) => response,
+            Ok(call) => match app.run(call, Bytes::new()) {
+                Reply::Now(response) => response,
+                Reply::Later(_) => panic!("a Python route answers at once"),
+            },
+        };
+        (response.status.as_u16(), response.body)
+    }
+
+    #[test]
+    fn lists_what_is_not_native() {
+        let found = not_native(&manifest(PYTHON));
+        assert_eq!(
+            found,
+            vec![
+                "POST /orders/{id} (Orders.create): a @command runs a Python handler".to_owned(),
+                "jobs: jobs run in Python".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn python_routes_answer_501_after_auth() {
+        let manifest = manifest(PYTHON);
+        let app = app(&manifest, &bearers(&manifest), None).unwrap();
+        let post = Method::POST;
+        let (code, body) = status(&app, &post, "/orders/7", "x=1&y", Some("blue"));
+        assert_eq!(code, 501);
+        assert_eq!(
+            &body[..],
+            br#"{"error":{"code":"E_NOT_NATIVE","message":"Orders.create needs Python, and this server runs only the native parts of the app"}}"#
+        );
+        assert_eq!(status(&app, &post, "/orders/7", "", None).0, 401);
+        assert_eq!(status(&app, &post, "/orders/7", "", Some("red")).0, 401);
+        assert_eq!(
+            status(&app, &Method::GET, "/orders/7", "", Some("blue")).0,
+            405
+        );
+        assert_eq!(status(&app, &post, "/nothing", "", Some("blue")).0, 404);
+    }
+
+    #[test]
+    fn a_page_needs_the_database() {
+        let page = r#"{"name":"Orders.recent","method":"GET","path":"/orders","public":false,
+            "allow":null,"essential":false,"gate":null,"reason":null,
+            "page":{"query":[],"statements":["SELECT 1 LIMIT $1","SELECT 2 LIMIT $1"],"values":[],
+                "filters":0,"size":2,"shown":[],"cursor":[[0,{"kind":"int","min":0,"max":9}]],
+                "replica":false}}"#;
+        let manifest = manifest(page);
+        let error = app(&manifest, &bearers(&manifest), None).unwrap_err();
+        assert!(error.contains("needs [database]"), "{error}");
+    }
+
+    #[test]
+    fn limits_follow_the_manifest() {
+        let manifest = manifest("");
+        let limits = limits(&manifest.limits).unwrap();
+        assert_eq!(limits.max_inflight, 10);
+        assert_eq!(limits.drain, Duration::from_secs(10));
+    }
+}

@@ -12,7 +12,7 @@ from vector2.config import settings as settings_file
 from vector2.cli.call import call, summarize_durations
 from vector2.api.certificate import dev_certificate, trusted_for
 from vector2.cli.check import Finding, check_unit
-from vector2.cli import database, release
+from vector2.cli import database, native_build, release
 from vector2.cli.agent_perm import LEVELS, ROLES, Policy
 from vector2.config.settings import FLAVOR_VARIABLE, FLAVORS
 from vector2.cli.dev import develop
@@ -35,6 +35,7 @@ def main(argv: list[str] | None = None) -> int:
     subparsers = parser.add_subparsers(dest="command", required=True)
     database.register(subparsers)
     release.register(subparsers)
+    native_build.register(subparsers)
     ai = subparsers.add_parser("ai", help="Review the model gateway ledger migration, or run AI evals")
     ai.add_argument("action", choices=("schema", "eval"), help="Print the ledger SQL, or score recorded AI cases")
     ai.add_argument("path", nargs="?", help="For eval: the case file (JSON)")
@@ -621,6 +622,7 @@ _COMMANDS = {
     "audit": _audit,
     "db": database.command,
     "release": release.command,
+    "build": native_build.command,
     "rag": _rag,
     "ai": _ai,
     "jobs": _jobs,
