@@ -1,0 +1,61 @@
+"""Gives a new project its own `.venv` with Vector2API in it, without network."""
+
+import subprocess
+import sys
+import tempfile
+import zipfile
+from importlib.metadata import PackageNotFoundError, distribution
+from pathlib import Path
+
+from vector2.core.errors import CliError
+
+
+def make_venv(root: Path) -> Path:
+    """Creates `root/.venv` and returns the path of its Python."""
+    python = root / ".venv" / "bin" / "python"
+    _run([sys.executable, "-I", "-m", "venv", str(root / ".venv")])
+    with tempfile.TemporaryDirectory() as folder:
+        wheel = _pack(Path(folder))
+        options = ["--isolated", "--disable-pip-version-check", "--no-index", "--no-deps"]
+        _run([str(python), "-I", "-m", "pip", "install", "--quiet", *options, str(wheel)])
+    return python
+
+
+def _pack(folder: Path) -> Path:
+    """A wheel of the Vector2API that is running now. A real install can be
+    upgraded and removed later, plain copied files could not."""
+    try:
+        package = distribution("vector2api")
+    except PackageNotFoundError as error:
+        raise CliError("Vector2API is not installed here, so it cannot be copied") from error
+    info = f"vector2api-{package.version}.dist-info"
+    entries = {
+        f"{info}/{name}": text.encode()
+        for name in ("METADATA", "WHEEL", "entry_points.txt")
+        if (text := package.read_text(name))
+    }
+    source = Path(__file__).parent.parent
+    for file in sorted(source.rglob("*")):
+        if file.is_file() and "__pycache__" not in file.parts:
+            entries[f"vector2/{file.relative_to(source).as_posix()}"] = file.read_bytes()
+    entries[f"{info}/RECORD"] = "".join(f"{n},,\n" for n in [*entries, f"{info}/RECORD"]).encode()
+    tag = next(
+        line.removeprefix("Tag: ")
+        for line in (package.read_text("WHEEL") or "").splitlines()
+        if line.startswith("Tag: ")
+    )
+    wheel = folder / f"vector2api-{package.version}-{tag}.whl"
+    with zipfile.ZipFile(wheel, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in entries.items():
+            archive.writestr(name, data)
+    return wheel
+
+
+def _run(command: list[str]) -> None:
+    try:
+        done = subprocess.run(command, capture_output=True, text=True)
+    except OSError as error:
+        raise CliError(f"cannot run {command[0]}: {error.strerror}") from error
+    if done.returncode:
+        lines = (done.stderr or done.stdout).strip().splitlines()
+        raise CliError(f"cannot make .venv: {lines[-1] if lines else 'no message'}")

@@ -1,0 +1,406 @@
+use std::sync::Arc;
+
+use bytes::Bytes;
+use http::header::{ACCEPT, ALLOW, AUTHORIZATION, WWW_AUTHENTICATE};
+use http::{HeaderMap, HeaderName, HeaderValue, Method};
+use v2_core::native::{ListQuery, MemoryTable};
+use v2_core::{
+    App, Authenticator, BuildError, Call, Caller, Head, Identity, IdentityAuthenticator, Param,
+    QuerySchema, Reply, Response, Route, Service, StaticTokens, Value, json,
+};
+
+fn text(s: &str) -> Value {
+    Value::Text(s.into())
+}
+
+fn orders() -> App {
+    let rows = |name: &str| {
+        vec![
+            vec![Value::Int(2), text(&format!("{name} Two"))],
+            vec![Value::Int(1), text(&format!("{name} One"))],
+        ]
+    };
+    let table = MemoryTable::new(&["id", "customer_name"], vec![rows("Blue"), rows("Green")]);
+    let tokens = StaticTokens::new(&[
+        ("demo-blue", Caller { id: 0, tenant: 0 }),
+        ("demo-green", Caller { id: 1, tenant: 1 }),
+        ("demo-empty", Caller { id: 9, tenant: 9 }),
+    ]);
+    App::new(vec![
+        Route::list("/v1/orders", ListQuery::new(Arc::new(table), 0))
+            .bearer(Arc::new(tokens))
+            .query(QuerySchema::new(vec![
+                Param::int("limit", 1, 2).or(Value::Int(2)),
+            ])),
+    ])
+    .unwrap()
+}
+
+fn send(app: &App, method: Method, path: &str, query: &str, auth: &[&str]) -> Response {
+    let mut headers = HeaderMap::new();
+    for value in auth {
+        headers.append(AUTHORIZATION, HeaderValue::from_str(value).unwrap());
+    }
+    let head = Head {
+        method: &method,
+        path,
+        query,
+        headers: &headers,
+    };
+    match app.admit(&head) {
+        Err(refusal) => refusal,
+        Ok(call) => match app.run(call, Bytes::new()) {
+            Reply::Now(response) => response,
+            Reply::Later(_) => panic!("native lane must answer at once"),
+        },
+    }
+}
+
+fn header(response: &Response, wanted: HeaderName) -> &HeaderValue {
+    let mut found = response.headers.iter().filter(|(name, _)| *name == wanted);
+    let (_, value) = found.next().expect("the header is sent");
+    assert!(found.next().is_none(), "the header is sent once");
+    value
+}
+
+fn get(app: &App, query: &str, auth: &[&str]) -> Response {
+    send(app, Method::GET, "/v1/orders", query, auth)
+}
+
+#[test]
+fn only_streaming_routes_negotiate_events() {
+    let app = App::new(
+        [("/unary", false), ("/stream", true)]
+            .into_iter()
+            .map(|(path, streams)| {
+                Route::new(Method::GET, path, |_, _| unreachable!()).streams(streams)
+            })
+            .collect(),
+    )
+    .unwrap();
+    let mut headers = HeaderMap::new();
+    headers.append(ACCEPT, HeaderValue::from_static("*/*"));
+    headers.append(
+        ACCEPT,
+        HeaderValue::from_static("text/event-stream;q=0.001"),
+    );
+    let admit = |path| {
+        app.admit(&Head {
+            method: &Method::GET,
+            path,
+            query: "",
+            headers: &headers,
+        })
+        .unwrap()
+    };
+
+    assert!(!admit("/unary").events);
+    assert!(admit("/stream").events);
+}
+
+#[test]
+fn list_returns_exact_bytes_per_tenant() {
+    let app = orders();
+    let blue = get(&app, "limit=2", &["Bearer demo-blue"]);
+    assert_eq!(blue.status, 200);
+    assert_eq!(
+        blue.body,
+        r#"{"rows":[{"id":2,"customer_name":"Blue Two"},{"id":1,"customer_name":"Blue One"}],"next_cursor":null}"#
+    );
+    let green = get(&app, "limit=1", &["bearer demo-green"]);
+    assert_eq!(
+        green.body,
+        r#"{"rows":[{"id":2,"customer_name":"Green Two"}],"next_cursor":null}"#
+    );
+    let none = get(&app, "", &["Bearer demo-empty"]);
+    assert_eq!(none.body, r#"{"rows":[],"next_cursor":null}"#);
+}
+
+#[test]
+fn credentials_must_be_one_known_token() {
+    let app = orders();
+    let blue = "Bearer demo-blue";
+    for auth in [
+        &[][..],
+        &["Bearer demo-unknown"],
+        &["Bearer "],
+        &["Bearer"],
+        &["Basic demo-blue"],
+        &["Bearer demo-blu"],
+        &["Bearer demo-blue "],
+        &[blue, "Bearer demo-green"],
+        &[blue, blue],
+    ] {
+        let response = get(&app, "", auth);
+        assert_eq!(response.status, 401, "{auth:?}");
+        assert_eq!(header(&response, WWW_AUTHENTICATE), "Bearer");
+        assert_eq!(
+            response.body,
+            r#"{"error":{"code":"E_UNAUTHORIZED","message":"send one valid bearer token"}}"#
+        );
+    }
+}
+
+#[test]
+fn live_identity_is_owned_by_the_call_and_bearer_size_is_bounded() {
+    struct Live;
+    impl IdentityAuthenticator for Live {
+        fn verify(&self, token: &[u8]) -> Option<Identity> {
+            Some(Identity {
+                tenant: "blue".into(),
+                user_id: token.len().to_string(),
+                permissions: Vec::new(),
+            })
+        }
+    }
+    let route = Route::new(Method::GET, "/", |call, _| {
+        assert!(call.caller.is_none());
+        let identity = call.identity.unwrap();
+        assert_eq!(identity.tenant, "blue");
+        Reply::Now(Response::empty(http::StatusCode::OK).body(identity.user_id))
+    })
+    .identity_bearer(Arc::new(Live));
+    let app = App::new(vec![route]).unwrap();
+    let bearer = |size| format!("Bearer {}", "x".repeat(size));
+    let allowed = send(&app, Method::GET, "/", "", &[&bearer(8192)]);
+    assert_eq!(allowed.body, "8192");
+    let refused = send(&app, Method::GET, "/", "", &[&bearer(8193)]);
+    let missing = send(&app, Method::GET, "/", "", &[]);
+    assert_eq!(refused.status, 401);
+    assert_eq!(refused.body, missing.body);
+    assert_eq!(refused.headers, missing.headers);
+}
+
+#[test]
+fn permission_is_required_before_dispatch_in_both_authentication_modes() {
+    struct Live;
+    impl IdentityAuthenticator for Live {
+        fn verify(&self, token: &[u8]) -> Option<Identity> {
+            Some(Identity {
+                tenant: "blue".into(),
+                user_id: "user".into(),
+                permissions: vec![std::str::from_utf8(token).ok()?.into()],
+            })
+        }
+    }
+
+    struct Fixed;
+    impl Authenticator for Fixed {
+        fn verify(&self, token: &[u8]) -> Option<Caller> {
+            let id = u32::from(token == b"orders:read");
+            Some(Caller { id, tenant: 0 })
+        }
+
+        fn permits(&self, caller: Caller, permission: &str) -> bool {
+            caller.id == 1 && permission == "orders:read"
+        }
+    }
+
+    let route = || {
+        Route::new(Method::GET, "/", |_, _| {
+            Reply::Now(Response::empty(http::StatusCode::OK))
+        })
+        .query(QuerySchema::new(vec![
+            Param::int("limit", 1, 2).or(Value::Int(1)),
+        ]))
+        .allow("orders:read")
+    };
+    assert!(matches!(
+        App::new(vec![route()]),
+        Err(BuildError::BadPermission(..))
+    ));
+    assert!(matches!(
+        App::new(vec![route().allow("orders read").bearer(Arc::new(Fixed))]),
+        Err(BuildError::BadPermission(..))
+    ));
+    for route in [
+        route().identity_bearer(Arc::new(Live)),
+        route().bearer(Arc::new(Fixed)),
+    ] {
+        let app = App::new(vec![route]).unwrap();
+        let request = |query, headers: &[&str]| send(&app, Method::GET, "/", query, headers);
+        assert_eq!(request("limit=9", &[]).status, 401);
+        let denied = request("limit=9", &["Bearer orders:read-all"]);
+        assert_eq!(denied.status, 403);
+        assert_eq!(
+            denied.body,
+            r#"{"error":{"code":"E_FORBIDDEN","message":"request the permission required for this operation"}}"#
+        );
+        assert_eq!(request("limit=9", &["Bearer orders:read"]).status, 400);
+        assert_eq!(request("limit=1", &["Bearer orders:read"]).status, 200);
+    }
+}
+
+#[test]
+fn checks_run_in_a_fixed_order() {
+    let app = orders();
+    let auth = ["Bearer demo-blue"];
+    assert_eq!(
+        send(&app, Method::GET, "/v1/missing", "limit=9", &[]).status,
+        404
+    );
+    assert_eq!(
+        send(&app, Method::GET, "/v1/orders/", "", &auth).status,
+        404
+    );
+    let post = send(&app, Method::POST, "/v1/orders", "limit=9", &[]);
+    assert_eq!(post.status, 405);
+    assert_eq!(header(&post, ALLOW), "GET");
+    assert_eq!(get(&app, "limit=9", &[]).status, 401);
+    assert_eq!(get(&app, "limit=9", &auth).status, 400);
+}
+
+#[test]
+fn bad_queries_are_refused() {
+    let app = orders();
+    let long = format!("limit=2{}", "&".repeat(1018));
+    for query in [
+        "limit=3",
+        "limit=0",
+        "limit=01",
+        "limit=+1",
+        "limit=-0",
+        "limit=-1",
+        "limit=",
+        "limit",
+        "=1",
+        "limit=1&limit=2",
+        "limit=1&",
+        "&limit=1",
+        "tenant=green",
+        "limit=1&tenant=green",
+        "limit=%ff",
+        "limit=%3",
+        "limit=%zz",
+        "limit=99999999999999999999",
+        &long,
+    ] {
+        assert_eq!(
+            get(&app, query, &["Bearer demo-blue"]).status,
+            400,
+            "{query}"
+        );
+    }
+    for query in ["limit=%31", "%6cimit=2", ""] {
+        assert_eq!(
+            get(&app, query, &["Bearer demo-blue"]).status,
+            200,
+            "{query}"
+        );
+    }
+}
+
+#[test]
+fn schema_handles_required_text_and_order() {
+    let schema = QuerySchema::new(vec![Param::text("q", 4), Param::int("n", -5, 5)]);
+    assert_eq!(
+        schema.parse("n=-5&q=a%2Bb").unwrap(),
+        [text("a+b"), Value::Int(-5)]
+    );
+    assert!(schema.parse("n=1").is_err(), "q is required");
+    assert!(schema.parse("n=1&q=12345").is_err(), "q is too long");
+}
+
+fn echo(name: &'static str) -> impl Fn(Call, Bytes) -> Reply + Send + Sync + 'static {
+    move |call, _| {
+        let parts: Vec<String> = call
+            .path
+            .iter()
+            .map(|part| match part {
+                Value::Text(text) => text.to_string(),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        let out = format!("{name}:{}", parts.join("|"));
+        Reply::Now(Response::json(out.into_bytes()))
+    }
+}
+
+#[test]
+fn router_prefers_fixed_segments_and_backtracks() {
+    let app = App::new(vec![
+        Route::new(Method::GET, "/orders/{id}", echo("one")),
+        Route::new(Method::DELETE, "/orders/{id}", echo("delete")),
+        Route::new(Method::GET, "/orders/recent", echo("recent")),
+        Route::new(Method::GET, "/{kind}/recent/{day}", echo("day")),
+        Route::new(Method::GET, "/orders/recent/list", echo("list")),
+    ])
+    .unwrap();
+    let body = |path: &str| {
+        let response = send(&app, Method::GET, path, "", &[]);
+        String::from_utf8(response.body.to_vec()).unwrap()
+    };
+    assert_eq!(body("/orders/7"), "one:7");
+    assert_eq!(body("/orders/a%2Fb"), "one:a/b");
+    assert_eq!(body("/orders/recent"), "recent:");
+    assert_eq!(body("/orders/recent/list"), "list:");
+    assert_eq!(body("/orders/recent/monday"), "day:orders|monday");
+    for path in ["/orders/", "/orders", "/", "/orders/%ff", "/orders/7/8"] {
+        assert_eq!(send(&app, Method::GET, path, "", &[]).status, 404, "{path}");
+    }
+    let put = send(&app, Method::PUT, "/orders/7", "", &[]);
+    assert_eq!(header(&put, ALLOW), "GET, DELETE");
+}
+
+#[test]
+fn path_values_are_typed() {
+    let route = Route::new(Method::GET, "/orders/{id}", echo("one"));
+    let app = App::new(vec![route.path_params(vec![Param::int("id", 1, 99)])]).unwrap();
+    let ok = send(&app, Method::GET, "/orders/42", "", &[]);
+    assert_eq!(ok.body, "one:Int(42)");
+    for path in ["/orders/x", "/orders/0", "/orders/042", "/orders/100"] {
+        let bad = send(&app, Method::GET, path, "", &[]);
+        assert_eq!(bad.status, 400, "{path}");
+    }
+}
+
+#[test]
+fn wrong_routes_fail_at_startup() {
+    let route = |path: &str| Route::new(Method::GET, path, echo("x"));
+    for path in ["", "orders", "/a{b}", "/{}", "/{a", "/a?b"] {
+        assert_eq!(
+            App::new(vec![route(path)]).unwrap_err(),
+            BuildError::BadPath(path.into())
+        );
+    }
+    for (a, b) in [("/a", "/a"), ("/a/{x}", "/a/{y}")] {
+        assert_eq!(
+            App::new(vec![route(a), route(b)]).unwrap_err(),
+            BuildError::Duplicate(Method::GET, b.into())
+        );
+    }
+}
+
+#[test]
+fn json_strings_are_escaped() {
+    let mut out = Vec::new();
+    json::write_str(&mut out, "a\"b\\c\n\r\t\u{8}\u{c}\u{1f}\u{7f}é😀");
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        "\"a\\\"b\\\\c\\n\\r\\t\\b\\f\\u001f\u{7f}é😀\""
+    );
+    let mut out = Vec::new();
+    for value in [Value::Null, Value::Bool(false), Value::Int(i64::MIN)] {
+        json::write_value(&mut out, &value);
+    }
+    assert_eq!(out, b"nullfalse-9223372036854775808");
+}
+
+#[test]
+fn every_byte_at_every_position_is_escaped_rightly() {
+    // Words of eight bytes are read at once, so the position matters.
+    for code in (0..0x100).chain([0x1f600]) {
+        let special = char::from_u32(code).unwrap();
+        for at in 0..20 {
+            let text = format!("{}{special}{}\u{1f}", "a".repeat(at), "b".repeat(20 - at));
+            let mut out = Vec::new();
+            json::write_str(&mut out, &text);
+            let expected = serde_json::to_string(&text).unwrap();
+            assert_eq!(
+                String::from_utf8(out).unwrap(),
+                expected,
+                "{code:#x} at {at}"
+            );
+        }
+    }
+}

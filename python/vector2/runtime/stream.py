@@ -1,0 +1,35 @@
+"""Runs `@stream` handlers: their items go to the client as they come."""
+
+import asyncio
+import inspect
+from collections.abc import Callable, Coroutine
+from typing import Any
+
+# A response starts with its first item. When that takes longer than this many
+# seconds it starts without one, so that the client knows it is connected.
+OPEN_AFTER = 1.0
+
+
+def streaming(handler: Callable, where: str) -> Callable[..., Coroutine[Any, Any, None]]:
+    """The handler as a coroutine function that writes to a sink, which it gets
+    as its last argument."""
+
+    async def run(*args: Any) -> None:
+        *args, sink = args
+        items = handler(*args)
+        if inspect.isawaitable(items):
+            items = await items
+        if not hasattr(items, "__aiter__"):
+            raise TypeError(f"{where} returned {type(items).__name__}, not a Flow")
+        items = aiter(items)
+        timer = asyncio.get_running_loop().call_later(OPEN_AFTER, sink.open)
+        try:
+            async for item in items:
+                if (room := sink.send(item)) is not None:
+                    await room
+        finally:
+            timer.cancel()
+            if close := getattr(items, "aclose", None):
+                await close()
+
+    return run

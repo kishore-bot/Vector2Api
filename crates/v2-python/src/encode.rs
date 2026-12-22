@@ -1,0 +1,307 @@
+//! Writes Python results as JSON, in the form that `v2_core::schema` reads.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::intern;
+use pyo3::prelude::*;
+use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple, PyType};
+use v2_core::json;
+
+/// Deeper values are refused. This also stops on values that contain themselves.
+const MAX_DEPTH: usize = 64;
+
+thread_local! {
+    static ENCODER: Encoder = Encoder::default();
+}
+
+/// JSON that is sent as it is, when a handler returns it as its whole answer.
+/// Only the engine makes it, from bytes that it wrote itself.
+#[pyclass(frozen, module = "vector2._native")]
+pub(crate) struct Json(Vec<u8>);
+
+#[pymethods]
+impl Json {
+    /// The text, as the client gets it.
+    fn __str__(&self) -> &str {
+        std::str::from_utf8(&self.0).expect("written as UTF-8")
+    }
+}
+
+/// The answer of a handler, as the client would get it.
+#[pyfunction]
+pub(crate) fn encode(value: &Bound<'_, PyAny>) -> PyResult<Json> {
+    ENCODER.with(|encoder| encoder.encode(value)).map(Json)
+}
+
+/// JSON that `encode` wrote and that was stored. The caller has checked that
+/// it is JSON.
+#[pyfunction]
+pub(crate) fn stored_json(text: &str) -> Json {
+    Json(text.as_bytes().to_vec())
+}
+
+/// How values of one class are written.
+struct Plan {
+    /// Keeps the type alive, so its address stays unique.
+    _type: Py<PyType>,
+    form: Form,
+}
+
+enum Form {
+    /// Field names of a dataclass, with the JSON key already written.
+    Fields(Vec<(Box<[u8]>, Py<PyString>)>),
+    /// The value of an enum member.
+    Enum,
+    /// `isoformat()`
+    Date,
+    /// `isoformat()`, and an offset is required.
+    DateTime,
+    /// `str()`
+    Uuid,
+    /// Plain digits in quotes.
+    Decimal,
+}
+
+#[derive(Default)]
+pub(crate) struct Encoder {
+    /// By type address.
+    plans: Mutex<HashMap<usize, Arc<Plan>>>,
+}
+
+impl Encoder {
+    pub(crate) fn encode(&self, value: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
+        let mut out = Vec::with_capacity(256);
+        self.encode_into(&mut out, value)?;
+        Ok(out)
+    }
+
+    pub(crate) fn encode_into(&self, out: &mut Vec<u8>, value: &Bound<'_, PyAny>) -> PyResult<()> {
+        self.encode_bounded::<{ usize::MAX }>(out, value)
+    }
+
+    pub(crate) fn encode_bounded<const MAX: usize>(
+        &self,
+        out: &mut Vec<u8>,
+        value: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        // A whole answer that was written before, such as a repeated one.
+        if let Ok(json) = value.cast_exact::<Json>() {
+            let bytes = &json.get().0;
+            check_size::<MAX>(out.len().saturating_add(bytes.len()))?;
+            out.extend_from_slice(bytes);
+            return Ok(());
+        }
+        self.write::<MAX>(out, value, 0)
+    }
+
+    fn write<const MAX: usize>(
+        &self,
+        out: &mut Vec<u8>,
+        value: &Bound<'_, PyAny>,
+        depth: usize,
+    ) -> PyResult<()> {
+        if depth > MAX_DEPTH {
+            return Err(PyValueError::new_err(format!(
+                "the result is nested deeper than {MAX_DEPTH} levels"
+            )));
+        }
+        if let Ok(text) = value.cast_exact::<PyString>() {
+            write_string::<MAX>(out, text.to_str()?)?;
+        } else if let Ok(number) = value.cast_exact::<PyInt>() {
+            match number.extract::<i64>() {
+                Ok(n) => json::write_value(out, &v2_core::Value::Int(n)),
+                // Larger than 64 bits. JSON has no size limit.
+                Err(_) => {
+                    let text = number.str()?;
+                    let bytes = text.to_str()?.as_bytes();
+                    check_size::<MAX>(out.len().saturating_add(bytes.len()))?;
+                    out.extend_from_slice(bytes);
+                }
+            }
+        } else if value.is_none() {
+            out.extend_from_slice(b"null");
+        } else if let Ok(flag) = value.cast_exact::<PyBool>() {
+            out.extend_from_slice(if flag.is_true() { b"true" } else { b"false" });
+        } else if let Ok(list) = value.cast_exact::<PyList>() {
+            self.write_items::<MAX>(out, list.iter(), depth)?;
+        } else if let Ok(tuple) = value.cast_exact::<PyTuple>() {
+            self.write_items::<MAX>(out, tuple.iter(), depth)?;
+        } else if let Ok(dict) = value.cast_exact::<PyDict>() {
+            self.write_dict::<MAX>(out, dict, depth)?;
+        } else if let Ok(number) = value.cast_exact::<PyFloat>() {
+            let number = number.value();
+            if !number.is_finite() {
+                return Err(PyValueError::new_err("JSON has no NaN or infinity"));
+            }
+            out.extend_from_slice(ryu::Buffer::new().format_finite(number).as_bytes());
+        } else {
+            self.write_object::<MAX>(out, value, depth)?;
+        }
+        check_size::<MAX>(out.len())
+    }
+
+    fn write_items<'py, const MAX: usize>(
+        &self,
+        out: &mut Vec<u8>,
+        items: impl Iterator<Item = Bound<'py, PyAny>>,
+        depth: usize,
+    ) -> PyResult<()> {
+        out.push(b'[');
+        for (i, item) in items.enumerate() {
+            if i > 0 {
+                out.push(b',');
+            }
+            self.write::<MAX>(out, &item, depth + 1)?;
+        }
+        out.push(b']');
+        Ok(())
+    }
+
+    fn write_dict<const MAX: usize>(
+        &self,
+        out: &mut Vec<u8>,
+        dict: &Bound<'_, PyDict>,
+        depth: usize,
+    ) -> PyResult<()> {
+        out.push(b'{');
+        for (i, (key, value)) in dict.iter().enumerate() {
+            if i > 0 {
+                out.push(b',');
+            }
+            let key = key
+                .cast_exact::<PyString>()
+                .map_err(|_| PyTypeError::new_err("JSON object keys must be str"))?;
+            write_string::<MAX>(out, key.to_str()?)?;
+            out.push(b':');
+            self.write::<MAX>(out, &value, depth + 1)?;
+        }
+        out.push(b'}');
+        Ok(())
+    }
+
+    fn write_object<const MAX: usize>(
+        &self,
+        out: &mut Vec<u8>,
+        value: &Bound<'_, PyAny>,
+        depth: usize,
+    ) -> PyResult<()> {
+        let plan = self.plan(&value.get_type())?;
+        let Form::Fields(fields) = &plan.form else {
+            return self.write::<MAX>(out, &simplify(&plan.form, value)?, depth + 1);
+        };
+        out.push(b'{');
+        for (i, (key, name)) in fields.iter().enumerate() {
+            if i > 0 {
+                out.push(b',');
+            }
+            check_size::<MAX>(out.len().saturating_add(key.len()))?;
+            out.extend_from_slice(key);
+            self.write::<MAX>(out, &value.getattr(name.bind(value.py()))?, depth + 1)?;
+        }
+        out.push(b'}');
+        Ok(())
+    }
+
+    /// The text or number for an object such as a date or an enum member. None
+    /// for a dataclass, which is more than one value.
+    pub(crate) fn simple<'py>(
+        &self,
+        value: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyAny>>> {
+        let plan = self.plan(&value.get_type())?;
+        match &plan.form {
+            Form::Fields(_) => Ok(None),
+            form => simplify(form, value).map(Some),
+        }
+    }
+
+    fn plan(&self, ty: &Bound<'_, PyType>) -> PyResult<Arc<Plan>> {
+        let address = ty.as_ptr() as usize;
+        if let Some(plan) = self.plans.lock().unwrap().get(&address) {
+            return Ok(plan.clone());
+        }
+        let py = ty.py();
+        let plan = Arc::new(Plan {
+            _type: ty.clone().unbind(),
+            form: form_of(py, ty)?,
+        });
+        let previous = self.plans.lock().unwrap().insert(address, plan.clone());
+        drop(previous);
+        Ok(plan)
+    }
+}
+
+#[inline]
+fn check_size<const MAX: usize>(bytes: usize) -> PyResult<()> {
+    if bytes > MAX {
+        return Err(PyValueError::new_err(
+            "an event exceeds the stream frame limit",
+        ));
+    }
+    Ok(())
+}
+
+#[inline]
+fn write_string<const MAX: usize>(out: &mut Vec<u8>, text: &str) -> PyResult<()> {
+    // Give the string writer a bounded input even when every byte needs escaping.
+    check_size::<MAX>(out.len().saturating_add(text.len()))?;
+    json::write_str(out, text);
+    check_size::<MAX>(out.len())
+}
+
+fn simplify<'py>(form: &Form, value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    let py = value.py();
+    match form {
+        Form::Fields(_) => Err(PyTypeError::new_err("a dataclass is more than one value")),
+        Form::Enum => value.getattr(intern!(py, "value")),
+        Form::DateTime if value.call_method0(intern!(py, "utcoffset"))?.is_none() => {
+            Err(PyValueError::new_err(
+                "a datetime without a timezone is ambiguous. Use datetime.now(UTC)",
+            ))
+        }
+        Form::Date | Form::DateTime => value.call_method0(intern!(py, "isoformat")),
+        Form::Uuid => Ok(value.str()?.into_any()),
+        Form::Decimal => {
+            if !value.call_method0(intern!(py, "is_finite"))?.is_truthy()? {
+                return Err(PyValueError::new_err("JSON has no NaN or infinity"));
+            }
+            value.call_method1(intern!(py, "__format__"), (intern!(py, "f"),))
+        }
+    }
+}
+
+fn form_of(py: Python<'_>, ty: &Bound<'_, PyType>) -> PyResult<Form> {
+    // `datetime` is also a `date`, so it comes first.
+    for (module, name, form) in [
+        ("enum", "Enum", Form::Enum),
+        ("datetime", "datetime", Form::DateTime),
+        ("datetime", "date", Form::Date),
+        ("uuid", "UUID", Form::Uuid),
+        ("decimal", "Decimal", Form::Decimal),
+    ] {
+        if ty.is_subclass(&py.import(module)?.getattr(name)?)? {
+            return Ok(form);
+        }
+    }
+    if !ty.hasattr(intern!(py, "__dataclass_fields__"))? {
+        return Err(PyTypeError::new_err(format!(
+            "cannot write {} as JSON. Return a dataclass, dict, list, str, int, float, bool, \
+             date, datetime, UUID, Decimal, Enum or None",
+            ty.qualname()?
+        )));
+    }
+    py.import("dataclasses")?
+        .call_method1("fields", (ty,))?
+        .try_iter()?
+        .map(|field| {
+            let name: Bound<'_, PyString> = field?.getattr("name")?.cast_into()?;
+            let mut key = Vec::new();
+            json::write_str(&mut key, name.to_str()?);
+            key.push(b':');
+            Ok((key.into(), name.unbind()))
+        })
+        .collect::<PyResult<_>>()
+        .map(Form::Fields)
+}

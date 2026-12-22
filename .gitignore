@@ -1,0 +1,25 @@
+# Build output and environments
+target/
+build/
+dist/
+.venv/
+__pycache__/
+*.py[cod]
+*.so
+*.o
+*.a
+*.whl
+.pytest_cache/
+.ruff_cache/
+# Secrets: never commit
+.env
+.env.*
+*.key
+*.pem
+*.p12
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db

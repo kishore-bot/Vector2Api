@@ -1,0 +1,221 @@
+"""Turns type hints into shapes that Rust compiles into validators."""
+
+import dataclasses
+import enum
+import inspect
+import math
+import types
+import typing
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Annotated, Any, Literal
+from uuid import UUID
+
+from vector2.core.errors import StartupError
+from vector2.config.secret import Secret
+from vector2.core.unit import MaxLen, MinLen, Range
+
+INT64 = Range(-(2**63), 2**63 - 1)
+FLOAT = Range(-math.inf, math.inf)
+# Limits that apply when a type names none.
+MAX_TEXT = 1024
+MAX_ITEMS = 1000
+
+# Kinds written as text in JSON, and what turns the text into an object.
+_FROM_TEXT: dict[type, tuple[str, Any]] = {
+    date: ("date", date.fromisoformat),
+    datetime: ("datetime", datetime.fromisoformat),
+    UUID: ("uuid", UUID),
+    Decimal: ("decimal", Decimal),
+}
+_SUPPORTED = (
+    "int, float, str, Secret, bool, date, datetime, UUID, Decimal, an Enum, a Literal, "
+    "a dataclass, a list of these, or one of them with `| None`"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Shape:
+    """Read by the Rust side."""
+
+    kind: str
+    min: Any = None
+    max: Any = None
+    nullable: bool = False
+    # Turns the checked value into the Python object. A dict for a choice.
+    build: Any = None
+    item: "Shape | None" = None
+    fields: "tuple[FieldShape, ...]" = ()
+
+    @property
+    def is_body(self) -> bool:
+        return self.kind in ("object", "list")
+
+
+@dataclass(frozen=True, slots=True)
+class FieldShape:
+    name: str
+    shape: Shape
+    required: bool
+
+
+def hints(target: Any, where: str) -> dict[str, Any]:
+    try:
+        return typing.get_type_hints(target, include_extras=True)
+    except NameError as e:
+        raise StartupError(f"{where}: cannot resolve a type ({e})") from e
+
+
+def type_name(value: Any) -> str:
+    return value.__name__ if isinstance(value, type) else str(value)
+
+
+def shape_of(hint: Any, here: str, inside: tuple[type, ...] = ()) -> Shape:
+    """The shape of a type hint. `inside` holds the dataclasses around it."""
+    rules: list[Any] = []
+    nullable = False
+    while True:
+        if isinstance(hint, typing.TypeAliasType):
+            hint = hint.__value__
+        elif typing.get_origin(hint) is Annotated:
+            hint, *found = typing.get_args(hint)
+            rules += found
+        elif isinstance(hint, types.UnionType) or typing.get_origin(hint) is typing.Union:
+            members = [m for m in typing.get_args(hint) if m is not types.NoneType]
+            if len(members) != 1:
+                raise _unsupported(hint, here)
+            hint, nullable = members[0], True
+        else:
+            break
+    used = _Rules(rules, here)
+    shape = _base(hint, here, used, inside)
+    used.refuse_unused(hint)
+    return dataclasses.replace(shape, nullable=nullable)
+
+
+def accepts(shape: Shape, value: Any) -> bool:
+    """Whether a default written in Python keeps the rules of its own type."""
+    if value is None:
+        return shape.nullable
+    match shape.kind:
+        case "bool":
+            return type(value) is bool
+        case "int":
+            return type(value) is int and shape.min <= value <= shape.max
+        case "float":
+            return type(value) in (int, float) and shape.min <= value <= shape.max
+        case "str":
+            return type(value) is str and shape.min <= len(value.encode()) <= shape.max
+        case "choice":
+            return any(type(c) is type(value) and c == value for c in shape.build.values())
+        case "datetime":
+            return type(value) is datetime and value.tzinfo is not None
+        case kind:
+            return any(type(value) is t for t, (name, _) in _FROM_TEXT.items() if name == kind)
+
+
+class _Rules:
+    """The rules of one `Annotated`. Each must fit the type it stands on."""
+
+    def __init__(self, rules: list[Any], here: str):
+        self._rules = [r for r in rules if isinstance(r, Range | MinLen | MaxLen)]
+        self._here = here
+
+    def _take(self, kind: type) -> Any:
+        found = [r for r in self._rules if type(r) is kind]
+        if len(found) > 1:
+            raise StartupError(f"{self._here} has more than one {kind.__name__}")
+        self._rules = [r for r in self._rules if type(r) is not kind]
+        return found[0] if found else None
+
+    def range(self, limit: Range) -> tuple[Any, Any]:
+        rule = self._take(Range) or Range()
+        low = limit.min if rule.min is None else rule.min
+        high = limit.max if rule.max is None else rule.max
+        return self._check(low, high, limit.min, limit.max)
+
+    def length(self, longest: int) -> tuple[int, int]:
+        low, high = self._take(MinLen), self._take(MaxLen)
+        low = low.min if low else 0
+        # An explicit minimum may be above the usual limit.
+        high = high.max if high else max(low, longest)
+        return self._check(low, high, 0, INT64.max)
+
+    def _check(self, low: Any, high: Any, lowest: Any, highest: Any) -> tuple[Any, Any]:
+        if not lowest <= low <= high <= highest:
+            raise StartupError(f"{self._here}: no value can be between {low} and {high}")
+        return low, high
+
+    def refuse_unused(self, hint: Any) -> None:
+        if self._rules:
+            raise StartupError(
+                f"{self._here}: {type(self._rules[0]).__name__} does not apply to {type_name(hint)}"
+            )
+
+
+def _base(hint: Any, here: str, rules: _Rules, inside: tuple[type, ...]) -> Shape:
+    if hint is bool:
+        return Shape("bool")
+    if hint is int:
+        return Shape("int", *rules.range(INT64))
+    if hint is float:
+        return Shape("float", *map(float, rules.range(FLOAT)))
+    if hint is str:
+        return Shape("str", *rules.length(MAX_TEXT))
+    if hint is Secret:
+        return Shape("secret", *rules.length(MAX_TEXT), build=Secret)
+    if hint in _FROM_TEXT:
+        kind, build = _FROM_TEXT[hint]
+        return Shape(kind, build=build)
+    if typing.get_origin(hint) is Literal:
+        return _choice({value: value for value in typing.get_args(hint)}, hint, here)
+    if isinstance(hint, type) and issubclass(hint, enum.Enum):
+        return _choice({member.value: member for member in hint}, hint, here)
+    if typing.get_origin(hint) is list:
+        low, high = rules.length(MAX_ITEMS)
+        (item,) = typing.get_args(hint)
+        return Shape("list", low, high, item=shape_of(item, f"{here}, in the list", inside))
+    if isinstance(hint, type) and dataclasses.is_dataclass(hint):
+        return Shape("object", build=hint, fields=_fields(hint, here, inside))
+    raise _unsupported(hint, here)
+
+
+def _choice(members: dict[Any, Any], hint: Any, here: str) -> Shape:
+    kinds = {type(value) for value in members}
+    if kinds not in ({str}, {int}):
+        raise StartupError(
+            f"{here}: the values of {type_name(hint)} must be all str or all int, and not empty"
+        )
+    if kinds == {int} and not all(INT64.min <= value <= INT64.max for value in members):
+        raise StartupError(f"{here}: a value of {type_name(hint)} does not fit in 64 bits")
+    return Shape("choice", build=members)
+
+
+def _fields(cls: type, here: str, inside: tuple[type, ...]) -> tuple[FieldShape, ...]:
+    if cls in inside:
+        raise StartupError(f"{here}: {cls.__name__} contains itself, which is not supported yet")
+    types_ = hints(cls, cls.__name__)
+    fields = [f for f in dataclasses.fields(cls) if f.init]
+    # The constructor must work with exactly these fields.
+    parameters = inspect.signature(cls).parameters.values()
+    names = {f.name for f in fields}
+    for parameter in parameters:
+        if parameter.name not in names and parameter.default is parameter.empty:
+            raise StartupError(
+                f"{here}: {cls.__name__} cannot be built, because {parameter.name!r} is not a field"
+            )
+    if missing := names - {p.name for p in parameters}:
+        raise StartupError(f"{here}: {cls.__name__}(...) does not take {sorted(missing)[0]!r}")
+    return tuple(
+        FieldShape(
+            name=f.name,
+            shape=shape_of(types_[f.name], f"{cls.__name__}.{f.name}", (*inside, cls)),
+            required=f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING,
+        )
+        for f in fields
+    )
+
+
+def _unsupported(hint: Any, here: str) -> StartupError:
+    return StartupError(f"{here}: {type_name(hint)} is not supported yet. Use {_SUPPORTED}.")

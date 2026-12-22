@@ -1,0 +1,37 @@
+[package]
+name = "v2-transport"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytes = "1"
+futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
+h3 = { version = "=0.0.9", features = ["i-implement-a-third-party-backend-and-opt-into-breaking-changes"] }
+h3-quinn = { version = "=0.0.12", features = ["datagram"] }
+h3-datagram = "=0.0.3"
+http-body-util = "=0.1.5"
+hyper = { version = "=1.13.1", features = ["server", "http1", "http2"] }
+hyper-util = { version = "=0.1.22", features = ["tokio"] }
+httparse = "=1.10.1"
+tracing = { version = "0.1", features = ["max_level_info"] }
+http = "1"
+libc = "0.2"
+base64 = "0.22"
+prost-reflect = "=0.16.5"
+serde_json = "1"
+log = { version = "0.4", features = ["max_level_info"] }
+quinn = { version = "=0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+# Only for a type that quinn does not export.
+quinn-proto = { version = "=0.11.19", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+ring = "0.17"
+socket2 = { version = "0.6", features = ["all"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring"] }
+tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
+v2-core = { path = "../v2-core" }
+
+[dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["ring"] }
+tokio = { version = "1", features = ["rt-multi-thread", "signal"] }

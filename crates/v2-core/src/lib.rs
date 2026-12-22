@@ -1,0 +1,38 @@
+//! Vector2API core: routing, validation, auth and JSON. It does no I/O and
+//! knows nothing about the network, so any transport can drive it.
+
+pub mod app;
+pub mod auth;
+pub mod error;
+pub mod json;
+pub mod limits;
+pub mod native;
+pub mod profile;
+pub mod pulse;
+pub mod query;
+mod router;
+pub mod schema;
+
+pub use app::{
+    App, BodyRule, Broken, BuildError, Call, Head, IDEMPOTENCY_KEY, Keyed, MAX_KEY, Parts, Reply,
+    Response, Route, Service,
+};
+pub use auth::{
+    Authenticator, Caller, Identity, IdentityAuthenticator, MAX_PERMISSIONS, StaticTokens,
+    valid_permission,
+};
+pub use error::Error;
+pub use limits::{Gate, TenantLimits, Tenants};
+pub use query::{Param, QuerySchema};
+pub use schema::{Data, Field, Problem, Type, parse_json};
+
+/// A single value: a query argument, a table cell or a JSON value.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Value {
+    Null,
+    Bool(bool),
+    Int(i64),
+    /// Always finite.
+    Float(f64),
+    Text(Box<str>),
+}

@@ -1,0 +1,457 @@
+//! TLS listener for HTTP/1.1, HTTP/2, and WebSocket upgrades.
+
+use std::collections::HashMap;
+use std::convert::Infallible;
+use std::future::Future as _;
+use std::io::{self, Cursor, IoSlice};
+use std::net::{IpAddr, SocketAddr};
+use std::panic::AssertUnwindSafe;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
+use std::time::Duration;
+
+use bytes::Bytes;
+use futures_util::FutureExt;
+use http::{HeaderValue, Request, Response, StatusCode, header};
+use hyper::body::Incoming;
+use hyper::server::conn::{http1, http2};
+use hyper::service::service_fn;
+use hyper::upgrade::OnUpgrade;
+use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::oneshot;
+use tokio::task::{JoinHandle, JoinSet};
+use tokio::time::{MissedTickBehavior, Sleep, interval, sleep, timeout};
+use tokio_rustls::{TlsAcceptor, server::TlsStream};
+use v2_core::Service;
+
+use crate::GraphqlPlan;
+use crate::grpc::GrpcPlan;
+use crate::h1_head::{read_head, rejection_bytes};
+use crate::session::{SessionRoute, Sessions};
+use crate::tcp_request::{TcpBody, TcpRequests};
+use crate::{Limits, Stats, Tls, websocket};
+
+const CONNECTION_LIFETIME: Duration = Duration::from_secs(15 * 60);
+const H2_FRAME: u32 = 16 * 1024;
+const H2_STREAMS: u32 = 32;
+const H2_SEND_BUFFER: usize = 64 * 1024;
+const H2_STREAM_WINDOW: u32 = 64 * 1024;
+const H2_CONNECTION_WINDOW: u32 = 256 * 1024;
+const H2_PENDING_RESETS: usize = 16;
+const H2_LOCAL_ERROR_RESETS: usize = 32;
+const H2_TABLE: u32 = 1024;
+
+/// Owns the optional TCP listener and its connections.
+pub struct TcpServer {
+    task: JoinHandle<()>,
+    state: Arc<State>,
+}
+
+/// The protocols permitted on an optional TLS TCP listener.
+pub struct TcpOptions {
+    pub http: bool,
+    pub websocket_origins: Option<Vec<String>>,
+    pub grpc: Option<GrpcPlan>,
+    pub graphql: Option<GraphqlPlan>,
+}
+
+impl TcpServer {
+    /// Bind the TLS listener before accepting requests or upgrades.
+    pub async fn serve(
+        addr: SocketAddr,
+        tls: Tls,
+        limits: Limits,
+        service: Arc<dyn Service>,
+        sessions: Arc<Sessions>,
+        options: TcpOptions,
+    ) -> io::Result<Self> {
+        let listener = TcpListener::bind(addr).await?;
+        let mut alpn = Vec::with_capacity(2);
+        if options.http {
+            alpn.push(b"h2".to_vec());
+        }
+        alpn.push(b"http/1.1".to_vec());
+        let tls = TlsAcceptor::from(Arc::new(tls.into_rustls(alpn)?));
+        let requests = options.http.then(|| {
+            TcpRequests::new(service.clone(), limits.clone(), addr.port())
+                .with_grpc(options.grpc)
+                .with_graphql(options.graphql)
+        });
+        let state = Arc::new(State {
+            tls,
+            limits,
+            service,
+            sessions,
+            origins: options.websocket_origins,
+            requests,
+            refused: AtomicU64::new(0),
+        });
+        let task = tokio::spawn(serve(listener, state.clone()));
+        Ok(Self { task, state })
+    }
+
+    /// Reads request and connection counters, including after shutdown.
+    pub fn stats_reader(&self) -> Arc<dyn Fn() -> Stats + Send + Sync> {
+        let state = self.state.clone();
+        Arc::new(move || {
+            let mut stats = state.requests.as_ref().map_or(
+                Stats {
+                    in_flight: 0,
+                    served: 0,
+                    shed: 0,
+                    cancelled: 0,
+                    refused_connections: 0,
+                },
+                TcpRequests::stats,
+            );
+            stats.refused_connections = state.refused.load(Relaxed);
+            stats
+        })
+    }
+}
+
+impl Drop for TcpServer {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+struct State {
+    tls: TlsAcceptor,
+    limits: Limits,
+    service: Arc<dyn Service>,
+    sessions: Arc<Sessions>,
+    origins: Option<Vec<String>>,
+    requests: Option<TcpRequests>,
+    refused: AtomicU64,
+}
+
+async fn serve(listener: TcpListener, state: Arc<State>) {
+    let mut connections = JoinSet::new();
+    let mut addresses = HashMap::<IpAddr, usize>::new();
+    let measure = state.requests.is_some()
+        && (state.limits.max_memory.is_some() || state.service.pulse().is_some());
+    let mut memory_tick = interval(Duration::from_millis(250));
+    memory_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    if measure {
+        sample_memory(&state);
+    }
+    loop {
+        tokio::select! {
+            accept = listener.accept() => {
+                let Ok((socket, peer)) = accept else { break };
+                let ip = peer.ip();
+                if connections.len() >= state.limits.max_connections.min(256)
+                    || addresses.get(&ip).copied().unwrap_or(0) >= 32 {
+                    state.refused.fetch_add(1, Relaxed);
+                    continue;
+                }
+                *addresses.entry(ip).or_default() += 1;
+                let state = state.clone();
+                connections.spawn(async move {
+                    let _ = AssertUnwindSafe(connection(socket, state)).catch_unwind().await;
+                    ip
+                });
+            }
+            Some(Ok(ip)) = connections.join_next() => {
+                if let Some(open) = addresses.get_mut(&ip) {
+                    *open -= 1;
+                    if *open == 0 {
+                        addresses.remove(&ip);
+                    }
+                }
+            }
+            _ = memory_tick.tick(), if measure => sample_memory(&state),
+        }
+    }
+}
+
+fn sample_memory(state: &State) {
+    if let Some(requests) = &state.requests {
+        requests.set_memory_bytes(crate::http3::resident_memory());
+    }
+}
+
+async fn connection(socket: TcpStream, state: Arc<State>) {
+    let limits = &state.limits;
+    let Ok(Ok(tls)) = timeout(limits.handshake_timeout, state.tls.accept(socket)).await else {
+        return;
+    };
+    let _ = timeout(CONNECTION_LIFETIME, async {
+        if tls.get_ref().1.alpn_protocol() == Some(b"h2") {
+            h2_connection(tls, state).await;
+        } else {
+            h1_connection(tls, state).await;
+        }
+    })
+    .await;
+}
+
+async fn h1_connection(mut tls: TlsStream<TcpStream>, state: Arc<State>) {
+    let limits = &state.limits;
+    let max_head = usize::try_from(limits.max_header_bytes).unwrap_or(usize::MAX);
+    let prefix = match timeout(limits.handshake_timeout, read_head(&mut tls, max_head)).await {
+        Ok(Ok(prefix)) => prefix,
+        Ok(Err(refusal)) => {
+            if let Some(reply) = rejection_bytes(refusal) {
+                let _ = timeout(limits.write_timeout, async {
+                    tls.write_all(&reply).await?;
+                    tls.shutdown().await
+                })
+                .await;
+            }
+            return;
+        }
+        Err(_) => return,
+    };
+    let (sender, incoming) = oneshot::channel();
+    let sender = Mutex::new(Some(sender));
+    let service = service_fn(|request: Request<Incoming>| async {
+        let reply = match &state.requests {
+            Some(requests) if !request.headers().contains_key(header::UPGRADE) => {
+                requests.respond(request).await
+            }
+            _ => match sender.lock().unwrap().take() {
+                Some(upgrade) => check_upgrade(request, &state, upgrade),
+                None => refused(v2_core::Error::BadRequest.into()),
+            },
+        };
+        Ok::<_, Infallible>(reply)
+    });
+    let mut builder = http1::Builder::new();
+    builder
+        .keep_alive(false)
+        .timer(TokioTimer::new())
+        .header_read_timeout(limits.handshake_timeout)
+        .max_buf_size(max_head.max(8192));
+    let io = replay(prefix, WriteDeadline::new(tls, limits.write_timeout));
+    let conn = builder
+        .serve_connection(TokioIo::new(io), service)
+        .with_upgrades();
+    if conn.await.is_err() {
+        return;
+    }
+    drop(sender);
+    let Ok((upgraded, route)) = incoming.await else {
+        return;
+    };
+    let Ok(Ok(io)) = timeout(limits.write_timeout, upgraded).await else {
+        return;
+    };
+    websocket::run(TokioIo::new(io), limits, |body| route.invoke(body, limits)).await;
+}
+
+async fn h2_connection(mut tls: TlsStream<TcpStream>, state: Arc<State>) {
+    let limits = &state.limits;
+    // Replay the fixed-size HTTP/2 connection preface for Hyper's validation.
+    // Before the HTTP/2 keep-alive starts, the peer must send the preface in time.
+    let mut prefix = [0; 24];
+    if !matches!(
+        timeout(limits.handshake_timeout, tls.read_exact(&mut prefix)).await,
+        Ok(Ok(_))
+    ) {
+        return;
+    }
+    let half_idle = (limits.idle_timeout / 2).max(Duration::from_millis(1));
+    let mut builder = http2::Builder::new(TokioExecutor::new());
+    builder
+        .timer(TokioTimer::new())
+        .keep_alive_interval(half_idle)
+        .keep_alive_timeout(half_idle)
+        .adaptive_window(false)
+        .max_concurrent_streams(limits.max_streams_per_connection.min(H2_STREAMS))
+        .max_frame_size(H2_FRAME)
+        .max_header_list_size(u32::try_from(limits.max_header_bytes).unwrap_or(u32::MAX))
+        .header_table_size(H2_TABLE)
+        .max_local_error_reset_streams(H2_LOCAL_ERROR_RESETS)
+        .max_pending_accept_reset_streams(H2_PENDING_RESETS)
+        .initial_stream_window_size(H2_STREAM_WINDOW)
+        .initial_connection_window_size(H2_CONNECTION_WINDOW)
+        .max_send_buf_size(H2_SEND_BUFFER);
+    let io = replay(prefix, WriteDeadline::new(tls, limits.write_timeout));
+    let service = service_fn(move |request| {
+        let state = state.clone();
+        async move {
+            let requests = state.requests.as_ref().expect("HTTP/2 requires TCP HTTP");
+            Ok::<_, Infallible>(requests.respond(request).await)
+        }
+    });
+    let _ = builder.serve_connection(TokioIo::new(io), service).await;
+}
+
+fn check_upgrade(
+    mut request: Request<Incoming>,
+    state: &State,
+    upgraded: oneshot::Sender<(OnUpgrade, SessionRoute)>,
+) -> Response<TcpBody> {
+    let Some(origins) = &state.origins else {
+        return refused(v2_core::Error::NotFound.into());
+    };
+    let mut head = Request::new(());
+    *head.method_mut() = request.method().clone();
+    *head.version_mut() = request.version();
+    *head.headers_mut() = request.headers().clone();
+    let wire = match websocket::handshake(&head, origins) {
+        Ok(wire) => wire,
+        Err(status) => {
+            let mut reply = refused(v2_core::Response::empty(status));
+            if status == StatusCode::UPGRADE_REQUIRED {
+                reply.headers_mut().insert(
+                    http::header::SEC_WEBSOCKET_VERSION,
+                    HeaderValue::from_static("13"),
+                );
+            }
+            return reply;
+        }
+    };
+    let route = match SessionRoute::admit(
+        state.service.clone(),
+        &state.sessions,
+        request.uri().clone(),
+        std::mem::take(head.headers_mut()),
+    ) {
+        Ok(route) => route,
+        Err(response) => return refused(response),
+    };
+    if upgraded
+        .send((hyper::upgrade::on(&mut request), route))
+        .is_err()
+    {
+        return refused(v2_core::Error::Internal.into());
+    }
+    wire.map(|()| TcpBody::full(Bytes::new()))
+}
+
+fn refused(response: v2_core::Response) -> Response<TcpBody> {
+    let mut reply = Response::new(TcpBody::full(response.body));
+    *reply.status_mut() = response.status;
+    reply.headers_mut().extend(response.headers);
+    reply
+}
+
+fn replay<T, P>(prefix: P, io: T) -> impl AsyncRead + AsyncWrite + Unpin
+where
+    T: AsyncRead + AsyncWrite + Unpin,
+    P: AsRef<[u8]> + Unpin,
+{
+    let (reader, writer) = tokio::io::split(io);
+    tokio::io::join(Cursor::new(prefix).chain(reader), writer)
+}
+
+/// Put a deadline on a write or flush stalled by the TCP peer.
+struct WriteDeadline<T> {
+    io: T,
+    limit: Duration,
+    stalled: Option<Pin<Box<Sleep>>>,
+}
+
+impl<T> WriteDeadline<T> {
+    fn new(io: T, limit: Duration) -> Self {
+        Self {
+            io,
+            limit,
+            stalled: None,
+        }
+    }
+
+    fn write<R>(
+        &mut self,
+        cx: &mut Context<'_>,
+        poll: impl FnOnce(Pin<&mut T>, &mut Context<'_>) -> Poll<io::Result<R>>,
+    ) -> Poll<io::Result<R>>
+    where
+        T: Unpin,
+    {
+        match poll(Pin::new(&mut self.io), cx) {
+            ready @ Poll::Ready(_) => {
+                self.stalled = None;
+                ready
+            }
+            Poll::Pending => {
+                let timer = self
+                    .stalled
+                    .get_or_insert_with(|| Box::pin(sleep(self.limit)));
+                match timer.as_mut().poll(cx) {
+                    Poll::Pending => Poll::Pending,
+                    Poll::Ready(()) => Poll::Ready(Err(io::ErrorKind::TimedOut.into())),
+                }
+            }
+        }
+    }
+}
+
+impl<T: AsyncRead + Unpin> AsyncRead for WriteDeadline<T> {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        output: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.get_mut().io).poll_read(cx, output)
+    }
+}
+
+impl<T: AsyncWrite + Unpin> AsyncWrite for WriteDeadline<T> {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        src: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        self.get_mut().write(cx, |io, cx| io.poll_write(cx, src))
+    }
+
+    fn poll_write_vectored(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        src: &[IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        self.get_mut()
+            .write(cx, |io, cx| io.poll_write_vectored(cx, src))
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.io.is_write_vectored()
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.get_mut().write(cx, AsyncWrite::poll_flush)
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.get_mut().write(cx, AsyncWrite::poll_shutdown)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn replay_preserves_prefix_and_the_live_io() {
+        let (server, mut client) = tokio::io::duplex(16);
+        let mut socket = replay(b"prefix", server);
+        client.write_all(b"body").await.unwrap();
+        let mut read = [0; 10];
+        socket.read_exact(&mut read).await.unwrap();
+        assert_eq!(&read, b"prefixbody");
+        socket.write_all(b"reply").await.unwrap();
+        let mut read = [0; 5];
+        client.read_exact(&mut read).await.unwrap();
+        assert_eq!(&read, b"reply");
+    }
+
+    #[tokio::test]
+    async fn stalled_socket_write_has_a_deadline() {
+        let (server, _client) = tokio::io::duplex(1);
+        let mut socket = WriteDeadline::new(server, Duration::from_millis(10));
+        socket.write_all(b"a").await.unwrap();
+        let error = timeout(Duration::from_secs(1), socket.write_all(b"b"))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    }
+}

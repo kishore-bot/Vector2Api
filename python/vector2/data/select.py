@@ -1,0 +1,372 @@
+"""Conditions and queries, built from the columns of a model.
+
+    query(Order).where(Order.quantity >= 5, Order.state == "open").newest().limit(20)
+
+A query with `.page()` in a unit is a route that the engine answers alone:
+
+    recent = query(Order).where(Order.tenant == Caller.tenant).newest().page(20)
+"""
+
+import dataclasses
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from vector2.data.model import Model
+
+# The highest limit of one query.
+MAX_ROWS = 10_000
+
+# Adds a value to the statement and returns its place, such as `$1`.
+type Place = Callable[[Any], str]
+
+
+def is_tenant(value: object) -> bool:
+    """Whether it is `Caller.tenant`, which stands for the tenant of the caller."""
+    from vector2.core.unit import Caller  # noqa: PLC0415, the module imports this one
+
+    return value is vars(Caller)["tenant"]
+
+
+@dataclass(frozen=True, slots=True)
+class RouteMark:
+    """What `query(Model, path=..., public=..., essential=...)` says."""
+
+    path: str | None = None
+    public: bool = False
+    essential: bool = False
+    replica: bool = False
+    allow: str | None = None
+
+
+class Column:
+    """A column, as in `Order.quantity`. On an object it is the value."""
+
+    def __init__(self, model: "type[Model]", name: str):
+        self.model = model
+        self.name = name
+
+    def __get__(self, instance: object | None, owner: type) -> Any:
+        if instance is None:
+            return self
+        raise AttributeError(f"this {owner.__name__} has no value for {self.name}")
+
+    def __repr__(self) -> str:
+        return f"{self.model.__name__}.{self.name}"
+
+    __hash__ = object.__hash__
+
+    def __eq__(self, other: object) -> "Condition":  # type: ignore[override]
+        return Compare(self, "=", other)
+
+    def __ne__(self, other: object) -> "Condition":  # type: ignore[override]
+        return Compare(self, "<>", other)
+
+    def __lt__(self, other: object) -> "Condition":
+        return Compare(self, "<", other)
+
+    def __le__(self, other: object) -> "Condition":
+        return Compare(self, "<=", other)
+
+    def __gt__(self, other: object) -> "Condition":
+        return Compare(self, ">", other)
+
+    def __ge__(self, other: object) -> "Condition":
+        return Compare(self, ">=", other)
+
+    def in_(self, values: Iterable[object]) -> "Condition":
+        """One of these. Nothing fits an empty list."""
+        return In(self, list(values))
+
+    def contains(self, text: str) -> "Condition":
+        """The text is somewhere in it. Large and small letters differ."""
+        return Like(self, text, "%", "%")
+
+    def starts_with(self, text: str) -> "Condition":
+        return Like(self, text, "", "%")
+
+    def asc(self) -> "Sort":
+        """Smallest first."""
+        return Sort(self, False)
+
+    def desc(self) -> "Sort":
+        """Largest first."""
+        return Sort(self, True)
+
+    def increment(self, by: int | float = 1, *, most: int | float | None = None) -> "Change":
+        """For `db.change`: adds `by` in the database. With `most`, never above it."""
+        return Change(self, _amount(by), True, most)
+
+    def decrement(self, by: int | float = 1, *, least: int | float | None = 0) -> "Change":
+        """For `db.change`: takes `by` away in the database, never below `least`."""
+        return Change(self, _amount(by), False, least)
+
+
+@dataclass(frozen=True, slots=True)
+class Change:
+    """A change that the database makes to the value it has."""
+
+    column: Column
+    by: int | float
+    up: bool
+    # The most after an increment, the least after a decrement.
+    bound: int | float | None
+
+
+def _amount(by: object) -> int | float:
+    if isinstance(by, bool) or not isinstance(by, int | float) or not by > 0:
+        raise ValueError(f"change by a number above 0, not {by!r}")
+    return by
+
+
+@dataclass(frozen=True, slots=True)
+class Sort:
+    column: Column
+    down: bool
+
+
+class Condition:
+    """Combine them with `&`, `|` and `~`. Each needs its own brackets."""
+
+    __slots__ = ()
+
+    def render(self, place: Place) -> str:
+        raise NotImplementedError
+
+    def columns(self) -> Iterable[Column]:
+        raise NotImplementedError
+
+    def __and__(self, other: "Condition") -> "Condition":
+        return Both(self, "AND", _condition(other))
+
+    def __or__(self, other: "Condition") -> "Condition":
+        return Both(self, "OR", _condition(other))
+
+    def __invert__(self) -> "Condition":
+        return Not(self)
+
+    def __bool__(self) -> bool:
+        # Else `a and b` would quietly be only `b`.
+        raise TypeError("a condition has no truth value. Use & for and, | for or, ~ for not")
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Compare(Condition):
+    column: Column
+    sign: str
+    value: Any
+
+    def __post_init__(self) -> None:
+        if isinstance(self.value, Column | Condition | Select):
+            raise TypeError(f"{self.column!r} can only be compared with a value. Use db.sql for more")
+        if self.value is None and self.sign not in ("=", "<>"):
+            raise TypeError(f"{self.column!r} {self.sign} None is never true. Use == None or != None")
+
+    def render(self, place: Place) -> str:
+        name = f'"{self.column.name}"'
+        if self.value is None:
+            return f"{name} IS {'' if self.sign == '=' else 'NOT '}NULL"
+        about = self.column.model.__vector_model__.columns[self.column.name]
+        if about.is_json:
+            raise TypeError(f"{self.column!r} is stored as JSON, so it cannot be compared. Use db.sql")
+        if self.sign == "<>" and about.nullable:
+            # In Python None is not 5. SQL would leave such a row out.
+            return f"{name} IS DISTINCT FROM {place(self.value)}"
+        return f"{name} {self.sign} {place(self.value)}"
+
+    def columns(self) -> Iterable[Column]:
+        return (self.column,)
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class In(Condition):
+    column: Column
+    values: list[Any]
+
+    def __post_init__(self) -> None:
+        if any(value is None for value in self.values):
+            raise TypeError(f"{self.column!r}: None fits nothing in a list. Add `| (... == None)`")
+
+    def render(self, place: Place) -> str:
+        return f'"{self.column.name}" = ANY({place(self.values)})'
+
+    def columns(self) -> Iterable[Column]:
+        return (self.column,)
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Like(Condition):
+    column: Column
+    text: str
+    before: str
+    after: str
+
+    def render(self, place: Place) -> str:
+        # In a pattern these three have a meaning.
+        text = self.text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        return f'"{self.column.name}" LIKE {place(self.before + text + self.after)}'
+
+    def columns(self) -> Iterable[Column]:
+        return (self.column,)
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Both(Condition):
+    left: Condition
+    word: str
+    right: Condition
+
+    def render(self, place: Place) -> str:
+        return f"({self.left.render(place)} {self.word} {self.right.render(place)})"
+
+    def columns(self) -> Iterable[Column]:
+        return (*self.left.columns(), *self.right.columns())
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Not(Condition):
+    inner: Condition
+
+    def render(self, place: Place) -> str:
+        # NULL means "unknown" in SQL, and "not unknown" is unknown again.
+        return f"({self.inner.render(place)}) IS NOT TRUE"
+
+    def columns(self) -> Iterable[Column]:
+        return self.inner.columns()
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Select[M: "Model"]:
+    """A query for the rows of one model. Every step returns a new one. Nothing
+    happens before `db.all`, `db.first` or `db.count` gets it."""
+
+    model: type[M]
+    conditions: tuple[Condition, ...] = ()
+    sorts: tuple[Sort, ...] = ()
+    most: int | None = None
+    route: RouteMark = RouteMark()
+    # Set by `.page()`: the rows when the client does not say, and the most.
+    size: int | None = None
+    largest: int | None = None
+    filters: tuple[Column, ...] = ()
+    shown: tuple[Column, ...] = ()
+    # Set by `.lock()`: "FOR UPDATE", and what to do with locked rows.
+    locking: str | None = None
+
+    def where(self, *conditions: "Condition | bool") -> "Select[M]":
+        """Only rows for which all of these are true."""
+        found = tuple(map(_condition, conditions))
+        for condition in found:
+            self._own(condition.columns())
+        return dataclasses.replace(self, conditions=self.conditions + found)
+
+    def order(self, *columns: "Sort | Column") -> "Select[M]":
+        """Sorted by these, the first one counts most: `.order(Order.created.desc())`."""
+        found = tuple(column.asc() if isinstance(column, Column) else column for column in columns)
+        self._own(sort.column for sort in found)
+        return dataclasses.replace(self, sorts=self.sorts + found)
+
+    def newest(self) -> "Select[M]":
+        """The row that was stored last comes first."""
+        return self.order(self._age().desc())
+
+    def oldest(self) -> "Select[M]":
+        """The row that was stored first comes first."""
+        return self.order(self._age().asc())
+
+    def limit(self, rows: int) -> "Select[M]":
+        """At most so many rows."""
+        if self.size is not None:
+            raise TypeError("a page has no limit. The client says how many rows it wants")
+        return dataclasses.replace(self, most=_rows(rows, "a limit"))
+
+    def page(self, size: int, most: int | None = None) -> "Select[M]":
+        """Makes it a route that the engine answers without Python, when it
+        stands in a unit: `recent = query(Order).newest().page(20, most=100)`.
+
+        The client asks for `limit` rows, from 1 to `most`, and gets `size`
+        when it does not say. The answer is `{"rows": [...], "next_cursor":
+        ...}`, and `?cursor=` with that text gives the rows after them. The
+        path comes from the name, as for `@query`."""
+        if self.most is not None:
+            raise TypeError("a page has no limit. The client says how many rows it wants")
+        size = _rows(size, "a page size")
+        largest = size if most is None else _rows(most, "the most rows of a page")
+        if largest < size:
+            raise ValueError(f"most={largest} is less than the page size {size}")
+        return dataclasses.replace(self, size=size, largest=largest)
+
+    def filter(self, *columns: Column) -> "Select[M]":
+        """Lets the client ask only for rows with a value: `?state=open`."""
+        self._own(columns)
+        return dataclasses.replace(self, filters=self.filters + columns)
+
+    def only(self, *columns: Column) -> "Select[M]":
+        """The answer of a page has only these fields."""
+        self._own(columns)
+        return dataclasses.replace(self, shown=self.shown + columns)
+
+    def lock(self, *, nowait: bool = False, skip_locked: bool = False) -> "Select[M]":
+        """Locks the rows until the transaction ends, so nobody else can
+        change them meanwhile. Who wants them too waits, or with `nowait`
+        gets `Conflict` at once. With `skip_locked` locked rows are left out,
+        which suits a queue of work."""
+        if nowait and skip_locked:
+            raise TypeError("choose nowait or skip_locked, not both")
+        if self.size is not None:
+            raise TypeError("a page cannot lock rows")
+        rest = " NOWAIT" if nowait else " SKIP LOCKED" if skip_locked else ""
+        return dataclasses.replace(self, locking="FOR UPDATE" + rest)
+
+    def _age(self) -> Column:
+        key = self.model.__vector_model__.key
+        if key.sql_type == "text":
+            raise TypeError(
+                f"the key of {self.model.__name__} says nothing about its age. Use .order(...)"
+            )
+        return getattr(self.model, key.name)
+
+    def _own(self, columns: Iterable[Column]) -> None:
+        for column in columns:
+            if column.model is not self.model:
+                raise TypeError(f"{column!r} does not belong to {self.model.__name__}. Use db.sql")
+
+    def rows_sql(self, place: Place, most: int) -> str:
+        meta = self.model.__vector_model__
+        names = [f'"{sort.column.name}"{" DESC" if sort.down else ""}' for sort in self.all_sorts()]
+        lock = f" {self.locking}" if self.locking else ""
+        return (
+            f'SELECT {meta.names} FROM "{meta.table}"{self._where(place)} '
+            f"ORDER BY {', '.join(names)} LIMIT {place(most)}{lock}"
+        )
+
+    def all_sorts(self) -> list[Sort]:
+        """The sorts, and the key at the end, so that rows that are equal
+        otherwise always come in the same order. It goes the way of the last."""
+        key = self.model.__vector_model__.key.name
+        sorts = list(self.sorts)
+        if not any(sort.column.name == key for sort in sorts):
+            sorts.append(Sort(getattr(self.model, key), bool(sorts) and sorts[-1].down))
+        return sorts
+
+    def count_sql(self, place: Place) -> str:
+        table = self.model.__vector_model__.table
+        return f'SELECT count(*) AS "count" FROM "{table}"{self._where(place)}'
+
+    def _where(self, place: Place) -> str:
+        if not self.conditions:
+            return ""
+        return " WHERE " + " AND ".join(condition.render(place) for condition in self.conditions)
+
+
+def _rows(rows: object, what: str) -> int:
+    if type(rows) is not int or not 1 <= rows <= MAX_ROWS:
+        raise ValueError(f"{what} is from 1 to {MAX_ROWS}, not {rows!r}")
+    return rows
+
+
+def _condition(value: object) -> Condition:
+    if not isinstance(value, Condition):
+        raise TypeError(f"{value!r} is not a condition, such as Order.quantity >= 5")
+    return value

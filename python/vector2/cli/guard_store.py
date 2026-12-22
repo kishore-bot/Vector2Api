@@ -1,0 +1,261 @@
+"""Read approved Guard rules and persist bounded, redacted local activity."""
+
+import hashlib
+import json
+import keyword
+import os
+import re
+import stat
+import sys
+import time
+import tomllib
+import unicodedata
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import uuid4
+
+from vector2.cli.mcp_write import _open_directory, _project_directory
+
+_REVIEW_TOOLS = {"create_unit", "run_tests", "check_database"}
+_TOOLS = _REVIEW_TOOLS | {
+    "project_map", "explain", "inspect_unit", "explain_contract",
+    "check_architecture", "security_scan", "inspect_config",
+}
+_DENY_TOOLS = _TOOLS | {"call_operation"}
+_ACTIONS = _DENY_TOOLS | {"resource", "prompt", "unknown", "check", "approve"}
+_STAGES = {"pre", "live", "task", "rules", "result"}
+_DECISIONS = {"ALLOW", "ASK", "DENY"}
+_RULE_FIELDS = {"forbidden_imports", "deny_tools", "review_tools"}
+_EVENT_FIELDS = {"timestamp", "stage", "action", "decision", "codes"}
+_DIGEST = re.compile(r"[0-9a-f]{64}")
+_CODE = re.compile(r"G[0-9]{3}")
+_TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\+00:00")
+_RULES_FILE = "vector.guard.toml"
+_STATE_FILE = "state.json"
+_RULES_LIMIT = 16 * 1024
+_EVENT_LIMIT = 128
+_STATE_LIMIT = 64 * 1024
+
+
+def _read(parent: int, name: str, limit: int, *, private: bool = False) -> bytes | None:
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    try:
+        fd = os.open(name, flags, dir_fd=parent)
+    except FileNotFoundError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise OSError("Use a regular Guard file without links.")
+        if private and (info.st_uid != os.geteuid() or info.st_mode & 0o077):
+            raise OSError("Restore private, operator-owned Guard state permissions.")
+        if info.st_size > limit:
+            raise ValueError("Reduce the size of the Guard file.")
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            data = stream.read(limit + 1)
+        if len(data) > limit:
+            raise ValueError("Reduce the size of the Guard file.")
+        return data
+    finally:
+        os.close(fd)
+
+
+def _module(name: str) -> bool:
+    return len(name) <= 256 and unicodedata.is_normalized("NFKC", name) and all(
+        part.isidentifier() and not keyword.iskeyword(part) for part in name.split(".")
+    )
+
+
+def _candidate(project: int) -> dict:
+    contents = _read(project, _RULES_FILE, _RULES_LIMIT)
+    if contents is None:
+        return {"forbidden_imports": [], "deny_tools": [], "review_tools": [], "digest": ""}
+    try:
+        document = tomllib.loads(contents.decode("utf-8"))
+    except (ValueError, RecursionError):
+        raise ValueError("Fix the TOML syntax in vector.guard.toml.") from None
+    if document.keys() - _RULE_FIELDS:
+        raise ValueError("Use only forbidden_imports, deny_tools and review_tools in vector.guard.toml.")
+    checks = {
+        "forbidden_imports": _module,
+        "deny_tools": _DENY_TOOLS.__contains__,
+        "review_tools": _REVIEW_TOOLS.__contains__,
+    }
+    result = {}
+    for field, valid in checks.items():
+        values = document.get(field, [])
+        if (not isinstance(values, list) or len(values) > 64
+                or any(not isinstance(value, str) or not valid(value) for value in values)
+                or len(values) != len(set(values))):
+            raise ValueError(f"Fix the {field} list in vector.guard.toml.")
+        result[field] = values
+    result["digest"] = hashlib.sha256(contents).hexdigest()
+    return result
+
+
+@contextmanager
+def _project(root: Path):
+    if sys.platform != "linux":
+        raise ValueError("Run Guard on Linux.")
+    with _project_directory(root.absolute()) as project:
+        info = os.fstat(project)
+        if info.st_uid != os.geteuid() or info.st_mode & 0o022:
+            raise OSError("Use an operator-owned project directory without group or public write access.")
+        yield project
+
+
+@contextmanager
+def _storage(project: int, *, write: bool = False):
+    import fcntl
+
+    # Keep the directory descriptor locked while replacing files inside it.
+    with _state_directory(".vector", project, write, 0o022) as local:
+        if local is None:
+            yield None
+            return
+        with _state_directory("guard", local, write, 0o077) as store:
+            if store is not None:
+                mode = fcntl.LOCK_EX if write else fcntl.LOCK_SH
+                deadline = time.monotonic() + 2
+                while True:
+                    try:
+                        fcntl.flock(store, mode | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        if time.monotonic() >= deadline:
+                            raise OSError("Guard state is busy. Try again.") from None
+                        time.sleep(0.01)
+            yield store
+
+
+@contextmanager
+def _state_directory(name: str, parent: int, create: bool, forbidden_mode: int):
+    if create:
+        try:
+            os.mkdir(name, mode=0o700, dir_fd=parent)
+        except FileExistsError:
+            pass
+    try:
+        fd = _open_directory(name, parent)
+    except FileNotFoundError:
+        if create:
+            raise
+        yield None
+        return
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != os.geteuid() or info.st_mode & forbidden_mode:
+            raise OSError("Restore private, operator-owned Guard directory permissions.")
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _matches(pattern: re.Pattern, value) -> bool:
+    return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+
+def _valid_event(event) -> bool:
+    if not isinstance(event, dict):
+        return False
+    approval = event.get("stage") == "rules" and event.get("action") == "approve"
+    fields = _EVENT_FIELDS | {"digest"} if approval else _EVENT_FIELDS
+    return (event.keys() == fields
+            and _matches(_TIMESTAMP, event["timestamp"])
+            and isinstance(event["stage"], str) and event["stage"] in _STAGES
+            and isinstance(event["action"], str) and event["action"] in _ACTIONS
+            and isinstance(event["decision"], str) and event["decision"] in _DECISIONS
+            and isinstance(event["codes"], list) and len(event["codes"]) <= 16
+            and all(_matches(_CODE, code) for code in event["codes"])
+            and (not approval or (event["decision"] == "ALLOW" and _matches(_DIGEST, event["digest"]))))
+
+
+def _state(store: int | None) -> dict:
+    data = None if store is None else _read(store, _STATE_FILE, _STATE_LIMIT, private=True)
+    if data is None:
+        return {"digest": "", "events": []}
+    try:
+        state = json.loads(data)
+    except (ValueError, RecursionError):
+        raise ValueError("Restore valid operator-approved Guard state.") from None
+    if (not isinstance(state, dict) or state.keys() != {"digest", "events"}
+            or (state["digest"] != "" and not _matches(_DIGEST, state["digest"]))
+            or not isinstance(state["events"], list) or len(state["events"]) > _EVENT_LIMIT
+            or not all(_valid_event(event) for event in state["events"])):
+        raise ValueError("Restore valid operator-approved Guard state.")
+    for event in reversed(state["events"]):
+        if "digest" in event:
+            if event["digest"] != state["digest"]:
+                raise ValueError("Restore valid operator-approved Guard state.")
+            break
+    return state
+
+
+def _append(store: int, state: dict, event: dict) -> None:
+    state["events"] = [*state["events"], event][-_EVENT_LIMIT:]
+    contents = json.dumps(state, separators=(",", ":")).encode("ascii")
+    temporary = f".state-{uuid4().hex}.tmp"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    fd = os.open(temporary, flags, 0o600, dir_fd=store)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(contents)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, _STATE_FILE, src_dir_fd=store, dst_dir_fd=store)
+        os.fsync(store)
+    finally:
+        try:
+            os.unlink(temporary, dir_fd=store)
+        except FileNotFoundError:
+            pass
+
+
+def _event(stage: str, action: str, decision: str, codes: list[str]) -> dict:
+    return {"timestamp": datetime.now(UTC).isoformat(timespec="seconds"),
+            "stage": stage, "action": action, "decision": decision, "codes": codes}
+
+
+def preview(root: Path) -> dict:
+    """Read the candidate rules and digest for operator review."""
+    with _project(root) as project:
+        return _candidate(project)
+
+
+def rules(root: Path) -> dict:
+    """Read the rules only if the candidate matches the saved approval."""
+    with _project(root) as project, _storage(project) as store:
+        candidate = _candidate(project)
+        if candidate["digest"] != _state(store)["digest"]:
+            raise ValueError("Restore the approved rules or review and approve vector.guard.toml.")
+        return candidate
+
+
+def approve(root: Path, digest: str) -> None:
+    """Record the operator's approval of the exact reviewed candidate digest."""
+    if not _matches(_DIGEST, digest):
+        raise ValueError("Supply the 64-character digest from the Guard rules preview.")
+    with _project(root) as project, _storage(project, write=True) as store:
+        if _candidate(project)["digest"] != digest:
+            raise ValueError("Review the current Guard rules and supply their digest.")
+        state = _state(store)
+        state["digest"] = digest
+        event = _event("rules", "approve", "ALLOW", [])
+        event["digest"] = digest
+        _append(store, state, event)
+
+
+def audit(root: Path, stage: str, action: str, decision: str, codes: list[str]) -> None:
+    """Append a fixed-schema Guard decision to local activity."""
+    event = _event(stage, action, decision, codes)
+    if not _valid_event(event):
+        raise ValueError("Record only Guard stages, actions, decisions and finding codes.")
+    with _project(root) as project, _storage(project, write=True) as store:
+        _append(store, _state(store), event)
+
+
+def activity(root: Path) -> list[dict]:
+    """Read up to 128 recent redacted events in chronological order."""
+    with _project(root) as project, _storage(project) as store:
+        return _state(store)["events"]
