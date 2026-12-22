@@ -76,18 +76,18 @@ up_storage() {
         -e RUSTFS_ACCESS_KEY="$user" -e RUSTFS_SECRET_KEY="$key" \
         -e RUSTFS_VOLUMES=/data -e RUSTFS_ADDRESS=0.0.0.0:9000 -e RUSTFS_CONSOLE_ENABLE=false
     wait_port 127.0.0.1 9000 60
-    # Create the bucket with boto3 in a throwaway Python container (host network).
-    $PODMAN run --rm --net=host -e AK="$user" -e SK="$key" -e BUCKET="$s3_bucket" "$IMG_PYTHON" sh -c \
-        'pip install -q boto3 >/dev/null 2>&1 && python -c "
-import os, boto3
+    # Create the bucket with boto3 in a throwaway Python container (host network). The code comes on stdin.
+    $PODMAN run --rm -i --net=host -e AK="$user" -e SK="$key" -e BUCKET="$s3_bucket" "$IMG_PYTHON" \
+        sh -c 'pip install -q boto3 >/dev/null 2>&1 && exec python -' >/dev/null <<'PY' || die "could not create the S3 bucket"
+import os
+import boto3
 c = boto3.client("s3", endpoint_url="http://127.0.0.1:9000", aws_access_key_id=os.environ["AK"],
                  aws_secret_access_key=os.environ["SK"], region_name="us-east-1")
 try:
     c.create_bucket(Bucket=os.environ["BUCKET"])
 except c.exceptions.BucketAlreadyOwnedByYou:
     pass
-print("bucket ready")
-"' >/dev/null || die "could not create the S3 bucket"
+PY
 
     run vector2-test-gcs "$IMG_GCS" -p 127.0.0.1:4443:4443 -- -scheme http -port 4443 -public-host 127.0.0.1:4443
     wait_port 127.0.0.1 4443 60
