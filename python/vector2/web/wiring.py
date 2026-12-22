@@ -17,12 +17,13 @@ startup error. Compression on those is skipped.
 import contextvars
 import datetime as dt
 import json
+import logging
 import re
 from dataclasses import replace
 from typing import Any
 
 from vector2 import _native
-from vector2.core.errors import StartupError
+from vector2.core.errors import Forbidden, StartupError, VectorError
 from vector2.core.plan import Operation
 from vector2.core.reply import Reply, Request, as_reply, set_request
 from vector2.core.unit import Caller
@@ -32,6 +33,7 @@ from vector2.web import compression as compress
 from vector2.web.cors import preflight_headers, simple_headers
 from vector2.web.sessions import Sessions, read_cookie
 
+log = logging.getLogger(__name__)
 _SESSION: contextvars.ContextVar["Session | None"] = contextvars.ContextVar("vector2_session", default=None)
 
 
@@ -174,28 +176,49 @@ def _around(op: Operation, cors: Any, sessions: Sessions | None, compression: An
         return replace(reply, headers=tuple(pairs), body=body)
 
     # A retired version answers 410 before the handler runs, so nothing is changed.
+    # A call that raises still gets the headers: its error becomes the answer.
     if op.fresh:
         async def run(again: Any) -> Reply:
             request, state = enter(again()[0], again.caller)
             if retired():
                 return leave(request, state, gone())
-            return leave(request, state, await inner(_Without(again)))
+            try:
+                result = await inner(_Without(again))
+            except Exception as error:
+                result = _failure(error)
+            return leave(request, state, result)
     elif op.is_async:
         async def run(parts: tuple, *args: Any) -> Reply:
             request, state = enter(parts, _caller_in(args))
             if retired():
                 return leave(request, state, gone())
-            pending = inner(parts, *args) if raw else inner(*args)
-            return leave(request, state, await pending)
+            try:
+                result = await (inner(parts, *args) if raw else inner(*args))
+            except Exception as error:
+                result = _failure(error)
+            return leave(request, state, result)
     else:
         def run(parts: tuple, *args: Any) -> Reply:
             request, state = enter(parts, _caller_in(args))
             if retired():
                 return leave(request, state, gone())
-            return leave(request, state, inner(parts, *args) if raw else inner(*args))
+            try:
+                result = inner(parts, *args) if raw else inner(*args)
+            except Exception as error:
+                result = _failure(error)
+            return leave(request, state, result)
 
     sources = op.sources if op.request else [("request", 0), *op.sources]
     return replace(op, call=run, sources=sources, request=True, reply_type=Reply)
+
+
+def _failure(error: Exception) -> Reply:
+    """The answer for a call that raised. A VectorError keeps its status and code;
+    any other error becomes a logged 500. The body has the same shape as the engine's."""
+    if isinstance(error, VectorError):
+        return Reply.json({"error": {"code": error.code, "message": str(error) or error.code}}, status=error.status)
+    log.error("a web route failed", exc_info=error)
+    return Reply.json({"error": {"code": "E_INTERNAL", "message": "internal error"}}, status=500)
 
 
 def _pairs(headers: dict[str, str]) -> list[tuple[str, str]]:
@@ -234,12 +257,18 @@ def _preflights(served: list[Operation], cors: Any) -> list[Operation]:
 def _preflight(path: str, cors: Any) -> Operation:
     def call(parts: tuple) -> Reply:
         request = Request.from_parts(parts)
-        headers = preflight_headers(
-            cors,
-            request.header("origin"),
-            request.header("access-control-request-method"),
-            request.header("access-control-request-headers"),
-        )
+        origin = request.header("origin")
+        try:
+            headers = preflight_headers(
+                cors,
+                origin,
+                request.header("access-control-request-method"),
+                request.header("access-control-request-headers"),
+            )
+        except Forbidden as error:
+            # Headers only for an allowed origin, so a refused origin learns nothing new.
+            return Reply.json({"error": {"code": error.code, "message": str(error)}}, status=error.status,
+                              headers=tuple(simple_headers(cors, origin).items()))
         return Reply(204, tuple(headers.items()))
 
     return Operation(
