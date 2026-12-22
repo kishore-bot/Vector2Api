@@ -7,6 +7,7 @@ app that keeps its files on local disk needs none of them.
 """
 
 import importlib
+import importlib.util
 from collections.abc import Iterable
 from types import ModuleType
 
@@ -27,6 +28,14 @@ def sdk(name: str, extra: str) -> ModuleType:
         raise StartupError(
             f"[storage] needs the package {name!r}. Install it with: pip install 'vector2[{extra}]'"
         ) from error
+
+
+def has_module(name: str) -> bool:
+    """Whether the SDK `name` can be imported. A missing parent package counts as missing."""
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):
+        return False
 
 
 def is_missing(error: BaseException) -> bool:

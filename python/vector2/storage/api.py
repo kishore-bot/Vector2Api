@@ -13,6 +13,7 @@ Every file belongs to the tenant of the request. A tenant gets its own folder
 and no path can leave it, so one tenant never reads another tenant's files.
 """
 
+import os
 import time
 from collections.abc import AsyncIterable, AsyncIterator, Callable, Iterable
 from pathlib import Path
@@ -161,11 +162,24 @@ def open_storage(settings: StorageSettings, folder: Path, *, flavor: str = "rele
             f"[storage] endpoint {settings.endpoint} is plain http, which the {flavor} flavor refuses. "
             "Use an https address"
         )
+    if flavor != "dev":
+        _refuse_env_endpoint(settings.provider, flavor)
     if settings.provider == "s3":
         return Storage(S3Backend(settings), settings)
     if settings.provider == "gcs":
         return Storage(GCSBackend(settings), settings)
     return Storage(AzureBackend(settings), settings)
+
+
+def _refuse_env_endpoint(provider: str, flavor: str) -> None:
+    """The SDKs read an endpoint from the environment when [storage] has none.
+    Outside dev, a plain-http one or a GCS emulator host is refused."""
+    if provider == "s3":
+        for name in ("AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_S3"):
+            if os.environ.get(name, "").startswith("http://"):
+                raise StartupError(f"{name} is plain http, which the {flavor} flavor refuses. Use an https address")
+    if provider == "gcs" and os.environ.get("STORAGE_EMULATOR_HOST"):
+        raise StartupError(f"STORAGE_EMULATOR_HOST is set, which the {flavor} flavor refuses")
 
 
 def _path_of(key: Key) -> str:

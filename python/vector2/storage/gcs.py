@@ -9,6 +9,7 @@ part, then on disk), and sent at `commit` with the library's resumable upload.
 import datetime
 import json
 import tempfile
+import threading
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -24,8 +25,20 @@ class GCSBackend(Backend):
     made from the settings. A test passes its own bucket."""
 
     def __init__(self, settings: StorageSettings, bucket: Any = None):
+        # The SDK must be installed now, so a missing extra fails at startup.
+        cloud.sdk("google.cloud.storage", "gcs")
         self._prefix = settings.prefix
-        self._bucket = bucket if bucket is not None else self._make(settings)
+        self._settings = settings
+        self._made = bucket
+        self._lock = threading.Lock()
+
+    def _bucket(self) -> Any:
+        """The bucket, made on first use. Building the client looks up credentials,
+        which must not happen while the app is wired (a sealed config has placeholders)."""
+        with self._lock:
+            if self._made is None:
+                self._made = self._make(self._settings)
+            return self._made
 
     @staticmethod
     def _make(settings: StorageSettings) -> Any:
@@ -48,7 +61,7 @@ class GCSBackend(Backend):
         return cloud.key_name(self._prefix, key)
 
     async def begin(self, key: Key) -> Writer:
-        return _GCSWriter(self._bucket, self._name(key))
+        return _GCSWriter(self._bucket(), self._name(key))
 
     async def read(self, key: Key) -> AsyncIterator[bytes]:
         reader = await pools.blocking.run(self._open, self._name(key))
@@ -62,7 +75,7 @@ class GCSBackend(Backend):
             reader.close()
 
     def _open(self, name: str) -> Any:
-        blob = self._bucket.get_blob(name)
+        blob = self._bucket().get_blob(name)
         if blob is None:
             raise NotFound("there is no such file")
         return blob.open("rb")
@@ -71,14 +84,14 @@ class GCSBackend(Backend):
         return await pools.blocking.run(self._size, self._name(key))
 
     def _size(self, name: str) -> int | None:
-        blob = self._bucket.get_blob(name)
+        blob = self._bucket().get_blob(name)
         return None if blob is None else int(blob.size or 0)
 
     async def delete(self, key: Key) -> None:
         await pools.blocking.run(self._delete, self._name(key))
 
     def _delete(self, name: str) -> None:
-        blob = self._bucket.get_blob(name)
+        blob = self._bucket().get_blob(name)
         if blob is None:
             raise NotFound("there is no such file")
         blob.delete()
@@ -88,11 +101,11 @@ class GCSBackend(Backend):
 
     def _files(self, folder: Key, limit: int) -> list[Key]:
         base = self._name(folder) + "/"
-        blobs = self._bucket.list_blobs(prefix=base)
+        blobs = self._bucket().list_blobs(prefix=base)
         return cloud.collect((blob.name for blob in blobs), base, folder, limit)
 
     def native_link(self, key: Key, ttl: int) -> str | None:
-        blob = self._bucket.blob(self._name(key))
+        blob = self._bucket().blob(self._name(key))
         try:
             return blob.generate_signed_url(
                 version="v4", expiration=datetime.timedelta(seconds=ttl), method="GET"

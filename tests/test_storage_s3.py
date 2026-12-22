@@ -6,7 +6,6 @@ given in the environment:
     VECTOR_TEST_S3_ACCESS_KEY=...  VECTOR_TEST_S3_SECRET_KEY=...   (and boto3 installed)
 """
 
-import importlib.util
 import io
 import itertools
 import os
@@ -225,7 +224,7 @@ def test_release_refuses_a_plain_http_endpoint(tmp_path: Path) -> None:
 
 
 def test_missing_boto3_is_a_startup_error() -> None:
-    if importlib.util.find_spec("boto3") is not None:
+    if cloud.has_module("boto3"):
         pytest.skip("boto3 is installed here")
     with pytest.raises(StartupError, match=r"vector2\[s3\]"):
         S3Backend(settings())
@@ -235,7 +234,7 @@ def test_missing_boto3_is_a_startup_error() -> None:
 
 ENV = ("VECTOR_TEST_S3_ENDPOINT", "VECTOR_TEST_S3_BUCKET", "VECTOR_TEST_S3_ACCESS_KEY", "VECTOR_TEST_S3_SECRET_KEY")
 needs_endpoint = pytest.mark.skipif(
-    not all(os.environ.get(name) for name in ENV) or importlib.util.find_spec("boto3") is None,
+    not all(os.environ.get(name) for name in ENV) or not cloud.has_module("boto3"),
     reason="needs boto3 and the VECTOR_TEST_S3_* variables (a MinIO endpoint)",
 )
 
@@ -263,3 +262,9 @@ async def test_minio_round_trip_with_multipart() -> None:
     finally:
         for key in await backend.files(("tenant1",), 100):
             await backend.delete(key)
+
+
+def test_release_refuses_a_plain_http_endpoint_from_the_environment(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("AWS_ENDPOINT_URL_S3", "http://minio.internal:9000")
+    with pytest.raises(StartupError, match="AWS_ENDPOINT_URL_S3"):
+        open_storage(settings(), tmp_path, flavor="release")

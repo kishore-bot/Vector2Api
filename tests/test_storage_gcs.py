@@ -6,7 +6,6 @@ other GCS emulator is given:
     (and google-cloud-storage installed; the emulator needs no credentials)
 """
 
-import importlib.util
 import io
 import os
 import uuid
@@ -138,7 +137,7 @@ def test_release_refuses_a_plain_http_endpoint(tmp_path: Path) -> None:
 
 
 def test_missing_sdk_is_a_startup_error() -> None:
-    if importlib.util.find_spec("google.cloud.storage") is not None:
+    if cloud.has_module("google.cloud.storage"):
         pytest.skip("google-cloud-storage is installed here")
     with pytest.raises(StartupError, match=r"vector2\[gcs\]"):
         GCSBackend(settings())
@@ -146,7 +145,7 @@ def test_missing_sdk_is_a_startup_error() -> None:
 
 needs_emulator = pytest.mark.skipif(
     not (os.environ.get("VECTOR_TEST_GCS_ENDPOINT") and os.environ.get("VECTOR_TEST_GCS_BUCKET"))
-    or importlib.util.find_spec("google.cloud.storage") is None,
+    or not cloud.has_module("google.cloud.storage"),
     reason="needs google-cloud-storage and the VECTOR_TEST_GCS_* variables (an emulator)",
 )
 

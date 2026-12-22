@@ -8,7 +8,6 @@ is given:
     (and azure-storage-blob installed)
 """
 
-import importlib.util
 import os
 import uuid
 from pathlib import Path
@@ -171,7 +170,7 @@ def test_release_refuses_a_plain_http_endpoint(tmp_path: Path) -> None:
 
 
 def test_missing_sdk_is_a_startup_error() -> None:
-    if importlib.util.find_spec("azure.storage.blob") is not None:
+    if cloud.has_module("azure.storage.blob"):
         pytest.skip("azure-storage-blob is installed here")
     with pytest.raises(StartupError, match=r"vector2\[azure\]"):
         AzureBackend(settings())
@@ -179,7 +178,7 @@ def test_missing_sdk_is_a_startup_error() -> None:
 
 needs_azurite = pytest.mark.skipif(
     not (os.environ.get("VECTOR_TEST_AZURE_ENDPOINT") and os.environ.get("VECTOR_TEST_AZURE_CONTAINER"))
-    or importlib.util.find_spec("azure.storage.blob") is None,
+    or not cloud.has_module("azure.storage.blob"),
     reason="needs azure-storage-blob and the VECTOR_TEST_AZURE_* variables (an Azurite emulator)",
 )
 
