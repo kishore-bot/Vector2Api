@@ -241,7 +241,9 @@ async def test_link_lifetime_is_capped(storage: Storage) -> None:
 
 
 def test_settings_refuse_bad_values() -> None:
-    with pytest.raises(ValueError, match="not available yet"):
+    with pytest.raises(ValueError, match="provider must be one of"):
+        StorageSettings(provider="ftp")
+    with pytest.raises(ValueError, match="needs the bucket"):
         StorageSettings(provider="s3")
     with pytest.raises(ValueError, match="inside the project"):
         StorageSettings(path="../files")
