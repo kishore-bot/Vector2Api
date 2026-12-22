@@ -1,0 +1,1105 @@
+//! Runs the HTTP/3 server on its own thread and Python handlers on the
+//! asyncio thread.
+
+use std::collections::HashMap;
+use std::net::{SocketAddr, UdpSocket};
+use std::os::fd::{FromRawFd, IntoRawFd, RawFd};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
+use std::thread::{self, JoinHandle, ThreadId};
+use std::time::Duration;
+
+use http::StatusCode;
+use pyo3::exceptions::{PyKeyboardInterrupt, PyRuntimeError, PySystemExit, PyValueError};
+use pyo3::intern;
+use pyo3::prelude::*;
+use pyo3::types::{PyDict, PyTuple};
+use rustix::process::{Signal, set_parent_process_death_signal};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::oneshot;
+use v2_core::error::error_response;
+use v2_core::pulse::SpanKind;
+use v2_core::{
+    App, Authenticator, Caller, Data, Error, Gate, Identity, MAX_PERMISSIONS, Param, QuerySchema,
+    Response, Route, StaticTokens, TenantLimits, Tenants, Value, valid_permission,
+};
+use v2_transport::{Http3, Limits, Listen, Running, Seat, Stats, Tls, Transport};
+
+use crate::database::Database;
+use crate::encode::Encoder;
+use crate::inbox::{Answer, Inbox, Job, Message, operation};
+use crate::oidc::Oidc;
+use crate::page::{self, PageSpec};
+use crate::pipe::Sink;
+use crate::pulse::{Pulse, Trace};
+use crate::schema::{Builder, compile};
+
+/// Requests started per turn of the asyncio loop.
+const BATCH: usize = 32;
+
+/// Where a handler argument comes from.
+enum Source {
+    Caller,
+    Path(usize, Argument),
+    Query(usize, Argument),
+    Body(Builder),
+}
+
+/// A path or query parameter on its way to Python.
+struct Argument {
+    builder: Builder,
+    /// Used as it is, when the parameter was not sent.
+    default: Option<Py<PyAny>>,
+}
+
+impl Argument {
+    fn build<'py>(&self, py: Python<'py>, value: &Value) -> PyResult<Bound<'py, PyAny>> {
+        match (value, &self.default) {
+            (Value::Null, Some(default)) => Ok(default.bind(py).clone()),
+            _ => self.builder.value(py, value),
+        }
+    }
+}
+
+struct Handler {
+    name: String,
+    call: Py<PyAny>,
+    args: Vec<Source>,
+    is_async: bool,
+    /// The last argument is a `Sink`.
+    streams: bool,
+    /// Gets one `Again`, which makes the arguments as often as it is called.
+    fresh: bool,
+}
+
+/// `vector2.core.plan.Parameter`.
+#[derive(FromPyObject)]
+struct ParameterSpec<'py> {
+    name: String,
+    /// `vector2.core.types.Shape`
+    shape: Bound<'py, PyAny>,
+    optional: bool,
+    default: Py<PyAny>,
+}
+
+impl ParameterSpec<'_> {
+    fn build(self) -> PyResult<(Param, Argument)> {
+        let (ty, builder) = compile(&self.shape)?;
+        let param = Param::new(&self.name, ty);
+        // A sent value is never null, so null stands for the default.
+        Ok(if self.optional {
+            let default = Some(self.default);
+            (param.or(Value::Null), Argument { builder, default })
+        } else {
+            let default = None;
+            (param, Argument { builder, default })
+        })
+    }
+}
+
+/// `vector2.core.plan.Operation`.
+#[derive(FromPyObject)]
+struct OperationSpec<'py> {
+    name: String,
+    method: String,
+    path: String,
+    public: bool,
+    allow: Option<String>,
+    call: Py<PyAny>,
+    is_async: bool,
+    streams: bool,
+    essential: bool,
+    /// Number of the unit, and how many requests it takes at once.
+    gate: Option<(usize, usize)>,
+    path_params: Vec<ParameterSpec<'py>>,
+    query_params: Vec<ParameterSpec<'py>>,
+    body: Option<Bound<'py, PyAny>>,
+    sources: Vec<(String, usize)>,
+    /// A page that the engine answers without Python.
+    page: Option<PageSpec<'py>>,
+    /// The handler gets an `Again` instead of its arguments.
+    fresh: bool,
+    /// The route reads an `Idempotency-Key`.
+    keyed: bool,
+}
+
+struct FixedAuth {
+    tokens: StaticTokens,
+    permissions: Vec<Vec<String>>,
+}
+
+impl Authenticator for FixedAuth {
+    fn verify(&self, token: &[u8]) -> Option<Caller> {
+        self.tokens.verify(token)
+    }
+
+    fn permits(&self, caller: Caller, permission: &str) -> bool {
+        self.permissions
+            .get(caller.id as usize)
+            .is_some_and(|names| names.iter().any(|name| name == permission))
+    }
+}
+
+/// `vector2.Limits`. Times are in seconds.
+#[derive(FromPyObject)]
+struct LimitsSpec {
+    max_connections: usize,
+    max_streams_per_connection: u32,
+    max_inflight: usize,
+    max_queue: usize,
+    max_wait: f64,
+    max_memory: Option<u64>,
+    tenant_inflight: Option<usize>,
+    tenant_rate: Option<f64>,
+    tenant_burst: u32,
+    max_header_bytes: u64,
+    max_body_bytes: usize,
+    handshake_timeout: f64,
+    idle_timeout: f64,
+    request_deadline: f64,
+    write_timeout: f64,
+    drain: f64,
+}
+
+impl LimitsSpec {
+    fn build(&self) -> PyResult<Limits> {
+        let seconds = |name: &str, value: f64| {
+            Duration::try_from_secs_f64(value)
+                .map_err(|_| PyValueError::new_err(format!("Limits.{name} must be 0 or more")))
+        };
+        Ok(Limits {
+            max_connections: self.max_connections,
+            max_streams_per_connection: self.max_streams_per_connection,
+            max_inflight: self.max_inflight,
+            max_memory: self.max_memory,
+            max_header_bytes: self.max_header_bytes,
+            max_body_bytes: self.max_body_bytes,
+            handshake_timeout: seconds("handshake_timeout", self.handshake_timeout)?,
+            idle_timeout: seconds("idle_timeout", self.idle_timeout)?,
+            request_deadline: seconds("request_deadline", self.request_deadline)?,
+            write_timeout: seconds("write_timeout", self.write_timeout)?,
+            drain: seconds("drain", self.drain)?,
+        })
+    }
+}
+
+/// A handler that is waiting for something.
+struct Waiting {
+    task: Py<PyAny>,
+    handler: usize,
+    output: Output,
+    trace: Option<Trace>,
+}
+
+/// Where the result of a handler goes.
+enum Output {
+    Once(oneshot::Sender<Answer>),
+    Stream(Py<Sink>),
+}
+
+impl Output {
+    fn clone_sink(&self, py: Python<'_>) -> Option<Py<Sink>> {
+        match self {
+            Self::Once(_) => None,
+            Self::Stream(sink) => Some(sink.clone_ref(py)),
+        }
+    }
+}
+
+/// What the asyncio loop provides once the server has started.
+struct Loop {
+    task_type: Py<PyAny>,
+    /// `loop=..., eager_start=True`
+    task_options: Py<PyDict>,
+    event_loop: Py<PyAny>,
+    /// `contextvars.copy_context`
+    copy_context: Py<PyAny>,
+}
+
+struct Net {
+    thread: JoinHandle<Option<usize>>,
+    stop: UnboundedSender<()>,
+    stats: StatsReader,
+}
+
+impl Net {
+    fn close(self) -> (Option<usize>, Stats) {
+        let _ = self.stop.send(());
+        let _ = self.stop.send(());
+        drop(self.stop);
+        (self.thread.join().ok().flatten(), (self.stats)())
+    }
+}
+
+// Python may collect the object on another thread. Loop operations still
+// belong to its owner, and shared state can safely be dropped by any thread.
+#[pyclass(module = "vector2._native")]
+pub(crate) struct Server {
+    owner: ThreadId,
+    inbox: Mutex<Option<Arc<Inbox>>>,
+    handlers: Vec<Handler>,
+    callers: Vec<Py<PyAny>>,
+    caller_type: Option<Py<PyAny>>,
+    /// Base class of errors that are meant for the client.
+    public_error: Py<PyAny>,
+    /// Called as `on_error(handler_name, exception)`.
+    on_error: Py<PyAny>,
+    /// Called as `on_stopped(cut_off)`.
+    on_stopped: Mutex<Option<Py<PyAny>>>,
+    /// ContextVar inherited by each task launched for a traced request.
+    trace_context: Option<Py<PyAny>>,
+    /// A call that waited longer than this is refused instead of started.
+    max_wait: Duration,
+    encoder: Arc<Encoder>,
+    waiting: Mutex<HashMap<u64, Waiting>>,
+    /// Taken by `start`.
+    ready: Mutex<Option<(App, Limits)>>,
+    event_loop: Mutex<Option<Arc<Loop>>>,
+    net: Mutex<Option<Net>>,
+    final_stats: OnceLock<Stats>,
+}
+
+#[pymethods]
+impl Server {
+    #[new]
+    #[pyo3(signature = (
+        operations, tokens, limits, *, public_error, on_error, on_stopped, database=None,
+        oidc=None, caller_type=None, pulse=None, trace_context=None
+    ))]
+    #[allow(clippy::too_many_arguments)] // as Python calls it, with names
+    fn new(
+        py: Python<'_>,
+        operations: Vec<OperationSpec<'_>>,
+        tokens: Vec<(String, Py<PyAny>)>,
+        limits: LimitsSpec,
+        public_error: Py<PyAny>,
+        on_error: Py<PyAny>,
+        on_stopped: Py<PyAny>,
+        database: Option<PyRef<'_, Database>>,
+        oidc: Option<PyRef<'_, Oidc>>,
+        caller_type: Option<Py<PyAny>>,
+        pulse: Option<PyRef<'_, Pulse>>,
+        trace_context: Option<Py<PyAny>>,
+    ) -> PyResult<Self> {
+        let oidc = oidc.map(|oidc| oidc.0.clone());
+        if oidc.is_some() && !tokens.is_empty() {
+            return Err(PyValueError::new_err("choose OIDC or fixed tokens"));
+        }
+        if oidc.is_some() && caller_type.is_none() {
+            return Err(PyValueError::new_err("OIDC needs the Caller class"));
+        }
+        let inbox = Inbox::new(limits.max_queue)?;
+        // Several tokens can belong to one tenant.
+        let mut numbers = HashMap::new();
+        let mut known = Vec::new();
+        let mut permissions = Vec::new();
+        for ((token, caller), id) in tokens.iter().zip(0u32..) {
+            let name: String = caller.getattr(py, intern!(py, "tenant"))?.extract(py)?;
+            let next = numbers.len() as u32;
+            let tenant = *numbers.entry(name).or_insert(next);
+            known.push((token.as_str(), Caller { id, tenant }));
+            let names = caller.getattr(py, intern!(py, "permissions"))?;
+            let names = names.bind(py).cast::<PyTuple>()?;
+            if names.len() > MAX_PERMISSIONS {
+                return Err(PyValueError::new_err(
+                    "Caller needs at most 64 permission names",
+                ));
+            }
+            let names: Vec<String> = names.as_any().extract()?;
+            if names.iter().any(|name| !valid_permission(name)) {
+                return Err(PyValueError::new_err("Check the caller's permission names"));
+            }
+            permissions.push(names);
+        }
+        let auth = Arc::new(FixedAuth {
+            tokens: StaticTokens::new(&known),
+            permissions,
+        });
+        // The name of each tenant number, for pages.
+        let mut names: Vec<_> = numbers
+            .iter()
+            .map(|(name, n)| (*n, name.as_str()))
+            .collect();
+        names.sort_unstable();
+        let names: Arc<[Box<str>]> = names.into_iter().map(|(_, name)| name.into()).collect();
+        let per_tenant = TenantLimits {
+            inflight: limits.tenant_inflight,
+            rate: limits.tenant_rate.map(|rate| (rate, limits.tenant_burst)),
+        };
+        let tenants = Arc::new(if oidc.is_some() {
+            Tenants::dynamic(per_tenant)
+        } else {
+            Tenants::new(numbers.len(), per_tenant)
+        });
+        let mut gates = HashMap::new();
+        let max_wait = Duration::try_from_secs_f64(limits.max_wait)
+            .map_err(|_| PyValueError::new_err("Limits.max_wait must be 0 or more"))?;
+        let mut routes = Vec::new();
+        let mut handlers = Vec::new();
+        for (index, mut spec) in operations.into_iter().enumerate() {
+            let method = http::Method::from_bytes(spec.method.as_bytes())
+                .map_err(|e| PyValueError::new_err(e.to_string()))?;
+            let (path_params, mut path_args) = build(spec.path_params)?;
+            let (query_params, mut query_args) = build(spec.query_params)?;
+            let (body_type, mut body) = match &spec.body {
+                Some(shape) => compile(shape).map(|(ty, builder)| (Some(ty), Some(builder)))?,
+                None => (None, None),
+            };
+            let route = match spec.page.take() {
+                None => Route::new(method, &spec.path, operation(inbox.clone(), index)),
+                Some(plan) => {
+                    let found = database.as_deref();
+                    let run = page::operation(plan, found, names.clone(), inbox.clone(), index)?;
+                    Route::new(method, &spec.path, run)
+                }
+            };
+            let mut route = route
+                .path_params(path_params)
+                .query(QuerySchema::new(query_params))
+                .json_body(body_type)
+                .essential(spec.essential)
+                .keyed(spec.keyed)
+                .tenants(tenants.clone());
+            if let Some((unit, max)) = spec.gate {
+                route = route.gate(gates.entry(unit).or_insert_with(|| Gate::new(max)).clone());
+            }
+            if !spec.public {
+                route = match &oidc {
+                    Some(verifier) => route.identity_bearer(verifier.clone()),
+                    None => route.bearer(auth.clone()),
+                };
+            }
+            if let Some(permission) = spec.allow {
+                route = route.allow(&permission);
+            }
+            routes.push(route);
+            let args = spec
+                .sources
+                .into_iter()
+                .map(|(kind, at)| {
+                    let source = match kind.as_str() {
+                        "caller" => Some(Source::Caller),
+                        "path" => path_args[at].take().map(|arg| Source::Path(at, arg)),
+                        "query" => query_args[at].take().map(|arg| Source::Query(at, arg)),
+                        "body" => body.take().map(Source::Body),
+                        _ => None,
+                    };
+                    source.ok_or_else(|| {
+                        PyValueError::new_err(format!("{}: bad argument source {kind}", spec.name))
+                    })
+                })
+                .collect::<PyResult<_>>()?;
+            handlers.push(Handler {
+                name: spec.name,
+                call: spec.call,
+                args,
+                is_async: spec.is_async,
+                streams: spec.streams,
+                fresh: spec.fresh,
+            });
+        }
+        let app = App::new(routes).map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let app = match pulse {
+            Some(pulse) => app.with_pulse(pulse.0.clone()),
+            None => app,
+        };
+        Ok(Self {
+            owner: thread::current().id(),
+            inbox: Mutex::new(Some(inbox)),
+            handlers,
+            callers: tokens.into_iter().map(|(_, caller)| caller).collect(),
+            caller_type,
+            public_error,
+            on_error,
+            on_stopped: Mutex::new(Some(on_stopped)),
+            trace_context,
+            max_wait,
+            encoder: Arc::default(),
+            waiting: Mutex::default(),
+            ready: Mutex::new(Some((app, limits.build()?))),
+            event_loop: Mutex::default(),
+            net: Mutex::default(),
+            final_stats: OnceLock::new(),
+        })
+    }
+
+    /// Opens the port and returns its number. `event_loop` runs the handlers.
+    fn start(
+        &self,
+        py: Python<'_>,
+        event_loop: Py<PyAny>,
+        addr: &str,
+        cert: PathBuf,
+        key: PathBuf,
+        seat: Option<(RawFd, usize, usize)>,
+    ) -> PyResult<u16> {
+        self.check_owner()?;
+        let listen = match seat {
+            None => Listen::On(parse(addr)?),
+            Some((fd, index, count)) => {
+                let seat = Seat::new(index, count)
+                    .ok_or_else(|| PyValueError::new_err("there is no such seat"))?;
+                // SAFETY: `own_seat` received this descriptor from the
+                // supervisor for this call alone. Nothing else closes it.
+                let socket = unsafe { UdpSocket::from_raw_fd(fd) };
+                Listen::Shared(socket, seat)
+            }
+        };
+        let tls = Tls::from_pem_files(&cert, &key)?;
+        let options = PyDict::new(py);
+        options.set_item("loop", &event_loop)?;
+        options.set_item("eager_start", true)?;
+        let event_loop = Loop {
+            task_type: py.import("asyncio")?.getattr("Task")?.unbind(),
+            task_options: options.unbind(),
+            event_loop,
+            copy_context: py.import("contextvars")?.getattr("copy_context")?.unbind(),
+        };
+        let (app, limits) = self
+            .ready
+            .lock()
+            .unwrap()
+            .take()
+            .ok_or_else(|| PyRuntimeError::new_err("this server was already started"))?;
+        let http3 = Http3 {
+            listen,
+            tls,
+            limits,
+        };
+        let (stop, stops) = unbounded_channel();
+        let (started, start_result) = mpsc::channel();
+        let inbox = self.inbox.lock().unwrap().clone().ok_or_else(not_started)?;
+        let thread = std::thread::Builder::new()
+            .name("vector2-net".into())
+            .spawn(move || net_thread(http3, app, stops, started, &inbox))?;
+        let result = py.detach(move || start_result.recv());
+        let (port, stats) =
+            result.map_err(|_| PyRuntimeError::new_err("the network thread died"))??;
+        *self.event_loop.lock().unwrap() = Some(Arc::new(event_loop));
+        *self.net.lock().unwrap() = Some(Net {
+            thread,
+            stop,
+            stats,
+        });
+        Ok(port)
+    }
+
+    /// File descriptor that becomes readable when `drain` has work.
+    fn fileno(&self) -> PyResult<i32> {
+        self.check_owner()?;
+        Ok(self
+            .inbox
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map_or(-1, |inbox| inbox.fd()))
+    }
+
+    /// Requests currently queued for Python.
+    fn queue_depth(&self) -> PyResult<usize> {
+        self.check_owner()?;
+        Ok(self
+            .inbox
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map_or(0, |inbox| inbox.queue_depth()))
+    }
+
+    /// Runs what has arrived. Called by the asyncio loop.
+    fn drain(slf: &Bound<'_, Self>) -> PyResult<()> {
+        let this = slf.borrow();
+        this.check_owner()?;
+        let mut result = Ok(());
+        let messages = this
+            .inbox
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|inbox| inbox.take(BATCH));
+        for message in messages.into_iter().flatten() {
+            let outcome = match message {
+                Message::Call(job) => Self::begin(slf, &this, job),
+                Message::Cancel(id) => this.cancel(slf.py(), id),
+                Message::Room(id) => this.has_room(slf.py(), id),
+                Message::Stopped(cut_off) => this.stopped(slf.py(), cut_off),
+                Message::Failed(handler, reason) => this.failed(slf.py(), handler, reason),
+            };
+            // Finish the batch first: every message here is one request.
+            result = result.and(outcome);
+        }
+        result
+    }
+
+    /// First call drains, second call cuts off what is left.
+    fn stop(&self) -> PyResult<()> {
+        self.check_owner()?;
+        if let Some(net) = &*self.net.lock().unwrap() {
+            let _ = net.stop.send(());
+        }
+        Ok(())
+    }
+
+    /// Releases loop references and joins the network on the owning thread.
+    fn close(&self, py: Python<'_>) -> PyResult<Option<usize>> {
+        self.check_owner()?;
+        let net = self.net.lock().unwrap().take();
+        let cut_off = net.and_then(|net| {
+            let (cut_off, stats) = py.detach(|| net.close());
+            let _ = self.final_stats.set(stats);
+            cut_off
+        });
+        let inbox = self.inbox.lock().unwrap().take();
+        let ready = self.ready.lock().unwrap().take();
+        // Drop Python references outside the locks since finalizers may run.
+        let waiting = std::mem::take(&mut *self.waiting.lock().unwrap());
+        let event_loop = self.event_loop.lock().unwrap().take();
+        let on_stopped = self.on_stopped.lock().unwrap().take();
+        drop((inbox, ready, waiting, event_loop, on_stopped));
+        Ok(cut_off)
+    }
+
+    /// Tasks that have not finished yet.
+    fn tasks(&self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
+        self.check_owner()?;
+        let waiting = self.waiting.lock().unwrap();
+        Ok(waiting.values().map(|w| w.task.clone_ref(py)).collect())
+    }
+
+    /// `(in_flight, served, shed, cancelled, refused_connections)`
+    fn stats(&self) -> PyResult<Option<StatsTuple>> {
+        self.check_owner()?;
+        let stats = self
+            .final_stats
+            .get()
+            .copied()
+            .or_else(|| self.net.lock().unwrap().as_ref().map(|net| (net.stats)()));
+        Ok(stats.map(|s| {
+            (
+                s.in_flight,
+                s.served,
+                s.shed,
+                s.cancelled,
+                s.refused_connections,
+            )
+        }))
+    }
+}
+
+impl Server {
+    fn check_owner(&self) -> PyResult<()> {
+        if self.owner == thread::current().id() {
+            Ok(())
+        } else {
+            Err(PyRuntimeError::new_err(
+                "the server must run on its owning thread",
+            ))
+        }
+    }
+
+    fn event_loop(&self) -> PyResult<Arc<Loop>> {
+        self.event_loop
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(not_started)
+    }
+
+    fn caller<'py>(&self, py: Python<'py>, input: &Input) -> PyResult<Option<Bound<'py, PyAny>>> {
+        if let Some(identity) = &input.identity {
+            let caller_type = self
+                .caller_type
+                .as_ref()
+                .expect("OIDC needs the Caller class");
+            return caller_type
+                .bind(py)
+                .call1((
+                    identity.tenant.as_str(),
+                    identity.user_id.as_str(),
+                    PyTuple::new(py, &identity.permissions)?,
+                ))
+                .map(Some);
+        }
+        Ok(input
+            .caller
+            .and_then(|at| self.callers.get(at))
+            .map(|caller| caller.bind(py).clone()))
+    }
+
+    fn begin(slf: &Bound<'_, Self>, this: &Self, job: Job) -> PyResult<()> {
+        let py = slf.py();
+        if job.reply.is_closed() {
+            return Ok(());
+        }
+        if !job.essential && job.since.elapsed() > this.max_wait {
+            // Under overload it is better to answer some requests in time than
+            // all of them too late.
+            let _ = job.reply.send(Answer::Full(Error::Busy.into()));
+            return Ok(());
+        }
+        let handler = &this.handlers[job.handler];
+        let (id, at) = (job.id, job.handler);
+        let trace = job.trace;
+        let output = if handler.streams {
+            let event_loop = this.event_loop()?;
+            let event_loop = event_loop.event_loop.clone_ref(py);
+            let sink = Sink::new(
+                this.encoder.clone(),
+                event_loop,
+                job.events,
+                job.reply,
+                trace.clone(),
+            );
+            Output::Stream(Py::new(py, sink)?)
+        } else {
+            Output::Once(job.reply)
+        };
+        let input = Input {
+            caller: job.caller,
+            identity: job.identity,
+            path: job.path,
+            args: job.args,
+            data: job.data,
+            sink: output.clone_sink(py),
+            key: job.key,
+        };
+        let started = this.with_trace(py, trace.as_ref(), || {
+            if handler.fresh {
+                let again = Again {
+                    server: slf.clone().unbind(),
+                    handler: at,
+                    input,
+                    trace: trace.clone(),
+                };
+                let again = Bound::new(py, again)?.into_any();
+                this.launch(py, handler, vec![again])
+            } else {
+                this.call(py, handler, &input, trace.as_ref())
+            }
+        });
+        match started {
+            Err(e) => this.end(py, handler, Err(e), output, trace.as_ref()),
+            Ok(Started::Value(value)) => this.end(py, handler, Ok(value), output, trace.as_ref()),
+            Ok(Started::Task(task)) => {
+                this.waiting.lock().unwrap().insert(
+                    id,
+                    Waiting {
+                        task: task.clone().unbind(),
+                        handler: at,
+                        output,
+                        trace,
+                    },
+                );
+                let done = Done {
+                    server: slf.clone().unbind(),
+                    id,
+                };
+                task.call_method1(intern!(py, "add_done_callback"), (done,))?;
+                Ok(())
+            }
+        }
+    }
+
+    fn with_trace<'py>(
+        &self,
+        py: Python<'py>,
+        trace: Option<&Trace>,
+        invoke: impl FnOnce() -> PyResult<Started<'py>>,
+    ) -> PyResult<Started<'py>> {
+        let (Some(trace), Some(context)) = (trace, self.trace_context.as_ref()) else {
+            return invoke();
+        };
+        let context = context.bind(py);
+        let value = Bound::new(py, trace.clone())?;
+        let token = context.call_method1(intern!(py, "set"), (value,))?;
+        let result = invoke();
+        context.call_method1(intern!(py, "reset"), (token,))?;
+        result
+    }
+
+    /// Runs the handler until it returns or has to wait.
+    fn call<'py>(
+        &self,
+        py: Python<'py>,
+        handler: &Handler,
+        job: &Input,
+        trace: Option<&Trace>,
+    ) -> PyResult<Started<'py>> {
+        let args = self.args(py, handler, job, trace)?;
+        self.launch(py, handler, args)
+    }
+
+    /// The arguments of a call, made from the request.
+    fn args<'py>(
+        &self,
+        py: Python<'py>,
+        handler: &Handler,
+        job: &Input,
+        trace: Option<&Trace>,
+    ) -> PyResult<Vec<Bound<'py, PyAny>>> {
+        let _span = trace.map(|trace| trace.step(SpanKind::Validation));
+        handler
+            .args
+            .iter()
+            .map(|source| match source {
+                Source::Caller => self
+                    .caller(py, job)?
+                    .ok_or_else(|| PyRuntimeError::new_err("this route has no caller")),
+                Source::Path(at, arg) => arg.build(py, &job.path[*at]),
+                Source::Query(at, arg) => arg.build(py, &job.args[*at]),
+                Source::Body(builder) => match &job.data {
+                    Some(data) => builder.data(py, data),
+                    None => Err(PyRuntimeError::new_err("this route has no body")),
+                },
+            })
+            .chain(
+                job.sink
+                    .iter()
+                    .map(|sink| Ok(sink.bind(py).as_any().clone())),
+            )
+            .collect()
+    }
+
+    fn launch<'py>(
+        &self,
+        py: Python<'py>,
+        handler: &Handler,
+        args: Vec<Bound<'py, PyAny>>,
+    ) -> PyResult<Started<'py>> {
+        let event_loop = self.event_loop()?;
+        let function = handler.call.bind(py);
+        if !handler.is_async {
+            // A context of its own, as a Task has. Without it a context
+            // variable set here would be visible to later requests.
+            let context = event_loop.copy_context.bind(py).call0()?;
+            let args = std::iter::once(function.clone()).chain(args);
+            let args = PyTuple::new(py, args.collect::<Vec<_>>())?;
+            return context
+                .call_method1(intern!(py, "run"), args)
+                .map(Started::Value);
+        }
+        let value = function.call1(PyTuple::new(py, args)?)?;
+        // A real asyncio Task, so every asyncio library works. An eager start
+        // runs it at once. One that never waits never touches the loop.
+        let task = event_loop
+            .task_type
+            .bind(py)
+            .call((value,), Some(event_loop.task_options.bind(py)))?;
+        if task.call_method0(intern!(py, "done"))?.is_truthy()? {
+            return task.call_method0(intern!(py, "result")).map(Started::Value);
+        }
+        Ok(Started::Task(task))
+    }
+
+    /// A task that had to wait has ended.
+    fn finished(&self, py: Python<'_>, id: u64, task: &Bound<'_, PyAny>) -> PyResult<()> {
+        let Some(waiting) = self.waiting.lock().unwrap().remove(&id) else {
+            return Ok(());
+        };
+        let handler = &self.handlers[waiting.handler];
+        let result = task.call_method0(intern!(py, "result"));
+        self.end(py, handler, result, waiting.output, waiting.trace.as_ref())
+    }
+
+    fn end(
+        &self,
+        py: Python<'_>,
+        handler: &Handler,
+        result: PyResult<Bound<'_, PyAny>>,
+        output: Output,
+        trace: Option<&Trace>,
+    ) -> PyResult<()> {
+        match (result, output) {
+            (Ok(value), Output::Once(reply)) => self.succeed(py, handler, &value, reply, trace),
+            (Err(e), Output::Once(reply)) => self.fail(py, handler, e, reply),
+            (Ok(_), Output::Stream(sink)) => {
+                sink.borrow(py).finish();
+                Ok(())
+            }
+            (Err(e), Output::Stream(sink)) => {
+                let sink = sink.borrow(py);
+                // Before the first item a failure is an ordinary answer.
+                if let Some(reply) = sink.unopened() {
+                    return self.fail(py, handler, e, reply);
+                }
+                sink.break_off();
+                if e.is_instance(py, &cancelled_error(py)?) {
+                    return Ok(());
+                }
+                self.report(py, handler, e)
+            }
+        }
+    }
+
+    fn succeed(
+        &self,
+        py: Python<'_>,
+        handler: &Handler,
+        value: &Bound<'_, PyAny>,
+        reply: oneshot::Sender<Answer>,
+        trace: Option<&Trace>,
+    ) -> PyResult<()> {
+        let result = {
+            let _span = trace.map(|trace| trace.step(SpanKind::Serialization));
+            self.encoder.encode(value)
+        };
+        match result {
+            Ok(body) => {
+                // Fails when the client has left in the meantime.
+                let _ = reply.send(Answer::Full(Response::json(body)));
+                Ok(())
+            }
+            Err(e) => self.fail(py, handler, e, reply),
+        }
+    }
+
+    fn fail(
+        &self,
+        py: Python<'_>,
+        handler: &Handler,
+        error: PyErr,
+        reply: oneshot::Sender<Answer>,
+    ) -> PyResult<()> {
+        if reply.is_closed() && error.is_instance(py, &cancelled_error(py)?) {
+            // The client left, so the cancelled task is the expected end.
+            return Ok(());
+        }
+        if error.is_instance(py, self.public_error.bind(py)) {
+            let value = error.value(py);
+            let status: u16 = value.getattr(intern!(py, "status"))?.extract()?;
+            let code: String = value.getattr(intern!(py, "code"))?.extract()?;
+            let status =
+                StatusCode::from_u16(status).map_err(|e| PyValueError::new_err(e.to_string()))?;
+            let message = value.str()?;
+            let response = error_response(status, &code, &message.to_string_lossy(), &[]);
+            let _ = reply.send(Answer::Full(response));
+            return Ok(());
+        }
+        let _ = reply.send(Answer::Full(Error::Internal.into()));
+        self.report(py, handler, error)
+    }
+
+    /// Something for the log, not for the client.
+    fn report(&self, py: Python<'_>, handler: &Handler, error: PyErr) -> PyResult<()> {
+        if error.is_instance_of::<PyKeyboardInterrupt>(py)
+            || error.is_instance_of::<PySystemExit>(py)
+        {
+            return Err(error);
+        }
+        self.on_error
+            .call1(py, (handler.name.as_str(), error.into_value(py)))?;
+        Ok(())
+    }
+
+    fn cancel(&self, py: Python<'_>, id: u64) -> PyResult<()> {
+        // Not borrowed during the call, because it can run Python code.
+        let task = self
+            .waiting
+            .lock()
+            .unwrap()
+            .get(&id)
+            .map(|waiting| waiting.task.clone_ref(py));
+        if let Some(task) = task {
+            task.call_method0(py, intern!(py, "cancel"))?;
+        }
+        Ok(())
+    }
+
+    fn has_room(&self, py: Python<'_>, id: u64) -> PyResult<()> {
+        let waiting = self.waiting.lock().unwrap();
+        let sink = waiting.get(&id).and_then(|w| w.output.clone_sink(py));
+        drop(waiting);
+        sink.map_or(Ok(()), |sink| sink.borrow(py).has_room(py))
+    }
+
+    /// Something in the engine went wrong, and the client got a 500 or 503.
+    fn failed(&self, py: Python<'_>, handler: usize, reason: String) -> PyResult<()> {
+        let error = PyRuntimeError::new_err(reason);
+        self.on_error.call1(
+            py,
+            (self.handlers[handler].name.as_str(), error.into_value(py)),
+        )?;
+        Ok(())
+    }
+
+    fn stopped(&self, py: Python<'_>, cut_off: usize) -> PyResult<()> {
+        let on_stopped = self.on_stopped.lock().unwrap().take();
+        if let Some(on_stopped) = on_stopped {
+            on_stopped.call1(py, (cut_off,))?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        // Closing the channel stops the network thread. It never needs the
+        // GIL, so waiting for it here cannot deadlock.
+        if let Some(net) = self.net.get_mut().unwrap().take() {
+            net.close();
+        }
+    }
+}
+
+/// The arguments of one call.
+struct Input {
+    caller: Option<usize>,
+    identity: Option<Box<Identity>>,
+    path: Vec<Value>,
+    args: Vec<Value>,
+    data: Option<Data>,
+    sink: Option<Py<Sink>>,
+    /// The idempotency key and the digest of the request.
+    key: Option<(Box<str>, Box<str>)>,
+}
+
+/// Makes the arguments of one request again, as the client sent them, for a
+/// handler that may run more than once, such as a command that is retried.
+#[pyclass(module = "vector2._native")]
+struct Again {
+    server: Py<Server>,
+    handler: usize,
+    input: Input,
+    trace: Option<Trace>,
+}
+
+#[pymethods]
+impl Again {
+    fn __call__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        let server = self.server.borrow(py);
+        server.check_owner()?;
+        let args = server.args(
+            py,
+            &server.handlers[self.handler],
+            &self.input,
+            self.trace.as_ref(),
+        )?;
+        PyTuple::new(py, args)
+    }
+
+    /// The `Caller` of the request, or None on a public route.
+    #[getter]
+    fn caller<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
+        let server = self.server.borrow(py);
+        server.check_owner()?;
+        server.caller(py, &self.input)
+    }
+
+    /// `(key, digest)` when the client sent an `Idempotency-Key`.
+    #[getter]
+    fn key(&self) -> Option<(&str, &str)> {
+        self.input
+            .key
+            .as_ref()
+            .map(|(key, digest)| (&**key, &**digest))
+    }
+}
+
+fn not_started() -> PyErr {
+    PyRuntimeError::new_err("the server has not started")
+}
+
+enum Started<'py> {
+    Value(Bound<'py, PyAny>),
+    Task(Bound<'py, PyAny>),
+}
+
+/// Done callback of a waiting task.
+#[pyclass]
+struct Done {
+    server: Py<Server>,
+    id: u64,
+}
+
+#[pymethods]
+impl Done {
+    fn __call__(&self, task: &Bound<'_, PyAny>) -> PyResult<()> {
+        let py = task.py();
+        let server = self.server.borrow(py);
+        server.check_owner()?;
+        server.finished(py, self.id, task)
+    }
+}
+
+/// The parameters for the engine, and how to build each argument.
+type Compiled = (Vec<Param>, Vec<Option<Argument>>);
+
+fn build(params: Vec<ParameterSpec<'_>>) -> PyResult<Compiled> {
+    let built = params.into_iter().map(ParameterSpec::build);
+    let built = built.collect::<PyResult<Vec<_>>>()?;
+    Ok(built.into_iter().map(|(p, arg)| (p, Some(arg))).unzip())
+}
+
+type StatsReader = Arc<dyn Fn() -> Stats + Send + Sync>;
+type StatsTuple = (usize, u64, u64, u64, u64);
+
+fn parse(addr: &str) -> PyResult<SocketAddr> {
+    addr.parse()
+        .map_err(|_| PyValueError::new_err(format!("{addr} is not an IP address and port")))
+}
+
+/// Opens one socket per worker on the same port. The caller owns them.
+#[pyfunction]
+pub(crate) fn open_group(addr: &str, count: usize) -> PyResult<Vec<RawFd>> {
+    let sockets = v2_transport::open_group(parse(addr)?, count)?;
+    Ok(sockets.into_iter().map(IntoRawFd::into_raw_fd).collect())
+}
+
+/// This process gets SIGTERM when its parent ends, however that happens.
+#[pyfunction]
+pub(crate) fn end_with_parent() -> PyResult<()> {
+    set_parent_process_death_signal(Some(Signal::TERM)).map_err(|e| std::io::Error::from(e).into())
+}
+
+fn net_thread(
+    http3: Http3,
+    app: App,
+    mut stops: UnboundedReceiver<()>,
+    started: mpsc::Sender<std::io::Result<(u16, StatsReader)>>,
+    inbox: &Inbox,
+) -> Option<usize> {
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(e) => {
+            let _ = started.send(Err(e));
+            return None;
+        }
+    };
+    let cut_off = runtime.block_on(async {
+        let mut running: Running = match http3.serve(Arc::new(app)) {
+            Ok(running) => running,
+            Err(e) => {
+                let _ = started.send(Err(e));
+                return None;
+            }
+        };
+        let _ = started.send(Ok((running.addr().port(), running.stats_reader())));
+        let mut open = true;
+        loop {
+            tokio::select! {
+                report = running.finished() => {
+                    return Some(report.map_or(0, |report| report.cut_off));
+                }
+                stop = stops.recv(), if open => {
+                    open = stop.is_some();
+                    running.stop();
+                }
+            }
+        }
+    });
+    // Dropping the runtime drops every request that is left, which queues
+    // its cancel message before the final one.
+    drop(runtime);
+    if let Some(cut_off) = cut_off {
+        inbox.push(Message::Stopped(cut_off));
+    }
+    cut_off
+}
+
+fn cancelled_error(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
+    py.import(intern!(py, "asyncio"))?
+        .getattr(intern!(py, "CancelledError"))
+}

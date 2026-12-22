@@ -1,0 +1,157 @@
+//! Every error the engine itself can answer with, and the one JSON shape all
+//! errors share:
+//!
+//! `{"error":{"code":"E_NOT_FOUND","message":"..."}}`
+//!
+//! A request that does not fit also has `fields`, a list of
+//! `{"in":"body","field":"items[2].price","message":"must be at least 1"}`.
+
+use std::time::Duration;
+
+use http::StatusCode;
+use http::header::{CONTENT_TYPE, RETRY_AFTER, WWW_AUTHENTICATE};
+use http::{HeaderName, HeaderValue};
+
+use crate::app::Response;
+use crate::json;
+use crate::schema::Problem;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Error {
+    /// The request does not fit, but no field can be named.
+    BadRequest,
+    UnknownCaller,
+    Forbidden,
+    NotFound,
+    WrongMethod,
+    /// The request did not arrive in time.
+    SlowRequest,
+    BodyTooLarge,
+    NotJson,
+    Internal,
+    /// The tenant sends too much. See `too_many`.
+    TooMany,
+    Busy,
+    Deadline,
+    /// All database connections were in use for too long.
+    PoolTimeout,
+    DatabaseDown,
+}
+
+impl Error {
+    /// Status, code and message. The only table of its kind.
+    fn parts(self) -> (StatusCode, &'static str, &'static str) {
+        use StatusCode as S;
+        match self {
+            Self::BadRequest => (S::BAD_REQUEST, "E_VALIDATION", "the request is not valid"),
+            Self::UnknownCaller => (
+                S::UNAUTHORIZED,
+                "E_UNAUTHORIZED",
+                "send one valid bearer token",
+            ),
+            Self::Forbidden => (
+                S::FORBIDDEN,
+                "E_FORBIDDEN",
+                "request the permission required for this operation",
+            ),
+            Self::NotFound => (S::NOT_FOUND, "E_NOT_FOUND", "nothing is served here"),
+            Self::WrongMethod => (
+                S::METHOD_NOT_ALLOWED,
+                "E_METHOD",
+                "this path does not support the method",
+            ),
+            Self::SlowRequest => (
+                S::REQUEST_TIMEOUT,
+                "E_TIMEOUT",
+                "the request took too long to arrive",
+            ),
+            Self::BodyTooLarge => (S::PAYLOAD_TOO_LARGE, "E_TOO_LARGE", "the body is too large"),
+            Self::NotJson => (
+                S::UNSUPPORTED_MEDIA_TYPE,
+                "E_MEDIA_TYPE",
+                "send the body as content-type application/json",
+            ),
+            Self::Internal => (S::INTERNAL_SERVER_ERROR, "E_INTERNAL", "internal error"),
+            Self::TooMany => (
+                S::TOO_MANY_REQUESTS,
+                "E_RATE_LIMIT",
+                "too many requests, try again later",
+            ),
+            Self::Busy => (
+                S::SERVICE_UNAVAILABLE,
+                "E_OVERLOAD",
+                "the server is busy, try again",
+            ),
+            Self::Deadline => (S::GATEWAY_TIMEOUT, "E_DEADLINE", "the answer took too long"),
+            Self::PoolTimeout => (
+                S::SERVICE_UNAVAILABLE,
+                "E_POOL_TIMEOUT",
+                "the database is busy, try again",
+            ),
+            Self::DatabaseDown => (
+                S::SERVICE_UNAVAILABLE,
+                "E_DATABASE_DOWN",
+                "the database cannot be reached, try again",
+            ),
+        }
+    }
+}
+
+impl From<Error> for Response {
+    fn from(error: Error) -> Self {
+        let (status, code, message) = error.parts();
+        let response = error_response(status, code, message, &[]);
+        let extra: Option<(HeaderName, &str)> = match error {
+            Error::UnknownCaller => Some((WWW_AUTHENTICATE, "Bearer")),
+            Error::Busy | Error::PoolTimeout | Error::DatabaseDown => Some((RETRY_AFTER, "1")),
+            _ => None,
+        };
+        match extra {
+            Some((name, value)) => response.header(name, HeaderValue::from_static(value)),
+            None => response,
+        }
+    }
+}
+
+/// The answer to a tenant that has to wait.
+pub fn too_many(wait: Duration) -> Response {
+    // Whole seconds, rounded up, so that the next try has a chance.
+    let seconds = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
+    Response::from(Error::TooMany).header(RETRY_AFTER, seconds.max(1).into())
+}
+
+/// The answer to a request that does not fit.
+pub fn invalid(problems: &[Problem]) -> Response {
+    let (status, code, message) = Error::BadRequest.parts();
+    error_response(status, code, message, problems)
+}
+
+/// An error that the application raised.
+pub fn error_response(
+    status: StatusCode,
+    code: &str,
+    message: &str,
+    problems: &[Problem],
+) -> Response {
+    let mut out = b"{\"error\":{\"code\":".to_vec();
+    json::write_str(&mut out, code);
+    out.extend_from_slice(b",\"message\":");
+    json::write_str(&mut out, message);
+    for (i, problem) in problems.iter().enumerate() {
+        out.extend_from_slice(if i == 0 { b",\"fields\":[" } else { b"," });
+        out.extend_from_slice(b"{\"in\":");
+        json::write_str(&mut out, problem.place.name());
+        out.extend_from_slice(b",\"field\":");
+        json::write_str(&mut out, &problem.field);
+        out.extend_from_slice(b",\"message\":");
+        json::write_str(&mut out, &problem.message);
+        out.push(b'}');
+    }
+    if !problems.is_empty() {
+        out.push(b']');
+    }
+    out.extend_from_slice(b"}}");
+    Response::empty(status)
+        .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
+        .body(out)
+}

@@ -1,0 +1,4 @@
+# Sources build on Linux, so keep LF line endings on every system
+* text=auto eol=lf
+# Owner's original notes: keep every byte unchanged
+.vector2docs/reference/VECTOR-IDEAS-ORIGINAL.txt -text

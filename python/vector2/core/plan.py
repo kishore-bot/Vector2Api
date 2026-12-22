@@ -1,0 +1,315 @@
+"""Compiles units into routes once, at startup. Every mistake in the wiring is
+reported here, with the place and the fix."""
+
+import inspect
+import re
+import typing
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from typing import Any
+
+from vector2.core.contract import _event_context
+from vector2.core.errors import StartupError
+from vector2.core.graph import CALLER, Graph, Node
+from vector2.data import batch
+from vector2.data.db import Db
+from vector2.data.model import Model
+from vector2.data.page import PagePlan, filter_shape, pages_of, plan_page
+from vector2.data.select import Select
+from vector2.runtime.stream import streaming
+from vector2.data.tx import transactional
+from vector2.core.types import Shape, accepts, hints, shape_of, type_name
+from vector2.core.unit import (
+    OPERATION_MARK,
+    UNIT_LIMIT,
+    UNIT_PATH,
+    Caller,
+    Inject,
+    OperationMark,
+    kebab,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Parameter:
+    """Read by the Rust side."""
+
+    name: str
+    shape: Shape
+    optional: bool
+    default: Any
+
+
+@dataclass(frozen=True, slots=True)
+class Operation:
+    """Read by the Rust side."""
+
+    name: str
+    method: str
+    path: str
+    public: bool
+    call: Callable
+    is_async: bool
+    streams: bool
+    essential: bool
+    # Number of the unit, and how many requests it takes at once.
+    gate: tuple[int, int] | None
+    path_params: list[Parameter]
+    query_params: list[Parameter]
+    body: Shape | None
+    sources: list[tuple[str, int]]
+    # Not read by Rust: what `Inject[...]` parameters get.
+    needs: dict[str, Node]
+    # A page that the engine serves without Python. Then `call` is None.
+    page: PagePlan | None = None
+    # `call` gets one `Again`, which makes the arguments, as often as needed.
+    fresh: bool = False
+    # Reads an `Idempotency-Key`.
+    keyed: bool = False
+    allow: str | None = None
+
+
+def compile_units(graph: Graph) -> list[Operation]:
+    operations = []
+    taken: dict[tuple[str, str], str] = {}
+    for cls in graph.units:
+        found = [(name, _operation, mark) for name, mark in _marked(cls)]
+        found += [(name, _page, select) for name, select in pages_of(cls)]
+        for name, make, mark in found:
+            operation = make(graph, cls, name, mark)
+            # `{id}` and `{name}` match the same requests.
+            place = (operation.method, re.sub(r"\{[^}]*\}", "{}", operation.path))
+            if other := taken.get(place):
+                raise StartupError(
+                    f"{operation.name} and {other} both serve {operation.method} {operation.path}. "
+                    "Give one of them another path."
+                )
+            taken[place] = operation.name
+            operations.append(operation)
+    return operations
+
+
+def _marked(cls: type) -> list[tuple[str, OperationMark]]:
+    marks = []
+    for name in dir(cls):
+        member = inspect.getattr_static(cls, name)
+        mark = getattr(getattr(member, "__func__", member), OPERATION_MARK, None)
+        if mark is not None:
+            marks.append((name, mark))
+    return marks
+
+
+def _page(graph: Graph, cls: type, name: str, select: Select[Any]) -> Operation:
+    where = f"{cls.__name__}.{name}"
+    mark = select.route
+    path = _join(getattr(cls, UNIT_PATH), f"/{kebab(name)}" if mark.path is None else mark.path, where)
+    if "{" in path:
+        raise StartupError(f"{where}: a page has no {{...}} in its path. Use .filter(...) instead")
+    plan = plan_page(select, where, mark.public)
+    limit = Shape("int", min=1, max=select.largest)
+    cursor = Shape("str", min=1, max=1024)
+    query_params = [
+        Parameter("limit", limit, True, select.size),
+        Parameter("cursor", cursor, True, None),
+        *(Parameter(c.name, filter_shape(select, c.name), True, None) for c in select.filters),
+    ]
+    limit_of_unit = vars(cls).get(UNIT_LIMIT)
+    return Operation(
+        name=where,
+        method="GET",
+        path=path,
+        public=mark.public,
+        allow=mark.allow,
+        call=None,  # type: ignore[arg-type]
+        is_async=False,
+        streams=False,
+        essential=mark.essential,
+        gate=None if limit_of_unit is None else (list(graph.units).index(cls), limit_of_unit),
+        path_params=[],
+        query_params=query_params,
+        body=None,
+        sources=[],
+        needs={},
+        page=plan,
+    )
+
+
+# Handlers
+
+
+def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Operation:
+    function = inspect.getattr_static(cls, name)
+    where = f"{cls.__name__}.{name}"
+    if not inspect.isfunction(function):
+        raise StartupError(f"{where}: @query, @command or @contract must be the top decorator of a method")
+    if inspect.isgeneratorfunction(function):
+        raise StartupError(f"{where}: a handler cannot yield. Use @stream and async def.")
+    if inspect.isasyncgenfunction(function) and not mark.streams:
+        raise StartupError(f"{where}: a handler returns one value, it cannot yield. Use @stream.")
+    path = _join(getattr(cls, UNIT_PATH), mark.path, where)
+    placeholders = re.findall(r"\{([^}]*)\}", path)
+    found = hints(function, where)
+    path_params: dict[str, Parameter] = {}
+    query_params: list[Parameter] = []
+    body: Shape | None = None
+    sources: list[tuple[str, int]] = []
+    needs: dict[str, Node] = {}
+    # What the handler gets, in its own order: a source, or an injected node.
+    slots: list[int | Node] = []
+    for param in list(inspect.signature(function).parameters.values())[1:]:
+        here = f"{where}({param.name})"
+        if param.kind is not param.POSITIONAL_OR_KEYWORD:
+            raise StartupError(f"{here}: use plain parameters, without *, ** or /")
+        if param.name not in found:
+            raise StartupError(f"{here} needs a type, such as {param.name}: int")
+        hint = found[param.name]
+        if typing.get_origin(hint) is Inject:
+            (wanted,) = typing.get_args(hint)
+            if not isinstance(wanted, type):
+                raise StartupError(f"{here} must name a class, not {type_name(wanted)}")
+            needs[param.name] = graph.find(wanted, here, "request")
+            slots.append(needs[param.name])
+            continue
+        if provider := graph.provider_of(hint):
+            # Without this a client could send the value in the body.
+            raise StartupError(
+                f"{here} is a {type_name(hint)}, which {provider.name} provides. "
+                f"Write {param.name}: Inject[{type_name(hint)}]."
+            )
+        slots.append(len(sources))
+        if hint is Caller:
+            if mark.public:
+                raise StartupError(f"{here}: a public handler has no caller")
+            sources.append(("caller", 0))
+            continue
+        shape = shape_of(hint, here)
+        if shape.is_body and param.name not in placeholders:
+            _check_body(param, shape, body, mark, here)
+            body = shape
+            sources.append(("body", 0))
+            continue
+        parameter = _parameter(param, shape, here)
+        if param.name in placeholders:
+            if parameter.optional:
+                raise StartupError(f"{here} is part of the path and cannot have a default")
+            path_params[param.name] = parameter
+            sources.append(("path", placeholders.index(param.name)))
+        else:
+            sources.append(("query", len(query_params)))
+            query_params.append(parameter)
+    if len(set(placeholders)) != len(placeholders):
+        raise StartupError(f"{where}: {path} uses the same name twice")
+    for placeholder in placeholders:
+        if placeholder not in path_params:
+            raise StartupError(f"{where}: {path} has {{{placeholder}}}, but no such parameter")
+    call, is_async = getattr(graph.values[graph.units[cls]], name), inspect.iscoroutinefunction(function)
+    if mark.streams:
+        call, is_async = streaming(call, where), True
+    if needs:
+        caller_at = None
+        if _reaches_caller(needs.values()):
+            if mark.public:
+                raise StartupError(f"{where}: a public handler has no caller, but a provider needs it")
+            if ("caller", 0) not in sources:
+                sources.append(("caller", 0))
+            caller_at = sources.index(("caller", 0))
+        if mark.streams:
+            # Rust passes the sink after all other values.
+            slots.append(len(sources))
+        call, is_async = graph.bind(where, call, is_async, slots, caller_at)
+    fresh = mark.method != "GET" and is_async and not mark.streams
+    if mark.idempotent and not fresh:
+        raise StartupError(f"{where}: an idempotent command is an async def")
+    if mark.idempotent and mark.public:
+        # Without a caller all clients would share one space of keys.
+        raise StartupError(f"{where}: an idempotent command cannot be public")
+    events = graph.events
+    if is_async and events is not None:
+        call = _event_context(call, events, where, fresh)
+    if is_async and graph.cached_methods:
+        from vector2.core.caching import cache_context
+
+        call = cache_context(call, graph._method_cache)
+    if is_async and (events is not None or graph.cached_methods or _uses_db([graph.units[cls], *needs.values()])):
+        extra = not mark.public and ("caller", 0) not in sources
+        if extra:
+            sources.append(("caller", 0))
+        caller_at = None if mark.public else sources.index(("caller", 0))
+        call = batch.handler(call, where, caller_at, mark.public, extra, mark.replica, mark.streams)
+    if fresh:
+        keys = graph.keys_db if mark.idempotent else None
+        found = None if keys is None else (lambda: graph.values[keys])
+        call = transactional(call, where, mark.isolation, found)  # type: ignore[arg-type]
+    limit = vars(cls).get(UNIT_LIMIT)
+    return Operation(
+        name=where,
+        method=mark.method,
+        path=path,
+        public=mark.public,
+        allow=mark.allow,
+        call=call,
+        is_async=is_async,
+        streams=mark.streams,
+        essential=mark.essential,
+        gate=None if limit is None else (list(graph.units).index(cls), limit),
+        path_params=[path_params[p] for p in placeholders],
+        query_params=query_params,
+        body=body,
+        sources=sources,
+        needs=needs,
+        fresh=fresh,
+        keyed=mark.idempotent,
+    )
+
+
+def _uses_db(nodes):
+    return any(node.provides is Db or _uses_db(node.needs.values()) for node in nodes)
+
+
+def _reaches_caller(nodes: Iterable[Node]) -> bool:
+    return any(node is CALLER or _reaches_caller(node.needs.values()) for node in nodes)
+
+
+def _join(base: str, path: str, where: str) -> str:
+    for part in (base, path):
+        if not part.startswith("/"):
+            raise StartupError(f"{where}: path {part!r} must start with /")
+    return f"{base.rstrip('/')}/{path.strip('/')}".rstrip("/") or "/"
+
+
+def _check_body(
+    param: inspect.Parameter, shape: Shape, other: Shape | None, mark: OperationMark, here: str
+) -> None:
+    if model := _model_in(shape):
+        raise StartupError(
+            f"{here}: a request cannot be a {model.__name__}, because then a client could set every "
+            f"field of the table. Take a dataclass with the fields it may set, and use "
+            f"{model.__name__}.of(...)"
+        )
+    if mark.method == "GET":
+        raise StartupError(f"{here} comes from the request body, but a query has none. Use @command.")
+    if other is not None:
+        raise StartupError(f"{here}: there is only one body. Put both parts into one dataclass.")
+    if shape.nullable or param.default is not param.empty:
+        raise StartupError(f"{here} is the body. It is always required, so it needs no default.")
+
+
+def _model_in(shape: Shape) -> type[Model] | None:
+    if isinstance(shape.build, type) and issubclass(shape.build, Model):
+        return shape.build
+    inner = [shape.item] if shape.item else [field.shape for field in shape.fields]
+    return next(filter(None, map(_model_in, inner)), None)
+
+
+def _parameter(param: inspect.Parameter, shape: Shape, here: str) -> Parameter:
+    optional = param.default is not param.empty
+    default = param.default if optional else None
+    if shape.is_body:
+        raise StartupError(f"{here} is part of the path and must be a single value")
+    if shape.kind == "secret":
+        raise StartupError(f"{here} is a Secret. Addresses end up in logs, so take it in the body.")
+    if shape.nullable and not optional:
+        raise StartupError(f"{here} can be None only when it is left out. Add `= None`.")
+    if optional and not accepts(shape, default):
+        raise StartupError(f"{here}: the default {default!r} breaks the parameter's own rules")
+    return Parameter(param.name, shape, optional, default)

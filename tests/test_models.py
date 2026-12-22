@@ -1,0 +1,863 @@
+"""Models, queries and SQL by hand, against a real PostgreSQL server."""
+
+import asyncio
+import dataclasses
+import enum
+import json
+import time
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta, timezone
+from decimal import Decimal
+from typing import Annotated, Any, Literal
+from uuid import UUID
+
+import pytest
+
+from vector2 import (
+    App,
+    Caller,
+    Conflict,
+    DatabaseError,
+    Db,
+    DeadlineExceeded,
+    Index,
+    Inject,
+    Invalid,
+    MaxLen,
+    MinLen,
+    Model,
+    NotFound,
+    Range,
+    Ref,
+    Secret,
+    StartupError,
+    Unique,
+    command,
+    key,
+    now,
+    query,
+    scope,
+    unit,
+)
+from vector2.config.settings import Config
+from vector2.data.db import DatabaseDown, PoolTimeout, open_db
+from vector2.data.model import constraint, meta_of
+from vector2.data.schema import create_sql
+
+
+def connect(database, **changes):
+    return open_db(Config({"database": database | changes}).database)
+
+
+class Color(enum.Enum):
+    RED = "red"
+    BLUE = "it's blue"
+
+
+class Customer(Model):
+    id: int = key()
+    mail: Annotated[str, MaxLen(50), Unique()]
+    name: str | None = None
+
+
+class Order(Model, unique=[("customer_id", "product")], index=[("state", "created")]):
+    id: int = key()
+    customer_id: Annotated[int, Ref(Customer)]
+    product: Annotated[str, MinLen(1), MaxLen(20), Index()]
+    quantity: Annotated[int, Range(1, 1000)] = 1
+    state: Literal["open", "done"] = "open"
+    note: str | None = None
+    created: datetime = now()
+
+
+@dataclass(frozen=True)
+class Size:
+    width: int
+    unit: str = "mm"
+
+
+class Everything(Model, table="Everything"):
+    id: UUID = key()
+    flag: bool
+    number: int
+    ratio: float
+    text: str
+    day: date
+    moment: datetime
+    price: Decimal
+    color: Color
+    level: Literal[1, 2]
+    tags: list[str]
+    size: Size | None
+    sizes: list[Size]
+    maybe: int | None = None
+
+
+def everything(**changes: Any) -> Everything:
+    return Everything(
+        **{
+            "flag": True,
+            "number": -(2**63),
+            "ratio": 0.1,
+            "text": "நன்றி 'quoted' \\ \"x\"",
+            "day": date(2024, 2, 29),
+            "moment": datetime(2026, 12, 21, 1, 2, 3, 42, timezone(timedelta(hours=5, minutes=30))),
+            "price": Decimal("12.50"),
+            "color": Color.BLUE,
+            "level": 2,
+            "tags": ["a", 'b"c', "{d}"],
+            "size": Size(5),
+            "sizes": [Size(1), Size(2, "cm")],
+        }
+        | changes
+    )
+
+
+# Models
+
+
+def test_a_model_is_a_frozen_dataclass() -> None:
+    order = Order(customer_id=1, product="pen")
+    assert (order.id, order.quantity, order.state, order.created) == (None, 1, "open", None)
+    assert order == Order(customer_id=1, product="pen") and order != Order(customer_id=2, product="pen")
+    assert dataclasses.replace(order, quantity=5).quantity == 5
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        order.quantity = 3  # type: ignore[misc]
+    with pytest.raises(TypeError, match="product"):
+        Order(customer_id=1)  # type: ignore[call-arg]
+    assert repr(Order.quantity) == "Order.quantity"
+
+
+def test_of_copies_the_fields_of_a_request() -> None:
+    @dataclass
+    class NewOrder:
+        product: str
+        quantity: int
+
+    made = Order.of(NewOrder("pen", 2), customer_id=7)
+    assert (made.customer_id, made.product, made.quantity) == (7, "pen", 2)
+    assert Order.of(NewOrder("pen", 2), customer_id=7, quantity=3).quantity == 3
+
+    @dataclass
+    class Other:
+        product: str
+        price: int
+
+    with pytest.raises(TypeError, match="price"):
+        Order.of(Other("pen", 2), customer_id=7)
+    with pytest.raises(TypeError, match="needs an object of a dataclass"):
+        Order.of({"product": "pen"})
+
+
+def test_names_of_tables() -> None:
+    class OrderItem(Model):
+        id: int = key()
+
+    class Category(Model):
+        id: int = key()
+
+    class Box(Model):
+        id: int = key()
+
+    class Day(Model):
+        id: int = key()
+
+    class Person(Model, table="people"):
+        id: int = key()
+
+    names = [meta_of(m).table for m in (OrderItem, Category, Box, Day, Person)]
+    assert names == ["order_items", "categories", "boxes", "days", "people"]
+    long = [constraint("t" * 40, ("a" * 30 + c,), "key") for c in "xy"]
+    assert long[0] != long[1] and all(len(name) == 63 for name in long)
+
+
+def test_the_sql_of_a_table() -> None:
+    class Line(Model, unique=[("order_id", "place")], index=[("place", "text")]):
+        id: int = key()
+        order_id: Annotated[int, Ref(Order, on_delete="cascade")]
+        place: Annotated[int, Range(min=0)]
+        text: Annotated[str | None, MaxLen(9), Index()] = None
+        color: Color = Color.RED
+        at: datetime = now()
+
+    table, *indexes, reference = create_sql([Line])
+    assert table == """CREATE TABLE "lines" (
+  "id" bigint GENERATED BY DEFAULT AS IDENTITY,
+  "order_id" bigint NOT NULL,
+  "place" bigint NOT NULL,
+  "text" text,
+  "color" text NOT NULL,
+  "at" timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT "lines_pkey" PRIMARY KEY ("id"),
+  CONSTRAINT "lines_place_check" CHECK ("place" >= 0),
+  CONSTRAINT "lines_text_check" CHECK (octet_length("text") <= 9),
+  CONSTRAINT "lines_color_check" CHECK ("color" IN ('red', 'it''s blue')),
+  CONSTRAINT "lines_order_id_place_key" UNIQUE ("order_id", "place")
+)"""
+    assert indexes == [
+        'CREATE INDEX "lines_order_id_idx" ON "lines" ("order_id")',
+        'CREATE INDEX "lines_text_idx" ON "lines" ("text")',
+        'CREATE INDEX "lines_place_text_idx" ON "lines" ("place", "text")',
+    ]
+    assert reference == (
+        'ALTER TABLE "lines" ADD CONSTRAINT "lines_order_id_fkey" FOREIGN KEY ("order_id") '
+        'REFERENCES "orders" ("id") ON DELETE CASCADE'
+    )
+
+
+def test_wrong_models() -> None:
+    def refused(match: str, make) -> None:
+        with pytest.raises(StartupError, match=match):
+            create_sql([make()])
+
+    def no_key():
+        class Thing(Model):
+            name: str
+
+        return Thing
+
+    def two_keys():
+        class Thing(Model):
+            a: int = key()
+            b: int = key()
+
+        return Thing
+
+    def key_of_a_wrong_type():
+        class Thing(Model):
+            id: float = key()
+
+        return Thing
+
+    def empty_key():
+        class Thing(Model):
+            id: int | None = key()
+
+        return Thing
+
+    def secret():
+        class Thing(Model):
+            id: int = key()
+            password: Secret
+
+        return Thing
+
+    def now_for_a_text():
+        class Thing(Model):
+            id: int = key()
+            at: str = now()
+
+        return Thing
+
+    def unknown_type():
+        class Thing(Model):
+            id: int = key()
+            at: timedelta
+
+        return Thing
+
+    def not_a_model():
+        class Thing(Model):
+            id: int = key()
+            other: Annotated[int, Ref("Nothing")]
+
+        return Thing
+
+    def wrong_type_of_reference():
+        class Thing(Model):
+            id: int = key()
+            other: Annotated[str, Ref(Customer)]
+
+        return Thing
+
+    def cannot_be_emptied():
+        class Thing(Model):
+            id: int = key()
+            other: Annotated[int, Ref(Customer, on_delete="set_null")]
+
+        return Thing
+
+    def no_brackets():
+        class Thing(Model):
+            id: int = key()
+            name: Annotated[str, Unique]
+
+        return Thing
+
+    def unknown_field():
+        class Thing(Model, unique=[("id", "nam")]):
+            id: int = key()
+
+        return Thing
+
+    def text_for_a_tuple():
+        class Thing(Model, index=["id"]):
+            id: int = key()
+
+        return Thing
+
+    def injected_table():
+        class Thing(Model, table='x"; DROP TABLE y; --'):
+            id: int = key()
+
+        return Thing
+
+    def long_name():
+        class Thing(Model, table="x" * 64):
+            id: int = key()
+
+        return Thing
+
+    def child():
+        class Thing(Customer):
+            more: int
+
+        return Thing
+
+    refused("exactly one key", no_key)
+    refused("exactly one key", two_keys)
+    refused("a key is an int, a UUID or a str", key_of_a_wrong_type)
+    refused("a key is an int, a UUID or a str", empty_key)
+    refused("Thing.password: a Secret cannot be stored", secret)
+    refused("now\\(\\) suits a datetime", now_for_a_text)
+    refused("timedelta is not supported", unknown_type)
+    refused("'Nothing' is not a model", not_a_model)
+    refused("is text, but the key of Customer is bigint", wrong_type_of_reference)
+    refused("needs a type with `| None`".replace("|", "\\|"), cannot_be_emptied)
+    refused("write Unique\\(...\\) with brackets", no_brackets)
+    refused("no field 'nam'", unknown_field)
+    refused("a list of tuples", text_for_a_tuple)
+    refused("cannot be called", injected_table)
+    refused("cannot be called", long_name)
+    refused("directly from Model", child)
+
+
+# Reading and writing
+
+
+async def test_every_type_comes_back(database) -> None:
+    async with connect(database) as db:
+        await db.create_tables(Everything)
+        made = await db.add(everything())
+        assert made.id.version == 7
+        assert made == dataclasses.replace(everything(), id=made.id)
+        assert await db.get(Everything, made.id) == made
+        assert type(made) is Everything and type(made.size) is Size and made.color is Color.BLUE
+        empty = await db.add(everything(size=None, tags=[], sizes=[], text=""))
+        assert (empty.size, empty.tags, empty.sizes, empty.text) == (None, [], [], "")
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            made.number = 1  # type: ignore[misc]
+        # Sorted by time, as version 7 promises.
+        assert await db.all(query(Everything).newest()) == [empty, made]
+
+
+async def test_add_update_delete(database) -> None:
+    async with connect(database) as db:
+        await db.create_tables(Customer, Order)
+        new = Customer(mail="a@example.com")
+        customer = await db.add(new)
+        assert (new.id, customer.id) == (None, 1)
+        order = await db.add(Order(customer_id=1, product="pen"))
+        assert abs(datetime.now(UTC) - order.created) < timedelta(minutes=1)
+
+        changed = await db.update(order, quantity=5, note="soon")
+        assert changed == dataclasses.replace(order, quantity=5, note="soon")
+        assert order.quantity == 1 and await db.get(Order, 1) == changed
+        assert (await db.update(changed, note=None)).note is None
+
+        for wrong in ({}, {"id": 5}, {"nothing": 1}):
+            with pytest.raises(TypeError):
+                await db.update(order, **wrong)
+        with pytest.raises(TypeError, match="not stored yet"):
+            await db.update(new, name="x")
+
+        await db.delete(order)
+        assert await db.find(Order, 1) is None
+        for gone in (db.delete(order), db.update(order, quantity=2), db.get(Order, 1)):
+            with pytest.raises(NotFound, match="there is no such Order"):
+                await gone
+
+
+async def test_the_database_keeps_the_rules(database) -> None:
+    async with connect(database) as db:
+        await db.create_tables(Order, Customer)
+        customer = await db.add(Customer(mail="a"))
+        pen = Order(customer_id=1, product="pen")
+        await db.add(pen)
+        for error, message, row in [
+            (Conflict, "this mail is already taken", Customer(mail="a")),
+            (Conflict, "this customer_id and product is already taken", pen),
+            (Conflict, "this Customer exists already", Customer(id=1, mail="b")),
+            (Invalid, "customer_id: there is no such Customer", dataclasses.replace(pen, customer_id=9)),
+            (Invalid, "quantity: the value is not", Order(customer_id=1, product="x", quantity=0)),
+            (Invalid, "quantity: the value is not", Order(customer_id=1, product="x", quantity=1001)),
+            (Invalid, "product: the value is not", Order(customer_id=1, product="")),
+            (Invalid, "product: the value is not", Order(customer_id=1, product="ந" * 7)),
+            (Invalid, "state: the value is not", Order(customer_id=1, product="x", state="odd")),  # type: ignore[arg-type]
+            (Invalid, "product: is required", Order(customer_id=1, product=None)),  # type: ignore[arg-type]
+        ]:
+            with pytest.raises(error, match=message):
+                await db.add(row)
+        with pytest.raises(Invalid, match="quantity"):
+            await db.update(await db.get(Order, 1), quantity=-1)
+        with pytest.raises(Conflict, match="this Customer is still in use"):
+            await db.delete(customer)
+        assert await db.count(Order) == 1
+
+
+async def test_what_happens_to_rows_that_refer_to_a_deleted_one(database) -> None:
+    class Part(Model):
+        id: int = key()
+        whole: Annotated[int, Ref(Customer, on_delete="cascade")]
+        maker: Annotated[int | None, Ref(Customer, on_delete="set_null")]
+        next: Annotated[int, Ref("Part")] | None = None
+
+    async with connect(database) as db:
+        await db.create_tables(Part, Customer)
+        one, two = [await db.add(Customer(mail=mail)) for mail in "ab"]
+        part = await db.add(Part(whole=one.id, maker=two.id))
+        await db.add(Part(whole=two.id, maker=None, next=None))
+        await db.delete(two)
+        assert await db.all(Part) == [dataclasses.replace(part, maker=None)]
+        await db.delete(one)
+        assert await db.count(Part) == 0
+
+
+async def test_a_key_that_is_given(database) -> None:
+    class Country(Model):
+        code: str = key()
+        name: str
+
+    async with connect(database) as db:
+        await db.create_tables(Country)
+        await db.add(Country(code="in", name="India"))
+        assert (await db.get(Country, "in")).name == "India"
+        with pytest.raises(Invalid, match="code: is required"):
+            await db.add(Country(name="Nowhere"))
+        with pytest.raises(TypeError, match="says nothing about its age"):
+            query(Country).newest()
+
+
+async def test_json_must_fit_its_type(database) -> None:
+    class Page(Model):
+        id: int = key()
+        tags: Annotated[list[Annotated[str, MaxLen(3)]], MaxLen(2)]
+        size: Size
+
+    async with connect(database) as db:
+        await db.create_tables(Page)
+        for tags, size, message in [
+            (["long"], Size(1), "tags\\[0\\]: must have at most 3 bytes"),
+            (["a", "b", "c"], Size(1), "tags: must have at most 2"),
+            ([], Size("x"), "size.width: must be a whole number"),  # type: ignore[arg-type]
+        ]:
+            with pytest.raises(Invalid, match=message):
+                await db.add(Page(tags=tags, size=size))
+        # Written by somebody else.
+        await db.sql(t"INSERT INTO {Page} (tags, size) VALUES ('[]', {'{"width": "x"}'})")
+        with pytest.raises(DatabaseError, match="column size: the JSON does not fit"):
+            await db.all(Page)
+
+
+# Queries
+
+
+async def test_conditions(database) -> None:
+    async with connect(database) as db:
+        await db.create_tables(Customer)
+        names = ["ann", "bob", None, "100%", "a_b", "a\\b", "Ann"]
+        for i, name in enumerate(names):
+            await db.add(Customer(mail=f"{i}", name=name))
+
+        async def found(*conditions) -> list:
+            return [c.name for c in await db.all(query(Customer).where(*conditions))]
+
+        c = Customer
+        assert await found() == names
+        assert await found(c.name == "ann") == ["ann"]
+        assert await found(c.name == None) == [None]  # noqa: E711
+        assert await found(c.name != None) == [n for n in names if n is not None]  # noqa: E711
+        assert await found(c.name != "ann") == [n for n in names if n != "ann"]
+        assert await found(c.id < 3, c.id >= 2) == ["bob"]
+        assert await found((c.id > 6) | (c.id <= 1)) == ["ann", "Ann"]
+        assert await found((c.id > 2) & (c.id < 4)) == [None]
+        either = (c.id == 1) | (c.id == 2)
+        assert await found(either & (c.name == "bob")) == ["bob"]
+        assert await found(c.name == "bob", either) == ["bob"]
+        assert await found(~(c.name == "ann")) == [n for n in names if n != "ann"]
+        assert await found(~((c.id < 3) | (c.id > 4))) == [None, "100%"]
+        assert await found(c.name.in_(["bob", "Ann", "nobody"])) == ["bob", "Ann"]
+        assert await found(c.id.in_(range(2, 4))) == ["bob", None]
+        assert await found(c.name.in_([])) == []
+        assert await found(~c.name.in_([])) == names
+        assert await found(c.name.contains("%")) == ["100%"]
+        assert await found(c.name.contains("_")) == ["a_b"]
+        assert await found(c.name.contains("\\")) == ["a\\b"]
+        assert await found(c.name.starts_with("a")) == ["ann", "a_b", "a\\b"]
+        assert await found(c.name.contains("' OR 1=1 --")) == []
+        assert await db.count(query(c).where(c.id > 2).limit(1)) == 5
+
+
+async def test_order_and_limit(database) -> None:
+    async with connect(database) as db:
+        await db.create_tables(Customer, Order)
+        await db.add(Customer(mail="a"))
+        for i, quantity in enumerate([3, 1, 3, 2]):
+            await db.add(Order(customer_id=1, product=f"p{i}", quantity=quantity))
+
+        async def ids(select) -> list[int]:
+            return [order.id for order in await db.all(select)]
+
+        orders = query(Order)
+        assert await ids(orders.newest()) == [4, 3, 2, 1]
+        assert await ids(orders.oldest().limit(2)) == [1, 2]
+        # The key comes last, the way of the sort before it.
+        assert await ids(orders.order(Order.quantity.desc())) == [3, 1, 4, 2]
+        assert await ids(orders.order(Order.quantity.desc(), Order.id)) == [1, 3, 4, 2]
+        assert await ids(orders.order(Order.quantity.desc(), Order.id.desc())) == [3, 1, 4, 2]
+        assert await ids(orders.order(Order.quantity).limit(1)) == [2]
+        first = await db.first(orders.where(Order.quantity == 3).newest())
+        assert first is not None and first.id == 3
+        assert await db.first(orders.where(Order.quantity == 9)) is None
+        assert orders.conditions == () and orders.most is None  # not changed by all that
+
+
+def test_wrong_queries() -> None:
+    with pytest.raises(TypeError, match="Use & for and"):
+        query(Order).where(Order.id == 1 and Order.quantity == 2)
+    with pytest.raises(TypeError, match="True is not a condition"):
+        query(Order).where(True)
+    with pytest.raises(TypeError, match="Customer.id does not belong to Order"):
+        query(Order).where((Order.id == 1) | (Customer.id == 1))
+    with pytest.raises(TypeError, match="Customer.id does not belong to Order"):
+        query(Order).order(Customer.id)
+    with pytest.raises(TypeError, match="only be compared with a value"):
+        query(Order).where(Order.customer_id == Customer.id)
+    with pytest.raises(TypeError, match="None is never true"):
+        query(Order).where(Order.note > None)
+    with pytest.raises(TypeError, match="None fits nothing"):
+        Order.note.in_(["a", None])
+    for limit in (0, 10_001, "5", True):
+        with pytest.raises(ValueError, match="a limit is from 1"):
+            query(Order).limit(limit)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="needs a method or a model"):
+        query(int)
+
+
+async def test_too_many_rows_are_never_cut_off_in_silence(database) -> None:
+    async with connect(database) as db:
+        await db.create_tables(Customer)
+        await db.sql(t"INSERT INTO {Customer} (mail) SELECT n::text FROM generate_series(1, 1000) n")
+        assert len(await db.all(Customer)) == 1000
+        await db.add(Customer(mail="x"))
+        with pytest.raises(DatabaseError, match="more than 1000 rows"):
+            await db.all(Customer)
+        assert len(await db.all(query(Customer).limit(1001))) == 1001
+
+
+async def test_a_value_of_the_wrong_type(database) -> None:
+    async with connect(database) as db:
+        await db.create_tables(Customer, Everything)
+        for value in ("1", 1.0, True):
+            with pytest.raises(DatabaseError, match="does not suit the type"):
+                await db.find(Customer, value)
+        with pytest.raises(ValueError, match="at most 64 bits"):
+            await db.find(Customer, 2**63)
+        with pytest.raises(TypeError, match="Size is not a single value"):
+            await db.find(Customer, Size(1))
+        for value in (datetime(2026, 1, 1), float("nan"), Decimal("inf")):
+            with pytest.raises(ValueError):
+                await db.all(query(Everything).where(Everything.moment == value))
+        with pytest.raises(TypeError, match="stored as JSON"):
+            await db.all(query(Everything).where(Everything.tags == ["a"]))
+
+
+# SQL by hand
+
+
+async def test_sql_by_hand(database) -> None:
+    @dataclass
+    class Total:
+        product: str
+        pieces: int
+        last: datetime
+        note: str = "none"
+
+    async with connect(database) as db:
+        await db.create_tables(Customer, Order)
+        await db.add(Customer(mail="a"))
+        for product, quantity in [("pen", 2), ("ink", 5), ("cap", 1)]:
+            await db.add(Order(customer_id=1, product=product, quantity=quantity))
+        least, names = 2, ["pen", "ink", "'); DROP TABLE orders; --"]
+        only = t"WHERE {Order.quantity} >= {least} AND {Order.product} = ANY({names})"
+        rows = await db.sql(t"SELECT product, quantity FROM {Order} {only} ORDER BY product")
+        assert rows == [{"product": "ink", "quantity": 5}, {"product": "pen", "quantity": 2}]
+        totals = await db.sql(
+            t"""SELECT product, sum(quantity)::bigint AS pieces, max(created) AS last
+                FROM {Order} GROUP BY product ORDER BY pieces DESC LIMIT {1}""",
+            into=Total,
+        )
+        assert [(t.product, t.pieces, t.note) for t in totals] == [("ink", 5, "none")]
+        assert await db.sql(t"SELECT * FROM {Order} ORDER BY id", into=Order) == await db.all(Order)
+        odd = await db.sql(
+            t"""SELECT {date(2026, 1, 2)}::date AS d, {Decimal("1.50")}::numeric AS n, NULL AS x,
+                '[1, {{"a": null}}]'::jsonb AS j, {UUID(int=5)}::uuid AS u,
+                '2026-01-02'::timestamp AS t"""
+        )
+        assert odd == [
+            {
+                "d": date(2026, 1, 2),
+                "n": Decimal("1.50"),
+                "x": None,
+                "j": [1, {"a": None}],
+                "u": UUID(int=5),
+                "t": datetime(2026, 1, 2),
+            }
+        ]
+
+
+async def test_wrong_sql_by_hand(database) -> None:
+    @dataclass
+    class Pair:
+        a: int
+        b: str
+
+    async with connect(database) as db:
+        name = "x"
+        for text in ("SELECT 1", f"SELECT '{name}'"):
+            with pytest.raises(TypeError, match="t-string"):
+                await db.sql(text)  # type: ignore[arg-type]
+        with pytest.raises(TypeError, match="takes no ! or :"):
+            await db.sql(t"SELECT {name!r}")
+        with pytest.raises(TypeError, match="takes no ! or :"):
+            await db.sql(t"SELECT {name:>5}")
+        with pytest.raises(TypeError, match="is not a model"):
+            await db.sql(t"SELECT * FROM {int}")
+        for statement in (t"BEGIN", t"SET ROLE x", t"CREATE TABLE x ()", t"DROP TABLE x"):
+            with pytest.raises(DatabaseError, match="only SELECT"):
+                await db.sql(statement)
+        with pytest.raises(DatabaseError) as caught:
+            await db.sql(t"SELECT * FROM nothing")
+        assert (caught.value.code, caught.value.constraint) == ("42P01", None)
+        for statement, message in [
+            (t"SELECT 1 AS a", "column b: the class needs it"),
+            (t"SELECT 1 AS a, 'x' AS b, 2 AS c", "column c: the class has no such field"),
+            (t"SELECT 1 AS a, NULL AS b", "column b: is NULL"),
+            (t"SELECT sum(1::bigint) AS a, 'x' AS b", "column a: has another type"),
+            (t"SELECT 1.5::float8 AS a, 'x' AS b", "column a: has another type"),
+        ]:
+            with pytest.raises(DatabaseError, match=message):
+                await db.sql(statement, into=Pair)
+        with pytest.raises(DatabaseError, match="column a: is there twice"):
+            await db.sql(t"SELECT 1 AS a, 2 AS a")
+        with pytest.raises(TypeError, match="is not a dataclass"):
+            await db.sql(t"SELECT 1 AS a", into=dict)
+
+
+# Waiting, stopping and failing
+
+
+ACTIVE = "SELECT count(*) AS n FROM pg_stat_activity WHERE query LIKE 'SELECT pg_sleep%' AND state = 'active'"
+
+
+async def test_calls_run_at_the_same_time(database) -> None:
+    async with connect(database, pool=4) as db:
+        start = time.perf_counter()
+        # The application guard forbids sleep. Exercise the driver directly.
+        calls = [db._run("SELECT $1::int AS i, pg_sleep(0.2)::text AS s", [i]) for i in range(4)]
+        answers = await asyncio.gather(*calls)
+        assert [rows[0]["i"] for rows, _ in answers] == [0, 1, 2, 3]
+        assert time.perf_counter() - start < 0.6
+
+
+async def test_a_cancelled_call_stops_on_the_server(database) -> None:
+    async with connect(database, pool=1) as db, connect(database) as other:
+        for _ in range(3):
+            with pytest.raises(DeadlineExceeded):
+                async with scope(deadline="100ms"):
+                    await db._run("SELECT pg_sleep(4)", [])
+        start = time.perf_counter()
+        # There is one connection, so this needs the place of the old one.
+        assert await db.sql(t"SELECT 1 AS a") == [{"a": 1}]
+        assert time.perf_counter() - start < 1
+        rows, _ = await other._run(ACTIVE, [])
+        assert rows == [{"n": 0}]
+
+
+async def test_a_cancel_at_the_same_moment_as_the_answer(database, caplog) -> None:
+    async with connect(database) as db:
+        given_up = asyncio.create_task(db.sql(t"SELECT 1 AS a"))
+        other = asyncio.create_task(db.sql(t"SELECT 2 AS a"))
+        await asyncio.sleep(0)
+        time.sleep(0.2)  # both answers arrive while this loop is busy
+        asyncio.get_running_loop().call_soon(given_up.cancel)
+        with pytest.raises(asyncio.CancelledError):
+            await given_up
+        assert await other == [{"a": 2}]
+        assert caplog.text == ""
+
+
+async def test_limits_of_time(database) -> None:
+    async with connect(database, pool=1, wait=0.1, statement_timeout=0.4) as db:
+        slow = asyncio.create_task(db._run("SELECT pg_sleep(3)", []))
+        await asyncio.sleep(0.05)
+        with pytest.raises(PoolTimeout):
+            await db.sql(t"SELECT 1")
+        with pytest.raises(DeadlineExceeded):
+            await slow
+        assert await db.sql(t"SELECT 1 AS a") == [{"a": 1}]
+
+
+async def test_closing_does_not_hang_and_leaves_nothing(database) -> None:
+    async with connect(database) as other:
+        start = time.perf_counter()
+        async with connect(database) as db:
+            waiting = asyncio.create_task(db._run("SELECT pg_sleep(4)", []))
+            await asyncio.sleep(0.1)
+            waiting.cancel()
+        assert time.perf_counter() - start < 1.5
+        for call in (db.sql(t"SELECT 1"), db.count(Customer)):
+            with pytest.raises(RuntimeError, match="the database is closed"):
+                await call
+        await asyncio.sleep(0.1)
+        rows, _ = await other._run(
+            "SELECT count(*) AS n FROM pg_stat_activity WHERE datname = $1", [database["name"]],
+        )
+        assert rows == [{"n": 1}]
+
+
+async def test_a_lost_connection(database, caplog) -> None:
+    async with connect(database, pool=1) as db, connect(database) as other:
+        waiting = asyncio.create_task(db._run("SELECT pg_sleep(4)", []))
+        await asyncio.sleep(0.1)
+        await other._run(
+            """SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+                WHERE datname = current_database() AND query LIKE 'SELECT pg_sleep%'""", []
+        )
+        with pytest.raises(DatabaseDown) as caught:
+            await waiting
+        assert (caught.value.status, caught.value.code) == (503, "E_DATABASE_DOWN")
+        assert str(caught.value) == "the database cannot be reached, try again"
+        assert "connection was lost" in caplog.text
+        assert await db.sql(t"SELECT 1 AS a") == [{"a": 1}]
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"port": 1}, "cannot connect to the database: .*refused"),
+        ({"password": "wrong-password"}, "password authentication failed"),
+        ({"name": "nothing"}, 'database "nothing" does not exist'),
+        ({"ca": "missing.pem"}, "cannot read missing.pem"),
+    ],
+)
+async def test_no_start_without_a_database(database, change, message) -> None:
+    with pytest.raises(StartupError, match=message) as caught:
+        async with connect(database, **change):
+            pass
+    assert "wrong-password" not in str(caught.value)
+
+
+# In an app
+
+
+@dataclass
+class NewOrder:
+    customer_id: int
+    product: str
+    quantity: int = 1
+
+
+@unit
+class Orders:
+    db: Db
+
+    @query(path="/{id}", public=True)
+    async def one(self, id: int) -> Order:
+        return await self.db.get(Order, id)
+
+    @query(public=True)
+    async def recent(self, most: Annotated[int, Range(1, 100)] = 10) -> list[Order]:
+        return await self.db.all(query(Order).newest().limit(most))
+
+    @command(path="/", public=True)
+    async def create(self, new: NewOrder) -> Order:
+        return await self.db.add(Order.of(new))
+
+    @query(public=True)
+    async def broken(self) -> int:
+        return (await self.db.sql(t"SELECT secret_column FROM {Order}"))[0]["secret_column"]
+
+
+async def test_an_app_with_a_database(database, tls, caplog) -> None:
+    async with connect(database) as db:
+        await db.create_tables(Customer, Order)
+        await db.add(Customer(mail="a"))
+    app = App(Orders, config={"database": database})
+    async with app.serve(**tls.files) as server:
+
+        async def post(**body):
+            process = await tls.start(
+                server.port,
+                "/orders",
+                *("-H", "content-type: application/json", "-d", json.dumps(body)),
+            )
+            out, _ = await process.communicate()
+            return json.loads(out)
+
+        made = await post(customer_id=1, product="pen")
+        assert (made["id"], made["state"], made["quantity"]) == (1, "open", 1)
+        assert datetime.fromisoformat(made["created"]).tzinfo is not None
+        assert (await tls.get(server.port, "/orders/1")).json == made
+        assert (await tls.get(server.port, "/orders/recent")).json == [made]
+        missing = await tls.get(server.port, "/orders/99")
+        assert (missing.status, missing.error) == (404, "E_NOT_FOUND")
+        assert (await post(customer_id=5, product="x"))["error"]["code"] == "E_VALIDATION"
+        assert (await post(customer_id=1, product="pen"))["error"]["code"] == "E_CONFLICT"
+        # The reason is in the log, not in the answer.
+        broken = await tls.get(server.port, "/orders/broken")
+        assert broken.status == 500 and "secret_column" not in broken.body
+        assert "secret_column" in caplog.text
+
+
+async def test_the_start_fails_without_a_database(database, tls) -> None:
+    app = App(Orders, config={"database": database | {"port": 1}})
+    with pytest.raises(StartupError, match="cannot connect") as caught:
+        async with app.serve(**tls.files):
+            pass
+    assert any("Orders.db" in note for note in caught.value.__notes__)
+
+
+def test_a_unit_that_needs_a_database_needs_the_settings() -> None:
+    with pytest.raises(StartupError, match=r"Orders.db needs Db, so vector.toml needs \[database\]"):
+        App(Orders, config={})
+
+
+def test_a_test_can_bring_its_own_db() -> None:
+    class Fake(Db):
+        def __init__(self) -> None:
+            pass
+
+    App(Orders, provide=[Fake()], config={})
+
+
+@pytest.mark.parametrize("hint", [Order, list[Order]])
+def test_a_request_cannot_be_a_model(hint) -> None:
+    @unit
+    class Open:
+        @command(public=True)
+        async def create(self, order: hint) -> None: ...
+
+    with pytest.raises(StartupError, match="a client could set every field"):
+        App(Open, config={})
+
+
+def test_a_handler_can_ask_for_the_db() -> None:
+    @unit
+    class Uses:
+        @query
+        async def one(self, db: Inject[Db]) -> int:
+            return 1
+
+    app = App(Uses, config={"database": {"name": "a", "user": "b"}}, tokens={"t": Caller("a")})
+    assert app is not None

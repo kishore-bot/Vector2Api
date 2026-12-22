@@ -1,0 +1,29 @@
+[build-system]
+requires = ["maturin==1.16.0"]
+build-backend = "maturin"
+
+[project]
+name = "vector2api"
+version = "0.1.0"
+description = "Vector2API: HTTP/3 API server with a Python front and a Rust engine"
+requires-python = "==3.15.*"
+dependencies = []
+
+[project.scripts]
+vector = "vector2.cli.main:main"
+
+[dependency-groups]
+dev = [
+    "maturin==1.16.0",
+    "anyio==4.16.0",
+    "pytest==9.0.3",
+]
+
+[tool.maturin]
+manifest-path = "crates/v2-python/Cargo.toml"
+module-name = "vector2._native"
+python-source = "python"
+features = ["pyo3/extension-module"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

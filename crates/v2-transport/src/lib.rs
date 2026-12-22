@@ -1,0 +1,145 @@
+//! Network side of Vector2API. `Http3` serves an application over QUIC.
+//!
+//! Every queue and count has a limit, and every wait has a deadline.
+
+mod client;
+mod group;
+mod http3;
+mod quic;
+mod tls;
+
+use std::fmt;
+use std::io;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+use v2_core::Service;
+
+pub use client::call;
+pub use group::{MAX_SEATS, Seat, open_group};
+pub use http3::{Http3, Listen};
+pub use tls::Tls;
+
+/// A protocol that can serve an application.
+pub trait Transport {
+    /// Starts serving. Must be called inside a Tokio runtime.
+    fn serve(self, service: Arc<dyn Service>) -> io::Result<Running>;
+}
+
+#[derive(Debug, Clone)]
+pub struct Limits {
+    /// More connections are refused. From half of this, clients must first
+    /// prove that they own their address.
+    pub max_connections: usize,
+    pub max_streams_per_connection: u32,
+    /// Requests being worked on. More get 503 with `retry-after`.
+    /// The last sixteenth is kept for essential routes.
+    pub max_inflight: usize,
+    /// Resident memory in bytes. Above it, only essential routes get work.
+    pub max_memory: Option<u64>,
+    /// Size of all request headers. More gets 431.
+    pub max_header_bytes: u64,
+    /// More gets 413.
+    pub max_body_bytes: usize,
+    pub handshake_timeout: Duration,
+    pub idle_timeout: Duration,
+    /// From the first byte until the handler must have answered.
+    pub request_deadline: Duration,
+    /// How long a client may take to read one response.
+    pub write_timeout: Duration,
+    /// How long a graceful stop waits for running requests.
+    pub drain: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            max_connections: 10_000,
+            max_streams_per_connection: 100,
+            max_inflight: 1_024,
+            max_memory: None,
+            max_header_bytes: 16 * 1024,
+            max_body_bytes: 1024 * 1024,
+            handshake_timeout: Duration::from_secs(10),
+            idle_timeout: Duration::from_secs(30),
+            request_deadline: Duration::from_secs(30),
+            write_timeout: Duration::from_secs(10),
+            drain: Duration::from_secs(10),
+        }
+    }
+}
+
+/// Counters since the start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stats {
+    pub in_flight: usize,
+    /// Responses handed to the network in full.
+    pub served: u64,
+    /// Requests refused because the server, a unit or a tenant was at its limit.
+    pub shed: u64,
+    /// Admitted requests that ended without a full response.
+    pub cancelled: u64,
+    pub refused_connections: u64,
+}
+
+/// Result of a shutdown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Report {
+    /// Requests still running when the drain time ended.
+    pub cut_off: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Phase {
+    Run,
+    Drain,
+    Stop,
+}
+
+/// A running server. Dropping it starts a graceful stop.
+pub struct Running {
+    addr: SocketAddr,
+    phase: watch::Sender<Phase>,
+    task: JoinHandle<Report>,
+    stats: Arc<dyn Fn() -> Stats + Send + Sync>,
+}
+
+impl Running {
+    pub fn addr(&self) -> SocketAddr {
+        self.addr
+    }
+
+    pub fn stats(&self) -> Stats {
+        (self.stats)()
+    }
+
+    /// Reads the counters from any thread, also after the server has ended.
+    pub fn stats_reader(&self) -> Arc<dyn Fn() -> Stats + Send + Sync> {
+        self.stats.clone()
+    }
+
+    /// First call: take no new work and finish what is running. Second call:
+    /// cut off what is left.
+    pub fn stop(&self) {
+        self.phase.send_modify(|phase| {
+            *phase = match phase {
+                Phase::Run => Phase::Drain,
+                Phase::Drain | Phase::Stop => Phase::Stop,
+            }
+        });
+    }
+
+    /// Waits until the server has ended. Cancel safe.
+    pub async fn finished(&mut self) -> io::Result<Report> {
+        (&mut self.task).await.map_err(io::Error::other)
+    }
+}
+
+impl fmt::Debug for Running {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Running").field("addr", &self.addr).finish()
+    }
+}

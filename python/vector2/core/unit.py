@@ -1,0 +1,264 @@
+"""Decorators and types for application code."""
+
+import re
+import unicodedata
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Annotated, Any, Literal, overload
+
+from vector2.core.errors import StartupError
+from vector2.data.select import RouteMark, Select
+from vector2.data.tx import ISOLATIONS, Isolation
+
+
+@dataclass(frozen=True, slots=True)
+class Caller:
+    """The verified caller. A handler receives it by asking for this type."""
+
+    tenant: str
+    user_id: str = ""
+    permissions: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.tenant, str) or not self.tenant.strip():
+            raise ValueError("Caller needs a tenant")
+        if (not isinstance(self.permissions, tuple) or len(self.permissions) > 64
+                or not all(_valid_permission(name) for name in self.permissions)):
+            raise ValueError("Caller needs a tuple of up to 64 valid permission names")
+
+
+@dataclass(frozen=True, slots=True)
+class Range:
+    """Limits of an `int` or `float`: `Annotated[int, Range(1, 100)]`. Leave one
+    side out for no limit: `Range(min=1)`."""
+
+    min: int | float | None = None
+    max: int | float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class MinLen:
+    """Shortest `str` in UTF-8 bytes, or fewest items of a list."""
+
+    min: int
+
+
+@dataclass(frozen=True, slots=True)
+class MaxLen:
+    """Longest `str` in UTF-8 bytes, or most items of a list. Without it the
+    limits are 1024 bytes and 1000 items."""
+
+    max: int
+
+
+@dataclass(frozen=True, slots=True)
+class OperationMark:
+    method: str
+    path: str
+    public: bool
+    streams: bool = False
+    essential: bool = False
+    isolation: str = "read committed"
+    idempotent: bool = False
+    replica: bool = False
+    allow: str | None = None
+
+
+class _Injected:
+    pass
+
+
+type Inject[T] = Annotated[T, _Injected]
+"""A handler parameter that a provider fills in, never the client:
+`cart: Inject[Cart]`."""
+
+UNIT_PATH = "__vector_path__"
+UNIT_LIMIT = "__vector_limit__"
+CONTRACT_MARK = "__vector_contract__"
+PROVIDER_SCOPE = "__vector_scope__"
+OPERATION_MARK = "__vector_operation__"
+COMMAND_METHODS = ("POST", "PUT", "PATCH", "DELETE")
+
+
+def kebab(name: str) -> str:
+    """`OrderItems` and `order_items` both become `order-items`."""
+    words = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "-", name)
+    return words.replace("_", "-").strip("-").lower()
+
+
+@overload
+def unit[T](cls: type[T], /) -> type[T]: ...
+@overload
+def unit[T](
+    *, path: str | None = None, max_inflight: int | None = None
+) -> Callable[[type[T]], type[T]]: ...
+def unit(cls=None, /, *, path=None, max_inflight=None):
+    """Marks a class as a unit. Its path comes from its name: `Orders` is
+    `/orders`. Annotated attributes are filled in by type.
+
+    `max_inflight` is how many requests it takes at the same time. More get a
+    503, so a slow unit cannot use up the whole server.
+    """
+
+    def mark(cls):
+        if max_inflight is not None and max_inflight < 1:
+            raise StartupError(f"max_inflight of {cls.__name__} must be 1 or more")
+        setattr(cls, UNIT_LIMIT, max_inflight)
+        setattr(cls, UNIT_PATH, f"/{kebab(cls.__name__)}" if path is None else path)
+        return cls
+
+    return mark if cls is None else mark(cls)
+
+
+def provider[T: Callable](*, scope: Literal["app", "request"] = "app") -> Callable[[T], T]:
+    """Says how long a provided class or function result lives.
+
+    `app`: one for all requests, the default without this decorator.
+    `request`: a new one for every request. Handlers ask for it with
+    `Inject[...]`. It may ask for the `Caller`.
+    """
+    if scope not in ("app", "request"):
+        raise ValueError(f"scope is 'app' or 'request', not {scope!r}")
+
+    def mark(source: T) -> T:
+        setattr(source, PROVIDER_SCOPE, scope)
+        return source
+
+    return mark
+
+
+@overload
+def query(
+    model: type, /, *, path: str | None = None, public: bool = False,
+    essential: bool = False, replica: bool = False, allow: str | None = None,
+) -> Select[Any]: ...
+@overload
+def query[F: Callable](fn: F, /) -> F: ...
+@overload
+def query[F: Callable](
+    *, path: str | None = None, public: bool = False, essential: bool = False,
+    replica: bool = False, allow: str | None = None,
+) -> Callable[[F], F]: ...
+def query(fn=None, /, *, path=None, public=False, essential=False, replica=False, allow=None):
+    """Marks a method as a read, served with GET.
+
+    The path comes from the method name: `recent` in `/orders` is
+    `/orders/recent`. `path="/"` is the unit's own path. Callers must be known
+    unless `public` is set. Use `async def` when the method waits. A plain
+    `def` must return quickly, because it holds up other requests. `essential`
+    is for routes such as a health check, which must work under overload.
+    Set replica=True only when a slightly older result is acceptable.
+    Set `allow="orders:read"` to require that permission on the caller.
+
+    With a model it starts a query for the database instead:
+    `query(Order).where(Order.state == "open").newest().limit(20)`. With
+    `.page()` in a unit it is a route that runs without Python.
+    """
+    if isinstance(fn, type):
+        if not hasattr(fn, "__vector_model__"):
+            raise TypeError(f"query(...) needs a method or a model, and {fn.__name__} is neither")
+        _validate_allow(public, allow)
+        return Select(fn, route=RouteMark(path, public, essential, replica, allow))
+    return _mark(fn, "GET", path, public, allow=allow, essential=essential, extra={"replica": replica})
+
+
+@overload
+def stream[F: Callable](fn: F, /) -> F: ...
+@overload
+def stream[F: Callable](
+    *, path: str | None = None, public: bool = False, allow: str | None = None
+) -> Callable[[F], F]: ...
+def stream(fn=None, /, *, path=None, public=False, allow=None):
+    """Marks a method whose items go to the client one by one, served with GET.
+
+    It returns a `Flow`, or it is an `async def` with `yield`. A client that
+    sends `accept: text/event-stream` gets server-sent events, every other one
+    gets one JSON value per line. A slow client slows the method down. When the
+    client leaves, the method is cancelled. Set `allow` to require a permission.
+    """
+    return _mark(fn, "GET", path, public, allow=allow, streams=True)
+
+
+@overload
+def command[F: Callable](fn: F, /) -> F: ...
+@overload
+def command[F: Callable](
+    *,
+    method: str = "POST",
+    path: str | None = None,
+    public: bool = False,
+    allow: str | None = None,
+    essential: bool = False,
+    isolation: Isolation = "read committed",
+    idempotent: bool = False,
+) -> Callable[[F], F]: ...
+def command(
+    fn=None,
+    /,
+    *,
+    method="POST",
+    path=None,
+    public=False,
+    allow=None,
+    essential=False,
+    isolation="read committed",
+    idempotent=False,
+):
+    """Marks a method as a write, served with POST, PUT, PATCH or DELETE.
+
+    One parameter may be a dataclass or a list. It is read from the JSON body,
+    and it has been checked before the method runs. The other parameters come
+    from the path and the query string, as in `query`.
+
+    An `async def` command runs in one transaction: committed when it
+    returns, rolled back when it raises. After a deadlock it runs again, up
+    to three times, with its arguments as the client sent them. With
+    `idempotent=True` a client may send an `Idempotency-Key` header: the same
+    request with the same key gets the stored answer, and runs only once.
+    Set `allow` to require a permission.
+    """
+    if method not in COMMAND_METHODS:
+        raise ValueError(f"a command uses one of {', '.join(COMMAND_METHODS)}, not {method!r}")
+    if isolation not in ISOLATIONS:
+        raise ValueError(f"isolation is one of {', '.join(ISOLATIONS)}, not {isolation!r}")
+    extra = {"isolation": isolation, "idempotent": idempotent}
+    return _mark(fn, method, path, public, allow=allow, essential=essential, extra=extra)
+
+
+def contract[F: Callable](fn: F, /) -> F:
+    """Lets other units call this method. It gets no route.
+
+    Queries and commands are part of the contract already. Everything else in
+    a unit is private to it.
+    """
+    setattr(fn, CONTRACT_MARK, True)
+    return fn
+
+
+def _valid_permission(name: object) -> bool:
+    return (
+        isinstance(name, str)
+        and 0 < len(name) <= 256
+        and not any(char.isspace() or unicodedata.category(char) in ("Cc", "Cs") for char in name)
+        and len(name.encode("utf-8")) <= 256
+    )
+
+
+def _validate_allow(public: bool, allow: str | None) -> None:
+    if allow is not None:
+        if public:
+            raise StartupError("Use either public=True or allow, because a permission needs a caller")
+        if not _valid_permission(allow):
+            raise StartupError("Set allow to a permission name up to 256 UTF-8 bytes without whitespace or controls")
+
+
+def _mark(fn, method, path, public, *, allow=None, streams=False, essential=False, extra=None):
+    _validate_allow(public, allow)
+
+    def mark(fn):
+        own = f"/{kebab(fn.__name__)}" if path is None else path
+        found = OperationMark(method, own, public, streams, essential, allow=allow, **(extra or {}))
+        setattr(fn, OPERATION_MARK, found)
+        return fn
+
+    return mark if fn is None else mark(fn)

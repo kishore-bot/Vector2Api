@@ -1,0 +1,25 @@
+[package]
+name = "v2-transport"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytes = "1"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+h3 = "=0.0.9"
+h3-quinn = "=0.0.12"
+http = "1"
+libc = "0.2"
+quinn = { version = "=0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+# Only for a type that quinn does not export.
+quinn-proto = { version = "=0.11.19", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+ring = "0.17"
+socket2 = { version = "0.6", features = ["all"] }
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
+v2-core = { path = "../v2-core" }
+
+[dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["ring"] }
+tokio = { version = "1", features = ["rt-multi-thread", "signal"] }
