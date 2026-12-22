@@ -71,7 +71,7 @@ class FakeSmtp:
                     self.credentials = (blob[1].decode(), blob[2].decode())
                     send("235 authenticated")
                 elif verb.startswith("MAIL FROM"):
-                    self.sender = line[len("MAIL FROM:"):].strip("<> ")
+                    self.sender = line[len("MAIL FROM:"):].split()[0].strip("<>")  # drop SIZE= and other parameters
                     send("250 sender ok")
                 elif verb.startswith("RCPT TO"):
                     self.recipients.append(line[len("RCPT TO:"):].strip("<> "))

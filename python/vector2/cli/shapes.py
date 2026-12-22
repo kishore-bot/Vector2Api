@@ -39,13 +39,13 @@ import json
 from dataclasses import dataclass
 from urllib.parse import urlencode
 
+from vector2.web.client import OutboundError
 from vector2.core.errors import (
     Conflict,
     DeadlineExceeded,
     Forbidden,
     Invalid,
     NotFound,
-    OutboundError,
     Unavailable,
 )
 from vector2.web.client import Client

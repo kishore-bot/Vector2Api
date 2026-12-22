@@ -26,7 +26,7 @@ _NEW = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | get
 
 def available() -> bool:
     """Whether this system can confine files the way `LocalBackend` needs."""
-    needed = (os.open, os.stat, os.mkdir, os.unlink, os.replace)
+    needed = (os.open, os.stat, os.mkdir, os.unlink, os.rename)  # os.replace shares rename's dir_fd support
     return hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY") and all(
         func in os.supports_dir_fd for func in needed
     )

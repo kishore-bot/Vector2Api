@@ -87,8 +87,8 @@ def test_a_failing_target_fails_only_its_case():
 
     report = asyncio.run(evals.run(cases, flaky, threshold=0.0))
     failed = [v for v in report.verdicts if not v.passed]
-    assert [v.id for v in failed] == ["lookup"]
-    assert failed[0].reasons == ("target failed: RuntimeError",)
+    assert sorted(v.id for v in failed) == ["injected", "lookup"]  # injected fails by design
+    assert next(v for v in failed if v.id == "lookup").reasons == ("target failed: RuntimeError",)
 
 
 def test_case_without_recording_fails_under_replay():

@@ -98,13 +98,13 @@ def test_tls_is_required_in_release_flavor(tmp_path):
 # Tests that need a server.
 
 
-@pytest.mark.skipif(not URL, reason="set VECTOR_TEST_MYSQL to run against a MySQL server")
 async def fresh(db):
     """Drops the test table, so that create_tables can make it again."""
     await db._statement("DROP TABLE IF EXISTS port_mysql_orders", [])
     await db.create_tables(PortMyOrder)
 
 
+@pytest.mark.skipif(not URL, reason="set VECTOR_TEST_MYSQL to run against a MySQL server")
 async def test_mysql_roundtrip_tenant_and_injection(tmp_path):
     async with open_db(settings_from_url(URL), tmp_path) as db:
         await fresh(db)

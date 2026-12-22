@@ -121,16 +121,22 @@ async def run_python(code: str, *, timeout: float = 5.0, memory_mb: int = 256, c
         timed_out = truncated = False
         try:
             async with asyncio.timeout(timeout):
-                (out, out_cut), (err, err_cut) = await asyncio.gather(
-                    _drain(process.stdout, output_bytes), _drain(process.stderr, output_bytes),
-                )
+                # Stop the process as soon as either stream passes the cap; the other
+                # stream then ends too, instead of waiting for the process to exit.
+                pending = {out_task := asyncio.create_task(_drain(process.stdout, output_bytes)),
+                           err_task := asyncio.create_task(_drain(process.stderr, output_bytes))}
+                while pending:
+                    done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+                    if any(task.result()[1] for task in done):
+                        _kill(process)
+                (out, out_cut), (err, err_cut) = out_task.result(), err_task.result()
                 truncated = out_cut or err_cut
-                if truncated:
-                    _kill(process)
                 await process.wait()
         except TimeoutError:
             timed_out = True
             _kill(process)
+            for task in (out_task, err_task):
+                task.cancel()
             out, err = b"", b""
             await process.wait()
         return Outcome(process.returncode, out, err, timed_out, truncated, limits)

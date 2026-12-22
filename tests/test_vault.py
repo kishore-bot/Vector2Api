@@ -328,6 +328,8 @@ def test_a_damaged_file(folder, vector):
         (folder / "secrets.toml").write_text(f'[dev]\n"shop.api_key" = "{value}"\n')
         with pytest.raises(StartupError, match="cannot open shop.api_key for dev"):
             Vault(folder, "dev").get("shop.api_key")
+    (folder / "secrets.toml").write_text("")
+    vector("secrets", "set", "shop.api_key", text=VALUE)  # a well-formed value, so the key is what fails
     (folder / ".vector/keys/dev.key").write_text("vector-key-1:AAAA")
     with pytest.raises(StartupError, match="is not a key of Vector2API"):
         Vault(folder, "dev").get("shop.api_key")

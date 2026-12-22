@@ -219,8 +219,6 @@ class CloudEventRelay:
 
     async def send(self, event_id: str, event: object) -> None:
         """Wrap the event with its stable ID and send it."""
-        if not dataclasses.is_dataclass(event) or isinstance(event, type):
-            raise CloudEventError("Publish events declared with @event.")
         if isinstance(event, Mapping):
             name, payload = "Event", dict(event)  # The bus may pass decoded values.
         elif dataclasses.is_dataclass(event) and not isinstance(event, type):

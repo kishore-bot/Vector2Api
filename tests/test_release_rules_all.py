@@ -75,12 +75,9 @@ def test_clean_release_has_no_new_refusals():
 
 
 def test_run_checks_reports_mysql_without_tls_as_config_error():
-    found = run_checks(
-        release({"database": {"name": "app", "kind": "mysql", "user": "app", "tls": "off"}}),
-        ["release"],
-    )
-    messages = [f.message for f in found if f.level == "error"]
-    assert any("MySQL in the release flavor needs TLS" in message for message in messages)
+    # The loader refuses this config before any rule runs.
+    with pytest.raises(StartupError, match="MySQL in the release flavor needs TLS"):
+        release({"database": {"name": "app", "kind": "mysql", "user": "app", "tls": "off"}})
 
 
 def test_modules_still_refuse_at_startup_for_the_same_input():

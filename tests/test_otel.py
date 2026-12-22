@@ -166,7 +166,7 @@ def test_exporter_requires_https_unless_told_otherwise():
 
 
 def test_full_queue_drops_and_never_waits():
-    exporter = Exporter("https://collector.example.test", service="shop", queue_size=2,
+    exporter = Exporter("https://collector.example.test", service="shop", queue_size=2, batch_size=2,
                         client=_client(Collector()))
     assert exporter.offer_trace(_record()) is True
     assert exporter.offer_trace(_record()) is True

@@ -154,7 +154,7 @@ def test_kept_old_keys_are_a_warning(folder):
 
 
 def test_a_flavor_that_does_not_load_is_one_refused_finding(folder):
-    text = RELEASE_TOML + '\n[flavors.release.database]\ntls = "bogus"\n'
+    text = RELEASE_TOML.replace('host = "db.internal.example"', 'host = "db.internal.example"\ntls = "bogus"')
     (folder / "vector.toml").write_text(text)
     config = Config(folder / "vector.toml", "dev")  # dev loads; release does not
     rules = [(f.rule, f.level) for f in run_checks(config, ["release"])]

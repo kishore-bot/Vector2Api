@@ -240,7 +240,7 @@ def test_run_needs_a_certificate(folder, capsys):
     (folder / "vector.toml").write_text(TOML + '[flavors.release.server]\ncert = "a.pem"\n')
     sys.modules.pop("app")
     assert main(["run"]) == 1
-    assert "needs cert and key, not only one" in capsys.readouterr().err
+    assert "server.cert: set cert and key" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("workers", [1, 2])

@@ -92,14 +92,14 @@ async def test_finished_tasks_cannot_be_canceled():
 
 
 async def test_stream_yields_working_artifact_and_final_states():
-    events = await server().stream(json.dumps(message("items.echo", {"text": "a"})).encode(), READER)
+    events = await server().stream(json.dumps({**message("items.echo", {"text": "a"}), "method": "message/stream"}).encode(), READER)
     assert [event["kind"] for event in events] == ["status-update", "artifact-update", "status-update"]
     assert events[0]["final"] is False
     assert events[-1]["final"] is True and events[-1]["status"]["state"] == "completed"
 
 
 async def test_stream_of_a_refused_call_has_no_artifact_event():
-    events = await server().stream(json.dumps(message("items.add", {"name": "x"})).encode(), ALICE)
+    events = await server().stream(json.dumps({**message("items.add", {"name": "x"}), "method": "message/stream"}).encode(), ALICE)
     assert [event["kind"] for event in events] == ["status-update", "status-update"]
     assert events[-1]["status"]["state"] == "failed"
 
