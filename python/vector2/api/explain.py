@@ -253,6 +253,28 @@ def operation_info(app: App, name: str) -> dict:
     }
 
 
+def app_info(app: App) -> dict:
+    """The whole app as plain data: units with their file, and every operation with
+    its route, access, parameters and the file and line of its method.
+    `vector explain <app> --json` prints this. The version is 1."""
+    from vector2.api.openapi import _handler
+
+    units = [{"name": unit.name, "source": _place(unit.source)} for unit in app._graph.units.values()]
+    operations = []
+    for operation in app._operations:
+        info = operation_info(app, operation.name)
+        handler = _handler(app, operation)
+        info["unit"] = operation.name.rsplit(".", 1)[0]
+        info["source"] = _place(handler) if handler is not None else None
+        info["params"] = {
+            "path": [param.name for param in operation.path_params],
+            "query": [{"name": param.name, "optional": param.optional} for param in operation.query_params],
+            "body": operation.body is not None,
+        }
+        operations.append(info)
+    return {"version": 1, "units": units, "operations": operations}
+
+
 def render_operation(info: dict) -> str:
     """The text of `vector explain <app> <operation>`."""
     rows = [

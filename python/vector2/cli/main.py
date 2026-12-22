@@ -5,12 +5,13 @@ import getpass
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 from vector2.config import settings as settings_file
 from vector2.cli.call import call
 from vector2.api.certificate import dev_certificate, trusted_for
-from vector2.cli.check import check_unit
+from vector2.cli.check import Finding, check_unit
 from vector2.cli import database, release
 from vector2.cli.agent_perm import LEVELS, ROLES, Policy
 from vector2.config.settings import FLAVOR_VARIABLE, FLAVORS
@@ -18,7 +19,7 @@ from vector2.cli.dev import develop
 from vector2.api.docs import docs_path, is_outdated, write_docs
 from vector2.cli.doctor import any_failed, diagnose, report
 from vector2.core.errors import CliError, StartupError
-from vector2.api.explain import explain, operation_info, render_operation
+from vector2.api.explain import app_info, explain, operation_info, render_operation
 from vector2.cli.load import folder_of, load_app
 from vector2.cli.new import class_name, new_project, new_unit
 from vector2.config.vault import Vault
@@ -102,6 +103,7 @@ def main(argv: list[str] | None = None) -> int:
     export_parser.add_argument("--output", type=Path, metavar="PATH")
     for name_parser in (check_parser, docs_parser):
         name_parser.add_argument("target", nargs="?", default="app.py")
+    check_parser.add_argument("--json", action="store_true", help="print the problems as JSON")
     dev_parser = subparsers.add_parser("dev", help="Serve the app, again after each change")
     dev_parser.add_argument("target", nargs="?", default="app.py")
     run_parser = subparsers.add_parser("run", help="Serve the app as vector.toml says")
@@ -147,7 +149,8 @@ def main(argv: list[str] | None = None) -> int:
     explain_parser = subparsers.add_parser("explain", help="Print how an app is wired")
     explain_parser.add_argument("target")
     explain_parser.add_argument("operation", nargs="?", help="show one operation, for example Orders.place")
-    explain_parser.add_argument("--json", action="store_true", help="print one operation as JSON")
+    explain_parser.add_argument("--json", action="store_true",
+                                help="print the app, or one operation with its name, as JSON")
     call_parser = subparsers.add_parser("call", help="Call an operation over HTTP/3")
     call_parser.add_argument("operation", help="for example Orders.recent")
     call_parser.add_argument("values", nargs="*", metavar="name=value")
@@ -157,6 +160,7 @@ def main(argv: list[str] | None = None) -> int:
     call_parser.add_argument("--token", help="or set VECTOR_TOKEN")
     call_parser.add_argument("--ca", help="certificate file to trust")
     call_parser.add_argument("--timeout", type=float, default=10, metavar="SECONDS")
+    call_parser.add_argument("--json", action="store_true", help="print status, time and body as JSON")
     args = parser.parse_args(argv)
 
     try:
@@ -194,25 +198,37 @@ def _generate(args: argparse.Namespace) -> int:
 def _check(args: argparse.Namespace) -> int:
     from vector2.cli.security import check_access, scan_project
 
-    problems = [str(finding) for finding in scan_project(args.target)]
-    if not problems:
+    found: list[Finding] = list(scan_project(args.target))
+    if not found:
         # Loading finds wrong types, wiring and unit boundaries.
         app = load_app(args.target)
-        problems.extend(str(finding) for finding in check_access(app, args.target))
-        problems.extend(str(finding) for unit in app._graph.units for finding in check_unit(unit))
+        found.extend(check_access(app, args.target))
+        found.extend(finding for unit in app._graph.units for finding in check_unit(unit))
         for flavor in app._config.flavors:
             try:
                 unused = app._config.for_flavor(flavor).unused_secrets()
-                problems.extend(f"nothing uses the secret {name} of {flavor}" for name in unused)
+                found.extend(Finding("", 0, f"nothing uses the secret {name} of {flavor}") for name in unused)
             except StartupError as error:
-                problems.append(str(error))
+                found.append(Finding("", 0, str(error)))
         path = docs_path(args.target)
         if is_outdated(app, path):
-            problems.append(f"{path} does not match the code. Run: vector docs {args.target}")
-    for problem in problems:
-        print(problem)
-    print(f"{len(problems)} problem{'s' if len(problems) != 1 else ''}" if problems else "ok")
-    return 1 if problems else 0
+            found.append(Finding("", 0, f"{path} does not match the code. Run: vector docs {args.target}"))
+    if args.json:
+        payload = {
+            "version": 1,
+            "ok": not found,
+            "findings": [
+                {"file": finding.file or None, "line": finding.line or None,
+                 "message": finding.message, "level": "error"}
+                for finding in found
+            ],
+        }
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        return 1 if found else 0
+    for finding in found:
+        print(str(finding) if finding.file else finding.message)
+    print(f"{len(found)} problem{'s' if len(found) != 1 else ''}" if found else "ok")
+    return 1 if found else 0
 
 
 def _docs(args: argparse.Namespace) -> int:
@@ -329,15 +345,17 @@ def _explain(args: argparse.Namespace) -> int:
     app = load_app(args.target)
     if args.operation is None:
         if args.json:
-            raise CliError("--json shows one operation. Give its name, such as Orders.place.")
+            print(json.dumps(app_info(app), indent=2, ensure_ascii=False))
+            return 0
         print(explain(app))
         return 0
     info = operation_info(app, args.operation)
-    print(json.dumps(info, indent=2, ensure_ascii=False) if args.json else render_operation(info))
+    print(json.dumps({"version": 1, **info}, indent=2, ensure_ascii=False) if args.json else render_operation(info))
     return 0
 
 
 def _call(args: argparse.Namespace) -> int:
+    started = time.perf_counter()
     status, text = call(
         load_app(args.app),
         args.operation,
@@ -348,6 +366,16 @@ def _call(args: argparse.Namespace) -> int:
         ca=args.ca or trusted_for(folder_of(args.app), args.url),
         timeout=args.timeout,
     )
+    if args.json:
+        try:
+            body = json.loads(text)
+        except ValueError:
+            body = text  # a stream or an empty answer
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        payload = {"version": 1, "operation": args.operation, "status": status,
+                   "elapsed_ms": round(elapsed_ms, 2), "body": body}
+        print(json.dumps(payload, ensure_ascii=False))
+        return 0 if status < 400 else 1
     print(text)
     if status >= 400:
         print(f"status {status}", file=sys.stderr)
