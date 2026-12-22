@@ -405,6 +405,7 @@ impl Server {
             let route = if spec.raw { route } else { route.json_body(body_type) };
             let mut route = route
                 .request(spec.request)
+                .raw_query(spec.raw)
                 .essential(spec.essential)
                 .keyed(spec.keyed)
                 .streams(spec.streams)

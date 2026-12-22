@@ -36,6 +36,9 @@ pub(crate) fn response(
     }
     let body = reply.getattr(intern!(py, "body"))?;
     if body.is_none() {
+        if code == 204 || code == 304 {
+            return Err(PyValueError::new_err("a 204 or 304 Reply has no body"));
+        }
         let json = encoder.encode(&reply.getattr(intern!(py, "value"))?)?;
         if !typed {
             let json_type = http::HeaderValue::from_static("application/json");

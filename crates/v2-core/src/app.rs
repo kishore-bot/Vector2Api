@@ -231,6 +231,7 @@ pub struct Route {
     keyed: bool,
     streams: bool,
     request: bool,
+    raw_query: bool,
     operation: Operation,
 }
 
@@ -260,6 +261,7 @@ impl Route {
             keyed: false,
             streams: false,
             request: false,
+            raw_query: false,
             operation: Box::new(operation),
         }
     }
@@ -328,6 +330,13 @@ impl Route {
     /// them set it.
     pub fn request(mut self, request: bool) -> Self {
         self.request = request;
+        self
+    }
+
+    /// The query string is not checked against the schema. The handler reads
+    /// it from `RawRequest::query`. Used by raw routes only.
+    pub fn raw_query(mut self, raw_query: bool) -> Self {
+        self.raw_query = raw_query;
         self
     }
 
@@ -579,10 +588,14 @@ impl App {
                 None => Value::Text(part),
             })
             .collect();
-        let args = route.query.parse(head.query).unwrap_or_else(|found| {
-            problems.extend(found);
+        let args = if route.raw_query {
             Vec::new()
-        });
+        } else {
+            route.query.parse(head.query).unwrap_or_else(|found| {
+                problems.extend(found);
+                Vec::new()
+            })
+        };
         let key = if route.keyed {
             idempotency_key(head).unwrap_or_else(|problem| {
                 problems.push(problem);
@@ -645,7 +658,8 @@ pub fn response_header(name: &str, value: &str) -> Result<(HeaderName, HeaderVal
     if ENGINE_HEADERS.contains(&name.as_str()) {
         return Err("is set by the engine and cannot be set by a handler");
     }
-    let value = HeaderValue::from_str(value).map_err(|_| "has a control character or a line break")?;
+    let value =
+        HeaderValue::from_str(value).map_err(|_| "has a control character or a line break")?;
     Ok((name, value))
 }
 
