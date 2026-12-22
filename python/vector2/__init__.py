@@ -9,6 +9,9 @@ from vector2.runtime import pulse
 from vector2.runtime.breaker import Breaker
 from vector2.config.settings import settings
 from vector2.core.caching import cached, invalidate
+from vector2.core.lifecycle import on_start, on_stop
+from vector2.core.middleware import Call, Outcome, after, before
+from vector2.core.rules import rules
 from vector2.data.db import Db
 from vector2.core.errors import (
     BoundaryError,
@@ -49,6 +52,7 @@ from vector2.core.unit import (
 __all__ = [
     "App",
     "BoundaryError",
+    "Call",
     "Breaker",
     "Caller",
     "Channel",
@@ -71,6 +75,7 @@ __all__ = [
     "NativeExtension",
     "Model",
     "NotFound",
+    "Outcome",
     "Overloaded",
     "Pool",
     "Range",
@@ -85,7 +90,9 @@ __all__ = [
     "Unique",
     "VectorError",
     "blocking",
+    "after",
     "agent_flow",
+    "before",
     "cached",
     "channel",
     "command",
@@ -94,6 +101,8 @@ __all__ = [
     "event",
     "event_id",
     "invalidate",
+    "on_start",
+    "on_stop",
     "job",
     "job_id",
     "key",
@@ -106,6 +115,7 @@ __all__ = [
     "publish",
     "pulse",
     "query",
+    "rules",
     "scope",
     "seq",
     "settings",

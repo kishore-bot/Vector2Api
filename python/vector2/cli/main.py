@@ -2,6 +2,7 @@
 
 import argparse
 import getpass
+import json
 import os
 import sys
 from pathlib import Path
@@ -17,7 +18,7 @@ from vector2.cli.dev import develop
 from vector2.api.docs import docs_path, is_outdated, write_docs
 from vector2.cli.doctor import any_failed, diagnose, report
 from vector2.core.errors import CliError, StartupError
-from vector2.api.explain import explain
+from vector2.api.explain import explain, operation_info, render_operation
 from vector2.cli.load import folder_of, load_app
 from vector2.cli.new import class_name, new_project, new_unit
 from vector2.config.vault import Vault
@@ -134,6 +135,8 @@ def main(argv: list[str] | None = None) -> int:
     subparsers.add_parser("doctor", help="Check that this computer can run Vector2API")
     explain_parser = subparsers.add_parser("explain", help="Print how an app is wired")
     explain_parser.add_argument("target")
+    explain_parser.add_argument("operation", nargs="?", help="show one operation, for example Orders.place")
+    explain_parser.add_argument("--json", action="store_true", help="print one operation as JSON")
     call_parser = subparsers.add_parser("call", help="Call an operation over HTTP/3")
     call_parser.add_argument("operation", help="for example Orders.recent")
     call_parser.add_argument("values", nargs="*", metavar="name=value")
@@ -292,7 +295,14 @@ def _doctor(args: argparse.Namespace) -> int:
 
 
 def _explain(args: argparse.Namespace) -> int:
-    print(explain(load_app(args.target)))
+    app = load_app(args.target)
+    if args.operation is None:
+        if args.json:
+            raise CliError("--json shows one operation. Give its name, such as Orders.place.")
+        print(explain(app))
+        return 0
+    info = operation_info(app, args.operation)
+    print(json.dumps(info, indent=2, ensure_ascii=False) if args.json else render_operation(info))
     return 0
 
 

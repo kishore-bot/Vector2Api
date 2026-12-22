@@ -6,6 +6,7 @@ from collections.abc import Callable
 
 from vector2.api.app import App
 from vector2.config.settings import FILE, section_of
+from vector2.core.errors import CliError
 from vector2.core.graph import CALLER, Graph, Node
 from vector2.core.plan import Operation
 from vector2.core.types import hints, type_name
@@ -215,3 +216,62 @@ def _place(source: object) -> str | None:
 
 def _provider_name(node: Node) -> str:
     return "the login" if node is CALLER else node.name
+
+
+def operation_info(app: App, name: str) -> dict:
+    """One operation's route, rules, middleware and access, as plain data.
+    `vector explain <app> <operation> --json` prints this."""
+    operation = next((o for o in app._operations if o.name == name), None)
+    if operation is None:
+        known = ", ".join(sorted(o.name for o in app._operations)) or "none"
+        raise CliError(f"No operation named {name}. Operations of this app: {known}")
+    cached = app._graph.cached_methods.get(name)
+    if operation.public:
+        access = "public"
+    elif operation.allow:
+        access = f"permission {operation.allow}"
+    else:
+        access = "known caller"
+    return {
+        "name": operation.name,
+        "method": operation.method,
+        "path": operation.path,
+        "streams": operation.streams,
+        "essential": operation.essential,
+        "native_page": operation.page is not None,
+        "access": access,
+        "rules": operation.rules,
+        "transaction": operation.isolation if operation.fresh else None,
+        "idempotent": operation.keyed,
+        "middleware": list(operation.middleware),
+        "cache": None if cached is None else {"ttl_seconds": cached.ttl, "tags": list(cached.tags)},
+        "injected": {
+            param: {"provides": node.provides.__name__, "from": _provider_name(node)}
+            for param, node in operation.needs.items()
+        },
+        "mcp": operation.mcp,
+    }
+
+
+def render_operation(info: dict) -> str:
+    """The text of `vector explain <app> <operation>`."""
+    rows = [
+        ("route", f"{info['method']} {info['path']}"),
+        ("access", info["access"]),
+        ("rules", info["rules"] or "none"),
+        ("transaction", info["transaction"] or "none"),
+        ("middleware", ", ".join(info["middleware"]) or "none"),
+        ("cache", "none" if info["cache"] is None
+         else f"TTL {info['cache']['ttl_seconds']:g}s  tags {', '.join(info['cache']['tags']) or 'none'}"),
+        ("mcp", "on" if info["mcp"] else "off (mcp=False)"),
+    ]
+    flags = [label for label, on in (("stream", info["streams"]), ("essential", info["essential"]),
+                                     ("native", info["native_page"]), ("idempotent", info["idempotent"])) if on]
+    if flags:
+        rows.append(("flags", ", ".join(flags)))
+    for param, found in info["injected"].items():
+        rows.append((f"injected {param}", f"{found['provides']}  from {found['from']}"))
+    width = max(len(label) for label, _ in rows)
+    lines = [info["name"]]
+    lines.extend(f"  {label:<{width}}  {value}" for label, value in rows)
+    return "\n".join(lines)

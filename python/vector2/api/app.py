@@ -16,6 +16,8 @@ from vector2 import _native
 from vector2.config.settings import FILE, Config, Source
 from vector2.core.errors import StartupError, VectorError
 from vector2.core.graph import Graph
+from vector2.core.lifecycle import running_hooks
+from vector2.core.middleware import Middleware, apply_middleware
 from vector2.core.plan import compile_units
 from vector2.core.unit import Caller
 from vector2.config.oidc import provider
@@ -176,6 +178,7 @@ class App:
         boundaries: bool = True,
         config: Source | None = None,
         relay: "EventRelay | None" = None,
+        middleware: Iterable[Middleware] = (),
     ):
         if config is None:
             # Next to the file that creates the app, wherever that is run from.
@@ -185,7 +188,7 @@ class App:
         if tokens and (self._config.flavor != "dev" or self._config.auth is not None):
             raise StartupError("Remove fixed tokens. They require dev without [auth].")
         self._graph = Graph(units, provide, boundaries, self._config, relay=relay)
-        self._operations = compile_units(self._graph)
+        self._operations = apply_middleware(compile_units(self._graph), self._graph, middleware)
         self._tokens = dict(tokens or {})
         self._limits = self._config.change(limits)
         self._job_settings = None
@@ -231,6 +234,7 @@ class App:
         settings = self._config.pulse
         pulse = _native.Pulse(settings.capacity, settings.sample_every, settings.slow_ms) if settings.enabled else None
         async with self._graph.running(), provider(self._config) as oidc, contextlib.AsyncExitStack() as runtime:
+            await runtime.enter_async_context(running_hooks(self._graph))
             loop = asyncio.get_running_loop()
             stopped: asyncio.Future[int] = loop.create_future()
             database = self._pages_database()
@@ -349,6 +353,7 @@ class App:
         settings = self._config.pulse
         pulse = _native.Pulse(settings.capacity, settings.sample_every, settings.slow_ms) if settings.enabled else None
         async with self._graph.running(), contextlib.AsyncExitStack() as runtime:
+            await runtime.enter_async_context(running_hooks(self._graph))
             if pulse is not None and settings.persist and persist_pulse:
                 from vector2.runtime.pulse_store import storage
 

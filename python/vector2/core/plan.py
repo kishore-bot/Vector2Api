@@ -67,6 +67,12 @@ class Operation:
     # Reads an `Idempotency-Key`.
     keyed: bool = False
     allow: str | None = None
+    # For `vector explain`: the transaction isolation, the rule set that set
+    # the options (as text), whether MCP may use it, and the middleware labels.
+    isolation: str = "read committed"
+    rules: str | None = None
+    mcp: bool = True
+    middleware: tuple[str, ...] = ()
 
 
 def compile_units(graph: Graph) -> list[Operation]:
@@ -259,6 +265,9 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
         needs=needs,
         fresh=fresh,
         keyed=mark.idempotent,
+        isolation=mark.isolation,
+        rules=mark.rules,
+        mcp=mark.mcp,
     )
 
 
