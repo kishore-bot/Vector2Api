@@ -25,7 +25,9 @@ from vector2.data.cache import QueryCache
 from vector2.data.db import Db, open_db
 from vector2.data.repo import is_repo
 from vector2.storage import Storage, StorageSettings, open_storage
-from vector2.core.errors import StartupError
+from vector2.mail.send import JOB_NAME as MAIL_JOB, Mailer
+from vector2.mail.settings import MailSettings, check as check_mail
+from vector2.core.errors import StartupError, Unavailable
 from vector2.data.page import pages_of
 from vector2.core.types import hints, type_name
 from vector2.core.unit import OPERATION_MARK, PROVIDER_SCOPE, UNIT_PATH, Caller
@@ -186,6 +188,10 @@ class Graph:
             found = [self._storage(need)]
             self._nodes += found
             self.providers += found
+        if not found and wanted is Mailer:
+            found = [self._mailer(need)]
+            self._nodes += found
+            self.providers += found
         if not found:
             raise StartupError(f"{need}, but nothing provides it. Add it to App(..., provide=[...]).")
         if len(found) > 1:
@@ -213,6 +219,20 @@ class Graph:
         """The `[storage]` provider of vector.toml. It holds no open resources."""
         settings = self._read("storage", StorageSettings, need)
         return Node("Storage", "object", Storage, "app", open_storage(settings, self._config.folder))
+
+    def _mailer(self, need: str) -> Node:
+        """The `[mail]` relay. Sending stores a job for `MailOutbox`, which the app must list in its units."""
+        settings = self._read("mail", MailSettings, need)
+        check_mail(settings, self._config.flavor)
+        graph = self
+
+        async def enqueue(payload: str, *, after: str | float = 0) -> str:
+            job = graph.jobs.get(MAIL_JOB)
+            if job is None:
+                raise Unavailable("mail is not sent: add MailOutbox to the app's units")
+            return await job.enqueue((payload,), {}, after)
+
+        return Node("Mailer", "object", Mailer, "app", Mailer(settings, enqueue))
 
     def _database(self, need: str) -> Node:
         settings, folder = self._config.database, self._config.folder
