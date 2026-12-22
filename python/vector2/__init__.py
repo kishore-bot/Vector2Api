@@ -30,7 +30,9 @@ from vector2.core.errors import (
     VectorError,
 )
 from vector2.runtime.flow import Channel, ChannelClosed, Flow, Seq, channel, seq
-from vector2.data.model import Index, Model, Ref, Unique, key, now, version
+from vector2.data.model import Deleted, Index, Model, Ref, Unique, key, now, version
+from vector2.config.flags import flag
+from vector2.core.versions import versioned
 from vector2.runtime.pools import Pool, blocking, cpu, on
 from vector2.runtime.scope import Handle, scope, shield
 from vector2.config.secret import Secret
@@ -63,6 +65,9 @@ __all__ = [
     "Contended",
     "DatabaseError",
     "Db",
+    "Deleted",
+    "flag",
+    "versioned",
     "DeadlineExceeded",
     "EventRelay",
     "Flow",

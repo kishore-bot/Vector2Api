@@ -33,6 +33,7 @@ from vector2.core.errors import (
 from vector2.data.model import Meta, Model, constraint, meta_of, quoted
 from vector2.data.schema import create_sql
 from vector2.data.select import Change, Column, Place, Select, is_tenant
+from vector2.data.soft import hides_deleted
 from vector2.data.tenant import check_sql, is_unscoped, scope
 from vector2.data.tx import Contended, Isolation, current, transaction
 from vector2.core.types import shape_of
@@ -148,7 +149,8 @@ class Db:
         handle = current()
         if handle is not None and state is not None and not lock and not fresh:
             await handle.tx.enter(handle, self)
-        if state and not lock and not fresh and state.waiters < 4096 and batch.eligible(meta, key):
+        # A batched read would skip the soft-delete filter, so soft models always go to SQL.
+        if state and not lock and not fresh and state.waiters < 4096 and not meta.soft_name and batch.eligible(meta, key):
             return await state.find(self, handle, meta, key, tenant)
         generation = state.generation if state else 0
         sql = f"SELECT {meta.names} FROM {quoted(meta.table)} WHERE {quoted(meta.key.name)} = $1"
@@ -334,7 +336,14 @@ class Db:
         meta = meta_of(type(row))
         tenant = scope(meta)
         values = [_key(row, meta)]
-        sql = f"DELETE FROM {quoted(meta.table)} WHERE {quoted(meta.key.name)} = $1"
+        if meta.soft_name:
+            # A soft delete marks the row. _tenant_and skips rows that are marked already.
+            sql = f"UPDATE {quoted(meta.table)} SET {quoted(meta.soft_name)} = now()"
+            if version := meta.version_name:
+                sql += f", {quoted(version)} = {quoted(version)} + 1"
+            sql += f" WHERE {quoted(meta.key.name)} = $1"
+        else:
+            sql = f"DELETE FROM {quoted(meta.table)} WHERE {quoted(meta.key.name)} = $1"
         if version := meta.version_name:
             values.append(getattr(row, version))
             sql += f" AND {quoted(version)} = $2"
@@ -760,16 +769,21 @@ def _select[M: Model](select: Select[M] | type[M]) -> Select[M]:
 
 
 def _scoped_select[M: Model](select: Select[M], meta: Meta, tenant: str | None) -> Select[M]:
+    if meta.soft_name and hides_deleted():
+        select = select.where(getattr(meta.cls, meta.soft_name) == None)  # noqa: E711 (renders IS NULL)
     if tenant is None:
         return select
     return select.where(getattr(meta.cls, meta.tenant_name) == tenant)
 
 
 def _tenant_and(meta: Meta, tenant: str | None, values: list[Any]) -> str:
-    if tenant is None:
-        return ""
-    values.append(tenant)
-    return f" AND {quoted(meta.tenant_name)} = ${len(values)}"
+    sql = ""
+    if tenant is not None:
+        values.append(tenant)
+        sql = f" AND {quoted(meta.tenant_name)} = ${len(values)}"
+    if meta.soft_name and hides_deleted():
+        sql += f" AND {quoted(meta.soft_name)} IS NULL"
+    return sql
 
 
 def _places(values: list[Any]) -> Place:
