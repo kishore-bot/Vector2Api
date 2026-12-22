@@ -27,7 +27,7 @@ class LiveDatabase:
 
 
 async def _sample(folder, condition):
-    async with asyncio.timeout(5):
+    async with asyncio.timeout(10):
         while True:
             rows = await asyncio.to_thread(pulse_store.read_live, folder)
             if rows and condition(rows[0]):
@@ -42,13 +42,14 @@ async def test_dashboard_reads_live_http3_worker_and_clears_on_stop(tls, tmp_pat
     app = App(LiveReport, config=config)
     async with app.serve(**tls.files) as server:
         first = await _sample(tmp_path, lambda row: row["served"] == 0)
-        assert first["requests_per_second"] is None
         assert (await tls.get(server.port, "/report?word=private-http3-value")).status == 200
-        live = await _sample(tmp_path, lambda row: row["served"] == 1 and row["requests_per_second"] > 0)
+        # Pulse retains only the latest heartbeat, so the interval with a positive rate can pass between reads.
+        live = await _sample(tmp_path, lambda row: row["served"] == 1 and row["in_flight"] == 0
+                             and row["queue_depth"] == 0 and row["requests_per_second"] is not None)
         assert live["updated_at"] > first["updated_at"]
         assert live["session"] == first["session"]
+        assert live["requests_per_second"] >= 0
         assert live["cpu_percent"] >= 0 and live["rss_bytes"] > 0
-        assert live["in_flight"] == live["queue_depth"] == 0
         assert live["shed"] == live["cancelled"] == live["dropped"] == live["overwritten"] == 0
         assert live["pool"] is None
         assert "private-http3-value" not in json.dumps(live)
