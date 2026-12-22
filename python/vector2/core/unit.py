@@ -87,7 +87,8 @@ PROVIDER_SCOPE = "__vector_scope__"
 OPERATION_MARK = "__vector_operation__"
 COMMAND_METHODS = ("POST", "PUT", "PATCH", "DELETE")
 # Methods that a raw route may use. A raw route is the only way to serve the others.
-RAW_METHODS = ("GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE", "PROPFIND", "MKCOL", "COPY", "MOVE")
+RAW_METHODS = ("GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE", "PROPFIND", "PROPPATCH", "MKCOL",
+               "COPY", "MOVE", "LOCK", "UNLOCK")
 
 
 def kebab(name: str) -> str:

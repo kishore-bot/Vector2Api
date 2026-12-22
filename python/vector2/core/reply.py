@@ -14,7 +14,7 @@ message. The engine checks again in Rust and is the authority.
 
 import contextvars
 import re
-from collections.abc import Iterable
+from collections.abc import AsyncIterable, Iterable
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -23,7 +23,7 @@ from vector2.core.errors import Invalid
 # Set by the engine, or by the connection. A handler may not set them.
 ENGINE_HEADERS = frozenset({
     "connection", "keep-alive", "proxy-connection", "transfer-encoding",
-    "upgrade", "te", "trailer", "content-length",
+    "upgrade", "te", "trailer",
 })
 _TOKEN = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
 
@@ -49,7 +49,7 @@ class Reply:
 
     status: int = 200
     headers: tuple[tuple[str, str], ...] = ()
-    body: bytes | None = b""
+    body: bytes | AsyncIterable[bytes] | None = b""
     value: Any = None
 
     def __post_init__(self) -> None:
@@ -57,8 +57,8 @@ class Reply:
             raise Invalid(f"a Reply status must be from 200 to 599, not {self.status!r}")
         pairs = tuple(checked_header(name, value) for name, value in self.headers)
         object.__setattr__(self, "headers", pairs)
-        if self.body is not None and not isinstance(self.body, bytes):
-            raise Invalid("a Reply body must be bytes. Use Reply.json(value) for a value")
+        if self.body is not None and not isinstance(self.body, bytes) and not hasattr(self.body, "__aiter__"):
+            raise Invalid("a Reply body must be bytes or an async iterable of bytes. Use Reply.json(value) for a value")
         if self.status in (204, 304) and self.body:
             raise Invalid(f"a {self.status} Reply has no body")
 
@@ -92,12 +92,14 @@ class Request:
     headers: tuple[tuple[bytes, bytes], ...]
     body: bytes
     caller: Any = None
+    # The decoded `{name}` and `{name:*}` values of the route, in order. A catch-all is one value.
+    params: tuple[str, ...] = ()
 
     @classmethod
     def from_parts(cls, parts: tuple, caller: Any = None) -> "Request":
-        """Made from the tuple the engine passes: (method, path, query, headers, body)."""
-        method, path, query, headers, body = parts
-        return cls(method, path, query, headers, body, caller)
+        """Made from the tuple the engine passes: (method, path, query, headers, body, params)."""
+        method, path, query, headers, body, params = parts
+        return cls(method, path, query, headers, body, caller, params)
 
     def header(self, name: str) -> str | None:
         """The first value of a header as text, by name in any case."""
@@ -134,7 +136,28 @@ def as_reply(value: Any) -> Reply:
         return value
     cls = type(value)
     if cls.__qualname__ == "Reply" and cls.__module__ == "vector2.files.http":
-        if not isinstance(value.body, bytes):
-            raise Invalid("this answer streams its body, which a raw route cannot send yet. Read it into bytes")
         return Reply(value.status, tuple(value.headers.items()), value.body)
     return Reply.json(value)
+
+
+async def pump(body: AsyncIterable[bytes], sink: Any) -> None:
+    """Sends each chunk of a streamed body to `sink`, the engine's sink for it.
+
+    The sink waits when the client is slow, so the producer runs only as fast as
+    the network takes bytes. When the client leaves, the task running this is
+    cancelled: the error goes into the producer, and the body is closed here, so
+    its `finally` blocks run. The engine calls this; a handler does not.
+    """
+    try:
+        async for chunk in body:
+            if not isinstance(chunk, (bytes, bytearray, memoryview)):
+                raise TypeError(f"a streamed body yields bytes, not {type(chunk).__name__}")
+            if not chunk:
+                continue
+            room = sink.send(chunk if type(chunk) is bytes else bytes(chunk))
+            if room is not None:
+                await room
+    finally:
+        close = getattr(body, "aclose", None)
+        if close is not None:
+            await close()

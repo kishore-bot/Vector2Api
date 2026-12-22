@@ -873,7 +873,7 @@ impl Stream {
             }
             Ok(Poll::Ready(None)) => Poll::Ready(None),
             Ok(Poll::Ready(Some(Err(_)))) | Err(_) => Poll::Ready(Some(Err(BodyFailure::Source))),
-            Ok(Poll::Pending) if self.quiet.as_mut().poll(cx).is_ready() => {
+            Ok(Poll::Pending) if !self.parts.quiet.is_empty() && self.quiet.as_mut().poll(cx).is_ready() => {
                 self.quiet.as_mut().reset(Instant::now() + self.heartbeat);
                 Poll::Ready(Some(Ok(Frame::data(self.parts.quiet.clone()))))
             }

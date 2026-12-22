@@ -354,3 +354,98 @@ def test_routes_are_off_without_the_flags(tls, tmp_path, monkeypatch):
 
     monkeypatch.chdir(tmp_path)
     serve(App(Plain, tokens=TOKENS, provide=[storage_with()], config={}), tls, main)
+
+
+# ---- Streamed downloads, deep paths, HEAD, locks and PROPPATCH ----------------------------------
+
+
+def big_storage() -> Storage:
+    settings = StorageSettings(max_size=1 << 20, signing_key=KEY, max_link_seconds=3600)
+    return Storage(MemoryBackend(), settings, clock=Clock())
+
+
+def test_a_large_download_streams_intact(tls, tmp_path, monkeypatch):
+    data = bytes(range(256)) * 800  # 200 KiB: more than the pipe holds at once
+    (tmp_path / "big.bin").write_bytes(data)
+
+    async def main(server):
+        port = server.port
+        status, _, _ = await call(tls, port, "PUT", "/dav/big.bin", "--data-binary", f"@{tmp_path / 'big.bin'}", token="writer")
+        assert status == 201
+        status, headers, body = await call(tls, port, "GET", "/dav/big.bin", token="writer")
+        assert (status, body) == (200, data)
+        assert headers["content-length"] == [str(len(data))]
+
+    app = make_app(tmp_path, monkeypatch, big_storage(), quota_bytes=1 << 20)
+    serve(app, tls, main)
+
+
+def test_a_deep_path_has_one_route(tls, tmp_path, monkeypatch):
+    async def main(server):
+        port = server.port
+        deep = "/dav/a/b/c/d/e/f/g/h/i/j/deep.txt"  # ten folders: more than the old eight-depth routes
+        assert (await call(tls, port, "PUT", deep, "--data-binary", "deep", token="writer"))[0] == 201
+        status, _, body = await call(tls, port, "GET", deep, token="writer")
+        assert (status, body) == (200, b"deep")
+        assert (await call(tls, port, "PROPFIND", "/dav/a/b/c", "-H", "Depth: 0", token="writer"))[0] == 207
+
+    serve(make_app(tmp_path, monkeypatch, storage_with()), tls, main)
+
+
+def test_head_says_the_length_of_the_file(tls, tmp_path, monkeypatch):
+    async def main(server):
+        port = server.port
+        await call(tls, port, "PUT", "/dav/len.txt", "--data-binary", "0123456789", token="writer")
+        status, headers, body = await call(tls, port, "HEAD", "/dav/len.txt", token="writer")
+        assert status == 200
+        assert headers["content-length"] == ["10"]
+        assert body == b""
+
+    serve(make_app(tmp_path, monkeypatch, storage_with()), tls, main)
+
+
+def test_lock_conflict_is_423_and_the_token_releases_it(tls, tmp_path, monkeypatch):
+    async def main(server):
+        port = server.port
+        await call(tls, port, "PUT", "/dav/x.txt", "--data-binary", "one", token="writer")
+        status, headers, body = await call(tls, port, "LOCK", "/dav/x.txt", "-H", "Timeout: Second-600",
+                                           token="writer")
+        assert status == 200
+        assert b"<D:exclusive/>" in body
+        token = headers["lock-token"][0]
+        # Another LOCK, and a write without the token, both wait behind the lock.
+        assert (await call(tls, port, "LOCK", "/dav/x.txt", token="writer"))[0] == 423
+        assert (await call(tls, port, "PUT", "/dav/x.txt", "--data-binary", "two", token="writer"))[0] == 423
+        assert (await call(tls, port, "DELETE", "/dav/x.txt", token="writer"))[0] == 423
+        # The token in If lets the holder write.
+        status, _, _ = await call(tls, port, "PUT", "/dav/x.txt", "--data-binary", "three",
+                                  "-H", f"If: (<{token.strip('<>')}>)", token="writer")
+        assert status in (201, 204)
+        # A wrong token does not unlock; the right one does.
+        bad = await call(tls, port, "UNLOCK", "/dav/x.txt", "-H", "Lock-Token: <opaquelocktoken:nope>",
+                         token="writer")
+        assert bad[0] == 409
+        assert (await call(tls, port, "UNLOCK", "/dav/x.txt", "-H", f"Lock-Token: {token}", token="writer"))[0] == 204
+        assert (await call(tls, port, "PUT", "/dav/x.txt", "--data-binary", "four", token="writer"))[0] < 300
+
+    serve(make_app(tmp_path, monkeypatch, storage_with()), tls, main)
+
+
+def test_proppatch_answers_207_and_refuses_each_property(tls, tmp_path, monkeypatch):
+    patch = (b'<?xml version="1.0" encoding="utf-8"?><D:propertyupdate xmlns:D="DAV:"><D:set><D:prop>'
+             b"<D:displayname>x</D:displayname></D:prop></D:set></D:propertyupdate>")
+
+    (tmp_path / "patch.xml").write_bytes(patch)
+    patch_arg = f"@{tmp_path / 'patch.xml'}"
+
+    async def main(server):
+        port = server.port
+        await call(tls, port, "PUT", "/dav/p.txt", "--data-binary", "p", token="writer")
+        status, _, body = await call(tls, port, "PROPPATCH", "/dav/p.txt", "--data-binary", patch_arg,
+                                     "-H", "Content-Type: application/xml", token="writer")
+        assert status == 207
+        assert b"403 Forbidden" in body and b"displayname" in body
+        assert (await call(tls, port, "PROPPATCH", "/dav/missing.txt", "--data-binary", patch_arg,
+                           token="writer"))[0] == 404
+
+    serve(make_app(tmp_path, monkeypatch, storage_with()), tls, main)

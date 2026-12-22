@@ -4,12 +4,14 @@ app serves them with its own units. An app with none of the flags set gets no
 route and no work from here.
 
 Each unit is a class made here, so the settings and the quota of this app sit
-in its closure. The engine matches one segment per `{name}` and has no
-catch-all, so a path of up to MAX_DEPTH segments gets one route per depth. A
-handler reads the path from the request, not from the route parameters.
+in its closure. WebDAV has two routes per method: the folder itself, and
+`{path:*}`, which takes the whole path as one value. A handler reads the path
+from the request, not from the route parameters.
 
-A raw route returns one `Reply` and cannot stream, so a download is read into
-memory. The size is bounded by `[storage] max_size`.
+A download streams: the body is an async iterator that the engine pumps to the
+network with back-pressure. Only a request with a Range header reads the file
+into memory first, because a byte range needs the size. The tus routes keep
+one route per depth (their paths are at most two segments deep).
 """
 
 import mimetypes
@@ -23,13 +25,14 @@ from vector2.data import batch
 from vector2.core.unit import raw, unit
 from vector2.files.http import RangeNotSatisfiable, parse_range, problem
 from vector2.files.http import Reply as FileReply
+from vector2.files.locks import Locks
 from vector2.files.quota import Quotas
 from vector2.files.settings import FilesSettings
 from vector2.storage import Storage
 from vector2.storage.settings import StorageSettings
 
-MAX_DEPTH = 8
-DAV_METHODS = ("OPTIONS", "PROPFIND", "GET", "HEAD", "PUT", "DELETE", "MKCOL", "MOVE", "COPY")
+DAV_METHODS = ("OPTIONS", "PROPFIND", "PROPPATCH", "GET", "HEAD", "PUT", "DELETE", "MKCOL", "MOVE", "COPY",
+               "LOCK", "UNLOCK")
 TUS_METHODS = ("OPTIONS", "POST", "HEAD", "PATCH", "DELETE")
 
 
@@ -86,13 +89,12 @@ async def _bytes_of(body: bytes | AsyncIterable[bytes]) -> bytes:
 
 
 async def _answer(reply: FileReply) -> Reply:
-    """A `files.http.Reply` as the engine's `Reply`. The engine sets its own
-    Content-Length, so that header is dropped here."""
-    body = await _bytes_of(reply.body)
+    """A `files.http.Reply` as the engine's `Reply`. A streamed body stays a stream,
+    and the Content-Length the reply states is kept (the engine checks it)."""
     headers = tuple(
         (name.lower(), value) for name, value in reply.headers.items() if name.lower() not in ENGINE_HEADERS
     )
-    return Reply(reply.status, headers, body)
+    return Reply(reply.status, headers, reply.body)
 
 
 # ---- WebDAV -------------------------------------------------------------------------------------
@@ -106,17 +108,19 @@ def _webdav_unit(settings: FilesSettings, quotas: Quotas) -> type:
     class WebDav:
         files: Storage
 
+    locks = Locks()
+
     async def serve(self, request: Request) -> Reply:
         dav = DavRequest(request.method, request.path, _headers(request), _chunks(request.body),
                          request.header("host"))
         with batch.caller_request(request.caller):
-            reply = await handle(self.files, request.caller, dav, quotas=quotas, prefix=prefix)
+            reply = await handle(self.files, request.caller, dav, quotas=quotas, prefix=prefix, locks=locks)
         return await _answer(reply)
 
-    for depth in range(MAX_DEPTH + 1):
-        for method in DAV_METHODS:
-            name = f"dav_{method.lower()}_{depth}"
-            setattr(WebDav, name, raw(method, _segments(depth))(_forward(serve)))
+    # The folder itself, and every path under it in one route.
+    for method in DAV_METHODS:
+        setattr(WebDav, f"dav_{method.lower()}_root", raw(method, "/")(_forward(serve)))
+        setattr(WebDav, f"dav_{method.lower()}_all", raw(method, "/{path:*}")(_forward(serve)))
     return unit(path=prefix)(WebDav)
 
 
@@ -152,13 +156,26 @@ def _tus_unit(settings: FilesSettings, quotas: Quotas, folder: Any) -> type:
 
 async def _download(open_, query: str, request: Request) -> Reply:
     """Serves the file that `open_` checks and opens. Forged, changed and expired
-    links raise `Forbidden` from `open_`, which is answered as a 403."""
-    try:
-        data = await _bytes_of(open_())
-    except VectorError as exc:
-        return await _answer(problem(exc))
+    links raise `Forbidden` from `open_` (synchronously), which is answered as a 403.
+    A missing file fails on its first chunk, before any header is sent, so it is
+    answered as an error too. Without a Range header the rest streams."""
     name = parse_qs(query).get("p", [""])[0]
     kind = mimetypes.guess_type(name)[0] or "application/octet-stream"
+    try:
+        source = open_()
+    except VectorError as exc:
+        return await _answer(problem(exc))
+    if request.header("range") is None:
+        try:
+            first = await anext(source, None)
+        except VectorError as exc:
+            return await _answer(problem(exc))
+        headers = {"accept-ranges": "bytes", "content-type": kind}
+        return await _answer(FileReply(200, headers, _with_first(first, source)))
+    try:
+        data = await _bytes_of(source)
+    except VectorError as exc:
+        return await _answer(problem(exc))
     size = len(data)
     try:
         span = parse_range(request.header("range"), size)
@@ -170,6 +187,14 @@ async def _download(open_, query: str, request: Request) -> Reply:
     start, end = span
     headers["content-range"] = f"bytes {start}-{end}/{size}"
     return await _answer(FileReply(206, headers, data[start:end + 1]))
+
+
+async def _with_first(first: bytes | None, rest: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
+    """The chunk that was read to check the file, then the rest of the file."""
+    if first:
+        yield first
+    async for chunk in rest:
+        yield chunk
 
 
 def _links_unit(link_prefix: str) -> type:

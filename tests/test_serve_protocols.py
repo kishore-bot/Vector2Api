@@ -225,3 +225,63 @@ def test_agent_card_is_public_and_lists_skill_names_only(tls):
         assert "items:read" not in out.decode()
 
     serve(App(a2a_card_unit(server_obj), tokens=TOKENS, config={}), tls, main)
+
+
+def test_agui_post_takes_a_run_agent_input_and_streams_the_run(tls):
+    run_input = json.dumps({"threadId": "thread-1", "runId": "run-1", "messages": [], "tools": [], "state": {},
+                            "forwardedProps": {"operation": "items.echo", "arguments": {"text": "hi"}}})
+
+    async def main(server):
+        status, headers, out = await call(tls, server.port, "POST", "/protocols/agui/run", token=ALICE_TOKEN,
+                                          body=run_input)
+        assert status == 200
+        assert headers["content-type"] == ["text/event-stream"]
+        events = sse_events(out)
+        assert [item["type"] for item in events] == ["RUN_STARTED", "TOOL_CALL_START", "TOOL_CALL_ARGS",
+                                                     "TOOL_CALL_END", "TOOL_CALL_RESULT", "RUN_FINISHED"]
+        assert events[0]["threadId"] == "thread-1" and events[0]["runId"] == "run-1"
+
+    serve(App(agui_unit(build_policy()), tokens=TOKENS, config={}), tls, main)
+
+
+def test_agui_post_without_an_operation_is_a_run_error(tls):
+    async def main(server):
+        status, _, out = await call(tls, server.port, "POST", "/protocols/agui/run", token=ALICE_TOKEN,
+                                    body='{"threadId":"t","runId":"r","forwardedProps":{}}')
+        assert status == 200
+        events = sse_events(out)
+        assert events == [{"type": "RUN_ERROR", "message": events[0]["message"], "code": "E_VALIDATION"}]
+
+    serve(App(agui_unit(build_policy()), tokens=TOKENS, config={}), tls, main)
+
+
+def test_utcp_tool_route_runs_the_tool_at_the_manual_url(tls):
+    async def main(server):
+        _, _, out = await call(tls, server.port, "GET", "/protocols/utcp/manual", token=ALICE_TOKEN)
+        tool = next(item for item in json.loads(out)["tools"] if item["name"] == "items.echo")
+        assert tool["tool_call_template"]["url"] == "https://api.example/utcp/items.echo"
+        status, headers, out = await call(tls, server.port, "POST", "/utcp/items.echo", token=ALICE_TOKEN,
+                                          body='{"text":"hi"}')
+        assert status == 200
+        assert headers["content-type"] == ["application/json"]
+        assert json.loads(out) == {"text": "hi"}
+
+    serve(App(utcp_unit(build_policy(), base_url="https://api.example"), tokens=TOKENS, config={}), tls, main)
+
+
+def test_utcp_tool_route_refuses_what_the_policy_refuses(tls):
+    async def main(server):
+        # Needs approval: refused with the policy code and an HTTP status, not run.
+        status, _, out = await call(tls, server.port, "POST", "/utcp/items.add", token=ALICE_TOKEN,
+                                    body='{"name":"x"}')
+        assert status == 403
+        assert json.loads(out)["error"]["code"] == "E_APPROVAL"
+        # Not a tool of this manual, or not a name at all: 404, before the policy runs.
+        assert (await call(tls, server.port, "POST", "/utcp/no.such", token=ALICE_TOKEN, body="{}"))[0] == 404
+        assert (await call(tls, server.port, "POST", "/utcp/a..b", token=ALICE_TOKEN, body="{}"))[0] == 404
+        # Arguments must be a JSON object.
+        assert (await call(tls, server.port, "POST", "/utcp/items.echo", token=ALICE_TOKEN, body="[1]"))[0] == 400
+        # And a tool call needs a token.
+        assert (await call(tls, server.port, "POST", "/utcp/items.echo", body='{"text":"x"}'))[0] == 401
+
+    serve(App(utcp_unit(build_policy(), base_url="https://api.example"), tokens=TOKENS, config={}), tls, main)

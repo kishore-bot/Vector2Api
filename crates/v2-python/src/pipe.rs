@@ -11,6 +11,7 @@ use bytes::{Bytes, BytesMut};
 use http::header::{ACCEPT, CACHE_CONTROL, CONTENT_TYPE, VARY};
 use http::{HeaderValue, StatusCode};
 use pyo3::prelude::*;
+use pyo3::pybacked::PyBackedBytes;
 use pyo3::{exceptions::PyRuntimeError, intern};
 use tokio::sync::oneshot;
 use v2_core::pulse::SpanKind;
@@ -121,6 +122,22 @@ pub(crate) fn response(
         .parts(parts)
 }
 
+/// The response of a raw body, sent with its first chunk: the status and headers
+/// that the `Reply` set, and the body bytes as they come.
+pub(crate) fn raw_response(pipe: Arc<Pipe>, head: Response, inbox: Arc<Inbox>, ticket: Ticket) -> Response {
+    let mut ticket = ticket;
+    let id = ticket.id();
+    // No quiet part: a heartbeat would be body bytes the client did not ask for.
+    let parts = Parts::new(Bytes::new(), move |cx| {
+        let part = pipe.poll(cx, || inbox.push(Message::Room(id)));
+        if matches!(part, Poll::Ready(None | Some(Err(_)))) {
+            ticket.finish();
+        }
+        part
+    });
+    head.parts(parts)
+}
+
 /// What a stream handler writes its items to.
 #[pyclass(module = "vector2._native")]
 pub(crate) struct Sink {
@@ -134,6 +151,9 @@ pub(crate) struct Sink {
     reply: Mutex<Option<oneshot::Sender<Answer>>>,
     /// An asyncio future, while the writer waits for room.
     room: Mutex<Option<Py<PyAny>>>,
+    /// Set for a raw body: items are bytes, and `head` starts the response.
+    raw: bool,
+    head: Mutex<Option<Response>>,
 }
 
 #[pymethods]
@@ -150,24 +170,32 @@ impl Sink {
     fn send(&self, item: &Bound<'_, PyAny>) -> PyResult<Option<Py<PyAny>>> {
         self.check_owner()?;
         let py = item.py();
-        let mut out = Vec::with_capacity(256);
-        {
-            let _span = self
-                .trace
-                .as_ref()
-                .map(|trace| trace.step(SpanKind::Serialization));
-            if self.events {
-                out.extend_from_slice(EVENT_PREFIX);
-                self.encoder
-                    .encode_bounded::<{ EVENT_MAX - EVENT_END.len() }>(&mut out, item)?;
-                out.extend_from_slice(EVENT_END);
-            } else {
-                self.encoder.encode_into(&mut out, item)?;
-                out.push(b'\n');
+        let waits = if self.raw {
+            // The bytes go into the pipe as they are; the pipe copies them once.
+            let data: PyBackedBytes = item.extract()?;
+            self.start_response();
+            self.pipe.push(&data)
+        } else {
+            let mut out = Vec::with_capacity(256);
+            {
+                let _span = self
+                    .trace
+                    .as_ref()
+                    .map(|trace| trace.step(SpanKind::Serialization));
+                if self.events {
+                    out.extend_from_slice(EVENT_PREFIX);
+                    self.encoder
+                        .encode_bounded::<{ EVENT_MAX - EVENT_END.len() }>(&mut out, item)?;
+                    out.extend_from_slice(EVENT_END);
+                } else {
+                    self.encoder.encode_into(&mut out, item)?;
+                    out.push(b'\n');
+                }
             }
-        }
-        self.start_response();
-        if !self.pipe.push(&out) {
+            self.start_response();
+            self.pipe.push(&out)
+        };
+        if !waits {
             return Ok(None);
         }
         let room = self
@@ -196,7 +224,19 @@ impl Sink {
             trace,
             reply: Mutex::new(Some(reply)),
             room: Mutex::default(),
+            raw: false,
+            head: Mutex::default(),
         }
+    }
+
+    /// A sink for a raw body. Its items are bytes, and `head` is the response
+    /// that goes out with the first item, or at the end when there are none.
+    /// Until then a failure is an ordinary answer, as for any stream.
+    pub(crate) fn raw(mut self, head: Response) -> Self {
+        self.raw = true;
+        self.events = false;
+        self.head = Mutex::new(Some(head));
+        self
     }
 
     /// The buffer has been taken.
@@ -236,7 +276,11 @@ impl Sink {
 
     fn start_response(&self) {
         if let Some(reply) = self.unopened() {
-            let _ = reply.send(Answer::Stream(self.pipe.clone(), self.events));
+            let answer = match self.head.lock().unwrap().take() {
+                Some(head) => Answer::Raw(self.pipe.clone(), head),
+                None => Answer::Stream(self.pipe.clone(), self.events),
+            };
+            let _ = reply.send(answer);
         }
     }
 }

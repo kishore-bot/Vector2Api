@@ -5,12 +5,15 @@
 `@command` routes take only POST, PUT, PATCH and DELETE. A `@raw` route takes
 any method, including PROPFIND, MKCOL, MOVE, COPY and OPTIONS. It gets a
 `Request` (see vector2.core.unit.raw), calls `handle` and returns the `Reply`.
-The engine does not yet match a path with several segments, so a route takes
-the path from the query string or from one `{name}` segment.
+A raw route takes the whole path with `{path:*}`, so one route serves every
+depth; the path arrives as one decoded value (see `key_of`).
 
 Supported: OPTIONS, PROPFIND (Depth 0 and 1), GET and HEAD (with one byte
-range, RFC 9110), PUT, DELETE, MKCOL (refused, see `_mkcol`), COPY and MOVE.
-Refused with 405: LOCK and UNLOCK (DAV class 2). Only `DAV: 1` is advertised.
+range, RFC 9110), PUT, DELETE, MKCOL (refused, see `_mkcol`), COPY, MOVE,
+PROPPATCH (every property is refused with 403) and, when `handle` gets a
+`Locks` table, LOCK and UNLOCK (DAV class 2, exclusive write locks, see
+vector2.files.locks). Without a table LOCK and UNLOCK are refused with 405,
+and only `DAV: 1` is advertised.
 
 Folders are virtual: a folder exists while a file is in it. Every request needs
 a permission: `files:read` for reads, `files:write` for changes.
@@ -20,17 +23,19 @@ import mimetypes
 from collections.abc import AsyncIterable, AsyncIterator, Mapping
 from dataclasses import dataclass, field
 from urllib.parse import quote, unquote, urlsplit
+from xml.etree import ElementTree
 from xml.sax.saxutils import escape
 
 from vector2.core.errors import Conflict, Forbidden, Invalid, NotFound, VectorError
 from vector2.files.http import RangeNotSatisfiable, Reply, parse_range, problem, slice_stream
+from vector2.files.locks import Locks, timeout_of, token_in
 from vector2.files.quota import Quotas
 from vector2.storage import paths
 from vector2.storage.port import FileRef, TooLarge
 
-ALLOW = "OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, MKCOL, MOVE, COPY"
+ALLOW = "OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, MKCOL, MOVE, COPY, LOCK, UNLOCK"
 READ = frozenset({"OPTIONS", "GET", "HEAD", "PROPFIND"})
-WRITE = frozenset({"PUT", "DELETE", "MKCOL", "MOVE", "COPY"})
+WRITE = frozenset({"PUT", "DELETE", "MKCOL", "MOVE", "COPY", "PROPPATCH"})
 LOCKING = frozenset({"LOCK", "UNLOCK"})
 PROPFIND_BODY_LIMIT = 64 * 1024
 _TEXT = {"content-type": "text/plain; charset=utf-8"}
@@ -69,22 +74,34 @@ def key_of(prefix: str, target: str, host: str | None = None) -> str:
     return "" if rest == "" else paths.clean_path(rest)
 
 
-async def handle(storage, caller, request: DavRequest, *, quotas: Quotas, prefix: str = "/dav") -> Reply:
+async def handle(storage, caller, request: DavRequest, *, quotas: Quotas, prefix: str = "/dav",
+                 locks: Locks | None = None) -> Reply:
     """Runs one WebDAV request for `caller`. Must run inside a request of that
-    caller, because `Storage` takes the tenant from it. Errors come back as replies."""
+    caller, because `Storage` takes the tenant from it. Errors come back as replies.
+    `locks` turns on LOCK and UNLOCK; without it they are refused."""
     method = request.method.upper()
     try:
-        if method in LOCKING:
+        if method not in READ | WRITE | LOCKING:
+            return Reply(405, {"allow": ALLOW, **_TEXT}, b"E_METHOD: this method is not supported\n")
+        if method in LOCKING and locks is None:
             return Reply(405, {"allow": ALLOW, **_TEXT},
                          b"E_LOCKS: locking is not supported. Clients may mount read-only\n")
-        if method not in READ | WRITE:
-            return Reply(405, {"allow": ALLOW, **_TEXT}, b"E_METHOD: this method is not supported\n")
         need = "files:read" if method in READ else "files:write"
         if need not in caller.permissions:
             raise Forbidden(f"this needs the {need} permission")
         key = key_of(prefix, request.target, request.host)
+        if_header = request.headers.get("if")
+        if locks is not None and method in WRITE and locks.blocks(key, if_header):
+            return Reply(423, _TEXT, b"E_LOCKED: this resource is locked. Send its lock token in the If header\n")
         if method == "OPTIONS":
-            return Reply(200, {"dav": "1", "allow": ALLOW, "ms-author-via": "DAV"})
+            dav = "1, 2" if locks is not None else "1"
+            return Reply(200, {"dav": dav, "allow": ALLOW, "ms-author-via": "DAV"})
+        if method == "LOCK":
+            return _lock(locks, key, request)
+        if method == "UNLOCK":
+            return _unlock(locks, key, request)
+        if method == "PROPPATCH":
+            return await _proppatch(storage, key, request, prefix)
         if method == "PROPFIND":
             return await _propfind(storage, key, request, prefix)
         if method in ("GET", "HEAD"):
@@ -132,6 +149,67 @@ async def _propfind(storage, key: str, request: DavRequest, prefix: str) -> Repl
     responses = "".join(_response(prefix, k, is_dir, size) for k, is_dir, size in entries)
     xml = f'<?xml version="1.0" encoding="utf-8"?>\n<D:multistatus xmlns:D="DAV:">{responses}</D:multistatus>'
     return Reply(207, _XML, xml.encode())
+
+
+def _lock(locks: Locks, key: str, request: DavRequest) -> Reply:
+    """A new exclusive lock, or a refresh when the `If` header holds the token of the lock on `key`."""
+    timeout = timeout_of(request.headers.get("timeout"))
+    lock = locks.refresh(key, timeout, request.headers.get("if")) or locks.take(key, timeout)
+    if lock is None:
+        return Reply(423, _TEXT, b"E_LOCKED: this resource is already locked\n")
+    xml = ('<?xml version="1.0" encoding="utf-8"?>\n'
+           '<D:prop xmlns:D="DAV:"><D:lockdiscovery><D:activelock>'
+           '<D:locktype><D:write/></D:locktype><D:lockscope><D:exclusive/></D:lockscope>'
+           f'<D:depth>0</D:depth><D:timeout>Second-{int(timeout)}</D:timeout>'
+           f'<D:locktoken><D:href>{escape(lock.token)}</D:href></D:locktoken>'
+           '</D:activelock></D:lockdiscovery></D:prop>')
+    return Reply(200, {"lock-token": f"<{lock.token}>", **_XML}, xml.encode())
+
+
+def _unlock(locks: Locks, key: str, request: DavRequest) -> Reply:
+    token = token_in(request.headers.get("lock-token"))
+    if token is None or not locks.release(key, token):
+        return Reply(409, _TEXT, b"E_LOCK: no lock on this resource has that token\n")
+    return Reply(204)
+
+
+async def _proppatch(storage, key: str, request: DavRequest, prefix: str) -> Reply:
+    """Answers PROPPATCH with 403 for each property it names. No dead properties are stored."""
+    kind = await _kind(storage, key)
+    if kind is None:
+        raise NotFound("there is no such file or folder")
+    body = await _read_limited(request.body, PROPFIND_BODY_LIMIT)
+    upper = body.upper()
+    if b"<!DOCTYPE" in upper or b"<!ENTITY" in upper:
+        raise Invalid("the XML body may not hold a DOCTYPE or ENTITY")
+    try:
+        root = ElementTree.fromstring(body)
+    except ElementTree.ParseError:
+        raise Invalid("the PROPPATCH body is not valid XML") from None
+    names = [name.tag for action in root if action.tag in ("{DAV:}set", "{DAV:}remove")
+             for prop in action for name in prop]
+    props = "".join(_prop_element(name) for name in names)
+    href = _href(prefix, key, kind != "file")
+    xml = ('<?xml version="1.0" encoding="utf-8"?>\n<D:multistatus xmlns:D="DAV:"><D:response>'
+           f"<D:href>{escape(href)}</D:href>"
+           f"<D:propstat><D:prop>{props}</D:prop><D:status>HTTP/1.1 403 Forbidden</D:status></D:propstat>"
+           "</D:response></D:multistatus>")
+    return Reply(207, _XML, xml.encode())
+
+
+def _prop_element(tag: str) -> str:
+    """An empty element for a property name in Clark notation (`{namespace}local`)."""
+    if tag.startswith("{"):
+        namespace, _, local = tag[1:].partition("}")
+        return f'<P:{escape(local)} xmlns:P="{escape(namespace)}"/>'
+    return f'<{escape(tag)} xmlns=""/>'
+
+
+def _href(prefix: str, key: str, is_dir: bool) -> str:
+    if not key:
+        return prefix + "/"
+    href = prefix + "/" + "/".join(quote(part, safe="") for part in key.split("/"))
+    return href + "/" if is_dir else href
 
 
 async def _children(storage, key: str) -> list[tuple[str, bool, int]]:

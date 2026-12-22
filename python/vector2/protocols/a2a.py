@@ -15,7 +15,7 @@ Client: HTTPS only, allowlisted hosts, see `remote.py`. The client never follows
 
 import json
 import uuid
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 
 from vector2.core.unit import Caller
 from vector2.protocols.jsonrpc import Rpc
@@ -80,25 +80,37 @@ class A2AServer:
         return await self._rpc.handle(body, caller)
 
     async def stream(self, body: bytes, caller: Caller) -> list[dict]:
-        """Return the events of message/stream as JSON-RPC results. The HTTP layer sends them as SSE."""
+        """The events of message/stream as one list. The HTTP layer streams them with `stream_events`."""
+        return [item async for item in self.stream_events(body, caller)]
+
+    async def stream_events(self, body: bytes, caller: Caller) -> AsyncIterator[dict]:
+        """The events of message/stream, one at a time: `working` at once, then the artifact
+        and the final status when the operation ends. A refused request raises PolicyDenied
+        on the first event, before any event is yielded."""
         try:
             request = json.loads(body)
         except (ValueError, RecursionError):
             raise PolicyDenied("E_VALIDATION", "The body is not valid JSON.") from None
         if type(request) is not dict or request.get("method") != "message/stream":
             raise PolicyDenied("E_VALIDATION", "Send a message/stream request.")
-        task = await self._run(request.get("params", {}), caller)
+        task, data = self._begin(request.get("params", {}), caller)
         base = {"taskId": task["id"], "contextId": task["contextId"]}
-        events = [{"kind": "status-update", **base, "status": {"state": "working"}, "final": False}]
+        yield {"kind": "status-update", **base, "status": {"state": "working"}, "final": False}
+        await self._finish(task, data, caller)
         if task["artifacts"]:
-            events.append({"kind": "artifact-update", **base, "artifact": task["artifacts"][0], "lastChunk": True})
-        events.append({"kind": "status-update", **base, "status": task["status"], "final": True})
-        return events
+            yield {"kind": "artifact-update", **base, "artifact": task["artifacts"][0], "lastChunk": True}
+        yield {"kind": "status-update", **base, "status": task["status"], "final": True}
 
     async def _send(self, params, caller):
         return await self._run(params, caller)
 
     async def _run(self, params, caller) -> dict:
+        task, data = self._begin(params, caller)
+        await self._finish(task, data, caller)
+        return _view(task)
+
+    def _begin(self, params, caller) -> tuple[dict, dict]:
+        """Checks the message and stores a new working task. Returns the task and the operation's data."""
         message = params.get("message") if type(params) is dict else None
         if (type(message) is not dict or message.get("role") != "user" or type(message.get("parts")) is not list
                 or len(message["parts"]) != 1 or type(message["parts"][0]) is not dict
@@ -112,6 +124,10 @@ class A2AServer:
         task = {"id": task_id, "contextId": str(context)[:128], "kind": "task",
                 "status": {"state": "working"}, "artifacts": []}
         self._tasks[key] = task
+        return task, data
+
+    async def _finish(self, task: dict, data: dict, caller: Caller) -> None:
+        """Runs the operation and sets the task's result or failure."""
         try:
             result = await self._policy.invoke("a2a", data.get("operation"), data.get("arguments", {}), caller)
             task["artifacts"] = [{"artifactId": uuid.uuid4().hex,
@@ -122,7 +138,6 @@ class A2AServer:
             task["status"] = {"state": "failed", "message": {"kind": "message", "role": "agent",
                                                               "parts": [{"kind": "text",
                                                                          "text": denied.message}]}}
-        return _view(task)
 
     def _make_room(self):
         if len(self._tasks) < self._max:
