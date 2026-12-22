@@ -18,6 +18,12 @@ graphql = ["graphql-core==3.3.2"]
 # Drivers for `[database] kind`. Versions are ranges: pin them after checking the release pages.
 mysql = ["PyMySQL>=1.1.1,<2"]
 mongodb = ["pymongo>=4.9,<5"]
+# Lower bound only: the latest release was not checked against PyPI in P63.
+brokers-redis = ["redis>=5"]
+# Storage providers. Optional: imported only when [storage] names the provider.
+s3 = ["boto3==1.45.6"]
+gcs = ["google-cloud-storage==3.18.2"]
+azure = ["azure-storage-blob==12.31.1", "azure-identity==1.27.1"]
 agents = [
     "httpx==0.29.0",
     "langchain==1.7.1",

@@ -67,3 +67,9 @@ class Backend(ABC):
     @abstractmethod
     async def files(self, folder: Key, limit: int) -> list[Key]:
         """All files below a folder, at most `limit`. Raises `Invalid` past it."""
+
+    def native_link(self, key: Key, ttl: int) -> str | None:
+        """A link the provider signs itself, valid for `ttl` seconds, or None
+        when this provider has none. Local disk has none: its links come from
+        `paths.make_link`. Computing a link must not wait on the network."""
+        return None

@@ -13,6 +13,7 @@ Every file belongs to the tenant of the request. A tenant gets its own folder
 and no path can leave it, so one tenant never reads another tenant's files.
 """
 
+import os
 import time
 from collections.abc import AsyncIterable, AsyncIterator, Callable, Iterable
 from pathlib import Path
@@ -21,9 +22,12 @@ from typing import Any
 from vector2.core.errors import Forbidden, Invalid, NotFound, StartupError
 from vector2.data import batch
 from vector2.runtime.scope import seconds
-from vector2.storage import paths
+from vector2.storage import paths, share
+from vector2.storage.azure import AzureBackend
+from vector2.storage.gcs import GCSBackend
 from vector2.storage.local import LocalBackend
 from vector2.storage.port import Backend, FileRef, Key, TooLarge
+from vector2.storage.s3 import S3Backend
 from vector2.storage.settings import StorageSettings
 
 # How many files one `list_files` call returns at most.
@@ -107,9 +111,10 @@ class Storage:
 
     def signed_url(self, ref: FileRef, expires: str | float = "10m") -> str:
         """A link to the file that stops working after `expires`, such as
-        "10m". It is signed with `storage.signing_key`, and checked in constant
-        time by `open_link`. The link holds the tenant folder, so it cannot be
-        moved to another tenant."""
+        "10m". Local disk signs it with `storage.signing_key`, and `open_link`
+        checks it in constant time. S3, GCS and Azure sign it with their own keys
+        when they can. The link names one object under the tenant folder, so it
+        cannot reach another tenant."""
         folder, path = self._folder(), paths.clean_path(ref.path)
         try:
             ttl = seconds(expires)
@@ -117,6 +122,11 @@ class Storage:
             raise Invalid(str(e)) from None
         if not 0 < ttl <= self._settings.max_link_seconds:
             raise Invalid(f"expires must be above 0 and at most {self._settings.max_link_seconds} seconds")
+        # A cloud provider signs its own link when it can. It names only this one
+        # object, which sits under the tenant folder, so it cannot reach another tenant.
+        native = self._backend.native_link((folder, *path.split("/")), int(ttl))
+        if native is not None:
+            return native
         expiry = int(self._clock() + ttl)
         return paths.make_link(self._signing_key(), self._settings.link_prefix, folder, path, expiry)
 
@@ -124,6 +134,27 @@ class Storage:
         """The bytes behind a link from `signed_url`. Forged, changed or expired
         links raise `Forbidden`. This needs no request, so a route can serve it."""
         folder, path = paths.read_link(self._signing_key(), self._settings.link_prefix, link, self._clock())
+        return self._backend.read((folder, *path.split("/")))
+
+    def share_link(self, ref: FileRef, caller: Any, expires: str | float = "10m") -> str:
+        """A read-only link to a file for `caller`, which needs `files:share`.
+        It works without a request: the tenant comes from `caller`. Forged,
+        changed or expired links raise `Forbidden` in `open_share`."""
+        if "files:share" not in caller.permissions:
+            raise Forbidden("creating a share link needs the files:share permission")
+        try:
+            ttl = seconds(expires)
+        except ValueError as e:
+            raise Invalid(str(e)) from None
+        if not 0 < ttl <= self._settings.max_link_seconds:
+            raise Invalid(f"expires must be above 0 and at most {self._settings.max_link_seconds} seconds")
+        folder, path = paths.tenant_folder(caller.tenant), paths.clean_path(ref.path)
+        expiry = int(self._clock() + ttl)
+        return share.make_share(self._signing_key(), self._settings.link_prefix + "share", folder, path, expiry)
+
+    def open_share(self, link: str) -> AsyncIterator[bytes]:
+        """The bytes behind a link from `share_link`. Needs no request."""
+        folder, path = share.read_share(self._signing_key(), self._settings.link_prefix + "share", link, self._clock())
         return self._backend.read((folder, *path.split("/")))
 
     def _signing_key(self) -> bytes:
@@ -141,11 +172,35 @@ class Storage:
         return size
 
 
-def open_storage(settings: StorageSettings, folder: Path) -> Storage:
-    """The storage of `[storage]`. Local files live in `folder / settings.path`."""
-    if settings.provider != "local":
-        raise StartupError(f"storage provider {settings.provider!r} is not available yet")
-    return Storage(LocalBackend(folder / settings.path), settings)
+def open_storage(settings: StorageSettings, folder: Path, *, flavor: str = "release") -> Storage:
+    """The storage of `[storage]`. Local files live in `folder / settings.path`.
+    A cloud endpoint over plain http is refused in every flavor but dev. The
+    flavor is strict by default, so a caller that forgets it gets the safe rule."""
+    if settings.provider == "local":
+        return Storage(LocalBackend(folder / settings.path), settings)
+    if settings.endpoint is not None and settings.endpoint.startswith("http://") and flavor != "dev":
+        raise StartupError(
+            f"[storage] endpoint {settings.endpoint} is plain http, which the {flavor} flavor refuses. "
+            "Use an https address"
+        )
+    if flavor != "dev":
+        _refuse_env_endpoint(settings.provider, flavor)
+    if settings.provider == "s3":
+        return Storage(S3Backend(settings), settings)
+    if settings.provider == "gcs":
+        return Storage(GCSBackend(settings), settings)
+    return Storage(AzureBackend(settings), settings)
+
+
+def _refuse_env_endpoint(provider: str, flavor: str) -> None:
+    """The SDKs read an endpoint from the environment when [storage] has none.
+    Outside dev, a plain-http one or a GCS emulator host is refused."""
+    if provider == "s3":
+        for name in ("AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_S3"):
+            if os.environ.get(name, "").startswith("http://"):
+                raise StartupError(f"{name} is plain http, which the {flavor} flavor refuses. Use an https address")
+    if provider == "gcs" and os.environ.get("STORAGE_EMULATOR_HOST"):
+        raise StartupError(f"STORAGE_EMULATOR_HOST is set, which the {flavor} flavor refuses")
 
 
 def _path_of(key: Key) -> str:
