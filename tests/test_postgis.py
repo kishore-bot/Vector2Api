@@ -128,6 +128,6 @@ async def test_within_distance_intersects_and_bbox(database):
         box = in_bbox(column, BBox(-50, -50, 50, 50))
         rows = await db.sql(t"SELECT count(*) AS n FROM places WHERE {box}")
         assert rows[0]["n"] == 2
-        area = Polygon(((9, 19), (11, 19), (11, 21), (9, 21), (9, 19)))
+        area = Polygon((((9, 19), (11, 19), (11, 21), (9, 21), (9, 19)),))  # one outer ring
         rows = await db.sql(t"SELECT count(*) AS n FROM places WHERE {intersects(column, area)}")
         assert rows[0]["n"] == 1

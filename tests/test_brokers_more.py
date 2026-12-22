@@ -201,6 +201,18 @@ async def test_nats_refuses_subjects_with_spaces_before_touching_the_server():
         await broker.publish("orders created", b"x")
 
 
+async def _first_message(broker, topic: str, group: str):
+    """Poll until the group reads one message. The first read of a group joins it (Kafka) or
+    declares its queue (RabbitMQ, which only keeps messages published after that), and it may
+    return nothing while that happens."""
+    for _ in range(60):
+        messages = await broker.consume(topic, group, limit=1)
+        if messages:
+            return messages[0]
+        await asyncio.sleep(0.5)
+    raise AssertionError("no message read in 30 seconds")
+
+
 async def test_kafka_real_round_trip_when_a_server_is_given():
     servers = os.environ.get("VECTOR_TEST_KAFKA_URL")
     if not servers:
@@ -208,10 +220,15 @@ async def test_kafka_real_round_trip_when_a_server_is_given():
     pytest.importorskip("aiokafka")
     broker = await KafkaBroker.start(servers)
     topic = f"vector2-test-{uuid4().hex}"
-    await broker.publish(topic, b"hello", {"k": "v"})
-    [message] = await broker.consume(topic, "g1", limit=1)
-    assert message.payload == b"hello"
-    await broker.ack(topic, "g1", message.id)
+    try:
+        await broker.consume(topic, "g1", limit=1)  # join the group first
+        await broker.publish(topic, b"hello", {"k": "v"})
+        message = await _first_message(broker, topic, "g1")
+        assert message.payload == b"hello"
+        assert message.headers == {"k": "v"}
+        await broker.ack(topic, "g1", message.id)
+    finally:
+        await broker.close()
 
 
 async def test_rabbit_real_round_trip_when_a_server_is_given():
@@ -221,10 +238,14 @@ async def test_rabbit_real_round_trip_when_a_server_is_given():
     pytest.importorskip("aio_pika")
     broker = await RabbitBroker.open(url)
     topic = f"vector2-test-{uuid4().hex}"
-    await broker.publish(topic, b"hello")
-    [message] = await broker.consume(topic, "g1", limit=1)
-    assert message.payload == b"hello"
-    await broker.ack(topic, "g1", message.id)
+    try:
+        await broker.consume(topic, "g1", limit=1)  # declare the group's queue before publishing
+        await broker.publish(topic, b"hello")
+        message = await _first_message(broker, topic, "g1")
+        assert message.payload == b"hello"
+        await broker.ack(topic, "g1", message.id)
+    finally:
+        await broker.close()
 
 
 async def test_nats_real_round_trip_when_a_server_is_given():
@@ -234,7 +255,10 @@ async def test_nats_real_round_trip_when_a_server_is_given():
     pytest.importorskip("nats")
     broker = await NatsBroker.open(url)
     topic = f"vector2.test.{uuid4().hex}"
-    await broker.publish(topic, b"hello")
-    [message] = await broker.consume(topic, "g1", limit=1)
-    assert message.payload == b"hello"
-    await broker.ack(topic, "g1", message.id)
+    try:
+        await broker.publish(topic, b"hello")
+        [message] = await broker.consume(topic, "g1", limit=1)
+        assert message.payload == b"hello"
+        await broker.ack(topic, "g1", message.id)
+    finally:
+        await broker.close()

@@ -997,6 +997,8 @@ impl Policy {
                     | "cidr"
                     | "bit"
                     | "varbit"
+                    | "geography"
+                    | "geometry"
             )
         {
             return None;
@@ -1071,6 +1073,12 @@ impl Policy {
                 | "rtrim"
                 | "split_part"
                 | "sqrt"
+                | "st_asgeojson"
+                | "st_dwithin"
+                | "st_geogfromtext"
+                | "st_geomfromewkt"
+                | "st_intersects"
+                | "st_makeenvelope"
                 | "string_agg"
                 | "substr"
                 | "substring"

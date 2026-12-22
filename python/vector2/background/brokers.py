@@ -302,6 +302,13 @@ class KafkaBroker:
             await state.consumer.commit({TopicPartition(topic, partition): OffsetAndMetadata(point, "")})
             state.committed[partition] = point
 
+    async def close(self) -> None:
+        """Stop every group consumer and the producer."""
+        for state in self._groups.values():
+            await state.consumer.stop()
+        self._groups.clear()
+        await self._producer.stop()
+
     async def _group(self, topic: str, group: str) -> _KafkaGroup:
         key = (topic, group)
         if key not in self._groups:
@@ -334,6 +341,7 @@ class RabbitBroker:
         self._exchanges: dict[str, Any] = {}
         self._queues: dict[tuple[str, str], Any] = {}
         self._inflight: dict[tuple[str, str, str], Any] = {}
+        self._connection: Any = None
 
     @classmethod
     async def open(cls, url: str, **options: Any) -> "RabbitBroker":
@@ -342,7 +350,15 @@ class RabbitBroker:
         except ImportError as error:
             raise StartupError("RabbitMQ needs the extra: pip install 'vector2[brokers-rabbitmq]'") from error
         connection = await aio_pika.connect_robust(url)
-        return cls(await connection.channel(), **options)
+        broker = cls(await connection.channel(), **options)
+        broker._connection = connection
+        return broker
+
+    async def close(self) -> None:
+        """Close the channel and the connection. Unacknowledged messages go back to their queues."""
+        await self._channel.close()
+        if self._connection is not None:
+            await self._connection.close()
 
     async def _exchange(self, topic: str) -> Any:
         if topic not in self._exchanges:
@@ -402,6 +418,7 @@ class NatsBroker:
 
     def __init__(self, jetstream: Any, *, max_inflight: int = MAX_INFLIGHT):
         self._js = jetstream
+        self._connection: Any = None
         self._max = max_inflight
         self._streams: set[str] = set()
         self._pulls: dict[tuple[str, str], Any] = {}
@@ -414,7 +431,14 @@ class NatsBroker:
         except ImportError as error:
             raise StartupError("NATS needs the extra: pip install 'vector2[brokers-nats]'") from error
         connection = await nats.connect(url)
-        return cls(connection.jetstream(), **options)
+        broker = cls(connection.jetstream(), **options)
+        broker._connection = connection
+        return broker
+
+    async def close(self) -> None:
+        """Drain and close the NATS connection."""
+        if self._connection is not None:
+            await self._connection.close()
 
     @staticmethod
     def _subject(topic: str) -> str:

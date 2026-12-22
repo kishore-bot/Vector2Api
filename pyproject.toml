@@ -24,6 +24,10 @@ mongodb = ["pymongo>=4.9,<5"]
 brokers-redis = ["redis>=5"]
 # x402 and AP2 mandate checks. Matches cryptography in uv.lock. Only ES256 P-256 keys are used.
 payments = ["cryptography==51.0.1"]
+brokers-kafka = ["aiokafka>=0.12,<1"]
+brokers-rabbitmq = ["aio-pika>=9,<10"]
+brokers-nats = ["nats-py>=2.7,<3"]
+mqtt = ["paho-mqtt>=2,<3"]
 # Storage providers. Optional: imported only when [storage] names the provider.
 s3 = ["boto3==1.45.6"]
 gcs = ["google-cloud-storage==3.18.2"]
