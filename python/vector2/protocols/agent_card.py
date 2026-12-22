@@ -64,7 +64,7 @@ def agent_card_unit(card: AgentCard, *, path: str = "/.well-known") -> type:
 
     @unit(path=path)
     class AgentCardRoute:
-        @query(path="/agent-card.json", public=True)
+        @query(path="/agent-card.json", public=True, mcp=False)
         def card(self) -> AgentCard:
             return card
 
