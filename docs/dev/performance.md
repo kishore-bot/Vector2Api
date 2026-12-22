@@ -1,27 +1,31 @@
 # 📈 Performance
 
 > [!WARNING]
-> **The speed test against Go is blocked (P47).** The numbers below are development evidence from **WSL2 on one machine**. They are not a final benchmark and not a claim that Vector2API is faster than Go in production.
+> **The full speed comparison with Go is blocked (P47).** The numbers here come from a **short development gate on WSL2, on one machine**. They are not a final benchmark and not a claim that Vector2API is faster than Go in production.
 
-## 🧮 What was measured
+## 🧪 The P47 gate (WSL2, 22 December 2026)
 
-| Lane | What runs in the request | Result (WSL2, development) |
+Source: the P47 row in `.vector2docs/PHASES.md`. The gate used a 5 s warmup and 20 s runs. The full comparison needs a 30 s warmup and 120 s runs, so the gate is shorter than the final method.
+
+| Lane | Result | Rule |
 | --- | --- | --- |
-| Native, in-memory | Rust engine answers from memory, no Python in the hot path | About **52k req/s** at 64 clients (Go HTTP/3 reference about **19k** at 64 clients) |
-| Python, in-memory | Python unit handles each request | About **33k req/s** |
-| Python + PostgreSQL | Python unit reads and writes PostgreSQL | **Slower than Go** at 1 and 8 clients |
+| 🦀 Native, in-memory | **Beats Go HTTP/3 at 1 and 64 clients.** The 8-client trials were all invalid (client-bound). | Must beat Go |
+| 🐍 Python, in-memory | Peak memory **140 to 230%** of Go | At most 125% |
+| 🐘 Python + PostgreSQL | **79 to 81%** of Go at 1 and 8 clients (slower) | Must match Go |
 
-Memory: the Python lane uses about **2x** the memory of the Go reference.
+So the gate **does not pass every rule**. Memory is over the limit in the Python and database lanes.
 
-Read these numbers with this context:
+## 📊 Throughput numbers from the project notes
 
-- They are one machine, one OS (WSL2), one run per lane. No repeat runs and no confidence intervals yet.
-- The native lane has no Python in it. It is not what a typical unit does.
-- The PostgreSQL lane is where most real apps spend their time, and it is currently slower than Go at low concurrency.
-- The comparison is not yet done under the agreed method (P47).
+These figures come from the project's development notes. The P47 record does not list them, so check the source before you quote them:
+
+| Lane | Throughput |
+| --- | --- |
+| Native, in-memory | about **52k req/s** at 64 clients (Go HTTP/3 reference: about **19k**) |
+| Python, in-memory | about **33k req/s** (client count not recorded here) |
 
 > [!IMPORTANT]
-> Do not write "faster than Go" without this context. The native in-memory lane is faster. The Python and PostgreSQL lanes are not, yet.
+> Do not write "faster than Go" without this context. The native in-memory lane is ahead of Go in the gate. The Python lane and the PostgreSQL lane are not, and the Python lanes use more memory.
 
 ## 🛠️ Measure it yourself
 
@@ -47,7 +51,3 @@ Profile a local worker with `vector profile cpu|memory|concurrency|io app.py`. S
 | `[database] replicas`, `replica_max_lag` | Read replicas for `replica=True` queries |
 | `[pulse] sample_every`, `enabled` | Tracing sample rate (tracing costs time) |
 | `App(limits=Limits(...))` | Connection, queue and time limits (see [routing and web](routing-and-web.md)) |
-
-## 🧭 Targets
-
-The design targets are in the project design notes. They are targets, not results.

@@ -118,7 +118,7 @@ In a second terminal:
 vector call Hello.greet name=Ana
 ```
 
-`vector dev` creates a development certificate for HTTP/3 in `.vector/`. Pass the certificate to clients with `--ca` (for `vector call`) or `--cacert` (for `curl --http3-only`).
+`vector dev` creates a development certificate for HTTP/3 in `.vector/`. `vector call` trusts this certificate automatically for `localhost`. For other clients, pass `.vector/cert.pem` as the trusted certificate (`--cacert` with `curl --http3-only`).
 
 > [!TIP]
 > Run `vector check` to find mistakes without starting the app. Run `vector docs` to refresh `docs/api.md`.

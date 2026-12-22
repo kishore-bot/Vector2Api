@@ -11,7 +11,7 @@ kind = "modular"
 
 | Shape | What it means |
 | --- | --- |
-| `monolith` | One app. Features may import each other freely. |
+| `monolith` | One app, all features in one place. The border rules in `borders.py` are written for the `modular` and `services` layouts. |
 | `modular` | One app. A feature is used by others only through its `unit.py` and `schemas.py`. Its other files are private. **Default.** |
 | `services` | Each feature runs as its own service, in its own folder under `services/`, with its own `.venv`. Others call it through a generated client in `contracts/`. |
 

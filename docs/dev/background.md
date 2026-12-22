@@ -50,7 +50,7 @@ vector jobs list                  # status, no payloads
 vector jobs dead                  # dead letters, no payloads
 vector jobs retry <ID>            # requeue one dead job
 vector jobs retry-all <NAME>      # requeue dead letters of one job name
-vector jobs drop <NAME>           # remove one job with no active lease
+vector jobs drop <ID>             # remove one job with no active lease
 ```
 
 In `uat` and `release`, add `--confirm` with the job ID or name.

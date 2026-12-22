@@ -34,8 +34,11 @@ Class options:
 ```python
 class OrderItem(Model, table="order_items", tenant=True):
     id: int = key()
+    tenant_id: str          # required with tenant=True; no default, the server fills it
     product: str
 ```
+
+With `tenant=True` you declare `tenant_id: str` yourself, with no default value. A default is refused at startup: the server supplies the tenant from the caller.
 
 Field helpers (`python/vector2/data/model.py`):
 
@@ -54,11 +57,16 @@ Field helpers (`python/vector2/data/model.py`):
 `Db` is the database handle. Units get it by type (`db: Db`).
 
 ```python
-from vector2 import Db, NotFound
+from vector2 import Db, NotFound, query, unit
 
 
-async def find_order(db: Db, id):
-    return await db.get(Order, id)     # raises NotFound when there is none
+@unit
+class Orders:
+    db: Db
+
+    @query(path="/{id}", allow="orders:read")
+    async def one(self, id: int) -> Order:
+        return await self.db.get(Order, id)     # raises NotFound when there is none
 ```
 
 | Method | Meaning |
@@ -100,10 +108,18 @@ class Orders:
         return await self.orders.add(Order(number=number, customer=customer))
 ```
 
+The app fills `db` for you when a unit declares `Repo[Order]`. `Repo[Order]` sets `model`. (The tests set `db` by hand, as in `tests/test_repo.py`.)
+
 Methods: `get`, `find(**fields)`, `add`, `add_all`, `save`, `remove`, `count`, `exists`. The query from `find` has `where`, `order`, `newest`, `oldest`, `all`, `first`, `count` and `page(size)`.
 
 ```python
-open_orders = await Repo[Order]().find(status="open").newest().page(10)
+@unit
+class OpenOrders:
+    orders: Repo[Order]
+
+    @query(path="/", allow="orders:read")
+    async def list_open(self) -> list[Order]:
+        return await self.orders.find(status="open").newest().page(10)
 ```
 
 Your own queries: subclass with `@repo`.

@@ -41,7 +41,7 @@ Every operation of your app is typed and has a permission. The protocol modules 
 
 ## 🖥️ AG-UI
 
-`vector2.protocols.agui.run(policy, operation, arguments, caller, ...)` runs an operation and yields AG-UI events. `sse_frame` and `websocket_text` encode them for Server-Sent Events or WebSocket.
+`vector2.protocols.agui.run(policy, operation, arguments, caller, ...)` runs an operation and returns its AG-UI events as a list, in order. It never raises; a denied or invalid call becomes a `RUN_ERROR` event. `sse_frame` and `websocket_text` encode them for Server-Sent Events or WebSocket.
 
 ## 🧩 A2UI
 

@@ -72,15 +72,15 @@ Tools the Guard knows (`_TOOLS` in `python/vector2/cli/guard.py`):
 `vector guard` shows and decides:
 
 ```sh
-vector guard live        # what agents may do now
-vector guard preview     # what would change
-vector guard activity    # what agents did
-vector guard task        # check and run trusted snapshot tests
-vector guard approve DIGEST
-vector guard pre TOOL --unit Orders --name recent   # check one request
+vector guard live        # bounded source checks of the project (for example, unit wiring)
+vector guard preview     # print the digest of the current Guard rules, to review
+vector guard activity    # print the recorded Guard events
+vector guard task        # check and run trusted snapshot tests (--approve-action to approve once)
+vector guard approve DIGEST   # accept the reviewed rules; needs an interactive terminal and APPROVE
+vector guard pre TOOL --unit Orders --name recent   # check one tool request, print the decision
 ```
 
-Guard decisions are stored locally. The project's Guard settings are in `vector.guard.toml`.
+Each command prints machine-readable, value-free JSON results (`python/vector2/cli/guard.py`). Guard decisions are stored locally. The project's Guard settings are in `vector.guard.toml`.
 
 ## 📝 Proposed changes
 
@@ -155,7 +155,8 @@ A case file is JSON: `{"cases": [{"id", "prompt", "expect_tools", "forbid_tools"
 
 - `tools=` lists the operations it may call. Each call goes through the same authentication, permission, Guard and approval checks as HTTP.
 - `approve=` lists operations that need a human `review` first. Without a reviewer, the run stops with `ApprovalRequired`.
-- Budgets per run: `steps`, `tools` (tool calls), `tokens` and `deadline` (`python/vector2/ai/run.py`).
+- `tools=` lists the operation names it may call. The budgets of `agent(...)` are `steps`, `tool_calls` (default 8), `tokens` and `deadline` (`python/vector2/ai/agent_decl.py`).
+- `vector2.ai.run.run(steps=..., tools=..., tokens=..., deadline=...)` bounds the calls of a run. Its `tools` argument is the tool-call budget.
 
 ## 🌐 MCP over HTTP inside the app
 

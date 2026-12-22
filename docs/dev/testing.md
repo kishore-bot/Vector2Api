@@ -27,7 +27,7 @@ Plain pytest also works: `python -m pytest`.
 
 ## 🌐 Test the app over HTTP
 
-`vector2.testing.TestApp` runs your `App` in memory. Each call goes through the same checks as a real request.
+`vector2.testing.TestApp` starts your `App` on a temporary loopback port with a local certificate, and calls it over HTTP/3. Each call goes through the same checks as a real request.
 
 ```python
 import pytest

@@ -40,27 +40,37 @@ tests/test_hello.py
 ### New route
 
 ```python
+from dataclasses import dataclass
+
 from vector2 import Caller, Invalid, NotFound, Repo, command, query, unit
 
 from features.orders.models import Order
+
+
+@dataclass
+class NewOrder:               # a dataclass parameter is read from the JSON body
+    customer: str
+
 
 @unit
 class Orders:
     orders: Repo[Order]
 
     @query(path="/{id}", allow="orders:read")
-    async def one(self, caller: Caller, id: int) -> Order:
+    async def one(self, caller: Caller, id: int) -> Order:   # id comes from the path
         order = await self.orders.get(id)
         if order.tenant_id != caller.tenant:
             raise NotFound(f"no order {id}")
         return order
 
     @command(path="/", allow="orders:create")
-    async def create(self, caller: Caller, customer: str) -> Order:
-        if not customer:
+    async def create(self, caller: Caller, new: NewOrder) -> Order:
+        if not new.customer:
             raise Invalid("a customer is needed")
-        return await self.orders.add(Order(tenant_id=caller.tenant, customer=customer))
+        return await self.orders.add(Order(tenant_id=caller.tenant, customer=new.customer))
 ```
+
+Parameters that are not a dataclass come from the path and query string. One dataclass parameter is read from the JSON body.
 
 Check the names with `vector explain app.py` before you rely on them.
 
@@ -116,9 +126,11 @@ vector secrets set shop.api_key
 
 ```python
 from vector2 import Secret
+from vector2.config.settings import settings
 
+@settings("shop")
 class Shop:
-    api_key: Secret   # from the vault
+    api_key: Secret   # from the vault, section [shop] in vector.toml
 ```
 
 ### Background job
@@ -151,18 +163,30 @@ async def save(storage: Storage, name: str, data: bytes) -> FileRef:
 ### Test
 
 ```python
+# app.py: give the app a token for the test caller
+from vector2 import App, Caller
+from features.orders.unit import Orders
+
+app = App(Orders, tokens={"demo": Caller("demo", "one", ("orders:read", "orders:create"))})
+```
+
+```python
+# tests/test_orders.py
+import pytest
 from vector2.testing import TestApp, expect, scenario
 
 from app import app
 
+
+@pytest.mark.integration
 @scenario
 async def order_is_created():
     async with TestApp(app) as client:
-        reply = await client.call("Orders.create", token="demo", data={"customer": "Ana", "lines": [...]})
+        reply = await client.call("Orders.create", token="demo", data={"customer": "Ana"})
         expect(reply).success()
 ```
 
-Run: `vector test`.
+Run: `vector test`. Mark tests that need the database with `pytest.mark.integration`.
 
 ### Feature flag
 

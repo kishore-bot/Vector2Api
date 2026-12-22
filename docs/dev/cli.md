@@ -31,7 +31,7 @@ Conventions:
 | `--url https://localhost:8443` | Base URL. |
 | `--data JSON` or `--data @file.json` | JSON body. |
 | `--token T` | Bearer token. Or set `VECTOR_TOKEN`. |
-| `--ca FILE` | Certificate to trust. |
+| `--ca FILE` | Certificate to trust. For `localhost`, the dev certificate in `.vector/cert.pem` is trusted automatically. |
 | `--timeout S` | Seconds (default 10). |
 | `--json` | Print status, time and body as JSON. |
 | `--load N` | Call N times (1 to 1000). Prints count, errors, p50 and p95 (with `--json`). |
@@ -106,7 +106,7 @@ Each `secrets` command takes `--flavor F` and `--app app.py`.
 | `vector jobs dead [--limit N]` | Dead letters, no payloads. |
 | `vector jobs retry ID [--confirm ID]` | Requeue one dead job. |
 | `vector jobs retry-all NAME [--confirm NAME] [--batch-size N]` | Requeue dead letters of one job name. |
-| `vector jobs drop NAME [--confirm NAME]` | Remove one job with no active lease. |
+| `vector jobs drop ID [--confirm ID]` | Remove one job (by its UUID) with no active lease. |
 
 ## 🧪 Test
 
@@ -147,9 +147,11 @@ vector test --integration --coverage
 | `vector agent apply ID` | Apply one proposal, after you type `APPROVE`. |
 | `vector agent reject ID` | Reject one pending proposal. |
 | `vector mcp [--app app.py] [--expose UNIT.METHOD] [--role R] [--level L]` | Serve the project to a local MCP client over stdio. |
-| `vector guard live` / `preview` / `activity` | Review agent permissions, what would change, and what agents did. |
+| `vector guard live` | Bounded source checks of the project. |
+| `vector guard preview` | Print the digest of the current Guard rules, to review. |
+| `vector guard activity` | Print the recorded Guard events. |
 | `vector guard task [--approve-action ...]` | Check and run trusted snapshot tests. |
-| `vector guard approve DIGEST` | Approve one reviewed digest. |
+| `vector guard approve DIGEST` | Accept the reviewed rules. Needs an interactive terminal; type `APPROVE`. |
 | `vector guard pre TOOL [--unit U] [--contract C] [--name N]` | Check one tool request. |
 | `vector ai schema` | Print the AI ledger SQL. |
 | `vector ai eval CASES.json [--baseline FILE] [--threshold 0.9] [--tolerance 0]` | Score recorded AI cases. |

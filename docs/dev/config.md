@@ -16,6 +16,7 @@ workers = 1
 [database]
 name = "shop"
 kind = "postgres"        # or "sqlite", "mysql", "mongodb"
+user = "app"             # required for every kind except sqlite
 
 [flavors.release.server]
 workers = 2              # what is different in release
@@ -97,6 +98,8 @@ class Shop:
 
 With `[shop]` in `vector.toml`, units and providers ask for `Shop` by type. In a test, pass an instance: `App(..., provide=[Shop("EUR")])`. Values must be typed. A `Secret` field comes from the vault.
 
+Note: the section is `[shop]` in `vector.toml`, and `@settings` reads that section, so use the same name in both places.
+
 ## 🔐 Secrets and the vault
 
 Secret values are **not** in `vector.toml`. They are stored encrypted in `secrets.toml` (`python/vector2/config/vault.py`). The names are in the open, so `secrets.toml` belongs in Git. Keys are per flavor.
@@ -118,11 +121,13 @@ Key changes:
 
 The key file can be given with the environment variable `VECTOR_KEY_FILE`.
 
-In code, a secret field is a `Secret`. It shows itself as redacted and only `reveal()` gives the text:
+In code, a secret field is a `Secret` inside a `@settings` class. It shows itself as redacted, and only `reveal()` gives the text. The value comes from the vault under the same name (`shop.api_key`):
 
 ```python
 from vector2 import Secret
+from vector2.config.settings import settings
 
+@settings("shop")
 class Shop:
     api_key: Secret   # from the vault, never from the code
 ```

@@ -49,7 +49,7 @@ Options on `@query`, `@command` and `@stream`:
 | `public` | No caller needed. |
 | `essential` | Still served when the server is overloaded. |
 | `replica` | (query) May read from a database replica. |
-| `mcp` | (query and stream) Exposed to MCP clients. Default `True`. |
+| `mcp` | (query, stream and command) Exposed to MCP clients. Default `True`. |
 
 Use `async def` when the method waits. A plain `def` must return quickly, because it holds up other requests.
 
@@ -94,16 +94,19 @@ class Orders:
 ### 🔢 Versions and caching
 
 ```python
-from vector2 import cached, versioned
+from vector2 import cached, query, unit, versioned
 
 
 @versioned(2)        # put above @unit: adds a version prefix to the path
 @unit
 class Orders:
-    @cached(ttl="30s", tags=("orders",))
-    async def summary(self) -> dict:
+    @cached(ttl="30s", tags=("orders",), share="tenant")
+    @query(public=True)
+    async def summary(self) -> int:
         ...
 ```
+
+`@cached` goes above `@query`, as in `tests/test_cache_methods_api.py`. `share` is `"user"` (default), `"tenant"` or `"public"`.
 
 `cached` caches a typed async method for `ttl`. `invalidate` clears entries by tag (`python/vector2/core/caching.py`). `versioned` is in `python/vector2/core/versions.py`.
 

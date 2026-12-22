@@ -99,25 +99,46 @@ class Hello:
 | 🧩 [VS Code extension](editors/vscode/README.md) | Editor support and Vector Studio |
 | 📈 [Performance](docs/dev/performance.md) | Measured numbers, with their limits |
 
-Design and status (for contributors): [START.md](.vector2docs/START.md), [PHASES.md](.vector2docs/PHASES.md), [IDEAS](.vector2docs/IDEAS.md). Phase evidence: [P05](.vector2docs/records/P05.md).
+<details>
+<summary>📐 Design docs for contributors (01 to 12, status, phases)</summary>
+
+| Doc | Topic |
+| --- | --- |
+| [START.md](.vector2docs/START.md), [PHASES.md](.vector2docs/PHASES.md) | How work starts, status of every phase |
+| [01-vision](.vector2docs/01-vision.md) | Problem and research |
+| [02-architecture](.vector2docs/02-architecture.md) | Layers and crates |
+| [03-performance](.vector2docs/03-performance.md) | Targets and benchmark method |
+| [04-developer-api](.vector2docs/04-developer-api.md) | Units, query, command, job, stream |
+| [05-engine](.vector2docs/05-engine.md) | Low-level engine design |
+| [06-coroutines](.vector2docs/06-coroutines.md) | Scopes, deadlines, Flow |
+| [07-transport](.vector2docs/07-transport.md) | QUIC, HTTP/3, later protocols |
+| [08-orm](.vector2docs/08-orm.md) | Automatic ORM |
+| [09-config-security](.vector2docs/09-config-security.md) | Config, secrets, auth |
+| [10-cli-mcp-guard](.vector2docs/10-cli-mcp-guard.md) | CLI, MCP, agents |
+| [11-pulse-testing](.vector2docs/11-pulse-testing.md) | Traces, profiler, tests |
+| [12-packages-release](.vector2docs/12-packages-release.md) | Packages and release |
+| [IDEAS](.vector2docs/IDEAS.md) | Every idea from the notes, mapped to a phase |
+| [P05](.vector2docs/records/P05.md) | First local speed screening on WSL2 |
+
+</details>
 
 ## 📈 Speed: what we know
 
 > [!IMPORTANT]
-> The speed comparison with Go is **blocked (P47)**. These are WSL2 development numbers, not a final claim.
+> The full speed comparison with Go is **blocked (P47)**. The gate that ran (WSL2, 22 December 2026, short runs) found:
 
-| Lane | Result (WSL2, 64 clients) |
+| Lane | Result |
 | --- | --- |
-| 🦀 Native, in memory | about **52k req/s** (Go HTTP/3 reference: about **19k**) |
-| 🐍 Python, in memory | about **33k req/s** |
-| 🐘 Python + PostgreSQL | **slower than Go** at 1 and 8 clients |
+| 🦀 Native, in memory | Beats Go HTTP/3 at 1 and 64 clients. 8-client trials invalid |
+| 🐍 Python, in memory | Peak memory 140 to 230% of Go (rule: at most 125%) |
+| 🐘 Python + PostgreSQL | 79 to 81% of Go at 1 and 8 clients |
 
-Python uses about **2x** the memory of the Go reference. See [performance](docs/dev/performance.md) for the full context.
+Project-note throughput (not in the P47 record): native about 52k req/s vs Go about 19k at 64 clients; Python in-memory about 33k req/s. See [performance](docs/dev/performance.md) for the full context.
 
 ## 🗺️ Planned API
 
 > [!NOTE]
-> This is the planned shape. It does not run yet.
+> **Planned sketch.** This is the design shape. Some of its names exist (the decorators, `Db`, `scope`), but the native query builder, `Order.of` and the cross-unit contracts are planned and not built. Do not copy it as working code. Working examples are in the [quick start](#-quick-start) and [docs/dev](docs/dev/README.md).
 
 ```python
 @unit                                  # /orders, from the class name
