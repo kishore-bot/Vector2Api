@@ -97,9 +97,11 @@ def main(argv: list[str] | None = None) -> int:
     check_parser = subparsers.add_parser("check", help="Find mistakes without starting the app")
     docs_parser = subparsers.add_parser("docs", help="Write docs/api.md from the code")
     export_parser = subparsers.add_parser("export", help="Export the API without starting the app")
-    export_parser.add_argument("format", choices=("openapi", "postman", "bruno", "proto", "graphql"))
+    export_parser.add_argument("format", nargs="?", default=None,
+                               choices=("openapi", "postman", "bruno", "proto", "graphql"))
     export_parser.add_argument("target", nargs="?", default="app.py")
     export_parser.add_argument("--output", type=Path, metavar="PATH")
+    export_parser.add_argument("--asyncapi", action="store_true", help="Export the AsyncAPI 3.0 event description")
     for name_parser in (check_parser, docs_parser):
         name_parser.add_argument("target", nargs="?", default="app.py")
     dev_parser = subparsers.add_parser("dev", help="Serve the app, again after each change")
@@ -226,9 +228,12 @@ def _export(args: argparse.Namespace) -> int:
     from vector2.cli.export import write_export
 
     names = {"openapi": "openapi.json", "postman": "postman.json", "bruno": "bruno",
-             "proto": "vector.proto", "graphql": "schema.graphql"}
-    destination = args.output if args.output is not None else folder_of(args.target) / "docs" / names[args.format]
-    files = write_export(load_app(args.target), args.format, destination)
+             "proto": "vector.proto", "graphql": "schema.graphql", "asyncapi": "asyncapi.json"}
+    if args.asyncapi and args.format is not None:
+        raise CliError("Use either a format or --asyncapi, not both.")
+    kind = "asyncapi" if args.asyncapi else (args.format or "openapi")
+    destination = args.output if args.output is not None else folder_of(args.target) / "docs" / names[kind]
+    files = write_export(load_app(args.target), kind, destination)
     print(f"Exported {len(files)} files to {destination}.")
     return 0
 

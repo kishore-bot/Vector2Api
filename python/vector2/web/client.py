@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 
 from vector2.core.errors import VectorError
+from vector2.observe.trace_context import inject as inject_traceparent
 
 ALLOWED_SCHEMES = ("http", "https")
 IDEMPOTENT = frozenset({"GET", "HEAD", "PUT", "DELETE", "OPTIONS"})
@@ -183,6 +184,7 @@ class Client:
         if method not in IDEMPOTENT | {"POST", "PATCH"}:
             raise OutboundError(f"The method {method} is not allowed")
         extra = dict(headers or {})
+        inject_traceparent(extra)  # W3C trace context; a no-op without an active trace
         for hop in range(self._max_redirects + 1):
             target = resolve_target(url, allow_private=self._allow_private, resolve=self._resolve)
             reply = await self._with_retries(method, target, extra, body)
