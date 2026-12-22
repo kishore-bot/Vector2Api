@@ -36,7 +36,27 @@ RULES: dict[str, dict[str, str]] = {
     "keys.weak_secret": {"dev": "warn", "uat": "refuse", "release": "refuse"},
     "keys.old_key": {"dev": "warn", "uat": "refuse", "release": "refuse"},
     "secrets.old_keys_kept": {"dev": "warn", "uat": "warn", "release": "warn"},
+    # Refusals that the modules also enforce at startup. `refused()` is what the modules
+    # ask, and `check()` reports the same rules by name, so keep both in step.
+    "web.cors_any_origin": {"dev": "ok", "uat": "ok", "release": "refuse"},
+    "web.metrics_public": {"dev": "ok", "uat": "ok", "release": "refuse"},
+    "web.http_client_private": {"dev": "ok", "uat": "ok", "release": "refuse"},
+    "storage.plain_http": {"dev": "ok", "uat": "refuse", "release": "refuse"},
+    "mail.plain": {"dev": "ok", "uat": "ok", "release": "refuse"},
+    "mail.unauthenticated": {"dev": "ok", "uat": "ok", "release": "refuse"},
+    "mail.no_verify": {"dev": "ok", "uat": "ok", "release": "refuse"},
+    "ftp.plain": {"dev": "ok", "uat": "ok", "release": "refuse"},
+    "mqtt.plain": {"dev": "ok", "uat": "ok", "release": "refuse"},
+    # MySQL without TLS. `Config` refuses it while it loads, so `config check` reports it
+    # as config.invalid with the same text.
+    "tls.mysql_off": {"dev": "ok", "uat": "ok", "release": "refuse"},
 }
+
+
+def refused(rule: str, flavor: str) -> bool:
+    """True when `rule` is an error in `flavor`. The modules ask this at startup, so the
+    table above is the one place that says what a flavor refuses."""
+    return RULES[rule][flavor] == "refuse"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -110,9 +130,49 @@ def check(config: Config, vault: Vault | None = None, *, now: float | None = Non
     if database is not None and database.allow_admin_sql:
         emit("debug.admin_sql", "database.allow_admin_sql", locate(config, "database", "allow_admin_sql"),
              "raw admin SQL is allowed. Turn it off outside dev")
+    _check_web_and_transport(config, emit)
     if vault is not None:
         _check_vault(config, vault, emit, time.time() if now is None else now)
     return found
+
+
+def _check_web_and_transport(config: Config, emit) -> None:
+    """The plain-text and open-access refusals of the other sections. Values come from
+    the flavor's own section dicts, with the same defaults as the modules."""
+    sections = config.sections
+    cors = sections.get("cors", {})
+    if "*" in (cors.get("origins") or []):
+        emit("web.cors_any_origin", "cors.origins", locate(config, "cors", "origins"),
+             'release does not allow every origin. List the exact origins, not "*"')
+    metrics = sections.get("metrics", {})
+    if metrics.get("public") is True:
+        emit("web.metrics_public", "metrics.public", locate(config, "metrics", "public"),
+             "release refuses a public /metrics. Keep allow to private networks")
+    if sections.get("http_client", {}).get("allow_private") is True:
+        emit("web.http_client_private", "http_client.allow_private",
+             locate(config, "http_client", "allow_private"), "release refuses allow_private = true")
+    endpoint = sections.get("storage", {}).get("endpoint")
+    if isinstance(endpoint, str) and endpoint.startswith("http://"):
+        emit("storage.plain_http", "storage.endpoint", locate(config, "storage", "endpoint"),
+             "the endpoint is plain http. Use an https address")
+    if "mail" in sections:
+        mail = sections["mail"]
+        if mail.get("tls", "starttls") == "none":
+            emit("mail.plain", "mail.tls", locate(config, "mail", "tls"),
+                 'release refuses tls = "none". Use "starttls" or "implicit"')
+        if mail.get("username") is None:
+            emit("mail.unauthenticated", "mail.username", locate(config, "mail", "username"),
+                 "release refuses unauthenticated submission. Set username and password")
+        if mail.get("verify_certificates", True) is False:
+            emit("mail.no_verify", "mail.verify_certificates", locate(config, "mail", "verify_certificates"),
+                 "release refuses verify_certificates = false")
+    ftp = sections.get("ftp", {})
+    if ftp.get("enabled") is True and ftp.get("tls", True) is False:
+        emit("ftp.plain", "ftp.tls", locate(config, "ftp", "tls"),
+             "plain FTP is never allowed in release. Use FTPS with ftp.tls = true")
+    if sections.get("mqtt", {}).get("tls", True) is False:
+        emit("mqtt.plain", "mqtt.tls", locate(config, "mqtt", "tls"),
+             "mqtt.tls must be true in the release flavor. Set mqtt.tls = true")
 
 
 def _check_vault(config: Config, vault: Vault, emit, now: float) -> None:

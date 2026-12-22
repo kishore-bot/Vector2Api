@@ -178,12 +178,12 @@ def open_storage(settings: StorageSettings, folder: Path, *, flavor: str = "rele
     flavor is strict by default, so a caller that forgets it gets the safe rule."""
     if settings.provider == "local":
         return Storage(LocalBackend(folder / settings.path), settings)
-    if settings.endpoint is not None and settings.endpoint.startswith("http://") and flavor != "dev":
+    if settings.endpoint is not None and settings.endpoint.startswith("http://") and refused("storage.plain_http", flavor):
         raise StartupError(
             f"[storage] endpoint {settings.endpoint} is plain http, which the {flavor} flavor refuses. "
             "Use an https address"
         )
-    if flavor != "dev":
+    if refused("storage.plain_http", flavor):
         _refuse_env_endpoint(settings.provider, flavor)
     if settings.provider == "s3":
         return Storage(S3Backend(settings), settings)

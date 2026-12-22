@@ -10,6 +10,7 @@ import ipaddress
 from pathlib import Path
 from typing import Annotated, Literal
 
+from vector2.config.rules import refused
 from vector2.config.secret import Secret
 from vector2.core.errors import StartupError
 from vector2.core.unit import MaxLen, MinLen, Range
@@ -111,12 +112,11 @@ def read_web(config) -> WebSettings:
     """Read and check the web sections. `config` is a `vector2.config.settings.Config`."""
     values = {name: config.read(name, cls) for name, cls in _CLASSES.items() if name in config.sections}
     flavor = config.flavor
-    release = flavor == "release"
 
     found = values.get("cors", CorsSettings())
     policy = cors.policy(origins=found.origins, methods=found.methods, headers=found.headers,
                          expose=found.expose, credentials=found.credentials, max_age=found.max_age)
-    if release and policy.any_origin:
+    if refused("web.cors_any_origin", flavor) and policy.any_origin:
         raise StartupError("vector.toml [cors]: release does not allow every origin. List the exact origins")
 
     metrics = values.get("metrics", MetricsSettings())
@@ -127,7 +127,7 @@ def read_web(config) -> WebSettings:
             raise StartupError(f"vector.toml [metrics].allow has {net!r}. Use CIDR, such as 10.0.0.0/8") from error
     if not metrics.path.startswith("/") or metrics.path.endswith("/") and metrics.path != "/":
         raise StartupError("vector.toml [metrics].path must start with / and must not end with /")
-    if release and metrics.public:
+    if refused("web.metrics_public", flavor) and metrics.public:
         raise StartupError("vector.toml [metrics]: release refuses a public /metrics. Keep allow to private networks")
 
     compression = values.get("compression", CompressionSettings())
@@ -142,7 +142,7 @@ def read_web(config) -> WebSettings:
         raise StartupError("vector.toml [uploads]: max_file_bytes cannot be more than max_total_bytes")
 
     http_client = values.get("http_client", HttpClientSettings())
-    if release and http_client.allow_private:
+    if refused("web.http_client_private", flavor) and http_client.allow_private:
         raise StartupError("vector.toml [http_client]: release refuses allow_private = true")
 
     return WebSettings(
