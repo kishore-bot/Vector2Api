@@ -97,8 +97,10 @@ class Request:
 
     @classmethod
     def from_parts(cls, parts: tuple, caller: Any = None) -> "Request":
-        """Made from the tuple the engine passes: (method, path, query, headers, body, params)."""
-        method, path, query, headers, body, params = parts
+        """Made from the tuple the engine passes: (method, path, query, headers, body, params).
+        Without `params` (a request made by hand or by another transport) the route has none."""
+        method, path, query, headers, body, *rest = parts
+        params = tuple(rest[0]) if rest else ()
         return cls(method, path, query, headers, body, caller, params)
 
     def header(self, name: str) -> str | None:
