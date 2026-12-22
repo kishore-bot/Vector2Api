@@ -22,7 +22,7 @@ import json
 
 from vector2.core.errors import Invalid, NotFound
 from vector2.core.reply import Reply
-from vector2.core.unit import Caller, query, unit
+from vector2.core.unit import Caller, Inject, query, unit
 from vector2.data.db import Db
 from vector2.ogc.params import bbox_of, crs_of
 from vector2.ogc.service import OgcService
@@ -66,31 +66,31 @@ def ogc_unit(exposures, *, path: str = "/ogc") -> type:
     @unit(path=path)
     class OgcFeatures:
         @query(path="/", allow=READ)
-        def landing(self, ogc: OgcSettings, f: str | None = None) -> Reply:
+        def landing(self, ogc: Inject[OgcSettings], f: str | None = None) -> Reply:
             _on(ogc)
             _json_only(f)
             return _answer(service.landing(), MEDIA_JSON)
 
         @query(path="/conformance", allow=READ)
-        def conformance(self, ogc: OgcSettings, f: str | None = None) -> Reply:
+        def conformance(self, ogc: Inject[OgcSettings], f: str | None = None) -> Reply:
             _on(ogc)
             _json_only(f)
             return _answer(service.conformance(), MEDIA_JSON)
 
         @query(path="/collections", allow=READ)
-        def collections(self, ogc: OgcSettings, f: str | None = None) -> Reply:
+        def collections(self, ogc: Inject[OgcSettings], f: str | None = None) -> Reply:
             _on(ogc)
             _json_only(f)
             return _answer(service.collections(), MEDIA_JSON)
 
         @query(path="/collections/{collection}", allow=READ)
-        def collection(self, collection: str, ogc: OgcSettings, f: str | None = None) -> Reply:
+        def collection(self, collection: str, ogc: Inject[OgcSettings], f: str | None = None) -> Reply:
             _on(ogc)
             _json_only(f)
             return _answer(service.collection(collection), MEDIA_JSON)
 
         @query(path="/collections/{collection}/items", allow=READ)
-        async def items(self, collection: str, caller: Caller, db: Db, ogc: OgcSettings,
+        async def items(self, collection: str, caller: Caller, db: Inject[Db], ogc: Inject[OgcSettings],
                         bbox: str | None = None, limit: int = 10, offset: int = 0,
                         crs: str | None = None, f: str | None = None) -> Reply:
             _on(ogc)
@@ -101,7 +101,8 @@ def ogc_unit(exposures, *, path: str = "/ogc") -> type:
             return _answer(page, media)
 
         @query(path="/collections/{collection}/items/{feature_id}", allow=READ)
-        async def item(self, collection: str, feature_id: str, caller: Caller, db: Db, ogc: OgcSettings,
+        async def item(self, collection: str, feature_id: str, caller: Caller, db: Inject[Db],
+                       ogc: Inject[OgcSettings],
                        crs: str | None = None, f: str | None = None) -> Reply:
             _on(ogc)
             crs_of(crs)
