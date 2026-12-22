@@ -268,16 +268,34 @@ def summaries(root: Path) -> list[dict]:
                 for record in (_load(proposals, name) for name in _records(proposals))]
 
 
+def _expand(record: dict) -> list[dict]:
+    """Every file the proposal writes: explicit files plus the unit templates, as exact bytes."""
+    items = list(record["changes"])
+    if record["generate"]:
+        from vector2.core.errors import CliError
+        from vector2.cli.new import new_unit
+        name = record["generate"]["name"]
+        with tempfile.TemporaryDirectory(prefix="vector-unit-") as folder:
+            base = Path(folder)
+            (base / "features").mkdir()
+            try:
+                written = new_unit(name, base)
+            except CliError:
+                raise ValueError("Choose a unit name that does not exist yet.") from None
+            for path in written:
+                items.append({"path": path.relative_to(base).as_posix(),
+                              "content": path.read_text(encoding="utf-8")})
+    return sorted(items, key=lambda item: item["path"])
+
+
 def _diff(record: dict, root: Path) -> list[str]:
     lines = []
-    for change in record["changes"]:
+    for change in _expand(record):
         target = root / change["path"]
         old = target.read_text(encoding="utf-8").splitlines() if target.is_file() and not target.is_symlink() else []
         new = change["content"].splitlines()
         lines.extend(_safe(line) for line in difflib.unified_diff(old, new, change["path"], change["path"],
                                                                   lineterm=""))
-    if record["generate"]:
-        lines.append(_safe(f"generate unit features/{record['generate']['name']}/"))
     return lines
 
 
@@ -311,7 +329,7 @@ def _commit(root: Path, record: dict) -> None:
     """Write the reviewed bytes. On any failure, restore the earlier files and remove new ones."""
     done, created = [], []
     try:
-        for change in record["changes"]:
+        for change in _expand(record):
             folder = _parent(root, change["path"], created)
             target = folder / Path(change["path"]).name
             original = None

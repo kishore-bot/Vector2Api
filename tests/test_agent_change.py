@@ -115,8 +115,8 @@ def test_generated_unit_lands_in_features(project):
 
 def test_failed_commit_restores_earlier_files(project):
     (project / "tests" / "test_dir.py").mkdir()
-    record = {"changes": [{"path": "tests/test_first.py", "content": PASSING},
-                          {"path": "tests/test_dir.py", "content": PASSING}]}
+    record = {"generate": None, "changes": [{"path": "tests/test_first.py", "content": PASSING},
+                                            {"path": "tests/test_dir.py", "content": PASSING}]}
     with pytest.raises(ValueError):
         agent_change._commit(project, record)
     assert not (project / "tests/test_first.py").exists()
