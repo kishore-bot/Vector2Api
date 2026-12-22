@@ -35,6 +35,8 @@ _LAZY = {
     "on_stop": "vector2.core.lifecycle",
     "Call": "vector2.core.middleware",
     "Outcome": "vector2.core.middleware",
+    "Reply": "vector2.core.reply",
+    "Request": "vector2.core.reply",
     "after": "vector2.core.middleware",
     "before": "vector2.core.middleware",
     "rules": "vector2.core.rules",
@@ -47,6 +49,7 @@ _LAZY = {
     "contract": "vector2.core.unit",
     "provider": "vector2.core.unit",
     "query": "vector2.core.unit",
+    "raw": "vector2.core.unit",
     "stream": "vector2.core.unit",
     "unit": "vector2.core.unit",
     "versioned": "vector2.core.versions",
@@ -122,6 +125,8 @@ __all__ = [
     "Model",
     "NotFound",
     "Outcome",
+    "Reply",
+    "Request",
     "Overloaded",
     "FileRef",
     "Pool",
@@ -165,6 +170,7 @@ __all__ = [
     "publish",
     "pulse",
     "query",
+    "raw",
     "rules",
     "scope",
     "seq",
@@ -202,6 +208,7 @@ if TYPE_CHECKING:
     from vector2.core.caching import cached, invalidate
     from vector2.core.lifecycle import on_start, on_stop
     from vector2.core.middleware import Call, Outcome, after, before
+    from vector2.core.reply import Reply, Request
     from vector2.core.rules import rules
     from vector2.data.db import Db
     from vector2.data.repo import Repo, repo
@@ -240,6 +247,7 @@ if TYPE_CHECKING:
         contract,
         provider,
         query,
+        raw,
         stream,
         unit,
     )

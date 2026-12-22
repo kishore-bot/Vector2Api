@@ -11,6 +11,7 @@ from vector2.core.errors import CliError, StartupError
 from vector2.runtime.flow import Flow
 from vector2.cli.load import folder_of
 from vector2.core.plan import Operation, Parameter
+from vector2.core.reply import answer_hint
 from vector2.core.types import FLOAT, INT64, Shape, hints, shape_of, type_name
 
 FIRST_LINE = "<!-- Made by `vector docs`. Changes by hand are lost. -->"
@@ -146,7 +147,7 @@ def _fields(shape: Shape, types: Types, answer: bool) -> str:
 
 
 def _answer(function: Any, operation: Operation, types: Types) -> str:
-    hint = hints(function, operation.name).get("return")
+    hint = answer_hint(hints(function, operation.name).get("return"))
     if hint is None or hint is type(None):
         return "nothing"
     if operation.streams:

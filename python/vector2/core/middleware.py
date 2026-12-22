@@ -19,6 +19,7 @@ from typing import Any, Literal
 
 from vector2.core.errors import StartupError
 from vector2.core.plan import Operation
+from vector2.core.reply import Reply
 from vector2.core.unit import OPERATION_MARK, Caller
 
 MIDDLEWARE = "__vector_middleware__"
@@ -99,7 +100,8 @@ def apply_middleware(operations: list[Operation], graph: Any,
         afters = tuple(item.hook for item in reversed(chain) if item.kind == "after")
         labels = tuple(f"{item.kind} {item.hook.__name__}" for item in chain)
         wrapped = _wrap(operation.name, operation.call, befores, afters, operation.fresh)
-        result.append(replace(operation, call=wrapped, is_async=True, middleware=labels))
+        # An after hook may return a Reply, so the engine checks for one.
+        result.append(replace(operation, call=wrapped, is_async=True, middleware=labels, reply_type=Reply))
     return result
 
 

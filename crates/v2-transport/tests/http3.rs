@@ -174,12 +174,16 @@ async fn pulse_records_safe_routes_and_transport_outcomes() {
 
 #[tokio::test]
 async fn an_answer_to_head_has_no_body() {
+    // HEAD on a GET route is answered by that route (200), and the transport drops the body.
     let server = serve(vec![ping()], Limits::default());
     let client = Client::connect(&server).await;
     let head = request("HEAD", "/ping").body(()).unwrap();
-    let refused = client.send(head, b"").await.unwrap();
-    assert_eq!(refused.status, 405);
-    assert!(refused.body.is_empty());
+    let answered = client.send(head, b"").await.unwrap();
+    assert_eq!(answered.status, StatusCode::OK);
+    assert!(answered.body.is_empty());
+    // A method that no route serves is still refused with 405.
+    let put = request("PUT", "/ping").body(()).unwrap();
+    assert_eq!(client.send(put, b"").await.unwrap().status, 405);
 }
 
 #[tokio::test]

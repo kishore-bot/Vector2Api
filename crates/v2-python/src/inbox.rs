@@ -11,7 +11,7 @@ use std::time::Instant;
 use bytes::Bytes;
 use rustix::event::{EventfdFlags, eventfd};
 use tokio::sync::oneshot;
-use v2_core::{Call, Data, Error, Identity, Reply, Response, Value};
+use v2_core::{Call, Data, Error, Identity, RawRequest, Reply, Response, Value};
 
 use crate::pipe::{self, Pipe};
 use crate::pulse::Trace;
@@ -26,6 +26,8 @@ pub(crate) struct Job {
     pub path: Vec<Value>,
     pub args: Vec<Value>,
     pub data: Option<Data>,
+    /// The request parts, for a handler that asked for them.
+    pub request: Option<Box<RawRequest>>,
     /// The idempotency key and the digest of the request.
     pub key: Option<(Box<str>, Box<str>)>,
     /// Server-sent events, when the handler streams.
@@ -142,6 +144,7 @@ impl Inbox {
             path: call.path,
             args: call.args,
             data: call.data,
+            request: call.request,
             key,
             events: call.events,
             essential: call.essential,
