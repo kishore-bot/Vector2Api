@@ -12,16 +12,36 @@
 
 #define VECTOR2_ABI_MAJOR 1
 #define VECTOR2_ABI_MINOR 0
+#define VECTOR2_EXTENSION_ABI ((VECTOR2_ABI_MAJOR << 16) | VECTOR2_ABI_MINOR)
 
 #ifdef __cplusplus
 extern "C" {
+#define V2_NOEXCEPT noexcept
+#else
+#define V2_NOEXCEPT
 #endif
 
 typedef enum v2_status : int32_t {
     V2_OK = 0,
     V2_OVERFLOW = 1,
     V2_NULL_ARGUMENT = 2,
+    V2_EXTENSION_FAILED = 3,
+    V2_OUTPUT_LIMIT = 4,
 } v2_status;
+
+/* Borrowed output, copied by the host before returning. Any-thread.
+ * The callback, user pointer and input span are live only during run. */
+typedef v2_status (*v2_emit_fn)(void *user, const uint8_t *data, size_t len);
+typedef v2_status (*v2_run_fn)(const uint8_t *data, size_t len, void *user, v2_emit_fn emit);
+
+typedef struct v2_extension {
+    uint32_t abi_version;
+    uint32_t size;
+    v2_run_fn run;
+} v2_extension;
+
+/* Export a descriptor that lives until unloading. Any-thread. */
+const v2_extension *v2_extension_entry(void) V2_NOEXCEPT;
 
 /* Returns (major << 16) | minor. */
 uint32_t v2_abi_version(void);
@@ -37,5 +57,6 @@ uint32_t v2_abi_version(void);
 #ifdef __cplusplus
 }
 #endif
+#undef V2_NOEXCEPT
 
 #endif /* VECTOR2_H */

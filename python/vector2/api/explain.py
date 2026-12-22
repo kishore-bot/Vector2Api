@@ -29,6 +29,7 @@ def explain(app: App) -> str:
                             for name, method in sorted(graph.cached_methods.items())]),
         ("EVENTS", _event_section(graph)),
         ("TRANSPORTS", [f"  {name}" for name in _transports(app)]),
+        ("NATIVE EXTENSIONS", ["  Trusted ABI 1.0"] if _native_extensions(app) else []),
         ("EXPORTS", ["  OpenAPI 3.1, Postman 2.1 and Bruno"] if routes else []),
         ("PROVIDED", _provider_section(graph)),
         ("START ORDER", _start_order_section(graph)),
@@ -49,6 +50,12 @@ def _transports(app: App) -> list[str]:
         ("WebTransport", settings.webtransport_port is not None),
         ("SSE", any(operation.streams for operation in app._operations)),
     ) if enabled]
+
+
+def _native_extensions(app: App) -> bool:
+    from vector2._native import NativeExtension
+
+    return app._graph.provider_of(NativeExtension) is not None
 
 
 def _event_section(graph: Graph) -> list[str]:

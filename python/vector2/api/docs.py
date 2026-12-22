@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from vector2.api.app import App
-from vector2.api.explain import _transports
+from vector2.api.explain import _native_extensions, _transports
 from vector2.core.errors import CliError, StartupError
 from vector2.runtime.flow import Flow
 from vector2.cli.load import folder_of
@@ -54,6 +54,8 @@ def render(app: App) -> str:
         parts.append("Use `vector export` to generate OpenAPI, Postman and Bruno files.")
     if transports := _transports(app):
         parts.append("## Additional transports\n\n" + ", ".join(transports) + ".")
+    if _native_extensions(app):
+        parts.append("## Native extensions\n\nThis app uses trusted native ABI 1.0.")
     unit = None
     for operation in app._operations:
         name, _, _ = operation.name.rpartition(".")

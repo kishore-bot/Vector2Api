@@ -1,5 +1,6 @@
 """Vector2API: write Python, run on a Rust HTTP/3 engine."""
 
+from vector2._native import NativeExtension
 from vector2.api.app import App, Limits, Server
 from vector2.events import EventRelay, event, event_id, listen, live_events, publish
 from vector2.jobs import job, job_id
@@ -66,6 +67,7 @@ __all__ = [
     "Limits",
     "MaxLen",
     "MinLen",
+    "NativeExtension",
     "Model",
     "NotFound",
     "Overloaded",

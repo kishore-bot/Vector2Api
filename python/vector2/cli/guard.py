@@ -172,6 +172,8 @@ class Guard:
             report["transports"] = transports
         if exports := project.get("exports"):
             report["exports"] = exports
+        if extensions := project.get("native_extensions"):
+            report["native_extensions"] = extensions
         return report
 
 

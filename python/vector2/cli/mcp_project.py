@@ -431,10 +431,15 @@ def inspect_project(root: Path, *, include_routes: bool = False) -> dict:
     """Describe the unit declarations, contracts and schemas under a project root."""
     units, contracts, schemas = [], [], []
     files = _ProjectFiles(root)
+    native_extensions = False
     for path, data in files:
         try:
             _, tree = files.source(data)
             aliases = _aliases(tree.body, path)
+            native_extensions |= any(
+                isinstance(node, ast.Call) and security._resolve(node.func, aliases) == "vector2.NativeExtension"
+                for node in ast.walk(tree)
+            )
             for node in tree.body:
                 if not isinstance(node, ast.ClassDef):
                     continue
@@ -462,6 +467,8 @@ def inspect_project(root: Path, *, include_routes: bool = False) -> dict:
         project["events"] = events
     if caches := [cache for unit in units for cache in unit.get("cached_methods", ())]:
         project["cached_methods"] = caches
+    if native_extensions:
+        project["native_extensions"] = {"mode": "trusted", "abi": "1.0"}
     transports = config_summary(root).get("transports", [])
     if any(op["kind"] == "stream" for unit in units for op in unit["operations"]):
         transports.append("SSE")

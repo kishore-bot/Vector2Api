@@ -198,6 +198,36 @@ checks its own permissions. Validation happens before the first
 operation runs. Errors contain codes. Introspection is disabled
 unless `graphql_introspection = true` is configured.
 
+## Trusted native extensions (P43)
+
+A C23, C++26 or Rust shared library can implement a synchronous byte
+transformation. Load an approved library in an app provider. Its
+descriptor is checked before serving requests.
+
+```python
+from vector2 import App, NativeExtension, provider, query, unit
+
+@provider
+def codec() -> NativeExtension:
+    return NativeExtension("build/codec.so", trusted=True)
+
+@unit
+class Checks:
+    native: NativeExtension
+
+    @query(allow="checks:run")
+    def verify(self, value: str) -> str:
+        return self.native.call(value.encode()).decode()
+
+app = App(Checks, provide=[codec])
+```
+
+Extensions run with the server process's full rights. Choose the
+library from deployment settings under operator control and keep
+native functions short and thread-safe. Input and copied output are
+capped at 1 MiB per call. See [the ABI](05-engine.md#9-c23-abi-ownership-rules)
+and the three examples in `native/examples/`.
+
 ## Background jobs (P35)
 
 ```python

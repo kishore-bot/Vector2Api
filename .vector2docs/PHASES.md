@@ -5,7 +5,7 @@ Follow the row order. P41 comes before P40 because gRPC uses HTTP/2.
 P49 and P50 come before P44. P51 through P53 come after P48.
 Commands marked *(planned)* do not exist yet and may change when the phase is designed. All commands run in WSL Arch Linux.
 
-**Next action:** P43, native extensions SDK.
+**Next action:** P49, agent streaming and MCP app tools.
 
 ## Stage 0: Reset
 
@@ -99,7 +99,7 @@ Commands marked *(planned)* do not exist yet and may change when the phase is de
 | P41 | DONE | HTTP/2 and HTTP/1.1 | [Record](records/P41.md), curl passes 20/20 on each HTTP version, 10 planted faults |
 | P40 | DONE | gRPC over TLS HTTP/2 | [Record](records/P40.md), grpcurl and SDK, deadline and cancellation, 14 mutations |
 | P42 | DONE | GraphQL on TLS with compiled query and command fields | [Record](records/P42.md), independent client, PostgreSQL isolation and batching, 11 mutations |
-| P43 | PENDING | C, C++ and Rust SDK for native extensions | Sample extension builds and loads *(planned)* |
+| P43 | DONE | C23, C++26 and Rust SDK for trusted extensions | [Record](records/P43.md), three loaded libraries, sanitizers and 11 mutations |
 | P49 | PENDING | AI package 1: LangGraph and other agent libraries in handlers, streamed answers, cancel when the client leaves, operations of the app as MCP tools | A LangGraph agent streams through `@stream`. An MCP client lists and calls an operation *(planned)* |
 | P50 | PENDING | AI package 2, RAG: documents, embeddings behind one interface, search with PostgreSQL `pgvector`, tenant filter always on | Right passages found, never those of another tenant *(planned)* |
 

@@ -141,6 +141,17 @@ Header: `native/include/vector2.h`. Plain C23, `extern "C"` for C++.
 
 Tests: ASan and UBSan on C and C++ ([START.md](START.md)). P01 proves the call path. P43 publishes the SDK.
 
+P43 extensions export `v2_extension_entry`. The descriptor begins
+with the exact packed ABI version and size. A descriptor may append
+fields. The host checks the current prefix and keeps the library
+alive as long as the function pointer is callable. Extension input
+and callback slices are borrowed for the call. The host copies all
+output into its own allocation, so the extension's allocator stays
+private. The C++ wrapper catches exceptions. The Rust export macro
+catches unwinding panics and returns a status. Extensions are trusted
+code with full process privileges, including their load and unload
+hooks. Their calls use the any-thread ABI and remain synchronous.
+
 ## 10. Failure cases
 
 | Failure | Result |

@@ -3,6 +3,8 @@
 //! The C23 and C++26 functions are called through the stable ABI. Every call
 //! returns a status, so nothing crosses the boundary as an exception or panic.
 
+pub mod extension;
+
 use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
