@@ -7,6 +7,7 @@ PostGIS in tests/test_ogc_features.py. This fake does not parse SQL.
 """
 
 import json
+from string.templatelib import Template
 
 from vector2.data.db import Db
 
@@ -21,7 +22,8 @@ class FakeOgcDb(Db):
     async def sql(self, statement, into=None, *, allow_all=False):
         self.statements.append(statement)
         text = "".join(statement.strings)
-        values = list(statement.values)
+        # A nested template (the geometry column of in_bbox) is SQL text, not a bound value.
+        values = [value for value in statement.values if not isinstance(value, Template)]
         tenant = values[0]
         found = [row for row in self.rows if row["tenant_id"] == tenant]
         if "&&" in text:
