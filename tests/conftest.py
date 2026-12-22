@@ -4,6 +4,7 @@ import asyncio
 import inspect
 import itertools
 import json
+import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -74,7 +75,19 @@ def tls(tmp_path_factory):
 
 @pytest.fixture(scope="session")
 def postgres():
-    """A PostgreSQL server for this run. The values of `[database]`."""
+    """A PostgreSQL server for this run. The values of `[database]`.
+
+    VECTOR_TEST_POSTGRES_PORT (with _HOST, _USER, _PASSWORD) points the run at a server that is
+    already up, such as the PostGIS container from scripts/test-servers.sh geo."""
+    if os.environ.get("VECTOR_TEST_POSTGRES_PORT"):
+        yield {
+            "name": "postgres",
+            "host": os.environ.get("VECTOR_TEST_POSTGRES_HOST", "127.0.0.1"),
+            "user": os.environ["VECTOR_TEST_POSTGRES_USER"],
+            "port": int(os.environ["VECTOR_TEST_POSTGRES_PORT"]),
+            "password": os.environ["VECTOR_TEST_POSTGRES_PASSWORD"],
+        }
+        return
     command = ["sh", Path(__file__).with_name("postgres.sh")]
     pipe = subprocess.PIPE
     with subprocess.Popen(command, stdin=pipe, stdout=pipe, text=True) as server:
