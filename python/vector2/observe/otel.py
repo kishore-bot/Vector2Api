@@ -55,13 +55,13 @@ def _messages() -> tuple:
 
 
 def _binary_ids(body: dict) -> dict:
-    """The OTLP JSON mapping sends IDs as hex. The protobuf JSON parser wants bytes as base64."""
+    """The OTLP JSON mapping sends IDs as hex. The protobuf JSON parser wants bytes as URL-safe base64."""
     for resource in body.get("resourceSpans", ()):
         for scope in resource["scopeSpans"]:
             for span in scope["spans"]:
                 for key in ("traceId", "spanId", "parentSpanId"):
                     if key in span:
-                        span[key] = base64.b64encode(bytes.fromhex(span[key])).decode("ascii")
+                        span[key] = base64.urlsafe_b64encode(bytes.fromhex(span[key])).decode("ascii")
     return body
 
 

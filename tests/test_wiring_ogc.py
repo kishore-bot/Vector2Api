@@ -2,6 +2,7 @@
 
 import inspect
 
+from ogc_fake_db import FakeOgcDb
 from vector2.core.graph import Graph
 from vector2.core.plan import compile_units
 from vector2.core.reply import Reply
@@ -9,7 +10,7 @@ from vector2.ogc import Exposure, OgcSettings, ogc_unit
 
 
 def plan(*units):
-    return compile_units(Graph(units, ()))
+    return compile_units(Graph(units, [FakeOgcDb([])]))
 
 
 def test_ogc_routes_plan_with_their_paths():

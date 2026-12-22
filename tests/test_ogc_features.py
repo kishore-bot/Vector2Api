@@ -202,10 +202,11 @@ def test_landing_conformance_and_collections_shapes():
 
 
 def test_unit_plans_every_ogc_route():
+    from ogc_fake_db import FakeOgcDb
     from vector2.core.graph import Graph
     from vector2.core.plan import compile_units
 
-    paths = {op.path for op in compile_units(Graph([ogc_unit(EXPOSURES)], ()))}
+    paths = {op.path for op in compile_units(Graph([ogc_unit(EXPOSURES)], [FakeOgcDb([])]))}
     assert paths == {
         "/ogc",
         "/ogc/conformance",
