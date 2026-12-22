@@ -5,7 +5,7 @@ Follow the row order. P41 comes before P40 because gRPC uses HTTP/2.
 P49 and P50 come before P44. P51 through P53 come after P48.
 Commands marked *(planned)* do not exist yet and may change when the phase is designed. All commands run in WSL Arch Linux.
 
-**Next action:** P39, OpenAPI, Postman and Bruno export.
+**Next action:** P41, HTTP/2 and HTTP/1.1.
 
 ## Stage 0: Reset
 
@@ -95,7 +95,7 @@ Commands marked *(planned)* do not exist yet and may change when the phase is de
 | ID | Status | Build | Proof |
 | --- | --- | --- | --- |
 | P38 | DONE | WebTransport, WebSocket, SSE and worker-local tenant rooms | [Record](records/P38.md), independent clients, 10,000 ordered items, 11 mutations |
-| P39 | PENDING | OpenAPI, Postman and Bruno export | Import check *(planned)* |
+| P39 | DONE | OpenAPI, Postman and Bruno export | [Record](records/P39.md), offline validation, both collection CLIs and 11 mutations |
 | P41 | PENDING | HTTP/2 and HTTP/1.1 | `curl --http2` and `curl --http1.1` both pass the 20 checks *(planned)* |
 | P40 | PENDING | gRPC | `grpcurl` call *(planned)* |
 | P42 | PENDING | GraphQL | Query test *(planned)* |

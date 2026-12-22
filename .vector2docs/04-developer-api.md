@@ -102,6 +102,26 @@ Room membership is local to a worker. Publishers still declare their
 event types in `publishes`. A room changes live delivery and durable
 listeners still receive their declared events.
 
+## Offline API exports (P39)
+
+```sh
+vector export openapi app.py
+vector export postman app.py
+vector export bruno app.py
+```
+
+The commands write `docs/openapi.json`, `docs/postman.json` and
+`docs/bruno/`. Pass `--output PATH` to choose another destination.
+The exports use the compiled routes. Their bytes are stable for the
+same app. The app is loaded for its declarations without starting a
+server, database or login provider.
+
+Set `base_url` and, for private operations, `token` in the client.
+Set the declared path, query and body variables there too. Body
+variables take JSON values, including the quotes for JSON strings.
+The files contain placeholder variables without credentials or
+application defaults. Streams advertise SSE and NDJSON in OpenAPI.
+
 ## Background jobs (P35)
 
 ```python

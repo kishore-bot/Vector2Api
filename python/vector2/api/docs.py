@@ -50,6 +50,8 @@ def render(app: App) -> str:
     types: Types = {}
     parts = [FIRST_LINE, "# API", "All answers are JSON over HTTP/3. Errors look like this:"]
     parts.append('```json\n{"error": {"code": "not_found", "message": "..."}}\n```')
+    if app._operations:
+        parts.append("Use `vector export` to generate OpenAPI, Postman and Bruno files.")
     if transports := _transports(app):
         parts.append("## Additional transports\n\n" + ", ".join(transports) + ".")
     unit = None

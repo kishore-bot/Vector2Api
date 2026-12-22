@@ -29,6 +29,7 @@ def explain(app: App) -> str:
                             for name, method in sorted(graph.cached_methods.items())]),
         ("EVENTS", _event_section(graph)),
         ("TRANSPORTS", [f"  {name}" for name in _transports(app)]),
+        ("EXPORTS", ["  OpenAPI 3.1, Postman 2.1 and Bruno"] if routes else []),
         ("PROVIDED", _provider_section(graph)),
         ("START ORDER", _start_order_section(graph)),
     ):

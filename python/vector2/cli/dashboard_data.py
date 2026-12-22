@@ -40,6 +40,8 @@ def _graph(project: dict, kind: str) -> list[str]:
                     f"  {operation['method'] or '?'} {operation['path'] or '(path unavailable)'}")
                  for unit in project["units"] for operation in unit["operations"]]
     lines.extend(f"Transport  {name}" for name in project.get("transports", ()))
+    if exports := project.get("exports"):
+        lines.append(f"Exports  {', '.join(exports)}")
     lines.sort()
     omitted = max(0, len(lines) - _GRAPH_ROWS + 2)
     lines = lines[:_GRAPH_ROWS - 2] or ["No declarations found."]

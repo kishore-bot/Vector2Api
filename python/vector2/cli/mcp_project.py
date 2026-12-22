@@ -467,6 +467,8 @@ def inspect_project(root: Path, *, include_routes: bool = False) -> dict:
         transports.append("SSE")
     if transports:
         project["transports"] = transports
+    if any(operation["kind"] != "job" for unit in units for operation in unit["operations"]):
+        project["exports"] = ["openapi", "postman", "bruno"]
     return project
 
 

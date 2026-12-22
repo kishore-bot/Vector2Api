@@ -76,6 +76,9 @@ Stock  shop.py:29
   offers reserve(product: str, count: int | None) -> list[int]
   used by Orders.stock
 
+EXPORTS
+  OpenAPI 3.1, Postman 2.1 and Bruno
+
 PROVIDED
 open_db  shop.py:10
   gives Db, one for the app
