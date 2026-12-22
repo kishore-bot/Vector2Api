@@ -49,6 +49,7 @@ _LAZY = {
     "contract": "vector2.core.unit",
     "provider": "vector2.core.unit",
     "query": "vector2.core.unit",
+    "raw": "vector2.core.unit",
     "stream": "vector2.core.unit",
     "unit": "vector2.core.unit",
     "versioned": "vector2.core.versions",
@@ -169,6 +170,7 @@ __all__ = [
     "publish",
     "pulse",
     "query",
+    "raw",
     "rules",
     "scope",
     "seq",
@@ -245,6 +247,7 @@ if TYPE_CHECKING:
         contract,
         provider,
         query,
+        raw,
         stream,
         unit,
     )
