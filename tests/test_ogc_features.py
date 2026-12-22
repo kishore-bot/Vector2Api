@@ -198,9 +198,12 @@ def test_landing_conformance_and_collections_shapes():
     assert "geojson" not in str(service().conformance()).lower()
 
 
-def test_unit_is_refused_until_typed_responses_exist():
-    with pytest.raises(StartupError):
-        ogc_unit(EXPOSURES)
+def test_unit_builds_with_typed_routes_and_leaves_items_out():
+    from vector2.core.graph import Graph
+    from vector2.core.plan import compile_units
+
+    paths = {op.path for op in compile_units(Graph([ogc_unit(EXPOSURES)], ()))}
+    assert paths == {"/ogc", "/ogc/conformance", "/ogc/collections", "/ogc/collections/{collection}"}
 
 
 # Real PostgreSQL with PostGIS
