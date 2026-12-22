@@ -8,14 +8,14 @@ namespace {
 
 constexpr std::array kSpecial{'"', '\\'};
 
-// Built at compile time. template for (C++26) walks the two bytes that need a
-// backslash in addition to the control range.
+// Built at compile time: the control range plus the two bytes that need a
+// backslash. Plain C++20, so GCC, Clang and MSVC all build it.
 consteval std::array<bool, 256> make_escape_table() {
     std::array<bool, 256> table{};
     for (std::size_t b = 0; b < 0x20; ++b) {
         table[b] = true;
     }
-    template for (constexpr char c : kSpecial) {
+    for (const char c : kSpecial) {
         table[static_cast<unsigned char>(c)] = true;
     }
     return table;
