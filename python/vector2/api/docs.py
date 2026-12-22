@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from vector2.api.app import App
-from vector2.api.explain import _native_extensions, _transports
+from vector2.api.explain import _agent_capabilities, _native_extensions, _transports
 from vector2.core.errors import CliError, StartupError
 from vector2.runtime.flow import Flow
 from vector2.cli.load import folder_of
@@ -56,6 +56,8 @@ def render(app: App) -> str:
         parts.append("## Additional transports\n\n" + ", ".join(transports) + ".")
     if _native_extensions(app):
         parts.append("## Native extensions\n\nThis app uses trusted native ABI 1.0.")
+    if _agent_capabilities(app):
+        parts.append("## Agent integration\n\nStream an async agent with `agent_flow` inside `@stream`.")
     unit = None
     for operation in app._operations:
         name, _, _ = operation.name.rpartition(".")

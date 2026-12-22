@@ -19,7 +19,7 @@ def _tool(name, description, field=None, *, optional=False):
     return {"name": name, "description": description, "inputSchema": schema}
 
 
-def start(root: Path, policy: Policy, approval: str | None = None) -> int:
+def start(root: Path, policy: Policy, approval: str | None = None, *, app_tools=None) -> int:
     """Serve one stdio session. Only the local operator can enable subprocess tools."""
     original = root.lstat()
     guard = Guard(root, policy, approval)
@@ -59,4 +59,5 @@ def start(root: Path, policy: Policy, approval: str | None = None) -> int:
             raise ValueError
         return mcp_project.inspect_project(root)[name]
 
-    return mcp_protocol.serve(sys.stdin.buffer, sys.stdout.buffer, tools, call, resource, policy=policy, guard=guard)
+    return mcp_protocol.serve(sys.stdin.buffer, sys.stdout.buffer, tools, call, resource, policy=policy, guard=guard,
+                              app_tools=app_tools)

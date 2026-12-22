@@ -91,6 +91,17 @@ class Guard:
         self._rules()
         self._record("pre", kind, [] if permitted else ["G001"])
 
+    def operation_visible(self):
+        """Apply the approved rules to an operator-enabled app capability."""
+        try:
+            return self.policy.level != "read" and "call_operation" not in self._rules()["deny_tools"]
+        except (OSError, ValueError):
+            return False
+
+    def operation_access(self, selected):
+        """Audit an app tool decision without storing any of its inputs."""
+        return self._record("pre", "call_operation", [] if selected and self.operation_visible() else ["G001"])
+
     def _record(self, stage, tool, codes, approval=None):
         decision = "ASK" if codes == ["G004"] else "DENY" if codes else "ALLOW"
         guard_store.audit(self.root, stage, tool, decision, codes[:16])
@@ -174,6 +185,8 @@ class Guard:
             report["exports"] = exports
         if extensions := project.get("native_extensions"):
             report["native_extensions"] = extensions
+        if project.get("agent_streams"):
+            report["agent_streams"] = True
         return report
 
 

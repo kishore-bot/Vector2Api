@@ -32,6 +32,17 @@ pub async fn call(
     ca: Option<&Path>,
     limit: Duration,
 ) -> io::Result<Response<Bytes>> {
+    call_bounded(request, ca, limit, MAX_BODY).await
+}
+
+/// Send a request with a caller-selected upper bound on the returned bytes.
+pub async fn call_bounded(
+    request: Request<Bytes>,
+    ca: Option<&Path>,
+    limit: Duration,
+    max_body: usize,
+) -> io::Result<Response<Bytes>> {
+    let max_body = MAX_BODY.min(max_body);
     let uri = request.uri();
     if uri.scheme_str() != Some("https") {
         return Err(wrong("the address must start with https://"));
@@ -56,7 +67,7 @@ pub async fn call(
                 .map_err(io::Error::other)?;
             match connecting.await {
                 Ok(quic) => {
-                    let answer = exchange(quic, &request).await;
+                    let answer = exchange(quic, &request, max_body).await;
                     // Gives the goodbye time to leave.
                     let _ = timeout(Duration::from_millis(200), endpoint.wait_idle()).await;
                     return answer;
@@ -85,6 +96,7 @@ fn wrong(message: &str) -> io::Error {
 async fn exchange(
     quic: quinn::Connection,
     request: &Request<Bytes>,
+    max_body: usize,
 ) -> io::Result<Response<Bytes>> {
     let connection = h3_quinn::Connection::new(quic.clone());
     let (mut driver, mut requests) = h3::client::new(connection)
@@ -112,8 +124,10 @@ async fn exchange(
         let mut body = BytesMut::new();
         while let Some(mut chunk) = stream.recv_data().await.map_err(io::Error::other)? {
             let size = chunk.remaining();
-            if body.len() + size > MAX_BODY {
-                return Err(io::Error::other("the answer is larger than 64 MiB"));
+            if size > max_body.saturating_sub(body.len()) {
+                return Err(io::Error::other(
+                    "the answer exceeds the configured size limit",
+                ));
             }
             body.extend_from_slice(&chunk.copy_to_bytes(size));
         }

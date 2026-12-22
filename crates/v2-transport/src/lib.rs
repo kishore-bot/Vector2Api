@@ -27,7 +27,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use v2_core::Service;
 
-pub use client::call;
+pub use client::{call, call_bounded};
 pub use graph_http::{
     GraphqlCall, GraphqlFailure, GraphqlFieldSpec, GraphqlPlan, GraphqlPlanner, GraphqlPrepared,
     GraphqlResult,

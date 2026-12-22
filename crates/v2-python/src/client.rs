@@ -12,6 +12,8 @@ type Answer<'py> = (u16, Vec<(String, String)>, Bound<'py, PyBytes>);
 
 /// Sends one request and waits for the whole answer. Blocks this thread.
 #[pyfunction]
+#[pyo3(signature = (method, url, headers, body, ca, timeout, *, max_body_bytes=None))]
+#[allow(clippy::too_many_arguments)] // Python bridge.
 pub(crate) fn call<'py>(
     py: Python<'py>,
     method: &str,
@@ -20,6 +22,7 @@ pub(crate) fn call<'py>(
     body: Vec<u8>,
     ca: Option<PathBuf>,
     timeout: f64,
+    max_body_bytes: Option<usize>,
 ) -> PyResult<Answer<'py>> {
     let bad = |e: &dyn std::fmt::Display| PyValueError::new_err(e.to_string());
     let limit = Duration::try_from_secs_f64(timeout).map_err(|e| bad(&e))?;
@@ -32,7 +35,14 @@ pub(crate) fn call<'py>(
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?
-            .block_on(v2_transport::call(request, ca.as_deref(), limit))
+            .block_on(async move {
+                match max_body_bytes {
+                    Some(maximum) => {
+                        v2_transport::call_bounded(request, ca.as_deref(), limit, maximum).await
+                    }
+                    None => v2_transport::call(request, ca.as_deref(), limit).await,
+                }
+            })
     })?;
     let headers = answer
         .headers()

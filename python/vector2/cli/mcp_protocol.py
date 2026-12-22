@@ -63,8 +63,9 @@ def _json_bytes(value: object) -> bytes:
 
 class _Session:
     def __init__(self, tools: list[dict], call: Callable[[str, dict], dict],
-                 resource: Callable[[str], object], policy: Policy, guard) -> None:
+                 resource: Callable[[str], object], policy: Policy, guard, app_tools=None) -> None:
         self.guard = guard
+        self.app_tools = app_tools
         self.tools = [tool for tool in tools if policy.allows(tool["name"])]
         self.tool_names = {tool["name"] for tool in self.tools}
         self.resources = {uri: name for uri, name in _RESOURCES.items() if policy.allows(name)}
@@ -117,7 +118,10 @@ class _Session:
             if "cursor" in params:
                 _invalid_params("Omit cursor when listing project capabilities.")
             if method == "tools/list":
-                return {"tools": [tool for tool in self.tools if self.guard is None or self.guard.visible(tool["name"])]}
+                tools = [tool for tool in self.tools if self.guard is None or self.guard.visible(tool["name"])]
+                if self.app_tools is not None and self.guard is not None and self.guard.operation_visible():
+                    tools.extend(self.app_tools.tools)
+                return {"tools": tools}
             if method == "resources/list":
                 return {"resources": [
                     {"uri": uri, "name": name, "mimeType": "application/json"}
@@ -132,6 +136,8 @@ class _Session:
         if method == "tools/call":
             name = params.get("name")
             arguments = params.get("arguments", {})
+            if self.app_tools is not None and isinstance(name, str) and name.startswith("app."):
+                return self._call_app(name, arguments)
             report = self.guard.pre(name, arguments) if self.guard else None
             if not isinstance(name, str) or name not in self.tool_names:
                 _invalid_params("Choose a tool from tools/list.")
@@ -175,6 +181,21 @@ class _Session:
             return {"messages": [{"role": "user", "content": {"type": "text", "text": self.prompts[name]}}]}
         raise _ProtocolError(-32601, "Use a supported MCP method.")
 
+    def _call_app(self, name, arguments):
+        allowed = self.app_tools.visible(name) and isinstance(arguments, dict)
+        audit = self.guard.operation_access(allowed) if self.guard is not None else None
+        if audit is None or audit["decision"] != "ALLOW":
+            payload = {"isError": True, "code": "E_FORBIDDEN"}
+        else:
+            payload = self.app_tools.call(name, arguments)
+            self.guard.finish("call_operation", payload)
+        result = {"content": [{"type": "text", "text": _json_bytes(payload).decode("ascii")}]}
+        if payload.get("isError"):
+            result["isError"] = True
+        elif self.protocol_version in _VERSIONS[:2]:
+            result["structuredContent"] = payload
+        return result
+
     def initialize(self, params: dict) -> dict:
         if self.protocol_version is not None:
             raise _ProtocolError(-32600, "Start a new connection to initialize again.")
@@ -199,9 +220,9 @@ class _Session:
 
 def serve(source: BinaryIO, sink: BinaryIO, tools: list[dict],
           call: Callable[[str, dict], dict], resource: Callable[[str], object], *,
-          policy: Policy = Policy(), guard=None) -> int:
+          policy: Policy = Policy(), guard=None, app_tools=None) -> int:
     """Serve one MCP session until the client closes the UTF-8 stdio connection."""
-    session = _Session(tools, call, resource, policy, guard)
+    session = _Session(tools, call, resource, policy, guard, app_tools)
     try:
         while line := source.readline(_MAX_REQUEST + 1):
             if len(line) > _MAX_REQUEST:

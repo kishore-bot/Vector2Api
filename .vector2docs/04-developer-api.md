@@ -228,6 +228,57 @@ native functions short and thread-safe. Input and copied output are
 capped at 1 MiB per call. See [the ABI](05-engine.md#9-c23-abi-ownership-rules)
 and the three examples in `native/examples/`.
 
+## Agent streams and app tools (P49)
+
+Pass a compiled graph or any adapter with an async `astream` method to
+`agent_flow` inside a `@stream` handler. This example uses LangGraph
+from the application's own environment and runs a node with fixed text.
+The Vector2API distribution has no LangGraph extra pending dependency
+license review.
+
+```python
+from langgraph.graph import END, START, StateGraph
+from vector2 import Flow, agent_flow, stream, unit
+
+async def answer(state: dict) -> dict:
+    return {"answer": "Sample response"}
+
+builder = StateGraph(dict)
+builder.add_node("answer", answer)
+builder.add_edge(START, "answer")
+builder.add_edge("answer", END)
+graph = builder.compile()
+
+@unit
+class Help:
+    @stream(allow="help:answer")
+    async def answer(self) -> Flow[str]:
+        return agent_flow(graph, {}, items=32, deadline="5s").map(
+            lambda update: update["answer"]["answer"]
+        )
+```
+
+The agent starts on the first read. When a client leaves, the request
+cancels the iterator. `agent_flow` defaults to 1,024 updates and 30
+seconds. Its ceilings are 4,096 updates and five minutes. An adapter's
+own tasks must participate in cancellation.
+
+From a local project, an operator can expose selected unary operations
+to an MCP client. Set `VECTOR_MCP_TOKEN` in the server environment to a
+caller token scoped to the intended tenant and permissions.
+
+```sh
+vector mcp --level execute --app-origin https://localhost:8443 \
+  --app-ca certificates/local-ca.pem --expose Inventory.lookup
+```
+
+`execute` exposes reads. `write` also permits explicitly selected
+commands. Guard can deny all app delegation with `deny_tools =
+["call_operation"]`. The app checks the token, tenant and operation
+permission. The audit records decisions and outcomes. Choose up to 32
+tools. Each call uses a trusted loopback HTTPS origin and a 64 KiB
+request and result limit.
+
 ## Background jobs (P35)
 
 ```python

@@ -30,6 +30,7 @@ def explain(app: App) -> str:
         ("EVENTS", _event_section(graph)),
         ("TRANSPORTS", [f"  {name}" for name in _transports(app)]),
         ("NATIVE EXTENSIONS", ["  Trusted ABI 1.0"] if _native_extensions(app) else []),
+        ("AGENTS", ["  Streaming handlers and opt-in MCP app tools"] if _agent_capabilities(app) else []),
         ("EXPORTS", ["  OpenAPI 3.1, Postman 2.1 and Bruno"] if routes else []),
         ("PROVIDED", _provider_section(graph)),
         ("START ORDER", _start_order_section(graph)),
@@ -56,6 +57,17 @@ def _native_extensions(app: App) -> bool:
     from vector2._native import NativeExtension
 
     return app._graph.provider_of(NativeExtension) is not None
+
+
+def _agent_capabilities(app: App) -> bool:
+    from vector2.api.openapi import _handler
+
+    for operation in app._operations:
+        if operation.streams:
+            function = _handler(app, operation)
+            if "agent_flow" in getattr(getattr(function, "__code__", None), "co_names", ()):
+                return True
+    return False
 
 
 def _event_section(graph: Graph) -> list[str]:

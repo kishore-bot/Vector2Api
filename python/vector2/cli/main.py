@@ -71,6 +71,10 @@ def main(argv: list[str] | None = None) -> int:
     for field in ("unit", "contract", "name"):
         pre.add_argument("--" + field)
     mcp.add_argument("--approve-action", help="Allow one matching ASK from vector guard pre")
+    mcp.add_argument("--app", default="app.py", help="Trusted local app with the selected operation declarations")
+    mcp.add_argument("--expose", action="append", default=[], metavar="UNIT.METHOD")
+    mcp.add_argument("--app-origin", help="HTTPS loopback origin of the running app")
+    mcp.add_argument("--app-ca", help="PEM certificate for the app server")
     for command in (mcp, pre, setup):
         command.add_argument("--role", choices=ROLES, default="coding", help="Agent role (default coding)")
         command.add_argument("--level", choices=LEVELS, help="Access ceiling (default read, execute with runner flags)")
@@ -348,7 +352,19 @@ def _mcp(args: argparse.Namespace) -> int:
     from vector2.cli.mcp import start
     policy = Policy(role=args.role, level=args.level, allow_tests=args.allow_tests,
                     allow_db_doctor=args.allow_db_doctor)
-    return start(Path.cwd(), policy, args.approve_action)
+    app_tools = None
+    if args.expose:
+        from vector2.cli.mcp_operations import AppTools
+
+        if not args.app_origin or not args.app_ca:
+            raise CliError("Set --app-origin and --app-ca for MCP app operations.")
+        root = Path.cwd()
+        path = Path(args.app).resolve()
+        if not path.is_relative_to(root.resolve()) or path.suffix != ".py":
+            raise CliError("Choose a trusted app file inside the project.")
+        app_tools = AppTools(load_app(str(path)), args.expose, url=args.app_origin, ca=args.app_ca,
+                             token=os.environ.get("VECTOR_MCP_TOKEN"), level=policy.level)
+    return start(Path.cwd(), policy, args.approve_action, app_tools=app_tools)
 
 
 def _guard(args: argparse.Namespace) -> int:

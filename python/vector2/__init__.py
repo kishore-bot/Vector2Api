@@ -2,6 +2,7 @@
 
 from vector2._native import NativeExtension
 from vector2.api.app import App, Limits, Server
+from vector2.agents import agent_flow
 from vector2.events import EventRelay, event, event_id, listen, live_events, publish
 from vector2.jobs import job, job_id
 from vector2.runtime import pulse
@@ -84,6 +85,7 @@ __all__ = [
     "Unique",
     "VectorError",
     "blocking",
+    "agent_flow",
     "cached",
     "channel",
     "command",

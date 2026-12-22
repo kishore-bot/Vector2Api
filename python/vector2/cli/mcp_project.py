@@ -432,12 +432,17 @@ def inspect_project(root: Path, *, include_routes: bool = False) -> dict:
     units, contracts, schemas = [], [], []
     files = _ProjectFiles(root)
     native_extensions = False
+    agents = False
     for path, data in files:
         try:
             _, tree = files.source(data)
             aliases = _aliases(tree.body, path)
             native_extensions |= any(
                 isinstance(node, ast.Call) and security._resolve(node.func, aliases) == "vector2.NativeExtension"
+                for node in ast.walk(tree)
+            )
+            agents |= any(
+                isinstance(node, ast.Call) and security._resolve(node.func, aliases) == "vector2.agent_flow"
                 for node in ast.walk(tree)
             )
             for node in tree.body:
@@ -469,6 +474,8 @@ def inspect_project(root: Path, *, include_routes: bool = False) -> dict:
         project["cached_methods"] = caches
     if native_extensions:
         project["native_extensions"] = {"mode": "trusted", "abi": "1.0"}
+    if agents:
+        project["agent_streams"] = True
     transports = config_summary(root).get("transports", [])
     if any(op["kind"] == "stream" for unit in units for op in unit["operations"]):
         transports.append("SSE")

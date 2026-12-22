@@ -22,7 +22,8 @@ _TOOLS = _REVIEW_TOOLS | {
     "project_map", "explain", "inspect_unit", "explain_contract",
     "check_architecture", "security_scan", "inspect_config",
 }
-_ACTIONS = _TOOLS | {"resource", "prompt", "unknown", "check", "approve"}
+_DENY_TOOLS = _TOOLS | {"call_operation"}
+_ACTIONS = _DENY_TOOLS | {"resource", "prompt", "unknown", "check", "approve"}
 _STAGES = {"pre", "live", "task", "rules", "result"}
 _DECISIONS = {"ALLOW", "ASK", "DENY"}
 _RULE_FIELDS = {"forbidden_imports", "deny_tools", "review_tools"}
@@ -78,7 +79,7 @@ def _candidate(project: int) -> dict:
         raise ValueError("Use only forbidden_imports, deny_tools and review_tools in vector.guard.toml.")
     checks = {
         "forbidden_imports": _module,
-        "deny_tools": _TOOLS.__contains__,
+        "deny_tools": _DENY_TOOLS.__contains__,
         "review_tools": _REVIEW_TOOLS.__contains__,
     }
     result = {}

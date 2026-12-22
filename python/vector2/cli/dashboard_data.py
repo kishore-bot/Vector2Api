@@ -44,6 +44,8 @@ def _graph(project: dict, kind: str) -> list[str]:
         lines.append(f"Exports  {', '.join(exports)}")
     if project.get("native_extensions"):
         lines.append("Native extensions  trusted ABI 1.0")
+    if project.get("agent_streams"):
+        lines.append("Agents  streaming handlers")
     lines.sort()
     omitted = max(0, len(lines) - _GRAPH_ROWS + 2)
     lines = lines[:_GRAPH_ROWS - 2] or ["No declarations found."]
