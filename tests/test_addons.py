@@ -86,14 +86,14 @@ def test_unknown_addon_is_refused(project, capsys):
 
 
 def test_planned_addon_is_refused(project, capsys):
-    assert main(["add", "storage"]) == 1
+    assert main(["add", "sqlite"]) == 1
     assert "not built yet" in capsys.readouterr().err
     assert read(project, "vector.toml") == CONFIG
 
 
 def test_one_refusal_changes_nothing_in_a_batch(project):
     with pytest.raises(CliError):
-        add_addons(["grpc", "storage"], project)
+        add_addons(["grpc", "sqlite"], project)
     assert read(project, "pyproject.toml") == PYPROJECT
     assert read(project, "vector.toml") == CONFIG
 
@@ -107,4 +107,4 @@ def test_missing_pyproject_refused_for_an_extra(tmp_path, monkeypatch):
 
 def test_every_table_entry_has_a_phase_or_a_reason():
     for name, addon in ADDONS.items():
-        assert addon.built or addon.phase or name == "broker", name
+        assert addon.built or addon.phase, name

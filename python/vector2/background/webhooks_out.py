@@ -22,7 +22,7 @@ from uuid import uuid4
 
 from vector2.background.schema import DELIVERIES, SUBSCRIPTIONS
 from vector2.config.secret import Secret
-from vector2.core.errors import Invalid, NotFound
+from vector2.core.errors import Invalid, NotFound, StartupError
 from vector2.jobs.store import JobStore
 from vector2.web.client import Client, OutboundError
 
@@ -84,8 +84,14 @@ def _delivery_id(payload: str) -> str | None:
     return value if type(value) is str and 1 <= len(value) <= 64 else None
 
 
-async def subscribe(db, tenant: str, event: str, url: str, secret: str | Secret) -> str:
-    """Add an active subscription and return its id. The secret must be 16 to 512 characters."""
+def _secret_name(tenant: str, subscription_id: str) -> str:
+    """The name that binds a sealed secret to its row, so a copy in another row does not open."""
+    return f"webhook.{tenant}.{subscription_id}"
+
+
+async def subscribe(db, tenant: str, event: str, url: str, secret: str | Secret, *, vault) -> str:
+    """Add an active subscription and return its id. The secret must be 16 to 512 characters.
+    It is stored sealed with `vault` (a `vector2.config.vault.Vault`), never in clear text."""
     if type(event) is not str or not 1 <= len(event) <= 256:
         raise Invalid("an event name must be text of 1 to 256 characters")
     _check_url(url)
@@ -93,9 +99,10 @@ async def subscribe(db, tenant: str, event: str, url: str, secret: str | Secret)
     if type(text) is not str or not 16 <= len(text) <= 512:
         raise Invalid("a webhook secret must be text of 16 to 512 characters")
     subscription_id = str(uuid4())
+    sealed = vault.seal_value(_secret_name(tenant, subscription_id), text)
     await db._run(
         f"INSERT INTO {SUBSCRIPTIONS} (id, tenant, event, url, secret) VALUES ($1, $2, $3, $4, $5)",
-        [subscription_id, tenant, event, url, text], internal=True,
+        [subscription_id, tenant, event, url, sealed], internal=True,
     )
     return subscription_id
 
@@ -132,9 +139,9 @@ def _backoff(attempt: int) -> float:
     return float(min(_MAX_BACKOFF, 5 * 2 ** attempt))
 
 
-async def deliver_once(db, store: JobStore, client: Client, *, offset: float = 0.0,
+async def deliver_once(db, store: JobStore, client: Client, *, vault, offset: float = 0.0,
                        lease_seconds: float = 30.0) -> str | None:
-    """Claim one due delivery job, send it, and record the result.
+    """Claim one due delivery job, send it, and record the result. `vault` opens the sealed secret.
 
     Returns "done", "pending" (will retry), "dead", or None when no job is due."""
     claim = await store.claim([DELIVER], lease_seconds, offset=offset)
@@ -154,10 +161,18 @@ async def deliver_once(db, store: JobStore, client: Client, *, offset: float = 0
         async with db.transaction():
             await store.done(claim, offset=offset)
         return "dead"
+    try:
+        secret = vault.open_value(_secret_name(claim.tenant, row["subscription_id"]), row["secret"])
+    except StartupError:
+        # A row from before sealing (clear text) or sealed for another row. Never send with it.
+        await _mark(db, delivery_id, "dead", None, "the webhook secret cannot be opened")
+        async with db.transaction():
+            await store.done(claim, offset=offset)
+        return "dead"
     body = row["body"].encode("utf-8")
     headers = {
         "Content-Type": "application/json",
-        SIGNATURE_HEADER: sign(row["secret"], await _epoch(db), body),
+        SIGNATURE_HEADER: sign(secret, await _epoch(db), body),
         "Vector-Event": row["event"],
         "Vector-Delivery": delivery_id,
     }
@@ -184,7 +199,7 @@ async def deliver_once(db, store: JobStore, client: Client, *, offset: float = 0
 
 async def _load(db, tenant: str, delivery_id: str) -> dict | None:
     rows, _ = await db._run(
-        f"SELECT d.id, d.event, d.body, d.state, s.url, s.secret, s.active "
+        f"SELECT d.id, d.event, d.body, d.state, s.id AS subscription_id, s.url, s.secret, s.active "
         f"FROM {DELIVERIES} AS d JOIN {SUBSCRIPTIONS} AS s ON s.id = d.subscription_id "
         "WHERE d.id = $1 AND d.tenant = $2",
         [delivery_id, tenant], internal=True,

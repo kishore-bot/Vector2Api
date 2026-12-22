@@ -27,6 +27,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from vector2.config.levels import refused
 from vector2.core.errors import StartupError
 from vector2.files.access import require
 from vector2.files.quota import Quotas
@@ -67,7 +68,7 @@ def check(settings: FtpSettings, flavor: str) -> None:
     if not settings.enabled:
         raise StartupError("FTP is off. Set ftp.enabled = true to use it for an existing workflow")
     if not settings.tls:
-        if flavor == "release":
+        if refused("ftp.plain", flavor):
             raise StartupError("plain FTP is never allowed in release. Use FTPS with ftp.tls = true")
         if not settings.allow_plain:
             raise StartupError("plain FTP needs ftp.allow_plain = true. Prefer FTPS (ftp.tls = true)")

@@ -17,6 +17,7 @@ from typing import Annotated, Any, Literal, dataclass_transform
 
 from vector2 import _native
 from vector2.core.errors import Invalid, StartupError
+from vector2.config.levels import refused
 from vector2.config.secret import REDACTED, Secret, hide
 from vector2.core.types import Shape, shape_of
 from vector2.core.unit import MaxLen, Range
@@ -25,6 +26,12 @@ from vector2.config.vault import FILE as SECRETS_FILE
 
 FILE = "vector.toml"
 FLAVORS = ("dev", "uat", "release")
+# Sections that a module reads, or that an add-on owns, and that may appear in
+# vector.toml without a class in the app. `refuse_unused` accepts them.
+KNOWN_SECTIONS = frozenset({
+    "cors", "session", "compression", "uploads", "http_client", "metrics", "mail", "storage",
+    "mqtt", "flags", "otel", "ftp", "files", "geo", "brokers",
+})
 # Set by `vector dev` and `vector run`.
 FLAVOR_VARIABLE = "VECTOR_FLAVOR"
 _SECTION = "__vector_section__"
@@ -284,7 +291,7 @@ class Config:
             self.database = self.read("database", DatabaseSettings)
             if self.flavor == "dev" and "allow_admin_sql" not in self.sections["database"]:
                 self.database = dataclasses.replace(self.database, allow_admin_sql=True)
-            if self.database.kind == "mysql" and self.flavor == "release" and self.database.tls == "off":
+            if self.database.kind == "mysql" and refused("tls.mysql_off", self.flavor) and self.database.tls == "off":
                 raise StartupError('MySQL in the release flavor needs TLS. Remove tls = "off" from [database]')
             if self.database.kind == "postgres":
                 self._refuse_dev_database(self.database)
@@ -381,7 +388,8 @@ class Config:
 
     def refuse_unused(self) -> None:
         for section in self.sections:
-            if section not in self._used and section not in self._raw and section != "limits":
+            if (section not in self._used and section not in self._raw and section != "limits"
+                    and section not in KNOWN_SECTIONS):
                 raise StartupError(
                     f"{FILE} has [{section}], but nothing uses it. Remove it, or give the app a "
                     f'class with @settings("{section}")'

@@ -7,6 +7,7 @@ certificates that are not checked. The password comes from the vault:
 
 from typing import Annotated, Literal
 
+from vector2.config.levels import refused
 from vector2.config.secret import Secret
 from vector2.config.settings import settings
 from vector2.core.errors import StartupError
@@ -48,7 +49,6 @@ class MailSettings:
 
 def check(found: MailSettings, flavor: str) -> None:
     """Refuse a `[mail]` section that is unsafe or incomplete. Release is strict."""
-    release = flavor == "release"
     if not found.host or any(c.isspace() for c in found.host) or not found.host.isascii():
         raise StartupError("vector.toml [mail].host needs the relay's host name, such as smtp.example.com")
     try:
@@ -60,13 +60,13 @@ def check(found: MailSettings, flavor: str) -> None:
     if found.tls == "none":
         if found.username is not None:
             raise StartupError('vector.toml [mail] sends the password only over TLS. Use tls = "starttls"')
-        if release:
+        if refused("mail.plain", flavor):
             raise StartupError('vector.toml [mail]: release refuses tls = "none". Use "starttls" or "implicit"')
     if found.tls == "starttls" and found.port == 465:
         raise StartupError('vector.toml [mail]: port 465 uses implicit TLS. Set tls = "implicit"')
-    if release and found.username is None:
+    if refused("mail.unauthenticated", flavor) and found.username is None:
         raise StartupError("vector.toml [mail]: release refuses unauthenticated submission. Set username and password")
-    if release and not found.verify_certificates:
+    if refused("mail.no_verify", flavor) and not found.verify_certificates:
         raise StartupError("vector.toml [mail]: release refuses verify_certificates = false")
     if found.max_attachment_bytes > found.max_message_bytes:
         raise StartupError("vector.toml [mail]: max_attachment_bytes cannot be more than max_message_bytes")
