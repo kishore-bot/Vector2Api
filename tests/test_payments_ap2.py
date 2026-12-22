@@ -10,6 +10,9 @@ import json
 import time
 
 import pytest
+
+pytest.importorskip("cryptography", reason="the payments extra is not installed")
+
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature

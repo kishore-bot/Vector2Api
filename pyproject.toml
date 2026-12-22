@@ -7,7 +7,8 @@ name = "vector2api"
 version = "0.1.0"
 description = "Vector2API: HTTP/3 API server with a Python front and a Rust engine"
 requires-python = "==3.15.*"
-dependencies = []
+# Windows has no system IANA time zone database; zoneinfo reads it from tzdata.
+dependencies = ["tzdata>=2026.6; sys_platform == 'win32'"]
 
 [project.scripts]
 vector = "vector2.cli.main:main"

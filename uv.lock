@@ -1644,6 +1644,9 @@ wheels = [
 name = "vector2api"
 version = "0.1.0"
 source = { editable = "." }
+dependencies = [
+    { name = "tzdata", marker = "sys_platform == 'win32'" },
+]
 
 [package.optional-dependencies]
 agents = [
@@ -1742,6 +1745,7 @@ requires-dist = [
     { name = "pymysql", marker = "extra == 'mysql'", specifier = ">=1.1.1,<2" },
     { name = "redis", marker = "extra == 'brokers-redis'", specifier = ">=5" },
     { name = "typing-extensions", marker = "extra == 'agents'", specifier = "==4.16.0" },
+    { name = "tzdata", marker = "sys_platform == 'win32'", specifier = ">=2026.6" },
     { name = "utcp", marker = "extra == 'proof'", specifier = "==1.2.0" },
     { name = "utcp-http", marker = "extra == 'proof'", specifier = "==1.1.15" },
 ]
