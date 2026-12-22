@@ -12,7 +12,7 @@ def test_manual_lists_the_callers_tools_with_their_own_routes():
     tools = {tool["name"]: tool for tool in doc["tools"]}
     assert "items.add" not in tools and "admin.wipe" not in tools and "items.hidden" not in tools
     assert tools["items.echo"]["tool_call_template"]["url"] == "https://api.example/utcp/items.echo"
-    assert tools["items.echo"]["inputs"]["additionalProperties"] is False
+    assert tools["items.echo"]["inputs"]["properties"]["body"]["additionalProperties"] is False
     assert "items.add" in {tool["name"] for tool in manual(build_policy(), ALICE, base_url="https://api.example")["tools"]}
 
 
