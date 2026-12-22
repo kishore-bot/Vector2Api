@@ -276,7 +276,10 @@ class KafkaBroker:
         if not 1 <= limit <= 1000:
             raise Invalid("limit must be between 1 and 1000")
         state = await self._group(topic, group)
-        batches = await state.consumer.getmany(max_records=limit, timeout_ms=1000)
+        open_total = sum(len(offsets) for offsets in state.open.values())
+        if open_total >= MAX_INFLIGHT:
+            raise Overloaded(f"too many Kafka messages read but not acknowledged, the limit is {MAX_INFLIGHT}")
+        batches = await state.consumer.getmany(max_records=min(limit, MAX_INFLIGHT - open_total), timeout_ms=1000)
         messages = []
         for records in batches.values():
             for record in records:
@@ -368,13 +371,15 @@ class RabbitBroker:
     async def consume(self, topic: str, group: str, *, limit: int = 10) -> list[Message]:
         if not 1 <= limit <= 1000:
             raise Invalid("limit must be between 1 and 1000")
+        room = self._max - len(self._inflight)
+        if room <= 0:
+            _cap(self._inflight, self._max, "messages")  # raises: nothing may be fetched without a slot
         queue = await self._queue(topic, group)
         messages = []
-        for _ in range(limit):
+        for _ in range(min(limit, room)):
             incoming = await queue.get(no_ack=False, fail=False)
             if incoming is None:
                 break
-            _cap(self._inflight, self._max, "messages")
             message_id = incoming.message_id or uuid.uuid4().hex
             self._inflight[(topic, group, message_id)] = incoming
             headers = {key: str(value) for key, value in (incoming.headers or {}).items()}
@@ -434,9 +439,12 @@ class NatsBroker:
     async def consume(self, topic: str, group: str, *, limit: int = 10) -> list[Message]:
         if not 1 <= limit <= 1000:
             raise Invalid("limit must be between 1 and 1000")
+        room = self._max - len(self._inflight)
+        if room <= 0:
+            _cap(self._inflight, self._max, "messages")  # raises: nothing may be fetched without a slot
         pull = await self._pull(topic, group)
         try:
-            fetched = await pull.fetch(batch=limit, timeout=1)
+            fetched = await pull.fetch(batch=min(limit, room), timeout=1)
         except (asyncio.TimeoutError, TimeoutError):
             return []
         except Exception as error:
@@ -446,10 +454,11 @@ class NatsBroker:
             raise
         messages = []
         for item in fetched:
-            _cap(self._inflight, self._max, "messages")
             message_id = str(item.metadata.sequence.stream)
             self._inflight[(topic, group, message_id)] = item
-            headers = {key: str(value) for key, value in (item.header or {}).items()}
+            # nats-py exposes the headers on `headers`; `header` is kept as a fallback.
+            found = getattr(item, "headers", None) or getattr(item, "header", None) or {}
+            headers = {key: str(value) for key, value in found.items()}
             messages.append(Message(message_id, topic, bytes(item.data), headers))
         return messages
 

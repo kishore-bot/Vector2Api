@@ -1,20 +1,21 @@
 """LangGraph checkpoints on PostgreSQL, scoped to the caller.
 
-The app never picks a LangGraph `thread_id`. `ScopedCheckpoints.config(thread)` derives it with
-`memory.thread_key()`, which mixes in the tenant and user. The wrapper then refuses any saver call
-whose `thread_id` was not issued by `config()` to the same tenant and user. A guessed or copied
-ID from another user fails with `Forbidden`.
+The app never picks a LangGraph `thread_id`. `Scope.config(thread)` derives it with
+`memory.thread_key()`, which mixes in the tenant and user. Every saver call then checks that the
+`thread_id` was issued by `config()` to the same tenant and user. A guessed or copied ID from
+another user fails with `Forbidden`.
 
-The saver is LangGraph's own PostgreSQL saver (`langgraph-checkpoint-postgres`). This module does
-not write a checkpoint schema. The extra `langgraph-checkpoint-postgres` and `psycopg-pool` are
-imported only by `open_postgres`.
+`scoped(saver)` returns a real `langgraph.checkpoint.base.BaseCheckpointSaver`, so LangGraph
+accepts it in `compile(checkpointer=...)`. The sync methods refuse every call, because the
+scope check is written for the async path. `open_postgres` builds LangGraph's own PostgreSQL
+saver. This module writes no checkpoint schema.
 
 Issued IDs are held in process memory and bounded. `config()` issues them again on each request,
 and the ID is deterministic, so a restart loses nothing.
 """
 
 import re
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import Mapping
 from typing import Any
 
 from vector2.ai.gateway import caller
@@ -25,27 +26,14 @@ MAX_ISSUED = 10_000
 _THREAD_ID = re.compile(r"thread-[0-9a-f]{48}")
 
 
-def _thread_id(config: Mapping[str, Any]) -> str:
-    configurable = config.get("configurable") if isinstance(config, Mapping) else None
-    value = configurable.get("thread_id") if isinstance(configurable, Mapping) else None
-    if type(value) is not str or not _THREAD_ID.fullmatch(value):
-        raise Forbidden("The checkpoint thread ID must come from ScopedCheckpoints.config().")
-    return value
+class Scope:
+    """Issues thread configs and checks them. No LangGraph import, so it is testable alone."""
 
-
-class ScopedCheckpoints:
-    """Wraps a LangGraph saver and checks every thread ID against the caller who was issued it."""
-
-    def __init__(self, saver: Any, *, max_issued: int = MAX_ISSUED):
+    def __init__(self, *, max_issued: int = MAX_ISSUED):
         if not 1 <= max_issued <= 1_000_000:
             raise ValueError("Set the issued thread limit from 1 to 1000000.")
-        self._saver = saver
         self._max = max_issued
         self._issued: dict[str, tuple[str, str]] = {}
-
-    @property
-    def serde(self) -> Any:
-        return self._saver.serde
 
     def config(self, thread: str) -> dict:
         """Issue the LangGraph config for one thread name, scoped to the current caller."""
@@ -56,36 +44,70 @@ class ScopedCheckpoints:
         self._issued[thread_id] = (who.tenant, who.user_id)
         return {"configurable": {"thread_id": thread_id}}
 
-    def _check(self, config: Mapping[str, Any]) -> dict:
-        thread_id = _thread_id(config)
+    def check_id(self, thread_id: Any) -> str:
+        if type(thread_id) is not str or not _THREAD_ID.fullmatch(thread_id):
+            raise Forbidden("The checkpoint thread ID must come from config().")
         who = caller()
         if self._issued.get(thread_id) != (who.tenant, who.user_id):
             raise Forbidden("This checkpoint thread was not issued to the caller.")
+        return thread_id
+
+    def check(self, config: Any) -> dict:
+        configurable = config.get("configurable") if isinstance(config, Mapping) else None
+        thread_id = configurable.get("thread_id") if isinstance(configurable, Mapping) else None
+        self.check_id(thread_id)
         return dict(config)
 
-    async def setup(self) -> None:
-        await self._saver.setup()
 
-    async def aget_tuple(self, config: Mapping[str, Any]) -> Any:
-        return await self._saver.aget_tuple(self._check(config))
+def scoped(saver: Any, *, max_issued: int = MAX_ISSUED) -> Any:
+    """Wrap a LangGraph saver. Needs `langgraph` (the `agents` extra). Returns a BaseCheckpointSaver."""
+    try:
+        from langgraph.checkpoint.base import BaseCheckpointSaver
+    except ImportError as error:
+        raise StartupError("LangGraph checkpoints need the agents extra: pip install 'vector2[agents]'") from error
 
-    async def aput(self, config: Mapping[str, Any], checkpoint: Any, metadata: Any, new_versions: Any) -> Any:
-        return await self._saver.aput(self._check(config), checkpoint, metadata, new_versions)
+    class ScopedSaver(BaseCheckpointSaver):
+        def __init__(self):
+            super().__init__(serde=getattr(saver, "serde", None))
+            self._saver = saver
+            self.scope = Scope(max_issued=max_issued)
 
-    async def aput_writes(self, config: Mapping[str, Any], writes: Sequence[tuple[str, Any]], task_id: str,
-                          task_path: str = "") -> None:
-        await self._saver.aput_writes(self._check(config), writes, task_id, task_path)
+        def config(self, thread: str) -> dict:
+            return self.scope.config(thread)
 
-    async def alist(self, config: Mapping[str, Any] | None, *, filter: Mapping[str, Any] | None = None,
-                    before: Mapping[str, Any] | None = None, limit: int | None = None) -> AsyncIterator[Any]:
-        # Always scoped: a None config would list every thread in the database.
-        scoped = self._check(config)
-        async for item in self._saver.alist(scoped, filter=filter, before=before, limit=limit):
-            yield item
+        def get_next_version(self, current, channel):
+            return self._saver.get_next_version(current, channel)
+
+        async def setup(self) -> None:
+            await self._saver.setup()
+
+        async def aget_tuple(self, config):
+            return await self._saver.aget_tuple(self.scope.check(config))
+
+        async def aput(self, config, checkpoint, metadata, new_versions):
+            return await self._saver.aput(self.scope.check(config), checkpoint, metadata, new_versions)
+
+        async def aput_writes(self, config, writes, task_id, task_path=""):
+            await self._saver.aput_writes(self.scope.check(config), writes, task_id, task_path)
+
+        async def alist(self, config, *, filter=None, before=None, limit=None):
+            # Always scoped: a None config would list every thread in the database.
+            async for item in self._saver.alist(self.scope.check(config), filter=filter, before=before, limit=limit):
+                yield item
+
+        async def adelete_thread(self, thread_id):
+            await self._saver.adelete_thread(self.scope.check_id(thread_id))
+
+        def _refuse(self, *args, **kwargs):
+            raise Forbidden("Use the async checkpoint API. The sync path is not scoped.")
+
+        get_tuple = put = put_writes = list = delete_thread = _refuse
+
+    return ScopedSaver()
 
 
 async def open_postgres(conn_string: str, *, max_pool: int = 4) -> Any:
-    """Open a pooled LangGraph PostgreSQL saver. Needs the extras `langgraph-checkpoint-postgres` and `psycopg-pool`."""
+    """Open a pooled LangGraph PostgreSQL saver. Needs `langgraph-checkpoint-postgres` and `psycopg-pool`."""
     if not 1 <= max_pool <= 32:
         raise ValueError("Set the checkpoint pool size from 1 to 32.")
     try:
@@ -94,7 +116,7 @@ async def open_postgres(conn_string: str, *, max_pool: int = 4) -> Any:
         from psycopg_pool import AsyncConnectionPool
     except ImportError as error:
         raise StartupError(
-            "LangGraph checkpoints need: pip install 'vector2[agents]' langgraph-checkpoint-postgres psycopg-pool"
+            "PostgreSQL checkpoints need langgraph-checkpoint-postgres and psycopg-pool installed"
         ) from error
     pool = AsyncConnectionPool(
         conn_string, max_size=max_pool, open=False,

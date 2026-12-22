@@ -87,33 +87,38 @@ async def test_an_agent_starts_with_recalled_notes_as_its_first_observation():
 
 async def test_remember_stops_for_a_reviewer_and_stores_only_when_approved():
     memory = FakeMemory()
-    planner = script(Step(tool=MEMORY_REMEMBER, arguments={"text": "likes tea"}), Step(answer="saved"))
-    declared = agent(tools=(MEMORY_REMEMBER,), approve=(MEMORY_REMEMBER,))(planner)
     invoke = agent_memory(memory, fallback=_no_fallback)
 
+    def fresh():
+        planner = script(Step(tool=MEMORY_REMEMBER, arguments={"text": "likes tea"}), Step(answer="saved"))
+        return agent(tools=(MEMORY_REMEMBER,), approve=(MEMORY_REMEMBER,))(planner)
+
     with pytest.raises(ApprovalRequired):
-        await declared.run(invoke=invoke)
+        await fresh().run(invoke=invoke)
     assert memory.remembered == []
 
     async def reject(tool, arguments):
         return False
 
     with pytest.raises(Forbidden):
-        await declared.run(invoke=invoke, review=reject)
+        await fresh().run(invoke=invoke, review=reject)
     assert memory.remembered == []
 
     async def approve(tool, arguments):
         return True
 
-    planner = script(Step(tool=MEMORY_REMEMBER, arguments={"text": "likes tea"}), Step(answer="saved"))
-    declared = agent(tools=(MEMORY_REMEMBER,), approve=(MEMORY_REMEMBER,))(planner)
-    result = await declared.run(invoke=invoke, review=approve)
+    result = await fresh().run(invoke=invoke, review=approve)
     assert result.answer == "saved"
     assert memory.remembered == ["likes tea"]
 
 
 async def _no_fallback(tool, arguments):
     raise AssertionError(f"unexpected tool {tool}")
+
+
+def test_an_agent_that_can_remember_must_ask_for_approval():
+    with pytest.raises(ValueError):
+        agent(tools=(MEMORY_REMEMBER,))(script(Step(answer="x")))
 
 
 async def test_other_tools_go_to_the_fallback_and_memory_tools_stay_local():

@@ -10,21 +10,22 @@ only when `ack(mid, qos)` is called, not when `on_message` returns (checked in
 paho-mqtt 2.2.0 docs, PyPI page dated 2026-11-04). The optional extra is
 `mqtt = ["paho-mqtt>=2.2,<3"]`; paho is imported only when a transport is built.
 
-The inbound key is the MQTT 5 user property `vector2-key` when the sender set one,
-otherwise a digest of topic and payload. Packet IDs are reused after PUBACK, so
-they are never used as the key. They are kept only for `ack`.
+The inbound key is the MQTT 5 user property `vector2-key` when the sender set one, otherwise
+a fresh random ID. The sender's key makes redelivery a no-op; without it the bridge gives
+at-least-once delivery. Packet IDs are reused after PUBACK, so they are never used as the key.
+They are kept only for `ack`.
 """
 
 import asyncio
-import hashlib
 import logging
+import uuid
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, Protocol
 
 from vector2.core.errors import StartupError, Unavailable
-from vector2.mqtt.settings import MqttSettings
+from vector2.mqtt.settings import MqttSettings, check_transport
 
 _LOG = logging.getLogger("vector2.mqtt")
 KEY_PROPERTY = "vector2-key"
@@ -41,7 +42,7 @@ _END = object()
 class Inbound:
     topic: str
     payload: bytes
-    key: str  # stable across redelivery: the sender's key property, or a digest
+    key: str  # the sender's key property (stable across redelivery), else a random ID
     packet_id: int = 0  # only for `ack`; reused by the broker after PUBACK, so never a key
 
 
@@ -56,15 +57,16 @@ class Transport(Protocol):
     async def close(self) -> None: ...
 
 
-def _digest(topic: str, payload: bytes) -> str:
-    return hashlib.sha256(topic.encode("utf-8") + b"\x00" + payload).hexdigest()
-
-
 def _key(properties: Any, topic: str, payload: bytes) -> str:
+    """The sender's key when it set one. Otherwise a fresh ID, so a repeated payload is never dropped.
+
+    Dedupe across redeliveries needs the sender to set the `vector2-key` property. Without it, the
+    bridge gives at-least-once delivery: a broker redelivery may be handled twice.
+    """
     for name, value in getattr(properties, "UserProperty", None) or []:
         if name == KEY_PROPERTY and type(value) is str and 1 <= len(value) <= 128:
             return value
-    return _digest(topic, payload)
+    return uuid.uuid4().hex
 
 
 def _paho_client(settings: MqttSettings) -> Any:
@@ -114,6 +116,8 @@ class PahoTransport:
     async def connect(self) -> None:
         if self._client is not None:
             return
+        # Refuse plaintext with a password here too: a transport can be used without the bridge.
+        check_transport(self._settings, release=False)
         self._loop = asyncio.get_running_loop()
         self._queue = asyncio.Queue(maxsize=QUEUE_SIZE)
         self._connected = self._loop.create_future()
@@ -132,9 +136,8 @@ class PahoTransport:
         props = _properties("CONNECT")
         props.SessionExpiryInterval = s.session_expiry_seconds
         props.ReceiveMaximum = QUEUE_SIZE
-        rc = client.connect(s.host, s.port, s.keepalive, clean_start=False, properties=props)
-        if rc != 0:
-            raise Unavailable("MQTT could not open the socket. Check mqtt.host, mqtt.port and mqtt.tls")
+        # connect_async only queues the socket work; the loop thread performs the TCP and TLS handshake.
+        client.connect_async(s.host, s.port, s.keepalive, clean_start=False, properties=props)
         client.loop_start()
         self._client = client
         try:

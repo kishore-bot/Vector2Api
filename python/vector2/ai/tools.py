@@ -141,7 +141,7 @@ class Tools:
     async def call(self, name: str, arguments: dict, *, token: Secret, permit: Secret | None = None):
         """Check a typed proposal and call the app with the same caller identity."""
         who = caller()
-        use(steps=0, tools=1, required=True)
+        use(tools=1, required=True, in_turn=True)
         _payload(arguments)
         operation = self._marks.get(name) if type(name) is str else None
         permitted = bool(operation and operation.allow in who.permissions and

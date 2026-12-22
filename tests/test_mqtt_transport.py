@@ -5,7 +5,6 @@ when VECTOR_TEST_MQTT_URL is set, for example mqtts://user@broker.example.test:8
 """
 
 import asyncio
-import hashlib
 import os
 from types import SimpleNamespace
 from urllib.parse import urlparse
@@ -13,7 +12,7 @@ from urllib.parse import urlparse
 import pytest
 
 from vector2.config.secret import Secret
-from vector2.core.errors import Unavailable
+from vector2.core.errors import StartupError, Unavailable
 from vector2.mqtt.settings import MqttSettings
 from vector2.mqtt.transport import MAX_RECONNECTS, KEY_PROPERTY, PahoTransport
 
@@ -46,8 +45,8 @@ class FakeClient:
     def reconnect_delay_set(self, **options):
         self.calls.append(("backoff", options))
 
-    def connect(self, host, port, keepalive, clean_start=False, properties=None):
-        self.calls.append(("connect", host, port, clean_start))
+    def connect_async(self, host, port, keepalive, clean_start=False, properties=None):
+        self.calls.append(("connect_async", host, port, clean_start))
         self.connect_properties = properties
         self.on_connect(self, None, {}, _ok(), None)
         return 0
@@ -98,7 +97,7 @@ async def test_the_password_is_sent_only_to_the_client_and_only_over_tls():
     transport, client = await started()
     assert ("tls", None) in client.calls
     assert ("auth", "user", "not-a-real-password") in client.calls
-    assert ("connect", "broker.example.test", 8883, False) in client.calls
+    assert ("connect_async", "broker.example.test", 8883, False) in client.calls
     assert ("loop_start",) in client.calls
     await transport.close()
 
@@ -133,15 +132,24 @@ async def test_a_message_is_not_acknowledged_on_receipt_but_only_by_ack():
     await transport.close()
 
 
-async def test_the_key_falls_back_to_a_digest_and_never_uses_the_packet_id():
+async def test_without_a_key_property_each_copy_gets_its_own_key_and_never_the_packet_id():
+    # Identical payloads on one topic are common (telemetry, "on"/"off"); none may be dropped as duplicates.
     transport, client = await started()
-    client.deliver("vector/blue/x", b"payload", mid=3)
+    client.deliver("vector/blue/x", b"on", mid=3)
+    client.deliver("vector/blue/x", b"on", mid=3)
     await asyncio.sleep(0)
-    message = await anext(transport.messages())
-    expected = hashlib.sha256(b"vector/blue/x\x00payload").hexdigest()
-    assert message.key == expected
-    assert message.key != "3"
+    first = await anext(transport.messages())
+    second = await anext(transport.messages())
+    assert first.key != second.key
+    assert first.key != "3" and second.key != "3"
+    assert first.packet_id == 3
     await transport.close()
+
+
+async def test_a_standalone_transport_refuses_a_password_over_plaintext():
+    transport = PahoTransport(settings(tls=False), client_factory=lambda _: FakeClient(None))
+    with pytest.raises(StartupError):
+        await transport.connect()
 
 
 async def test_reconnects_are_bounded_and_then_the_inbox_stops_with_an_error():

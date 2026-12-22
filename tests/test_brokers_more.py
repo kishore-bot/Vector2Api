@@ -131,11 +131,18 @@ async def test_rabbit_acks_only_messages_its_own_channel_delivered():
         await broker.ack("orders", "billing", "unknown")
 
 
-async def test_rabbit_refuses_to_hold_more_unacknowledged_messages_than_its_bound():
+async def test_rabbit_fetches_only_the_room_left_under_its_bound():
     broker = RabbitBroker(channel=None, max_inflight=1)
-    broker._queues[("orders", "billing")] = FakeRabbitQueue([FakeRabbitMessage("m1", b"a"), FakeRabbitMessage("m2", b"b")])
+    queue = FakeRabbitQueue([FakeRabbitMessage("m1", b"a"), FakeRabbitMessage("m2", b"b")])
+    broker._queues[("orders", "billing")] = queue
+    [first] = await broker.consume("orders", "billing", limit=2)
+    assert first.id == "m1"
+    assert len(queue.items) == 1  # m2 was not taken off the queue, so it is not stranded unacknowledged
     with pytest.raises(Overloaded):
         await broker.consume("orders", "billing", limit=2)
+    await broker.ack("orders", "billing", "m1")
+    [second] = await broker.consume("orders", "billing", limit=2)
+    assert second.id == "m2"
 
 
 class FakeFetchItem:

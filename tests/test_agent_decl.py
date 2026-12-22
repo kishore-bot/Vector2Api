@@ -168,7 +168,7 @@ async def test_each_planner_turn_costs_one_step_even_when_the_turn_calls_a_tool(
     from vector2.ai import run as budget
 
     async def invoke(tool, arguments):
-        budget.use(steps=0, tools=1, required=True)
+        budget.use(tools=1, required=True, in_turn=True)
         return {"ok": True}
 
     declared = agent(tools=("orders.list",), steps=3, tool_calls=3)(
@@ -176,3 +176,13 @@ async def test_each_planner_turn_costs_one_step_even_when_the_turn_calls_a_tool(
     result = await declared.run(invoke=invoke)
     assert result.turns == 3
     assert len(result.calls) == 2
+
+
+async def test_outside_a_planner_turn_each_call_still_costs_one_step():
+    # Only Agent.run sets planner=True. A plain run charges each tool or model call one step.
+    from vector2.ai import run as budget
+
+    async with budget.run(steps=1, tools=5, tokens=100):
+        budget.use(tools=1, required=True, in_turn=True)
+        with pytest.raises(Overloaded):
+            budget.use(tools=1, required=True, in_turn=True)
