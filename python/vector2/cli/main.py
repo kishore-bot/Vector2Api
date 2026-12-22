@@ -31,8 +31,12 @@ def main(argv: list[str] | None = None) -> int:
     subparsers = parser.add_subparsers(dest="command", required=True)
     database.register(subparsers)
     release.register(subparsers)
-    ai = subparsers.add_parser("ai", help="Review the model gateway ledger migration")
-    ai.add_argument("action", choices=("schema",), help="Print the PostgreSQL ledger SQL")
+    ai = subparsers.add_parser("ai", help="Review the model gateway ledger migration, or run AI evals")
+    ai.add_argument("action", choices=("schema", "eval"), help="Print the ledger SQL, or score recorded AI cases")
+    ai.add_argument("path", nargs="?", help="For eval: the case file (JSON)")
+    ai.add_argument("--baseline", help="For eval: a saved JSON report to compare against")
+    ai.add_argument("--threshold", type=float, default=0.9, help="For eval: minimum pass rate (default 0.9)")
+    ai.add_argument("--tolerance", type=float, default=0.0, help="For eval: allowed drop below the baseline")
     rag = subparsers.add_parser("rag", help="Review the tenant-scoped retrieval migration")
     rag.add_argument("action", choices=("schema", "upgrade"), help="Print the fresh or v1 upgrade SQL")
     from vector2.cli.jobs import register as register_jobs
@@ -436,6 +440,10 @@ def _rag(args: argparse.Namespace) -> int:
 
 
 def _ai(args: argparse.Namespace) -> int:
+    if args.action == "eval":
+        from vector2.cli.ai_eval import run_eval
+
+        return run_eval(args)
     from vector2.ai.ledger import schema_sql
 
     print(schema_sql(), end="")
