@@ -12,8 +12,8 @@ use tokio::sync::oneshot;
 use v2_core::{Call, Data, Error, Identity, RawRequest, Reply, Response, Value};
 
 use crate::pipe::{self, Pipe};
-use crate::wake::{Fd, Wake};
 use crate::pulse::Trace;
+use crate::wake::{Fd, Wake};
 
 /// One request for a Python handler.
 pub(crate) struct Job {

@@ -1,9 +1,9 @@
 //! Runs the HTTP/3 server on its own thread and Python handlers on the
 //! asyncio thread.
 
+use crate::wake::{Fd, udp_from_raw, udp_into_raw};
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use crate::wake::{Fd, udp_from_raw, udp_into_raw};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread::{self, JoinHandle, ThreadId};
