@@ -124,7 +124,12 @@ pub(crate) fn response(
 
 /// The response of a raw body, sent with its first chunk: the status and headers
 /// that the `Reply` set, and the body bytes as they come.
-pub(crate) fn raw_response(pipe: Arc<Pipe>, head: Response, inbox: Arc<Inbox>, ticket: Ticket) -> Response {
+pub(crate) fn raw_response(
+    pipe: Arc<Pipe>,
+    head: Response,
+    inbox: Arc<Inbox>,
+    ticket: Ticket,
+) -> Response {
     let mut ticket = ticket;
     let id = ticket.id();
     // No quiet part: a heartbeat would be body bytes the client did not ask for.

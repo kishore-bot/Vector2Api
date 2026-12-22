@@ -626,7 +626,10 @@ async fn send(
     // length the GET answer has instead (section 8.6), unless the route set one.
     let body = if method == Method::HEAD {
         if !response.body.is_empty()
-            && !response.headers.iter().any(|(name, _)| *name == CONTENT_LENGTH)
+            && !response
+                .headers
+                .iter()
+                .any(|(name, _)| *name == CONTENT_LENGTH)
         {
             let length = HeaderValue::from(response.body.len());
             response.headers.push((CONTENT_LENGTH, length));

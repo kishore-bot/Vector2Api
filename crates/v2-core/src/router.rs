@@ -177,7 +177,15 @@ mod tests {
     #[test]
     fn catch_all_refuses_traversal_and_separators() {
         let router = router(&["/dav/{path:*}"]);
-        for path in ["/dav/../x", "/dav/a/./b", "/dav/%2e%2e/x", "/dav/a%2Fb", "/dav/a\\b", "/dav/a//b", "/dav/a%00"] {
+        for path in [
+            "/dav/../x",
+            "/dav/a/./b",
+            "/dav/%2e%2e/x",
+            "/dav/a%2Fb",
+            "/dav/a\\b",
+            "/dav/a//b",
+            "/dav/a%00",
+        ] {
             assert!(router.find(path).is_none(), "{path}");
         }
     }

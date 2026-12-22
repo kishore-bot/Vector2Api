@@ -584,7 +584,11 @@ impl App {
         }
         let _validation = trace.map(|trace| trace.span(SpanKind::Validation, admission));
         let mut problems = Vec::new();
-        let raw_params = if route.request { path.clone() } else { Vec::new() };
+        let raw_params = if route.request {
+            path.clone()
+        } else {
+            Vec::new()
+        };
         let path = path
             .into_iter()
             .enumerate()

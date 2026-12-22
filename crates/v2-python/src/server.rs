@@ -796,10 +796,22 @@ impl Server {
             }
         });
         match started {
-            Err(e) => this.end(py, slf, Who { id, handler: at }, Err(e), output, trace.as_ref()),
-            Ok(Started::Value(value)) => {
-                this.end(py, slf, Who { id, handler: at }, Ok(value), output, trace.as_ref())
-            }
+            Err(e) => this.end(
+                py,
+                slf,
+                Who { id, handler: at },
+                Err(e),
+                output,
+                trace.as_ref(),
+            ),
+            Ok(Started::Value(value)) => this.end(
+                py,
+                slf,
+                Who { id, handler: at },
+                Ok(value),
+                output,
+                trace.as_ref(),
+            ),
             Ok(Started::Task(task)) => {
                 this.waiting.lock().unwrap().insert(
                     id,
@@ -931,7 +943,14 @@ impl Server {
             handler: waiting.handler,
         };
         let result = task.call_method0(intern!(py, "result"));
-        self.end(py, server, who, result, waiting.output, waiting.trace.as_ref())
+        self.end(
+            py,
+            server,
+            who,
+            result,
+            waiting.output,
+            waiting.trace.as_ref(),
+        )
     }
 
     fn end(
@@ -945,9 +964,7 @@ impl Server {
     ) -> PyResult<()> {
         let handler = &self.handlers[who.handler];
         match (result, output) {
-            (Ok(value), Output::Once(reply)) => {
-                self.succeed(py, server, who, &value, reply, trace)
-            }
+            (Ok(value), Output::Once(reply)) => self.succeed(py, server, who, &value, reply, trace),
             (Err(e), Output::Once(reply)) => self.fail(py, handler, e, reply),
             (Ok(_), Output::Stream(sink)) => {
                 sink.borrow(py).finish();
