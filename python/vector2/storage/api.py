@@ -21,7 +21,7 @@ from typing import Any
 from vector2.core.errors import Forbidden, Invalid, NotFound, StartupError
 from vector2.data import batch
 from vector2.runtime.scope import seconds
-from vector2.storage import paths
+from vector2.storage import paths, share
 from vector2.storage.local import LocalBackend
 from vector2.storage.port import Backend, FileRef, Key, TooLarge
 from vector2.storage.settings import StorageSettings
@@ -124,6 +124,27 @@ class Storage:
         """The bytes behind a link from `signed_url`. Forged, changed or expired
         links raise `Forbidden`. This needs no request, so a route can serve it."""
         folder, path = paths.read_link(self._signing_key(), self._settings.link_prefix, link, self._clock())
+        return self._backend.read((folder, *path.split("/")))
+
+    def share_link(self, ref: FileRef, caller: Any, expires: str | float = "10m") -> str:
+        """A read-only link to a file for `caller`, which needs `files:share`.
+        It works without a request: the tenant comes from `caller`. Forged,
+        changed or expired links raise `Forbidden` in `open_share`."""
+        if "files:share" not in caller.permissions:
+            raise Forbidden("creating a share link needs the files:share permission")
+        try:
+            ttl = seconds(expires)
+        except ValueError as e:
+            raise Invalid(str(e)) from None
+        if not 0 < ttl <= self._settings.max_link_seconds:
+            raise Invalid(f"expires must be above 0 and at most {self._settings.max_link_seconds} seconds")
+        folder, path = paths.tenant_folder(caller.tenant), paths.clean_path(ref.path)
+        expiry = int(self._clock() + ttl)
+        return share.make_share(self._signing_key(), self._settings.link_prefix + "share", folder, path, expiry)
+
+    def open_share(self, link: str) -> AsyncIterator[bytes]:
+        """The bytes behind a link from `share_link`. Needs no request."""
+        folder, path = share.read_share(self._signing_key(), self._settings.link_prefix + "share", link, self._clock())
         return self._backend.read((folder, *path.split("/")))
 
     def _signing_key(self) -> bytes:

@@ -1,0 +1,323 @@
+"""WebDAV class 1 (RFC 4918) over `Storage`, as a transport-neutral dispatcher.
+
+    reply = await handle(storage, caller, DavRequest(...), quotas=quotas)
+
+The engine routes only GET and POST/PUT/PATCH/DELETE, so PROPFIND, MKCOL,
+MOVE, COPY and OPTIONS cannot be `@command` routes yet. A route that accepts
+those verbs calls `handle` and sends back the `Reply` (see the report).
+
+Supported: OPTIONS, PROPFIND (Depth 0 and 1), GET and HEAD (with one byte
+range, RFC 9110), PUT, DELETE, MKCOL (refused, see `_mkcol`), COPY and MOVE.
+Refused with 405: LOCK and UNLOCK (DAV class 2). Only `DAV: 1` is advertised.
+
+Folders are virtual: a folder exists while a file is in it. Every request needs
+a permission: `files:read` for reads, `files:write` for changes.
+"""
+
+import mimetypes
+from collections.abc import AsyncIterable, AsyncIterator, Mapping
+from dataclasses import dataclass, field
+from urllib.parse import quote, unquote, urlsplit
+from xml.sax.saxutils import escape
+
+from vector2.core.errors import Conflict, Forbidden, Invalid, NotFound, VectorError
+from vector2.files.http import RangeNotSatisfiable, Reply, parse_range, problem, slice_stream
+from vector2.files.quota import Quotas
+from vector2.storage import paths
+from vector2.storage.port import FileRef, TooLarge
+
+ALLOW = "OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, MKCOL, MOVE, COPY"
+READ = frozenset({"OPTIONS", "GET", "HEAD", "PROPFIND"})
+WRITE = frozenset({"PUT", "DELETE", "MKCOL", "MOVE", "COPY"})
+LOCKING = frozenset({"LOCK", "UNLOCK"})
+PROPFIND_BODY_LIMIT = 64 * 1024
+_TEXT = {"content-type": "text/plain; charset=utf-8"}
+_XML = {"content-type": 'application/xml; charset="utf-8"'}
+
+
+@dataclass(frozen=True, slots=True)
+class DavRequest:
+    """One request. Header names are lower case. `target` is the URL path as the
+    client sent it (still percent-encoded). `body` is None when there is none."""
+
+    method: str
+    target: str
+    headers: Mapping[str, str] = field(default_factory=dict)
+    body: AsyncIterable[bytes] | None = None
+    host: str | None = None
+
+
+def key_of(prefix: str, target: str, host: str | None = None) -> str:
+    """The storage path of a URL under `prefix`. "" is the root folder.
+    The path is percent-decoded once, then checked by `clean_path`, so `%2e%2e`
+    and `%252e` are refused. Another host or a non-http scheme is refused."""
+    parts = urlsplit(target)
+    if parts.scheme and parts.scheme not in ("http", "https"):
+        raise Invalid("the destination must be an http or https URL, or a path")
+    if parts.netloc and host and parts.netloc.lower() != host.lower():
+        raise Forbidden("the destination is on another host")
+    raw = parts.path
+    if raw != prefix and not raw.startswith(prefix + "/"):
+        raise NotFound("this path is not under the WebDAV folder")
+    try:
+        rest = unquote(raw[len(prefix):], errors="strict")
+    except UnicodeDecodeError:
+        raise Invalid("the path is not valid UTF-8 after decoding") from None
+    rest = rest.strip("/")
+    return "" if rest == "" else paths.clean_path(rest)
+
+
+async def handle(storage, caller, request: DavRequest, *, quotas: Quotas, prefix: str = "/dav") -> Reply:
+    """Runs one WebDAV request for `caller`. Must run inside a request of that
+    caller, because `Storage` takes the tenant from it. Errors come back as replies."""
+    method = request.method.upper()
+    try:
+        if method in LOCKING:
+            return Reply(405, {"allow": ALLOW, **_TEXT},
+                         b"E_LOCKS: locking is not supported. Clients may mount read-only\n")
+        if method not in READ | WRITE:
+            return Reply(405, {"allow": ALLOW, **_TEXT}, b"E_METHOD: this method is not supported\n")
+        need = "files:read" if method in READ else "files:write"
+        if need not in caller.permissions:
+            raise Forbidden(f"this needs the {need} permission")
+        key = key_of(prefix, request.target, request.host)
+        if method == "OPTIONS":
+            return Reply(200, {"dav": "1", "allow": ALLOW, "ms-author-via": "DAV"})
+        if method == "PROPFIND":
+            return await _propfind(storage, key, request, prefix)
+        if method in ("GET", "HEAD"):
+            return await _get(storage, key, request, head=method == "HEAD")
+        if method == "PUT":
+            return await _put(storage, quotas, caller.tenant, key, request)
+        if method == "DELETE":
+            return await _delete(storage, key)
+        if method == "MKCOL":
+            return await _mkcol(storage, key, request)
+        return await _copy_or_move(storage, quotas, caller.tenant, prefix, key, request, move=method == "MOVE")
+    except VectorError as exc:
+        return problem(exc)
+
+
+async def _kind(storage, key: str) -> str | None:
+    """"root", "file", "dir", or None when nothing is there."""
+    if key == "":
+        return "root"
+    if await storage.exists(FileRef(key)):
+        return "file"
+    return "dir" if await storage.list_files(key) else None
+
+
+async def _propfind(storage, key: str, request: DavRequest, prefix: str) -> Reply:
+    depth = request.headers.get("depth", "infinity").strip()
+    if depth not in ("0", "1"):
+        # RFC 4918 section 9.1: infinite depth is refused with this error element.
+        return Reply(403, _XML, b'<?xml version="1.0" encoding="utf-8"?>\n'
+                     b'<D:error xmlns:D="DAV:"><D:propfind-finite-depth/></D:error>')
+    body = await _read_limited(request.body, PROPFIND_BODY_LIMIT)
+    upper = body.upper()
+    if b"<!DOCTYPE" in upper or b"<!ENTITY" in upper:
+        raise Invalid("the XML body may not hold a DOCTYPE or ENTITY")
+    kind = await _kind(storage, key)
+    if kind is None:
+        raise NotFound("there is no such file or folder")
+    entries: list[tuple[str, bool, int]] = []
+    if kind == "file":
+        entries.append((key, False, await storage.size(FileRef(key))))
+    else:
+        entries.append((key, True, 0))
+        if depth == "1":
+            entries.extend(await _children(storage, key))
+    responses = "".join(_response(prefix, k, is_dir, size) for k, is_dir, size in entries)
+    xml = f'<?xml version="1.0" encoding="utf-8"?>\n<D:multistatus xmlns:D="DAV:">{responses}</D:multistatus>'
+    return Reply(207, _XML, xml.encode())
+
+
+async def _children(storage, key: str) -> list[tuple[str, bool, int]]:
+    """The direct files and subfolders of a folder, each once."""
+    out: list[tuple[str, bool, int]] = []
+    seen: set[str] = set()
+    for ref in await storage.list_files(key if key else ""):
+        rest = ref.path[len(key) + 1:] if key else ref.path
+        head, slash, _ = rest.partition("/")
+        child = f"{key}/{head}" if key else head
+        if slash:
+            if child not in seen:
+                seen.add(child)
+                out.append((child, True, 0))
+        else:
+            out.append((child, False, await storage.size(ref)))
+    return out
+
+
+def _response(prefix: str, key: str, is_dir: bool, size: int) -> str:
+    href = prefix + "/" + "/".join(quote(part, safe="") for part in key.split("/")) if key else prefix + "/"
+    if is_dir and key:
+        href += "/"
+    name = key.rsplit("/", 1)[-1]
+    rtype = "<D:collection/>" if is_dir else ""
+    length = "" if is_dir else f"<D:getcontentlength>{size}</D:getcontentlength>"
+    return ("<D:response>"
+            f"<D:href>{escape(href)}</D:href>"
+            "<D:propstat><D:prop>"
+            f"<D:displayname>{escape(name)}</D:displayname>"
+            f"<D:resourcetype>{rtype}</D:resourcetype>{length}"
+            "</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat>"
+            "</D:response>")
+
+
+async def _get(storage, key: str, request: DavRequest, *, head: bool) -> Reply:
+    kind = await _kind(storage, key)
+    if kind is None:
+        raise NotFound("there is no such file")
+    if kind != "file":
+        return Reply(405, {"allow": ALLOW, **_TEXT}, b"E_NOT_A_FILE: a folder has no bytes to download\n")
+    ref = FileRef(key)
+    size = await storage.size(ref)
+    kind_type = mimetypes.guess_type(key)[0] or "application/octet-stream"
+    try:
+        byte_range = parse_range(request.headers.get("range"), size)
+    except RangeNotSatisfiable as exc:
+        return problem(exc, {"content-range": f"bytes */{size}", "accept-ranges": "bytes"})
+    if byte_range is None:
+        headers = {"accept-ranges": "bytes", "content-length": str(size), "content-type": kind_type}
+        return Reply(200, headers) if head else Reply(200, headers, storage.open(ref))
+    start, end = byte_range
+    headers = {
+        "accept-ranges": "bytes",
+        "content-range": f"bytes {start}-{end}/{size}",
+        "content-length": str(end - start + 1),
+        "content-type": kind_type,
+    }
+    if head:
+        return Reply(206, headers)
+    return Reply(206, headers, slice_stream(storage.open(ref), start, end))
+
+
+async def _put(storage, quotas: Quotas, tenant: str, key: str, request: DavRequest) -> Reply:
+    if key == "":
+        return Reply(405, {"allow": ALLOW, **_TEXT}, b"E_ROOT: the root folder is not a file\n")
+    if await _kind(storage, key) in ("dir", "root"):
+        raise Conflict("a folder has this name")
+    text = request.headers.get("content-length")
+    if text is None:
+        return Reply(411, _TEXT, b"E_LENGTH: PUT needs a Content-Length header\n")
+    try:
+        length = int(text)
+    except ValueError:
+        raise Invalid("Content-Length must be a number") from None
+    if length < 0 or request.body is None:
+        raise Invalid("PUT needs a body with a Content-Length")
+    ref = FileRef(key)
+    existed = await storage.exists(ref)
+    old = await storage.size(ref) if existed else 0
+    async with quotas.guard(storage, tenant, length - old):
+        await storage.put(key, _exact(request.body, length))
+    return Reply(204 if existed else 201)
+
+
+async def _exact(body: AsyncIterable[bytes], length: int) -> AsyncIterator[bytes]:
+    """Passes the bytes on and fails when they are not exactly `length`, so
+    the write is aborted before commit."""
+    total = 0
+    async for chunk in body:
+        total += len(chunk)
+        if total > length:
+            raise Invalid("the body is longer than Content-Length")
+        yield chunk
+    if total != length:
+        raise Invalid("the body is shorter than Content-Length")
+
+
+async def _delete(storage, key: str) -> Reply:
+    kind = await _kind(storage, key)
+    if kind == "root":
+        raise Forbidden("the root folder cannot be deleted")
+    if kind is None:
+        raise NotFound("there is no such file or folder")
+    await _remove(storage, key, kind)
+    return Reply(204)
+
+
+async def _remove(storage, key: str, kind: str) -> None:
+    if kind == "file":
+        await storage.delete(FileRef(key))
+        return
+    for ref in await storage.list_files(key):
+        await storage.delete(ref)
+
+
+async def _mkcol(storage, key: str, request: DavRequest) -> Reply:
+    if request.headers.get("content-length", "0") not in ("", "0"):
+        return Reply(415, _TEXT, b"E_BODY: MKCOL with a body is not supported\n")
+    if await _kind(storage, key) is not None:
+        return Reply(405, {"allow": ALLOW, **_TEXT}, b"E_EXISTS: the folder already exists\n")
+    # Folders are virtual and an empty one cannot be kept, so this is refused
+    # and not faked with a marker file that would show up in listings.
+    return Reply(409, _TEXT, b"E_EMPTY_FOLDER: empty folders are not kept. Put a file in the folder instead\n")
+
+
+async def _copy_or_move(storage, quotas: Quotas, tenant: str, prefix: str, key: str,
+                        request: DavRequest, *, move: bool) -> Reply:
+    target = request.headers.get("destination")
+    if not target:
+        raise Invalid("COPY and MOVE need a Destination header")
+    dest = key_of(prefix, target, request.host)
+    if key == "":
+        raise Forbidden("the root folder cannot be copied or moved")
+    if dest == "" or dest == key:
+        raise Forbidden("the destination is the root or the same as the source")
+    if dest.startswith(key + "/"):
+        raise Forbidden("a folder cannot be copied or moved into itself")
+    overwrite = request.headers.get("overwrite", "T").strip().upper()
+    if overwrite not in ("T", "F"):
+        raise Invalid("Overwrite must be T or F")
+    src_kind = await _kind(storage, key)
+    if src_kind is None:
+        raise NotFound("there is no such file or folder")
+    dest_kind = await _kind(storage, dest)
+    if dest_kind is not None and overwrite == "F":
+        return Reply(412, _TEXT, b"E_EXISTS: the destination exists and Overwrite is F\n")
+    plan = await _plan(storage, key, src_kind, dest)
+    total = sum(size for _, _, size in plan)
+    dest_bytes = await _tree_bytes(storage, dest, dest_kind) if dest_kind is not None else 0
+    # Conservative: the copy exists beside the source for a moment, so a move is checked as a copy.
+    async with quotas.guard(storage, tenant, total - dest_bytes):
+        if dest_kind is not None:
+            await _remove(storage, dest, dest_kind)
+        for src, dst, _ in plan:
+            await storage.put(dst, storage.open(FileRef(src)))
+        if move:
+            for src, _, _ in plan:
+                await storage.delete(FileRef(src))
+    return Reply(204 if dest_kind is not None else 201)
+
+
+async def _plan(storage, key: str, kind: str, dest: str) -> list[tuple[str, str, int]]:
+    """(source, destination, size) of every file to copy."""
+    if kind == "file":
+        return [(key, dest, await storage.size(FileRef(key)))]
+    out = []
+    for ref in await storage.list_files(key):
+        rel = ref.path[len(key) + 1:]
+        out.append((ref.path, f"{dest}/{rel}", await storage.size(ref)))
+    return out
+
+
+async def _tree_bytes(storage, key: str, kind: str) -> int:
+    if kind == "file":
+        return await storage.size(FileRef(key))
+    total = 0
+    for ref in await storage.list_files(key):
+        total += await storage.size(ref)
+    return total
+
+
+async def _read_limited(body: AsyncIterable[bytes] | None, limit: int) -> bytes:
+    if body is None:
+        return b""
+    out = bytearray()
+    async for chunk in body:
+        out += chunk
+        if len(out) > limit:
+            raise TooLarge(f"the request body is bigger than {limit} bytes")
+    return bytes(out)
