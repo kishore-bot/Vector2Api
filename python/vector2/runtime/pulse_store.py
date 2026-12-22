@@ -25,6 +25,7 @@ _LIVE_TTL = 5.0
 _LIVE_LIMIT = 64
 _WRITE_BUSY_SECONDS = 0.1
 _READ_BUSY_SECONDS = 1.0
+_READ_RETRY_SECONDS = 0.01
 _LOGGER = logging.getLogger(__name__)
 _MESSAGE = "Use a private, writable local .vector directory and a valid Pulse database."
 _ROUTE = re.compile(r"[a-zA-Z0-9/{}._-]{1,256}")
@@ -174,7 +175,7 @@ def _connect(folder: Path, *, write: bool):
                 pass  # SQLite creates and removes its own side files.
         mode = "rw" if write else "ro"
         uri = f"file:/proc/self/fd/{directory}/{_NAME}?mode={mode}"
-        timeout = _WRITE_BUSY_SECONDS if write else _READ_BUSY_SECONDS
+        timeout = _WRITE_BUSY_SECONDS if write else 0
         try:
             with closing(sqlite3.connect(uri, uri=True, timeout=timeout)) as db:
                 db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, _ROW_BYTES * 2)
@@ -240,62 +241,73 @@ def _write_live(db: sqlite3.Connection, source: str, live: dict | None) -> None:
     )""", (_LIVE_LIMIT,))
 
 
+def _read(folder: Path, operation: Callable[[sqlite3.Connection], list[dict]]) -> list[dict]:
+    # SQLite can return BUSY without calling its busy handler. Use one deadline
+    # for the entire read, with a fresh connection after each lock failure.
+    deadline = time.monotonic() + _READ_BUSY_SECONDS
+    while True:
+        try:
+            with _connect(folder, write=False) as db:
+                return operation(db)
+        except FileNotFoundError:
+            return []
+        except PulseStoreBusy:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise
+            time.sleep(min(_READ_RETRY_SECONDS, remaining))
+            if time.monotonic() >= deadline:
+                raise
+        except (OSError, sqlite3.Error, TypeError, ValueError, RecursionError):
+            raise PulseStoreError(_MESSAGE) from None
+
+
 def read_live(folder: Path) -> list[dict]:
     """Read current worker metrics, omitting workers without a recent heartbeat."""
-    try:
-        with _connect(folder, write=False) as db:
-            if db.execute(
-                "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'pulse_live'"
-            ).fetchone() is None:
-                return []
-            now = time.time()
-            rows = db.execute("""SELECT source, updated_at, payload FROM pulse_live
-                WHERE updated_at BETWEEN ? AND ? ORDER BY updated_at DESC, source LIMIT ?
-            """, (now - _LIVE_TTL, now, _LIVE_LIMIT))
-            samples = []
-            for session, updated_at, payload in rows:
-                sample = json.loads(payload)
-                if (not isinstance(session, str) or not _SESSION.fullmatch(session)
-                        or not _valid_live(sample) or sample["updated_at"] != updated_at):
-                    raise PulseStoreError(_MESSAGE)
-                samples.append({"session": session, **sample})
-            return samples
-    except FileNotFoundError:
-        return []
-    except PulseStoreBusy:
-        raise
-    except (OSError, sqlite3.Error, TypeError, ValueError, RecursionError):
-        raise PulseStoreError(_MESSAGE) from None
+    def samples(db: sqlite3.Connection) -> list[dict]:
+        if db.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'pulse_live'"
+        ).fetchone() is None:
+            return []
+        now = time.time()
+        rows = db.execute("""SELECT source, updated_at, payload FROM pulse_live
+            WHERE updated_at BETWEEN ? AND ? ORDER BY updated_at DESC, source LIMIT ?
+        """, (now - _LIVE_TTL, now, _LIVE_LIMIT))
+        result = []
+        for session, updated_at, payload in rows:
+            sample = json.loads(payload)
+            if (not isinstance(session, str) or not _SESSION.fullmatch(session)
+                    or not _valid_live(sample) or sample["updated_at"] != updated_at):
+                raise PulseStoreError(_MESSAGE)
+            result.append({"session": session, **sample})
+        return result
+
+    return _read(folder, samples)
 
 
 def read_records(folder: Path, *, limit: int = 100) -> list[dict]:
     """Read the latest local Pulse records in oldest-to-newest order."""
     if not 1 <= limit <= _LIMIT:
         raise PulseStoreError("Choose a Pulse report limit between 1 and 10000.")
-    try:
-        with _connect(folder, write=False) as db:
-            # A concurrent worker can have created the private file but not
-            # committed the table yet.
-            if db.execute(
-                "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'pulse_records'"
-            ).fetchone() is None:
-                return []
-            rows = db.execute(
-                "SELECT source, payload FROM pulse_records ORDER BY rowid DESC LIMIT ?", (limit,)
-            ).fetchall()
-            records = []
-            for session, payload in reversed(rows):
-                record = json.loads(payload)
-                if not _valid_record(record) or not isinstance(session, str) or not _SESSION.fullmatch(session):
-                    raise PulseStoreError(_MESSAGE)
-                records.append({"session": session, **record})
-            return records
-    except FileNotFoundError:
-        return []
-    except PulseStoreBusy:
-        raise
-    except (OSError, sqlite3.Error, TypeError, ValueError, RecursionError):
-        raise PulseStoreError(_MESSAGE) from None
+    def records(db: sqlite3.Connection) -> list[dict]:
+        # A concurrent worker can have created the private file but not
+        # committed the table yet.
+        if db.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'pulse_records'"
+        ).fetchone() is None:
+            return []
+        rows = db.execute(
+            "SELECT source, payload FROM pulse_records ORDER BY rowid DESC LIMIT ?", (limit,)
+        ).fetchall()
+        result = []
+        for session, payload in reversed(rows):
+            record = json.loads(payload)
+            if not _valid_record(record) or not isinstance(session, str) or not _SESSION.fullmatch(session):
+                raise PulseStoreError(_MESSAGE)
+            result.append({"session": session, **record})
+        return result
+
+    return _read(folder, records)
 
 
 @asynccontextmanager

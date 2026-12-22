@@ -6,7 +6,7 @@ import stat
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, contextmanager
 
 import pytest
 
@@ -113,25 +113,37 @@ async def test_final_flush_retries_a_transient_write_failure(tmp_path, monkeypat
 
 
 @pytest.mark.parametrize("reader", [pulse_store.read_live, pulse_store.read_records])
-def test_pulse_reader_waits_for_exclusive_writer(tmp_path, reader):
+def test_pulse_reader_waits_for_exclusive_writer(tmp_path, monkeypatch, reader):
     live = {field: 0 for field in (*pulse_store._LIVE_COUNTS, *pulse_store._LIVE_RATES)}
     live.update(updated_at=time.time(), rss_bytes=None, pool=None)
     pulse_store._write(tmp_path, "0" * 32, [_record(1)], 2, live=live)
     path = tmp_path / ".vector" / "pulse.sqlite3"
     expected = reader(tmp_path)
-    started = threading.Event()
+    busy = threading.Event()
+    connect = sqlite3.connect
+    pulse_connect = pulse_store._connect
 
-    def read():
-        started.set()
-        return reader(tmp_path)
+    def connect_without_wait(*args, **kwargs):
+        return connect(*args, **(kwargs | {"timeout": 0}))
+
+    @contextmanager
+    def observe_busy(*args, **kwargs):
+        try:
+            with pulse_connect(*args, **kwargs) as db:
+                yield db
+        except pulse_store.PulseStoreBusy:
+            busy.set()
+            raise
+
+    # Exercise a real lock where SQLite returns immediately to the reader.
+    monkeypatch.setattr(sqlite3, "connect", connect_without_wait)
+    monkeypatch.setattr(pulse_store, "_connect", observe_busy)
 
     with ThreadPoolExecutor(max_workers=1) as executor, closing(sqlite3.connect(path)) as writer:
         writer.execute("BEGIN EXCLUSIVE")
         try:
-            result = executor.submit(read)
-            assert started.wait(3)
-            with pytest.raises(TimeoutError):
-                result.result(timeout=0.3)
+            result = executor.submit(reader, tmp_path)
+            assert busy.wait(3)
         finally:
             writer.rollback()
         assert result.result(timeout=3) == expected
@@ -145,8 +157,11 @@ def test_pulse_readers_report_persistent_writer_lock(tmp_path, monkeypatch):
     path = tmp_path / ".vector" / "pulse.sqlite3"
     with closing(sqlite3.connect(path)) as writer:
         writer.execute("BEGIN EXCLUSIVE")
-        with pytest.raises(pulse_store.PulseStoreBusy, match="database is busy"):
-            pulse_store.read_records(tmp_path)
+        for reader in (pulse_store.read_live, pulse_store.read_records):
+            started = time.monotonic()
+            with pytest.raises(pulse_store.PulseStoreBusy, match="database is busy"):
+                reader(tmp_path)
+            assert 0.02 <= time.monotonic() - started < 0.5
         frame = Dashboard(tmp_path).frame()
         assert frame.count("The local Pulse database is busy. Retry in a moment.") == 1
         assert "Check the local Pulse store" not in frame
