@@ -15,6 +15,7 @@ import pytest
 
 from vector2 import App, Reply, Request, query, raw, unit
 from vector2.config.secret import Secret
+from vector2.config.vault import Vault
 from vector2.core.errors import NotFound, StartupError
 from vector2.events.mail import InboundMail
 from vector2.web.routes import _bearer_ok, extra_routes
@@ -32,11 +33,22 @@ MAIL_BODY = (
     b"\r\n"
     b"Please ship it.\r\n"
 )
-MAIL_CONFIG = {
-    "host": "smtp.example.com", "port": 465, "tls": "implicit", "sender": "noreply@example.com",
-    "username": "relay", "password": Secret("p" * 40),
-    "inbound_secret": Secret(GATEWAY.decode()),
-}
+METRICS_TOML = "[metrics]\nenabled = true\n"
+MAIL_TOML = (
+    '[mail]\nhost = "smtp.example.com"\nport = 465\ntls = "implicit"\nsender = "noreply@example.com"\n'
+)
+
+
+def project(folder, toml, secrets=None):
+    """A project folder with vector.toml and a vault that holds the secrets. Secrets come
+    from the vault only, so an App reads them the way a real project does."""
+    (folder / "vector.toml").write_text(toml, encoding="utf-8")
+    vault = Vault(folder, "dev")
+    if secrets:
+        vault.init()
+        for name, value in secrets.items():
+            vault.set(name, value)
+    return str(folder / "vector.toml")
 
 
 async def call(tls, port, method, path, *options):
@@ -148,8 +160,8 @@ def test_metrics_is_not_served_by_default(tls):
     serve(App(Out, tokens={}), tls, main)
 
 
-def test_metrics_refuses_a_missing_or_wrong_token(tls):
-    settings = {"metrics": {"enabled": True, "token": Secret(TOKEN)}}
+def test_metrics_refuses_a_missing_or_wrong_token(tls, tmp_path):
+    settings = project(tmp_path, METRICS_TOML, {"metrics.token": TOKEN})
 
     async def main(server):
         status, headers, body = await call(tls, server.port, "GET", "/metrics")
@@ -161,8 +173,8 @@ def test_metrics_refuses_a_missing_or_wrong_token(tls):
     serve(App(Out, tokens={}, config=settings), tls, main)
 
 
-def test_metrics_with_the_token_returns_prometheus_text(tls):
-    settings = {"metrics": {"enabled": True, "token": Secret(TOKEN)}}
+def test_metrics_with_the_token_returns_prometheus_text(tls, tmp_path):
+    settings = project(tmp_path, METRICS_TOML, {"metrics.token": TOKEN})
 
     async def main(server):
         await call(tls, server.port, "GET", "/out/plain")
@@ -182,7 +194,7 @@ def test_metrics_with_the_token_returns_prometheus_text(tls):
 def test_inbound_mail_refuses_a_bad_or_missing_signature(tls, tmp_path):
     body_file = tmp_path / "mail.eml"
     body_file.write_bytes(MAIL_BODY)
-    settings = {"mail": MAIL_CONFIG}
+    settings = project(tmp_path, MAIL_TOML, {"mail.inbound_secret": GATEWAY.decode()})
 
     async def main(server):
         stamp = int(time.time())
@@ -202,7 +214,7 @@ def test_inbound_mail_refuses_a_bad_or_missing_signature(tls, tmp_path):
 def test_inbound_mail_accepts_a_good_signature(tls, tmp_path):
     body_file = tmp_path / "mail.eml"
     body_file.write_bytes(MAIL_BODY)
-    settings = {"mail": MAIL_CONFIG}
+    settings = project(tmp_path, MAIL_TOML, {"mail.inbound_secret": GATEWAY.decode()})
 
     async def main(server):
         status, _, body = await call(tls, server.port, "POST", "/mail/inbound", "--data-binary", f"@{body_file}",
@@ -213,12 +225,14 @@ def test_inbound_mail_accepts_a_good_signature(tls, tmp_path):
     serve(App(Intake, tokens={}, config=settings), tls, main)
 
 
-def test_inbound_mail_route_is_off_without_a_secret(tls):
+def test_inbound_mail_route_is_off_without_a_secret(tls, tmp_path):
+    settings = project(tmp_path, MAIL_TOML)
+
     async def main(server):
         status, _, _ = await call(tls, server.port, "POST", "/mail/inbound")
         assert status == 404
 
-    serve(App(Intake, tokens={}, config={"mail": {**MAIL_CONFIG, "inbound_secret": None}}), tls, main)
+    serve(App(Intake, tokens={}, config=settings), tls, main)
 
 
 def test_cors_is_on_a_raised_error_and_a_500(tls):

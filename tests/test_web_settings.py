@@ -65,11 +65,11 @@ def test_session_needs_a_long_enough_key_from_the_vault_type():
 
 def test_release_refuses_a_public_metrics_endpoint():
     with pytest.raises(StartupError):
-        settings_of({"metrics": {"enabled": True, "public": True}}, flavor="release")
+        read_web(FakeConfig({"metrics": {"enabled": True, "public": True, "token": Secret("t" * 40)}}, "release"))
 
 
 def test_a_public_metrics_endpoint_is_allowed_outside_release():
-    web = settings_of({"metrics": {"enabled": True, "public": True}}, flavor="dev")
+    web = read_web(FakeConfig({"metrics": {"enabled": True, "public": True, "token": Secret("t" * 40)}}, "dev"))
     assert web.metrics.public
 
 

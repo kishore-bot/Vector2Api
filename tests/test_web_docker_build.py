@@ -5,6 +5,7 @@ Skipped when neither engine is on the machine, or when `uv` is missing to build 
 
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -21,7 +22,9 @@ def test_the_generated_dockerfile_builds_an_image(tmp_path):
     context = tmp_path / "context"
     wheels = context / "wheels"
     wheels.mkdir(parents=True)
-    subprocess.run(["uv", "build", "--wheel", "--out-dir", str(wheels)], cwd=ROOT, check=True, timeout=600)
+    # The wheel must match the image's Python, so build it with this interpreter.
+    subprocess.run(["uv", "build", "--wheel", "--python", sys.executable, "--out-dir", str(wheels)],
+                   cwd=ROOT, check=True, timeout=600)
     (context / "Dockerfile").write_text(DOCKERFILE.replace("NAME", "shop"), encoding="utf-8")
     (context / ".dockerignore").write_text(DOCKERIGNORE, encoding="utf-8")
     tag = "vector2-test-shop"
