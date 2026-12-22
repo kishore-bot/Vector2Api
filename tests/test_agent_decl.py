@@ -161,3 +161,18 @@ def test_deadline_stops_a_slow_planner():
     with pytest.raises(Exception) as error:
         asyncio.run(declared.run(invoke=invoker()))
     assert error.value.__class__.__name__ == "DeadlineExceeded"
+
+
+async def test_each_planner_turn_costs_one_step_even_when_the_turn_calls_a_tool():
+    # Tools.call charges tools=1 with steps=0, so a turn with a tool call uses one step, not two.
+    from vector2.ai import run as budget
+
+    async def invoke(tool, arguments):
+        budget.use(steps=0, tools=1, required=True)
+        return {"ok": True}
+
+    declared = agent(tools=("orders.list",), steps=3, tool_calls=3)(
+        script(Step(tool="orders.list"), Step(tool="orders.list"), Step(answer="done")))
+    result = await declared.run(invoke=invoke)
+    assert result.turns == 3
+    assert len(result.calls) == 2

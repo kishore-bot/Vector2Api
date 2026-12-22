@@ -179,7 +179,7 @@ class AI:
             reservation_key = sha256(f"vector:model:{index}:{key}".encode()).hexdigest()
             budget = candidate.price(Usage(input=candidate.max_input,
                                            output=candidate.max_output if kind == "chat" else 0))
-            use(tokens=budget.input + budget.output)
+            use(steps=0, tokens=budget.input + budget.output)
             reservation = await self._ledger.reserve(
                 who.tenant, who.user_id, reservation_key, candidate.provider.name, candidate.name, budget,
                 tenant_quota=self._tenant, user_quota=self._user, request_id=request_id,

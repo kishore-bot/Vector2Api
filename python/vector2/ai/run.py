@@ -16,12 +16,12 @@ class _Budget:
     remaining_tokens: int
     closed: bool = False
 
-    def use(self, *, tools=0, tokens=0):
+    def use(self, *, steps=1, tools=0, tokens=0):
         if self.closed:
             raise Forbidden("The agent run is closed.")
-        if self.remaining_steps < 1 or self.remaining_tools < tools or self.remaining_tokens < tokens:
+        if self.remaining_steps < steps or self.remaining_tools < tools or self.remaining_tokens < tokens:
             raise Overloaded("The agent reached its step, tool or token limit.")
-        self.remaining_steps -= 1
+        self.remaining_steps -= steps
         self.remaining_tools -= tools
         self.remaining_tokens -= tokens
 
@@ -51,11 +51,15 @@ async def run(*, steps: int = 12, tools: int = 8, tokens: int = 65536, deadline:
         _active.reset(marker)
 
 
-def use(*, tools=0, tokens=0, required=False):
-    """Charge the active budget before starting provider or tool work."""
+def use(*, steps=1, tools=0, tokens=0, required=False):
+    """Charge the active budget before starting provider or tool work.
+
+    `steps` counts planner turns. A tool call or model call made inside a planner turn
+    passes `steps=0`, because the turn already paid for its step.
+    """
     budget = _active.get()
     if budget is None:
         if required:
             raise Forbidden("Start tools inside a bounded agent run.")
         return
-    budget.use(tools=tools, tokens=tokens)
+    budget.use(steps=steps, tools=tools, tokens=tokens)
