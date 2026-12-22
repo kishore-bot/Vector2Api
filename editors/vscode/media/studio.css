@@ -511,8 +511,7 @@ button.small {
 .bar-track {
   height: 8px;
   border-radius: 4px;
-  background: var(--vscode-progressBar-background, transparent);
-  opacity: 0.35;
+  background: var(--vscode-editorWidget-border, var(--vscode-panel-border));
   position: relative;
 }
 

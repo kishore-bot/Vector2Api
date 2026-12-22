@@ -50,11 +50,12 @@ Rules:
 | MCP | Which operations are exposed to agents, and which are not (`mcp=False`) | `vector explain --json` |
 | Load test | N calls (1 to 1,000) of the selected operation. Errors, p50, p95 and max | `vector call --load N --json` |
 | SQL, Events, Jobs, Trace, Timing | Shown for the last call of its route, from the local Pulse records | `vector pulse --route PATH` |
-| Stream | The events of a server-sent stream that ended | The answer text |
+| Stream | **Start live stream** reads the items of a streaming operation as they arrive, over https. Stops at the server's end, on Stop, after 500 items or 60 seconds. Also shows the items of a finished call | Node https (`src/studio/live.ts`); needs `[server] http_tcp = true` |
 
 ### Not in this version
 
-- **Live streams** show a stream only after it ends. The CLI returns when the stream ends, so a stream that stays open runs into the timeout. Reading it as it arrives needs a streaming call in the native layer (Rust, not changed here).
+- **Live streams** need `[server] http_tcp = true` in `vector.toml`, because they read over https. The app's HTTP/3 calls (Send, scenarios, load test) still go through the CLI and wait for the answer. A send of a stream waits until the stream ends.
+- **Live stream certificate:** the project's `.vector/cert.pem` for this computer, or `vector2api.studio.caFile`.
 - **Transports other than HTTP/3** are shown but disabled.
 - **SQL** shows the time of each database call, not the SQL text. Pulse keeps no SQL text.
 - **Error codes** are the framework's list. The codes an operation can send are not known per operation.
@@ -118,7 +119,8 @@ Packaging (a `.vsix`) and publishing are not set up. The project's rules say pub
 - `src/cli.ts`: runs the CLI with no shell, a timeout and bounded output.
 - `src/state.ts`, `src/tree.ts`, `src/hover.ts`, `src/problems.ts`, `src/tests.ts`, `src/commands.ts`: the features above.
 - `src/studio/`: the Studio host (`panel.ts`), its page (`html.ts`) and the message types (`protocol.ts`).
-- `src/webview/studio.ts`: the Studio page script. Compiled to `out/webview/studio.js`.
+- `src/webview/studio.ts`: the Studio page script. Type-checked by `tsconfig.webview.json` and bundled by esbuild into `out/webview/studio.js` (`npm run compile`).
 - `media/studio.css`: the Studio styles. `media/icon.svg`: the activity bar icon.
 - `src/core/scenario.ts`, `diff.ts`, `pulse.ts`, `sse.ts`: the pure logic of the Studio views (unit tested).
+- `src/studio/live.ts`: the live stream reader (Node https, one stream at a time).
 - `src/test/`: the unit suites (`suite/core.test.ts`, `suite/studio.test.ts`) and the VS Code test runner.

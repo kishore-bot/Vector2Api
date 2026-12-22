@@ -1,29 +1,46 @@
-// Reads server-sent events (text/event-stream) as the CLI returns them. Pure logic.
-// A stream that never ends is cut by the CLI timeout; only the events that came in full are read.
+// Reads server-sent events (text/event-stream) as they arrive. Pure logic, so it is unit tested.
+// Text can come in pieces: a line may be cut anywhere, so the reader keeps what it has not finished.
 
 export interface SseEvent {
   event: string; // "message" when the stream does not name the event
   data: string;
 }
 
-export function parseSse(text: string): SseEvent[] {
-  const events: SseEvent[] = [];
-  let event = "";
-  let data: string[] = [];
-  const flush = () => {
-    if (data.length > 0) {
-      events.push({ event: event || "message", data: data.join("\n") });
+export class EventReader {
+  private pending = "";
+  private name = "";
+  private data: string[] = [];
+
+  // Feeds a piece of the stream and returns the events it completed.
+  push(chunk: string): SseEvent[] {
+    const events: SseEvent[] = [];
+    const lines = (this.pending + chunk).split(/\r?\n/);
+    this.pending = lines.pop() ?? "";
+    for (const line of lines) {
+      const event = this.line(line);
+      if (event) {
+        events.push(event);
+      }
     }
-    event = "";
-    data = [];
-  };
-  for (const raw of text.split(/\r?\n/)) {
+    return events;
+  }
+
+  // Call when the stream ends: an event that was not closed by a blank line is still an event.
+  end(): SseEvent[] {
+    const events = this.push("\n");
+    const last = this.dispatch();
+    if (last) {
+      events.push(last);
+    }
+    return events;
+  }
+
+  private line(raw: string): SseEvent | undefined {
     if (raw === "") {
-      flush();
-      continue;
+      return this.dispatch();
     }
     if (raw.startsWith(":")) {
-      continue; // a comment, often a keep-alive
+      return undefined; // a comment, often a keep-alive
     }
     const cut = raw.indexOf(":");
     const field = cut === -1 ? raw : raw.slice(0, cut);
@@ -32,11 +49,26 @@ export function parseSse(text: string): SseEvent[] {
       value = value.slice(1);
     }
     if (field === "event") {
-      event = value;
+      this.name = value;
     } else if (field === "data") {
-      data.push(value);
+      this.data.push(value);
     }
+    return undefined;
   }
-  flush();
-  return events;
+
+  private dispatch(): SseEvent | undefined {
+    if (this.data.length === 0) {
+      this.name = "";
+      return undefined;
+    }
+    const event = { event: this.name || "message", data: this.data.join("\n") };
+    this.name = "";
+    this.data = [];
+    return event;
+  }
+}
+
+export function parseSse(text: string): SseEvent[] {
+  const reader = new EventReader();
+  return [...reader.push(text), ...reader.end()];
 }

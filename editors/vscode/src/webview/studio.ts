@@ -2,8 +2,10 @@
 // Builds every node with textContent, never innerHTML, so text from the app cannot
 // inject markup. Talks to the host only through the messages in ../studio/protocol.
 
-// Type-only aliases. No import or export statement, so tsc emits a plain script with no
-// `exports` or `require`, which the webview cannot run.
+// Bundled into one plain script by esbuild (see package.json), so the page can import the core
+// modules. The type aliases below keep the message types in one place.
+import { eventRows, sqlRows, timingRows, traceRows } from "../core/pulse";
+import { parseSse } from "../core/sse";
 type HostMessage = import("../studio/protocol").HostMessage;
 type SavedDraft = import("../studio/protocol").SavedDraft;
 type StepDraft = import("../studio/protocol").StepDraft;
@@ -15,7 +17,6 @@ type CheckResult = import("../core/scenario").CheckResult;
 type OperationChange = import("../core/diff").OperationChange;
 type ErrorCodeInfo = import("../core/types").ErrorCodeInfo;
 type PulseRecord = import("../core/types").PulseRecord;
-type TimingRow = import("../core/pulse").TimingRow;
 
 declare function acquireVsCodeApi(): {
   postMessage(message: WebviewMessage): void;
@@ -69,6 +70,7 @@ interface Model {
   diffError: string;
   load: LoadSummary | null;
   errorFilter: string;
+  live: { running: boolean; items: Array<{ event: string; data: string }>; note: string };
 }
 
 const model: Model = {
@@ -94,6 +96,7 @@ const model: Model = {
   diffError: "",
   load: null,
   errorFilter: "",
+  live: { running: false, items: [], note: "" },
 };
 
 function el<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -620,7 +623,7 @@ function renderTab(): void {
       return;
     }
     panel.append(make("p", { class: "hint" }, `Server time ${ms(pulse.duration_ns / 1e6)}. Spans can nest, so the rows may add up to more than the server time.`));
-    const rows: TimingRow[] = timingRowsOf(pulse);
+    const rows = timingRows(pulse);
     const total = rows.reduce((sum, row) => sum + row.ms, 0);
     for (const row of rows) {
       const line = make("div", { class: "timing-row" });
@@ -652,18 +655,6 @@ function renderTab(): void {
   renderStream(panel);
 }
 
-// A copy of timingRows in src/core/pulse.ts. The page is a plain script with no bundler,
-// so it cannot import the core modules. Keep the two in step.
-function timingRowsOf(pulse: PulseRecord): TimingRow[] {
-  const totals = new Map<string, TimingRow>();
-  for (const span of pulse.spans) {
-    const row = totals.get(span.kind) ?? { kind: span.kind, ms: 0, count: 0 };
-    row.ms += span.duration_ns / 1e6;
-    row.count += 1;
-    totals.set(span.kind, row);
-  }
-  return [...totals.values()].sort((a, b) => b.ms - a.ms);
-}
 
 function renderSql(panel: HTMLElement): void {
   const pulse = model.response?.pulse;
@@ -672,17 +663,17 @@ function renderSql(panel: HTMLElement): void {
     pulseNote(panel);
     return;
   }
-  const rows = pulse.spans.filter((span) => span.kind === "database").sort((a, b) => a.start_ns - b.start_ns);
-  const slow = pulse.events.filter((event) => event.kind === "slow_query").length;
-  panel.append(make("p", { class: "hint" }, "Pulse keeps no SQL text. Each row is one database span, with its time."));
+  const rows = sqlRows(pulse);
+  panel.append(make("p", { class: "hint" }, "Pulse keeps no SQL text. Each row is one database call, with its time."));
   if (rows.length === 0) {
     panel.append(make("p", {}, "No database calls in this request."));
   }
-  for (const span of rows) {
-    panel.append(make("div", { class: "row-item" }, `at ${(span.start_ns / 1e6).toFixed(2)} ms  ·  ${(span.duration_ns / 1e6).toFixed(2)} ms`));
-  }
-  if (slow > 0) {
-    panel.append(make("p", { class: "status warn" }, `${slow} slow quer${slow === 1 ? "y" : "ies"} in this request.`));
+  for (const row of rows) {
+    if (row.slow) {
+      panel.append(make("div", { class: "row-item status warn" }, `at ${row.startMs.toFixed(2)} ms  ·  slow query`));
+    } else {
+      panel.append(make("div", { class: "row-item" }, `at ${row.startMs.toFixed(2)} ms  ·  ${row.ms.toFixed(2)} ms`));
+    }
   }
 }
 
@@ -693,15 +684,13 @@ function renderEvents(panel: HTMLElement): void {
     pulseNote(panel);
     return;
   }
-  const rows = [
-    ...pulse.spans.filter((span) => span.kind === "event").map((span) => ({ at: span.start_ns, text: `event  ${(span.duration_ns / 1e6).toFixed(2)} ms` })),
-    ...pulse.events.filter((event) => event.kind !== "slow_query").map((event) => ({ at: event.at_ns, text: event.kind })),
-  ].sort((a, b) => a.at - b.at);
+  const rows = eventRows(pulse);
   if (rows.length === 0) {
     panel.append(make("p", {}, "No events in this request."));
   }
   for (const row of rows) {
-    panel.append(make("div", { class: "row-item" }, `at ${(row.at / 1e6).toFixed(2)} ms  ·  ${row.text}`));
+    const where = row.where === "" ? "" : `  ·  ${row.where}`;
+    panel.append(make("div", { class: "row-item" }, `at ${row.atMs.toFixed(2)} ms  ·  ${row.kind}${where}`));
   }
 }
 
@@ -728,90 +717,77 @@ function renderTrace(panel: HTMLElement): void {
     pulseNote(panel);
     return;
   }
-  const byId = new Map(pulse.spans.map((span) => [span.id, span]));
-  const ordered = [...pulse.spans].sort((a, b) => a.start_ns - b.start_ns || a.id - b.id);
-  const depth = (span: { parent: number | null }): number => {
-    let level = 0;
-    let parent = span.parent;
-    while (parent !== null && byId.has(parent) && level < 64) {
-      level += 1;
-      parent = byId.get(parent)?.parent ?? null;
-    }
-    return level;
-  };
-  panel.append(make("p", { class: "hint" }, `Record ${pulse.route ?? ""}  ·  ${pulse.outcome}  ·  ${(pulse.duration_ns / 1e6).toFixed(2)} ms`));
-  for (const span of ordered) {
-    const line = make("div", { class: "trace-row" });
-    line.style.setProperty("--depth", String(depth(span)));
-    line.append(
-      make("span", { class: "trace-kind" }, span.kind),
-      make("span", { class: "timing-ms" }, `${(span.duration_ns / 1e6).toFixed(2)} ms`),
-    );
-    panel.append(line);
-  }
-  if (ordered.length === 0) {
+  panel.append(make("p", { class: "hint" }, `Route ${pulse.route ?? ""}  ·  ${pulse.outcome}  ·  ${(pulse.duration_ns / 1e6).toFixed(2)} ms`));
+  const rows = traceRows(pulse);
+  if (rows.length === 0) {
     panel.append(make("p", {}, "No spans in this record."));
+  }
+  for (const row of rows) {
+    const line = make("div", { class: "trace-row" });
+    line.style.setProperty("--depth", String(row.depth));
+    line.append(make("span", { class: "trace-kind" }, row.kind), make("span", { class: "timing-ms" }, `${row.ms.toFixed(2)} ms`));
+    panel.append(line);
   }
 }
 
 function renderStream(panel: HTMLElement): void {
-  const response = model.response;
+  const operation = current();
+  const toolbar = make("div", { class: "actions" });
+  const start = make("button", { type: "button" }, "Start live stream");
+  start.disabled = !operation?.streams || model.live.running || model.busy;
+  start.addEventListener("click", () => {
+    if (current()) {
+      model.live = { running: true, items: [], note: "Opening…" };
+      vscodeApi.postMessage({ type: "streamStart", draft: snapshot() });
+      renderTab();
+    }
+  });
+  const stop = make("button", { type: "button", class: "secondary" }, "Stop");
+  stop.disabled = !model.live.running;
+  stop.addEventListener("click", () => vscodeApi.postMessage({ type: "streamStop" }));
+  toolbar.append(start, stop);
   panel.append(
     make(
       "p",
       { class: "hint" },
-      "Shows the events of a server-sent stream that ended. The CLI returns when the stream ends; a stream that stays open runs into the request timeout and shows an error.",
+      "Live items of a streaming operation, as they arrive. Needs [server] http_tcp = true in vector.toml, and it reads over https. Stops at the server's end, on Stop, after 500 items or after 60 seconds.",
     ),
+    toolbar,
   );
+  if (model.live.note !== "") {
+    panel.append(make("p", { class: "status" }, model.live.note));
+  }
+  for (const item of model.live.items) {
+    const card = make("div", { class: "card" });
+    card.append(make("div", { class: "card-head" }, item.event), make("pre", { class: "code" }, item.data));
+    panel.append(card);
+  }
+  if (model.live.items.length > 0 || model.live.running) {
+    return;
+  }
+  const response = model.response;
   if (!response) {
-    panel.append(make("p", {}, "Send a stream operation to see its events here."));
+    panel.append(make("p", {}, "Send a stream operation, or start it live, to see its items here."));
     return;
   }
   if (typeof response.body !== "string") {
     panel.append(make("p", {}, "This answer is not a stream."));
     return;
   }
-  const events = parseSseEvents(response.body);
-  if (events.length === 0) {
-    panel.append(make("p", {}, "The answer has no server-sent events."));
+  const sse = parseSse(response.body);
+  const items = sse.length > 0
+    ? sse
+    : response.body.split("\n").filter((line) => line.trim() !== "").map((line, index) => ({ event: `item ${index + 1}`, data: line }));
+  if (items.length === 0) {
+    panel.append(make("p", {}, "The answer has no items."));
     return;
   }
-  for (const event of events) {
+  for (const item of items) {
     const card = make("div", { class: "card" });
-    card.append(make("div", { class: "card-head" }, event.event));
-    card.append(make("pre", { class: "code" }, event.data));
+    card.append(make("div", { class: "card-head" }, item.event));
+    card.append(make("pre", { class: "code" }, item.data));
     panel.append(card);
   }
-}
-
-// A copy of parseSse in src/core/sse.ts, for the same reason: keep the two in step.
-function parseSseEvents(text: string): Array<{ event: string; data: string }> {
-  const events: Array<{ event: string; data: string }> = [];
-  let name = "";
-  let data: string[] = [];
-  const flush = () => {
-    if (data.length > 0) {
-      events.push({ event: name || "message", data: data.join("\n") });
-    }
-    name = "";
-    data = [];
-  };
-  for (const raw of text.split(/\r?\n/)) {
-    if (raw === "") {
-      flush();
-    } else if (!raw.startsWith(":")) {
-      const cut = raw.indexOf(":");
-      const field = cut === -1 ? raw : raw.slice(0, cut);
-      const value = cut === -1 ? "" : raw.slice(cut + 1).replace(/^ /, "");
-      if (field === "event") {
-        name = value;
-      } else if (field === "data") {
-        data.push(value);
-      }
-    }
-  }
-  flush();
-  return events;
 }
 
 function showResponse(message: Extract<HostMessage, { type: "response" }>): void {
@@ -901,6 +877,7 @@ window.addEventListener("message", (event: MessageEvent<HostMessage>) => {
       renderIdentities();
       renderOperations();
       renderErrors();
+      renderMcp();
       el("meta").title = model.url;
       updateSend();
       break;
@@ -943,7 +920,11 @@ window.addEventListener("message", (event: MessageEvent<HostMessage>) => {
       }
       break;
     case "notice":
-      el("hint").textContent = message.message;
+      if (model.mode === "scenario") {
+        el("scenario-results").replaceChildren(make("p", { class: "status ok" }, message.message));
+      } else {
+        el("hint").textContent = message.message;
+      }
       break;
     case "scenarios":
       model.scenarioNames = message.names;
@@ -984,6 +965,24 @@ window.addEventListener("message", (event: MessageEvent<HostMessage>) => {
       model.diff = { source: message.source, changes: message.changes };
       model.diffError = "";
       renderDiff();
+      break;
+    case "streamStarted":
+      model.live = { running: true, items: [], note: `Reading ${message.operation} live…` };
+      model.tab = "stream";
+      renderTab();
+      break;
+    case "streamItem":
+      model.live.items.push({ event: `${message.event} #${message.index}`, data: message.data });
+      if (model.tab === "stream") {
+        renderTab();
+      }
+      break;
+    case "streamEnd":
+      model.live.running = false;
+      model.live.note = `${message.reason} ${message.count} item(s).`;
+      if (model.tab === "stream") {
+        renderTab();
+      }
       break;
     case "snapshot":
       model.diffError = "";

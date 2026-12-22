@@ -29,17 +29,6 @@ export function ms(nanoseconds: number): number {
   return nanoseconds / NS_PER_MS;
 }
 
-// The newest record of a route. The CLI already filters by route, this checks again.
-export function pickRecord(records: PulseRecord[], route: string): PulseRecord | undefined {
-  let found: PulseRecord | undefined;
-  for (const record of records) {
-    if (record.route === route && (found === undefined || record.sequence >= found.sequence)) {
-      found = record;
-    }
-  }
-  return found;
-}
-
 export function timingRows(record: PulseRecord): TimingRow[] {
   const totals = new Map<string, TimingRow>();
   for (const span of record.spans) {
@@ -101,4 +90,31 @@ export function traceRows(record: PulseRecord): TraceRow[] {
       startMs: ms(span.start_ns),
       ms: ms(span.duration_ns),
     }));
+}
+
+// A record's identity across sessions. Sequence numbers restart when the app restarts, so the
+// session has to be part of it.
+export function recordKey(record: PulseRecord): string {
+  return `${record.session}:${record.sequence}:${record.id}`;
+}
+
+// The records of one route that came after the baseline, the newest one of them.
+// The list is oldest first. A null baseline means the route had no record before the call,
+// so any record is new. When the baseline is not in the list, nothing counts as new:
+// a guess could show an older call.
+export function freshRecord(records: PulseRecord[], route: string, baseline: string | null): PulseRecord | undefined {
+  let start = 0;
+  if (baseline !== null) {
+    const index = records.findIndex((record) => recordKey(record) === baseline);
+    if (index < 0) {
+      return undefined;
+    }
+    start = index + 1;
+  }
+  for (let index = records.length - 1; index >= start; index--) {
+    if (records[index].route === route) {
+      return records[index];
+    }
+  }
+  return undefined;
 }

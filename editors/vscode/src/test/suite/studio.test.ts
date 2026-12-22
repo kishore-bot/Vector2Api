@@ -2,14 +2,16 @@
 // and the load test. No "vscode" import, so they run with plain mocha.
 
 import * as assert from "assert";
-import { buildCallArgs } from "../../core/args";
+import { buildCallArgs, streamTarget } from "../../core/args";
+import { EventReader, parseSse } from "../../core/sse";
 import { ApiShape, diffApi, shapeOf } from "../../core/diff";
 import { parseLoad, parsePulse } from "../../core/parse";
-import { parseSse } from "../../core/sse";
-import { pickRecord, eventRows, sqlRows, timingRows, traceRows } from "../../core/pulse";
+
+import { eventRows, freshRecord, recordKey, sqlRows, timingRows, traceRows } from "../../core/pulse";
 import {
   captureVariables,
   evaluateChecks,
+  fillBody,
   fillTemplate,
   formatCheckLines,
   parseCaptureLines,
@@ -113,12 +115,31 @@ suite("scenario running", () => {
     assert.strictEqual(readPath(body, "items.id").found, false);
   });
 
-  test("captures values; a text value is kept as text, a number as JSON", () => {
+  test("captures keep the raw JSON value, and a path that is missing is left out", () => {
     const body = { id: "A-9", total: 12 };
     assert.deepStrictEqual(captureVariables(body, { orderId: "id", total: "total", missing: "nope" }), {
       orderId: "A-9",
-      total: "12",
+      total: 12,
     });
+  });
+
+  test("a JSON body takes a captured number as a number and reports what is missing", () => {
+    const filled = fillBody('{"orderId":"{{orderId}}","qty":"{{qty}}","note":"for {{orderId}}","x":"{{nope}}"}', {
+      orderId: "A-9",
+      qty: 3,
+    });
+    assert.deepStrictEqual(JSON.parse(filled.text), { orderId: "A-9", qty: 3, note: "for A-9", x: "{{nope}}" });
+    assert.deepStrictEqual(filled.missing, ["nope"]);
+  });
+
+  test("a captured value with quotes or a line break cannot break the JSON body", () => {
+    const filled = fillBody('{"name":"{{name}}"}', { name: 'say "hi"\nnow' });
+    assert.deepStrictEqual(JSON.parse(filled.text), { name: 'say "hi"\nnow' });
+  });
+
+  test("a body that is not JSON is filled as text", () => {
+    assert.deepStrictEqual(fillBody("id={{id}}", { id: 7 }), { text: "id=7", missing: [] });
+    assert.deepStrictEqual(fillBody("", { id: 7 }), { text: "", missing: [] });
   });
 
   test("a step without a status check must not answer 400 or more", () => {
@@ -297,16 +318,6 @@ suite("Pulse records", () => {
     assert.ok(traceRows(loop).every((row) => row.depth <= 64));
   });
 
-  test("the newest record of the route is picked", () => {
-    const records = [
-      record({ id: 1, sequence: 1, route: "/orders" }),
-      record({ id: 2, sequence: 3, route: "/orders" }),
-      record({ id: 3, sequence: 2, route: "/health" }),
-    ];
-    assert.strictEqual(pickRecord(records, "/orders")?.id, 2);
-    assert.strictEqual(pickRecord(records, "/missing"), undefined);
-  });
-
   test("parsePulse reads a plain array and refuses anything else", () => {
     assert.strictEqual(parsePulse("[]").length, 0);
     assert.throws(() => parsePulse("{}"), /list of records/);
@@ -348,5 +359,61 @@ suite("load test", () => {
     );
     assert.strictEqual(result.load.count, 3);
     assert.throws(() => parseLoad('{"version":9,"operation":"x","load":{}}'), /version 9/);
+  });
+});
+
+suite("fresh Pulse records", () => {
+  const at = (session: string, sequence: number, route = "/orders/place") =>
+    record({ session: session.padEnd(32, "0"), sequence, id: sequence, route });
+
+  test("the newest record after the baseline is the fresh one, even when an older session has the same sequence", () => {
+    const old = at("a", 5);
+    const fresh = at("b", 5);
+    const records = [at("a", 4), old, fresh];
+    assert.strictEqual(freshRecord(records, "/orders/place", recordKey(old)), fresh);
+  });
+
+  test("with no baseline any record of the route is new, and a record of another route is not", () => {
+    const records = [at("a", 1), at("a", 2, "/health")];
+    assert.strictEqual(freshRecord(records, "/orders/place", null)?.sequence, 1);
+    assert.strictEqual(freshRecord(records, "/health", null)?.sequence, 2);
+  });
+
+  test("a baseline that is not in the list yields nothing, not a guess", () => {
+    assert.strictEqual(freshRecord([at("a", 1)], "/orders/place", recordKey(at("z", 9))), undefined);
+  });
+
+  test("nothing newer than the baseline yields nothing", () => {
+    const last = at("a", 3);
+    assert.strictEqual(freshRecord([at("a", 2), last], "/orders/place", recordKey(last)), undefined);
+  });
+});
+
+suite("incremental server-sent events", () => {
+  test("an event cut in the middle of a line is read once the line is complete", () => {
+    const reader = new EventReader();
+    assert.deepStrictEqual(reader.push("event: ti"), []);
+    assert.deepStrictEqual(reader.push("ck\ndata: {\"n\":"), []);
+    assert.deepStrictEqual(reader.push("1}\n\n"), [{ event: "tick", data: '{"n":1}' }]);
+  });
+
+  test("end() reads an event that was never closed by a blank line", () => {
+    const reader = new EventReader();
+    reader.push("data: 1\n");
+    assert.deepStrictEqual(reader.end(), [{ event: "message", data: "1" }]);
+  });
+});
+
+suite("streaming target", () => {
+  test("fills the path and keeps the filled query values", () => {
+    assert.strictEqual(
+      streamTarget("/orders/{id}/changes", ["id"], ["since", "limit"], { id: "a b", since: "10", limit: "" }),
+      "/orders/a%20b/changes?since=10",
+    );
+  });
+
+  test("a missing path value is refused, and no query is added when all are empty", () => {
+    assert.throws(() => streamTarget("/orders/{id}", ["id"], [], {}), /needed in the path/);
+    assert.strictEqual(streamTarget("/orders/ticks", [], ["count"], { count: "" }), "/orders/ticks");
   });
 });

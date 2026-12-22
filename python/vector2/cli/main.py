@@ -449,8 +449,9 @@ def _call(args: argparse.Namespace) -> int:
         if not args.json:
             raise CliError("--load prints its summary as JSON. Add --json.")
         return _load(args)
-    started = time.perf_counter()
-    status, text = _call_once(args)
+    app, ca = _target(args)
+    started = time.perf_counter()  # the app is loaded before the clock starts: only the call is timed
+    status, text = _call_once(args, app, ca)
     if args.json:
         try:
             body = json.loads(text)
@@ -468,25 +469,35 @@ def _call(args: argparse.Namespace) -> int:
     return 0
 
 
-def _call_once(args: argparse.Namespace) -> tuple[int, str]:
+def _target(args: argparse.Namespace):
+    return load_app(args.app), args.ca or trusted_for(folder_of(args.app), args.url)
+
+
+def _call_once(args: argparse.Namespace, app, ca: str | None) -> tuple[int, str]:
     return call(
-        load_app(args.app),
+        app,
         args.operation,
         args.values,
         url=args.url,
         data=args.data,
         token=args.token,
-        ca=args.ca or trusted_for(folder_of(args.app), args.url),
+        ca=ca,
         timeout=args.timeout,
     )
 
 
 def _load(args: argparse.Namespace) -> int:
+    app, ca = _target(args)
     durations: list[float] = []
     errors = 0
-    for _ in range(args.load):
+    for index in range(args.load):
         started = time.perf_counter()
-        status, _ = _call_once(args)
+        try:
+            status, _ = _call_once(args, app, ca)
+        except CliError:
+            if index == 0:
+                raise  # the first call shows a wrong address or a missing certificate
+            status = 599  # a later call that cannot reach the app counts as an error
         durations.append((time.perf_counter() - started) * 1000)
         errors += status >= 400
     payload = {"version": 1, "operation": args.operation,

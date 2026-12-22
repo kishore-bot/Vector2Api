@@ -65,7 +65,9 @@ export type WebviewMessage =
   | { type: "scenarioRun"; steps: StepDraft[] }
   | { type: "loadTest"; draft: SavedDraft; count: number }
   | { type: "snapshotSave" }
-  | { type: "diff"; ref: string };
+  | { type: "diff"; ref: string }
+  | { type: "streamStart"; draft: SavedDraft }
+  | { type: "streamStop" };
 
 // Host -> webview
 export type HostMessage =
@@ -106,4 +108,7 @@ export type HostMessage =
   | { type: "scenarioDone"; passed: boolean; stoppedAt: number | null }
   | { type: "load"; summary: LoadSummary }
   | { type: "diff"; source: string; changes: OperationChange[] }
-  | { type: "snapshot"; path: string };
+  | { type: "snapshot"; path: string }
+  | { type: "streamStarted"; operation: string }
+  | { type: "streamItem"; index: number; event: string; data: string }
+  | { type: "streamEnd"; reason: string; count: number };

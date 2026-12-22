@@ -164,7 +164,8 @@ def test_explain_json_lists_the_framework_error_codes(folder, capsys):
     assert codes["E_NOT_FOUND"]["status"] == 404
     assert codes["E_VALIDATION"]["status"] == 400
     assert codes["E_DEADLINE"]["status"] == 504
-    assert all(item["meaning"] for item in codes.values())
+    framework = {"E_INTERNAL", "E_VALIDATION", "E_FORBIDDEN", "E_NOT_FOUND", "E_CONFLICT", "E_UNAVAILABLE", "E_OVERLOAD", "E_DEADLINE"}
+    assert all(codes[name]["meaning"] for name in framework)  # other test modules may add codes
 
 
 def test_call_load_prints_count_errors_and_percentiles(folder, monkeypatch, capsys):
@@ -213,3 +214,37 @@ def test_pulse_without_route_prints_every_record(monkeypatch, capsys):
     monkeypatch.setattr(store, "read_records", lambda folder, limit: records)
     assert main(["pulse", "--limit", "5"]) == 0
     assert json.loads(capsys.readouterr().out) == records
+
+
+def test_call_load_counts_a_failed_later_call_as_an_error(folder, monkeypatch, capsys):
+    from vector2.core.errors import CliError
+
+    outcomes = iter([200, CliError("connection refused"), 200])
+
+    def fake_call(app, name, values, **options):
+        outcome = next(outcomes)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome, "{}"
+
+    monkeypatch.setattr(cli, "call", fake_call)
+    monkeypatch.setattr(cli, "load_app", lambda path: None)
+    cert = folder / "dev.pem"
+    cert.write_text("", encoding="utf-8")
+    assert main(["call", "Notes.echo", "--load", "3", "--json", "--ca", str(cert)]) == 1
+    load = json.loads(capsys.readouterr().out)["load"]
+    assert (load["count"], load["errors"]) == (3, 1)
+
+
+def test_call_load_stops_with_an_error_when_the_first_call_fails(folder, monkeypatch, capsys):
+    from vector2.core.errors import CliError
+
+    def refused(app, name, values, **options):
+        raise CliError("connection refused")
+
+    monkeypatch.setattr(cli, "call", refused)
+    monkeypatch.setattr(cli, "load_app", lambda path: None)
+    cert = folder / "dev.pem"
+    cert.write_text("", encoding="utf-8")
+    assert main(["call", "Notes.echo", "--load", "3", "--json", "--ca", str(cert)]) == 1
+    assert "connection refused" in capsys.readouterr().err

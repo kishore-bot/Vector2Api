@@ -4,14 +4,16 @@ import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
 import { RunResult, runCli } from "../cli";
-import { buildCallArgs, buildExplainArgs, isLocalUrl } from "../core/args";
+import { buildCallArgs, buildExplainArgs, isLocalUrl, streamTarget } from "../core/args";
 import { OperationChange, diffApi, shapeOf } from "../core/diff";
 import { parseLoad, parseCall, parseExplain, parsePulse, ParseError } from "../core/parse";
 import { parseRequest, requestFileName, serializeRequest } from "../core/requests";
 import {
   Scenario,
   captureVariables,
+  displayValue,
   evaluateChecks,
+  fillBody,
   fillTemplate,
   formatCaptureLines,
   formatCheckLines,
@@ -21,7 +23,7 @@ import {
   serializeScenario,
   MAX_STEPS,
 } from "../core/scenario";
-import { pickRecord } from "../core/pulse";
+import { freshRecord, recordKey } from "../core/pulse";
 import { CallResult, AppInfo, PulseRecord, SavedRequest } from "../core/types";
 import { appTarget, findProjectRoot } from "../project";
 import { ProjectState } from "../state";
@@ -36,6 +38,7 @@ import {
   WebviewMessage,
 } from "./protocol";
 import { studioHtml } from "./html";
+import { LiveStream } from "./live";
 
 // Vector Studio: one webview panel. The host runs the CLI and owns tokens; the page
 // only builds requests and shows answers.
@@ -75,6 +78,8 @@ export class StudioPanel {
   private pageReady = false;
   private pendingOperation: string | undefined;
   private running = false;
+  private live: LiveStream | undefined;
+  private readonly pulseBaseline = new Map<string, string | null>();
 
   private constructor(
     private readonly context: vscode.ExtensionContext,
@@ -113,6 +118,7 @@ export class StudioPanel {
 
   private dispose(): void {
     StudioPanel.current = undefined;
+    this.live?.stop("The Studio was closed.");
     while (this.disposables.length > 0) {
       this.disposables.pop()?.dispose();
     }
@@ -166,6 +172,16 @@ export class StudioPanel {
         return;
       case "diff":
         await this.diff(message.ref);
+        return;
+      case "streamStart":
+        if (!isDraft(message.draft)) {
+          this.post({ type: "error", message: "The request is malformed. Nothing was started." });
+          return;
+        }
+        await this.startLive(message.draft);
+        return;
+      case "streamStop":
+        this.live?.stop("Stopped by you.");
         return;
       default:
         return;
@@ -309,6 +325,10 @@ export class StudioPanel {
     }
     this.running = true;
     try {
+      const target = this.state.app?.operations.find((item) => item.name === draft.operation);
+      if (target) {
+        await this.rememberBaseline(target.path);
+      }
       const outcome = await this.run(prepared);
       if (typeof outcome === "string") {
         this.post({ type: "error", message: outcome });
@@ -339,37 +359,59 @@ export class StudioPanel {
     }
   }
 
-  // Pulse writes its records a moment after the answer, so the host looks a few times.
-  private async pulseFor(route: string): Promise<{ record: PulseRecord | null; note: string }> {
+  // Pulse writes its records a moment after the answer. The host remembers the newest record
+  // of each route before a call, and after the call it takes the record that came after it.
+  // That keeps an older call from showing up as this one.
+  private async readRoute(route: string): Promise<PulseRecord[] | string> {
     const root = this.state.projectRoot;
     if (!root) {
-      return { record: null, note: "" };
+      return "No Vector2API project is open.";
+    }
+    try {
+      const outcome = await runCli(["pulse", "--route", route, "--limit", "100"], { cwd: root, timeoutMs: 10_000 });
+      if (outcome.code !== 0) {
+        return `Pulse could not be read: ${outcome.stderr.trim() || "unknown error"}`;
+      }
+      return parsePulse(outcome.stdout);
+    } catch (error) {
+      return `Pulse could not be read: ${(error as Error).message}`;
+    }
+  }
+
+  private async rememberBaseline(route: string): Promise<void> {
+    if (this.pulseBaseline.has(route)) {
+      return;
+    }
+    const records = await this.readRoute(route);
+    if (typeof records !== "string") {
+      this.pulseBaseline.set(route, records.length === 0 ? null : recordKey(records[records.length - 1]));
+    }
+  }
+
+  private async pulseFor(route: string): Promise<{ record: PulseRecord | null; note: string }> {
+    const baseline = this.pulseBaseline.get(route);
+    if (baseline === undefined) {
+      return { record: null, note: "Pulse was not read before the call, so this call's record cannot be told apart. Send again." };
     }
     for (let attempt = 0; attempt < 4; attempt++) {
       if (attempt > 0) {
         await delay(250);
       }
-      let outcome: RunResult;
-      try {
-        outcome = await runCli(["pulse", "--route", route, "--limit", "100"], { cwd: root, timeoutMs: 10_000 });
-      } catch (error) {
-        return { record: null, note: `Pulse could not be read: ${(error as Error).message}` };
+      const records = await this.readRoute(route);
+      if (typeof records === "string") {
+        return { record: null, note: records };
       }
-      if (outcome.code !== 0) {
-        return { record: null, note: `Pulse could not be read: ${outcome.stderr.trim() || "unknown error"}` };
+      const record = freshRecord(records, route, baseline);
+      if (records.length > 0) {
+        this.pulseBaseline.set(route, recordKey(records[records.length - 1]));
       }
-      try {
-        const record = pickRecord(parsePulse(outcome.stdout), route);
-        if (record) {
-          return { record, note: "" };
-        }
-      } catch (error) {
-        return { record: null, note: (error as Error).message };
+      if (record) {
+        return { record, note: "" };
       }
     }
     return {
       record: null,
-      note: "No Pulse record for this route yet. The app writes a record for each request it serves while it runs.",
+      note: "No new Pulse record for this route. Pulse is off unless vector.toml has [pulse] enabled = true, and it keeps only the requests its sample_every setting picks.",
     };
   }
 
@@ -515,7 +557,7 @@ export class StudioPanel {
       return;
     }
     const directory = this.savedDirectory();
-    const variables: Record<string, string> = {};
+    const variables: Record<string, unknown> = {};
     this.running = true;
     let confirmed = false;
     let stoppedAt: number | null = null;
@@ -553,7 +595,7 @@ export class StudioPanel {
           values[key] = filled.text;
           missing.push(...filled.missing);
         }
-        const body = fillTemplate(request.body, variables);
+        const body = fillBody(request.body, variables);
         missing.push(...body.missing);
         if (missing.length > 0) {
           fail(`No earlier step captured ${[...new Set(missing)].join(", ")}.`);
@@ -590,7 +632,7 @@ export class StudioPanel {
           status: answer.status,
           elapsedMs: answer.elapsed_ms,
           checks,
-          captured,
+          captured: Object.fromEntries(Object.entries(captured).map(([name, value]) => [name, displayValue(value)])),
           problem: ok ? "" : "A check failed. The steps after it did not run.",
         });
         if (!ok) {
@@ -643,6 +685,76 @@ export class StudioPanel {
       }
     } finally {
       this.running = false;
+    }
+  }
+
+  // ---- live streams --------------------------------------------------------
+
+  private async startLive(draft: SavedDraft): Promise<void> {
+    const root = this.state.projectRoot;
+    const app = this.state.app;
+    if (!root || !app) {
+      this.post({ type: "error", message: "No Vector2API project is open." });
+      return;
+    }
+    const operation = app.operations.find((item) => item.name === draft.operation);
+    if (!operation) {
+      this.post({ type: "error", message: `${draft.operation} is not an operation of this app.` });
+      return;
+    }
+    if (!operation.streams) {
+      this.post({ type: "error", message: `${draft.operation} is not a stream.` });
+      return;
+    }
+    if (this.live || this.running) {
+      this.post({ type: "error", message: "Stop the running stream or call first." });
+      return;
+    }
+    const config = vscode.workspace.getConfiguration("vector2api");
+    const url = config.get<string>("studio.url", "https://localhost:8443");
+    if (!isLocalUrl(url)) {
+      const choice = await vscode.window.showWarningMessage(`Open a live stream to ${url}? It is not this computer.`, { modal: true }, "Open");
+      if (choice !== "Open") {
+        this.post({ type: "notice", message: "Cancelled. Nothing was opened." });
+        return;
+      }
+    }
+    let token: string | undefined;
+    if (draft.identity) {
+      token = await this.context.secrets.get(`${TOKEN_PREFIX}${draft.identity}`);
+      if (token === undefined) {
+        this.post({ type: "error", message: `Store a token for ${draft.identity} first (command: Store a token for a Studio identity).` });
+        return;
+      }
+    }
+    let target: string;
+    try {
+      target = streamTarget(operation.path, operation.params.path, operation.params.query.map((item) => item.name), draft.values);
+    } catch (error) {
+      this.post({ type: "error", message: (error as Error).message });
+      return;
+    }
+    // The CA: the setting, or the dev certificate of the project for this computer.
+    const configured = config.get<string>("studio.caFile", "");
+    const ca = configured !== "" ? configured : isLocalUrl(url) ? path.join(root, ".vector", "cert.pem") : "";
+    if (ca !== "" && !fs.existsSync(ca)) {
+      this.post({ type: "error", message: `No certificate at ${ca}. Run vector dev once, or set vector2api.studio.caFile.` });
+      return;
+    }
+    const stream = new LiveStream(
+      (item, index) => this.post({ type: "streamItem", index, event: item.event, data: item.data }),
+      (reason, count) => {
+        this.live = undefined;
+        this.post({ type: "streamEnd", reason, count });
+      },
+    );
+    this.live = stream;
+    try {
+      stream.start({ url, target, token, ca: ca || undefined });
+      this.post({ type: "streamStarted", operation: operation.name });
+    } catch (error) {
+      this.live = undefined;
+      this.post({ type: "error", message: (error as Error).message });
     }
   }
 

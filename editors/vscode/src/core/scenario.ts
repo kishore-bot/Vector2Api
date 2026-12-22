@@ -192,17 +192,61 @@ function isCheck(value: unknown): value is Check {
 
 // ---- running a step --------------------------------------------------------
 
-// Replaces {{name}} with a captured value. A name that was never captured is reported, not guessed.
-export function fillTemplate(text: string, variables: Record<string, string>): { text: string; missing: string[] } {
+// A captured value as text: strings as they are, anything else as JSON.
+export function displayValue(value: unknown): string {
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+// Replaces {{name}} with a captured value in plain text. A name that was never captured is reported, not guessed.
+export function fillTemplate(text: string, variables: Record<string, unknown>): { text: string; missing: string[] } {
   const missing: string[] = [];
   const filled = text.replace(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g, (_match, name: string) => {
     if (!(name in variables)) {
       missing.push(name);
       return "";
     }
-    return variables[name];
+    return displayValue(variables[name]);
   });
   return { text: filled, missing: [...new Set(missing)] };
+}
+
+// Fills a JSON body. A string that is only {{name}} takes the captured value as it is, so a number
+// stays a number. Other placeholders are text. Quotes in a captured value cannot break the JSON.
+// A body that is not JSON is filled as text.
+export function fillBody(body: string, variables: Record<string, unknown>): { text: string; missing: string[] } {
+  if (body.trim() === "") {
+    return { text: body, missing: [] };
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(body);
+  } catch {
+    return fillTemplate(body, variables);
+  }
+  const missing: string[] = [];
+  const walk = (node: unknown): unknown => {
+    if (typeof node === "string") {
+      const whole = /^\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}$/.exec(node);
+      if (whole) {
+        if (whole[1] in variables) {
+          return variables[whole[1]];
+        }
+        missing.push(whole[1]);
+        return node;
+      }
+      const filled = fillTemplate(node, variables);
+      missing.push(...filled.missing);
+      return filled.text;
+    }
+    if (Array.isArray(node)) {
+      return node.map(walk);
+    }
+    if (typeof node === "object" && node !== null) {
+      return Object.fromEntries(Object.entries(node).map(([key, item]) => [key, walk(item)]));
+    }
+    return node;
+  };
+  return { text: JSON.stringify(walk(value)), missing: [...new Set(missing)] };
 }
 
 export function readPath(value: unknown, path: string): { found: boolean; value: unknown } {
@@ -219,12 +263,13 @@ export function readPath(value: unknown, path: string): { found: boolean; value:
   return { found: current !== undefined, value: current };
 }
 
-export function captureVariables(body: unknown, capture: Record<string, string>): Record<string, string> {
-  const variables: Record<string, string> = {};
+// The values a step keeps for later steps: the raw JSON value at each path, when it exists.
+export function captureVariables(body: unknown, capture: Record<string, string>): Record<string, unknown> {
+  const variables: Record<string, unknown> = {};
   for (const [name, path] of Object.entries(capture)) {
     const found = readPath(body, path);
     if (found.found) {
-      variables[name] = typeof found.value === "string" ? found.value : JSON.stringify(found.value);
+      variables[name] = found.value;
     }
   }
   return variables;
