@@ -28,6 +28,7 @@ use tokio::time::{MissedTickBehavior, Sleep, interval, sleep, timeout};
 use tokio_rustls::{TlsAcceptor, server::TlsStream};
 use v2_core::Service;
 
+use crate::grpc::GrpcPlan;
 use crate::h1_head::{read_head, rejection_bytes};
 use crate::session::{SessionRoute, Sessions};
 use crate::tcp_request::{TcpBody, TcpRequests};
@@ -49,6 +50,13 @@ pub struct TcpServer {
     state: Arc<State>,
 }
 
+/// The protocols permitted on an optional TLS TCP listener.
+pub struct TcpOptions {
+    pub http: bool,
+    pub websocket_origins: Option<Vec<String>>,
+    pub grpc: Option<GrpcPlan>,
+}
+
 impl TcpServer {
     /// Bind the TLS listener before accepting requests or upgrades.
     pub async fn serve(
@@ -57,23 +65,24 @@ impl TcpServer {
         limits: Limits,
         service: Arc<dyn Service>,
         sessions: Arc<Sessions>,
-        origins: Option<Vec<String>>,
-        tcp: bool,
+        options: TcpOptions,
     ) -> io::Result<Self> {
         let listener = TcpListener::bind(addr).await?;
         let mut alpn = Vec::with_capacity(2);
-        if tcp {
+        if options.http {
             alpn.push(b"h2".to_vec());
         }
         alpn.push(b"http/1.1".to_vec());
         let tls = TlsAcceptor::from(Arc::new(tls.into_rustls(alpn)?));
-        let requests = tcp.then(|| TcpRequests::new(service.clone(), limits.clone(), addr.port()));
+        let requests = options.http.then(|| {
+            TcpRequests::new(service.clone(), limits.clone(), addr.port()).with_grpc(options.grpc)
+        });
         let state = Arc::new(State {
             tls,
             limits,
             service,
             sessions,
-            origins,
+            origins: options.websocket_origins,
             requests,
             refused: AtomicU64::new(0),
         });

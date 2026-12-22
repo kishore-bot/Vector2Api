@@ -86,7 +86,7 @@ def main(argv: list[str] | None = None) -> int:
     check_parser = subparsers.add_parser("check", help="Find mistakes without starting the app")
     docs_parser = subparsers.add_parser("docs", help="Write docs/api.md from the code")
     export_parser = subparsers.add_parser("export", help="Export the API without starting the app")
-    export_parser.add_argument("format", choices=("openapi", "postman", "bruno"))
+    export_parser.add_argument("format", choices=("openapi", "postman", "bruno", "proto"))
     export_parser.add_argument("target", nargs="?", default="app.py")
     export_parser.add_argument("--output", type=Path, metavar="PATH")
     for name_parser in (check_parser, docs_parser):
@@ -202,7 +202,7 @@ def _docs(args: argparse.Namespace) -> int:
 def _export(args: argparse.Namespace) -> int:
     from vector2.cli.export import write_export
 
-    names = {"openapi": "openapi.json", "postman": "postman.json", "bruno": "bruno"}
+    names = {"openapi": "openapi.json", "postman": "postman.json", "bruno": "bruno", "proto": "vector.proto"}
     destination = args.output if args.output is not None else folder_of(args.target) / "docs" / names[args.format]
     files = write_export(load_app(args.target), args.format, destination)
     print(f"Exported {len(files)} files to {destination}.")

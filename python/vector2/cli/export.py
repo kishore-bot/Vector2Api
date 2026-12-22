@@ -23,6 +23,10 @@ def write_export(app, kind: str, destination: Path) -> list[Path]:
         from vector2.api.collections import postman
 
         files = {destination: json_bytes(postman(app))}
+    elif kind == "proto":
+        from vector2.api.grpc import grpc_contracts
+
+        files = {destination: grpc_contracts(app).proto.encode("utf-8")}
     else:
         from vector2.api.openapi import openapi
 

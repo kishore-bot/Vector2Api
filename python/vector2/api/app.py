@@ -246,10 +246,17 @@ class App:
             )
             place = (seat.fd, seat.index, seat.count) if seat else None
             network = self._config.server
+            protocols = None
+            if network.grpc:
+                from vector2.api.grpc import grpc_contracts
+
+                contract = grpc_contracts(self)
+                protocols = (contract.descriptor, contract.methods)
             port, webtransport_port = native.start(
                 loop, _address(host, port), cert, key, place,
                 websocket_origins=network.websocket_origins, webtransport_port=network.webtransport_port,
                 http_tcp=network.http_tcp,
+                grpc=protocols,
             )
             cache_stats = None
             if pulse is not None and (self._graph.cache is not None or self._graph._db_query_cache() is not None):

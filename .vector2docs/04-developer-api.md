@@ -142,6 +142,32 @@ curl --http2 --cacert dev-cert.pem https://localhost:8443/health
 curl --http1.1 --cacert dev-cert.pem https://localhost:8443/health
 ```
 
+## gRPC (P40)
+
+Install the `grpc` extra and enable gRPC on the TLS HTTP/2 listener.
+The same queries and commands become unary methods. A `@stream`
+operation becomes a server-streaming method.
+
+```toml
+[server]
+http_tcp = true
+grpc = true
+```
+
+```sh
+vector export proto app.py
+grpcurl -cacert dev-cert.pem -import-path docs -proto vector.proto \
+  -H "authorization: Bearer ${VECTOR_TOKEN}" -d '{"path_number":"7"}' \
+  localhost:8443 vector2.Inventory/Read
+```
+
+RPC fields use `path_` and `query_` prefixes, `body` for the command
+body, and `value` for results. The protobuf file describes list and
+explicit-null wrappers. A missing field uses the operation's normal
+validation and default behavior. The HTTP/2 service uses the existing
+bearer permission and tenant checks, and `grpc-timeout` can shorten
+the operation deadline. Reflection is disabled in every flavor.
+
 ## Background jobs (P35)
 
 ```python

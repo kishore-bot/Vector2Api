@@ -13,6 +13,7 @@ use http::StatusCode;
 use pyo3::exceptions::{PyKeyboardInterrupt, PyRuntimeError, PySystemExit, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
+use pyo3::pybacked::PyBackedBytes;
 use pyo3::types::{PyDict, PyTuple};
 use rustix::process::{Signal, set_parent_process_death_signal};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -24,7 +25,8 @@ use v2_core::{
     Response, Route, StaticTokens, TenantLimits, Tenants, Value, valid_permission,
 };
 use v2_transport::{
-    Http3, Limits, Listen, Running, Seat, Sessions, Stats, TcpServer, Tls, Transport, WebTransport,
+    GrpcMethodSpec, GrpcPlan, Http3, Limits, Listen, Running, Seat, Sessions, Stats, TcpOptions,
+    TcpServer, Tls, Transport, WebTransport,
 };
 
 use crate::database::Database;
@@ -96,6 +98,35 @@ impl ParameterSpec<'_> {
             let default = None;
             (param, Argument { builder, default })
         })
+    }
+}
+
+#[derive(FromPyObject)]
+struct GrpcOperationSpec {
+    rpc: String,
+    request_name: String,
+    response_name: String,
+    http_method: String,
+    http_path: String,
+    path_names: Vec<String>,
+    query_names: Vec<String>,
+    has_body: bool,
+    streaming: bool,
+}
+
+impl From<GrpcOperationSpec> for GrpcMethodSpec {
+    fn from(spec: GrpcOperationSpec) -> Self {
+        Self {
+            rpc: spec.rpc,
+            request_name: spec.request_name,
+            response_name: spec.response_name,
+            http_method: spec.http_method,
+            http_path: spec.http_path,
+            path_names: spec.path_names,
+            query_names: spec.query_names,
+            has_body: spec.has_body,
+            streaming: spec.streaming,
+        }
     }
 }
 
@@ -427,7 +458,7 @@ impl Server {
     }
 
     /// Opens the port and returns its number. `event_loop` runs the handlers.
-    #[pyo3(signature = (event_loop, addr, cert, key, seat, *, websocket_origins=None, webtransport_port=None, http_tcp=false))]
+    #[pyo3(signature = (event_loop, addr, cert, key, seat, *, websocket_origins=None, webtransport_port=None, http_tcp=false, grpc=None))]
     #[allow(clippy::too_many_arguments)] // Python bridge.
     fn start(
         &self,
@@ -440,8 +471,21 @@ impl Server {
         websocket_origins: Option<Vec<String>>,
         webtransport_port: Option<u16>,
         http_tcp: bool,
+        grpc: Option<(PyBackedBytes, Vec<GrpcOperationSpec>)>,
     ) -> PyResult<(u16, Option<u16>)> {
         self.check_owner()?;
+        if grpc.is_some() && !http_tcp {
+            return Err(PyValueError::new_err("gRPC needs HTTP/2 over TCP"));
+        }
+        let grpc = grpc
+            .map(|(descriptor, methods)| {
+                GrpcPlan::new(
+                    &descriptor,
+                    methods.into_iter().map(GrpcMethodSpec::from).collect(),
+                )
+                .map_err(|error| PyValueError::new_err(error.to_string()))
+            })
+            .transpose()?;
         if seat.is_some()
             && (websocket_origins.is_some() || webtransport_port.is_some() || http_tcp)
         {
@@ -497,6 +541,7 @@ impl Server {
                         websocket_origins,
                         webtransport_port,
                         http_tcp,
+                        grpc,
                     },
                 )
             })?;
@@ -1083,6 +1128,7 @@ struct Upgrades {
     websocket_origins: Option<Vec<String>>,
     webtransport_port: Option<u16>,
     http_tcp: bool,
+    grpc: Option<GrpcPlan>,
 }
 
 type NetStarted = mpsc::Sender<std::io::Result<(u16, Option<u16>, StatsReader)>>;
@@ -1128,8 +1174,11 @@ fn net_thread(
                     limits.clone(),
                     app.clone(),
                     sessions.clone(),
-                    upgrades.websocket_origins,
-                    upgrades.http_tcp,
+                    TcpOptions {
+                        http: upgrades.http_tcp,
+                        websocket_origins: upgrades.websocket_origins,
+                        grpc: upgrades.grpc,
+                    },
                 )
                 .await
                 {

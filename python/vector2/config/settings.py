@@ -85,8 +85,11 @@ class ServerSettings:
     websocket_origins: Annotated[list[str], MaxLen(32)] | None = None
     webtransport_port: Annotated[int, Range(0, 65535)] | None = None
     http_tcp: bool = False
+    grpc: bool = False
 
     def __post_init__(self):
+        if self.grpc and not self.http_tcp:
+            raise StartupError("Set [server].http_tcp to true to enable gRPC.")
         if self.websocket_origins is None:
             return
         from urllib.parse import urlsplit

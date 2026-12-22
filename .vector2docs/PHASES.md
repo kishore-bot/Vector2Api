@@ -5,7 +5,7 @@ Follow the row order. P41 comes before P40 because gRPC uses HTTP/2.
 P49 and P50 come before P44. P51 through P53 come after P48.
 Commands marked *(planned)* do not exist yet and may change when the phase is designed. All commands run in WSL Arch Linux.
 
-**Next action:** P40, gRPC over HTTP/2.
+**Next action:** P42, GraphQL.
 
 ## Stage 0: Reset
 
@@ -97,7 +97,7 @@ Commands marked *(planned)* do not exist yet and may change when the phase is de
 | P38 | DONE | WebTransport, WebSocket, SSE and worker-local tenant rooms | [Record](records/P38.md), independent clients, 10,000 ordered items, 11 mutations |
 | P39 | DONE | OpenAPI, Postman and Bruno export | [Record](records/P39.md), offline validation, both collection CLIs and 11 mutations |
 | P41 | DONE | HTTP/2 and HTTP/1.1 | [Record](records/P41.md), curl passes 20/20 on each HTTP version, 10 planted faults |
-| P40 | PENDING | gRPC | `grpcurl` call *(planned)* |
+| P40 | DONE | gRPC over TLS HTTP/2 | [Record](records/P40.md), grpcurl and SDK, deadline and cancellation, 14 mutations |
 | P42 | PENDING | GraphQL | Query test *(planned)* |
 | P43 | PENDING | C, C++ and Rust SDK for native extensions | Sample extension builds and loads *(planned)* |
 | P49 | PENDING | AI package 1: LangGraph and other agent libraries in handlers, streamed answers, cancel when the client leaves, operations of the app as MCP tools | A LangGraph agent streams through `@stream`. An MCP client lists and calls an operation *(planned)* |

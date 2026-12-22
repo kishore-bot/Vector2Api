@@ -12,6 +12,9 @@ dependencies = []
 [project.scripts]
 vector = "vector2.cli.main:main"
 
+[project.optional-dependencies]
+grpc = ["protobuf==7.37.1"]
+
 [dependency-groups]
 dev = [
     "maturin==1.16.0",

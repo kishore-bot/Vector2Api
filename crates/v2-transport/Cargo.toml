@@ -18,6 +18,8 @@ tracing = { version = "0.1", features = ["max_level_info"] }
 http = "1"
 libc = "0.2"
 base64 = "0.22"
+prost-reflect = "=0.16.5"
+serde_json = "1"
 log = { version = "0.4", features = ["max_level_info"] }
 quinn = { version = "=0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 # Only for a type that quinn does not export.

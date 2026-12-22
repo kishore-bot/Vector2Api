@@ -6,7 +6,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::{Pin, pin};
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicU64, AtomicUsize};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -21,6 +21,7 @@ use v2_core::limits::Permit;
 use v2_core::pulse::{Outcome, Pulse, Request as PulseRequest, Span, SpanKind};
 use v2_core::{BodyRule, Error, Head, Parts, Reply, Response as AppResponse, Service};
 
+use crate::grpc::{self, GrpcMethod, GrpcPlan, GrpcStatus};
 use crate::session::{Seat, Sessions};
 use crate::{Limits, Stats};
 
@@ -41,6 +42,7 @@ pub(crate) struct TcpRequests {
     counters: Arc<Counters>,
     events: Arc<OnceLock<Arc<Sessions>>>,
     authenticated: Arc<Sessions>,
+    grpc: Option<Arc<GrpcPlan>>,
 }
 
 impl TcpRequests {
@@ -58,7 +60,13 @@ impl TcpRequests {
                 (inflight / 4).max(1),
                 (inflight / 8).max(1),
             )),
+            grpc: None,
         }
+    }
+
+    pub(crate) fn with_grpc(mut self, grpc: Option<GrpcPlan>) -> Self {
+        self.grpc = grpc.map(Arc::new);
+        self
     }
 
     pub(crate) fn stats(&self) -> Stats {
@@ -78,6 +86,12 @@ impl TcpRequests {
     }
 
     pub(crate) async fn respond(&self, req: Request<Incoming>) -> Response<TcpBody> {
+        if req.version() == Version::HTTP_2
+            && let Some(plan) = &self.grpc
+            && grpc::is_grpc(req.headers())
+        {
+            return self.respond_grpc(req, plan).await;
+        }
         let deadline = Instant::now() + self.limits.request_deadline;
         let (head, mut incoming) = req.into_parts();
         let mut finish = Finish::new(
@@ -104,6 +118,101 @@ impl TcpRequests {
         self.response(response, finish, head.method == Method::HEAD, close)
     }
 
+    async fn respond_grpc(&self, request: Request<Incoming>, plan: &GrpcPlan) -> Response<TcpBody> {
+        let entered_at = Instant::now();
+        let mut finish = Finish::new(
+            self.counters.clone(),
+            self.service.pulse().map(Pulse::start),
+        );
+        let mut deadline = entered_at + self.limits.request_deadline;
+        let max = self.limits.max_body_bytes;
+        let output = async {
+            if !finish.enter(self.limits.max_inflight) {
+                finish.shed = true;
+                return Err(GrpcStatus::ResourceExhausted);
+            }
+            grpc::validate_request(&request)?;
+            if let Some(sent) = grpc::request_timeout(request.headers())? {
+                deadline = entered_at + sent.min(self.limits.request_deadline);
+            }
+            let (mut head, mut input) = request.into_parts();
+            if !header_size_fits(&head, self.limits.max_header_bytes) {
+                return Err(GrpcStatus::ResourceExhausted);
+            }
+            let method = plan
+                .method(head.uri.path())
+                .ok_or(GrpcStatus::Unimplemented)?;
+            if Instant::now() >= deadline {
+                return Err(GrpcStatus::DeadlineExceeded);
+            }
+            let message = timeout_at(deadline, grpc::read_message(&mut input, max))
+                .await
+                .map_err(|_| GrpcStatus::DeadlineExceeded)??;
+            let input = method.decode(message, max)?;
+            head.method = input.method;
+            head.uri = input.uri;
+            head.headers.remove(CONTENT_LENGTH);
+            head.headers.remove(TRANSFER_ENCODING);
+            head.headers
+                .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+            head.headers.insert(
+                http::header::ACCEPT,
+                HeaderValue::from_static("application/x-ndjson"),
+            );
+            if !header_size_fits(&head, self.limits.max_header_bytes) {
+                return Err(GrpcStatus::ResourceExhausted);
+            }
+            let call = self
+                .admit(&head, &mut finish)
+                .map_err(|error| GrpcStatus::from_http(error.status))?;
+            if call.body == BodyRule::Forbidden && !input.body.is_empty() {
+                return Err(GrpcStatus::InvalidArgument);
+            }
+            let response = self.execute(call, input.body, deadline, &mut finish).await;
+            if !response.status.is_success() {
+                return Err(GrpcStatus::from_http(response.status));
+            }
+            if let Some(parts) = response.parts {
+                if !method.streaming() {
+                    return Err(GrpcStatus::Internal);
+                }
+                Ok((
+                    Bytes::new(),
+                    Some(GrpcStream::new(method.clone(), parts, deadline)),
+                ))
+            } else {
+                Ok((method.encode(&response.body, max)?, None))
+            }
+        }
+        .await;
+        let (first, stream, status) = match output {
+            Ok((first, stream)) => (first, stream, GrpcStatus::Ok),
+            Err(status) => (Bytes::new(), None, status),
+        };
+        finish.status = Some(StatusCode::OK);
+        if let Some(record) = &mut finish.record {
+            record.response_status(StatusCode::OK.as_u16());
+            finish.writing = Some(record.trace().span(SpanKind::Response, None));
+        }
+        let mut reply = Response::new(TcpBody {
+            first,
+            stream: None,
+            rpc: Some(Box::new(GrpcBody {
+                stream,
+                pending: Bytes::new(),
+                status,
+                expires: Box::pin(sleep_until(deadline)),
+                max,
+            })),
+            finish: Some(finish),
+        });
+        reply
+            .headers_mut()
+            .insert(CONTENT_TYPE, HeaderValue::from_static("application/grpc"));
+        reply.headers_mut().insert(ALT_SVC, self.alt_svc.clone());
+        reply
+    }
+
     async fn dispatch(
         &self,
         head: &http::request::Parts,
@@ -112,59 +221,15 @@ impl TcpRequests {
         deadline: Instant,
         finish: &mut Finish,
     ) -> AppResponse {
-        let view = Head {
-            method: &head.method,
-            path: head.uri.path(),
-            query: head.uri.query().unwrap_or(""),
-            headers: &head.headers,
+        let call = match self.admit(head, finish) {
+            Ok(call) => call,
+            Err(refusal) => return refusal,
         };
-        let trace = finish.record.as_ref().map(|record| record.trace().clone());
-        let admitted = catch_unwind(AssertUnwindSafe(|| match &trace {
-            None => self.service.admit(&view),
-            Some(trace) => {
-                let span = trace.span(SpanKind::Admission, None);
-                self.service.admit_traced(&view, trace, span.id())
-            }
-        }));
-        let mut call = match admitted {
-            Err(_) => return Error::Internal.into(),
-            Ok(Err(refusal)) => {
-                finish.refused(refusal.status);
-                return refusal;
-            }
-            Ok(Ok(call)) => call,
-        };
-        finish.permits = std::mem::take(&mut call.permits);
-        let max = self.limits.max_inflight;
-        let memory = self.counters.memory_bytes.load(Relaxed);
-        if !call.essential
-            && (self.counters.in_flight.load(Relaxed) > max - max / 16
-                || self.limits.max_memory.is_some_and(|limit| memory > limit))
-        {
-            finish.shed = true;
-            return Error::Busy.into();
-        }
-        if call.events {
-            let sessions = self.events.get_or_init(Arc::default);
-            match sessions.enter(&call) {
-                Ok(seat) => finish.session = Some(seat),
-                Err(refusal) => {
-                    finish.refused(refusal.status);
-                    return refusal;
-                }
-            }
-        }
-        if call.caller.is_some() || call.identity.is_some() {
-            match self.authenticated.enter(&call) {
-                Ok(seat) => finish.authenticated = Some(seat),
-                Err(refusal) => {
-                    finish.refused(refusal.status);
-                    return refusal;
-                }
-            }
-        }
         let result = {
-            let _span = trace.as_ref().map(|trace| trace.span(SpanKind::Body, None));
+            let _span = call
+                .trace
+                .as_ref()
+                .map(|trace| trace.span(SpanKind::Body, None));
             timeout_at(
                 deadline,
                 read_body(incoming, call.body, declared, self.limits.max_body_bytes),
@@ -183,7 +248,77 @@ impl TcpRequests {
             Ok(Err(ReadError::Refuse(error))) => return error.into(),
             Ok(Ok(body)) => body,
         };
-        finish.endpoint = trace
+        self.execute(call, body, deadline, finish).await
+    }
+
+    fn admit(
+        &self,
+        head: &http::request::Parts,
+        finish: &mut Finish,
+    ) -> Result<v2_core::Call, AppResponse> {
+        let view = Head {
+            method: &head.method,
+            path: head.uri.path(),
+            query: head.uri.query().unwrap_or(""),
+            headers: &head.headers,
+        };
+        let trace = finish.record.as_ref().map(|record| record.trace().clone());
+        let admitted = catch_unwind(AssertUnwindSafe(|| match &trace {
+            None => self.service.admit(&view),
+            Some(trace) => {
+                let span = trace.span(SpanKind::Admission, None);
+                self.service.admit_traced(&view, trace, span.id())
+            }
+        }));
+        let mut call = match admitted {
+            Err(_) => return Err(Error::Internal.into()),
+            Ok(Err(refusal)) => {
+                finish.refused(refusal.status);
+                return Err(refusal);
+            }
+            Ok(Ok(call)) => call,
+        };
+        finish.permits = std::mem::take(&mut call.permits);
+        let max = self.limits.max_inflight;
+        let memory = self.counters.memory_bytes.load(Relaxed);
+        if !call.essential
+            && (self.counters.in_flight.load(Relaxed) > max - max / 16
+                || self.limits.max_memory.is_some_and(|limit| memory > limit))
+        {
+            finish.shed = true;
+            return Err(Error::Busy.into());
+        }
+        if call.events {
+            let sessions = self.events.get_or_init(Arc::default);
+            match sessions.enter(&call) {
+                Ok(seat) => finish.session = Some(seat),
+                Err(refusal) => {
+                    finish.refused(refusal.status);
+                    return Err(refusal);
+                }
+            }
+        }
+        if call.caller.is_some() || call.identity.is_some() {
+            match self.authenticated.enter(&call) {
+                Ok(seat) => finish.authenticated = Some(seat),
+                Err(refusal) => {
+                    finish.refused(refusal.status);
+                    return Err(refusal);
+                }
+            }
+        }
+        Ok(call)
+    }
+
+    async fn execute(
+        &self,
+        mut call: v2_core::Call,
+        body: Bytes,
+        deadline: Instant,
+        finish: &mut Finish,
+    ) -> AppResponse {
+        finish.endpoint = call
+            .trace
             .as_ref()
             .map(|trace| trace.span(SpanKind::Endpoint, None));
         call.endpoint = finish.endpoint.as_ref().and_then(Span::id);
@@ -254,6 +389,7 @@ impl TcpRequests {
             first: body,
             stream,
             finish: Some(finish),
+            rpc: None,
         });
         *response.status_mut() = status;
         for (name, value) in headers {
@@ -376,6 +512,7 @@ pub(crate) struct TcpBody {
     first: Bytes,
     stream: Option<Stream>,
     finish: Option<Finish>,
+    rpc: Option<Box<GrpcBody>>,
 }
 
 impl TcpBody {
@@ -385,6 +522,7 @@ impl TcpBody {
             first,
             stream: None,
             finish: None,
+            rpc: None,
         }
     }
 }
@@ -415,6 +553,24 @@ impl Body for TcpBody {
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, BodyFailure>>> {
         let this = self.get_mut();
+        if let Some(body) = this.rpc.as_mut() {
+            let next = body.poll(cx, &mut this.first);
+            if matches!(&next, Poll::Ready(Some(Ok(frame))) if frame.is_trailers()) {
+                let outcome = match body.status {
+                    GrpcStatus::Ok => Outcome::Completed,
+                    GrpcStatus::DeadlineExceeded => Outcome::Deadline,
+                    GrpcStatus::ResourceExhausted => Outcome::Overload,
+                    GrpcStatus::Cancelled => Outcome::Cancelled,
+                    _ => Outcome::Error,
+                };
+                this.rpc = None;
+                if let Some(finish) = &mut this.finish {
+                    finish.result = Some(outcome);
+                    finish.handled();
+                }
+            }
+            return next;
+        }
         if !this.first.is_empty() {
             let first = std::mem::take(&mut this.first);
             if this.stream.is_none()
@@ -450,15 +606,113 @@ impl Body for TcpBody {
     }
 
     fn is_end_stream(&self) -> bool {
-        self.first.is_empty() && self.stream.is_none()
+        self.first.is_empty() && self.stream.is_none() && self.rpc.is_none()
     }
 
     fn size_hint(&self) -> SizeHint {
-        if self.stream.is_some() {
+        if self.stream.is_some() || self.rpc.is_some() {
             SizeHint::default()
         } else {
             SizeHint::with_exact(self.first.len() as u64)
         }
+    }
+}
+
+struct GrpcBody {
+    stream: Option<GrpcStream>,
+    pending: Bytes,
+    status: GrpcStatus,
+    expires: Pin<Box<Sleep>>,
+    max: usize,
+}
+
+impl GrpcBody {
+    fn poll(
+        &mut self,
+        cx: &mut Context<'_>,
+        first: &mut Bytes,
+    ) -> Poll<Option<Result<Frame<Bytes>, BodyFailure>>> {
+        if self.status == GrpcStatus::Ok && self.expires.as_mut().poll(cx).is_ready() {
+            self.status = GrpcStatus::DeadlineExceeded;
+        }
+        if self.status == GrpcStatus::Ok && !first.is_empty() {
+            return Poll::Ready(Some(Ok(Frame::data(std::mem::take(first)))));
+        }
+        if self.status == GrpcStatus::Ok
+            && let Some(stream) = self.stream.as_mut()
+        {
+            if self.pending.is_empty() {
+                match catch_unwind(AssertUnwindSafe(|| stream.poll(cx))) {
+                    Ok(Poll::Pending) => return Poll::Pending,
+                    Ok(Poll::Ready(Some(Ok(bytes)))) => self.pending = bytes,
+                    Ok(Poll::Ready(None)) => {}
+                    Ok(Poll::Ready(Some(Err(_)))) | Err(_) => self.status = GrpcStatus::Internal,
+                }
+            }
+            if !self.pending.is_empty() {
+                if let Some(end) = self.pending.iter().position(|&byte| byte == b'\n') {
+                    let line = self.pending.split_to(end + 1);
+                    match stream.method.encode(&line[..end], self.max) {
+                        Ok(bytes) => return Poll::Ready(Some(Ok(Frame::data(bytes)))),
+                        Err(status) => self.status = status,
+                    }
+                } else {
+                    self.status = GrpcStatus::Internal;
+                }
+            }
+        }
+        self.stream = None;
+        self.pending.clear();
+        first.clear();
+        Poll::Ready(Some(Ok(Frame::trailers(self.status.metadata()))))
+    }
+}
+
+struct GrpcStream {
+    method: GrpcMethod,
+    source: Arc<Mutex<Option<Parts>>>,
+    expiry: tokio::task::JoinHandle<()>,
+}
+
+impl GrpcStream {
+    fn new(method: GrpcMethod, source: Parts, deadline: Instant) -> Self {
+        let source = Arc::new(Mutex::new(Some(source)));
+        let timer_source = source.clone();
+        // Flow-control backpressure can stop Hyper from polling the body.
+        // Keep the operation deadline independent of the peer's credit.
+        let expiry = tokio::spawn(async move {
+            sleep_until(deadline).await;
+            timer_source
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take();
+        });
+        Self {
+            method,
+            source,
+            expiry,
+        }
+    }
+
+    fn poll(&self, cx: &mut Context<'_>) -> Poll<Option<Result<Bytes, v2_core::Broken>>> {
+        let mut source = self
+            .source
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match source.as_mut() {
+            Some(source) => pin!(source.next()).poll(cx),
+            None => Poll::Ready(None),
+        }
+    }
+}
+
+impl Drop for GrpcStream {
+    fn drop(&mut self) {
+        self.expiry.abort();
+        self.source
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
     }
 }
 
