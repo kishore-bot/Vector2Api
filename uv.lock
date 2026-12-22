@@ -729,6 +729,18 @@ wheels = [
 ]
 
 [[package]]
+name = "opentelemetry-proto"
+version = "1.46.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "protobuf" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/ac/b1/35cee3bff8946309e55c4833ca71783e8fb0bfe51806434befa72e486a41/opentelemetry_proto-1.46.2.tar.gz", hash = "sha256:2e9a64b5c4ede462fd40fb652df83056ed2dd5b1f0635bc9558bb7363a39a3e9", size = 46498, upload-time = "2026-12-17T10:11:27.662Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/35/f2/07656f29a3b5a5b2377dc7bf2782c8b234313610473055897fac0b57571a/opentelemetry_proto-1.46.2-py3-none-any.whl", hash = "sha256:541730434c7e286b36add8f6cb9ec999e5ba9d005486e2542d5abe6cab540872", size = 72492, upload-time = "2026-12-17T10:11:12.074Z" },
+]
+
+[[package]]
 name = "ormsgpack"
 version = "1.13.1"
 source = { registry = "https://pypi.org/simple" }
@@ -1188,6 +1200,9 @@ mongodb = [
 mysql = [
     { name = "pymysql" },
 ]
+otel = [
+    { name = "opentelemetry-proto" },
+]
 s3 = [
     { name = "boto3" },
 ]
@@ -1211,13 +1226,14 @@ requires-dist = [
     { name = "langchain", marker = "extra == 'agents'", specifier = "==1.7.1" },
     { name = "langgraph", marker = "extra == 'agents'", specifier = "==1.3.5" },
     { name = "meteorjson", marker = "extra == 'agents'", specifier = "==3.13.0" },
+    { name = "opentelemetry-proto", marker = "extra == 'otel'", specifier = "==1.46.2" },
     { name = "protobuf", marker = "extra == 'grpc'", specifier = "==7.37.1" },
     { name = "pymongo", marker = "extra == 'mongodb'", specifier = ">=4.9,<5" },
     { name = "pymysql", marker = "extra == 'mysql'", specifier = ">=1.1.1,<2" },
     { name = "redis", marker = "extra == 'brokers-redis'", specifier = ">=5" },
     { name = "typing-extensions", marker = "extra == 'agents'", specifier = "==4.16.0" },
 ]
-provides-extras = ["grpc", "graphql", "mysql", "mongodb", "brokers-redis", "s3", "gcs", "azure", "agents"]
+provides-extras = ["grpc", "graphql", "otel", "mysql", "mongodb", "brokers-redis", "s3", "gcs", "azure", "agents"]
 
 [package.metadata.requires-dev]
 dev = [

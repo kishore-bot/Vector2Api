@@ -1,10 +1,15 @@
-"""OpenTelemetry export of Pulse traces and metrics over OTLP/HTTP with JSON bodies.
+"""OpenTelemetry export of Pulse traces and metrics over OTLP/HTTP.
 
-Spec: OpenTelemetry Protocol (OTLP), HTTP transport with JSON encoding
-(POST `/v1/traces` and `/v1/metrics`, `application/json`). Field names follow the
-OTLP JSON mapping: camelCase, IDs as lowercase hex, 64-bit times as strings.
-The exact OTLP version was NOT verified in the session that wrote this code.
-Protobuf encoding is not implemented.
+Spec: OpenTelemetry Protocol (OTLP), HTTP transport (POST `/v1/traces` and
+`/v1/metrics`). Two encodings, chosen with `Exporter(encoding=...)`:
+
+- `json` (default): `application/json`. Field names follow the OTLP JSON mapping:
+  camelCase, IDs as lowercase hex, 64-bit times as strings.
+- `protobuf`: `application/x-protobuf`, the binary messages of `opentelemetry-proto`.
+  The body is built as the JSON mapping first, then the hex IDs become bytes and
+  the dict is parsed into the generated message. It needs the `otel` extra.
+
+The OTLP version is opentelemetry-proto 1.46.2, pinned in pyproject.toml.
 
 Pulse records have no wall-clock start. Span times are anchored to the export
 time minus the record duration, so they are approximate.
@@ -14,6 +19,7 @@ is counted as dropped. A slow or failing collector only costs the batch in fligh
 """
 
 import asyncio
+import base64
 import json
 import secrets
 import time
@@ -33,6 +39,47 @@ AGGREGATION_CUMULATIVE = 2
 _ERROR_OUTCOMES = frozenset({"error", "deadline"})
 _MASK64 = (1 << 64) - 1
 _MASK128 = (1 << 128) - 1
+ENCODINGS = ("json", "protobuf")
+_CONTENT_TYPES = {"json": "application/json", "protobuf": "application/x-protobuf"}
+_EXTRA = "Install the otel extra for protobuf export: pip install 'vector2api[otel]'"
+
+
+def _messages() -> tuple:
+    """The request classes of the OTLP protobuf package, or a StartupError when the extra is missing."""
+    try:
+        from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import ExportMetricsServiceRequest
+        from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
+    except ImportError as error:
+        raise StartupError(f"Protobuf OTLP export is not available. {_EXTRA}") from error
+    return ExportTraceServiceRequest, ExportMetricsServiceRequest
+
+
+def _binary_ids(body: dict) -> dict:
+    """The OTLP JSON mapping sends IDs as hex. The protobuf JSON parser wants bytes as URL-safe base64."""
+    for resource in body.get("resourceSpans", ()):
+        for scope in resource["scopeSpans"]:
+            for span in scope["spans"]:
+                for key in ("traceId", "spanId", "parentSpanId"):
+                    if key in span:
+                        span[key] = base64.urlsafe_b64encode(bytes.fromhex(span[key])).decode("ascii")
+    return body
+
+
+def otlp_protobuf(body: dict, signal: str) -> bytes:
+    """The binary message for an OTLP JSON body of `signal` ("traces" or "metrics")."""
+    from google.protobuf.json_format import ParseDict
+
+    trace_request, metric_request = _messages()
+    if signal == "traces":
+        message = trace_request()
+        body = _binary_ids(body)
+    else:
+        message = metric_request()
+    try:
+        ParseDict(body, message)
+    except Exception as error:  # the protobuf parser refused the shape of the body
+        raise ValueError(f"the OTLP body does not match the protobuf schema: {error}") from error
+    return message.SerializeToString()
 
 
 def _attribute(key: str, value: object) -> dict:
@@ -155,7 +202,8 @@ class Exporter:
 
     def __init__(self, endpoint: str, *, service: str, client: Client | None = None,
                  queue_size: int = 2048, batch_size: int = 256, interval: float = 5.0,
-                 timeout: float = 5.0, allow_private: bool = False, insecure: bool = False):
+                 timeout: float = 5.0, allow_private: bool = False, insecure: bool = False,
+                 encoding: str = "json"):
         parts = urlsplit(endpoint)
         if parts.scheme not in ("https", "http") or not parts.hostname or parts.query or parts.fragment \
                 or parts.username or parts.password:
@@ -168,6 +216,11 @@ class Exporter:
             raise StartupError("Set the queue to 1 to 65536 items, and the batch to at most the queue size.")
         if not 0.1 <= interval <= 300:
             raise StartupError("Set the export interval from 0.1 to 300 seconds.")
+        if encoding not in ENCODINGS:
+            raise StartupError(f"Set the OTLP encoding to one of {', '.join(ENCODINGS)}, not {encoding!r}.")
+        if encoding == "protobuf":
+            _messages()  # fails here, at startup, when the otel extra is missing
+        self._encoding = encoding
         base = endpoint.rstrip("/")
         self._traces_url = f"{base}/v1/traces"
         self._metrics_url = f"{base}/v1/metrics"
@@ -207,17 +260,23 @@ class Exporter:
         traces = [(record, context) for kind, record, context in batch if kind == "traces"]
         if traces:
             body = otlp_traces(traces, service=self._service, now_ns=time.time_ns())
-            sent += await self._send(self._traces_url, body, len(traces))
+            sent += await self._send(self._traces_url, body, len(traces), "traces")
         for kind, samples, _ in batch:
             if kind == "metrics":
                 body = otlp_metrics(samples, service=self._service, now_ns=time.time_ns())
-                sent += await self._send(self._metrics_url, body, len(samples))
+                sent += await self._send(self._metrics_url, body, len(samples), "metrics")
         return sent
 
-    async def _send(self, url: str, body: dict, count: int) -> int:
+    def _encode(self, body: dict, signal: str) -> bytes:
+        if self._encoding == "protobuf":
+            return otlp_protobuf(body, signal)
+        return json.dumps(body, separators=(",", ":"), allow_nan=False).encode("utf-8")
+
+    async def _send(self, url: str, body: dict, count: int, signal: str) -> int:
         try:
-            payload = json.dumps(body, separators=(",", ":"), allow_nan=False).encode("utf-8")
-            reply = await self._client.request("POST", url, headers={"content-type": "application/json"},
+            payload = self._encode(body, signal)
+            reply = await self._client.request("POST", url,
+                                               headers={"content-type": _CONTENT_TYPES[self._encoding]},
                                                body=payload)
         except (OutboundError, OSError, TimeoutError, ValueError):
             self._counts["failed"] += count

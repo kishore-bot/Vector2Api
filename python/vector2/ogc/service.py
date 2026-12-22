@@ -1,7 +1,8 @@
 """Tenant-scoped OGC API Features reads over exposed PostGIS tables.
 
 Spec versions: OGC API - Features - Part 1: Core 1.0 (landing page, conformance,
-collections, items, one item) and GeoJSON output (RFC 7946). Part 2 is not built.
+collections, items, one item) and GeoJSON output (RFC 7946, conformance class
+`conf/geojson`). Part 2 is not built.
 
 Only tables that an app lists in an `Exposure` are served (opt-in). Each read
 filters on the tenant of the verified caller, and the tenant never comes from
@@ -17,6 +18,7 @@ import json
 import re
 from dataclasses import dataclass
 from string.templatelib import Interpolation, Template
+from urllib.parse import urlencode
 
 from vector2.core.errors import Invalid, NotFound
 from vector2.data.model import quoted
@@ -25,7 +27,10 @@ from vector2.geo.sql import column_ref, in_bbox
 from vector2.geo.types import BBox
 from vector2.ogc.params import CRS84, DEFAULT_LIMIT, limit_of, offset_of
 
-CONFORMANCE = ("http://www.opengis.net/spec/ogcapi-features-1/1.0/conf/core",)
+CONFORMANCE = (
+    "http://www.opengis.net/spec/ogcapi-features-1/1.0/conf/core",
+    "http://www.opengis.net/spec/ogcapi-features-1/1.0/conf/geojson",
+)
 MAX_FEATURE_ID = 2**63 - 1
 _COLLECTION = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 _NAME = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
@@ -112,6 +117,16 @@ def _select(exposure: Exposure, tenant: str) -> list:
     ]
 
 
+def _count(exposure: Exposure, tenant: str, bbox: BBox | None) -> list:
+    parts: list = [
+        f"SELECT count(*) AS n FROM {quoted(exposure.table)} WHERE {quoted(exposure.tenant_column)} = ",
+        _Bound(tenant),
+    ]
+    if bbox is not None:
+        parts += [" AND ", in_bbox(_column(exposure), bbox)]
+    return parts
+
+
 def _column(exposure: Exposure) -> Template:
     return column_ref(exposure.table, exposure.geometry)
 
@@ -134,6 +149,12 @@ def _link(href: str, rel: str, kind: str = "application/geo+json", title: str | 
     if title:
         link["title"] = title
     return link
+
+
+def _href(path: str, keep: dict, **paging) -> str:
+    """`path` with the query values the caller sent (bbox, f) and the paging values, in that order."""
+    pairs = {**{key: value for key, value in keep.items() if value is not None}, **paging}
+    return f"{path}?{urlencode(pairs)}"
 
 
 class OgcService:
@@ -192,7 +213,8 @@ class OgcService:
         }
 
     async def items(self, db, tenant: str, collection: str, *, bbox: BBox | None = None,
-                    limit: int = DEFAULT_LIMIT, offset: int = 0) -> dict:
+                    limit: int = DEFAULT_LIMIT, offset: int = 0, keep: dict | None = None) -> dict:
+        """One page of features. `keep` holds the query values to repeat in the links (bbox, f)."""
         exposure = self.exposure(collection)
         _require_tenant(tenant)
         size, start = limit_of(limit), offset_of(offset)
@@ -203,20 +225,23 @@ class OgcService:
                   " OFFSET ", _Bound(start)]
         with unscoped():
             rows = await db.sql(_sql(*parts))
+            matched = await db.sql(_sql(*_count(exposure, tenant, bbox)))
         more = len(rows) > size
         features = [_feature(exposure, row) for row in rows[:size]]
         base = f"/ogc/collections/{exposure.collection}/items"
-        links = [_link(f"{base}?limit={size}&offset={start}", "self")]
+        keep = keep or {}
+        links = [_link(_href(base, keep, limit=size, offset=start), "self")]
         if more:
-            links.append(_link(f"{base}?limit={size}&offset={start + size}", "next"))
+            links.append(_link(_href(base, keep, limit=size, offset=start + size), "next"))
         return {
             "type": "FeatureCollection",
             "features": features,
+            "numberMatched": int(matched[0]["n"]) if matched else len(features),
             "numberReturned": len(features),
             "links": links,
         }
 
-    async def item(self, db, tenant: str, collection: str, feature_id: str) -> dict:
+    async def item(self, db, tenant: str, collection: str, feature_id: str, *, keep: dict | None = None) -> dict:
         exposure = self.exposure(collection)
         _require_tenant(tenant)
         if not (feature_id.isascii() and feature_id.isdigit()) or int(feature_id) > MAX_FEATURE_ID:
@@ -226,7 +251,13 @@ class OgcService:
             rows = await db.sql(_sql(*parts))
         if not rows:
             raise NotFound("No such feature")
-        return _feature(exposure, rows[0])
+        feature = _feature(exposure, rows[0])
+        base = f"/ogc/collections/{exposure.collection}"
+        feature["links"] = [
+            _link(_href(f"{base}/items/{feature['id']}", keep or {}), "self"),
+            _link(base, "collection", "application/json", exposure.title),
+        ]
+        return feature
 
 
 def _require_tenant(tenant: object) -> None:
