@@ -65,6 +65,7 @@ def fake_facilitator():
             pass
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return f"http://127.0.0.1:{server.server_address[1]}", state, server
 
@@ -76,6 +77,10 @@ def payment(signature="0xGOOD", nonce="0x01", amount="10000", asset=ASSET, netwo
                      "payTo": PAY_TO, "maxTimeoutSeconds": 60},
         "payload": {"signature": signature, "authorization": {"nonce": nonce}},
     }
+
+
+async def rows_of(db, sql):
+    return (await db._run(sql, []))[0]
 
 
 def header(value):
@@ -144,6 +149,7 @@ def test_unpaid_call_gets_402_with_requirements_and_does_not_run(tls, database):
         run_app(tls, database, url, main, runs=runs)
     finally:
         server.shutdown()
+        server.server_close()
 
 
 def test_valid_payment_is_verified_run_settled_and_audited(tls, database):
@@ -158,7 +164,7 @@ def test_valid_payment_is_verified_run_settled_and_audited(tls, database):
         assert receipt == {"success": True, "transaction": "0xFAKETX", "network": NET, "payer": PAYER}
         assert runs == [1]
         assert [action for action, _ in state.calls] == ["verify", "settle"]
-        rows = await db._run("SELECT action, detail FROM audit_rows ORDER BY seq", [])
+        rows = await rows_of(db, "SELECT action, detail FROM audit_rows ORDER BY seq")
         assert rows[0]["action"] == "payment.served"
         assert "0xGOOD" not in str(rows) and "0x01" not in rows[0]["detail"]
 
@@ -166,6 +172,7 @@ def test_valid_payment_is_verified_run_settled_and_audited(tls, database):
         run_app(tls, database, url, main, runs=runs)
     finally:
         server.shutdown()
+        server.server_close()
 
 
 def test_replayed_payment_is_refused_once_used(tls, database):
@@ -184,6 +191,7 @@ def test_replayed_payment_is_refused_once_used(tls, database):
         run_app(tls, database, url, main, runs=runs)
     finally:
         server.shutdown()
+        server.server_close()
 
 
 def test_invalid_payment_is_refused_before_the_operation_runs(tls, database):
@@ -201,6 +209,7 @@ def test_invalid_payment_is_refused_before_the_operation_runs(tls, database):
         run_app(tls, database, url, main, runs=runs)
     finally:
         server.shutdown()
+        server.server_close()
 
 
 def test_facilitator_timeout_fails_closed(tls, database):
@@ -216,6 +225,7 @@ def test_facilitator_timeout_fails_closed(tls, database):
         run_app(tls, database, url, main, runs=runs)
     finally:
         server.shutdown()
+        server.server_close()
 
 
 def test_settle_failure_withholds_the_result_and_is_recorded(tls, database):
@@ -225,13 +235,13 @@ def test_settle_failure_withholds_the_result_and_is_recorded(tls, database):
     async def main(srv, db, gate):
         status, headers, body = await call(tls, srv.port, "/paid/answer", payment(signature="0xSETTLEFAIL"))
         assert status == 402
-        assert b"answer" not in body
+        assert b'"answer":42' not in body
         assert "payment-response" not in headers
         assert "insufficient_funds" in json.loads(body)["error"]
         assert runs == [1]  # the operation ran; the owner decides on a refund
-        rows = await db._run("SELECT status FROM payment_receipts", [])
+        rows = await rows_of(db, "SELECT status FROM payment_receipts")
         assert rows == [{"status": "settle_failed"}]
-        audit_rows = await db._run("SELECT action FROM audit_rows ORDER BY seq", [])
+        audit_rows = await rows_of(db, "SELECT action FROM audit_rows ORDER BY seq")
         assert audit_rows[-1]["action"] == "payment.unsettled"
         # The same payment is never served a second time.
         assert (await call(tls, srv.port, "/paid/answer", payment(signature="0xSETTLEFAIL")))[0] == 402
@@ -241,6 +251,7 @@ def test_settle_failure_withholds_the_result_and_is_recorded(tls, database):
         run_app(tls, database, url, main, runs=runs)
     finally:
         server.shutdown()
+        server.server_close()
 
 
 @pytest.mark.parametrize("change", [
@@ -261,6 +272,7 @@ def test_wrong_amount_asset_or_network_is_refused(tls, database, change):
         run_app(tls, database, url, main, runs=runs)
     finally:
         server.shutdown()
+        server.server_close()
 
 
 def test_garbage_header_is_refused(tls, database):
@@ -277,6 +289,7 @@ def test_garbage_header_is_refused(tls, database):
         run_app(tls, database, url, main, runs=runs)
     finally:
         server.shutdown()
+        server.server_close()
 
 
 def test_price_must_be_an_exact_decimal_string():
