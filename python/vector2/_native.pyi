@@ -1,0 +1,110 @@
+"""Type stubs for the PyO3 extension `vector2._native` (crates/v2-python).
+
+Written from the module's runtime signatures. tests/test_native_stubs.py checks
+that every public name and parameter here exists in the built module.
+Types that the module does not state are `Any`.
+"""
+
+from typing import Any
+
+class Database:
+    def __init__(self, settings: Any, failure: Any, makers: Any) -> None: ...
+
+class Json:
+    """JSON that is sent as it is, when a handler returns it as its whole answer."""
+
+class NativeExtension:
+    def __init__(self, path: str, *, trusted: bool = False) -> None: ...
+
+class Oidc:
+    def __init__(
+        self,
+        issuer: str,
+        audience: str,
+        algorithms: Any,
+        clock_skew: Any,
+        max_age: Any,
+        tenant_claim: Any,
+        user_claim: Any,
+        permissions_claim: str = "permissions",
+    ) -> None: ...
+
+class Pulse:
+    def __init__(self, capacity: int, sample_every: int, slow_ms: float) -> None: ...
+
+class Reader:
+    """Makes objects of one class from rows."""
+
+class Server:
+    def __init__(
+        self,
+        operations: Any,
+        tokens: Any,
+        limits: Any,
+        *,
+        public_error: Any,
+        on_error: Any,
+        on_stopped: Any,
+        database: Any = None,
+        oidc: Any = None,
+        caller_type: Any = None,
+        pulse: Any = None,
+        trace_context: Any = None,
+    ) -> None: ...
+
+class Trace: ...
+
+def abi_version() -> Any: ...
+def call(
+    method: Any,
+    url: Any,
+    headers: Any,
+    body: Any,
+    ca: Any,
+    timeout: Any,
+    *,
+    max_body_bytes: Any = None,
+) -> Any:
+    """Sends one request and waits for the whole answer. Blocks this thread."""
+
+def check(shape: Any, json: Any) -> Any:
+    """The object that `shape` makes from JSON, or every (field, problem)."""
+
+def checked_bytes(count: Any, elem_size: Any) -> Any: ...
+def cpp_json_first_escape(data: Any) -> Any: ...
+def dev_certificate(names: Any, first: Any, last: Any) -> Any:
+    """A new key and a certificate for it that it signed itself, both as PEM."""
+
+def draw_dashboard(json: Any, view: Any, width: Any, height: Any) -> Any:
+    """Draw one text snapshot without opening a terminal session."""
+
+def encode(value: Any) -> Json:
+    """The answer of a handler, as the client would get it."""
+
+def end_with_parent() -> Any:
+    """This process gets SIGTERM when its parent ends, however that happens."""
+
+def guard_sql(sql: str, allow_all: bool, admin: bool) -> None:
+    """Check one SQL statement before it is sent to the database."""
+
+def guarded_columns(sql: str, allow_all: bool, admin: bool) -> Any:
+    """Returns the rewritten statement and any separate proofs for unsupported parts."""
+
+def new_key() -> Any: ...
+def open_group(addr: Any, count: Any) -> Any:
+    """Opens one socket per worker on the same port. The caller owns them."""
+
+def run_dashboard(fetch: Any, view: Any) -> Any:
+    """Run the terminal and obtain bounded snapshots from the local Python request."""
+
+def rust_json_first_escape(data: Any) -> Any: ...
+def seal(key: Any, text: Any, context: Any) -> Any:
+    """The nonce, the encrypted text and its tag. `context` is not stored: the same value is needed to open it."""
+
+def start_profile(duration_seconds: float = 30.0) -> Any: ...
+def stop_profile() -> Any: ...
+def stored_json(text: str) -> Json:
+    """JSON that `encode` wrote and that was stored. The caller has checked the text."""
+
+def unseal(key: Any, sealed: Any, context: Any) -> Any:
+    """`ValueError` for another key, another context or changed data."""
