@@ -20,6 +20,7 @@ import inspect
 import json
 import math
 import os
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -55,12 +56,17 @@ def register(subparsers: Any) -> None:
 
 
 def command(args: argparse.Namespace) -> int:
-    from vector2.cli.load import folder_of, load_app
+    from vector2.cli.load import load_app
+    from vector2.config.rules import enforce
 
     os.environ[FLAVOR_VARIABLE] = args.flavor
     app = load_app(args.target)
+    # The rules of the flavor, as `vector run` checks them: what it refuses is not exported either.
+    for warning in enforce(app._config):
+        print(warning, file=sys.stderr)
     manifest = build_manifest(app, args.target)
-    destination = args.output if args.output is not None else folder_of(args.target) / MANIFEST
+    # Paths in the manifest are relative to the folder of vector.toml, so it goes there.
+    destination = args.output if args.output is not None else app._config.folder / MANIFEST
     write_manifest(manifest, destination)
     native = sum(route["page"] is not None for route in manifest["routes"])
     print(f"wrote  {destination}: {native} of {len(manifest['routes'])} routes run without Python")
@@ -116,7 +122,7 @@ def build_manifest(app: Any, target: str) -> dict:
         if on:
             missing.append({"part": f"[server] {name}", "reason": "vector2-server serves HTTP/3 only"})
     if graph.jobs:
-        missing.append({"part": "jobs", "reason": f"{len(graph.jobs)} jobs and durable listeners run in Python"})
+        missing.append({"part": "jobs", "reason": f"{len(graph.jobs)} jobs, event listeners and relays run in Python"})
     hooks = [f"{cls.__name__}.{name}" for cls in graph.units for name, member in vars(cls).items()
              if getattr(member, ON_START, None) is not None or getattr(member, ON_STOP, None) is not None]
     if hooks:
@@ -218,7 +224,7 @@ def shape_json(shape: Shape) -> dict:
         out["min"], out["max"] = int(shape.min), int(shape.max)
     elif kind == "float":
         # JSON has no infinity: an open end is null.
-        out["min"], out["max"] = (None if math.isinf(v) else float(v) for v in (shape.min, shape.max))
+        out["min"], out["max"] = (None if math.isinf(v) else repr(float(v)) for v in (shape.min, shape.max))
     elif kind == "choice":
         out["members"] = list(shape.build)
     if kind == "list":
@@ -273,7 +279,8 @@ def _single(value: Any) -> list:
     if type(value) is float:
         if not math.isfinite(value):
             raise CliError("the database takes no NaN or infinity")
-        return ["float", value]
+        # As text, which Rust reads back to the same bits.
+        return ["float", repr(value)]
     if inspect.isclass(value) or dataclasses.is_dataclass(value):
         raise CliError(f"a {type(value).__name__} is not a single value, so it cannot go into a statement")
     simple = json.loads(str(_native.encode(value)))

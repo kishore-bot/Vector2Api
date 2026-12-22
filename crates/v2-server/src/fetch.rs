@@ -9,7 +9,7 @@ use std::time::Duration;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, RootCertStore};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 
@@ -152,41 +152,67 @@ pub async fn get(tls: &TlsConnector, endpoint: &Endpoint) -> Result<Vec<u8>, Str
             .write_all(request.as_bytes())
             .await
             .map_err(|e| e.to_string())?;
-        let mut raw = Vec::new();
-        let mut buffer = [0; 8192];
-        // Headers, chunk lines and body together never need more than this.
-        let most = HEADER_LIMIT * 2 + BODY_LIMIT + 2;
-        loop {
-            let read = match stream.read(&mut buffer).await {
-                Ok(read) => read,
-                // Many servers close without a TLS goodbye after `Connection: close`.
-                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => 0,
-                Err(e) => return Err(e.to_string()),
-            };
-            if read == 0 {
-                break;
-            }
-            raw.extend_from_slice(&buffer[..read]);
-            if raw.len() > most {
-                return Err("OIDC response is too large".into());
-            }
-        }
-        response(&raw)
+        read_response(&mut stream).await
     })
     .await
     .map_err(|_| "the OIDC provider did not answer in time".to_owned())?
 }
 
-/// Reads a whole HTTP/1.1 answer.
+/// Reads until the answer is complete: its length, its last chunk, or the
+/// end of the connection when it has neither. A server that keeps the
+/// connection open is not waited for.
+///
+/// # Errors
+/// As `response`, or a broken connection.
+pub async fn read_response<R: AsyncRead + Unpin>(stream: &mut R) -> Result<Vec<u8>, String> {
+    let mut raw = Vec::new();
+    let mut buffer = [0; 8192];
+    // Headers, chunk lines and body together never need more than this.
+    let most = HEADER_LIMIT * 2 + BODY_LIMIT + 2;
+    loop {
+        let read = match stream.read(&mut buffer).await {
+            Ok(read) => read,
+            // Many servers close without a TLS goodbye after `Connection: close`.
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => 0,
+            Err(e) => return Err(e.to_string()),
+        };
+        raw.extend_from_slice(&buffer[..read]);
+        if raw.len() > most {
+            return Err("OIDC response is too large".into());
+        }
+        if let Some(body) = parse(&raw, read == 0)? {
+            return Ok(body);
+        }
+    }
+}
+
+/// Reads a whole HTTP/1.1 answer that has ended.
 ///
 /// # Errors
 /// A status other than 200, bad framing or too much data.
 pub fn response(raw: &[u8]) -> Result<Vec<u8>, String> {
-    let end = raw
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .filter(|&at| at + 4 <= HEADER_LIMIT)
-        .ok_or("invalid OIDC response headers")?;
+    parse(raw, true)?.ok_or_else(|| "the OIDC response ended early".into())
+}
+
+/// The body once the answer is complete, None while more is needed. `ended`
+/// says that no more will come.
+fn parse(raw: &[u8], ended: bool) -> Result<Option<Vec<u8>>, String> {
+    let more = |what: &str| {
+        if ended {
+            Err(what.to_owned())
+        } else {
+            Ok(None)
+        }
+    };
+    let Some(end) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
+        if raw.len() > HEADER_LIMIT {
+            return Err("invalid OIDC response headers".into());
+        }
+        return more("invalid OIDC response headers");
+    };
+    if end + 4 > HEADER_LIMIT {
+        return Err("invalid OIDC response headers".into());
+    }
     let mut headers = [httparse::EMPTY_HEADER; 64];
     let mut parsed = httparse::Response::new(&mut headers);
     match parsed.parse(&raw[..end + 4]) {
@@ -210,7 +236,10 @@ pub fn response(raw: &[u8]) -> Result<Vec<u8>, String> {
         if !lengths.is_empty() || encodings != ["chunked"] {
             return Err("invalid OIDC response framing".into());
         }
-        return chunks(body);
+        return match chunks(body)? {
+            Some(body) => Ok(Some(body)),
+            None => more("invalid OIDC response chunks"),
+        };
     }
     if !lengths.is_empty() {
         let length = match lengths.as_slice() {
@@ -223,23 +252,31 @@ pub fn response(raw: &[u8]) -> Result<Vec<u8>, String> {
         if length > BODY_LIMIT {
             return Err("OIDC response is too large".into());
         }
-        return body
-            .get(..length)
-            .map(<[u8]>::to_vec)
-            .ok_or_else(|| "the OIDC response ended early".into());
+        return match body.get(..length) {
+            Some(body) => Ok(Some(body.to_vec())),
+            None => more("the OIDC response ended early"),
+        };
     }
     if body.len() > BODY_LIMIT {
         return Err("OIDC response is too large".into());
     }
-    Ok(body.to_vec())
+    Ok(ended.then(|| body.to_vec()))
 }
 
-fn chunks(mut rest: &[u8]) -> Result<Vec<u8>, String> {
+/// The body of a chunked answer, None while its end has not arrived.
+fn chunks(mut rest: &[u8]) -> Result<Option<Vec<u8>>, String> {
     let bad = || "invalid OIDC response chunks".to_owned();
+    let line_end = |rest: &[u8]| rest.windows(2).position(|w| w == b"\r\n");
     let mut body = Vec::new();
     let mut framing = 0;
     loop {
-        let at = rest.windows(2).position(|w| w == b"\r\n").ok_or_else(bad)?;
+        let Some(at) = line_end(rest) else {
+            return if rest.len() > HEADER_LIMIT {
+                Err(bad())
+            } else {
+                Ok(None)
+            };
+        };
         let line = &rest[..at];
         rest = &rest[at + 2..];
         framing += at + 4;
@@ -255,9 +292,11 @@ fn chunks(mut rest: &[u8]) -> Result<Vec<u8>, String> {
         if length == 0 {
             // Trailers, until an empty line.
             loop {
-                let at = rest.windows(2).position(|w| w == b"\r\n").ok_or_else(bad)?;
+                let Some(at) = line_end(rest) else {
+                    return Ok(None);
+                };
                 if at == 0 {
-                    return Ok(body);
+                    return Ok(Some(body));
                 }
                 framing += at + 2;
                 if framing > HEADER_LIMIT {
@@ -269,10 +308,16 @@ fn chunks(mut rest: &[u8]) -> Result<Vec<u8>, String> {
         if body.len() + length > BODY_LIMIT {
             return Err("OIDC response is too large".into());
         }
-        let chunk = rest.get(..length).ok_or_else(bad)?;
+        let Some(chunk) = rest.get(..length) else {
+            return Ok(None);
+        };
         body.extend_from_slice(chunk);
         rest = &rest[length..];
-        rest = rest.strip_prefix(b"\r\n").ok_or_else(bad)?;
+        match rest.get(..2) {
+            None if rest.is_empty() || rest == b"\r" => return Ok(None),
+            Some(b"\r\n") => rest = &rest[2..],
+            _ => return Err(bad()),
+        }
     }
 }
 
@@ -318,6 +363,39 @@ mod tests {
         assert_eq!(response(chunked).unwrap(), b"keys");
         let until_end = b"HTTP/1.0 200 OK\r\n\r\nkeys";
         assert_eq!(response(until_end).unwrap(), b"keys");
+    }
+
+    #[tokio::test]
+    async fn stops_when_the_answer_is_complete() {
+        // The other end stays open: only the framing says that the answer is complete.
+        for answer in [
+            &b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nkeys"[..],
+            &b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nkeys\r\n0\r\n\r\n"[..],
+        ] {
+            let (mut ours, mut theirs) = tokio::io::duplex(256);
+            for piece in answer.chunks(5) {
+                theirs.write_all(piece).await.unwrap();
+            }
+            assert_eq!(read_response(&mut ours).await.unwrap(), b"keys");
+            drop(theirs);
+        }
+        // Without a length, the end of the connection ends the body.
+        let (mut ours, mut theirs) = tokio::io::duplex(256);
+        theirs
+            .write_all(b"HTTP/1.1 200 OK\r\n\r\nke")
+            .await
+            .unwrap();
+        theirs.write_all(b"ys").await.unwrap();
+        drop(theirs);
+        assert_eq!(read_response(&mut ours).await.unwrap(), b"keys");
+        // A cut answer is refused.
+        let (mut ours, mut theirs) = tokio::io::duplex(256);
+        theirs
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nkeys")
+            .await
+            .unwrap();
+        drop(theirs);
+        assert!(read_response(&mut ours).await.is_err());
     }
 
     #[test]

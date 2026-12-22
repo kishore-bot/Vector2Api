@@ -87,6 +87,10 @@ fn folder_of(manifest: &Path) -> PathBuf {
     }
 }
 
+fn variable(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.is_empty())
+}
+
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
@@ -106,7 +110,8 @@ fn run() -> Result<(), String> {
         .folder
         .clone()
         .unwrap_or_else(|| folder_of(&options.manifest));
-    if let Ok(flavor) = std::env::var(FLAVOR_VARIABLE)
+    // Empty counts as unset, as in Python.
+    if let Some(flavor) = variable(FLAVOR_VARIABLE)
         && flavor != manifest.flavor
     {
         return Err(format!(
@@ -158,7 +163,7 @@ fn run() -> Result<(), String> {
             let password = match &spec.password {
                 None => None,
                 Some(name) => {
-                    let key_file = std::env::var_os(KEY_FILE_VARIABLE).map(PathBuf::from);
+                    let key_file = variable(KEY_FILE_VARIABLE).map(PathBuf::from);
                     Some(Vault::open(&folder, &manifest.flavor, key_file)?.get(name)?)
                 }
             };
@@ -224,6 +229,9 @@ async fn serve(
         &bearers,
         database.map(|db| (&db.pool, &db.runtime)),
     )?;
+    // Before `ready`, so a stop right after it still drains.
+    let mut terminate = signal(SignalKind::terminate()).map_err(|e| e.to_string())?;
+    let mut interrupt = signal(SignalKind::interrupt()).map_err(|e| e.to_string())?;
     let mut running = http3.serve(Arc::new(app)).map_err(|e| e.to_string())?;
     // The first line is for programs that start this one with port 0.
     let mut out = std::io::stdout().lock();
@@ -236,14 +244,13 @@ async fn serve(
         running.addr(),
         manifest.routes.len()
     );
-    let mut terminate = signal(SignalKind::terminate()).map_err(|e| e.to_string())?;
-    let mut interrupt = signal(SignalKind::interrupt()).map_err(|e| e.to_string())?;
     loop {
         tokio::select! {
             report = running.finished() => {
-                let cut_off = report.map_or(0, |report| report.cut_off);
+                // As `App.run`: requests that were cut off are a failure.
+                let cut_off = report.map_err(|e| e.to_string())?.cut_off;
                 if cut_off > 0 {
-                    eprintln!("vector2-server: {cut_off} requests were cut off");
+                    return Err(format!("{cut_off} requests were cut off"));
                 }
                 return Ok(());
             }

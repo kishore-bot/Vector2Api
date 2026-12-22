@@ -62,7 +62,7 @@ pub async fn start(spec: &OidcSpec, folder: &Path) -> Result<Started, String> {
         None => {
             let url = format!(
                 "{}/.well-known/openid-configuration",
-                spec.issuer.trim_end_matches('/')
+                spec.issuer.strip_suffix('/').unwrap_or(&spec.issuer)
             );
             let discovery = fetch::get(&tls, &Endpoint::parse(&url, "issuer").map_err(failed)?)
                 .await

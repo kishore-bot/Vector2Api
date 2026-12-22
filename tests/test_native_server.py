@@ -89,15 +89,22 @@ def server_binary():
     return str(target / "debug" / "vector2-server")
 
 
-def project(folder: Path, database: dict, *, extra: str = "", auth: dict | None = None) -> Path:
-    """An app in a folder of its own, with its password in the vault."""
+def project(folder: Path, database: dict, *, extra: str = "", auth: dict | None = None, flavor: str = "dev",
+            settings: str = "") -> Path:
+    """An app in a folder of its own, with its password in the vault of `flavor`."""
     folder.mkdir(parents=True, exist_ok=True)
-    lines = ["[database]"] + [f"{name} = {json.dumps(database[name])}" for name in ("name", "user", "port")]
+    lines = ["[database]"] + [f"{name} = {json.dumps(database[name])}" for name in ("user", "port")]
+    if flavor == "dev":
+        lines.append(f"name = {json.dumps(database['name'])}")
+    else:
+        # Another flavor must not use the database of dev.
+        lines += ["name = \"not_used_in_dev\"", f"[flavors.{flavor}.database]",
+                  f"name = {json.dumps(database['name'])}"]
     if auth:
         lines.append("[auth]")
         lines += [f"{name} = {json.dumps(value)}" for name, value in auth.items()]
-    (folder / "vector.toml").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    vault = Vault(folder, "dev")
+    (folder / "vector.toml").write_text("\n".join(lines) + "\n" + settings, encoding="utf-8")
+    vault = Vault(folder, flavor)
     if not vault.key_file().exists():
         vault.init()
     vault.set("database.password", database["password"])
@@ -106,9 +113,9 @@ def project(folder: Path, database: dict, *, extra: str = "", auth: dict | None 
     return folder / "app.py"
 
 
-def build(app_py: Path, monkeypatch) -> Path:
-    monkeypatch.setenv("VECTOR_FLAVOR", "dev")
-    assert main(["build", "--native", str(app_py), "--flavor", "dev"]) == 0
+def build(app_py: Path, monkeypatch, flavor: str = "dev") -> Path:
+    monkeypatch.setenv("VECTOR_FLAVOR", flavor)
+    assert main(["build", "--native", str(app_py), "--flavor", flavor]) == 0
     return app_py.parent / MANIFEST
 
 
@@ -262,13 +269,17 @@ def load(port, tls) -> float:
 
 
 async def hosted_memory(app_py, tls) -> dict:
+    """The Python-hosted server of the app in a process of its own. Without the
+    page of `Everything`, whose module imports pytest, so only the app counts."""
+    plain = app_py.with_name("plain_app.py")
+    plain.write_text("\n".join(line for line in app_py.read_text().splitlines() if "Everything" not in line))
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    code = ("import sys; sys.path.insert(0, sys.argv[1]); from vector2.cli.load import load_app; "
-            "load_app(sys.argv[2]).run('127.0.0.1', int(sys.argv[3]), cert=sys.argv[4], key=sys.argv[5])")
+    code = ("import sys; from vector2.cli.load import load_app; "
+            "load_app(sys.argv[1]).run('127.0.0.1', int(sys.argv[2]), cert=sys.argv[3], key=sys.argv[4])")
     process = await asyncio.create_subprocess_exec(
-        sys.executable, "-c", code, str(ROOT / "tests"), str(app_py), str(port), tls.cert, tls.key,
+        sys.executable, "-c", code, str(plain), str(port), tls.cert, tls.key,
         env=os.environ | {"VECTOR_FLAVOR": "dev"},
         stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
     )
@@ -283,6 +294,22 @@ async def hosted_memory(app_py, tls) -> dict:
     finally:
         process.terminate()
         await asyncio.wait_for(process.wait(), 20)
+
+
+async def test_the_same_tenant_limits(server_binary, database, tls, monkeypatch, tmp_path) -> None:
+    app_py = project(tmp_path, database, settings="[limits]\ntenant_rate = 0.2\ntenant_burst = 1\n")
+    await fill(database, app_py)
+    manifest = build(app_py, monkeypatch)
+    hosted_app = load_app(str(app_py))
+    async with native(server_binary, manifest, tls) as (_, port), hosted_app.serve(**tls.files) as hosted:
+        mine = [await fetch(tls, port, "/tickets", "blue") for _ in range(2)]
+        theirs = [await fetch(tls, hosted.port, "/tickets", "blue") for _ in range(2)]
+        # Another tenant has its own rate.
+        mine.append(await fetch(tls, port, "/tickets", "green"))
+        theirs.append(await fetch(tls, hosted.port, "/tickets", "green"))
+    assert [answer[0] for answer in mine] == [200, 429, 200]
+    assert mine[1][1]["retry-after"] == "5"
+    assert mine == theirs
 
 
 async def test_python_routes_need_allow_partial(server_binary, database, tls, monkeypatch, tmp_path) -> None:
@@ -332,13 +359,17 @@ async def test_a_changed_manifest_or_another_key_is_refused(
     assert other.returncode == 1 and "built for dev" in other.stderr
 
 
-async def test_provider_tokens(server_binary, database, tls, provider, monkeypatch, tmp_path) -> None:  # noqa: F811
+async def test_provider_tokens_in_release(  # noqa: F811 (provider)
+    server_binary, database, tls, provider, monkeypatch, tmp_path,
+) -> None:
     auth = provider.config(discovery=True)["auth"]
-    app_py = project(tmp_path, database, auth=auth)
+    server = f"[server]\ncert = {json.dumps(tls.cert)}\nkey = {json.dumps(tls.key)}\n"
+    app_py = project(tmp_path, database, auth=auth, flavor="release", settings=server)
     await fill(database, app_py)
-    manifest = build(app_py, monkeypatch)
+    manifest = build(app_py, monkeypatch, "release")
     data = json.loads(manifest.read_bytes().split(b"\n", 1)[1])
     assert data["auth"]["kind"] == "oidc" and data["auth"]["jwks_uri"] is None
+    assert (data["flavor"], data["database"]["name"]) == ("release", database["name"])
 
     hosted_app = load_app(str(app_py))
     blue = provider.token()

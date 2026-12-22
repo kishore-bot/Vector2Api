@@ -24,11 +24,13 @@ pub fn shape(json: &Json) -> Result<Type, String> {
             .and_then(|n| usize::try_from(n).ok())
             .ok_or_else(|| format!("{kind}: {name} is not a size"))
     };
-    // JSON has no infinity, so an open end is null.
+    // JSON has no infinity, so an open end is null. A bound is the text of
+    // Python's `repr`, which gives back the same bits.
     let float = |name: &str, open: f64| match get(name) {
         Json::Null => Ok(open),
         value => value
-            .as_f64()
+            .as_str()
+            .and_then(float_text)
             .ok_or_else(|| format!("{kind}: {name} is not a number")),
     };
     let ty = match kind {
@@ -143,10 +145,15 @@ fn single(json: &Json) -> Result<Value, String> {
         "null" => Value::Null,
         "bool" => Value::Bool(value.as_bool().ok_or_else(wrong)?),
         "int" => Value::Int(value.as_i64().ok_or_else(wrong)?),
-        "float" => Value::Float(value.as_f64().filter(|x| x.is_finite()).ok_or_else(wrong)?),
+        "float" => Value::Float(value.as_str().and_then(float_text).ok_or_else(wrong)?),
         "text" => Value::Text(value.as_str().ok_or_else(wrong)?.into()),
         _ => return Err(format!("unknown value kind {tag}")),
     })
+}
+
+/// A finite float written as text, such as `0.1` or `1e-07`.
+fn float_text(text: &str) -> Option<f64> {
+    text.parse::<f64>().ok().filter(|x| x.is_finite())
 }
 
 #[cfg(test)]
@@ -162,8 +169,9 @@ mod tests {
             text,
             Type::Nullable(inner) if matches!(*inner, Type::Text { min_len: 0, max_len: 40 })
         ));
-        let open = shape(&json!({"kind": "float", "min": null, "max": 5.5})).unwrap();
+        let open = shape(&json!({"kind": "float", "min": null, "max": "5.5"})).unwrap();
         assert!(matches!(open, Type::Float { min, max } if min == f64::NEG_INFINITY && max == 5.5));
+        assert!(shape(&json!({"kind": "float", "min": 1.5, "max": null})).is_err());
         let choice = shape(&json!({"kind": "choice", "members": ["open", "done"]})).unwrap();
         assert!(matches!(choice, Type::Choice(values) if values.len() == 2));
         let object = shape(&json!({"kind": "object", "fields": [
@@ -195,6 +203,12 @@ mod tests {
         };
         assert_eq!(items, vec![Value::Text("a".into()), Value::Null]);
         assert!(fixed(&json!(["float", "x"])).is_err());
+        assert!(fixed(&json!(["float", "inf"])).is_err());
+        let Fixed::Value(Param::One(Value::Float(x))) = fixed(&json!(["float", "0.1"])).unwrap()
+        else {
+            panic!("a float")
+        };
+        assert_eq!(x.to_bits(), 0.1f64.to_bits());
         assert!(fixed(&json!(5)).is_err());
     }
 }
