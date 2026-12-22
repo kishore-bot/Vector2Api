@@ -23,7 +23,11 @@ pub(crate) fn response(
     let code: u16 = reply.getattr(intern!(py, "status"))?.extract()?;
     let status = match StatusCode::from_u16(code) {
         Ok(status) if (200..600).contains(&code) => status,
-        _ => return Err(PyValueError::new_err("a Reply status must be from 200 to 599")),
+        _ => {
+            return Err(PyValueError::new_err(
+                "a Reply status must be from 200 to 599",
+            ));
+        }
     };
     let pairs: Vec<(String, String)> = reply.getattr(intern!(py, "headers"))?.extract()?;
     let mut response = Response::empty(status);
@@ -55,10 +59,7 @@ pub(crate) fn response(
 
 /// `(method, path, query, headers, body)`. Headers are `(name, value)` byte
 /// pairs with lower-case names, in the order they came.
-pub(crate) fn request_parts<'py>(
-    py: Python<'py>,
-    raw: &RawRequest,
-) -> PyResult<Bound<'py, PyAny>> {
+pub(crate) fn request_parts<'py>(py: Python<'py>, raw: &RawRequest) -> PyResult<Bound<'py, PyAny>> {
     let mut headers = Vec::with_capacity(raw.headers.len());
     for (name, value) in raw.headers.iter() {
         let pair = [

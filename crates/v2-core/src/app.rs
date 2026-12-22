@@ -774,7 +774,10 @@ mod tests {
     fn head_is_answered_by_the_get_route_only_on_a_miss() {
         let app = App::new(vec![ok_route(Method::GET, "/items/{id}")]).unwrap();
         let headers = HeaderMap::new();
-        assert!(app.admit(&head(&Method::HEAD, "/items/7", &headers)).is_ok());
+        assert!(
+            app.admit(&head(&Method::HEAD, "/items/7", &headers))
+                .is_ok()
+        );
         assert!(app.admit(&head(&Method::GET, "/items/7", &headers)).is_ok());
         let refused = app
             .admit(&head(&Method::PUT, "/items/7", &headers))

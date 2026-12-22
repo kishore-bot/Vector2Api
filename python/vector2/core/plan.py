@@ -251,8 +251,8 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
         call = batch.handler(call, where, caller_at, mark.public, extra, mark.replica, mark.streams)
     if fresh:
         keys = graph.keys_db if mark.idempotent else None
-        found = None if keys is None else (lambda: graph.values[keys])
-        call = transactional(call, where, mark.isolation, found)  # type: ignore[arg-type]
+        keys_of = None if keys is None else (lambda: graph.values[keys])
+        call = transactional(call, where, mark.isolation, keys_of)  # type: ignore[arg-type]
     limit = vars(cls).get(UNIT_LIMIT)
     return Operation(
         name=where,

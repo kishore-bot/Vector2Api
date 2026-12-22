@@ -402,7 +402,11 @@ impl Server {
                 .path_params(path_params)
                 .query(QuerySchema::new(query_params));
             // A raw route reads its body as bytes, so it has no JSON body type.
-            let route = if spec.raw { route } else { route.json_body(body_type) };
+            let route = if spec.raw {
+                route
+            } else {
+                route.json_body(body_type)
+            };
             let mut route = route
                 .request(spec.request)
                 .raw_query(spec.raw)
