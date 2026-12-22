@@ -200,10 +200,13 @@ async def test_mkcol_on_an_existing_folder_is_405(storage, quotas, me) -> None:
     assert reply.status == 405
 
 
-async def test_mkcol_on_a_new_folder_is_refused_honestly(storage, quotas, me) -> None:
+async def test_mkcol_on_a_new_folder_answers_201_and_keeps_nothing(storage, quotas, me) -> None:
     reply = await run(storage, me, dav("MKCOL", "/dav/empty/"), quotas)
-    assert reply.status == 409
-    assert b"E_EMPTY_FOLDER" in reply.body
+    assert reply.status == 201
+    listing = await run(storage, me, dav("PROPFIND", "/dav/", depth="1"), quotas)
+    assert "empty" not in listing.body.decode()
+    upload = await run(storage, me, dav("PUT", "/dav/empty/a.txt", b"x"), quotas)
+    assert upload.status == 201
 
 
 async def test_delete_file_and_folder(storage, quotas, me) -> None:

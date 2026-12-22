@@ -8,8 +8,9 @@ import os
 
 import pytest
 
-from vector2 import Invalid, StartupError
+from vector2 import Forbidden, Invalid, StartupError
 from vector2.files import ftp
+from vector2.files.bridges import sftp_pull, sftp_push, smb_push
 from vector2.files.ftp import FtpSettings
 
 ON = FtpSettings(enabled=True)
@@ -67,6 +68,42 @@ def test_reused_tls_session_class_exists() -> None:
     assert issubclass(ftp._ReuseTLS, ftp.ftplib.FTP_TLS)
 
 
+def test_an_unknown_flavor_is_refused() -> None:
+    with pytest.raises(StartupError, match="flavor"):
+        ftp.check(ON, "prod")
+
+
+class _Caller:
+    def __init__(self, *permissions: str):
+        self.tenant = "acme"
+        self.permissions = permissions
+
+
+async def test_pull_checks_permission_before_connecting() -> None:
+    # Storage and quotas are None: the check must refuse before either is touched.
+    with pytest.raises(Forbidden):
+        await ftp.pull(ON, None, None, _Caller("files:read"), host="ftp.invalid", user="u", password="p",
+                       remote="a.txt", path="a.txt", max_bytes=10, flavor="dev")
+
+
+async def test_push_checks_permission_before_connecting() -> None:
+    with pytest.raises(Forbidden):
+        await ftp.push(ON, None, _Caller("files:write"), host="ftp.invalid", user="u", password="p",
+                       path="a.txt", remote="a.txt", flavor="dev")
+
+
+async def test_bridges_check_permission_before_connecting() -> None:
+    with pytest.raises(Forbidden):
+        await sftp_pull(None, None, _Caller("files:read"), host="sftp.invalid", username="u",
+                        known_hosts="kh", remote_root="/", remote="a", path="a", password="p")
+    with pytest.raises(Forbidden):
+        await sftp_push(None, _Caller("files:write"), host="sftp.invalid", username="u", known_hosts="kh",
+                        remote_root="/", path="a", remote="a", password="p")
+    with pytest.raises(Forbidden):
+        await smb_push(None, _Caller("files:write"), server="smb.invalid", username="u", password="p",
+                       share_root="\\\\smb.invalid\\share", path="a", remote="a")
+
+
 @pytest.mark.skipif(
     not all(os.environ.get(name) for name in
             ("VECTOR_TEST_FTPS_HOST", "VECTOR_TEST_FTPS_USER", "VECTOR_TEST_FTPS_PASSWORD")),
@@ -75,7 +112,7 @@ def test_reused_tls_session_class_exists() -> None:
 def test_live_ftps_logs_in_and_lists_the_root() -> None:
     settings = FtpSettings(enabled=True, root="/")
     client = ftp.connect(settings, os.environ["VECTOR_TEST_FTPS_HOST"], os.environ["VECTOR_TEST_FTPS_USER"],
-                         os.environ["VECTOR_TEST_FTPS_PASSWORD"])
+                         os.environ["VECTOR_TEST_FTPS_PASSWORD"], flavor="dev")
     try:
         assert client.pwd().startswith("/")
         assert isinstance(ftp.listing(client, "/", "x"), list)

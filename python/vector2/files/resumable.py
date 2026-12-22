@@ -61,6 +61,9 @@ class Uploads:
         self._clock = clock
         self._sessions: dict[str, _Session] = {}
         folder.mkdir(parents=True, exist_ok=True)
+        # Sessions live only in memory, so staged files left by an earlier run are orphans.
+        for stale in folder.glob("*.part"):
+            stale.unlink(missing_ok=True)
 
     async def handle(self, storage, caller, request: DavRequest, *, prefix: str = "/uploads") -> Reply:
         """Runs one tus request for `caller`. Errors come back as replies."""
@@ -77,7 +80,7 @@ class Uploads:
             if upload_id is None:
                 if method != "POST":
                     return Reply(405, {"allow": "OPTIONS, POST"}, b"E_METHOD: use POST to create an upload\n")
-                return self._create(caller, prefix, request)
+                return await self._create(storage, caller, prefix, request)
             if method == "HEAD":
                 return self._head(caller, upload_id)
             if method == "PATCH":
@@ -89,7 +92,7 @@ class Uploads:
         except VectorError as exc:
             return problem(exc, {"tus-resumable": TUS_VERSION})
 
-    def _create(self, caller, prefix: str, request: DavRequest) -> Reply:
+    async def _create(self, storage, caller, prefix: str, request: DavRequest) -> Reply:
         text = request.headers.get("upload-length")
         if text is None or not text.isdigit():
             raise Invalid("Upload-Length must be the size in bytes")
@@ -99,15 +102,20 @@ class Uploads:
         if length > self._settings.upload_max_bytes:
             raise TooLarge(f"the upload is bigger than {self._settings.upload_max_bytes} bytes")
         path = paths.clean_path(request.headers.get("vector-path", ""))
-        if sum(1 for s in self._sessions.values() if s.tenant == caller.tenant) >= self._settings.uploads_per_tenant:
+        tenant_open = [s for s in self._sessions.values() if s.tenant == caller.tenant]
+        if len(tenant_open) >= self._settings.uploads_per_tenant:
             raise Overloaded("this tenant has too many open uploads. Finish or cancel one first")
         if len(self._sessions) >= MAX_OPEN:
             raise Overloaded("too many uploads are open on this server. Try again later")
-        upload_id = secrets.token_urlsafe(24)
-        staged = self._folder / f"{upload_id}.part"
-        fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        os.close(fd)
-        self._sessions[upload_id] = _Session(caller.tenant, path, length, 0, staged, self._clock())
+        # Every open upload of the tenant reserves its full length against the quota.
+        # The guard holds the tenant lock, so the check and the new session are one step.
+        reserved = sum(s.length for s in tenant_open)
+        async with self._quotas.guard(storage, caller.tenant, reserved + length):
+            upload_id = secrets.token_urlsafe(24)
+            staged = self._folder / f"{upload_id}.part"
+            fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            os.close(fd)
+            self._sessions[upload_id] = _Session(caller.tenant, path, length, 0, staged, self._clock())
         return Reply(201, {"location": f"{prefix}/{upload_id}", "tus-resumable": TUS_VERSION})
 
     def _head(self, caller, upload_id: str) -> Reply:

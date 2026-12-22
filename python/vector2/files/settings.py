@@ -15,8 +15,9 @@ class FilesSettings:
     quota_bytes: int = 10 * GIB
     # The URL path where the WebDAV dispatcher is mounted.
     webdav_prefix: str = "/dav"
-    # Largest resumable upload, and how many may be open per tenant.
-    upload_max_bytes: int = 5 * GIB
+    # Largest resumable upload, and how many may be open per tenant. Keep this at or below
+    # `storage.max_size` (default 50 MiB), or the final write fails after all bytes are staged.
+    upload_max_bytes: int = 50 * 1024**2
     uploads_per_tenant: int = 16
     upload_ttl_seconds: int = 24 * 3600
 

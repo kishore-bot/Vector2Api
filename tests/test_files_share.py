@@ -264,6 +264,17 @@ async def test_resumable_upload_needs_files_write(storage, tmp_path) -> None:
     assert reply.status == 403
 
 
+async def test_resumable_upload_reserves_quota_when_created(storage, sharer, tmp_path) -> None:
+    uploads = Uploads(tmp_path / "staged", FilesSettings(), quotas=Quotas(10))
+    first = await _run_upload(uploads, storage, sharer, _req(
+        "POST", "/uploads", tus_resumable="1.0.0", upload_length="6", vector_path="a.bin"))
+    assert first.status == 201
+    second = await _run_upload(uploads, storage, sharer, _req(
+        "POST", "/uploads", tus_resumable="1.0.0", upload_length="6", vector_path="b.bin"))
+    assert second.status == 507
+    assert b"E_QUOTA" in second.body
+
+
 async def test_resumable_upload_refuses_a_wrong_tus_version(storage, sharer, tmp_path) -> None:
     uploads = Uploads(tmp_path / "staged", FilesSettings(), quotas=Quotas(10_000))
     reply = await _run_upload(uploads, storage, sharer, _req(

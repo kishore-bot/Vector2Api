@@ -249,11 +249,13 @@ async def _remove(storage, key: str, kind: str) -> None:
 async def _mkcol(storage, key: str, request: DavRequest) -> Reply:
     if request.headers.get("content-length", "0") not in ("", "0"):
         return Reply(415, _TEXT, b"E_BODY: MKCOL with a body is not supported\n")
-    if await _kind(storage, key) is not None:
+    if key == "" or await _kind(storage, key) is not None:
         return Reply(405, {"allow": ALLOW, **_TEXT}, b"E_EXISTS: the folder already exists\n")
-    # Folders are virtual and an empty one cannot be kept, so this is refused
-    # and not faked with a marker file that would show up in listings.
-    return Reply(409, _TEXT, b"E_EMPTY_FOLDER: empty folders are not kept. Put a file in the folder instead\n")
+    # Folders are virtual. An empty one cannot be kept without a marker file that
+    # would show up in listings, so this answers 201 and keeps nothing. The folder
+    # appears once a file is PUT into it. Clients that create a folder and then
+    # upload into it work the same way.
+    return Reply(201)
 
 
 async def _copy_or_move(storage, quotas: Quotas, tenant: str, prefix: str, key: str,

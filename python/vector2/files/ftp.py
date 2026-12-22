@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from vector2.core.errors import StartupError
+from vector2.files.access import require
 from vector2.files.quota import Quotas
 from vector2.storage import paths
 from vector2.storage.port import FileRef, TooLarge
@@ -55,8 +56,14 @@ class FtpSettings:
             raise StartupError("ftp.timeout must be from 1 to 300 seconds")
 
 
+FLAVORS = ("dev", "uat", "release")
+
+
 def check(settings: FtpSettings, flavor: str) -> None:
-    """Refuses FTP when it is off, or when plain FTP is not allowed for `flavor`."""
+    """Refuses FTP when it is off, or when plain FTP is not allowed for `flavor`.
+    `flavor` is the app's `config.flavor`. It has no default, so release cannot be missed by omission."""
+    if flavor not in FLAVORS:
+        raise StartupError(f"the flavor must be one of {FLAVORS}")
     if not settings.enabled:
         raise StartupError("FTP is off. Set ftp.enabled = true to use it for an existing workflow")
     if not settings.tls:
@@ -76,7 +83,7 @@ class _ReuseTLS(ftplib.FTP_TLS):
         return conn, size
 
 
-def connect(settings: FtpSettings, host: str, user: str, password: str, *, flavor: str = "dev",
+def connect(settings: FtpSettings, host: str, user: str, password: str, *, flavor: str,
             port: int | None = None) -> ftplib.FTP:
     """A logged-in, passive session. FTPS when `settings.tls` (the default)."""
     check(settings, flavor)
@@ -177,9 +184,10 @@ def _chunks(path: Path) -> Iterator[bytes]:
 
 
 async def pull(settings: FtpSettings, storage, quotas: Quotas, caller, *, host: str, user: str,
-               password: str, remote: str, path: str, max_bytes: int, flavor: str = "dev") -> FileRef:
+               password: str, remote: str, path: str, max_bytes: int, flavor: str) -> FileRef:
     """Downloads `remote` (under `root`) and stores it at `path` in `Storage` for the caller's tenant.
-    The bytes go through a private temp file with a size cap. Blocking FTP runs in a thread."""
+    Needs `files:write`. The bytes go through a private temp file with a size cap. Blocking FTP runs in a thread."""
+    require(caller, "files:write")
     check(settings, flavor)
     fd, name = tempfile.mkstemp(prefix="vector-ftp-", suffix=".part")
     os.close(fd)
@@ -194,9 +202,11 @@ async def pull(settings: FtpSettings, storage, quotas: Quotas, caller, *, host: 
         temp.unlink(missing_ok=True)
 
 
-async def push(settings: FtpSettings, storage, *, host: str, user: str, password: str,
-               path: str, remote: str, flavor: str = "dev") -> None:
-    """Uploads the stored file at `path` to `remote` (under `root`). The bytes are staged in a temp file first."""
+async def push(settings: FtpSettings, storage, caller, *, host: str, user: str, password: str,
+               path: str, remote: str, flavor: str) -> None:
+    """Uploads the stored file at `path` to `remote` (under `root`). Needs `files:read`.
+    The bytes are staged in a temp file first."""
+    require(caller, "files:read")
     check(settings, flavor)
     ref = FileRef(path)
     fd, name = tempfile.mkstemp(prefix="vector-ftp-", suffix=".part")

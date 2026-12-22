@@ -18,6 +18,7 @@ import posixpath
 from collections.abc import AsyncIterator
 
 from vector2.core.errors import Invalid, StartupError
+from vector2.files.access import require
 from vector2.files.quota import Quotas
 from vector2.storage import paths
 from vector2.storage.port import FileRef, TooLarge
@@ -40,7 +41,8 @@ def _need_host_key(known_hosts) -> None:
 async def sftp_pull(storage, quotas: Quotas, caller, *, host: str, username: str, known_hosts: str,
                     remote_root: str, remote: str, path: str, password: str | None = None,
                     client_keys: list[str] | None = None, port: int = 22) -> FileRef:
-    """Streams a remote SFTP file into `Storage` at `path`."""
+    """Streams a remote SFTP file into `Storage` at `path`. Needs `files:write`."""
+    require(caller, "files:write")
     _need_host_key(known_hosts)
     if not password and not client_keys:
         raise Invalid("SFTP needs a password or client_keys")
@@ -67,10 +69,11 @@ async def _sftp_chunks(handle, size: int) -> AsyncIterator[bytes]:
         yield chunk
 
 
-async def sftp_push(storage, *, host: str, username: str, known_hosts: str, remote_root: str,
+async def sftp_push(storage, caller, *, host: str, username: str, known_hosts: str, remote_root: str,
                     path: str, remote: str, password: str | None = None,
                     client_keys: list[str] | None = None, port: int = 22) -> None:
-    """Streams the stored file at `path` to the remote SFTP server."""
+    """Streams the stored file at `path` to the remote SFTP server. Needs `files:read`."""
+    require(caller, "files:read")
     _need_host_key(known_hosts)
     if not password and not client_keys:
         raise Invalid("SFTP needs a password or client_keys")
@@ -91,7 +94,8 @@ def _smb_path(share_root: str, rel: str) -> str:
 
 async def smb_pull(storage, quotas: Quotas, caller, *, server: str, username: str, password: str,
                    share_root: str, remote: str, path: str, max_bytes: int) -> FileRef:
-    """Reads a remote SMB file into `Storage`. The size is checked before any byte is read."""
+    """Reads a remote SMB file into `Storage`. Needs `files:write`. The size is checked before any byte is read."""
+    require(caller, "files:write")
     smbclient = _import("smbclient")
     if not password:
         raise Invalid("SMB needs a password")
@@ -112,9 +116,10 @@ async def smb_pull(storage, quotas: Quotas, caller, *, server: str, username: st
         return await storage.put(path, data)
 
 
-async def smb_push(storage, *, server: str, username: str, password: str, share_root: str,
+async def smb_push(storage, caller, *, server: str, username: str, password: str, share_root: str,
                    path: str, remote: str) -> None:
-    """Writes the stored file at `path` to an SMB share. The bytes are collected in memory first."""
+    """Writes the stored file at `path` to an SMB share. Needs `files:read`. The bytes are collected in memory first."""
+    require(caller, "files:read")
     smbclient = _import("smbclient")
     if not password:
         raise Invalid("SMB needs a password")
