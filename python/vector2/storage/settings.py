@@ -38,8 +38,9 @@ class StorageSettings:
     path: str = ".vector/files"
     max_size: int = 50 * 1024 * 1024
     max_link_seconds: int = 3600
-    # The address that signed links start with. No route serves it yet.
-    link_prefix: str = "/files/"
+    # The address of signed links and share links, without a trailing /. `[files] links = true`
+    # serves it: a link is `/files?t=...` and a share is `/files/share?t=...`.
+    link_prefix: str = "/files"
     signing_key: Secret | None = None
     # Cloud providers: the bucket (S3, GCS) or container (Azure) that holds the files.
     bucket: str | None = None
@@ -72,8 +73,8 @@ class StorageSettings:
         if not 1 <= self.max_link_seconds <= MAX_LINK_SECONDS:
             raise ValueError(f"storage.max_link_seconds must be from 1 to {MAX_LINK_SECONDS}")
         prefix = self.link_prefix
-        if not prefix.startswith("/") or any(c in prefix for c in "?#\\") or any(c.isspace() for c in prefix):
-            raise ValueError("storage.link_prefix must start with / and hold no spaces, ?, # or \\")
+        if not prefix.startswith("/") or prefix.endswith("/") or any(c in prefix for c in "?#\\") or any(c.isspace() for c in prefix):
+            raise ValueError("storage.link_prefix must start with / and not end with /, and hold no spaces, ?, # or \\")
         if self.signing_key is not None and len(self.signing_key.reveal().encode()) < MIN_KEY_BYTES:
             raise ValueError(f"storage.signing_key needs at least {MIN_KEY_BYTES} bytes")
         self._check_cloud()

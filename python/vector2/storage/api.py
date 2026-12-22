@@ -45,6 +45,11 @@ class Storage:
         self._settings = settings
         self._clock = clock
 
+    @property
+    def link_prefix(self) -> str:
+        """The address of signed links. A share link is this plus `/share`."""
+        return self._settings.link_prefix
+
     def _key(self, path: str) -> Key:
         """The internal key of a client path in the tenant's folder."""
         return (self._folder(), *paths.clean_path(path).split("/"))
@@ -151,11 +156,11 @@ class Storage:
             raise Invalid(f"expires must be above 0 and at most {self._settings.max_link_seconds} seconds")
         folder, path = paths.tenant_folder(caller.tenant), paths.clean_path(ref.path)
         expiry = int(self._clock() + ttl)
-        return share.make_share(self._signing_key(), self._settings.link_prefix + "share", folder, path, expiry)
+        return share.make_share(self._signing_key(), self._settings.link_prefix + "/share", folder, path, expiry)
 
     def open_share(self, link: str) -> AsyncIterator[bytes]:
         """The bytes behind a link from `share_link`. Needs no request."""
-        folder, path = share.read_share(self._signing_key(), self._settings.link_prefix + "share", link, self._clock())
+        folder, path = share.read_share(self._signing_key(), self._settings.link_prefix + "/share", link, self._clock())
         return self._backend.read((folder, *path.split("/")))
 
     def _signing_key(self) -> bytes:

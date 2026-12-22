@@ -1,0 +1,356 @@
+"""File routes over the real HTTP/3 server: WebDAV, resumable uploads (tus) and
+download links, with curl as the independent client.
+
+Storage is the in-memory backend, so this runs on every platform. Links are
+checked with the same key and clock as the server. Each test turns the routes on
+through `[files]` in the app's config and gives the app a `Storage` object.
+"""
+
+import asyncio
+import contextlib
+import re
+
+import pytest
+
+from files_memory import MemoryBackend
+from vector2 import App, Caller, Secret, query, unit
+from vector2.data import batch
+from vector2.files.routes import file_units
+from vector2.storage import Storage, StorageSettings
+from vector2.storage.port import FileRef
+
+KEY = Secret("k" * 40)
+WRITER = Caller("acme", "u1", ("files:read", "files:write"))
+READER = Caller("acme", "u2", ("files:read",))
+OTHER = Caller("globex", "u3", ("files:read", "files:write"))
+SHARER = Caller("acme", "u4", ("files:read", "files:share"))
+TOKENS = {"writer": WRITER, "reader": READER, "other": OTHER}
+TUS = ("-H", "Tus-Resumable: 1.0.0")
+
+
+class Clock:
+    def __init__(self, now: float = 1_000_000.0):
+        self.now = now
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@unit(path="/plain")
+class Plain:
+    @query(public=True)
+    def hello(self) -> str:
+        return "hi"
+
+
+async def call(tls, port, method, path, *options, token=None):
+    """Sends one request and returns (status, headers, body) with lower-case header names."""
+    flags = ["-I"] if method == "HEAD" else ["-i", "-X", method]
+    process = await tls.start(port, path, *flags, *options, token=token)
+    out, _ = await process.communicate()
+    head, _, body = out.partition(b"\r\n\r\n")
+    lines = head.decode("latin-1").split("\r\n")
+    status = int(lines[0].split()[1])
+    headers: dict[str, list[str]] = {}
+    for line in lines[1:]:
+        name, _, value = line.partition(":")
+        if name:
+            headers.setdefault(name.lower(), []).append(value.strip())
+    return status, headers, body
+
+
+@contextlib.contextmanager
+def as_caller(caller: Caller):
+    """A request of this caller, as a route makes one. Used to mint links in a test."""
+    token = batch._request.set(batch._Request("test", caller, False, set()))
+    try:
+        yield
+    finally:
+        batch._request.reset(token)
+        batch.clear()
+
+
+def make_app(tmp_path, monkeypatch, storage, **files):
+    """An app with WebDAV, uploads and links on, unless `files` turns some off."""
+    monkeypatch.chdir(tmp_path)
+    flags = {"webdav": True, "resumable": True, "links": True, "quota_bytes": 4096, **files}
+    return App(Plain, tokens=TOKENS, provide=[storage], config={"files": flags})
+
+
+def storage_with(clock: Clock | None = None) -> Storage:
+    settings = StorageSettings(max_size=4096, signing_key=KEY, max_link_seconds=3600)
+    return Storage(MemoryBackend(), settings, clock=clock or Clock())
+
+
+def serve(app, tls, main):
+    async def run():
+        async with asyncio.timeout(60), app.serve(**tls.files) as server:
+            await main(server)
+
+    asyncio.run(run())
+
+
+def tus_id(headers) -> str:
+    return headers["location"][0].rsplit("/", 1)[1]
+
+
+# ---- Configuration ------------------------------------------------------------------------------
+
+
+def test_no_file_route_without_the_flags():
+    assert file_units(_config({})) == ()
+    assert file_units(_config({"files": {}})) == ()
+    assert file_units(_config({"files": {"webdav": False, "resumable": False, "links": False}})) == ()
+
+
+def test_each_flag_adds_its_unit():
+    assert len(file_units(_config({"files": {"webdav": True}}))) == 1
+    assert len(file_units(_config({"files": {"resumable": True, "links": True}}))) == 2
+
+
+def _config(sections: dict):
+    from vector2.config.settings import Config
+
+    return Config(sections)
+
+
+# ---- WebDAV --------------------------------------------------------------------------------------
+
+
+def test_webdav_upload_list_and_download(tls, tmp_path, monkeypatch):
+    async def main(server):
+        port = server.port
+        status, _, _ = await call(tls, port, "PUT", "/dav/docs/hello.txt", "--data-binary", "hello world",
+                                  token="writer")
+        assert status == 201
+        status, _, body = await call(tls, port, "PROPFIND", "/dav/docs", "-H", "Depth: 1", token="writer")
+        assert status == 207
+        assert b"hello.txt" in body
+        status, headers, body = await call(tls, port, "GET", "/dav/docs/hello.txt", token="writer")
+        assert (status, body) == (200, b"hello world")
+        assert headers["content-type"] == ["text/plain"]
+
+    serve(make_app(tmp_path, monkeypatch, storage_with()), tls, main)
+
+
+def test_webdav_range_and_head(tls, tmp_path, monkeypatch):
+    async def main(server):
+        port = server.port
+        await call(tls, port, "PUT", "/dav/r.txt", "--data-binary", "0123456789", token="writer")
+        status, headers, body = await call(tls, port, "GET", "/dav/r.txt", "-H", "Range: bytes=2-4",
+                                           token="writer")
+        assert (status, body) == (206, b"234")
+        assert headers["content-range"] == ["bytes 2-4/10"]
+        assert (await call(tls, port, "HEAD", "/dav/r.txt", token="writer"))[0] == 200
+
+    serve(make_app(tmp_path, monkeypatch, storage_with()), tls, main)
+
+
+def test_webdav_needs_a_token_and_the_write_permission(tls, tmp_path, monkeypatch):
+    async def main(server):
+        port = server.port
+        assert (await call(tls, port, "PUT", "/dav/x.txt", "--data-binary", "x"))[0] == 401
+        status, _, _ = await call(tls, port, "PUT", "/dav/x.txt", "--data-binary", "x", token="reader")
+        assert status == 403
+        assert (await call(tls, port, "GET", "/dav/x.txt", token="reader"))[0] == 404
+
+    serve(make_app(tmp_path, monkeypatch, storage_with()), tls, main)
+
+
+def test_webdav_tenants_do_not_see_each_other(tls, tmp_path, monkeypatch):
+    async def main(server):
+        port = server.port
+        await call(tls, port, "PUT", "/dav/private.txt", "--data-binary", "acme only", token="writer")
+        assert (await call(tls, port, "GET", "/dav/private.txt", token="other"))[0] == 404
+
+    serve(make_app(tmp_path, monkeypatch, storage_with()), tls, main)
+
+
+def test_webdav_path_traversal_is_refused(tls, tmp_path, monkeypatch):
+    storage = storage_with()
+
+    async def main(server):
+        port = server.port
+        status, _, _ = await call(tls, port, "PUT", "/dav/a/%2e%2e/%2e%2e/escape.txt", "--data-binary", "x",
+                                  token="writer")
+        assert status >= 400
+        status, _, _ = await call(tls, port, "PUT", "/dav/..%2f..%2fescape.txt", "--data-binary", "x",
+                                  token="writer")
+        assert status >= 400
+        # Nothing was written outside the tenant folder.
+        assert not any(key[-1].endswith("escape.txt") for key in storage._backend.store)
+
+    serve(make_app(tmp_path, monkeypatch, storage), tls, main)
+
+
+def test_webdav_quota_is_enforced(tls, tmp_path, monkeypatch):
+    async def main(server):
+        port = server.port
+        status, _, body = await call(tls, port, "PUT", "/dav/big.bin", "--data-binary", "x" * 5000,
+                                     token="writer")
+        assert status == 507
+        assert b"E_QUOTA" in body
+        assert (await call(tls, port, "PUT", "/dav/ok.bin", "--data-binary", "x" * 1000, token="writer"))[0] == 201
+
+    serve(make_app(tmp_path, monkeypatch, storage_with()), tls, main)
+
+
+# ---- Resumable uploads (tus) --------------------------------------------------------------------
+
+
+def test_tus_create_resume_and_finish(tls, tmp_path, monkeypatch):
+    async def main(server):
+        port = server.port
+        status, headers, _ = await call(
+            tls, port, "POST", "/uploads", *TUS,
+            "-H", "Upload-Length: 10", "-H", "Vector-Path: docs/t.bin", token="writer",
+        )
+        assert status == 201
+        assert headers["tus-resumable"] == ["1.0.0"]
+        path = f"/uploads/{tus_id(headers)}"
+        patch = ("-H", "Content-Type: application/offset+octet-stream", *TUS)
+        status, headers, _ = await call(tls, port, "PATCH", path, *patch, "-H", "Upload-Offset: 0",
+                                        "--data-binary", "01234", token="writer")
+        assert (status, headers["upload-offset"]) == (204, ["5"])
+        # The connection drops here. A client asks how far the server got, then sends the rest.
+        status, headers, _ = await call(tls, port, "HEAD", path, *TUS, token="writer")
+        assert (status, headers["upload-offset"]) == (200, ["5"])
+        status, headers, _ = await call(tls, port, "PATCH", path, *patch, "-H", "Upload-Offset: 5",
+                                        "--data-binary", "56789", token="writer")
+        assert (status, headers["upload-offset"]) == (204, ["10"])
+        status, _, body = await call(tls, port, "GET", "/dav/docs/t.bin", token="writer")
+        assert (status, body) == (200, b"0123456789")
+
+    serve(make_app(tmp_path, monkeypatch, storage_with()), tls, main)
+
+
+def test_tus_options_and_wrong_offset(tls, tmp_path, monkeypatch):
+    async def main(server):
+        port = server.port
+        status, headers, _ = await call(tls, port, "OPTIONS", "/uploads", token="writer")
+        assert status == 200
+        assert headers["tus-version"] == ["1.0.0"]
+        assert "tus-max-size" in headers
+        _, headers, _ = await call(tls, port, "POST", "/uploads", *TUS, "-H", "Upload-Length: 4",
+                                   "-H", "Vector-Path: w.bin", token="writer")
+        path = f"/uploads/{tus_id(headers)}"
+        status, headers, _ = await call(tls, port, "PATCH", path, "-H", "Content-Type: application/offset+octet-stream",
+                                        *TUS, "-H", "Upload-Offset: 2", "--data-binary", "ab", token="writer")
+        assert (status, headers["upload-offset"]) == (409, ["0"])
+        assert (await call(tls, port, "DELETE", path, *TUS, token="writer"))[0] == 204
+        assert (await call(tls, port, "HEAD", path, *TUS, token="writer"))[0] == 404
+
+    serve(make_app(tmp_path, monkeypatch, storage_with()), tls, main)
+
+
+def test_tus_quota_and_size_are_checked_when_the_upload_starts(tls, tmp_path, monkeypatch):
+    async def main(server):
+        port = server.port
+        # Over the quota: the full length is reserved when the upload starts, so it is refused now.
+        status, _, body = await call(tls, port, "POST", "/uploads", *TUS, "-H", "Upload-Length: 9999",
+                                     "-H", "Vector-Path: big.bin", token="writer")
+        assert status == 507
+        assert b"E_QUOTA" in body
+        # Over the upload limit.
+        status, _, body = await call(tls, port, "POST", "/uploads", *TUS, "-H", "Upload-Length: 200000",
+                                     "-H", "Vector-Path: huge.bin", token="writer")
+        assert status == 413
+
+    serve(make_app(tmp_path, monkeypatch, storage_with(), upload_max_bytes=100_000, quota_bytes=4096),
+          tls, main)
+
+
+# ---- Signed links and share links ---------------------------------------------------------------
+
+
+def test_signed_link_serves_the_file(tls, tmp_path, monkeypatch):
+    storage = storage_with()
+
+    async def main(server):
+        port = server.port
+        await call(tls, port, "PUT", "/dav/pics/cat.png", "--data-binary", "PNGDATA", token="writer")
+        with as_caller(WRITER):
+            link = storage.signed_url(FileRef("pics/cat.png"), expires="5m")
+        assert link.startswith("/files?t=")
+        status, headers, body = await call(tls, port, "GET", link)
+        assert (status, body) == (200, b"PNGDATA")
+        assert headers["content-type"] == ["image/png"]
+        status, headers, body = await call(tls, port, "GET", link, "-H", "Range: bytes=0-2")
+        assert (status, body) == (206, b"PNG")
+
+    serve(make_app(tmp_path, monkeypatch, storage), tls, main)
+
+
+def test_share_link_serves_the_file(tls, tmp_path, monkeypatch):
+    storage = storage_with()
+
+    async def main(server):
+        port = server.port
+        await call(tls, port, "PUT", "/dav/notes.txt", "--data-binary", "shared text", token="writer")
+        with as_caller(SHARER):
+            link = storage.share_link(FileRef("notes.txt"), SHARER, expires="5m")
+        assert link.startswith("/files/share?")
+        assert (await call(tls, port, "GET", link))[2] == b"shared text"
+
+    serve(make_app(tmp_path, monkeypatch, storage), tls, main)
+
+
+def test_forged_link_is_refused(tls, tmp_path, monkeypatch):
+    storage = storage_with()
+
+    async def main(server):
+        port = server.port
+        await call(tls, port, "PUT", "/dav/f.txt", "--data-binary", "secret", token="writer")
+        with as_caller(WRITER):
+            link = storage.signed_url(FileRef("f.txt"), expires="5m")
+        signature = link.rsplit("s=", 1)[1]
+        flipped = ("0" if signature[0] != "0" else "1") + signature[1:]
+        assert (await call(tls, port, "GET", link.replace(signature, flipped)))[0] == 403
+        assert (await call(tls, port, "GET", link.replace("p=f.txt", "p=other.txt")))[0] == 403
+        assert (await call(tls, port, "GET", link.split("?")[0]))[0] == 403
+        assert (await call(tls, port, "GET", link))[0] == 200
+
+    serve(make_app(tmp_path, monkeypatch, storage), tls, main)
+
+
+def test_expired_link_is_refused(tls, tmp_path, monkeypatch):
+    clock = Clock()
+    storage = storage_with(clock)
+
+    async def main(server):
+        port = server.port
+        await call(tls, port, "PUT", "/dav/old.txt", "--data-binary", "old", token="writer")
+        with as_caller(SHARER):
+            link = storage.signed_url(FileRef("old.txt"), expires="5m")
+            share = storage.share_link(FileRef("old.txt"), SHARER, expires="5m")
+        assert (await call(tls, port, "GET", link))[0] == 200
+        clock.now += 301
+        assert (await call(tls, port, "GET", link))[0] == 403
+        assert (await call(tls, port, "GET", share))[0] == 403
+
+    serve(make_app(tmp_path, monkeypatch, storage), tls, main)
+
+
+def test_link_to_another_tenant_folder_reads_nothing(tls, tmp_path, monkeypatch):
+    storage = storage_with()
+
+    async def main(server):
+        port = server.port
+        await call(tls, port, "PUT", "/dav/mine.txt", "--data-binary", "acme", token="writer")
+        with as_caller(OTHER):
+            link = storage.signed_url(FileRef("mine.txt"), expires="5m")
+        # A link made for globex names globex's folder, which holds no such file.
+        assert (await call(tls, port, "GET", link))[0] == 404
+
+    serve(make_app(tmp_path, monkeypatch, storage), tls, main)
+
+
+def test_routes_are_off_without_the_flags(tls, tmp_path, monkeypatch):
+    async def main(server):
+        port = server.port
+        assert (await call(tls, port, "PROPFIND", "/dav/x", "-H", "Depth: 0", token="writer"))[0] == 404
+        assert (await call(tls, port, "GET", "/files?t=x", token="writer"))[0] == 404
+        assert (await call(tls, port, "POST", "/uploads", *TUS, token="writer"))[0] == 404
+
+    monkeypatch.chdir(tmp_path)
+    serve(App(Plain, tokens=TOKENS, provide=[storage_with()], config={}), tls, main)

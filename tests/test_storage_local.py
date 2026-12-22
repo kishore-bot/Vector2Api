@@ -209,7 +209,7 @@ async def test_forged_or_changed_links_are_refused(storage: Storage) -> None:
         link.replace(signature, flipped),
         re.sub(r"e=\d+", "e=1999999", link),
         link.replace("p=a.txt", "p=b.txt"),
-        link.replace("/files/?", "/other/?"),
+        link.replace("/files?", "/other?"),
         link.replace("s=", "x="),
         link + "&extra=1",
         link.split("?")[0],

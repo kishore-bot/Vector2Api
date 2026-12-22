@@ -17,6 +17,7 @@ from vector2.config.flags import Flags
 from vector2.config.flags import use as flags_use
 from vector2.config.settings import FILE, Config, Source
 from vector2.mail.settings import read_mail
+from vector2.files.routes import file_units
 from vector2.web.settings import read_web
 from vector2.web.wiring import wire
 from vector2.core.errors import StartupError, VectorError
@@ -192,6 +193,8 @@ class App:
         self._config = Config(config)
         if tokens and (self._config.flavor != "dev" or self._config.auth is not None):
             raise StartupError("Remove fixed tokens. They require dev without [auth].")
+        # File routes (WebDAV, uploads, links) come from [files]. None is added unless it is on.
+        units = (*units, *file_units(self._config))
         self._graph = Graph(units, provide, boundaries, self._config, relay=relay)
         self._compiled = apply_middleware(compile_units(self._graph), self._graph, middleware)
         # Documentation and MCP read `_operations`, which leaves out the raw routes.
