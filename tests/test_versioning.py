@@ -124,6 +124,28 @@ def test_describe_lists_versioned_units_only_and_sorted():
     }
 
 
+def test_openapi_marks_only_the_deprecated_unit_not_its_siblings_on_the_same_version():
+    @versioned(1, deprecated=dt.date(2026, 6, 1))
+    @unit
+    class Stock:
+        pass
+
+    @versioned(1)
+    @unit
+    class Prices:
+        pass
+
+    document = {"paths": {
+        "/v1/stock": {"get": {}},
+        "/v1/prices": {"get": {}},
+        "/v1/stock-archive": {"get": {}},
+    }}
+    openapi_marks(document, [Stock, Prices])
+    assert document["paths"]["/v1/stock"]["get"]["deprecated"] is True
+    assert "deprecated" not in document["paths"]["/v1/prices"]["get"]
+    assert "deprecated" not in document["paths"]["/v1/stock-archive"]["get"]
+
+
 def test_openapi_marks_only_the_old_version_and_not_a_longer_prefix():
     @versioned(1, deprecated=dt.date(2026, 6, 1), sunset=dt.date(2027, 1, 1))
     @unit

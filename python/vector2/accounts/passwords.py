@@ -66,7 +66,11 @@ def verify_password(password: object, stored: str) -> bool:
         return False
     if len(expected) != _KEY_BYTES or len(salt) != _SALT_BYTES:
         return False
-    return hmac.compare_digest(_derive(password, salt, n, r, p), expected)
+    try:
+        computed = _derive(password, salt, n, r, p)
+    except ValueError:
+        return False  # the parameters need more memory than the limit: never a match
+    return hmac.compare_digest(computed, expected)
 
 
 @functools.cache

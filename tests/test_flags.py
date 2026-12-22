@@ -57,8 +57,8 @@ def test_percent_zero_and_hundred_and_no_user():
 
 
 def test_bucket_is_fixed_per_flag_and_user_and_in_range():
-    assert bucket("beta", "ana") == bucket("beta", "ana")
-    assert 0 <= bucket("beta", "ana") < 100
+    assert bucket("beta", "member-1") == bucket("beta", "member-1")
+    assert 0 <= bucket("beta", "member-1") < 100
 
 
 def test_user_override_beats_tenant_which_beats_default():
@@ -67,11 +67,11 @@ def test_user_override_beats_tenant_which_beats_default():
     flags.set("beta", "tenant", "acme", True, actor="admin-1")
     assert flags.check("beta", tenant="acme") is True
     assert flags.check("beta", tenant="other") is False
-    flags.set("beta", "user", "ana", False, actor="admin-1")
-    assert flags.check("beta", user_id="ana", tenant="acme") is False
-    assert flags.check("beta", user_id="bo", tenant="acme") is True
-    flags.clear("beta", "user", "ana", actor="admin-1")
-    assert flags.check("beta", user_id="ana", tenant="acme") is True
+    flags.set("beta", "user", "member-1", False, actor="admin-1")
+    assert flags.check("beta", user_id="member-1", tenant="acme") is False
+    assert flags.check("beta", user_id="member-2", tenant="acme") is True
+    flags.clear("beta", "user", "member-1", actor="admin-1")
+    assert flags.check("beta", user_id="member-1", tenant="acme") is True
     assert [change["action"] for change in changes] == ["flag.set", "flag.set", "flag.clear"]
 
 
@@ -102,12 +102,12 @@ def test_flag_reads_the_current_request_caller(monkeypatch):
     flags = Flags({"beta": 100})
     flags.set("beta", "tenant", "acme", False, actor="admin-1")
     use(flags)
-    monkeypatch.setattr(batch, "request", lambda: Req(Caller(tenant="acme", user_id="ana")))
+    monkeypatch.setattr(batch, "request", lambda: Req(Caller(tenant="acme", user_id="member-1")))
     assert asyncio.run(flag("beta")) is False
-    monkeypatch.setattr(batch, "request", lambda: Req(Caller(tenant="other", user_id="ana")))
+    monkeypatch.setattr(batch, "request", lambda: Req(Caller(tenant="other", user_id="member-1")))
     assert asyncio.run(flag("beta")) is True
     monkeypatch.setattr(batch, "request", lambda: None)
-    assert asyncio.run(flag("beta")) is False  # no caller and a percentage: off, as there is no user to bucket
+    assert asyncio.run(flag("beta")) is True  # no caller: 100 is on for everyone, including public calls
 
 
 def test_flag_without_setup_says_how_to_fix_it():
@@ -122,3 +122,15 @@ def test_config_raw_reads_flags_and_counts_as_used():
     assert values == {"new_search": True, "beta": 25}
     config.refuse_unused()  # does not raise: the section is in use
     assert Flags(values).check("new_search") is True
+
+
+def test_per_flavor_values_replace_the_defaults():
+    source = {"flags": {"beta": 25}, "flavors": {"release": {"flags": {"beta": 0}}}}
+    assert Config(source, flavor="release").raw("flags") == {"beta": 0}
+    assert Config(source, flavor="dev").raw("flags") == {"beta": 25}
+
+
+def test_zero_and_hundred_are_absolute_even_without_a_user():
+    flags = Flags({"never": 0, "always": 100})
+    assert flags.check("never") is False
+    assert flags.check("always") is True

@@ -6,6 +6,7 @@ from collections.abc import Callable
 
 from vector2.api.app import App
 from vector2.config.settings import FILE, section_of
+from vector2.core import versions
 from vector2.core.errors import CliError
 from vector2.core.graph import CALLER, Graph, Node
 from vector2.core.plan import Operation
@@ -28,6 +29,7 @@ def explain(app: App) -> str:
         ("UNITS", _unit_section(graph, app._operations)),
         ("CACHED METHODS", [f"  {name}  TTL {method.ttl:g}s  tags {', '.join(method.tags) or 'none'}"
                             for name, method in sorted(graph.cached_methods.items())]),
+        ("VERSIONS", _version_lines(graph)),
         ("EVENTS", _event_section(graph)),
         ("TRANSPORTS", [f"  {name}" for name in _transports(app)]),
         ("NATIVE EXTENSIONS", ["  Trusted ABI 1.0"] if _native_extensions(app) else []),
@@ -130,6 +132,18 @@ def _signature(method: Callable) -> str:
 def _unit_header(unit: Node) -> str:
     place = _place(unit.source)
     return f"{unit.name}  {place}" if place else unit.name
+
+
+def _version_lines(graph: Graph) -> list[str]:
+    lines = []
+    for row in versions.describe(graph.units):
+        text = f"  {row['path']}  unit {row['unit']}"
+        if row["deprecated"]:
+            text += f"  deprecated {row['deprecated']}"
+        if row["sunset"]:
+            text += f"  sunset {row['sunset']}"
+        lines.append(text)
+    return lines
 
 
 def _route_lines(operations: list[Operation]) -> list[str]:

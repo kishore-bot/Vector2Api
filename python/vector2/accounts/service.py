@@ -5,8 +5,8 @@ or a bearer token from `[auth]`. Sessions are the signed cookies of
 vector2.web.sessions, so the server keeps no session table.
 
     accounts = Accounts(Sessions.from_settings(session_settings))
-    token = accounts.login("ana@example.com", password)   # set it as the session cookie
-    accounts.session_user(token)                           # "ana@example.com" or None
+    token = accounts.login("member-1@example.test", password)   # set it as the session cookie
+    accounts.session_user(token)                           # "member-1@example.test" or None
 
 A password reset or change adds one to the account's epoch. Every session
 sealed earlier then stops working.

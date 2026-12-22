@@ -254,6 +254,8 @@ class Config:
             for name in [*self.base, *(n for n in self.changes if n not in self.base)]
         }
         self._used: dict[str, type] = {}
+        # Sections read as plain values with `raw()`. They have no class, so the code above must skip them.
+        self._raw: set[str] = set()
         # From the code. `[limits]` in the file wins over them.
         self._limits: Any = None
         self.app = self.read("app", AppSettings)
@@ -363,12 +365,12 @@ class Config:
     def raw(self, section: str) -> dict[str, Any]:
         """A section read as plain values, for names the app does not know in advance,
         such as the flags of `[flags]`. Counts as used, so `refuse_unused` accepts it."""
-        self._used.setdefault(section, dict)
+        self._raw.add(section)
         return dict(self.sections.get(section, {}))
 
     def refuse_unused(self) -> None:
         for section in self.sections:
-            if section not in self._used and section != "limits":
+            if section not in self._used and section not in self._raw and section != "limits":
                 raise StartupError(
                     f"{FILE} has [{section}], but nothing uses it. Remove it, or give the app a "
                     f'class with @settings("{section}")'
@@ -389,6 +391,7 @@ class Config:
             if section == "auth":
                 continue  # Each flavor already checked its own optional provider.
             other.read(section, cls)
+        other._raw |= self._raw
         other.refuse_unused()
         return other
 

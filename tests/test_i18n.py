@@ -59,7 +59,7 @@ def test_missing_placeholder_is_refused_and_extra_values_are_ignored(locales):
     catalog = Catalog.load(locales)
     with pytest.raises(Invalid, match="needs name"):
         catalog.text("mail.welcome", "en")
-    assert catalog.text("mail.welcome", "en", name="Ana", unused="x") == "Hello Ana, your account is ready."
+    assert catalog.text("mail.welcome", "en", name="Member-1", unused="x") == "Hello Member-1, your account is ready."
 
 
 def test_unknown_key_is_refused(locales):

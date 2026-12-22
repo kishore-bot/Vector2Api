@@ -41,7 +41,7 @@ def accounts(clock):
         resets=ResetTokens(lifetime=600, clock=clock),
         clock=clock,
     )
-    service.register("Ana@Example.com", GOOD)
+    service.register("member-1@example.test", GOOD)
     passwords.dummy_hash()  # made once, before any test counts hashing calls
     return service
 
@@ -75,7 +75,7 @@ def test_password_policy():
 
 
 def test_username_is_normalised_and_checked():
-    assert normalize("  Ana@Example.COM ") == "ana@example.com"
+    assert normalize("  Member-1@Example.COM ") == "member-1@example.test"
     for bad in ("", "-x", "a b", "a" * 65, 5):
         with pytest.raises(Invalid):
             normalize(bad)
@@ -83,12 +83,12 @@ def test_username_is_normalised_and_checked():
 
 def test_register_refuses_a_taken_name_in_any_case(accounts):
     with pytest.raises(Conflict):
-        accounts.register("ANA@example.com", GOOD)
+        accounts.register("MEMBER-1@example.test", GOOD)
 
 
 def test_login_returns_a_session_for_the_right_password(accounts):
-    token = accounts.login("ana@example.com", GOOD)
-    assert accounts.session_user(token) == "ana@example.com"
+    token = accounts.login("member-1@example.test", GOOD)
+    assert accounts.session_user(token) == "member-1@example.test"
 
 
 def test_wrong_and_unknown_users_get_the_same_error_and_both_run_the_hash(accounts, monkeypatch):
@@ -101,9 +101,9 @@ def test_wrong_and_unknown_users_get_the_same_error_and_both_run_the_hash(accoun
 
     monkeypatch.setattr(passwords, "_derive", spy)
     with pytest.raises(Forbidden) as wrong:
-        accounts.login("ana@example.com", "wrong password here")
+        accounts.login("member-1@example.test", "wrong password here")
     with pytest.raises(Forbidden) as unknown:
-        accounts.login("nobody@example.com", "wrong password here")
+        accounts.login("absent@example.test", "wrong password here")
     with pytest.raises(Forbidden) as malformed:
         accounts.login("bad name!", None)
     assert str(wrong.value) == str(unknown.value) == str(malformed.value) == FAILED
@@ -120,84 +120,84 @@ def test_unknown_user_costs_one_hash_like_a_known_one(accounts, monkeypatch):
 
     monkeypatch.setattr(passwords, "_derive", count)
     with pytest.raises(Forbidden):
-        accounts.login("nobody@example.com", GOOD)
+        accounts.login("absent@example.test", GOOD)
     known = counted["n"]
     counted["n"] = 0
     with pytest.raises(Forbidden):
-        accounts.login("ana@example.com", "wrong password here")
+        accounts.login("member-1@example.test", "wrong password here")
     assert known == counted["n"] == 1
 
 
 def test_repeated_failures_lock_the_account_even_for_the_right_password(accounts, clock):
     for _ in range(3):
         with pytest.raises(Forbidden):
-            accounts.login("ana@example.com", "wrong password here")
+            accounts.login("member-1@example.test", "wrong password here")
     with pytest.raises(Forbidden) as locked:
-        accounts.login("ana@example.com", GOOD)
+        accounts.login("member-1@example.test", GOOD)
     assert str(locked.value) == FAILED
     clock.now += 61
-    assert accounts.session_user(accounts.login("ana@example.com", GOOD)) == "ana@example.com"
+    assert accounts.session_user(accounts.login("member-1@example.test", GOOD)) == "member-1@example.test"
 
 
 def test_a_correct_login_clears_the_failure_count(accounts):
     for _ in range(2):
         with pytest.raises(Forbidden):
-            accounts.login("ana@example.com", "wrong password here")
-    accounts.login("ana@example.com", GOOD)
+            accounts.login("member-1@example.test", "wrong password here")
+    accounts.login("member-1@example.test", GOOD)
     for _ in range(2):
         with pytest.raises(Forbidden):
-            accounts.login("ana@example.com", "wrong password here")
-    accounts.login("ana@example.com", GOOD)  # still not locked: the count restarted
+            accounts.login("member-1@example.test", "wrong password here")
+    accounts.login("member-1@example.test", GOOD)  # still not locked: the count restarted
 
 
 def test_forged_or_foreign_sessions_are_refused(accounts):
-    token = accounts.login("ana@example.com", GOOD)
+    token = accounts.login("member-1@example.test", GOOD)
     tampered = token[:-2] + ("AA" if token[-2:] != "AA" else "BB")
     assert accounts.session_user(tampered) is None
     other = Sessions(b"o" * 32, clock=Clock())
-    assert accounts.session_user(other.seal({"uid": "ana@example.com", "epoch": 0})) is None
+    assert accounts.session_user(other.seal({"uid": "member-1@example.test", "epoch": 0})) is None
     assert accounts.session_user(None) is None
 
 
 def test_password_change_signs_out_old_sessions(accounts):
-    old = accounts.login("ana@example.com", GOOD)
-    accounts.change_password("ana@example.com", GOOD, NEW)
+    old = accounts.login("member-1@example.test", GOOD)
+    accounts.change_password("member-1@example.test", GOOD, NEW)
     assert accounts.session_user(old) is None
     with pytest.raises(Forbidden):
-        accounts.login("ana@example.com", GOOD)
-    assert accounts.session_user(accounts.login("ana@example.com", NEW)) == "ana@example.com"
+        accounts.login("member-1@example.test", GOOD)
+    assert accounts.session_user(accounts.login("member-1@example.test", NEW)) == "member-1@example.test"
 
 
 def test_password_change_needs_the_old_password(accounts):
     with pytest.raises(Forbidden):
-        accounts.change_password("ana@example.com", "wrong password here", NEW)
+        accounts.change_password("member-1@example.test", "wrong password here", NEW)
 
 
 def test_reset_for_an_unknown_name_gives_no_token(accounts):
-    assert accounts.request_reset("nobody@example.com") is None
+    assert accounts.request_reset("absent@example.test") is None
     assert accounts.request_reset("bad name!") is None
 
 
 def test_reset_token_works_once_and_signs_out_sessions(accounts):
-    old = accounts.login("ana@example.com", GOOD)
-    token = accounts.request_reset("Ana@example.com")
+    old = accounts.login("member-1@example.test", GOOD)
+    token = accounts.request_reset("member-1@example.test")
     assert token
     accounts.reset_password(token, NEW)
     assert accounts.session_user(old) is None
     with pytest.raises(Forbidden):
         accounts.reset_password(token, "yet another long one")
-    assert accounts.session_user(accounts.login("ana@example.com", NEW)) == "ana@example.com"
+    assert accounts.session_user(accounts.login("member-1@example.test", NEW)) == "member-1@example.test"
 
 
 def test_reset_token_expires(accounts, clock):
-    token = accounts.request_reset("ana@example.com")
+    token = accounts.request_reset("member-1@example.test")
     clock.now += 601
     with pytest.raises(Forbidden):
         accounts.reset_password(token, NEW)
 
 
 def test_weak_new_password_does_not_use_up_the_token(accounts):
-    token = accounts.request_reset("ana@example.com")
+    token = accounts.request_reset("member-1@example.test")
     with pytest.raises(Invalid):
         accounts.reset_password(token, "short")
     accounts.reset_password(token, NEW)  # still good
@@ -206,14 +206,14 @@ def test_weak_new_password_does_not_use_up_the_token(accounts):
 def test_reset_clears_the_lockout(accounts):
     for _ in range(3):
         with pytest.raises(Forbidden):
-            accounts.login("ana@example.com", "wrong password here")
-    token = accounts.request_reset("ana@example.com")
+            accounts.login("member-1@example.test", "wrong password here")
+    token = accounts.request_reset("member-1@example.test")
     accounts.reset_password(token, NEW)
-    assert accounts.session_user(accounts.login("ana@example.com", NEW)) == "ana@example.com"
+    assert accounts.session_user(accounts.login("member-1@example.test", NEW)) == "member-1@example.test"
 
 
 def test_reset_token_is_not_stored_in_plain_text(accounts):
-    token = accounts.request_reset("ana@example.com")
+    token = accounts.request_reset("member-1@example.test")
     assert token not in accounts._resets._pending
 
 
@@ -231,3 +231,9 @@ def test_bounded_guards_drop_the_oldest_entry(clock):
     first = tokens.issue("a")
     tokens.issue("b")
     assert tokens.redeem(first) is None
+
+
+def test_a_hash_that_needs_too_much_memory_is_a_mismatch_not_a_crash():
+    # n = 2**17 with r = 8 needs 128 MiB, above the 64 MiB limit. The check must answer False.
+    stored = "scrypt$131072$8$1$" + "A" * 22 + "==$" + "A" * 43 + "="
+    assert passwords.verify_password(GOOD, stored) is False

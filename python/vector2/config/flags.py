@@ -96,6 +96,10 @@ def bucket(name: str, user_id: str) -> int:
 def decide(name: str, value: Value, user_id: str) -> bool:
     if isinstance(value, bool):
         return value
+    if value == 0:
+        return False
+    if value == 100:
+        return True  # absolute, also for a public caller with no user id
     return bool(user_id) and bucket(name, user_id) < value
 
 

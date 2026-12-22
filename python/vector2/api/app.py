@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from vector2 import _native
+from vector2.config.flags import Flags
+from vector2.config.flags import use as flags_use
 from vector2.config.settings import FILE, Config, Source
 from vector2.web.settings import read_web
 from vector2.core.errors import StartupError, VectorError
@@ -197,6 +199,11 @@ class App:
             from vector2.jobs.runner import JobSettings
 
             self._job_settings = self._config.read("jobs", JobSettings)
+        # [flags]: feature flag defaults, read here so that refuse_unused accepts the section.
+        self.flags: Flags | None = None
+        if "flags" in self._config.sections:
+            self.flags = Flags(self._config.raw("flags"))
+            flags_use(self.flags)
         # [cors], [session], [compression], [uploads], [http_client], [metrics]. See vector2.web.
         self.web = read_web(self._config)
         self._config.refuse_unused()

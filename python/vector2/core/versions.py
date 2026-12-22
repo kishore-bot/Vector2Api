@@ -120,9 +120,10 @@ def openapi_marks(document: dict[str, Any], classes: Iterable[type]) -> dict[str
         info = version_of(cls)
         if info is None or info.deprecated is None:
             continue
-        prefix = info.prefix
+        # Match the unit's own path, so one deprecated unit does not mark its siblings.
+        base = getattr(cls, UNIT_PATH)
         for path, item in paths.items():
-            if path != prefix and not path.startswith(prefix + "/"):
+            if path != base and not path.startswith(base.rstrip("/") + "/"):
                 continue
             for operation in item.values():
                 operation["deprecated"] = True

@@ -50,11 +50,11 @@ async def test_changed_row_is_found_and_so_is_a_forged_chain(database):
         await audit.record(db, tenant="acme", actor="u-3", action="c")
 
         # A plain edit breaks the row itself.
-        await db.sql(t"UPDATE audit_rows SET actor = 'mallory' WHERE tenant = 'acme' AND seq = 2")
+        await db.sql(t"UPDATE audit_rows SET actor = 'intruder' WHERE tenant = 'acme' AND seq = 2")
         assert await audit.verify(db, "acme") == 2
 
         # Someone who rewrites the row and recomputes its digest still breaks the next row.
-        forged = digest_of(first.digest, 2, "acme", second.at, "mallory", "b", "", "{}")
+        forged = digest_of(first.digest, 2, "acme", second.at, "intruder", "b", "", "{}")
         await db.sql(t"UPDATE audit_rows SET digest = {forged} WHERE tenant = 'acme' AND seq = 2")
         assert await audit.verify(db, "acme") == 3
 
@@ -113,6 +113,7 @@ async def test_simultaneous_writers_keep_the_chain_whole(database):
             return_exceptions=True,
         )
         written = [r for r in results if isinstance(r, AuditEntry)]
+        assert len(written) == 6  # retries let every writer finish
         refused = [r for r in results if isinstance(r, Conflict)]
         assert len(written) + len(refused) == 6
         assert await audit.verify(db, "acme") is None
@@ -126,12 +127,12 @@ async def test_audited_hook_records_only_named_successful_calls_with_a_caller():
         seen.append(event)
 
     hook = audit.audited(sink, ["Orders.cancel"]).hook
-    await hook(Call("Orders.cancel", Caller(tenant="acme", user_id="ana")), Outcome(result=1))
-    await hook(Call("Orders.cancel", Caller(tenant="acme", user_id="ana")), Outcome(error=Invalid("no")))
-    await hook(Call("Orders.get", Caller(tenant="acme", user_id="ana")), Outcome(result=1))
+    await hook(Call("Orders.cancel", Caller(tenant="acme", user_id="member-1")), Outcome(result=1))
+    await hook(Call("Orders.cancel", Caller(tenant="acme", user_id="member-1")), Outcome(error=Invalid("no")))
+    await hook(Call("Orders.get", Caller(tenant="acme", user_id="member-1")), Outcome(result=1))
     await hook(Call("Orders.cancel", None), Outcome(result=1))
     assert [(event["action"], event["actor"], event["tenant"]) for event in seen] == [
-        ("Orders.cancel", "ana", "acme"),
+        ("Orders.cancel", "member-1", "acme"),
     ]
     with pytest.raises(Invalid):
         audit.audited(sink, [])

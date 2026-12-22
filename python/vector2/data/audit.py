@@ -32,6 +32,7 @@ from vector2.data.select import Select
 GENESIS = "0" * 64
 DETAIL_LIMIT = 8192
 PAGE = 200
+MAX_TRIES = 10
 PERMISSION = "audit:read"
 
 
@@ -93,31 +94,37 @@ def _entry(row: AuditRow) -> AuditEntry:
 
 async def record(db: Any, *, tenant: str, actor: str, action: str, target: str = "",
                  detail: Mapping[str, Any] | None = None, now: datetime | None = None) -> AuditEntry:
-    """Appends one row to the tenant's chain. Concurrent writers for one tenant take
-    a lock, so the chain has no gaps and no forks."""
+    """Appends one row to the tenant's chain. The newest row is locked; a writer that
+    loses the race gets a unique-key error and tries again with the new head, up to
+    MAX_TRIES times, then `Conflict`. The chain has no gaps and no forks either way.
+    Call it outside another transaction: inside one, a failed insert ends that
+    transaction, so the retry cannot work."""
     tenant = _text("tenant", tenant, 256)
     actor = _text("actor", actor, 256)
     action = _text("action", action, 128)
     target = _text("target", target, 512) if target else ""
     text = _detail_text(detail)
     at = (now or datetime.now(UTC)).astimezone(UTC).isoformat(timespec="microseconds")
-    try:
-        async with db.transaction():
-            # Lock the newest row of the tenant. Raw SQL is not used: a tenant database refuses it.
-            last = await db.first(
-                Select(AuditRow).where(AuditRow.tenant == tenant).order(AuditRow.seq.desc()).lock()
-            )
-            seq = 1 if last is None else last.seq + 1
-            prev = GENESIS if last is None else last.digest
-            digest = digest_of(prev, seq, tenant, at, actor, action, target, text)
-            row = await db.add(AuditRow(tenant=tenant, seq=seq, at=at, actor=actor, action=action,
-                                        target=target, detail=text, prev=prev, digest=digest))
-    except DatabaseError as error:
-        if error.code == "23505":
-            # Two writers took the same seq. The unique key kept the chain whole; retry.
-            raise Conflict("the audit log was written at the same time. Try again") from error
-        raise
-    return _entry(row)
+    for _ in range(MAX_TRIES):
+        try:
+            async with db.transaction():
+                # Lock the newest row of the tenant. Raw SQL is not used: a tenant database refuses it.
+                # Under READ COMMITTED a waiter gets the old head back, so it can hit the unique key.
+                # Then the transaction ends and the next try reads the new head.
+                last = await db.first(
+                    Select(AuditRow).where(AuditRow.tenant == tenant).order(AuditRow.seq.desc()).lock()
+                )
+                seq = 1 if last is None else last.seq + 1
+                prev = GENESIS if last is None else last.digest
+                digest = digest_of(prev, seq, tenant, at, actor, action, target, text)
+                row = await db.add(AuditRow(tenant=tenant, seq=seq, at=at, actor=actor, action=action,
+                                            target=target, detail=text, prev=prev, digest=digest))
+        except DatabaseError as error:
+            if error.code != "23505":
+                raise
+            continue  # another writer took this seq; the unique key kept the chain whole
+        return _entry(row)
+    raise Conflict("the audit log is busy. Try again")
 
 
 async def entries(db: Any, caller: Caller | None, *, after_seq: int = 0, limit: int = 50,
