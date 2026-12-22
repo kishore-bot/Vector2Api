@@ -1,6 +1,7 @@
 """Request-local identity, reference prefetch and coalescing of primary-key reads."""
 
 import asyncio
+import contextlib
 import contextvars
 import functools
 import logging
@@ -46,6 +47,19 @@ def handler(call, where, caller_at, public, extra, replica=False, streaming=Fals
             request.state = None
             _request.reset(token)
     return invoke
+
+
+@contextlib.contextmanager
+def caller_request(caller):
+    """A request of `caller` for code that is not a database route, such as a raw
+    file route. `Storage` takes the tenant from it. Nothing else is set up."""
+    req = _Request("caller", caller, caller is None, set())
+    token = _request.set(req)
+    try:
+        yield
+    finally:
+        req.closed = True
+        _request.reset(token)
 
 
 def request():
