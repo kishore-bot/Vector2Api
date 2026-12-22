@@ -33,7 +33,8 @@ from vector2.files.quota import Quotas
 from vector2.storage import paths
 from vector2.storage.port import FileRef, TooLarge
 
-ALLOW = "OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, MKCOL, MOVE, COPY, LOCK, UNLOCK"
+ALLOW = "OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, MKCOL, MOVE, COPY"
+ALLOW_WITH_LOCKS = ALLOW + ", LOCK, UNLOCK"
 READ = frozenset({"OPTIONS", "GET", "HEAD", "PROPFIND"})
 WRITE = frozenset({"PUT", "DELETE", "MKCOL", "MOVE", "COPY", "PROPPATCH"})
 LOCKING = frozenset({"LOCK", "UNLOCK"})
@@ -95,7 +96,8 @@ async def handle(storage, caller, request: DavRequest, *, quotas: Quotas, prefix
             return Reply(423, _TEXT, b"E_LOCKED: this resource is locked. Send its lock token in the If header\n")
         if method == "OPTIONS":
             dav = "1, 2" if locks is not None else "1"
-            return Reply(200, {"dav": dav, "allow": ALLOW, "ms-author-via": "DAV"})
+            allow = ALLOW_WITH_LOCKS if locks is not None else ALLOW
+            return Reply(200, {"dav": dav, "allow": allow, "ms-author-via": "DAV"})
         if method == "LOCK":
             return _lock(locks, key, request)
         if method == "UNLOCK":

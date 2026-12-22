@@ -77,7 +77,10 @@ pub(crate) fn response(
     if (code == 204 || code == 304) && !bytes.is_empty() {
         return Err(PyValueError::new_err("a 204 or 304 Reply has no body"));
     }
-    check_length(declared, bytes.len())?;
+    // An empty body with a stated length is a HEAD answer (RFC 9110, section 9.3.2), so it is not checked.
+    if !bytes.is_empty() {
+        check_length(declared, bytes.len())?;
+    }
     Ok(Built::Full(response.body(bytes.to_vec())))
 }
 
