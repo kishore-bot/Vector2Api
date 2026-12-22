@@ -182,7 +182,7 @@ jobs:
   tests:
     name: tests ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 75
     permissions:
       contents: read
     strategy:
@@ -233,7 +233,7 @@ jobs:
           else
             py="$RUNNER_TEMP/tests/bin/python"
           fi
-          "$py" -m pip install --quiet dist/*.whl "pytest==9.0.3" "anyio==4.16.0"
+          "$py" -m pip install --quiet dist/*.whl "pytest==9.0.3" "anyio==4.16.0" "pytest-timeout==2.4.0"
           echo "VECTOR_PY=$py" >> "$GITHUB_ENV"
 
       - name: Import the package and the native module
@@ -242,9 +242,9 @@ jobs:
           cd "$RUNNER_TEMP"
           "$VECTOR_PY" -c "import vector2, vector2._native; print('ok', vector2.__file__)"
 
-      # Runs everything, so one run lists every failure. Windows names each test as it runs.
+      # Runs everything, so one run lists every failure, and names each test as it runs.
+      # A test that hangs fails after 5 minutes with its stack, instead of using up the job.
       - name: Run the tests
         shell: bash
         run: |
-          show=$([ "$RUNNER_OS" = Windows ] && echo "-v" || echo "-q")
-          "$VECTOR_PY" -m pytest $show -p no:cacheprovider -W error --tb=short -rfE tests/
+          "$VECTOR_PY" -m pytest -v -p no:cacheprovider -W error --tb=short -rfE --timeout=300 tests/
