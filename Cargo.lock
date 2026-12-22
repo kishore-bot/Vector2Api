@@ -2516,6 +2516,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "v2-server"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "bytes",
+ "http",
+ "httparse",
+ "ring",
+ "rustls",
+ "rustls-native-certs",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-rustls",
+ "v2-core",
+ "v2-db",
+ "v2-transport",
+]
+
+[[package]]
 name = "v2-transport"
 version = "0.1.0"
 dependencies = [

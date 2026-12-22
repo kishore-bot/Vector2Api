@@ -1,0 +1,200 @@
+//! Shapes and values as `vector build --native` writes them, made into the
+//! types that the engine checks with. The same rules as `compile` in
+//! `v2-python/src/schema.rs`, which reads the Python objects instead.
+
+use serde_json::Value as Json;
+use v2_core::{Field, Type, Value};
+use v2_db::{Fixed, Param};
+
+/// `{"kind": "int", "min": 1, "max": 9, "nullable": false, ...}`
+///
+/// # Errors
+/// What does not fit, for the startup message.
+pub fn shape(json: &Json) -> Result<Type, String> {
+    let get = |name: &str| json.get(name).unwrap_or(&Json::Null);
+    let kind = get("kind").as_str().ok_or("a shape has no kind")?;
+    let int = |name: &str| {
+        get(name)
+            .as_i64()
+            .ok_or_else(|| format!("{kind}: {name} is not an int"))
+    };
+    let size = |name: &str| {
+        get(name)
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or_else(|| format!("{kind}: {name} is not a size"))
+    };
+    // JSON has no infinity, so an open end is null.
+    let float = |name: &str, open: f64| match get(name) {
+        Json::Null => Ok(open),
+        value => value
+            .as_f64()
+            .ok_or_else(|| format!("{kind}: {name} is not a number")),
+    };
+    let ty = match kind {
+        "bool" => Type::Bool,
+        "int" => Type::Int {
+            min: int("min")?,
+            max: int("max")?,
+        },
+        "float" => Type::Float {
+            min: float("min", f64::NEG_INFINITY)?,
+            max: float("max", f64::INFINITY)?,
+        },
+        "str" | "secret" => Type::Text {
+            min_len: size("min")?,
+            max_len: size("max")?,
+        },
+        "date" => Type::Date,
+        "datetime" => Type::DateTime,
+        "uuid" => Type::Uuid,
+        "decimal" => Type::Decimal,
+        "choice" => {
+            let members = get("members").as_array().ok_or("a choice has no members")?;
+            let values = members
+                .iter()
+                .map(|member| match member {
+                    Json::String(text) => Ok(Value::Text(text.as_str().into())),
+                    other => other
+                        .as_i64()
+                        .map(Value::Int)
+                        .ok_or_else(|| "a choice member is text or an int".to_owned()),
+                })
+                .collect::<Result<_, _>>()?;
+            Type::Choice(values)
+        }
+        "list" => Type::List {
+            item: Box::new(shape(get("item"))?),
+            min_len: size("min")?,
+            max_len: size("max")?,
+        },
+        "object" => {
+            let fields = get("fields").as_array().ok_or("an object has no fields")?;
+            let fields = fields
+                .iter()
+                .map(|field| {
+                    let name = field
+                        .get("name")
+                        .and_then(Json::as_str)
+                        .ok_or("a field has no name")?;
+                    let default = match field.get("default") {
+                        None | Some(Json::Null) => None,
+                        // Kept as the JSON text that Python wrote, so the bytes match.
+                        Some(Json::String(text)) => {
+                            serde_json::from_str::<Json>(text)
+                                .map_err(|_| format!("{name}: the default is not JSON"))?;
+                            Some(text.as_bytes().into())
+                        }
+                        Some(_) => return Err(format!("{name}: the default is JSON text")),
+                    };
+                    Ok(Field {
+                        name: name.into(),
+                        ty: shape(field.get("shape").unwrap_or(&Json::Null))?,
+                        required: field
+                            .get("required")
+                            .and_then(Json::as_bool)
+                            .unwrap_or(true),
+                        default,
+                    })
+                })
+                .collect::<Result<_, String>>()?;
+            Type::Object(fields)
+        }
+        other => return Err(format!("unknown shape {other}")),
+    };
+    Ok(if get("nullable").as_bool().unwrap_or(false) {
+        Type::Nullable(Box::new(ty))
+    } else {
+        ty
+    })
+}
+
+/// A value of the conditions of a page: `["int", 5]`, `["text", "open"]`,
+/// `["list", [...]]` or `["tenant"]` where the caller's tenant goes.
+///
+/// # Errors
+/// A value that is not written like that.
+pub fn fixed(json: &Json) -> Result<Fixed, String> {
+    if json.as_array().and_then(|tag| tag.first()?.as_str()) == Some("tenant") {
+        return Ok(Fixed::Tenant);
+    }
+    if json.as_array().and_then(|tag| tag.first()?.as_str()) == Some("list") {
+        let items = json
+            .get(1)
+            .and_then(Json::as_array)
+            .ok_or("a list value has no items")?;
+        return items
+            .iter()
+            .map(single)
+            .collect::<Result<_, _>>()
+            .map(|v| Fixed::Value(Param::List(v)));
+    }
+    single(json).map(|value| Fixed::Value(Param::One(value)))
+}
+
+fn single(json: &Json) -> Result<Value, String> {
+    let tag = json
+        .get(0)
+        .and_then(Json::as_str)
+        .ok_or("a value is written as [kind, value]")?;
+    let value = json.get(1).unwrap_or(&Json::Null);
+    let wrong = || format!("a value of kind {tag} does not fit");
+    Ok(match tag {
+        "null" => Value::Null,
+        "bool" => Value::Bool(value.as_bool().ok_or_else(wrong)?),
+        "int" => Value::Int(value.as_i64().ok_or_else(wrong)?),
+        "float" => Value::Float(value.as_f64().filter(|x| x.is_finite()).ok_or_else(wrong)?),
+        "text" => Value::Text(value.as_str().ok_or_else(wrong)?.into()),
+        _ => return Err(format!("unknown value kind {tag}")),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn reads_every_kind() {
+        let text = shape(&json!({"kind": "str", "min": 0, "max": 40, "nullable": true})).unwrap();
+        assert!(matches!(
+            text,
+            Type::Nullable(inner) if matches!(*inner, Type::Text { min_len: 0, max_len: 40 })
+        ));
+        let open = shape(&json!({"kind": "float", "min": null, "max": 5.5})).unwrap();
+        assert!(matches!(open, Type::Float { min, max } if min == f64::NEG_INFINITY && max == 5.5));
+        let choice = shape(&json!({"kind": "choice", "members": ["open", "done"]})).unwrap();
+        assert!(matches!(choice, Type::Choice(values) if values.len() == 2));
+        let object = shape(&json!({"kind": "object", "fields": [
+            {"name": "width", "shape": {"kind": "int", "min": 0, "max": 9}, "required": true, "default": null},
+            {"name": "unit", "shape": {"kind": "str", "min": 0, "max": 9}, "required": false, "default": "\"mm\""}
+        ]}))
+        .unwrap();
+        let Type::Object(fields) = object else {
+            panic!("an object")
+        };
+        assert_eq!(fields[1].default.as_deref(), Some(&b"\"mm\""[..]));
+        assert!(
+            shape(&json!({"kind": "list", "item": {"kind": "uuid"}, "min": 0, "max": 3})).is_ok()
+        );
+        assert!(shape(&json!({"kind": "bytes"})).is_err());
+        assert!(shape(&json!({"kind": "int", "min": "a", "max": 1})).is_err());
+    }
+
+    #[test]
+    fn reads_tagged_values() {
+        assert!(matches!(fixed(&json!(["tenant"])).unwrap(), Fixed::Tenant));
+        let Fixed::Value(Param::One(Value::Int(5))) = fixed(&json!(["int", 5])).unwrap() else {
+            panic!("an int")
+        };
+        let Fixed::Value(Param::List(items)) =
+            fixed(&json!(["list", [["text", "a"], ["null"]]])).unwrap()
+        else {
+            panic!("a list")
+        };
+        assert_eq!(items, vec![Value::Text("a".into()), Value::Null]);
+        assert!(fixed(&json!(["float", "x"])).is_err());
+        assert!(fixed(&json!(5)).is_err());
+    }
+}
