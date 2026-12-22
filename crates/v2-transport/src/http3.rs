@@ -62,7 +62,12 @@ impl Transport for Http3 {
                 socket
             }
         };
-        let endpoint = Endpoint::new(endpoint, Some(config), socket, Arc::new(TokioRuntime))?;
+        let endpoint = Arc::new(Endpoint::new(
+            endpoint,
+            Some(config),
+            socket,
+            Arc::new(TokioRuntime),
+        )?);
         let addr = endpoint.local_addr()?;
         let pulse = service.pulse().cloned();
         let shared = Arc::new(Shared {
@@ -88,6 +93,7 @@ impl Transport for Http3 {
             addr,
             phase,
             stats: Arc::new(move || for_stats.stats()),
+            endpoint: Arc::downgrade(&endpoint),
             task: tokio::spawn(run(endpoint, shared, watcher)),
         })
     }
@@ -231,7 +237,11 @@ async fn reached(phase: &mut watch::Receiver<Phase>, wanted: Phase) {
     }
 }
 
-async fn run(endpoint: Endpoint, shared: Arc<Shared>, mut phase: watch::Receiver<Phase>) -> Report {
+async fn run(
+    endpoint: Arc<Endpoint>,
+    shared: Arc<Shared>,
+    mut phase: watch::Receiver<Phase>,
+) -> Report {
     let mut connections = JoinSet::new();
     loop {
         tokio::select! {

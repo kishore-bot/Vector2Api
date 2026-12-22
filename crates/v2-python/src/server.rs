@@ -253,6 +253,7 @@ struct Net {
     thread: JoinHandle<Option<usize>>,
     stop: UnboundedSender<()>,
     stats: StatsReader,
+    activity: ActivityReader,
 }
 
 impl Net {
@@ -549,13 +550,14 @@ impl Server {
                 )
             })?;
         let result = py.detach(move || start_result.recv());
-        let (port, wt_port, stats) =
+        let (port, wt_port, stats, activity) =
             result.map_err(|_| PyRuntimeError::new_err("the network thread died"))??;
         *self.event_loop.lock().unwrap() = Some(Arc::new(event_loop));
         *self.net.lock().unwrap() = Some(Net {
             thread,
             stop,
             stats,
+            activity,
         });
         Ok((port, wt_port))
     }
@@ -640,6 +642,17 @@ impl Server {
         self.check_owner()?;
         let waiting = self.waiting.lock().unwrap();
         Ok(waiting.values().map(|w| w.task.clone_ref(py)).collect())
+    }
+
+    /// Current `(open_http3_connections, live_network_tasks)`.
+    fn transport_activity(&self) -> PyResult<(usize, usize)> {
+        self.check_owner()?;
+        Ok(self
+            .net
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map_or((0, 0), |net| (net.activity)()))
     }
 
     /// `(in_flight, served, shed, cancelled, refused_connections)`
@@ -1107,6 +1120,7 @@ fn build(params: Vec<ParameterSpec<'_>>) -> PyResult<Compiled> {
 }
 
 type StatsReader = Arc<dyn Fn() -> Stats + Send + Sync>;
+type ActivityReader = Box<dyn Fn() -> (usize, usize) + Send + Sync>;
 type StatsTuple = (usize, u64, u64, u64, u64);
 
 fn parse(addr: &str) -> PyResult<SocketAddr> {
@@ -1135,7 +1149,7 @@ struct Upgrades {
     graphql: Option<GraphqlPlan>,
 }
 
-type NetStarted = mpsc::Sender<std::io::Result<(u16, Option<u16>, StatsReader)>>;
+type NetStarted = mpsc::Sender<std::io::Result<(u16, Option<u16>, StatsReader, ActivityReader)>>;
 
 fn net_thread(
     http3: Http3,
@@ -1155,6 +1169,8 @@ fn net_thread(
             return None;
         }
     };
+    let metrics_owner = Arc::new(runtime.metrics());
+    let metrics = Arc::downgrade(&metrics_owner);
     let cut_off = runtime.block_on(async {
         let app = Arc::new(app);
         let tcp = upgrades.http_tcp || upgrades.websocket_origins.is_some();
@@ -1223,7 +1239,14 @@ fn net_thread(
         } else {
             http3_stats
         };
-        let _ = started.send(Ok((running.addr().port(), wt_port, stats)));
+        let open_connections = running.open_connections_reader();
+        let activity: ActivityReader = Box::new(move || {
+            let tasks = metrics
+                .upgrade()
+                .map_or(0, |metrics| metrics.num_alive_tasks());
+            (open_connections(), tasks)
+        });
+        let _ = started.send(Ok((running.addr().port(), wt_port, stats, activity)));
         let mut open = true;
         loop {
             tokio::select! {
@@ -1241,6 +1264,7 @@ fn net_thread(
     });
     // Dropping the runtime drops every request that is left, which queues
     // its cancel message before the final one.
+    drop(metrics_owner);
     drop(runtime);
     if let Some(cut_off) = cut_off {
         inbox.push(Message::Stopped(cut_off));

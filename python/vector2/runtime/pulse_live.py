@@ -4,6 +4,7 @@ import time
 
 POOL_FIELDS = ("capacity", "in_use", "waiting", "oldest_ms", "timeouts")
 CACHE_FIELDS = ("hits", "misses", "shared_waits", "evictions", "bytes")
+TRANSPORT_FIELDS = ("http3_connections", "network_tasks")
 
 
 class LiveMetrics:
@@ -40,6 +41,7 @@ class LiveMetrics:
             "dropped": pulse["dropped"],
             "overwritten": pulse["overwritten"],
             "pool": {name: pool[name] for name in POOL_FIELDS} if pool is not None else None,
+            "transport": dict(zip(TRANSPORT_FIELDS, server.transport_activity(), strict=True)),
         }
         if self._cache_stats is not None:
             cache = self._cache_stats()

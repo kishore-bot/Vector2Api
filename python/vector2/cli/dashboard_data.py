@@ -193,6 +193,10 @@ class Dashboard:
                 f"Trace drops  {sum(row['dropped'] for row in workers)}    "
                 f"Trace overwrites  {sum(row['overwritten'] for row in workers)}",
             ])
+            if all("transport" in row for row in workers):
+                connections = sum(row["transport"]["http3_connections"] for row in workers)
+                tasks = sum(row["transport"]["network_tasks"] for row in workers)
+                runtime.append(f"HTTP/3 connections  {connections}    Network tasks  {tasks}")
             caches = [row["cache"] for row in workers if "cache" in row]
             if caches:
                 hits, misses, waits, evictions, size = (sum(cache[key] for cache in caches) for key in CACHE_FIELDS)

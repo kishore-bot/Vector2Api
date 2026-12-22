@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager, closing, contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-from vector2.runtime.pulse_live import CACHE_FIELDS, POOL_FIELDS
+from vector2.runtime.pulse_live import CACHE_FIELDS, POOL_FIELDS, TRANSPORT_FIELDS
 
 _NAME = "pulse.sqlite3"
 _LIMIT = 10_000
@@ -70,10 +70,11 @@ def _nonnegative(value) -> bool:
 
 
 def _valid_live(sample: dict) -> bool:
-    if not isinstance(sample, dict) or sample.keys() - {"cache"} != _LIVE_FIELDS:
+    if not isinstance(sample, dict) or sample.keys() - {"cache", "transport"} != _LIVE_FIELDS:
         return False
     pool = sample["pool"]
     cache = sample.get("cache")
+    transport = sample.get("transport")
     return (
         all(_uint(sample[field]) for field in _LIVE_COUNTS)
         and all(sample[field] is None or _nonnegative(sample[field]) for field in _LIVE_RATES)
@@ -83,6 +84,8 @@ def _valid_live(sample: dict) -> bool:
              and all(_uint(pool[field]) for field in POOL_FIELDS))
         and ("cache" not in sample or isinstance(cache, dict) and cache.keys() == set(CACHE_FIELDS)
              and all(_uint(cache[field]) for field in CACHE_FIELDS))
+        and ("transport" not in sample or isinstance(transport, dict) and transport.keys() == set(TRANSPORT_FIELDS)
+             and all(_uint(transport[field]) for field in TRANSPORT_FIELDS))
     )
 
 

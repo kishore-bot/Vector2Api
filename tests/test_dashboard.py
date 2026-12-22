@@ -99,6 +99,12 @@ def test_worker_metrics_and_trace_tree_in_snapshots(project, monkeypatch):
     assert worker["session"] not in frame and str(record["tenant"]) not in frame
     for view, needle in [(0, "8.50 req/s"), (1, "slow_query"), (3, "in use 2/8"), (4, "1 request shed")]:
         assert needle in _native.draw_dashboard(frame, view, 100, 24)
+    legacy = {key: value for key, value in worker.items() if key != "session"}
+    assert pulse_store._valid_live(legacy)
+    worker["transport"] = {"http3_connections": 4, "network_tasks": 16}
+    assert pulse_store._valid_live(legacy | {"transport": worker["transport"]})
+    assert not pulse_store._valid_live(legacy | {"transport": {"http3_connections": -1, "network_tasks": 16}})
+    assert "HTTP/3 connections  4    Network tasks  16" in json.loads(model.frame())["runtime"]
 
 
 def test_tui_navigation_restores_terminal(project):

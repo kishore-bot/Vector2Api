@@ -122,6 +122,10 @@ class Server:
             return self._final_stats
         return Stats(*self._native.stats())
 
+    def transport_activity(self) -> tuple[int, int]:
+        """Current HTTP/3 connections and live network runtime tasks."""
+        return self._native.transport_activity() if self._native is not None else (0, 0)
+
     def _release(self) -> None:
         self._final_stats = self.stats()
         if self._cache_stats is not None:

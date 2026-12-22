@@ -20,7 +20,7 @@ mod webtransport;
 use std::fmt;
 use std::io;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use tokio::sync::watch;
@@ -122,6 +122,7 @@ pub struct Running {
     phase: watch::Sender<Phase>,
     task: JoinHandle<Report>,
     stats: Arc<dyn Fn() -> Stats + Send + Sync>,
+    endpoint: Weak<quinn::Endpoint>,
 }
 
 impl Running {
@@ -136,6 +137,16 @@ impl Running {
     /// Reads the counters from any thread, also after the server has ended.
     pub fn stats_reader(&self) -> Arc<dyn Fn() -> Stats + Send + Sync> {
         self.stats.clone()
+    }
+
+    /// Counts open HTTP/3 QUIC connections without keeping the endpoint alive.
+    pub fn open_connections_reader(&self) -> impl Fn() -> usize + Send + Sync + use<> {
+        let endpoint = self.endpoint.clone();
+        move || {
+            endpoint
+                .upgrade()
+                .map_or(0, |endpoint| endpoint.open_connections())
+        }
     }
 
     /// First call: take no new work and finish what is running. Second call:

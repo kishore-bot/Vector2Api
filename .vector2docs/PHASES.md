@@ -5,7 +5,7 @@ Follow the row order. P41 comes before P40 because gRPC uses HTTP/2.
 P49 and P50 come before P44. P51 through P53 come after P48.
 Commands marked *(planned)* do not exist yet and may change when the phase is designed. All commands run in WSL Arch Linux.
 
-**Next action:** Complete P46's one-hour soak against the expanded source. P47 and P48 require the owner.
+**Next action:** Owner review. P47 and P48 require the owner.
 
 ## Stage 0: Reset
 
@@ -109,7 +109,7 @@ Commands marked *(planned)* do not exist yet and may change when the phase is de
 | --- | --- | --- | --- |
 | P44 | DONE | Audited CPython 3.15 Linux wheels and SDK headers | [Record](records/P44.md), matching clean builds, HTTP/3 from a clean install and 12 mutations |
 | P45 | DONE | `vector release check` and deterministic CycloneDX SBOM | [Record](records/P45.md), nine checked areas, validated SBOM and 14 mutations |
-| P46 | ACTIVE | One-hour soak | No leak, no error growth *(planned)* |
+| P46 | DONE | One-hour soak | [Record](records/P46.md), 98,610,646 verified responses, zero errors and full resource drain |
 | P47 | PENDING | Full Go comparison on real Linux (30 s warmup, 120 s runs) | `"../Vector Test/Test 3/run.sh" gate-full` *(planned)* |
 | P48 | PENDING | Linux completion sign-off | All records present, owner approves |
 

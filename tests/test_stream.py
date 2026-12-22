@@ -104,6 +104,37 @@ async def test_an_item_arrives_before_the_next_one_exists(tls):
         assert await process.wait() == 0
 
 
+async def test_transport_activity_tracks_http3_stream_lifetime(tls):
+    finish = asyncio.Event()
+
+    @unit
+    class Clock:
+        @stream(public=True)
+        async def hold(self):
+            yield 1
+            await finish.wait()
+
+    async with App(Clock, config={"limits": {"idle_timeout": 2}}).serve(**tls.files) as server:
+        assert server.transport_activity()[0] == 0
+        idle_tasks = server.transport_activity()[1]
+        async with asyncio.timeout(10):
+            process = await tls.start(server.port, "/clock/hold", "-N", "--max-time", "5")
+            try:
+                assert await process.stdout.readline() == b"1\n"
+                connections, tasks = server.transport_activity()
+                assert connections == 1
+                assert tasks > idle_tasks
+                finish.set()
+                await process.communicate()
+                assert process.returncode == 0
+                await until(lambda: server.transport_activity() == (0, idle_tasks))
+            finally:
+                if process.returncode is None:
+                    process.kill()
+                    await process.communicate()
+    assert server.transport_activity() == (0, 0)
+
+
 async def test_a_large_stream_is_complete(tls):
     @unit
     class Big:

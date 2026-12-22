@@ -381,6 +381,20 @@ The gate writes the SBOM only after all areas pass. It uses local
 lockfiles and caches. Package vulnerability lookup remains a separate
 `vector audit` command.
 
+## Transport activity (P46)
+
+Read the HTTP/3 connection count and the number of live network tasks
+from the `Server` on its serving thread.
+
+```python
+async with app.serve(cert="cert.pem", key="key.pem") as server:
+    connections, network_tasks = server.transport_activity()
+```
+
+The local Pulse dashboard shows both counts for current workers. The
+network task count comes from the transport runtime. An app can
+sample Python coroutine tasks separately with `asyncio.all_tasks()`.
+
 ## Document retrieval (P50)
 
 Use a `Rag` provider for tenant-scoped document storage and search.
