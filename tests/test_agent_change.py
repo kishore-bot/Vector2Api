@@ -1,0 +1,130 @@
+"""Reviewed agent changes: proposals are staged and checked, and only the operator applies them."""
+
+import json
+
+import pytest
+
+from vector2.cli import agent_change, guard_store
+from vector2.cli.agent_perm import Policy
+from vector2.cli.guard import Guard
+from vector2.cli.new import new_project
+
+PASSING = "def test_new_rule():\n    assert 1 + 1 == 2\n"
+FAILING = "def test_new_rule():\n    assert False\n"
+
+
+@pytest.fixture
+def project(tmp_path):
+    new_project("sample", tmp_path)
+    root = tmp_path / "sample"
+    guard_store.approve(root, guard_store.preview(root)["digest"])
+    return root
+
+
+def tree(root):
+    return {str(path.relative_to(root)): path.read_bytes()
+            for path in root.rglob("*") if path.is_file() and ".vector" not in path.parts}
+
+
+def proposal(path=None, content=PASSING, **extra):
+    arguments = {"reason": "Add one passing test.", "files": [{"path": path or "tests/test_new_rule.py",
+                                                              "content": content}]}
+    arguments.update(extra)
+    return arguments
+
+
+@pytest.mark.parametrize("arguments", [
+    proposal("features/../../escape.py"), proposal("/etc/escape.py"), proposal("app.py"),
+    proposal("tests/readme.txt"), proposal("features/secrets/unit.py"), proposal("vector.guard.toml"),
+    proposal("tests/test_a.py", content="x" * (agent_change._FILE_LIMIT + 1)),
+    proposal(content="password = 'hunter2-hunter2-hunter2'\n"),
+    {"reason": "   ", "files": []}, {"reason": "x"}, {"reason": "x", "files": [], "shell": "ls"},
+    {"reason": "x", "generate": {"kind": "service", "name": "reports"}},
+    {"reason": "x", "generate": {"kind": "unit", "name": "reports"},
+     "files": [{"path": "features/reports/unit.py", "content": ""}]},
+])
+def test_unsafe_proposals_are_refused(arguments):
+    assert agent_change.valid_arguments(arguments) is False
+
+
+def test_valid_shapes_are_accepted():
+    assert agent_change.valid_arguments(proposal())
+    assert agent_change.valid_arguments({"reason": "Add a unit.", "generate": {"kind": "unit", "name": "reports"}})
+
+
+def test_propose_leaves_project_unchanged_and_apply_needs_the_operator(project):
+    before = tree(project)
+    result = agent_change.propose(project, proposal(), Policy(allow_tests=True))
+    assert result["decision"] == "ALLOW", result
+    assert result["tests"] == "passed"
+    assert tree(project) == before
+    assert agent_change.summaries(project)[0]["status"] == "pending"
+
+    denied = agent_change.apply(project, result["id"], lambda: False)
+    assert denied["decision"] == "DENY" and denied["codes"] == ["G003"]
+    assert tree(project) == before
+
+    applied = agent_change.apply(project, result["id"], lambda: True)
+    assert applied["decision"] == "ALLOW", applied
+    assert (project / "tests/test_new_rule.py").read_text() == PASSING
+    assert agent_change.summaries(project)[0]["status"] == "applied"
+    with pytest.raises(ValueError):
+        agent_change.apply(project, result["id"], lambda: True)
+
+
+def test_failing_tests_are_recorded_and_never_applied(project):
+    before = tree(project)
+    result = agent_change.propose(project, proposal(content=FAILING), Policy(allow_tests=True))
+    assert result["decision"] == "DENY" and "G006" in result["codes"]
+    assert agent_change.summaries(project)[0]["status"] == "failed_checks"
+    applied = agent_change.apply(project, result["id"], lambda: True)
+    assert applied["decision"] == "DENY" and "G006" in applied["codes"]
+    assert tree(project) == before
+
+
+def test_stale_base_is_refused_and_tampered_record_is_refused(project):
+    result = agent_change.propose(project, proposal(), Policy())
+    assert result["tests"] == "deferred"
+    (project / "features" / "extra.py").write_text("VALUE = 1\n")
+    stale = agent_change.apply(project, result["id"], lambda: True)
+    assert stale == {"decision": "DENY", "codes": ["G008"], "message": stale["message"]}
+    assert not (project / "tests/test_new_rule.py").exists()
+
+    (project / "features" / "extra.py").unlink()
+    store = project / ".vector" / "guard" / "proposals"
+    record_path = store / f"{result['id']}.json"
+    record = json.loads(record_path.read_text())
+    record["changes"][0]["content"] = "def test_other():\n    assert True\n"
+    record_path.write_text(json.dumps(record))
+    with pytest.raises(ValueError):
+        agent_change.apply(project, result["id"], lambda: True)
+
+
+def test_generated_unit_lands_in_features(project):
+    result = agent_change.propose(project, {"reason": "Add reports unit.",
+                                            "generate": {"kind": "unit", "name": "reports"}}, Policy())
+    assert result["decision"] == "ALLOW", result
+    applied = agent_change.apply(project, result["id"], lambda: True)
+    assert applied["decision"] == "ALLOW", applied
+    assert (project / "features" / "reports" / "unit.py").is_file()
+
+
+def test_failed_commit_restores_earlier_files(project):
+    (project / "tests" / "test_dir.py").mkdir()
+    record = {"changes": [{"path": "tests/test_first.py", "content": PASSING},
+                          {"path": "tests/test_dir.py", "content": PASSING}]}
+    with pytest.raises(ValueError):
+        agent_change._commit(project, record)
+    assert not (project / "tests/test_first.py").exists()
+
+
+def test_reject_and_guard_visibility(project):
+    result = agent_change.propose(project, proposal(), Policy())
+    assert agent_change.reject(project, result["id"])["decision"] == "ALLOW"
+    assert agent_change.summaries(project)[0]["status"] == "rejected"
+    assert Guard(project, Policy(role="coding", level="write")).visible("propose_change")
+    assert not Guard(project, Policy(role="coding", level="read")).visible("propose_change")
+    assert not Guard(project, Policy(role="security", level="write")).visible("propose_change")
+    (project / "vector.guard.toml").write_text('deny_tools = ["propose_change"]\n')
+    guard_store.approve(project, guard_store.preview(project)["digest"])
+    assert not Guard(project, Policy(role="coding", level="write")).visible("propose_change")

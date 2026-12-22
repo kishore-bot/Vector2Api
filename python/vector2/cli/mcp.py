@@ -35,6 +35,19 @@ def start(root: Path, policy: Policy, approval: str | None = None, *, app_tools=
         _tool("run_tests", "Run pytest on a temporary source copy. Returns status only."),
         _tool("check_database", "Run the dev database doctor. Returns command status only."),
     ]
+    tools.append({"name": "propose_change", "description": (
+        "Propose a reviewed change to features/ or tests/ Python files, or one generated unit. "
+        "Guard checks a private copy first. Only the operator can apply it."), "inputSchema": {
+            "type": "object", "additionalProperties": False, "required": ["reason"],
+            "properties": {
+                "reason": {"type": "string", "minLength": 1, "maxLength": 500},
+                "files": {"type": "array", "maxItems": 16, "items": {
+                    "type": "object", "additionalProperties": False, "required": ["path", "content"],
+                    "properties": {"path": {"type": "string", "maxLength": 200},
+                                   "content": {"type": "string", "maxLength": 65536}}}},
+                "generate": {"type": "object", "additionalProperties": False, "required": ["kind", "name"],
+                             "properties": {"kind": {"type": "string", "enum": ["unit"]},
+                                            "name": {"type": "string", "maxLength": 64}}}}}})
     commands = {"run_tests": mcp_runner.run_isolated_tests, "check_database": mcp_runner.run_doctor}
     def call(name, arguments):
         if not os.path.samestat(original, root.lstat()):
@@ -49,6 +62,12 @@ def start(root: Path, policy: Policy, approval: str | None = None, *, app_tools=
                 return {"isError": True, "message": "Check features/ for an existing or partial unit and use a fresh name."}
         if name == "inspect_config":
             return mcp_project.config_summary(root)
+        if name == "propose_change":
+            from vector2.cli import agent_change
+            try:
+                return agent_change.propose(root, arguments, policy)
+            except (OSError, ValueError):
+                return {"isError": True, "message": "Check the proposal rules, approved Guard rules and project permissions."}
         try:
             return mcp_project.invoke(root, name, arguments)
         except ValueError:
