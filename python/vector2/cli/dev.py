@@ -60,7 +60,10 @@ async def _develop(folder: Path, options: list[str], port: int | None) -> None:
             me.cancel()
 
     for sig in (signal.SIGINT, signal.SIGTERM):
-        loop.add_signal_handler(sig, stop)
+        try:
+            loop.add_signal_handler(sig, stop)
+        except NotImplementedError:  # Windows loops cannot watch signals
+            pass
     files = Files(folder)
     old: Version | None = None
     new: Version | None = None
@@ -245,7 +248,10 @@ def _main(fd: str, parent: str, target: str, host: str, cert: str, key: str) -> 
             async with app.serve(host or server_settings.host, port, cert=cert, key=key) as server:
                 loop = asyncio.get_running_loop()
                 for sig in (signal.SIGTERM, signal.SIGINT):
-                    loop.add_signal_handler(sig, server.stop)
+                    try:
+                        loop.add_signal_handler(sig, server.stop)
+                    except NotImplementedError:  # Windows loops cannot watch signals
+                        pass
                 tell(f"ready {server.port}")
                 await server.finished()
 
