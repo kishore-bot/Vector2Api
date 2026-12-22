@@ -83,7 +83,10 @@ def postgres():
     """A PostgreSQL server for this run. The values of `[database]`.
 
     VECTOR_TEST_POSTGRES_PORT (with _HOST, _USER, _PASSWORD) points the run at a server that is
-    already up, such as the PostGIS container from scripts/test-servers.sh geo."""
+    already up, such as the PostGIS container from scripts/test-servers.sh geo.
+    VECTOR_TEST_POSTGRES=skip skips these tests, for machines without PostgreSQL (Windows CI)."""
+    if os.environ.get("VECTOR_TEST_POSTGRES") == "skip":
+        pytest.skip("VECTOR_TEST_POSTGRES=skip: no PostgreSQL on this machine")
     if os.environ.get("VECTOR_TEST_POSTGRES_PORT"):
         yield {
             "name": "postgres",

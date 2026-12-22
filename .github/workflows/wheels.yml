@@ -211,6 +211,19 @@ jobs:
             elif command -v yum >/dev/null; then yum install -y clang-devel
             else apt-get update && apt-get install -y libclang-dev; fi
 
+      # The database tests need PostgreSQL with pgvector and PostGIS. Linux gets a real one.
+      - name: PostgreSQL 18 with pgvector and PostGIS (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y --no-install-recommends postgresql-18 postgresql-18-pgvector postgresql-18-postgis-3
+          echo "VECTOR_TEST_PG=/usr/lib/postgresql/18/bin" >> "$GITHUB_ENV"
+
+      - name: No PostgreSQL on Windows, so its tests are skipped
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "VECTOR_TEST_POSTGRES=skip" >> "$GITHUB_ENV"
+
       - name: Install the wheel and test tools in a clean venv
         shell: bash
         run: |
@@ -229,9 +242,9 @@ jobs:
           cd "$RUNNER_TEMP"
           "$VECTOR_PY" -c "import vector2, vector2._native; print('ok', vector2.__file__)"
 
-      # Linux stops at the first failure. Windows runs everything, so one run lists every failure.
+      # Runs everything, so one run lists every failure. Windows names each test as it runs.
       - name: Run the tests
         shell: bash
         run: |
-          stop=$([ "$RUNNER_OS" = Windows ] && echo "" || echo "-x")
-          "$VECTOR_PY" -m pytest -q -p no:cacheprovider -W error --tb=short -rfE $stop tests/
+          show=$([ "$RUNNER_OS" = Windows ] && echo "-v" || echo "-q")
+          "$VECTOR_PY" -m pytest $show -p no:cacheprovider -W error --tb=short -rfE tests/

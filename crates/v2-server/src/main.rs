@@ -9,7 +9,6 @@ use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use tokio::runtime::Handle;
-use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::oneshot;
 use v2_db::Pool;
 use v2_server::manifest::{Auth, Manifest};
@@ -230,8 +229,7 @@ async fn serve(
         database.map(|db| (&db.pool, &db.runtime)),
     )?;
     // Before `ready`, so a stop right after it still drains.
-    let mut terminate = signal(SignalKind::terminate()).map_err(|e| e.to_string())?;
-    let mut interrupt = signal(SignalKind::interrupt()).map_err(|e| e.to_string())?;
+    let mut stops = Stops::listen().map_err(|e| e.to_string())?;
     let mut running = http3.serve(Arc::new(app)).map_err(|e| e.to_string())?;
     // The first line is for programs that start this one with port 0.
     let mut out = std::io::stdout().lock();
@@ -255,8 +253,43 @@ async fn serve(
                 return Ok(());
             }
             // First signal: finish what runs. Second: cut it off.
-            _ = terminate.recv() => running.stop(),
-            _ = interrupt.recv() => running.stop(),
+            () = stops.next() => running.stop(),
+        }
+    }
+}
+
+/// Stop requests from the system: SIGTERM and SIGINT, or Ctrl+C and Ctrl+Break on Windows.
+#[cfg(unix)]
+struct Stops(tokio::signal::unix::Signal, tokio::signal::unix::Signal);
+#[cfg(windows)]
+struct Stops(
+    tokio::signal::windows::CtrlC,
+    tokio::signal::windows::CtrlBreak,
+);
+
+impl Stops {
+    fn listen() -> std::io::Result<Self> {
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::{SignalKind, signal};
+            Ok(Self(
+                signal(SignalKind::terminate())?,
+                signal(SignalKind::interrupt())?,
+            ))
+        }
+        #[cfg(windows)]
+        {
+            Ok(Self(
+                tokio::signal::windows::ctrl_c()?,
+                tokio::signal::windows::ctrl_break()?,
+            ))
+        }
+    }
+
+    async fn next(&mut self) {
+        tokio::select! {
+            _ = self.0.recv() => {}
+            _ = self.1.recv() => {}
         }
     }
 }
