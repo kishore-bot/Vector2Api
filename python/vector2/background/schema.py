@@ -60,7 +60,9 @@ DDL = (
         tenant text NOT NULL CHECK (octet_length(tenant) BETWEEN 1 AND 1024),
         event text NOT NULL CHECK (octet_length(event) BETWEEN 1 AND 256),
         url text NOT NULL CHECK (octet_length(url) <= 2048),
-        secret text NOT NULL CHECK (octet_length(secret) BETWEEN 16 AND 512),
+        -- Sealed by the vault: a 512-character secret becomes about 750 characters. Tables made
+        -- before this change keep the old 512 limit; the migration for them is not written yet.
+        secret text NOT NULL CHECK (octet_length(secret) BETWEEN 16 AND 2048),
         active boolean NOT NULL DEFAULT true,
         created timestamptz NOT NULL DEFAULT clock_timestamp()
     )""",

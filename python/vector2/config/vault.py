@@ -43,7 +43,18 @@ class Vault:
 
     def get(self, name: str) -> str:
         """The value. `name` must be one of `names()`."""
-        sealed = self._mine[name]
+        return self.open_value(name, self._mine[name])
+
+    def seal_value(self, name: str, value: str) -> str:
+        """Seals `value` for a row in a database, under `name`. The text is bound to the
+        name and the flavor, so a copy moved to another row does not open. The key stays
+        in the key file, so the database holds no key."""
+        if not value:
+            raise StartupError("the value is empty. Nothing was sealed")
+        return self._seal(self._key(), name, value)
+
+    def open_value(self, name: str, sealed: str) -> str:
+        """The value that `seal_value` made for `name`. Raises StartupError when it does not open."""
         try:
             wanted, data = _unpack(sealed)
             keys = self._keys_for(wanted)
