@@ -139,6 +139,16 @@ def test_reviewed_task_and_protected_test_policy(project):
     assert operator(project, "task", "--approve-action", ask["approval"], status=1)["decision"] == "DENY"
 
 
+@pytest.mark.skipif(sys.platform == "linux", reason="Checks the refusal where Guard cannot run")
+def test_mcp_refuses_to_start_without_guard(project):
+    result = subprocess.run([VECTOR, "mcp", "--level", "write"], cwd=project, input="",
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 1
+    assert "vector mcp needs Linux" in result.stderr
+    assert not (project / ".vector/guard").exists()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Guard runs only on Linux")
 def test_untrusted_storage_fails_before_write(project):
     (project / ".vector").symlink_to(project / "features", target_is_directory=True)
     _, replies = session(project, ["--level", "write"], [("create_unit", {"name": "shipping"})])
