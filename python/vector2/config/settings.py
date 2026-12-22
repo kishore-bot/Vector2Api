@@ -360,6 +360,12 @@ class Config:
     def unused_secrets(self) -> list[str]:
         return [name for name in self._vault.names() if name not in self._secrets] if self._vault else []
 
+    def raw(self, section: str) -> dict[str, Any]:
+        """A section read as plain values, for names the app does not know in advance,
+        such as the flags of `[flags]`. Counts as used, so `refuse_unused` accepts it."""
+        self._used.setdefault(section, dict)
+        return dict(self.sections.get(section, {}))
+
     def refuse_unused(self) -> None:
         for section in self.sections:
             if section not in self._used and section != "limits":
