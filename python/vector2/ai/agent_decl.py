@@ -103,6 +103,8 @@ class Agent:
         approve = tuple(approve)
         if not set(approve) <= set(tools):
             raise ValueError("Only declared tools can need approval.")
+        if "memory.remember" in tools and "memory.remember" not in approve:
+            raise ValueError("memory.remember needs approve=, so a person checks each note before it is stored.")
         if not (1 <= steps <= 64 and 1 <= tool_calls <= 32 and 1 <= tokens <= 1048576):
             raise ValueError("Choose steps 1 to 64, tool calls 1 to 32 and tokens up to 1048576.")
         duration = seconds(deadline)
@@ -112,11 +114,18 @@ class Agent:
         self.tools, self.approve = frozenset(tools), frozenset(approve)
         self.steps, self.tool_calls, self.tokens, self.deadline = steps, tool_calls, tokens, duration
 
-    async def run(self, *, invoke: Invoke, review: Review | None = None) -> Result:
-        """Plan and act until the planner gives a final answer or a budget stops the run."""
-        observations: list[dict] = []
+    async def run(self, *, invoke: Invoke, review: Review | None = None,
+                  context: Sequence[dict] = ()) -> Result:
+        """Plan and act until the planner gives a final answer or a budget stops the run.
+
+        `context` holds observations the app adds before the first turn, such as recalled memory
+        (`memory.recall_observation`). They are data, the same as tool results.
+        """
+        if len(context) > 16 or any(type(item) is not dict for item in context):
+            raise Invalid("Context must be up to 16 observation objects.")
+        observations: list[dict] = list(context)
         calls: list[tuple[str, dict]] = []
-        async with budget.run(steps=self.steps, tools=self.tool_calls, tokens=self.tokens,
+        async with budget.run(planner=True, steps=self.steps, tools=self.tool_calls, tokens=self.tokens,
                               deadline=self.deadline):
             for turn in range(1, self.steps + 1):
                 step = await self.planner(tuple(observations))

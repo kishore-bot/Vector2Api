@@ -1,10 +1,11 @@
 """MCP feature helpers: elicitation, sampling, tasks, per-tool approval and a registry card.
 
-Spec target: the MCP protocol as Vector2API reads it in its own server (`ai/mcp.py`, which
-negotiates revision 2026-07-28). The method names below (`elicitation/create`,
-`sampling/createMessage`, `tasks/get`, `tasks/cancel`) follow the 2025-11-25 family.
-This change did not check the live spec, so verify each name and field against the
-published revision before a release.
+Spec target: revision `SPEC_VERSION` (2026-07-28), the same revision `ai/mcp.py` negotiates
+(a test checks they match). Checked on 2026-12-22 against the revision's schema: `elicitation/create`
+and `sampling/createMessage` are there. The schema marks sampling as deprecated in this revision, so
+new code should not depend on it. `tasks/get` and `tasks/cancel` are named in the tasks extension
+docs, which also name `tasks/update`; that name is not used here. Check any field name against the
+published schema before a release.
 
 These are pure helpers. They build and check JSON-RPC params and keep task state. They do not
 open sockets, and they call no model. The transport stays in `ai/mcp.py` and `ai/mcp_client.py`.
@@ -20,6 +21,7 @@ from typing import Any
 from vector2.core.errors import Conflict, Forbidden, Invalid, Overloaded
 
 
+SPEC_VERSION = "2026-07-28"
 ELICIT = "elicitation/create"
 SAMPLE = "sampling/createMessage"
 TASK_GET = "tasks/get"
