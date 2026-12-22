@@ -1,0 +1,146 @@
+"""Outgoing webhooks on real PostgreSQL: signed deliveries, retries, dead letters, SSRF refusal."""
+
+import json
+
+import pytest
+
+from vector2.background.schema import install
+from vector2.background.webhooks_out import (
+    SIGNATURE_HEADER, WEBHOOK_RETRIES, deliver_once, publish, sign, subscribe, unsubscribe, verify,
+)
+from vector2.config.secret import Secret
+from vector2.config.settings import Config
+from vector2.core.errors import Invalid, NotFound
+from vector2.data.db import open_db
+from vector2.data.migrate.catalog import JOB_DDL, KEYS_TABLE
+from vector2.jobs.store import JobStore
+from vector2.web.client import Client, Response
+
+SECRET = "whsec_0123456789abcdef"
+URL = "https://hooks.example.test/receive"
+
+
+def _public(host, port, type=None):
+    return [(2, 1, 6, "", ("93.184.216.34", port))]
+
+
+def _private(host, port, type=None):
+    return [(2, 1, 6, "", ("127.0.0.1", port))]
+
+
+def _client(statuses, seen, resolve=_public):
+    async def no_sleep(seconds):
+        return None
+
+    def transport(target, method, headers, body, timeout, max_bytes):
+        seen.append((target, method, dict(headers), body))
+        return Response(statuses.pop(0) if statuses else 200, {}, b"")
+
+    return Client(retries=0, resolve=resolve, transport=transport, sleep=no_sleep)
+
+
+async def _setup(db):
+    for sql in (KEYS_TABLE, *JOB_DDL):
+        await db._run(sql, [])
+    await install(db)
+    return JobStore(db)
+
+
+def test_signature_round_trip_and_tampering():
+    body = b'{"order":7}'
+    header = sign(SECRET, 1_700_000_000, body)
+    assert verify(SECRET, header, body, now=1_700_000_000)
+    assert verify(Secret(SECRET), header, body, now=1_700_000_100)
+    assert not verify(SECRET, header, b'{"order":8}', now=1_700_000_000)
+    assert not verify("another-secret-value", header, body, now=1_700_000_000)
+
+
+def test_replay_window_is_enforced():
+    body = b"{}"
+    header = sign(SECRET, 1_700_000_000, body)
+    assert not verify(SECRET, header, body, now=1_700_000_000 + 301)
+    assert verify(SECRET, header, body, now=1_700_000_000 + 300)
+    assert not verify(SECRET, header, body, now=1_700_000_000 - 301)
+
+
+@pytest.mark.parametrize("header", ["", "t=abc,v1=00", "v1=00", "t=1700000000"])
+def test_malformed_headers_are_refused(header):
+    assert not verify(SECRET, header, b"{}", now=1_700_000_000)
+
+
+async def test_publish_then_deliver_sends_a_signed_body(database):
+    seen = []
+    async with open_db(Config({"database": database}).database) as db:
+        store = await _setup(db)
+        await subscribe(db, "t1", "order.created", URL, SECRET)
+        assert await publish(db, store, "t1", "order.created", {"order": 7}) == 1
+        assert await deliver_once(db, store, _client([200], seen)) == "done"
+    target, method, headers, body = seen[0]
+    assert method == "POST"
+    assert target.host == "hooks.example.test"
+    assert json.loads(body) == {"order": 7}
+    assert headers["Vector-Event"] == "order.created"
+    assert headers["Vector-Delivery"]
+    stamp = int(headers[SIGNATURE_HEADER].split(",")[0].removeprefix("t="))
+    assert verify(SECRET, headers[SIGNATURE_HEADER], body, now=stamp)
+
+
+async def test_other_events_and_inactive_subscriptions_get_nothing(database):
+    async with open_db(Config({"database": database}).database) as db:
+        store = await _setup(db)
+        subscription = await subscribe(db, "t1", "order.created", URL, SECRET)
+        assert await publish(db, store, "t1", "order.paid", {}) == 0
+        await unsubscribe(db, "t1", subscription)
+        assert await publish(db, store, "t1", "order.created", {}) == 0
+        assert await deliver_once(db, store, _client([], [])) is None
+
+
+async def test_failures_retry_with_backoff_then_dead_letter(database):
+    seen = []
+    async with open_db(Config({"database": database}).database) as db:
+        store = await _setup(db)
+        await subscribe(db, "t1", "order.created", URL, SECRET)
+        await publish(db, store, "t1", "order.created", {"order": 1})
+        states = []
+        for _ in range(WEBHOOK_RETRIES + 1):
+            # Each call moves the clock past the longest backoff, so the job is due again.
+            states.append(await deliver_once(db, store, _client([500] * 10, seen), offset=4000))
+        rows, _ = await db._run("SELECT state, attempts, last_status FROM vector2_webhook_deliveries", [])
+    assert states == ["pending"] * WEBHOOK_RETRIES + ["dead"]
+    assert rows == [{"state": "dead", "attempts": WEBHOOK_RETRIES + 1, "last_status": 500}]
+
+
+async def test_private_addresses_are_refused_before_any_connection(database):
+    seen = []
+    async with open_db(Config({"database": database}).database) as db:
+        store = await _setup(db)
+        await subscribe(db, "t1", "order.created", "https://internal.example.test/hook", SECRET)
+        await publish(db, store, "t1", "order.created", {})
+        state = await deliver_once(db, store, _client([], seen, resolve=_private))
+        rows, _ = await db._run("SELECT state, last_error FROM vector2_webhook_deliveries", [])
+    assert seen == []
+    assert state == "pending"
+    assert rows == [{"state": "pending", "last_error": "OutboundError"}]
+
+
+async def test_bad_urls_and_short_secrets_are_refused(database):
+    async with open_db(Config({"database": database}).database) as db:
+        await _setup(db)
+        with pytest.raises(Invalid):
+            await subscribe(db, "t1", "e", "ftp://hooks.example.test/x", SECRET)
+        with pytest.raises(Invalid):
+            await subscribe(db, "t1", "e", "https://user:pw@hooks.example.test/x", SECRET)
+        with pytest.raises(Invalid):
+            await subscribe(db, "t1", "e", URL, "short")
+        with pytest.raises(NotFound):
+            await unsubscribe(db, "t1", "no-such-subscription")
+
+
+async def test_deliveries_are_tenant_scoped(database):
+    seen = []
+    async with open_db(Config({"database": database}).database) as db:
+        store = await _setup(db)
+        await subscribe(db, "t1", "order.created", URL, SECRET)
+        assert await publish(db, store, "t2", "order.created", {}) == 0
+        assert await deliver_once(db, store, _client([], seen)) is None
+    assert seen == []
