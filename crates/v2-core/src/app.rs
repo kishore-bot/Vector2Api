@@ -89,6 +89,8 @@ pub struct RawRequest {
     pub query: Box<str>,
     pub headers: HeaderMap,
     pub body: Bytes,
+    /// The decoded `{name}` and `{name:*}` values, in order. Empty when the route has none.
+    pub params: Vec<Box<str>>,
 }
 
 /// The header of an idempotency key.
@@ -444,12 +446,17 @@ fn valid_path(path: &str) -> bool {
     let Some(rest) = path.strip_prefix('/') else {
         return false;
     };
-    rest.split('/').all(|segment| {
+    let last = rest.split('/').count() - 1;
+    rest.split('/').enumerate().all(|(at, segment)| {
         match segment
             .strip_prefix('{')
             .and_then(|inner| inner.strip_suffix('}'))
         {
-            Some(name) => !name.is_empty() && !name.contains(['{', '}']),
+            // `{name:*}` takes the rest of the path, so it must be the last segment.
+            Some(name) => match name.strip_suffix(":*") {
+                Some(name) => at == last && !name.is_empty() && !name.contains(['{', '}', ':']),
+                None => !name.is_empty() && !name.contains(['{', '}']),
+            },
             None => !segment.contains(['{', '}', '?', '#', '%']),
         }
     })
@@ -577,6 +584,11 @@ impl App {
         }
         let _validation = trace.map(|trace| trace.span(SpanKind::Validation, admission));
         let mut problems = Vec::new();
+        let raw_params = if route.request {
+            path.clone()
+        } else {
+            Vec::new()
+        };
         let path = path
             .into_iter()
             .enumerate()
@@ -632,6 +644,7 @@ impl App {
                     query: head.query.into(),
                     headers: head.headers.clone(),
                     body: Bytes::new(),
+                    params: raw_params,
                 })
             }),
         })
@@ -639,7 +652,7 @@ impl App {
 }
 
 /// Headers the engine sets itself. A handler may not set them.
-const ENGINE_HEADERS: [&str; 8] = [
+const ENGINE_HEADERS: [&str; 7] = [
     "connection",
     "keep-alive",
     "proxy-connection",
@@ -647,7 +660,6 @@ const ENGINE_HEADERS: [&str; 8] = [
     "upgrade",
     "te",
     "trailer",
-    "content-length",
 ];
 
 /// Checks a header that a handler sets on a response. The name must be a token,
@@ -840,8 +852,10 @@ mod tests {
     #[test]
     fn response_headers_are_checked() {
         assert!(response_header("Set-Cookie", "a=b; Path=/").is_ok());
+        // A route may state the length of its body (a HEAD answer needs it).
+        assert!(response_header("content-length", "3").is_ok());
         assert_eq!(
-            response_header("content-length", "3").unwrap_err(),
+            response_header("Transfer-Encoding", "chunked").unwrap_err(),
             "is set by the engine and cannot be set by a handler"
         );
         assert!(response_header("connection", "close").is_err());

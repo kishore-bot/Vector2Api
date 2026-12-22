@@ -35,10 +35,17 @@ impl Methods {
     }
 }
 
+/// Whether the last segment of a pattern is `{name:*}`: one or more segments below.
+pub(crate) fn is_catch_all(segment: &str) -> bool {
+    segment.starts_with('{') && segment.ends_with(":*}")
+}
+
 #[derive(Default)]
 struct Node {
     fixed: HashMap<Box<str>, Node>,
     param: Option<Box<Node>>,
+    /// Routes of a `{name:*}` below this node. Empty when there are none.
+    rest: Methods,
     methods: Methods,
 }
 
@@ -58,18 +65,27 @@ impl Router {
                 .or_default()
                 .add(method, route);
         }
+        let mut segments: Vec<&str> = pattern.trim_start_matches('/').split('/').collect();
+        let catch_all = segments.last().is_some_and(|last| is_catch_all(last));
+        if catch_all {
+            segments.pop();
+        }
         let mut node = &mut self.tree;
-        for segment in pattern.trim_start_matches('/').split('/') {
+        for segment in segments {
             node = if segment.starts_with('{') {
                 node.param.get_or_insert_default()
             } else {
                 node.fixed.entry(segment.into()).or_default()
             };
         }
+        if catch_all {
+            return node.rest.add(method, route);
+        }
         node.methods.add(method, route)
     }
 
-    /// The methods of a path and the decoded `{name}` values in order.
+    /// The methods of a path and the decoded `{name}` values in order. A
+    /// `{name:*}` gets the rest of the path as one value, joined with `/`.
     pub(crate) fn find(&self, path: &str) -> Option<(&Methods, Vec<Box<str>>)> {
         if let Some(methods) = self.exact.get(path) {
             return Some((methods, Vec::new()));
@@ -81,8 +97,8 @@ impl Router {
     }
 }
 
-fn walk<'a>(node: &'a Node, rest: &[&str], values: &mut Vec<Box<str>>) -> Option<&'a Methods> {
-    let Some((segment, rest)) = rest.split_first() else {
+fn walk<'a>(node: &'a Node, segments: &[&str], values: &mut Vec<Box<str>>) -> Option<&'a Methods> {
+    let Some((segment, rest)) = segments.split_first() else {
         return (!node.methods.routes.is_empty()).then_some(&node.methods);
     };
     if let Some(next) = node.fixed.get(*segment)
@@ -90,14 +106,98 @@ fn walk<'a>(node: &'a Node, rest: &[&str], values: &mut Vec<Box<str>>) -> Option
     {
         return Some(found);
     }
-    let next = node.param.as_deref()?;
-    if segment.is_empty() {
+    if let Some(next) = node.param.as_deref()
+        && !segment.is_empty()
+    {
+        values.push(percent_decode(segment)?.into());
+        let found = walk(next, rest, values);
+        if found.is_none() {
+            values.pop();
+        }
+        if found.is_some() {
+            return found;
+        }
+    }
+    if node.rest.routes.is_empty() {
         return None;
     }
-    values.push(percent_decode(segment)?.into());
-    let found = walk(next, rest, values);
-    if found.is_none() {
-        values.pop();
+    // A trailing `/` is allowed: `/files/docs/` is the same as `/files/docs`.
+    let segments = match segments.split_last() {
+        Some((last, head)) if last.is_empty() && !head.is_empty() => head,
+        _ => segments,
+    };
+    values.push(catch_all(segments)?);
+    Some(&node.rest)
+}
+
+/// The rest of a path as one decoded value. A segment that is empty, is `.` or
+/// `..` after decoding, or holds a `/` or `\` is refused, so no value can walk
+/// out of the folder it names.
+fn catch_all(segments: &[&str]) -> Option<Box<str>> {
+    let mut joined = String::new();
+    for (at, segment) in segments.iter().enumerate() {
+        let decoded = percent_decode(segment)?;
+        if decoded.is_empty()
+            || matches!(decoded.as_ref(), "." | "..")
+            || decoded.contains(['/', '\\', '\0'])
+        {
+            return None;
+        }
+        if at > 0 {
+            joined.push('/');
+        }
+        joined.push_str(&decoded);
     }
-    found
+    Some(joined.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn router(patterns: &[&str]) -> Router {
+        let mut router = Router::default();
+        for (index, pattern) in patterns.iter().enumerate() {
+            assert!(router.add(Method::GET, pattern, index));
+        }
+        router
+    }
+
+    #[test]
+    fn catch_all_takes_the_rest_as_one_decoded_value() {
+        let router = router(&["/dav/{path:*}"]);
+        let (_, values) = router.find("/dav/a/b%20c/d.txt").unwrap();
+        assert_eq!(values, vec!["a/b c/d.txt".into()]);
+        let (_, values) = router.find("/dav/docs/").unwrap();
+        assert_eq!(values, vec!["docs".into()]);
+        assert!(router.find("/dav").is_none());
+        assert!(router.find("/dav/").is_none());
+    }
+
+    #[test]
+    fn catch_all_refuses_traversal_and_separators() {
+        let router = router(&["/dav/{path:*}"]);
+        for path in [
+            "/dav/../x",
+            "/dav/a/./b",
+            "/dav/%2e%2e/x",
+            "/dav/a%2Fb",
+            "/dav/a\\b",
+            "/dav/a//b",
+            "/dav/a%00",
+        ] {
+            assert!(router.find(path).is_none(), "{path}");
+        }
+    }
+
+    #[test]
+    fn fixed_and_parameter_routes_win_over_the_catch_all() {
+        let router = router(&["/dav/{path:*}", "/dav/fixed", "/dav/{name}"]);
+        let (_, values) = router.find("/dav/fixed").unwrap();
+        assert!(values.is_empty());
+        let (_, values) = router.find("/dav/one").unwrap();
+        assert_eq!(values, vec!["one".into()]);
+        let (_, values) = router.find("/dav/one/two").unwrap();
+        assert_eq!(values, vec!["one/two".into()]);
+    }
 }

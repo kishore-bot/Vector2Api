@@ -47,13 +47,13 @@ def serve(app, tls, main):
     ("Set-Cookie", "a=b; Path=/"),
     ("X-Trace", "one"),
     ("Vary", "Origin, Accept-Encoding"),
+    ("Content-Length", "3"),
 ])
 def test_allowed_headers_are_lower_cased(name, value):
     assert checked_header(name, value) == (name.lower(), value)
 
 
 @pytest.mark.parametrize("name, value", [
-    ("content-length", "3"),
     ("Connection", "close"),
     ("transfer-encoding", "chunked"),
     ("x-bad", "one\r\ntwo"),
