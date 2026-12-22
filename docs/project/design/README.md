@@ -2,7 +2,7 @@
 
 This folder holds the design for what comes **after the Linux sign-off (P48)**.
 
-- **Nothing in this folder is built before P48.** Before P48, only the phases in [../.vector2docs/PHASES.md](../.vector2docs/PHASES.md) are built.
+- **Nothing in this folder is built before P48.** Before P48, only the phases in [../PHASES.md](../PHASES.md) are built.
 - These files are design. They hold no implementation code, only short examples of how app code would look.
 - An AI tool working on a phase must not build anything from here unless that phase is listed in `PHASES.md`.
 

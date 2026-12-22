@@ -8,7 +8,7 @@ The check reads the imports of each feature (static, no app is loaded). Rules:
   It calls it through the generated client in `contracts/`.
 - Two features that use each other form a cycle. The startup check (P08) refuses it.
 
-Design: .new-vector-md/02-project-shapes.md.
+Design: docs/project/design/02-project-shapes.md.
 """
 
 import ast

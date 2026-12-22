@@ -46,7 +46,7 @@ Python 3.15 is required (`requires-python = "==3.15.*"`).
 
 ## 🗺️ Planning docs
 
-The design notes that drive the roadmap live in the repository's planning folders (`.vector2docs/`, `.new-vector-md/`). Read them for the reasons behind a decision. When the notes and the code disagree, the code is what runs today.
+The design notes that drive the roadmap live in [`docs/project/`](../project/) (phase status, records and architecture) and [`docs/project/design/`](../project/design/) (the newer design). Read them for the reasons behind a decision. When the notes and the code disagree, the code is what runs today.
 
 ## 📜 License
 

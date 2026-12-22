@@ -5,7 +5,7 @@
 
 ## 🧪 The P47 gate (WSL2, 22 December 2026)
 
-Source: the P47 row in `.vector2docs/PHASES.md`. The gate used a 5 s warmup and 20 s runs. The full comparison needs a 30 s warmup and 120 s runs, so the gate is shorter than the final method.
+Source: the P47 row in [`docs/project/PHASES.md`](../project/PHASES.md). The gate used a 5 s warmup and 20 s runs. The full comparison needs a 30 s warmup and 120 s runs, so the gate is shorter than the final method.
 
 | Lane | Result | Rule |
 | --- | --- | --- |

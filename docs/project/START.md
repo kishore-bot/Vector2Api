@@ -5,7 +5,7 @@
 1. Read this file and [PHASES.md](PHASES.md).
 2. Find the first phase that is not DONE. Check that its earlier phases are DONE and each has a record in `records/`.
 3. Check the repo: `git status --short | head`, `git log --oneline -3`.
-4. Read only the design docs that the phase names. Do not read the whole `.vector2docs/` folder.
+4. Read only the design docs that the phase names. Do not read the whole `docs/project/` folder.
 5. Write a short plan in the phase record: what you will build, what test will prove it.
 6. Build. Test. Record. Update the tracker.
 7. If the owner asked a question or for a plan only, answer it. Do not start coding.

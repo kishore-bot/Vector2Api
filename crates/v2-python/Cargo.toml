@@ -10,7 +10,7 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 # Stable ABI for CPython 3.15 and free-threaded 3.15t in one wheel (PyO3 0.30).
-# Off by default: the limited API may cost request-path speed (measured in .new-vector-md/12-python-rust-build.md).
+# Off by default: the limited API may cost request-path speed (measured in docs/project/design/12-python-rust-build.md).
 abi3t = ["pyo3/abi3t-py315"]
 
 [dependencies]

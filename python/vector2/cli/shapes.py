@@ -3,7 +3,7 @@
 The unit code is the same as in the monolith. What changes is the layout, and
 the other features call it through a generated client in `contracts/`. The
 client calls the same routes, raises the same errors and keeps a deadline.
-Design: .new-vector-md/02-project-shapes.md.
+Design: docs/project/design/02-project-shapes.md.
 """
 
 from pathlib import Path

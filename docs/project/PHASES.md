@@ -134,7 +134,7 @@ signing P70. Isolated execution, evals and agent memory are in P64.
 
 ## New design
 
-Owner decision, 22 December 2026: build the design in `.new-vector-md/`.
+Owner decision, 22 December 2026: build the design in `docs/project/design/` (was `.new-vector-md/`).
 WSL evidence is accepted for P48; a real Linux run is still needed
 before any public speed claim. Wave 1 is P57 to P60. Agents write code
 while the P47 gate runs; builds and tests run after it, one branch at a time.

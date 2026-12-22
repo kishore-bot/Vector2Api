@@ -104,21 +104,21 @@ class Hello:
 
 | Doc | Topic |
 | --- | --- |
-| [START.md](.vector2docs/START.md), [PHASES.md](.vector2docs/PHASES.md) | How work starts, status of every phase |
-| [01-vision](.vector2docs/01-vision.md) | Problem and research |
-| [02-architecture](.vector2docs/02-architecture.md) | Layers and crates |
-| [03-performance](.vector2docs/03-performance.md) | Targets and benchmark method |
-| [04-developer-api](.vector2docs/04-developer-api.md) | Units, query, command, job, stream |
-| [05-engine](.vector2docs/05-engine.md) | Low-level engine design |
-| [06-coroutines](.vector2docs/06-coroutines.md) | Scopes, deadlines, Flow |
-| [07-transport](.vector2docs/07-transport.md) | QUIC, HTTP/3, later protocols |
-| [08-orm](.vector2docs/08-orm.md) | Automatic ORM |
-| [09-config-security](.vector2docs/09-config-security.md) | Config, secrets, auth |
-| [10-cli-mcp-guard](.vector2docs/10-cli-mcp-guard.md) | CLI, MCP, agents |
-| [11-pulse-testing](.vector2docs/11-pulse-testing.md) | Traces, profiler, tests |
-| [12-packages-release](.vector2docs/12-packages-release.md) | Packages and release |
-| [IDEAS](.vector2docs/IDEAS.md) | Every idea from the notes, mapped to a phase |
-| [P05](.vector2docs/records/P05.md) | First local speed screening on WSL2 |
+| [START.md](docs/project/START.md), [PHASES.md](docs/project/PHASES.md) | How work starts, status of every phase |
+| [01-vision](docs/project/01-vision.md) | Problem and research |
+| [02-architecture](docs/project/02-architecture.md) | Layers and crates |
+| [03-performance](docs/project/03-performance.md) | Targets and benchmark method |
+| [04-developer-api](docs/project/04-developer-api.md) | Units, query, command, job, stream |
+| [05-engine](docs/project/05-engine.md) | Low-level engine design |
+| [06-coroutines](docs/project/06-coroutines.md) | Scopes, deadlines, Flow |
+| [07-transport](docs/project/07-transport.md) | QUIC, HTTP/3, later protocols |
+| [08-orm](docs/project/08-orm.md) | Automatic ORM |
+| [09-config-security](docs/project/09-config-security.md) | Config, secrets, auth |
+| [10-cli-mcp-guard](docs/project/10-cli-mcp-guard.md) | CLI, MCP, agents |
+| [11-pulse-testing](docs/project/11-pulse-testing.md) | Traces, profiler, tests |
+| [12-packages-release](docs/project/12-packages-release.md) | Packages and release |
+| [IDEAS](docs/project/IDEAS.md) | Every idea from the notes, mapped to a phase |
+| [P05](docs/project/records/P05.md) | First local speed screening on WSL2 |
 
 </details>
 

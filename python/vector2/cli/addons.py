@@ -7,7 +7,7 @@ An add-on changes only two files of the project:
 
 Both edits are idempotent. The commands show a diff, `--dry-run` writes nothing,
 and `remove` refuses while code still imports the add-on. The table is the
-add-on list of .new-vector-md/03-core-and-addons.md.
+add-on list of docs/project/design/03-core-and-addons.md.
 """
 
 import difflib
