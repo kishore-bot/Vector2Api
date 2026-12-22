@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -34,6 +35,7 @@ def tree(root):
 
 
 @pytest.mark.parametrize("client", ("claude", "codex", "copilot"))
+@pytest.mark.skipif(sys.platform != "linux", reason="Guard runs only on Linux")
 def test_dry_run_and_apply(root, client):
     before = tree(root)
     preview = cli(root, "setup", client, "--dry-run")
@@ -66,6 +68,7 @@ def test_dry_run_and_apply(root, client):
     assert guard_store.activity(root)[-1]["decision"] == "DENY"
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Guard runs only on Linux")
 def test_shared_config_cannot_silently_change_permissions(root):
     args = ("--role", "performance", "--allow-tests")
     cli(root, "setup", "claude", *args)
@@ -98,6 +101,7 @@ def test_conflict_and_bad_path_cannot_publish_setup(root):
     assert tree(root) == before
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Guard runs only on Linux")
 def test_unapproved_rules_and_failed_probe_leave_client_files_untouched(root, monkeypatch):
     from vector2.cli import agent_probe
     from vector2.cli.main import main

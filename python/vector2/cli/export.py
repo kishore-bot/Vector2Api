@@ -31,6 +31,10 @@ def write_export(app, kind: str, destination: Path) -> list[Path]:
         from vector2.api.graphql import graphql_contracts
 
         files = {destination: graphql_contracts(app).sdl.encode("utf-8")}
+    elif kind == "asyncapi":
+        from vector2.api.asyncapi import asyncapi
+
+        files = {destination: json_bytes(asyncapi(app))}
     else:
         from vector2.api.openapi import openapi
 

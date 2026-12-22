@@ -1,0 +1,40 @@
+# 📚 Vector2API developer docs
+
+> [!NOTE]
+> Vector2API is **alpha**. It is not on PyPI yet. Build it from this repository (see [Getting started](getting-started.md)).
+
+Vector2API is a Python backend framework. You write units (classes) in Python. A Rust engine serves them over HTTP/3, and does the network, routing, validation, JSON and database work.
+
+## 🧭 Pages
+
+| Page | What you learn |
+| --- | --- |
+| [🚀 Getting started](getting-started.md) | Install, `vector new`, run, first route, first call |
+| [🧱 Project shapes](project-shapes.md) | `monolith`, `modular` and `services` layouts |
+| [⚙️ Config](config.md) | `vector.toml`, flavors `dev`, `uat`, `release`, secrets and the vault |
+| [🌐 Routing and web](routing-and-web.md) | Units, routes, CORS, uploads, sessions, compression, outgoing client, metrics |
+| [🗄️ Data](data.md) | `Model`, `Db`, `Repo`, PostgreSQL, SQLite, MySQL, MongoDB, audit, soft delete |
+| [📦 Storage](storage.md) | Local, S3, GCS, Azure, share links, WebDAV, tus, FTP and SFTP |
+| [⏱️ Background](background.md) | Jobs, schedules, sagas, outgoing webhooks, brokers |
+| [🤖 AI and MCP](ai-and-mcp.md) | MCP server, guard, agent memory, evals, sandbox, `vector agent` |
+| [🔌 Protocols](protocols.md) | A2A, AG-UI, JSON-RPC, AuthZEN, OpenTelemetry, CloudEvents, AsyncAPI, MQTT, OGC |
+| [💸 Payments](payments.md) | x402 paid calls (HTTP 402), AP2 mandates, the fake facilitator tests |
+| [🖥️ CLI](cli.md) | Every `vector` command and its flags |
+| [🧩 VS Code](vscode.md) | The editor extension and Vector Studio |
+| [🧪 Testing](testing.md) | `vector test`, `TestApp`, `expect`, `scenario` |
+| [📈 Performance](performance.md) | Measured numbers, and what they do and do not prove |
+| [🚀 Releasing](releasing.md) | Signed Windows wheel, build attestations, the secret and variable names, how to verify |
+| [🤝 Contributing](contributing.md) | Repository layout, build, rules |
+
+> [!TIP]
+> AI coding tools should read [`docs/ai/README.md`](../ai/README.md) instead. It is short and written for them.
+
+## 🗺️ How the pages fit
+
+```mermaid
+flowchart LR
+    A[vector.toml] --> B[App]
+    C[Units in features/] --> B
+    B --> D[Rust HTTP/3 engine]
+    D --> E[Db / Storage / Jobs / AI]
+```

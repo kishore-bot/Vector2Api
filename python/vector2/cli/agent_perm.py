@@ -46,4 +46,4 @@ class Policy:
             return self.allow_tests
         if name == "check_database":
             return self.allow_db_doctor and self.role in {"coding", "performance"}
-        return name == "create_unit" and self.role == "coding" and self.level == "write"
+        return name in {"create_unit", "propose_change"} and self.role == "coding" and self.level == "write"

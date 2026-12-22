@@ -11,7 +11,7 @@ from vector2.cli.agent_perm import Policy
 
 _TOOLS = {
     "project_map", "explain", "inspect_unit", "explain_contract", "check_architecture",
-    "security_scan", "inspect_config", "create_unit", "run_tests", "check_database",
+    "security_scan", "inspect_config", "create_unit", "run_tests", "check_database", "propose_change",
 }
 _EFFECTS = {"run_tests", "check_database", "create_unit"}
 _FIELDS = {"create_unit": "name", "explain_contract": "contract", "inspect_unit": "unit", "explain": "unit"}
@@ -35,6 +35,9 @@ def _report(decision, codes, **extra):
 def _valid(tool, arguments):
     if not isinstance(arguments, dict):
         return False
+    if tool == "propose_change":
+        from vector2.cli.agent_change import valid_arguments
+        return valid_arguments(arguments)
     field = _FIELDS.get(tool)
     if not arguments:
         return field is None or tool == "explain"

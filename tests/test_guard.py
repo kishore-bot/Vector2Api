@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import sys
 
 import pytest
 from test_dev import VECTOR
@@ -51,6 +52,7 @@ def project(tmp_path):
     "write_file", "destructive_migration", "drop_table", "git_push", "git_merge", "unknown",
     "read_secret", "approve", "set_role", "private-marker", "CREATE_UNIT", "run_tests ",
 ])
+@pytest.mark.skipif(sys.platform != "linux", reason="Guard runs only on Linux")
 def test_mandatory_denials_even_at_maximum_access(tmp_path, tool):
     guard = Guard(tmp_path, Policy("coding", "write", True, True))
     assert guard.pre(tool, {"command": "private-marker"})["decision"] == "DENY"
@@ -59,6 +61,7 @@ def test_mandatory_denials_even_at_maximum_access(tmp_path, tool):
     assert "private-marker" not in str(event)
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Guard runs only on Linux")
 def test_no_client_approval_and_one_use_operator_grant(project):
     candidate = project / "vector.guard.toml"
     candidate.write_text('review_tools = ["create_unit"]\ndeny_tools = ["inspect_config"]\n')
@@ -93,6 +96,7 @@ def test_no_client_approval_and_one_use_operator_grant(project):
     assert "shipping" not in str(events)
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Guard runs only on Linux")
 def test_changed_sources_invalidate_review_and_rules_fail_closed(project):
     path = project / "vector.guard.toml"
     path.write_text('review_tools = ["create_unit"]')
@@ -108,6 +112,7 @@ def test_changed_sources_invalidate_review_and_rules_fail_closed(project):
     assert not guard.visible("create_unit")
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Guard runs only on Linux")
 def test_live_and_task_gates(project):
     assert operator(project, "live")["decision"] == "ALLOW"
     assert operator(project, "task")["decision"] == "ALLOW"
@@ -122,6 +127,7 @@ def test_live_and_task_gates(project):
     assert not (project / "features/reports").exists()
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Guard runs only on Linux")
 def test_reviewed_task_and_protected_test_policy(project):
     rules = project / "vector.guard.toml"
     rules.write_text('review_tools = ["run_tests"]')
@@ -133,6 +139,16 @@ def test_reviewed_task_and_protected_test_policy(project):
     assert operator(project, "task", "--approve-action", ask["approval"], status=1)["decision"] == "DENY"
 
 
+@pytest.mark.skipif(sys.platform == "linux", reason="Checks the refusal where Guard cannot run")
+def test_mcp_refuses_to_start_without_guard(project):
+    result = subprocess.run([VECTOR, "mcp", "--level", "write"], cwd=project, input="",
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 1
+    assert "vector mcp needs Linux" in result.stderr
+    assert not (project / ".vector/guard").exists()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Guard runs only on Linux")
 def test_untrusted_storage_fails_before_write(project):
     (project / ".vector").symlink_to(project / "features", target_is_directory=True)
     _, replies = session(project, ["--level", "write"], [("create_unit", {"name": "shipping"})])
@@ -141,6 +157,7 @@ def test_untrusted_storage_fails_before_write(project):
     assert not (project / "features/guard").exists()
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Guard runs only on Linux")
 def test_overlapping_module_names_refuse_live_check(project):
     (project / "model.py").write_text("import subprocess\n")
     (project / "model").mkdir()
@@ -148,6 +165,7 @@ def test_overlapping_module_names_refuse_live_check(project):
     assert "G108" in Guard(project, Policy()).check("live")["codes"]
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Guard runs only on Linux")
 def test_task_refuses_migrations_changed_during_tests(project, monkeypatch):
     def changed(root):
         (root / "migrations").mkdir()

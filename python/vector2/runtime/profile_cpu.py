@@ -52,24 +52,42 @@ def _count_stacks(counts, interpreters, on_cpu, project_root):
             counts[stack] += 1
 
 
-def sample(pid: int, seconds: float, *, project_root: Path | None = None) -> dict:
-    """Sample an unreaped direct child and return sanitized stack counts and status."""
-    unavailable = {"stacks": [], "status": "unavailable"}
-    if sys.platform != "linux" or type(pid) is not int or pid <= 0:
-        return unavailable
-    if not 0 < seconds <= _MAX_SECONDS:
-        return unavailable
+def prepare() -> None:
+    """Import the sampler now, so attaching later is quick."""
+    if sys.platform == "linux":
+        try:
+            import _remote_debugging  # noqa: F401
+            import profiling.sampling.constants  # noqa: F401
+        except ImportError:
+            pass
 
+
+def attach(pid: int):
+    """Attach to an unreaped direct child. Returns None when sampling is unavailable."""
+    if sys.platform != "linux" or type(pid) is not int or pid <= 0:
+        return None
     try:
         # Check child ownership without reaping or signalling the process.
         if os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None:
-            return unavailable
-        from _remote_debugging import RemoteUnwinder, THREAD_STATUS_ON_CPU
+            return None
+        from _remote_debugging import RemoteUnwinder
         from profiling.sampling.constants import PROFILING_MODE_CPU
 
-        unwinder = RemoteUnwinder(pid, all_threads=True, mode=PROFILING_MODE_CPU, native=True)
+        return RemoteUnwinder(pid, all_threads=True, mode=PROFILING_MODE_CPU, native=True)
     except (ImportError, OSError, OverflowError, RuntimeError):
+        return None
+
+
+def sample(pid: int, seconds: float, *, project_root: Path | None = None, unwinder=None) -> dict:
+    """Sample an unreaped direct child and return sanitized stack counts and status."""
+    unavailable = {"stacks": [], "status": "unavailable"}
+    if not 0 < seconds <= _MAX_SECONDS:
         return unavailable
+    if unwinder is None:
+        unwinder = attach(pid)
+    if unwinder is None:
+        return unavailable
+    from _remote_debugging import THREAD_STATUS_ON_CPU
 
     root = (project_root or Path.cwd()).resolve()
     counts = Counter()

@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -82,6 +83,7 @@ def test_startup_refuses_nontrusted_file_and_incompatible_abi(examples):
             NativeExtension(examples / f"{name}.so", trusted=True)
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Guard runs only on Linux")
 def test_native_extension_tool_metadata_omits_library_paths(tmp_path, examples):
     extension = NativeExtension(examples / "c.so", trusted=True)
     app = App(config={}, provide=[extension])

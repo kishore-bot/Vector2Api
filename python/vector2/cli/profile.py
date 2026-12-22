@@ -4,7 +4,6 @@ import datetime
 import json
 import os
 import selectors
-import signal
 import subprocess
 import sys
 import tempfile
@@ -13,6 +12,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from vector2 import _native
+from vector2.core import osfs
 from vector2.cli.load import folder_of
 from vector2.cli.profile_report import write_report
 from vector2.core.errors import CliError
@@ -47,7 +47,7 @@ class _Channel:
 def _stop(process):
     if process.returncode is None:
         try:
-            os.killpg(process.pid, signal.SIGKILL)
+            osfs.kill_group(process)
         except ProcessLookupError:
             pass
         process.wait(timeout=2)
@@ -101,6 +101,13 @@ def command(args):
 
 
 def _capture(args, folder):
+    profile_cpu = None
+    if args.mode == "cpu":
+        from vector2.runtime import profile_cpu
+
+        # Import the sampler before the worker starts. Its sampling window opens with
+        # the "Profiling" line, so a slow import would miss the first requests.
+        profile_cpu.prepare()
     reader, writer = os.pipe()
     process = None
     try:
@@ -118,13 +125,14 @@ def _capture(args, folder):
         port = ready.get("port")
         if type(port) is not int or not 1 <= port <= 65535:
             raise ValueError
+        unwinder = profile_cpu.attach(process.pid) if profile_cpu else None
         print(f"Profiling https://127.0.0.1:{port} for {args.seconds} seconds", flush=True)
         print(f"TLS certificate  {folder / 'cert.pem'}", flush=True)
         deadline = time.monotonic() + args.seconds + 15
         sampled = {}
-        if args.mode == "cpu":
-            from vector2.runtime.profile_cpu import sample
-            sampled = sample(process.pid, args.seconds, project_root=folder_of(args.target).resolve())
+        if profile_cpu:
+            sampled = profile_cpu.sample(process.pid, args.seconds, unwinder=unwinder,
+                                         project_root=folder_of(args.target).resolve())
         report = channel.read(max(0, deadline - time.monotonic()))
         if not _wait_exit(process):
             raise ValueError

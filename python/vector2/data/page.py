@@ -49,6 +49,9 @@ def plan_page(select: Select[Any], where: str, public: bool) -> PagePlan:
         if public:
             raise StartupError(f"{where}: a tenant page needs a caller")
         select = select.where(getattr(meta.cls, meta.tenant_name) == Caller.tenant)
+    if meta.soft_name:
+        # Deleted rows stay out of engine-served pages too, as they do in every other read.
+        select = select.where(getattr(meta.cls, meta.soft_name) == None)  # noqa: E711 (renders IS NULL)
     columns = meta.columns
     shapes = {field.name: field for field in meta._read[0]}
     if select.locking:

@@ -89,6 +89,10 @@ def migrate(app: App, folder: Path, action: str, **options) -> None:
     """Run one action and report failures before the reloader switches versions."""
     from vector2.data.migrate import run
 
+    settings = app._config.database
+    if settings is not None and settings.kind != "postgres":
+        raise CliError(f"vector db {action} is PostgreSQL only in this release. "
+                       f"For kind {settings.kind!r} see vector db doctor")
     try:
         report = asyncio.run(run(app, folder, action, **options))
     except (DatabaseError, VectorError) as exc:

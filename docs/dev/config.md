@@ -1,0 +1,144 @@
+# ⚙️ Config
+
+All settings live in `vector.toml` at the project root. Each section is read through a typed class, so a wrong type or value is refused before the app starts. A section or key that nothing uses is also an error (it is usually a typo).
+
+## 📄 The main sections
+
+```toml
+[app]
+name = "shop"
+
+[server]
+host = "127.0.0.1"
+port = 8443
+workers = 1
+
+[database]
+name = "shop"
+kind = "postgres"        # or "sqlite", "mysql", "mongodb"
+user = "app"             # required for every kind except sqlite
+
+[flavors.release.server]
+workers = 2              # what is different in release
+```
+
+| Section | Main keys (defaults) |
+| --- | --- |
+| `[app]` | `name` (`"app"`) |
+| `[server]` | `host` (`127.0.0.1`), `port` (`8443`), `workers` (`1`), `cert`, `key`, `websocket_origins`, `webtransport_port`, `http_tcp` (`false`), `grpc`, `graphql`, `graphql_introspection` |
+| `[auth]` | `issuer`, `audience`, `algorithms`, `jwks_uri`, `ca`, `clock_skew`, `refresh_interval`, `max_age`, `tenant_claim` (`tenant`), `user_claim` (`sub`), `permissions_claim` (`permissions`) |
+| `[database]` | `name`, `kind`, `user`, `password`, `host`, `port` (`5432`), `tls` (`auto`), `ca`, `pool` (`30`), `replicas`, `replica_max_lag`, `allow_admin_sql`, `statement_timeout`, `transaction_timeout`, and cache settings |
+| `[events]` | `live_readers` (`64`), `live_readers_per_tenant` (`16`) |
+| `[pulse]` | `enabled` (`false`), `sample_every`, `slow_ms` (`100`), `capacity` (`256`), `persist` (`true`), `retention` (`2048`) |
+| `[shape]` | `kind`: `monolith`, `modular` or `services` ([project shapes](project-shapes.md)) |
+| `[flags]` | Feature flags, see below |
+| `[cors]`, `[session]`, `[compression]`, `[uploads]`, `[http_client]`, `[metrics]` | Web features, see [routing and web](routing-and-web.md) |
+| `[storage]`, `[mail]`, `[mqtt]`, `[otel]`, `[ftp]`, `[files]`, `[geo]`, `[brokers]` | Add-on sections, see their pages |
+
+> [!NOTE]
+> `[server] grpc` and `graphql` need `http_tcp = true`. The app refuses to start otherwise.
+
+## 🎚️ Flavors: dev, uat, release
+
+Three flavors: `dev`, `uat` and `release` (`FLAVORS` in `python/vector2/config/settings.py`).
+
+- Put differences under `[flavors.<name>.<section>]`.
+- The flavor comes from the environment variable `VECTOR_FLAVOR`. Without it, the flavor is `dev`.
+- `vector dev` and `vector run` set it. `vector run --flavor release` is the default for `run`.
+- Some rules are stricter in `release`. For example, the metrics `public` option and private HTTP client targets are refused there.
+
+```toml
+[flavors.release.database]
+pool = 50
+
+[flavors.release.flags]
+beta_checkout = 0
+```
+
+Compare flavors:
+
+```sh
+vector config show --flavor uat
+vector config diff dev release
+vector config explain shop.currency --flavor release
+vector config check               # the rules of every flavor, no app start
+```
+
+## 🚩 Feature flags
+
+```toml
+[flags]
+new_search = true          # on for every caller
+beta_checkout = 25         # on for 25 of every 100 users, the same users each time
+```
+
+```python
+from vector2 import flag
+
+if await flag("new_search"):
+    ...
+```
+
+An override can be set for one tenant or one user at runtime. A user's override wins over the tenant's, and the tenant's wins over the default. Each change goes to `on_change`, so the app can write it to the audit log (`python/vector2/config/flags.py`).
+
+## 🧾 Your own settings
+
+Settings for your code are a class with `@settings`:
+
+```python
+from typing import Literal
+
+from vector2.config.settings import settings
+
+
+@settings("shop")
+class Shop:
+    currency: Literal["EUR", "USD"]
+```
+
+With `[shop]` in `vector.toml`, units and providers ask for `Shop` by type. In a test, pass an instance: `App(..., provide=[Shop("EUR")])`. Values must be typed. A `Secret` field comes from the vault.
+
+Note: the section is `[shop]` in `vector.toml`, and `@settings` reads that section, so use the same name in both places.
+
+## 🔐 Secrets and the vault
+
+Secret values are **not** in `vector.toml`. They are stored encrypted in `secrets.toml` (`python/vector2/config/vault.py`). The names are in the open, so `secrets.toml` belongs in Git. Keys are per flavor.
+
+```sh
+vector secrets init --flavor dev            # make the key of a flavor
+vector secrets set shop.api_key             # asks for the value (or reads standard input)
+vector secrets list --flavor dev            # names only
+vector secrets remove shop.api_key
+```
+
+Key changes:
+
+| Command | Use |
+| --- | --- |
+| `vector secrets rekey` | New key, and encrypt everything again |
+| `vector secrets rotate` | New key. The old key still opens values until `retire` |
+| `vector secrets retire` | Remove the old keys, once every value has the new key |
+
+The key file can be given with the environment variable `VECTOR_KEY_FILE`.
+
+In code, a secret field is a `Secret` inside a `@settings` class. It shows itself as redacted, and only `reveal()` gives the text. The value comes from the vault under the same name (`shop.api_key`):
+
+```python
+from vector2 import Secret
+from vector2.config.settings import settings
+
+@settings("shop")
+class Shop:
+    api_key: Secret   # from the vault, never from the code
+```
+
+> [!WARNING]
+> A `Secret` written in the code is refused at startup. Never put a key in `vector.toml` or in Python.
+
+## 🔑 Environment
+
+| Variable | Meaning |
+| --- | --- |
+| `VECTOR_FLAVOR` | Which flavor to read (`dev`, `uat`, `release`) |
+| `VECTOR_KEY_FILE` | The vault key file |
+| `VECTOR_TOKEN` | Token for `vector call` (instead of `--token`) |

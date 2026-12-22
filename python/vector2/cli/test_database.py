@@ -10,6 +10,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from vector2.core import osfs
 from vector2.core.errors import CliError
 
 
@@ -33,7 +34,7 @@ def _commands() -> tuple[list[str], list[str]]:
             "with initdb and postgres."
         )
     prefix = []
-    if os.getuid() == 0:
+    if hasattr(os, "getuid") and os.getuid() == 0:
         unshare = shutil.which("unshare")
         if not unshare:
             raise CliError("E_TEST_DATABASE: Run as a regular Linux user or install unshare.")
@@ -52,7 +53,7 @@ def _stop(process: subprocess.Popen, *, graceful: bool = True) -> None:
             process.wait(timeout=_STOP_TIMEOUT)
             return
     with contextlib.suppress(ProcessLookupError):
-        os.killpg(process.pid, signal.SIGKILL)
+        osfs.kill_group(process)
     process.wait(timeout=_STOP_TIMEOUT)
 
 

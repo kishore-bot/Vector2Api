@@ -8,7 +8,7 @@ fn main() {
     cc::Build::new()
         .file(native.join("kernels/size.c"))
         .include(&include)
-        .std("c2x")
+        .std("c11")
         .warnings(true)
         .warnings_into_errors(true)
         .compile("v2_c");
@@ -17,7 +17,7 @@ fn main() {
         .cpp(true)
         .file(native.join("kernels/json_scan.cpp"))
         .include(&include)
-        .std("c++26")
+        .std("c++20")
         .warnings(true)
         .warnings_into_errors(true)
         .compile("v2_cpp");

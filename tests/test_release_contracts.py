@@ -130,8 +130,8 @@ def test_release_refuses_incompatible_or_invalid_contract(tmp_path, contract, ca
     b'{"private-incomplete":',
     b'{"openapi": "private-one", "openapi": "private-two"}',
     b'{"number": NaN}',
-    b"[" * 120 + b"0" + b"]" * 120,
-    b" " * (8 * 1024 * 1024 + 1),
+    pytest.param(b"[" * 120 + b"0" + b"]" * 120, id="nested-120-deep"),
+    pytest.param(b" " * (8 * 1024 * 1024 + 1), id="over-8MiB"),
 ])
 def test_malformed_baseline_is_bounded_and_sanitized(tmp_path, contract, raw):
     path = tmp_path / "private-baseline.json"

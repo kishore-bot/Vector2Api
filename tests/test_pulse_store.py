@@ -11,7 +11,9 @@ from contextlib import closing, contextmanager
 import pytest
 
 from vector2.runtime import pulse_store
+import sys
 
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="Pulse store needs O_NOFOLLOW and POSIX modes (refused on Windows by design)")
 
 def _record(sequence, *, route="/orders/{id}"):
     return {

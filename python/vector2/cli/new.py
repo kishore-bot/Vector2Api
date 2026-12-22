@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 
 from vector2.core.errors import CliError
+from vector2.web.docker import DOCKERFILE, DOCKERIGNORE
 
 APP_PY = """\
 from vector2 import App
@@ -69,8 +70,11 @@ def test_greet():
     assert asyncio.run(Hello().greet()).text == "Hello, world!"
 """
 
+SHAPES = ("monolith", "modular", "services")
+DEFAULT_SHAPE = "modular"  # The design leaves the default open. Modular is the choice until the owner decides.
+
 VECTOR_TOML = """\
-[app]
+SHAPE_BLOCK[app]
 name = "NAME"
 
 [server]
@@ -122,12 +126,26 @@ class CLASS:
 """
 
 
-def new_project(name: str, folder: Path) -> list[Path]:
-    """Make a new project `name` in `folder`; return the files written, in order."""
+def shape_block(shape: str) -> str:
+    """The [shape] section that tells the tools which borders apply (see cli/borders.py)."""
+    return f'[shape]\nkind = "{shape}"\n\n'
+
+
+def new_project(name: str, folder: Path, *, docker: bool = False, shape: str = DEFAULT_SHAPE) -> list[Path]:
+    """Make a new project `name` in `folder`; return the files written, in order.
+    `shape` is monolith or modular. Services use `services_project` in cli/shapes.py.
+    `docker` adds a Dockerfile and a .dockerignore, see vector2.web.docker."""
     _check_name(name)
+    if shape not in SHAPES:
+        raise CliError(f"bad shape {shape!r}. Use one of: {', '.join(SHAPES)}")
+    if shape == "services":
+        raise CliError("shape services is made by services_project. Nothing was changed")
     root = folder / name
     if root.exists():
         raise CliError(f"{root} exists already. Nothing was changed. Choose another name")
+    extra = []
+    if docker:
+        extra = [("Dockerfile", DOCKERFILE.replace("NAME", name)), (".dockerignore", DOCKERIGNORE)]
     return [
         _write(root / path, text)
         for path, text in (
@@ -138,9 +156,10 @@ def new_project(name: str, folder: Path) -> list[Path]:
             ("features/hello/schemas.py", HELLO_SCHEMAS_PY),
             ("features/hello/unit.py", HELLO_PY),
             ("tests/test_hello.py", TEST_HELLO_PY),
-            ("vector.toml", VECTOR_TOML.replace("NAME", name)),
+            ("vector.toml", VECTOR_TOML.replace("SHAPE_BLOCK", shape_block(shape)).replace("NAME", name)),
             ("README.md", README_MD.replace("NAME", name)),
             (".gitignore", GITIGNORE),
+            *extra,
         )
     ]
 

@@ -4,11 +4,15 @@ import asyncio
 import inspect
 import itertools
 import json
+import os
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+
+from vector2.core.osfs import selector_loop_factory
 
 
 @dataclass(frozen=True)
@@ -58,6 +62,8 @@ class Tls:
 
 @pytest.fixture(scope="session")
 def tls(tmp_path_factory):
+    if sys.platform == "win32":
+        pytest.skip("curl --http3 is not available on Windows runners")
     directory = tmp_path_factory.mktemp("tls")
     cert, key = str(directory / "cert.pem"), str(directory / "key.pem")
     subprocess.run(
@@ -74,7 +80,22 @@ def tls(tmp_path_factory):
 
 @pytest.fixture(scope="session")
 def postgres():
-    """A PostgreSQL server for this run. The values of `[database]`."""
+    """A PostgreSQL server for this run. The values of `[database]`.
+
+    VECTOR_TEST_POSTGRES_PORT (with _HOST, _USER, _PASSWORD) points the run at a server that is
+    already up, such as the PostGIS container from scripts/test-servers.sh geo.
+    VECTOR_TEST_POSTGRES=skip skips these tests, for machines without PostgreSQL (Windows CI)."""
+    if os.environ.get("VECTOR_TEST_POSTGRES") == "skip":
+        pytest.skip("VECTOR_TEST_POSTGRES=skip: no PostgreSQL on this machine")
+    if os.environ.get("VECTOR_TEST_POSTGRES_PORT"):
+        yield {
+            "name": "postgres",
+            "host": os.environ.get("VECTOR_TEST_POSTGRES_HOST", "127.0.0.1"),
+            "user": os.environ["VECTOR_TEST_POSTGRES_USER"],
+            "port": int(os.environ["VECTOR_TEST_POSTGRES_PORT"]),
+            "password": os.environ["VECTOR_TEST_POSTGRES_PASSWORD"],
+        }
+        return
     command = ["sh", Path(__file__).with_name("postgres.sh")]
     pipe = subprocess.PIPE
     with subprocess.Popen(command, stdin=pipe, stdout=pipe, text=True) as server:
@@ -99,7 +120,7 @@ def database(postgres):
         async with open_db(Config({"database": postgres}).database) as db:
             await db._run(f"CREATE DATABASE {name}", [])
 
-    asyncio.run(create())
+    asyncio.run(create(), loop_factory=selector_loop_factory())
     return postgres | {"name": name}
 
 
@@ -109,7 +130,7 @@ def pytest_pyfunc_call(pyfuncitem):
     if not inspect.iscoroutinefunction(pyfuncitem.obj):
         return None
     names = pyfuncitem._fixtureinfo.argnames
-    asyncio.run(pyfuncitem.obj(**{name: pyfuncitem.funcargs[name] for name in names}))
+    asyncio.run(pyfuncitem.obj(**{name: pyfuncitem.funcargs[name] for name in names}), loop_factory=selector_loop_factory())
     return True
 
 
@@ -192,6 +213,8 @@ class Replica:
 @pytest.fixture
 def replica():
     """An isolated primary and physical standby with an ordinary application login."""
+    if os.environ.get("VECTOR_TEST_POSTGRES") == "skip":
+        pytest.skip("VECTOR_TEST_POSTGRES=skip: no PostgreSQL on this machine")
     command = ["sh", Path(__file__).with_name("replica.sh")]
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as server:
         words = server.stdout.readline().split()
@@ -204,5 +227,5 @@ def replica():
             await pair.sql("GRANT CREATE ON SCHEMA public TO vector")
             await pair.sync()
 
-        asyncio.run(prepare())
+        asyncio.run(prepare(), loop_factory=selector_loop_factory())
         yield pair

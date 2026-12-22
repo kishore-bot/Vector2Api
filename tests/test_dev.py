@@ -17,6 +17,7 @@ from vector2 import _native
 from vector2.api.certificate import dev_certificate, trusted_for
 from vector2.cli.dev import Files
 
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="uses POSIX signals and POSIX file modes")
 SECOND = 1_700_000_000 * 10**9
 VECTOR = str(Path(sys.executable).with_name("vector"))
 APP = """\

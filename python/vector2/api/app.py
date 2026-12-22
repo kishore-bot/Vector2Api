@@ -12,10 +12,21 @@ from collections.abc import AsyncIterator, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from vector2.core import osfs
 from vector2 import _native
+from vector2.config.flags import Flags
+from vector2.config.flags import use as flags_use
 from vector2.config.settings import FILE, Config, Source
+from vector2.mail.settings import read_mail
+from vector2.files.routes import file_units
+from vector2.events.mail import InboundMail
+from vector2.web.routes import extra_routes
+from vector2.web.settings import read_web
+from vector2.web.wiring import wire
 from vector2.core.errors import StartupError, VectorError
 from vector2.core.graph import Graph
+from vector2.core.lifecycle import running_hooks
+from vector2.core.middleware import Middleware, apply_middleware
 from vector2.core.plan import compile_units
 from vector2.core.unit import Caller
 from vector2.config.oidc import provider
@@ -176,6 +187,7 @@ class App:
         boundaries: bool = True,
         config: Source | None = None,
         relay: "EventRelay | None" = None,
+        middleware: Iterable[Middleware] = (),
     ):
         if config is None:
             # Next to the file that creates the app, wherever that is run from.
@@ -184,22 +196,52 @@ class App:
         self._config = Config(config)
         if tokens and (self._config.flavor != "dev" or self._config.auth is not None):
             raise StartupError("Remove fixed tokens. They require dev without [auth].")
+        # File routes (WebDAV, uploads, links) come from [files]. None is added unless it is on.
+        units = (*units, *file_units(self._config))
         self._graph = Graph(units, provide, boundaries, self._config, relay=relay)
-        self._operations = compile_units(self._graph)
+        self._compiled = apply_middleware(compile_units(self._graph), self._graph, middleware)
+        # Documentation and MCP read `_operations`, which leaves out the raw routes.
+        self._operations = [operation for operation in self._compiled if not operation.raw]
         self._tokens = dict(tokens or {})
         self._limits = self._config.change(limits)
         self._job_settings = None
+        # The server of the last `serve`, read by `/metrics` for the runtime counters.
+        self._live: Server | None = None
         if self._graph.jobs:
             from vector2.jobs.runner import JobSettings
 
             self._job_settings = self._config.read("jobs", JobSettings)
+        # [flags]: feature flag defaults, read here so that refuse_unused accepts the section.
+        self.flags: Flags | None = None
+        if "flags" in self._config.sections:
+            self.flags = Flags(self._config.raw("flags"))
+            flags_use(self.flags)
+        # [cors], [session], [compression], [uploads], [http_client], [metrics]. See vector2.web.
+        self.web = read_web(self._config)
+        # What the engine serves: the operations with the web settings applied. Only configured parts add anything.
+        classes = {cls.__name__: cls for cls in self._graph.units}
+        self._served = wire(self._compiled, self.web, classes=classes, sections=self._config.sections)
+        # [mail]: checked at startup, so release refuses an unsafe relay before serving. See vector2.mail.
+        mail = read_mail(self._config)
+        # `/metrics` and the inbound mail route, when their sections are on. See vector2.web.routes.
+        # A method named `publishes` is not a declaration, as in vector2.events.bus.
+        publisher = next((cls for cls in self._graph.units
+                          if isinstance(published := getattr(cls, "publishes", ()), tuple) and InboundMail in published),
+                         None)
+        self._served = [*self._served, *extra_routes(
+            self.web, mail, stats=self._runtime_stats, events=self._graph.events,
+            publisher=publisher, served=self._served)]
         self._config.refuse_unused()
-        closed = next((o for o in self._operations if not o.public), None)
+        closed = next((o for o in self._compiled if not o.public), None)
         if closed and not self._tokens and self._config.auth is None:
             raise StartupError(
                 f"{closed.name} needs a known caller, but the app has no tokens. "
                 "Configure [auth], pass tokens in dev or set public=True on it."
             )
+
+    def _runtime_stats(self) -> dict[str, int]:
+        """The runtime counters of the last server, for `/metrics`. Empty before the first `serve`."""
+        return dataclasses.asdict(self._live.stats()) if self._live is not None else {}
 
     def serve(
         self,
@@ -231,12 +273,16 @@ class App:
         settings = self._config.pulse
         pulse = _native.Pulse(settings.capacity, settings.sample_every, settings.slow_ms) if settings.enabled else None
         async with self._graph.running(), provider(self._config) as oidc, contextlib.AsyncExitStack() as runtime:
+            await runtime.enter_async_context(running_hooks(self._graph))
             loop = asyncio.get_running_loop()
+            osfs.check_selector_loop(loop)
+            if osfs.WINDOWS and pulse is not None and settings.persist:
+                log.warning("Pulse history is not saved on Windows. Its local store needs Linux.")
             stopped: asyncio.Future[int] = loop.create_future()
             database = self._pages_database()
             pulse_database = self._pulse_database(database) if pulse is not None else None
             native = _native.Server(
-                self._operations,
+                self._served,
                 list(self._tokens.items()),
                 self._limits,
                 public_error=VectorError,
@@ -276,6 +322,7 @@ class App:
             server = Server(native, host, port, stopped, pulse, pulse_database, cache_stats=cache_stats,
                             cached_methods=self._graph.cached_methods if pulse is not None else None,
                             webtransport_port=webtransport_port)
+            self._live = server
             runtime.callback(server._release)
             fd = native.fileno()
             reading = False
@@ -283,7 +330,7 @@ class App:
             try:
                 loop.add_reader(fd, native.drain)
                 reading = True
-                if pulse is not None and settings.persist and persist_pulse:
+                if pulse is not None and settings.persist and persist_pulse and not osfs.WINDOWS:
                     from vector2.runtime.pulse_live import LiveMetrics
                     from vector2.runtime.pulse_store import storage
                     await runtime.enter_async_context(storage(
@@ -349,7 +396,8 @@ class App:
         settings = self._config.pulse
         pulse = _native.Pulse(settings.capacity, settings.sample_every, settings.slow_ms) if settings.enabled else None
         async with self._graph.running(), contextlib.AsyncExitStack() as runtime:
-            if pulse is not None and settings.persist and persist_pulse:
+            await runtime.enter_async_context(running_hooks(self._graph))
+            if pulse is not None and settings.persist and persist_pulse and not osfs.WINDOWS:
                 from vector2.runtime.pulse_store import storage
 
                 await runtime.enter_async_context(storage(self._config.folder.absolute(), pulse.records, settings.retention))
@@ -422,13 +470,23 @@ class App:
                     seat.ready()
                 else:
                     for sig in (signal.SIGTERM, signal.SIGINT):
-                        loop.add_signal_handler(sig, server.stop)
+                        try:
+                            loop.add_signal_handler(sig, server.stop)
+                        except NotImplementedError:  # Windows loops cannot watch signals
+                            pass
                     print(f"listening on https://{_address(host, server.port)}", flush=True)
                     if server.webtransport_port is not None:
                         print(f"WebTransport on {_address(host, server.webtransport_port)}", flush=True)
                 return await server.finished()
 
-        cut_off = asyncio.run(main())
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is not None and osfs.WINDOWS and not isinstance(running, asyncio.SelectorEventLoop):
+            raise StartupError("On Windows, serve() needs a SelectorEventLoop. Call it from synchronous code, "
+                               "not from a Proactor loop.")
+        cut_off = asyncio.run(main(), loop_factory=osfs.selector_loop_factory())
         name = f"worker {seat.index} " if seat else ""
         print(f"{name}stopped, {cut_off} requests cut off", flush=True)
         if cut_off:

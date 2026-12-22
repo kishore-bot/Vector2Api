@@ -1,6 +1,7 @@
 """`vector call`: calls one operation of a running app over HTTP/3."""
 
 import json
+import math
 import os
 from pathlib import Path
 from urllib.parse import quote, urlencode
@@ -99,3 +100,15 @@ def _body(data: str) -> bytes:
     except ValueError as error:
         raise CliError(f"{where} is not valid JSON: {error}") from error
     return data.encode()
+
+
+def summarize_durations(durations: list[float]) -> dict:
+    """Median and 95th percentile (nearest rank) of call times in milliseconds."""
+    if not durations:
+        return {"p50_ms": 0.0, "p95_ms": 0.0, "max_ms": 0.0}
+    ordered = sorted(durations)
+
+    def rank(percent: int) -> float:
+        return round(ordered[max(math.ceil(percent / 100 * len(ordered)) - 1, 0)], 2)
+
+    return {"p50_ms": rank(50), "p95_ms": rank(95), "max_ms": round(ordered[-1], 2)}

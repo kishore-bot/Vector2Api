@@ -8,6 +8,7 @@ import re
 import sys
 from uuid import UUID
 
+from vector2.core import osfs
 from vector2.cli.load import load_app
 from vector2.config.settings import FLAVORS, FLAVOR_VARIABLE
 from vector2.core.errors import CliError, DatabaseError, VectorError
@@ -113,9 +114,9 @@ def command(args: argparse.Namespace) -> int:
         if app._config.flavor != args.flavor:
             raise CliError("The app changed the requested flavor. Check its configuration.")
         if args.action == "run":
-            asyncio.run(_run(app, seat))
+            asyncio.run(_run(app, seat), loop_factory=osfs.selector_loop_factory())
         else:
-            asyncio.run(_operate(app, args))
+            asyncio.run(_operate(app, args), loop_factory=osfs.selector_loop_factory())
     except (DatabaseError, VectorError):
         raise CliError("The jobs operation failed. Check PostgreSQL connectivity and vector db status.") from None
     finally:

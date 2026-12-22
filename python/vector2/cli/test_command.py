@@ -11,6 +11,7 @@ import sys
 import time
 from pathlib import Path
 
+from vector2.core import osfs
 from vector2.core.errors import CliError
 
 MARKERS = ("integration", "contract", "security", "performance")
@@ -64,7 +65,7 @@ def _pytest_args(args, root):
 
 def _stop(process):
     try:
-        os.killpg(process.pid, signal.SIGTERM)
+        osfs.kill_group(process, signal.SIGTERM)
     except ProcessLookupError:
         pass
     # Keep the leader's PID reserved until signalling the group is complete.
@@ -74,7 +75,7 @@ def _stop(process):
             break
         time.sleep(0.02)
     try:
-        os.killpg(process.pid, signal.SIGKILL)
+        osfs.kill_group(process)
     except ProcessLookupError:
         pass
     return process.wait(timeout=3)
@@ -119,7 +120,7 @@ def _signals():
 
     previous = {}
     try:
-        for code in (signal.SIGTERM, signal.SIGHUP):
+        for code in (signal.SIGTERM, getattr(signal, "SIGHUP", signal.SIGTERM)):
             previous[code] = signal.signal(code, interrupted)
         yield
     finally:

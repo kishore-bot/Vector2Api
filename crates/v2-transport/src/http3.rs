@@ -120,7 +120,15 @@ pub(crate) fn bind(addr: SocketAddr, shared: bool) -> io::Result<UdpSocket> {
     // Larger buffers absorb bursts. Linux lowers the value to its own limit.
     socket.set_recv_buffer_size(4 << 20)?;
     socket.set_send_buffer_size(4 << 20)?;
+    #[cfg(unix)]
     socket.set_reuse_port(shared)?;
+    #[cfg(not(unix))]
+    if shared {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "several processes on one UDP port need Linux or another Unix",
+        ));
+    }
     socket
         .bind(&addr.into())
         .map_err(|e| io::Error::new(e.kind(), format!("cannot listen on UDP {addr}: {e}")))?;
@@ -616,9 +624,24 @@ fn content_length(headers: &HeaderMap) -> Result<Option<u64>, ()> {
 }
 
 /// Sends a full response. Returns false when the client did not take it.
-async fn send(stream: &mut Stream, method: &Method, response: Response, limit: Duration) -> bool {
-    // An answer to HEAD never has a body (RFC 9110, section 9.3.2).
+async fn send(
+    stream: &mut Stream,
+    method: &Method,
+    mut response: Response,
+    limit: Duration,
+) -> bool {
+    // An answer to HEAD never has a body (RFC 9110, section 9.3.2). It says the
+    // length the GET answer has instead (section 8.6), unless the route set one.
     let body = if method == Method::HEAD {
+        if !response.body.is_empty()
+            && !response
+                .headers
+                .iter()
+                .any(|(name, _)| *name == CONTENT_LENGTH)
+        {
+            let length = HeaderValue::from(response.body.len());
+            response.headers.push((CONTENT_LENGTH, length));
+        }
         Bytes::new()
     } else {
         response.body
@@ -674,7 +697,7 @@ async fn send_parts(
             biased;
             () = &mut gone => return WriteEnd::Cancelled,
             part = AssertUnwindSafe(parts.next()).catch_unwind() => part,
-            () = sleep(quiet) => Ok(Some(Ok(parts.quiet.clone()))),
+            () = sleep(quiet), if !parts.quiet.is_empty() => Ok(Some(Ok(parts.quiet.clone()))),
         };
         match part {
             Ok(Some(Ok(part))) => sent = timeout(limit, stream.send_data(part)).await,

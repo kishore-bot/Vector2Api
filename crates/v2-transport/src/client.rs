@@ -14,7 +14,7 @@ use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, Server
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, RootCertStore, SignatureScheme};
-use tokio::time::timeout;
+use tokio::time::{timeout, timeout_at};
 
 /// Where Linux distributions keep the certificates of public authorities.
 const SYSTEM: [&str; 3] = [
@@ -24,6 +24,9 @@ const SYSTEM: [&str; 3] = [
 ];
 
 const MAX_BODY: usize = 64 * 1024 * 1024;
+
+/// The wait before trying the next address of a name, as in Happy Eyeballs (RFC 8305).
+const NEXT_ADDRESS: Duration = Duration::from_millis(250);
 
 /// Sends one request and reads the whole answer, all within `limit`. `ca` is a
 /// PEM file with the certificates to trust instead of those of the system.
@@ -54,39 +57,67 @@ pub async fn call_bounded(
         .to_string();
     let port = uri.port_u16().unwrap_or(443);
     let config = config(ca)?;
-    let work = async {
-        let mut last = wrong(&format!("{host} has no address"));
-        for addr in tokio::net::lookup_host((host.as_str(), port)).await? {
-            let local: SocketAddr = match addr {
-                SocketAddr::V4(_) => (Ipv4Addr::UNSPECIFIED, 0).into(),
-                SocketAddr::V6(_) => (Ipv6Addr::UNSPECIFIED, 0).into(),
-            };
-            let endpoint = quinn::Endpoint::client(local)?;
-            let connecting = endpoint
-                .connect_with(config.clone(), addr, &host)
-                .map_err(io::Error::other)?;
-            match connecting.await {
-                Ok(quic) => {
-                    let answer = exchange(quic, &request, max_body).await;
-                    // Gives the goodbye time to leave.
-                    let _ = timeout(Duration::from_millis(200), endpoint.wait_idle()).await;
-                    return answer;
-                }
-                Err(e) => last = io::Error::other(format!("no connection to {addr}: {e}")),
-            }
-        }
-        Err(last)
-    };
-    timeout(limit, work).await.unwrap_or_else(|_| {
-        Err(io::Error::new(
+    let deadline = tokio::time::Instant::now() + limit;
+    let no_answer = || {
+        io::Error::new(
             io::ErrorKind::TimedOut,
             format!(
                 "no answer from {host}:{port} within {} s. Is the server running, and does the \
                  network let UDP through?",
                 limit.as_secs_f64()
             ),
-        ))
-    })
+        )
+    };
+    let addrs = timeout_at(deadline, tokio::net::lookup_host((host.as_str(), port)))
+        .await
+        .map_err(|_| no_answer())??;
+    // A name such as localhost can have an address where nobody listens. UDP
+    // gives no refusal, so the addresses are tried side by side, each one
+    // NEXT_ADDRESS after the one before, and the first handshake wins.
+    let mut attempts = tokio::task::JoinSet::new();
+    for (place, addr) in addrs.enumerate() {
+        let (config, host) = (config.clone(), host.clone());
+        attempts.spawn(async move {
+            tokio::time::sleep(NEXT_ADDRESS * place as u32).await;
+            let local: SocketAddr = match addr {
+                SocketAddr::V4(_) => (Ipv4Addr::UNSPECIFIED, 0).into(),
+                SocketAddr::V6(_) => (Ipv6Addr::UNSPECIFIED, 0).into(),
+            };
+            let endpoint = quinn::Endpoint::client(local)?;
+            let connecting = endpoint
+                .connect_with(config, addr, &host)
+                .map_err(io::Error::other)?;
+            match connecting.await {
+                Ok(quic) => Ok((endpoint, quic)),
+                Err(e) => Err(io::Error::other(format!("no connection to {addr}: {e}"))),
+            }
+        });
+    }
+    // The last real refusal, such as an unknown certificate, says more than a
+    // timeout caused by an address where nobody listens.
+    let mut last = None;
+    loop {
+        let done = match timeout_at(deadline, attempts.join_next()).await {
+            Err(_) => return Err(last.unwrap_or_else(no_answer)),
+            Ok(None) => {
+                return Err(last.unwrap_or_else(|| wrong(&format!("{host} has no address"))));
+            }
+            Ok(Some(done)) => done,
+        };
+        match done {
+            Ok(Ok((endpoint, quic))) => {
+                attempts.abort_all();
+                let answer = timeout_at(deadline, exchange(quic, &request, max_body))
+                    .await
+                    .map_err(|_| no_answer())?;
+                // Gives the goodbye time to leave.
+                let _ = timeout(Duration::from_millis(200), endpoint.wait_idle()).await;
+                return answer;
+            }
+            Ok(Err(e)) => last = Some(e),
+            Err(e) => last = Some(io::Error::other(e)),
+        }
+    }
 }
 
 fn wrong(message: &str) -> io::Error {

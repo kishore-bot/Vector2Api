@@ -1,10 +1,14 @@
 """`vector docs` and the check for old docs."""
 
 import sys
+from pathlib import Path
 
 import pytest
 
 from vector2.cli.main import main
+
+# The CLI prints paths the way the system writes them.
+API = str(Path("docs/api.md"))
 
 SHOP = """\
 from collections.abc import AsyncIterator
@@ -72,7 +76,7 @@ def folder(tmp_path, monkeypatch):
 
 def test_the_docs_say_what_the_code_says(folder, capsys):
     assert main(["docs"]) == 0
-    assert capsys.readouterr().out == "wrote  docs/api.md\n"
+    assert capsys.readouterr().out == f"wrote  {API}\n"
     text = (folder / "docs/api.md").read_text()
 
     def part(heading):
@@ -102,11 +106,11 @@ def test_old_docs_are_found(folder, capsys):
     assert main(["check"]) == 0  # an app without docs is fine
     main(["docs"])
     assert main(["docs"]) == 0 and main(["check"]) == 0
-    assert capsys.readouterr().out.endswith("same   docs/api.md\nok\n")
+    assert capsys.readouterr().out.endswith(f"same   {API}\nok\n")
     file = folder / "docs/api.md"
     file.write_text(file.read_text().replace("at least 1", "at least 2"))
     assert main(["check"]) == 1
-    assert "docs/api.md does not match the code. Run: vector docs app.py" in capsys.readouterr().out
+    assert f"{API} does not match the code. Run: vector docs app.py" in capsys.readouterr().out
 
 
 def test_docs_written_by_hand_are_kept(folder, capsys):

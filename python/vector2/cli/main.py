@@ -2,24 +2,29 @@
 
 import argparse
 import getpass
+import json
 import os
 import sys
+import time
 from pathlib import Path
 
 from vector2.config import settings as settings_file
-from vector2.cli.call import call
+from vector2.cli.call import call, summarize_durations
 from vector2.api.certificate import dev_certificate, trusted_for
-from vector2.cli.check import check_unit
-from vector2.cli import database, release
+from vector2.cli.check import Finding, check_unit
+from vector2.cli import database, native_build, release
 from vector2.cli.agent_perm import LEVELS, ROLES, Policy
 from vector2.config.settings import FLAVOR_VARIABLE, FLAVORS
 from vector2.cli.dev import develop
 from vector2.api.docs import docs_path, is_outdated, write_docs
 from vector2.cli.doctor import any_failed, diagnose, report
 from vector2.core.errors import CliError, StartupError
-from vector2.api.explain import explain
+from vector2.api.explain import app_info, explain, operation_info, render_operation
 from vector2.cli.load import folder_of, load_app
-from vector2.cli.new import class_name, new_project, new_unit
+from vector2.cli.new import DEFAULT_SHAPE, SHAPES, class_name, new_project, new_unit
+from vector2.cli.shapes import FEATURE, services_project
+from vector2.cli.addons import add_addons, remove_addons, write_changes
+from vector2.cli.borders import borders_report, split_plan
 from vector2.config.vault import Vault
 from vector2.cli.venv import make_venv
 
@@ -30,8 +35,13 @@ def main(argv: list[str] | None = None) -> int:
     subparsers = parser.add_subparsers(dest="command", required=True)
     database.register(subparsers)
     release.register(subparsers)
-    ai = subparsers.add_parser("ai", help="Review the model gateway ledger migration")
-    ai.add_argument("action", choices=("schema",), help="Print the PostgreSQL ledger SQL")
+    native_build.register(subparsers)
+    ai = subparsers.add_parser("ai", help="Review the model gateway ledger migration, or run AI evals")
+    ai.add_argument("action", choices=("schema", "eval"), help="Print the ledger SQL, or score recorded AI cases")
+    ai.add_argument("path", nargs="?", help="For eval: the case file (JSON)")
+    ai.add_argument("--baseline", help="For eval: a saved JSON report to compare against")
+    ai.add_argument("--threshold", type=float, default=0.9, help="For eval: minimum pass rate (default 0.9)")
+    ai.add_argument("--tolerance", type=float, default=0.0, help="For eval: allowed drop below the baseline")
     rag = subparsers.add_parser("rag", help="Review the tenant-scoped retrieval migration")
     rag.add_argument("action", choices=("schema", "upgrade"), help="Print the fresh or v1 upgrade SQL")
     from vector2.cli.jobs import register as register_jobs
@@ -54,6 +64,7 @@ def main(argv: list[str] | None = None) -> int:
     profile.add_argument("--output", type=Path, metavar="HTML")
     pulse = subparsers.add_parser("pulse", help="Read recent local execution records as JSON")
     pulse.add_argument("--limit", type=int, choices=range(1, 1001), metavar="COUNT", default=100)
+    pulse.add_argument("--route", metavar="PATH", help="only the records of one route, for example /orders/{id}")
     agent = subparsers.add_parser("agent", help="Connect a local coding client to Vector")
     agent_commands = agent.add_subparsers(dest="action", required=True)
     setup = agent_commands.add_parser("setup", allow_abbrev=False, help="Configure project MCP, instructions and hooks")
@@ -62,6 +73,13 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("client", choices=("claude", "codex", "copilot"))
     hook.add_argument("--pre", action="store_true", help="Check a tool request before it executes")
     setup.add_argument("--dry-run", action="store_true", help="Show changes without writing files or starting MCP")
+    change_propose = agent_commands.add_parser("propose", allow_abbrev=False, help="Stage a reviewed change from a JSON file")
+    change_propose.add_argument("file", type=Path, metavar="FILE")
+    agent_commands.add_parser("list", allow_abbrev=False, help="List proposed changes and their checks")
+    for name, help_text in (("apply", "Apply one proposal after you type APPROVE at the terminal"),
+                            ("reject", "Reject one pending proposal")):
+        change = agent_commands.add_parser(name, allow_abbrev=False, help=help_text)
+        change.add_argument("id", metavar="ID")
     mcp = subparsers.add_parser("mcp", allow_abbrev=False,
                                 help="Serve the current project to a local MCP client over stdio")
     guard = subparsers.add_parser("guard", help="Review agent permissions, project checks and activity")
@@ -89,17 +107,33 @@ def main(argv: list[str] | None = None) -> int:
     new_parser = subparsers.add_parser("new", help="Make a project with its .venv and docs")
     new_parser.add_argument("name")
     new_parser.add_argument("--no-venv", action="store_true", help="only write the files")
+    new_parser.add_argument("--docker", action="store_true", help="also write a Dockerfile and .dockerignore")
+    new_parser.add_argument("--shape", choices=SHAPES, default=DEFAULT_SHAPE,
+                            help=f"monolith, modular or services (default {DEFAULT_SHAPE})")
+    add_parser = subparsers.add_parser("add", help="Add an add-on: its extra in pyproject.toml and a block in vector.toml")
+    add_parser.add_argument("names", nargs="+", metavar="addon", help="for example grpc or graphql")
+    add_parser.add_argument("--dry-run", action="store_true", help="show the changes, write nothing")
+    remove_parser = subparsers.add_parser("remove", help="Remove an add-on that no code uses")
+    remove_parser.add_argument("names", nargs="+", metavar="addon")
+    remove_parser.add_argument("--dry-run", action="store_true", help="show the changes, write nothing")
+    split_parser = subparsers.add_parser("split", help="Plan moving a feature into its own service. Writes nothing")
+    split_parser.add_argument("feature")
+    join_parser = subparsers.add_parser("join", help="Plan moving a service back into the monolith")
+    join_parser.add_argument("service")
     generate = subparsers.add_parser("g", aliases=["generate"], help="Make a part of a project")
     generate.add_argument("kind", choices=["unit"])
     generate.add_argument("name")
     check_parser = subparsers.add_parser("check", help="Find mistakes without starting the app")
     docs_parser = subparsers.add_parser("docs", help="Write docs/api.md from the code")
     export_parser = subparsers.add_parser("export", help="Export the API without starting the app")
-    export_parser.add_argument("format", choices=("openapi", "postman", "bruno", "proto", "graphql"))
-    export_parser.add_argument("target", nargs="?", default="app.py")
+    export_parser.add_argument("format", nargs="?", default=None,
+                               help="openapi, postman, bruno, proto or graphql; or the target with --asyncapi")
+    export_parser.add_argument("target", nargs="?", default=None)
     export_parser.add_argument("--output", type=Path, metavar="PATH")
+    export_parser.add_argument("--asyncapi", action="store_true", help="Export the AsyncAPI 3.0 event description")
     for name_parser in (check_parser, docs_parser):
         name_parser.add_argument("target", nargs="?", default="app.py")
+    check_parser.add_argument("--json", action="store_true", help="print the problems as JSON")
     dev_parser = subparsers.add_parser("dev", help="Serve the app, again after each change")
     dev_parser.add_argument("target", nargs="?", default="app.py")
     run_parser = subparsers.add_parser("run", help="Serve the app as vector.toml says")
@@ -117,6 +151,14 @@ def main(argv: list[str] | None = None) -> int:
     diff_parser.add_argument("second", choices=FLAVORS)
     for each in (show_parser, diff_parser):
         each.add_argument("--app", default="app.py", help="file or module with the app")
+    explain_config = config_commands.add_parser("explain", help="Where the value of one setting comes from")
+    explain_config.add_argument("key", help="section.field, for example shop.currency")
+    explain_config.add_argument("--flavor", choices=FLAVORS, default="dev")
+    explain_config.add_argument("--app", default="app.py", help="file or module with the app")
+    check_config = config_commands.add_parser("check", help="Run the rules of each flavor, without starting the app")
+    check_config.add_argument("--flavor", choices=FLAVORS, help="only this flavor (default: all)")
+    check_config.add_argument("--json", action="store_true", help="print the findings as JSON")
+    check_config.add_argument("--app", default="app.py", help="file or module with the app")
     secrets_parser = subparsers.add_parser("secrets", help="Encrypted secrets for each flavor")
     actions = secrets_parser.add_subparsers(dest="action", required=True)
     for action, text in (
@@ -125,6 +167,8 @@ def main(argv: list[str] | None = None) -> int:
         ("list", "Show the names"),
         ("remove", "Remove a secret"),
         ("rekey", "Make a new key and encrypt everything again"),
+        ("rotate", "Make a new key. The old key still opens values until retire"),
+        ("retire", "Remove the old keys, once every value has the new key"),
     ):
         action_parser = actions.add_parser(action, help=text)
         if action in ("set", "remove"):
@@ -133,7 +177,12 @@ def main(argv: list[str] | None = None) -> int:
         action_parser.add_argument("--app", default="app.py", help="file or module with the app")
     subparsers.add_parser("doctor", help="Check that this computer can run Vector2API")
     explain_parser = subparsers.add_parser("explain", help="Print how an app is wired")
-    explain_parser.add_argument("target")
+    explain_parser.add_argument("target", nargs="?", default="app.py")
+    explain_parser.add_argument("operation", nargs="?", help="show one operation, for example Orders.place")
+    explain_parser.add_argument("--json", action="store_true",
+                                help="print the app, or one operation with its name, as JSON")
+    explain_parser.add_argument("--borders", action="store_true",
+                                help="show the calls between features and the ones that break the shape's rules")
     call_parser = subparsers.add_parser("call", help="Call an operation over HTTP/3")
     call_parser.add_argument("operation", help="for example Orders.recent")
     call_parser.add_argument("values", nargs="*", metavar="name=value")
@@ -143,6 +192,9 @@ def main(argv: list[str] | None = None) -> int:
     call_parser.add_argument("--token", help="or set VECTOR_TOKEN")
     call_parser.add_argument("--ca", help="certificate file to trust")
     call_parser.add_argument("--timeout", type=float, default=10, metavar="SECONDS")
+    call_parser.add_argument("--json", action="store_true", help="print status, time and body as JSON")
+    call_parser.add_argument("--load", type=int, choices=range(1, 1001), metavar="COUNT",
+                             help="call COUNT times and print the count, errors, p50 and p95 (with --json)")
     args = parser.parse_args(argv)
 
     try:
@@ -157,16 +209,62 @@ def main(argv: list[str] | None = None) -> int:
 
 def _new(args: argparse.Namespace) -> int:
     root = Path(args.name)
-    for path in new_project(args.name, Path()):
+    if args.shape == "services":
+        files = services_project(args.name, Path(), docker=args.docker)
+        # Each service runs on its own, so it gets its own app folder, docs and .venv.
+        home = root / "services" / FEATURE
+    else:
+        files = new_project(args.name, Path(), docker=args.docker, shape=args.shape)
+        home = root
+    for path in files:
         print(f"wrote  {path}")
-    app = load_app(str(root / "app.py"))
-    write_docs(app, root / "docs" / "api.md")
-    print(f"wrote  {root / 'docs' / 'api.md'}")
+    app = load_app(str(home / "app.py"))
+    write_docs(app, home / "docs" / "api.md")
+    print(f"wrote  {home / 'docs' / 'api.md'}")
     if not args.no_venv:
-        make_venv(root)
-        print(f"made   {root / '.venv'}")
-    print(f"\nNext: cd {root}, then read README.md")
+        make_venv(home)
+        print(f"made   {home / '.venv'}")
+    print(f"\nNext: cd {home}, then read README.md")
     return 0
+
+
+def _add(args: argparse.Namespace) -> int:
+    return _addons(args, add_addons)
+
+
+def _remove(args: argparse.Namespace) -> int:
+    return _addons(args, remove_addons)
+
+
+def _addons(args: argparse.Namespace, plan_for) -> int:
+    plan = plan_for(args.names, Path())
+    for note in plan.notes:
+        print(note)
+    if not plan.changes:
+        print("nothing to change")
+        return 0
+    for change in plan.changes:
+        print(change.diff(), end="")
+    if args.dry_run:
+        print("dry run: nothing was written")
+        return 0
+    write_changes(plan.changes)
+    for change in plan.changes:
+        print(f"wrote  {change.path}")
+    return 0
+
+
+def _split(args: argparse.Namespace) -> int:
+    text, blocked = split_plan(args.feature, Path())
+    print(text)
+    return 1 if blocked else 0
+
+
+def _join(args: argparse.Namespace) -> int:
+    raise CliError(
+        f"vector join {args.service} is not built yet. Only the split plan exists "
+        "(vector split). Nothing was changed"
+    )
 
 
 def _generate(args: argparse.Namespace) -> int:
@@ -180,25 +278,37 @@ def _generate(args: argparse.Namespace) -> int:
 def _check(args: argparse.Namespace) -> int:
     from vector2.cli.security import check_access, scan_project
 
-    problems = [str(finding) for finding in scan_project(args.target)]
-    if not problems:
+    found: list[Finding] = list(scan_project(args.target))
+    if not found:
         # Loading finds wrong types, wiring and unit boundaries.
         app = load_app(args.target)
-        problems.extend(str(finding) for finding in check_access(app, args.target))
-        problems.extend(str(finding) for unit in app._graph.units for finding in check_unit(unit))
+        found.extend(check_access(app, args.target))
+        found.extend(finding for unit in app._graph.units for finding in check_unit(unit))
         for flavor in app._config.flavors:
             try:
                 unused = app._config.for_flavor(flavor).unused_secrets()
-                problems.extend(f"nothing uses the secret {name} of {flavor}" for name in unused)
+                found.extend(Finding("", 0, f"nothing uses the secret {name} of {flavor}") for name in unused)
             except StartupError as error:
-                problems.append(str(error))
+                found.append(Finding("", 0, str(error)))
         path = docs_path(args.target)
         if is_outdated(app, path):
-            problems.append(f"{path} does not match the code. Run: vector docs {args.target}")
-    for problem in problems:
-        print(problem)
-    print(f"{len(problems)} problem{'s' if len(problems) != 1 else ''}" if problems else "ok")
-    return 1 if problems else 0
+            found.append(Finding("", 0, f"{path} does not match the code. Run: vector docs {args.target}"))
+    if args.json:
+        payload = {
+            "version": 1,
+            "ok": not found,
+            "findings": [
+                {"file": finding.file or None, "line": finding.line or None,
+                 "message": finding.message, "level": "error"}
+                for finding in found
+            ],
+        }
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        return 1 if found else 0
+    for finding in found:
+        print(str(finding) if finding.file else finding.message)
+    print(f"{len(found)} problem{'s' if len(found) != 1 else ''}" if found else "ok")
+    return 1 if found else 0
 
 
 def _docs(args: argparse.Namespace) -> int:
@@ -212,9 +322,21 @@ def _export(args: argparse.Namespace) -> int:
     from vector2.cli.export import write_export
 
     names = {"openapi": "openapi.json", "postman": "postman.json", "bruno": "bruno",
-             "proto": "vector.proto", "graphql": "schema.graphql"}
-    destination = args.output if args.output is not None else folder_of(args.target) / "docs" / names[args.format]
-    files = write_export(load_app(args.target), args.format, destination)
+             "proto": "vector.proto", "graphql": "schema.graphql", "asyncapi": "asyncapi.json"}
+    formats = ("openapi", "postman", "bruno", "proto", "graphql")
+    positional = [item for item in (args.format, args.target) if item is not None]
+    if args.asyncapi:
+        if len(positional) > 1 or any(item in formats for item in positional):
+            raise CliError("Use --asyncapi with a target only, for example: vector export --asyncapi app.py")
+        kind = "asyncapi"
+        target = positional[0] if positional else "app.py"
+    else:
+        if not positional or positional[0] not in formats:
+            raise CliError("Choose a format: openapi, postman, bruno, proto or graphql, or use --asyncapi.")
+        kind = positional[0]
+        target = positional[1] if len(positional) > 1 else "app.py"
+    destination = args.output if args.output is not None else folder_of(target) / "docs" / names[kind]
+    files = write_export(load_app(target), kind, destination)
     print(f"Exported {len(files)} files to {destination}.")
     return 0
 
@@ -227,6 +349,10 @@ def _run(args: argparse.Namespace) -> int:
     os.environ[FLAVOR_VARIABLE] = args.flavor
     app = load_app(args.target)
     config = app._config
+    from vector2.config.rules import enforce
+
+    for warning in enforce(config):  # raises when a rule of this flavor is refused
+        print(warning, file=sys.stderr)
     server = config.server
     if server.cert and server.key:
         cert, key = config.folder / server.cert, config.folder / server.key
@@ -246,6 +372,15 @@ def _run(args: argparse.Namespace) -> int:
 
 def _config(args: argparse.Namespace) -> int:
     config = load_app(args.app)._config
+    if args.action == "explain":
+        from vector2.config.explain import explain
+
+        print("\n".join(explain(config, args.key, args.flavor)))
+        return 0
+    if args.action == "check":
+        from vector2.cli.config_check import run_check
+
+        return run_check(config, args.flavor, args.json)
     if args.action == "show":
         for name, value, source in config.for_flavor(args.flavor).rows():
             print(f"{name} = {value}  ({source})")
@@ -282,6 +417,13 @@ def _secrets(args: argparse.Namespace) -> int:
             print(f"removed {args.name} for {args.flavor}")
         case "rekey":
             print(f"made   {vault.rekey()}. Copy it to every server of {args.flavor}")
+        case "rotate":
+            key, count = vault.rotate()
+            print(f"made   {key} and sealed {count} secret(s) again for {args.flavor}")
+            print(f"kept   {vault.retired_path()} to read values until `vector secrets retire`")
+            print(f"Copy {key} to every server of {args.flavor}, then run: vector secrets retire --flavor {args.flavor}")
+        case "retire":
+            print(f"removed {vault.retire()} old key(s) for {args.flavor}")
     return 0
 
 
@@ -292,26 +434,84 @@ def _doctor(args: argparse.Namespace) -> int:
 
 
 def _explain(args: argparse.Namespace) -> int:
-    print(explain(load_app(args.target)))
+    if args.borders:
+        if args.operation or args.json:
+            raise CliError("--borders shows the whole project. Leave out the operation and --json.")
+        text, problems = borders_report(Path())
+        print(text)
+        return 1 if problems else 0
+    app = load_app(args.target)
+    if args.operation is None:
+        if args.json:
+            print(json.dumps(app_info(app), indent=2, ensure_ascii=False))
+            return 0
+        print(explain(app))
+        return 0
+    info = operation_info(app, args.operation)
+    print(json.dumps({"version": 1, **info}, indent=2, ensure_ascii=False) if args.json else render_operation(info))
     return 0
 
 
 def _call(args: argparse.Namespace) -> int:
-    status, text = call(
-        load_app(args.app),
-        args.operation,
-        args.values,
-        url=args.url,
-        data=args.data,
-        token=args.token,
-        ca=args.ca or trusted_for(folder_of(args.app), args.url),
-        timeout=args.timeout,
-    )
+    if args.load is not None:
+        if not args.json:
+            raise CliError("--load prints its summary as JSON. Add --json.")
+        return _load(args)
+    app, ca = _target(args)
+    started = time.perf_counter()  # the app is loaded before the clock starts: only the call is timed
+    status, text = _call_once(args, app, ca)
+    if args.json:
+        try:
+            body = json.loads(text)
+        except ValueError:
+            body = text  # a stream or an empty answer
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        payload = {"version": 1, "operation": args.operation, "status": status,
+                   "elapsed_ms": round(elapsed_ms, 2), "body": body}
+        print(json.dumps(payload, ensure_ascii=False))
+        return 0 if status < 400 else 1
     print(text)
     if status >= 400:
         print(f"status {status}", file=sys.stderr)
         return 1
     return 0
+
+
+def _target(args: argparse.Namespace):
+    return load_app(args.app), args.ca or trusted_for(folder_of(args.app), args.url)
+
+
+def _call_once(args: argparse.Namespace, app, ca: str | None) -> tuple[int, str]:
+    return call(
+        app,
+        args.operation,
+        args.values,
+        url=args.url,
+        data=args.data,
+        token=args.token,
+        ca=ca,
+        timeout=args.timeout,
+    )
+
+
+def _load(args: argparse.Namespace) -> int:
+    app, ca = _target(args)
+    durations: list[float] = []
+    errors = 0
+    for index in range(args.load):
+        started = time.perf_counter()
+        try:
+            status, _ = _call_once(args, app, ca)
+        except CliError:
+            if index == 0:
+                raise  # the first call shows a wrong address or a missing certificate
+            status = 599  # a later call that cannot reach the app counts as an error
+        durations.append((time.perf_counter() - started) * 1000)
+        errors += status >= 400
+    payload = {"version": 1, "operation": args.operation,
+               "load": {"count": args.load, "errors": errors, **summarize_durations(durations)}}
+    print(json.dumps(payload, ensure_ascii=False))
+    return 0 if errors == 0 else 1
 
 
 def _test(args: argparse.Namespace) -> int:
@@ -340,6 +540,8 @@ def _pulse(args: argparse.Namespace) -> int:
 
     try:
         records = read_records(Path.cwd(), limit=args.limit)
+        if args.route is not None:
+            records = [record for record in records if record["route"] == args.route]
     except PulseStoreBusy as error:
         raise CliError(str(error)) from None
     except (ValueError, OSError):
@@ -349,11 +551,18 @@ def _pulse(args: argparse.Namespace) -> int:
 
 
 def _agent(args: argparse.Namespace) -> int:
+    if args.action in {"propose", "list", "apply", "reject"}:
+        from vector2.cli.agent_change import command as change_command
+        return change_command(Path.cwd(), args)
     from vector2.cli.agent_setup import command
     return command(Path.cwd(), args)
 
 
 def _mcp(args: argparse.Namespace) -> int:
+    # Guard checks every MCP write and run, and Guard runs only on Linux. Without this,
+    # the server would start and then fail each Guard tool call with an unclear error.
+    if sys.platform != "linux":
+        raise CliError("vector mcp needs Linux, because Guard runs only on Linux. Use WSL on Windows.")
     from vector2.cli.mcp import start
     policy = Policy(role=args.role, level=args.level, allow_tests=args.allow_tests,
                     allow_db_doctor=args.allow_db_doctor)
@@ -395,6 +604,10 @@ def _rag(args: argparse.Namespace) -> int:
 
 
 def _ai(args: argparse.Namespace) -> int:
+    if args.action == "eval":
+        from vector2.cli.ai_eval import run_eval
+
+        return run_eval(args)
     from vector2.ai.ledger import schema_sql
 
     print(schema_sql(), end="")
@@ -413,10 +626,15 @@ _COMMANDS = {
     "audit": _audit,
     "db": database.command,
     "release": release.command,
+    "build": native_build.command,
     "rag": _rag,
     "ai": _ai,
     "jobs": _jobs,
     "new": _new,
+    "add": _add,
+    "remove": _remove,
+    "split": _split,
+    "join": _join,
     "g": _generate,
     "generate": _generate,
     "check": _check,

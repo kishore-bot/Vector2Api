@@ -1,6 +1,7 @@
 """Safe transport declarations and opt-in listener startup."""
 
 import asyncio
+import sys
 
 import pytest
 
@@ -25,6 +26,7 @@ class Feed:
         yield 1
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Guard runs only on Linux")
 def test_transport_views_report_protocols_without_settings_values(tmp_path):
     origin = "https://client.test"
     config = tmp_path / "vector.toml"

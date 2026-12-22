@@ -212,7 +212,8 @@ def test_set_list_and_remove(folder, vector):
     assert code == 1 and "the key for dev is missing" in err and "vector secrets init" in err
     assert vector("secrets", "init")[0] == 0
     key = folder / ".vector/keys/dev.key"
-    assert stat.S_IMODE(key.stat().st_mode) == 0o600
+    if os.name == "posix":  # Windows has no POSIX mode bits
+        assert stat.S_IMODE(key.stat().st_mode) == 0o600
     assert (folder / ".vector/.gitignore").read_text() == "*\n"
     code, out, err = vector("secrets", "set", "shop.api_key", text=VALUE + "\n")
     assert code == 0 and VALUE not in out + err
@@ -328,6 +329,8 @@ def test_a_damaged_file(folder, vector):
         (folder / "secrets.toml").write_text(f'[dev]\n"shop.api_key" = "{value}"\n')
         with pytest.raises(StartupError, match="cannot open shop.api_key for dev"):
             Vault(folder, "dev").get("shop.api_key")
+    (folder / "secrets.toml").write_text("")
+    vector("secrets", "set", "shop.api_key", text=VALUE)  # a well-formed value, so the key is what fails
     (folder / ".vector/keys/dev.key").write_text("vector-key-1:AAAA")
     with pytest.raises(StartupError, match="is not a key of Vector2API"):
         Vault(folder, "dev").get("shop.api_key")

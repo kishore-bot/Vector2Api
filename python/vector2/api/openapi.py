@@ -12,7 +12,9 @@ from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator
 from typing import TYPE_CHECKING, Any
 
 from vector2.core.errors import StartupError
+from vector2.core import versions
 from vector2.core.plan import Operation
+from vector2.core.reply import answer_hint
 from vector2.core.types import Shape, hints, shape_of
 from vector2.data.db import KeyReused
 from vector2.runtime.flow import Flow
@@ -73,7 +75,7 @@ def openapi(app: "App") -> dict[str, Any]:
         if names[operation.name] > 1:
             spec["operationId"] = f"{operation.name} {operation.method} {path}"
         paths.setdefault(path, {})[operation.method.lower()] = spec
-    return {
+    document = {
         "openapi": "3.1.0",
         "info": {"title": "Vector2API", "version": "unversioned"},
         "paths": paths,
@@ -92,6 +94,8 @@ def openapi(app: "App") -> dict[str, Any]:
             "tenantBurst": limits.tenant_burst,
         },
     }
+    # Old unit versions are marked deprecated, with their sunset date.
+    return versions.openapi_marks(document, app._graph.units)
 
 
 def _handler(app: "App", operation: Operation):
@@ -300,7 +304,7 @@ def _success(operation: Operation, function) -> dict:
         return {_JSON: {"schema": schema}}
 
     try:
-        hint = _base_hint(hints(function, operation.name).get("return", Any)) if function else Any
+        hint = _base_hint(answer_hint(hints(function, operation.name).get("return", Any))) if function else Any
     except StartupError:
         hint = Any
     if not operation.streams:

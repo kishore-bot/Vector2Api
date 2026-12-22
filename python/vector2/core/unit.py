@@ -1,12 +1,14 @@
 """Decorators and types for application code."""
 
+import inspect
 import re
 import unicodedata
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Annotated, Any, Literal, overload
 
 from vector2.core.errors import StartupError
+from vector2.core.rules import RuleSet
 from vector2.data.select import RouteMark, Select
 from vector2.data.tx import ISOLATIONS, Isolation
 
@@ -62,6 +64,12 @@ class OperationMark:
     idempotent: bool = False
     replica: bool = False
     allow: str | None = None
+    # The options as (name, value, source), where source is "rule set" or "decorator".
+    rules: tuple = ()
+    # False keeps the operation out of the MCP tools.
+    mcp: bool = True
+    # A raw route: any method, the body as bytes, and the handler gets a Request.
+    raw: bool = False
 
 
 class _Injected:
@@ -78,6 +86,9 @@ CONTRACT_MARK = "__vector_contract__"
 PROVIDER_SCOPE = "__vector_scope__"
 OPERATION_MARK = "__vector_operation__"
 COMMAND_METHODS = ("POST", "PUT", "PATCH", "DELETE")
+# Methods that a raw route may use. A raw route is the only way to serve the others.
+RAW_METHODS = ("GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE", "PROPFIND", "PROPPATCH", "MKCOL",
+               "COPY", "MOVE", "LOCK", "UNLOCK")
 
 
 def kebab(name: str) -> str:
@@ -137,9 +148,9 @@ def query[F: Callable](fn: F, /) -> F: ...
 @overload
 def query[F: Callable](
     *, path: str | None = None, public: bool = False, essential: bool = False,
-    replica: bool = False, allow: str | None = None,
+    replica: bool = False, allow: str | None = None, mcp: bool = True,
 ) -> Callable[[F], F]: ...
-def query(fn=None, /, *, path=None, public=False, essential=False, replica=False, allow=None):
+def query(fn=None, /, *, path=None, public=False, essential=False, replica=False, allow=None, mcp=True):
     """Marks a method as a read, served with GET.
 
     The path comes from the method name: `recent` in `/orders` is
@@ -153,22 +164,29 @@ def query(fn=None, /, *, path=None, public=False, essential=False, replica=False
     With a model it starts a query for the database instead:
     `query(Order).where(Order.state == "open").newest().limit(20)`. With
     `.page()` in a unit it is a route that runs without Python.
+
+    `mcp=False` keeps it out of the MCP tools. A rule set goes first:
+    `@query(ReadOnly, path="/x")`, and then no other option may be set.
     """
+    if isinstance(fn, RuleSet):
+        return _from_rules(fn, query, path=path, public=public, essential=essential, replica=replica,
+                           allow=allow, mcp=mcp)
     if isinstance(fn, type):
         if not hasattr(fn, "__vector_model__"):
             raise TypeError(f"query(...) needs a method or a model, and {fn.__name__} is neither")
         _validate_allow(public, allow)
         return Select(fn, route=RouteMark(path, public, essential, replica, allow))
-    return _mark(fn, "GET", path, public, allow=allow, essential=essential, extra={"replica": replica})
+    return _mark(fn, "GET", path, public, allow=allow, essential=essential,
+                 extra={"replica": replica, "mcp": mcp})
 
 
 @overload
 def stream[F: Callable](fn: F, /) -> F: ...
 @overload
 def stream[F: Callable](
-    *, path: str | None = None, public: bool = False, allow: str | None = None
+    *, path: str | None = None, public: bool = False, allow: str | None = None, mcp: bool = True
 ) -> Callable[[F], F]: ...
-def stream(fn=None, /, *, path=None, public=False, allow=None):
+def stream(fn=None, /, *, path=None, public=False, allow=None, mcp=True):
     """Marks a method whose items go to the client one by one, served with GET.
 
     It returns a `Flow`, or it is an `async def` with `yield`. Clients that
@@ -177,7 +195,9 @@ def stream(fn=None, /, *, path=None, public=False, allow=None):
     slows the method down. When the client leaves, the method is cancelled.
     Set `allow` to require a permission.
     """
-    return _mark(fn, "GET", path, public, allow=allow, streams=True)
+    if isinstance(fn, RuleSet):
+        return _from_rules(fn, stream, path=path, public=public, allow=allow, mcp=mcp)
+    return _mark(fn, "GET", path, public, allow=allow, streams=True, extra={"mcp": mcp})
 
 
 @overload
@@ -192,6 +212,7 @@ def command[F: Callable](
     essential: bool = False,
     isolation: Isolation = "read committed",
     idempotent: bool = False,
+    mcp: bool = True,
 ) -> Callable[[F], F]: ...
 def command(
     fn=None,
@@ -204,6 +225,7 @@ def command(
     essential=False,
     isolation="read committed",
     idempotent=False,
+    mcp=True,
 ):
     """Marks a method as a write, served with POST, PUT, PATCH or DELETE.
 
@@ -218,12 +240,31 @@ def command(
     request with the same key gets the stored answer, and runs only once.
     Set `allow` to require a permission.
     """
+    if isinstance(fn, RuleSet):
+        return _from_rules(fn, command, method=method, path=path, public=public, allow=allow,
+                           essential=essential, isolation=isolation, idempotent=idempotent, mcp=mcp)
     if method not in COMMAND_METHODS:
         raise ValueError(f"a command uses one of {', '.join(COMMAND_METHODS)}, not {method!r}")
     if isolation not in ISOLATIONS:
         raise ValueError(f"isolation is one of {', '.join(ISOLATIONS)}, not {isolation!r}")
-    extra = {"isolation": isolation, "idempotent": idempotent}
+    extra = {"isolation": isolation, "idempotent": idempotent, "mcp": mcp}
     return _mark(fn, method, path, public, allow=allow, essential=essential, extra=extra)
+
+
+def raw[F: Callable](method: str, path: str | None = None, *, public: bool = False, allow: str | None = None,
+                     essential: bool = False) -> Callable[[F], F]:
+    """Marks a method as a raw route, served with any of `RAW_METHODS`.
+
+    The method takes one parameter, `request: Request`, and returns a `Reply`
+    (a plain value is sent as JSON). The body is bytes, not checked against a
+    type. Use it for protocols such as WebDAV, uploads and CORS preflights.
+    Raw routes are not in OpenAPI, GraphQL or MCP. Set `allow` to require a
+    permission, as for `command`.
+    """
+    if method not in RAW_METHODS:
+        raise ValueError(f"a raw route uses one of {', '.join(RAW_METHODS)}, not {method!r}")
+    return _mark(None, method, path, public, allow=allow, essential=essential,
+                 extra={"raw": True, "mcp": False})
 
 
 def contract[F: Callable](fn: F, /) -> F:
@@ -234,6 +275,31 @@ def contract[F: Callable](fn: F, /) -> F:
     """
     setattr(fn, CONTRACT_MARK, True)
     return fn
+
+
+def _from_rules(rules: RuleSet, decorator, **given):
+    """Applies a rule set. A keyword that differs from its default overrides the
+    rule set for that one operation. Without a way to see an explicit default,
+    a keyword set to its default value does not override. `path`, `mcp` and
+    `method` belong to the decorator, not to the rule set."""
+    defaults = inspect.signature(decorator).parameters
+    kept = {name: given[name] for name in ("path", "mcp", "method") if name in given}
+    overrides = {name: value for name, value in given.items()
+                 if name not in kept and value != defaults[name].default}
+    merged = {**dict(rules.options), **overrides}
+    sources = tuple((name, value, "decorator" if name in overrides else "rule set")
+                    for name, value in merged.items())
+    apply = decorator(**merged, **kept)
+
+    def mark(target):
+        target = apply(target)
+        found = getattr(target, OPERATION_MARK, None)
+        if found is None:
+            raise TypeError("a rule set goes on a method, not on a class or a model")
+        setattr(target, OPERATION_MARK, replace(found, rules=sources))
+        return target
+
+    return mark
 
 
 def _valid_permission(name: object) -> bool:

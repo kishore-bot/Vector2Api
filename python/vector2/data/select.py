@@ -254,18 +254,27 @@ class Select[M: "Model"]:
     # Set by `.lock()`: "FOR UPDATE", and what to do with locked rows.
     locking: str | None = None
 
+    def _changed(self, **changes: Any) -> "Select[M]":
+        """A copy with some fields changed. It gives what dataclasses.replace
+        gives, without the constructor run on every query step."""
+        new = object.__new__(type(self))
+        for name in _SELECT_FIELDS:
+            value = changes[name] if name in changes else getattr(self, name)
+            object.__setattr__(new, name, value)
+        return new
+
     def where(self, *conditions: "Condition | bool") -> "Select[M]":
         """Only rows for which all of these are true."""
         found = tuple(map(_condition, conditions))
         for condition in found:
             self._own(condition.columns())
-        return dataclasses.replace(self, conditions=self.conditions + found)
+        return self._changed(conditions=self.conditions + found)
 
     def order(self, *columns: "Sort | Column") -> "Select[M]":
         """Sorted by these, the first one counts most: `.order(Order.created.desc())`."""
         found = tuple(column.asc() if isinstance(column, Column) else column for column in columns)
         self._own(sort.column for sort in found)
-        return dataclasses.replace(self, sorts=self.sorts + found)
+        return self._changed(sorts=self.sorts + found)
 
     def newest(self) -> "Select[M]":
         """The row that was stored last comes first."""
@@ -279,7 +288,7 @@ class Select[M: "Model"]:
         """At most so many rows."""
         if self.size is not None:
             raise TypeError("a page has no limit. The client says how many rows it wants")
-        return dataclasses.replace(self, most=_rows(rows, "a limit"))
+        return self._changed(most=_rows(rows, "a limit"))
 
     def page(self, size: int, most: int | None = None) -> "Select[M]":
         """Makes it a route that the engine answers without Python, when it
@@ -295,17 +304,17 @@ class Select[M: "Model"]:
         largest = size if most is None else _rows(most, "the most rows of a page")
         if largest < size:
             raise ValueError(f"most={largest} is less than the page size {size}")
-        return dataclasses.replace(self, size=size, largest=largest)
+        return self._changed(size=size, largest=largest)
 
     def filter(self, *columns: Column) -> "Select[M]":
         """Lets the client ask only for rows with a value: `?state=open`."""
         self._own(columns)
-        return dataclasses.replace(self, filters=self.filters + columns)
+        return self._changed(filters=self.filters + columns)
 
     def only(self, *columns: Column) -> "Select[M]":
         """The answer of a page has only these fields."""
         self._own(columns)
-        return dataclasses.replace(self, shown=self.shown + columns)
+        return self._changed(shown=self.shown + columns)
 
     def lock(self, *, nowait: bool = False, skip_locked: bool = False) -> "Select[M]":
         """Locks the rows until the transaction ends, so nobody else can
@@ -317,7 +326,7 @@ class Select[M: "Model"]:
         if self.size is not None:
             raise TypeError("a page cannot lock rows")
         rest = " NOWAIT" if nowait else " SKIP LOCKED" if skip_locked else ""
-        return dataclasses.replace(self, locking="FOR UPDATE" + rest)
+        return self._changed(locking="FOR UPDATE" + rest)
 
     def _age(self) -> Column:
         key = self.model.__vector_model__.key
@@ -358,6 +367,9 @@ class Select[M: "Model"]:
         if not self.conditions:
             return ""
         return " WHERE " + " AND ".join(condition.render(place) for condition in self.conditions)
+
+
+_SELECT_FIELDS = tuple(field.name for field in dataclasses.fields(Select))
 
 
 def _rows(rows: object, what: str) -> int:

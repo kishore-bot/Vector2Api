@@ -17,6 +17,7 @@ import sys
 import typing
 import zlib
 from dataclasses import dataclass
+from datetime import datetime
 from functools import cached_property
 from typing import Annotated, Any, Literal, Self, dataclass_transform
 
@@ -47,6 +48,17 @@ class _Made:
     """A default that is not known before the row is stored."""
 
     by: Literal["key", "now", "version"]
+
+
+@dataclass(frozen=True, slots=True)
+class SoftDelete:
+    """Marks the field that holds the time of a soft delete. Use `Deleted`."""
+
+
+type Deleted = Annotated[datetime | None, SoftDelete()]
+"""A soft-delete field: `deleted_at: Deleted = None`. `db.delete` sets it instead
+of removing the row, and reads skip the rows where it is set. See
+vector2.data.soft for `with_deleted()` and `restore()`."""
 
 
 def key() -> Any:
@@ -166,6 +178,7 @@ class ColumnMeta:
     unique: Unique | None
     index: bool
     ref: Ref | None
+    soft: bool = False
 
     @property
     def is_json(self) -> bool:
@@ -231,6 +244,14 @@ class Meta:
         if len(keys) != 1:
             raise StartupError(f"{self.cls.__name__} needs exactly one key, such as `id: int = key()`")
         return keys[0]
+
+    @cached_property
+    def soft_name(self) -> str | None:
+        """The `Deleted` field, if the model has one. Reads skip rows where it is set."""
+        found = [column.name for column in self.columns.values() if column.soft]
+        if len(found) > 1:
+            raise StartupError(f"{self.cls.__name__} has more than one Deleted field")
+        return found[0] if found else None
 
     @cached_property
     def version_name(self) -> str | None:
@@ -355,7 +376,11 @@ def _column(name: str, shape: Shape, rules: list[Any], made: Any, here: str) -> 
     unique = [rule for rule in rules if isinstance(rule, Unique)]
     if any(type(rule.across_tenants) is not bool for rule in unique):
         raise StartupError(f"{here}: Unique(across_tenants=...) needs True or False")
+    soft = any(isinstance(rule, SoftDelete) for rule in rules)
+    if soft and (shape.kind != "datetime" or not shape.nullable or made is not None):
+        raise StartupError(f"{here}: Deleted is a datetime with `| None`, and nothing else")
     return ColumnMeta(
+        soft=soft,
         name=name,
         sql_type=sql_type,
         nullable=shape.nullable,

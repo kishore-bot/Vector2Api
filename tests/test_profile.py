@@ -14,6 +14,7 @@ from test_dev import VECTOR
 from vector2.cli.profile_report import write_report
 from vector2.cli.profile import _stop, _wait_exit
 
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="uses select on process pipes and POSIX process groups")
 PROJECT = '''\
 import asyncio
 import time

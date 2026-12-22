@@ -1,6 +1,7 @@
 """Event declarations in app inspection and offline project tools."""
 
 import json
+import sys
 
 import pytest
 
@@ -40,6 +41,7 @@ def project(tmp_path):
     return tmp_path
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Guard runs only on Linux")
 def test_static_project_guard_and_dashboard_show_event_declarations(project):
     result = mcp_project.invoke(project, "project_map", {})
     assert result["events"] == [

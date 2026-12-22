@@ -9,21 +9,29 @@ class VectorError(Exception):
 
 
 class Invalid(VectorError):
+    """A value in the request breaks a rule."""
+
     status = 400
     code = "E_VALIDATION"
 
 
 class Forbidden(VectorError):
+    """The caller may not do this."""
+
     status = 403
     code = "E_FORBIDDEN"
 
 
 class NotFound(VectorError):
+    """The thing asked for does not exist."""
+
     status = 404
     code = "E_NOT_FOUND"
 
 
 class Conflict(VectorError):
+    """The request clashes with the current state."""
+
     status = 409
     code = "E_CONFLICT"
 

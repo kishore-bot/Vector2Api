@@ -1,13 +1,13 @@
 """Bounded subprocesses for opt-in MCP tools on trusted Linux projects."""
 
 import os
-import signal
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
 
+from vector2.core import osfs
 from vector2.cli.mcp_project import _ProjectFiles
 
 _TIMEOUT = 30.0
@@ -122,7 +122,7 @@ def _run(root: Path, arguments: tuple[str, ...]) -> tuple[dict | None, int | Non
             time.sleep(min(0.05, remaining))
     finally:
         try:
-            os.killpg(process.pid, signal.SIGKILL)
+            osfs.kill_group(process)
         except ProcessLookupError:
             pass
         try:

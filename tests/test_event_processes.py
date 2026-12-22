@@ -12,7 +12,9 @@ from vector2.testing import TestApp
 
 from test_events import Accounting, Delivery, Placed, Receipt, application, effects, record, seed
 from test_job_processes import completed, terminate
+import pytest
 
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="uses POSIX signals and worker processes")
 
 hold = False
 

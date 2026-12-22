@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from vector2.api.openapi import _base_hint, _handler
 from vector2.core.errors import StartupError
+from vector2.core.reply import answer_hint
 from vector2.core.types import FieldShape, Shape, hints, shape_of
 from vector2.runtime.flow import Flow
 
@@ -138,7 +139,7 @@ def _answer(app: "App", operation) -> Shape:
             FieldShape("next_cursor", Shape("str", nullable=True), True),
         ))
     handler = _handler(app, operation)
-    hint = hints(handler, operation.name).get("return", Any) if handler else Any
+    hint = answer_hint(hints(handler, operation.name).get("return", Any)) if handler else Any
     if operation.streams:
         hint = _base_hint(hint)
         origin = typing.get_origin(hint)

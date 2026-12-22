@@ -1,9 +1,9 @@
 //! Runs the HTTP/3 server on its own thread and Python handlers on the
 //! asyncio thread.
 
+use crate::wake::{Fd, udp_from_raw, udp_into_raw};
 use std::collections::HashMap;
-use std::net::{SocketAddr, UdpSocket};
-use std::os::fd::{FromRawFd, IntoRawFd, RawFd};
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread::{self, JoinHandle, ThreadId};
@@ -15,6 +15,7 @@ use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::pybacked::PyBackedBytes;
 use pyo3::types::{PyDict, PyTuple};
+#[cfg(target_os = "linux")]
 use rustix::process::{Signal, set_parent_process_death_signal};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
@@ -22,7 +23,7 @@ use v2_core::error::error_response;
 use v2_core::pulse::SpanKind;
 use v2_core::{
     App, Authenticator, Caller, Data, Error, Gate, Identity, MAX_PERMISSIONS, Param, QuerySchema,
-    Response, Route, StaticTokens, TenantLimits, Tenants, Value, valid_permission,
+    RawRequest, Response, Route, StaticTokens, TenantLimits, Tenants, Value, valid_permission,
 };
 use v2_transport::{
     GraphqlPlan, GrpcMethodSpec, GrpcPlan, Http3, Limits, Listen, Running, Seat, Sessions, Stats,
@@ -36,6 +37,7 @@ use crate::oidc::Oidc;
 use crate::page::{self, PageSpec};
 use crate::pipe::Sink;
 use crate::pulse::{Pulse, Trace};
+use crate::reply;
 use crate::schema::{Builder, compile};
 
 /// Requests started per turn of the asyncio loop.
@@ -47,6 +49,8 @@ enum Source {
     Path(usize, Argument),
     Query(usize, Argument),
     Body(Builder),
+    /// The request parts, as `reply::request_parts` builds them.
+    Request,
 }
 
 /// A path or query parameter on its way to Python.
@@ -74,6 +78,8 @@ struct Handler {
     streams: bool,
     /// Gets one `Again`, which makes the arguments as often as it is called.
     fresh: bool,
+    /// The class of a `Reply`. Set only for operations that may return one.
+    reply_type: Option<Py<PyAny>>,
 }
 
 /// `vector2.core.plan.Parameter`.
@@ -154,6 +160,12 @@ struct OperationSpec<'py> {
     fresh: bool,
     /// The route reads an `Idempotency-Key`.
     keyed: bool,
+    /// The route gets the request parts as its first argument.
+    request: bool,
+    /// A `@raw` route: its body is bytes, and the handler gets a `Request`.
+    raw: bool,
+    /// The class of a `Reply`, for an operation that may return one.
+    reply_type: Option<Py<PyAny>>,
 }
 
 struct FixedAuth {
@@ -214,6 +226,13 @@ impl LimitsSpec {
             drain: seconds("drain", self.drain)?,
         })
     }
+}
+
+/// The request that a result belongs to, and the handler that answers it.
+#[derive(Clone, Copy)]
+struct Who {
+    id: u64,
+    handler: usize,
 }
 
 /// A handler that is waiting for something.
@@ -387,10 +406,18 @@ impl Server {
                     Route::new(method, &spec.path, run)
                 }
             };
-            let mut route = route
+            let route = route
                 .path_params(path_params)
-                .query(QuerySchema::new(query_params))
-                .json_body(body_type)
+                .query(QuerySchema::new(query_params));
+            // A raw route reads its body as bytes, so it has no JSON body type.
+            let route = if spec.raw {
+                route
+            } else {
+                route.json_body(body_type)
+            };
+            let mut route = route
+                .request(spec.request)
+                .raw_query(spec.raw)
                 .essential(spec.essential)
                 .keyed(spec.keyed)
                 .streams(spec.streams)
@@ -417,6 +444,7 @@ impl Server {
                         "path" => path_args[at].take().map(|arg| Source::Path(at, arg)),
                         "query" => query_args[at].take().map(|arg| Source::Query(at, arg)),
                         "body" => body.take().map(Source::Body),
+                        "request" => Some(Source::Request),
                         _ => None,
                     };
                     source.ok_or_else(|| {
@@ -431,6 +459,7 @@ impl Server {
                 is_async: spec.is_async,
                 streams: spec.streams,
                 fresh: spec.fresh,
+                reply_type: spec.reply_type,
             });
         }
         let app = App::new(routes).map_err(|e| PyValueError::new_err(e.to_string()))?;
@@ -468,7 +497,7 @@ impl Server {
         addr: &str,
         cert: PathBuf,
         key: PathBuf,
-        seat: Option<(RawFd, usize, usize)>,
+        seat: Option<(Fd, usize, usize)>,
         websocket_origins: Option<Vec<String>>,
         webtransport_port: Option<u16>,
         http_tcp: bool,
@@ -503,7 +532,7 @@ impl Server {
                     .ok_or_else(|| PyValueError::new_err("there is no such seat"))?;
                 // SAFETY: `own_seat` received this descriptor from the
                 // supervisor for this call alone. Nothing else closes it.
-                let socket = unsafe { UdpSocket::from_raw_fd(fd) };
+                let socket = unsafe { udp_from_raw(fd) };
                 Listen::Shared(socket, seat)
             }
         };
@@ -750,6 +779,7 @@ impl Server {
             args: job.args,
             data: job.data,
             sink: output.clone_sink(py),
+            request: job.request,
             key: job.key,
         };
         let started = this.with_trace(py, trace.as_ref(), || {
@@ -767,8 +797,22 @@ impl Server {
             }
         });
         match started {
-            Err(e) => this.end(py, handler, Err(e), output, trace.as_ref()),
-            Ok(Started::Value(value)) => this.end(py, handler, Ok(value), output, trace.as_ref()),
+            Err(e) => this.end(
+                py,
+                slf,
+                Who { id, handler: at },
+                Err(e),
+                output,
+                trace.as_ref(),
+            ),
+            Ok(Started::Value(value)) => this.end(
+                py,
+                slf,
+                Who { id, handler: at },
+                Ok(value),
+                output,
+                trace.as_ref(),
+            ),
             Ok(Started::Task(task)) => {
                 this.waiting.lock().unwrap().insert(
                     id,
@@ -840,6 +884,10 @@ impl Server {
                     Some(data) => builder.data(py, data),
                     None => Err(PyRuntimeError::new_err("this route has no body")),
                 },
+                Source::Request => match &job.request {
+                    Some(raw) => reply::request_parts(py, raw),
+                    None => Err(PyRuntimeError::new_err("this route has no request")),
+                },
             })
             .chain(
                 job.sink
@@ -881,25 +929,43 @@ impl Server {
     }
 
     /// A task that had to wait has ended.
-    fn finished(&self, py: Python<'_>, id: u64, task: &Bound<'_, PyAny>) -> PyResult<()> {
+    fn finished(
+        &self,
+        py: Python<'_>,
+        server: &Bound<'_, Server>,
+        id: u64,
+        task: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
         let Some(waiting) = self.waiting.lock().unwrap().remove(&id) else {
             return Ok(());
         };
-        let handler = &self.handlers[waiting.handler];
+        let who = Who {
+            id,
+            handler: waiting.handler,
+        };
         let result = task.call_method0(intern!(py, "result"));
-        self.end(py, handler, result, waiting.output, waiting.trace.as_ref())
+        self.end(
+            py,
+            server,
+            who,
+            result,
+            waiting.output,
+            waiting.trace.as_ref(),
+        )
     }
 
     fn end(
         &self,
         py: Python<'_>,
-        handler: &Handler,
+        server: &Bound<'_, Server>,
+        who: Who,
         result: PyResult<Bound<'_, PyAny>>,
         output: Output,
         trace: Option<&Trace>,
     ) -> PyResult<()> {
+        let handler = &self.handlers[who.handler];
         match (result, output) {
-            (Ok(value), Output::Once(reply)) => self.succeed(py, handler, &value, reply, trace),
+            (Ok(value), Output::Once(reply)) => self.succeed(py, server, who, &value, reply, trace),
             (Err(e), Output::Once(reply)) => self.fail(py, handler, e, reply),
             (Ok(_), Output::Stream(sink)) => {
                 sink.borrow(py).finish();
@@ -923,23 +989,86 @@ impl Server {
     fn succeed(
         &self,
         py: Python<'_>,
-        handler: &Handler,
+        server: &Bound<'_, Server>,
+        who: Who,
         value: &Bound<'_, PyAny>,
         reply: oneshot::Sender<Answer>,
         trace: Option<&Trace>,
     ) -> PyResult<()> {
+        let handler = &self.handlers[who.handler];
         let result = {
             let _span = trace.map(|trace| trace.step(SpanKind::Serialization));
-            self.encoder.encode(value)
+            // Only an operation that may return a `Reply` checks for one.
+            let typed = match &handler.reply_type {
+                Some(class) => value.is_instance(class.bind(py))?,
+                None => false,
+            };
+            if typed {
+                reply::response(py, &self.encoder, value)
+            } else {
+                self.encoder
+                    .encode(value)
+                    .map(|json| reply::Built::Full(Response::json(json)))
+            }
         };
         match result {
-            Ok(body) => {
+            Ok(reply::Built::Full(response)) => {
                 // Fails when the client has left in the meantime.
-                let _ = reply.send(Answer::Full(Response::json(body)));
+                let _ = reply.send(Answer::Full(response));
                 Ok(())
+            }
+            Ok(reply::Built::Stream(head, body)) => {
+                self.stream(py, server, who, (head, body), reply, trace)
             }
             Err(e) => self.fail(py, handler, e, reply),
         }
+    }
+
+    /// A `Reply` whose body is an async iterable. Its bytes go to a sink, which
+    /// a task pumps. The task is waited for like a handler's task, so a client
+    /// that leaves cancels it, and the producer's `finally` runs.
+    fn stream(
+        &self,
+        py: Python<'_>,
+        server: &Bound<'_, Server>,
+        who: Who,
+        (head, body): (Response, Py<PyAny>),
+        reply: oneshot::Sender<Answer>,
+        trace: Option<&Trace>,
+    ) -> PyResult<()> {
+        let event_loop = self.event_loop()?;
+        let sink = Sink::new(
+            self.encoder.clone(),
+            event_loop.event_loop.clone_ref(py),
+            false,
+            reply,
+            trace.cloned(),
+        )
+        .raw(head);
+        let sink = Py::new(py, sink)?;
+        let pump = py
+            .import(intern!(py, "vector2.core.reply"))?
+            .getattr(intern!(py, "pump"))?
+            .call1((body, sink.clone_ref(py)))?;
+        let task = event_loop
+            .event_loop
+            .bind(py)
+            .call_method1(intern!(py, "create_task"), (pump,))?;
+        let done = Done {
+            server: server.clone().unbind(),
+            id: who.id,
+        };
+        task.call_method1(intern!(py, "add_done_callback"), (done,))?;
+        self.waiting.lock().unwrap().insert(
+            who.id,
+            Waiting {
+                task: task.unbind(),
+                handler: who.handler,
+                output: Output::Stream(sink),
+                trace: trace.cloned(),
+            },
+        );
+        Ok(())
     }
 
     fn fail(
@@ -1038,6 +1167,7 @@ struct Input {
     args: Vec<Value>,
     data: Option<Data>,
     sink: Option<Py<Sink>>,
+    request: Option<Box<RawRequest>>,
     /// The idempotency key and the digest of the request.
     key: Option<(Box<str>, Box<str>)>,
 }
@@ -1106,7 +1236,7 @@ impl Done {
         let py = task.py();
         let server = self.server.borrow(py);
         server.check_owner()?;
-        server.finished(py, self.id, task)
+        server.finished(py, self.server.bind(py), self.id, task)
     }
 }
 
@@ -1130,15 +1260,23 @@ fn parse(addr: &str) -> PyResult<SocketAddr> {
 
 /// Opens one socket per worker on the same port. The caller owns them.
 #[pyfunction]
-pub(crate) fn open_group(addr: &str, count: usize) -> PyResult<Vec<RawFd>> {
+pub(crate) fn open_group(addr: &str, count: usize) -> PyResult<Vec<Fd>> {
     let sockets = v2_transport::open_group(parse(addr)?, count)?;
-    Ok(sockets.into_iter().map(IntoRawFd::into_raw_fd).collect())
+    Ok(sockets.into_iter().map(udp_into_raw).collect())
 }
 
 /// This process gets SIGTERM when its parent ends, however that happens.
+/// Only Linux can do that. Elsewhere the parent must stop its workers itself.
+#[cfg(target_os = "linux")]
 #[pyfunction]
 pub(crate) fn end_with_parent() -> PyResult<()> {
     set_parent_process_death_signal(Some(Signal::TERM)).map_err(|e| std::io::Error::from(e).into())
+}
+
+#[cfg(not(target_os = "linux"))]
+#[pyfunction]
+pub(crate) fn end_with_parent() -> PyResult<()> {
+    Ok(())
 }
 
 struct Upgrades {

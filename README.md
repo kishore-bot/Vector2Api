@@ -1,22 +1,144 @@
-# Vector2API
+# ⚡ Vector2API
 
-A Python backend framework with a Rust engine. You write Python. Rust does the network, routing, validation, JSON and database work.
+![License](https://img.shields.io/badge/license-Apache%202.0-blue?logo=apache&logoColor=white)
+![Python](https://img.shields.io/badge/python-3.15-3776AB?logo=python&logoColor=white)
+![Rust](https://img.shields.io/badge/rust-2024%20edition-DEA584?logo=rust&logoColor=black)
+![HTTP/3](https://img.shields.io/badge/HTTP%2F3-QUIC-8A2BE2)
+![Status](https://img.shields.io/badge/status-alpha-orange)
 
-## Status
+**Write Python. Rust serves it.** Vector2API is a Python backend framework with an HTTP/3 engine written in Rust (PyO3 and maturin). You write typed units. The engine does the network, routing, validation, JSON and database work.
 
-**Early development. Not usable yet.** There is nothing to install. The HTTP/3 engine and Python query handlers work on Linux. A first local speed comparison with Go is in [P05](.vector2docs/records/P05.md). It is a screening on WSL2, not a final claim.
+> [!WARNING]
+> **Alpha.** Not on PyPI yet. Build from this repository. Builds run on Linux; on Windows use WSL.
 
-## What we want to build
+## ✨ Why Vector2API
 
-- FastAPI's simple start: types drive validation and docs.
-- Spring Boot's structure: units, injection, transactions, with no hidden magic.
-- NestJS's CLI: `vector new`, `vector add`, generators.
-- Go's speed: HTTP/3 over QUIC first, a native query lane with no Python in the hot path.
-- Kotlin-style coroutines and an automatic ORM.
+| 🧩 Feature | What it means |
+| --- | --- |
+| 🐍 **Plain Python** | Units are `@unit` classes. Types drive validation and docs. |
+| 🚀 **HTTP/3 first** | QUIC transport, parsing, routing and validation run in the Rust engine. Python runs only your unit code. |
+| 🗄️ **Data built in** | `Model`, `Db`, `Repo`, PostgreSQL, SQLite, MySQL, MongoDB, audit log, soft delete |
+| 🔐 **Permissions by default** | Every route states its `allow=` permission. Tenants are scoped. |
+| ⏱️ **Background work** | Durable jobs, cron schedules, sagas with undo, signed webhooks |
+| 📦 **Storage** | Local disk, S3, GCS and Azure behind one `Storage` API |
+| 🤖 **AI-ready** | MCP server, Guard for agents, reviewed change proposals, evals, sandbox |
+| 🔌 **Many protocols** | OpenAPI, AsyncAPI, JSON-RPC, A2A, AG-UI, CloudEvents, OpenTelemetry, MQTT, OGC |
+| 🛠️ **One CLI** | `vector new`, `dev`, `check`, `test`, `db`, `jobs`, `secrets`, `call` and more |
 
-## Planned API
+## 🏗️ Architecture
 
-This is the planned shape. It does not run yet.
+```mermaid
+flowchart LR
+    Client[🌍 Client] -->|HTTP/3 over QUIC| Engine[🦀 Rust engine]
+    Engine -->|typed calls| Units[🐍 Python units]
+    Units --> Db[(🗄️ Db / Repo)]
+    Units --> Storage[📦 Storage]
+    Units --> Jobs[⏱️ Jobs]
+    Units --> AI[🤖 AI gateway / MCP]
+```
+
+## 🔄 Request flow
+
+```mermaid
+sequenceDiagram
+    participant C as 🌍 Client
+    participant E as 🦀 Rust engine
+    participant U as 🐍 Unit
+    participant D as 🗄️ Database
+    C->>E: HTTP/3 request
+    E->>E: Parse, check limits and types
+    E->>U: Call the operation with the verified Caller
+    U->>D: Read or write, scoped to the tenant
+    D-->>U: Rows
+    U-->>E: Typed answer
+    E-->>C: JSON response
+```
+
+## 🚀 Quick start
+
+```sh
+# from this repository, on Linux or WSL
+uv sync                      # builds the Rust engine and installs dependencies
+uv run vector new my_shop    # writes the app and its .venv
+cd my_shop
+source .venv/bin/activate
+vector dev                   # serve, reload on change
+```
+
+In a second terminal:
+
+```sh
+vector call Hello.greet name=Ana     # calls the route over HTTP/3
+```
+
+Your first unit (`features/hello/unit.py`):
+
+```python
+from vector2 import query, unit
+
+from features.hello.schemas import Greeting
+
+
+@unit
+class Hello:
+    @query(public=True)
+    async def greet(self, name: str = "world") -> Greeting:
+        return Greeting(f"Hello, {name}!")
+```
+
+> [!TIP]
+> Start with the [getting-started guide](docs/dev/getting-started.md). It covers config, routes and tests step by step.
+
+## 📚 Documentation
+
+| Doc | For |
+| --- | --- |
+| 📘 [Developer docs](docs/dev/README.md) | Building apps: config, routes, data, storage, jobs, AI, protocols, CLI, testing |
+| 🤖 [AI tool guide](docs/ai/README.md) | AI coding tools: rules, recipes, MCP and Guard flow |
+| 🧭 [llms.txt](llms.txt) and [llms-full.txt](llms-full.txt) | Machine-readable index and full text |
+| 🧩 [VS Code extension](editors/vscode/README.md) | Editor support and Vector Studio |
+| 📈 [Performance](docs/dev/performance.md) | Measured numbers, with their limits |
+
+<details>
+<summary>📐 Design docs for contributors (01 to 12, status, phases)</summary>
+
+| Doc | Topic |
+| --- | --- |
+| [START.md](docs/project/START.md), [PHASES.md](docs/project/PHASES.md) | How work starts, status of every phase |
+| [01-vision](docs/project/01-vision.md) | Problem and research |
+| [02-architecture](docs/project/02-architecture.md) | Layers and crates |
+| [03-performance](docs/project/03-performance.md) | Targets and benchmark method |
+| [04-developer-api](docs/project/04-developer-api.md) | Units, query, command, job, stream |
+| [05-engine](docs/project/05-engine.md) | Low-level engine design |
+| [06-coroutines](docs/project/06-coroutines.md) | Scopes, deadlines, Flow |
+| [07-transport](docs/project/07-transport.md) | QUIC, HTTP/3, later protocols |
+| [08-orm](docs/project/08-orm.md) | Automatic ORM |
+| [09-config-security](docs/project/09-config-security.md) | Config, secrets, auth |
+| [10-cli-mcp-guard](docs/project/10-cli-mcp-guard.md) | CLI, MCP, agents |
+| [11-pulse-testing](docs/project/11-pulse-testing.md) | Traces, profiler, tests |
+| [12-packages-release](docs/project/12-packages-release.md) | Packages and release |
+| [IDEAS](docs/project/IDEAS.md) | Every idea from the notes, mapped to a phase |
+| [P05](docs/project/records/P05.md) | First local speed screening on WSL2 |
+
+</details>
+
+## 📈 Speed: what we know
+
+> [!IMPORTANT]
+> The full speed comparison with Go is **blocked (P47)**. The gate that ran (WSL2, 22 December 2026, short runs) found:
+
+| Lane | Result |
+| --- | --- |
+| 🦀 Native, in memory | Beats Go HTTP/3 at 1 and 64 clients. 8-client trials invalid |
+| 🐍 Python, in memory | Peak memory 140 to 230% of Go (rule: at most 125%) |
+| 🐘 Python + PostgreSQL | 79 to 81% of Go at 1 and 8 clients |
+
+Project-note throughput (not in the P47 record): native about 52k req/s vs Go about 19k at 64 clients; Python in-memory about 33k req/s. See [performance](docs/dev/performance.md) for the full context.
+
+## 🗺️ Planned API
+
+> [!NOTE]
+> **Planned sketch.** This is the design shape. Some of its names exist (the decorators, `Db`, `scope`), but the native query builder, `Order.of` and the cross-unit contracts are planned and not built. Do not copy it as working code. Working examples are in the [quick start](#-quick-start) and [docs/dev](docs/dev/README.md).
 
 ```python
 @unit                                  # /orders, from the class name
@@ -41,23 +163,13 @@ class Orders:
         return Summary(order.value, mails.value)
 ```
 
-## Docs
+## 🤝 Contributing
 
-| Doc | Topic |
-| --- | --- |
-| [START.md](.vector2docs/START.md), [PHASES.md](.vector2docs/PHASES.md) | How work starts, status of every phase |
-| [01-vision](.vector2docs/01-vision.md) | Problem and research |
-| [02-architecture](.vector2docs/02-architecture.md) | Layers and crates |
-| [03-performance](.vector2docs/03-performance.md) | Targets and benchmark method |
-| [04-developer-api](.vector2docs/04-developer-api.md) | Units, query, command, job, stream |
-| [05-engine](.vector2docs/05-engine.md) | Low-level engine design |
-| [06-coroutines](.vector2docs/06-coroutines.md) | Scopes, deadlines, Flow |
-| [07-transport](.vector2docs/07-transport.md) | QUIC, HTTP/3, later protocols |
-| [08-orm](.vector2docs/08-orm.md) | Automatic ORM |
-| [09-config-security](.vector2docs/09-config-security.md) | Config, secrets, auth |
-| [10-cli-mcp-guard](.vector2docs/10-cli-mcp-guard.md) | CLI, MCP, agents |
-| [11-pulse-testing](.vector2docs/11-pulse-testing.md) | Traces, profiler, tests |
-| [12-packages-release](.vector2docs/12-packages-release.md) | Packages and release |
-| [IDEAS](.vector2docs/IDEAS.md) | Every idea from the notes, mapped to a phase |
+Read [contributing](docs/dev/contributing.md). Do not commit secrets. Keep changes small.
 
-AI tools: read [AGENTS.md](AGENTS.md). License: see [LICENSE](LICENSE).
+> [!NOTE]
+> AI tools: read [AGENTS.md](AGENTS.md) first, then [docs/ai/README.md](docs/ai/README.md).
+
+## 📄 License
+
+Apache License 2.0. See [LICENSE](LICENSE).

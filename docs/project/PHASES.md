@@ -1,0 +1,157 @@
+# PHASES: the only status tracker
+
+Status values: ACTIVE (work now), PENDING, BLOCKED, DONE (needs a record with passing evidence).
+Follow the row order. P41 comes before P40 because gRPC uses HTTP/2.
+P49 and P50 come before P44. P51 through P53 come after P48.
+Commands marked *(planned)* do not exist yet and may change when the phase is designed. All commands run in WSL Arch Linux.
+
+**Next action:** P47 WSL gate ran on 22 December 2026 and does not pass every rule (see the P47 row). P51 to P68 code is merged on `new-feat` and the full suite passes; each phase still needs its record. The engine hooks for response headers and extra methods are on branch `engine-hooks` and do not pass yet.
+
+## Stage 0: Reset
+
+| ID | Status | Build | Proof |
+| --- | --- | --- | --- |
+| P00 | DONE | Clean repo, tag `vector1-final`, new docs ([record](records/P00.md)) | `git show vector1-final:README.md` works, notes checksum matches, all doc links resolve |
+
+## Stage 1: Speed proof
+
+| ID | Status | Build | Proof |
+| --- | --- | --- | --- |
+| P01 | DONE | PyO3 extension on Python 3.15 that calls one C23 and one C++26 function ([record](records/P01.md)) | `cargo test -p v2-native && uv run pytest tests/test_native.py`: results correct from all three languages |
+| P02 | DONE | HTTP/3 benchmark: Go (`quic-go`), FastAPI (Hypercorn), bare Rust on `tokio-quiche` and on `quinn` + `h3`. `quinn` chosen ([record](records/P02.md)) | `"../Vector Test/Test 3/run.sh" check`: all peers pass 20 checks, planted wrong answers are caught. Record picks the QUIC library from data |
+| P03 | DONE | Engine: QUIC, HTTP/3, router, native lane, overload limits, clean shutdown ([record](records/P03.md)) | `curl --http3-only` exact bytes. Bad-input, overload and UDP-relay (drop, reorder, block) tests pass. Blocked UDP fails clearly |
+| P04 | DONE | `@unit`, `@query`, injection, validation, async driver, `scope()` with deadlines, Rust JSON ([record](records/P04.md)) | `pytest tests`: same endpoint as a Python method. Disconnect, errors, 1,000 mixed-tenant requests, asyncio library all pass |
+| P05 | DONE | Full comparison and report ([record](records/P05.md)) | `"../Vector Test/Test 3/run.sh" gate`: both lanes pass the gate in [03-performance.md](03-performance.md), except native at 8 clients, which is not decided |
+
+## Stage 2: Core
+
+| ID | Status | Build | Proof |
+| --- | --- | --- | --- |
+| P06 | DONE | Schemas: types to compiled validators, Rust JSON, error shape ([record](records/P06.md)) | `cargo test -p v2-core && uv run pytest tests/test_schema.py`: bodies, types and errors in both directions |
+| P07 | DONE | Units, injection by type, startup plan, `vector explain` ([record](records/P07.md)) | `pytest tests/test_units.py tests/test_explain.py`: missing and duplicate providers fail at startup |
+| P08 | DONE | Module boundaries: unit contracts, cycle detection with path ([record](records/P08.md)) | `pytest tests/test_boundaries.py`: another unit sees only the contract |
+| P09 | DONE | Coroutines: `scope`, supervisor, deadlines, dispatchers, `Flow`, `channel`, `seq`, `@stream` ([record](records/P09.md)) | `pytest tests/test_scope.py tests/test_flow.py tests/test_pools.py tests/test_stream.py` |
+| P10 | DONE | Overload control: admission, per-unit and per-tenant limits, load shedding, circuit breakers for outside calls ([record](records/P10.md)) | `cargo test -p v2-core limits`, `cargo test -p v2-transport overload`, `pytest tests/test_limits.py` |
+| P11 | DONE | Multicore: process per core, QUIC connection-ID routing, free-threaded 3.15t trial ([record](records/P11.md)) | `cargo test -p v2-transport --test group`, `pytest tests/test_workers.py`, `"../Vector Test/Test 3/run.sh" scale` |
+| P12 | DONE | Vector Wire trial: 31% less CPU than HTTP/3 with 64 clients, 22% with one. Kept as a design for the microservice mode after Linux ([record](records/P12.md)) | `"../Vector Test/Test 3/wire.sh"`: decision recorded |
+
+## Stage 3: CLI and config
+
+| ID | Status | Build | Proof |
+| --- | --- | --- | --- |
+| P13 | DONE | `vector new` (with `.venv` and docs of the app), `vector g unit`, `vector docs`, `vector call`, `vector check`, `vector doctor` ([record](records/P13.md)) | `pytest tests/test_new.py tests/test_docs.py tests/test_check.py tests/test_doctor.py tests/test_call.py`: a new project works alone, without network |
+| P14 | DONE | `vector dev` with a local TLS certificate and hot reload ([record](records/P14.md)) | `pytest tests/test_dev.py`: an edit is served by the next call, broken code keeps the old version |
+| P15 | DONE | Typed settings from `vector.toml`, flavors dev, uat and release, `vector run`, `vector config` ([record](records/P15.md)) | `pytest tests/test_config.py`: every mistake names its place |
+| P16 | DONE | Encrypted secrets, typed as `Secret`, hidden in logs and tracebacks, `vector secrets` ([record](records/P16.md)) | `pytest tests/test_vault.py`: no secret in logs, answers or tracebacks |
+
+## Stage 4: Automatic ORM
+
+| ID | Status | Build | Proof |
+| --- | --- | --- | --- |
+| P17 | DONE | PostgreSQL driver, pool, parameter binding | `cargo test -p v2-db` against a local PostgreSQL: [P17](records/P17.md) |
+| P18 | DONE | `Model` classes: tables, relations, constraints, queries | `pytest tests/test_models.py`: [P18](records/P18.md) |
+| P19 | DONE | Native query lane with PostgreSQL, compared with Go ([record](records/P19.md)) | `"../Vector Test/Test 3/run.sh" gate-db`: 120 to 221% of Go, p99 lower, 0 wrong answers |
+| P20 | DONE | Transactions, savepoints, locking, version check, atomic ops, idempotency keys ([record](records/P20.md)) | `pytest tests/test_tx.py`: lost updates, deadlock retry, locks, savepoints, idempotency keys, 33 Python and 12 Rust planted bugs caught |
+| P21 | DONE | Automatic migrations, review, baseline, apply, rollback and drift ([record](records/P21.md)) | `pytest tests/test_migr*.py`: 13 passed, 12 planted faults caught |
+| P22 | DONE | N+1 batching, query cache, opt-in replica routing ([record](records/P22.md)) | `pytest tests/test_batch.py tests/test_cache.py tests/test_replica.py`: 1 or 2 statements, real standby, 80/80 planted faults caught |
+| P23 | DONE | `vector db doctor`, `analyze`, `explain`, pool and leak monitoring ([record](records/P23.md)) | `pytest tests/test_db_doctor.py tests/test_analyze.py`, Rust pool tests and 34/34 planted faults caught |
+
+## Stage 5: Security
+
+| ID | Status | Build | Proof |
+| --- | --- | --- | --- |
+| P24 | DONE | OIDC provider and JWT token checks | [Record](records/P24.md), 37 auth tests including provider compatibility, 15 planted faults caught |
+| P25 | DONE | Permissions and tenant isolation | [Record](records/P25.md), 1000 concurrent mixed requests and 13 planted faults caught |
+| P26 | DONE | SQL guard (firewall, admin-only raw mode) and security scanner | [Record](records/P26.md), 123 refusals, 40 normal queries and 14 planted faults caught |
+
+## Stage 6: AI agents
+
+| ID | Status | Build | Proof |
+| --- | --- | --- | --- |
+| P27 | DONE | Local MCP server, project map, explanations, static checks, opt-in tests and dev database doctor | [Record](records/P27.md), official MCP client and 33 focused tests |
+| P28 | DONE | Agent permissions: read, execute, write levels, secret redaction | [Record](records/P28.md), 171 focused tests and 7 planted defects caught |
+| P29 | DONE | Guard pre-action, live and task checks, protected rules and activity | [Record](records/P29.md), 103 Guard tests and 8 planted defects caught |
+| P30 | DONE | `vector agent setup` for Claude Code, Codex, Copilot | [Record](records/P30.md), 54 setup tests, 3 SDK launches and 7 planted defects caught |
+
+## Stage 7: Pulse and tests
+
+| ID | Status | Build | Proof |
+| --- | --- | --- | --- |
+| P31 | DONE | Execution records and traces, sensitive data filter | [Record](records/P31.md), 18 Pulse tests and HTTP/3 CPU measurements |
+| P32 | DONE | Profiler: CPU, memory, concurrency, I/O | [Record](records/P32.md), known slow HTTP/3 handler in all four modes |
+| P33 | DONE | Terminal dashboard (`vector dashboard`) and graph commands | [Record](records/P33.md), snapshots, terminal refresh and live HTTP/3 and pool metrics |
+| P34 | DONE | Test runner, HTTP/3 scenarios, isolated PostgreSQL and native server cleanup | [Record](records/P34.md), orders scenario, 17 focused tests and strict suite |
+
+## Stage 8: Background
+
+| ID | Status | Build | Proof |
+| --- | --- | --- | --- |
+| P35 | DONE | `@job`, PostgreSQL leases, schedules, retries and dead letters | [Record](records/P35.md), worker recovery, 1,000 jobs, DST, 12 planted faults and strict checks |
+| P36 | DONE | Typed events, transactional outbox, local live streams and broker relay | [Record](records/P36.md), PostgreSQL rollback and recovery, 3,000 effects, 10 planted faults and strict checks |
+| P37 | DONE | Worker-local method and ORM cache with stampede protection | [Record](records/P37.md), 1,000 concurrent callers, two PostgreSQL-backed workers, 11 planted faults and strict checks |
+
+## Stage 9: Packages
+
+| ID | Status | Build | Proof |
+| --- | --- | --- | --- |
+| P38 | DONE | WebTransport, WebSocket, SSE and worker-local tenant rooms | [Record](records/P38.md), independent clients, 10,000 ordered items, 11 mutations |
+| P39 | DONE | OpenAPI, Postman and Bruno export | [Record](records/P39.md), offline validation, both collection CLIs and 11 mutations |
+| P41 | DONE | HTTP/2 and HTTP/1.1 | [Record](records/P41.md), curl passes 20/20 on each HTTP version, 10 planted faults |
+| P40 | DONE | gRPC over TLS HTTP/2 | [Record](records/P40.md), grpcurl and SDK, deadline and cancellation, 14 mutations |
+| P42 | DONE | GraphQL on TLS with compiled query and command fields | [Record](records/P42.md), independent client, PostgreSQL isolation and batching, 11 mutations |
+| P43 | DONE | C23, C++26 and Rust SDK for trusted extensions | [Record](records/P43.md), three loaded libraries, sanitizers and 11 mutations |
+| P49 | DONE | AI model gateway, PostgreSQL usage ledger and quotas, LangChain and LangGraph adapters, tool approvals, and MCP server and client | [Record](records/P49.md), real PostgreSQL, fake providers, independent SDK for stdio and HTTP, 31 expanded mutations |
+| P50 | DONE | Tenant-scoped `pgvector` retrieval with source metadata, citations, versioned ingestion and bounded context | [Record](records/P50.md), reviewed v1 upgrade, two tenants, protected tool use, 100,000 chunks and 11 expanded mutations |
+
+## Stage 10: Linux complete
+
+| ID | Status | Build | Proof |
+| --- | --- | --- | --- |
+| P44 | DONE | Audited CPython 3.15 Linux wheels and SDK headers | [Record](records/P44.md), matching clean builds, HTTP/3 from a clean install and 12 mutations |
+| P45 | DONE | `vector release check` and deterministic CycloneDX SBOM | [Record](records/P45.md), nine checked areas, validated SBOM and 14 mutations |
+| P46 | DONE | One-hour soak | [Record](records/P46.md), 98,610,646 verified responses, zero errors and full resource drain |
+| P47 | BLOCKED | Full Go comparison on real Linux (30 s warmup, 120 s runs) | WSL gate, 22 December 2026 (5 s warmup, 20 s runs): native beats Go HTTP/3 at 1 and 64 clients, but its 8-client trials were all invalid (client-bound). Python and the database lanes use 140 to 230 percent of Go peak RSS (rule: at most 125). Python with PostgreSQL reaches only 79 to 81 percent of Go at 1 and 8 clients. Results in `../Vector Test/Test 3/results/gate-20261222T092659Z` and `gate-db-20261222T101259Z` |
+| P48 | PENDING | Linux completion sign-off | All records present, owner approves |
+
+## After Linux
+
+Owner decision, 22 December 2026. Build P51 through P56 after P48.
+Verify each protocol's official specification and record the version
+before implementation.
+
+| ID | Status | Build | Proof |
+| --- | --- | --- | --- |
+| P51 | ACTIVE | File sharing and transfers over HTTPS and WebDAV, with SFTP and SMB interoperability | Upload, list, download and resume with independent clients. Verify access, quotas and share boundaries. [Record](records/P51.md): 67 passed, in-process only; no independent client yet |
+| P52 | ACTIVE | SMTP submission and relay integration, plus inbound mail through a configured gateway | Deliver through a test relay, receive through the gateway, verify TLS and authentication, and retry temporary failures. [Record](records/P52.md): 34 passed, fake SMTP only; no real relay yet |
+| P53 | OPTIONAL | FTP and FTPS interoperability for existing file workflows | List, upload, download and resume with independent clients. Verify protected data connections, path confinement and explicit FTP opt-in. [Record](records/P53.md): 18 passed, 1 skipped; client-side checks only. Owner decision, 22 December 2026: legacy, not required for release; the client stays an optional add-on and the live FTPS proof is dropped |
+| P54 | ACTIVE | JSON-RPC 2.0 and bounded batch requests, A2A client and server, AG-UI over SSE and WebSocket, validated A2UI descriptions, OASF, UTCP and NLWeb | Independent A2A and AG-UI clients, protocol checks, remote allowlists and shared operation policy. [Record](records/P54.md): 81 passed, in-process only; UTCP route not wired |
+| P55 | ACTIVE | AuthZEN policy decisions, OpenTelemetry OTLP export, CloudEvents envelopes and AsyncAPI export | Collector or official receiver proof, independent format validators and fail-closed decision checks. [Record](records/P55.md): 51 passed; no collector or validator run, no protobuf OTLP |
+| P56 | ACTIVE | MQTT 5 over TLS, typed PostGIS support and tenant-scoped OGC API Features | 10,000 durable messages, worker recovery, tenant isolation and independent OGC client. [Record](records/P56.md): 65 passed, 5 skipped (no broker, no PostGIS); OGC routes not wired |
+
+Dropped, owner decision 22 December 2026 (backend only): WebRTC, WebMCP,
+editor Agent Client Protocol and ANP. Agent payments became P69 and code
+signing P70. Isolated execution, evals and agent memory are in P64.
+
+## New design
+
+Owner decision, 22 December 2026: build the design in `docs/project/design/` (was `.new-vector-md/`).
+WSL evidence is accepted for P48; a real Linux run is still needed
+before any public speed claim. Wave 1 is P57 to P60. Agents write code
+while the P47 gate runs; builds and tests run after it, one branch at a time.
+
+| ID | Status | Build | Proof |
+| --- | --- | --- | --- |
+| P57 | ACTIVE | Web basics: CORS, uploads, sessions, compression, outbound HTTP client, metrics endpoint, Docker image | Tests for each part, independent HTTP/3 client. [Record](records/P57.md): 202 passed; no independent HTTP/3 client, no Docker image built |
+| P58 | ACTIVE | Fundamentals: `@before`/`@after` middleware, `@on_start`/`@on_stop` hooks, named rule sets, `vector explain` for one operation, `mcp=False` | Order, error and cancel tests, explain output checks. [Record](records/P58.md): proof met, 41 passed; DONE waits for P48 |
+| P59 | ACTIVE | `Repo[T]` generic repository and `Storage` with the local provider and tenant prefixes | Real PostgreSQL, tenant isolation, path confinement, signed URL checks. [Record](records/P59.md): proof met, 41 passed; DONE waits for P48 |
+| P60 | ACTIVE | Config: release rules per flavor, key rotation, `vector config explain` and `vector config check` | Release refuses unsafe settings, rotation keeps old secrets readable. [Record](records/P60.md): proof met, 66 passed; DONE waits for P48 |
+| P61 | ACTIVE | S3, GCS and Azure storage providers | Test servers such as MinIO and emulators. [Record](records/P61.md): 26 passed, 6 skipped; no live provider ran |
+| P62 | ACTIVE | Project shapes and add-ons: `--shape`, `vector add`, `vector remove`, `vector split` | Proposed: a generated app of each shape builds and passes its tests; add then remove leaves no change; split keeps the unit contract. [Record](records/P62.md): 42 passed |
+| P63 | ACTIVE | Background work: flows (sagas), outgoing webhooks, locks, schedule policies, batch, brokers | Proposed: a saga rolls back on failure, webhooks retry and stay signed, one lock holder, each broker on a real server. [Record](records/P63.md): 69 passed, 4 skipped (no brokers) |
+| P64 | ACTIVE | AI: agent memory, MCP improvements, `@agent`, evals, sandbox | Proposed: memory is tenant-scoped on real PostgreSQL, a real model call through the gateway, the sandbox blocks network and files. [Record](records/P64.md): 63 passed; sandbox not isolated |
+| P65 | ACTIVE | SQLite, MySQL and MongoDB | Proposed: the same Repo tests pass on SQLite, MySQL and MongoDB servers. [Record](records/P65.md): 35 passed, 3 skipped (no MySQL, no MongoDB) |
+| P66 | ACTIVE | Move measured hot paths to Rust. Owner decision, 22 December 2026: the major paths run on Rust with no Python. First step: `vector build --native` exports the declared parts of an app and a standalone `vector2-server` binary (no CPython in the process) serves them | Same answers as the Python-hosted lane on real PostgreSQL; peak RSS within the P47 rule. Measured: native-db lane is 38–47 MB because the process hosts CPython, so answering in Rust inside Python saves CPU but not memory |
+| P67 | ACTIVE | Developer features: API versioning, accounts, flags, i18n, audit | Proposed: version routing, accounts and flags on real PostgreSQL, i18n fallbacks, audit rows not lost under conflict. [Record](records/P67.md): 120 passed |
+| P68 | ACTIVE | VS Code extension and Vector Studio | Proposed: extension builds, 60 unit tests pass, Studio views load against a running app |
+| P69 | ACTIVE | Optional `payments` add-on: x402 (HTTP 402) and AP2 mandates behind one provider-neutral API, price per operation | Fake facilitator tests: 402 answer, verify, settle, replay refused, nothing served before payment. Real providers, accounts and legal checks need the owner |
+| P70 | ACTIVE | Release signing: Authenticode for the Windows engine file and build attestations for every wheel | Signing runs when the owner adds a certificate or signing service, and is skipped cleanly without one; attestations verify with `gh attestation verify` |

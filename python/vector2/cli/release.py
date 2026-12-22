@@ -8,13 +8,13 @@ import os
 from pathlib import Path
 import re
 import selectors
-import signal
 import ssl
 import subprocess
 import sys
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from time import monotonic
 
+from vector2.core import osfs
 from vector2.api.openapi import openapi
 from vector2.cli import mcp_project, security
 from vector2.cli.check import check_unit
@@ -86,7 +86,7 @@ def _run(cwd: Path, argv: list[str], *, fix: str, timeout: int = 120,
     finally:
         if process.returncode is None:
             try:
-                os.killpg(process.pid, signal.SIGKILL)
+                osfs.kill_group(process)
             except ProcessLookupError:
                 pass
             try:

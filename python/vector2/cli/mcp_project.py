@@ -12,6 +12,7 @@ from collections import Counter
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
+from vector2.core import osfs
 from vector2.cli import security
 
 _SKIP = {"__pycache__", "build", "dist", "node_modules", "site-packages", "target", "vendor", "venv"}
@@ -93,6 +94,8 @@ def _open_directory(path: Path, expected: os.stat_result, parent: int | None) ->
 
 
 def _read(path: Path, parent: int | None, expected: os.stat_result) -> bytes:
+    if parent is None and osfs.WINDOWS:
+        osfs.refuse_link(path)  # No O_NOFOLLOW on Windows: refuse links first.
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     fd = os.open(path.name if parent is not None else path, flags, dir_fd=parent)
     with os.fdopen(fd, "rb") as stream:

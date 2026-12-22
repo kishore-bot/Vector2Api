@@ -2,6 +2,7 @@
 
 import importlib
 import importlib.util
+import os
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -10,17 +11,25 @@ from vector2.api.app import App
 from vector2.core.errors import CliError, StartupError
 
 
+def _split(target: str) -> tuple[str, str | None]:
+    """Split `target` into the file or module and the optional App name after ':'."""
+    # A Windows drive such as C:\ is part of the path, not the App name.
+    start = 2 if os.name == "nt" and target[1:2] == ":" and target[2:3] in ("\\", "/") else 0
+    colon = target.find(":", start)
+    if colon < 0:
+        return target, None
+    return target[:colon], target[colon + 1:]
+
+
 def folder_of(target: str) -> Path:
     """Where the project is: next to the file, or here for a module."""
-    file = target.partition(":")[0]
+    file = _split(target)[0]
     return Path(file).parent if file.endswith(".py") else Path()
 
 
 def load_app(target: str) -> App:
     """Load `target` (a `.py` file or a module path) and return its App."""
-    name = None
-    if ":" in target:
-        target, _, name = target.partition(":")
+    target, name = _split(target)
     if target.endswith(".py"):
         return _load_file(target, name)
     return _load_module(target, name)
@@ -37,7 +46,10 @@ def _load_file(target: str, name: str | None) -> App:
     module = importlib.util.module_from_spec(spec)
     sys.modules[path.stem] = module
     try:
-        spec.loader.exec_module(module)
+        # Compiled from the source each time. The bytecode cache compares whole seconds and
+        # the size, so an edit of the same size within one second would run the old code.
+        # spec.origin is the absolute path, as tracebacks and `vector dev` expect.
+        exec(compile(path.read_bytes(), spec.origin, "exec", dont_inherit=True), module.__dict__)
     except BaseException as error:
         # A half loaded module must not be found by a later import.
         del sys.modules[path.stem]

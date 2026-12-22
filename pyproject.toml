@@ -7,7 +7,8 @@ name = "vector2api"
 version = "0.1.0"
 description = "Vector2API: HTTP/3 API server with a Python front and a Rust engine"
 requires-python = "==3.15.*"
-dependencies = []
+# Windows has no system IANA time zone database; zoneinfo reads it from tzdata.
+dependencies = ["tzdata>=2026.6; sys_platform == 'win32'"]
 
 [project.scripts]
 vector = "vector2.cli.main:main"
@@ -15,6 +16,23 @@ vector = "vector2.cli.main:main"
 [project.optional-dependencies]
 grpc = ["protobuf==7.37.1"]
 graphql = ["graphql-core==3.3.2"]
+# OTLP protobuf export (Exporter encoding="protobuf"). Matches opentelemetry-api in uv.lock.
+otel = ["opentelemetry-proto==1.46.2"]
+# Drivers for `[database] kind`. Versions are ranges: pin them after checking the release pages.
+mysql = ["PyMySQL>=1.1.1,<2"]
+mongodb = ["pymongo>=4.9,<5"]
+# Lower bound only: the latest release was not checked against PyPI in P63.
+brokers-redis = ["redis>=5"]
+# x402 and AP2 mandate checks. Matches cryptography in uv.lock. Only ES256 P-256 keys are used.
+payments = ["cryptography==51.0.1"]
+brokers-kafka = ["aiokafka>=0.12,<1"]
+brokers-rabbitmq = ["aio-pika>=9,<10"]
+brokers-nats = ["nats-py>=2.7,<3"]
+mqtt = ["paho-mqtt>=2,<3"]
+# Storage providers. Optional: imported only when [storage] names the provider.
+s3 = ["boto3==1.45.6"]
+gcs = ["google-cloud-storage==3.18.2"]
+azure = ["azure-storage-blob==12.31.1", "azure-identity==1.27.1"]
 agents = [
     "httpx==0.29.0",
     "langchain==1.7.1",
@@ -23,6 +41,15 @@ agents = [
     "certifi==2026.11.20",
     "meteorjson==3.13.0",
     "typing-extensions==4.16.0",
+]
+proof = [
+    "a2a-sdk==0.3.26",
+    "ag-ui-protocol==1.0.0",
+    "cloudevents==2.2.0",
+    "jsonrpcclient==4.2.1",
+    "owslib==0.36.0",
+    "utcp==1.2.0",
+    "utcp-http==1.1.15",
 ]
 
 [dependency-groups]

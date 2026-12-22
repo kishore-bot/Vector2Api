@@ -41,6 +41,8 @@ class AppTools:
             if (operation is None or operation.streams or len(name) > 120 or not name.isascii()
                     or not all(part.isidentifier() for part in name.split("."))):
                 raise CliError("Choose a declared, named unary app operation.")
+            if not operation.mcp:
+                raise CliError(f"{name} is marked mcp=False, so it cannot be an MCP tool.")
             if level == "read" or (operation.method != "GET" and level != "write"):
                 continue
             if not operation.public and not token:

@@ -2,9 +2,14 @@
 
 import json
 import subprocess
+import sys
 
+import pytest
 from test_dev import VECTOR
 from test_mcp_protocol import handshake, request
+
+# Each MCP call is recorded by Guard, which runs only on Linux.
+pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Guard runs only on Linux")
 
 
 def session(root, options, calls):
@@ -47,3 +52,12 @@ def test_execute_flags_are_independent_and_never_accept_commands(tmp_path):
         assert allowed in tools and denied not in tools
         assert [r["error"]["code"] for r in results[:2]] == [-32602, -32602]
         assert results[2]["result"]["isError"]
+
+
+def test_mcp_stops_at_startup_off_linux(tmp_path, monkeypatch, capsys):
+    from vector2.cli.main import main
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert main(["mcp"]) == 1
+    assert "vector mcp needs Linux" in capsys.readouterr().err

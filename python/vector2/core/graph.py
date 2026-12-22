@@ -23,7 +23,11 @@ from vector2.core.caching import bind_cached, cached_methods
 from vector2.core.contract import contract_of, view_of
 from vector2.data.cache import QueryCache
 from vector2.data.db import Db, open_db
-from vector2.core.errors import StartupError
+from vector2.data.repo import is_repo
+from vector2.storage import Storage, StorageSettings, open_storage
+from vector2.mail.send import JOB_NAME as MAIL_JOB, Mailer
+from vector2.mail.settings import MailSettings, check as check_mail
+from vector2.core.errors import StartupError, Unavailable
 from vector2.data.page import pages_of
 from vector2.core.types import hints, type_name
 from vector2.core.unit import OPERATION_MARK, PROVIDER_SCOPE, UNIT_PATH, Caller
@@ -167,16 +171,23 @@ class Graph:
         need = f"{place} needs {type_name(wanted)}"
         if wanted is Caller:
             found = [CALLER]
+        elif is_repo(wanted):
+            # Exact match only: a custom repo must not stand in for Repo[Model].
+            found = [node for node in self._nodes if node.provides is wanted] or [self._repo(wanted, need)]
         else:
             found = [node for node in self._nodes if _is_a(node.provides, wanted, need)]
         if not found and (section := section_of(wanted)):
             found = [Node(wanted.__name__, "settings", wanted, "app", self._read(section, wanted, need))]
-            self._nodes += found
-            self.providers += found
+            self._add(found[0])
         if not found and wanted is Db:
             found = [self._database(need)]
-            self._nodes += found
-            self.providers += found
+            self._add(found[0])
+        if not found and wanted is Storage:
+            found = [self._storage(need)]
+            self._add(found[0])
+        if not found and wanted is Mailer:
+            found = [self._mailer(need)]
+            self._add(found[0])
         if not found:
             raise StartupError(f"{need}, but nothing provides it. Add it to App(..., provide=[...]).")
         if len(found) > 1:
@@ -191,6 +202,54 @@ class Graph:
         if node is not CALLER:
             node.used_by.append(place)
         return node
+
+    def _add(self, node: Node) -> None:
+        """Registers a provider made on demand.
+
+        Handlers are compiled after the graph is built, so a handler can be
+        the first to ask for something. Such a node joins the start order and,
+        unless it opens at start, the value tables, like one found at build.
+        """
+        self._nodes.append(node)
+        self.providers.append(node)
+        if not hasattr(self, "_shown"):
+            return
+        if self._running:
+            raise StartupError(f"{node.name} is asked for after the app started. Ask for it at startup.")
+        self.order.append(node)
+        if node.scope == "app" and node.kind != "function":
+            ready = node.kind in ("object", "settings")
+            self.values[node] = self._shown[node] = node.source if ready else node.source()
+            self._fill(node)
+
+    def _repo(self, wanted: type, need: str) -> Node:
+        """A repository class that nobody listed: the app makes it, with the Db."""
+        node = Node(wanted.__name__, "class", wanted, "app", wanted)
+        node.needs["db"] = self.find(Db, need, "app")
+        self._add(node)
+        return node
+
+    def _storage(self, need: str) -> Node:
+        """The `[storage]` provider of vector.toml. It holds no open resources."""
+        settings = self._read("storage", StorageSettings, need)
+        return Node(
+            "Storage", "object", Storage, "app",
+            open_storage(settings, self._config.folder, flavor=self._config.flavor),
+        )
+
+    def _mailer(self, need: str) -> Node:
+        """The `[mail]` relay. Sending stores a job for `MailOutbox`, which the app must list in its units."""
+        settings = self._read("mail", MailSettings, need)
+        check_mail(settings, self._config.flavor)
+        graph = self
+
+        async def enqueue(payload: str, *, after: str | float = 0) -> str:
+            job = graph.jobs.get(MAIL_JOB)
+            if job is None:
+                raise Unavailable("mail is not sent: add MailOutbox to the app's units")
+            return await job.enqueue((payload,), {}, after)
+
+        return Node("Mailer", "object", Mailer, "app", Mailer(settings, enqueue))
 
     def _database(self, need: str) -> Node:
         settings, folder = self._config.database, self._config.folder

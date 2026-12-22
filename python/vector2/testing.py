@@ -15,6 +15,7 @@ from vector2 import _native
 from vector2.api.app import App
 from vector2.api.certificate import dev_certificate
 from vector2.cli.call import find, target
+from vector2.core import osfs
 from vector2.core.errors import CliError
 
 
@@ -25,7 +26,7 @@ def scenario[**P, T](function: Callable[P, Coroutine[Any, Any, T]]) -> Callable[
 
     @wraps(function)
     def run(*args: P.args, **kwargs: P.kwargs) -> T:
-        return asyncio.run(function(*args, **kwargs))
+        return asyncio.run(function(*args, **kwargs), loop_factory=osfs.selector_loop_factory())
 
     run.__vector_scenario__ = True
     return run

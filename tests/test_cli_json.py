@@ -1,0 +1,250 @@
+"""JSON output of `vector check --json`, `vector call --json` and `vector explain --json`.
+
+The VS Code extension reads these. Every JSON object has `"version": 1`.
+"""
+
+import importlib
+import json
+import sys
+import textwrap
+
+import pytest
+
+import vector2.cli.main as cli
+from vector2.cli.main import main
+
+CLEAN = '''\
+from dataclasses import dataclass
+from vector2 import App, command, query, unit
+
+
+@dataclass
+class Note:
+    text: str
+
+
+@unit
+class Notes:
+    @query(public=True)
+    def echo(self, word: str, times: int = 1) -> list[str]:
+        return [word] * times
+
+    @command(public=True)
+    async def add(self, note: Note) -> Note:
+        return note
+
+
+app = App(Notes)
+'''
+
+# Stores request data on `self`, which every request shares.
+BAD = '''\
+from vector2 import App, query, unit
+
+
+@unit
+class Counter:
+    @query(public=True)
+    def bump(self) -> int:
+        self.total = 1
+        return 1
+
+
+app = App(Counter)
+'''
+
+
+@pytest.fixture
+def folder(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setattr(sys, "modules", dict(sys.modules))
+    return tmp_path
+
+
+def write_app(folder, source):
+    (folder / "app.py").write_text(textwrap.dedent(source), encoding="utf-8")
+    (folder / "docs").mkdir(exist_ok=True)
+    sys.path.insert(0, str(folder))
+    sys.modules.pop("app", None)
+    importlib.import_module("app")
+
+
+def test_check_json_is_ok_for_a_clean_app(folder, capsys):
+    write_app(folder, CLEAN)
+    assert main(["docs", "app.py"]) == 0
+    capsys.readouterr()
+    assert main(["check", "app.py", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report == {"version": 1, "ok": True, "findings": []}
+
+
+def test_check_json_locates_each_problem(folder, capsys):
+    write_app(folder, BAD)
+    assert main(["check", "app.py", "--json"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["version"] == 1
+    assert report["ok"] is False
+    finding = report["findings"][0]
+    assert finding["file"].endswith("app.py")
+    assert isinstance(finding["line"], int) and finding["line"] >= 1
+    assert "stores request data" in finding["message"]
+    assert finding["level"] == "error"
+
+
+def test_check_text_output_is_unchanged_for_a_clean_app(folder, capsys):
+    write_app(folder, CLEAN)
+    main(["docs", "app.py"])
+    capsys.readouterr()
+    assert main(["check", "app.py"]) == 0
+    assert capsys.readouterr().out.strip() == "ok"
+
+
+def test_call_json_wraps_status_time_and_body(folder, monkeypatch, capsys):
+    seen = {}
+
+    def fake_call(app, name, values, **options):
+        seen.update(name=name, values=values, token=options["token"])
+        return 200, '{"id": 481}'
+
+    monkeypatch.setattr(cli, "call", fake_call)
+    monkeypatch.setattr(cli, "load_app", lambda path: None)
+    cert = folder / "dev.pem"
+    cert.write_text("", encoding="utf-8")
+    assert main(["call", "Notes.echo", "word=seeds", "--json", "--ca", str(cert)]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["version"] == 1
+    assert report["operation"] == "Notes.echo"
+    assert report["status"] == 200
+    assert report["body"] == {"id": 481}
+    assert report["elapsed_ms"] >= 0
+    assert seen == {"name": "Notes.echo", "values": ["word=seeds"], "token": None}
+
+
+def test_call_json_keeps_a_text_body_and_error_status(folder, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "call", lambda app, name, values, **options: (403, "forbidden"))
+    monkeypatch.setattr(cli, "load_app", lambda path: None)
+    assert main(["call", "Notes.add", "--json", "--ca", "x.pem"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == 403
+    assert report["body"] == "forbidden"
+
+
+def test_explain_json_lists_units_and_operations_with_locations(folder, capsys):
+    write_app(folder, CLEAN)
+    assert main(["explain", "app.py", "--json"]) == 0
+    info = json.loads(capsys.readouterr().out)
+    assert info["version"] == 1
+    assert [unit["name"] for unit in info["units"]] == ["Notes"]
+    operations = {operation["name"]: operation for operation in info["operations"]}
+    assert set(operations) == {"Notes.echo", "Notes.add"}
+    echo = operations["Notes.echo"]
+    assert echo["unit"] == "Notes"
+    assert echo["method"] == "GET"
+    assert echo["source"].rsplit(":", 1)[1].isdigit()
+    assert echo["params"]["query"] == [
+        {"name": "word", "optional": False},
+        {"name": "times", "optional": True},
+    ]
+    assert operations["Notes.add"]["params"]["body"] is True
+
+
+def test_explain_json_for_one_operation_has_a_version(folder, capsys):
+    write_app(folder, CLEAN)
+    assert main(["explain", "app.py", "Notes.echo", "--json"]) == 0
+    info = json.loads(capsys.readouterr().out)
+    assert info["version"] == 1
+    assert info["name"] == "Notes.echo"
+
+
+def test_explain_json_lists_the_framework_error_codes(folder, capsys):
+    write_app(folder, CLEAN)
+    assert main(["explain", "app.py", "--json"]) == 0
+    codes = {item["code"]: item for item in json.loads(capsys.readouterr().out)["error_codes"]}
+    assert codes["E_NOT_FOUND"]["status"] == 404
+    assert codes["E_VALIDATION"]["status"] == 400
+    assert codes["E_DEADLINE"]["status"] == 504
+    framework = {"E_INTERNAL", "E_VALIDATION", "E_FORBIDDEN", "E_NOT_FOUND", "E_CONFLICT", "E_UNAVAILABLE", "E_OVERLOAD", "E_DEADLINE"}
+    assert all(codes[name]["meaning"] for name in framework)  # other test modules may add codes
+
+
+def test_call_load_prints_count_errors_and_percentiles(folder, monkeypatch, capsys):
+    statuses = iter([200, 200, 500, 200])
+    monkeypatch.setattr(cli, "call", lambda app, name, values, **options: (next(statuses), "{}"))
+    monkeypatch.setattr(cli, "load_app", lambda path: None)
+    cert = folder / "dev.pem"
+    cert.write_text("", encoding="utf-8")
+    assert main(["call", "Notes.echo", "word=x", "--load", "4", "--json", "--ca", str(cert)]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["version"] == 1
+    assert report["operation"] == "Notes.echo"
+    load = report["load"]
+    assert load["count"] == 4
+    assert load["errors"] == 1
+    assert set(load) == {"count", "errors", "p50_ms", "p95_ms", "max_ms"}
+    assert 0 <= load["p50_ms"] <= load["p95_ms"] <= load["max_ms"]
+
+
+def test_call_load_needs_json(folder, monkeypatch):
+    monkeypatch.setattr(cli, "load_app", lambda path: None)
+    assert main(["call", "Notes.echo", "--load", "2", "--ca", "x.pem"]) == 1
+
+
+def test_summarize_durations_uses_nearest_rank():
+    from vector2.cli.call import summarize_durations
+
+    values = [float(n) for n in range(1, 21)]  # 1..20 ms
+    assert summarize_durations(values) == {"p50_ms": 10.0, "p95_ms": 19.0, "max_ms": 20.0}
+    assert summarize_durations([]) == {"p50_ms": 0.0, "p95_ms": 0.0, "max_ms": 0.0}
+
+
+def test_pulse_route_keeps_only_that_route(monkeypatch, capsys):
+    import vector2.runtime.pulse_store as store
+
+    records = [{"route": "/orders/{id}", "id": 1}, {"route": "/health", "id": 2}, {"route": "/orders/{id}", "id": 3}]
+    monkeypatch.setattr(store, "read_records", lambda folder, limit: records)
+    assert main(["pulse", "--route", "/orders/{id}"]) == 0
+    assert [item["id"] for item in json.loads(capsys.readouterr().out)] == [1, 3]
+
+
+def test_pulse_without_route_prints_every_record(monkeypatch, capsys):
+    import vector2.runtime.pulse_store as store
+
+    records = [{"route": "/health", "id": 2}]
+    monkeypatch.setattr(store, "read_records", lambda folder, limit: records)
+    assert main(["pulse", "--limit", "5"]) == 0
+    assert json.loads(capsys.readouterr().out) == records
+
+
+def test_call_load_counts_a_failed_later_call_as_an_error(folder, monkeypatch, capsys):
+    from vector2.core.errors import CliError
+
+    outcomes = iter([200, CliError("connection refused"), 200])
+
+    def fake_call(app, name, values, **options):
+        outcome = next(outcomes)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome, "{}"
+
+    monkeypatch.setattr(cli, "call", fake_call)
+    monkeypatch.setattr(cli, "load_app", lambda path: None)
+    cert = folder / "dev.pem"
+    cert.write_text("", encoding="utf-8")
+    assert main(["call", "Notes.echo", "--load", "3", "--json", "--ca", str(cert)]) == 1
+    load = json.loads(capsys.readouterr().out)["load"]
+    assert (load["count"], load["errors"]) == (3, 1)
+
+
+def test_call_load_stops_with_an_error_when_the_first_call_fails(folder, monkeypatch, capsys):
+    from vector2.core.errors import CliError
+
+    def refused(app, name, values, **options):
+        raise CliError("connection refused")
+
+    monkeypatch.setattr(cli, "call", refused)
+    monkeypatch.setattr(cli, "load_app", lambda path: None)
+    cert = folder / "dev.pem"
+    cert.write_text("", encoding="utf-8")
+    assert main(["call", "Notes.echo", "--load", "3", "--json", "--ca", str(cert)]) == 1
+    assert "connection refused" in capsys.readouterr().err

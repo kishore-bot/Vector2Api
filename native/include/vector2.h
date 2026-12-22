@@ -21,13 +21,24 @@ extern "C" {
 #define V2_NOEXCEPT
 #endif
 
-typedef enum v2_status : int32_t {
+/* Portable C11 and C++20, so GCC, Clang and MSVC all accept this header. */
+#if defined(__cplusplus)
+#define V2_NODISCARD [[nodiscard]]
+#elif defined(__GNUC__) || defined(__clang__)
+#define V2_NODISCARD __attribute__((warn_unused_result))
+#else
+#define V2_NODISCARD
+#endif
+
+/* Always 32 bits wide: the ABI fixes the type, not the compiler. */
+typedef int32_t v2_status;
+enum {
     V2_OK = 0,
     V2_OVERFLOW = 1,
     V2_NULL_ARGUMENT = 2,
     V2_EXTENSION_FAILED = 3,
-    V2_OUTPUT_LIMIT = 4,
-} v2_status;
+    V2_OUTPUT_LIMIT = 4
+};
 
 /* Borrowed output, copied by the host before returning. Any-thread.
  * The callback, user pointer and input span are live only during run. */
@@ -47,16 +58,17 @@ const v2_extension *v2_extension_entry(void) V2_NOEXCEPT;
 uint32_t v2_abi_version(void);
 
 /* Writes count * elem_size to *out. Returns V2_OVERFLOW if it does not fit in size_t. */
-[[nodiscard]] v2_status v2_checked_bytes(size_t count, size_t elem_size, size_t *out);
+V2_NODISCARD v2_status v2_checked_bytes(size_t count, size_t elem_size, size_t *out);
 
 /* Writes to *out the index of the first byte that JSON must escape: a control
  * byte below 0x20, '"' or '\\'. Writes len when there is none.
  * data may be NULL only when len is 0. */
-[[nodiscard]] v2_status v2_json_first_escape(const uint8_t *data, size_t len, size_t *out);
+V2_NODISCARD v2_status v2_json_first_escape(const uint8_t *data, size_t len, size_t *out);
 
 #ifdef __cplusplus
 }
 #endif
 #undef V2_NOEXCEPT
+#undef V2_NODISCARD
 
 #endif /* VECTOR2_H */

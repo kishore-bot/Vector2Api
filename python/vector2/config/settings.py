@@ -17,6 +17,7 @@ from typing import Annotated, Any, Literal, dataclass_transform
 
 from vector2 import _native
 from vector2.core.errors import Invalid, StartupError
+from vector2.config.levels import refused
 from vector2.config.secret import REDACTED, Secret, hide
 from vector2.core.types import Shape, shape_of
 from vector2.core.unit import MaxLen, Range
@@ -25,6 +26,12 @@ from vector2.config.vault import FILE as SECRETS_FILE
 
 FILE = "vector.toml"
 FLAVORS = ("dev", "uat", "release")
+# Sections that a module reads, or that an add-on owns, and that may appear in
+# vector.toml without a class in the app. `refuse_unused` accepts them.
+KNOWN_SECTIONS = frozenset({
+    "cors", "session", "compression", "uploads", "http_client", "metrics", "mail", "storage",
+    "mqtt", "flags", "otel", "ftp", "files", "geo", "brokers", "shape",
+})
 # Set by `vector dev` and `vector run`.
 FLAVOR_VARIABLE = "VECTOR_FLAVOR"
 _SECTION = "__vector_section__"
@@ -175,10 +182,14 @@ class AuthSettings:
 
 @dataclasses.dataclass(frozen=True)
 class DatabaseSettings:
-    """`[database]`: a PostgreSQL server. Times are in seconds."""
+    """`[database]`: a PostgreSQL server, or with `kind` another one (see
+    `vector2.data.port`). Times are in seconds. For sqlite, `name` is the file."""
 
+    # The name of the database. For sqlite, the file path (relative to vector.toml).
     name: str
-    user: str
+    # "postgres" (the default), "sqlite", "mysql" or "mongodb".
+    kind: Literal["postgres", "sqlite", "mysql", "mongodb"] = "postgres"
+    user: str = ""
     password: Secret | None = None
     # A name, an address, or the folder of a Unix socket.
     host: str = "127.0.0.1"
@@ -205,6 +216,10 @@ class DatabaseSettings:
     long_transaction: Annotated[float, Range(0, 3600)] = 1
 
     def __post_init__(self) -> None:
+        if self.kind != "postgres" and self.replicas:
+            raise ValueError(f"replicas are for PostgreSQL only. Remove replicas from kind = {self.kind!r}")
+        if self.kind != "sqlite" and not self.user:
+            raise ValueError(f'[database] with kind = "{self.kind}" needs user, such as user = "app"')
         if self.replicas:
             from vector2.data.replica import endpoints
             endpoints(self.replicas)
@@ -254,6 +269,8 @@ class Config:
             for name in [*self.base, *(n for n in self.changes if n not in self.base)]
         }
         self._used: dict[str, type] = {}
+        # Sections read as plain values with `raw()`. They have no class, so the code above must skip them.
+        self._raw: set[str] = set()
         # From the code. `[limits]` in the file wins over them.
         self._limits: Any = None
         self.app = self.read("app", AppSettings)
@@ -274,7 +291,10 @@ class Config:
             self.database = self.read("database", DatabaseSettings)
             if self.flavor == "dev" and "allow_admin_sql" not in self.sections["database"]:
                 self.database = dataclasses.replace(self.database, allow_admin_sql=True)
-            self._refuse_dev_database(self.database)
+            if self.database.kind == "mysql" and refused("tls.mysql_off", self.flavor) and self.database.tls == "off":
+                raise StartupError('MySQL in the release flavor needs TLS. Remove tls = "off" from [database]')
+            if self.database.kind == "postgres":
+                self._refuse_dev_database(self.database)
 
     def _read(self, path: Path) -> dict[str, Any]:
         try:
@@ -360,9 +380,16 @@ class Config:
     def unused_secrets(self) -> list[str]:
         return [name for name in self._vault.names() if name not in self._secrets] if self._vault else []
 
+    def raw(self, section: str) -> dict[str, Any]:
+        """A section read as plain values, for names the app does not know in advance,
+        such as the flags of `[flags]`. Counts as used, so `refuse_unused` accepts it."""
+        self._raw.add(section)
+        return dict(self.sections.get(section, {}))
+
     def refuse_unused(self) -> None:
         for section in self.sections:
-            if section not in self._used and section != "limits":
+            if (section not in self._used and section not in self._raw and section != "limits"
+                    and section not in KNOWN_SECTIONS):
                 raise StartupError(
                     f"{FILE} has [{section}], but nothing uses it. Remove it, or give the app a "
                     f'class with @settings("{section}")'
@@ -383,6 +410,7 @@ class Config:
             if section == "auth":
                 continue  # Each flavor already checked its own optional provider.
             other.read(section, cls)
+        other._raw |= self._raw
         other.refuse_unused()
         return other
 
