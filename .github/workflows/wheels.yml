@@ -55,3 +55,49 @@ jobs:
           name: wheel-${{ matrix.name }}
           path: dist/*.whl
           if-no-files-found: error
+
+  tests:
+    name: tests ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.15"
+
+      - name: Build wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          command: build
+          args: --release --out dist
+          manylinux: ${{ startsWith(matrix.os, 'ubuntu') && 'auto' || '' }}
+          maturin-version: "1.16.0"
+
+      - name: Install the wheel and test tools in a clean venv
+        shell: bash
+        run: |
+          python -m venv "$RUNNER_TEMP/tests"
+          if [ -x "$RUNNER_TEMP/tests/Scripts/python.exe" ]; then
+            py="$RUNNER_TEMP/tests/Scripts/python.exe"
+          else
+            py="$RUNNER_TEMP/tests/bin/python"
+          fi
+          "$py" -m pip install --quiet dist/*.whl "pytest==9.0.3" "anyio==4.16.0"
+          echo "VECTOR_PY=$py" >> "$GITHUB_ENV"
+
+      - name: Import the package and the native module
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          "$VECTOR_PY" -c "import vector2, vector2._native; print('ok', vector2.__file__)"
+
+      - name: Run the tests (stop at the first failure)
+        shell: bash
+        run: |
+          "$VECTOR_PY" -m pytest -q -p no:cacheprovider -W error --tb=short -x tests/

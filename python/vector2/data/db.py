@@ -14,6 +14,7 @@ from pathlib import Path
 from string.templatelib import Interpolation, Template
 from typing import Any, overload
 
+from vector2.core import osfs
 from vector2 import _native
 from vector2.data import batch
 from vector2.data.cache import QueryCache
@@ -664,6 +665,7 @@ async def _connect(settings, folder, read_only=False):
     except DatabaseDown as e:
         raise StartupError(e.__notes__[0]) from None
     loop = asyncio.get_running_loop()
+    osfs.check_selector_loop(loop)
     loop.add_reader(native.fileno(), native.drain)
     watcher = None
     cache = None

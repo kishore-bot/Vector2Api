@@ -16,10 +16,10 @@ import time
 # For a worker: "socket,index,count,pid of the supervisor".
 SEAT = "VECTOR2_SEAT"
 # A worker sends this when it serves. Such signals queue up, none gets lost.
-READY = signal.SIGRTMIN
+READY = getattr(signal, "SIGRTMIN", signal.SIGINT)  # Linux only; Windows never supervises
 # To the workers. They get SIGTERM from others too, for example from systemd,
 # so a repeated SIGTERM must not cut off requests.
-DRAIN, CUT_OFF, KILL = signal.SIGTERM, signal.SIGQUIT, signal.SIGKILL
+DRAIN, CUT_OFF, KILL = signal.SIGTERM, getattr(signal, "SIGQUIT", signal.SIGTERM), getattr(signal, "SIGKILL", signal.SIGTERM)
 
 # A worker that lived this long was healthy and is replaced at once. The others
 # wait longer and longer, up to the longest pause.
@@ -27,7 +27,7 @@ HEALTHY = 10.0
 LONGEST_PAUSE = 5.0
 
 STOPS = {signal.SIGTERM, signal.SIGINT}
-WAKE_UPS = {*STOPS, signal.SIGCHLD, READY}
+WAKE_UPS = {*STOPS, getattr(signal, "SIGCHLD", signal.SIGINT), READY}
 
 
 class Worker:

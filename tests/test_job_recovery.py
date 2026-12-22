@@ -11,7 +11,9 @@ from vector2.jobs.store import JobStore
 
 from test_job_processes import completed, effects, queued, start, terminate
 from test_jobs import seed
+import sys
 
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="uses POSIX signals and worker processes")
 
 async def test_every_sigkill_consumes_one_attempt(database, tmp_path):
     settings = await seed(database)

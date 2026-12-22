@@ -18,6 +18,7 @@ from vector2.jobs.store import JobStore
 
 from test_jobs import seed
 
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="uses POSIX signals and worker processes")
 
 @unit
 class Work:

@@ -10,7 +10,9 @@ from pathlib import Path
 
 import pytest
 from test_dev import VECTOR
+import sys
 
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="uses select, POSIX signals and process groups")
 
 def run(root, *args, status=0):
     result = subprocess.run([VECTOR, "test", *args], cwd=root, text=True,

@@ -7,6 +7,7 @@ import sys
 from dataclasses import dataclass
 from typing import NoReturn
 
+from vector2.core import osfs
 from vector2 import _native
 from vector2.runtime import supervisor as _supervisor
 from vector2.core.errors import StartupError
@@ -61,6 +62,8 @@ def supervise_jobs(count: int) -> NoReturn:
 
 
 def _start_supervisor(address: str, fds: list[int]) -> NoReturn:
+    if osfs.WINDOWS:
+        raise StartupError("Several workers need Linux. Run one worker on Windows.")
     sys.stdout.flush()
     sys.stderr.flush()
     # Nothing of the app is left after this. Isolated and without `site`, it
@@ -80,6 +83,10 @@ def on_signals(loop, stop) -> None:
             stops += 1
             stop()
 
-    loop.add_signal_handler(signal.SIGTERM, to, 1)
-    loop.add_signal_handler(signal.SIGINT, to, 1)
-    loop.add_signal_handler(signal.SIGQUIT, to, 2)
+    for sig, wanted in ((signal.SIGTERM, 1), (signal.SIGINT, 1), (getattr(signal, "SIGQUIT", None), 2)):
+        if sig is None:
+            continue
+        try:
+            loop.add_signal_handler(sig, to, wanted)
+        except NotImplementedError:  # Windows loops cannot watch signals
+            pass

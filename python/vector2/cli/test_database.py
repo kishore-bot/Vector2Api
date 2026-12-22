@@ -10,6 +10,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from vector2.core import osfs
 from vector2.core.errors import CliError
 
 
@@ -52,7 +53,7 @@ def _stop(process: subprocess.Popen, *, graceful: bool = True) -> None:
             process.wait(timeout=_STOP_TIMEOUT)
             return
     with contextlib.suppress(ProcessLookupError):
-        os.killpg(process.pid, signal.SIGKILL)
+        osfs.kill_group(process)
     process.wait(timeout=_STOP_TIMEOUT)
 
 

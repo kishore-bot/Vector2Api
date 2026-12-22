@@ -12,6 +12,7 @@ from collections.abc import AsyncIterator, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from vector2.core import osfs
 from vector2 import _native
 from vector2.config.flags import Flags
 from vector2.config.flags import use as flags_use
@@ -272,6 +273,9 @@ class App:
         async with self._graph.running(), provider(self._config) as oidc, contextlib.AsyncExitStack() as runtime:
             await runtime.enter_async_context(running_hooks(self._graph))
             loop = asyncio.get_running_loop()
+            osfs.check_selector_loop(loop)
+            if osfs.WINDOWS and pulse is not None and settings.persist:
+                log.warning("Pulse history is not saved on Windows. Its local store needs Linux.")
             stopped: asyncio.Future[int] = loop.create_future()
             database = self._pages_database()
             pulse_database = self._pulse_database(database) if pulse is not None else None
@@ -324,7 +328,7 @@ class App:
             try:
                 loop.add_reader(fd, native.drain)
                 reading = True
-                if pulse is not None and settings.persist and persist_pulse:
+                if pulse is not None and settings.persist and persist_pulse and not osfs.WINDOWS:
                     from vector2.runtime.pulse_live import LiveMetrics
                     from vector2.runtime.pulse_store import storage
                     await runtime.enter_async_context(storage(
@@ -391,7 +395,7 @@ class App:
         pulse = _native.Pulse(settings.capacity, settings.sample_every, settings.slow_ms) if settings.enabled else None
         async with self._graph.running(), contextlib.AsyncExitStack() as runtime:
             await runtime.enter_async_context(running_hooks(self._graph))
-            if pulse is not None and settings.persist and persist_pulse:
+            if pulse is not None and settings.persist and persist_pulse and not osfs.WINDOWS:
                 from vector2.runtime.pulse_store import storage
 
                 await runtime.enter_async_context(storage(self._config.folder.absolute(), pulse.records, settings.retention))
@@ -473,7 +477,14 @@ class App:
                         print(f"WebTransport on {_address(host, server.webtransport_port)}", flush=True)
                 return await server.finished()
 
-        cut_off = asyncio.run(main())
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is not None and osfs.WINDOWS and not isinstance(running, asyncio.SelectorEventLoop):
+            raise StartupError("On Windows, serve() needs a SelectorEventLoop. Call it from synchronous code, "
+                               "not from a Proactor loop.")
+        cut_off = asyncio.run(main(), loop_factory=osfs.selector_loop_factory())
         name = f"worker {seat.index} " if seat else ""
         print(f"{name}stopped, {cut_off} requests cut off", flush=True)
         if cut_off:

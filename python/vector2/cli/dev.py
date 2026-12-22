@@ -20,6 +20,7 @@ from collections.abc import Awaitable
 from pathlib import Path
 
 from vector2 import _native
+from vector2.core import osfs
 from vector2.api.certificate import dev_certificate
 from vector2.config.settings import FLAVOR_VARIABLE
 from vector2.api.docs import docs_path, is_outdated, write_docs
@@ -148,7 +149,7 @@ class Version:
 
     async def stop(self) -> None:
         """Finish the running requests, then cut them off, then kill."""
-        for sig in (signal.SIGTERM, signal.SIGTERM, signal.SIGKILL):
+        for sig in (signal.SIGTERM, signal.SIGTERM, osfs.SIGKILL):
             if self.process.returncode is not None:
                 break
             with contextlib.suppress(ProcessLookupError):
@@ -256,7 +257,7 @@ def _main(fd: str, parent: str, target: str, host: str, cert: str, key: str) -> 
                 await server.finished()
 
         try:
-            asyncio.run(serve())
+            asyncio.run(serve(), loop_factory=osfs.selector_loop_factory())
         except Exception as error:
             # The engine says this, not the app.
             if isinstance(error, OSError) and str(error).startswith("cannot listen on"):

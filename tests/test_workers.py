@@ -13,6 +13,7 @@ import pytest
 from conftest import until
 from vector2.runtime.supervisor import Supervisor
 
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="uses POSIX signals and forked worker processes")
 PROGRAM = """
 import asyncio, os, sys, time
 from pathlib import Path

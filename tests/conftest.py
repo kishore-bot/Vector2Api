@@ -5,10 +5,13 @@ import inspect
 import itertools
 import json
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+
+from vector2.core.osfs import selector_loop_factory
 
 
 @dataclass(frozen=True)
@@ -58,6 +61,8 @@ class Tls:
 
 @pytest.fixture(scope="session")
 def tls(tmp_path_factory):
+    if sys.platform == "win32":
+        pytest.skip("curl --http3 is not available on Windows runners")
     directory = tmp_path_factory.mktemp("tls")
     cert, key = str(directory / "cert.pem"), str(directory / "key.pem")
     subprocess.run(
@@ -99,7 +104,7 @@ def database(postgres):
         async with open_db(Config({"database": postgres}).database) as db:
             await db._run(f"CREATE DATABASE {name}", [])
 
-    asyncio.run(create())
+    asyncio.run(create(), loop_factory=selector_loop_factory())
     return postgres | {"name": name}
 
 
@@ -109,7 +114,7 @@ def pytest_pyfunc_call(pyfuncitem):
     if not inspect.iscoroutinefunction(pyfuncitem.obj):
         return None
     names = pyfuncitem._fixtureinfo.argnames
-    asyncio.run(pyfuncitem.obj(**{name: pyfuncitem.funcargs[name] for name in names}))
+    asyncio.run(pyfuncitem.obj(**{name: pyfuncitem.funcargs[name] for name in names}), loop_factory=selector_loop_factory())
     return True
 
 
@@ -204,5 +209,5 @@ def replica():
             await pair.sql("GRANT CREATE ON SCHEMA public TO vector")
             await pair.sync()
 
-        asyncio.run(prepare())
+        asyncio.run(prepare(), loop_factory=selector_loop_factory())
         yield pair
