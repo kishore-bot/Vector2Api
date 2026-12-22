@@ -188,7 +188,7 @@ async fn watch_memory(shared: Weak<Shared>) {
 }
 
 /// Memory of this process in RAM, in bytes.
-fn resident_memory() -> Option<u64> {
+pub(crate) fn resident_memory() -> Option<u64> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
     let line = status
         .lines()

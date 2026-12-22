@@ -4,12 +4,14 @@
 
 mod client;
 mod group;
+mod h1_head;
 mod http3;
 mod quic;
 mod session;
+mod tcp;
+mod tcp_request;
 mod tls;
 mod websocket;
-mod websocket_server;
 mod webtransport;
 
 use std::fmt;
@@ -26,8 +28,8 @@ pub use client::call;
 pub use group::{MAX_SEATS, Seat, open_group};
 pub use http3::{Http3, Listen};
 pub use session::Sessions;
+pub use tcp::TcpServer;
 pub use tls::Tls;
-pub use websocket_server::WebSockets;
 pub use webtransport::WebTransport;
 
 /// A protocol that can serve an application.

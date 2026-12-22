@@ -518,6 +518,8 @@ def config_summary(root: Path) -> dict:
     server = config.get("server")
     if isinstance(server, dict):
         transports = [name for name, enabled in (
+            ("HTTP/2", server.get("http_tcp") is True),
+            ("HTTP/1.1", server.get("http_tcp") is True),
             ("WebSocket", type(server.get("websocket_origins")) is list),
             ("WebTransport", type(server.get("webtransport_port")) is int),
         ) if enabled]

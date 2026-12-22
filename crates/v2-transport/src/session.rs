@@ -30,10 +30,29 @@ struct Counts {
 }
 
 /// Bounded session admission for one worker.
-#[derive(Default)]
-pub struct Sessions(Mutex<Counts>);
+pub struct Sessions {
+    counts: Mutex<Counts>,
+    total: usize,
+    tenant: usize,
+    caller: usize,
+}
+
+impl Default for Sessions {
+    fn default() -> Self {
+        Self::with_limits(64, 16, 4)
+    }
+}
 
 impl Sessions {
+    pub(crate) fn with_limits(total: usize, tenant: usize, caller: usize) -> Self {
+        Self {
+            counts: Mutex::default(),
+            total,
+            tenant,
+            caller,
+        }
+    }
+
     pub(crate) fn enter(self: &Arc<Self>, call: &Call) -> Result<Seat, Response> {
         let (tenant, caller) = match (call.caller, &call.identity) {
             (Some(caller), _) => (Owner::Fixed(caller.tenant), Owner::Fixed(caller.id)),
@@ -44,12 +63,12 @@ impl Sessions {
             _ => (Owner::Public, Owner::Public),
         };
         let owners = (tenant.clone(), caller);
-        let mut counts = self.0.lock().unwrap();
-        if counts.total == 64 {
+        let mut counts = self.counts.lock().unwrap();
+        if counts.total == self.total {
             return Err(Error::Busy.into());
         }
-        if counts.tenants.get(&tenant).copied().unwrap_or(0) == 16
-            || counts.callers.get(&owners).copied().unwrap_or(0) == 4
+        if counts.tenants.get(&tenant).copied().unwrap_or(0) == self.tenant
+            || counts.callers.get(&owners).copied().unwrap_or(0) == self.caller
         {
             return Err(Error::TooMany.into());
         }
@@ -78,7 +97,7 @@ impl Drop for Seat {
                 }
             }
         }
-        let mut counts = self.sessions.0.lock().unwrap();
+        let mut counts = self.sessions.counts.lock().unwrap();
         counts.total -= 1;
         decrement(&mut counts.callers, &self.owners);
         decrement(&mut counts.tenants, &self.owners.0);

@@ -122,6 +122,26 @@ variables take JSON values, including the quotes for JSON strings.
 The files contain placeholder variables without credentials or
 application defaults. Streams advertise SSE and NDJSON in OpenAPI.
 
+## HTTP/2 and HTTP/1.1 (P41)
+
+```toml
+[server]
+http_tcp = true
+```
+
+Clients can use HTTP/2 or HTTP/1.1 over TLS on the same port number as
+HTTP/3. They use the same paths, bearer permissions, schemas and
+streams. The TLS handshake negotiates the TCP protocol with ALPN.
+TCP HTTP responses advertise HTTP/3 with `Alt-Svc`. Cleartext h2c
+is unavailable. The TCP listener uses one worker and serves one
+request per HTTP/1.1 connection so it can verify framing before
+the HTTP library normalizes headers.
+
+```sh
+curl --http2 --cacert dev-cert.pem https://localhost:8443/health
+curl --http1.1 --cacert dev-cert.pem https://localhost:8443/health
+```
+
 ## Background jobs (P35)
 
 ```python

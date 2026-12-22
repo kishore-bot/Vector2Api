@@ -84,6 +84,7 @@ class ServerSettings:
     key: str | None = None
     websocket_origins: Annotated[list[str], MaxLen(32)] | None = None
     webtransport_port: Annotated[int, Range(0, 65535)] | None = None
+    http_tcp: bool = False
 
     def __post_init__(self):
         if self.websocket_origins is None:

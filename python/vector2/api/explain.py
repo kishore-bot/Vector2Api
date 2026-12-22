@@ -41,6 +41,8 @@ def explain(app: App) -> str:
 def _transports(app: App) -> list[str]:
     settings = app._config.server
     return [name for name, enabled in (
+        ("HTTP/2", settings.http_tcp),
+        ("HTTP/1.1", settings.http_tcp),
         ("WebSocket", settings.websocket_origins is not None),
         ("WebTransport", settings.webtransport_port is not None),
         ("SSE", any(operation.streams for operation in app._operations)),

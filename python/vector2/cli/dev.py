@@ -78,7 +78,7 @@ async def _develop(folder: Path, options: list[str], port: int | None) -> None:
                     if port == 0:
                         port = int(answer)  # it stays what it became
                     took = time.monotonic() - began
-                    print(f"ready  https://localhost:{answer} (HTTP/3 only), {took:.2f} s", flush=True)
+                    print(f"ready  https://localhost:{answer} in {took:.2f} s", flush=True)
             else:
                 await new.stop()
                 new = None

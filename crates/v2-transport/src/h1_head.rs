@@ -1,0 +1,122 @@
+//! Pre-normalization HTTP/1 request framing policy.
+
+use std::io;
+
+use bytes::Bytes;
+use tokio::io::{AsyncRead, AsyncReadExt};
+use v2_core::Error;
+
+const MAX_HEADERS: usize = 128;
+
+pub(crate) enum Refusal {
+    Gone(io::Error),
+    Malformed,
+    TooLarge,
+}
+
+/// Read the first HTTP/1 request through its header boundary before Hyper can
+/// normalize duplicate Content-Length fields. The listener serves one request.
+pub(crate) async fn read_head<T: AsyncRead + Unpin>(
+    input: &mut T,
+    max_head: usize,
+) -> Result<Bytes, Refusal> {
+    let mut head_and_body = Vec::with_capacity(max_head.min(4096));
+    let mut next = [0; 4096];
+    loop {
+        let count = input.read(&mut next).await.map_err(Refusal::Gone)?;
+        if count == 0 {
+            return Err(Refusal::Gone(io::ErrorKind::UnexpectedEof.into()));
+        }
+        head_and_body.extend_from_slice(&next[..count]);
+        if accepted_head(&head_and_body, max_head)? {
+            return Ok(head_and_body.into());
+        }
+    }
+}
+
+fn accepted_head(input: &[u8], max_head: usize) -> Result<bool, Refusal> {
+    let mut slots = [httparse::EMPTY_HEADER; MAX_HEADERS];
+    let mut parser = httparse::Request::new(&mut slots);
+    match parser.parse(input) {
+        Ok(httparse::Status::Complete(size)) if size <= max_head => {}
+        Ok(httparse::Status::Complete(_)) | Err(httparse::Error::TooManyHeaders) => {
+            return Err(Refusal::TooLarge);
+        }
+        Ok(httparse::Status::Partial) if input.len() < max_head => return Ok(false),
+        Ok(httparse::Status::Partial) => return Err(Refusal::TooLarge),
+        Err(_) => return Err(Refusal::Malformed),
+    }
+    let mut lengths = 0;
+    let mut transfer_encodings = 0;
+    for header in parser.headers {
+        if header.name.eq_ignore_ascii_case("content-length") {
+            if header.value.is_empty() || !header.value.iter().all(u8::is_ascii_digit) {
+                return Err(Refusal::Malformed);
+            }
+            lengths += 1;
+        } else if header.name.eq_ignore_ascii_case("transfer-encoding") {
+            transfer_encodings += 1;
+        }
+    }
+    if lengths > 1 || transfer_encodings > 1 || (lengths > 0 && transfer_encodings > 0) {
+        return Err(Refusal::Malformed);
+    }
+    Ok(true)
+}
+
+pub(crate) fn rejection_bytes(error: Refusal) -> Option<Bytes> {
+    use http::StatusCode;
+    let reply = match error {
+        Refusal::Gone(error) => {
+            let _kind = error.kind();
+            return None;
+        }
+        Refusal::Malformed => Error::BadRequest.into(),
+        Refusal::TooLarge => v2_core::Response::empty(StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE),
+    };
+    let status = reply.status;
+    let head = format!(
+        "HTTP/1.1 {} {}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+        status.as_u16(),
+        status.canonical_reason().unwrap_or("Error"),
+        reply.body.len(),
+    );
+    let mut bytes = Vec::with_capacity(head.len() + reply.body.len());
+    bytes.extend_from_slice(head.as_bytes());
+    bytes.extend_from_slice(&reply.body);
+    Some(bytes.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_boundary_preserves_body_bytes() {
+        let message = b"POST / HTTP/1.1\r\nHost: example.test\r\nContent-Length: 5\r\n\r\nhello";
+        assert!(matches!(accepted_head(message, 128), Ok(true)));
+        assert!(matches!(accepted_head(&message[..20], 128), Ok(false)));
+        assert!(matches!(accepted_head(message, 20), Err(Refusal::TooLarge)));
+    }
+
+    #[test]
+    fn framing_has_one_length_or_one_transfer_encoding() {
+        for fields in [
+            "Content-Length: 1\r\nContent-Length: 1",
+            "Content-Length: 2\r\nTransfer-Encoding: chunked",
+            "Content-Length: 1, 1",
+            "Content-Length: -1",
+            "Content-Length: ",
+        ] {
+            let input = format!("POST / HTTP/1.1\r\nHost: example.test\r\n{fields}\r\n\r\n");
+            assert!(matches!(
+                accepted_head(input.as_bytes(), 512),
+                Err(Refusal::Malformed)
+            ));
+        }
+        for field in ["Content-Length: 0002", "Transfer-Encoding: chunked"] {
+            let input = format!("POST / HTTP/1.1\r\nHost: example.test\r\n{field}\r\n\r\n");
+            assert!(matches!(accepted_head(input.as_bytes(), 512), Ok(true)));
+        }
+    }
+}

@@ -11,8 +11,10 @@ h3 = { version = "=0.0.9", features = ["i-implement-a-third-party-backend-and-op
 h3-quinn = { version = "=0.0.12", features = ["datagram"] }
 h3-datagram = "=0.0.3"
 http-body-util = "=0.1.5"
-hyper = { version = "=1.13.1", features = ["server", "http1"] }
+hyper = { version = "=1.13.1", features = ["server", "http1", "http2"] }
 hyper-util = { version = "=0.1.22", features = ["tokio"] }
+httparse = "=1.10.1"
+tracing = { version = "0.1", features = ["max_level_info"] }
 http = "1"
 libc = "0.2"
 base64 = "0.22"

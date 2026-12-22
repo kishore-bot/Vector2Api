@@ -24,7 +24,7 @@ use v2_core::{
     Response, Route, StaticTokens, TenantLimits, Tenants, Value, valid_permission,
 };
 use v2_transport::{
-    Http3, Limits, Listen, Running, Seat, Sessions, Stats, Tls, Transport, WebSockets, WebTransport,
+    Http3, Limits, Listen, Running, Seat, Sessions, Stats, TcpServer, Tls, Transport, WebTransport,
 };
 
 use crate::database::Database;
@@ -427,7 +427,7 @@ impl Server {
     }
 
     /// Opens the port and returns its number. `event_loop` runs the handlers.
-    #[pyo3(signature = (event_loop, addr, cert, key, seat, *, websocket_origins=None, webtransport_port=None))]
+    #[pyo3(signature = (event_loop, addr, cert, key, seat, *, websocket_origins=None, webtransport_port=None, http_tcp=false))]
     #[allow(clippy::too_many_arguments)] // Python bridge.
     fn start(
         &self,
@@ -439,11 +439,14 @@ impl Server {
         seat: Option<(RawFd, usize, usize)>,
         websocket_origins: Option<Vec<String>>,
         webtransport_port: Option<u16>,
+        http_tcp: bool,
     ) -> PyResult<(u16, Option<u16>)> {
         self.check_owner()?;
-        if seat.is_some() && (websocket_origins.is_some() || webtransport_port.is_some()) {
+        if seat.is_some()
+            && (websocket_origins.is_some() || webtransport_port.is_some() || http_tcp)
+        {
             return Err(PyValueError::new_err(
-                "WebSocket and WebTransport need one worker",
+                "HTTP over TCP, WebSocket and WebTransport need one worker",
             ));
         }
         let listen = match seat {
@@ -493,6 +496,7 @@ impl Server {
                     Upgrades {
                         websocket_origins,
                         webtransport_port,
+                        http_tcp,
                     },
                 )
             })?;
@@ -1078,6 +1082,7 @@ pub(crate) fn end_with_parent() -> PyResult<()> {
 struct Upgrades {
     websocket_origins: Option<Vec<String>>,
     webtransport_port: Option<u16>,
+    http_tcp: bool,
 }
 
 type NetStarted = mpsc::Sender<std::io::Result<(u16, Option<u16>, StatsReader)>>;
@@ -1102,7 +1107,8 @@ fn net_thread(
     };
     let cut_off = runtime.block_on(async {
         let app = Arc::new(app);
-        let extras = upgrades.websocket_origins.is_some() || upgrades.webtransport_port.is_some();
+        let tcp = upgrades.http_tcp || upgrades.websocket_origins.is_some();
+        let extras = tcp || upgrades.webtransport_port.is_some();
         let extra = extras.then(|| (http3.tls.clone_identity(), http3.limits.clone()));
         let mut running: Running = match http3.serve(app.clone()) {
             Ok(running) => running,
@@ -1115,14 +1121,15 @@ fn net_thread(
         let mut webtransport = None;
         if let Some((tls, limits)) = extra {
             let sessions = Arc::new(Sessions::default());
-            if let Some(origins) = upgrades.websocket_origins {
-                match WebSockets::serve(
+            if tcp {
+                match TcpServer::serve(
                     running.addr(),
                     tls.clone_identity(),
                     limits.clone(),
                     app.clone(),
                     sessions.clone(),
-                    origins,
+                    upgrades.websocket_origins,
+                    upgrades.http_tcp,
                 )
                 .await
                 {
@@ -1145,7 +1152,24 @@ fn net_thread(
             }
         }
         let wt_port = webtransport.as_ref().map(|listener| listener.addr().port());
-        let _ = started.send(Ok((running.addr().port(), wt_port, running.stats_reader())));
+        let http3_stats = running.stats_reader();
+        let stats: StatsReader = if let Some(tcp) = &sockets {
+            let tcp_stats = tcp.stats_reader();
+            Arc::new(move || {
+                let h3 = http3_stats();
+                let tcp = tcp_stats();
+                Stats {
+                    in_flight: h3.in_flight + tcp.in_flight,
+                    served: h3.served + tcp.served,
+                    shed: h3.shed + tcp.shed,
+                    cancelled: h3.cancelled + tcp.cancelled,
+                    refused_connections: h3.refused_connections + tcp.refused_connections,
+                }
+            })
+        } else {
+            http3_stats
+        };
+        let _ = started.send(Ok((running.addr().port(), wt_port, stats)));
         let mut open = true;
         loop {
             tokio::select! {
