@@ -130,10 +130,11 @@ def read_web(config) -> WebSettings:
             raise StartupError(f"vector.toml [metrics].allow has {net!r}. Use CIDR, such as 10.0.0.0/8") from error
     if not metrics.path.startswith("/") or metrics.path.endswith("/") and metrics.path != "/":
         raise StartupError("vector.toml [metrics].path must start with / and must not end with /")
-    if metrics.enabled and (metrics.token is None or len(metrics.token.reveal()) < 32):
-        raise StartupError("vector.toml [metrics] is on, so it needs token, at least 32 characters. Store it with `vector secrets set metrics.token`")
+    # The release rule comes first: a public /metrics is refused even with a token.
     if refused("web.metrics_public", flavor) and metrics.public:
         raise StartupError("vector.toml [metrics]: release refuses a public /metrics. Keep allow to private networks")
+    if metrics.enabled and (metrics.token is None or len(metrics.token.reveal()) < 32):
+        raise StartupError("vector.toml [metrics] is on, so it needs token, at least 32 characters. Store it with `vector secrets set metrics.token`")
 
     compression = values.get("compression", CompressionSettings())
     if len(set(compression.codings)) != len(compression.codings) or set(compression.codings) - set(CODINGS):

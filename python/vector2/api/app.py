@@ -224,7 +224,9 @@ class App:
         # [mail]: checked at startup, so release refuses an unsafe relay before serving. See vector2.mail.
         mail = read_mail(self._config)
         # `/metrics` and the inbound mail route, when their sections are on. See vector2.web.routes.
-        publisher = next((cls for cls in self._graph.units if InboundMail in (getattr(cls, "publishes", None) or ())),
+        # A method named `publishes` is not a declaration, as in vector2.events.bus.
+        publisher = next((cls for cls in self._graph.units
+                          if isinstance(published := getattr(cls, "publishes", ()), tuple) and InboundMail in published),
                          None)
         self._served = [*self._served, *extra_routes(
             self.web, mail, stats=self._runtime_stats, events=self._graph.events,

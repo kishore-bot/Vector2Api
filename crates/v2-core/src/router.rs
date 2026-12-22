@@ -1,7 +1,7 @@
 //! Path matching. Fixed paths use one hash lookup. Paths with `{name}` parts
 //! use a segment tree where a fixed segment wins over a parameter.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use http::{HeaderValue, Method};
 
@@ -52,6 +52,9 @@ struct Node {
 #[derive(Default)]
 pub(crate) struct Router {
     exact: HashMap<Box<str>, Methods>,
+    /// Fixed folders that hold a `{name:*}` route, such as `/dav` for
+    /// `/dav/{path:*}`. Only these take a trailing `/` on their own path.
+    folders: HashSet<Box<str>>,
     tree: Node,
 }
 
@@ -69,6 +72,9 @@ impl Router {
         let catch_all = segments.last().is_some_and(|last| is_catch_all(last));
         if catch_all {
             segments.pop();
+            if !segments.is_empty() && !segments.iter().any(|segment| segment.starts_with('{')) {
+                self.folders.insert(format!("/{}", segments.join("/")).into());
+            }
         }
         let mut node = &mut self.tree;
         for segment in segments {
@@ -90,9 +96,11 @@ impl Router {
         if let Some(methods) = self.exact.get(path) {
             return Some((methods, Vec::new()));
         }
-        // One trailing `/` is allowed here too: `/dav/` is the route `/dav`.
-        // Only a miss pays for this lookup.
+        // A folder with a `{name:*}` route takes one trailing `/`: `/dav/` is
+        // the route `/dav`, as file clients expect. Other routes keep `/x/` as
+        // a different path. Only a miss pays for these lookups.
         if let Some(trimmed) = path.strip_suffix('/').filter(|rest| !rest.is_empty())
+            && self.folders.contains(trimmed)
             && let Some(methods) = self.exact.get(trimmed)
         {
             return Some((methods, Vec::new()));
@@ -191,6 +199,9 @@ mod tests {
         assert_eq!(methods.find(&Method::GET), Some(1));
         assert!(router.find("/dav//").is_none());
         assert!(router.find("/").is_none());
+        // A route without a `{name:*}` folder keeps `/x/` as another path.
+        let router = router(&["/orders"]);
+        assert!(router.find("/orders/").is_none());
     }
 
     #[test]
