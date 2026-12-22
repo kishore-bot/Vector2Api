@@ -78,11 +78,14 @@ class HttpClientSettings:
 
 @dataclasses.dataclass(frozen=True)
 class MetricsSettings:
-    """`/metrics`. Off by default. Served only to the networks in `allow`
-    unless `public` is set, which release refuses."""
+    """`/metrics`. Off by default. When on, it needs `token`: a scraper sends it as
+    `Authorization: Bearer <token>`. `allow` lists the networks that may read it, but
+    the engine does not pass the client address to Python yet, so `allow` is not
+    enforced on the route (see `vector2.web.metrics.allowed`)."""
 
     enabled: bool = False
     path: Annotated[str, MaxLen(128)] = "/metrics"
+    token: Secret | None = None
     allow: Annotated[list[str], MaxLen(32)] = dataclasses.field(
         default_factory=lambda: ["127.0.0.1/32", "::1/128"])
     public: bool = False
@@ -127,6 +130,8 @@ def read_web(config) -> WebSettings:
             raise StartupError(f"vector.toml [metrics].allow has {net!r}. Use CIDR, such as 10.0.0.0/8") from error
     if not metrics.path.startswith("/") or metrics.path.endswith("/") and metrics.path != "/":
         raise StartupError("vector.toml [metrics].path must start with / and must not end with /")
+    if metrics.enabled and (metrics.token is None or len(metrics.token.reveal()) < 32):
+        raise StartupError("vector.toml [metrics] is on, so it needs token, at least 32 characters. Store it with `vector secrets set metrics.token`")
     if refused("web.metrics_public", flavor) and metrics.public:
         raise StartupError("vector.toml [metrics]: release refuses a public /metrics. Keep allow to private networks")
 

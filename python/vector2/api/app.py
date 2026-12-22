@@ -18,6 +18,8 @@ from vector2.config.flags import use as flags_use
 from vector2.config.settings import FILE, Config, Source
 from vector2.mail.settings import read_mail
 from vector2.files.routes import file_units
+from vector2.events.mail import InboundMail
+from vector2.web.routes import extra_routes
 from vector2.web.settings import read_web
 from vector2.web.wiring import wire
 from vector2.core.errors import StartupError, VectorError
@@ -202,6 +204,8 @@ class App:
         self._tokens = dict(tokens or {})
         self._limits = self._config.change(limits)
         self._job_settings = None
+        # The server of the last `serve`, read by `/metrics` for the runtime counters.
+        self._live: Server | None = None
         if self._graph.jobs:
             from vector2.jobs.runner import JobSettings
 
@@ -217,7 +221,13 @@ class App:
         classes = {cls.__name__: cls for cls in self._graph.units}
         self._served = wire(self._compiled, self.web, classes=classes, sections=self._config.sections)
         # [mail]: checked at startup, so release refuses an unsafe relay before serving. See vector2.mail.
-        read_mail(self._config)
+        mail = read_mail(self._config)
+        # `/metrics` and the inbound mail route, when their sections are on. See vector2.web.routes.
+        publisher = next((cls for cls in self._graph.units if InboundMail in (getattr(cls, "publishes", None) or ())),
+                         None)
+        self._served = [*self._served, *extra_routes(
+            self.web, mail, stats=self._runtime_stats, events=self._graph.events,
+            publisher=publisher, served=self._served)]
         self._config.refuse_unused()
         closed = next((o for o in self._compiled if not o.public), None)
         if closed and not self._tokens and self._config.auth is None:
@@ -225,6 +235,10 @@ class App:
                 f"{closed.name} needs a known caller, but the app has no tokens. "
                 "Configure [auth], pass tokens in dev or set public=True on it."
             )
+
+    def _runtime_stats(self) -> dict[str, int]:
+        """The runtime counters of the last server, for `/metrics`. Empty before the first `serve`."""
+        return dataclasses.asdict(self._live.stats()) if self._live is not None else {}
 
     def serve(
         self,
@@ -302,6 +316,7 @@ class App:
             server = Server(native, host, port, stopped, pulse, pulse_database, cache_stats=cache_stats,
                             cached_methods=self._graph.cached_methods if pulse is not None else None,
                             webtransport_port=webtransport_port)
+            self._live = server
             runtime.callback(server._release)
             fd = native.fileno()
             reading = False

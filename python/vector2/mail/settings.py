@@ -45,6 +45,8 @@ class MailSettings:
     inbound_secret: Secret | None = None
     inbound_tolerance: Annotated[int, Range(1, 3600)] = 300
     inbound_max_bytes: Annotated[int, Range(1024, 256 * 1024)] = 128 * 1024
+    # The POST route for the gateway. Served only when inbound_secret is set.
+    inbound_path: str = "/mail/inbound"
 
 
 def check(found: MailSettings, flavor: str) -> None:
@@ -70,6 +72,8 @@ def check(found: MailSettings, flavor: str) -> None:
         raise StartupError("vector.toml [mail]: release refuses verify_certificates = false")
     if found.max_attachment_bytes > found.max_message_bytes:
         raise StartupError("vector.toml [mail]: max_attachment_bytes cannot be more than max_message_bytes")
+    if not found.inbound_path.startswith("/") or found.inbound_path.endswith("/") or found.inbound_path == "/":
+        raise StartupError("vector.toml [mail].inbound_path must start with / and must not end with /")
     if found.inbound_secret is not None and len(found.inbound_secret.reveal().encode()) < MIN_SECRET_BYTES:
         raise StartupError(f"vector.toml [mail]: inbound_secret needs at least {MIN_SECRET_BYTES} bytes")
 
