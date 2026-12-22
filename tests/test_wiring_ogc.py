@@ -1,9 +1,11 @@
-"""The OGC unit plans its typed routes. Items and item stay unwired (GeoJSON needs a free-form dict)."""
+"""The OGC unit plans its routes, and each one is a query that answers a Reply."""
+
+import inspect
 
 from vector2.core.graph import Graph
 from vector2.core.plan import compile_units
-from vector2.ogc import Exposure, ogc_unit
-from vector2.ogc.api import CollectionInfo, Collections, Conformance, Landing, Link
+from vector2.core.reply import Reply
+from vector2.ogc import Exposure, OgcSettings, ogc_unit
 
 
 def plan(*units):
@@ -18,12 +20,15 @@ def test_ogc_routes_plan_with_their_paths():
         "/ogc/conformance",
         "/ogc/collections",
         "/ogc/collections/{collection}",
+        "/ogc/collections/{collection}/items",
+        "/ogc/collections/{collection}/items/{feature_id}",
     }
 
 
-def test_ogc_responses_are_typed_dataclasses():
-    link = Link(href="/ogc", rel="self", type="application/json")
-    assert Landing(title="t", description="d", links=[link]).links == [link]
-    assert Conformance(conformsTo=["x"]).conformsTo == ["x"]
-    info = CollectionInfo(id="parks", title="Parks", itemType="feature")
-    assert Collections(collections=[info]).collections == [info]
+def test_every_ogc_route_returns_a_reply_and_is_opt_in():
+    unit_cls = ogc_unit([Exposure("parks", table="parks", geometry="shape", title="Parks")])
+    for name in ("landing", "conformance", "collections", "collection", "items", "item"):
+        method = getattr(unit_cls, name)
+        assert inspect.signature(method).return_annotation is Reply, name
+        assert "ogc" in inspect.signature(method).parameters, name
+    assert OgcSettings().enabled is False

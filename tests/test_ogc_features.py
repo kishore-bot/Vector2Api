@@ -33,6 +33,8 @@ class RecordingDb:
         tenant_at = next(i for i, s in enumerate(statement.strings[:-1]) if s.endswith('"tenant_id" = '))
         tenant = statement.values[tenant_at]
         found = [row for row in self.rows if row["tenant_id"] == tenant]
+        if "count(*)" in text:
+            return [{"n": len(found)}]
         if " AND \"id\" = " in text:
             feature = statement.values[-1]
             return [row for row in found if row["id"] == feature]
@@ -120,7 +122,8 @@ async def test_next_link_when_more_rows_exist():
 async def test_limit_abuse_is_capped_in_the_query():
     db = RecordingDb(ROWS)
     await service().items(db, "blue", "parks", limit=10**9)
-    assert db.statements[-1].values[-2] == 1001  # 1000 plus one to detect a next page
+    items_statement = db.statements[-2]  # the count query comes after it
+    assert items_statement.values[-2] == 1001  # 1000 plus one to detect a next page
 
 
 # bbox and crs
@@ -157,7 +160,7 @@ def test_crs_only_default_and_4326():
 async def test_items_pass_bbox_into_the_query():
     db = RecordingDb(ROWS)
     await service().items(db, "blue", "parks", bbox=bbox_of("13,52,14,53"))
-    statement = db.statements[-1]
+    statement = db.statements[-2]  # the items query; the count query comes after it
     assert "&&" in "".join(statement.strings)
     assert 13.0 in statement.values and 53.0 in statement.values
 
@@ -191,19 +194,26 @@ def test_duplicate_collections_are_refused():
 def test_landing_conformance_and_collections_shapes():
     assert service().landing()["links"][0]["href"] == "/ogc"
     assert service().conformance()["conformsTo"] == [
-        "http://www.opengis.net/spec/ogcapi-features-1/1.0/conf/core"
+        "http://www.opengis.net/spec/ogcapi-features-1/1.0/conf/core",
+        "http://www.opengis.net/spec/ogcapi-features-1/1.0/conf/geojson",
     ]
     listed = service().collections()["collections"]
     assert [c["id"] for c in listed] == ["parks"]
-    assert "geojson" not in str(service().conformance()).lower()
 
 
-def test_unit_builds_with_typed_routes_and_leaves_items_out():
+def test_unit_plans_every_ogc_route():
     from vector2.core.graph import Graph
     from vector2.core.plan import compile_units
 
     paths = {op.path for op in compile_units(Graph([ogc_unit(EXPOSURES)], ()))}
-    assert paths == {"/ogc", "/ogc/conformance", "/ogc/collections", "/ogc/collections/{collection}"}
+    assert paths == {
+        "/ogc",
+        "/ogc/conformance",
+        "/ogc/collections",
+        "/ogc/collections/{collection}",
+        "/ogc/collections/{collection}/items",
+        "/ogc/collections/{collection}/items/{feature_id}",
+    }
 
 
 # Real PostgreSQL with PostGIS
