@@ -19,10 +19,10 @@ PODMAN=${PODMAN:-podman}
 STATE=${VECTOR2_TEST_SERVERS_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/vector2-test-servers}
 
 # Pinned images.
-IMG_MINIO=docker.io/minio/minio:RELEASE.2025-04-22T22-12-26Z
-IMG_MC=docker.io/minio/mc:RELEASE.2025-04-16T18-13-26Z
+IMG_S3=docker.io/rustfs/rustfs:1.0.7
 IMG_GCS=docker.io/fsouza/fake-gcs-server:1.52.2
 IMG_AZURITE=mcr.microsoft.com/azure-storage/azurite:3.34.0
+IMG_PYTHON=docker.io/library/python:3.15-slim-bookworm
 IMG_REDIS=docker.io/library/redis:7.4-alpine
 IMG_KAFKA=docker.io/apache/kafka:3.9.0
 IMG_RABBIT=docker.io/library/rabbitmq:3.13-alpine
@@ -71,15 +71,24 @@ wait_log() { # wait_log NAME TEXT SECONDS
 up_storage() {
     local user key gcs_bucket=vector-test s3_bucket=vector-test
     user=vector$(secret | cut -c1-8); key=$(secret)
-    run vector2-test-minio "$IMG_MINIO" -p 127.0.0.1:9000:9000 -p 127.0.0.1:9001:9001 \
-        -e MINIO_ROOT_USER="$user" -e MINIO_ROOT_PASSWORD="$key" -- server /data --console-address :9001
+    # S3 endpoint: RustFS (S3-compatible). MinIO's images are no longer published on Docker Hub.
+    run vector2-test-s3 "$IMG_S3" -p 127.0.0.1:9000:9000 \
+        -e RUSTFS_ACCESS_KEY="$user" -e RUSTFS_SECRET_KEY="$key" \
+        -e RUSTFS_VOLUMES=/data -e RUSTFS_ADDRESS=0.0.0.0:9000 -e RUSTFS_CONSOLE_ENABLE=false
     wait_port 127.0.0.1 9000 60
-    # Create the bucket with the MinIO client (host network, reaches 127.0.0.1:9000).
-    $PODMAN run --rm --net=host --entrypoint sh "$IMG_MC" -c \
-        "mc alias set t http://127.0.0.1:9000 '$user' '$key' >/dev/null && mc mb --ignore-existing t/$s3_bucket >/dev/null" \
-        || die "could not create the MinIO bucket"
+    # Create the bucket with boto3 in a throwaway Python container (host network).
+    $PODMAN run --rm --net=host -e AK="$user" -e SK="$key" -e BUCKET="$s3_bucket" "$IMG_PYTHON" sh -c \
+        'pip install -q boto3 >/dev/null 2>&1 && python -c "
+import os, boto3
+c = boto3.client("s3", endpoint_url="http://127.0.0.1:9000", aws_access_key_id=os.environ["AK"],
+                 aws_secret_access_key=os.environ["SK"], region_name="us-east-1")
+try:
+    c.create_bucket(Bucket=os.environ["BUCKET"])
+except c.exceptions.BucketAlreadyOwnedByYou:
+    pass
+print("bucket ready")
+"' >/dev/null || die "could not create the S3 bucket"
 
-    local gcs_secret; gcs_secret=$(secret)
     run vector2-test-gcs "$IMG_GCS" -p 127.0.0.1:4443:4443 -- -scheme http -port 4443 -public-host 127.0.0.1:4443
     wait_port 127.0.0.1 4443 60
     curl -fsS -H 'Content-Type: application/json' -d "{\"name\":\"$gcs_bucket\"}" \
@@ -191,7 +200,7 @@ up_ftp() {
 
 group_containers() {
     case $1 in
-        storage) echo "vector2-test-minio vector2-test-gcs vector2-test-azurite" ;;
+        storage) echo "vector2-test-s3 vector2-test-gcs vector2-test-azurite" ;;
         brokers) echo "vector2-test-redis vector2-test-kafka vector2-test-rabbit vector2-test-nats vector2-test-mosquitto" ;;
         databases) echo "vector2-test-mysql vector2-test-mongo" ;;
         geo) echo "vector2-test-postgis" ;;
