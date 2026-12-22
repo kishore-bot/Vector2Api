@@ -66,6 +66,8 @@ pub struct Call {
     pub trace: Option<Arc<Trace>>,
     /// Parent for spans in the operation.
     pub endpoint: Option<u16>,
+    /// The request parts, only for a route that set `request`.
+    pub request: Option<Box<RawRequest>>,
 }
 
 /// A request that the client may send again with the same key.
@@ -76,6 +78,17 @@ pub struct Keyed {
     /// Method, path and query string. Together with the body this is what
     /// must be the same when the key comes again.
     pub request: Box<str>,
+}
+
+/// The request as a route with `request` set receives it. `App::run` fills in
+/// the body, which it has.
+#[derive(Debug)]
+pub struct RawRequest {
+    pub method: Method,
+    pub path: Box<str>,
+    pub query: Box<str>,
+    pub headers: HeaderMap,
+    pub body: Bytes,
 }
 
 /// The header of an idempotency key.
@@ -217,6 +230,8 @@ pub struct Route {
     essential: bool,
     keyed: bool,
     streams: bool,
+    request: bool,
+    raw_query: bool,
     operation: Operation,
 }
 
@@ -245,6 +260,8 @@ impl Route {
             essential: false,
             keyed: false,
             streams: false,
+            request: false,
+            raw_query: false,
             operation: Box::new(operation),
         }
     }
@@ -305,6 +322,21 @@ impl Route {
     /// Negotiates the event-stream representation for a streaming route.
     pub fn streams(mut self, streams: bool) -> Self {
         self.streams = streams;
+        self
+    }
+
+    /// Passes the request parts (method, path, query, headers, body) to the
+    /// operation. It copies the headers on each call, so only routes that need
+    /// them set it.
+    pub fn request(mut self, request: bool) -> Self {
+        self.request = request;
+        self
+    }
+
+    /// The query string is not checked against the schema. The handler reads
+    /// it from `RawRequest::query`. Used by raw routes only.
+    pub fn raw_query(mut self, raw_query: bool) -> Self {
+        self.raw_query = raw_query;
         self
     }
 
@@ -455,6 +487,9 @@ impl Service for App {
                 Err(problems) => return Reply::Now(invalid(&problems)),
             }
         }
+        if let Some(raw) = call.request.as_deref_mut() {
+            raw.body = body.clone();
+        }
         (route.operation)(call, body)
     }
 }
@@ -470,8 +505,17 @@ impl App {
             .router
             .find(head.path)
             .ok_or_else(|| Response::from(Error::NotFound))?;
+        // HEAD is answered by the GET route. Transports drop the body, so only a
+        // miss on HEAD pays for the second lookup.
         let index = methods
             .find(head.method)
+            .or_else(|| {
+                if *head.method == Method::HEAD {
+                    methods.find(&Method::GET)
+                } else {
+                    None
+                }
+            })
             .ok_or_else(|| Response::from(Error::WrongMethod).header(ALLOW, methods.allow()))?;
         let route = &self.routes[index];
         if let Some(trace) = trace {
@@ -544,10 +588,14 @@ impl App {
                 None => Value::Text(part),
             })
             .collect();
-        let args = route.query.parse(head.query).unwrap_or_else(|found| {
-            problems.extend(found);
+        let args = if route.raw_query {
             Vec::new()
-        });
+        } else {
+            route.query.parse(head.query).unwrap_or_else(|found| {
+                problems.extend(found);
+                Vec::new()
+            })
+        };
         let key = if route.keyed {
             idempotency_key(head).unwrap_or_else(|problem| {
                 problems.push(problem);
@@ -577,8 +625,42 @@ impl App {
             key,
             trace: trace.cloned(),
             endpoint: None,
+            request: route.request.then(|| {
+                Box::new(RawRequest {
+                    method: head.method.clone(),
+                    path: head.path.into(),
+                    query: head.query.into(),
+                    headers: head.headers.clone(),
+                    body: Bytes::new(),
+                })
+            }),
         })
     }
+}
+
+/// Headers the engine sets itself. A handler may not set them.
+const ENGINE_HEADERS: [&str; 8] = [
+    "connection",
+    "keep-alive",
+    "proxy-connection",
+    "transfer-encoding",
+    "upgrade",
+    "te",
+    "trailer",
+    "content-length",
+];
+
+/// Checks a header that a handler sets on a response. The name must be a token,
+/// the value must have no control characters or line breaks, and connection
+/// fields are refused (RFC 9114, section 4.2).
+pub fn response_header(name: &str, value: &str) -> Result<(HeaderName, HeaderValue), &'static str> {
+    let name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| "is not a valid header name")?;
+    if ENGINE_HEADERS.contains(&name.as_str()) {
+        return Err("is set by the engine and cannot be set by a handler");
+    }
+    let value =
+        HeaderValue::from_str(value).map_err(|_| "has a control character or a line break")?;
+    Ok((name, value))
 }
 
 fn idempotency_key(head: &Head<'_>) -> Result<Option<Keyed>, Problem> {
@@ -665,4 +747,104 @@ fn is_json(headers: &HeaderMap) -> bool {
         .split(|b| *b == b';')
         .next()
         .is_some_and(|name| name.trim_ascii().eq_ignore_ascii_case(b"application/json"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+
+    fn ok_route(method: Method, path: &str) -> Route {
+        Route::new(method, path, |_, _| {
+            Reply::Now(Response::empty(StatusCode::OK))
+        })
+    }
+
+    fn head<'a>(method: &'a Method, path: &'a str, headers: &'a HeaderMap) -> Head<'a> {
+        Head {
+            method,
+            path,
+            query: "",
+            headers,
+        }
+    }
+
+    #[test]
+    fn head_is_answered_by_the_get_route_only_on_a_miss() {
+        let app = App::new(vec![ok_route(Method::GET, "/items/{id}")]).unwrap();
+        let headers = HeaderMap::new();
+        assert!(app.admit(&head(&Method::HEAD, "/items/7", &headers)).is_ok());
+        assert!(app.admit(&head(&Method::GET, "/items/7", &headers)).is_ok());
+        let refused = app
+            .admit(&head(&Method::PUT, "/items/7", &headers))
+            .unwrap_err();
+        assert_eq!(refused.status, StatusCode::METHOD_NOT_ALLOWED);
+    }
+
+    #[test]
+    fn head_without_a_get_route_is_refused() {
+        let app = App::new(vec![ok_route(Method::POST, "/items")]).unwrap();
+        let headers = HeaderMap::new();
+        let refused = app
+            .admit(&head(&Method::HEAD, "/items", &headers))
+            .unwrap_err();
+        assert_eq!(refused.status, StatusCode::METHOD_NOT_ALLOWED);
+    }
+
+    #[test]
+    fn extension_methods_are_routed() {
+        let propfind = Method::from_bytes(b"PROPFIND").unwrap();
+        let app = App::new(vec![ok_route(propfind.clone(), "/dav")]).unwrap();
+        let headers = HeaderMap::new();
+        assert!(app.admit(&head(&propfind, "/dav", &headers)).is_ok());
+        assert!(app.admit(&head(&Method::GET, "/dav", &headers)).is_err());
+    }
+
+    #[test]
+    fn request_parts_are_kept_only_for_routes_that_ask() {
+        let mut headers = HeaderMap::new();
+        headers.insert("origin", HeaderValue::from_static("https://a.example"));
+        let plain = App::new(vec![ok_route(Method::POST, "/a")]).unwrap();
+        let call = plain.admit(&head(&Method::POST, "/a", &headers)).unwrap();
+        assert!(call.request.is_none());
+        let asking = App::new(vec![ok_route(Method::POST, "/a").request(true)]).unwrap();
+        let call = asking.admit(&head(&Method::POST, "/a", &headers)).unwrap();
+        let raw = call.request.as_deref().unwrap();
+        assert_eq!(raw.path.as_ref(), "/a");
+        assert_eq!(
+            raw.headers.get("origin").unwrap().to_str().unwrap(),
+            "https://a.example"
+        );
+    }
+
+    #[test]
+    fn run_fills_in_the_request_body() {
+        let seen: Arc<Mutex<Option<Bytes>>> = Arc::default();
+        let sink = seen.clone();
+        let route = Route::new(Method::POST, "/a", move |call, _| {
+            *sink.lock().unwrap() = call.request.map(|raw| raw.body);
+            Reply::Now(Response::empty(StatusCode::OK))
+        })
+        .request(true);
+        let app = App::new(vec![route]).unwrap();
+        let headers = HeaderMap::new();
+        let call = app.admit(&head(&Method::POST, "/a", &headers)).unwrap();
+        let _ = app.run(call, Bytes::from_static(b"hello"));
+        assert_eq!(seen.lock().unwrap().as_deref(), Some(&b"hello"[..]));
+    }
+
+    #[test]
+    fn response_headers_are_checked() {
+        assert!(response_header("Set-Cookie", "a=b; Path=/").is_ok());
+        assert_eq!(
+            response_header("content-length", "3").unwrap_err(),
+            "is set by the engine and cannot be set by a handler"
+        );
+        assert!(response_header("connection", "close").is_err());
+        assert!(response_header("Transfer-Encoding", "chunked").is_err());
+        assert!(response_header("x-a", "one\r\ntwo").is_err());
+        assert!(response_header("bad name", "x").is_err());
+        assert!(response_header(":status", "200").is_err());
+    }
 }

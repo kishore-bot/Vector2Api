@@ -22,7 +22,7 @@ use v2_core::error::error_response;
 use v2_core::pulse::SpanKind;
 use v2_core::{
     App, Authenticator, Caller, Data, Error, Gate, Identity, MAX_PERMISSIONS, Param, QuerySchema,
-    Response, Route, StaticTokens, TenantLimits, Tenants, Value, valid_permission,
+    RawRequest, Response, Route, StaticTokens, TenantLimits, Tenants, Value, valid_permission,
 };
 use v2_transport::{
     GraphqlPlan, GrpcMethodSpec, GrpcPlan, Http3, Limits, Listen, Running, Seat, Sessions, Stats,
@@ -36,6 +36,7 @@ use crate::oidc::Oidc;
 use crate::page::{self, PageSpec};
 use crate::pipe::Sink;
 use crate::pulse::{Pulse, Trace};
+use crate::reply;
 use crate::schema::{Builder, compile};
 
 /// Requests started per turn of the asyncio loop.
@@ -47,6 +48,8 @@ enum Source {
     Path(usize, Argument),
     Query(usize, Argument),
     Body(Builder),
+    /// The request parts, as `reply::request_parts` builds them.
+    Request,
 }
 
 /// A path or query parameter on its way to Python.
@@ -74,6 +77,8 @@ struct Handler {
     streams: bool,
     /// Gets one `Again`, which makes the arguments as often as it is called.
     fresh: bool,
+    /// The class of a `Reply`. Set only for operations that may return one.
+    reply_type: Option<Py<PyAny>>,
 }
 
 /// `vector2.core.plan.Parameter`.
@@ -154,6 +159,12 @@ struct OperationSpec<'py> {
     fresh: bool,
     /// The route reads an `Idempotency-Key`.
     keyed: bool,
+    /// The route gets the request parts as its first argument.
+    request: bool,
+    /// A `@raw` route: its body is bytes, and the handler gets a `Request`.
+    raw: bool,
+    /// The class of a `Reply`, for an operation that may return one.
+    reply_type: Option<Py<PyAny>>,
 }
 
 struct FixedAuth {
@@ -387,10 +398,14 @@ impl Server {
                     Route::new(method, &spec.path, run)
                 }
             };
-            let mut route = route
+            let route = route
                 .path_params(path_params)
-                .query(QuerySchema::new(query_params))
-                .json_body(body_type)
+                .query(QuerySchema::new(query_params));
+            // A raw route reads its body as bytes, so it has no JSON body type.
+            let route = if spec.raw { route } else { route.json_body(body_type) };
+            let mut route = route
+                .request(spec.request)
+                .raw_query(spec.raw)
                 .essential(spec.essential)
                 .keyed(spec.keyed)
                 .streams(spec.streams)
@@ -417,6 +432,7 @@ impl Server {
                         "path" => path_args[at].take().map(|arg| Source::Path(at, arg)),
                         "query" => query_args[at].take().map(|arg| Source::Query(at, arg)),
                         "body" => body.take().map(Source::Body),
+                        "request" => Some(Source::Request),
                         _ => None,
                     };
                     source.ok_or_else(|| {
@@ -431,6 +447,7 @@ impl Server {
                 is_async: spec.is_async,
                 streams: spec.streams,
                 fresh: spec.fresh,
+                reply_type: spec.reply_type,
             });
         }
         let app = App::new(routes).map_err(|e| PyValueError::new_err(e.to_string()))?;
@@ -750,6 +767,7 @@ impl Server {
             args: job.args,
             data: job.data,
             sink: output.clone_sink(py),
+            request: job.request,
             key: job.key,
         };
         let started = this.with_trace(py, trace.as_ref(), || {
@@ -839,6 +857,10 @@ impl Server {
                 Source::Body(builder) => match &job.data {
                     Some(data) => builder.data(py, data),
                     None => Err(PyRuntimeError::new_err("this route has no body")),
+                },
+                Source::Request => match &job.request {
+                    Some(raw) => reply::request_parts(py, raw),
+                    None => Err(PyRuntimeError::new_err("this route has no request")),
                 },
             })
             .chain(
@@ -930,12 +952,21 @@ impl Server {
     ) -> PyResult<()> {
         let result = {
             let _span = trace.map(|trace| trace.step(SpanKind::Serialization));
-            self.encoder.encode(value)
+            // Only an operation that may return a `Reply` checks for one.
+            let typed = match &handler.reply_type {
+                Some(class) => value.is_instance(class.bind(py))?,
+                None => false,
+            };
+            if typed {
+                reply::response(py, &self.encoder, value)
+            } else {
+                self.encoder.encode(value).map(Response::json)
+            }
         };
         match result {
-            Ok(body) => {
+            Ok(response) => {
                 // Fails when the client has left in the meantime.
-                let _ = reply.send(Answer::Full(Response::json(body)));
+                let _ = reply.send(Answer::Full(response));
                 Ok(())
             }
             Err(e) => self.fail(py, handler, e, reply),
@@ -1038,6 +1069,7 @@ struct Input {
     args: Vec<Value>,
     data: Option<Data>,
     sink: Option<Py<Sink>>,
+    request: Option<Box<RawRequest>>,
     /// The idempotency key and the digest of the request.
     key: Option<(Box<str>, Box<str>)>,
 }

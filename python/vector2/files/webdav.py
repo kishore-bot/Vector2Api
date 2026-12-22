@@ -2,9 +2,11 @@
 
     reply = await handle(storage, caller, DavRequest(...), quotas=quotas)
 
-The engine routes only GET and POST/PUT/PATCH/DELETE, so PROPFIND, MKCOL,
-MOVE, COPY and OPTIONS cannot be `@command` routes yet. A route that accepts
-those verbs calls `handle` and sends back the `Reply` (see the report).
+`@command` routes take only POST, PUT, PATCH and DELETE. A `@raw` route takes
+any method, including PROPFIND, MKCOL, MOVE, COPY and OPTIONS. It gets a
+`Request` (see vector2.core.unit.raw), calls `handle` and returns the `Reply`.
+The engine does not yet match a path with several segments, so a route takes
+the path from the query string or from one `{name}` segment.
 
 Supported: OPTIONS, PROPFIND (Depth 0 and 1), GET and HEAD (with one byte
 range, RFC 9110), PUT, DELETE, MKCOL (refused, see `_mkcol`), COPY and MOVE.

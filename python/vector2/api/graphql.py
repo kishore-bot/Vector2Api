@@ -7,6 +7,7 @@ from typing import Any
 
 from vector2.api.openapi import _answer, _handler
 from vector2.core.errors import StartupError
+from vector2.core.reply import answer_hint
 from vector2.core.types import Shape, hints
 
 
@@ -216,7 +217,8 @@ def _output_schema(app, operation) -> dict:
             "next_cursor": {"type": "string"},
         }}
     function = _handler(app, operation)
-    return _answer(hints(function, operation.name).get("return", Any), operation.name) if function else {}
+    hint = answer_hint(hints(function, operation.name).get("return", Any))
+    return _answer(hint, operation.name) if function else {}
 
 
 def _int64(value):

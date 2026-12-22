@@ -10,6 +10,7 @@ from typing import Any
 
 from vector2.core.contract import _event_context
 from vector2.core.errors import StartupError
+from vector2.core.reply import Reply, Request, as_reply
 from vector2.core.graph import CALLER, Graph, Node
 from vector2.data import batch
 from vector2.data.db import Db
@@ -73,13 +74,19 @@ class Operation:
     rules: tuple = ()
     mcp: bool = True
     middleware: tuple[str, ...] = ()
+    # A `@raw` route. Its call takes the request parts first, then the caller when it is not public.
+    raw: bool = False
+    # Rust passes the request parts as the first argument of `call`.
+    request: bool = False
+    # The `Reply` class, for an operation that may return one. None for the others.
+    reply_type: object = None
 
 
 def compile_units(graph: Graph) -> list[Operation]:
     operations = []
     taken: dict[tuple[str, str], str] = {}
     for cls in graph.units:
-        found = [(name, _operation, mark) for name, mark in _marked(cls)]
+        found = [(name, _raw_operation if mark.raw else _operation, mark) for name, mark in _marked(cls)]
         found += [(name, _page, select) for name, select in pages_of(cls)]
         for name, make, mark in found:
             operation = make(graph, cls, name, mark)
@@ -268,6 +275,62 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
         isolation=mark.isolation,
         rules=mark.rules,
         mcp=mark.mcp,
+        # A handler that returns a Reply sets its own status and headers.
+        reply_type=Reply if found.get("return") is Reply else None,
+    )
+
+
+def _raw_operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Operation:
+    """A `@raw` route: no parameters from the path, query or body. The handler gets a `Request`."""
+    function = inspect.getattr_static(cls, name)
+    where = f"{cls.__name__}.{name}"
+    if not inspect.isfunction(function):
+        raise StartupError(f"{where}: @raw must be the top decorator of a method")
+    if inspect.isgeneratorfunction(function) or inspect.isasyncgenfunction(function):
+        raise StartupError(f"{where}: a raw route returns one Reply. It cannot yield")
+    params = list(inspect.signature(function).parameters.values())[1:]
+    if len(params) != 1 or params[0].kind is not params[0].POSITIONAL_OR_KEYWORD:
+        raise StartupError(f"{where} takes one parameter, request: Request, and nothing else")
+    path = _join(getattr(cls, UNIT_PATH), mark.path, where)
+    if _uses_db([graph.units[cls]]):
+        # A raw route runs outside the database's tenant and transaction wrappers.
+        raise StartupError(f"{where}: a raw route cannot use the database yet. Use @query or @command")
+    bound = getattr(graph.values[graph.units[cls]], name)
+    is_async = inspect.iscoroutinefunction(function)
+    sources = [("request", 0)] if mark.public else [("request", 0), ("caller", 0)]
+
+    def build(parts: tuple, args: tuple) -> Request:
+        caller = next((arg for arg in args if type(arg) is Caller), None)
+        return Request.from_parts(parts, caller)
+
+    if is_async:
+        async def call(parts, *args):
+            return as_reply(await bound(build(parts, args)))
+    else:
+        def call(parts, *args):
+            return as_reply(bound(build(parts, args)))
+
+    limit = vars(cls).get(UNIT_LIMIT)
+    return Operation(
+        name=where,
+        method=mark.method,
+        path=path,
+        public=mark.public,
+        allow=mark.allow,
+        call=call,
+        is_async=is_async,
+        streams=False,
+        essential=mark.essential,
+        gate=None if limit is None else (list(graph.units).index(cls), limit),
+        path_params=[],
+        query_params=[],
+        body=None,
+        sources=sources,
+        needs={},
+        mcp=False,
+        raw=True,
+        request=True,
+        reply_type=Reply,
     )
 
 

@@ -15,6 +15,7 @@ mod page;
 mod pipe;
 mod profile;
 mod pulse;
+mod reply;
 mod schema;
 mod server;
 mod sqlguard;

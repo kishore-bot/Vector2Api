@@ -68,6 +68,8 @@ class OperationMark:
     rules: tuple = ()
     # False keeps the operation out of the MCP tools.
     mcp: bool = True
+    # A raw route: any method, the body as bytes, and the handler gets a Request.
+    raw: bool = False
 
 
 class _Injected:
@@ -84,6 +86,8 @@ CONTRACT_MARK = "__vector_contract__"
 PROVIDER_SCOPE = "__vector_scope__"
 OPERATION_MARK = "__vector_operation__"
 COMMAND_METHODS = ("POST", "PUT", "PATCH", "DELETE")
+# Methods that a raw route may use. A raw route is the only way to serve the others.
+RAW_METHODS = ("GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE", "PROPFIND", "MKCOL", "COPY", "MOVE")
 
 
 def kebab(name: str) -> str:
@@ -244,6 +248,22 @@ def command(
         raise ValueError(f"isolation is one of {', '.join(ISOLATIONS)}, not {isolation!r}")
     extra = {"isolation": isolation, "idempotent": idempotent, "mcp": mcp}
     return _mark(fn, method, path, public, allow=allow, essential=essential, extra=extra)
+
+
+def raw[F: Callable](method: str, path: str | None = None, *, public: bool = False, allow: str | None = None,
+                     essential: bool = False) -> Callable[[F], F]:
+    """Marks a method as a raw route, served with any of `RAW_METHODS`.
+
+    The method takes one parameter, `request: Request`, and returns a `Reply`
+    (a plain value is sent as JSON). The body is bytes, not checked against a
+    type. Use it for protocols such as WebDAV, uploads and CORS preflights.
+    Raw routes are not in OpenAPI, GraphQL or MCP. Set `allow` to require a
+    permission, as for `command`.
+    """
+    if method not in RAW_METHODS:
+        raise ValueError(f"a raw route uses one of {', '.join(RAW_METHODS)}, not {method!r}")
+    return _mark(None, method, path, public, allow=allow, essential=essential,
+                 extra={"raw": True, "mcp": False})
 
 
 def contract[F: Callable](fn: F, /) -> F:
