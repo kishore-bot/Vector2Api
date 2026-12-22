@@ -430,7 +430,9 @@ result event for its outcome.
 
 The local store is `.vector/guard/state.json`. Keep `.vector/` out of
 version control. Guard requires an operator-owned Linux project directory
-without group or public write permissions. It refuses unsafe links and
+without group or public write permissions. On other systems `vector mcp`
+stops at startup with "vector mcp needs Linux"; on Windows, run it in WSL.
+It refuses unsafe links and
 insecure state permissions. Even read-only sessions need to write audit
 events. This bounded local history can be modified by the OS account that
 owns it. Dashboard display is future work.

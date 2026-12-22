@@ -559,6 +559,10 @@ def _agent(args: argparse.Namespace) -> int:
 
 
 def _mcp(args: argparse.Namespace) -> int:
+    # Guard checks every MCP write and run, and Guard runs only on Linux. Without this,
+    # the server would start and then fail each Guard tool call with an unclear error.
+    if sys.platform != "linux":
+        raise CliError("vector mcp needs Linux, because Guard runs only on Linux. Use WSL on Windows.")
     from vector2.cli.mcp import start
     policy = Policy(role=args.role, level=args.level, allow_tests=args.allow_tests,
                     allow_db_doctor=args.allow_db_doctor)
