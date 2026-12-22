@@ -1,0 +1,59 @@
+name: release-prod
+
+# Promotes dev to prod after every test passes.
+#
+# prod has no development history: each release is ONE commit whose files are
+# exactly the tested dev commit, on top of the previous release. Nothing is
+# published to PyPI and no tag is made here.
+
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One release at a time; a newer dev push waits instead of racing.
+concurrency:
+  group: release-prod
+  cancel-in-progress: false
+
+jobs:
+  test:
+    # Builds and tests the wheels on Linux and Windows (wheels.yml).
+    uses: ./.github/workflows/wheels.yml
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    secrets: inherit
+
+  promote:
+    needs: test
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - name: Add the tested dev files to prod as one release commit
+        env:
+          SOURCE: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin prod
+          tree=$(git rev-parse "${SOURCE}^{tree}")
+          if [ "$(git rev-parse 'origin/prod^{tree}')" = "$tree" ]; then
+            echo "::notice::prod already has these files; nothing to release."
+            exit 0
+          fi
+          export GIT_AUTHOR_NAME="github-actions[bot]" GIT_COMMITTER_NAME="github-actions[bot]"
+          export GIT_AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
+          export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+          commit=$(git commit-tree "$tree" -p origin/prod -m "Vector2API release from dev ${SOURCE::7}")
+          # Fast-forward only: a push that would rewrite prod fails.
+          git push origin "${commit}:refs/heads/prod"
+          echo "::notice::prod is now ${commit::7} (dev ${SOURCE::7})."
