@@ -22,8 +22,11 @@ from vector2.core.errors import Forbidden, Invalid, NotFound, StartupError
 from vector2.data import batch
 from vector2.runtime.scope import seconds
 from vector2.storage import paths
+from vector2.storage.azure import AzureBackend
+from vector2.storage.gcs import GCSBackend
 from vector2.storage.local import LocalBackend
 from vector2.storage.port import Backend, FileRef, Key, TooLarge
+from vector2.storage.s3 import S3Backend
 from vector2.storage.settings import StorageSettings
 
 # How many files one `list_files` call returns at most.
@@ -107,9 +110,10 @@ class Storage:
 
     def signed_url(self, ref: FileRef, expires: str | float = "10m") -> str:
         """A link to the file that stops working after `expires`, such as
-        "10m". It is signed with `storage.signing_key`, and checked in constant
-        time by `open_link`. The link holds the tenant folder, so it cannot be
-        moved to another tenant."""
+        "10m". Local disk signs it with `storage.signing_key`, and `open_link`
+        checks it in constant time. S3, GCS and Azure sign it with their own keys
+        when they can. The link names one object under the tenant folder, so it
+        cannot reach another tenant."""
         folder, path = self._folder(), paths.clean_path(ref.path)
         try:
             ttl = seconds(expires)
@@ -117,6 +121,11 @@ class Storage:
             raise Invalid(str(e)) from None
         if not 0 < ttl <= self._settings.max_link_seconds:
             raise Invalid(f"expires must be above 0 and at most {self._settings.max_link_seconds} seconds")
+        # A cloud provider signs its own link when it can. It names only this one
+        # object, which sits under the tenant folder, so it cannot reach another tenant.
+        native = self._backend.native_link((folder, *path.split("/")), int(ttl))
+        if native is not None:
+            return native
         expiry = int(self._clock() + ttl)
         return paths.make_link(self._signing_key(), self._settings.link_prefix, folder, path, expiry)
 
@@ -141,11 +150,22 @@ class Storage:
         return size
 
 
-def open_storage(settings: StorageSettings, folder: Path) -> Storage:
-    """The storage of `[storage]`. Local files live in `folder / settings.path`."""
-    if settings.provider != "local":
-        raise StartupError(f"storage provider {settings.provider!r} is not available yet")
-    return Storage(LocalBackend(folder / settings.path), settings)
+def open_storage(settings: StorageSettings, folder: Path, *, flavor: str = "release") -> Storage:
+    """The storage of `[storage]`. Local files live in `folder / settings.path`.
+    A cloud endpoint over plain http is refused in every flavor but dev. The
+    flavor is strict by default, so a caller that forgets it gets the safe rule."""
+    if settings.provider == "local":
+        return Storage(LocalBackend(folder / settings.path), settings)
+    if settings.endpoint is not None and settings.endpoint.startswith("http://") and flavor != "dev":
+        raise StartupError(
+            f"[storage] endpoint {settings.endpoint} is plain http, which the {flavor} flavor refuses. "
+            "Use an https address"
+        )
+    if settings.provider == "s3":
+        return Storage(S3Backend(settings), settings)
+    if settings.provider == "gcs":
+        return Storage(GCSBackend(settings), settings)
+    return Storage(AzureBackend(settings), settings)
 
 
 def _path_of(key: Key) -> str:

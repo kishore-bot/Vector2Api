@@ -212,7 +212,10 @@ class Graph:
     def _storage(self, need: str) -> Node:
         """The `[storage]` provider of vector.toml. It holds no open resources."""
         settings = self._read("storage", StorageSettings, need)
-        return Node("Storage", "object", Storage, "app", open_storage(settings, self._config.folder))
+        return Node(
+            "Storage", "object", Storage, "app",
+            open_storage(settings, self._config.folder, flavor=self._config.flavor),
+        )
 
     def _database(self, need: str) -> Node:
         settings, folder = self._config.database, self._config.folder

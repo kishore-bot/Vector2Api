@@ -15,6 +15,10 @@ vector = "vector2.cli.main:main"
 [project.optional-dependencies]
 grpc = ["protobuf==7.37.1"]
 graphql = ["graphql-core==3.3.2"]
+# Storage providers. Optional: imported only when [storage] names the provider.
+s3 = ["boto3==1.45.6"]
+gcs = ["google-cloud-storage==3.18.2"]
+azure = ["azure-storage-blob==12.31.1", "azure-identity==1.27.1"]
 agents = [
     "httpx==0.29.0",
     "langchain==1.7.1",
