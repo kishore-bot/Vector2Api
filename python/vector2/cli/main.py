@@ -117,6 +117,14 @@ def main(argv: list[str] | None = None) -> int:
     diff_parser.add_argument("second", choices=FLAVORS)
     for each in (show_parser, diff_parser):
         each.add_argument("--app", default="app.py", help="file or module with the app")
+    explain_config = config_commands.add_parser("explain", help="Where the value of one setting comes from")
+    explain_config.add_argument("key", help="section.field, for example shop.currency")
+    explain_config.add_argument("--flavor", choices=FLAVORS, default="dev")
+    explain_config.add_argument("--app", default="app.py", help="file or module with the app")
+    check_config = config_commands.add_parser("check", help="Run the rules of each flavor, without starting the app")
+    check_config.add_argument("--flavor", choices=FLAVORS, help="only this flavor (default: all)")
+    check_config.add_argument("--json", action="store_true", help="print the findings as JSON")
+    check_config.add_argument("--app", default="app.py", help="file or module with the app")
     secrets_parser = subparsers.add_parser("secrets", help="Encrypted secrets for each flavor")
     actions = secrets_parser.add_subparsers(dest="action", required=True)
     for action, text in (
@@ -125,6 +133,8 @@ def main(argv: list[str] | None = None) -> int:
         ("list", "Show the names"),
         ("remove", "Remove a secret"),
         ("rekey", "Make a new key and encrypt everything again"),
+        ("rotate", "Make a new key. The old key still opens values until retire"),
+        ("retire", "Remove the old keys, once every value has the new key"),
     ):
         action_parser = actions.add_parser(action, help=text)
         if action in ("set", "remove"):
@@ -227,6 +237,10 @@ def _run(args: argparse.Namespace) -> int:
     os.environ[FLAVOR_VARIABLE] = args.flavor
     app = load_app(args.target)
     config = app._config
+    from vector2.config.rules import enforce
+
+    for warning in enforce(config):  # raises when a rule of this flavor is refused
+        print(warning, file=sys.stderr)
     server = config.server
     if server.cert and server.key:
         cert, key = config.folder / server.cert, config.folder / server.key
@@ -246,6 +260,15 @@ def _run(args: argparse.Namespace) -> int:
 
 def _config(args: argparse.Namespace) -> int:
     config = load_app(args.app)._config
+    if args.action == "explain":
+        from vector2.config.explain import explain
+
+        print("\n".join(explain(config, args.key, args.flavor)))
+        return 0
+    if args.action == "check":
+        from vector2.cli.config_check import run_check
+
+        return run_check(config, args.flavor, args.json)
     if args.action == "show":
         for name, value, source in config.for_flavor(args.flavor).rows():
             print(f"{name} = {value}  ({source})")
@@ -282,6 +305,13 @@ def _secrets(args: argparse.Namespace) -> int:
             print(f"removed {args.name} for {args.flavor}")
         case "rekey":
             print(f"made   {vault.rekey()}. Copy it to every server of {args.flavor}")
+        case "rotate":
+            key, count = vault.rotate()
+            print(f"made   {key} and sealed {count} secret(s) again for {args.flavor}")
+            print(f"kept   {vault.retired_path()} to read values until `vector secrets retire`")
+            print(f"Copy {key} to every server of {args.flavor}, then run: vector secrets retire --flavor {args.flavor}")
+        case "retire":
+            print(f"removed {vault.retire()} old key(s) for {args.flavor}")
     return 0
 
 
