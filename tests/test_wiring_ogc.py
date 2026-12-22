@@ -6,7 +6,7 @@ from ogc_fake_db import FakeOgcDb
 from vector2.core.graph import Graph
 from vector2.core.plan import compile_units
 from vector2.core.reply import Reply
-from vector2.ogc import Exposure, OgcSettings, ogc_unit
+from vector2.ogc import Exposure, ogc_unit
 
 
 def plan(*units):
@@ -31,5 +31,4 @@ def test_every_ogc_route_returns_a_reply_and_is_opt_in():
     for name in ("landing", "conformance", "collections", "collection", "items", "item"):
         method = getattr(unit_cls, name)
         assert inspect.signature(method).return_annotation is Reply, name
-        assert "ogc" in inspect.signature(method).parameters, name
-    assert OgcSettings().enabled is False
+    assert inspect.signature(ogc_unit).parameters["enabled"].default is False

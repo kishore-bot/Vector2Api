@@ -1,19 +1,24 @@
 """HTTP routes for OGC API Features. An app builds the unit with its own exposures.
 
-    OgcFeatures = ogc_unit([Exposure("parks", table="parks", geometry="shape", title="Parks")])
+    OgcFeatures = ogc_unit([Exposure("parks", table="parks", geometry="shape", title="Parks")],
+                           enabled=True)
     app = App(OgcFeatures)
 
-Routes (all need the `ogc:read` permission and `enabled = true` in the `[ogc]`
-section of vector.toml; without it every route answers 404):
+Routes (all need the `ogc:read` permission):
 
 - `/ogc`, `/ogc/conformance`, `/ogc/collections`, `/ogc/collections/{collection}`
 - `/ogc/collections/{collection}/items`: `bbox`, `limit`, `offset`, `crs`, `f`
 - `/ogc/collections/{collection}/items/{feature_id}`: `crs`, `f`
 
+Opt-in: `enabled` is False by default, and then every route answers 404. The app
+decides it. A `[ogc]` section of vector.toml is not read: a settings class injected
+into a handler's parameters is not in the graph's value table when the routes are
+compiled, so the flag is a Python argument for now.
+
 Each answer is a `Reply` with its own Content-Type. Features are
 `application/geo+json` unless `f=json` asks for `application/json`. The other
-pages are `application/json`. The `f` query parameter is the OGC way to pick
-the format; the Accept header is not read yet.
+pages are `application/json`. The `f` query parameter picks the format; the
+Accept header is not read yet.
 
 The tenant comes from the verified caller only, never from the URL or query.
 """
@@ -26,16 +31,15 @@ from vector2.core.unit import Caller, Inject, query, unit
 from vector2.data.db import Db
 from vector2.ogc.params import bbox_of, crs_of
 from vector2.ogc.service import OgcService
-from vector2.ogc.settings import OgcSettings
 
 READ = "ogc:read"
 MEDIA_JSON = "application/json"
 MEDIA_GEO = "application/geo+json"
 
 
-def _on(ogc: OgcSettings) -> None:
-    if not ogc.enabled:
-        raise NotFound("OGC API Features is off. Set enabled = true in the [ogc] section of vector.toml")
+def _on(enabled: bool) -> None:
+    if not enabled:
+        raise NotFound("OGC API Features is off for this app")
 
 
 def _media(f: str | None, default: str) -> str:
@@ -59,41 +63,42 @@ def _answer(value: dict, media: str) -> Reply:
     return Reply(200, (("content-type", media),), body)
 
 
-def ogc_unit(exposures, *, path: str = "/ogc") -> type:
-    """Build the OGC unit class for the given exposures."""
+def ogc_unit(exposures, *, path: str = "/ogc", enabled: bool = False) -> type:
+    """Build the OGC unit class. Its routes answer 404 unless `enabled` is True."""
     service = OgcService(exposures)
+    on = bool(enabled)
 
     @unit(path=path)
     class OgcFeatures:
         @query(path="/", allow=READ)
-        def landing(self, ogc: Inject[OgcSettings], f: str | None = None) -> Reply:
-            _on(ogc)
+        def landing(self, f: str | None = None) -> Reply:
+            _on(on)
             _json_only(f)
             return _answer(service.landing(), MEDIA_JSON)
 
         @query(path="/conformance", allow=READ)
-        def conformance(self, ogc: Inject[OgcSettings], f: str | None = None) -> Reply:
-            _on(ogc)
+        def conformance(self, f: str | None = None) -> Reply:
+            _on(on)
             _json_only(f)
             return _answer(service.conformance(), MEDIA_JSON)
 
         @query(path="/collections", allow=READ)
-        def collections(self, ogc: Inject[OgcSettings], f: str | None = None) -> Reply:
-            _on(ogc)
+        def collections(self, f: str | None = None) -> Reply:
+            _on(on)
             _json_only(f)
             return _answer(service.collections(), MEDIA_JSON)
 
         @query(path="/collections/{collection}", allow=READ)
-        def collection(self, collection: str, ogc: Inject[OgcSettings], f: str | None = None) -> Reply:
-            _on(ogc)
+        def collection(self, collection: str, f: str | None = None) -> Reply:
+            _on(on)
             _json_only(f)
             return _answer(service.collection(collection), MEDIA_JSON)
 
         @query(path="/collections/{collection}/items", allow=READ)
-        async def items(self, collection: str, caller: Caller, db: Inject[Db], ogc: Inject[OgcSettings],
+        async def items(self, collection: str, caller: Caller, db: Inject[Db],
                         bbox: str | None = None, limit: int = 10, offset: int = 0,
                         crs: str | None = None, f: str | None = None) -> Reply:
-            _on(ogc)
+            _on(on)
             crs_of(crs)
             media = _media(f, MEDIA_GEO)
             page = await service.items(db, caller.tenant, collection, bbox=bbox_of(bbox), limit=limit,
@@ -102,9 +107,8 @@ def ogc_unit(exposures, *, path: str = "/ogc") -> type:
 
         @query(path="/collections/{collection}/items/{feature_id}", allow=READ)
         async def item(self, collection: str, feature_id: str, caller: Caller, db: Inject[Db],
-                       ogc: Inject[OgcSettings],
                        crs: str | None = None, f: str | None = None) -> Reply:
-            _on(ogc)
+            _on(on)
             crs_of(crs)
             media = _media(f, MEDIA_GEO)
             feature = await service.item(db, caller.tenant, collection, feature_id, keep={"f": f})

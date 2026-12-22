@@ -42,18 +42,18 @@ async def _get(tls, port, path, token="blue"):
     return status, media, body
 
 
-def _app(config, rows=ROWS):
-    return App(ogc_unit(EXPOSURES), config=config, tokens=TOKENS, provide=[FakeOgcDb(rows)])
+def _app(enabled=True, rows=ROWS):
+    return App(ogc_unit(EXPOSURES, enabled=enabled), config={}, tokens=TOKENS, provide=[FakeOgcDb(rows)])
 
 
 async def test_ogc_is_off_by_default(tls):
-    async with asyncio.timeout(60), _app({}).serve(**tls.files) as server:
+    async with asyncio.timeout(60), _app(enabled=False).serve(**tls.files) as server:
         assert (await _get(tls, server.port, "/ogc"))[0] == 404
         assert (await _get(tls, server.port, "/ogc/collections/parks/items"))[0] == 404
 
 
 async def test_landing_conformance_and_collections(tls):
-    async with asyncio.timeout(60), _app({"ogc": {"enabled": True}}).serve(**tls.files) as server:
+    async with asyncio.timeout(60), _app().serve(**tls.files) as server:
         status, media, body = await _get(tls, server.port, "/ogc")
         assert (status, media) == (200, JSON)
         rels = {link["rel"]: link for link in _json(body)["links"]}
@@ -75,7 +75,7 @@ async def test_landing_conformance_and_collections(tls):
 
 
 async def test_items_are_geojson_and_follow_paging_links(tls):
-    async with asyncio.timeout(60), _app({"ogc": {"enabled": True}}).serve(**tls.files) as server:
+    async with asyncio.timeout(60), _app().serve(**tls.files) as server:
         status, media, body = await _get(tls, server.port, "/ogc/collections/parks/items")
         assert (status, media) == (200, GEO)
         page = _json(body)
@@ -98,7 +98,7 @@ async def test_items_are_geojson_and_follow_paging_links(tls):
 
 
 async def test_bbox_filters_and_the_next_link_keeps_it(tls):
-    async with asyncio.timeout(60), _app({"ogc": {"enabled": True}}).serve(**tls.files) as server:
+    async with asyncio.timeout(60), _app().serve(**tls.files) as server:
         path = "/ogc/collections/parks/items?bbox=9,19,11,21&limit=1"
         status, _, body = await _get(tls, server.port, path)
         assert status == 200
@@ -115,7 +115,7 @@ async def test_bbox_filters_and_the_next_link_keeps_it(tls):
 
 
 async def test_single_feature_and_tenant_isolation(tls):
-    async with asyncio.timeout(60), _app({"ogc": {"enabled": True}}).serve(**tls.files) as server:
+    async with asyncio.timeout(60), _app().serve(**tls.files) as server:
         status, media, body = await _get(tls, server.port, "/ogc/collections/parks/items/1")
         assert (status, media) == (200, GEO)
         feature = _json(body)
@@ -135,7 +135,7 @@ async def test_single_feature_and_tenant_isolation(tls):
 
 
 async def test_bad_input_and_auth(tls):
-    async with asyncio.timeout(60), _app({"ogc": {"enabled": True}}).serve(**tls.files) as server:
+    async with asyncio.timeout(60), _app().serve(**tls.files) as server:
         items = "/ogc/collections/parks/items"
         assert (await _get(tls, server.port, f"{items}?bbox=14,52,13,53"))[0] == 400
         assert (await _get(tls, server.port, f"{items}?bbox=1,2,3"))[0] == 400
