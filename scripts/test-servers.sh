@@ -19,18 +19,18 @@ PODMAN=${PODMAN:-podman}
 STATE=${VECTOR2_TEST_SERVERS_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/vector2-test-servers}
 
 # Pinned images.
-IMG_MINIO=minio/minio:RELEASE.2025-04-22T22-12-26Z
-IMG_MC=minio/mc:RELEASE.2025-04-16T18-13-26Z
-IMG_GCS=fsouza/fake-gcs-server:1.52.2
+IMG_MINIO=docker.io/minio/minio:RELEASE.2025-04-22T22-12-26Z
+IMG_MC=docker.io/minio/mc:RELEASE.2025-04-16T18-13-26Z
+IMG_GCS=docker.io/fsouza/fake-gcs-server:1.52.2
 IMG_AZURITE=mcr.microsoft.com/azure-storage/azurite:3.34.0
-IMG_REDIS=redis:7.4-alpine
-IMG_KAFKA=apache/kafka:3.9.0
-IMG_RABBIT=rabbitmq:3.13-alpine
-IMG_NATS=nats:2.10-alpine
-IMG_MOSQUITTO=eclipse-mosquitto:2.0.20
-IMG_MYSQL=mysql:8.4
-IMG_MONGO=mongo:7.0
-IMG_POSTGIS=postgis/postgis:17-3.5-alpine
+IMG_REDIS=docker.io/library/redis:7.4-alpine
+IMG_KAFKA=docker.io/apache/kafka:3.9.0
+IMG_RABBIT=docker.io/library/rabbitmq:3.13-alpine
+IMG_NATS=docker.io/library/nats:2.10-alpine
+IMG_MOSQUITTO=docker.io/eclipse-mosquitto:2.0.20
+IMG_MYSQL=docker.io/library/mysql:8.4
+IMG_MONGO=docker.io/library/mongo:7.0
+IMG_POSTGIS=docker.io/postgis/postgis:17-3.5-alpine
 
 # Azurite's published emulator account key (public, documented by Microsoft; not a secret).
 AZURITE_KEY='Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw=='
