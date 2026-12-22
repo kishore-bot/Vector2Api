@@ -74,6 +74,8 @@ ADDONS: dict[str, Addon] = {
     "otel": Addon("P55", True, modules=("vector2.observe.otel",)),
     "brokers": Addon("P63", True, modules=("vector2.background.brokers",), extra="brokers-redis",
                      requires=('"redis>=5"',)),
+    "payments": Addon("P69", True, modules=("vector2.payments",), extra="payments",
+                      requires=('"cryptography==51.0.1"',)),
 }
 
 

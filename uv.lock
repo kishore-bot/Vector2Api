@@ -1203,6 +1203,9 @@ mysql = [
 otel = [
     { name = "opentelemetry-proto" },
 ]
+payments = [
+    { name = "cryptography" },
+]
 s3 = [
     { name = "boto3" },
 ]
@@ -1220,6 +1223,7 @@ requires-dist = [
     { name = "azure-storage-blob", marker = "extra == 'azure'", specifier = "==12.31.1" },
     { name = "boto3", marker = "extra == 's3'", specifier = "==1.45.6" },
     { name = "certifi", marker = "extra == 'agents'", specifier = "==2026.11.20" },
+    { name = "cryptography", marker = "extra == 'payments'", specifier = "==51.0.1" },
     { name = "google-cloud-storage", marker = "extra == 'gcs'", specifier = "==3.18.2" },
     { name = "graphql-core", marker = "extra == 'graphql'", specifier = "==3.3.2" },
     { name = "httpx", marker = "extra == 'agents'", specifier = "==0.29.0" },
@@ -1233,7 +1237,7 @@ requires-dist = [
     { name = "redis", marker = "extra == 'brokers-redis'", specifier = ">=5" },
     { name = "typing-extensions", marker = "extra == 'agents'", specifier = "==4.16.0" },
 ]
-provides-extras = ["grpc", "graphql", "otel", "mysql", "mongodb", "brokers-redis", "s3", "gcs", "azure", "agents"]
+provides-extras = ["grpc", "graphql", "otel", "mysql", "mongodb", "brokers-redis", "payments", "s3", "gcs", "azure", "agents"]
 
 [package.metadata.requires-dev]
 dev = [

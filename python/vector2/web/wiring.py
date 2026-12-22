@@ -89,6 +89,11 @@ class _Without:
         return self._again.caller
 
 
+def _paid(op: Operation) -> bool:
+    """A `` operation needs the request, which only the wrapper below sets (payments add-on)."""
+    return bool(getattr(getattr(op.call, "__func__", op.call), "__vector_paid__", False))
+
+
 def wire(operations: list[Operation], web: Any, *, classes: dict[str, type], sections: Any) -> list[Operation]:
     """The operations to serve. Returns the same operations when no web setting applies."""
     cors = web.cors if web.cors.origins else None
@@ -100,12 +105,13 @@ def wire(operations: list[Operation], web: Any, *, classes: dict[str, type], sec
         info = version_of(cls)
         if info is not None and (info.deprecated is not None or info.sunset is not None):
             versions[name] = info
-    if cors is None and sessions is None and compression is None and not versions:
+    paid = any(_paid(op) for op in operations)
+    if cors is None and sessions is None and compression is None and not versions and not paid:
         return list(operations)
     served: list[Operation] = []
     for op in operations:
         info = versions.get(op.name.rsplit(".", 1)[0])
-        needs_headers = cors is not None or sessions is not None or info is not None
+        needs_headers = cors is not None or sessions is not None or info is not None or _paid(op)
         if op.page is not None or op.streams:
             if needs_headers:
                 kind = "a native page" if op.page is not None else "a stream"

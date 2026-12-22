@@ -18,6 +18,7 @@ Vector2API is a Python backend framework. You write units (classes) in Python. A
 | [⏱️ Background](background.md) | Jobs, schedules, sagas, outgoing webhooks, brokers |
 | [🤖 AI and MCP](ai-and-mcp.md) | MCP server, guard, agent memory, evals, sandbox, `vector agent` |
 | [🔌 Protocols](protocols.md) | A2A, AG-UI, JSON-RPC, AuthZEN, OpenTelemetry, CloudEvents, AsyncAPI, MQTT, OGC |
+| [💸 Payments](payments.md) | x402 paid calls (HTTP 402), AP2 mandates, the fake facilitator tests |
 | [🖥️ CLI](cli.md) | Every `vector` command and its flags |
 | [🧩 VS Code](vscode.md) | The editor extension and Vector Studio |
 | [🧪 Testing](testing.md) | `vector test`, `TestApp`, `expect`, `scenario` |

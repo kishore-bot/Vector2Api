@@ -1,0 +1,304 @@
+"""x402 over real HTTP/3 (curl as the client) with a fake facilitator on localhost.
+
+The fake facilitator is a local HTTP server, so no provider, key or money is involved.
+Its answers depend on the payment's signature: "0xBAD" is invalid, "0xSETTLEFAIL" does not settle,
+"0xSLOW" answers after the gate's timeout. Each test checks that the operation runs only after
+a valid verify, and never twice for one payment.
+"""
+
+import asyncio
+import base64
+import json
+import threading
+from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from decimal import Decimal
+
+import pytest
+
+from vector2 import App, query, unit
+from vector2.config.settings import Config
+from vector2.data import audit
+from vector2.data.db import open_db
+from vector2.payments import PaymentGate, PaymentReceipt, paid
+from vector2.payments import x402
+
+NET = "test-net"
+ASSET = "0x00000000000000000000000000000000000000aa"
+PAY_TO = "0x00000000000000000000000000000000000000bb"
+PAYER = "0x00000000000000000000000000000000000000cc"
+
+
+@dataclass
+class Fake:
+    calls: list = field(default_factory=list)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+
+def fake_facilitator():
+    state = Fake()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            action = self.path.rsplit("/", 1)[-1]
+            signature = body["paymentPayload"]["payload"]["signature"]
+            with state.lock:
+                state.calls.append((action, signature))
+            if action == "verify" and signature == "0xSLOW":
+                threading.Event().wait(2)
+            if action == "verify":
+                answer = {"isValid": signature != "0xBAD", "payer": PAYER}
+                if signature == "0xBAD":
+                    answer["invalidReason"] = "bad_signature"
+            else:
+                answer = {"success": signature != "0xSETTLEFAIL", "payer": PAYER, "network": NET,
+                          "transaction": "0xFAKETX", "errorReason": "insufficient_funds"}
+            data = json.dumps(answer).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return f"http://127.0.0.1:{server.server_address[1]}", state, server
+
+
+def payment(signature="0xGOOD", nonce="0x01", amount="10000", asset=ASSET, network=NET):
+    return {
+        "x402Version": 2,
+        "accepted": {"scheme": "exact", "network": network, "amount": amount, "asset": asset,
+                     "payTo": PAY_TO, "maxTimeoutSeconds": 60},
+        "payload": {"signature": signature, "authorization": {"nonce": nonce}},
+    }
+
+
+async def rows_of(db, sql):
+    return (await db._run(sql, []))[0]
+
+
+def header(value):
+    return x402.encode(value)
+
+
+async def call(tls, port, path, payload=None, *, extra=()):
+    options = ["-i", "-X", "GET"]
+    if payload is not None:
+        options += ["-H", f"PAYMENT-SIGNATURE: {header(payload)}"]
+    options += list(extra)
+    process = await tls.start(port, path, *options)
+    out, _ = await process.communicate()
+    head, _, body = out.partition(b"\r\n\r\n")
+    lines = head.decode("latin-1").split("\r\n")
+    status = int(lines[0].split()[1])
+    headers = {}
+    for line in lines[1:]:
+        name, _, value = line.partition(":")
+        if name:
+            headers[name.lower()] = value.strip()
+    return status, headers, body
+
+
+def run_app(tls, database, url, main, *, ap2_key=None, runs=None):
+    """Starts the app with one paid operation. `main(server, db, gate)` does the checks."""
+
+    async def run():
+        async with open_db(Config({"database": database}).database) as db:
+            await db.create_tables(PaymentReceipt, audit.AuditRow)
+            gate = PaymentGate(facilitator=url, network=NET, asset=ASSET, pay_to=PAY_TO,
+                               timeout=0.5, ap2_key=ap2_key)
+            gate.bind(db)
+
+            @unit(path="/paid")
+            class Paid:
+                @query(public=True)
+                @paid(gate, "0.01")
+                async def answer(self) -> dict:
+                    runs.append(1)
+                    return {"answer": 42}
+
+            app = App(Paid, tokens={})
+            async with asyncio.timeout(60), app.serve(**tls.files) as server:
+                await main(server, db, gate)
+
+    asyncio.run(run())
+
+
+def test_unpaid_call_gets_402_with_requirements_and_does_not_run(tls, database):
+    url, _, server = fake_facilitator()
+    runs = []
+
+    async def main(srv, db, gate):
+        status, headers, body = await call(tls, srv.port, "/paid/answer")
+        assert status == 402
+        required = json.loads(base64.b64decode(headers["payment-required"]))
+        terms = json.loads(body)["accepts"][0]
+        assert terms == {"scheme": "exact", "network": NET, "amount": "10000", "asset": ASSET,
+                         "payTo": PAY_TO, "maxTimeoutSeconds": 60}
+        assert required == terms
+        assert json.loads(body)["x402Version"] == 2
+        assert runs == []
+
+    try:
+        run_app(tls, database, url, main, runs=runs)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_valid_payment_is_verified_run_settled_and_audited(tls, database):
+    url, state, server = fake_facilitator()
+    runs = []
+
+    async def main(srv, db, gate):
+        status, headers, body = await call(tls, srv.port, "/paid/answer", payment())
+        assert status == 200
+        assert json.loads(body) == {"answer": 42}
+        receipt = json.loads(base64.b64decode(headers["payment-response"]))
+        assert receipt == {"success": True, "transaction": "0xFAKETX", "network": NET, "payer": PAYER}
+        assert runs == [1]
+        assert [action for action, _ in state.calls] == ["verify", "settle"]
+        rows = await rows_of(db, "SELECT action, detail FROM audit_rows ORDER BY seq")
+        assert rows[0]["action"] == "payment.served"
+        assert "0xGOOD" not in str(rows) and "0x01" not in rows[0]["detail"]
+
+    try:
+        run_app(tls, database, url, main, runs=runs)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_replayed_payment_is_refused_once_used(tls, database):
+    url, state, server = fake_facilitator()
+    runs = []
+
+    async def main(srv, db, gate):
+        assert (await call(tls, srv.port, "/paid/answer", payment(nonce="0x77")))[0] == 200
+        status, _, body = await call(tls, srv.port, "/paid/answer", payment(signature="0xOTHER", nonce="0x77"))
+        assert status == 402
+        assert json.loads(body)["error"] == "This payment was already used."
+        assert runs == [1]
+        assert [a for a, _ in state.calls].count("settle") == 1
+
+    try:
+        run_app(tls, database, url, main, runs=runs)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_invalid_payment_is_refused_before_the_operation_runs(tls, database):
+    url, state, server = fake_facilitator()
+    runs = []
+
+    async def main(srv, db, gate):
+        status, _, body = await call(tls, srv.port, "/paid/answer", payment(signature="0xBAD"))
+        assert status == 402
+        assert "bad_signature" in json.loads(body)["error"]
+        assert runs == []
+        assert [a for a, _ in state.calls] == ["verify"]
+
+    try:
+        run_app(tls, database, url, main, runs=runs)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_facilitator_timeout_fails_closed(tls, database):
+    url, state, server = fake_facilitator()
+    runs = []
+
+    async def main(srv, db, gate):
+        status, _, _ = await call(tls, srv.port, "/paid/answer", payment(signature="0xSLOW"))
+        assert status == 503
+        assert runs == []
+
+    try:
+        run_app(tls, database, url, main, runs=runs)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_settle_failure_withholds_the_result_and_is_recorded(tls, database):
+    url, state, server = fake_facilitator()
+    runs = []
+
+    async def main(srv, db, gate):
+        status, headers, body = await call(tls, srv.port, "/paid/answer", payment(signature="0xSETTLEFAIL"))
+        assert status == 402
+        assert b'"answer":42' not in body
+        assert "payment-response" not in headers
+        assert "insufficient_funds" in json.loads(body)["error"]
+        assert runs == [1]  # the operation ran; the owner decides on a refund
+        rows = await rows_of(db, "SELECT status FROM payment_receipts")
+        assert rows == [{"status": "settle_failed"}]
+        audit_rows = await rows_of(db, "SELECT action FROM audit_rows ORDER BY seq")
+        assert audit_rows[-1]["action"] == "payment.unsettled"
+        # The same payment is never served a second time.
+        assert (await call(tls, srv.port, "/paid/answer", payment(signature="0xSETTLEFAIL")))[0] == 402
+        assert runs == [1]
+
+    try:
+        run_app(tls, database, url, main, runs=runs)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize("change", [
+    {"amount": "9999"}, {"asset": "0x00000000000000000000000000000000000000ff"}, {"network": "other-net"},
+])
+def test_wrong_amount_asset_or_network_is_refused(tls, database, change):
+    url, state, server = fake_facilitator()
+    runs = []
+
+    async def main(srv, db, gate):
+        status, _, body = await call(tls, srv.port, "/paid/answer", payment(**change))
+        assert status == 402
+        assert json.loads(body)["error"] == "The payment is for other terms."
+        assert runs == []
+        assert state.calls == []
+
+    try:
+        run_app(tls, database, url, main, runs=runs)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_garbage_header_is_refused(tls, database):
+    url, state, server = fake_facilitator()
+    runs = []
+
+    async def main(srv, db, gate):
+        process = await tls.start(srv.port, "/paid/answer", "-i", "-H", "PAYMENT-SIGNATURE: !!not-base64")
+        out, _ = await process.communicate()
+        assert out.split(b" ")[1] == b"402"
+        assert runs == []
+
+    try:
+        run_app(tls, database, url, main, runs=runs)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_price_must_be_an_exact_decimal_string():
+    gate = PaymentGate(facilitator="http://127.0.0.1:9", network=NET, asset=ASSET, pay_to=PAY_TO)
+    assert gate.units("0.01") == 10000
+    assert gate.units("2") == 2_000_000
+    for bad in (0.01, "0.0000001", "-1", "abc", "NaN", "0"):
+        with pytest.raises((TypeError, ValueError)):
+            gate.units(bad)
+    with pytest.raises(ValueError):
+        PaymentGate(facilitator="file:///etc/passwd", network=NET, asset=ASSET, pay_to=PAY_TO)
+    assert Decimal(gate.units("0.5")) == Decimal(500000)
