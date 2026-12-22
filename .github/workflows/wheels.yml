@@ -57,6 +57,11 @@ jobs:
           args: --release --out dist ${{ startsWith(matrix.os, 'ubuntu') && '-i python3.15' || '' }}
           manylinux: ${{ startsWith(matrix.os, 'ubuntu') && '2_28' || '' }}
           maturin-version: "1.16.0"
+          # pg_query runs bindgen, which needs libclang inside the manylinux image.
+          before-script-linux: |
+            if command -v dnf >/dev/null; then dnf install -y clang-devel
+            elif command -v yum >/dev/null; then yum install -y clang-devel
+            else apt-get update && apt-get install -y libclang-dev; fi
 
       # Reads the secret and variable NAMES only. Values go through env and are never printed.
       - name: Signing configuration
@@ -200,6 +205,11 @@ jobs:
           args: --release --out dist ${{ startsWith(matrix.os, 'ubuntu') && '-i python3.15' || '' }}
           manylinux: ${{ startsWith(matrix.os, 'ubuntu') && '2_28' || '' }}
           maturin-version: "1.16.0"
+          # pg_query runs bindgen, which needs libclang inside the manylinux image.
+          before-script-linux: |
+            if command -v dnf >/dev/null; then dnf install -y clang-devel
+            elif command -v yum >/dev/null; then yum install -y clang-devel
+            else apt-get update && apt-get install -y libclang-dev; fi
 
       - name: Install the wheel and test tools in a clean venv
         shell: bash
@@ -219,7 +229,9 @@ jobs:
           cd "$RUNNER_TEMP"
           "$VECTOR_PY" -c "import vector2, vector2._native; print('ok', vector2.__file__)"
 
-      - name: Run the tests (stop at the first failure)
+      # Linux stops at the first failure. Windows runs everything, so one run lists every failure.
+      - name: Run the tests
         shell: bash
         run: |
-          "$VECTOR_PY" -m pytest -q -p no:cacheprovider -W error --tb=short -x tests/
+          stop=$([ "$RUNNER_OS" = Windows ] && echo "" || echo "-x")
+          "$VECTOR_PY" -m pytest -q -p no:cacheprovider -W error --tb=short -rfE $stop tests/

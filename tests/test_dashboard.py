@@ -1,13 +1,11 @@
 """The installed dashboard command, text snapshots and terminal cleanup."""
 
-import fcntl
 import json
 import os
-import pty
 import select
 import struct
 import subprocess
-import termios
+import sys
 import time
 
 import pytest
@@ -107,7 +105,12 @@ def test_worker_metrics_and_trace_tree_in_snapshots(project, monkeypatch):
     assert "HTTP/3 connections  4    Network tasks  16" in json.loads(model.frame())["runtime"]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a POSIX pseudo-terminal")
 def test_tui_navigation_restores_terminal(project):
+    import fcntl
+    import pty
+    import termios
+
     guard_store.audit(project, "pre", "unknown", "DENY", ["G001"])
     master, slave = pty.openpty()
     process = None
