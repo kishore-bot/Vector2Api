@@ -11,6 +11,7 @@ from vector2.config.settings import settings
 from vector2.core.caching import cached, invalidate
 from vector2.core.lifecycle import on_start, on_stop
 from vector2.core.middleware import Call, Outcome, after, before
+from vector2.core.reply import Reply, Request
 from vector2.core.rules import rules
 from vector2.data.db import Db
 from vector2.data.repo import Repo, repo
@@ -49,6 +50,7 @@ from vector2.core.unit import (
     contract,
     provider,
     query,
+    raw,
     stream,
     unit,
 )
@@ -87,6 +89,8 @@ __all__ = [
     "FileRef",
     "Pool",
     "Range",
+    "Reply",
+    "Request",
     "Repo",
     "Ref",
     "ScopeError",
@@ -126,6 +130,7 @@ __all__ = [
     "publish",
     "pulse",
     "query",
+    "raw",
     "rules",
     "scope",
     "seq",

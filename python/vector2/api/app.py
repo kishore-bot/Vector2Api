@@ -18,6 +18,7 @@ from vector2.config.flags import use as flags_use
 from vector2.config.settings import FILE, Config, Source
 from vector2.mail.settings import read_mail
 from vector2.web.settings import read_web
+from vector2.web.wiring import wire
 from vector2.core.errors import StartupError, VectorError
 from vector2.core.graph import Graph
 from vector2.core.lifecycle import running_hooks
@@ -192,7 +193,9 @@ class App:
         if tokens and (self._config.flavor != "dev" or self._config.auth is not None):
             raise StartupError("Remove fixed tokens. They require dev without [auth].")
         self._graph = Graph(units, provide, boundaries, self._config, relay=relay)
-        self._operations = apply_middleware(compile_units(self._graph), self._graph, middleware)
+        self._compiled = apply_middleware(compile_units(self._graph), self._graph, middleware)
+        # Documentation and MCP read `_operations`, which leaves out the raw routes.
+        self._operations = [operation for operation in self._compiled if not operation.raw]
         self._tokens = dict(tokens or {})
         self._limits = self._config.change(limits)
         self._job_settings = None
@@ -207,10 +210,13 @@ class App:
             flags_use(self.flags)
         # [cors], [session], [compression], [uploads], [http_client], [metrics]. See vector2.web.
         self.web = read_web(self._config)
+        # What the engine serves: the operations with the web settings applied. Only configured parts add anything.
+        classes = {cls.__name__: cls for cls in self._graph.units}
+        self._served = wire(self._compiled, self.web, classes=classes, sections=self._config.sections)
         # [mail]: checked at startup, so release refuses an unsafe relay before serving. See vector2.mail.
         read_mail(self._config)
         self._config.refuse_unused()
-        closed = next((o for o in self._operations if not o.public), None)
+        closed = next((o for o in self._compiled if not o.public), None)
         if closed and not self._tokens and self._config.auth is None:
             raise StartupError(
                 f"{closed.name} needs a known caller, but the app has no tokens. "
@@ -253,7 +259,7 @@ class App:
             database = self._pages_database()
             pulse_database = self._pulse_database(database) if pulse is not None else None
             native = _native.Server(
-                self._operations,
+                self._served,
                 list(self._tokens.items()),
                 self._limits,
                 public_error=VectorError,
