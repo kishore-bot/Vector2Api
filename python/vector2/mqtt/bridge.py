@@ -106,7 +106,7 @@ class MqttBridge:
             if not rows:
                 break
             for row in rows:
-                await self._handle(row.tenant, row.key, row.topic, row.payload, message=None)
+                await self._handle(row.tenant, row.key, row.topic, row.payload)
                 handled += 1
         return handled
 
@@ -118,15 +118,15 @@ class MqttBridge:
             await self._transport.ack(message)
             return
         tenant, _ = parsed
-        await self._store.save_inbound(tenant, message.key, message.topic, message.payload)
-        state = await self._store.inbound_state(tenant, message.key)
-        if state in ("done", "dead"):
-            await self._transport.ack(message)
-            return
-        await self._handle(tenant, message.key, message.topic, message.payload, message=message)
+        # Stored first, then acknowledged. A crash after this point leaves a pending row
+        # that replay() finishes, so the broker does not need to resend.
+        new = await self._store.save_inbound(tenant, message.key, message.topic, message.payload)
+        await self._transport.ack(message)
+        if new and not await self._handle(tenant, message.key, message.topic, message.payload):
+            await self.replay()
 
-    async def _handle(self, tenant: str, key: str, topic: str, payload: bytes,
-                      message: Inbound | None) -> None:
+    async def _handle(self, tenant: str, key: str, topic: str, payload: bytes) -> bool:
+        """Run the matching handlers. Returns False when the row stays pending for a retry."""
         rest = topic[len(topics.prefix(tenant)):]
         try:
             for topic_filter, handler in self._routes:
@@ -137,12 +137,9 @@ class MqttBridge:
             _LOG.warning("mqtt handler failed tenant=%s attempts=%d", tenant, attempts)
             if attempts >= MAX_ATTEMPTS:
                 await self._store.inbound_dead(tenant, key)
-                if message is not None:
-                    await self._transport.ack(message)
-            return  # not acknowledged: the broker redelivers the message
+            return False
         await self._store.inbound_done(tenant, key)
-        if message is not None:
-            await self._transport.ack(message)
+        return True
 
     def _require_tenant(self, tenant: str) -> None:
         if tenant not in self._tenants:

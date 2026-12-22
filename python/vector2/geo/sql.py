@@ -5,7 +5,7 @@ no caller text becomes SQL. A column is either a model column such as
 `Place.location`, or `column_ref("places", "location")` for a table that is
 not a model. Names are checked and quoted here.
 
-    await db.sql(within_distance(column_ref("places", "location"), Point(13.4, 52.5), 500))
+    await db.sql(within_distance(column_ref("places", "location"), Point(10.0, 20.0), 500))
 
 Spec versions: PostGIS 3 functions ST_DWithin, ST_Intersects, ST_MakeEnvelope and
 the `&&` bounding-box operator (names as documented by PostGIS, not re-fetched here).

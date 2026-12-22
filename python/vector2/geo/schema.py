@@ -58,7 +58,8 @@ def setup_statements(table: str, columns: Iterable[tuple[str, str, int]]) -> lis
 
 async def postgis_available(db) -> bool:
     """True if the PostGIS extension is installed or can be installed in this server."""
-    rows = await db.sql(
-        t"SELECT EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = {'postgis'}) AS present"
+    rows, _ = await db._run(
+        "SELECT EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = $1) AS present",
+        ["postgis"], internal=True,
     )
     return bool(rows and rows[0]["present"])

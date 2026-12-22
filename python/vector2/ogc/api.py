@@ -3,6 +3,10 @@
     OgcFeatures = ogc_unit([Exposure("parks", table="parks", geometry="shape", title="Parks")])
     app = App(units=[OgcFeatures])
 
+NOT WIRED YET: the framework accepts only typed JSON returns (`dict[str, ...]` with
+fixed value types), so a bare `-> dict` handler makes App startup fail. `ogc_unit` therefore
+raises StartupError until the response is a typed dataclass. Use `OgcService` directly until then.
+
 Routes (all need the `ogc:read` permission): `/ogc`, `/ogc/conformance`,
 `/ogc/collections`, `/ogc/collections/{collection}`,
 `/ogc/collections/{collection}/items` and `/ogc/collections/{collection}/items/{feature_id}`.
@@ -12,7 +16,7 @@ Content-Type header per response yet, so the `application/geo+json` media type
 and the GeoJSON conformance class are not advertised.
 """
 
-from vector2.core.errors import Invalid
+from vector2.core.errors import Invalid, StartupError
 from vector2.core.unit import Caller, query, unit
 from vector2.data.db import Db
 from vector2.ogc.params import bbox_of, crs_of
@@ -22,7 +26,11 @@ READ = "ogc:read"
 
 
 def ogc_unit(exposures, *, path: str = "/ogc") -> type:
-    """Build the OGC unit class for the given exposures. Nothing else is served."""
+    """Build the OGC unit class for the given exposures. Not usable until typed responses exist."""
+    raise StartupError(
+        "OGC routes are not wired: the framework cannot return a bare dict yet. "
+        "Serve OgcService from a typed response first"
+    )
     service = OgcService(exposures)
 
     @unit(path=path)

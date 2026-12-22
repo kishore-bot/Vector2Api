@@ -7,15 +7,15 @@ PostGIS and skips otherwise.
 
 import pytest
 
-from vector2.core.errors import Invalid, NotFound
+from vector2.core.errors import Invalid, NotFound, StartupError
 from vector2.geo.types import GeometryError
 from vector2.ogc import Exposure, OgcService, bbox_of, crs_of, limit_of, offset_of, ogc_unit
 from vector2.ogc.params import CRS84, EPSG_4326
 
 
 ROWS = [
-    {"id": 1, "tenant_id": "blue", "geometry": '{"type":"Point","coordinates":[13.4,52.5]}', "properties": {"name": "A"}},
-    {"id": 2, "tenant_id": "green", "geometry": '{"type":"Point","coordinates":[2.35,48.85]}', "properties": {"name": "B"}},
+    {"id": 1, "tenant_id": "blue", "geometry": '{"type":"Point","coordinates":[10.0,20.0]}', "properties": {"name": "A"}},
+    {"id": 2, "tenant_id": "green", "geometry": '{"type":"Point","coordinates":[30.0,-40.0]}', "properties": {"name": "B"}},
     {"id": 3, "tenant_id": "blue", "geometry": None, "properties": {"name": "C"}},
 ]
 
@@ -198,9 +198,9 @@ def test_landing_conformance_and_collections_shapes():
     assert "geojson" not in str(service().conformance()).lower()
 
 
-def test_unit_builds_for_the_given_exposures():
-    unit_class = ogc_unit(EXPOSURES)
-    assert isinstance(unit_class, type)
+def test_unit_is_refused_until_typed_responses_exist():
+    with pytest.raises(StartupError):
+        ogc_unit(EXPOSURES)
 
 
 # Real PostgreSQL with PostGIS
@@ -220,7 +220,7 @@ async def test_real_database_keeps_tenants_apart(database):
         await db._run(
             "CREATE TABLE parks (id bigint PRIMARY KEY, tenant_id text NOT NULL, "
             "name text NOT NULL, shape geometry(Point, 4326))", [])
-        for row_id, tenant, x, y in [(1, "blue", 13.4, 52.5), (2, "green", 2.35, 48.85)]:
+        for row_id, tenant, x, y in [(1, "blue", 10.0, 20.0), (2, "green", 30.0, -40.0)]:
             await db._run(
                 "INSERT INTO parks (id, tenant_id, name, shape) VALUES ($1, $2, 'p', ST_GeomFromEWKT($3))",
                 [row_id, tenant, f"SRID=4326;POINT({x} {y})"])

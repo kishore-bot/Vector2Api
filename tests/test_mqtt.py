@@ -13,7 +13,7 @@ import pytest
 
 from vector2.core.errors import Invalid, StartupError
 from vector2.mqtt import (
-    MemoryStore, MqttBridge, MqttMessage, MqttRelay, MqttSettings, check_transport,
+    MemoryStore, MqttBridge, MqttMessage, MqttRelay, MqttSettings, PostgresStore, check_transport,
     full_topic, matches, schema_statements, subscription, tenant_of,
 )
 from vector2.mqtt.transport import Inbound
@@ -181,6 +181,7 @@ async def test_inbound_is_routed_by_tenant_and_foreign_topics_are_dropped():
     broker.offer("vector/blue/sensors/t1", b"20")
     broker.offer("vector/green/sensors/t1", b"30")  # other tenant, not subscribed here
     broker.offer("other/blue/sensors/t1", b"40")     # outside the app prefix
+    await app.start()
     await app.run()
     assert seen == [("blue", "sensors/t1", b"20")]
     assert broker.unacked == {}
@@ -212,8 +213,8 @@ async def test_handler_failure_is_retried_and_then_dead_lettered():
 
     app = bridge(store, broker, routes=[("#", handler)])
     message = Inbound("vector/blue/x", b"a", "k")
-    for _ in range(25):
-        await app._receive(message)
+    await app._receive(message)
+    await app.replay()
     assert len(attempts) == 20  # MAX_ATTEMPTS
     assert await store.inbound_state("blue", "k") == "dead"
     assert "k" not in broker.unacked and broker.unacked == {}
@@ -221,8 +222,8 @@ async def test_handler_failure_is_retried_and_then_dead_lettered():
 
 # Durability across a worker restart
 
-async def restart_test(total, crash_at):
-    store, broker = MemoryStore(), FakeBroker()
+async def restart_test(store, total, crash_at):
+    broker = FakeBroker()
     handled = collections.Counter()
 
     async def record(tenant, rest, payload):
@@ -231,7 +232,6 @@ async def restart_test(total, crash_at):
     for index in range(total):
         broker.offer("vector/blue/load", f"m{index}".encode())
 
-    first = bridge(store, broker)
     seen = 0
 
     async def crashing(tenant, rest, payload):
@@ -241,7 +241,7 @@ async def restart_test(total, crash_at):
             raise Crash()
         await record(tenant, rest, payload)
 
-    first._routes = (("#", crashing),)
+    first = bridge(store, broker, routes=[("#", crashing)])
     with pytest.raises(Crash):
         await first.run()
 
@@ -252,7 +252,7 @@ async def restart_test(total, crash_at):
 
 
 async def test_restart_keeps_every_message_once():
-    handled, broker = await restart_test(total=300, crash_at=150)
+    handled, broker = await restart_test(MemoryStore(), total=300, crash_at=150)
     assert len(handled) == 300
     assert set(handled.values()) == {1}
     assert broker.unacked == {}
@@ -261,7 +261,7 @@ async def test_restart_keeps_every_message_once():
 @pytest.mark.skipif(os.environ.get("VECTOR_TEST_MQTT_LOAD") != "1",
                     reason="set VECTOR_TEST_MQTT_LOAD=1 to run the 10,000 message test")
 async def test_ten_thousand_messages_survive_a_worker_restart():
-    handled, broker = await restart_test(total=10_000, crash_at=5_000)
+    handled, broker = await restart_test(MemoryStore(), total=10_000, crash_at=5_000)
     assert len(handled) == 10_000
     assert set(handled.values()) == {1}
     assert broker.unacked == {}
@@ -277,3 +277,29 @@ def test_schema_has_both_tables_with_tenant_and_state():
     assert "UNIQUE (tenant_id, message_key)" in inbox
     assert "state IN ('pending', 'done', 'dead')" in inbox
     assert "octet_length(payload_b64) <= 349528" in inbox
+
+
+async def test_postgres_store_keeps_messages_across_restart(database):
+    from vector2.config.settings import Config
+    from vector2.data.db import open_db
+
+    async with open_db(Config({"database": database}).database) as db:
+        for statement in schema_statements():
+            await db._run(statement, [], internal=True)
+        handled, broker = await restart_test(PostgresStore(db), total=300, crash_at=150)
+        assert len(handled) == 300
+        assert set(handled.values()) == {1}
+
+
+@pytest.mark.skipif(os.environ.get("VECTOR_TEST_MQTT_LOAD") != "1",
+                    reason="set VECTOR_TEST_MQTT_LOAD=1 to run the 10,000 message test")
+async def test_ten_thousand_messages_survive_restart_in_postgres(database):
+    from vector2.config.settings import Config
+    from vector2.data.db import open_db
+
+    async with open_db(Config({"database": database}).database) as db:
+        for statement in schema_statements():
+            await db._run(statement, [], internal=True)
+        handled, broker = await restart_test(PostgresStore(db), total=10_000, crash_at=5_000)
+        assert len(handled) == 10_000
+        assert set(handled.values()) == {1}

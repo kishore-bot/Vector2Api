@@ -59,7 +59,7 @@ def _positions(points: tuple[tuple[float, float], ...]) -> str:
 
 @dataclass(frozen=True, slots=True)
 class Point:
-    """One position. `Point(13.4, 52.5)` is longitude 13.4 and latitude 52.5."""
+    """One position. `Point(10.0, 20.0)` is longitude 10 and latitude 20."""
 
     x: float
     y: float

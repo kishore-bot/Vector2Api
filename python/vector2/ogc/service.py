@@ -219,7 +219,7 @@ class OgcService:
     async def item(self, db, tenant: str, collection: str, feature_id: str) -> dict:
         exposure = self.exposure(collection)
         _require_tenant(tenant)
-        if not feature_id.isdigit() or int(feature_id) > MAX_FEATURE_ID:
+        if not (feature_id.isascii() and feature_id.isdigit()) or int(feature_id) > MAX_FEATURE_ID:
             raise NotFound("No such feature")
         parts = [*_select(exposure, tenant), f" AND {quoted(exposure.id_column)} = ", _Bound(int(feature_id))]
         with unscoped():
