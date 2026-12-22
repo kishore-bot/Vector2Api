@@ -22,7 +22,7 @@ mod vault;
 
 use pyo3::prelude::*;
 
-#[pymodule]
+#[pymodule(gil_used = false)]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(dashboard::draw_dashboard, m)?)?;
     m.add_function(wrap_pyfunction!(dashboard::run_dashboard, m)?)?;

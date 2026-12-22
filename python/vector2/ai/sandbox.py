@@ -131,12 +131,14 @@ async def run_python(code: str, *, timeout: float = 5.0, memory_mb: int = 256, c
                         _kill(process)
                 (out, out_cut), (err, err_cut) = out_task.result(), err_task.result()
                 truncated = out_cut or err_cut
-                await process.wait()
+                # communicate() reads the rest of the pipes and closes them. wait() would
+                # leave a cut-off pipe open, and the transport would leak.
+                await process.communicate()
         except TimeoutError:
             timed_out = True
             _kill(process)
             for task in (out_task, err_task):
                 task.cancel()
             out, err = b"", b""
-            await process.wait()
+            await process.communicate()
         return Outcome(process.returncode, out, err, timed_out, truncated, limits)
