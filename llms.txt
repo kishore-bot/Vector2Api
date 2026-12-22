@@ -19,6 +19,7 @@
 - [Background](docs/dev/background.md): `@job`, schedules, sagas with undo, outgoing webhooks, events and brokers
 - [AI and MCP](docs/dev/ai-and-mcp.md): `vector mcp`, Guard, proposed changes, AI gateway, memory, evals, sandbox
 - [Protocols](docs/dev/protocols.md): JSON-RPC, A2A, AG-UI, AuthZEN, OpenTelemetry, CloudEvents, AsyncAPI, MQTT, OGC
+- [Payments](docs/dev/payments.md): optional add-on, x402 paid calls with HTTP 402, AP2 payment mandates, facilitator settings
 - [CLI](docs/dev/cli.md): every `vector` command and its flags
 - [VS Code](docs/dev/vscode.md): the editor extension and Vector Studio
 - [Testing](docs/dev/testing.md): `vector test`, `TestApp`, `expect`, `scenario`
