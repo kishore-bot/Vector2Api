@@ -121,12 +121,12 @@ before implementation.
 
 | ID | Status | Build | Proof |
 | --- | --- | --- | --- |
-| P51 | ACTIVE | File sharing and transfers over HTTPS and WebDAV, with SFTP and SMB interoperability | Upload, list, download and resume with independent clients. Verify access, quotas and share boundaries *(planned)* |
-| P52 | ACTIVE | SMTP submission and relay integration, plus inbound mail through a configured gateway | Deliver through a test relay, receive through the gateway, verify TLS and authentication, and retry temporary failures *(planned)* |
-| P53 | ACTIVE | FTP and FTPS interoperability for existing file workflows | List, upload, download and resume with independent clients. Verify protected data connections, path confinement and explicit FTP opt-in *(planned)* |
-| P54 | ACTIVE | JSON-RPC 2.0 and bounded batch requests, A2A client and server, AG-UI over SSE and WebSocket, validated A2UI descriptions, OASF, UTCP and NLWeb | Independent A2A and AG-UI clients, protocol checks, remote allowlists and shared operation policy *(planned)* |
-| P55 | ACTIVE | AuthZEN policy decisions, OpenTelemetry OTLP export, CloudEvents envelopes and AsyncAPI export | Collector or official receiver proof, independent format validators and fail-closed decision checks *(planned)* |
-| P56 | ACTIVE | MQTT 5 over TLS, typed PostGIS support and tenant-scoped OGC API Features | 10,000 durable messages, worker recovery, tenant isolation and independent OGC client *(planned)* |
+| P51 | ACTIVE | File sharing and transfers over HTTPS and WebDAV, with SFTP and SMB interoperability | Upload, list, download and resume with independent clients. Verify access, quotas and share boundaries. [Record](records/P51.md): 67 passed, in-process only; no independent client yet |
+| P52 | ACTIVE | SMTP submission and relay integration, plus inbound mail through a configured gateway | Deliver through a test relay, receive through the gateway, verify TLS and authentication, and retry temporary failures. [Record](records/P52.md): 34 passed, fake SMTP only; no real relay yet |
+| P53 | ACTIVE | FTP and FTPS interoperability for existing file workflows | List, upload, download and resume with independent clients. Verify protected data connections, path confinement and explicit FTP opt-in. [Record](records/P53.md): 18 passed, 1 skipped; client-side checks only |
+| P54 | ACTIVE | JSON-RPC 2.0 and bounded batch requests, A2A client and server, AG-UI over SSE and WebSocket, validated A2UI descriptions, OASF, UTCP and NLWeb | Independent A2A and AG-UI clients, protocol checks, remote allowlists and shared operation policy. [Record](records/P54.md): 81 passed, in-process only; UTCP route not wired |
+| P55 | ACTIVE | AuthZEN policy decisions, OpenTelemetry OTLP export, CloudEvents envelopes and AsyncAPI export | Collector or official receiver proof, independent format validators and fail-closed decision checks. [Record](records/P55.md): 51 passed; no collector or validator run, no protobuf OTLP |
+| P56 | ACTIVE | MQTT 5 over TLS, typed PostGIS support and tenant-scoped OGC API Features | 10,000 durable messages, worker recovery, tenant isolation and independent OGC client. [Record](records/P56.md): 65 passed, 5 skipped (no broker, no PostGIS); OGC routes not wired |
 
 Later than P56. WebRTC audio, video and data channels, WebMCP, editor
 Agent Client Protocol, ANP and SLIM maturity review, UCP, Agentic
@@ -143,15 +143,15 @@ while the P47 gate runs; builds and tests run after it, one branch at a time.
 
 | ID | Status | Build | Proof |
 | --- | --- | --- | --- |
-| P57 | ACTIVE | Web basics: CORS, uploads, sessions, compression, outbound HTTP client, metrics endpoint, Docker image | Tests for each part, independent HTTP/3 client *(planned)* |
-| P58 | ACTIVE | Fundamentals: `@before`/`@after` middleware, `@on_start`/`@on_stop` hooks, named rule sets, `vector explain` for one operation, `mcp=False` | Order, error and cancel tests, explain output checks *(planned)* |
-| P59 | ACTIVE | `Repo[T]` generic repository and `Storage` with the local provider and tenant prefixes | Real PostgreSQL, tenant isolation, path confinement, signed URL checks *(planned)* |
-| P60 | ACTIVE | Config: release rules per flavor, key rotation, `vector config explain` and `vector config check` | Release refuses unsafe settings, rotation keeps old secrets readable *(planned)* |
-| P61 | ACTIVE | S3, GCS and Azure storage providers | Test servers such as MinIO and emulators *(planned)* |
-| P62 | ACTIVE | Project shapes and add-ons: `--shape`, `vector add`, `vector remove`, `vector split` | *(planned)* |
-| P63 | ACTIVE | Background work: flows (sagas), outgoing webhooks, locks, schedule policies, batch, brokers | *(planned)* |
-| P64 | ACTIVE | AI: agent memory, MCP improvements, `@agent`, evals, sandbox | *(planned)* |
-| P65 | ACTIVE | SQLite, MySQL and MongoDB | *(planned)* |
-| P66 | PENDING | Move measured hot paths to Rust | *(planned)* |
-| P67 | ACTIVE | Developer features: API versioning, accounts, flags, i18n, audit | *(planned)* |
-| P68 | ACTIVE | VS Code extension and Vector Studio | *(planned)* |
+| P57 | ACTIVE | Web basics: CORS, uploads, sessions, compression, outbound HTTP client, metrics endpoint, Docker image | Tests for each part, independent HTTP/3 client. [Record](records/P57.md): 202 passed; no independent HTTP/3 client, no Docker image built |
+| P58 | ACTIVE | Fundamentals: `@before`/`@after` middleware, `@on_start`/`@on_stop` hooks, named rule sets, `vector explain` for one operation, `mcp=False` | Order, error and cancel tests, explain output checks. [Record](records/P58.md): proof met, 41 passed; DONE waits for P48 |
+| P59 | ACTIVE | `Repo[T]` generic repository and `Storage` with the local provider and tenant prefixes | Real PostgreSQL, tenant isolation, path confinement, signed URL checks. [Record](records/P59.md): proof met, 41 passed; DONE waits for P48 |
+| P60 | ACTIVE | Config: release rules per flavor, key rotation, `vector config explain` and `vector config check` | Release refuses unsafe settings, rotation keeps old secrets readable. [Record](records/P60.md): proof met, 66 passed; DONE waits for P48 |
+| P61 | ACTIVE | S3, GCS and Azure storage providers | Test servers such as MinIO and emulators. [Record](records/P61.md): 26 passed, 6 skipped; no live provider ran |
+| P62 | ACTIVE | Project shapes and add-ons: `--shape`, `vector add`, `vector remove`, `vector split` | Proposed: a generated app of each shape builds and passes its tests; add then remove leaves no change; split keeps the unit contract. [Record](records/P62.md): 42 passed |
+| P63 | ACTIVE | Background work: flows (sagas), outgoing webhooks, locks, schedule policies, batch, brokers | Proposed: a saga rolls back on failure, webhooks retry and stay signed, one lock holder, each broker on a real server. [Record](records/P63.md): 69 passed, 4 skipped (no brokers) |
+| P64 | ACTIVE | AI: agent memory, MCP improvements, `@agent`, evals, sandbox | Proposed: memory is tenant-scoped on real PostgreSQL, a real model call through the gateway, the sandbox blocks network and files. [Record](records/P64.md): 63 passed; sandbox not isolated |
+| P65 | ACTIVE | SQLite, MySQL and MongoDB | Proposed: the same Repo tests pass on SQLite, MySQL and MongoDB servers. [Record](records/P65.md): 35 passed, 3 skipped (no MySQL, no MongoDB) |
+| P66 | PENDING | Move measured hot paths to Rust | Measured first: Python RSS floor is about 23 MB on CPython plus asyncio, above the P47 limit; the Db layer is about half the handler time. Needs owner decision |
+| P67 | ACTIVE | Developer features: API versioning, accounts, flags, i18n, audit | Proposed: version routing, accounts and flags on real PostgreSQL, i18n fallbacks, audit rows not lost under conflict. [Record](records/P67.md): 120 passed |
+| P68 | ACTIVE | VS Code extension and Vector Studio | Proposed: extension builds, 60 unit tests pass, Studio views load against a running app |
