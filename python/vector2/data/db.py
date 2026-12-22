@@ -624,7 +624,13 @@ class Db:
 
 @contextlib.asynccontextmanager
 async def open_db(settings: DatabaseSettings, folder: Path = Path()) -> AsyncIterator[Db]:
-    """Connects, and closes everything at the end."""
+    """Connects, and closes everything at the end. `kind` other than
+    PostgreSQL selects an adapter from `vector2.data.port`."""
+    if settings.kind != "postgres":
+        from vector2.data.port import open_port
+        async with open_port(settings, folder) as port:
+            yield port
+        return
     async with _connect(settings, folder) as db:
         if settings.replicas:
             from vector2.data.replica import routing

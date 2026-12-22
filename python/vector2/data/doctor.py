@@ -93,6 +93,10 @@ async def diagnose(app, folder, action, operation=None):
     settings = app._config.database
     if settings is None:
         raise CliError("configure [database] in vector.toml before checking the database")
+    if settings.kind != "postgres":
+        from vector2.data.port import report
+
+        return await report(settings, folder, action)
     async with open_db(settings, folder) as db, db.transaction(read_only=True):
         await db._run("SET LOCAL search_path = public", [])
         if action == "doctor":

@@ -15,6 +15,9 @@ vector = "vector2.cli.main:main"
 [project.optional-dependencies]
 grpc = ["protobuf==7.37.1"]
 graphql = ["graphql-core==3.3.2"]
+# Drivers for `[database] kind`. Versions are ranges: pin them after checking the release pages.
+mysql = ["PyMySQL>=1.1.1,<2"]
+mongodb = ["pymongo>=4.9,<5"]
 agents = [
     "httpx==0.29.0",
     "langchain==1.7.1",

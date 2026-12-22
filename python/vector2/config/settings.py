@@ -175,10 +175,14 @@ class AuthSettings:
 
 @dataclasses.dataclass(frozen=True)
 class DatabaseSettings:
-    """`[database]`: a PostgreSQL server. Times are in seconds."""
+    """`[database]`: a PostgreSQL server, or with `kind` another one (see
+    `vector2.data.port`). Times are in seconds. For sqlite, `name` is the file."""
 
+    # The name of the database. For sqlite, the file path (relative to vector.toml).
     name: str
-    user: str
+    # "postgres" (the default), "sqlite", "mysql" or "mongodb".
+    kind: Literal["postgres", "sqlite", "mysql", "mongodb"] = "postgres"
+    user: str = ""
     password: Secret | None = None
     # A name, an address, or the folder of a Unix socket.
     host: str = "127.0.0.1"
@@ -205,6 +209,10 @@ class DatabaseSettings:
     long_transaction: Annotated[float, Range(0, 3600)] = 1
 
     def __post_init__(self) -> None:
+        if self.kind != "postgres" and self.replicas:
+            raise ValueError(f"replicas are for PostgreSQL only. Remove replicas from kind = {self.kind!r}")
+        if self.kind != "sqlite" and not self.user:
+            raise ValueError(f'[database] with kind = "{self.kind}" needs user, such as user = "app"')
         if self.replicas:
             from vector2.data.replica import endpoints
             endpoints(self.replicas)
@@ -274,7 +282,10 @@ class Config:
             self.database = self.read("database", DatabaseSettings)
             if self.flavor == "dev" and "allow_admin_sql" not in self.sections["database"]:
                 self.database = dataclasses.replace(self.database, allow_admin_sql=True)
-            self._refuse_dev_database(self.database)
+            if self.database.kind == "mysql" and self.flavor == "release" and self.database.tls == "off":
+                raise StartupError('MySQL in the release flavor needs TLS. Remove tls = "off" from [database]')
+            if self.database.kind == "postgres":
+                self._refuse_dev_database(self.database)
 
     def _read(self, path: Path) -> dict[str, Any]:
         try:

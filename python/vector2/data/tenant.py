@@ -14,6 +14,11 @@ _tables: dict[str, str] = {}
 _access = contextvars.ContextVar("vector2_unscoped", default=None)
 
 
+def protected_tables() -> tuple[str, ...]:
+    """Names of the tables that have a tenant column. Used by the other database adapters."""
+    return tuple(_tables)
+
+
 def register(meta):
     """Remember protected table names even if a local model class is collected."""
     if len(_tables) >= 4096 and meta.table not in _tables:
