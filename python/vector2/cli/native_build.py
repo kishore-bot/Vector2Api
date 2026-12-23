@@ -116,11 +116,11 @@ def build_manifest(app: Any, target: str) -> dict:
     server = config.server
     missing: list[dict] = []
     warnings: list[str] = []
-    for name, on in (("http_tcp", server.http_tcp), ("grpc", server.grpc), ("graphql", server.graphql),
+    for name, on in (("grpc", server.grpc), ("graphql", server.graphql),
                      ("websocket_origins", server.websocket_origins is not None),
                      ("webtransport_port", server.webtransport_port is not None)):
         if on:
-            missing.append({"part": f"[server] {name}", "reason": "vector2-server serves HTTP/3 only"})
+            missing.append({"part": f"[server] {name}", "reason": "vector2-server serves plain HTTP only"})
     if graph.jobs:
         missing.append({"part": "jobs", "reason": f"{len(graph.jobs)} jobs, event listeners and relays run in Python"})
     hooks = [f"{cls.__name__}.{name}" for cls in graph.units for name, member in vars(cls).items()
@@ -138,7 +138,8 @@ def build_manifest(app: Any, target: str) -> dict:
     return {
         "app": str(target),
         "flavor": config.flavor,
-        "server": {"host": server.host, "port": server.port, "cert": server.cert, "key": server.key},
+        "server": {"host": server.host, "port": server.port, "cert": server.cert, "key": server.key,
+                   "http_tcp": server.http_tcp},
         "limits": {name: getattr(app._limits, name) for name in _LIMITS},
         "auth": _auth(app),
         "database": database,

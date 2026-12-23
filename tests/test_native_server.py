@@ -5,6 +5,7 @@ does."""
 import asyncio
 import base64
 import contextlib
+import dataclasses
 import hashlib
 import json
 import os
@@ -21,9 +22,10 @@ from test_auth import auth_material, provider, serve_provider  # noqa: F401 (fix
 from test_models import everything
 
 from vector2 import _native
+from vector2.api.certificate import dev_certificate
 from vector2.cli.load import load_app
 from vector2.cli.main import main
-from vector2.cli.native_build import FORMAT, MANIFEST, VERSION
+from vector2.cli.native_build import FORMAT, MANIFEST, VERSION, render
 from vector2.config.settings import Config
 from vector2.config.vault import Vault
 from vector2.data.db import open_db
@@ -138,8 +140,10 @@ async def fill(database, app_py: Path) -> None:
 
 @contextlib.asynccontextmanager
 async def native(binary, manifest, tls, *options):
+    """`vector2-server` on a free port. With `tls` None it gets no certificate."""
+    certificate = ("--cert", tls.cert, "--key", tls.key) if tls else ()
     process = await asyncio.create_subprocess_exec(
-        binary, str(manifest), "--port", "0", "--cert", tls.cert, "--key", tls.key, *options,
+        binary, str(manifest), "--port", "0", *certificate, *options,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
     )
     try:
@@ -155,20 +159,24 @@ async def native(binary, manifest, tls, *options):
 
 
 async def fetch(tls, port, path, token=None):
-    process = await asyncio.create_subprocess_exec(
-        *tls.curl(port, path, "-i", token=token), stdout=asyncio.subprocess.PIPE,
-    )
+    return (await answer(tls, port, path, token))[1:]
+
+
+async def answer(tls, port, path, token=None, version="--http3-only"):
+    """The protocol, such as HTTP/2, then the status, headers and body."""
+    command = [version if part == "--http3-only" else part for part in tls.curl(port, path, "-i", token=token)]
+    process = await asyncio.create_subprocess_exec(*command, stdout=asyncio.subprocess.PIPE)
     out, _ = await process.communicate()
     head, _, body = out.partition(b"\r\n\r\n")
     if not head:
-        return 0, {}, ""  # nothing listens there (yet)
+        return None, 0, {}, ""  # nothing listens there (yet)
     lines = head.decode().split("\r\n")
-    status = int(lines[0].split()[1])
+    protocol, status = lines[0].split()[0], int(lines[0].split()[1])
     found = {}
     for line in lines[1:]:
         name, _, value = line.partition(":")
         found[name.strip().lower()] = value.strip()
-    return status, {name: found.get(name) for name in HEADERS}, body.decode()
+    return protocol, status, {name: found.get(name) for name in HEADERS}, body.decode()
 
 
 def high_water(pid: int) -> int:
@@ -384,3 +392,69 @@ async def test_provider_tokens_in_release(  # noqa: F811 (provider)
             assert mine == theirs, path
         assert (await fetch(tls, port, "/tickets", blue))[0] == 200
         assert (await fetch(tls, port, "/tickets/ranked", blue))[0] == 403
+
+
+async def test_http1_and_http2_answer_as_http3(server_binary, database, tls, monkeypatch, tmp_path) -> None:
+    app_py = project(tmp_path, database, settings="[server]\nhttp_tcp = true\n")
+    await fill(database, app_py)
+    manifest = build(app_py, monkeypatch)
+    data = json.loads(manifest.read_bytes().split(b"\n", 1)[1])
+    assert data["server"]["http_tcp"] is True and data["missing"] == []
+    async with native(server_binary, manifest, tls) as (_, port):
+        cases = [("/tickets", "blue"), ("/tickets?limit=1", "green"), ("/tickets/everything", None),
+                 ("/tickets", None), ("/tickets/ranked", "blue"), ("/tickets?limit=x", "blue"),
+                 ("/tickets/nothing", "blue")]
+        for path, token in cases:
+            http3 = await answer(tls, port, path, token)
+            assert http3[0] == "HTTP/3", (path, token)
+            for version, protocol in (("--http1.1", "HTTP/1.1"), ("--http2", "HTTP/2")):
+                assert await answer(tls, port, path, token, version) == (protocol, *http3[1:]), (version, path)
+        statuses = {(await answer(tls, port, path, token, "--http2"))[1] for path, token in cases}
+        assert statuses == {200, 400, 401, 403, 404}
+
+
+async def test_dev_uses_the_certificate_of_vector_run(server_binary, database, tls, monkeypatch, tmp_path) -> None:
+    app_py = project(tmp_path, database)
+    await fill(database, app_py)
+    manifest = build(app_py, monkeypatch)
+    home = tmp_path / ".vector"
+    cert, key = home / "cert.pem", home / "key.pem"
+    assert not cert.exists()
+    mine = dataclasses.replace(tls, cert=str(cert), key=str(key))
+    async with native(server_binary, manifest, None) as (_, port):
+        assert (await fetch(mine, port, "/tickets?limit=1", "blue"))[0] == 200
+        # Without [server] http_tcp, nothing listens on TCP.
+        assert (await answer(mine, port, "/tickets", "blue", "--http1.1"))[1] == 0
+    assert (cert.stat().st_mode & 0o777, key.stat().st_mode & 0o777) == (0o600, 0o600)
+    assert (home / ".gitignore").read_text() == "*\n"
+    made = cert.read_bytes()
+    # `vector run` keeps the pair of vector2-server, and vector2-server the one of `vector run`.
+    assert dev_certificate(tmp_path) == (cert, key) and cert.read_bytes() == made
+    cert.unlink()
+    dev_certificate(tmp_path)
+    made = cert.read_bytes()
+    async with native(server_binary, manifest, None) as (_, port):
+        assert (await fetch(mine, port, "/tickets?limit=1", "blue"))[0] == 200
+    assert cert.read_bytes() == made
+    # Older than 300 days: a new one.
+    old = time.time() - 301 * 86400
+    os.utime(cert, (old, old))
+    async with native(server_binary, manifest, None) as (_, port):
+        assert (await fetch(mine, port, "/tickets?limit=1", "blue"))[0] == 200
+    assert cert.read_bytes() != made
+
+
+def test_other_flavors_need_a_certificate(server_binary, database, monkeypatch, tmp_path) -> None:
+    manifest = build(project(tmp_path, database), monkeypatch)
+    half = subprocess.run([server_binary, str(manifest), "--port", "0", "--cert", "x.pem"],
+                          capture_output=True, text=True, timeout=60)
+    assert half.returncode == 1 and "give --cert and --key" in half.stderr
+    # As if release had been built without cert and key, which `vector build` refuses.
+    data = json.loads(manifest.read_bytes().split(b"\n", 1)[1])
+    data.update(flavor="release", auth=None)
+    manifest.write_bytes(render(data))
+    refused = subprocess.run([server_binary, str(manifest), "--port", "0"], capture_output=True, text=True,
+                             timeout=60, env=os.environ | {"VECTOR_FLAVOR": "release"})
+    assert refused.returncode == 1
+    assert "release needs a certificate. Set cert and key in [flavors.release.server]" in refused.stderr
+    assert not (tmp_path / ".vector" / "cert.pem").exists()

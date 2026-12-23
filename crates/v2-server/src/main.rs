@@ -1,5 +1,6 @@
 //! `vector2-server MANIFEST`: serves the native parts of an app over HTTP/3,
-//! without Python. See `vector build --native`.
+//! and over HTTP/1.1 and HTTP/2 when `[server] http_tcp` is on, without
+//! Python. See `vector build --native`.
 
 use std::io::Write as _;
 use std::net::{SocketAddr, ToSocketAddrs};
@@ -15,7 +16,9 @@ use v2_server::manifest::{Auth, Manifest};
 use v2_server::tokens::DigestTokens;
 use v2_server::vault::{KEY_FILE_VARIABLE, Vault};
 use v2_server::{Bearers, app, database_settings, limits, not_native, oidc};
-use v2_transport::{Http3, Listen, Tls, Transport};
+use v2_transport::{
+    Http3, Listen, Sessions, TcpOptions, TcpServer, Tls, dev_certificate_files, serve_both,
+};
 
 /// How long `close` waits for queries that still run.
 const CLOSE: Duration = Duration::from_secs(2);
@@ -26,9 +29,12 @@ const FLAVOR_VARIABLE: &str = "VECTOR_FLAVOR";
 const USAGE: &str = "usage: vector2-server MANIFEST [--allow-partial] [--folder DIR] \
 [--host HOST] [--port PORT] [--cert FILE] [--key FILE]
 
-Serves the native parts of an app over HTTP/3, without Python. Make MANIFEST
+Serves the native parts of an app over HTTP/3, and over HTTP/1.1 and HTTP/2 on
+the same port when [server] http_tcp is on, without Python. Make MANIFEST
 with `vector build --native`. Paths in it are relative to the project folder,
-which is found from MANIFEST (.vector/native/...) unless --folder names it.";
+which is found from MANIFEST (.vector/native/...) unless --folder names it.
+Without a certificate, the dev flavor uses the one of `vector run` in
+.vector/cert.pem of that folder, and makes it when it is missing.";
 
 #[derive(Default)]
 struct Options {
@@ -145,6 +151,26 @@ fn run() -> Result<(), String> {
     ) {
         (Some(cert), Some(key), _, _) => (cert.clone(), key.clone()),
         (None, None, Some(cert), Some(key)) => (folder.join(cert), folder.join(key)),
+        // As `vector run`: dev makes a certificate for this computer, in the
+        // same files, and every other flavor needs a real one.
+        (None, None, None, None) if manifest.flavor == "dev" => {
+            let (cert, key) = dev_certificate_files(&folder).map_err(|e| {
+                let home = folder.join(".vector");
+                format!("cannot make a certificate in {}: {e}", home.display())
+            })?;
+            eprintln!(
+                "vector2-server: note: the dev certificate {} is only for this computer",
+                cert.display()
+            );
+            (cert, key)
+        }
+        (None, None, None, None) => {
+            let flavor = &manifest.flavor;
+            return Err(format!(
+                "{flavor} needs a certificate. Set cert and key in [flavors.{flavor}.server], \
+                 or give --cert and --key"
+            ));
+        }
         _ => return Err("give --cert and --key, or set cert and key in [server]".into()),
     };
     let tls = Tls::from_pem_files(&cert, &key).map_err(|e| e.to_string())?;
@@ -228,16 +254,46 @@ async fn serve(
         &bearers,
         database.map(|db| (&db.pool, &db.runtime)),
     )?;
+    let app = Arc::new(app);
     // Before `ready`, so a stop right after it still drains.
     let mut stops = Stops::listen().map_err(|e| e.to_string())?;
-    let mut running = http3.serve(Arc::new(app)).map_err(|e| e.to_string())?;
+    let tcp = manifest.server.http_tcp;
+    let extra = tcp.then(|| (http3.tls.clone_identity(), http3.limits.clone()));
+    let (mut running, listener) = serve_both(http3, app.clone(), tcp)
+        .await
+        .map_err(|e| e.to_string())?;
+    // Named, as its drop stops it.
+    let mut sockets = match (listener, extra) {
+        (Some(listener), Some((tls, limits))) => Some(
+            TcpServer::serve_on(
+                listener,
+                tls,
+                limits,
+                app,
+                Arc::new(Sessions::default()),
+                TcpOptions {
+                    http: true,
+                    websocket_origins: None,
+                    grpc: None,
+                    graphql: None,
+                },
+            )
+            .map_err(|e| e.to_string())?,
+        ),
+        _ => None,
+    };
     // The first line is for programs that start this one with port 0.
     let mut out = std::io::stdout().lock();
     let _ = writeln!(out, "ready {}", running.addr().port());
     let _ = out.flush();
     drop(out);
+    let protocols = if sockets.is_some() {
+        "HTTP/3, HTTP/2 and HTTP/1.1"
+    } else {
+        "HTTP/3"
+    };
     eprintln!(
-        "vector2-server: serving {} on https://{} (HTTP/3), {} routes",
+        "vector2-server: serving {} on https://{} ({protocols}), {} routes",
         manifest.app,
         running.addr(),
         manifest.routes.len()
@@ -252,8 +308,12 @@ async fn serve(
                 }
                 return Ok(());
             }
-            // First signal: finish what runs. Second: cut it off.
-            () = stops.next() => running.stop(),
+            // First signal: finish what runs. Second: cut it off. TCP closes
+            // at the first, as in the Python-hosted server.
+            () = stops.next() => {
+                drop(sockets.take());
+                running.stop();
+            }
         }
     }
 }

@@ -2501,7 +2501,6 @@ dependencies = [
  "http",
  "pg_query",
  "pyo3",
- "rcgen",
  "ring",
  "rustix 1.1.6",
  "ryu",

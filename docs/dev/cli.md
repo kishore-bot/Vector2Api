@@ -45,6 +45,8 @@ vector call Orders.one id=... --token "$VECTOR_TOKEN"     # a route that needs a
 
 `vector dev` and `vector run` also take `--host` and `--port`, which replace `[server] host` and `port`.
 
+`vector build --native` writes `.vector/native/app.manifest`, and `vector2-server MANIFEST` serves the native parts of the app with no Python in the process. It speaks HTTP/3, and also HTTP/1.1 and HTTP/2 on the same port when `[server] http_tcp = true`, as `vector run` does. Without `--cert`, `--key` or `[server] cert` and `key`, the dev flavor uses the dev certificate of `vector run` in `.vector/cert.pem` (made when missing). Other flavors refuse to start without a certificate.
+
 ### Which server `vector run` starts
 
 `vector run` writes `.vector/native/app.manifest` again from the app it just loaded, so the file is never old. If no part of the app needs Python, the process turns into `vector2-server`, the Rust server, with the same host, port, certificate and key. It prints one line to stderr that says so. Then stdout says `ready PORT`, not `listening on ...`.

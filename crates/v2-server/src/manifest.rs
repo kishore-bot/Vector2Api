@@ -45,6 +45,10 @@ pub struct Server {
     /// Relative to the project folder.
     pub cert: Option<String>,
     pub key: Option<String>,
+    /// HTTP/1.1 and HTTP/2 over TLS on the port of HTTP/3. Missing in older
+    /// files, which means off.
+    #[serde(default)]
+    pub http_tcp: bool,
 }
 
 /// `vector2.Limits`, without the Python queue. Times are in seconds.
@@ -250,6 +254,13 @@ mod tests {
         let manifest = Manifest::parse(&file(BODY)).unwrap();
         assert_eq!(manifest.app, "app.py");
         assert!(manifest.routes.is_empty());
+    }
+
+    #[test]
+    fn http_tcp_is_off_unless_the_file_says_so() {
+        assert!(!Manifest::parse(&file(BODY)).unwrap().server.http_tcp);
+        let body = BODY.replacen("\"key\":null}", "\"key\":null,\"http_tcp\":true}", 1);
+        assert!(Manifest::parse(&file(&body)).unwrap().server.http_tcp);
     }
 
     #[test]
