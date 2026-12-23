@@ -200,6 +200,8 @@ def test_propose_runs_no_agent_code_after_a_failed_static_check(project, tmp_pat
 
 
 def test_a_forged_record_with_a_fresh_digest_is_refused(project, tmp_path):
+    staged = Path(tempfile.gettempdir()) / "escape.py"
+    staged.unlink(missing_ok=True)
     result = agent_change.propose(project, proposal(), Policy())
     record_path = project / ".vector" / "guard" / "proposals" / f"{result['id']}.json"
     record = json.loads(record_path.read_text())
@@ -209,4 +211,4 @@ def test_a_forged_record_with_a_fresh_digest_is_refused(project, tmp_path):
     with pytest.raises(ValueError):
         agent_change.apply(project, result["id"], lambda: True)
     assert not (tmp_path / "escape.py").exists()
-    assert not (Path(tempfile.gettempdir()) / "escape.py").exists()
+    assert not staged.exists()

@@ -56,7 +56,7 @@ plan, code = json.loads(sys.argv[1]), sys.argv[2]
 status = plan["status"]
 os.set_inheritable(status, False)
 libc = ctypes.CDLL(None, use_errno=True)
-libc.mount.argtypes = (ctypes.c_char_p,) * 4 + (ctypes.c_void_p,)
+libc.mount.argtypes = (ctypes.c_char_p,) * 3 + (ctypes.c_ulong, ctypes.c_char_p)
 RDONLY, NOSUID, NODEV, NOEXEC, REMOUNT, BIND, REC, PRIVATE = 1, 2, 4, 8, 32, 4096, 16384, 1 << 18
 KEEP = NOSUID | NODEV | NOEXEC | 2048  # and nodiratime
 NOATIME, RELATIME, STRICTATIME = 1024, 1 << 21, 1 << 24

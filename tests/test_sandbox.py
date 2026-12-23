@@ -9,6 +9,7 @@ import asyncio
 import os
 import socket
 import sys
+import uuid
 
 import pytest
 
@@ -111,6 +112,7 @@ def test_without_isolation_a_run_is_refused_unless_weak_is_allowed(monkeypatch):
 def test_isolated_code_reaches_no_network_no_host_files_and_no_host_processes(tmp_path):
     private = tmp_path / "private.txt"
     private.write_text("host secret")
+    escape = f"/usr/vector2-sandbox-{uuid.uuid4().hex}"
     with socket.create_server(("127.0.0.1", 0)) as listener:
         port = listener.getsockname()[1]
         code = f"""
@@ -127,13 +129,17 @@ def connect():
 def read():
     open({str(private)!r}).read()
 def write():
-    open("/usr/vector2-sandbox-escape", "w").close()
+    open({escape!r}, "w").close()
 print(tried(connect), tried(read), tried(write), tried(lambda: os.kill({os.getpid()}, 0)), os.getuid() != 0)
 """
-        outcome = strict(code)
-    assert outcome.isolated, outcome
+        try:
+            outcome = strict(code)
+        finally:
+            escaped = os.path.exists(escape)
+            if escaped:
+                os.unlink(escape)
+    assert outcome.isolated and not escaped, outcome
     assert outcome.stdout.split() == [b"blocked", b"blocked", b"blocked", b"blocked", b"True"], outcome
-    assert not os.path.exists("/usr/vector2-sandbox-escape")
     assert "no network" in outcome.limits
 
 
