@@ -3,7 +3,8 @@ requests to private networks unless the settings say so.
 
 Each attempt connects to the address that was checked, so a second DNS lookup
 cannot point the request somewhere else. Every redirect is checked the same way.
-Only idempotent methods are retried.
+A redirect to another origin drops the credential headers, and a redirect from
+https to http is refused. Only idempotent methods are retried.
 """
 
 import asyncio
@@ -24,6 +25,8 @@ ALLOWED_SCHEMES = ("http", "https")
 IDEMPOTENT = frozenset({"GET", "HEAD", "QUERY", "PUT", "DELETE", "OPTIONS"})
 RETRY_STATUS = frozenset({429, 502, 503, 504})
 REDIRECT_STATUS = frozenset({301, 302, 303, 307, 308})
+# Sent only to the origin they were given for, never after a redirect to another one.
+CREDENTIALS = frozenset({"authorization", "cookie", "proxy-authorization"})
 _CHUNK = 64 * 1024
 
 
@@ -54,10 +57,18 @@ Resolver = Callable[..., list]
 Transport = Callable[[Target, str, Mapping[str, str], bytes | None, float, int], Response]
 
 
+# NAT64 (RFC 6052): a gateway turns these into the IPv4 address in the last 32 bits.
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+# Deprecated ranges that `is_global` still counts as public: IPv4-compatible and site-local.
+_OLD = (ipaddress.ip_network("::/96"), ipaddress.ip_network("fec0::/10"))
+
+
 def _address(text: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
     address = ipaddress.ip_address(text.split("%", 1)[0])
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
         return address.ipv4_mapped
+    if isinstance(address, ipaddress.IPv6Address) and address in _NAT64:
+        return ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
     return address
 
 
@@ -77,13 +88,13 @@ def resolve_target(url: str, *, allow_private: bool = False, resolve: Resolver =
     port = port or (443 if parts.scheme == "https" else 80)
     try:
         infos = resolve(host, port, type=socket.SOCK_STREAM)
-    except OSError as error:
+    except (OSError, UnicodeError) as error:  # UnicodeError: a name that IDNA cannot encode
         raise OutboundError(f"Cannot find {host}") from error
     addresses = []
     for info in infos:
         text = info[4][0]
         address = _address(text)
-        if not allow_private and not address.is_global:
+        if not allow_private and (not address.is_global or any(address in old for old in _OLD)):
             raise OutboundError(f"{host} is a private address, and calls to it are refused")
         addresses.append(text.split("%", 1)[0])
     if not addresses:
@@ -105,7 +116,10 @@ def send_once(target: Target, method: str, headers: Mapping[str, str], body: byt
         lines.append(f"{name}: {value}")
     if body is not None:
         lines.append(f"Content-Length: {len(body)}")
-    head = ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1")
+    try:
+        head = ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1")
+    except UnicodeEncodeError as error:
+        raise OutboundError("The URL or a header has characters that HTTP cannot carry") from error
     # One deadline for the whole call. Each socket step gets only what is left,
     # so a slow server cannot keep the call open by trickling bytes.
     deadline = time.monotonic() + timeout
@@ -139,6 +153,10 @@ def send_once(target: Target, method: str, headers: Mapping[str, str], body: byt
         return Response(reply.status, found, bytes(collected))
     finally:
         sock.close()
+
+
+def _default_port(scheme: str) -> int:
+    return 443 if scheme == "https" else 80
 
 
 class Client:
@@ -186,13 +204,24 @@ class Client:
         extra = dict(headers or {})
         inject_traceparent(extra)  # W3C trace context; a no-op without an active trace
         for hop in range(self._max_redirects + 1):
-            target = resolve_target(url, allow_private=self._allow_private, resolve=self._resolve)
+            # The lookup blocks, so it runs in a thread and keeps the event loop free.
+            target = await asyncio.to_thread(resolve_target, url, allow_private=self._allow_private,
+                                             resolve=self._resolve)
             reply = await self._with_retries(method, target, extra, body)
             if reply.status not in REDIRECT_STATUS or "location" not in reply.headers:
                 return reply
             if hop == self._max_redirects:
                 raise OutboundError(f"More than {self._max_redirects} redirects")
-            url = urljoin(url, reply.headers["location"])
+            try:
+                url = urljoin(url, reply.headers["location"])
+                after = urlsplit(url)
+                origin = (after.scheme, after.hostname, after.port or _default_port(after.scheme))
+            except ValueError as error:
+                raise OutboundError("The redirect location is not a valid URL") from error
+            if target.scheme == "https" and after.scheme != "https":
+                raise OutboundError("A redirect from https to plain http is refused")
+            if origin != (target.scheme, target.host, target.port):
+                extra = {name: value for name, value in extra.items() if name.lower() not in CREDENTIALS}
             # 303 means GET the new place. After 301 or 302 a QUERY stays a QUERY (RFC 10008).
             to_get = reply.status == 303 or (reply.status in (301, 302) and method != "QUERY")
             if to_get and method not in ("GET", "HEAD"):

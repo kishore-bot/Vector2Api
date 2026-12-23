@@ -42,6 +42,10 @@ def fake_resolver(*ips):
     "http://[::1]/",
     "http://[::ffff:10.0.0.1]/",
     "http://[fe80::1]/",
+    "http://[64:ff9b::a9fe:a9fe]/",  # NAT64 of 169.254.169.254
+    "http://[64:ff9b::a00:1]/",  # NAT64 of 10.0.0.1
+    "http://[::127.0.0.1]/",  # IPv4-compatible, deprecated
+    "http://[fec0::1]/",  # site-local, deprecated
 ])
 def test_private_and_special_addresses_are_refused(url):
     with pytest.raises(OutboundError):
@@ -298,3 +302,80 @@ def test_the_client_takes_its_limits_from_settings():
     built = Client.from_settings(settings, transport=Recorder([]), resolve=fake_resolver(PUBLIC))
     assert built._timeout == 2.5 and built._retries == 1 and built._max_response == 1000
     assert built._max_redirects == 3 and built._allow_private is False
+
+
+class HeaderRecorder(Recorder):
+    """Also keeps the headers of each call."""
+
+    def __call__(self, target, method, headers, body, timeout, max_bytes):
+        self.calls.append((target.scheme, target.host, dict(headers)))
+        return self.plan.pop(0)
+
+
+SECRET_HEADERS = {"Authorization": "Bearer s3cret", "Cookie": "sid=1", "Proxy-Authorization": "Basic eA=="}
+
+
+def test_credentials_are_not_sent_to_another_origin_after_a_redirect():
+    transport = HeaderRecorder([Response(302, {"location": "https://evil.example/steal"}, b""),
+                                Response(200, {}, b"")])
+    run(make(transport, []).request("GET", "https://api.example/", headers={**SECRET_HEADERS, "X-Ok": "1"}))
+    assert transport.calls[0][2]["Authorization"] == "Bearer s3cret"
+    sent = {name.lower() for name in transport.calls[1][2]}
+    assert transport.calls[1][1] == "evil.example"
+    assert not sent & {"authorization", "cookie", "proxy-authorization"}
+    assert "x-ok" in sent
+
+
+def test_credentials_stay_on_a_redirect_within_the_origin():
+    transport = HeaderRecorder([Response(301, {"location": "/v2/"}, b""), Response(200, {}, b"")])
+    run(make(transport, []).request("GET", "https://api.example/v1/", headers=SECRET_HEADERS))
+    assert transport.calls[1][2]["Authorization"] == "Bearer s3cret"
+
+
+def test_a_redirect_from_https_to_http_is_refused():
+    transport = HeaderRecorder([Response(307, {"location": "http://api.example/"}, b"")])
+    with pytest.raises(OutboundError):
+        run(make(transport, []).request("POST", "https://api.example/", body=b"x"))
+    assert len(transport.calls) == 1
+
+
+@pytest.mark.parametrize("location", ["http://[::1", "https://" + "a" * 64 + ".example/"])
+def test_a_bad_redirect_target_is_an_outbound_error(location):
+    transport = Recorder([Response(302, {"location": location}, b"")])
+    with pytest.raises(OutboundError):
+        run(make(transport, [], resolve=socket.getaddrinfo).request("GET", "https://93.184.216.34/"))
+
+
+def test_a_name_that_cannot_be_encoded_is_an_outbound_error():
+    with pytest.raises(OutboundError):
+        resolve_target("https://" + "a" * 64 + ".example/")
+
+
+def test_a_slow_name_lookup_does_not_stop_the_event_loop():
+    def slow(host, port, type=0, **_):
+        time.sleep(0.3)
+        return fake_resolver(PUBLIC)(host, port, type=type)
+
+    async def main():
+        ticks = 0
+
+        async def tick():
+            nonlocal ticks
+            while True:
+                await asyncio.sleep(0.01)
+                ticks += 1
+
+        ticker = asyncio.create_task(tick())
+        try:
+            await make(Recorder([Response(200, {}, b"")]), [], resolve=slow).request("GET", "https://api.example/")
+        finally:
+            ticker.cancel()
+        return ticks
+
+    assert run(main()) >= 5
+
+
+def test_a_path_that_http_cannot_carry_is_an_outbound_error():
+    client = Client(resolve=fake_resolver(PUBLIC), retries=0)
+    with pytest.raises(OutboundError):
+        run(client.request("GET", "https://api.example/\u6f22"))
