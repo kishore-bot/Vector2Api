@@ -772,7 +772,7 @@ async def test_the_same_answers_in_both_hosts_and_every_protocol(
     module = sys.modules["app"]
     manifest = build(app_py, monkeypatch)
     data = json.loads(manifest.read_bytes().split(b"\n", 1)[1])
-    assert data["missing"] == [] and all(route["page"] or route["row"] for route in data["routes"])
+    assert data["missing"] == [] and all(route["page"] or route["row"] or route["fixed"] for route in data["routes"])
     async with (open_db(Config({"database": database}).database) as db,
                 native(server_binary, manifest, tls) as (_, port), hosted_app.serve(**tls.files) as hosted):
         await db.create_tables(module.Shelf, module.Note)
