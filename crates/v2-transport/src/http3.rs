@@ -313,9 +313,14 @@ async fn connection(incoming: Incoming, shared: Arc<Shared>, mut phase: watch::R
     // Dropping the set on return cancels every request of this connection.
     let mut requests = JoinSet::new();
     let mut draining = false;
+    // QUIC pings reset the QUIC idle timer, so they could hold a connection
+    // without requests forever. Zero turns this off, as it does for QUIC.
+    let idle = Some(limits.idle_timeout).filter(|idle| !idle.is_zero());
+    let mut quiet_since = Instant::now();
     loop {
         // Time for the last response to arrive before the connection closes.
         let quiet = Duration::from_millis(100) + 4 * quic.rtt();
+        let idle_end = idle.map(|idle| quiet_since + idle);
         tokio::select! {
             accepted = h3.accept() => match accepted {
                 Ok(Some(resolver)) => {
@@ -329,11 +334,23 @@ async fn connection(incoming: Incoming, shared: Arc<Shared>, mut phase: watch::R
                 }
                 Err(_) => break,
             },
-            Some(_) = requests.join_next() => {}
+            Some(_) = requests.join_next() => {
+                if requests.is_empty() {
+                    quiet_since = Instant::now();
+                }
+            }
             () = reached(&mut phase, Phase::Drain), if !draining => {
                 draining = true;
                 // GOAWAY: the client must send later requests elsewhere. One
                 // more request is allowed, so none is refused without notice.
+                if h3.shutdown(1).await.is_err() {
+                    break;
+                }
+            }
+            () = sleep_until(idle_end.unwrap_or(quiet_since)),
+                if !draining && requests.is_empty() && idle_end.is_some() =>
+            {
+                draining = true;
                 if h3.shutdown(1).await.is_err() {
                     break;
                 }

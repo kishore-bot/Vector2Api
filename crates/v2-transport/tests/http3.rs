@@ -402,6 +402,24 @@ async fn a_stuck_request_is_cut_off() {
 }
 
 #[tokio::test]
+async fn a_connection_without_requests_is_closed_even_when_it_pings() {
+    let server = serve(
+        vec![ping()],
+        short(|l| l.idle_timeout = Duration::from_millis(500)),
+    );
+    let client = Client::connect_pinging(
+        server.running.addr(),
+        &server.cert,
+        Some(Duration::from_millis(100)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(client.get("/ping").await.unwrap().status, 200);
+    let closed = tokio::time::timeout(Duration::from_secs(5), client.conn.closed()).await;
+    assert!(closed.is_ok(), "an idle connection must not stay open");
+}
+
+#[tokio::test]
 async fn extra_connections_are_refused() {
     let server = serve(vec![ping()], short(|l| l.max_connections = 2));
     // The second one also goes through address validation (Retry).
