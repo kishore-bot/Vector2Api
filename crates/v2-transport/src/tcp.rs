@@ -36,6 +36,7 @@ use crate::tcp_request::{TcpBody, TcpRequests};
 use crate::{Limits, Stats, Tls, websocket};
 
 const CONNECTION_LIFETIME: Duration = Duration::from_secs(15 * 60);
+const ACCEPT_PAUSE: Duration = Duration::from_millis(50);
 const H2_FRAME: u32 = 16 * 1024;
 const H2_STREAMS: u32 = 32;
 const H2_SEND_BUFFER: usize = 64 * 1024;
@@ -156,7 +157,13 @@ async fn serve(listener: TcpListener, state: Arc<State>) {
     loop {
         tokio::select! {
             accept = listener.accept() => {
-                let Ok((socket, peer)) = accept else { break };
+                let Ok((socket, peer)) = accept else {
+                    // Out of file descriptors, or an error of one pending
+                    // connection. Neither ends the listener: wait a moment, so
+                    // that a full descriptor table does not spin the thread.
+                    sleep(ACCEPT_PAUSE).await;
+                    continue;
+                };
                 let ip = peer.ip();
                 if connections.len() >= state.limits.max_connections.min(256)
                     || addresses.get(&ip).copied().unwrap_or(0) >= 32 {

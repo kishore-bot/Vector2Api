@@ -1,0 +1,121 @@
+"""The TLS TCP listener against clients that misbehave on purpose."""
+
+import asyncio
+import contextlib
+import os
+import socket
+import ssl
+import struct
+import sys
+import time
+
+import pytest
+from conftest import until
+
+from vector2 import App, Limits, query, unit
+
+linux = pytest.mark.skipif(sys.platform != "linux", reason="needs Linux descriptors and /proc")
+
+
+@unit(path="/")
+class Operations:
+    @query(public=True, path="/health")
+    def health(self) -> bool:
+        return True
+
+
+async def curl(tls, port, path, protocol):
+    command = tls.curl(port, path, "-w", "\n%{http_code} %{http_version}")
+    command[command.index("--http3-only")] = protocol
+    process = await asyncio.create_subprocess_exec(*command, stdout=asyncio.subprocess.PIPE)
+    out, _ = await process.communicate()
+    body, _, result = out.rpartition(b"\n")
+    status, version = result.split()
+    return int(status), version.decode(), body
+
+
+class RawH2:
+    """An HTTP/2 client written by hand, so it can break the rules a library keeps."""
+
+    def __init__(self, port, window):
+        context = ssl.create_default_context()
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        context.set_alpn_protocols(["h2"])
+        raw = socket.create_connection(("127.0.0.1", port), timeout=10)
+        self.sock = context.wrap_socket(raw, server_hostname="localhost")
+        assert self.sock.selected_alpn_protocol() == "h2"
+        # SETTINGS_INITIAL_WINDOW_SIZE (4): how much body the server may send per stream.
+        self.sock.sendall(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + self.frame(4, 0, 0, struct.pack(">HI", 4, window)))
+        self.buffer = b""
+
+    @staticmethod
+    def frame(kind, flags, stream, payload=b""):
+        return struct.pack(">I", len(payload))[1:] + bytes([kind, flags]) + struct.pack(">I", stream) + payload
+
+    def get(self, stream, path):
+        # HPACK literal fields without indexing and without Huffman coding.
+        fields = [(b":method", b"GET"), (b":scheme", b"https"), (b":authority", b"localhost"), (b":path", path)]
+        block = b"".join(b"\x00" + bytes([len(n)]) + n + bytes([len(v)]) + v for n, v in fields)
+        self.sock.sendall(self.frame(1, 0x5, stream, block))  # END_STREAM | END_HEADERS
+
+    def serve(self, seconds):
+        """Reads frames, answers SETTINGS and PING like a live peer, and never
+        grants window. Returns True when the server closed the connection."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            self.sock.settimeout(max(0.01, end - time.monotonic()))
+            try:
+                data = self.sock.recv(65536)
+            except TimeoutError:
+                return False
+            except OSError:
+                return True
+            if not data:
+                return True
+            self.buffer += data
+            while len(self.buffer) >= 9:
+                size = int.from_bytes(self.buffer[:3])
+                if len(self.buffer) < 9 + size:
+                    break
+                kind, flags = self.buffer[3], self.buffer[4]
+                payload = self.buffer[9:9 + size]
+                self.buffer = self.buffer[9 + size:]
+                with contextlib.suppress(OSError):
+                    if kind == 4 and not flags & 1:
+                        self.sock.sendall(self.frame(4, 1, 0))
+                    elif kind == 6 and not flags & 1:
+                        self.sock.sendall(self.frame(6, 1, 0, payload))
+        return False
+
+    def close(self):
+        self.sock.close()
+
+
+@linux
+async def test_the_listener_survives_running_out_of_descriptors(tls):
+    import resource
+
+    app = App(Operations, config={"server": {"http_tcp": True}})
+    async with app.serve(**tls.files) as server:
+        assert await curl(tls, server.port, "/health", "--http2") == (200, "2", b"true")
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        client = socket.socket()
+        client.setblocking(False)
+        fillers = []
+        try:
+            used = max(int(fd) for fd in os.listdir("/proc/self/fd"))
+            resource.setrlimit(resource.RLIMIT_NOFILE, (used + 8, hard))
+            with contextlib.suppress(OSError):
+                while True:
+                    fillers.append(os.open("/dev/null", os.O_RDONLY))
+            # The kernel queues the connection. Accepting it fails with EMFILE.
+            with contextlib.suppress(BlockingIOError):
+                client.connect(("127.0.0.1", server.port))
+            time.sleep(0.3)
+        finally:
+            for fd in fillers:
+                os.close(fd)
+            resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+            client.close()
+        assert await curl(tls, server.port, "/health", "--http2") == (200, "2", b"true")
