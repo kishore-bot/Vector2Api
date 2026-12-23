@@ -59,13 +59,7 @@ pub fn operation(
 ) -> impl Fn(Call, Bytes) -> Reply + Send + Sync + 'static {
     let page = Arc::new(page);
     move |call: Call, _body: Bytes| {
-        let tenant = match &call.identity {
-            Some(identity) => Some(identity.tenant.as_str()),
-            None => call
-                .caller
-                .and_then(|caller| tenants.get(caller.tenant as usize))
-                .map(|name| &**name),
-        };
+        let tenant = v2_db::row::tenant_of(&call, &tenants);
         let prepared = match page.prepare(tenant, &call.args) {
             Ok(prepared) => prepared,
             Err(problem) => return Reply::Now(invalid(&[problem])),

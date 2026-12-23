@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -164,11 +165,24 @@ async def fetch(tls, port, path, token=None):
 
 
 async def answer(tls, port, path, token=None, version="--http3-only"):
-    """The protocol, such as HTTP/2, then the status, headers and body."""
-    command = [version if part == "--http3-only" else part for part in tls.curl(port, path, "-i", token=token)]
+    """The protocol, such as HTTP/2, then the status, the headers of HEADERS and the body."""
+    protocol, status, found, body = await ask(tls, port, "GET", path, token=token, version=version)
+    return protocol, status, {name: found.get(name) for name in HEADERS}, body
+
+
+async def ask(tls, port, method, path, body=None, token=None, version="--http3-only",
+              content_type="application/json"):
+    """The protocol, such as HTTP/2, the status, every header but the date, and the body.
+    A body that is a str is sent as it is."""
+    # Without `Expect: 100-continue`, which HTTP/1.1 would answer with a head of its own.
+    options = ["-i", "-H", "Expect:"] + ([] if method == "GET" else ["-X", method])
+    if body is not None:
+        text = body if isinstance(body, str) else json.dumps(body)
+        options += ["-H", f"content-type: {content_type}", "--data-binary", text]
+    command = [version if part == "--http3-only" else part for part in tls.curl(port, path, *options, token=token)]
     process = await asyncio.create_subprocess_exec(*command, stdout=asyncio.subprocess.PIPE)
     out, _ = await process.communicate()
-    head, _, body = out.partition(b"\r\n\r\n")
+    head, _, text = out.partition(b"\r\n\r\n")
     if not head:
         return None, 0, {}, ""  # nothing listens there (yet)
     lines = head.decode().split("\r\n")
@@ -177,7 +191,8 @@ async def answer(tls, port, path, token=None, version="--http3-only"):
     for line in lines[1:]:
         name, _, value = line.partition(":")
         found[name.strip().lower()] = value.strip()
-    return protocol, status, {name: found.get(name) for name in HEADERS}, body.decode()
+    found.pop("date", None)
+    return protocol, status, found, text.decode()
 
 
 def high_water(pid: int) -> int:
@@ -393,12 +408,16 @@ async def test_provider_tokens_in_release(  # noqa: F811 (provider)
     async with native(server_binary, manifest, tls) as (_, port), hosted_app.serve(**tls.files) as hosted:
         for path, token in [("/tickets", blue), ("/tickets?limit=3", green), ("/tickets/ranked", green),
                             ("/tickets/ranked", blue), ("/tickets", stranger), ("/tickets", None),
-                            ("/tickets?state=done", green)]:
+                            ("/tickets?state=done", green),
+                            # One row: only in the tenant of the provider's token.
+                            ("/tickets/1", blue), ("/tickets/2", blue), ("/tickets/2", green), ("/tickets/1", green)]:
             mine = await fetch(tls, port, path, token)
             theirs = await fetch(tls, hosted.port, path, token)
             assert mine == theirs, path
         assert (await fetch(tls, port, "/tickets", blue))[0] == 200
         assert (await fetch(tls, port, "/tickets/ranked", blue))[0] == 403
+        assert [(await fetch(tls, port, path, token))[0] for path, token in
+                (("/tickets/1", blue), ("/tickets/2", blue), ("/tickets/2", green))] == [200, 404, 200]
 
 
 async def test_http1_and_http2_answer_as_http3(server_binary, database, tls, monkeypatch, tmp_path) -> None:
@@ -505,16 +524,8 @@ app = App(Memos, tokens={"blue": Caller("blue"), "green": Caller("green")})
 
 async def call(tls, port, method, path, body=None, token="blue"):
     """Status, the headers of HEADERS, and the body."""
-    options = ["-i", "-X", method]
-    if body is not None:
-        options += ["-H", "content-type: application/json", "--data-binary", json.dumps(body)]
-    process = await asyncio.create_subprocess_exec(*tls.curl(port, path, *options, token=token),
-                                                   stdout=asyncio.subprocess.PIPE)
-    out, _ = await process.communicate()
-    head, _, text = out.partition(b"\r\n\r\n")
-    lines = head.decode().split("\r\n")
-    found = {name.strip().lower(): value.strip() for name, _, value in (line.partition(":") for line in lines[1:])}
-    return int(lines[0].split()[1]), {name: found.get(name) for name in HEADERS}, text.decode()
+    _, status, found, text = await ask(tls, port, method, path, body, token)
+    return status, {name: found.get(name) for name in HEADERS}, text
 
 
 async def test_declared_writes_in_both_hosts(server_binary, database, tls, monkeypatch, tmp_path) -> None:
@@ -574,3 +585,265 @@ async def test_declared_writes_in_both_hosts(server_binary, database, tls, monke
         for key in (mine, theirs):
             answers = [await call(tls, p, "GET", f"/memos/{key}") for p in both]
             assert answers[0] == answers[1] and answers[0][0] == 404
+
+
+SAME_APP = '''
+from typing import Annotated, Literal
+
+from vector2 import App, Caller, Deleted, MaxLen, Model, Range, Ref, Unique, key, query, unit, version
+
+
+class Shelf(Model, tenant=True, table="same_shelves"):
+    id: int = key()
+    tenant_id: str
+    name: Annotated[str, MaxLen(40)]
+
+
+class Note(Model, tenant=True, table="same_notes"):
+    id: int = key()
+    tenant_id: str
+    title: Annotated[str, MaxLen(40), Unique()]
+    shelf_id: Annotated[int | None, Ref(Shelf)] = None
+    state: Literal["open", "done"] = "open"
+    rank: Annotated[int, Range(0, 100)] = 0
+    version: int = version()
+    deleted_at: Deleted = None
+
+
+WRITE = dict(allow="notes.write")
+
+
+@unit
+class Notes:
+    recent = query(Note, path="/").newest().filter(Note.state).page(2, most=3)
+    one = query(Note).get()
+    create = query(Note, **WRITE).create(Note.title, Note.shelf_id, Note.state, Note.rank)
+    change = query(Note, **WRITE).update(Note.title, Note.shelf_id, Note.rank)
+    remove = query(Note, **WRITE).delete()
+
+
+@unit
+class Shelves:
+    create = query(Shelf, **WRITE).create(Shelf.name)
+    remove = query(Shelf, **WRITE).delete()
+
+
+app = App(Notes, Shelves, tokens={"blue": Caller("blue", permissions=("notes.write",)),
+                                  "green": Caller("green", permissions=("notes.write",)),
+                                  "reader": Caller("blue")})
+'''
+
+# (method, path, body, token[, content type]). Both hosts run it from empty tables, so keys,
+# versions and cursors are the same in both. `{cursor}` is the last next_cursor of a page.
+SCRIPT = [
+    ("POST", "/shelves", {"name": "blue shelf"}, "blue"),  # 1
+    ("POST", "/shelves", {"name": "green shelf"}, "green"),  # 2
+    ("POST", "/notes", {"title": "a", "shelf_id": 1}, "blue"),  # 1
+    ("POST", "/notes", {"title": "a", "shelf_id": 2}, "green"),  # 2: the same title in another tenant
+    ("POST", "/notes", {"title": "b", "state": "done", "rank": 3}, "blue"),  # 3
+    ("POST", "/notes", {"title": "c"}, "blue"),  # 4
+    ("POST", "/notes", {"title": "d", "state": "done"}, "blue"),  # 5
+    # 409: taken in this tenant. 404: a shelf of another tenant, or none.
+    ("POST", "/notes", {"title": "a"}, "blue"),
+    ("POST", "/notes", {"title": "e", "shelf_id": 2}, "blue"),
+    ("POST", "/notes", {"title": "e", "shelf_id": 99}, "blue"),
+    # 400: the tenant never comes from the body or the query, and the checks of the body.
+    ("POST", "/notes", {"title": "e", "tenant_id": "green"}, "blue"),
+    ("POST", "/notes?tenant_id=green", {"title": "e"}, "blue"),
+    ("POST", "/notes", {"title": "x" * 41}, "blue"),
+    ("POST", "/notes", {"title": "e", "state": "lost"}, "blue"),
+    ("POST", "/notes", {"title": "e", "rank": 101}, "blue"),
+    ("POST", "/notes", {"rank": 1}, "blue"),
+    ("POST", "/notes", "[1]", "blue"),
+    ("POST", "/notes", "{", "blue"),
+    # A zero byte, which PostgreSQL cannot store in a text.
+    ("POST", "/notes", {"title": "a\u0000b"}, "blue"),
+    ("POST", "/notes", {"title": "e"}, "blue", "text/plain"),
+    ("POST", "/notes", {"title": "y" * 600}, "blue"),  # more than max_body_bytes
+    # 401 and 403.
+    ("POST", "/notes", {"title": "e"}, None),
+    ("POST", "/notes", {"title": "e"}, "red"),
+    ("POST", "/notes", {"title": "e"}, "reader"),
+    # One row: another tenant's is 404, as one that never was.
+    ("GET", "/notes/1", None, "blue"),
+    ("GET", "/notes/1", None, "reader"),
+    ("GET", "/notes/2", None, "blue"),
+    ("GET", "/notes/2", None, "green"),
+    ("GET", "/notes/999", None, "blue"),
+    ("GET", "/notes/x", None, "blue"),
+    ("GET", "/notes/99999999999999999999", None, "blue"),
+    ("GET", "/notes/1?tenant_id=green", None, "blue"),
+    ("GET", "/notes/1", None, None),
+    ("GET", "/notes/1", None, "red"),
+    # 405
+    ("PUT", "/notes/1", {"rank": 1}, "blue"),
+    ("GET", "/shelves", None, "blue"),
+    # Pages, page after page, also with the cursor of another tenant.
+    ("GET", "/notes", None, "blue"),
+    ("GET", "/notes", None, "green"),
+    ("GET", "/notes?limit=1", None, "blue"),
+    ("GET", "/notes?limit=1&cursor={cursor}", None, "blue"),
+    ("GET", "/notes?limit=1&cursor={cursor}", None, "green"),
+    ("GET", "/notes?limit=3&cursor={cursor}", None, "blue"),
+    ("GET", "/notes?state=done", None, "blue"),
+    ("GET", "/notes?limit=4", None, "blue"),
+    ("GET", "/notes?cursor=MToz!", None, "blue"),
+    ("GET", "/notes?cursor=", None, "blue"),
+    ("GET", "/notes?tenant_id=green", None, "blue"),
+    ("GET", "/notes?state=lost", None, "blue"),
+    ("GET", "/notes", None, None),
+    # Updates.
+    ("PATCH", "/notes/1", {"version": 1, "rank": 5}, "blue"),
+    ("PATCH", "/notes/1", {"version": 1, "rank": 6}, "blue"),  # 409: stale
+    ("PATCH", "/notes/1", {"version": 2, "rank": 6}, "green"),  # 404: another tenant's
+    ("PATCH", "/notes/2", {"version": 1, "rank": 6}, "blue"),
+    ("PATCH", "/notes/1", {"version": 2, "title": "c"}, "blue"),  # 409: taken
+    ("PATCH", "/notes/1", {"version": 2, "shelf_id": 2}, "blue"),  # 404: a shelf of green
+    ("PATCH", "/notes/1", {"version": 2}, "blue"),  # 400: nothing to change
+    ("PATCH", "/notes/1", {"rank": 1}, "blue"),  # 400: no version
+    ("PATCH", "/notes/1", {"version": 2, "title": None}, "blue"),
+    ("PATCH", "/notes/1", {"version": 2, "tenant_id": "green"}, "blue"),
+    ("PATCH", "/notes/1", {"version": 2, "rank": 6}, "reader"),
+    ("PATCH", "/notes/x", {"version": 2, "rank": 6}, "blue"),
+    ("PATCH", "/notes/1", {"version": 2, "shelf_id": None, "rank": 7}, "blue"),
+    # Deletes: soft for a note, hard for a shelf.
+    ("DELETE", "/notes/3", None, "blue"),  # 400: no version
+    ("DELETE", "/notes/3?version=x", None, "blue"),
+    ("DELETE", "/notes/3?version=2", None, "blue"),  # 409: stale
+    ("DELETE", "/notes/3?version=1", None, "green"),
+    ("DELETE", "/notes/3?version=1", None, "reader"),
+    ("POST", "/notes", {"title": "f", "shelf_id": 1}, "blue"),  # 7: the refused ones took keys too
+    ("DELETE", "/shelves/1", None, "blue"),  # 409: in use
+    ("DELETE", "/shelves/2", None, "blue"),  # 404: green's
+    ("DELETE", "/notes/3?version=1", None, "blue"),
+    # A soft-deleted row is gone for every route.
+    ("GET", "/notes/3", None, "blue"),
+    ("PATCH", "/notes/3", {"version": 2, "rank": 1}, "blue"),
+    ("DELETE", "/notes/3?version=2", None, "blue"),
+    ("GET", "/notes?state=done", None, "blue"),
+    ("GET", "/notes?limit=3", None, "blue"),
+    ("POST", "/notes", {"title": "b"}, "blue"),
+    ("DELETE", "/notes/7?version=1", None, "blue"),
+    ("DELETE", "/shelves/1", None, "blue"),
+    ("DELETE", "/shelves/2", None, "green"),
+    ("POST", "/shelves", {"name": "blue shelf 2"}, "blue"),
+    ("DELETE", "/shelves/3", None, "green"),
+    ("DELETE", "/shelves/3", None, "blue"),
+    ("GET", "/notes?limit=3", None, "green"),
+]
+
+
+PROTOCOLS = {"--http3-only": "HTTP/3", "--http2": "HTTP/2", "--http1.1": "HTTP/1.1"}
+
+
+async def play(tls, port, version) -> list:
+    """SCRIPT against one server: (status, headers, body) of each step."""
+    answers, cursor = [], ""
+    for method, path, body, token, *content_type in SCRIPT:
+        protocol, status, headers, text = await ask(
+            tls, port, method, path.replace("{cursor}", cursor), body, token, version, *content_type)
+        assert protocol == PROTOCOLS[version], (version, method, path, protocol)
+        if path.startswith("/notes?") and status == 200:
+            cursor = json.loads(text)["next_cursor"] or cursor
+        # The port is in alt-svc.
+        answers.append((status, {name: value.replace(str(port), "PORT") for name, value in headers.items()}, text))
+    return answers
+
+
+async def tables(db) -> list:
+    """Every row of both tables, with the time of a soft delete as a flag."""
+    notes, _ = await db._run(
+        'SELECT "id", "tenant_id", "title", "shelf_id", "state", "rank", "version", '
+        '"deleted_at" IS NOT NULL AS "gone" FROM "same_notes" ORDER BY "id"', [])
+    shelves, _ = await db._run('SELECT "id", "tenant_id", "name" FROM "same_shelves" ORDER BY "id"', [])
+    return [notes, shelves]
+
+
+async def test_the_same_answers_in_both_hosts_and_every_protocol(
+    server_binary, database, tls, monkeypatch, tmp_path,
+) -> None:
+    """Pages and row routes, every refusal, two tenants and soft deletes: the Python host and
+    vector2-server give the same status, headers and body, over HTTP/3, HTTP/2 and HTTP/1.1,
+    and leave the same rows."""
+    settings = "[server]\nhttp_tcp = true\n[limits]\nmax_body_bytes = 512\n"
+    app_py = project(tmp_path, database, settings=settings)
+    app_py.write_text(SAME_APP, encoding="utf-8")
+    hosted_app = load_app(str(app_py))
+    module = sys.modules["app"]
+    manifest = build(app_py, monkeypatch)
+    data = json.loads(manifest.read_bytes().split(b"\n", 1)[1])
+    assert data["missing"] == [] and all(route["page"] or route["row"] for route in data["routes"])
+    async with (open_db(Config({"database": database}).database) as db,
+                native(server_binary, manifest, tls) as (_, port), hosted_app.serve(**tls.files) as hosted):
+        await db.create_tables(module.Shelf, module.Note)
+        runs = {}
+        for version in ("--http3-only", "--http2", "--http1.1"):
+            for name, at in (("native", port), ("python", hosted.port)):
+                await db._run('TRUNCATE "same_notes", "same_shelves" RESTART IDENTITY CASCADE', [])
+                runs[name, version] = (await play(tls, at, version), await tables(db))
+        for version in ("--http3-only", "--http2", "--http1.1"):
+            (mine, mine_rows), (theirs, theirs_rows) = runs["native", version], runs["python", version]
+            for step, one, other in zip(SCRIPT, mine, theirs, strict=True):
+                assert one == other, (version, step)
+            assert mine_rows == theirs_rows, version
+            # The same answers on TCP as on HTTP/3, but for headers of the protocol.
+            for step, one, h3 in zip(SCRIPT, mine, runs["native", "--http3-only"][0], strict=True):
+                assert (one[0], one[2]) == (h3[0], h3[2]), (version, step)
+                assert {name: one[1].get(name) for name in HEADERS} == {name: h3[1].get(name) for name in HEADERS}
+    answers, (notes, shelves) = runs["native", "--http3-only"]
+    assert {status for status, _, _ in answers} >= {200, 400, 401, 403, 404, 405, 409}
+    # Green's rows were never changed by blue, and blue's writes stayed in blue.
+    green = [(n["id"], n["title"], n["shelf_id"], n["version"], n["gone"]) for n in notes if n["tenant_id"] == "green"]
+    assert green == [(2, "a", 2, 1, False)]
+    assert [(s["id"], s["tenant_id"]) for s in shelves] == [(1, "blue"), (2, "green")]
+    assert {n["tenant_id"] for n in notes if n["title"] != "a"} == {"blue"}
+    # Pages show no other tenant, and no soft-deleted row.
+    for (method, path, _, token, *_), (status, _, text) in zip(SCRIPT, answers, strict=True):
+        if method == "GET" and path.startswith("/notes") and status == 200:
+            page = path == "/notes" or path.startswith("/notes?")
+            rows = json.loads(text)["rows"] if page else [json.loads(text)]
+            tenant = "green" if token == "green" else "blue"
+            assert {row["id"] for row in rows} <= {n["id"] for n in notes if n["tenant_id"] == tenant}, path
+    after = SCRIPT.index(("GET", "/notes?limit=3", None, "blue"))
+    shown = [row["id"] for row in json.loads(answers[after][2])["rows"]]
+    assert len(shown) == 3 and 3 not in shown
+    done = len(SCRIPT) - 1 - SCRIPT[::-1].index(("GET", "/notes?state=done", None, "blue"))
+    assert [row["id"] for row in json.loads(answers[done][2])["rows"]] == [5]
+
+
+async def test_a_stop_lets_a_waiting_write_finish(server_binary, database, tls, monkeypatch, tmp_path) -> None:
+    """SIGTERM: a write that waits for a lock still commits and answers, then the server ends
+    with 0. A second SIGTERM cuts it off: exit 1, and nothing was written."""
+    app_py = project(tmp_path, database)
+    app_py.write_text(SAME_APP, encoding="utf-8")
+    load_app(str(app_py))
+    module = sys.modules["app"]
+    manifest = build(app_py, monkeypatch)
+    async with open_db(Config({"database": database}).database) as db:
+        await db.create_tables(module.Shelf, module.Note)
+        for cut_off in (False, True):
+            async with native(server_binary, manifest, tls) as (process, port):
+                made = await ask(tls, port, "POST", "/notes", {"title": f"t{cut_off}"}, "blue")
+                key = json.loads(made[3])["id"]
+                async with db.transaction():
+                    await db._run('SELECT 1 FROM "same_notes" WHERE "id" = $1 FOR UPDATE', [key])
+                    waiting = asyncio.create_task(
+                        ask(tls, port, "PATCH", f"/notes/{key}", {"version": 1, "rank": 9}, "blue"))
+                    await asyncio.sleep(1)
+                    assert not waiting.done()
+                    process.send_signal(signal.SIGTERM)
+                    if cut_off:
+                        await asyncio.sleep(0.3)
+                        process.send_signal(signal.SIGTERM)
+                        assert await asyncio.wait_for(process.wait(), 30) == 1
+                        assert b"requests were cut off" in await process.stderr.read()
+                    else:
+                        await asyncio.sleep(0.5)
+                        assert process.returncode is None, "it drains"
+                _, status, _, body = await waiting
+                if not cut_off:
+                    assert (status, json.loads(body)["version"]) == (200, 2)
+                    assert await asyncio.wait_for(process.wait(), 30) == 0
+            rows, _ = await db._run('SELECT "version", "rank" FROM "same_notes" WHERE "id" = $1', [key])
+            assert rows == ([{"version": 1, "rank": 0}] if cut_off else [{"version": 2, "rank": 9}])
+
