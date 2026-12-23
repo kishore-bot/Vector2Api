@@ -1,0 +1,174 @@
+name: perf
+
+# Performance trend check: Vector2API (the Python host and vector2-server) next to FastAPI
+# on Uvicorn, on one tiny app with PostgreSQL. scripts/perf/bench.py does the work; see
+# docs/dev/performance.md. Shared GitHub runners are noisy, so the numbers show trends
+# between runs, not proof of speed. The P47 comparison stays separate.
+#
+# Nothing is published and no secret is used. It never runs for pull requests.
+# A drop of Vector2 req/s or a growth of its peak RSS by more than 15% against the last
+# successful dev run is a warning in the summary, not a failure. A wrong answer fails.
+
+on:
+  workflow_dispatch:
+    inputs:
+      duration:
+        description: "Seconds per cell (1 to 120)"
+        required: false
+        default: "10"
+      clients:
+        description: "Client counts, separated by commas"
+        required: false
+        default: "1,8,64"
+  push:
+    branches: [dev]
+
+# Read the repository, and the artifacts of earlier runs (the baseline). Nothing else.
+permissions:
+  contents: read
+  actions: read
+
+# One measurement at a time; a newer one waits instead of sharing the machine.
+concurrency:
+  group: perf
+  cancel-in-progress: false
+
+jobs:
+  perf:
+    name: perf (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
+    services:
+      # Trust auth, so vector2-server needs no password vault. The runner VM takes no inbound traffic.
+      postgres:
+        image: postgres:18.7-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      OHA_VERSION: "1.17.0"
+      # The checksum of oha-1.17.0.crate in the crates.io index.
+      OHA_CRATE_SHA256: 1834b53cbc3892b98ecbe97ac0cfe4ed3f9d22285341f846f86002d76fdc2aa8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.15"
+
+      # The same build as wheels.yml.
+      - name: Build wheel
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          command: build
+          args: --release --out dist -i python3.15
+          manylinux: "2_28"
+          maturin-version: "1.16.0"
+          # pg_query runs bindgen, which needs libclang inside the manylinux image.
+          before-script-linux: |
+            if command -v dnf >/dev/null; then dnf install -y clang-devel
+            elif command -v yum >/dev/null; then yum install -y clang-devel
+            else apt-get update && apt-get install -y libclang-dev; fi
+
+      - name: Build the vector2-server wheel
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          command: build
+          working-directory: crates/v2-server
+          args: --release --out server-dist
+          manylinux: "2_28"
+          maturin-version: "1.16.0"
+
+      - name: Install Vector2API and vector2-server in one venv, FastAPI in another
+        run: |
+          python -m venv "$RUNNER_TEMP/vector"
+          "$RUNNER_TEMP/vector/bin/python" -m pip install --quiet dist/*.whl crates/v2-server/server-dist/*.whl
+          test -x "$RUNNER_TEMP/vector/bin/vector2-server"
+          python -m venv "$RUNNER_TEMP/fastapi"
+          "$RUNNER_TEMP/fastapi/bin/python" -m pip install --quiet --require-hashes --only-binary :all: \
+            -r scripts/perf/fastapi-requirements.txt
+
+      # The release binaries of oha have no HTTP/3, so it is built from its crate, which is
+      # checked against the crates.io checksum. --locked uses the crate's own Cargo.lock.
+      - name: oha with HTTP/3 (built from the pinned crate)
+        run: |
+          dir="$RUNNER_TEMP/oha-src"
+          mkdir -p "$dir"
+          curl -fsSL --retry 3 -o "$dir/oha.crate" "https://static.crates.io/crates/oha/oha-${OHA_VERSION}.crate"
+          echo "$OHA_CRATE_SHA256  $dir/oha.crate" | sha256sum -c -
+          tar -xzf "$dir/oha.crate" -C "$dir"
+          cargo install --locked --path "$dir/oha-${OHA_VERSION}" --features http3 --root "$RUNNER_TEMP/oha"
+          "$RUNNER_TEMP/oha/bin/oha" --version
+
+      # Inputs come in through env and are checked here and again by bench.py.
+      # On a push they are empty, so the defaults apply.
+      - name: Measure
+        env:
+          DURATION: ${{ inputs.duration || '10' }}
+          CLIENTS: ${{ inputs.clients || '1,8,64' }}
+        run: |
+          if ! [[ "$DURATION" =~ ^[0-9]{1,3}$ ]] || [ "$DURATION" -lt 1 ] || [ "$DURATION" -gt 120 ]; then
+            echo "::error::duration must be 1 to 120 seconds"; exit 1
+          fi
+          if ! [[ "$CLIENTS" =~ ^[0-9]{1,4}(,[0-9]{1,4}){0,7}$ ]]; then
+            echo "::error::clients must be numbers separated by commas, such as 1,8,64"; exit 1
+          fi
+          mkdir -p perf-results
+          python scripts/perf/bench.py run \
+            --vector-python "$RUNNER_TEMP/vector/bin/python" \
+            --vector2-server "$RUNNER_TEMP/vector/bin/vector2-server" \
+            --fastapi-python "$RUNNER_TEMP/fastapi/bin/python" \
+            --oha "$RUNNER_TEMP/oha/bin/oha" \
+            --db-host 127.0.0.1 --db-port 5432 --db-user postgres --db-name postgres \
+            --duration "$DURATION" --clients "$CLIENTS" --protocols h1,h3 \
+            --work "$RUNNER_TEMP/perf-work" \
+            --json perf-results/perf.json --markdown perf-results/perf.md
+          cat perf-results/perf.md >> "$GITHUB_STEP_SUMMARY"
+
+      # The last successful run of this workflow on dev, if its artifact is still kept.
+      - name: Compare with the last dev run (a warning, never a failure)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          base=""
+          ids=$(gh run list --repo "$REPO" --workflow perf.yml --branch dev --status success --limit 10 \
+                  --json databaseId --jq '.[].databaseId' 2>/dev/null) || ids=""
+          for id in $ids; do
+            if [ "$id" != "$RUN_ID" ]; then base=$id; break; fi
+          done
+          if [ -n "$base" ] && gh run download "$base" --repo "$REPO" --name perf-results \
+               --dir "$RUNNER_TEMP/baseline" 2>/dev/null; then
+            python scripts/perf/bench.py compare "$RUNNER_TEMP/baseline/perf.json" perf-results/perf.json \
+              --markdown perf-results/compare.md
+          else
+            printf '### Compared with the last successful dev run\n\nNo baseline: no earlier successful dev run, or its artifact expired. Nothing is compared.\n' \
+              > perf-results/compare.md
+          fi
+          cat perf-results/compare.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the server logs with the results
+        if: always()
+        run: |
+          mkdir -p perf-results
+          if [ -d "$RUNNER_TEMP/perf-work/logs" ]; then cp -R "$RUNNER_TEMP/perf-work/logs" perf-results/; fi
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: perf-results
+          path: perf-results/
+          retention-days: 90
+          if-no-files-found: warn
