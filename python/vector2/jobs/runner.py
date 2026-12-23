@@ -20,6 +20,8 @@ from vector2.runtime.pulse import job_trace
 from vector2.runtime.scope import scope
 
 _log = logging.getLogger("vector2")
+# The coarsest timer step of a supported event loop (uvloop: 1 ms).
+_TIMER_STEP = 0.001
 _TIDY_SECONDS = 10
 _SCHEDULE_REFRESH_SECONDS = 60
 
@@ -265,7 +267,8 @@ class Runner:
             if work.done():
                 return
             deadline = renew_by - self.offset
-            if loop.time() >= deadline:
+            # uvloop timers have 1 ms steps and may wake just before the deadline.
+            if loop.time() >= deadline - _TIMER_STEP:
                 break
             try:
                 async with asyncio.timeout_at(deadline), self._control:
