@@ -1,0 +1,108 @@
+name: publish
+
+# Uploads vector2api and vector2-server to TestPyPI or PyPI with Trusted Publishing (OIDC).
+# No API token and no secret is used. The files are built by build-wheels.yml.
+#
+# Only the two upload jobs can write to an index. They run in the GitHub environments
+# `testpypi` and `pypi`. The owner sets required reviewers on those environments, so an
+# upload waits for an approval. See docs/dev/publishing.md for the one-time setup.
+#
+# Run it by hand (Actions, publish, Run workflow) with `target` = testpypi first, then pypi.
+# Choose the tag (for example v0.2.0) in the "Use workflow from" box to upload that release.
+# Nothing else starts an upload. GitHub release files: see release-assets.yml.
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Index to upload to: testpypi or pypi"
+        type: choice
+        options:
+          - testpypi
+          - pypi
+        default: testpypi
+      pgo:
+        description: "Profile-guided optimization for the Linux x86_64 wheel"
+        type: boolean
+        default: true
+
+# Default for every job: read the repository only.
+permissions:
+  contents: read
+
+# One upload at a time; a second run waits instead of racing for the same version.
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  build:
+    uses: ./.github/workflows/build-wheels.yml
+    with:
+      pgo: ${{ inputs.pgo }}
+      ref: ""
+
+  testpypi:
+    name: upload to TestPyPI
+    needs: build
+    if: inputs.target == 'testpypi'
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/project/vector2api/
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: pypi-*
+          path: dist
+          merge-multiple: true
+
+      - name: Check the files before upload
+        shell: bash
+        run: |
+          ls -l dist
+          for name in vector2api-0.2.0 vector2_server-0.2.0; do
+            found=(dist/"$name"*)
+            if [ ! -e "${found[0]}" ]; then echo "::error::no $name file in dist"; exit 1; fi
+          done
+
+      - name: Upload with Trusted Publishing (no token)
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          packages-dir: dist/
+
+  pypi:
+    name: upload to PyPI
+    needs: build
+    if: inputs.target == 'pypi'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/vector2api/
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: pypi-*
+          path: dist
+          merge-multiple: true
+
+      - name: Check the files before upload
+        shell: bash
+        run: |
+          ls -l dist
+          for name in vector2api-0.2.0 vector2_server-0.2.0; do
+            found=(dist/"$name"*)
+            if [ ! -e "${found[0]}" ]; then echo "::error::no $name file in dist"; exit 1; fi
+          done
+
+      - name: Upload with Trusted Publishing (no token)
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist/

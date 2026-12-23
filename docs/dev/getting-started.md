@@ -8,16 +8,16 @@ This page gets you from nothing to a running backend in about one minute. Then y
 
 ## 1. Install
 
-Vector2API is not on PyPI yet. Install the wheel from the v0.1.0 release:
+Vector2API is not on PyPI yet. Install the wheel from the v0.2.0 release:
 
 ```sh
 python3.15 -m venv venv
 source venv/bin/activate
-pip install https://github.com/kishore-bot/Vector2Api/releases/download/v0.1.0/vector2api-0.1.0-cp315-cp315-manylinux_2_28_x86_64.whl
+pip install https://github.com/kishore-bot/Vector2Api/releases/download/v0.2.0/vector2api-0.2.0-cp315-cp315-manylinux_2_28_x86_64.whl
 ```
 
 > [!NOTE]
-> After the PyPI release, `pip install vector2api` does the same. On an ARM Linux machine, use the `manylinux_2_28_aarch64` wheel from the same release page.
+> The same release page has `vector2-server`, the Rust server for apps that need no Python (Linux only). After the PyPI release, `pip install "vector2api[native]"` installs both. See [Publishing](publishing.md). On an ARM Linux machine, use the `manylinux_2_28_aarch64` wheel from the same release page.
 
 Check the install:
 
