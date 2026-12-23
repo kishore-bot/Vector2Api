@@ -33,12 +33,15 @@ def _protected(value):
 
 
 def _dots(value):
-    """Fold `/./` and `/name/../` so `.vector/x/../guard` reads as `.vector/guard`."""
-    while True:
+    """Fold `/./` and `/name/../` so `.vector/x/../guard` reads as `.vector/guard`.
+
+    Returns None past 16 nested levels, which the caller denies."""
+    for _ in range(16):
         folded = _DOT_SEGMENT.sub("", value)
         if folded == value:
             return value
         value = folded
+    return None
 
 
 def _command_variants(value):
@@ -46,8 +49,10 @@ def _command_variants(value):
     text = _LINE_CONTINUATION.sub("", value).translate(str.maketrans("", "", "'\""))
     # A backslash escapes the next character in sh; a backtick does in PowerShell.
     for variant in (text, text.replace("\\", ""), text.replace("`", "")):
-        yield _dots(variant.replace("\\", "/"))
-        yield _dots(variant)
+        for path in (variant, variant.replace("\\", "/")):
+            # Folding can join words across shell separators, so check the raw text too.
+            yield path
+            yield _dots(path)
 
 
 def _protected_input(value, *, command=False, path=False):
@@ -67,7 +72,8 @@ def _protected_input(value, *, command=False, path=False):
         return True
     if command:
         # Hooks inspect visible shell text without executing or expanding it.
-        return any(_protected(text) or _APPROVAL.search(text) is not None for text in _command_variants(value))
+        return any(text is None or _protected(text) or _APPROVAL.search(text) is not None
+                   for text in _command_variants(value))
     return False
 
 
