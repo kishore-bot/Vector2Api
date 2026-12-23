@@ -8,7 +8,7 @@ import { RunResult, resolveCli, runCli } from "../cli";
 import { output } from "../commands";
 import { DevServer } from "../devserver";
 import { PULSE_BLOCK, ProjectFacts, canAddPulse, readProjectFacts, urlMismatch } from "../core/devserver";
-import { setupCard } from "../core/setup";
+import { VENV_SCRIPT, setupCard } from "../core/setup";
 import { modelsOf } from "../core/openapi";
 import { buildCallArgs, buildExplainArgs, curlCommand, isLocalUrl, streamTarget } from "../core/args";
 import { OperationChange, diffApi, shapeOf } from "../core/diff";
@@ -730,19 +730,32 @@ export class StudioPanel {
   // Vector2API is not on PyPI: `.venv` gets it from a wheel or a checkout folder the user picks. One
   // Python process does both steps, so no shell syntax is involved (PowerShell, cmd and bash differ).
   private async createVenv(root: string): Promise<void> {
+    // Windows and Linux dialogs pick files or folders, not both: ask which first.
+    const kind = await vscode.window.showQuickPick(
+      [
+        { label: "Wheel file", description: "a vector2api-….whl", wheel: true },
+        { label: "Checkout folder", description: "the Vector2API repository; builds the Rust engine first", wheel: false },
+      ],
+      { title: "Install Vector2API into .venv from" },
+    );
+    if (!kind) {
+      return;
+    }
     const picked = await vscode.window.showOpenDialog({
-      title: "Pick a Vector2API wheel (.whl), or the folder of a Vector2API checkout",
-      canSelectFiles: true,
-      canSelectFolders: true,
+      title: kind.wheel ? "Pick a Vector2API wheel (.whl)" : "Pick the folder of a Vector2API checkout",
+      canSelectFiles: kind.wheel,
+      canSelectFolders: !kind.wheel,
       canSelectMany: false,
-      filters: { "Python wheel": ["whl"] },
+      filters: kind.wheel ? { "Python wheel": ["whl"] } : undefined,
       openLabel: "Install this",
     });
     if (!picked || picked.length === 0) {
       return;
     }
     const source = picked[0].fsPath;
-    const python = process.platform === "win32" ? "python" : "python3";
+    // Vector2API names the Python it needs (3.15 now): use that one when it is on the PATH. pip says
+    // so plainly when the Python is another one, and the terminal stays open to show it.
+    const python = onPath(process.platform === "win32" ? ["python3.15", "python"] : ["python3.15", "python3"]) ?? (process.platform === "win32" ? "python" : "python3");
     const choice = await vscode.window.showInformationMessage(
       `Make ${path.join(root, ".venv")} with ${python} and install ${source} into it? It runs in a terminal you can see. A checkout folder builds the Rust engine first, which takes minutes.`,
       { modal: true },
@@ -751,15 +764,7 @@ export class StudioPanel {
     if (choice !== "Make .venv") {
       return;
     }
-    const script = [
-      "import os, subprocess, sys, venv",
-      "print('Making .venv ...', flush=True)",
-      "venv.create('.venv', with_pip=True)",
-      "py = os.path.join('.venv', 'Scripts' if os.name == 'nt' else 'bin', 'python')",
-      "code = subprocess.call([py, '-m', 'pip', 'install', '--disable-pip-version-check', sys.argv[1]])",
-      "print('Done. Vector Studio reloads now.' if code == 0 else f'pip stopped with code {code}.', flush=True)",
-      "sys.exit(code)",
-    ].join("\n");
+    const script = VENV_SCRIPT;
     const terminal = vscode.window.createTerminal({ name: "Vector2API setup", cwd: root, shellPath: python, shellArgs: ["-c", script, source] });
     terminal.show();
     // Reload when the CLI appears, or when the terminal is closed.
@@ -1470,4 +1475,20 @@ function isDraft(value: unknown): value is SavedDraft {
     return false;
   }
   return Object.values(draft.values).every((item) => typeof item === "string");
+}
+
+// The first of these programs found on the PATH, or undefined.
+function onPath(names: string[]): string | undefined {
+  const dirs = (process.env.PATH ?? "").split(path.delimiter).filter((dir) => dir !== "");
+  const endings = process.platform === "win32" ? [".exe", ".cmd", ".bat", ""] : [""];
+  for (const name of names) {
+    for (const dir of dirs) {
+      for (const ending of endings) {
+        if (fs.existsSync(path.join(dir, name + ending))) {
+          return name;
+        }
+      }
+    }
+  }
+  return undefined;
 }

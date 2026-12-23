@@ -1,7 +1,7 @@
 # 🧩 VS Code extension
 
 > [!NOTE]
-> The extension is **0.1.0**. On 23 Dec 2026 its 122 unit tests passed, and 127 tests passed in VS Code's own test host on Windows, Run with a real child process included (its 10 tests against a real project were skipped in that run; they passed in an earlier run). It is not published to any marketplace. Build it from `editors/vscode/`.
+> The extension is **0.1.0**. On 23 Dec 2026 its 123 unit tests passed, and 128 tests passed in VS Code's own test host on Windows, Run with a real child process included; Run with the real CLI also worked in a WSL window (its 10 tests against a real project were skipped in that run; they passed in an earlier run). It is not published to any marketplace. Build it from `editors/vscode/`.
 
 The extension runs the `vector` CLI and reads its JSON. It holds no framework logic, so the editor and the framework cannot disagree. Nothing leaves your machine.
 
@@ -93,7 +93,8 @@ Live request lines and the strip need Linux, so open the project in WSL with the
 
 ```sh
 code --new-window --remote wsl+<distro> \
-  --extensionDevelopmentPath=vscode-remote://wsl+<distro>/<path of the copy> <path of the project in WSL>
+  --extensionDevelopmentPath=vscode-remote://wsl+<distro>/<path of the copy> \
+  --folder-uri vscode-remote://wsl+<distro>/<path of the project in WSL>
 ```
 
-Trust the folder when VS Code asks: in restricted mode the extension stays off. A window opened this way already reloads its extension with **Developer: Reload Window**.
+If VS Code asks whether you trust the folder, say yes: in restricted mode the extension stays off. `vector call` goes to port 8443 unless you give `--url`; Studio's own calls use `vector2api.studio.url`. A window opened this way already reloads its extension with **Developer: Reload Window**.

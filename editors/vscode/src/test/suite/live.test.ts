@@ -282,12 +282,33 @@ suite("live strip", () => {
     assert.strictEqual(late.strip().served, 10);
   });
 
+  test("a stop or a missed heartbeat does not make old requests look new", () => {
+    const at = (session: string, served: number) => ({ session, requests_per_second: 1, served, in_flight: 0 });
+    // Restart: an empty frame between the old worker and the new one keeps the old worker's count.
+    const restart = new MetricsWindow();
+    restart.add(frame({ live: [at("old", 1000)] }), 0);
+    restart.add(frame({ live: [at("old", 1100)], records: [record({ status: 500 })] }), 1000);
+    restart.add(frame({}), 2000);
+    restart.add(frame({ live: [at("new", 1)] }), 3000);
+    assert.strictEqual(restart.strip().served, 101);
+    // A worker that misses one heartbeat comes back with its old count, not as a new worker from 0.
+    const gap = new MetricsWindow();
+    gap.add(frame({ live: [at("w", 5000)] }), 0);
+    gap.add(frame({ live: [at("v", 1)] }), 1000); // w skipped this heartbeat
+    gap.add(frame({ live: [at("w", 5010), at("v", 2)] }), 2000);
+    assert.strictEqual(gap.strip().served, 12, "10 by w, 2 by v");
+  });
+
   test("the feed's notice about missed records explains a missing p99", () => {
     const window = new MetricsWindow();
     window.add(frame({ live: [worker(0, 0)] }), 0);
-    const notice = "Some Pulse records were missed: more came in one second than one read takes.";
+    const notice = "Some Pulse records were missed: more came than the store keeps ([pulse] retention).";
     window.add(frame({ live: [worker(20000, 20000)], records: [record()], notice }), 1000);
-    assert.strictEqual(window.strip().p99Note, notice);
+    assert.ok(window.strip().p99Note.includes("missed"));
+    window.add(frame({ live: [worker(20100, 100)] }), 2000); // the next frame has no notice
+    assert.ok(window.strip().p99Note.includes("missed"), "it holds for the minute");
+    window.add(frame({ live: [worker(20200, 100)], records: [record({ sequence: 9 })] }), 62_000);
+    assert.ok(window.strip().p99Note.includes("sample_every"));
   });
 });
 

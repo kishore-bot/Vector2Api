@@ -14,6 +14,7 @@
 import type { PulseRecord } from "./types";
 
 export const WINDOW_MS = 60_000;
+const MISSED_PREFIX = "Some Pulse records were missed";
 const HISTORY = 60;
 const COVERAGE = 0.9;
 
@@ -90,7 +91,10 @@ export class MetricsWindow {
   // the requests of each worker are counted on its own, and the old worker's stay in the minute
   // together with its failed requests.
   private sessions = new Map<string, SessionSamples>();
+  private known = new Set<string>(); // every worker seen since the feed began
   private startedAt: number | undefined;
+  private missedAt: number | undefined; // when the feed last said records were missed
+  private lastAt = 0;
   private rates: number[] = [];
   private last: LiveSample[] = [];
   private notice = "";
@@ -101,6 +105,10 @@ export class MetricsWindow {
       return; // the store was busy: this frame holds nothing
     }
     this.startedAt ??= now;
+    this.lastAt = now;
+    if (frame.notice.startsWith(MISSED_PREFIX)) {
+      this.missedAt = now;
+    }
     this.last = frame.live;
     for (const record of frame.records) {
       this.records.push({ at: now, record });
@@ -109,8 +117,10 @@ export class MetricsWindow {
       for (const worker of frame.live) {
         let entry = this.sessions.get(worker.session);
         if (!entry) {
-          entry = { bornAt: now, fresh: now > this.startedAt, samples: [] };
+          // Fresh only when never seen before: a worker that skipped a heartbeat is not new.
+          entry = { bornAt: now, fresh: now > this.startedAt && !this.known.has(worker.session), samples: [] };
           this.sessions.set(worker.session, entry);
+          this.known.add(worker.session);
         }
         entry.samples.push({ at: now, total: worker.served ?? 0 });
       }
@@ -119,7 +129,8 @@ export class MetricsWindow {
         this.rates.shift();
       }
     } else {
-      this.sessions.clear();
+      // No worker now (stopped, or between a stop and a start): the minute's counts stay with their
+      // records, and age out with them.
       this.rates = [];
     }
     const from = now - WINDOW_MS;
@@ -135,7 +146,9 @@ export class MetricsWindow {
   clear(): void {
     this.records = [];
     this.sessions.clear();
+    this.known.clear();
     this.startedAt = undefined;
+    this.missedAt = undefined;
     this.rates = [];
     this.last = [];
   }
@@ -165,8 +178,8 @@ export class MetricsWindow {
     if (records.length === 0) {
       p99Note = "No requests in the last minute.";
     } else if (served > 0 && records.length < served * COVERAGE) {
-      p99Note = this.notice.startsWith("Some Pulse records were missed")
-        ? this.notice
+      p99Note = this.missedAt !== undefined && this.lastAt - this.missedAt < WINDOW_MS
+        ? "Some Pulse records of the last minute were missed: more came than the store keeps. Raise [pulse] retention."
         : "Pulse keeps only some requests. For p99 set [pulse] sample_every = 1.";
     } else {
       p99Ms = percentile(records.map((record) => record.duration_ns / 1e6), 0.99);

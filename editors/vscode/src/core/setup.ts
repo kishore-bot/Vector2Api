@@ -90,3 +90,25 @@ export function setupCard(input: SetupInput): SetupCard {
   }
   return { kind: "ok", title: "", detail: "", hint: "", actions: [], where };
 }
+
+/** What Create .venv runs, as `python -c VENV_SCRIPT <wheel or checkout>` in the project folder: one
+ *  Python process, so it needs no shell syntax (PowerShell, cmd and bash differ). On a failure it
+ *  waits for Enter, so the terminal keeps the error on screen. */
+export const VENV_SCRIPT = [
+  "import os, subprocess, sys, venv",
+  "try:",
+  "    print('Making .venv with Python ' + sys.version.split()[0] + ' ...', flush=True)",
+  "    venv.create('.venv', with_pip=True)",
+  "    py = os.path.join('.venv', 'Scripts' if os.name == 'nt' else 'bin', 'python')",
+  "    code = subprocess.call([py, '-m', 'pip', 'install', '--disable-pip-version-check', sys.argv[1]])",
+  "except Exception as error:",
+  "    print(f'Could not make .venv: {error}', flush=True)",
+  "    code = 1",
+  "print('Done. Vector Studio reloads now.' if code == 0 else f'Stopped with code {code}.', flush=True)",
+  "if code != 0:",
+  "    try:",
+  "        input('Press Enter to close this terminal.')",
+  "    except EOFError:",
+  "        pass",
+  "sys.exit(code)",
+].join("\n");
