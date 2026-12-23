@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from vector2.cli.new import MODELS_PY, SCHEMAS_PY, UNIT_PY, class_name
-from vector2.cli.mcp_project import _private_name
+from vector2.cli.mcp_project import _SKIP, _private_name
 
 _SENSITIVE_NAME = re.compile(
     r"(?:^|_)(?:secrets?|credentials?|passwords?|passwd|tokens?|vault|"
@@ -23,7 +23,7 @@ def validate_name(name: str) -> None:
     """Reject names that could escape the generated feature or touch protected files."""
     if (not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", name)
             or keyword.iskeyword(name) or keyword.iskeyword(class_name(name))
-            or _SENSITIVE_NAME.search(name) or _private_name(name)):
+            or _SENSITIVE_NAME.search(name) or _private_name(name) or name in _SKIP):
         raise ValueError("Choose a non-sensitive Python unit name in lowercase letters, digits and underscores.")
 
 
