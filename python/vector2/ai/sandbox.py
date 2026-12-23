@@ -21,7 +21,8 @@ passes `allow_weak=True`. A weak run keeps only the limits above: it has no netw
 and no filesystem confinement. `Outcome.isolated` and `Outcome.limits` say which one ran.
 
 Not covered: no seccomp syscall filter and no process-count limit (RLIMIT_NPROC is per user
-and would break the host). The kernel stays shared, so treat this as a strong limit layer and
+and would break the host). AF_VSOCK sockets are not tied to a network namespace, so on a VM
+(WSL included) the code can still try vsock ports of the host. The kernel stays shared, so treat this as a strong limit layer and
 add a VM for hostile code that may hold kernel exploits.
 """
 
