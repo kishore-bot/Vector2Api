@@ -166,3 +166,18 @@ async def test_parallel_wrong_logins_are_all_counted(database):
         assert len(rows) == 1 and rows[0]["strikes"] >= 3
         with pytest.raises(Forbidden):
             await accounts.login(NAME, GOOD)
+
+
+async def test_password_change_failures_count_toward_the_lockout(database):
+    clock = Clock()
+    async with _db(database) as db:
+        await install_accounts(db)
+        accounts = _accounts(db, clock)
+        await accounts.register(NAME, GOOD)
+        for _ in range(3):
+            with pytest.raises(Forbidden):
+                await accounts.change_password(NAME, "a wrong old password", NEW)
+        with pytest.raises(Forbidden):
+            await accounts.change_password(NAME, GOOD, NEW)
+        with pytest.raises(Forbidden):
+            await accounts.login(NAME, GOOD)

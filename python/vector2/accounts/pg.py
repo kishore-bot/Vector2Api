@@ -165,9 +165,15 @@ class PgAccounts:
             await self._bind()
             account = await self._account(name)
             stored = account.password_hash if account is not None else passwords.dummy_hash()
-            ok = passwords.verify_password(old, stored) and account is not None
+            matches = passwords.verify_password(old, stored)
+            # A wrong old password counts toward the lockout, as a failed login does.
+            locked = await self._locked(name)
+            ok = account is not None and not locked and matches
             if ok:
                 await self._set_hash(name, passwords.hash_password(new))
+            elif account is not None and not locked:
+                await self._strike(name)
+        # Raised after the commit, so a failed attempt is kept in the count.
         if not ok:
             raise Forbidden(FAILED)
 

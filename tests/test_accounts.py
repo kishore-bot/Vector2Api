@@ -252,3 +252,14 @@ def test_a_new_password_ends_every_older_reset_link(accounts):
     with pytest.raises(Forbidden):
         accounts.reset_password(late, "an attacker's passphrase")
     assert accounts.session_user(accounts.login("member-1@example.test", GOOD)) == "member-1@example.test"
+
+
+def test_password_change_failures_count_toward_the_lockout(accounts):
+    # A stolen session must not guess the old password without limit.
+    for _ in range(3):
+        with pytest.raises(Forbidden):
+            accounts.change_password("member-1@example.test", "a wrong old password", NEW)
+    with pytest.raises(Forbidden):
+        accounts.change_password("member-1@example.test", GOOD, NEW)
+    with pytest.raises(Forbidden):
+        accounts.login("member-1@example.test", GOOD)
