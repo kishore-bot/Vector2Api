@@ -15,6 +15,8 @@ from vector2.runtime import pulse_store
 
 INTERVAL = 1.0
 _READ = 200
+_MOST = 10_000  # the most one read may ask for
+MISSED = "Some Pulse records were missed: more came in one second than one read takes."
 
 
 def follow(folder: Path, *, ticks: int | None = None, sleep: Callable[[float], None] = time.sleep,
@@ -36,6 +38,12 @@ def follow(folder: Path, *, ticks: int | None = None, sleep: Callable[[float], N
             live = pulse_store.read_live(folder)
             records = pulse_store.read_records(folder, limit=_READ)
             keys = {(record["session"], record["sequence"]) for record in records}
+            if seen is not None and len(records) == _READ and not keys & seen:
+                # A full read with nothing seen before: more came than one read holds. Read further back.
+                records = pulse_store.read_records(folder, limit=_MOST)
+                keys = {(record["session"], record["sequence"]) for record in records}
+                if len(records) == _MOST and not keys & seen:
+                    notice = MISSED
             if seen is not None:
                 fresh = [record for record in records if (record["session"], record["sequence"]) not in seen]
             seen = keys

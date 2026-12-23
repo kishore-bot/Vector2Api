@@ -316,6 +316,34 @@ def test_pulse_follow_skips_the_kept_records_then_prints_only_new_ones(monkeypat
     assert pauses == [1.0, 1.0]  # no pause after the last frame
 
 
+def test_pulse_follow_reads_further_back_when_more_came_than_one_read(monkeypatch):
+    import vector2.cli.pulse_follow as feed
+    import vector2.runtime.pulse_store as store
+
+    a = "a" * 32
+    kept: list[dict] = []
+    grow = iter([2, 5, 20])  # new records before each tick
+
+    def read(folder, limit):
+        return kept[-limit:]
+
+    def live(folder):
+        start = len(kept)
+        kept.extend(_record(a, start + n) for n in range(next(grow)))
+        return []
+
+    monkeypatch.setattr(feed, "_READ", 3)
+    monkeypatch.setattr(feed, "_MOST", 10)
+    monkeypatch.setattr(store, "read_records", read)
+    monkeypatch.setattr(store, "read_live", live)
+    lines = []
+    feed.follow(Path("."), ticks=3, sleep=lambda _: None, write=lines.append)
+    frames = [json.loads(line) for line in lines]
+    assert [r["sequence"] for r in frames[1]["records"]] == [2, 3, 4, 5, 6]  # all 5, not the last 3
+    assert frames[1]["notice"] == ""
+    assert len(frames[2]["records"]) == 10 and frames[2]["notice"] == feed.MISSED  # 20 came, 10 read
+
+
 def test_pulse_follow_skips_a_busy_tick_and_reports_a_broken_store(monkeypatch):
     import vector2.runtime.pulse_store as store
     from vector2.cli.pulse_follow import follow
