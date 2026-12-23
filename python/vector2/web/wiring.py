@@ -90,8 +90,16 @@ class _Without:
 
 
 def _paid(op: Operation) -> bool:
-    """A `` operation needs the request, which only the wrapper below sets (payments add-on)."""
-    return bool(getattr(getattr(op.call, "__func__", op.call), "__vector_paid__", False))
+    """A `` operation needs the request, which only the wrapper below sets (payments add-on).
+    A command's call is its transaction wrapper, so the mark is looked for through `__wrapped__`."""
+    call = getattr(op.call, "__func__", op.call)
+    for _ in range(8):
+        if call is None:
+            return False
+        if getattr(call, "__vector_paid__", False):
+            return True
+        call = getattr(call, "__wrapped__", None)
+    return False
 
 
 def wire(operations: list[Operation], web: Any, *, classes: dict[str, type], sections: Any) -> list[Operation]:

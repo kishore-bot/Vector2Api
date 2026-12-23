@@ -386,9 +386,9 @@ def test_a_paid_command_never_runs_or_settles_twice_after_a_conflict(tls, databa
 
             app = App(Paid, tokens={})
             async with asyncio.timeout(60), app.serve(**tls.files) as srv:
-                status, _, _ = await call(tls, srv.port, "/paid/buy", payment(nonce="0x99"),
+                status, _, body = await call(tls, srv.port, "/paid/buy", payment(nonce="0x99"),
                                           extra=("-X", "POST"))
-                assert status == 409
+                assert status == 409, (body, runs, state.calls)
                 assert runs == [1]
                 assert [a for a, _ in state.calls] == ["verify", "settle"]
                 assert await rows_of(db, "SELECT status FROM payment_receipts") == [{"status": "settled"}]
