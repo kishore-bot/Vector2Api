@@ -138,3 +138,17 @@ async def test_an_http2_peer_that_grants_no_window_is_cut_off(tls):
             peer.close()
         assert await curl(tls, server.port, "/health", "--http2") == (200, "2", b"true")
 
+
+
+@linux
+async def test_an_idle_http2_connection_is_closed_even_when_it_answers_pings(tls):
+    app = App(Operations, config={"server": {"http_tcp": True}}, limits=Limits(idle_timeout=0.5))
+    async with app.serve(**tls.files) as server:
+        peer = await asyncio.to_thread(RawH2, server.port, 65535)
+        try:
+            await asyncio.to_thread(peer.get, 1, b"/health")
+            started = time.monotonic()
+            assert await asyncio.to_thread(peer.serve, 8), "an idle connection must not stay open"
+            assert time.monotonic() - started < 4
+        finally:
+            peer.close()

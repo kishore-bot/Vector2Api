@@ -24,7 +24,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 use tokio::task::{JoinHandle, JoinSet};
-use tokio::time::{MissedTickBehavior, Sleep, interval, sleep, timeout};
+use tokio::time::{Instant, MissedTickBehavior, Sleep, interval, sleep, timeout};
 use tokio_rustls::{TlsAcceptor, server::TlsStream};
 use v2_core::Service;
 
@@ -315,26 +315,44 @@ async fn h2_connection(mut tls: TlsStream<TcpStream>, state: Arc<State>) {
     });
     let conn = builder.serve_connection(TokioIo::new(io), service);
     tokio::pin!(conn);
-    let period = (stall / 4).max(Duration::from_millis(10));
+    // Zero turns the idle limit off, as it does for QUIC.
+    let idle = Some(limits.idle_timeout).filter(|idle| !idle.is_zero());
+    let period = (stall.min(idle.unwrap_or(stall)) / 4).max(Duration::from_millis(10));
     let mut check = interval(period);
     check.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut quiet_since = Instant::now();
+    let mut closing = false;
     loop {
         tokio::select! {
             _ = conn.as_mut() => return,
-            _ = check.tick() => {
+            _ = check.tick() => match watch.check(period, stall) {
                 // A peer that grants no flow-control window keeps a response
                 // and its admission forever. Treat it as a stalled write.
-                if watch.stalled(period, stall) {
-                    return;
+                Activity::Stalled => return,
+                Activity::Busy => quiet_since = Instant::now(),
+                // Keep-alive pings alone must not hold a connection forever.
+                Activity::Quiet => {
+                    if !closing && idle.is_some_and(|idle| quiet_since.elapsed() >= idle) {
+                        closing = true;
+                        conn.as_mut().graceful_shutdown();
+                    }
                 }
-            }
+            },
         }
     }
 }
 
-/// Response bodies of one HTTP/2 connection whose last frame Hyper has not
-/// sent on yet. Hyper polls a body again only when the peer's flow-control
-/// window has room, so a frame that waits is a write that waits for the peer.
+enum Activity {
+    /// A response has waited for the peer for too long.
+    Stalled,
+    /// A request or a response is open.
+    Busy,
+    Quiet,
+}
+
+/// The open requests of one HTTP/2 connection, and whether their responses
+/// wait for the peer. Hyper polls a body again only when the peer's
+/// flow-control window has room, so a frame that waits is a write that waits.
 #[derive(Default)]
 struct Watch {
     /// Counts checks. A waiting body holds the count of when it started to wait.
@@ -353,18 +371,23 @@ impl Watch {
         waiting
     }
 
-    /// Advances the count. True when a body has waited longer than `limit`.
-    fn stalled(&self, period: Duration, limit: Duration) -> bool {
+    /// Advances the count and finds a body that waited longer than `limit`.
+    fn check(&self, period: Duration, limit: Duration) -> Activity {
         let now = self.epoch.fetch_add(1, Relaxed) + 1;
         let checks = u64::try_from(limit.as_nanos() / period.as_nanos().max(1))
             .unwrap_or(u64::MAX)
             .saturating_add(1);
         let mut bodies = self.bodies.lock().unwrap_or_else(PoisonError::into_inner);
         bodies.retain(|body| body.strong_count() > 0);
-        bodies.iter().filter_map(Weak::upgrade).any(|body| {
+        let stalled = bodies.iter().filter_map(Weak::upgrade).any(|body| {
             let since = body.load(Relaxed);
             since != 0 && now.saturating_sub(since) >= checks
-        })
+        });
+        match (stalled, bodies.is_empty()) {
+            (true, _) => Activity::Stalled,
+            (false, false) => Activity::Busy,
+            (false, true) => Activity::Quiet,
+        }
     }
 }
 
