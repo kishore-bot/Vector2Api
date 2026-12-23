@@ -1,7 +1,7 @@
 # 🧩 VS Code extension
 
 > [!NOTE]
-> The extension is **0.1.0**. It compiles and its unit tests pass. It has not yet been run in VS Code's own test host, and it is not published to any marketplace. Build it from `editors/vscode/`.
+> The extension is **0.1.0**. On 23 Dec 2026 its 87 unit tests passed, and 99 tests passed in VS Code's own test host, 10 of them against a real project made with `vector new`. It is not published to any marketplace. Build it from `editors/vscode/`.
 
 The extension runs the `vector` CLI and reads its JSON. It holds no framework logic, so the editor and the framework cannot disagree. Nothing leaves your machine.
 
@@ -12,16 +12,16 @@ Full feature list, settings, views and build steps: [`editors/vscode/README.md`]
 | Feature | Command |
 | --- | --- |
 | ▶️ Run the app | **Vector2API: Run app** (`vector dev app.py`) |
-| 🐞 Debug | **Vector2API: Debug app** (adds a `debugpy` launch config) |
-| 🗺️ Operations view | Units, then operations, with access. Click to go to the code |
-| 🔎 Explain hover | Access, transaction, middleware, cache, MCP and rules of an operation |
+| 🐞 Debug | **Vector2API: Debug app** (adds a `debugpy` launch config, needs the Python Debugger extension) |
+| 🗺️ Operations view | Units, then routes, with access and a Rust mark for declared routes that need no Python. Click to go to the code |
+| 🔎 Explain hover | Access, transaction, middleware, cache, MCP, rules, and Rust or Python |
 | ⚠️ Problems | **Vector2API: Check** (`vector check --json`), also on save |
 | 🧪 Tests | Runs `vector test` from the Test view |
 | 🧱 Generators | **Vector2API: New unit** (`vector g unit`) |
 | 🔐 Secrets | **Vector2API: Secrets**. Values go through a hidden box and standard input |
 | 📤 Export | **Vector2API: Export** (OpenAPI, Postman, Bruno) |
-| 📋 Copy as curl | From an operation in the view |
-| 🖥️ Vector Studio | Request builder, scenarios, API diff, errors, MCP view, load test, live streams |
+| 📋 Copy as curl | From a route in the view or the Studio. The token stays `$VECTOR_TOKEN` |
+| 🖥️ Vector Studio | Route explorer with search, request panel with bodies from OpenAPI, answer with status, time and headers, history, scenarios, API diff, errors, MCP view, load test, live streams |
 
 ## 🎛️ Settings
 
@@ -37,17 +37,17 @@ Full feature list, settings, views and build steps: [`editors/vscode/README.md`]
 ## 🔒 Rules that protect you
 
 - Tokens are stored in VS Code's secret storage and passed to the CLI as `VECTOR_TOKEN`. They are never shown and never put on a command line.
-- Saved requests in `.vector/requests/` hold no tokens, so you can commit them.
+- Saved requests in `.vector/requests/` hold no tokens. A new project ignores `.vector/` in Git; Studio says how to commit the requests anyway.
 - A call to a host other than this computer asks for confirmation.
-- Vector Studio's page uses a strict Content Security Policy and loads no remote scripts.
+- Vector Studio's page uses a strict Content Security Policy: no remote resources and no network from the page.
 
 ## 🛠️ Build
 
 ```sh
 cd editors/vscode
-npm install
-npm run compile          # TypeScript to out/
+npm ci
+npm run compile          # TypeScript to out/, and the Studio page bundle
 npm run test:unit        # pure logic, no VS Code needed
 ```
 
-`npm run test:vscode` starts VS Code and runs its suites. It has not been run yet. To try the extension, open `editors/vscode` in VS Code and press F5.
+`npm run test:vscode` starts VS Code and runs its suites. With `VECTOR_TEST_PROJECT=/path/to/project` it also drives the commands against that project. It needs a desktop: a bare WSL lacks the GUI libraries. To try the extension, open `editors/vscode` in VS Code and press F5.
