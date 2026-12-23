@@ -119,3 +119,22 @@ async def test_the_listener_survives_running_out_of_descriptors(tls):
             resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
             client.close()
         assert await curl(tls, server.port, "/health", "--http2") == (200, "2", b"true")
+
+
+@linux
+async def test_an_http2_peer_that_grants_no_window_is_cut_off(tls):
+    app = App(Operations, config={"server": {"http_tcp": True}}, limits=Limits(write_timeout=0.5))
+    async with app.serve(**tls.files) as server:
+        peer = await asyncio.to_thread(RawH2, server.port, 0)
+        try:
+            for stream in range(1, 33, 2):
+                await asyncio.to_thread(peer.get, stream, b"/health")
+            reading = asyncio.create_task(asyncio.to_thread(peer.serve, 8))
+            # Each answer waits for window that never comes, and holds its place.
+            await until(lambda: server.stats().in_flight == 16, 5)
+            assert await reading, "the server must close a connection whose peer never takes the answers"
+            assert server.stats().in_flight == 0
+        finally:
+            peer.close()
+        assert await curl(tls, server.port, "/health", "--http2") == (200, "2", b"true")
+

@@ -8,14 +8,14 @@ use std::net::{IpAddr, SocketAddr};
 use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::FutureExt;
 use http::{HeaderValue, Request, Response, StatusCode, header};
-use hyper::body::Incoming;
+use hyper::body::{Body, Frame, Incoming, SizeHint};
 use hyper::server::conn::{http1, http2};
 use hyper::service::service_fn;
 use hyper::upgrade::OnUpgrade;
@@ -32,7 +32,7 @@ use crate::GraphqlPlan;
 use crate::grpc::GrpcPlan;
 use crate::h1_head::{read_head, rejection_bytes};
 use crate::session::{SessionRoute, Sessions};
-use crate::tcp_request::{TcpBody, TcpRequests};
+use crate::tcp_request::{BodyFailure, TcpBody, TcpRequests};
 use crate::{Limits, Stats, Tls, websocket};
 
 const CONNECTION_LIFETIME: Duration = Duration::from_secs(15 * 60);
@@ -293,14 +293,114 @@ async fn h2_connection(mut tls: TlsStream<TcpStream>, state: Arc<State>) {
         .initial_connection_window_size(H2_CONNECTION_WINDOW)
         .max_send_buf_size(H2_SEND_BUFFER);
     let io = replay(prefix, WriteDeadline::new(tls, limits.write_timeout));
-    let service = service_fn(move |request| {
+    let watch = Arc::new(Watch::default());
+    let stall = limits.write_timeout;
+    let service = service_fn({
+        let watch = watch.clone();
         let state = state.clone();
-        async move {
-            let requests = state.requests.as_ref().expect("HTTP/2 requires TCP HTTP");
-            Ok::<_, Infallible>(requests.respond(request).await)
+        move |request| {
+            let state = state.clone();
+            let watch = watch.clone();
+            async move {
+                let waiting = watch.register();
+                let requests = state.requests.as_ref().expect("HTTP/2 requires TCP HTTP");
+                let reply = requests.respond(request).await;
+                Ok::<_, Infallible>(reply.map(|body| Watched {
+                    body,
+                    watch,
+                    waiting,
+                }))
+            }
         }
     });
-    let _ = builder.serve_connection(TokioIo::new(io), service).await;
+    let conn = builder.serve_connection(TokioIo::new(io), service);
+    tokio::pin!(conn);
+    let period = (stall / 4).max(Duration::from_millis(10));
+    let mut check = interval(period);
+    check.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            _ = conn.as_mut() => return,
+            _ = check.tick() => {
+                // A peer that grants no flow-control window keeps a response
+                // and its admission forever. Treat it as a stalled write.
+                if watch.stalled(period, stall) {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// Response bodies of one HTTP/2 connection whose last frame Hyper has not
+/// sent on yet. Hyper polls a body again only when the peer's flow-control
+/// window has room, so a frame that waits is a write that waits for the peer.
+#[derive(Default)]
+struct Watch {
+    /// Counts checks. A waiting body holds the count of when it started to wait.
+    epoch: AtomicU64,
+    bodies: Mutex<Vec<Weak<AtomicU64>>>,
+}
+
+impl Watch {
+    fn register(&self) -> Arc<AtomicU64> {
+        let waiting = Arc::new(AtomicU64::new(0));
+        let mut bodies = self.bodies.lock().unwrap_or_else(PoisonError::into_inner);
+        if bodies.len() >= 64 {
+            bodies.retain(|body| body.strong_count() > 0);
+        }
+        bodies.push(Arc::downgrade(&waiting));
+        waiting
+    }
+
+    /// Advances the count. True when a body has waited longer than `limit`.
+    fn stalled(&self, period: Duration, limit: Duration) -> bool {
+        let now = self.epoch.fetch_add(1, Relaxed) + 1;
+        let checks = u64::try_from(limit.as_nanos() / period.as_nanos().max(1))
+            .unwrap_or(u64::MAX)
+            .saturating_add(1);
+        let mut bodies = self.bodies.lock().unwrap_or_else(PoisonError::into_inner);
+        bodies.retain(|body| body.strong_count() > 0);
+        bodies.iter().filter_map(Weak::upgrade).any(|body| {
+            let since = body.load(Relaxed);
+            since != 0 && now.saturating_sub(since) >= checks
+        })
+    }
+}
+
+/// A response body that tells its connection's `Watch` when it waits.
+struct Watched {
+    body: TcpBody,
+    watch: Arc<Watch>,
+    waiting: Arc<AtomicU64>,
+}
+
+impl Body for Watched {
+    type Data = Bytes;
+    type Error = BodyFailure;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, BodyFailure>>> {
+        let this = self.get_mut();
+        let frame = Pin::new(&mut this.body).poll_frame(cx);
+        // From a frame on, Hyper holds it until the peer has room for it.
+        let since = match &frame {
+            Poll::Ready(Some(Ok(_))) => this.watch.epoch.load(Relaxed).max(1),
+            _ => 0,
+        };
+        this.waiting.store(since, Relaxed);
+        frame
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.body.size_hint()
+    }
 }
 
 fn check_upgrade(
