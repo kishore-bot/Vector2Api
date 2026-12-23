@@ -105,9 +105,13 @@ impl Page {
         for fixed in &self.fixed {
             params.push(match (fixed, tenant) {
                 (Fixed::Value(param), _) => param.clone(),
-                (Fixed::Tenant, Some(tenant)) => Param::One(Value::Text(tenant.into())),
-                // Fails closed: `= NULL` is true for no row.
-                (Fixed::Tenant, None) => Param::One(Value::Null),
+                (Fixed::Tenant, Some(tenant)) if !tenant.is_empty() => {
+                    Param::One(Value::Text(tenant.into()))
+                }
+                // Fails closed: `= NULL` is true for no row. An empty tenant
+                // is none, as for a row route, so it never reads rows whose
+                // tenant was left empty.
+                (Fixed::Tenant, _) => Param::One(Value::Null),
             });
         }
         let mut statement = 0;
@@ -339,6 +343,12 @@ mod tests {
         );
         assert_eq!(prepared.params[2], Param::One(Value::Int(15)));
         assert_eq!(prepared.params[3], Param::One(Value::Int(6)));
+        let prepared = page.prepare(Some(""), &args).unwrap();
+        assert_eq!(
+            prepared.params[0],
+            Param::One(Value::Null),
+            "an empty tenant is none"
+        );
     }
 
     #[test]

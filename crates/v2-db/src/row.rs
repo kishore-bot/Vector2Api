@@ -184,6 +184,22 @@ impl Row {
                 }
             }
         }
+        // A route of a tenant reads and writes only rows of the caller's
+        // tenant, so each of its statements binds the tenant. Without it, a
+        // statement would reach every tenant.
+        let binds_tenant = |statement: &Statement| {
+            statement
+                .params
+                .iter()
+                .any(|source| matches!(source, Source::Tenant))
+        };
+        if parts.tenant
+            && !std::iter::once(&parts.statement)
+                .chain(&parts.exists)
+                .all(binds_tenant)
+        {
+            return Err("a route of a tenant needs the tenant in each statement".into());
+        }
         if parts.refs.iter().any(|r| r.field >= parts.defaults.len()) {
             return Err("a reference to a field that is not in the body".into());
         }
@@ -760,7 +776,9 @@ mod tests {
     fn wrong_parts_are_refused() {
         let get = |params| {
             let main = statement("SELECT \"id\" FROM \"t\" WHERE \"id\" = $1", params);
-            Row::new(parts(Kind::Get, main, 0))
+            let mut parts = parts(Kind::Get, main, 0);
+            parts.tenant = false;
+            Row::new(parts)
         };
         assert!(get(vec![Source::Key]).is_ok());
         assert!(get(vec![]).is_err());
@@ -770,6 +788,25 @@ mod tests {
         shows.shown = vec![("id", Type::INT)];
         assert!(Row::new(shows).is_err());
         assert_eq!(Kind::named("update"), Ok(Kind::Update));
+        // A route of a tenant without the tenant in a statement would reach every tenant.
+        let main = statement(
+            "SELECT \"id\" FROM \"t\" WHERE \"id\" = $1",
+            vec![Source::Key],
+        );
+        let error = Row::new(parts(Kind::Get, main, 0)).unwrap_err();
+        assert!(error.contains("needs the tenant"), "{error}");
+        let main = statement(
+            "UPDATE \"t\" SET \"a\" = $1 WHERE \"id\" = $2 AND \"tenant\" = $3 AND \"v\" = $4",
+            vec![
+                Source::Field(0),
+                Source::Key,
+                Source::Tenant,
+                Source::Field(1),
+            ],
+        );
+        let mut unbound = parts(Kind::Update, main, 2);
+        unbound.exists = Some(statement("SELECT 1 WHERE $1", vec![Source::Key]));
+        assert!(Row::new(unbound).unwrap_err().contains("needs the tenant"));
         assert!(Kind::named("drop").is_err());
     }
 }
