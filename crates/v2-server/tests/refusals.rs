@@ -44,7 +44,8 @@ fn start(path: &PathBuf, extra: &[&str]) -> (bool, String) {
 }
 
 const PYTHON: &str = r#"{"name":"Orders.create","method":"POST","path":"/orders","public":true,
-    "allow":null,"essential":false,"gate":null,"page":null,"reason":"it runs a Python handler"}"#;
+    "allow":null,"essential":false,"gate":null,"page":null,"row":null,
+    "reason":"it runs a Python handler"}"#;
 
 #[test]
 fn refuses_python_routes_without_allow_partial() {

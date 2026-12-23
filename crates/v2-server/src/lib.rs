@@ -379,7 +379,7 @@ mod tests {
     #[test]
     fn a_query_route_is_served_with_query_and_needs_python() {
         let spec = r#"{"name":"Orders.search","method":"QUERY","path":"/orders","public":true,
-            "allow":null,"essential":false,"gate":null,"page":null,
+            "allow":null,"essential":false,"gate":null,"page":null,"row":null,
             "reason":"it runs a Python handler"}"#;
         let manifest = manifest(spec);
         let app = app(&manifest, &Bearers::None, None).unwrap();

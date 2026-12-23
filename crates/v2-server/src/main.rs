@@ -108,9 +108,7 @@ fn main() -> ExitCode {
 
 fn run() -> Result<(), String> {
     let options = options()?;
-    let bytes = std::fs::read(&options.manifest)
-        .map_err(|e| format!("cannot read {}: {e}", options.manifest.display()))?;
-    let manifest = Manifest::parse(&bytes)?;
+    let manifest = Manifest::read(&options.manifest)?;
     let folder = options
         .folder
         .clone()
