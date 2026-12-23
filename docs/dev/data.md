@@ -175,6 +175,8 @@ Startup refuses what Rust cannot do, so nothing is left out in silence:
 - middleware (such as `audit.audited`), `[cors]`, `[session]` and dated versions;
 - writes in an app with `@cached` methods, whose results a write in Rust would not clear.
 
+The query cache (`cache=` on a read) lives in one worker. A write through Rust clears it in the worker that served the write, as `db.update` does. Other workers, and Python next to `vector2-server`, keep their copy until its time runs out.
+
 Use a `@command` when a write must do more, such as send mail, take a payment, write an audit entry or publish an event.
 
 ## 🗑️ Soft delete
