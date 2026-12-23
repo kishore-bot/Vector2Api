@@ -48,6 +48,8 @@ def choose(app: Any, target: str, binary: str | None, *, platform: str = sys.pla
         manifest = build_manifest(app, target)
     except CliError as error:
         reasons.append(f"vector2-server cannot serve it: {error}")
+    except Exception as error:  # noqa: BLE001 - a gap of the export must not stop an app that the Python host serves
+        reasons.append(f"vector2-server cannot serve it: {type(error).__name__}: {error}")
     else:
         parts = not_native(manifest)
         reasons += parts[:_SHOWN]
@@ -129,6 +131,8 @@ def hand_over(app: Any, target: str, host: str, port: int, cert: Path, key: Path
                               "--key", os.path.abspath(key)])
         except (CliError, OSError) as error:
             choice = Choice(PYTHON, [f"{NATIVE} cannot start: {error}"])
+        except Exception as error:  # noqa: BLE001 - as in choose(): the Python host still serves
+            choice = Choice(PYTHON, [f"{NATIVE} cannot start: {type(error).__name__}: {error}"])
     _say(f"vector run: the Python host serves {target} ({'; '.join(choice.reasons)})")
 
 

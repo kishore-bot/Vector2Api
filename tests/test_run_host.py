@@ -57,7 +57,7 @@ class Started:
 
 
 class Client:
-    pass
+    """Made by a provider function."""
 
 
 async def client() -> Client:
@@ -114,6 +114,15 @@ def test_only_the_first_parts_are_listed(monkeypatch):
     monkeypatch.setattr(host, "not_native", lambda manifest: lines)
     assert pick(App(Pages, config=DATABASE)).reasons == [
         "part 0", "part 1", "part 2", "and 2 more (vector build --native lists them)"]
+
+
+def test_an_export_that_fails_keeps_the_python_host(monkeypatch):
+    def broken(app, target):
+        raise TypeError("a Thing cannot be encoded")
+
+    monkeypatch.setattr(host, "build_manifest", broken)
+    assert pick(App(Pages, config=DATABASE)) == (
+        PYTHON, ["vector2-server cannot serve it: TypeError: a Thing cannot be encoded"], None)
 
 
 def _executable(path: Path) -> Path:
@@ -190,8 +199,8 @@ def project(folder: Path, tls, database: dict | None = None, extra: str = "") ->
     return folder / "app.py"
 
 
-class Exec(Exception):
-    pass
+class Exec(BaseException):
+    """Not an Exception: `vector run` must not catch it."""
 
 
 @pytest.mark.skipif(not LINUX, reason="vector2-server is for Linux")
@@ -223,7 +232,16 @@ def test_run_writes_the_manifest_and_becomes_vector2_server(tmp_path, tls, monke
     monkeypatch.setattr(App, "run", lambda self, *args, **options: served.append(args))
     assert main(["run", str(app_py), "--flavor", "dev"]) == 0
     assert served == [("127.0.0.1", 0)]
-    assert "the Python host serves" in capsys.readouterr().err
+    assert "vector2-server cannot start: [Errno 13] Permission denied" in capsys.readouterr().err
+
+    # A manifest that cannot be written or rendered: the Python host serves as well.
+    def unwritable(manifest, destination):
+        raise ValueError("Out of range float values are not JSON compliant")
+
+    monkeypatch.setattr(host, "write_manifest", unwritable)
+    assert main(["run", str(app_py), "--flavor", "dev"]) == 0
+    assert len(served) == 2
+    assert "cannot start: ValueError: Out of range" in capsys.readouterr().err
 
 
 @pytest.mark.skipif(not LINUX, reason="vector2-server is for Linux")

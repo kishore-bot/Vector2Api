@@ -58,9 +58,9 @@ In every other case the Python host serves, as before, and the line names the re
 - `vector build --native` would refuse the app (another database than PostgreSQL, for example);
 - the computer is not Linux, or `vector2-server` is not installed, or it cannot start.
 
-`vector2-server` is found next to Python (the venv), then on `PATH`, then in `VECTOR2_SERVER_BIN`. Install it with `pip install "vector2api[native]"` (Linux wheels only). Its version must be the version of `vector2api`.
+`vector2-server` is found next to Python (the venv), then on `PATH`, then in `VECTOR2_SERVER_BIN`. Install it with `pip install "vector2api[native]"` (Linux wheels only). The one next to Python must have the version of `vector2api`, or the Python host serves. One from `PATH` or `VECTOR2_SERVER_BIN` is not checked: an old one refuses a newer manifest and stops.
 
-To always use the Python host, set `native = false` in `[server]`. `vector dev` never switches.
+After the switch no Python runs: what the app module does when it is imported (logging setup, threads) does not continue, and errors of pages go to stderr, not to Python logging. To always use the Python host, set `native = false` in `[server]`. A project folder that cannot be written also keeps the Python host. `vector dev` never switches.
 
 ## ✅ Check and explain
 
