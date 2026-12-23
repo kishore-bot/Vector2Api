@@ -70,6 +70,19 @@ impl TcpServer {
         options: TcpOptions,
     ) -> io::Result<Self> {
         let listener = TcpListener::bind(addr).await?;
+        Self::serve_on(listener, tls, limits, service, sessions, options)
+    }
+
+    /// Serve on a listener that is already bound.
+    pub fn serve_on(
+        listener: TcpListener,
+        tls: Tls,
+        limits: Limits,
+        service: Arc<dyn Service>,
+        sessions: Arc<Sessions>,
+        options: TcpOptions,
+    ) -> io::Result<Self> {
+        let addr = listener.local_addr()?;
         let mut alpn = Vec::with_capacity(2);
         if options.http {
             alpn.push(b"h2".to_vec());
