@@ -100,17 +100,17 @@ impl Done {
     fn push(&self, id: u64, answer: Result<Rows, Error>) {
         let mut queue = lock(&self.queue);
         queue.push((id, answer));
-        let first = queue.len() == 1;
-        drop(queue);
-        if first {
-            // Fails only when the counter is full, and then a signal is pending.
+        if queue.len() == 1 {
+            // Publish the event and the answer under the same lock. Otherwise a
+            // drain can take this answer before its notification gets signaled.
             self.event.signal();
         }
     }
 
     fn take(&self) -> Vec<(u64, Result<Rows, Error>)> {
+        let mut queue = lock(&self.queue);
         self.event.clear();
-        std::mem::take(&mut lock(&self.queue))
+        std::mem::take(&mut *queue)
     }
 }
 
@@ -775,5 +775,53 @@ impl Place {
             _ => value,
         };
         self.builder.value(py, value).map_err(Problem::Python)
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod done_tests {
+    use std::sync::Arc;
+
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+
+    use super::{Done, Rows, Wake};
+
+    #[test]
+    fn completion_readiness_tracks_queue_during_concurrent_pushes() {
+        const ANSWERS: u64 = 8192;
+        let done = Arc::new(Done {
+            queue: Default::default(),
+            event: Wake::new().unwrap(),
+        });
+        std::thread::scope(|scope| {
+            let producer = Arc::clone(&done);
+            scope.spawn(move || {
+                for id in 0..ANSWERS {
+                    producer.push(id, Ok(Rows::empty()));
+                }
+            });
+            let mut received = 0;
+            while received < ANSWERS {
+                let mut fds = [PollFd::new(&done.event, PollFlags::IN)];
+                let timeout = Timespec {
+                    tv_sec: 5,
+                    tv_nsec: 0,
+                };
+                assert_eq!(poll(&mut fds, Some(&timeout)).unwrap(), 1);
+                let answers = done.take();
+                assert!(!answers.is_empty(), "notification without an answer");
+                for (id, answer) in answers {
+                    assert_eq!(id, received);
+                    assert!(answer.unwrap().is_empty());
+                    received += 1;
+                }
+            }
+        });
+        let mut fds = [PollFd::new(&done.event, PollFlags::IN)];
+        let now = Timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        assert_eq!(poll(&mut fds, Some(&now)).unwrap(), 0);
     }
 }
