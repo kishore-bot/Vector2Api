@@ -29,6 +29,15 @@ pub(crate) async fn read_head<T: AsyncRead + Unpin>(
         }
         let start = head_and_body.len();
         head_and_body.extend_from_slice(&next[..count]);
+        // One empty line before the request line is tolerated (RFC 9112,
+        // section 2.2). More would make every new line end look like a head end.
+        if head_and_body.len() >= 4
+            && head_and_body[..4]
+                .iter()
+                .all(|b| matches!(b, b'\r' | b'\n'))
+        {
+            return Err(Refusal::Malformed);
+        }
         // Parse again only when the new bytes can end the head. A client that
         // sends one byte per TLS record must not make each read parse it all.
         if (start == 0 || ends_head(&head_and_body, start) || head_and_body.len() >= max_head)
@@ -159,6 +168,14 @@ mod tests {
             let parses = PARSES.with(Cell::get);
             assert!(parses <= 4, "{parses} parses for {end:?}");
         }
+        // Empty lines before the request line are not parsed again and again.
+        PARSES.with(|parses| parses.set(0));
+        let blank = format!("{}GET / HTTP/1.1\r\nHost: a\r\n\r\n", "\n".repeat(8000));
+        let refused = read_head(&mut Trickle(blank.into_bytes(), 0), 16 * 1024).await;
+        assert!(matches!(refused, Err(Refusal::Malformed)));
+        assert!(PARSES.with(Cell::get) <= 4);
+        let one = "\r\nGET / HTTP/1.1\r\nHost: a\r\n\r\n";
+        assert!(read_head(&mut Trickle(one.into(), 0), 1024).await.is_ok());
         // A head that never ends still stops at the limit.
         PARSES.with(|parses| parses.set(0));
         let endless = format!("GET / HTTP/1.1\r\nX-Pad: {}", "a".repeat(9000));
