@@ -15,7 +15,7 @@ on:
   # Feature work is tested on every push. dev is tested by release-prod.yml,
   # which calls this workflow and promotes dev to prod when it passes.
   push:
-    branches: [new-feat]
+    branches-ignore: [dev, prod]
   workflow_call:
 
 # Default for every job: read the repository only.

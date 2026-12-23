@@ -16,7 +16,7 @@
 **Write Python. Rust serves it.** Vector2API is a Python backend framework with an HTTP/3 engine written in Rust (PyO3 and maturin). You write typed units. The engine does the network, routing, validation, JSON and database work.
 
 > [!WARNING]
-> **Alpha.** Not on PyPI yet. Build from this repository. Builds run on Linux; on Windows use WSL.
+> **Alpha.** Not on PyPI yet. Install the v0.2.0 wheel from the release page, or build from this repository. Run on Linux; on Windows use WSL.
 
 ## ✨ Why Vector2API
 
@@ -62,6 +62,10 @@ sequenceDiagram
 ```
 
 ## 🚀 Quick start
+
+New here? Follow the [60-second getting-started guide](docs/dev/getting-started.md). It installs the release wheel, makes an app, runs it and makes the first call. The [shop example](examples/shop/README.md) shows tenants, a database and tests.
+
+To build from this repository instead, on Linux or WSL:
 
 ```sh
 # from this repository, on Linux or WSL
@@ -142,32 +146,78 @@ class Hello:
 
 Project-note throughput (not in the P47 record): native about 52k req/s vs Go about 19k at 64 clients; Python in-memory about 33k req/s. See [performance](docs/dev/performance.md) for the full context.
 
-## 🗺️ Planned API
+## 🗺️ The API in one file
 
 > [!NOTE]
-> **Planned sketch.** This is the design shape. Some of its names exist (the decorators, `Db`, `scope`), but the native query builder, `Order.of` and the cross-unit contracts are planned and not built. Do not copy it as working code. Working examples are in the [quick start](#-quick-start) and [docs/dev](docs/dev/README.md).
+> This example runs as written: [tests/test_readme.py](tests/test_readme.py) starts it against PostgreSQL in every test run.
 
+<!-- tested: tests/test_readme.py runs the next python block -->
 ```python
+from dataclasses import dataclass
+from typing import Literal
+
+from vector2 import Conflict, Db, Model, command, contract, key, query, scope, unit
+
+
+class Order(Model, tenant=True):       # every read and write sees one tenant
+    id: int = key()
+    tenant_id: str                     # filled from the caller
+    product: str
+    quantity: int
+    state: Literal["open", "done"] = "open"
+
+
+@dataclass
+class NewOrder:
+    product: str
+    quantity: int
+
+
+@dataclass
+class Summary:
+    product: str
+    mails: list[str]
+
+
+@unit
+class Stock:
+    def __init__(self):
+        self.levels = {"pen": 5}       # private: other units cannot see it
+
+    @contract                          # other units may call this; no route
+    async def reserve(self, product: str, quantity: int) -> None:
+        if self.levels.get(product, 0) < quantity:
+            raise Conflict(f"only {self.levels.get(product, 0)} left")
+        self.levels[product] -= quantity
+
+
+@unit
+class Mail:
+    @contract
+    async def history(self, order: int) -> list[str]:
+        return [f"order {order} received"]
+
+
 @unit                                  # /orders, from the class name
 class Orders:
     db: Db                             # injected by type
-    stock: Stock                       # another unit's public contract
+    stock: Stock                       # only Stock's contract
     mail: Mail
 
-    # Native lane, no Python. Only the caller's own tenant.
-    recent = query(Order).where(Order.tenant == Caller.tenant).newest().page(100)
+    # Native lane: Rust serves it, no Python per request.
+    recent = query(Order, allow="orders.read").where(Order.state == "open").newest().page(100)
 
-    @command(allow="orders:create")    # write: validated, one transaction
+    @command(allow="orders.create")    # write: validated, one transaction
     async def create(self, new: NewOrder) -> Order:
         await self.stock.reserve(new.product, new.quantity)
         return await self.db.add(Order.of(new))
 
-    @query
+    @query(path="/{id}/summary", allow="orders.read")
     async def summary(self, id: int) -> Summary:
-        async with scope(deadline="2s") as s:
+        async with scope(deadline="2s") as s:   # both run at once
             order = s.start(self.db.get(Order, id))
             mails = s.start(self.mail.history(id))
-        return Summary(order.value, mails.value)
+        return Summary(order.value.product, mails.value)
 ```
 
 ## 🤝 Contributing

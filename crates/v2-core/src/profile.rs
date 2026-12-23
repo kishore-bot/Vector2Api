@@ -73,10 +73,16 @@ pub fn stop() -> Vec<(Vec<String>, u32)> {
         .map_or_else(Vec::new, |session| session.stacks.into_iter().collect())
 }
 
+/// Check whether this process may collect a sample at its next checkpoint.
+#[inline]
+pub fn is_sampling() -> bool {
+    SAMPLING.load(Relaxed)
+}
+
 /// Sample the current thread if this checkpoint is due. Workers skip busy collectors.
 #[inline]
 pub fn checkpoint(at: Checkpoint) {
-    if SAMPLING.load(Relaxed) {
+    if is_sampling() {
         sample(at);
     }
 }
@@ -191,12 +197,15 @@ mod tests {
         };
         assert_eq!(start(Duration::ZERO), Err(StartError::Duration));
         assert_eq!(start(MAX_DURATION + INTERVAL), Err(StartError::Duration));
+        assert!(!is_sampling());
         invoke();
         assert!(stop().is_empty());
         start(Duration::from_secs(5)).unwrap();
+        assert!(is_sampling());
         assert_eq!(start(MAX_DURATION), Err(StartError::Busy));
         std::thread::spawn(invoke).join().unwrap();
         let samples = stop();
+        assert!(!is_sampling());
         assert!(samples.iter().any(|(stack, count)| {
             *count == 1
                 && stack

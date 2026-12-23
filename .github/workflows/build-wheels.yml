@@ -1,0 +1,264 @@
+name: build-wheels
+
+# Builds the sdist and the release wheels of vector2api and vector2-server. Nothing is
+# uploaded here. publish.yml (PyPI, TestPyPI) and release-assets.yml (GitHub release files)
+# call it.
+#
+# Shipped builds use the `dist` profile (Cargo.toml): fat LTO, one codegen unit, no debug
+# info, stripped symbols. The dev and test builds keep [profile.release] unchanged.
+# The Linux x86_64 vector2api wheel also uses profile-guided optimization (PGO) when `pgo`
+# is on. BOLT is not used: it needs an llvm-bolt matching rustc's LLVM and relocations kept
+# in the link, neither of which the manylinux build provides here.
+
+on:
+  workflow_call:
+    inputs:
+      pgo:
+        description: "Profile-guided optimization for the Linux x86_64 vector2api wheel"
+        type: boolean
+        default: true
+      ref:
+        description: "Git ref to build (empty: the caller's ref)"
+        type: string
+        default: ""
+  workflow_dispatch:
+    inputs:
+      pgo:
+        description: "Profile-guided optimization for the Linux x86_64 vector2api wheel"
+        type: boolean
+        default: true
+      ref:
+        description: "Git ref to build (empty: this branch)"
+        type: string
+        default: ""
+
+# Read the repository only. No job here can write to an index or to a release.
+permissions:
+  contents: read
+
+jobs:
+  sdist:
+    name: sdist
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref }}
+
+      - name: Source distribution of vector2api
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          command: sdist
+          args: --out dist
+          maturin-version: "1.16.0"
+
+      - name: Source distribution of vector2-server
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          command: sdist
+          args: --out server-sdist
+          working-directory: crates/v2-server
+          maturin-version: "1.16.0"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pypi-sdist
+          path: |
+            dist/*.tar.gz
+            crates/v2-server/server-sdist/*.tar.gz
+          if-no-files-found: error
+
+  # vector2api wheels. Linux manylinux 2_28, macOS arm64 and x86_64, Windows x86_64.
+  wheels:
+    name: wheel ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-latest
+            pgo: true
+          - name: linux-aarch64
+            os: ubuntu-24.04-arm
+            pgo: false
+          - name: macos-arm64
+            os: macos-latest
+            pgo: false
+          - name: macos-x86_64
+            os: macos-15-intel
+            pgo: false
+          - name: windows-x86_64
+            os: windows-latest
+            pgo: false
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.15"
+
+      # ---- PGO (Linux x86_64 only). Four steps: an instrumented build, a short training
+      # run, merging the profiles, and the optimized build below. maturin-action mounts
+      # the checkout in the container at its own path, so GITHUB_WORKSPACE is right in both.
+      - name: PGO 1 of 4 - set the instrumentation flags
+        if: matrix.pgo && inputs.pgo
+        shell: bash
+        run: |
+          rustup component add llvm-tools
+          echo "LLVM_PROFDATA=$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-profdata" >> "$GITHUB_ENV"
+          mkdir -p .cargo pgo-raw
+          printf '[build]\nrustflags = ["-Cprofile-generate=%s/pgo-raw"]\n' "$GITHUB_WORKSPACE" > .cargo/config.toml
+
+      - name: PGO 1 of 4 - build the instrumented wheel
+        if: matrix.pgo && inputs.pgo
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          command: build
+          args: --profile dist --out pgo-train -i python3.15
+          manylinux: "2_28"
+          maturin-version: "1.16.0"
+          before-script-linux: |
+            if command -v dnf >/dev/null; then dnf install -y clang-devel
+            elif command -v yum >/dev/null; then yum install -y clang-devel
+            else apt-get update && apt-get install -y libclang-dev; fi
+
+      - name: PGO 2 of 4 - train on the instrumented wheel
+        if: matrix.pgo && inputs.pgo
+        shell: bash
+        env:
+          VECTOR_TEST_POSTGRES: skip
+        run: |
+          python -m venv "$RUNNER_TEMP/train"
+          py="$RUNNER_TEMP/train/bin/python"
+          "$py" -m pip install --quiet pgo-train/*.whl "pytest==9.0.3" "anyio==4.16.0" "pytest-timeout==2.4.0"
+          # The training tests use curl --http3-only, as the tests job in wheels.yml does.
+          dir="$RUNNER_TEMP/curl-h3"
+          mkdir -p "$dir"
+          curl -fsSL --retry 3 -o "$dir/curl.tar.xz" https://github.com/stunnel/static-curl/releases/download/8.24.0/curl-linux-x86_64-musl-8.24.0.tar.xz
+          echo "baedef270fcafd7aa5cbf45a53848ac50d8ad26478a205bc1eb5c0c79155b7a6  $dir/curl.tar.xz" | sha256sum -c -
+          tar -xJf "$dir/curl.tar.xz" -C "$dir"
+          bin="$(dirname "$(find "$dir" -type f -name curl | head -n 1)")"
+          export PATH="$bin:$PATH"
+          # Each process writes its profile into pgo-raw when it exits normally.
+          LLVM_PROFILE_FILE="$GITHUB_WORKSPACE/pgo-raw/%p-%m.profraw" \
+            "$py" -m pytest -q -p no:cacheprovider -W error --tb=short --timeout=300 \
+              tests/test_web_routes.py tests/test_serve_protocols.py tests/test_file_routes.py
+
+      - name: PGO 3 of 4 - merge the profiles
+        if: matrix.pgo && inputs.pgo
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls pgo-raw/*.profraw >/dev/null
+          "$LLVM_PROFDATA" merge -o pgo-merged.profdata pgo-raw
+          test -s pgo-merged.profdata
+          rm -f .cargo/config.toml
+
+      - name: PGO 4 of 4 - write the profile-use flags
+        if: matrix.pgo && inputs.pgo
+        shell: bash
+        run: |
+          mkdir -p .cargo
+          printf '[build]\nrustflags = ["-Cprofile-use=%s/pgo-merged.profdata", "-Cllvm-args=-pgo-warn-missing-function"]\n' "$GITHUB_WORKSPACE" > .cargo/config.toml
+
+      - name: Build wheel
+        if: ${{ !(matrix.pgo && inputs.pgo) }}
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          command: build
+          args: --profile dist --out dist ${{ startsWith(matrix.os, 'ubuntu') && '-i python3.15' || '' }}
+          manylinux: ${{ startsWith(matrix.os, 'ubuntu') && '2_28' || '' }}
+          maturin-version: "1.16.0"
+          # pg_query runs bindgen, which needs libclang inside the manylinux image.
+          before-script-linux: |
+            if command -v dnf >/dev/null; then dnf install -y clang-devel
+            elif command -v yum >/dev/null; then yum install -y clang-devel
+            else apt-get update && apt-get install -y libclang-dev; fi
+
+      - name: PGO 4 of 4 - build the optimized wheel
+        if: matrix.pgo && inputs.pgo
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          command: build
+          args: --profile dist --out dist -i python3.15
+          manylinux: "2_28"
+          maturin-version: "1.16.0"
+          before-script-linux: |
+            if command -v dnf >/dev/null; then dnf install -y clang-devel
+            elif command -v yum >/dev/null; then yum install -y clang-devel
+            else apt-get update && apt-get install -y libclang-dev; fi
+
+      - name: Smoke test (import the native module from the wheel)
+        shell: bash
+        run: |
+          python -m venv "$RUNNER_TEMP/smoke"
+          if [ -x "$RUNNER_TEMP/smoke/Scripts/python.exe" ]; then
+            py="$RUNNER_TEMP/smoke/Scripts/python.exe"
+          else
+            py="$RUNNER_TEMP/smoke/bin/python"
+          fi
+          "$py" -m pip install --quiet dist/*.whl
+          cd "$RUNNER_TEMP"
+          "$py" -c "import vector2, vector2._native; print('ok', vector2.__file__)"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pypi-vector2api-${{ matrix.name }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  # vector2-server: an executable wheel, Linux only (see crates/v2-server/pyproject.toml).
+  server-wheels:
+    name: vector2-server wheel ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-latest
+          - name: linux-aarch64
+            os: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.15"
+
+      - name: Build the vector2-server wheel
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          command: build
+          working-directory: crates/v2-server
+          args: --profile dist --out server-dist
+          manylinux: "2_28"
+          maturin-version: "1.16.0"
+
+      - name: Smoke test (the executable runs, with no Python in it)
+        shell: bash
+        run: |
+          python -m venv "$RUNNER_TEMP/smoke"
+          "$RUNNER_TEMP/smoke/bin/python" -m pip install --quiet crates/v2-server/server-dist/*.whl
+          server="$RUNNER_TEMP/smoke/bin/vector2-server"
+          test -x "$server"
+          # --help prints the usage and exits 1.
+          if "$server" --help 2> "$RUNNER_TEMP/usage.txt"; then exit 1; fi
+          grep -q "usage: vector2-server" "$RUNNER_TEMP/usage.txt"
+          if grep -qi python <<< "$(ldd "$server")"; then echo "vector2-server links Python"; exit 1; fi
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pypi-server-${{ matrix.name }}
+          path: crates/v2-server/server-dist/*.whl
+          if-no-files-found: error
+

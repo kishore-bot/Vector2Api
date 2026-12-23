@@ -5,7 +5,7 @@ Follow the row order. P41 comes before P40 because gRPC uses HTTP/2.
 P49 and P50 come before P44. P51 through P53 come after P48.
 Commands marked *(planned)* do not exist yet and may change when the phase is designed. All commands run in WSL Arch Linux.
 
-**Next action:** P47 WSL gate ran on 22 December 2026 and does not pass every rule (see the P47 row). P51 to P68 code is merged on `new-feat` and the full suite passes; each phase still needs its record. The engine hooks for response headers and extra methods are on branch `engine-hooks` and do not pass yet.
+**Next action:** P47 WSL gate ran on 22 December 2026 and does not pass every rule (see the P47 row). P51 to P68 code is merged on `dev` and the full suite passes; each phase still needs its record. P71 is DONE. Version 0.2.0 (pre-release) is next: see [CHANGELOG](../../CHANGELOG.md) and [Publishing](../dev/publishing.md). After it: P72, x86-64-v3 and BOLT trials on branch `perf-v3-bolt`.
 
 ## Stage 0: Reset
 
@@ -155,3 +155,4 @@ while the P47 gate runs; builds and tests run after it, one branch at a time.
 | P68 | ACTIVE | VS Code extension and Vector Studio | Proposed: extension builds, 60 unit tests pass, Studio views load against a running app |
 | P69 | ACTIVE | Optional `payments` add-on: x402 (HTTP 402) and AP2 mandates behind one provider-neutral API, price per operation | Fake facilitator tests: 402 answer, verify, settle, replay refused, nothing served before payment. Real providers, accounts and legal checks need the owner. Decision, 23 December 2026: no refund step for x402 or AP2, because a failed settle moves no money; the result stays withheld (402). A settle timeout or error may have moved money: the result is withheld with 503 and the claim is `settle_unknown`, for the owner to check. Card providers such as Stripe are not built |
 | P70 | ACTIVE | Release signing: Authenticode for the Windows engine file and build attestations for every wheel | Signing runs when the owner adds a certificate or signing service, and is skipped cleanly without one; attestations verify with `gh attestation verify` |
+| P71 | DONE | Isolated Vector2API performance experiments | 300 valid pairs. The final Rust queue and PGO build saved 15.12%, 11.93%, and 4.67% CPU at 1, 8, and 64 clients. The eight-worker forkserver with freezing met the prototype memory gate. App GC defaults stay in place. [Record](records/P71.md) |

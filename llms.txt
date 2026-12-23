@@ -1,11 +1,12 @@
 # Vector2API
 
-> Vector2API is an alpha Python backend framework with an HTTP/3 engine written in Rust (PyO3, maturin). You write typed `@unit` classes; the engine does networking, routing, validation, JSON and database work. Every route declares a permission. Agents reach the app through MCP, and the operator controls what they may do with Guard. Not on PyPI yet; build from source on Linux or WSL. Python 3.15.
+> Vector2API is an alpha Python backend framework with an HTTP/3 engine written in Rust (PyO3, maturin). You write typed `@unit` classes; the engine does networking, routing, validation, JSON and database work. Every route declares a permission. Agents reach the app through MCP, and the operator controls what they may do with Guard. Not on PyPI yet; install the v0.2.0 Linux wheel from the GitHub release, or build from source on Linux or WSL. Python 3.15.
 
 ## Start here
 
 - [AI tool guide](docs/ai/README.md): rules, generated layout, copy-ready recipes, MCP and Guard flow, what not to do
-- [Getting started](docs/dev/getting-started.md): install from source, `vector new`, first route, first call
+- [Getting started](docs/dev/getting-started.md): the 60-second path: install the release wheel, `vector new`, `vector dev`, first call, first route, tests
+- [Shop example](examples/shop/README.md): tenants, PostgreSQL, migrations, native routes, a contract call, tests
 - [Full text for AI tools](llms-full.txt): the AI guide and the key API reference in one file
 
 ## Developer docs

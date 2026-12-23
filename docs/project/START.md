@@ -50,10 +50,10 @@ Source files stay in the repo. Sync or build from the repo path into `~/vector2`
 
 1. Run the phase's test command in WSL. Copy the **real command and real output** into `records/Pxx.md`. Keep failed runs too, with what you changed after.
 2. Record: tool versions, date, what was built, what was not built, known limits.
-3. Run the standard checks that apply: `cargo fmt --check`, `cargo clippy --workspace -- -D warnings`, `cargo test --workspace`, `pytest tests`, sanitizer runs for C and C++. The database tests need PostgreSQL: set `VECTOR_TEST_PG` to the folder with `initdb`, here `~/vector2/pg/19/bin`.
+3. Run the standard checks that apply: `cargo fmt --check`, `cargo clippy --workspace -- -D warnings`, `cargo test --workspace`, `pytest tests`, sanitizer runs for C and C++. The database tests need PostgreSQL: set `VECTOR_TEST_PG` to the folder with `initdb`, here `/usr/bin`.
 4. Only if every check passed: set the phase to DONE in [PHASES.md](PHASES.md) and write the next action in the "Next action" line.
 5. Record failed and unverified checks. If a phase needs the owner, mark it BLOCKED and continue with independent phases when the owner has authorized that order.
-6. Commit a verified phase on `dev` when the owner asks. Scan it for keys and personal details. Push or publish only with explicit authorization.
+6. Commit a verified phase when the owner asks. Only `dev` and `prod` are kept: work on a short branch, merge it into `dev` when the tests pass, then delete it. Never commit on `prod`: `release-prod.yml` copies `dev` over it. Scan it for keys and personal details. Push or publish only with explicit authorization.
 
 ## Stop rules
 

@@ -4,8 +4,10 @@ build-backend = "maturin"
 
 [project]
 name = "vector2api"
-version = "0.1.0"
+version = "0.2.0"
 description = "Vector2API: HTTP/3 API server with a Python front and a Rust engine"
+readme = "docs/pypi/vector2api.md"
+license = "Apache-2.0"
 requires-python = "==3.15.*"
 # Windows has no system IANA time zone database; zoneinfo reads it from tzdata.
 # uvloop is the event loop on Linux and macOS ([server] loop); Windows keeps asyncio.
@@ -13,6 +15,12 @@ dependencies = [
     "tzdata>=2026.6; sys_platform == 'win32'",
     "uvloop==0.24.0; sys_platform == 'linux' or sys_platform == 'darwin'",
 ]
+
+[project.urls]
+Homepage = "https://github.com/kishore-bot/Vector2Api"
+Documentation = "https://github.com/kishore-bot/Vector2Api/blob/dev/docs/dev/README.md"
+Changelog = "https://github.com/kishore-bot/Vector2Api/blob/dev/CHANGELOG.md"
+Issues = "https://github.com/kishore-bot/Vector2Api/issues"
 
 [project.scripts]
 vector = "vector2.cli.main:main"
@@ -47,7 +55,7 @@ agents = [
     "typing-extensions==4.16.0",
 ]
 # `vector run` hands apps that need no Python to the Rust server. Built from crates/v2-server, same version.
-native = ["vector2-server==0.1.0; sys_platform == 'linux'"]
+native = ["vector2-server==0.2.0; sys_platform == 'linux'"]
 proof = [
     "a2a-sdk==0.3.26",
     "ag-ui-protocol==1.0.0",
