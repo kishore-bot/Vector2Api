@@ -65,8 +65,11 @@ fn accepted_head(input: &[u8], max_head: usize) -> Result<bool, Refusal> {
     }
     let mut lengths = 0;
     let mut transfer_encodings = 0;
+    let mut hosts = 0;
     for header in parser.headers {
-        if header.name.eq_ignore_ascii_case("content-length") {
+        if header.name.eq_ignore_ascii_case("host") {
+            hosts += 1;
+        } else if header.name.eq_ignore_ascii_case("content-length") {
             if header.value.is_empty() || !header.value.iter().all(u8::is_ascii_digit) {
                 return Err(Refusal::Malformed);
             }
@@ -76,6 +79,10 @@ fn accepted_head(input: &[u8], max_head: usize) -> Result<bool, Refusal> {
         }
     }
     if lengths > 1 || transfer_encodings > 1 || (lengths > 0 && transfer_encodings > 0) {
+        return Err(Refusal::Malformed);
+    }
+    // HTTP/1.1 requires exactly one Host (RFC 9112, section 3.2).
+    if hosts > 1 || (hosts == 0 && parser.version == Some(1)) {
         return Err(Refusal::Malformed);
     }
     Ok(true)
@@ -183,6 +190,20 @@ mod tests {
                 Err(Refusal::Malformed)
             ));
         }
+        for head in [
+            "GET / HTTP/1.1\r\n\r\n",
+            "GET / HTTP/1.1\r\nHost: a.test\r\nHost: b.test\r\n\r\n",
+            "GET / HTTP/1.0\r\nHost: a.test\r\nhost: a.test\r\n\r\n",
+        ] {
+            assert!(matches!(
+                accepted_head(head.as_bytes(), 512),
+                Err(Refusal::Malformed)
+            ));
+        }
+        assert!(matches!(
+            accepted_head(b"GET / HTTP/1.0\r\n\r\n", 512),
+            Ok(true)
+        ));
         for field in ["Content-Length: 0002", "Transfer-Encoding: chunked"] {
             let input = format!("POST / HTTP/1.1\r\nHost: example.test\r\n{field}\r\n\r\n");
             assert!(matches!(accepted_head(input.as_bytes(), 512), Ok(true)));
