@@ -152,3 +152,31 @@ async def test_an_idle_http2_connection_is_closed_even_when_it_answers_pings(tls
             assert time.monotonic() - started < 4
         finally:
             peer.close()
+
+
+@linux
+async def test_a_peer_that_takes_one_byte_and_stops_does_not_hold_the_connection(tls):
+    limits = Limits(idle_timeout=0.5, write_timeout=0.5)
+    app = App(Operations, config={"server": {"http_tcp": True}}, limits=limits)
+    async with app.serve(**tls.files) as server:
+        # One byte of window: Hyper hands the whole answer to h2 and drops it.
+        peer = await asyncio.to_thread(RawH2, server.port, 1)
+        try:
+            await asyncio.to_thread(peer.get, 1, b"/health")
+            assert await asyncio.to_thread(peer.serve, 8), "the connection must end"
+        finally:
+            peer.close()
+
+
+@linux
+async def test_a_large_http2_answer_still_arrives_whole(tls):
+    @unit(path="/")
+    class Large:
+        @query(public=True, path="/large")
+        def large(self) -> str:
+            return "x" * 200_000
+
+    app = App(Large, config={"server": {"http_tcp": True}})
+    async with app.serve(**tls.files) as server:
+        status, version, body = await curl(tls, server.port, "/large", "--http2")
+        assert (status, version, len(body)) == (200, "2", 200_002)

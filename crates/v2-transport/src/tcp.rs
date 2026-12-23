@@ -40,6 +40,7 @@ const ACCEPT_PAUSE: Duration = Duration::from_millis(50);
 const H2_FRAME: u32 = 16 * 1024;
 const H2_STREAMS: u32 = 32;
 const H2_SEND_BUFFER: usize = 64 * 1024;
+const H2_PART: usize = 16 * 1024;
 const H2_STREAM_WINDOW: u32 = 64 * 1024;
 const H2_CONNECTION_WINDOW: u32 = 256 * 1024;
 const H2_PENDING_RESETS: usize = 16;
@@ -319,6 +320,7 @@ async fn h2_connection(mut tls: TlsStream<TcpStream>, state: Arc<State>) {
                 let reply = requests.respond(request).await;
                 Ok::<_, Infallible>(reply.map(|body| Watched {
                     body,
+                    rest: Bytes::new(),
                     watch,
                     waiting,
                 }))
@@ -333,7 +335,7 @@ async fn h2_connection(mut tls: TlsStream<TcpStream>, state: Arc<State>) {
     let mut check = interval(period);
     check.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut quiet_since = Instant::now();
-    let mut closing = false;
+    let mut closing = None;
     loop {
         tokio::select! {
             _ = conn.as_mut() => return,
@@ -343,12 +345,16 @@ async fn h2_connection(mut tls: TlsStream<TcpStream>, state: Arc<State>) {
                 Activity::Stalled => return,
                 Activity::Busy => quiet_since = Instant::now(),
                 // Keep-alive pings alone must not hold a connection forever.
-                Activity::Quiet => {
-                    if !closing && idle.is_some_and(|idle| quiet_since.elapsed() >= idle) {
-                        closing = true;
+                Activity::Quiet => match closing {
+                    None if idle.is_some_and(|idle| quiet_since.elapsed() >= idle) => {
+                        closing = Some(Instant::now());
                         conn.as_mut().graceful_shutdown();
                     }
-                }
+                    // Hyper waits for the peer to take what is left. Each
+                    // stream holds at most one part, so that is one write.
+                    Some(since) if since.elapsed() >= stall => return,
+                    _ => {}
+                },
             },
         }
     }
@@ -404,8 +410,13 @@ impl Watch {
 }
 
 /// A response body that tells its connection's `Watch` when it waits.
+///
+/// Hyper hands a whole frame to h2 once the peer grants one byte, and then
+/// drops the body. So a large frame goes out in parts of `H2_PART` bytes:
+/// what h2 holds without a body to watch stays small.
 struct Watched {
     body: TcpBody,
+    rest: Bytes,
     watch: Arc<Watch>,
     waiting: Arc<AtomicU64>,
 }
@@ -419,7 +430,23 @@ impl Body for Watched {
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, BodyFailure>>> {
         let this = self.get_mut();
-        let frame = Pin::new(&mut this.body).poll_frame(cx);
+        let frame = if this.rest.is_empty() {
+            match Pin::new(&mut this.body).poll_frame(cx) {
+                Poll::Ready(Some(Ok(frame))) => Poll::Ready(Some(Ok(match frame.into_data() {
+                    Ok(mut data) => {
+                        if data.len() > H2_PART {
+                            this.rest = data.split_off(H2_PART);
+                        }
+                        Frame::data(data)
+                    }
+                    Err(frame) => frame,
+                }))),
+                other => other,
+            }
+        } else {
+            let part = this.rest.split_to(this.rest.len().min(H2_PART));
+            Poll::Ready(Some(Ok(Frame::data(part))))
+        };
         // From a frame on, Hyper holds it until the peer has room for it.
         let since = match &frame {
             Poll::Ready(Some(Ok(_))) => this.watch.epoch.load(Relaxed).max(1),
@@ -430,11 +457,17 @@ impl Body for Watched {
     }
 
     fn is_end_stream(&self) -> bool {
-        self.body.is_end_stream()
+        self.rest.is_empty() && self.body.is_end_stream()
     }
 
     fn size_hint(&self) -> SizeHint {
-        self.body.size_hint()
+        let mut hint = self.body.size_hint();
+        let rest = self.rest.len() as u64;
+        if let Some(upper) = hint.upper() {
+            hint.set_upper(upper.saturating_add(rest));
+        }
+        hint.set_lower(hint.lower().saturating_add(rest));
+        hint
     }
 }
 
