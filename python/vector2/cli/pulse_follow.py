@@ -15,8 +15,8 @@ from vector2.runtime import pulse_store
 
 INTERVAL = 1.0
 _READ = 200
-_MOST = 10_000  # the most one read may ask for
-MISSED = "Some Pulse records were missed: more came in one second than one read takes."
+_MOST = 10_000  # the most one read may ask for: the store never keeps more
+MISSED = "Some Pulse records were missed: more came than the store keeps ([pulse] retention)."
 
 
 def follow(folder: Path, *, ticks: int | None = None, sleep: Callable[[float], None] = time.sleep,
@@ -29,6 +29,7 @@ def follow(folder: Path, *, ticks: int | None = None, sleep: Callable[[float], N
     """
     out = write or _print
     seen: set[tuple[str, int]] | None = None
+    last: dict[str, int] = {}  # the highest sequence read of each worker session
     printed = 0
     while ticks is None or printed < ticks:
         notice = ""
@@ -42,10 +43,12 @@ def follow(folder: Path, *, ticks: int | None = None, sleep: Callable[[float], N
                 # A full read with nothing seen before: more came than one read holds. Read further back.
                 records = pulse_store.read_records(folder, limit=_MOST)
                 keys = {(record["session"], record["sequence"]) for record in records}
-                if len(records) == _MOST and not keys & seen:
-                    notice = MISSED
             if seen is not None:
                 fresh = [record for record in records if (record["session"], record["sequence"]) not in seen]
+                if _missed(fresh, last) or (seen and records and not keys & seen):
+                    notice = MISSED
+            for record in records:
+                last[record["session"]] = max(last.get(record["session"], 0), record["sequence"])
             seen = keys
         except pulse_store.PulseStoreBusy:
             notice = "busy"  # the next frame reads again
@@ -63,6 +66,15 @@ def follow(folder: Path, *, ticks: int | None = None, sleep: Callable[[float], N
             except KeyboardInterrupt:
                 return 0
     return 0
+
+
+def _missed(fresh: list[dict], last: dict[str, int]) -> bool:
+    """A worker numbers the records it keeps 1, 2, 3, ... A gap after the last one read means that
+    some were dropped before they were read: by the worker's ring or by the store's retention."""
+    first: dict[str, int] = {}
+    for record in fresh:
+        first[record["session"]] = min(first.get(record["session"], record["sequence"]), record["sequence"])
+    return any(session in last and sequence > last[session] + 1 for session, sequence in first.items())
 
 
 def _print(line: str) -> None:

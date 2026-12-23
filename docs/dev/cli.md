@@ -153,7 +153,7 @@ vector test --integration --coverage
 | --- | --- |
 | `vector dashboard [--once] [--view V] [--width C] [--height R]` | Local Pulse metrics and traces. `V`: `runtime`, `traces`, `deps`, `database`, `security`. |
 | `vector pulse [--limit N] [--route PATH]` | Recent execution records, as JSON. `--route` keeps one route. |
-| `vector pulse --follow` | One JSON line a second until the reader closes the pipe: `{"version": 1, "live": [...], "records": [...], "notice": ""}`. `live` holds the current worker samples (request rate, CPU, memory); `records` only the records that came since the line before. The first line skips the records already kept. When more than 200 came in a second it reads up to 10,000; when even that is not enough, `notice` says that records were missed. The VS Code extension reads it for its live logs. |
+| `vector pulse --follow` | One JSON line a second until the reader closes the pipe: `{"version": 1, "live": [...], "records": [...], "notice": ""}`. `live` holds the current worker samples (request rate, CPU, memory); `records` only the records that came since the line before. The first line skips the records already kept. When more than 200 came in a second it reads further back. A worker numbers the records it keeps 1, 2, 3, …: when the numbers jump, or nothing read before is still kept, some records were dropped before they were read (by the worker's ring or by `[pulse] retention`), and `notice` says so. The VS Code extension reads it for its live logs. |
 | `vector profile MODE [app.py] [--seconds S] [--port P] [--output HTML]` | Profile a local worker. `MODE`: `cpu`, `memory`, `concurrency`, `io`. |
 
 ## 🤖 Agents, Guard and MCP
