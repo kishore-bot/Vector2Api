@@ -24,7 +24,9 @@ POSIX = os.name == "posix"
 
 def run(code, **options):
     options.setdefault("allow_weak", True)
-    return asyncio.run(sandbox.run_python(code, **options), loop_factory=selector_loop_factory())
+    # Windows: the default (proactor) loop, the one that starts subprocesses.
+    factory = None if sys.platform == "win32" else selector_loop_factory()
+    return asyncio.run(sandbox.run_python(code, **options), loop_factory=factory)
 
 
 def test_snippet_output_and_exit_code():

@@ -871,4 +871,5 @@ def test_the_manifest_goes_to_the_private_folder(monkeypatch, tmp_path) -> None:
     manifest = build(app_py, monkeypatch)
     home = tmp_path / ".vector"
     assert manifest.is_file() and (home / ".gitignore").read_text() == "*\n"
-    assert (home.stat().st_mode & 0o777, manifest.parent.stat().st_mode & 0o777) == (0o700, 0o700)
+    if os.name != "nt":  # Windows has no POSIX modes
+        assert (home.stat().st_mode & 0o777, manifest.parent.stat().st_mode & 0o777) == (0o700, 0o700)
