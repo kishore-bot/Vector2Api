@@ -270,3 +270,47 @@ export function sampleBody(schema: Schema | null, doc: unknown, all: boolean): s
   }
   return JSON.stringify(sampleOf(schema, doc, all), null, 2);
 }
+
+const REF = /"#\/components\/schemas\/([^"]+)"/g;
+
+function refsIn(value: unknown): Set<string> {
+  return new Set([...JSON.stringify(value ?? null).matchAll(REF)].map((match) => decodeURIComponent(match[1])));
+}
+
+// The models of the document (its component schemas), each with the routes (`routeKey`) that use it,
+// also through another model (an Order that holds Items uses Item too). For Studio's search.
+export function modelsOf(doc: unknown): Array<{ name: string; routes: string[] }> {
+  if (!isObject(doc) || !isObject(doc.components) || !isObject(doc.components.schemas)) {
+    return [];
+  }
+  const schemas = doc.components.schemas as Record<string, unknown>;
+  const inner = new Map(Object.entries(schemas).map(([name, schema]) => [name, refsIn(schema)]));
+  const closure = (start: Set<string>): Set<string> => {
+    const seen = new Set<string>();
+    const todo = [...start];
+    while (todo.length > 0) {
+      const name = todo.pop() as string;
+      if (seen.has(name)) {
+        continue;
+      }
+      seen.add(name);
+      todo.push(...(inner.get(name) ?? []));
+    }
+    return seen;
+  };
+  const users = new Map<string, string[]>(Object.keys(schemas).map((name) => [name, []]));
+  if (isObject(doc.paths)) {
+    for (const [path, rawItem] of Object.entries(doc.paths)) {
+      const item = resolve(rawItem, doc);
+      for (const method of METHODS) {
+        if (!isObject(item[method])) {
+          continue;
+        }
+        for (const name of closure(refsIn(item[method]))) {
+          users.get(name)?.push(routeKey(method, path));
+        }
+      }
+    }
+  }
+  return [...users].map(([name, routes]) => ({ name, routes })).sort((a, b) => a.name.localeCompare(b.name));
+}

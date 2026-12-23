@@ -4,7 +4,11 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
-import { RunResult, runCli } from "../cli";
+import { RunResult, resolveCli, runCli } from "../cli";
+import { DevServer } from "../devserver";
+import { PULSE_BLOCK, ProjectFacts, canAddPulse, readProjectFacts, urlMismatch } from "../core/devserver";
+import { setupCard } from "../core/setup";
+import { modelsOf } from "../core/openapi";
 import { buildCallArgs, buildExplainArgs, curlCommand, isLocalUrl, streamTarget } from "../core/args";
 import { OperationChange, diffApi, shapeOf } from "../core/diff";
 import { NativeManifest, parseManifest, runsIn } from "../core/native";
@@ -35,6 +39,7 @@ import { goToOperation } from "../tree";
 import {
   HostMessage,
   LoadSummary,
+  ServerView,
   SavedDraft,
   StepDraft,
   StudioIdentity,
@@ -67,12 +72,18 @@ interface Prepared {
   timeoutMs: number;
 }
 
+// What Studio's quick actions need from the rest of the extension.
+export interface StudioActions {
+  server: DevServer;
+  check(): Promise<number>; // the number of problems
+}
+
 export class StudioPanel {
   private static current: StudioPanel | undefined;
 
-  static open(context: vscode.ExtensionContext, state: ProjectState, operation?: string): void {
+  static open(context: vscode.ExtensionContext, state: ProjectState, actions: StudioActions, operation?: string, mode?: "logs"): void {
     if (!StudioPanel.current) {
-      StudioPanel.current = new StudioPanel(context, state);
+      StudioPanel.current = new StudioPanel(context, state, actions);
     }
     const studio = StudioPanel.current;
     studio.panel.reveal(vscode.ViewColumn.One);
@@ -83,12 +94,30 @@ export class StudioPanel {
         studio.focusPending();
       }
     }
+    if (mode === "logs") {
+      studio.pendingLogs = true;
+      if (studio.pageReady) {
+        studio.focusPending();
+      }
+    }
+  }
+
+  // The keybinding of Ctrl+K while Studio has the focus: the page opens its search.
+  static palette(): void {
+    StudioPanel.current?.post({ type: "palette" });
+  }
+
+  static get isOpen(): boolean {
+    return StudioPanel.current !== undefined;
   }
 
   private readonly panel: vscode.WebviewPanel;
   private readonly disposables: vscode.Disposable[] = [];
   private pageReady = false;
   private pendingOperation: string | undefined;
+  private pendingLogs = false;
+  private disposed = false;
+  private models: Array<{ name: string; operations: string[] }> = [];
   private running = false;
   private live: LiveStream | undefined;
   private readonly pulseBaseline = new Map<string, string | null>();
@@ -99,6 +128,7 @@ export class StudioPanel {
   private constructor(
     private readonly context: vscode.ExtensionContext,
     private readonly state: ProjectState,
+    private readonly actions: StudioActions,
   ) {
     this.panel = vscode.window.createWebviewPanel("vector2api.studio", "Vector Studio", vscode.ViewColumn.One, {
       enableScripts: true,
@@ -114,12 +144,17 @@ export class StudioPanel {
       nonce: crypto.randomBytes(16).toString("base64"),
       scriptUri: webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, "out", "webview", "studio.js")).toString(),
       styleUri: webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, "media", "studio.css")).toString(),
+      mediaUri: webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, "media")).toString(),
     });
+    this.panel.iconPath = vscode.Uri.joinPath(context.extensionUri, "media", "icon.png");
+    const server = actions.server;
+    server.watch(true);
     this.disposables.push(
       webview.onDidReceiveMessage((message: unknown) => void this.handle(message)),
       state.onDidChange(() => {
         this.readManifest();
         void this.sendInit();
+        this.sendServer();
         if (this.pageReady) {
           void this.sendSchemas(false); // the code changed: the body shapes may have too
         }
@@ -128,6 +163,7 @@ export class StudioPanel {
       vscode.workspace.onDidChangeConfiguration((event) => {
         if (event.affectsConfiguration("vector2api")) {
           void this.sendInit();
+          this.sendServer();
         }
       }),
       context.secrets.onDidChange((event) => {
@@ -136,6 +172,10 @@ export class StudioPanel {
         }
       }),
       this.panel.onDidDispose(() => this.dispose()),
+      server.onState(() => this.sendServer()),
+      server.onLines((lines) => this.post({ type: "logs", lines, reset: false })),
+      server.onClear(() => this.post({ type: "logs", lines: [], reset: true })),
+      server.onStrip((strip) => this.post({ type: "strip", strip })),
     );
     this.readManifest();
   }
@@ -161,6 +201,10 @@ export class StudioPanel {
   }
 
   private focusPending(): void {
+    if (this.pendingLogs) {
+      this.pendingLogs = false;
+      this.post({ type: "mode", mode: "logs" });
+    }
     const name = this.pendingOperation;
     if (name === undefined) {
       return;
@@ -171,14 +215,19 @@ export class StudioPanel {
 
   private dispose(): void {
     StudioPanel.current = undefined;
+    this.disposed = true;
     this.live?.stop("The Studio was closed.");
     while (this.disposables.length > 0) {
       this.disposables.pop()?.dispose();
     }
+    this.actions.server.watch(false); // after the listeners are gone: it may say something
+
   }
 
   private post(message: HostMessage): void {
-    void this.panel.webview.postMessage(message);
+    if (!this.disposed) {
+      void this.panel.webview.postMessage(message);
+    }
   }
 
   private async handle(raw: unknown): Promise<void> {
@@ -187,8 +236,38 @@ export class StudioPanel {
       case "ready":
         this.pageReady = true;
         await this.sendInit();
+        this.sendServer();
+        this.post({ type: "logs", lines: this.actions.server.lines, reset: true });
+        this.post({ type: "strip", strip: this.actions.server.strip });
         this.focusPending();
         await this.sendSchemas(false);
+        return;
+      case "server":
+        await this.serverAction(message.action);
+        return;
+      case "check":
+        await this.check();
+        return;
+      case "buildNative":
+        await this.buildNative();
+        return;
+      case "setup":
+        await this.setupAction(message.action);
+        return;
+      case "enablePulse":
+        await this.enablePulse();
+        return;
+      case "logsClear":
+        this.actions.server.clear();
+        return;
+      case "openRecord":
+        this.openRecord(String(message.ref));
+        return;
+      case "copyText":
+        if (typeof message.text === "string") {
+          await vscode.env.clipboard.writeText(message.text);
+          this.post({ type: "notice", message: "Copied." });
+        }
         return;
       case "schemas":
         await this.sendSchemas(message.force === true);
@@ -292,7 +371,13 @@ export class StudioPanel {
       await this.schemaLoad;
     }
     if (this.schemas) {
-      this.post({ type: "schemas", source: this.schemas.source, note: this.schemas.note, byName: this.schemas.byName });
+      this.post({
+        type: "schemas",
+        source: this.schemas.source,
+        note: this.schemas.note,
+        byName: this.schemas.byName,
+        models: this.models,
+      });
     }
   }
 
@@ -336,6 +421,11 @@ export class StudioPanel {
       source = "vector export openapi";
     }
     const byRoute = operationSchemas(doc);
+    const nameOf = new Map(app.operations.map((operation) => [routeKey(operation.method, operation.path), operation.name]));
+    this.models = modelsOf(doc).map((model) => ({
+      name: model.name,
+      operations: model.routes.map((route) => nameOf.get(route)).filter((name): name is string => name !== undefined),
+    }));
     const byName: Record<string, StudioSchema> = {};
     for (const operation of app.operations) {
       const found = byRoute.get(routeKey(operation.method, operation.path));
@@ -467,6 +557,223 @@ export class StudioPanel {
     });
     this.sendSaved();
     this.sendScenarioNames();
+    this.sendSetup();
+  }
+
+  // ---- header, setup card and quick actions -----------------------------------
+
+  private facts(): ProjectFacts {
+    const root = this.state.projectRoot;
+    try {
+      return readProjectFacts(root ? fs.readFileSync(path.join(root, "vector.toml"), "utf8") : "");
+    } catch {
+      return readProjectFacts("");
+    }
+  }
+
+  private sendServer(): void {
+    const server = this.actions.server;
+    const facts = this.facts();
+    const url = vscode.workspace.getConfiguration("vector2api").get<string>("studio.url", "https://localhost:8443");
+    let tomlText = "";
+    try {
+      tomlText = this.state.projectRoot ? fs.readFileSync(path.join(this.state.projectRoot, "vector.toml"), "utf8") : "";
+    } catch {
+      tomlText = "";
+    }
+    const view: ServerView = {
+      state: server.state,
+      facts,
+      protocol: facts.httpTcp ? "HTTP/3 + HTTPS/TCP" : "HTTP/3",
+      mismatch: urlMismatch(server.state, url),
+      pulseNote: server.pulseNote,
+      canAddPulse: tomlText !== "" && canAddPulse(tomlText),
+    };
+    this.post({ type: "server", view });
+  }
+
+  private sendSetup(): void {
+    const root = this.state.projectRoot;
+    const exists = (...parts: string[]) => (root ? fs.existsSync(path.join(root, ...parts)) : false);
+    this.post({
+      type: "setup",
+      card: setupCard({
+        platform: process.platform,
+        remoteName: vscode.env.remoteName,
+        distro: process.env.WSL_DISTRO_NAME ?? "",
+        root: root ?? findProjectRoot(),
+        cli: root ? resolveCli(root) : "vector",
+        cliSetting: vscode.workspace.getConfiguration("vector2api").get<string>("cliPath", "").trim(),
+        venv: { dir: exists(".venv"), windowsCli: exists(".venv", "Scripts", "vector.exe"), linuxCli: exists(".venv", "bin", "vector") },
+        pyproject: exists("pyproject.toml"),
+        problem: this.state.problemKind,
+        problemText: this.state.loadProblem ?? "",
+      }),
+    });
+  }
+
+  private async serverAction(action: "run" | "stop" | "restart"): Promise<void> {
+    const server = this.actions.server;
+    if (action === "stop") {
+      await server.stop();
+      return;
+    }
+    if (action === "restart") {
+      await server.restart();
+      return;
+    }
+    const problem = await server.start(false);
+    if (problem) {
+      this.post({ type: "notice", message: problem });
+      this.sendSetup();
+    }
+  }
+
+  private async check(): Promise<void> {
+    this.post({ type: "task", what: "check", running: true, message: "Checking…" });
+    try {
+      const count = await this.actions.check();
+      const message = count === 0 ? "vector check: no problems." : `vector check: ${count} problem(s). See the Problems panel.`;
+      this.actions.server.note(count === 0 ? "info" : "warn", message);
+      this.post({ type: "task", what: "check", running: false, message });
+    } catch (error) {
+      this.post({ type: "task", what: "check", running: false, message: (error as Error).message });
+    }
+  }
+
+  // `vector build --native` as the CLI does it by default: writes .vector/native/app.manifest.
+  // Its output goes into the logs.
+  private async buildNative(): Promise<void> {
+    this.post({ type: "task", what: "build", running: true, message: "Building the native manifest…" });
+    const server = this.actions.server;
+    server.note("info", `$ vector build ${appTarget()} --native`);
+    const outcome = await this.run({ args: ["build", appTarget(), "--native"], timeoutMs: 120_000 });
+    if (typeof outcome === "string") {
+      server.note("error", outcome);
+      this.post({ type: "task", what: "build", running: false, message: outcome });
+      return;
+    }
+    for (const line of `${outcome.stdout}\n${outcome.stderr}`.split("\n").filter((item) => item.trim() !== "")) {
+      server.note(outcome.code === 0 ? (line.startsWith("needs Python") ? "warn" : "info") : "error", line);
+    }
+    this.readManifest();
+    await this.sendInit();
+    const summary = outcome.stdout.split("\n").find((line) => line.includes("run without Python")) ?? "";
+    this.post({
+      type: "task",
+      what: "build",
+      running: false,
+      message: outcome.code === 0 ? summary.replace(/^wrote\s+/, "Wrote ") || "Built." : `vector build failed. See the logs.`,
+    });
+  }
+
+  private async setupAction(action: string): Promise<void> {
+    const root = this.state.projectRoot ?? findProjectRoot();
+    switch (action) {
+      case "pickCli": {
+        const picked = await vscode.window.showOpenDialog({
+          canSelectMany: false,
+          openLabel: "Use this vector CLI",
+          defaultUri: root ? vscode.Uri.file(root) : undefined,
+          filters: process.platform === "win32" ? { Programs: ["exe", "cmd", "bat"], "All files": ["*"] } : undefined,
+        });
+        if (picked?.[0]) {
+          await vscode.workspace.getConfiguration("vector2api").update("cliPath", picked[0].fsPath, vscode.ConfigurationTarget.Workspace);
+          await this.state.reload();
+        }
+        return;
+      }
+      case "createVenv": {
+        if (!root) {
+          return;
+        }
+        const uv = fs.existsSync(path.join(root, "pyproject.toml"));
+        const python = process.platform === "win32" ? "python" : "python3";
+        const command = uv ? "uv sync" : `${python} -m venv .venv`;
+        const choice = await vscode.window.showInformationMessage(
+          `Run \`${command}\` in ${root}? It runs in a terminal you can see.${uv ? "" : " Then install Vector2API into .venv."}`,
+          { modal: true },
+          "Run",
+        );
+        if (choice !== "Run") {
+          return;
+        }
+        const terminal = vscode.window.createTerminal({
+          name: "Vector2API setup",
+          cwd: root,
+          shellPath: uv ? "uv" : python,
+          shellArgs: uv ? ["sync"] : ["-m", "venv", ".venv"],
+        });
+        terminal.show();
+        const listener = vscode.window.onDidCloseTerminal(async (closed) => {
+          if (closed === terminal) {
+            listener.dispose();
+            await this.state.reload();
+          }
+        });
+        return;
+      }
+      case "openSettings":
+        await vscode.commands.executeCommand("workbench.action.openSettings", "vector2api.cliPath");
+        return;
+      case "reopenWsl": {
+        const commands = await vscode.commands.getCommands(true);
+        if (commands.includes("remote-wsl.reopenInWSL")) {
+          await vscode.commands.executeCommand("remote-wsl.reopenInWSL");
+        } else {
+          const choice = await vscode.window.showWarningMessage(
+            "Reopening in WSL needs the WSL extension (ms-vscode-remote.remote-wsl).",
+            "Show the extension",
+          );
+          if (choice) {
+            await vscode.commands.executeCommand("workbench.extensions.search", "ms-vscode-remote.remote-wsl");
+          }
+        }
+        return;
+      }
+      case "reload":
+        await this.state.reload();
+        return;
+      case "showOutput":
+        await vscode.commands.executeCommand("workbench.action.output.toggleOutput");
+        return;
+      default:
+        return;
+    }
+  }
+
+  // Adds [flavors.dev.pulse] to vector.toml after a confirm, so every request of the dev app is traced.
+  private async enablePulse(): Promise<void> {
+    const root = this.state.projectRoot;
+    if (!root) {
+      return;
+    }
+    const file = path.join(root, "vector.toml");
+    const text = fs.readFileSync(file, "utf8");
+    if (!canAddPulse(text)) {
+      this.post({ type: "notice", message: "vector.toml has a [pulse] section already. Set enabled = true and sample_every = 1 there." });
+      return;
+    }
+    const choice = await vscode.window.showInformationMessage(
+      "Add [flavors.dev.pulse] enabled = true, sample_every = 1 to vector.toml? Only the dev flavor changes. Pulse then traces every request, for the live logs and p99.",
+      { modal: true },
+      "Add",
+    );
+    if (choice !== "Add") {
+      return;
+    }
+    fs.writeFileSync(file, text.replace(/\s*$/, "\n") + PULSE_BLOCK, "utf8");
+    this.actions.server.note("info", "Turned on Pulse for the dev flavor in vector.toml. vector dev reloads by itself.");
+    this.sendServer();
+  }
+
+  // A request line of the logs: its Pulse record, and the operation when only one has its route.
+  private openRecord(ref: string): void {
+    const record = this.actions.server.record(ref) ?? null;
+    const candidates = record
+      ? (this.state.app?.operations ?? []).filter((item) => item.path === record.route).map((item) => item.name)
+      : [];
+    this.post({ type: "record", ref, record, operation: candidates.length === 1 ? candidates[0] : null, candidates });
   }
 
   private savedDirectory(): string | undefined {

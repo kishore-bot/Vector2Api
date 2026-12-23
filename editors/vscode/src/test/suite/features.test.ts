@@ -361,12 +361,19 @@ suite("save notes, debug setting and page", () => {
     assert.ok(csp.startsWith("default-src 'none'"));
     assert.ok(!csp.includes("unsafe"));
     assert.ok(csp.includes("connect-src 'none'"));
-    const html = studioHtml({ cspSource: "vscode-resource:", nonce: "abc", scriptUri: "s.js", styleUri: "s.css" });
+    const html = studioHtml({ cspSource: "vscode-resource:", nonce: "abc", scriptUri: "s.js", styleUri: "s.css", mediaUri: "media" });
     assert.ok(!/\sstyle=/.test(html), "no style attributes");
     assert.ok(!/https?:\/\//.test(html), "no remote addresses");
     assert.strictEqual((html.match(/<script/g) ?? []).length, 1);
     assert.ok(html.includes('<script nonce="abc" src="s.js">'));
     const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]);
     assert.strictEqual(new Set(ids).size, ids.length, "ids are unique");
+    // The logo comes from the extension's own media folder, as images the CSP allows.
+    assert.ok(html.includes('src="media/mark.svg"') && html.includes('src="media/logo-dark.png"'));
+    assert.ok(csp.includes("img-src vscode-resource:"));
+    // The header, the live logs and the search are part of the page.
+    for (const id of ["q-run", "q-stop", "q-check", "q-build", "strip", "setup", "mode-logs", "log-list", "palette-input"]) {
+      assert.ok(ids.includes(id), `#${id} is on the page`);
+    }
   });
 });

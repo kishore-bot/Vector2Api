@@ -6,6 +6,7 @@ export interface PageOptions {
   nonce: string;
   scriptUri: string;
   styleUri: string;
+  mediaUri: string; // the extension's media folder, for the logo
 }
 
 const MODES: Array<[string, string]> = [
@@ -15,6 +16,7 @@ const MODES: Array<[string, string]> = [
   ["errors", "Errors"],
   ["mcp", "MCP"],
   ["load", "Load test"],
+  ["logs", "Logs"],
 ];
 
 const TABS: Array<[string, string]> = [
@@ -63,17 +65,61 @@ export function studioHtml(options: PageOptions): string {
   <link rel="stylesheet" href="${options.styleUri}">
 </head>
 <body>
-  <div class="studio">
+  <div class="shell">
+  <header class="topbar" aria-label="App and server">
+    <div class="brand">
+      <img class="mark" src="${options.mediaUri}/mark.svg" alt="" width="22" height="22">
+      <img class="wordmark wordmark-light" src="${options.mediaUri}/logo.png" alt="Vector2API" height="18">
+      <img class="wordmark wordmark-dark" src="${options.mediaUri}/logo-dark.png" alt="Vector2API" height="18">
+      <span class="brand-sep" aria-hidden="true"></span>
+      <span class="studio-name">Studio</span>
+      <span id="app-name" class="app-name"></span>
+      <span id="app-flavor" class="flavor" title="Flavor that Run uses"></span>
+    </div>
+    <div class="server" role="status" aria-live="polite">
+      <span id="server-dot" class="dot phase-stopped" aria-hidden="true"></span>
+      <span id="server-phase" class="phase">Stopped</span>
+      <code id="server-url" class="server-url"></code>
+      <span id="server-protocol" class="proto"></span>
+      <span id="server-where" class="where"></span>
+    </div>
+    <div class="quick" role="toolbar" aria-label="Quick actions">
+      <button id="q-run" type="button" class="primary run" title="Start the app (vector dev) and show its logs">▶ Run</button>
+      <button id="q-stop" type="button" class="danger" title="Stop the app" hidden>■ Stop</button>
+      <button id="q-restart" type="button" class="secondary" title="Stop and start again" hidden>↻ Restart</button>
+      <button id="q-check" type="button" class="secondary" title="vector check: find mistakes without starting the app">✓ Check</button>
+      <button id="q-build" type="button" class="secondary" title="vector build --native: write .vector/native/app.manifest">⚡ Build native</button>
+      <button id="q-logs" type="button" class="secondary" title="Live logs">≡ Logs</button>
+      <button id="q-search" type="button" class="secondary search-button" title="Search everything (Ctrl+K)">⌕ Search <kbd>Ctrl K</kbd></button>
+    </div>
+  </header>
+  <div id="strip" class="strip" aria-label="Live numbers of the running app">
+    <div class="metric m-rps"><span class="metric-label">req/s</span><span id="mx-rps" class="metric-value">–</span></div>
+    <div class="metric m-p99"><span class="metric-label">p99</span><span id="mx-p99" class="metric-value">–</span></div>
+    <div class="metric m-err"><span class="metric-label">errors</span><span id="mx-err" class="metric-value">–</span></div>
+    <div class="metric m-flight"><span class="metric-label">in flight</span><span id="mx-flight" class="metric-value">–</span></div>
+    <div class="metric m-workers"><span class="metric-label">workers</span><span id="mx-workers" class="metric-value">–</span></div>
+    <div id="spark" class="spark" aria-hidden="true"></div>
+    <div id="strip-note" class="strip-note"></div>
+  </div>
+  <section id="setup" class="setup-card" role="alert" hidden>
+    <div class="setup-icon" aria-hidden="true">!</div>
+    <div class="setup-text">
+      <h2 id="setup-title"></h2>
+      <p id="setup-detail"></p>
+      <p id="setup-hint" class="hint"></p>
+      <div id="setup-actions" class="actions"></div>
+    </div>
+  </section>
+  <div class="studio" id="studio">
     <aside class="pane explorer" aria-label="Routes">
-      <div class="brand">
-        <span class="brand-name">Vector Studio</span>
+      <div class="explorer-head">
+        <span class="explorer-title">Routes</span>
         <span id="counts" class="counts"></span>
       </div>
       <div class="search-box">
-        <input id="search" type="search" placeholder="Search routes" aria-label="Search routes (Ctrl+K)" autocomplete="off" spellcheck="false">
-        <kbd class="search-key" aria-hidden="true">Ctrl K</kbd>
+        <input id="search" type="search" placeholder="Filter routes" aria-label="Filter routes" autocomplete="off" spellcheck="false">
       </div>
-      <div id="banner" class="banner" role="status" hidden></div>
       <div id="routes" class="routes" role="tree" aria-label="Routes by unit"></div>
       <div id="native-note" class="native-note"></div>
       <details class="section" open>
@@ -225,6 +271,31 @@ export function studioHtml(options: PageOptions): string {
         </div>
         <div id="load-results" class="results"></div>
       </div>
+
+      <div id="mode-logs" class="mode logs-mode" role="tabpanel" aria-labelledby="btn-mode-logs" hidden>
+        <div class="log-tools" role="toolbar" aria-label="Log filters">
+          <div class="levels" role="group" aria-label="Levels">
+            <button type="button" class="lvl lvl-error" data-level="error" aria-pressed="true">error <span class="lvl-count" data-count="error">0</span></button>
+            <button type="button" class="lvl lvl-warn" data-level="warn" aria-pressed="true">warn <span class="lvl-count" data-count="warn">0</span></button>
+            <button type="button" class="lvl lvl-info" data-level="info" aria-pressed="true">info <span class="lvl-count" data-count="info">0</span></button>
+            <button type="button" class="lvl lvl-debug" data-level="debug" aria-pressed="true">debug <span class="lvl-count" data-count="debug">0</span></button>
+          </div>
+          <select id="log-scope" aria-label="Unit or route"></select>
+          <div class="log-search">
+            <input id="log-search" type="search" placeholder="Search logs" aria-label="Search logs" autocomplete="off" spellcheck="false">
+            <button id="log-regex" type="button" class="toggle" aria-pressed="false" title="Regular expression">.*</button>
+          </div>
+          <span id="log-matches" class="hint"></span>
+          <div class="log-actions">
+            <button id="log-follow" type="button" class="toggle" aria-pressed="true" title="Keep the newest line in view">Follow</button>
+            <button id="log-copy" type="button" class="secondary small" title="Copy the shown lines">Copy</button>
+            <button id="log-clear" type="button" class="secondary small" title="Clear the logs">Clear</button>
+            <button id="log-wide" type="button" class="toggle" aria-pressed="false" title="Use the full width">⤢ Full width</button>
+          </div>
+        </div>
+        <p id="log-note" class="hint"></p>
+        <div id="log-list" class="log-list" role="log" aria-live="off" tabindex="0"></div>
+      </div>
       </div>
     </main>
 
@@ -239,6 +310,14 @@ export function studioHtml(options: PageOptions): string {
       </div>
       <div id="panel" class="panel" role="tabpanel" tabindex="0"></div>
     </section>
+  </div>
+  <div id="palette" class="palette-backdrop" hidden>
+    <div class="palette" role="dialog" aria-modal="true" aria-label="Search everything">
+      <input id="palette-input" type="text" placeholder="Search routes, units, models, history, saved, logs… (> for actions)" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list">
+      <div id="palette-list" class="palette-list" role="listbox" aria-label="Results"></div>
+      <div class="palette-foot hint">↑ ↓ to move · Enter to open · Esc to close · <code>&gt;</code> actions only</div>
+    </div>
+  </div>
   </div>
   <script nonce="${options.nonce}" src="${options.scriptUri}"></script>
 </body>

@@ -72,6 +72,39 @@ suite("extension in VS Code", () => {
     await vscode.window.tabGroups.close(studioTab() as vscode.Tab);
   });
 
+  test("Show live logs opens the Studio, once, and its logs keep the lines of the extension", async function () {
+    this.timeout(30_000);
+    assert.strictEqual(api.server.state.phase, "stopped");
+    api.server.note("info", "a line from the test");
+    await vscode.commands.executeCommand("vector2api.showLogs");
+    await vscode.commands.executeCommand("vector2api.showLogs");
+    await waitFor("the Studio tab", studioTab, 10_000);
+    const count = vscode.window.tabGroups.all.flatMap((group) => group.tabs).filter((tab) => tab.label === "Vector Studio").length;
+    assert.strictEqual(count, 1);
+    assert.ok(api.server.lines.some((line) => line.text === "a line from the test" && line.source === "studio"));
+    // The search keybinding has a command that does nothing harmful without a page.
+    await vscode.commands.executeCommand("vector2api.studioSearch");
+    api.server.clear();
+    assert.strictEqual(api.server.lines.length, 0);
+    await vscode.window.tabGroups.close(studioTab() as vscode.Tab);
+  });
+
+  test("Stop with nothing running does nothing, and the package lists the brand icon and Ctrl+K", async () => {
+    await vscode.commands.executeCommand("vector2api.stop");
+    assert.strictEqual(api.server.state.phase, "stopped");
+    const manifest = vscode.extensions.getExtension(EXTENSION_ID)?.packageJSON as {
+      icon: string;
+      contributes: { keybindings: Array<{ command: string; key: string; when: string }> };
+    };
+    assert.strictEqual(manifest.icon, "media/icon.png");
+    const root = vscode.extensions.getExtension(EXTENSION_ID)?.extensionPath ?? "";
+    for (const file of ["icon.png", "logo.png", "logo-dark.png", "mark.svg", "icon.svg"]) {
+      assert.ok(fs.existsSync(path.join(root, "media", file)), `media/${file}`);
+    }
+    const search = manifest.contributes.keybindings.find((item) => item.command === "vector2api.studioSearch");
+    assert.ok(search && search.key === "ctrl+k" && search.when.includes("vector2api.studio"));
+  });
+
   (project ? suite : suite.skip)("with a real project and the real vector CLI", () => {
     let operations: OperationInfo[];
     const find = (name: string) => {

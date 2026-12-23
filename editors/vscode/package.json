@@ -51,7 +51,36 @@
       },
       {
         "command": "vector2api.run",
-        "title": "Run app (vector dev)",
+        "title": "Run app with live logs (vector dev)",
+        "category": "Vector2API",
+        "icon": "$(play)"
+      },
+      {
+        "command": "vector2api.stop",
+        "title": "Stop app",
+        "category": "Vector2API",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "vector2api.restart",
+        "title": "Restart app",
+        "category": "Vector2API",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "vector2api.runInTerminal",
+        "title": "Run app in a plain terminal (no live logs)",
+        "category": "Vector2API"
+      },
+      {
+        "command": "vector2api.showLogs",
+        "title": "Show live logs in Vector Studio",
+        "category": "Vector2API",
+        "icon": "$(output)"
+      },
+      {
+        "command": "vector2api.studioSearch",
+        "title": "Search everything in Vector Studio",
         "category": "Vector2API"
       },
       {
@@ -111,6 +140,11 @@
     "menus": {
       "view/title": [
         {
+          "command": "vector2api.run",
+          "when": "view == vector2api.operations",
+          "group": "navigation"
+        },
+        {
           "command": "vector2api.openStudio",
           "when": "view == vector2api.operations",
           "group": "navigation"
@@ -145,6 +179,10 @@
         {
           "command": "vector2api.goToOperation",
           "when": "false"
+        },
+        {
+          "command": "vector2api.studioSearch",
+          "when": "activeWebviewPanelId == 'vector2api.studio'"
         }
       ]
     },
@@ -201,13 +239,21 @@
           "description": "Seconds to wait for one call from Vector Studio."
         }
       }
-    }
+    },
+    "keybindings": [
+      {
+        "command": "vector2api.studioSearch",
+        "key": "ctrl+k",
+        "mac": "cmd+k",
+        "when": "activeWebviewPanelId == 'vector2api.studio'"
+      }
+    ]
   },
   "scripts": {
     "compile": "tsc -p ./ && tsc -p tsconfig.webview.json && esbuild src/webview/studio.ts --bundle --format=iife --target=es2022 --outfile=out/webview/studio.js --log-level=warning",
     "watch": "tsc -watch -p ./",
     "watch:webview": "esbuild src/webview/studio.ts --bundle --format=iife --target=es2022 --outfile=out/webview/studio.js --watch --log-level=warning",
-    "test:unit": "tsc -p ./ && mocha --ui tdd out/test/suite/core.test.js out/test/suite/studio.test.js out/test/suite/features.test.js",
+    "test:unit": "tsc -p ./ && mocha --ui tdd out/test/suite/core.test.js out/test/suite/studio.test.js out/test/suite/features.test.js out/test/suite/live.test.js",
     "test:vscode": "npm run compile && node ./out/test/runTest.js"
   },
   "devDependencies": {
@@ -218,5 +264,9 @@
     "esbuild": "^0.25.12",
     "mocha": "^12.0.3",
     "typescript": "~5.9"
-  }
+  },
+  "icon": "media/icon.png",
+  "extensionKind": [
+    "workspace"
+  ]
 }

@@ -7,6 +7,26 @@ import type { OperationChange } from "../core/diff";
 import type { RunsIn } from "../core/native";
 import type { ParamSchema } from "../core/openapi";
 import type { ErrorCodeInfo, PulseRecord } from "../core/types";
+import type { ProjectFacts, ServerState } from "../core/devserver";
+import type { LogLine } from "../core/logs";
+import type { Strip } from "../core/metrics";
+import type { SetupAction, SetupCard } from "../core/setup";
+
+// What the Studio header shows about the app server.
+export interface ServerView {
+  state: ServerState;
+  facts: ProjectFacts;
+  protocol: string; // "HTTP/3", "HTTP/3 + HTTPS/TCP"
+  mismatch: string; // the app answers somewhere else than Studio sends to
+  pulseNote: string; // why there are no request lines, when Pulse cannot run here
+  canAddPulse: boolean;
+}
+
+// A model of the app (an OpenAPI component schema) and the operations that use it.
+export interface StudioModel {
+  name: string;
+  operations: string[];
+}
 
 export interface StudioOperation {
   name: string;
@@ -85,7 +105,15 @@ export type WebviewMessage =
   | { type: "copyCurl"; draft: SavedDraft }
   | { type: "goTo"; operation: string }
   | { type: "schemas"; force: boolean }
-  | { type: "nativeCheck" };
+  | { type: "nativeCheck" }
+  | { type: "server"; action: "run" | "stop" | "restart" }
+  | { type: "check" }
+  | { type: "buildNative" }
+  | { type: "setup"; action: SetupAction }
+  | { type: "enablePulse" }
+  | { type: "logsClear" }
+  | { type: "openRecord"; ref: string }
+  | { type: "copyText"; text: string };
 
 // Host -> webview
 export type HostMessage =
@@ -108,7 +136,7 @@ export type HostMessage =
       body: unknown;
     }
   | { type: "pulse"; operation: string; pulse: PulseRecord | null; note: string }
-  | { type: "schemas"; source: string; note: string; byName: Record<string, StudioSchema> }
+  | { type: "schemas"; source: string; note: string; byName: Record<string, StudioSchema>; models: StudioModel[] }
   | { type: "error"; message: string }
   | { type: "saved"; names: string[] }
   | { type: "draft"; name: string; draft: SavedDraft }
@@ -132,4 +160,12 @@ export type HostMessage =
   | { type: "snapshot"; path: string; note: string }
   | { type: "streamStarted"; operation: string }
   | { type: "streamItem"; index: number; event: string; data: string }
-  | { type: "streamEnd"; reason: string; count: number };
+  | { type: "streamEnd"; reason: string; count: number }
+  | { type: "server"; view: ServerView }
+  | { type: "logs"; lines: LogLine[]; reset: boolean }
+  | { type: "strip"; strip: Strip }
+  | { type: "setup"; card: SetupCard }
+  | { type: "record"; ref: string; record: PulseRecord | null; operation: string | null; candidates: string[] }
+  | { type: "palette" }
+  | { type: "mode"; mode: "logs" }
+  | { type: "task"; what: "check" | "build"; running: boolean; message: string };

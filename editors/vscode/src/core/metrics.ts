@@ -1,0 +1,154 @@
+// The live strip of Vector Studio: requests per second, p99 and error rate, from the frames of
+// `vector pulse --follow`. Pure, so it is unit tested.
+//
+// Where each number comes from:
+// - requests/s: the sum of the workers' own rate (Pulse live samples).
+// - error rate: Pulse always keeps a request that failed or answered 400 or more, so the failures of
+//   the last minute are all there. They are divided by the requests the workers served in that minute.
+// - p99: from the kept records of the last minute. Pulse keeps every request only with
+//   [pulse] sample_every = 1; otherwise it keeps the slow and failed ones, and a p99 of those would
+//   look far worse than the truth. So p99 shows only when the records cover nearly all served requests.
+
+import type { PulseRecord } from "./types";
+
+export const WINDOW_MS = 60_000;
+const HISTORY = 60;
+const COVERAGE = 0.9;
+
+export interface LiveSample {
+  session: string;
+  requests_per_second: number | null;
+  served: number;
+  in_flight: number;
+  shed?: number;
+  cpu_percent?: number | null;
+  rss_bytes?: number | null;
+}
+
+export interface PulseFrame {
+  version: number;
+  live: LiveSample[];
+  records: PulseRecord[];
+  notice: string;
+}
+
+export interface Strip {
+  workers: number;
+  rps: number | null;
+  p99Ms: number | null;
+  p99Note: string; // why p99 is not shown
+  errorRate: number | null; // 0..1, 5xx and failed requests
+  clientErrors: number; // 4xx in the window
+  errors: number;
+  served: number; // in the window
+  inFlight: number;
+  rates: number[]; // requests/s, oldest first, for the sparkline
+  notice: string;
+}
+
+export function parseFrame(line: string): PulseFrame | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+  if (typeof value !== "object" || value === null) {
+    return undefined;
+  }
+  const frame = value as Partial<PulseFrame>;
+  if (frame.version !== 1 || !Array.isArray(frame.live) || !Array.isArray(frame.records)) {
+    return undefined;
+  }
+  return { version: 1, live: frame.live, records: frame.records, notice: typeof frame.notice === "string" ? frame.notice : "" };
+}
+
+function failed(record: PulseRecord): boolean {
+  return record.outcome !== "completed" || (record.status !== null && record.status >= 500);
+}
+
+export function percentile(values: number[], share: number): number | null {
+  if (values.length === 0) {
+    return null;
+  }
+  const sorted = [...values].sort((a, b) => a - b);
+  const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil(share * sorted.length) - 1));
+  return sorted[index];
+}
+
+export class MetricsWindow {
+  private records: Array<{ at: number; record: PulseRecord }> = [];
+  private served: Array<{ at: number; total: number }> = [];
+  private rates: number[] = [];
+  private last: LiveSample[] = [];
+  private notice = "";
+
+  add(frame: PulseFrame, now = Date.now()): void {
+    this.notice = frame.notice === "busy" ? this.notice : frame.notice;
+    if (frame.notice === "busy") {
+      return; // the store was busy: this frame holds nothing
+    }
+    this.last = frame.live;
+    for (const record of frame.records) {
+      this.records.push({ at: now, record });
+    }
+    if (frame.live.length > 0) {
+      this.served.push({ at: now, total: frame.live.reduce((sum, worker) => sum + (worker.served ?? 0), 0) });
+      this.rates.push(sum(frame.live.map((worker) => worker.requests_per_second)) ?? 0);
+      if (this.rates.length > HISTORY) {
+        this.rates.shift();
+      }
+    } else {
+      this.served = [];
+      this.rates = [];
+    }
+    const from = now - WINDOW_MS;
+    this.records = this.records.filter((item) => item.at >= from);
+    this.served = this.served.filter((item) => item.at >= from);
+  }
+
+  clear(): void {
+    this.records = [];
+    this.served = [];
+    this.rates = [];
+    this.last = [];
+  }
+
+  strip(): Strip {
+    const records = this.records.map((item) => item.record);
+    const workers = this.last.length;
+    const first = this.served[0];
+    const latest = this.served[this.served.length - 1];
+    // Workers start again on a reload, so their counter can fall: then count from the new start.
+    const served = first && latest ? (latest.total >= first.total ? latest.total - first.total : latest.total) : 0;
+    const errors = records.filter(failed).length;
+    const clientErrors = records.filter((record) => !failed(record) && record.status !== null && record.status >= 400).length;
+    let p99Ms: number | null = null;
+    let p99Note = "";
+    if (records.length === 0) {
+      p99Note = "No requests in the last minute.";
+    } else if (served > 0 && records.length < served * COVERAGE) {
+      p99Note = "Pulse keeps only some requests. For p99 set [pulse] sample_every = 1.";
+    } else {
+      p99Ms = percentile(records.map((record) => record.duration_ns / 1e6), 0.99);
+    }
+    return {
+      workers,
+      rps: workers === 0 ? null : sum(this.last.map((worker) => worker.requests_per_second)),
+      p99Ms,
+      p99Note,
+      errorRate: served > 0 ? Math.min(1, errors / served) : records.length > 0 ? errors / records.length : null,
+      clientErrors,
+      errors,
+      served,
+      inFlight: this.last.reduce((total, worker) => total + (worker.in_flight ?? 0), 0),
+      rates: [...this.rates],
+      notice: this.notice,
+    };
+  }
+}
+
+function sum(values: Array<number | null | undefined>): number | null {
+  const known = values.filter((value): value is number => typeof value === "number");
+  return known.length === 0 ? null : known.reduce((total, value) => total + value, 0);
+}

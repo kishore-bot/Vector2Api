@@ -1,7 +1,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
-import { runCli } from "./cli";
+import { CliMissingError, runCli } from "./cli";
 import { buildExplainArgs } from "./core/args";
 import { declaredLine } from "./core/locate";
 import { parseExplain } from "./core/parse";
@@ -14,6 +14,8 @@ export class ProjectState {
   private info: AppInfo | undefined;
   private root: string | undefined;
   private problem: string | undefined;
+  private kind: "cli-missing" | "load" | undefined;
+  private toldMissing = false;
   private generation = 0;
   private readonly changed = new vscode.EventEmitter<void>();
   readonly onDidChange = this.changed.event;
@@ -36,6 +38,11 @@ export class ProjectState {
     return this.problem;
   }
 
+  // What kind of problem: the CLI did not start at all, or the app did not load.
+  get problemKind(): "cli-missing" | "load" | undefined {
+    return this.kind;
+  }
+
   // Counts the reloads that worked, so a cache built from the app knows when it is old.
   get version(): number {
     return this.generation;
@@ -51,6 +58,7 @@ export class ProjectState {
     if (this.root === undefined) {
       this.info = undefined;
       this.problem = undefined;
+      this.kind = undefined;
       this.changed.fire();
       return;
     }
@@ -59,14 +67,23 @@ export class ProjectState {
       if (result.code === 0) {
         this.info = withDeclaredSources(parseExplain(result.stdout), this.root);
         this.problem = undefined;
+        this.kind = undefined;
         this.generation += 1;
       } else {
         this.problem = result.stderr.trim().split("\n").pop() ?? "unknown error";
+        this.kind = "load";
         void vscode.window.showWarningMessage(`Vector2API could not read the app: ${this.problem}`);
       }
     } catch (error) {
       this.problem = (error as Error).message;
-      void vscode.window.showWarningMessage(`Vector2API: ${this.problem}`);
+      this.kind = error instanceof CliMissingError ? "cli-missing" : "load";
+      // A missing CLI shows as the setup card in Studio. Say it once here, not after every save.
+      if (this.kind !== "cli-missing" || !this.toldMissing) {
+        this.toldMissing ||= this.kind === "cli-missing";
+        void vscode.window
+          .showWarningMessage(`Vector2API: ${this.problem}`, "Open Vector Studio")
+          .then((choice) => (choice ? vscode.commands.executeCommand("vector2api.openStudio") : undefined));
+      }
     }
     this.changed.fire();
   }

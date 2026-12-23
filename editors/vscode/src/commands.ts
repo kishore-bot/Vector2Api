@@ -26,8 +26,9 @@ function requireRoot(): string | undefined {
   return root;
 }
 
-// `vector dev` in a terminal. The CLI runs directly, so no quoting is needed.
-export function runDev(): void {
+// `vector dev` in a plain terminal that the extension does not watch. Run app (the extension owns
+// the process and shows live logs in Studio) is the usual way; this one is for a terminal of your own.
+export function runInTerminal(): void {
   const root = requireRoot();
   if (!root) {
     return;
