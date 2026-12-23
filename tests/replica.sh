@@ -3,7 +3,7 @@
 set -eu
 bin=${VECTOR_TEST_PG:?set VECTOR_TEST_PG to the PostgreSQL bin folder}
 as=
-[ "$(id -u)" != 0 ] || as="unshare --user --map-user=1000 --map-group=1000"
+[ "$(id -u)" != 0 ] || as="unshare --user --map-user=$(id -u nobody) --map-group=$(id -g nobody)"
 dir=$(mktemp -d "${TMPDIR:-/tmp}/vector-replica-XXXXXX")
 main=
 peer=

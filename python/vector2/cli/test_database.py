@@ -38,7 +38,11 @@ def _commands() -> tuple[list[str], list[str]]:
         unshare = shutil.which("unshare")
         if not unshare:
             raise CliError("E_TEST_DATABASE: Run as a regular Linux user or install unshare.")
-        prefix = [unshare, "--user", "--map-user=1000", "--map-group=1000"]
+        # PostgreSQL refuses root. initdb needs a user that exists, and nobody exists everywhere.
+        import pwd
+
+        nobody = pwd.getpwnam("nobody")
+        prefix = [unshare, "--user", f"--map-user={nobody.pw_uid}", f"--map-group={nobody.pw_gid}"]
     init, server = programs
     return [*prefix, init], [*prefix, server]
 
