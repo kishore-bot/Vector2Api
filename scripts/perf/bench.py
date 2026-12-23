@@ -507,6 +507,10 @@ def measure_all(args: argparse.Namespace, protocols: list[str], work: Path, logs
                         f"p99 {result['p99_ms']} ms  errors {result['errors']}  rss {result['peak_rss_mb']} MB  "
                         f"cpu {result['cpu_us_per_request']} us/req")
                     results.append(result)
+                    if result["errors"] and os.environ.get("GITHUB_ACTIONS"):
+                        kinds = ", ".join(f"{k}: {v}" for k, v in result["error_kinds"].items()) or "non-200 answers"
+                        print(f"::warning title=perf errors::{protocol} {peer.name} {route} c={clients}: "
+                              f"{result['errors']} errors ({kinds[:300]})", flush=True)
 
     report = {
         "schema": SCHEMA,
