@@ -12,14 +12,14 @@ _PATH = re.compile(
     r"\.github/+(?:hooks|copilot/+settings(?:\.local)?\.json))(?![\w.-])",
     re.IGNORECASE,
 )
+# Operator commands, however Vector is started (vector, python -I -m vector2.cli.main, uv run ...).
 _APPROVAL = re.compile(
-    r"(?<![\w.-])(?:(?:vector(?:\.exe)?|"
-    r"python(?:\d+(?:\.\d+)?)?(?:\.exe)?\s+-m\s+vector2\.cli\.main)"
-    r"\s+guard\s+approve|--approve-action)(?![\w.-])",
+    r"(?<![\w.-])(?:guard\s+approve|agent\s+(?:apply|reject)|--approve-action)(?![\w.-])",
     re.IGNORECASE,
 )
 _LINE_CONTINUATION = re.compile(r"[\\`]\r?\n")
-_PATCH_FILE = re.compile(r"(?m)^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$")
+_DOT_SEGMENT = re.compile(r"/\.(?=/)|/(?!\.\.(?:/|$))[^/\s]+/\.\.(?=/|\s|$)")
+_PATCH_FILE = re.compile(r"(?m)^[ \t]*\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$")
 _FILE_KEYS = {"file", "filename", "path", "paths", "uri", "filepath", "notebookpath", "targetpath"}
 _EDIT_TOOLS = {"edit", "write", "multiedit", "notebookedit", "create", "createfile",
                "strreplaceeditor", "replaceinfile", "replacestringinfile", "multireplacestringinfile",
@@ -32,12 +32,39 @@ def _protected(value):
     return _PATH.search(value.replace("\\", "/")) is not None
 
 
+def _dots(value):
+    """Fold `/./` and `/name/../` so `.vector/x/../guard` reads as `.vector/guard`.
+
+    Returns None past 16 nested levels, which the caller denies."""
+    for _ in range(16):
+        folded = _DOT_SEGMENT.sub("", value)
+        if folded == value:
+            return value
+        value = folded
+    return None
+
+
+def _command_variants(value):
+    """Shell text as a POSIX shell or PowerShell may read it, without expanding anything."""
+    text = _LINE_CONTINUATION.sub("", value).translate(str.maketrans("", "", "'\""))
+    # A backslash escapes the next character in sh; a backtick does in PowerShell.
+    for variant in (text, text.replace("\\", ""), text.replace("`", "")):
+        for path in (variant, variant.replace("\\", "/")):
+            # Folding can join words across shell separators, so check the raw text too.
+            yield path
+            yield _dots(path)
+
+
 def _protected_input(value, *, command=False, path=False):
     if isinstance(value, dict):
         return any(_protected_input(item, command=command,
                                     path=path or key.lower().replace("_", "") in _FILE_KEYS)
                    for key, item in value.items())
     if isinstance(value, list):
+        if command and value and all(isinstance(item, str) for item in value):
+            # An argv list is one command: check the words together too.
+            if _protected_input(" ".join(value), command=True):
+                return True
         return any(_protected_input(item, command=command, path=path) for item in value)
     if not isinstance(value, str):
         return False
@@ -45,8 +72,8 @@ def _protected_input(value, *, command=False, path=False):
         return True
     if command:
         # Hooks inspect visible shell text without executing or expanding it.
-        unquoted = _LINE_CONTINUATION.sub("", value).translate(str.maketrans("", "", "'\""))
-        return _protected(unquoted) or _APPROVAL.search(unquoted) is not None
+        return any(text is None or _protected(text) or _APPROVAL.search(text) is not None
+                   for text in _command_variants(value))
     return False
 
 

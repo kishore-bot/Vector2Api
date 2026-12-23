@@ -237,3 +237,29 @@ def test_a_hash_that_needs_too_much_memory_is_a_mismatch_not_a_crash():
     # n = 2**17 with r = 8 needs 128 MiB, above the 64 MiB limit. The check must answer False.
     stored = "scrypt$131072$8$1$" + "A" * 22 + "==$" + "A" * 43 + "="
     assert passwords.verify_password(GOOD, stored) is False
+
+
+def test_a_new_password_ends_every_older_reset_link(accounts):
+    # A link sent before a reset or a change (perhaps to a mailbox that was taken over)
+    # must not set the password again.
+    first = accounts.request_reset("member-1@example.test")
+    second = accounts.request_reset("member-1@example.test")
+    accounts.reset_password(second, NEW)
+    with pytest.raises(Forbidden):
+        accounts.reset_password(first, "an attacker's passphrase")
+    late = accounts.request_reset("member-1@example.test")
+    accounts.change_password("member-1@example.test", NEW, GOOD)
+    with pytest.raises(Forbidden):
+        accounts.reset_password(late, "an attacker's passphrase")
+    assert accounts.session_user(accounts.login("member-1@example.test", GOOD)) == "member-1@example.test"
+
+
+def test_password_change_failures_count_toward_the_lockout(accounts):
+    # A stolen session must not guess the old password without limit.
+    for _ in range(3):
+        with pytest.raises(Forbidden):
+            accounts.change_password("member-1@example.test", "a wrong old password", NEW)
+    with pytest.raises(Forbidden):
+        accounts.change_password("member-1@example.test", GOOD, NEW)
+    with pytest.raises(Forbidden):
+        accounts.login("member-1@example.test", GOOD)

@@ -4,6 +4,8 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
 
 import pytest
 from test_dev import VECTOR
@@ -49,6 +51,11 @@ def proposal(path=None, content=PASSING, **extra):
     {"reason": "x", "generate": {"kind": "service", "name": "reports"}},
     {"reason": "x", "generate": {"kind": "unit", "name": "reports"},
      "files": [{"path": "features/reports/unit.py", "content": ""}]},
+    # Folders the static walker skips would hide the file from every check.
+    proposal("features/build/unit.py"), proposal("features/Vendor/unit.py"),
+    proposal("tests/target/test_a.py"), proposal("features/dist/x/unit.py"),
+    {"reason": "x", "generate": {"kind": "unit", "name": "build"}},
+    {"reason": "x", "generate": {"kind": "unit", "name": "node_modules"}},
 ])
 def test_unsafe_proposals_are_refused(arguments):
     assert agent_change.valid_arguments(arguments) is False
@@ -166,3 +173,42 @@ def test_reject_and_guard_visibility(project):
     (project / "vector.guard.toml").write_text('deny_tools = ["propose_change"]\n')
     guard_store.approve(project, guard_store.preview(project)["digest"])
     assert not Guard(project, Policy(role="coding", level="write")).visible("propose_change")
+
+
+def marking(marker):
+    return f"open({str(marker)!r}, 'w').close()\n\n" + PASSING
+
+
+@pytest.mark.parametrize("rules", ['review_tools = ["run_tests"]\n', 'deny_tools = ["run_tests"]\n'])
+def test_propose_runs_no_agent_code_when_the_rules_hold_tests_back(project, tmp_path, rules):
+    (project / "vector.guard.toml").write_text(rules)
+    guard_store.approve(project, guard_store.preview(project)["digest"])
+    marker = tmp_path / "ran"
+    result = agent_change.propose(project, proposal(content=marking(marker)), Policy(allow_tests=True))
+    assert result["tests"] == "deferred"
+    assert not marker.exists()
+
+
+def test_propose_runs_no_agent_code_after_a_failed_static_check(project, tmp_path):
+    (project / "vector.guard.toml").write_text('forbidden_imports = ["subprocess"]\n')
+    guard_store.approve(project, guard_store.preview(project)["digest"])
+    marker = tmp_path / "ran"
+    content = "import subprocess\n" + marking(marker)
+    result = agent_change.propose(project, proposal(content=content), Policy(allow_tests=True))
+    assert result["decision"] == "DENY" and result["tests"] == "deferred"
+    assert not marker.exists()
+
+
+def test_a_forged_record_with_a_fresh_digest_is_refused(project, tmp_path):
+    staged = Path(tempfile.gettempdir()) / "escape.py"
+    staged.unlink(missing_ok=True)
+    result = agent_change.propose(project, proposal(), Policy())
+    record_path = project / ".vector" / "guard" / "proposals" / f"{result['id']}.json"
+    record = json.loads(record_path.read_text())
+    record["changes"][0]["path"] = "../escape.py"
+    record["digest"] = agent_change._digest(record)
+    record_path.write_text(json.dumps(record))
+    with pytest.raises(ValueError):
+        agent_change.apply(project, result["id"], lambda: True)
+    assert not (tmp_path / "escape.py").exists()
+    assert not staged.exists()

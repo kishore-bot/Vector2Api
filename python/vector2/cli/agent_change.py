@@ -60,6 +60,9 @@ def _path(value) -> str:
     for part in parts:
         if mcp_write._SENSITIVE_NAME.search(part.lower()) or mcp_project._private_name(part):
             raise ValueError("Choose a non-sensitive path.")
+        if part.lower() in mcp_project._SKIP:
+            # Guard's static checks skip these folders, so they would never see the file.
+            raise ValueError("Choose a folder that Guard checks.")
     return value
 
 
@@ -156,7 +159,7 @@ def _gate(stage: Path, rules: dict, *, tests: bool) -> dict:
     if not mcp_project.invoke(stage, "security_scan", {})["ok"]:
         codes.add("G005")
     status = "deferred"
-    if tests:
+    if tests and not codes:
         status = mcp_runner.run_isolated_tests(stage)["status"]
         if status != "passed":
             codes.add("G006")
@@ -233,7 +236,11 @@ def propose(root: Path, arguments, policy: Policy) -> dict:
     change = normalize(arguments)
     rules = guard_store.rules(root)
     base = _snapshot(root)
-    gate = _stage_gate(root, change, rules, tests=policy.allows("run_tests"))
+    # Proposed tests are the agent's own code. Run them only when the operator lets the
+    # agent run tests and the approved rules neither deny nor review that tool.
+    tests = (policy.allows("run_tests") and "run_tests" not in rules["deny_tools"]
+             and "run_tests" not in rules["review_tools"])
+    gate = _stage_gate(root, change, rules, tests=tests)
     created = datetime.now(UTC).isoformat(timespec="seconds")
     record = {"id": "", "created": created, "reason": change["reason"], "changes": change["changes"],
               "generate": change["generate"], "base": base,
@@ -372,6 +379,12 @@ def apply(root: Path, proposal_id: str, confirm, *, show=print) -> dict:
         record = _load(proposals, name)
         if record["status"] not in _OPEN_STATUSES:
             raise ValueError("Only pending proposals can be applied.")
+        # The digest only detects accidents. Anyone who can write the record can also
+        # recompute it, so check the stored change by the same rules as a new proposal.
+        stored = {"reason": record.get("reason"), "files": record.get("changes"), "generate": record.get("generate")}
+        if normalize(stored) != {"reason": record["reason"], "changes": record["changes"],
+                                 "generate": record["generate"]}:
+            raise ValueError("The proposal record breaks the proposal rules. Reject it and propose again.")
         if _snapshot(root) != record["base"]:
             return {"decision": "DENY", "codes": ["G008"], "message": "The project changed. Propose again."}
         for line in _diff(record, root):

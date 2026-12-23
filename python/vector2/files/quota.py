@@ -7,7 +7,7 @@ of one tenant cannot both pass the check. This holds for one process only.
 """
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
 from vector2.core.errors import VectorError
@@ -38,12 +38,15 @@ class Quotas:
         self._locks = [asyncio.Lock() for _ in range(STRIPES)]
 
     @asynccontextmanager
-    async def guard(self, storage, tenant: str, adding: int) -> AsyncIterator[None]:
+    async def guard(self, storage, tenant: str, adding: int | Callable[[], int]) -> AsyncIterator[None]:
         """Holds the tenant's lock, checks that `adding` more bytes fit, and
         runs the block with the lock held. A negative `adding` (a replace that
-        shrinks a file) always fits."""
+        shrinks a file) always fits. A callable `adding` is read with the lock
+        held, so it sees every write that finished before."""
         lock = self._locks[hash(tenant) % STRIPES]
         async with lock:
+            if callable(adding):
+                adding = adding()
             if adding > 0:
                 used = await used_bytes(storage)
                 if used + adding > self.limit:

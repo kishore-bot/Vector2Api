@@ -18,7 +18,7 @@ from vector2.core.errors import StartupError
 from vector2.core.plan import Operation
 from vector2.core.reply import Reply, Request
 from vector2.events.mail import InboundMail
-from vector2.mail.inbound import receive
+lazy from vector2.mail.inbound import receive  # the email package loads only with inbound mail
 from vector2.mail.settings import MailSettings
 from vector2.web import metrics
 from vector2.web.settings import MetricsSettings, WebSettings
@@ -78,12 +78,13 @@ def inbound_route(settings: MailSettings, events: Any, publisher: type) -> Opera
     """POST the inbound path. `receive` checks the signature before it reads the message.
     The event is published as `publisher`, the unit that declares InboundMail."""
     path = settings.inbound_path
+    deliver = receive  # loads the email package now, not at the first message
 
     async def call(parts: tuple) -> Reply:
         request = Request.from_parts(parts)
         headers = {name.decode("latin-1"): value.decode("latin-1") for name, value in request.headers}
         with events.context(publisher):
-            event_id = await receive(request.body, headers, settings=settings)
+            event_id = await deliver(request.body, headers, settings=settings)
         return Reply.json({"id": event_id}, status=202)
 
     return raw_route("POST", path, call, is_async=True)

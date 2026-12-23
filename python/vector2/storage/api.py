@@ -24,11 +24,13 @@ from vector2.core.errors import Forbidden, Invalid, NotFound, StartupError
 from vector2.data import batch
 from vector2.runtime.scope import seconds
 from vector2.storage import paths, share
-from vector2.storage.azure import AzureBackend
-from vector2.storage.gcs import GCSBackend
-from vector2.storage.local import LocalBackend
 from vector2.storage.port import Backend, FileRef, Key, TooLarge
-from vector2.storage.s3 import S3Backend
+
+# Each backend loads when open_storage picks it (PEP 810), so an app pays only for its own.
+lazy from vector2.storage.azure import AzureBackend
+lazy from vector2.storage.gcs import GCSBackend
+lazy from vector2.storage.local import LocalBackend
+lazy from vector2.storage.s3 import S3Backend
 from vector2.storage.settings import StorageSettings
 
 # How many files one `list_files` call returns at most.

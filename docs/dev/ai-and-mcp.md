@@ -93,7 +93,7 @@ vector agent apply <ID>             # type APPROVE at the terminal to apply
 vector agent reject <ID>            # reject one pending proposal
 ```
 
-A proposal is the full file contents, plus an optional unit to generate. It is staged in a private copy, checked by Guard, and stored with a digest. Apply works only from an interactive terminal, and only if the project still matches the snapshot the proposal was made against (`python/vector2/cli/agent_change.py`).
+A proposal is the full file contents, plus an optional unit to generate. It is staged in a private copy, checked by Guard, and stored with a digest. Apply works only from an interactive terminal, and only if the project still matches the snapshot the proposal was made against (`python/vector2/cli/agent_change.py`). Proposed tests are the agent's own code: they run at propose time only with `--allow-tests`, only when `vector.guard.toml` neither denies nor reviews `run_tests`, and only after the static checks pass. Paths in folders that the static checks skip (`build`, `dist`, `vendor`, `target`, `venv`, `node_modules`) are refused.
 
 ## 💬 Model calls: the AI gateway
 
@@ -144,10 +144,13 @@ A case file is JSON: `{"cases": [{"id", "prompt", "expect_tools", "forbid_tools"
 `vector2.ai.sandbox.run_python(code, ...)` runs untrusted Python in a separate interpreter. It has:
 
 - an empty environment, a fresh temporary folder, closed stdin,
-- output caps in bytes, a wall-clock timeout, and CPU and memory limits.
+- output caps in bytes, a wall-clock timeout, and CPU and memory limits,
+- on Linux, its own user, mount, network, PID, IPC and UTS namespaces: no network, a private 64 MiB root that holds the scratch folder and shows only the system and Python folders (read-only), no host processes and no capabilities.
+
+When Linux refuses the namespaces (some containers turn off unprivileged user namespaces), or on other systems, a run is refused with `Unavailable`. Pass `allow_weak=True` to run with the limits only; `Outcome.isolated` then is `False`.
 
 > [!WARNING]
-> The sandbox gives **no network isolation and no filesystem confinement**. It is not a container. Do not rely on it for hostile code.
+> The kernel is shared and there is no syscall filter. On a VM, including WSL, the code can still open vsock sockets to the host. For hostile code that may carry kernel exploits, add a VM.
 
 ## 🧭 Declared agents
 

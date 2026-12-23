@@ -28,6 +28,7 @@ def test_create_unit_matches_cli_templates(tmp_path):
 @pytest.mark.parametrize("name", [
     "", "class", "false", "../outside", "a/b", "a\\b", "up\nnext", "é", "a" * 65,
     ".env", "git", "vault", "api_key", "secret_backup", "production",
+    "build", "dist", "vendor", "venv", "target", "node_modules",
 ])
 def test_invalid_names_make_no_changes(tmp_path, name):
     features = tmp_path / "features"

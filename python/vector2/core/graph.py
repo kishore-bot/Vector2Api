@@ -21,11 +21,12 @@ from typing import Any, Literal
 from vector2.config.settings import FILE, Config, section_of
 from vector2.core.caching import bind_cached, cached_methods
 from vector2.core.contract import contract_of, view_of
-from vector2.data.cache import QueryCache
+lazy from vector2.data.cache import QueryCache
 from vector2.data.db import Db, open_db
 from vector2.data.repo import is_repo
 from vector2.storage import Storage, StorageSettings, open_storage
-from vector2.mail.send import JOB_NAME as MAIL_JOB, Mailer
+# The mailer loads only when something asks for it (PEP 810): it needs the email package.
+lazy from vector2.mail.send import JOB_NAME as MAIL_JOB, Mailer
 from vector2.mail.settings import MailSettings, check as check_mail
 from vector2.core.errors import StartupError, Unavailable
 from vector2.data.page import pages_of
@@ -185,7 +186,7 @@ class Graph:
         if not found and wanted is Storage:
             found = [self._storage(need)]
             self._add(found[0])
-        if not found and wanted is Mailer:
+        if not found and _is_class(wanted, "vector2.mail.send", "Mailer") and wanted is Mailer:
             found = [self._mailer(need)]
             self._add(found[0])
         if not found:
@@ -459,6 +460,12 @@ def _has_default(cls: type, name: str) -> bool:
     if (entry := getattr(cls, "__dataclass_fields__", {}).get(name)) is not None:
         return entry.default is not MISSING or entry.default_factory is not MISSING
     return not isinstance(getattr(cls, name, MISSING), types.MemberDescriptorType | type(MISSING))
+
+
+def _is_class(wanted: object, module: str, name: str) -> bool:
+    """Whether `wanted` can be that class. It reads names only, so a lazy
+    import of the class stays unloaded for an app that does not use it."""
+    return getattr(wanted, "__module__", None) == module and getattr(wanted, "__qualname__", None) == name
 
 
 def _is_a(provided: type, wanted: type, need: str) -> bool:

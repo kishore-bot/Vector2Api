@@ -1373,6 +1373,7 @@ fn net_thread(
         let mut webtransport = None;
         if let Some((tls, limits)) = extra {
             let sessions = Arc::new(Sessions::default());
+            let origins = upgrades.websocket_origins.clone().unwrap_or_default();
             if let Some(listener) = listener {
                 match TcpServer::serve_on(
                     listener,
@@ -1396,7 +1397,7 @@ fn net_thread(
             }
             if let Some(port) = upgrades.webtransport_port {
                 let address = std::net::SocketAddr::new(running.addr().ip(), port);
-                match WebTransport::serve(address, tls, limits, app, sessions) {
+                match WebTransport::serve(address, tls, limits, app, sessions, origins) {
                     Ok(listener) => webtransport = Some(listener),
                     Err(error) => {
                         let _ = started.send(Err(error));

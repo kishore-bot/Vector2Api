@@ -37,7 +37,7 @@ class Client(QuicConnectionProtocol):
                 self.buffers.setdefault(item.stream_id, bytearray()).extend(item.data)
                 self.received.set()
 
-    async def start(self, port, path, *, token=b"fixture", method=b"GET"):
+    async def start(self, port, path, *, token=b"fixture", method=b"GET", origin=None):
         self.session = self._quic.get_next_available_stream_id()
         headers = [
             (b":method", b"CONNECT"),
@@ -49,6 +49,8 @@ class Client(QuicConnectionProtocol):
         ]
         if token:
             headers.append((b"authorization", b"Bearer " + token))
+        if origin:
+            headers.append((b"origin", origin))
         self.http.send_headers(self.session, headers)
         self.transmit()
         return await self.headers.get()
@@ -95,6 +97,11 @@ async def run(port, cert):
     async with client() as bad:
         assert await bad.start(port, b"/status", token=None) == 401
     print("aioquic", version("aioquic"), "verified TLS and pre-upgrade token refusal")
+
+    async with client() as foreign, client() as listed:
+        assert await foreign.start(port, b"/status", origin=b"https://evil.example") == 403
+        assert await listed.start(port, b"/status", origin=b"https://client.example") == 200
+    print("a browser Origin must be listed")
 
     async with client() as status, client() as echo:
         assert await status.start(port, b"/status") == 200

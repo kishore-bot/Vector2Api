@@ -264,6 +264,18 @@ async def test_folder_cannot_move_into_itself(storage, quotas, me) -> None:
     assert reply.status == 403
 
 
+@pytest.mark.parametrize("method", ["COPY", "MOVE"])
+async def test_file_cannot_overwrite_its_own_folder(storage, quotas, me, method) -> None:
+    # Overwrite T deletes the destination first. Here that is the folder holding the
+    # source, so the call would lose the source and its neighbours.
+    await run(storage, me, dav("PUT", "/dav/f/a.txt", b"a"), quotas)
+    await run(storage, me, dav("PUT", "/dav/f/b.txt", b"b"), quotas)
+    reply = await run(storage, me, dav(method, "/dav/f/a.txt", destination="/dav/f", overwrite="T"), quotas)
+    assert reply.status == 403
+    assert (await run(storage, me, dav("GET", "/dav/f/a.txt"), quotas)).body == b"a"
+    assert (await run(storage, me, dav("GET", "/dav/f/b.txt"), quotas)).body == b"b"
+
+
 async def test_content_length_mismatch_stores_nothing(storage, quotas, me) -> None:
     request = DavRequest("PUT", "/dav/bad.txt", {"content-length": "3"}, _chunks(b"hello"), host="dav.test")
     reply = await run(storage, me, request, quotas)
@@ -296,3 +308,39 @@ async def test_stored_bytes_match_storage_directly(storage, quotas, me) -> None:
     with as_caller(me):
         assert await storage.exists(FileRef("direct.txt"))
 
+
+
+async def test_proppatch_checks_for_a_doctype_in_any_encoding(storage, quotas, me) -> None:
+    # The DOCTYPE check read raw bytes, so a UTF-16 body slipped past it.
+    await run(storage, me, dav("PUT", "/dav/p.txt", b"p"), quotas)
+    body = ('<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE x [<!ENTITY a "aaaa">]>'
+            '<D:propertyupdate xmlns:D="DAV:"><D:set><D:prop><D:x/></D:prop></D:set>'
+            '</D:propertyupdate>').encode("utf-16")
+    reply = await run(storage, me, dav("PROPPATCH", "/dav/p.txt", body), quotas)
+    assert reply.status == 400
+
+
+async def test_proppatch_quotes_the_namespace_it_echoes(storage, quotas, me) -> None:
+    await run(storage, me, dav("PUT", "/dav/p.txt", b"p"), quotas)
+    body = (b'<D:propertyupdate xmlns:D="DAV:"><D:set><D:prop>'
+            b'<x:a xmlns:x="urn:&quot; evil=&quot;1"/></D:prop></D:set></D:propertyupdate>')
+    reply = await run(storage, me, dav("PROPPATCH", "/dav/p.txt", body), quotas)
+    assert reply.status == 207
+    assert b' evil="1"' not in reply.body
+
+
+async def test_one_tenant_cannot_fill_the_lock_table(storage, quotas, me, monkeypatch) -> None:
+    from vector2.files import webdav
+    from vector2.files.locks import Locks
+
+    monkeypatch.setattr(webdav, "LOCKS_PER_TENANT", 2)
+    locks = Locks()
+    other = Caller("globex", "u2", ALL)
+
+    async def lock(caller, path):
+        with as_caller(caller):
+            return (await handle(storage, caller, dav("LOCK", path), quotas=quotas, prefix=PREFIX,
+                                 locks=locks)).status
+
+    assert [await lock(me, f"/dav/{n}.txt") for n in "abc"] == [200, 200, 503]
+    assert await lock(other, "/dav/a.txt") == 200

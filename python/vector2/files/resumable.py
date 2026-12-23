@@ -102,15 +102,18 @@ class Uploads:
         if length > self._settings.upload_max_bytes:
             raise TooLarge(f"the upload is bigger than {self._settings.upload_max_bytes} bytes")
         path = paths.clean_path(request.headers.get("vector-path", ""))
-        tenant_open = [s for s in self._sessions.values() if s.tenant == caller.tenant]
-        if len(tenant_open) >= self._settings.uploads_per_tenant:
-            raise Overloaded("this tenant has too many open uploads. Finish or cancel one first")
-        if len(self._sessions) >= MAX_OPEN:
-            raise Overloaded("too many uploads are open on this server. Try again later")
+
+        def tenant_open() -> list[_Session]:
+            return [s for s in self._sessions.values() if s.tenant == caller.tenant]
+
         # Every open upload of the tenant reserves its full length against the quota.
-        # The guard holds the tenant lock, so the check and the new session are one step.
-        reserved = sum(s.length for s in tenant_open)
-        async with self._quotas.guard(storage, caller.tenant, reserved + length):
+        # The guard holds the tenant lock, so the counts, the check and the new session
+        # are one step: they are read inside it, after any other start of this tenant.
+        async with self._quotas.guard(storage, caller.tenant, lambda: sum(s.length for s in tenant_open()) + length):
+            if len(tenant_open()) >= self._settings.uploads_per_tenant:
+                raise Overloaded("this tenant has too many open uploads. Finish or cancel one first")
+            if len(self._sessions) >= MAX_OPEN:
+                raise Overloaded("too many uploads are open on this server. Try again later")
             upload_id = secrets.token_urlsafe(24)
             staged = self._folder / f"{upload_id}.part"
             fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

@@ -4,7 +4,7 @@ import hashlib
 import json
 import os
 import re
-import tempfile
+lazy import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 

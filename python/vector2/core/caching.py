@@ -138,6 +138,9 @@ def bind_cached(where, method, mark, unit, get_cache, events):
 
     if not inspect.isfunction(method) or not inspect.iscoroutinefunction(method):
         raise StartupError(f"{where}: put @cached on an async instance method.")
+    if getattr(method, "__vector_paid__", False):
+        # A cache hit would skip the payment gate and serve the paid answer for free.
+        raise StartupError(f"{where}: a paid operation cannot be cached. Take @cached off it.")
     if hasattr(method, JOB_MARK) or hasattr(method, LISTEN_MARK):
         raise StartupError(f"{where}: use a separate cached method from the job or listener.")
     operation = getattr(method, OPERATION_MARK, None)

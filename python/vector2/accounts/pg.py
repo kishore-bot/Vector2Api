@@ -165,9 +165,15 @@ class PgAccounts:
             await self._bind()
             account = await self._account(name)
             stored = account.password_hash if account is not None else passwords.dummy_hash()
-            ok = passwords.verify_password(old, stored) and account is not None
+            matches = passwords.verify_password(old, stored)
+            # A wrong old password counts toward the lockout, as a failed login does.
+            locked = await self._locked(name)
+            ok = account is not None and not locked and matches
             if ok:
                 await self._set_hash(name, passwords.hash_password(new))
+            elif account is not None and not locked:
+                await self._strike(name)
+        # Raised after the commit, so a failed attempt is kept in the count.
         if not ok:
             raise Forbidden(FAILED)
 
@@ -205,11 +211,14 @@ class PgAccounts:
             raise Forbidden("this reset link is wrong, expired or used. Ask for a new one")
 
     async def _set_hash(self, name: str, digest: str) -> None:
-        """Inside a transaction. The epoch goes up, so older sessions stop working."""
+        """Inside a transaction. The epoch goes up, so older sessions stop working, and every
+        reset link sent before is used up, so an old link cannot set the password again."""
         await self._db._run(
             f"UPDATE {ACCOUNTS} SET password_hash = $3, epoch = epoch + 1 WHERE namespace = $1 AND username = $2",
             [self._namespace, name, digest],
         )
+        await self._db._run(f"DELETE FROM {RESETS} WHERE namespace = $1 AND username = $2",
+                            [self._namespace, name])
 
     async def _locked(self, name: str) -> bool:
         rows, _ = await self._db._run(
@@ -219,26 +228,25 @@ class PgAccounts:
         return bool(rows) and rows[0]["locked_until"] > self._clock()
 
     async def _strike(self, name: str) -> None:
-        """Inside a transaction. Old rows are pruned first, so the table stays bounded."""
+        """Inside a transaction. Old rows are pruned first, so the table stays bounded.
+        The count goes up in one statement, so parallel failures are each counted."""
         now = self._clock()
         await self._db._run(
             f"DELETE FROM {STRIKES} WHERE namespace = $1 AND first_at < $2 AND locked_until <= $3",
             [self._namespace, now - self._window, now],
         )
-        rows, _ = await self._db._run(
-            f"SELECT strikes, first_at FROM {STRIKES} WHERE namespace = $1 AND username = $2",
-            [self._namespace, name],
-        )
-        count, first = (rows[0]["strikes"], rows[0]["first_at"]) if rows else (0, now)
-        if now - first > self._window:
-            count, first = 0, now
-        count += 1
-        locked = now + self._lock if count >= self._limit else 0.0
+        # $3 now, $4 the start of the window, $5 the limit, $6 the end of a lock that starts now.
+        fresh = "s.first_at < $4::float8"
+        count = f"CASE WHEN {fresh} THEN 1 ELSE s.strikes + 1 END"
         await self._db._run(
-            f"INSERT INTO {STRIKES} (namespace, username, strikes, first_at, locked_until) "
-            "VALUES ($1, $2, $3, $4, $5) ON CONFLICT (namespace, username) DO UPDATE SET "
-            "strikes = EXCLUDED.strikes, first_at = EXCLUDED.first_at, locked_until = EXCLUDED.locked_until",
-            [self._namespace, name, count, first, locked],
+            f"INSERT INTO {STRIKES} AS s (namespace, username, strikes, first_at, locked_until) "
+            "VALUES ($1, $2, 1, $3::float8, CASE WHEN 1 >= $5::int4 THEN $6::float8 ELSE 0 END) "
+            "ON CONFLICT (namespace, username) DO UPDATE SET "
+            f"strikes = {count}, "
+            f"first_at = CASE WHEN {fresh} THEN $3::float8 ELSE s.first_at END, "
+            f"locked_until = CASE WHEN {count} >= $5::int4 THEN $6::float8 ELSE s.locked_until END",
+            [self._namespace, name, float(now), float(now - self._window), int(self._limit),
+             float(now + self._lock)],
         )
 
     async def _issue(self, name: str) -> str:

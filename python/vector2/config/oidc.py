@@ -6,7 +6,7 @@ import json
 import re
 import socket
 import ssl
-from email.parser import BytesHeaderParser
+lazy from email.parser import BytesHeaderParser  # loads only when OIDC discovery runs
 from urllib.parse import urlsplit
 
 from vector2 import _native

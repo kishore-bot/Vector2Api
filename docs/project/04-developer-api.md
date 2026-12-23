@@ -74,7 +74,8 @@ Connect to the operation path and supply the same bearer token as on HTTP/3.
 WebSocket uses TLS on the same numeric TCP port as HTTP/3. A browser Origin
 must match one of the configured values exactly. An empty list permits
 clients that send no Origin. WebTransport uses the configured UDP port and
-accepts one draft02 session per connection.
+accepts one draft02 session per connection. It checks a browser Origin
+against the same list.
 
 The upgrade selects the route and query arguments. It defaults to GET.
 To call a command, send its method in the `Vector-Method` header. For a GET,

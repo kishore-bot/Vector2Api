@@ -19,15 +19,14 @@ Folders are virtual: a folder exists while a file is in it. Every request needs
 a permission: `files:read` for reads, `files:write` for changes.
 """
 
-import mimetypes
 from collections.abc import AsyncIterable, AsyncIterator, Mapping
 from dataclasses import dataclass, field
 from urllib.parse import quote, unquote, urlsplit
 from xml.etree import ElementTree
-from xml.sax.saxutils import escape
+from xml.sax.saxutils import escape, quoteattr
 
-from vector2.core.errors import Conflict, Forbidden, Invalid, NotFound, VectorError
-from vector2.files.http import RangeNotSatisfiable, Reply, parse_range, problem, slice_stream
+from vector2.core.errors import Conflict, Forbidden, Invalid, NotFound, Overloaded, VectorError
+from vector2.files.http import RangeNotSatisfiable, Reply, download_headers, parse_range, problem, slice_stream
 from vector2.files.locks import Locks, timeout_of, token_in
 from vector2.files.quota import Quotas
 from vector2.storage import paths
@@ -39,6 +38,8 @@ READ = frozenset({"OPTIONS", "GET", "HEAD", "PROPFIND"})
 WRITE = frozenset({"PUT", "DELETE", "MKCOL", "MOVE", "COPY", "PROPPATCH"})
 LOCKING = frozenset({"LOCK", "UNLOCK"})
 PROPFIND_BODY_LIMIT = 64 * 1024
+# Locks one tenant may hold, so one tenant cannot fill the shared table.
+LOCKS_PER_TENANT = 1000
 _TEXT = {"content-type": "text/plain; charset=utf-8"}
 _XML = {"content-type": 'application/xml; charset="utf-8"'}
 
@@ -91,8 +92,10 @@ async def handle(storage, caller, request: DavRequest, *, quotas: Quotas, prefix
         if need not in caller.permissions:
             raise Forbidden(f"this needs the {need} permission")
         key = key_of(prefix, request.target, request.host)
-        if_header = request.headers.get("if")
-        if locks is not None and method in WRITE and locks.blocks(key, if_header):
+        if locks is not None:
+            # One table serves every tenant, so each lock is kept under the tenant's folder.
+            locks = _TenantLocks(locks, paths.tenant_folder(caller.tenant))
+        if locks is not None and method in WRITE and _locked(locks, method, key, request, prefix):
             return Reply(423, _TEXT, b"E_LOCKED: this resource is locked. Send its lock token in the If header\n")
         if method == "OPTIONS":
             dav = "1, 2" if locks is not None else "1"
@@ -117,6 +120,51 @@ async def handle(storage, caller, request: DavRequest, *, quotas: Quotas, prefix
         return await _copy_or_move(storage, quotas, caller.tenant, prefix, key, request, move=method == "MOVE")
     except VectorError as exc:
         return problem(exc)
+
+
+class _TenantLocks:
+    """The lock table as one tenant sees it: every key is put under the tenant's folder."""
+
+    def __init__(self, locks: Locks, folder: str) -> None:
+        self._locks = locks
+        self._folder = folder
+
+    def _key(self, key: str) -> str:
+        return f"{self._folder}/{key}" if key else self._folder
+
+    def take(self, key, timeout):
+        if self._locks.held_under(self._folder) >= LOCKS_PER_TENANT:
+            raise Overloaded("this tenant holds too many WebDAV locks. Unlock some first")
+        return self._locks.take(self._key(key), timeout)
+
+    def refresh(self, key, timeout, if_header):
+        return self._locks.refresh(self._key(key), timeout, if_header)
+
+    def release(self, key, token):
+        return self._locks.release(self._key(key), token)
+
+    def blocks(self, key, if_header):
+        return self._locks.blocks(self._key(key), if_header)
+
+    def blocks_tree(self, key, if_header):
+        return self._locks.blocks_tree(self._key(key), if_header)
+
+
+def _locked(locks: _TenantLocks, method: str, key: str, request: DavRequest, prefix: str) -> bool:
+    """Whether a write must wait for a lock: a lock on `key` always counts. DELETE and MOVE
+    take the source away, so a lock below it counts. COPY and MOVE replace the destination,
+    so its locks count too."""
+    if_header = request.headers.get("if")
+    if method in ("DELETE", "MOVE") and locks.blocks_tree(key, if_header):
+        return True
+    if locks.blocks(key, if_header):
+        return True
+    if method not in ("COPY", "MOVE"):
+        return False
+    target = request.headers.get("destination")
+    if not target:
+        return False  # _copy_or_move refuses it
+    return locks.blocks_tree(key_of(prefix, target, request.host), if_header)
 
 
 async def _kind(storage, key: str) -> str | None:
@@ -182,8 +230,9 @@ async def _proppatch(storage, key: str, request: DavRequest, prefix: str) -> Rep
         raise NotFound("there is no such file or folder")
     body = await _read_limited(request.body, PROPFIND_BODY_LIMIT)
     upper = body.upper()
-    if b"<!DOCTYPE" in upper or b"<!ENTITY" in upper:
-        raise Invalid("the XML body may not hold a DOCTYPE or ENTITY")
+    # A NUL byte means UTF-16 or UTF-32, where the check below cannot see a DOCTYPE.
+    if b"\x00" in body or b"<!DOCTYPE" in upper or b"<!ENTITY" in upper:
+        raise Invalid("the XML body must be UTF-8 and may not hold a DOCTYPE or ENTITY")
     try:
         root = ElementTree.fromstring(body)
     except ElementTree.ParseError:
@@ -203,7 +252,7 @@ def _prop_element(tag: str) -> str:
     """An empty element for a property name in Clark notation (`{namespace}local`)."""
     if tag.startswith("{"):
         namespace, _, local = tag[1:].partition("}")
-        return f'<P:{escape(local)} xmlns:P="{escape(namespace)}"/>'
+        return f'<P:{escape(local)} xmlns:P={quoteattr(namespace)}/>'
     return f'<{escape(tag)} xmlns=""/>'
 
 
@@ -255,20 +304,19 @@ async def _get(storage, key: str, request: DavRequest, *, head: bool) -> Reply:
         return Reply(405, {"allow": ALLOW, **_TEXT}, b"E_NOT_A_FILE: a folder has no bytes to download\n")
     ref = FileRef(key)
     size = await storage.size(ref)
-    kind_type = mimetypes.guess_type(key)[0] or "application/octet-stream"
     try:
         byte_range = parse_range(request.headers.get("range"), size)
     except RangeNotSatisfiable as exc:
         return problem(exc, {"content-range": f"bytes */{size}", "accept-ranges": "bytes"})
     if byte_range is None:
-        headers = {"accept-ranges": "bytes", "content-length": str(size), "content-type": kind_type}
+        headers = {"accept-ranges": "bytes", "content-length": str(size), **download_headers(key)}
         return Reply(200, headers) if head else Reply(200, headers, storage.open(ref))
     start, end = byte_range
     headers = {
         "accept-ranges": "bytes",
         "content-range": f"bytes {start}-{end}/{size}",
         "content-length": str(end - start + 1),
-        "content-type": kind_type,
+        **download_headers(key),
     }
     if head:
         return Reply(206, headers)
@@ -352,6 +400,9 @@ async def _copy_or_move(storage, quotas: Quotas, tenant: str, prefix: str, key: 
         raise Forbidden("the destination is the root or the same as the source")
     if dest.startswith(key + "/"):
         raise Forbidden("a folder cannot be copied or moved into itself")
+    if key.startswith(dest + "/"):
+        # Overwrite would delete the destination, and with it the source, before the copy.
+        raise Forbidden("a file or folder cannot be copied or moved onto a folder that holds it")
     overwrite = request.headers.get("overwrite", "T").strip().upper()
     if overwrite not in ("T", "F"):
         raise Invalid("Overwrite must be T or F")

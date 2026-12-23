@@ -4,18 +4,18 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::future::Future as _;
 use std::io::{self, Cursor, IoSlice};
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::FutureExt;
 use http::{HeaderValue, Request, Response, StatusCode, header};
-use hyper::body::Incoming;
+use hyper::body::{Body, Frame, Incoming, SizeHint};
 use hyper::server::conn::{http1, http2};
 use hyper::service::service_fn;
 use hyper::upgrade::OnUpgrade;
@@ -24,7 +24,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 use tokio::task::{JoinHandle, JoinSet};
-use tokio::time::{MissedTickBehavior, Sleep, interval, sleep, timeout};
+use tokio::time::{Instant, MissedTickBehavior, Sleep, interval, sleep, timeout};
 use tokio_rustls::{TlsAcceptor, server::TlsStream};
 use v2_core::Service;
 
@@ -32,13 +32,15 @@ use crate::GraphqlPlan;
 use crate::grpc::GrpcPlan;
 use crate::h1_head::{read_head, rejection_bytes};
 use crate::session::{SessionRoute, Sessions};
-use crate::tcp_request::{TcpBody, TcpRequests};
+use crate::tcp_request::{BodyFailure, TcpBody, TcpRequests};
 use crate::{Limits, Stats, Tls, websocket};
 
 const CONNECTION_LIFETIME: Duration = Duration::from_secs(15 * 60);
+const ACCEPT_PAUSE: Duration = Duration::from_millis(50);
 const H2_FRAME: u32 = 16 * 1024;
 const H2_STREAMS: u32 = 32;
 const H2_SEND_BUFFER: usize = 64 * 1024;
+const H2_PART: usize = 16 * 1024;
 const H2_STREAM_WINDOW: u32 = 64 * 1024;
 const H2_CONNECTION_WINDOW: u32 = 256 * 1024;
 const H2_PENDING_RESETS: usize = 16;
@@ -156,8 +158,14 @@ async fn serve(listener: TcpListener, state: Arc<State>) {
     loop {
         tokio::select! {
             accept = listener.accept() => {
-                let Ok((socket, peer)) = accept else { break };
-                let ip = peer.ip();
+                let Ok((socket, peer)) = accept else {
+                    // Out of file descriptors, or an error of one pending
+                    // connection. Neither ends the listener: wait a moment, so
+                    // that a full descriptor table does not spin the thread.
+                    sleep(ACCEPT_PAUSE).await;
+                    continue;
+                };
+                let ip = address_group(peer.ip());
                 if connections.len() >= state.limits.max_connections.min(256)
                     || addresses.get(&ip).copied().unwrap_or(0) >= 32 {
                     state.refused.fetch_add(1, Relaxed);
@@ -180,6 +188,18 @@ async fn serve(listener: TcpListener, state: Arc<State>) {
             }
             _ = memory_tick.tick(), if measure => sample_memory(&state),
         }
+    }
+}
+
+/// The key of the limit for each address. One IPv6 host usually owns a whole
+/// /64, so the /64 counts as one address. An IPv4-mapped address is IPv4.
+fn address_group(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => IpAddr::V4(v4),
+            None => IpAddr::V6(Ipv6Addr::from_bits(v6.to_bits() & !u128::from(u64::MAX))),
+        },
+        v4 @ IpAddr::V4(_) => v4,
     }
 }
 
@@ -286,14 +306,169 @@ async fn h2_connection(mut tls: TlsStream<TcpStream>, state: Arc<State>) {
         .initial_connection_window_size(H2_CONNECTION_WINDOW)
         .max_send_buf_size(H2_SEND_BUFFER);
     let io = replay(prefix, WriteDeadline::new(tls, limits.write_timeout));
-    let service = service_fn(move |request| {
+    let watch = Arc::new(Watch::default());
+    let stall = limits.write_timeout;
+    let service = service_fn({
+        let watch = watch.clone();
         let state = state.clone();
-        async move {
-            let requests = state.requests.as_ref().expect("HTTP/2 requires TCP HTTP");
-            Ok::<_, Infallible>(requests.respond(request).await)
+        move |request| {
+            let state = state.clone();
+            let watch = watch.clone();
+            async move {
+                let waiting = watch.register();
+                let requests = state.requests.as_ref().expect("HTTP/2 requires TCP HTTP");
+                let reply = requests.respond(request).await;
+                Ok::<_, Infallible>(reply.map(|body| Watched {
+                    body,
+                    rest: Bytes::new(),
+                    watch,
+                    waiting,
+                }))
+            }
         }
     });
-    let _ = builder.serve_connection(TokioIo::new(io), service).await;
+    let conn = builder.serve_connection(TokioIo::new(io), service);
+    tokio::pin!(conn);
+    // Zero turns the idle limit off, as it does for QUIC.
+    let idle = Some(limits.idle_timeout).filter(|idle| !idle.is_zero());
+    let period = (stall.min(idle.unwrap_or(stall)) / 4).max(Duration::from_millis(10));
+    let mut check = interval(period);
+    check.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut quiet_since = Instant::now();
+    let mut closing = None;
+    loop {
+        tokio::select! {
+            _ = conn.as_mut() => return,
+            _ = check.tick() => match watch.check(period, stall) {
+                // A peer that grants no flow-control window keeps a response
+                // and its admission forever. Treat it as a stalled write.
+                Activity::Stalled => return,
+                Activity::Busy => quiet_since = Instant::now(),
+                // Keep-alive pings alone must not hold a connection forever.
+                Activity::Quiet => match closing {
+                    None if idle.is_some_and(|idle| quiet_since.elapsed() >= idle) => {
+                        closing = Some(Instant::now());
+                        conn.as_mut().graceful_shutdown();
+                    }
+                    // Hyper waits for the peer to take what is left. Each
+                    // stream holds at most one part, so that is one write.
+                    Some(since) if since.elapsed() >= stall => return,
+                    _ => {}
+                },
+            },
+        }
+    }
+}
+
+enum Activity {
+    /// A response has waited for the peer for too long.
+    Stalled,
+    /// A request or a response is open.
+    Busy,
+    Quiet,
+}
+
+/// The open requests of one HTTP/2 connection, and whether their responses
+/// wait for the peer. Hyper polls a body again only when the peer's
+/// flow-control window has room, so a frame that waits is a write that waits.
+#[derive(Default)]
+struct Watch {
+    /// Counts checks. A waiting body holds the count of when it started to wait.
+    epoch: AtomicU64,
+    bodies: Mutex<Vec<Weak<AtomicU64>>>,
+}
+
+impl Watch {
+    fn register(&self) -> Arc<AtomicU64> {
+        let waiting = Arc::new(AtomicU64::new(0));
+        let mut bodies = self.bodies.lock().unwrap_or_else(PoisonError::into_inner);
+        if bodies.len() >= 64 {
+            bodies.retain(|body| body.strong_count() > 0);
+        }
+        bodies.push(Arc::downgrade(&waiting));
+        waiting
+    }
+
+    /// Advances the count and finds a body that waited longer than `limit`.
+    fn check(&self, period: Duration, limit: Duration) -> Activity {
+        let now = self.epoch.fetch_add(1, Relaxed) + 1;
+        let checks = u64::try_from(limit.as_nanos() / period.as_nanos().max(1))
+            .unwrap_or(u64::MAX)
+            .saturating_add(1);
+        let mut bodies = self.bodies.lock().unwrap_or_else(PoisonError::into_inner);
+        bodies.retain(|body| body.strong_count() > 0);
+        let stalled = bodies.iter().filter_map(Weak::upgrade).any(|body| {
+            let since = body.load(Relaxed);
+            since != 0 && now.saturating_sub(since) >= checks
+        });
+        match (stalled, bodies.is_empty()) {
+            (true, _) => Activity::Stalled,
+            (false, false) => Activity::Busy,
+            (false, true) => Activity::Quiet,
+        }
+    }
+}
+
+/// A response body that tells its connection's `Watch` when it waits.
+///
+/// Hyper hands a whole frame to h2 once the peer grants one byte, and then
+/// drops the body. So a large frame goes out in parts of `H2_PART` bytes:
+/// what h2 holds without a body to watch stays small.
+struct Watched {
+    body: TcpBody,
+    rest: Bytes,
+    watch: Arc<Watch>,
+    waiting: Arc<AtomicU64>,
+}
+
+impl Body for Watched {
+    type Data = Bytes;
+    type Error = BodyFailure;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, BodyFailure>>> {
+        let this = self.get_mut();
+        let frame = if this.rest.is_empty() {
+            match Pin::new(&mut this.body).poll_frame(cx) {
+                Poll::Ready(Some(Ok(frame))) => Poll::Ready(Some(Ok(match frame.into_data() {
+                    Ok(mut data) => {
+                        if data.len() > H2_PART {
+                            this.rest = data.split_off(H2_PART);
+                        }
+                        Frame::data(data)
+                    }
+                    Err(frame) => frame,
+                }))),
+                other => other,
+            }
+        } else {
+            let part = this.rest.split_to(this.rest.len().min(H2_PART));
+            Poll::Ready(Some(Ok(Frame::data(part))))
+        };
+        // From a frame on, Hyper holds it until the peer has room for it.
+        let since = match &frame {
+            Poll::Ready(Some(Ok(_))) => this.watch.epoch.load(Relaxed).max(1),
+            _ => 0,
+        };
+        this.waiting.store(since, Relaxed);
+        frame
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.rest.is_empty() && self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        let mut hint = self.body.size_hint();
+        let rest = self.rest.len() as u64;
+        if let Some(upper) = hint.upper() {
+            hint.set_upper(upper.saturating_add(rest));
+        }
+        hint.set_lower(hint.lower().saturating_add(rest));
+        hint
+    }
 }
 
 fn check_upgrade(
@@ -454,6 +629,16 @@ mod tests {
         let mut read = [0; 5];
         client.read_exact(&mut read).await.unwrap();
         assert_eq!(&read, b"reply");
+    }
+
+    #[test]
+    fn one_ipv6_network_counts_as_one_address() {
+        let group = |text: &str| address_group(text.parse().unwrap()).to_string();
+        assert_eq!(group("2001:db8:1:2:aaaa::1"), "2001:db8:1:2::");
+        assert_eq!(group("2001:db8:1:2:ffff:1:2:3"), "2001:db8:1:2::");
+        assert_ne!(group("2001:db8:1:3::1"), group("2001:db8:1:2::1"));
+        assert_eq!(group("::ffff:192.0.2.7"), "192.0.2.7");
+        assert_eq!(group("192.0.2.7"), "192.0.2.7");
     }
 
     #[tokio::test]

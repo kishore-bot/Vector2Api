@@ -121,7 +121,12 @@ class Accounts:
         name = normalize(username)
         account = self._store.get(name)
         stored = account.password_hash if account is not None else passwords.dummy_hash()
-        if not passwords.verify_password(old, stored) or account is None:
+        matches = passwords.verify_password(old, stored)
+        # A wrong old password counts toward the lockout, as a failed login does.
+        locked = self._lockout.locked(name)
+        if account is None or locked or not matches:
+            if account is not None and not locked:
+                self._lockout.failed(name)
             raise Forbidden(FAILED)
         self._set_password(account, new)
 
@@ -151,6 +156,8 @@ class Accounts:
     def _set_password(self, account: Account, new: str) -> None:
         self._store.put(Account(account.username, passwords.hash_password(new),
                                 epoch=account.epoch + 1, created=account.created))
+        # A link sent before the change must not set the password again.
+        self._resets.forget(account.username)
 
     def logout(self) -> str:
         """The header value that clears the session cookie."""

@@ -19,6 +19,8 @@ specs/x402-specification-v2.md (spec "Protocol Version 2") and specs/transports-
 
 import asyncio
 import base64
+import binascii
+import hashlib
 import json
 import urllib.error
 import urllib.request
@@ -95,14 +97,57 @@ def same_terms(accepted: object, expected: dict) -> bool:
 
 def replay_basis(payload: dict) -> str:
     """What identifies one payment. The EVM `exact` payload carries a nonce that is used once;
-    two signatures over the same nonce are the same payment."""
+    two signatures over the same nonce are the same payment. A hex nonce is compared without
+    case. A signed `transaction` (other networks) counts by the bytes signed. A payload with both
+    has two possible ids, and one with neither has only its own text, which the payer can
+    change at will: both are refused."""
     inner = payload.get("payload")
     auth = inner.get("authorization") if type(inner) is dict else None
     nonce = auth.get("nonce") if type(auth) is dict else None
+    transaction = inner.get("transaction") if type(inner) is dict else None
     accepted = payload.get("accepted") if type(payload.get("accepted")) is dict else {}
-    if isinstance(nonce, str) and nonce:
-        return f"{accepted.get('network')}|{accepted.get('asset')}|nonce|{nonce}"
-    return "body|" + json.dumps(inner, sort_keys=True, separators=(",", ":"), default=str)
+    has_nonce = isinstance(nonce, str) and bool(nonce)
+    has_transaction = isinstance(transaction, str) and bool(transaction)
+    if has_nonce and has_transaction:
+        raise Refused("E_PAYMENT_INVALID", "The payment has both a nonce and a transaction.")
+    if has_nonce:
+        return f"{accepted.get('network')}|{accepted.get('asset')}|nonce|{nonce.lower()}"
+    if has_transaction:
+        network = accepted.get("network")
+        return f"{network}|transaction|{_transaction_id(network, transaction)}"
+    raise Refused("E_PAYMENT_INVALID", "The payment needs an authorization nonce or a signed transaction.")
+
+
+def _transaction_id(network: Any, transaction: str) -> str:
+    """The bytes the payer signed, so other spellings of one payment get one id. Base64 is
+    decoded first, as the facilitator does. A Solana transaction (`solana:` networks) leaves
+    the fee payer's signature slot for the facilitator to fill, so its signatures are left out
+    and only the message counts."""
+    try:
+        raw = base64.b64decode(transaction, validate=True)
+    except (binascii.Error, ValueError):
+        raise Refused("E_PAYMENT_INVALID", "The payment transaction is not base64.") from None
+    if isinstance(network, str) and network.startswith("solana:"):
+        raw = _solana_message(raw)
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _solana_message(raw: bytes) -> bytes:
+    # Wire format: compact-u16 signature count, 64 bytes per signature, then the message.
+    count, shift, at = 0, 0, 0
+    while True:
+        if at >= len(raw) or at >= 3:
+            raise Refused("E_PAYMENT_INVALID", "The payment transaction is cut short.")
+        byte = raw[at]
+        count |= (byte & 0x7F) << shift
+        at += 1
+        if not byte & 0x80:
+            break
+        shift += 7
+    start = at + 64 * count
+    if count == 0 or start >= len(raw):
+        raise Refused("E_PAYMENT_INVALID", "The payment transaction is cut short.")
+    return raw[start:]
 
 
 class Facilitator:

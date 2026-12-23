@@ -43,13 +43,8 @@ pub(crate) fn handshake(
     {
         return Err(bad);
     }
-    if headers.contains_key(ORIGIN) {
-        let origin = one_header(headers, ORIGIN)
-            .and_then(|value| value.to_str().ok())
-            .ok_or(StatusCode::FORBIDDEN)?;
-        if !allowed_origins.iter().any(|allowed| allowed == origin) {
-            return Err(StatusCode::FORBIDDEN);
-        }
+    if !origin_allowed(headers, allowed_origins) {
+        return Err(StatusCode::FORBIDDEN);
     }
     if one_header(headers, SEC_WEBSOCKET_VERSION).is_none_or(|value| value != "13") {
         return Err(StatusCode::UPGRADE_REQUIRED);
@@ -67,6 +62,17 @@ pub(crate) fn handshake(
         .header(SEC_WEBSOCKET_ACCEPT, derive_accept_key(key.as_bytes()))
         .body(())
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+/// A browser sends one Origin, and it must be listed exactly. Other clients
+/// send none.
+pub(crate) fn origin_allowed(headers: &HeaderMap, allowed_origins: &[String]) -> bool {
+    if !headers.contains_key(ORIGIN) {
+        return true;
+    }
+    one_header(headers, ORIGIN)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|origin| allowed_origins.iter().any(|allowed| allowed == origin))
 }
 
 fn one_header(headers: &HeaderMap, name: HeaderName) -> Option<&HeaderValue> {
@@ -304,6 +310,22 @@ mod tests {
             handshake(&request, &allowed).unwrap_err(),
             StatusCode::FORBIDDEN
         );
+    }
+
+    #[test]
+    fn only_a_listed_origin_or_none_is_allowed() {
+        let allowed = ["https://example.test".to_owned()];
+        let mut headers = HeaderMap::new();
+        assert!(origin_allowed(&headers, &allowed));
+        assert!(origin_allowed(&headers, &[]));
+        headers.insert(ORIGIN, HeaderValue::from_static("https://example.test"));
+        assert!(origin_allowed(&headers, &allowed));
+        assert!(!origin_allowed(&headers, &[]));
+        headers.insert(ORIGIN, HeaderValue::from_static("null"));
+        assert!(!origin_allowed(&headers, &allowed));
+        headers.insert(ORIGIN, HeaderValue::from_static("https://example.test"));
+        headers.append(ORIGIN, HeaderValue::from_static("https://example.test"));
+        assert!(!origin_allowed(&headers, &allowed));
     }
 
     #[test]

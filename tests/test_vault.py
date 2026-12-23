@@ -227,6 +227,18 @@ def test_set_list_and_remove(folder, vector):
     assert vector("secrets", "list") == (0, "", "")
 
 
+@pytest.mark.skipif(os.name != "posix", reason="links need no extra rights on POSIX only")
+def test_a_planted_link_next_to_the_vault_is_not_followed(folder, vector, tmp_path_factory):
+    victim = tmp_path_factory.mktemp("outside") / "victim.txt"
+    victim.write_text("keep me\n")
+    (folder / ".secrets.toml.new").symlink_to(victim)
+    assert vector("secrets", "init")[0] == 0
+    assert vector("secrets", "set", "shop.api_key", text=VALUE + "\n")[0] == 0
+    assert victim.read_text() == "keep me\n"
+    vault = folder / "secrets.toml"
+    assert not vault.is_symlink() and "shop.api_key" in vault.read_text()
+
+
 def test_mistakes_change_nothing(folder, vector):
     vector("secrets", "init")
     vector("secrets", "set", "shop.api_key", text=VALUE)

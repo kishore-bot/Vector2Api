@@ -103,10 +103,20 @@ impl Client {
             .unwrap()
     }
 
-    #[allow(deprecated)]
     pub async fn connect_to(
         addr: SocketAddr,
         cert: &CertificateDer<'static>,
+    ) -> Result<Self, quinn::ConnectionError> {
+        Self::connect_pinging(addr, cert, None).await
+    }
+
+    /// `ping` sends QUIC pings at that interval, which keeps the QUIC
+    /// connection alive without any request.
+    #[allow(deprecated)]
+    pub async fn connect_pinging(
+        addr: SocketAddr,
+        cert: &CertificateDer<'static>,
+        ping: Option<Duration>,
     ) -> Result<Self, quinn::ConnectionError> {
         let mut roots = rustls::RootCertStore::empty();
         roots.add(cert.clone()).unwrap();
@@ -120,7 +130,8 @@ impl Client {
         let mut config =
             quinn::ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls).unwrap()));
         let mut quic = quinn::TransportConfig::default();
-        quic.max_idle_timeout(Some(Duration::from_secs(2).try_into().unwrap()));
+        quic.max_idle_timeout(Some(Duration::from_secs(2).try_into().unwrap()))
+            .keep_alive_interval(ping);
         config.transport_config(Arc::new(quic));
         let endpoint = quinn::Endpoint::client(LOOPBACK.parse().unwrap()).unwrap();
         let conn = endpoint

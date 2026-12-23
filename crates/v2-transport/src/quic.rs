@@ -6,6 +6,7 @@
 
 use std::future::Future;
 use std::pin::{Pin, pin};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, ready};
 
@@ -21,17 +22,25 @@ type Bidi = (quinn::SendStream, quinn::RecvStream);
 /// Completes when the client stops reading the response or disconnects.
 pub(crate) type ClientGone = Pin<Box<dyn Future<Output = ()> + Send>>;
 
-/// Holds the `ClientGone` of the stream that was accepted last. h3 does not
-/// expose the QUIC stream, so the accept loop collects it here.
+/// The bytes a request stream may deliver before its head is read. h3 takes a
+/// HEADERS frame of up to 1 MiB into memory before it checks the field size,
+/// so the budget stops a client that declares a huge head and keeps sending.
+/// The request stores `HEAD_READ` once it has the head.
+pub(crate) type HeadBudget = Arc<AtomicUsize>;
+
+pub(crate) const HEAD_READ: usize = usize::MAX;
+
+/// Holds the `ClientGone` and the `HeadBudget` of the stream that was accepted
+/// last. h3 does not expose the QUIC stream, so the accept loop collects them here.
 #[derive(Clone, Default)]
-pub(crate) struct LastAccepted(Arc<Mutex<Option<ClientGone>>>);
+pub(crate) struct LastAccepted(Arc<Mutex<Option<(ClientGone, HeadBudget)>>>);
 
 impl LastAccepted {
-    fn set(&self, gone: ClientGone) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(gone);
+    fn set(&self, gone: ClientGone, head: HeadBudget) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some((gone, head));
     }
 
-    pub(crate) fn take(&self) -> Option<ClientGone> {
+    pub(crate) fn take(&self) -> Option<(ClientGone, HeadBudget)> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
     }
 }
@@ -41,10 +50,12 @@ pub(crate) struct Connection {
     uni: Accepting<quinn::RecvStream>,
     opener: Opener,
     last: LastAccepted,
+    head_bytes: usize,
 }
 
 impl Connection {
-    pub(crate) fn new(conn: quinn::Connection, last: LastAccepted) -> Self {
+    /// `head_bytes` is the `HeadBudget` of each request stream.
+    pub(crate) fn new(conn: quinn::Connection, last: LastAccepted, head_bytes: usize) -> Self {
         Self {
             bidi: Box::pin(stream::unfold(conn.clone(), |conn| async move {
                 Some((conn.accept_bi().await, conn))
@@ -54,6 +65,7 @@ impl Connection {
             })),
             opener: Opener { conn, uni: None },
             last,
+            head_bytes,
         }
     }
 }
@@ -67,7 +79,10 @@ impl<B: Buf> quic::Connection<B> for Connection {
         cx: &mut Context<'_>,
     ) -> Poll<Result<RecvStream, ConnectionErrorIncoming>> {
         let recv = ready!(self.uni.poll_next_unpin(cx)).expect("accepting never ends");
-        Poll::Ready(recv.map(RecvStream).map_err(connection_error))
+        Poll::Ready(
+            recv.map(|stream| RecvStream { stream, head: None })
+                .map_err(connection_error),
+        )
     }
 
     fn poll_accept_bidi(
@@ -78,12 +93,19 @@ impl<B: Buf> quic::Connection<B> for Connection {
             .expect("accepting never ends")
             .map_err(connection_error)?;
         let stopped = send.stopped();
-        self.last.set(Box::pin(async move {
-            let _ = stopped.await;
-        }));
+        let head = Arc::new(AtomicUsize::new(self.head_bytes));
+        self.last.set(
+            Box::pin(async move {
+                let _ = stopped.await;
+            }),
+            head.clone(),
+        );
         Poll::Ready(Ok(BidiStream {
             send: SendStream::new(send),
-            recv: RecvStream(recv),
+            recv: RecvStream {
+                stream: recv,
+                head: Some(head),
+            },
         }))
     }
 
@@ -212,7 +234,11 @@ impl<B: Buf> quic::SendStream<B> for BidiStream<B> {
     }
 }
 
-pub(crate) struct RecvStream(quinn::RecvStream);
+pub(crate) struct RecvStream {
+    stream: quinn::RecvStream,
+    /// Only on request streams.
+    head: Option<HeadBudget>,
+}
 
 impl quic::RecvStream for RecvStream {
     type Buf = Bytes;
@@ -221,11 +247,30 @@ impl quic::RecvStream for RecvStream {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Poll<Result<Option<Bytes>, StreamErrorIncoming>> {
+        let left = self
+            .head
+            .as_ref()
+            .map_or(HEAD_READ, |head| head.load(Relaxed));
+        if left == 0 {
+            return Poll::Ready(Err(StreamErrorIncoming::StreamTerminated {
+                error_code: Code::H3_EXCESSIVE_LOAD.value(),
+            }));
+        }
         // The read future keeps no state between polls: quinn stores the waker
         // in the connection. So a new one per poll is safe and free.
-        let chunk = ready!(pin!(self.0.read_chunk(usize::MAX, true)).poll(cx));
+        let chunk = ready!(pin!(self.stream.read_chunk(left, true)).poll(cx));
         Poll::Ready(match chunk {
-            Ok(chunk) => Ok(chunk.map(|c| c.bytes)),
+            Ok(chunk) => {
+                if let (Some(head), Some(chunk)) = (&self.head, &chunk) {
+                    // Only this reader lowers the budget. If the head was
+                    // read meanwhile, the swap fails and the budget stays off.
+                    if left != HEAD_READ {
+                        let rest = left.saturating_sub(chunk.bytes.len());
+                        let _ = head.compare_exchange(left, rest, Relaxed, Relaxed);
+                    }
+                }
+                Ok(chunk.map(|c| c.bytes))
+            }
             Err(quinn::ReadError::Reset(code)) => Err(StreamErrorIncoming::StreamTerminated {
                 error_code: code.into_inner(),
             }),
@@ -240,11 +285,11 @@ impl quic::RecvStream for RecvStream {
 
     fn stop_sending(&mut self, code: u64) {
         // Fails only when the stream already ended, which is fine here.
-        let _ = self.0.stop(var_int(code));
+        let _ = self.stream.stop(var_int(code));
     }
 
     fn recv_id(&self) -> StreamId {
-        stream_id(self.0.id())
+        stream_id(self.stream.id())
     }
 }
 
