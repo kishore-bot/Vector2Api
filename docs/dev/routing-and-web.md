@@ -271,6 +271,7 @@ openapi = true                 # unset: on in dev, off in uat and release
 ## 🐳 Docker
 
 `vector new my_shop --docker` writes a `Dockerfile` and `.dockerignore` (`python/vector2/web/docker.py`).
+Before `docker build`, put the `vector2api` wheel and a Linux `uvloop` wheel (for example from `pip download uvloop==0.24.0 --only-binary=:all: --platform manylinux2014_x86_64 --python-version 3.15 -d wheels`) in `./wheels`. The image installs from there with no network.
 
 ## 🔧 WebSocket and gRPC
 
