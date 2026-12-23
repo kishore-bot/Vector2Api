@@ -247,10 +247,17 @@ class Vault:
                 lines.append(f"\n[{flavor}]\n")
                 lines += [f'"{name}" = "{values[name]}"\n' for name in sorted(values)]
         # Others see the old file or the new one, never half of it. The new file is made
-        # fresh (O_EXCL), so a link planted next to the vault is never followed.
+        # fresh (O_EXCL), so a link planted next to the vault is never followed. Its values
+        # are sealed, so it keeps the usual 0644 mode for a service user with VECTOR_KEY_FILE.
+        new = self.path.with_name(f".{FILE}.{os.getpid()}.tmp")
         try:
-            write_private(self.path, "".join(lines))
+            new.unlink(missing_ok=True)
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+            with os.fdopen(os.open(new, flags, 0o644), "w", encoding="utf-8") as stream:
+                stream.write("".join(lines))
+            os.replace(new, self.path)
         except OSError as error:
+            new.unlink(missing_ok=True)
             raise StartupError(f"cannot write {self.path}: {error.strerror}") from error
 
 
