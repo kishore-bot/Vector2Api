@@ -217,6 +217,10 @@ def _output_schema(app, operation) -> dict:
             "rows": {"type": "array", "items": {"type": "object", "properties": properties}},
             "next_cursor": {"type": "string"},
         }}
+    if row := operation.row:
+        from vector2.api.openapi import _shape
+
+        return {"type": "object", "properties": {field.name: _shape(field.shape, request=False) for field in row.shown}}
     function = _handler(app, operation)
     hint = answer_hint(hints(function, operation.name).get("return", Any))
     return _answer(hint, operation.name) if function else {}

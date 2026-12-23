@@ -138,6 +138,8 @@ def _answer(app: "App", operation) -> Shape:
             FieldShape("rows", Shape("list", item=row), True),
             FieldShape("next_cursor", Shape("str", nullable=True), True),
         ))
+    if row := operation.row:
+        return Shape("object", fields=tuple(row.shown))
     handler = _handler(app, operation)
     hint = answer_hint(hints(handler, operation.name).get("return", Any)) if handler else Any
     if operation.streams:

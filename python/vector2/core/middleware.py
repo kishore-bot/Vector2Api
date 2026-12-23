@@ -91,9 +91,9 @@ def apply_middleware(operations: list[Operation], graph: Any,
         if not chain:
             result.append(operation)
             continue
-        if operation.page is not None:
+        if operation.native:
             raise StartupError(
-                f"{operation.name} is a native page, which runs without Python, so middleware cannot "
+                f"{operation.name} is a native route, which runs without Python, so middleware cannot "
                 "wrap it. Write a @query method instead, or remove the middleware."
             )
         befores = tuple(item.hook for item in chain if item.kind == "before")

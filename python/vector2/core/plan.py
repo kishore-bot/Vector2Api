@@ -16,6 +16,7 @@ from vector2.data import batch
 from vector2.data.db import Db
 from vector2.data.model import Model
 from vector2.data.page import PagePlan, filter_shape, pages_of, plan_page
+from vector2.data.row import RowPlan, plan_row
 from vector2.data.select import Select
 from vector2.runtime.stream import streaming
 from vector2.data.tx import transactional
@@ -64,6 +65,8 @@ class Operation:
     needs: dict[str, Node]
     # A page that the engine serves without Python. Then `call` is None.
     page: PagePlan | None = None
+    # One row by its key, which the engine serves without Python. See `native`.
+    row: RowPlan | None = None
     # `call` gets one `Again`, which makes the arguments, as often as needed.
     fresh: bool = False
     # Reads an `Idempotency-Key`.
@@ -82,13 +85,18 @@ class Operation:
     # The `Reply` class, for an operation that may return one. None for the others.
     reply_type: object = None
 
+    @property
+    def native(self) -> bool:
+        """The engine answers it alone: a page, or a row by its key."""
+        return self.page is not None or self.row is not None
+
 
 def compile_units(graph: Graph) -> list[Operation]:
     operations = []
     taken: dict[tuple[str, str], str] = {}
     for cls in graph.units:
         found = [(name, _raw_operation if mark.raw else _operation, mark) for name, mark in _marked(cls)]
-        found += [(name, _page, select) for name, select in pages_of(cls)]
+        found += [(name, _page if select.action is None else _row, select) for name, select in pages_of(cls)]
         for name, make, mark in found:
             operation = make(graph, cls, name, mark)
             # `{id}` and `{name}` match the same requests.
@@ -145,6 +153,35 @@ def _page(graph: Graph, cls: type, name: str, select: Select[Any]) -> Operation:
         sources=[],
         needs={},
         page=plan,
+    )
+
+
+def _row(graph: Graph, cls: type, name: str, select: Select[Any]) -> Operation:
+    where = f"{cls.__name__}.{name}"
+    mark = select.route
+    plan = plan_row(select, where, mark.public)
+    key = plan.key
+    path = _join(getattr(cls, UNIT_PATH), f"/{{{key.name}}}" if mark.path is None else mark.path, where)
+    if re.findall(r"\{([^}]*)\}", path) != [key.name]:
+        raise StartupError(f"{where}: the path of .{select.action}() has {{{key.name}}}, the key, and no other {{...}}")
+    limit_of_unit = vars(cls).get(UNIT_LIMIT)
+    return Operation(
+        name=where,
+        method=plan.method,
+        path=path,
+        public=mark.public,
+        allow=mark.allow,
+        call=None,  # type: ignore[arg-type]
+        is_async=False,
+        streams=False,
+        essential=mark.essential,
+        gate=None if limit_of_unit is None else (list(graph.units).index(cls), limit_of_unit),
+        path_params=[Parameter(key.name, key.shape, False, None)],
+        query_params=[],
+        body=None,
+        sources=[],
+        needs={},
+        row=plan,
     )
 
 

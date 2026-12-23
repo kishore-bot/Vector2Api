@@ -113,7 +113,7 @@ def _operation(app: App, operation: Operation, types: Types) -> list[str]:
     cls = next(c for c in app._graph.units if c.__name__ == unit)
     function = inspect.getattr_static(cls, method)
     parts = [f"### {operation.name}", f"`{operation.method} {operation.path}`"]
-    if operation.page is not None:
+    if operation.native:
         parts.append("Runs in the engine, without Python.")
     elif text := inspect.getdoc(function):
         parts.append(text)
@@ -124,7 +124,7 @@ def _operation(app: App, operation: Operation, types: Types) -> list[str]:
         parts.append("| Name | In | Type | Required |\n| --- | --- | --- | --- |\n" + "\n".join(rows))
     if operation.body is not None:
         parts.append(f"Body: {_describe(operation.body, types)}")
-    answer = _page(operation, types) if operation.page else _answer(function, operation, types)
+    answer = _page(operation, types) if operation.page else _row_answer(operation, types) if operation.row else _answer(function, operation, types)
     parts.append(f"Answer: {answer}")
     parts.append(f"```bash\n{_example(operation)}\n```")
     return parts
@@ -168,6 +168,16 @@ def _page(operation: Operation, types: Types) -> str:
         f"a page: `rows`, a list of objects with {fields}, and `next_cursor`, text or null. "
         "Send that as `cursor` for the rows after them."
     )
+
+
+def _row_answer(operation: Operation, types: Types) -> str:
+    assert operation.row
+    if not operation.row.shown:
+        return "null"
+    fields = ", ".join(
+        f"`{field.name}` ({_describe(field.shape, types, answer=True)})" for field in operation.row.shown
+    )
+    return f"an object with {fields}. 404 when there is no such row."
 
 
 def _answer_type(hint: Any, operation: Operation, types: Types) -> str:

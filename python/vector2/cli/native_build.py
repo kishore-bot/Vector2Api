@@ -1,6 +1,7 @@
 """`vector build --native`: the manifest that `vector2-server` serves without Python.
 
-The engine already answers pages (`query(...).page(n)` in a unit) in Rust. In
+The engine already answers pages (`query(...).page(n)` in a unit) and rows by
+their key (`query(...).get()`) in Rust. In
 the Python-hosted server the interpreter is still loaded for them. This
 command writes what the Rust server needs to answer them alone: the listen
 and TLS settings, limits, auth, the database (the name of its password in the
@@ -9,7 +10,7 @@ with the reason, and so are the other parts of the app that run Python. The
 server refuses to start with any of them unless `--allow-partial` is given,
 and then answers those routes with 501.
 
-The file is one header line, `vector2-native 1 sha256:<hex>`, and then JSON.
+The file is one header line, `vector2-native 2 sha256:<hex>`, and then JSON.
 The digest covers the exact bytes of the JSON.
 """
 
@@ -32,7 +33,7 @@ from vector2.core.lifecycle import ON_START, ON_STOP
 from vector2.core.types import Shape
 
 FORMAT = "vector2-native"
-VERSION = 1
+VERSION = 2
 MANIFEST = Path(".vector") / "native" / "app.manifest"
 
 _LIMITS = (
@@ -68,7 +69,7 @@ def command(args: argparse.Namespace) -> int:
     # Paths in the manifest are relative to the folder of vector.toml, so it goes there.
     destination = args.output if args.output is not None else app._config.folder / MANIFEST
     write_manifest(manifest, destination)
-    native = sum(route["page"] is not None for route in manifest["routes"])
+    native = sum(_native_route(route) for route in manifest["routes"])
     print(f"wrote  {destination}: {native} of {len(manifest['routes'])} routes run without Python")
     for line in not_native(manifest):
         print(f"needs Python: {line}")
@@ -83,8 +84,12 @@ def command(args: argparse.Namespace) -> int:
 def not_native(manifest: dict) -> list[str]:
     """The routes and parts that need Python, as `vector2-server` lists them."""
     routes = [f"{r['method']} {r['path']} ({r['name']}): {r['reason']}"
-              for r in manifest["routes"] if r["page"] is None]
+              for r in manifest["routes"] if not _native_route(r)]
     return routes + [f"{m['part']}: {m['reason']}" for m in manifest["missing"]]
+
+
+def _native_route(route: dict) -> bool:
+    return route["page"] is not None or route["row"] is not None
 
 
 def render(manifest: dict) -> bytes:
@@ -133,7 +138,7 @@ def build_manifest(app: Any, target: str) -> dict:
         warnings.append("[pulse] is on: vector2-server records no Pulse traces")
     routes = [_route(operation) for operation in app._served]
     database = None
-    if any(route["page"] is not None for route in routes):
+    if any(map(_native_route, routes)):
         database = _database(app, warnings)
     return {
         "app": str(target),
@@ -195,8 +200,19 @@ def _route(operation: Any) -> dict:
         "name": operation.name, "method": operation.method, "path": operation.path, "public": operation.public,
         "allow": operation.allow, "essential": operation.essential,
         "gate": list(operation.gate) if operation.gate is not None else None,
-        "page": None, "reason": None,
+        "page": None, "row": None, "reason": None,
     }
+    if (row := operation.row) is not None:
+        route["row"] = {
+            "kind": row.kind,
+            "key": {"name": row.key.name, "shape": shape_json(row.key.shape)},
+            "statement": row.statement,
+            "params": [_source(source) for source in row.params],
+            "shown": [{"name": field.name, "shape": shape_json(field.shape)} for field in row.shown],
+            "missing": row.missing,
+            "tenant": row.tenant,
+        }
+        return route
     plan = operation.page
     if plan is None:
         kind = "a stream" if operation.streams else "a @raw route" if operation.raw else "it"
@@ -215,6 +231,13 @@ def _route(operation: Any) -> dict:
         "replica": plan.replica,
     }
     return route
+
+
+def _source(source: tuple) -> list:
+    """Where a `$n` of a row route comes from, as `source` in `v2-server/src/row.rs` reads it."""
+    if source[0] == "fixed":
+        return ["fixed", _fixed(source[1])]
+    return list(source)
 
 
 def shape_json(shape: Shape) -> dict:

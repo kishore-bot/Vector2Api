@@ -9,6 +9,7 @@ mod connection;
 mod error;
 mod page;
 mod pool;
+pub mod row;
 mod rows;
 mod text;
 
@@ -17,4 +18,5 @@ pub use connect::{Settings, Tls};
 pub use error::{CONTENDED, Error, Explain, LOCKED, answer};
 pub use page::{Fixed, Page, Prepared};
 pub use pool::{Begin, Isolation, Lease, Pool, PoolStats, Savepoint};
+pub use row::Row;
 pub use rows::{Kind, Rows};

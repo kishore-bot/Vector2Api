@@ -536,7 +536,7 @@ def _neutral(text: str) -> str:
 def _select(select: Select[Any] | type[Model]) -> Select[Any]:
     if not isinstance(select, Select):
         return Select(meta_of(select).cls)
-    if select.size is not None or select.filters or select.shown:
+    if select.size is not None or select.filters or select.shown or select.action is not None:
         raise TypeError(
             "a query with .page(), .filter() or .only() is a route, the engine serves it. "
             "Leave them out to read the rows in code"

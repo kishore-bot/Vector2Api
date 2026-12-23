@@ -60,6 +60,7 @@ class Tickets:
     by_name = mine().order(Ticket.name, Ticket.id.desc()).filter(Ticket.note).page(2)
     ranked = mine(allow="tickets.audit").where(Ticket.rank >= 2).newest().page(5)
     everything = query(Everything, public=True).where(Everything.number < 2).newest().page(10)
+    one = mine().get()
 EXTRA
 
 TOKENS = {"blue": Caller("blue"), "green": Caller("green", permissions=("tickets.audit",)),
@@ -224,6 +225,9 @@ async def test_the_same_answers_as_the_python_hosted_server(
             ("/tickets?cursor=MToz!", "blue"), ("/tickets?cursor=", "blue"), ("/tickets?cursor=Mjox", "blue"),
             ("/tickets?state=lost", "blue"), ("/tickets?tenant=green", "blue"), ("/tickets?limit=1&limit=2", "blue"),
             ("/tickets/nothing", "blue"),
+            # One row by its key: another tenant's is 404, as one that never was.
+            ("/tickets/1", "blue"), ("/tickets/2", "blue"), ("/tickets/2", "green"), ("/tickets/999", "blue"),
+            ("/tickets/1", None), ("/tickets/1", "red"),
         ]
         # Page after page, also with a cursor of another tenant, which shows nothing of it.
         for token in ("blue", "green"):
@@ -325,7 +329,7 @@ async def test_python_routes_need_allow_partial(server_binary, database, tls, mo
     await fill(database, app_py)
     manifest = build(app_py, monkeypatch)
     data = json.loads(manifest.read_bytes().split(b"\n", 1)[1])
-    (python,) = [route for route in data["routes"] if route["page"] is None]
+    (python,) = [route for route in data["routes"] if route["page"] is None and route["row"] is None]
     assert (python["name"], python["reason"]) == ("Tickets.count", "it runs a Python handler")
 
     refused = subprocess.run([server_binary, str(manifest), "--port", "0", "--cert", tls.cert, "--key", tls.key],

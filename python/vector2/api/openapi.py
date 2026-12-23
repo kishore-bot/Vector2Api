@@ -100,7 +100,7 @@ def openapi(app: "App") -> dict[str, Any]:
 
 
 def _handler(app: "App", operation: Operation):
-    if operation.page is not None:
+    if operation.native:
         return None
     unit, _, member = operation.name.rpartition(".")
     methods = [inspect.getattr_static(cls, member, None) for cls in app._graph.units if cls.__name__ == unit]
@@ -303,6 +303,9 @@ def _success(operation: Operation, function) -> dict:
         rows = {"type": "array", "maxItems": limit, "items": _object(properties, list(properties))}
         schema = _object({"rows": rows, "next_cursor": {"type": ["string", "null"]}}, ["rows", "next_cursor"])
         return {_JSON: {"schema": schema}}
+    if row := operation.row:
+        properties = {field.name: _shape(field.shape, request=False) for field in row.shown}
+        return {_JSON: {"schema": _object(properties, list(properties)) if properties else {"type": "null"}}}
 
     try:
         hint = _base_hint(answer_hint(hints(function, operation.name).get("return", Any))) if function else Any

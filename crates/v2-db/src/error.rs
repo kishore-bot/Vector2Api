@@ -242,9 +242,21 @@ mod tests {
     fn rules_of_the_table() {
         let explain = Explain::new(
             vec![
-                ("orders_number_key".into(), 409, "this number is already taken".into()),
-                ("orders_customer_fkey".into(), 400, "customer: there is no such Customer".into()),
-                ("orders_qty_check".into(), 400, "qty: the value is not allowed".into()),
+                (
+                    "orders_number_key".into(),
+                    409,
+                    "this number is already taken".into(),
+                ),
+                (
+                    "orders_customer_fkey".into(),
+                    400,
+                    "customer: there is no such Customer".into(),
+                ),
+                (
+                    "orders_qty_check".into(),
+                    400,
+                    "qty: the value is not allowed".into(),
+                ),
             ],
             "this Order exists already".into(),
         )
@@ -254,7 +266,8 @@ mod tests {
             said(refused("23505", Some("orders_number_key"))),
             Some((
                 409,
-                r#"{"error":{"code":"E_CONFLICT","message":"this number is already taken"}}"#.into()
+                r#"{"error":{"code":"E_CONFLICT","message":"this number is already taken"}}"#
+                    .into()
             ))
         );
         assert_eq!(
@@ -269,7 +282,10 @@ mod tests {
                     .into()
             ))
         );
-        assert_eq!(said(refused("23514", Some("orders_qty_check"))).unwrap().0, 400);
+        assert_eq!(
+            said(refused("23514", Some("orders_qty_check"))).unwrap().0,
+            400
+        );
         // A unique rule says nothing about another refusal, as in Python.
         assert_eq!(said(refused("23514", Some("orders_number_key"))), None);
         assert_eq!(said(refused("23503", Some("other_fkey"))), None);

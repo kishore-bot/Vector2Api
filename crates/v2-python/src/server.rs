@@ -34,7 +34,7 @@ use crate::database::Database;
 use crate::encode::Encoder;
 use crate::inbox::{Answer, Inbox, Job, Message, operation};
 use crate::oidc::Oidc;
-use crate::page::{self, PageSpec};
+use crate::page::{self, PageSpec, RowSpec};
 use crate::pipe::Sink;
 use crate::pulse::{Pulse, Trace};
 use crate::reply;
@@ -156,6 +156,8 @@ struct OperationSpec<'py> {
     sources: Vec<(String, usize)>,
     /// A page that the engine answers without Python.
     page: Option<PageSpec<'py>>,
+    /// One row by its key, which the engine answers without Python.
+    row: Option<RowSpec<'py>>,
     /// The handler gets an `Again` instead of its arguments.
     fresh: bool,
     /// The route reads an `Idempotency-Key`.
@@ -398,12 +400,23 @@ impl Server {
                 Some(shape) => compile(shape).map(|(ty, builder)| (Some(ty), Some(builder)))?,
                 None => (None, None),
             };
-            let route = match spec.page.take() {
-                None => Route::new(method, &spec.path, operation(inbox.clone(), index)),
-                Some(plan) => {
-                    let found = database.as_deref();
+            let found = database.as_deref();
+            let route = match (spec.page.take(), spec.row.take()) {
+                (None, None) => Route::new(method, &spec.path, operation(inbox.clone(), index)),
+                (Some(plan), None) => {
                     let run = page::operation(plan, found, names.clone(), inbox.clone(), index)?;
                     Route::new(method, &spec.path, run)
+                }
+                (None, Some(plan)) => {
+                    let run =
+                        page::row_operation(plan, found, names.clone(), inbox.clone(), index)?;
+                    Route::new(method, &spec.path, run)
+                }
+                (Some(_), Some(_)) => {
+                    return Err(PyValueError::new_err(format!(
+                        "{}: a page and a row",
+                        spec.name
+                    )));
                 }
             };
             let route = route

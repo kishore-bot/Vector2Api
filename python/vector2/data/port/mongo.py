@@ -168,7 +168,7 @@ class MongoPort(Db):
     def _select(self, select: Select[Any] | type[Model]) -> Select[Any]:
         if not isinstance(select, Select):
             return Select(meta_of(select).cls)
-        if select.size is not None or select.filters or select.shown:
+        if select.size is not None or select.filters or select.shown or select.action is not None:
             raise TypeError("a query with .page(), .filter() or .only() is a route. Leave them out to read in code")
         if select.locking:
             raise DatabaseError("MongoDB has no row locks. Use a version field and save()")

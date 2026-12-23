@@ -4,7 +4,7 @@
 //! of the file, which is JSON:
 //!
 //! ```text
-//! vector2-native 1 sha256:<64 hex digits>
+//! vector2-native 2 sha256:<64 hex digits>
 //! {"app": ..., "routes": [...], ...}
 //! ```
 //!
@@ -17,7 +17,8 @@ use serde::Deserialize;
 use serde_json::Value as Json;
 
 pub const FORMAT: &str = "vector2-native";
-pub const VERSION: u32 = 1;
+/// 2: row routes (`row`) next to pages.
+pub const VERSION: u32 = 2;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -139,10 +140,34 @@ pub struct RouteSpec {
     pub essential: bool,
     /// Number of the unit, and how many requests it takes at once.
     pub gate: Option<(usize, usize)>,
-    /// A page that this server answers. None for an operation that needs
-    /// Python, and then `reason` says why.
+    /// A page that this server answers.
     pub page: Option<PageSpec>,
+    /// One row by its key, which this server answers.
+    pub row: Option<RowSpec>,
+    /// Why an operation that is neither needs Python.
     pub reason: Option<String>,
+}
+
+impl RouteSpec {
+    /// Answered by this server, without Python.
+    pub fn is_native(&self) -> bool {
+        self.page.is_some() || self.row.is_some()
+    }
+}
+
+/// `vector2.data.row.RowPlan`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RowSpec {
+    pub kind: String,
+    /// The key in the path.
+    pub key: ShownSpec,
+    pub statement: String,
+    /// Where each `$n` comes from: `["key"]`, `["tenant"]` or `["fixed", value]`.
+    pub params: Vec<Json>,
+    pub shown: Vec<ShownSpec>,
+    pub missing: String,
+    pub tenant: bool,
 }
 
 /// `vector2.data.page.PagePlan` and the query parameters of its route.
@@ -278,9 +303,11 @@ mod tests {
     #[test]
     fn refuses_other_versions_and_formats() {
         let body = BODY.as_bytes();
-        let other = format!("{FORMAT} 2 sha256:{}\n", sha256_hex(body));
-        let error = Manifest::parse(&[other.as_bytes(), body].concat()).unwrap_err();
-        assert!(error.contains("version 2"), "{error}");
+        for old in [1, VERSION + 1] {
+            let other = format!("{FORMAT} {old} sha256:{}\n", sha256_hex(body));
+            let error = Manifest::parse(&[other.as_bytes(), body].concat()).unwrap_err();
+            assert!(error.contains(&format!("version {old}")), "{error}");
+        }
         assert!(Manifest::parse(b"{}").is_err());
         assert!(Manifest::parse(b"something 1 sha256:00\n{}").is_err());
     }

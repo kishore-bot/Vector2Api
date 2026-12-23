@@ -171,13 +171,14 @@ def _compares(conditions: tuple[Condition, ...]) -> Iterator[Compare]:
 
 def pages_of(cls: type) -> list[tuple[str, Select[Any]]]:
     """Queries that stand in the class. Each needs `.page()`, else nothing
-    would limit its rows. A name that starts with `_` is only for the code."""
+    would limit its rows, or `.get()` for one row (`vector2.data.row`). A name
+    that starts with `_` is only for the code."""
     pages = []
     for name in dir(cls):
         member = inspect.getattr_static(cls, name)
         if not isinstance(member, Select) or name.startswith("_"):
             continue
-        if member.size is None:
+        if member.size is None and member.action is None:
             raise StartupError(
                 f"{cls.__name__}.{name} is a query without .page(), so it would have no limit. "
                 f"Add .page(20) to serve it, or call it _{name} to use it only in code"

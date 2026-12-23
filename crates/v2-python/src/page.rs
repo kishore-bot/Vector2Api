@@ -7,11 +7,13 @@ use std::sync::Arc;
 use bytes::Bytes;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use pyo3::types::PyTuple;
 use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
 use v2_core::error::invalid;
 use v2_core::pulse::{EventKind, SpanKind};
 use v2_core::{Call, Error as Refusal, Reply, Response};
+use v2_db::row::{Failed, Kind, Parts, Row, Source};
 use v2_db::{Error, Fixed, Page, Pool};
 
 use crate::database::{Database, param};
@@ -67,6 +69,79 @@ impl PageSpec<'_> {
         Page::new(statements, fixed, self.filters, self.size, shown, cursor)
             .map_err(PyValueError::new_err)
     }
+}
+
+/// `vector2.data.row.RowPlan`.
+#[derive(FromPyObject)]
+pub(crate) struct RowSpec<'py> {
+    kind: String,
+    statement: String,
+    /// `("key",)`, `("tenant",)` or `("fixed", value)`.
+    params: Vec<Bound<'py, PyTuple>>,
+    /// `vector2.core.types.FieldShape`
+    shown: Vec<Bound<'py, PyAny>>,
+    missing: String,
+    tenant: bool,
+}
+
+impl RowSpec<'_> {
+    fn build(self) -> PyResult<Row> {
+        let names = self
+            .shown
+            .iter()
+            .map(|field| field.getattr("name")?.extract::<String>())
+            .collect::<PyResult<Vec<_>>>()?;
+        let shown = names
+            .iter()
+            .zip(&self.shown)
+            .map(|(name, field)| Ok((name.as_str(), compile(&field.getattr("shape")?)?.0)))
+            .collect::<PyResult<_>>()?;
+        let params = self
+            .params
+            .iter()
+            .map(|source| {
+                let tag: String = source.get_item(0)?.extract()?;
+                match (tag.as_str(), source.len()) {
+                    ("key", 1) => Ok(Source::Key),
+                    ("tenant", 1) => Ok(Source::Tenant),
+                    ("fixed", 2) => param(&source.get_item(1)?).map(Source::Fixed),
+                    _ => Err(PyValueError::new_err(format!("bad row source {tag}"))),
+                }
+            })
+            .collect::<PyResult<_>>()?;
+        Row::new(Parts {
+            kind: Kind::named(&self.kind).map_err(PyValueError::new_err)?,
+            statement: self.statement,
+            params,
+            shown,
+            missing: self.missing,
+            tenant: self.tenant,
+        })
+        .map_err(PyValueError::new_err)
+    }
+}
+
+/// The operation behind a row route: the one of `vector2-server` too.
+pub(crate) fn row_operation(
+    spec: RowSpec<'_>,
+    database: Option<&Database>,
+    tenants: Arc<[Box<str>]>,
+    inbox: Arc<Inbox>,
+    handler: usize,
+) -> PyResult<impl Fn(Call, Bytes) -> Reply + Send + Sync + 'static> {
+    let row = spec.build()?;
+    let Some(database) = database else {
+        return Err(PyValueError::new_err("a row route needs the database"));
+    };
+    let failed: Failed =
+        Arc::new(move |error| inbox.push(Message::Failed(handler, error.to_string())));
+    Ok(v2_db::row::operation(
+        row,
+        database.pool.clone(),
+        database.runtime.clone(),
+        tenants,
+        failed,
+    ))
 }
 
 /// Stops the query when the request is dropped, for example because the

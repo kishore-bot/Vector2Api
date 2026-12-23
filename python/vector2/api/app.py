@@ -410,7 +410,7 @@ class App:
             return None
         found = getattr(self._graph.values[node], "_native", None)
         if not isinstance(found, _native.Database):
-            pages = ", ".join(o.name for o in self._operations if o.page is not None)
+            pages = ", ".join(o.name for o in self._operations if o.native)
             raise StartupError(
                 f"{pages} run in the engine, so they need the real database of [database], "
                 f"not {node.name}"
