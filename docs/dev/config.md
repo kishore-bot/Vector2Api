@@ -38,6 +38,8 @@ workers = 2              # what is different in release
 > [!NOTE]
 > `[server] grpc` and `graphql` need `http_tcp = true`. The app refuses to start otherwise.
 
+> HTTP/1.1 on the TCP listener uses keep-alive. `[limits] idle_timeout` (`30` seconds) is also the longest wait between two requests on one connection. A connection answers 1,000 requests, then its last answer says `Connection: close`. On stop, `[limits] drain` (`10` seconds) lets open connections finish their current request; the listener takes no new connection from the first moment.
+
 ### The event loop
 
 `[server] loop` picks the asyncio event loop of the Python host: `"uvloop"` (the default) or `"asyncio"`. `vector run`, `vector dev`, `vector jobs`, `vector profile` and `vector test` (so also `@scenario`) use it. Under plain `pytest`, `@scenario` reads only `VECTOR_LOOP`.

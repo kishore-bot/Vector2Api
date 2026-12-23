@@ -65,7 +65,11 @@ pub struct Limits {
     pub max_header_bytes: u64,
     /// More gets 413.
     pub max_body_bytes: usize,
+    /// How long a new connection may take to finish its TLS handshake, and
+    /// to send its first request head.
     pub handshake_timeout: Duration,
+    /// How long an idle connection stays open: between HTTP/1.1 requests, and
+    /// on HTTP/2 and QUIC. Zero turns the idle limit off.
     pub idle_timeout: Duration,
     /// From the first byte until the handler must have answered.
     pub request_deadline: Duration,
