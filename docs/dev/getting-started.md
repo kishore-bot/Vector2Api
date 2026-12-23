@@ -17,7 +17,7 @@ pip install https://github.com/kishore-bot/Vector2Api/releases/download/v0.2.0/v
 ```
 
 > [!NOTE]
-> The same release page has `vector2-server`, the Rust server for apps that need no Python (Linux only). After the PyPI release, `pip install "vector2api[native]"` installs both. See [Publishing](publishing.md). On an ARM Linux machine, use the `manylinux_2_28_aarch64` wheel from the same release page.
+> The same release page has `vector2-server`, the Rust server for apps that need no Python (Linux only). After the PyPI release, `pip install vector2api` installs the framework, and `pip install "vector2api[native]"` installs both. See [Publishing](publishing.md). On an ARM Linux machine, use the `manylinux_2_28_aarch64` wheel from the same release page.
 
 Check the install:
 
