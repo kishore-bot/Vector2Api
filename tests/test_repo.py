@@ -59,6 +59,9 @@ async def test_built_in_methods(database) -> None:
         assert await orders.count(state="open") == 1
         newest = await orders.find(state="open").newest().page(10)
         assert [row.number for row in newest] == ["A1"]
+        await orders.add(RepoOrder(number="A2", amount=6))
+        assert [row.number for row in await orders.find(state="open").newest().limit(1).all()] == ["A2"]
+        assert [row.number for row in await orders.find().oldest().limit(5).all()] == ["A1", "A2"]
         saved = await orders.save(dataclasses.replace(first, amount=7))
         assert saved.amount == 7
         assert (await orders.get(first.id)).amount == 7
