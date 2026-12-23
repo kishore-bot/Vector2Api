@@ -507,3 +507,34 @@ def test_a_settled_payment_is_served_even_when_its_audit_row_fails(tls, database
     finally:
         server.shutdown()
         server.server_close()
+
+
+def _solana_tx(fee_payer_slot: bytes, message: bytes) -> bytes:
+    # Two signatures (compact-u16 count 2): the fee payer's slot, then the payer's.
+    return bytes([2]) + fee_payer_slot + b"\x07" * 64 + message
+
+
+def _basis(network, transaction):
+    return x402.replay_basis({"accepted": {"network": network},
+                              "payload": {"transaction": transaction}})
+
+
+def test_replay_id_of_a_transaction_is_the_signed_message():
+    net = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"
+    message = b"\x80message-with-blockhash-and-transfer"
+    empty = base64.b64encode(_solana_tx(b"\x00" * 64, message)).decode()
+    # The fee payer signs at settle and overwrites its slot, so junk there is the same payment.
+    junk = base64.b64encode(_solana_tx(b"\x5a" * 64, message)).decode()
+    assert _basis(net, empty) == _basis(net, junk)
+    # Base64 with other unused bits decodes to the same bytes: the same payment, or refused.
+    loose = base64.b64encode(b"\x01\x02").decode()  # "AQI="
+    try:
+        assert _basis("other:1", loose) == _basis("other:1", "AQJ=")
+    except x402.Refused:
+        pass
+    # A different message is a different payment.
+    assert _basis(net, empty) != _basis(net, base64.b64encode(_solana_tx(b"\x00" * 64, b"other")).decode())
+    # Text that is not base64, or a Solana transaction that is cut short, is refused.
+    for bad in ("not base64!", base64.b64encode(bytes([2]) + b"\x00" * 70).decode()):
+        with pytest.raises(x402.Refused):
+            _basis(net, bad)
