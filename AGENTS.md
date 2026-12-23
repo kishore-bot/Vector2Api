@@ -18,7 +18,7 @@ This file is the entry point for Claude Code, Codex, Copilot and any other AI to
 
 ## Rules
 
-- The old "Vector Time" project was removed on purpose. Never restore it. The git tag `vector1-final` is for reference only (read with `git show vector1-final:<path>`).
+- The old "Vector Time" project was removed on purpose. Never restore it. Its old tag `vector1-final` was deleted on 24 December 2026, so its files are no longer available.
 - The owner's raw notes are private and kept outside this repository. Never copy them into it. The plan and the docs win over the notes.
 - Build for Linux first. Builds run in WSL Arch Linux (`wsl -d archlinux`), under `~/vector2`, not `/mnt/c`.
 - Do not commit, push or publish unless the owner asks.
