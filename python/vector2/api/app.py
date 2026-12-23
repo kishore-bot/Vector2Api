@@ -508,7 +508,7 @@ class App:
         if running is not None and osfs.WINDOWS and not isinstance(running, asyncio.SelectorEventLoop):
             raise StartupError("On Windows, serve() needs a SelectorEventLoop. Call it from synchronous code, "
                                "not from a Proactor loop.")
-        cut_off = asyncio.run(main(), loop_factory=osfs.selector_loop_factory())
+        cut_off = asyncio.run(main(), loop_factory=osfs.selector_loop_factory(self._config.server.loop))
         name = f"worker {seat.index} " if seat else ""
         print(f"{name}stopped, {cut_off} requests cut off", flush=True)
         if cut_off:

@@ -100,6 +100,9 @@ class ServerSettings:
     native: bool = True
     # GET /openapi.json. Unset: on in dev, off in uat and release.
     openapi: bool | None = None
+    # The event loop of the Python host. uvloop runs on Linux and macOS; without
+    # it, or on Windows, asyncio runs. The VECTOR_LOOP variable wins over this.
+    loop: Literal["uvloop", "asyncio"] = "uvloop"
 
     def __post_init__(self):
         if self.grpc and not self.http_tcp:

@@ -46,6 +46,7 @@ Profile a local worker with `vector profile cpu|memory|concurrency|io app.py`. S
 | Setting | Effect |
 | --- | --- |
 | `[server] workers` | Worker processes (default 1) |
+| `[server] loop` | Event loop: `uvloop` (default, Linux and macOS) or `asyncio` ([config](config.md#the-event-loop)) |
 | `[database] pool` | Connections per worker (default 30) |
 | `[database] cache_entries`, `cache_bytes`, `cache_max_ttl` | Result cache of the database layer |
 | `[database] replicas`, `replica_max_lag` | Read replicas for `replica=True` queries |

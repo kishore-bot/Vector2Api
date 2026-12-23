@@ -25,7 +25,7 @@ workers = 2              # what is different in release
 | Section | Main keys (defaults) |
 | --- | --- |
 | `[app]` | `name` (`"app"`) |
-| `[server]` | `host` (`127.0.0.1`), `port` (`8443`), `workers` (`1`), `cert`, `key`, `websocket_origins`, `webtransport_port`, `http_tcp` (`false`), `grpc`, `graphql`, `graphql_introspection`, `openapi` (on in dev: `GET /openapi.json`, see [routing and web](routing-and-web.md)), `native` (`true`: `vector run` may use `vector2-server`, see [CLI](cli.md#which-server-vector-run-starts)) |
+| `[server]` | `host` (`127.0.0.1`), `port` (`8443`), `workers` (`1`), `cert`, `key`, `websocket_origins`, `webtransport_port`, `http_tcp` (`false`), `grpc`, `graphql`, `graphql_introspection`, `openapi` (on in dev: `GET /openapi.json`, see [routing and web](routing-and-web.md)), `native` (`true`: `vector run` may use `vector2-server`, see [CLI](cli.md#which-server-vector-run-starts)), `loop` (`"uvloop"`, see below) |
 | `[auth]` | `issuer`, `audience`, `algorithms`, `jwks_uri`, `ca`, `clock_skew`, `refresh_interval`, `max_age`, `tenant_claim` (`tenant`), `user_claim` (`sub`), `permissions_claim` (`permissions`) |
 | `[database]` | `name`, `kind`, `user`, `password`, `host`, `port` (`5432`), `tls` (`auto`), `ca`, `pool` (`30`), `replicas`, `replica_max_lag`, `allow_admin_sql`, `statement_timeout`, `transaction_timeout`, and cache settings |
 | `[events]` | `live_readers` (`64`), `live_readers_per_tenant` (`16`) |
@@ -37,6 +37,16 @@ workers = 2              # what is different in release
 
 > [!NOTE]
 > `[server] grpc` and `graphql` need `http_tcp = true`. The app refuses to start otherwise.
+
+### The event loop
+
+`[server] loop` picks the asyncio event loop of the Python host: `"uvloop"` (the default) or `"asyncio"`. `vector run`, `vector dev`, `vector jobs`, `@scenario` and the test suite use it.
+
+- `"uvloop"` runs [uvloop](https://pypi.org/project/uvloop/) on Linux and macOS. It is installed with Vector2 there. It is the same asyncio API, so asyncio libraries work unchanged.
+- When uvloop cannot be imported, or on another system, the standard asyncio loop runs, and one line on stderr says why.
+- `"asyncio"` always runs the standard loop.
+- Windows always runs asyncio's `SelectorEventLoop`, whatever the setting.
+- The environment variable `VECTOR_LOOP` (`uvloop` or `asyncio`) wins over the setting, for example `VECTOR_LOOP=asyncio vector test` to compare.
 
 ## 🎚️ Flavors: dev, uat, release
 
@@ -141,4 +151,5 @@ class Shop:
 | --- | --- |
 | `VECTOR_FLAVOR` | Which flavor to read (`dev`, `uat`, `release`) |
 | `VECTOR_KEY_FILE` | The vault key file |
+| `VECTOR_LOOP` | The event loop (`uvloop`, `asyncio`); wins over `[server] loop` |
 | `VECTOR_TOKEN` | Token for `vector call` (instead of `--token`) |

@@ -114,9 +114,9 @@ def command(args: argparse.Namespace) -> int:
         if app._config.flavor != args.flavor:
             raise CliError("The app changed the requested flavor. Check its configuration.")
         if args.action == "run":
-            asyncio.run(_run(app, seat), loop_factory=osfs.selector_loop_factory())
+            asyncio.run(_run(app, seat), loop_factory=osfs.selector_loop_factory(app._config.server.loop))
         else:
-            asyncio.run(_operate(app, args), loop_factory=osfs.selector_loop_factory())
+            asyncio.run(_operate(app, args), loop_factory=osfs.selector_loop_factory(app._config.server.loop))
     except (DatabaseError, VectorError):
         raise CliError("The jobs operation failed. Check PostgreSQL connectivity and vector db status.") from None
     finally:

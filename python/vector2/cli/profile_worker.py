@@ -10,14 +10,19 @@ from pathlib import Path
 from vector2 import _native
 from vector2.cli.load import load_app
 from vector2.config.settings import FLAVOR_VARIABLE
+from vector2.core import osfs
 from vector2.runtime.profile_metrics import Metrics
 
 
-async def run(pipe, mode, target, port, seconds, certificate):
+def load(target):
     os.environ[FLAVOR_VARIABLE] = "dev"
     app = load_app(target)
     if app._config.flavor != "dev":
         raise ValueError
+    return app
+
+
+async def run(pipe, mode, app, port, seconds, certificate):
     app._config.pulse = dataclasses.replace(app._config.pulse, enabled=True, persist=False,
                                             capacity=512, sample_every=1)
     metrics = Metrics(mode)
@@ -49,7 +54,9 @@ def main():
     if os.getppid() != int(parent):
         return
     with os.fdopen(int(descriptor), "w", encoding="utf-8") as pipe:
-        asyncio.run(run(pipe, mode, target, int(port), int(seconds), Path(certificate)))
+        app = load(target)
+        asyncio.run(run(pipe, mode, app, int(port), int(seconds), Path(certificate)),
+                    loop_factory=osfs.selector_loop_factory(app._config.server.loop))
 
 
 if __name__ == "__main__":

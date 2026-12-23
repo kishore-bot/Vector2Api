@@ -16,6 +16,7 @@ Short guide for AI tools (Claude, Codex, Copilot, others). Human docs: [`docs/de
 - Get the caller with `caller: Caller`. Use `caller.tenant`. Never trust a tenant from the request body.
 - Get dependencies by type: `db: Db`, `orders: Repo[Order]`, `storage: Storage`.
 - Use `async def` for anything that waits. A plain `def` must return quickly.
+- The server runs asyncio code on uvloop (Linux, macOS) or the standard loop (`[server] loop`, `VECTOR_LOOP`). Use the public asyncio API only, never loop internals.
 - Errors: raise `NotFound`, `Conflict`, `Invalid`, `Forbidden`, `Unavailable` from `vector2`.
 - Config goes in `vector.toml`. Typed settings use `@settings("section")` (`from vector2.config.settings import settings`).
 - Secrets go in the vault: `vector secrets set section.field`. Never in code or `vector.toml`.
