@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="media/logo-dark.png">
+    <img src="media/logo.png" alt="Vector2API" width="360">
+  </picture>
+</p>
+
 # 🧩 Vector2API for VS Code
 
 ![Version](https://img.shields.io/badge/version-0.1.0-blue)
@@ -10,7 +17,7 @@ An extension for Vector2API projects (folders with `vector.toml`). It runs and d
 The extension holds no framework logic. It runs the `vector` CLI and reads its JSON, so the extension and the framework cannot disagree.
 
 > [!WARNING]
-> **Status: 0.1.0.** On 23 Dec 2026: 87 unit tests pass (WSL, Node 26, TypeScript 5.9), and `test:vscode` passes 99 tests in VS Code 1.151 on Windows. 10 of them drive the commands against a real project made with `vector new`. See [What was checked](#-what-was-checked). Not published to any marketplace.
+> **Status: 0.1.0.** On 23 Dec 2026: 119 unit tests pass (WSL, Node 26, TypeScript 5.9), and `test:vscode` passes 123 tests in VS Code 1.151 on Windows (the 10 tests against a real project were skipped in that run). See [What was checked](#-what-was-checked). Not published to any marketplace.
 
 > [!TIP]
 > Full developer docs for the framework behind this extension: [`docs/dev/vscode.md`](../../docs/dev/vscode.md).
@@ -20,7 +27,7 @@ The extension holds no framework logic. It runs the `vector` CLI and reads its J
 | Feature | How |
 | --- | --- |
 | Detect a project | Activates when the workspace has `vector.toml` at its top. |
-| Run | **Vector2API: Run app** starts `vector dev app.py` in a terminal. |
+| Run | **Vector2API: Run app with live logs** starts `vector dev app.py` as a process the extension owns. Its output shows in Studio's **Logs** view and in a terminal named "Vector2API server" (Ctrl+C there stops it). **Stop app** and **Restart app** too. On Windows it runs `vector run app.py --flavor dev`, because `vector dev` hands a socket to its child process (`pass_fds`), which Python does not support on Windows; there is no reload there. **Run app in a plain terminal** keeps the old way. |
 | Debug | **Vector2API: Debug app** adds a `debugpy` launch configuration through VS Code's settings (comments in `launch.json` stay), and starts it. With the project's `.venv` it runs `python -m vector2.cli.main dev app.py`, which works on every system. |
 | Operations view | Units, then routes with method, path and access. Routes that run in Rust have a ⚡ icon and "Rust". Click one to go to its code. |
 | Go to code | The file and line from `vector explain app.py --json`. A declared route (`one = query(Order).get()`) has no method, so the extension finds its line in the unit's class. |
@@ -35,13 +42,22 @@ The extension holds no framework logic. It runs the `vector` CLI and reads its J
 
 ## 🖥️ Vector Studio
 
-Open with **Vector2API: Open Vector Studio** (also the button on the Operations view), or **Call in Vector Studio** on a route.
+Open with **Vector2API: Open Vector Studio** (also the button on the Operations view), or **Call in Vector Studio** on a route. **Show live logs in Vector Studio** opens it at the Logs view; so does the status bar item of the running app.
+
+**Top: header and live strip.**
+
+- The Vector2API logo, the app's name from `vector.toml`, the flavor, and the server: a colored dot (running, starting, reloading, failed, stopped), its address from its own `ready` line, the protocol (`HTTP/3`, plus `HTTPS/TCP` with `[server] http_tcp = true`) and where the extension runs (Windows, Linux, `WSL (archlinux)`).
+- Quick actions: **Run**, **Stop**, **Restart**, **Check** (`vector check`, into the Problems panel), **Build native** (`vector build app.py --native`, which writes `.vector/native/app.manifest`; its output goes into the logs), **Logs** and **Search**.
+- The strip: requests per second, p99, error rate, requests in flight, workers, and a sparkline of the last minute. See [Where the live data comes from](#-where-the-live-data-comes-from).
+- When the app answers on another address than `vector2api.studio.url`, the strip says so, because Send uses the setting.
+
+**Setup card.** When the `vector` CLI cannot start, Studio shows a card instead of a plain warning, with buttons: **Pick vector CLI…** (sets `vector2api.cliPath`), **Create .venv** (after a confirm, runs `uv sync` when the project has `pyproject.toml`, else `python -m venv .venv`, in a terminal you can see), and **Open settings**. A project inside WSL opened from Windows (a `\\wsl.localhost\…` folder, or a `.venv` with only `bin/vector`) gets **Reopen in WSL** instead. Inside a WSL remote the extension runs on Linux and finds `.venv/bin/vector`. When the app does not load, the card says why, with **Reload** and **Show output**.
 
 **Left: route explorer.**
 
 - Routes grouped by unit, in the app's order. A unit folds open and shut.
-- Search (Ctrl+K) matches name, unit, method, path and tags. Every word must match: `items post`, `rust`, `python`, `stream`, `public`, `mcp`.
-- Each route shows its method, path, name and a **Rust** or **Py** mark. Rust means a declared route that the engine answers without Python: `query(Model).page(n)`, `.get()`, `.create()`, `.update()`, `.delete()`. Hover the mark for the reason.
+- The filter box matches name, unit, method, path, tags and the models a route uses. Every word must match: `items post`, `rust`, `python`, `stream`, `public`, `mcp`, `Item`.
+- Each route shows its method in its own color (GET green, POST blue, PUT and PATCH orange, DELETE red, QUERY purple), path, name and a **Rust** or **Python** badge. Rust means a declared route that the engine answers without Python: `query(Model).page(n)`, `.get()`, `.create()`, `.update()`, `.delete()`. Hover the mark for the reason.
 - **Check with vector build --native** runs `vector build app.py --native --flavor dev` into a temporary file, so your own `.vector/native/app.manifest` stays as it is. Its reasons then show on each route, with the other parts that need Python (jobs, hooks, protocols). An existing manifest is read when Studio opens.
 - History (the last 30 calls, kept in memory), saved requests in `.vector/requests/` and scenarios in `.vector/scenarios/`.
 
@@ -54,11 +70,21 @@ Open with **Vector2API: Open Vector Studio** (also the button on the Operations 
 - JSON body: its shape in one line (`{ number?: string ≤ 20, qty?: integer 0..100, version: integer }`) and a body to start from. A body starts with the **required fields** only, so an update does not overwrite fields by accident. **All fields** fills every field. **Format** tidies the JSON. A body you typed is never replaced.
 - The shapes come from the live `/openapi.json` of the running app when it answers over https and matches the code (80% of the routes), else from `vector export openapi` into a temporary folder. The line under the panel says which.
 - Send with Ctrl+Enter. Save the request with a name.
-- Five more views: **Scenario**, **API diff**, **Errors**, **MCP** and **Load test** (see the table below).
+- Six more views: **Scenario**, **API diff**, **Errors**, **MCP**, **Load test** and **Logs** (see the table and the Logs section below).
 
-**Right: answer.** Status with its meaning (`409 Conflict`), time and size, then tabs: Body (colored JSON, Copy body), Headers, Timing, SQL, Events, Jobs, Trace and Stream. The answer shows at once; the Pulse tabs fill in when Pulse has the record.
+**Right: answer.** Status with its meaning (`409 Conflict`), colored by class (2xx green, 3xx blue, 4xx orange, 5xx red), time and size, then tabs: Body (colored JSON, Copy body), Headers, Timing (bars colored by span kind: endpoint, native, database, cache, outside calls, serialization), SQL, Events, Jobs, Trace and Stream. The answer shows at once; the Pulse tabs fill in when Pulse has the record.
 
-**Keyboard.** Ctrl+K searches. Arrow down goes from the search to the routes. In the routes: up and down, Home and End, left and right fold a unit, Enter opens a route. Enter in the search opens the first match, Escape clears it. Arrow keys move along the view and answer tabs. Ctrl+Enter sends.
+**Logs view.** The output of the app the extension runs, and one line per request from Pulse:
+
+- Level colors (error, warn, info, debug) with a count each; a click on a level shows or hides it. Python tracebacks are errors to their last line. Standard error without a level word is a warning.
+- Filter by unit or route, and search plain text (any case) or a regular expression (`.*`), with the matches marked. A bad expression says why and matches nothing.
+- **Follow** keeps the newest line in view; scrolling up pauses it. **Copy** copies the shown lines, **Clear** empties them, **Full width** hides the routes and the answer.
+- A request line shows its status, its method when only one operation has that route, its time, and **trace ›**, which opens its Pulse record in the answer's Trace tab (and the route, when it is known).
+- Studio and the host keep the newest 5,000 lines, so memory stays bounded. Reopening Studio shows them again.
+
+**Search everywhere (Ctrl+K).** One box for routes, units, models (the OpenAPI component schemas, with the routes that use them), history, saved requests, scenarios, log lines and actions (Run, Stop, Check, Build native, the views, errors only, full-width logs). Start with `>` for actions only. Up and down move, Enter opens, Escape closes. The keybinding works while Studio has the focus, also where VS Code uses Ctrl+K for its own chords.
+
+**Keyboard.** Ctrl+K searches everything. Arrow down goes from the route filter to the routes. In the routes: up and down, Home and End, left and right fold a unit, Enter opens a route. Enter in the search opens the first match, Escape clears it. Arrow keys move along the view and answer tabs. Ctrl+Enter sends.
 
 Rules:
 
@@ -66,7 +92,7 @@ Rules:
 - Saved requests are plain JSON in `.vector/requests/<name>.json`. They hold no token. A project made by `vector new` ignores `.vector/` in Git; Studio tells you when it does, and how to commit the requests anyway (`.vector/*` and `!.vector/requests/` in `.gitignore`).
 - A call to a host that is not this computer asks for a confirm first.
 - The page has a strict Content Security Policy: no remote resources, scripts only by nonce, no inline styles, no network from the page (`connect-src 'none'`). It builds all text with `textContent`.
-- Colors come only from VS Code theme variables, so light, dark and high contrast themes work.
+- Colors come from VS Code theme variables (`--vscode-charts-*`, `--vscode-terminal-ansi*`), plus the two brand blues of the logo. Colored text is the theme color mixed toward the theme's own foreground, which raises its contrast on light and dark backgrounds; high contrast themes use their plain colors and borders. The colored texts of the header, strip, routes, answer, logs and search were measured at 4.5:1 or more against their background in the default dark, light and high contrast colors (see What was checked).
 
 ### Views and what they use
 
@@ -79,7 +105,27 @@ Rules:
 | MCP | Which operations are exposed to agents, and which are not (`mcp=False`) | `vector explain --json` |
 | Load test | N calls (1 to 1,000) of the selected operation. Errors, p50, p95 and max | `vector call --load N --json` |
 | SQL, Events, Jobs, Trace, Timing | Shown for the last call of its route, from the local Pulse records | `vector pulse --route PATH` |
+| Logs | The app's output and one line per request; see above | The process of Run; `vector pulse --follow` |
 | Stream | **Start live stream** reads the items of a streaming operation as they arrive, over https. Stops at the server's end, on Stop, after 500 items or 60 seconds. Also shows the items of a finished call | Node https (`src/studio/live.ts`); needs `[server] http_tcp = true` |
+
+### 📡 Where the live data comes from
+
+| What | Source |
+| --- | --- |
+| Log lines of the app | Standard output and error of the process Run starts (`PYTHONUNBUFFERED=1`, so `print()` shows at once). A server you start yourself in another terminal has no log lines here. |
+| Server state and address | The lines `vector dev` prints: `ready  https://localhost:8443 in 0.5 s`, `change …`, `Nothing is running. Waiting for a change`, `stopped`. `vector run` prints `listening on …`. |
+| One line per request | `vector pulse --follow`: one JSON line a second with the new Pulse records. It runs while Studio is open or the app runs, also for a server started elsewhere. |
+| req/s, in flight, workers | The live worker samples of the same feed. |
+| Error rate | Failed requests (5xx, or not completed) in the last minute, over the requests the workers served then. Pulse always keeps a failed request, so this is right with any sampling. |
+| p99 | The kept records of the last minute. Shown only when they cover nearly all served requests (`[pulse] sample_every = 1`); otherwise the strip shows `–` and says why. |
+
+Pulse is off by default. When it is off, the strip offers **Turn on Pulse for dev**, which adds this to `vector.toml` after a confirm (only the dev flavor changes, and `vector dev` reloads by itself):
+
+```toml
+[flavors.dev.pulse]
+enabled = true
+sample_every = 1
+```
 
 ### 🚧 Not in this version
 
@@ -90,6 +136,12 @@ Rules:
 - **Live streams** need `[server] http_tcp = true` too. The app's HTTP/3 calls (Send, scenarios, load test) go through the CLI and wait for the answer. A send of a stream waits until the stream ends.
 - **Live stream certificate:** the project's `.vector/cert.pem` for this computer, or `vector2api.studio.caFile`.
 - **Transports other than HTTP/3** are shown but disabled.
+- **Live logs need Linux for the request lines.** Pulse keeps its records on Linux only, so on Windows the Logs view has the app's output but no request lines and no strip numbers. Open the project in WSL for those.
+- **Run on Windows** is `vector run --flavor dev`: no reload after a change.
+- **A request line has no method** when two operations share its route (`GET|PATCH|DELETE /items/{id}`): Pulse keeps no method. Its trace opens, and says which operations it could be.
+- **Request records** behind **trace ›** are kept for the newest 500 requests.
+- **Pulse records have no time of their own.** A request line shows when it arrived, up to a second after the request. The records kept before Studio opened are not shown.
+- **Typing into the server terminal** goes to the app's standard input (for `breakpoint()`), but it is a pipe, not a real terminal. Use **Debug app** or **Run app in a plain terminal** for real debugging.
 - **SQL** shows the time of each database call, not the SQL text. Pulse keeps no SQL text.
 - **Error codes** are the framework's list. The codes an operation can send are not known per operation.
 - **Timing** adds the Pulse span times per kind. Spans can nest, so the rows can add up to more than the server time.
@@ -129,6 +181,7 @@ Each object has `"version": 1`. The extension refuses a version it does not know
 | `vector export openapi app.py --output FILE` | The OpenAPI document that gives the parameter types and body shapes. |
 | `vector build app.py --native --flavor dev --output FILE` | The manifest: one header line, then JSON with `routes` (with `page`, `row` and `reason`) and `missing`. |
 | `vector pulse --limit N` | Recent execution records as a JSON array. `--route PATH` keeps one route. |
+| `vector pulse --follow` | One JSON line a second: `version`, `live` (worker samples), `records` (only the new ones), `notice`. For the live logs and the strip. An older CLI without it gets a note to update. |
 
 ## 🛠️ Build, test and try it
 
@@ -155,21 +208,25 @@ On 23 Dec 2026, against a project made with `vector new vscapp`, plus an `Items`
 
 | Check | How | Result |
 | --- | --- | --- |
-| Unit tests | `npm run test:unit` (WSL, Node 26) | 87 passing |
+| Unit tests | `npm run test:unit` (WSL, Node 26) | 119 passing: logs, levels, filters, search, server states, live strip, search everywhere, setup card, and the owned processes with real child processes |
+| Live logs against the real CLI | the extension's process code (`out/core/process.js`) on a fresh `vector new` project in WSL, `[flavors.dev.pulse]` on | `vector dev --port 0` reached running, 5 calls gave 5 request lines with method and operation, strip p99 and error rate 0; an edit reloaded it; a broken edit gave a traceback (all error lines) and "the version before it still serves"; the fix ran again; Stop ended it in 69 ms with no process left |
+| Studio page, 23 Dec (second check) | the real page and bundle in headless Edge with a stub host, dark, light and high contrast theme values, 6,000 log lines | 34 checks per theme: header, strip, setup card, method and status colors, logs capped at 5,000, level, route and regex filters, follow, full width, copy, trace from a request line, Ctrl+K search by keyboard only. 37 contrast measures per theme, all 4.5:1 or more. No CSP violation, no script error |
+| VS Code tests, 23 Dec (second check) | VS Code 1.151 test host on Windows, an empty workspace | 123 passing (the unit suites plus activation, commands, Studio once, Show live logs, Stop, icon and Ctrl+K), 10 pending: the real-project suite, which needs `VECTOR_TEST_PROJECT` |
 | VS Code tests | VS Code 1.151 test host on Windows, the project as workspace, the real CLI | 99 passing: activation, every command registered, Studio opens once, the Operations view lists the declared routes with Rust, Go to code for a declared route and for a method, the hover, Copy as curl, Check (no problems), Debug adds one launch configuration, Call in Vector Studio |
 | Every CLI form the extension runs | the same arguments, by hand | `explain`, `check`, `export openapi --output`, `build --native --output`, `call` (create, get, update with version and a 409 on a stale one, page, command, delete, then 404), `secrets list`, `set` on standard input, `remove`, `pulse` |
 | Studio page | the real page and bundle in headless Edge with a stub host and real data, in dark, light and high contrast theme colors | renders; no CSP violation; no script error; Headers and Copy curl work |
 
-Not checked for real: the Studio page inside VS Code's own webview (its tests cannot see a webview), a live `/openapi.json` (no such route on this branch yet), live streams, starting the debugger (`ms-python.debugpy` was not installed in the test host), and Run in a terminal.
+Not checked for real: the Studio page inside VS Code's own webview (its tests cannot see a webview), a live `/openapi.json` (no such route on this branch yet), live streams, starting the debugger (`ms-python.debugpy` was not installed in the test host), Run from inside VS Code (its process code was checked on its own, above), Reopen in WSL, Create .venv, and the Ctrl+K keybinding inside VS Code (the page's own Ctrl+K was checked).
 
 ## 📁 Files
 
 - `src/extension.ts`: entry point, commands and events.
-- `src/core/`: pure logic, no `vscode` import, so it is unit tested: arguments and curl (`args.ts`), JSON parsing, saved requests, finding an operation or a declared route by line (`locate.ts`), OpenAPI shapes and sample bodies (`openapi.ts`), Rust or Python (`native.ts`), the route explorer (`explorer.ts`), the JSON view (`jsonview.ts`), the debug configuration (`launch.ts`).
+- `src/devserver.ts`: the app server Run starts, its terminal, its 5,000 log lines and the Pulse feed.
+- `src/core/`: pure logic, no `vscode` import, so it is unit tested: arguments and curl (`args.ts`), JSON parsing, saved requests, finding an operation or a declared route by line (`locate.ts`), OpenAPI shapes and sample bodies (`openapi.ts`), Rust or Python (`native.ts`), the route explorer (`explorer.ts`), the JSON view (`jsonview.ts`), the debug configuration (`launch.ts`), log lines, levels and search (`logs.ts`), the server state and `vector.toml` facts (`devserver.ts`), the live strip (`metrics.ts`), search everywhere (`palette.ts`), the setup card (`setup.ts`), and the owned processes (`process.ts`, no `vscode` import, so it is tested with real child processes).
 - `src/cli.ts`: runs the CLI with no shell, a timeout and bounded output.
 - `src/state.ts`, `src/tree.ts`, `src/hover.ts`, `src/problems.ts`, `src/tests.ts`, `src/commands.ts`: the features above.
 - `src/studio/`: the Studio host (`panel.ts`), its page (`html.ts`), the message types (`protocol.ts`), the live stream reader (`live.ts`) and the small https JSON reader (`fetch.ts`).
 - `src/webview/studio.ts`: the Studio page script. Type-checked by `tsconfig.webview.json` and bundled by esbuild into `out/webview/studio.js` (`npm run compile`).
-- `media/studio.css`: the Studio styles. `media/icon.svg`: the activity bar icon.
+- `media/studio.css`: the Studio styles. `media/icon.svg`: the activity bar icon (the V mark, one color). `media/icon.png`: the extension icon. `media/logo.png`, `media/logo-dark.png`, `media/mark.svg`: the Studio header.
 - `src/core/scenario.ts`, `diff.ts`, `pulse.ts`, `sse.ts`: the pure logic of the Studio views.
-- `src/test/`: the unit suites (`suite/core.test.ts`, `suite/studio.test.ts`, `suite/features.test.ts`), the VS Code suite (`suite/extension.test.ts`) and the runner.
+- `src/test/`: the unit suites (`suite/core.test.ts`, `suite/studio.test.ts`, `suite/features.test.ts`, `suite/live.test.ts`), the VS Code suite (`suite/extension.test.ts`) and the runner.
