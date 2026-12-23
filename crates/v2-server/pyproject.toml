@@ -1,0 +1,16 @@
+# The `vector2-server` executable as a wheel of its own, one per platform.
+# `pip install "vector2api[native]"` installs it next to Python, where `vector run` finds it.
+# Build: cd crates/v2-server && maturin build --release
+[build-system]
+requires = ["maturin==1.16.0"]
+build-backend = "maturin"
+
+[project]
+name = "vector2-server"
+# Always the version of vector2api (tests/test_run_host.py checks it).
+version = "0.1.0"
+description = "Vector2API: the Rust server for apps that need no Python (vector build --native)"
+requires-python = "==3.15.*"
+
+[tool.maturin]
+bindings = "bin"

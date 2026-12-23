@@ -282,3 +282,17 @@ async def test_vector_run_keeps_a_mixed_app_in_python(server_binary, database, t
         if process.returncode is None:
             process.kill()
             await process.wait()
+
+
+def test_the_server_wheel_has_the_version_of_vector2api():
+    import tomllib
+
+    root = Path(__file__).resolve().parents[1]
+    ours = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    server = tomllib.loads((root / "crates" / "v2-server" / "pyproject.toml").read_text(encoding="utf-8"))
+    version = ours["project"]["version"]
+    assert server["project"]["name"] == "vector2-server" and server["project"]["version"] == version
+    assert server["tool"]["maturin"]["bindings"] == "bin"
+    assert ours["project"]["optional-dependencies"]["native"] == [f"vector2-server=={version}; sys_platform == 'linux'"]
+    # Not on PyPI yet: uv must not resolve it.
+    assert ours["tool"]["uv"]["exclude-dependencies"] == ["vector2-server"]

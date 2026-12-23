@@ -6,6 +6,9 @@ resolution-markers = [
     "platform_python_implementation == 'PyPy'",
 ]
 
+[manifest]
+excludes = ["vector2-server"]
+
 [[package]]
 name = "a2a-sdk"
 version = "0.3.26"
@@ -1748,8 +1751,9 @@ requires-dist = [
     { name = "tzdata", marker = "sys_platform == 'win32'", specifier = ">=2026.6" },
     { name = "utcp", marker = "extra == 'proof'", specifier = "==1.2.0" },
     { name = "utcp-http", marker = "extra == 'proof'", specifier = "==1.1.15" },
+    { name = "vector2-server", marker = "sys_platform == 'linux' and extra == 'native'", specifier = "==0.1.0" },
 ]
-provides-extras = ["grpc", "graphql", "otel", "mysql", "mongodb", "brokers-redis", "payments", "brokers-kafka", "brokers-rabbitmq", "brokers-nats", "mqtt", "s3", "gcs", "azure", "agents", "proof"]
+provides-extras = ["grpc", "graphql", "otel", "mysql", "mongodb", "brokers-redis", "payments", "brokers-kafka", "brokers-rabbitmq", "brokers-nats", "mqtt", "s3", "gcs", "azure", "agents", "native", "proof"]
 
 [package.metadata.requires-dev]
 dev = [
