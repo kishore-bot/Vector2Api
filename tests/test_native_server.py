@@ -407,7 +407,7 @@ async def test_http1_and_http2_answer_as_http3(server_binary, database, tls, mon
     async with native(server_binary, manifest, tls) as (_, port):
         cases = [("/tickets", "blue"), ("/tickets?limit=1", "green"), ("/tickets/everything", None),
                  ("/tickets", None), ("/tickets/ranked", "blue"), ("/tickets?limit=x", "blue"),
-                 ("/tickets/nothing", "blue")]
+                 ("/tickets/nothing", "blue"), ("/tickets/999", "blue")]
         for path, token in cases:
             http3 = await answer(tls, port, path, token)
             assert http3[0] == "HTTP/3", (path, token)
