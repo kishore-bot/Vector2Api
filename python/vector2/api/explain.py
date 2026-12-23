@@ -35,7 +35,7 @@ def explain(app: App) -> str:
         ("NATIVE EXTENSIONS", ["  Trusted ABI 1.0"] if _native_extensions(app) else []),
         ("AGENTS", _agent_lines(app)),
         ("RETRIEVAL", ["  Tenant-scoped PostgreSQL pgvector"] if _retrieval(app) else []),
-        ("EXPORTS", ["  OpenAPI 3.1, Postman 2.1 and Bruno"] if routes else []),
+        ("EXPORTS", [_exports(app._operations)] if routes else []),
         ("PROVIDED", _provider_section(graph)),
         ("START ORDER", _start_order_section(graph)),
     ):
@@ -144,6 +144,12 @@ def _version_lines(graph: Graph) -> list[str]:
             text += f"  sunset {row['sunset']}"
         lines.append(text)
     return lines
+
+
+def _exports(operations: list[Operation]) -> str:
+    if any(operation.method == "QUERY" for operation in operations):
+        return "  OpenAPI 3.2, Postman 2.1 and Bruno"
+    return "  OpenAPI 3.1, Postman 2.1 and Bruno"
 
 
 def _route_lines(operations: list[Operation]) -> list[str]:

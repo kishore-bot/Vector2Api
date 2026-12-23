@@ -132,6 +132,16 @@ async def run(port, cert):
         await waiting.closed.wait()
     print("HTTP datagrams worked while another session had a pending handler")
 
+    async with client() as query:
+        assert await query.start(port, b"/query", method=b"QUERY") == 200
+        ordered = query.stream()
+        query.send(ordered, [b'{"q": 1}'])
+        await query.read(ordered, [b'{"q": 1}'])
+        query.http.send_datagram(query.session, b"42")
+        query.transmit()
+        assert await asyncio.wait_for(query.datagrams.get(), timeout=2) == b"\x00\xc842"
+    print("a QUERY session answered on a stream and in a datagram")
+
 
 async def main():
     async with asyncio.timeout(20):

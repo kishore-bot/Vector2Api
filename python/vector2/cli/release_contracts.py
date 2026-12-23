@@ -251,7 +251,7 @@ def _validated(doc, source):
     try:
         return _contract(doc)
     except (KeyError, ValueError, RecursionError):
-        raise CliError(f"R230: Use a valid Vector OpenAPI 3.1 export for the {source} contract.") from None
+        raise CliError(f"R230: Use a valid Vector OpenAPI 3.1 or 3.2 export for the {source} contract.") from None
 
 
 def _change_area(before, after):

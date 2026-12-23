@@ -13,6 +13,7 @@ import pytest
 
 from vector2 import App, Reply, Request, cached, command, query, raw, unit
 from vector2.api.collections import bruno, postman
+from vector2.api.explain import explain
 from vector2.api.openapi import openapi
 from vector2.cli import mcp_operations, mcp_project
 from vector2.cli.call import call as vector_call
@@ -21,6 +22,8 @@ from vector2.cli.new import new_project
 from vector2.cli.release_contracts import require_compatible
 from vector2.core.graph import Graph
 from vector2.core.plan import compile_units
+from vector2.web import cors
+from vector2.web.settings import CorsSettings
 
 JSON = ("-H", "content-type: application/json")
 
@@ -245,9 +248,18 @@ def test_collections_send_query_where_the_client_has_it():
     app = App(Search)
     methods = {item["name"]: item["request"]["method"] for item in postman(app)["item"]}
     assert methods["Search.find"] == "QUERY" and methods["Search.hello"] == "GET"
-    files = bruno(app)
-    assert not any("search-find" in name for name in files)
-    assert any("search-hello" in name for name in files)
+    files = {name.split("-", 1)[1]: text for name, text in bruno(app).items() if name.endswith(".bru")}
+    assert "http {\n  method: QUERY\n  url: {{base_url}}/search/find\n  body: json" in files["search-find.bru"]
+    assert "get {\n  url: {{base_url}}/search/hello" in files["search-hello.bru"]
+
+
+def test_explain_and_cors_defaults_know_query():
+    assert "OpenAPI 3.2, Postman 2.1 and Bruno" in explain(App(Search))
+    defaults = CorsSettings(origins=["https://app.example.com"])
+    policy = cors.policy(origins=defaults.origins, methods=defaults.methods, headers=defaults.headers,
+                         expose=defaults.expose, credentials=defaults.credentials, max_age=defaults.max_age)
+    headers = cors.preflight_headers(policy, "https://app.example.com", "QUERY", "content-type")
+    assert "QUERY" in headers["Access-Control-Allow-Methods"].split(", ")
 
 
 BODY_QUERIES = """

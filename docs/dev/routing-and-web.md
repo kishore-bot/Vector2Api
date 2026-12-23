@@ -76,7 +76,7 @@ curl --http3-only -X QUERY https://localhost:8443/orders/search?sort=new \
   -H 'content-type: application/json' --data '{"words": "red shoes"}'
 ```
 
-- The body is JSON. Another content type gets 415, a missing one 400. Answers carry `Accept-Query: "application/json"`.
+- The body is JSON. Another content type gets 415, a missing one 400. A body that does not fit the type gets 400, as for a command. The handler's answers and these refusals carry `Accept-Query: "application/json"`.
 - Path and query string parameters work as for GET. GET and HEAD on a QUERY-only path get 405, with `Allow: QUERY`.
 - It stays a read: no write transaction, a GraphQL `Query` field, an MCP tool at the same level as a GET one, and `vector call` sends QUERY.
 - `@cached` keys on the body as well, so two different bodies are two entries.

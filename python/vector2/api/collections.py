@@ -22,13 +22,9 @@ def postman(app: App) -> dict:
 
 
 def bruno(app: App) -> dict[str, str]:
-    """Build a Bruno collection as a mapping from relative paths to file contents.
-
-    A QUERY operation is left out: a Bruno file has no block for that method, and
-    its `query` block means query parameters."""
+    """Build a Bruno collection as a mapping from relative paths to file contents."""
     files = {"bruno.json": json.dumps({"version": "1", "name": _NAME, "type": "collection"}, indent=2) + "\n"}
-    served = [operation for operation in _operations(app) if operation.method != "QUERY"]
-    for sequence, operation in enumerate(served, 1):
+    for sequence, operation in enumerate(_operations(app), 1):
         slug = re.sub(r"[^a-z0-9]+", "-", operation.name.lower()).strip("-")
         files[f"{sequence:04d}-{slug[:80] or 'operation'}.bru"] = _bruno_request(operation, sequence)
     return files
@@ -130,9 +126,13 @@ def _bruno_request(operation: Operation, sequence: int) -> str:
     ]
     if required_query:
         url += "?" + "&".join(required_query)
+    request = [f"url: {url}", f"body: {body}", f"auth: {auth}"]
+    if method == "query":
+        # Bruno's `query` block holds query parameters. Other methods go in its `http` block.
+        method, request = "http", ["method: QUERY", *request]
     blocks = [
         _block("meta", [f"name: {operation.name}", "type: http", f"seq: {sequence}"]),
-        _block(method, [f"url: {url}", f"body: {body}", f"auth: {auth}"]),
+        _block(method, request),
     ]
     if operation.query_params:
         blocks.append(_block("params:query", [
