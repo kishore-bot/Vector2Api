@@ -370,10 +370,13 @@ Before a supported tool runs, the client calls `vector agent hook CLIENT --pre`.
 It refuses edits that name `vector.guard.toml`, `.vector/guard`, `.mcp.json`,
 `.codex`, `.claude/settings.json`, `.claude/settings.local.json`, `.github/hooks`,
 `.github/copilot/settings.json` or `.github/copilot/settings.local.json`. It also
-refuses shell commands that explicitly name these paths, `--approve-action` or
-the `guard approve` command through `vector` or `python -m vector2.cli.main`.
-The check removes shell line continuations in visible commands. It can also
-block commands that only read the protected paths. The hook retains no input
+refuses shell commands that explicitly name these paths, `--approve-action`,
+`guard approve`, `agent apply` or `agent reject`, however Vector is started.
+The check removes quotes, shell line continuations, backslash and backtick
+escapes and `.` or `name/..` path segments in visible commands, and reads an
+argument list as one command. It does not expand variables, globs or `cd`, so
+it is a guard rail, not a boundary. It can also block commands that only read
+the protected paths. The hook retains no input
 and gives a fixed denial reason.
 
 - **Claude Code.** The hook covers built-in file edits and Bash, PowerShell

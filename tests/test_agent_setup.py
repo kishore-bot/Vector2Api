@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from test_dev import VECTOR
 
-from vector2.cli import agent_config, guard_store
+from vector2.cli import agent_config, agent_hook, guard_store
 from vector2.cli.new import new_project
 
 
@@ -171,6 +171,28 @@ def test_client_pre_tool_decisions(root, client, tool, args, blocked):
         assert decision["permissionDecision"] == "deny"
     else:
         assert result == {}
+
+
+@pytest.mark.parametrize(("tool", "args", "blocked"), [
+    ("Bash", {"command": "cat .vec\\tor/guard/state.json"}, True),
+    ("Bash", {"command": "echo {} > .mcp\\.json"}, True),
+    ("Bash", {"command": "rm .vector/./guard/state.json"}, True),
+    ("Bash", {"command": "rm .vector/tmp/../guard/state.json"}, True),
+    ("Bash", {"command": "python -I -m vector2.cli.main guard approve private-marker"}, True),
+    ("Bash", {"command": "vector gu\\ard approve private-marker"}, True),
+    ("Bash", {"command": ["vector", "guard", "approve", "private-marker"]}, True),
+    ("Bash", {"command": "script -qc 'vector agent apply 0123456789abcdef' /dev/null"}, True),
+    ("Bash", {"command": "vector agent reject 0123456789abcdef"}, True),
+    ("PowerShell", {"command": "vector gu`ard approve private-marker"}, True),
+    ("PowerShell", {"command": "Remove-Item .vector\\guard\\state.json"}, True),
+    ("apply_patch", {"command": "*** Begin Patch\n  *** Update File: .mcp.json\n+{}"}, True),
+    ("Bash", {"command": "vector agent list"}, False),
+    ("Bash", {"command": "vector check && pytest tests"}, False),
+    ("Bash", {"command": "cat C:\\work\\app.py"}, False),
+])
+def test_pre_hook_sees_through_shell_escapes(tool, args, blocked):
+    event = {"tool_name": tool, "tool_input": args}
+    assert agent_hook._denied("claude", event) is blocked
 
 
 def test_pre_hook_denies_malformed_and_oversized_input(root):
