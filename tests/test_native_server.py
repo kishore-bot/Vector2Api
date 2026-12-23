@@ -847,3 +847,28 @@ async def test_a_stop_lets_a_waiting_write_finish(server_binary, database, tls, 
             rows, _ = await db._run('SELECT "version", "rank" FROM "same_notes" WHERE "id" = $1', [key])
             assert rows == ([{"version": 1, "rank": 0}] if cut_off else [{"version": 2, "rank": 9}])
 
+
+PING_APP = """
+from vector2 import App, query, unit
+
+
+@unit
+class Pings:
+    @query(public=True)
+    async def ping(self) -> int:
+        return 1
+
+
+app = App(Pings)
+"""
+
+
+def test_the_manifest_goes_to_the_private_folder(monkeypatch, tmp_path) -> None:
+    """Also in a project with no vault and no certificate yet."""
+    (tmp_path / "vector.toml").write_text("", encoding="utf-8")
+    app_py = tmp_path / "app.py"
+    app_py.write_text(PING_APP, encoding="utf-8")
+    manifest = build(app_py, monkeypatch)
+    home = tmp_path / ".vector"
+    assert manifest.is_file() and (home / ".gitignore").read_text() == "*\n"
+    assert (home.stat().st_mode & 0o777, manifest.parent.stat().st_mode & 0o777) == (0o700, 0o700)

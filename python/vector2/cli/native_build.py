@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from vector2 import _native
+from vector2.config.private import private_folder
 from vector2.config.settings import FLAVOR_VARIABLE, FLAVORS
 from vector2.core.errors import CliError
 from vector2.core.lifecycle import ON_START, ON_STOP
@@ -102,6 +103,9 @@ def write_manifest(manifest: dict, destination: Path) -> None:
     if destination.is_symlink() or (destination.exists() and not destination.is_file()):
         raise CliError("Choose a manifest path that is a regular file.")
     try:
+        if destination.parent.name == "native" and destination.parent.parent.name == ".vector":
+            # The folder of keys and certificates: only for this user, and never seen by Git.
+            private_folder(destination.parent.parent.parent, "native")
         destination.parent.mkdir(parents=True, exist_ok=True)
         fd, name = tempfile.mkstemp(dir=destination.parent, prefix=".vector-native-")
         staged = Path(name)
