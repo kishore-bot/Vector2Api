@@ -496,3 +496,38 @@ def test_the_lock_table_is_bounded():
     now[0] = 11.0  # expired locks make room
     assert locks.take("c", 10)
 
+
+def test_downloads_never_run_as_pages_of_the_api(tls, tmp_path, monkeypatch):
+    # A tenant may upload HTML or SVG with a script. A public link must not run it on the
+    # API's origin, where the victim's session cookie lives.
+    storage = storage_with()
+    page = "<script>fetch('/me').then(r => r.text()).then(t => alert(t))</script>"
+
+    async def main(server):
+        port = server.port
+        for name in ("evil.html", "evil.svg", "cat.png"):
+            await call(tls, port, "PUT", f"/dav/{name}", "--data-binary", page, token="writer")
+        with as_caller(WRITER):
+            html = storage.signed_url(FileRef("evil.html"), expires="5m")
+            png = storage.signed_url(FileRef("cat.png"), expires="5m")
+        with as_caller(SHARER):
+            svg = storage.share_link(FileRef("evil.svg"), SHARER, expires="5m")
+        answers = [
+            await call(tls, port, "GET", html),
+            await call(tls, port, "GET", html, "-H", "Range: bytes=0-3"),
+            await call(tls, port, "GET", svg),
+            await call(tls, port, "GET", "/dav/evil.html", token="writer"),
+            await call(tls, port, "GET", "/dav/evil.svg", "-H", "Range: bytes=0-3", token="writer"),
+        ]
+        for status, headers, _ in answers:
+            assert status in (200, 206)
+            assert headers["x-content-type-options"] == ["nosniff"]
+            assert "sandbox" in headers["content-security-policy"][0]
+            assert headers["content-disposition"][0].startswith("attachment")
+        # A plain picture still shows in the browser, without scripts.
+        status, headers, _ = await call(tls, port, "GET", png)
+        assert status == 200 and "content-disposition" not in headers
+        assert headers["x-content-type-options"] == ["nosniff"]
+        assert "sandbox" in headers["content-security-policy"][0]
+
+    serve(make_app(tmp_path, monkeypatch, storage), tls, main)

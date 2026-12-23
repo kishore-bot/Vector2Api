@@ -2,6 +2,7 @@
 HTTP Range handling (RFC 9110, section 14). Transport-neutral: a route turns a
 `Reply` into a response."""
 
+import mimetypes
 import re
 from collections.abc import AsyncIterable, AsyncIterator
 from dataclasses import dataclass, field
@@ -20,6 +21,22 @@ def problem(exc: VectorError, headers: dict[str, str] | None = None) -> Reply:
     """A typed error as a reply. The message is for the client; it holds no secret."""
     text = f"{exc.code}: {exc}\n".encode()
     return Reply(exc.status, {"content-type": "text/plain; charset=utf-8", **(headers or {})}, text)
+
+
+# Types a browser shows without running code. Anything else is saved as a file.
+INLINE_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "text/plain"})
+# No script, no plugin, an origin of its own: an uploaded page cannot act as the API.
+SANDBOX = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+
+
+def download_headers(name: str) -> dict[str, str]:
+    """The type and safety headers of a stored file served under the API's origin.
+    The file was uploaded by a client, so it may hold HTML or SVG with a script."""
+    kind = mimetypes.guess_type(name)[0] or "application/octet-stream"
+    headers = {"content-type": kind, "x-content-type-options": "nosniff", "content-security-policy": SANDBOX}
+    if kind not in INLINE_TYPES and not kind.startswith(("audio/", "video/")):
+        headers["content-disposition"] = "attachment"
+    return headers
 
 
 class RangeNotSatisfiable(VectorError):

@@ -19,7 +19,6 @@ Folders are virtual: a folder exists while a file is in it. Every request needs
 a permission: `files:read` for reads, `files:write` for changes.
 """
 
-import mimetypes
 from collections.abc import AsyncIterable, AsyncIterator, Mapping
 from dataclasses import dataclass, field
 from urllib.parse import quote, unquote, urlsplit
@@ -27,7 +26,7 @@ from xml.etree import ElementTree
 from xml.sax.saxutils import escape
 
 from vector2.core.errors import Conflict, Forbidden, Invalid, NotFound, VectorError
-from vector2.files.http import RangeNotSatisfiable, Reply, parse_range, problem, slice_stream
+from vector2.files.http import RangeNotSatisfiable, Reply, download_headers, parse_range, problem, slice_stream
 from vector2.files.locks import Locks, timeout_of, token_in
 from vector2.files.quota import Quotas
 from vector2.storage import paths
@@ -300,20 +299,19 @@ async def _get(storage, key: str, request: DavRequest, *, head: bool) -> Reply:
         return Reply(405, {"allow": ALLOW, **_TEXT}, b"E_NOT_A_FILE: a folder has no bytes to download\n")
     ref = FileRef(key)
     size = await storage.size(ref)
-    kind_type = mimetypes.guess_type(key)[0] or "application/octet-stream"
     try:
         byte_range = parse_range(request.headers.get("range"), size)
     except RangeNotSatisfiable as exc:
         return problem(exc, {"content-range": f"bytes */{size}", "accept-ranges": "bytes"})
     if byte_range is None:
-        headers = {"accept-ranges": "bytes", "content-length": str(size), "content-type": kind_type}
+        headers = {"accept-ranges": "bytes", "content-length": str(size), **download_headers(key)}
         return Reply(200, headers) if head else Reply(200, headers, storage.open(ref))
     start, end = byte_range
     headers = {
         "accept-ranges": "bytes",
         "content-range": f"bytes {start}-{end}/{size}",
         "content-length": str(end - start + 1),
-        "content-type": kind_type,
+        **download_headers(key),
     }
     if head:
         return Reply(206, headers)

@@ -14,7 +14,6 @@ into memory first, because a byte range needs the size. The tus routes keep
 one route per depth (their paths are at most two segments deep).
 """
 
-import mimetypes
 from collections.abc import AsyncIterable, AsyncIterator
 from typing import Any
 from urllib.parse import parse_qs
@@ -23,7 +22,7 @@ from vector2.core.errors import VectorError
 from vector2.core.reply import ENGINE_HEADERS, Reply, Request
 from vector2.data import batch
 from vector2.core.unit import raw, unit
-from vector2.files.http import RangeNotSatisfiable, parse_range, problem
+from vector2.files.http import RangeNotSatisfiable, download_headers, parse_range, problem
 from vector2.files.http import Reply as FileReply
 from vector2.files.locks import Locks
 from vector2.files.quota import Quotas
@@ -160,7 +159,6 @@ async def _download(open_, query: str, request: Request) -> Reply:
     A missing file fails on its first chunk, before any header is sent, so it is
     answered as an error too. Without a Range header the rest streams."""
     name = parse_qs(query).get("p", [""])[0]
-    kind = mimetypes.guess_type(name)[0] or "application/octet-stream"
     try:
         source = open_()
     except VectorError as exc:
@@ -170,7 +168,7 @@ async def _download(open_, query: str, request: Request) -> Reply:
             first = await anext(source, None)
         except VectorError as exc:
             return await _answer(problem(exc))
-        headers = {"accept-ranges": "bytes", "content-type": kind}
+        headers = {"accept-ranges": "bytes", **download_headers(name)}
         return await _answer(FileReply(200, headers, _with_first(first, source)))
     try:
         data = await _bytes_of(source)
@@ -181,7 +179,7 @@ async def _download(open_, query: str, request: Request) -> Reply:
         span = parse_range(request.header("range"), size)
     except RangeNotSatisfiable as exc:
         return await _answer(problem(exc, {"content-range": f"bytes */{size}", "accept-ranges": "bytes"}))
-    headers = {"accept-ranges": "bytes", "content-type": kind}
+    headers = {"accept-ranges": "bytes", **download_headers(name)}
     if span is None:
         return await _answer(FileReply(200, headers, data))
     start, end = span
