@@ -45,6 +45,23 @@ vector call Orders.one id=... --token "$VECTOR_TOKEN"     # a route that needs a
 
 `vector dev` and `vector run` also take `--host` and `--port`, which replace `[server] host` and `port`.
 
+### Which server `vector run` starts
+
+`vector run` writes `.vector/native/app.manifest` again from the app it just loaded, so the file is never old. If no part of the app needs Python, the process turns into `vector2-server`, the Rust server, with the same host, port, certificate and key. It prints one line to stderr that says so. Then stdout says `ready PORT`, not `listening on ...`.
+
+In every other case the Python host serves, as before, and the line names the reasons. The Python host serves when:
+
+- a route has a Python handler, or a part of the app runs Python (jobs, start and stop hooks, and the protocols that `vector build --native` lists);
+- `[server] workers` is more than 1 (the release flavor of `vector new` sets 2);
+- `[pulse]` is on, or `[database] replicas` are set;
+- a provider function of the app opens at start (`App(provide=[...])`);
+- `vector build --native` would refuse the app (another database than PostgreSQL, for example);
+- the computer is not Linux, or `vector2-server` is not installed, or it cannot start.
+
+`vector2-server` is found next to Python (the venv), then on `PATH`, then in `VECTOR2_SERVER_BIN`. Install it with `pip install "vector2api[native]"` (Linux wheels only). Its version must be the version of `vector2api`.
+
+To always use the Python host, set `native = false` in `[server]`. `vector dev` never switches.
+
 ## ✅ Check and explain
 
 | Command | What it does |

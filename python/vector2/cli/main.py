@@ -366,6 +366,13 @@ def _run(args: argparse.Namespace) -> int:
         )
     host = args.host or server.host
     port = server.port if args.port is None else args.port
+    from vector2.runtime.supervisor import SEAT
+
+    # A worker of a supervisor runs this again: the first process has chosen.
+    if SEAT not in os.environ:
+        from vector2.cli.host import hand_over
+
+        hand_over(app, args.target, host, port, cert, key)  # does not return for vector2-server
     app.run(host, port, cert=cert, key=key, workers=server.workers)
     return 0
 

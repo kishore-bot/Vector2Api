@@ -95,6 +95,9 @@ class ServerSettings:
     grpc: bool = False
     graphql: bool = False
     graphql_introspection: bool = False
+    # `vector run` hands an app that needs no Python to vector2-server, on Linux.
+    # false: always the Python host.
+    native: bool = True
 
     def __post_init__(self):
         if self.grpc and not self.http_tcp:
