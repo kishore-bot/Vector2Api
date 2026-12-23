@@ -1,12 +1,13 @@
-"""Sandbox runner: output, timeout, output cap, empty environment, memory limit and the Windows fail-closed rule.
+"""Sandbox runner: output, timeout, output cap, empty environment, memory limit, isolation and fail-closed rules.
 
-POSIX-only limit checks are skipped on Windows. The Windows rule (no rlimits, so fail closed
-unless allow_weak) is checked on every platform. No network or filesystem isolation is tested
-here, because the runner does not provide it.
+POSIX-only limit checks are skipped on Windows. The fail-closed rules (no isolation, so refuse
+unless allow_weak) are checked on every platform. The isolation checks run where Linux lets an
+unprivileged process create namespaces, and are skipped elsewhere.
 """
 
 import asyncio
 import os
+import socket
 import sys
 
 import pytest
@@ -88,3 +89,59 @@ def test_interpreter_is_isolated_mode():
     assert sys.executable
     outcome = run("import sys\nprint(sys.flags.isolated, sys.flags.no_site)")
     assert outcome.stdout.split() == [b"1", b"1"]
+
+
+def strict(code, **options):
+    """Run without allow_weak: isolated, or refused."""
+    try:
+        return asyncio.run(sandbox.run_python(code, **options))
+    except Unavailable:
+        pytest.skip("this host does not allow the sandbox namespaces")
+
+
+def test_without_isolation_a_run_is_refused_unless_weak_is_allowed(monkeypatch):
+    monkeypatch.setattr(sandbox, "_ISOLATION", False)
+    with pytest.raises(Unavailable, match="isolat"):
+        asyncio.run(sandbox.run_python("print(1)"))
+    weak = run("print(1)")
+    assert weak.ok and not weak.isolated and "no network isolation" in weak.limits
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="namespaces exist on Linux only")
+def test_isolated_code_reaches_no_network_no_host_files_and_no_host_processes(tmp_path):
+    private = tmp_path / "private.txt"
+    private.write_text("host secret")
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        port = listener.getsockname()[1]
+        code = f"""
+import os, socket
+def tried(action):
+    try:
+        action()
+        return "reached"
+    except OSError:
+        return "blocked"
+def connect():
+    with socket.create_connection(("127.0.0.1", {port}), timeout=2):
+        pass
+def read():
+    open({str(private)!r}).read()
+def write():
+    open("/usr/vector2-sandbox-escape", "w").close()
+print(tried(connect), tried(read), tried(write), tried(lambda: os.kill({os.getpid()}, 0)), os.getuid() != 0)
+"""
+        outcome = strict(code)
+    assert outcome.isolated, outcome
+    assert outcome.stdout.split() == [b"blocked", b"blocked", b"blocked", b"blocked", b"True"], outcome
+    assert not os.path.exists("/usr/vector2-sandbox-escape")
+    assert "no network" in outcome.limits
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="namespaces exist on Linux only")
+def test_isolated_scratch_space_is_capped_and_private():
+    outcome = strict("open('big', 'wb').write(b'x' * (8 << 20))\nprint('ok')")
+    assert outcome.ok and outcome.isolated
+    full = strict("for i in range(8):\n    open(f'f{i}', 'wb').write(b'x' * (15 << 20))")
+    assert not full.ok and b"No space left" in full.stderr, full
+    outcome = strict("import os\nprint(os.path.exists('/proc/self'), os.path.exists('/etc/passwd'))")
+    assert outcome.stdout.split() == [b"False", b"False"], outcome

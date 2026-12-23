@@ -8,19 +8,25 @@ What this gives, on POSIX:
 - a wall-clock timeout that kills the whole process group;
 - rlimits for CPU seconds, address space, open files and the largest file the child may write.
 
-What this does NOT give (say so when relying on it):
-- no network isolation: the child can open any socket the OS user can;
-- no filesystem confinement: the child can read and write any path the OS user can reach;
-- no namespaces, containers, seccomp or syscall filters;
-- no process-count limit (RLIMIT_NPROC is per user and would break the host);
-- on Windows there are no rlimits, so a run fails closed unless the caller passes `allow_weak=True`,
-  which keeps only the timeout, output cap, empty environment and temporary folder.
+On Linux the run is also isolated, with new user, mount, network, PID, IPC and UTS namespaces:
+- no network: only a loopback device that is down;
+- a private root: the system and Python folders read-only, the working folder on a 64 MiB tmpfs,
+  no /proc, /home, /etc or other host files;
+- no host processes: the code is PID 1 of its own namespace;
+- no capabilities: the code runs as an unprivileged user of its namespace with no_new_privs.
 
-For untrusted code that must not reach the network or the disk, run this module inside a
-container or VM. Treat this as a limit layer, not as the isolation boundary.
+When Linux refuses the namespaces (some containers and distributions turn off unprivileged
+user namespaces), or on other systems, a run fails closed with `Unavailable` unless the caller
+passes `allow_weak=True`. A weak run keeps only the limits above: it has no network isolation
+and no filesystem confinement. `Outcome.isolated` and `Outcome.limits` say which one ran.
+
+Not covered: no seccomp syscall filter and no process-count limit (RLIMIT_NPROC is per user
+and would break the host). The kernel stays shared, so treat this as a strong limit layer and
+add a VM for hostile code that may hold kernel exploits.
 """
 
 import asyncio
+import json
 import os
 import signal
 import sys
@@ -35,6 +41,94 @@ MAX_TIMEOUT = 30.0
 MAX_MEMORY_MB = 1024
 MAX_OUTPUT = 1024 * 1024
 _POSIX = os.name == "posix"
+_ISOLATION = sys.platform == "linux"
+_SCRATCH_MB = 64
+# Folders the interpreter needs, shown read-only inside the private root.
+_SYSTEM = ("/usr", "/lib", "/lib64", "/lib32", "/bin", "/sbin")
+_FILES = ("/etc/ld.so.cache", "/dev/null", "/dev/zero", "/dev/random", "/dev/urandom")
+
+# Runs as a trusted program in its own interpreter, before the untrusted code. It sets up the
+# namespaces, forks PID 1 of the new PID namespace, and that child execs the untrusted code.
+_LAUNCHER = r"""
+import ctypes, json, os, signal, sys
+
+plan, code = json.loads(sys.argv[1]), sys.argv[2]
+status = plan["status"]
+os.set_inheritable(status, False)
+libc = ctypes.CDLL(None, use_errno=True)
+libc.mount.argtypes = (ctypes.c_char_p,) * 4 + (ctypes.c_void_p,)
+RDONLY, NOSUID, NODEV, NOEXEC, REMOUNT, BIND, REC, PRIVATE = 1, 2, 4, 8, 32, 4096, 16384, 1 << 18
+KEEP = NOSUID | NODEV | NOEXEC | 2048  # and nodiratime
+NOATIME, RELATIME, STRICTATIME = 1024, 1 << 21, 1 << 24
+
+def mount(source, target, kind, flags, data=None):
+    args = [None if v is None else os.fsencode(v) for v in (source, target, kind, data)]
+    if libc.mount(args[0], args[1], args[2], flags, args[3]) != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), target)
+
+def unescape(text):
+    return text.encode().decode("unicode_escape").encode("latin-1").decode()
+
+def read_only(target):
+    # Each mount below the bind keeps its flags and becomes read-only; a failure stops the run.
+    with open("/proc/self/mountinfo") as table:
+        points = [unescape(line.split()[4]) for line in table]
+    for point in points:
+        if point == target or point.startswith(target.rstrip("/") + "/"):
+            flags = os.statvfs(point).f_flag
+            atime = NOATIME if flags & 1024 else RELATIME if flags & 4096 else STRICTATIME
+            mount(None, point, None, REMOUNT | BIND | RDONLY | (flags & KEEP) | atime)
+
+def write(path, text):
+    with open(path, "w") as stream:
+        stream.write(text)
+
+uid, gid = os.geteuid(), os.getegid()
+os.unshare(os.CLONE_NEWUSER | os.CLONE_NEWNS | os.CLONE_NEWNET | os.CLONE_NEWPID
+           | os.CLONE_NEWIPC | os.CLONE_NEWUTS)
+write("/proc/self/setgroups", "deny")
+write("/proc/self/uid_map", f"1000 {uid} 1")  # never 0 inside, so exec drops every capability
+write("/proc/self/gid_map", f"1000 {gid} 1")
+mount(None, "/", None, REC | PRIVATE)
+scratch = plan["scratch"]
+mount("tmpfs", scratch, "tmpfs", NOSUID | NODEV, f"size={plan['size']}m,mode=0755")
+root = scratch + "/root"
+os.mkdir(root, 0o755)
+for path, target in plan["links"]:
+    os.makedirs(os.path.dirname(root + path), exist_ok=True)
+    os.symlink(target, root + path)
+for path in plan["folders"]:
+    os.makedirs(root + path, exist_ok=True)
+    mount(path, root + path, None, BIND | REC)
+    read_only(root + path)
+for path in plan["files"]:
+    os.makedirs(os.path.dirname(root + path), exist_ok=True)
+    open(root + path, "x").close()
+    mount(path, root + path, None, BIND)
+    if not path.startswith("/dev/"):
+        read_only(root + path)
+os.makedirs(root + scratch, mode=0o700)
+
+child = os.fork()
+if child == 0:
+    try:
+        os.chroot(root)
+        os.chdir(scratch)
+        if libc.prctl(38, 1, 0, 0, 0) != 0:  # PR_SET_NO_NEW_PRIVS
+            raise OSError(ctypes.get_errno(), "no_new_privs")
+        os.write(status, b"1")
+        os.execve(plan["python"], [plan["python"], "-I", "-S", "-B", "-c", code], plan["env"])
+    finally:
+        os._exit(127)
+os.close(status)
+_, wait_status = os.waitpid(child, 0)
+if os.WIFSIGNALED(wait_status):
+    number = os.WTERMSIG(wait_status)
+    signal.signal(number, signal.SIG_DFL)
+    os.kill(os.getpid(), number)
+os._exit(os.waitstatus_to_exitcode(wait_status))
+"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,10 +141,41 @@ class Outcome:
     timed_out: bool
     truncated: bool
     limits: str
+    isolated: bool = False
 
     @property
     def ok(self) -> bool:
         return self.returncode == 0 and not self.timed_out and not self.truncated
+
+
+def _plan(scratch: str, status: int, env: dict) -> str:
+    """What the launcher shows inside the private root: the system and this interpreter, read-only."""
+    python = os.path.realpath(sys.executable)
+    folders, links = [], []
+    for path in _SYSTEM:
+        if os.path.islink(path):
+            links.append((path, os.readlink(path)))
+        elif os.path.isdir(path):
+            folders.append(path)
+    for path in (os.path.realpath(sys.base_prefix), os.path.dirname(python)):
+        covered = any(path == folder or path.startswith(folder + "/") for folder in folders)
+        if not covered and os.path.isdir(path):
+            folders.append(path)
+    files = [path for path in _FILES if os.path.exists(path)]
+    return json.dumps({"scratch": scratch, "size": _SCRATCH_MB, "status": status, "python": python,
+                       "env": env, "folders": folders, "links": links, "files": files})
+
+
+async def _started(read_end: int) -> bool:
+    """True once the launcher's child is isolated and about to exec the code."""
+    loop = asyncio.get_running_loop()
+    reader = asyncio.StreamReader()
+    transport, _ = await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader),
+                                                os.fdopen(read_end, "rb", buffering=0))
+    try:
+        return await reader.read(1) == b"1"
+    finally:
+        transport.close()
 
 
 def _preexec(memory_mb: int, cpu_seconds: int):
@@ -101,8 +226,10 @@ async def run_python(code: str, *, timeout: float = 5.0, memory_mb: int = 256, c
         raise Invalid("Set the sandbox CPU limit from 1 to 30 seconds.")
     if type(output_bytes) is not int or not 1 <= output_bytes <= MAX_OUTPUT:
         raise Invalid("Cap sandbox output from 1 byte to 1 MiB.")
-    if not _POSIX and not allow_weak:
-        raise Unavailable("This platform has no rlimits. Run in WSL or Linux, or pass allow_weak=True.")
+    isolate = _ISOLATION and _POSIX
+    if not isolate and not allow_weak:
+        raise Unavailable("This system cannot isolate the sandbox. Run on Linux, or pass allow_weak=True "
+                          "for limits without network or filesystem isolation.")
 
     env = {"PYTHONIOENCODING": "utf-8"}
     if os.name == "nt" and "SYSTEMROOT" in os.environ:
@@ -110,14 +237,44 @@ async def run_python(code: str, *, timeout: float = 5.0, memory_mb: int = 256, c
     limits = "timeout, output cap, empty environment" if not _POSIX else (
         f"timeout, output cap, empty environment, {memory_mb} MiB memory, {cpu_seconds}s CPU, "
         "64 open files, 16 MiB files")
+    weak = ", no network isolation, no filesystem confinement"
 
     with tempfile.TemporaryDirectory(prefix="vector2-sandbox-") as scratch:
         kwargs = {"preexec_fn": _preexec(memory_mb, cpu_seconds)} if _POSIX else {}
-        process = await asyncio.create_subprocess_exec(
-            sys.executable, "-I", "-S", "-B", "-c", code,
-            cwd=scratch, env=env, stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, **kwargs,
-        )
+        isolated = False
+        if isolate:
+            read_end, write_end = os.pipe()
+            try:
+                process = await asyncio.create_subprocess_exec(
+                    sys.executable, "-I", "-S", "-B", "-c", _LAUNCHER, _plan(scratch, write_end, env), code,
+                    cwd=scratch, env=env, stdin=asyncio.subprocess.DEVNULL, pass_fds=(write_end,),
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, **kwargs,
+                )
+            except BaseException:
+                os.close(read_end)
+                raise
+            finally:
+                os.close(write_end)
+            try:
+                async with asyncio.timeout(MAX_TIMEOUT):
+                    isolated = await _started(read_end)
+            except TimeoutError:
+                pass
+            if not isolated:
+                _kill(process)
+                await process.communicate()
+                if not allow_weak:
+                    raise Unavailable("Linux refused the sandbox namespaces (unprivileged user namespaces "
+                                      "may be off). Pass allow_weak=True for limits without isolation.")
+        if not isolated:
+            limits += weak
+            process = await asyncio.create_subprocess_exec(
+                sys.executable, "-I", "-S", "-B", "-c", code,
+                cwd=scratch, env=env, stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, **kwargs,
+            )
+        else:
+            limits += f", no network, private read-only root, {_SCRATCH_MB} MiB scratch, own process IDs"
         timed_out = truncated = False
         try:
             async with asyncio.timeout(timeout):
@@ -141,4 +298,4 @@ async def run_python(code: str, *, timeout: float = 5.0, memory_mb: int = 256, c
                 task.cancel()
             out, err = b"", b""
             await process.communicate()
-        return Outcome(process.returncode, out, err, timed_out, truncated, limits)
+        return Outcome(process.returncode, out, err, timed_out, truncated, limits, isolated)
