@@ -1,6 +1,8 @@
 """Accounts in PostgreSQL: login, lockout, single-use reset links, sign-out on password change,
 and namespaces kept apart by row-level security for a role that is not the owner."""
 
+import asyncio
+
 import pytest
 
 from vector2.accounts.pg import PgAccounts, install_accounts
@@ -124,3 +126,43 @@ async def test_row_level_security_hides_other_namespaces_from_a_plain_role(datab
             await _accounts(db, clock, "shop")._bind()
             rows, _ = await db._run("SELECT username FROM vector2_auth.accounts", [])
     assert rows == [{"username": NAME}]
+
+
+async def test_a_new_password_ends_every_older_reset_link(database):
+    clock = Clock()
+    async with _db(database) as db:
+        await install_accounts(db)
+        accounts = _accounts(db, clock)
+        await accounts.register(NAME, GOOD)
+        first = await accounts.request_reset(NAME)
+        second = await accounts.request_reset(NAME)
+        await accounts.reset_password(second, NEW)
+        with pytest.raises(Forbidden):
+            await accounts.reset_password(first, "an attacker's passphrase")
+        late = await accounts.request_reset(NAME)
+        await accounts.change_password(NAME, NEW, GOOD)
+        with pytest.raises(Forbidden):
+            await accounts.reset_password(late, "an attacker's passphrase")
+        assert await accounts.session_user(await accounts.login(NAME, GOOD)) == NAME
+
+
+async def test_parallel_wrong_logins_are_all_counted(database):
+    # Each failure is one more strike, even when many arrive at the same time.
+    clock = Clock()
+    async with _db(database) as db:
+        await install_accounts(db)
+        accounts = _accounts(db, clock)
+        await accounts.register(NAME, GOOD)
+
+        async def wrong():
+            with pytest.raises(Forbidden):
+                await accounts.login(NAME, "wrong")
+
+        await asyncio.gather(*(wrong() for _ in range(6)))
+        async with db.transaction():
+            await accounts._bind()
+            rows, _ = await db._run("SELECT strikes FROM vector2_auth.strikes", [])
+        # The limit is 3. Attempts that start after the lock add no strike.
+        assert len(rows) == 1 and rows[0]["strikes"] >= 3
+        with pytest.raises(Forbidden):
+            await accounts.login(NAME, GOOD)

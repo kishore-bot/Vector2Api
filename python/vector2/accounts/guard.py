@@ -78,6 +78,11 @@ class ResetTokens:
         self._pending[self._key(token)] = (name, self._clock() + self._lifetime)
         return token
 
+    def forget(self, name: str) -> None:
+        """Ends every pending token of this account, after its password changed."""
+        for key in [key for key, (owner, _) in self._pending.items() if owner == name]:
+            del self._pending[key]
+
     def redeem(self, token: object) -> str | None:
         """The account name for a valid token, which is then used up. None when it
         is unknown, expired or used already."""

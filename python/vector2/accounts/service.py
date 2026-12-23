@@ -151,6 +151,8 @@ class Accounts:
     def _set_password(self, account: Account, new: str) -> None:
         self._store.put(Account(account.username, passwords.hash_password(new),
                                 epoch=account.epoch + 1, created=account.created))
+        # A link sent before the change must not set the password again.
+        self._resets.forget(account.username)
 
     def logout(self) -> str:
         """The header value that clears the session cookie."""
