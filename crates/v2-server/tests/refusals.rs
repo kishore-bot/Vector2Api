@@ -56,10 +56,23 @@ fn refuses_python_routes_without_allow_partial() {
         "{error}"
     );
     assert!(error.contains("--allow-partial"), "{error}");
-    // Allowed, it goes on to the next thing it needs.
-    let (ok, error) = start(&path, &["--allow-partial"]);
+    // Allowed, it goes on to the next thing it needs. Dev with no
+    // certificate at all would make one and serve, so give half a pair.
+    let (ok, error) = start(&path, &["--allow-partial", "--cert", "cert.pem"]);
     assert!(!ok);
     assert!(error.contains("give --cert and --key"), "{error}");
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn other_flavors_need_a_certificate() {
+    let path = manifest("no-cert", "", "release", "null");
+    let (ok, error) = start(&path, &[]);
+    assert!(!ok);
+    assert!(
+        error.contains("release needs a certificate. Set cert and key in [flavors.release.server]"),
+        "{error}"
+    );
     let _ = std::fs::remove_file(path);
 }
 
