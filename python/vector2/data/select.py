@@ -6,7 +6,8 @@ A query with `.page()` in a unit is a route that the engine answers alone:
 
     recent = query(Order).where(Order.tenant == Caller.tenant).newest().page(20)
 
-So is one with `.get()`, for one row by its key (see `vector2.data.row`).
+So is one with `.get()`, `.create(...)`, `.update(...)` or `.delete()`, for one
+row by its key (see `vector2.data.row`).
 """
 
 import dataclasses
@@ -319,6 +320,23 @@ class Select[M: "Model"]:
         Python when it stands in a unit: `one = query(Order).get()` serves
         `GET /orders/{id}` with the row, or 404. Its `.where(...)` must fit too."""
         return self._row("get", ())
+
+    def create(self, *columns: Column) -> "Select[M]":
+        """A route that stores a new row, without Python: `POST /orders` with
+        a JSON body of these fields, `query(Order).create(Order.name)`. The
+        others get their default. Answers with the row as it is stored."""
+        return self._row("create", columns)
+
+    def update(self, *columns: Column) -> "Select[M]":
+        """A route that changes these fields of one row, without Python:
+        `PATCH /orders/{id}`. A field that the body leaves out stays as it is.
+        A model with `version()` needs the version that the client read."""
+        return self._row("update", columns)
+
+    def delete(self) -> "Select[M]":
+        """A route that deletes one row, without Python: `DELETE /orders/{id}`.
+        A soft-delete model keeps the row and marks it."""
+        return self._row("delete", ())
 
     def _row(self, action: str, columns: tuple[Column, ...]) -> "Select[M]":
         if self.action is not None or self.size is not None:

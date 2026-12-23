@@ -136,6 +136,47 @@ class OrderRepo(Repo[Order]):
 
 Put it in `features/orders/repo.py` and inject it by type. `python/vector2/data/repo.py` has the code.
 
+## ⚡ Routes without Python
+
+A query that stands in a unit can be a route that the engine answers in Rust, with no Python. The Python-hosted server and `vector2-server` (`vector build --native`) run the same Rust code.
+
+```python
+from vector2 import query, unit
+
+
+@unit
+class Orders:                                                          # served at /orders
+    recent = query(Order, allow="orders:read").newest().page(20)       # GET    /orders/recent
+    one = query(Order, allow="orders:read").get()                      # GET    /orders/{id}
+    create = query(Order, allow="orders:write").create(Order.number, Order.customer)  # POST /orders
+    change = query(Order, allow="orders:write").update(Order.status)   # PATCH  /orders/{id}
+    remove = query(Order, allow="orders:write").delete()               # DELETE /orders/{id}
+```
+
+| Declaration | Request | Answer |
+| --- | --- | --- |
+| `.page(n)` | `GET`, `?limit=`, `?cursor=` | `{"rows": [...], "next_cursor": ...}` |
+| `.get()` | `GET /{key}` | The row, or 404. |
+| `.create(fields...)` | `POST /`, JSON body with these fields | The new row. Other fields get their default. |
+| `.update(fields...)` | `PATCH /{key}`, JSON body with some of these fields | The row as it is now. A field you leave out stays. `null` sets `None`. |
+| `.delete()` | `DELETE /{key}` | `null`. A soft-delete model only marks the row. |
+
+The rules are the same as in a `@command` with `db.add`, `db.update` and `db.delete`:
+
+- The tenant comes from the caller. A tenant in the body is refused. A row of another tenant, or a deleted one, is 404.
+- With `version()`, the client sends the version it read: in the body for `update`, and as `?version=` for `delete`. If somebody changed the row since, the answer is 409.
+- A value that is taken already is 409. A reference to a row that is not there is 400, or 404 for a row of a tenant model. A row that another row still needs cannot be deleted: 409.
+- Each write is one transaction. After a deadlock it runs again, up to three times.
+- `.where(...)` works on `get`, `update` and `delete`: a row must fit it too. `.only(...)` picks the fields of the answer. `query(Order, path="/x/{id}")` picks another path.
+
+Startup refuses what Rust cannot do, so nothing is left out in silence:
+
+- fields stored as JSON, defaults made by a `default_factory`, the tenant, the key (except a `str` key on `create`), `version()`, `now()` and `Deleted` as fields a client sends;
+- middleware (such as `audit.audited`), `[cors]`, `[session]` and dated versions;
+- writes in an app with `@cached` methods, whose results a write in Rust would not clear.
+
+Use a `@command` when a write must do more, such as send mail, take a payment, write an audit entry or publish an event.
+
 ## 🗑️ Soft delete
 
 Add `deleted_at: Deleted = None`. Then:

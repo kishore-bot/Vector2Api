@@ -100,6 +100,25 @@ class OrderRepo(Repo[Order]):
         return await self.find(customer=customer, status="open").newest().all()
 ```
 
+### Routes without Python
+
+Simple reads and writes of one table can run in Rust alone. Declare them in the unit, with no method:
+
+```python
+@unit
+class Orders:                                                        # served at /orders
+    recent = query(Order, allow="orders:read").newest().page(20)     # GET    /orders/recent
+    one = query(Order, allow="orders:read").get()                    # GET    /orders/{id}
+    create = query(Order, allow="orders:write").create(Order.customer, Order.status)  # POST /orders
+    change = query(Order, allow="orders:write").update(Order.status) # PATCH  /orders/{id}
+    remove = query(Order, allow="orders:write").delete()             # DELETE /orders/{id}
+```
+
+- `create` and `update` name the fields a client may send. Never list the tenant, the key, `version()`, `now()` or `Deleted`.
+- The tenant comes from the caller. A row of another tenant is 404.
+- With `version()` the client sends the version it read: in the body for `update`, as `?version=` for `delete`. An old one is 409.
+- Startup refuses what Rust cannot do: JSON fields, `default_factory`, middleware, `[cors]`, `[session]`, and writes in an app with `@cached` methods. Write a `@command` for those, and for anything that sends mail, pays, records an audit entry or publishes an event.
+
 ### Typed settings
 
 ```toml

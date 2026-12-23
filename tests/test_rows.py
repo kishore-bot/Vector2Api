@@ -20,7 +20,7 @@ TOKENS = {
 }
 
 
-class Note(Model, tenant=True):
+class Note(Model, tenant=True, table="r_notes"):
     id: int = key()
     tenant_id: str
     title: Annotated[str, MaxLen(40)]
@@ -28,7 +28,7 @@ class Note(Model, tenant=True):
     deleted_at: Deleted = None
 
 
-class Sheet(Model):
+class Sheet(Model, table="r_sheets"):
     """Scoped by hand, with a condition on Caller.tenant."""
 
     id: int = key()
@@ -56,7 +56,7 @@ async def fill(database) -> None:
             for i in range(3):
                 for tenant in ("blue", "green"):
                     await db.add(Note(tenant_id=tenant, title=f"{tenant} {i}", state="done" if i == 2 else "open"))
-            await db._run('UPDATE "notes" SET "deleted_at" = now() WHERE "id" = 3', [])
+            await db._run('UPDATE "r_notes" SET "deleted_at" = now() WHERE "id" = 3', [])
         await db.add(Sheet(tenant="blue", name="a"))
         await db.add(Sheet(tenant="green", name="b"))
 
@@ -98,7 +98,7 @@ async def test_one_row_as_python_gives_it(database, tls) -> None:
 def test_the_statement() -> None:
     plan = plan_row(query(Note).where(Note.state == "open").get(), "here", False)
     assert plan.statement == (
-        'SELECT "id", "tenant_id", "title", "state", "deleted_at" FROM "notes" '
+        'SELECT "id", "tenant_id", "title", "state", "deleted_at" FROM "r_notes" '
         'WHERE "id" = $1 AND "state" = $2 AND "tenant_id" = $3 AND "deleted_at" IS NULL'
     )
     assert plan.params == [("key",), ("fixed", "open"), ("tenant",)]

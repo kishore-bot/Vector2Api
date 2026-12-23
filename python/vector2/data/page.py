@@ -171,7 +171,8 @@ def _compares(conditions: tuple[Condition, ...]) -> Iterator[Compare]:
 
 def pages_of(cls: type) -> list[tuple[str, Select[Any]]]:
     """Queries that stand in the class. Each needs `.page()`, else nothing
-    would limit its rows, or `.get()` for one row (`vector2.data.row`). A name
+    would limit its rows, or `.get()`, `.create()`, `.update()` or `.delete()`
+    for one row (`vector2.data.row`). A name
     that starts with `_` is only for the code."""
     pages = []
     for name in dir(cls):

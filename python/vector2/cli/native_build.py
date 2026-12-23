@@ -1,7 +1,7 @@
 """`vector build --native`: the manifest that `vector2-server` serves without Python.
 
 The engine already answers pages (`query(...).page(n)` in a unit) and rows by
-their key (`query(...).get()`) in Rust. In
+their key (`query(...).get()`, `.create()`, `.update()`, `.delete()`) in Rust. In
 the Python-hosted server the interpreter is still loaded for them. This
 command writes what the Rust server needs to answer them alone: the listen
 and TLS settings, limits, auth, the database (the name of its password in the
@@ -211,6 +211,18 @@ def _route(operation: Any) -> dict:
             "shown": [{"name": field.name, "shape": shape_json(field.shape)} for field in row.shown],
             "missing": row.missing,
             "tenant": row.tenant,
+            "body": shape_json(row.body) if row.body is not None else None,
+            "query": [{"name": f.name, "shape": shape_json(f.shape), "optional": False} for f in row.query],
+            "defaults": [_fixed(value) for value in row.defaults],
+            "version_at": row.version_at,
+            "exists": row.exists,
+            "exists_params": [_source(source) for source in row.exists_params],
+            "refs": [list(ref) for ref in row.refs],
+            "rules": [list(rule) for rule in row.rules],
+            "taken": row.taken,
+            "stale": row.stale,
+            "in_use": row.in_use,
+            "timeout": float(row.timeout),
         }
         return route
     plan = operation.page

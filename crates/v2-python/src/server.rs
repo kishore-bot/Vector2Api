@@ -644,6 +644,7 @@ impl Server {
                 Message::Room(id) => this.has_room(slf.py(), id),
                 Message::Stopped(cut_off) => this.stopped(slf.py(), cut_off),
                 Message::Failed(handler, reason) => this.failed(slf.py(), handler, reason),
+                Message::Changed(handler) => this.changed(slf.py(), handler),
             };
             // Finish the batch first: every message here is one request.
             result = result.and(outcome);
@@ -1144,6 +1145,16 @@ impl Server {
     }
 
     /// Something in the engine went wrong, and the client got a 500 or 503.
+    /// A row route wrote its table. Its `call` clears the cache of the
+    /// table; a failure there goes to the log, as one of a handler.
+    fn changed(&self, py: Python<'_>, handler: usize) -> PyResult<()> {
+        let handler = &self.handlers[handler];
+        match handler.call.call0(py) {
+            Ok(_) => Ok(()),
+            Err(error) => self.report(py, handler, error),
+        }
+    }
+
     fn failed(&self, py: Python<'_>, handler: usize, reason: String) -> PyResult<()> {
         let error = PyRuntimeError::new_err(reason);
         self.on_error.call1(

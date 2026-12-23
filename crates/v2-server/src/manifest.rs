@@ -163,11 +163,30 @@ pub struct RowSpec {
     /// The key in the path.
     pub key: ShownSpec,
     pub statement: String,
-    /// Where each `$n` comes from: `["key"]`, `["tenant"]` or `["fixed", value]`.
+    /// Where each `$n` comes from: `["key"]`, `["tenant"]`, `["fixed", value]`,
+    /// `["field", i]`, `["sent", i]`, `["query", i]` or `["uuid"]`.
     pub params: Vec<Json>,
     pub shown: Vec<ShownSpec>,
     pub missing: String,
     pub tenant: bool,
+    /// The JSON body of a create or an update.
+    pub body: Option<Json>,
+    /// The version of a delete, `?version=`.
+    pub query: Vec<ParamSpec>,
+    /// For each body field, the tagged value when the client leaves it out.
+    pub defaults: Vec<Json>,
+    pub version_at: Option<usize>,
+    pub exists: Option<String>,
+    pub exists_params: Vec<Json>,
+    /// (body field, statement, message of the 404).
+    pub refs: Vec<(usize, String, String)>,
+    /// (constraint, status, message), see `vector2.data.db.explanations`.
+    pub rules: Vec<(String, u16, String)>,
+    pub taken: String,
+    pub stale: String,
+    pub in_use: String,
+    /// Seconds of the transaction.
+    pub timeout: f64,
 }
 
 /// `vector2.data.page.PagePlan` and the query parameters of its route.

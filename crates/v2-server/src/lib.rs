@@ -145,22 +145,43 @@ pub fn app(
             (Some(_), Some(_)) => return Err(format!("{} is a page and a row", spec.name)),
             (None, Some(row)) => {
                 let (pool, runtime) = found()?;
-                let built = row::build(row).map_err(|e| format!("{}: {e}", spec.name))?;
-                let key = shape::shape(&row.key.shape)
-                    .map(|ty| Param::new(&row.key.name, ty))
-                    .map_err(|e| format!("{}: {e}", spec.name))?;
+                let fail = |e: String| format!("{}: {e}", spec.name);
+                let built = row::build(row).map_err(fail)?;
+                let path = if built.kind() == v2_db::row::Kind::Create {
+                    vec![]
+                } else {
+                    vec![Param::new(
+                        &row.key.name,
+                        shape::shape(&row.key.shape).map_err(fail)?,
+                    )]
+                };
+                let query = row
+                    .query
+                    .iter()
+                    .map(|param| Ok(Param::new(&param.name, shape::shape(&param.shape)?)))
+                    .collect::<Result<Vec<_>, String>>()
+                    .map_err(fail)?;
+                let body = row
+                    .body
+                    .as_ref()
+                    .map(shape::shape)
+                    .transpose()
+                    .map_err(fail)?;
                 let name: Arc<str> = spec.name.as_str().into();
                 let failed: Failed = Arc::new(move |error| eprintln!("{name} failed: {error}"));
+                // This server has no cache of tables to clear after a write.
                 let run = v2_db::row::operation(
                     built,
                     pool.clone(),
                     runtime.clone(),
                     names.clone(),
                     failed,
+                    None,
                 );
                 Route::new(method, &spec.path, run)
-                    .path_params(vec![key])
-                    .json_body(None)
+                    .path_params(path)
+                    .query(QuerySchema::new(query))
+                    .json_body(body)
             }
             (Some(page), None) => {
                 let (pool, runtime) = found()?;
@@ -366,7 +387,9 @@ mod tests {
         "row":{"kind":"get","key":{"name":"id","shape":{"kind":"int","min":1,"max":99,"nullable":false}},
             "statement":"SELECT \"id\" FROM \"orders\" WHERE \"id\" = $1 AND \"tenant\" = $2",
             "params":[["key"],["tenant"]],"shown":[{"name":"id","shape":{"kind":"int","min":0,"max":99,"nullable":false}}],
-            "missing":"there is no such Order","tenant":true}}"#;
+            "missing":"there is no such Order","tenant":true,"body":null,"query":[],"defaults":[],
+            "version_at":null,"exists":null,"exists_params":[],"refs":[],"rules":[],"taken":"",
+            "stale":"","in_use":"","timeout":10.0}}"#;
 
     #[test]
     fn a_row_route_is_native_and_needs_the_database() {

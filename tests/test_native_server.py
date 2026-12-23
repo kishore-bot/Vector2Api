@@ -471,3 +471,103 @@ def test_other_flavors_need_a_certificate(server_binary, database, monkeypatch, 
     assert refused.returncode == 1
     assert "release needs a certificate. Set cert and key in [flavors.release.server]" in refused.stderr
     assert not (tmp_path / ".vector" / "cert.pem").exists()
+
+
+WRITES_APP = '''
+from typing import Annotated
+
+from vector2 import App, Caller, Deleted, MaxLen, Model, Unique, key, query, unit, version
+
+
+class Memo(Model, tenant=True, table="native_memos"):
+    id: int = key()
+    tenant_id: str
+    title: Annotated[str, MaxLen(40), Unique()]
+    rank: int = 0
+    version: int = version()
+    deleted_at: Deleted = None
+
+
+@unit
+class Memos:
+    one = query(Memo).get()
+    create = query(Memo).create(Memo.title, Memo.rank)
+    change = query(Memo).update(Memo.rank)
+    remove = query(Memo).delete()
+
+
+app = App(Memos, tokens={"blue": Caller("blue"), "green": Caller("green")})
+'''
+
+
+async def call(tls, port, method, path, body=None, token="blue"):
+    """Status, the headers of HEADERS, and the body."""
+    options = ["-i", "-X", method]
+    if body is not None:
+        options += ["-H", "content-type: application/json", "--data-binary", json.dumps(body)]
+    process = await asyncio.create_subprocess_exec(*tls.curl(port, path, *options, token=token),
+                                                   stdout=asyncio.subprocess.PIPE)
+    out, _ = await process.communicate()
+    head, _, text = out.partition(b"\r\n\r\n")
+    lines = head.decode().split("\r\n")
+    found = {name.strip().lower(): value.strip() for name, _, value in (line.partition(":") for line in lines[1:])}
+    return int(lines[0].split()[1]), {name: found.get(name) for name in HEADERS}, text.decode()
+
+
+async def test_declared_writes_in_both_hosts(server_binary, database, tls, monkeypatch, tmp_path) -> None:
+    app_py = project(tmp_path, database)
+    app_py.write_text(WRITES_APP, encoding="utf-8")
+    load_app(str(app_py))
+    module = sys.modules["app"]
+    async with open_db(Config({"database": database}).database) as db:
+        await db.create_tables(module.Memo)
+    manifest = build(app_py, monkeypatch)
+    data = json.loads(manifest.read_bytes().split(b"\n", 1)[1])
+    assert [(route["method"], route["row"]["kind"]) for route in data["routes"]] == [
+        ("PATCH", "update"), ("POST", "create"), ("GET", "get"), ("DELETE", "delete")]
+    assert data["missing"] == [] and data["database"] is not None
+
+    def without(answer, *names):
+        status, headers, body = answer
+        value = json.loads(body)
+        if status == 200 and isinstance(value, dict):
+            for name in names:
+                value.pop(name)
+        return status, headers, value
+
+    hosted_app = load_app(str(app_py))
+    async with native(server_binary, manifest, tls) as (_, port), hosted_app.serve(**tls.files) as hosted:
+        both = (port, hosted.port)
+        made = [await call(tls, p, "POST", "/memos", {"title": f"t{p}", "rank": 1}) for p in both]
+        assert without(made[0], "id", "title") == without(made[1], "id", "title")
+        assert made[0][0] == 200 and made[0][1]["content-type"] == "application/json"
+        mine, theirs = (json.loads(answer[2])["id"] for answer in made)
+        # The same refusals, which change nothing.
+        for method, path, body, token in [
+            ("POST", "/memos", {"title": f"t{port}"}, "blue"),
+            ("POST", "/memos", {"title": "x" * 41}, "blue"),
+            ("POST", "/memos", {"title": "a", "tenant_id": "green"}, "blue"),
+            ("POST", "/memos", {"title": "a"}, None),
+            ("GET", f"/memos/{mine}", None, "green"),
+            ("PATCH", f"/memos/{mine}", {"version": 1, "rank": 5}, "green"),
+            ("PATCH", f"/memos/{mine}", {"rank": 5}, "blue"),
+            ("PATCH", f"/memos/{mine}", {"version": 1}, "blue"),
+            ("PATCH", f"/memos/{mine}", {"version": 1, "rank": "x"}, "blue"),
+            ("DELETE", f"/memos/{mine}", None, "blue"),
+            ("DELETE", f"/memos/{mine}?version=1", None, "green"),
+            ("DELETE", "/memos/999?version=1", None, "blue"),
+        ]:
+            answers = [await call(tls, p, method, path, body, token) for p in both]
+            assert answers[0] == answers[1], (method, path, body, token)
+        changed = [await call(tls, p, "PATCH", f"/memos/{key}", {"version": 1, "rank": 2})
+                   for p, key in zip(both, (mine, theirs))]
+        assert without(changed[0], "id", "title") == without(changed[1], "id", "title")
+        assert json.loads(changed[0][2])["version"] == 2
+        # Stale now, in both.
+        stale = [await call(tls, p, "PATCH", f"/memos/{mine}", {"version": 1, "rank": 3}) for p in both]
+        assert stale[0] == stale[1] and stale[0][0] == 409
+        gone = [await call(tls, p, "DELETE", f"/memos/{key}?version=2") for p, key in zip(both, (mine, theirs))]
+        assert gone[0] == gone[1] == (200, gone[0][1], "null")
+        for key in (mine, theirs):
+            answers = [await call(tls, p, "GET", f"/memos/{key}") for p in both]
+            assert answers[0] == answers[1] and answers[0][0] == 404

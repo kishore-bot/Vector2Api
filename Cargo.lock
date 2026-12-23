@@ -2474,6 +2474,7 @@ dependencies = [
  "futures-util",
  "lru 0.19.2",
  "rcgen",
+ "ring",
  "rustls",
  "rustls-native-certs",
  "ryu",
