@@ -45,7 +45,8 @@ export function setupCard(input: SetupInput): SetupCard {
   }
   const local = input.platform === "win32" && input.remoteName === undefined;
   // A Linux .venv (bin/vector) seen from Windows, or a folder that lives inside WSL: the CLI must run in WSL.
-  if (local && (isWslPath(input.root) || (input.venv.linuxCli && !input.venv.windowsCli))) {
+  // Only while the CLI does not run: a working vector2api.cliPath (this card's own advice) clears it.
+  if (local && input.problem === "cli-missing" && (isWslPath(input.root) || (input.venv.linuxCli && !input.venv.windowsCli))) {
     return {
       kind: "wsl-needed",
       title: "This project runs in WSL",
@@ -71,9 +72,8 @@ export function setupCard(input: SetupInput): SetupCard {
       kind: "cli-missing",
       title: "The vector CLI was not found",
       detail,
-      hint: input.pyproject
-        ? "Create .venv runs `uv sync` in a terminal, which installs what pyproject.toml lists."
-        : "Create .venv runs `python -m venv .venv` in a terminal. Then install Vector2API into it.",
+      // Vector2API is not on PyPI, so neither `uv sync` nor a bare venv would give a working CLI.
+      hint: "Create .venv makes .venv and installs Vector2API into it from a wheel (.whl) or a checkout folder that you pick.",
       actions: ["pickCli", "createVenv", "openSettings"],
       where,
     };

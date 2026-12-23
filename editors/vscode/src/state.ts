@@ -14,6 +14,7 @@ export class ProjectState {
   private info: AppInfo | undefined;
   private root: string | undefined;
   private problem: string | undefined;
+  private detail = ""; // the whole stderr of the last failed load, for "Show output"
   private kind: "cli-missing" | "load" | undefined;
   private toldMissing = false;
   private generation = 0;
@@ -43,6 +44,11 @@ export class ProjectState {
     return this.kind;
   }
 
+  // Everything the CLI printed when the last load failed: the traceback, not only its last line.
+  get problemDetail(): string {
+    return this.detail;
+  }
+
   // Counts the reloads that worked, so a cache built from the app knows when it is old.
   get version(): number {
     return this.generation;
@@ -67,15 +73,18 @@ export class ProjectState {
       if (result.code === 0) {
         this.info = withDeclaredSources(parseExplain(result.stdout), this.root);
         this.problem = undefined;
+        this.detail = "";
         this.kind = undefined;
         this.generation += 1;
       } else {
         this.problem = result.stderr.trim().split("\n").pop() ?? "unknown error";
+        this.detail = result.stderr.trim();
         this.kind = "load";
         void vscode.window.showWarningMessage(`Vector2API could not read the app: ${this.problem}`);
       }
     } catch (error) {
       this.problem = (error as Error).message;
+      this.detail = this.problem;
       this.kind = error instanceof CliMissingError ? "cli-missing" : "load";
       // A missing CLI shows as the setup card in Studio. Say it once here, not after every save.
       if (this.kind !== "cli-missing" || !this.toldMissing) {

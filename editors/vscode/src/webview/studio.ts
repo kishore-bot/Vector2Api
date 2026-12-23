@@ -290,6 +290,9 @@ function setMode(mode: Mode): void {
     renderLogs();
   }
   document.body.classList.toggle("logs-open", mode === "logs");
+  if (mode !== "logs" && model.wide) {
+    setWide(false); // full width hides the routes and the answer; its toggle lives only in Logs
+  }
 }
 
 // ---- route explorer (left pane) ---------------------------------------------
@@ -488,7 +491,7 @@ function renderHistory(): void {
     const button = make("button", { type: "button", class: "history-item", title: "Open this request and its answer again" });
     const operation = model.operations.find((entry) => entry.name === item.draft.operation);
     button.append(
-      make("span", { class: `status-dot ${statusKind(item.answer.status)} s${Math.floor(item.answer.status / 100)}` }, String(item.answer.status)),
+      make("span", { class: `status-dot ${statusClass(item.answer.status)}` }, String(item.answer.status)),
       operation ? methodBadge(operation.method) : make("span"),
       make("span", { class: "name" }, item.draft.operation),
       make("span", { class: "subtle" }, `${item.answer.elapsedMs.toFixed(0)} ms · ${item.at}`),
@@ -872,7 +875,7 @@ function renderErrors(): void {
     const row = make("div", { class: "row-item" });
     row.append(
       make("span", { class: "code-name" }, item.code),
-      make("span", { class: `status-dot ${item.status < 500 ? "warn" : "err"}` }, String(item.status)),
+      make("span", { class: `status-dot ${statusClass(item.status)}` }, String(item.status)),
       make("span", { class: "hint" }, item.meaning),
     );
     list.append(row);
@@ -938,10 +941,17 @@ function renderLoad(): void {
 
 // ---- response --------------------------------------------------------------
 
+/** The color class of an HTTP status: s2 to s5, or "err" for anything outside 200 to 599. */
+function statusClass(code: number): string {
+  const kind = Math.floor(code / 100);
+  return kind >= 2 && kind <= 5 ? `s${kind}` : "err";
+}
+
 function setStatus(text: string, kind: "" | "ok" | "warn" | "err", code?: number): void {
   const status = el("status");
   status.textContent = text;
-  status.className = `status-pill ${kind} ${code ? `s${Math.floor(code / 100)}` : ""}`.trim();
+  // A known code picks the color by its class alone (409 is orange, not the red of "err").
+  status.className = `status-pill ${code ? statusClass(code) : kind}`.trim();
   if (kind === "" || text === "Error") {
     el("answer-time").textContent = "";
     el("answer-size").textContent = "";
@@ -1153,6 +1163,7 @@ function renderTrace(panel: HTMLElement): void {
     return;
   }
   panel.append(make("p", { class: "hint" }, `Route ${pulse.route ?? ""}  ·  ${pulse.outcome}  ·  ${(pulse.duration_ns / 1e6).toFixed(2)} ms`));
+  pulseNote(panel); // a record opened from the logs: which operations share its route
   const rows = traceRows(pulse);
   if (rows.length === 0) {
     panel.append(make("p", {}, "No spans in this record."));
@@ -1313,13 +1324,15 @@ function renderServer(): void {
 function renderQuick(): void {
   const phase = model.server?.state.phase ?? "stopped";
   const owned = model.server?.state.owned ?? false;
-  const live = phase !== "stopped";
+  // Ours while the extension holds the process. After a crash or a CLI that did not start the state
+  // is "failed" with owned false: nothing runs, so Run must work again.
+  const ours = phase !== "stopped" && owned;
   const run = el<HTMLButtonElement>("q-run");
-  run.hidden = live && owned;
-  run.disabled = !model.projectOpen || (live && !owned);
-  run.title = live && !owned ? "A server that the extension did not start" : "Start the app (vector dev) and show its logs";
-  el("q-stop").hidden = !(live && owned);
-  el("q-restart").hidden = !(live && owned);
+  run.hidden = ours;
+  run.disabled = !model.projectOpen;
+  run.title = "Start the app and show its logs";
+  el("q-stop").hidden = !ours;
+  el("q-restart").hidden = !ours;
   const check = el<HTMLButtonElement>("q-check");
   check.disabled = model.tasks.check || !model.projectOpen;
   check.textContent = model.tasks.check ? "✓ Checking…" : "✓ Check";
@@ -1358,9 +1371,31 @@ function renderStrip(): void {
   if (note.dataset.task === "1") {
     return;
   }
-  note.replaceChildren();
+  // Rebuilt only when what it says changes: the strip renders every second, and a rebuilt
+  // "Turn on Pulse" button would lose keyboard focus.
   const view = model.server;
-  if (view?.pulseNote) {
+  let key: string;
+  if (view?.mismatch) {
+    key = `mismatch:${view.mismatch}`; // first: a wrong address breaks every call, Pulse or not
+  } else if (view?.pulseNote) {
+    key = `pulse:${view.pulseNote}`;
+  } else if (view && view.facts.pulse === "off") {
+    key = `off:${view.canAddPulse}`;
+  } else if (strip?.notice) {
+    key = `notice:${strip.notice}`;
+  } else {
+    key = "";
+  }
+  if (note.dataset.key === key) {
+    return;
+  }
+  note.dataset.key = key;
+  note.replaceChildren();
+  note.className = "strip-note";
+  if (view?.mismatch) {
+    note.textContent = view.mismatch;
+    note.className = "strip-note warn";
+  } else if (view?.pulseNote) {
     note.textContent = view.pulseNote;
   } else if (view && view.facts.pulse === "off") {
     note.append(make("span", {}, "Pulse is off, so there are no request lines or numbers. "));
@@ -1371,12 +1406,7 @@ function renderStrip(): void {
     }
   } else if (strip?.notice) {
     note.textContent = strip.notice;
-  } else if (view?.mismatch) {
-    note.textContent = view.mismatch;
-    note.className = "strip-note warn";
-    return;
   }
-  note.className = "strip-note";
 }
 
 const SETUP_BUTTONS: Record<string, [string, string]> = {
@@ -1925,6 +1955,8 @@ window.addEventListener("message", (event: MessageEvent<HostMessage>) => {
         renderDiff();
       } else if (model.mode === "load") {
         el("load-results").replaceChildren(make("pre", { class: "code error" }, message.message));
+      } else if (model.mode === "logs") {
+        el("log-note").textContent = message.message; // #hint is hidden while the logs show
       } else {
         el("hint").textContent = message.message;
       }
@@ -1964,6 +1996,8 @@ window.addEventListener("message", (event: MessageEvent<HostMessage>) => {
         el("native-note").append(make("p", { class: "hint" }, message.message));
       } else if (model.mode === "scenario") {
         el("scenario-results").replaceChildren(make("p", { class: "status ok" }, message.message));
+      } else if (model.mode === "logs") {
+        el("log-note").textContent = message.message; // #hint is hidden while the logs show
       } else {
         el("hint").textContent = message.message;
       }
@@ -2059,6 +2093,7 @@ window.addEventListener("message", (event: MessageEvent<HostMessage>) => {
       note.className = `strip-note ${message.running ? "" : /fail|problem\(s\)|error/i.test(message.message) ? "warn" : "ok"}`.trim();
       // The result stays a few seconds, then the strip shows its own note again.
       note.dataset.task = "1";
+      delete note.dataset.key; // its own note comes back in full afterwards
       if (!message.running) {
         setTimeout(() => {
           delete note.dataset.task;

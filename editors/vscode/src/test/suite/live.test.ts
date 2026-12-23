@@ -218,7 +218,7 @@ suite("server state", () => {
 
 suite("live strip", () => {
   const frame = (overrides: Partial<PulseFrame>): PulseFrame => ({ version: 1, live: [], records: [], notice: "", ...overrides });
-  const worker = (served: number, rate: number) => ({ session: "s", requests_per_second: rate, served, in_flight: 2 });
+  const worker = (served: number, rate: number) => ({ session: "a".repeat(32), requests_per_second: rate, served, in_flight: 2 });
 
   test("reads only version 1 frames", () => {
     assert.strictEqual(parseFrame("not json"), undefined);
@@ -263,6 +263,31 @@ suite("live strip", () => {
     assert.deepStrictEqual(window.strip().rates, []);
     assert.strictEqual(percentile([], 0.99), null);
     assert.strictEqual(percentile([5, 1, 3], 0.5), 3);
+  });
+
+  test("a reload's new worker starts from 0 and the old one's requests stay counted", () => {
+    const window = new MetricsWindow();
+    const at = (session: string, served: number) => ({ session, requests_per_second: 1, served, in_flight: 0 });
+    window.add(frame({ live: [at("old", 1000)] }), 0);
+    window.add(frame({ live: [at("old", 1100)], records: [record({ status: 500 })] }), 1000);
+    // Saved: the old worker is gone, the new one has served 2 so far.
+    window.add(frame({ live: [at("new", 2)] }), 2000);
+    const strip = window.strip();
+    assert.strictEqual(strip.served, 102, "100 by the old worker, 2 by the new one from 0");
+    assert.strictEqual(strip.errorRate, 1 / 102);
+    // A worker already running when the feed began counts from its first sample, not from 0.
+    const late = new MetricsWindow();
+    late.add(frame({ live: [at("w", 5000)] }), 0);
+    late.add(frame({ live: [at("w", 5010)] }), 1000);
+    assert.strictEqual(late.strip().served, 10);
+  });
+
+  test("the feed's notice about missed records explains a missing p99", () => {
+    const window = new MetricsWindow();
+    window.add(frame({ live: [worker(0, 0)] }), 0);
+    const notice = "Some Pulse records were missed: more came in one second than one read takes.";
+    window.add(frame({ live: [worker(20000, 20000)], records: [record()], notice }), 1000);
+    assert.strictEqual(window.strip().p99Note, notice);
   });
 });
 
@@ -356,7 +381,7 @@ suite("setup card", () => {
     const card = setupCard({ ...base, problem: "cli-missing", pyproject: true });
     assert.strictEqual(card.kind, "cli-missing");
     assert.deepStrictEqual(card.actions, ["pickCli", "createVenv", "openSettings"]);
-    assert.ok(card.hint.includes("uv sync"));
+    assert.ok(card.hint.includes("wheel") && !card.hint.includes("uv sync"), "Vector2API is not on PyPI");
     assert.ok(setupCard({ ...base, problem: "cli-missing", cliSetting: "/opt/vector" }).detail.includes("/opt/vector"));
     assert.ok(setupCard({ ...base, problem: "cli-missing", venv: { dir: true, windowsCli: false, linuxCli: false } }).detail.includes("has a .venv"));
   });
@@ -369,8 +394,11 @@ suite("setup card", () => {
     assert.strictEqual(fromWsl.kind, "wsl-needed");
     assert.strictEqual(fromWsl.actions[0], "reopenWsl");
     assert.strictEqual(fromWsl.where, "Windows");
-    const linuxVenv = setupCard({ ...base, platform: "win32", root: "C:\\shop", venv: { dir: true, windowsCli: false, linuxCli: true } });
+    const linuxVenv = setupCard({ ...base, platform: "win32", root: "C:\\shop", venv: { dir: true, windowsCli: false, linuxCli: true }, problem: "cli-missing" });
     assert.strictEqual(linuxVenv.kind, "wsl-needed");
+    // A cliPath that works (the card's own advice) clears the card, even for a folder inside WSL.
+    const working = setupCard({ ...base, platform: "win32", root: "\\\\wsl.localhost\\archlinux\\shop", cliSetting: "C:\\tools\\vector.exe", problem: undefined });
+    assert.strictEqual(working.kind, "ok");
   });
 
   test("inside a WSL remote it is Linux, and says which distro", () => {
@@ -455,5 +483,28 @@ suite("owned processes", () => {
     assert.ok(!old.running);
     assert.strictEqual(problems.length, 1, "said once, not again and again");
     assert.ok(problems[0].includes("pulse --follow"));
+  });
+
+  test("the Pulse feed starts again on another CLI: after a missing one, and while it runs", async function () {
+    this.timeout(10_000);
+    const frames: PulseFrame[] = [];
+    const problems: string[] = [];
+    const follower = new PulseFollower((frame) => frames.push(frame), (problem) => problems.push(problem), 50);
+    const emit = (notice: string) => ["-e", `console.log(JSON.stringify({version:1,live:[],records:[],notice:'${notice}'})); setTimeout(() => {}, 5000)`];
+    follower.start({ bin: "/no/such/vector", args: ["pulse", "--follow"], cwd: process.cwd() });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.ok(!follower.running);
+    assert.strictEqual(problems.length, 1, "the missing CLI is said once and the feed gives up");
+    // Pick vector CLI... then a project change: the feed runs on the new one.
+    follower.start({ bin: node, args: emit("first"), cwd: process.cwd() });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    assert.deepStrictEqual(frames.map((frame) => frame.notice), ["first"]);
+    // Another CLI while the feed runs: the old process stops and the new one starts, with no "stopped" problem.
+    follower.start({ bin: node, args: emit("second"), cwd: process.cwd() });
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    assert.deepStrictEqual(frames.map((frame) => frame.notice), ["first", "second"]);
+    assert.strictEqual(problems.length, 1);
+    await follower.stop();
+    assert.ok(!follower.running);
   });
 });

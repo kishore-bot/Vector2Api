@@ -5,6 +5,7 @@ import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
 import { RunResult, resolveCli, runCli } from "../cli";
+import { output } from "../commands";
 import { DevServer } from "../devserver";
 import { PULSE_BLOCK, ProjectFacts, canAddPulse, readProjectFacts, urlMismatch } from "../core/devserver";
 import { setupCard } from "../core/setup";
@@ -687,30 +688,7 @@ export class StudioPanel {
         if (!root) {
           return;
         }
-        const uv = fs.existsSync(path.join(root, "pyproject.toml"));
-        const python = process.platform === "win32" ? "python" : "python3";
-        const command = uv ? "uv sync" : `${python} -m venv .venv`;
-        const choice = await vscode.window.showInformationMessage(
-          `Run \`${command}\` in ${root}? It runs in a terminal you can see.${uv ? "" : " Then install Vector2API into .venv."}`,
-          { modal: true },
-          "Run",
-        );
-        if (choice !== "Run") {
-          return;
-        }
-        const terminal = vscode.window.createTerminal({
-          name: "Vector2API setup",
-          cwd: root,
-          shellPath: uv ? "uv" : python,
-          shellArgs: uv ? ["sync"] : ["-m", "venv", ".venv"],
-        });
-        terminal.show();
-        const listener = vscode.window.onDidCloseTerminal(async (closed) => {
-          if (closed === terminal) {
-            listener.dispose();
-            await this.state.reload();
-          }
-        });
+        await this.createVenv(root);
         return;
       }
       case "openSettings":
@@ -734,12 +712,74 @@ export class StudioPanel {
       case "reload":
         await this.state.reload();
         return;
-      case "showOutput":
-        await vscode.commands.executeCommand("workbench.action.output.toggleOutput");
+      case "showOutput": {
+        // The whole error of the last load (the card shows only its last line), in the Vector2API channel.
+        const detail = this.state.problemDetail;
+        output.appendLine(`[${new Date().toLocaleTimeString()}] vector explain failed${detail === "" ? ": no error text was kept." : ":"}`);
+        if (detail !== "") {
+          output.appendLine(detail);
+        }
+        output.show(true);
         return;
+      }
       default:
         return;
     }
+  }
+
+  // Vector2API is not on PyPI: `.venv` gets it from a wheel or a checkout folder the user picks. One
+  // Python process does both steps, so no shell syntax is involved (PowerShell, cmd and bash differ).
+  private async createVenv(root: string): Promise<void> {
+    const picked = await vscode.window.showOpenDialog({
+      title: "Pick a Vector2API wheel (.whl), or the folder of a Vector2API checkout",
+      canSelectFiles: true,
+      canSelectFolders: true,
+      canSelectMany: false,
+      filters: { "Python wheel": ["whl"] },
+      openLabel: "Install this",
+    });
+    if (!picked || picked.length === 0) {
+      return;
+    }
+    const source = picked[0].fsPath;
+    const python = process.platform === "win32" ? "python" : "python3";
+    const choice = await vscode.window.showInformationMessage(
+      `Make ${path.join(root, ".venv")} with ${python} and install ${source} into it? It runs in a terminal you can see. A checkout folder builds the Rust engine first, which takes minutes.`,
+      { modal: true },
+      "Make .venv",
+    );
+    if (choice !== "Make .venv") {
+      return;
+    }
+    const script = [
+      "import os, subprocess, sys, venv",
+      "print('Making .venv ...', flush=True)",
+      "venv.create('.venv', with_pip=True)",
+      "py = os.path.join('.venv', 'Scripts' if os.name == 'nt' else 'bin', 'python')",
+      "code = subprocess.call([py, '-m', 'pip', 'install', '--disable-pip-version-check', sys.argv[1]])",
+      "print('Done. Vector Studio reloads now.' if code == 0 else f'pip stopped with code {code}.', flush=True)",
+      "sys.exit(code)",
+    ].join("\n");
+    const terminal = vscode.window.createTerminal({ name: "Vector2API setup", cwd: root, shellPath: python, shellArgs: ["-c", script, source] });
+    terminal.show();
+    // Reload when the CLI appears, or when the terminal is closed.
+    const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(root, ".venv/{bin/vector,Scripts/vector.exe}"));
+    let finished = false;
+    const done = async () => {
+      if (finished) {
+        return;
+      }
+      finished = true;
+      watcher.dispose();
+      closed.dispose();
+      await this.state.reload();
+    };
+    watcher.onDidCreate(() => void done());
+    const closed = vscode.window.onDidCloseTerminal((item) => {
+      if (item === terminal) {
+        void done();
+      }
+    });
   }
 
   // Adds [flavors.dev.pulse] to vector.toml after a confirm, so every request of the dev app is traced.

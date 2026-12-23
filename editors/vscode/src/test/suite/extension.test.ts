@@ -105,6 +105,38 @@ suite("extension in VS Code", () => {
     assert.ok(search && search.key === "ctrl+k" && search.when.includes("vector2api.studio"));
   });
 
+  // VECTOR_TEST_FAKE_SERVER is a project folder whose `vector` is VS Code run as Node: `vector run`
+  // runs the script `run` in the folder, which serves (prints its address and waits) or crashes,
+  // as the file mode.txt says. It checks Run, Stop and Run after a crash with a real child process.
+  const fake = process.env.VECTOR_TEST_FAKE_SERVER;
+  (fake ? test : test.skip)("Run owns the server: it runs, stops, and runs again after a crash", async function () {
+    this.timeout(60_000);
+    const folder = fake ?? "";
+    const mode = (text: string) => fs.writeFileSync(path.join(folder, "mode.txt"), text);
+    await waitFor("the project", () => api.state.projectRoot, 20_000);
+    mode("serve");
+    assert.strictEqual(await api.server.start(false), undefined);
+    await waitFor("running", () => (api.server.state.phase === "running" ? true : undefined), 20_000);
+    assert.strictEqual(api.server.state.url, "https://localhost:9555");
+    assert.ok(api.server.state.owned && api.server.state.pid !== null);
+    assert.ok(api.server.lines.some((line) => line.text.includes("listening on https://localhost:9555")));
+    await vscode.commands.executeCommand("vector2api.stop");
+    await waitFor("stopped", () => (api.server.state.phase === "stopped" ? true : undefined), 20_000);
+    assert.strictEqual(api.server.state.owned, false);
+
+    mode("crash");
+    await api.server.start(false);
+    await waitFor("failed", () => (api.server.state.phase === "failed" ? true : undefined), 20_000);
+    assert.strictEqual(api.server.state.owned, false, "nothing runs after a crash");
+    assert.ok(api.server.lines.some((line) => line.level === "error" && line.text.includes("boom")));
+
+    mode("serve");
+    await api.server.start(false); // Run again after the crash
+    await waitFor("running again", () => (api.server.state.phase === "running" ? true : undefined), 20_000);
+    await api.server.stop();
+    await waitFor("stopped again", () => (api.server.state.phase === "stopped" ? true : undefined), 20_000);
+  });
+
   (project ? suite : suite.skip)("with a real project and the real vector CLI", () => {
     let operations: OperationInfo[];
     const find = (name: string) => {

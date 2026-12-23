@@ -4,7 +4,9 @@
 // Where each number comes from:
 // - requests/s: the sum of the workers' own rate (Pulse live samples).
 // - error rate: Pulse always keeps a request that failed or answered 400 or more, so the failures of
-//   the last minute are all there. They are divided by the requests the workers served in that minute.
+//   the last minute are all there (unless more came in one second than `pulse --follow` can read: then
+//   its notice says so). They are divided by the requests the workers served in that minute, counted
+//   worker by worker, so a reload's new workers starting from 0 do not shrink the count.
 // - p99: from the kept records of the last minute. Pulse keeps every request only with
 //   [pulse] sample_every = 1; otherwise it keeps the slow and failed ones, and a p99 of those would
 //   look far worse than the truth. So p99 shows only when the records cover nearly all served requests.
@@ -76,9 +78,19 @@ export function percentile(values: number[], share: number): number | null {
   return sorted[index];
 }
 
+interface SessionSamples {
+  bornAt: number; // when this worker was first seen
+  fresh: boolean; // it started after the feed began, so it served nothing before its first sample
+  samples: Array<{ at: number; total: number }>;
+}
+
 export class MetricsWindow {
   private records: Array<{ at: number; record: PulseRecord }> = [];
-  private served: Array<{ at: number; total: number }> = [];
+  // Served counts per worker session. A reload starts new workers whose counters begin at 0, so
+  // the requests of each worker are counted on its own, and the old worker's stay in the minute
+  // together with its failed requests.
+  private sessions = new Map<string, SessionSamples>();
+  private startedAt: number | undefined;
   private rates: number[] = [];
   private last: LiveSample[] = [];
   private notice = "";
@@ -88,39 +100,64 @@ export class MetricsWindow {
     if (frame.notice === "busy") {
       return; // the store was busy: this frame holds nothing
     }
+    this.startedAt ??= now;
     this.last = frame.live;
     for (const record of frame.records) {
       this.records.push({ at: now, record });
     }
     if (frame.live.length > 0) {
-      this.served.push({ at: now, total: frame.live.reduce((sum, worker) => sum + (worker.served ?? 0), 0) });
+      for (const worker of frame.live) {
+        let entry = this.sessions.get(worker.session);
+        if (!entry) {
+          entry = { bornAt: now, fresh: now > this.startedAt, samples: [] };
+          this.sessions.set(worker.session, entry);
+        }
+        entry.samples.push({ at: now, total: worker.served ?? 0 });
+      }
       this.rates.push(sum(frame.live.map((worker) => worker.requests_per_second)) ?? 0);
       if (this.rates.length > HISTORY) {
         this.rates.shift();
       }
     } else {
-      this.served = [];
+      this.sessions.clear();
       this.rates = [];
     }
     const from = now - WINDOW_MS;
     this.records = this.records.filter((item) => item.at >= from);
-    this.served = this.served.filter((item) => item.at >= from);
+    for (const [session, entry] of this.sessions) {
+      entry.samples = entry.samples.filter((item) => item.at >= from);
+      if (entry.samples.length === 0) {
+        this.sessions.delete(session);
+      }
+    }
   }
 
   clear(): void {
     this.records = [];
-    this.served = [];
+    this.sessions.clear();
+    this.startedAt = undefined;
     this.rates = [];
     this.last = [];
+  }
+
+  /** Requests served in the window, summed worker by worker. */
+  private servedInWindow(): number {
+    let total = 0;
+    for (const entry of this.sessions.values()) {
+      const first = entry.samples[0];
+      const latest = entry.samples[entry.samples.length - 1];
+      // A worker born inside the window (its first sample is still here) started at 0; an older one
+      // counts from its first sample in the window.
+      const base = entry.fresh && first.at === entry.bornAt ? 0 : first.total;
+      total += Math.max(0, latest.total - base);
+    }
+    return total;
   }
 
   strip(): Strip {
     const records = this.records.map((item) => item.record);
     const workers = this.last.length;
-    const first = this.served[0];
-    const latest = this.served[this.served.length - 1];
-    // Workers start again on a reload, so their counter can fall: then count from the new start.
-    const served = first && latest ? (latest.total >= first.total ? latest.total - first.total : latest.total) : 0;
+    const served = this.servedInWindow();
     const errors = records.filter(failed).length;
     const clientErrors = records.filter((record) => !failed(record) && record.status !== null && record.status >= 400).length;
     let p99Ms: number | null = null;
@@ -128,7 +165,9 @@ export class MetricsWindow {
     if (records.length === 0) {
       p99Note = "No requests in the last minute.";
     } else if (served > 0 && records.length < served * COVERAGE) {
-      p99Note = "Pulse keeps only some requests. For p99 set [pulse] sample_every = 1.";
+      p99Note = this.notice.startsWith("Some Pulse records were missed")
+        ? this.notice
+        : "Pulse keeps only some requests. For p99 set [pulse] sample_every = 1.";
     } else {
       p99Ms = percentile(records.map((record) => record.duration_ns / 1e6), 0.99);
     }

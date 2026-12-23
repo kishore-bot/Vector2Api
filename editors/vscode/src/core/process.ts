@@ -128,6 +128,7 @@ export class PulseFollower {
   private options: StartOptions | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private errorText = "";
+  private restarting = false;
 
   constructor(
     private readonly onFrame: (frame: PulseFrame) => void,
@@ -154,10 +155,24 @@ export class PulseFollower {
     return this.process.running;
   }
 
+  /** Runs the feed. Called again with another CLI or folder (Pick vector CLI...), it restarts on that one. */
   start(options: StartOptions): void {
+    const changed =
+      this.options !== undefined &&
+      (this.options.bin !== options.bin || this.options.cwd !== options.cwd || this.options.args.join("\0") !== options.args.join("\0"));
     this.options = options;
     this.wanted = true;
-    if (!this.process.running && this.timer === undefined) {
+    if (changed && this.process.running) {
+      this.restarting = true;
+      void this.process.stop().then(() => {
+        this.restarting = false;
+        if (this.wanted && !this.process.running && this.timer === undefined) {
+          this.launch();
+        }
+      });
+      return;
+    }
+    if (!this.process.running && this.timer === undefined && !this.restarting) {
       this.launch();
     }
   }
@@ -184,7 +199,7 @@ export class PulseFollower {
   }
 
   private exited(code: number | null, error: string): void {
-    if (!this.wanted) {
+    if (!this.wanted || this.restarting) {
       return;
     }
     if (/unrecognized arguments: --follow|invalid choice/.test(this.errorText)) {

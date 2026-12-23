@@ -1,9 +1,12 @@
 /* Vector Studio. Colors come from VS Code theme variables (charts, terminal, testing), plus the two
    Vector2API brand blues. Text colors are mixed toward the theme's own foreground, which raises their
    contrast on light and dark backgrounds alike; high contrast themes use plain theme colors and borders.
-   No fonts, images or anything else from the network. */
+   No fonts, images or anything else from the network.
+   The tokens sit on body, not :root: VS Code puts the theme class on body, and a mix such as --t-red
+   is computed where it is declared, so the theme overrides of --text-mix below must reach the same
+   element. */
 
-:root {
+body {
   --gap: 12px;
   --radius: 6px;
   --brand: #0a3cff;
@@ -29,7 +32,7 @@
   --accent: var(--brand);
   --accent-fg: #ffffff;
   --accent-hover: var(--brand-strong);
-  --accent-text: color-mix(in srgb, var(--brand) 55%, var(--fg));
+  --accent-text: color-mix(in srgb, var(--brand) 45%, var(--fg));
   --accent-tint: color-mix(in srgb, var(--brand) 10%, var(--bg));
   --border: var(--vscode-panel-border, var(--vscode-contrastBorder, rgba(128, 128, 128, 0.35)));
   --subtle-bg: var(--vscode-editorWidget-background, var(--vscode-sideBar-background));
@@ -1127,15 +1130,16 @@ table.headers th {
   width: auto;
 }
 
-/* The wordmark with dark letters on light themes, with light letters on dark ones. */
+/* The wordmark with dark letters on light themes, with light letters on dark ones. VS Code gives
+   high contrast light both vscode-high-contrast and vscode-high-contrast-light, and it is light. */
 .wordmark-dark,
 body.vscode-dark .wordmark-light,
-body.vscode-high-contrast .wordmark-light {
+body.vscode-high-contrast:not(.vscode-high-contrast-light) .wordmark-light {
   display: none;
 }
 
 body.vscode-dark .wordmark-dark,
-body.vscode-high-contrast .wordmark-dark {
+body.vscode-high-contrast:not(.vscode-high-contrast-light) .wordmark-dark {
   display: block;
 }
 
@@ -1143,7 +1147,7 @@ body.vscode-high-contrast .wordmark-dark {
 @media (max-width: 1100px) {
   .wordmark,
   body.vscode-dark .wordmark-dark,
-  body.vscode-high-contrast .wordmark-dark {
+  body.vscode-high-contrast:not(.vscode-high-contrast-light) .wordmark-dark {
     display: none;
   }
 
@@ -1427,7 +1431,7 @@ body.vscode-high-contrast .wordmark-dark {
 .lvl[aria-pressed="true"],
 .toggle[aria-pressed="true"] {
   color: var(--l-text, var(--fg));
-  background: color-mix(in srgb, var(--l) 18%, transparent);
+  background: color-mix(in srgb, var(--l) 12%, transparent);
   border-color: color-mix(in srgb, var(--l) 70%, transparent);
   font-weight: 600;
 }
@@ -1707,6 +1711,7 @@ mark {
 body.vscode-light {
   --text-mix: 50%;
   --tint-mix: 12%;
+  --accent-text: color-mix(in srgb, var(--brand) 70%, var(--fg));
 }
 
 /* ---- high contrast: plain theme colors and borders, no tints ---------------------- */
@@ -1715,6 +1720,9 @@ body.vscode-high-contrast,
 body.vscode-high-contrast-light {
   --text-mix: 100%;
   --tint-mix: 0%;
+  /* charts.orange is a blue in high contrast light and a dim brown in high contrast dark: 4xx,
+     warnings and PATCH take the theme's warning color, so they stay apart from 5xx and readable. */
+  --c-orange: var(--vscode-editorWarning-foreground, var(--vscode-charts-yellow, #b89500));
   --accent: var(--vscode-button-background, var(--brand));
   --accent-fg: var(--vscode-button-foreground, #ffffff);
   --accent-hover: var(--vscode-button-hoverBackground, var(--brand-strong));

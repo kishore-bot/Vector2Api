@@ -65,6 +65,8 @@ export class DevServer implements vscode.Disposable {
       },
     );
     this.disposables.push(
+      // A new CLI (Pick vector CLI..., a new .venv) or a reload: start the Pulse feed again if it gave up.
+      project.onDidChange(() => this.updateFollower()),
       this.terminalOut,
       this.stateChanged,
       this.linesAdded,

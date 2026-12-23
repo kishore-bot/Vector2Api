@@ -1,7 +1,7 @@
 # 🧩 VS Code extension
 
 > [!NOTE]
-> The extension is **0.1.0**. On 23 Dec 2026 its 119 unit tests passed, and 123 tests passed in VS Code's own test host on Windows (its 10 tests against a real project were skipped in that run; they passed in an earlier run). It is not published to any marketplace. Build it from `editors/vscode/`.
+> The extension is **0.1.0**. On 23 Dec 2026 its 122 unit tests passed, and 127 tests passed in VS Code's own test host on Windows, Run with a real child process included (its 10 tests against a real project were skipped in that run; they passed in an earlier run). It is not published to any marketplace. Build it from `editors/vscode/`.
 
 The extension runs the `vector` CLI and reads its JSON. It holds no framework logic, so the editor and the framework cannot disagree. Nothing leaves your machine.
 
@@ -55,7 +55,7 @@ The strip's **Turn on Pulse for dev** button adds exactly this block, after a co
 - Saved requests in `.vector/requests/` hold no tokens. A new project ignores `.vector/` in Git; Studio says how to commit the requests anyway.
 - A call to a host other than this computer asks for confirmation.
 - Vector Studio's page uses a strict Content Security Policy: no remote resources and no network from the page.
-- Studio changes `vector.toml` only with **Turn on Pulse for dev**, and only after you confirm. **Create .venv** runs its command in a terminal you can see, after a confirm.
+- Studio changes `vector.toml` only with **Turn on Pulse for dev**, and only after you confirm. **Create .venv** installs only the wheel or checkout you pick (Vector2API is not on PyPI), in a terminal you can see, after a confirm.
 
 ## 🛠️ Build
 
@@ -84,3 +84,16 @@ tar -xf built.tar
 ```
 
 The test host prints the mocha results to its standard output, and exits with a non-zero code when a test fails.
+
+With a folder that holds `vector.toml`, the scripts `run` and `explain` and a `mode.txt`, set `VECTOR_TEST_RUN_AS_NODE=1`, `VECTOR_TEST_CLI=<path of Code.exe>` and `VECTOR_TEST_FAKE_SERVER=<that folder>`, and open that folder: the test **Run owns the server** then starts a real child process through Run, stops it, lets it crash, and runs it again. VS Code itself, run as Node, is the fake `vector`, so `vector run …` runs the script `run`.
+
+### Try it in a WSL window
+
+Live request lines and the strip need Linux, so open the project in WSL with the extension from a WSL copy of `editors/vscode` (built there with `npm ci && npm run compile`):
+
+```sh
+code --new-window --remote wsl+<distro> \
+  --extensionDevelopmentPath=vscode-remote://wsl+<distro>/<path of the copy> <path of the project in WSL>
+```
+
+Trust the folder when VS Code asks: in restricted mode the extension stays off. A window opened this way already reloads its extension with **Developer: Reload Window**.
