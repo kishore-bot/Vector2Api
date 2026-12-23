@@ -7,6 +7,7 @@ from vector2 import _native
 from vector2.api.openapi import _input
 from vector2.cli.call import target
 from vector2.core.errors import CliError
+from vector2.core.unit import READ_METHODS
 
 PREFIX = "app."
 MAX_TOOLS = 32
@@ -43,7 +44,7 @@ class AppTools:
                 raise CliError("Choose a declared, named unary app operation.")
             if not operation.mcp:
                 raise CliError(f"{name} is marked mcp=False, so it cannot be an MCP tool.")
-            if level == "read" or (operation.method != "GET" and level != "write"):
+            if level == "read" or (operation.method not in READ_METHODS and level != "write"):
                 continue
             if not operation.public and not token:
                 raise CliError("Set VECTOR_MCP_TOKEN for selected authenticated operations.")

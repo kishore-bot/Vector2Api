@@ -243,6 +243,7 @@ impl Route {
     where
         F: Fn(Call, Bytes) -> Reply + Send + Sync + 'static,
     {
+        // A QUERY carries its query in the body (RFC 10008). A GET has none.
         let body = if method == Method::GET {
             BodyRule::Forbidden
         } else {
@@ -362,6 +363,22 @@ impl Route {
         self.body_type = ty;
         self
     }
+
+    /// A QUERY whose body is JSON. Its answers say so in `Accept-Query`.
+    fn json_query(&self) -> bool {
+        self.method == Method::QUERY && self.body_type.is_some()
+    }
+}
+
+/// The header that names the media types a QUERY route reads (RFC 10008).
+pub const ACCEPT_QUERY: &str = "accept-query";
+
+fn accept_query(response: Response) -> Response {
+    // A Structured Fields list with one string.
+    response.header(
+        HeaderName::from_static(ACCEPT_QUERY),
+        HeaderValue::from_static("\"application/json\""),
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -464,7 +481,8 @@ fn valid_path(path: &str) -> bool {
 
 impl Service for App {
     /// Order: path (404), method (405), credentials (401), permission (403), limits of the tenant
-    /// (429) and the unit (503), path and query values (400), body type (415).
+    /// (429) and the unit (503), path and query values (400), body type (415, or 400 for a
+    /// QUERY that names none).
     fn admit(&self, head: &Head<'_>) -> Result<Call, Response> {
         self.admit_head(head, None, None)
     }
@@ -482,23 +500,34 @@ impl Service for App {
         self.pulse.as_ref()
     }
 
-    fn run(&self, mut call: Call, body: Bytes) -> Reply {
+    fn run(&self, call: Call, body: Bytes) -> Reply {
         let route = &self.routes[call.route];
-        if let Some(ty) = &route.body_type {
-            let _validation = call
-                .trace
-                .as_ref()
-                .map(|trace| trace.span(SpanKind::Validation, call.endpoint));
-            match parse_json(ty, &body) {
-                Ok(data) => call.data = Some(data),
-                Err(problems) => return Reply::Now(invalid(&problems)),
-            }
+        let reply = run_route(route, call, body);
+        if !route.json_query() {
+            return reply;
         }
-        if let Some(raw) = call.request.as_deref_mut() {
-            raw.body = body.clone();
+        match reply {
+            Reply::Now(response) => Reply::Now(accept_query(response)),
+            Reply::Later(work) => Reply::Later(Box::pin(async move { accept_query(work.await) })),
         }
-        (route.operation)(call, body)
     }
+}
+
+fn run_route(route: &Route, mut call: Call, body: Bytes) -> Reply {
+    if let Some(ty) = &route.body_type {
+        let _validation = call
+            .trace
+            .as_ref()
+            .map(|trace| trace.span(SpanKind::Validation, call.endpoint));
+        match parse_json(ty, &body) {
+            Ok(data) => call.data = Some(data),
+            Err(problems) => return Reply::Now(invalid(&problems)),
+        }
+    }
+    if let Some(raw) = call.request.as_deref_mut() {
+        raw.body = body.clone();
+    }
+    (route.operation)(call, body)
 }
 
 impl App {
@@ -621,7 +650,21 @@ impl App {
             return Err(invalid(&problems));
         }
         if route.body_type.is_some() && !is_json(head.headers) {
-            return Err(Error::NotJson.into());
+            // RFC 10008: a QUERY without a content type is a bad request.
+            if route.json_query() && !head.headers.contains_key(CONTENT_TYPE) {
+                let problem = Problem {
+                    place: Place::Header,
+                    field: CONTENT_TYPE.as_str().into(),
+                    message: "is required. Send application/json".into(),
+                };
+                return Err(accept_query(invalid(&[problem])));
+            }
+            let refusal = Response::from(Error::NotJson);
+            return Err(if route.json_query() {
+                accept_query(refusal)
+            } else {
+                refusal
+            });
         }
         Ok(Call {
             route: index,
@@ -805,6 +848,110 @@ mod tests {
             .admit(&head(&Method::HEAD, "/items", &headers))
             .unwrap_err();
         assert_eq!(refused.status, StatusCode::METHOD_NOT_ALLOWED);
+    }
+
+    fn query_route(path: &str) -> Route {
+        ok_route(Method::QUERY, path).json_body(Some(Type::Object(Vec::new())))
+    }
+
+    fn with_type(value: &'static str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static(value));
+        headers
+    }
+
+    fn accepts_query(response: &Response) -> bool {
+        response
+            .headers
+            .iter()
+            .any(|(name, value)| name == ACCEPT_QUERY && value == "\"application/json\"")
+    }
+
+    #[test]
+    fn a_query_route_takes_a_body_and_a_get_route_does_not() {
+        assert_eq!(ok_route(Method::GET, "/a").body, BodyRule::Forbidden);
+        assert_eq!(ok_route(Method::QUERY, "/a").body, BodyRule::Allowed);
+        let app = App::new(vec![query_route("/a")]).unwrap();
+        let call = app
+            .admit(&head(&Method::QUERY, "/a", &with_type("application/json")))
+            .unwrap();
+        assert_eq!(call.body, BodyRule::Allowed);
+    }
+
+    #[test]
+    fn head_and_get_are_not_answered_by_a_query_route() {
+        let app = App::new(vec![query_route("/a")]).unwrap();
+        let headers = with_type("application/json");
+        for method in [Method::HEAD, Method::GET] {
+            let refused = app.admit(&head(&method, "/a", &headers)).unwrap_err();
+            assert_eq!(refused.status, StatusCode::METHOD_NOT_ALLOWED);
+            let allow = refused.headers.iter().find(|(name, _)| name == ALLOW);
+            assert_eq!(allow.unwrap().1, "QUERY");
+        }
+    }
+
+    #[test]
+    fn get_and_query_share_a_path() {
+        let app = App::new(vec![ok_route(Method::GET, "/a"), query_route("/a")]).unwrap();
+        let json = with_type("application/json");
+        let get = app.admit(&head(&Method::GET, "/a", &json)).unwrap();
+        let query = app.admit(&head(&Method::QUERY, "/a", &json)).unwrap();
+        assert_eq!((get.route, query.route), (0, 1));
+        // HEAD stays with GET.
+        assert_eq!(
+            app.admit(&head(&Method::HEAD, "/a", &json)).unwrap().route,
+            0
+        );
+        let refused = app.admit(&head(&Method::POST, "/a", &json)).unwrap_err();
+        let allow = refused.headers.iter().find(|(name, _)| name == ALLOW);
+        assert_eq!(allow.unwrap().1, "GET, QUERY");
+    }
+
+    #[test]
+    fn a_query_needs_a_json_content_type() {
+        let app = App::new(vec![query_route("/a")]).unwrap();
+        let missing = app
+            .admit(&head(&Method::QUERY, "/a", &HeaderMap::new()))
+            .unwrap_err();
+        assert_eq!(missing.status, StatusCode::BAD_REQUEST);
+        assert!(accepts_query(&missing));
+        let other = app
+            .admit(&head(&Method::QUERY, "/a", &with_type("text/plain")))
+            .unwrap_err();
+        assert_eq!(other.status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert!(accepts_query(&other));
+        // A POST without a content type keeps its 415, without Accept-Query.
+        let post = ok_route(Method::POST, "/b").json_body(Some(Type::Object(Vec::new())));
+        let app = App::new(vec![post]).unwrap();
+        let refused = app
+            .admit(&head(&Method::POST, "/b", &HeaderMap::new()))
+            .unwrap_err();
+        assert_eq!(refused.status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert!(!accepts_query(&refused));
+    }
+
+    #[test]
+    fn query_answers_carry_accept_query() {
+        let app = App::new(vec![query_route("/a"), ok_route(Method::QUERY, "/raw")]).unwrap();
+        let json = with_type("application/json");
+        let call = app.admit(&head(&Method::QUERY, "/a", &json)).unwrap();
+        let Reply::Now(answer) = app.run(call, Bytes::from_static(b"{}")) else {
+            panic!("answered at once")
+        };
+        assert_eq!(answer.status, StatusCode::OK);
+        assert!(accepts_query(&answer));
+        let call = app.admit(&head(&Method::QUERY, "/a", &json)).unwrap();
+        let Reply::Now(broken) = app.run(call, Bytes::from_static(b"{")) else {
+            panic!("answered at once")
+        };
+        assert_eq!(broken.status, StatusCode::BAD_REQUEST);
+        assert!(accepts_query(&broken));
+        // A route without a JSON body type does not say what it reads.
+        let call = app.admit(&head(&Method::QUERY, "/raw", &json)).unwrap();
+        let Reply::Now(raw) = app.run(call, Bytes::new()) else {
+            panic!("answered at once")
+        };
+        assert!(!accepts_query(&raw));
     }
 
     #[test]

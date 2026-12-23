@@ -9,6 +9,7 @@ import stat
 import tokenize
 import tomllib
 from collections import Counter
+from collections.abc import Iterable
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
@@ -284,6 +285,7 @@ def _route_details(base: str | None, name: str, kind: str, mark: ast.expr) -> di
             pass
     if template is not None and (not _ROUTE_TEMPLATE.fullmatch(template) or _private_name(template)):
         template = _REDACTED
+    # `inspect_project` makes it QUERY when the query reads a body.
     methods = COMMAND_METHODS if kind == "command" else ("GET",)
     return {"method": method if method in methods else None, "path": template}
 
@@ -414,6 +416,28 @@ def _schema(node: ast.ClassDef, aliases: dict[str, str]) -> dict | None:
     return {"name": _identifier(node.name), "kind": kind, "fields": fields}
 
 
+def dataclass_names(root: Path) -> set[str]:
+    """Names of the dataclasses in the project, for `takes_body`."""
+    names = set()
+    files = _ProjectFiles(root)
+    for path, data in files:
+        try:
+            _, tree = files.source(data)
+        except (SyntaxError, LookupError, ValueError, RecursionError):
+            continue
+        aliases = _aliases(tree.body, path)
+        names.update(schema["name"] for node in tree.body if isinstance(node, ast.ClassDef)
+                     and (schema := _schema(node, aliases)) and schema["kind"] == "dataclass")
+    names.discard(_REDACTED)
+    return names
+
+
+def takes_body(types: Iterable[str | None], dataclasses: set[str]) -> bool:
+    """Whether a `@query` with parameters of these types reads a body, and so is served with
+    QUERY instead of GET. Static code sees only names: a list, or a dataclass of the project."""
+    return any(kind is not None and (kind in dataclasses or kind.startswith("list[")) for kind in types)
+
+
 def _architecture(units: list[dict], skipped: int) -> dict:
     names = Counter(unit["name"] for unit in units)
     edges = sorted({(unit["name"], dep["type"]) for unit in units for dep in unit["dependencies"]
@@ -471,6 +495,12 @@ def inspect_project(root: Path, *, include_routes: bool = False) -> dict:
                     schemas.append(schema)
         except (SyntaxError, LookupError, ValueError, RecursionError):
             files.skipped += 1
+    dataclasses = {schema["name"] for schema in schemas if schema["kind"] == "dataclass"} - {_REDACTED}
+    for unit in units:
+        for operation in unit["operations"]:
+            if (operation["kind"] == "query" and operation.get("method") == "GET"
+                    and takes_body((p["type"] for p in operation["parameters"]), dataclasses)):
+                operation["method"] = "QUERY"
     for collection in (units, contracts, schemas):
         collection.sort(key=lambda item: item["name"])
     docs = [{"name": unit["name"], "operations": [operation["qualified_name"] for operation in unit["operations"]]}

@@ -86,9 +86,11 @@ CONTRACT_MARK = "__vector_contract__"
 PROVIDER_SCOPE = "__vector_scope__"
 OPERATION_MARK = "__vector_operation__"
 COMMAND_METHODS = ("POST", "PUT", "PATCH", "DELETE")
+# Methods of a read. A `@query` with a body is served with QUERY (RFC 10008), the others with GET.
+READ_METHODS = ("GET", "QUERY")
 # Methods that a raw route may use. A raw route is the only way to serve the others.
-RAW_METHODS = ("GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE", "PROPFIND", "PROPPATCH", "MKCOL",
-               "COPY", "MOVE", "LOCK", "UNLOCK")
+RAW_METHODS = ("GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE", "QUERY", "PROPFIND", "PROPPATCH",
+               "MKCOL", "COPY", "MOVE", "LOCK", "UNLOCK")
 
 
 def kebab(name: str) -> str:
@@ -152,6 +154,10 @@ def query[F: Callable](
 ) -> Callable[[F], F]: ...
 def query(fn=None, /, *, path=None, public=False, essential=False, replica=False, allow=None, mcp=True):
     """Marks a method as a read, served with GET.
+
+    A read may take one dataclass or list parameter as its JSON body. Then it
+    is served with the QUERY method (RFC 10008) instead of GET: safe, like
+    GET, but the query is in the body.
 
     The path comes from the method name: `recent` in `/orders` is
     `/orders/recent`. `path="/"` is the unit's own path. Callers must be known

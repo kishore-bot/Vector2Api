@@ -9,7 +9,7 @@ from typing import Literal
 from vector2 import _native
 from vector2.core.errors import Forbidden, Invalid, StartupError
 from vector2.core.types import FieldShape, Shape, hints, shape_of
-from vector2.core.unit import OPERATION_MARK, Caller, _validate_allow
+from vector2.core.unit import OPERATION_MARK, READ_METHODS, Caller, _validate_allow
 from vector2.data import batch
 from vector2.data.tenant import is_unscoped
 from vector2.data.tx import current, stage_cache_invalidation
@@ -141,7 +141,7 @@ def bind_cached(where, method, mark, unit, get_cache, events):
     if hasattr(method, JOB_MARK) or hasattr(method, LISTEN_MARK):
         raise StartupError(f"{where}: use a separate cached method from the job or listener.")
     operation = getattr(method, OPERATION_MARK, None)
-    if operation is not None and (operation.method != "GET" or operation.streams or operation.replica):
+    if operation is not None and (operation.method not in READ_METHODS or operation.streams or operation.replica):
         raise StartupError(f"{where}: combine @cached only with a primary, non-streaming @query.")
     if operation is not None and operation.public != (mark.share == "public"):
         raise StartupError(f"{where}: use share='public' and public=True together on a cached query.")

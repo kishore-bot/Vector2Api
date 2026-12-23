@@ -207,6 +207,14 @@ def test_a_303_turns_a_post_into_a_get_and_drops_the_body():
     assert transport.calls[1][2] == "GET" and transport.calls[1][3] is None
 
 
+@pytest.mark.parametrize(("status", "method", "body"), [(301, "QUERY", b"{}"), (302, "QUERY", b"{}"),
+                                                         (303, "GET", None)])
+def test_a_query_keeps_its_method_and_body_except_after_a_303(status, method, body):
+    transport = Recorder([Response(status, {"location": "/next"}, b""), Response(200, {}, b"")])
+    run(make(transport, []).request("QUERY", "https://api.example/", body=b"{}"))
+    assert transport.calls[1][2] == method and transport.calls[1][3] == body
+
+
 def test_an_unknown_method_is_refused():
     with pytest.raises(OutboundError):
         run(make(Recorder([]), []).request("TRACE", "https://api.example/"))

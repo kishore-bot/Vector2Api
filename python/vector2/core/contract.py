@@ -7,7 +7,7 @@ from functools import wraps
 from vector2.core.caching import CACHE_MARK
 from vector2.core.errors import BoundaryError, StartupError
 from vector2.core.types import hints
-from vector2.core.unit import CONTRACT_MARK, OPERATION_MARK
+from vector2.core.unit import CONTRACT_MARK, OPERATION_MARK, READ_METHODS
 from vector2.jobs.api import JOB_MARK
 
 
@@ -67,7 +67,7 @@ def view_of(unit: object, names: Iterable[str], events=None) -> object:
         method = getattr(unit, name)
         if events is not None and inspect.iscoroutinefunction(method) and not marked(method, CACHE_MARK):
             mark = getattr(method, OPERATION_MARK, None)
-            method = _event_context(method, events, cls.__name__, mark is None or mark.method != "GET")
+            method = _event_context(method, events, cls.__name__, mark is None or mark.method not in READ_METHODS)
         object.__setattr__(view, name, method)
     return view
 

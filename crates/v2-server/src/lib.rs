@@ -317,6 +317,18 @@ mod tests {
     }
 
     #[test]
+    fn a_query_route_is_served_with_query_and_needs_python() {
+        let spec = r#"{"name":"Orders.search","method":"QUERY","path":"/orders","public":true,
+            "allow":null,"essential":false,"gate":null,"page":null,
+            "reason":"it runs a Python handler"}"#;
+        let manifest = manifest(spec);
+        let app = app(&manifest, &Bearers::None, None).unwrap();
+        assert_eq!(status(&app, &Method::QUERY, "/orders", "", None).0, 501);
+        assert_eq!(status(&app, &Method::GET, "/orders", "", None).0, 405);
+        assert_eq!(status(&app, &Method::HEAD, "/orders", "", None).0, 405);
+    }
+
+    #[test]
     fn a_page_needs_the_database() {
         let page = r#"{"name":"Orders.recent","method":"GET","path":"/orders","public":false,
             "allow":null,"essential":false,"gate":null,"reason":null,

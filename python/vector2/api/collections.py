@@ -126,9 +126,13 @@ def _bruno_request(operation: Operation, sequence: int) -> str:
     ]
     if required_query:
         url += "?" + "&".join(required_query)
+    request = [f"url: {url}", f"body: {body}", f"auth: {auth}"]
+    if method == "query":
+        # Bruno's `query` block holds query parameters. Other methods go in its `http` block.
+        method, request = "http", ["method: QUERY", *request]
     blocks = [
         _block("meta", [f"name: {operation.name}", "type: http", f"seq: {sequence}"]),
-        _block(method, [f"url: {url}", f"body: {body}", f"auth: {auth}"]),
+        _block(method, request),
     ]
     if operation.query_params:
         blocks.append(_block("params:query", [

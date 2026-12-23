@@ -63,6 +63,11 @@ async fn independent_client_round_trip_and_disconnect() {
         Route::new(Method::POST, "/echo", |_, body| {
             Reply::Now(Response::empty(StatusCode::OK).body(body))
         })
+        .bearer(tokens.clone()),
+        // A QUERY session is a read, so it also answers datagrams.
+        Route::new(Method::QUERY, "/query", |_, body| {
+            Reply::Now(Response::empty(StatusCode::OK).body(body))
+        })
         .bearer(tokens),
     ])
     .unwrap();

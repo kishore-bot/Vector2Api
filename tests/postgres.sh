@@ -11,9 +11,10 @@ if [ ! -x "$bin/initdb" ]; then
     echo "no PostgreSQL found. Install it, or set VECTOR_TEST_PG to the folder with initdb" >&2
     exit 1
 fi
-# PostgreSQL refuses to run as root. In a user namespace it sees another user.
+# PostgreSQL refuses to run as root. In a user namespace it sees another user:
+# nobody, because initdb needs a user that exists, and every system has that one.
 as=
-[ "$(id -u)" != 0 ] || as="unshare --user --map-user=1000 --map-group=1000"
+[ "$(id -u)" != 0 ] || as="unshare --user --map-user=$(id -u nobody) --map-group=$(id -g nobody)"
 
 dir=$(mktemp -d "${TMPDIR:-/tmp}/vector-postgres-XXXXXX")
 server=

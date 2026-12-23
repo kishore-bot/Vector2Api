@@ -1,4 +1,4 @@
-"""OpenAPI 3.1 from the compiled application contract."""
+"""OpenAPI 3.1 from the compiled application contract. 3.2 when the app has a QUERY operation."""
 
 import copy
 import dataclasses
@@ -76,7 +76,8 @@ def openapi(app: "App") -> dict[str, Any]:
             spec["operationId"] = f"{operation.name} {operation.method} {path}"
         paths.setdefault(path, {})[operation.method.lower()] = spec
     document = {
-        "openapi": "3.1.0",
+        # Only OpenAPI 3.2 has the `query` operation. Other apps keep 3.1, which more tools read.
+        "openapi": "3.2.0" if any("query" in item for item in paths.values()) else "3.1.0",
         "info": {"title": "Vector2API", "version": "unversioned"},
         "paths": paths,
         "components": {

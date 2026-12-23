@@ -15,6 +15,7 @@ from vector2.cli.guard import Guard
 from vector2.cli.mcp_operations import AppTools
 from vector2.config.secret import Secret
 from vector2.core.errors import CliError, Forbidden, Invalid
+from vector2.core.unit import READ_METHODS
 from vector2.runtime.pools import Pool
 
 
@@ -149,7 +150,7 @@ class Tools:
         report = self._guard.operation_access(permitted)
         if report["decision"] != "ALLOW":
             raise Forbidden("The selected operation is unavailable to this caller.")
-        if operation.method != "GET" and (self._approvals is None or not self._approvals._take(permit, who, name, arguments)):
+        if operation.method not in READ_METHODS and (self._approvals is None or not self._approvals._take(permit, who, name, arguments)):
             self._guard.finish("call_operation", {"isError": True})
             raise Forbidden("An authorized human reviewer must approve this exact command.")
         selected = AppTools(self._app, self._operations, url=self._origin, ca=self._ca,

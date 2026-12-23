@@ -124,6 +124,7 @@ impl SessionRoute {
             (None, _) => Method::GET,
             (Some(value), None) if value.as_bytes() == b"POST" => Method::POST,
             (Some(value), None) if value.as_bytes() == b"GET" => Method::GET,
+            (Some(value), None) if value.as_bytes() == b"QUERY" => Method::QUERY,
             (Some(value), None) if value.as_bytes() == b"PUT" => Method::PUT,
             (Some(value), None) if value.as_bytes() == b"PATCH" => Method::PATCH,
             (Some(value), None) if value.as_bytes() == b"DELETE" => Method::DELETE,
@@ -142,8 +143,9 @@ impl SessionRoute {
         })
     }
 
+    /// A safe read: GET, or QUERY with its query in the body (RFC 10008).
     pub(crate) fn is_query(&self) -> bool {
-        self.method == Method::GET
+        matches!(self.method, Method::GET | Method::QUERY)
     }
 
     pub(crate) async fn invoke(&self, body: Bytes, limits: &Limits) -> SessionReply {
