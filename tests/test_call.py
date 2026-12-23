@@ -99,6 +99,8 @@ async def test_a_call_has_a_time_limit(file, tls, capsys):
         (["Notes.nothing"], "there is no operation Notes.nothing. The app has: Notes.add, "),
         (["Notes.echo"], "Notes.echo needs word=..."),
         (["Notes.by"], "Notes.by needs name=..."),
+        (["Notes.by", "name=.."], "name cannot be . or .."),
+        (["Notes.by", "name=."], "name cannot be . or .."),
         (["Notes.echo", "word"], "write word as name=value"),
         (["Notes.echo", "word=a", "word=b"], "word is given twice"),
         (["Notes.echo", "word=a", "size=2"], "does not know size. It takes word, times"),

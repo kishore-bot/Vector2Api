@@ -74,6 +74,9 @@ def target(operation: Operation, values: list[str]) -> str:
         if parameter.name not in given:
             raise CliError(f"{operation.name} needs {parameter.name}=...")
         value = quote(given.pop(parameter.name), safe="")
+        if value in {".", ".."}:
+            # quote() keeps dots, and a client or proxy may fold "/../" into another route.
+            raise CliError(f"{parameter.name} cannot be . or ..")
         path = path.replace(f"{{{parameter.name}}}", value)
     for parameter in operation.query_params:
         if parameter.name not in given and not parameter.optional:
