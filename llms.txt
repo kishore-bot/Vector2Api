@@ -1,6 +1,6 @@
 # Vector2API
 
-> Vector2API is an alpha Python backend framework with an HTTP/3 engine written in Rust (PyO3, maturin). You write typed `@unit` classes; the engine does networking, routing, validation, JSON and database work. Every route declares a permission. Agents reach the app through MCP, and the operator controls what they may do with Guard. Not on PyPI yet; install the v0.1.0 Linux wheel from the GitHub release, or build from source on Linux or WSL. Python 3.15.
+> Vector2API is an alpha Python backend framework with an HTTP/3 engine written in Rust (PyO3, maturin). You write typed `@unit` classes; the engine does networking, routing, validation, JSON and database work. Every route declares a permission. Agents reach the app through MCP, and the operator controls what they may do with Guard. Not on PyPI yet; install the v0.2.0 Linux wheel from the GitHub release, or build from source on Linux or WSL. Python 3.15.
 
 ## Start here
 

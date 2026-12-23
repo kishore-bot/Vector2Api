@@ -8,7 +8,7 @@
 # 📚 Vector2API developer docs
 
 > [!NOTE]
-> Vector2API is **alpha**. It is not on PyPI yet. Install the v0.1.0 wheel from the release page, or build from this repository (see [Getting started](getting-started.md)).
+> Vector2API is **alpha**. It is not on PyPI yet. Install the v0.2.0 wheel from the release page, or build from this repository (see [Getting started](getting-started.md)).
 
 Vector2API is a Python backend framework. You write units (classes) in Python. A Rust engine serves them over HTTP/3, and does the network, routing, validation, JSON and database work.
 
