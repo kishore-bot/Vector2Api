@@ -2,6 +2,7 @@
 and permission, per-tenant quotas, and resumable uploads (tus 1.0.0 core).
 Runs on the in-memory backend, so it works on every platform."""
 
+import asyncio
 import contextlib
 
 import pytest
@@ -280,3 +281,24 @@ async def test_resumable_upload_refuses_a_wrong_tus_version(storage, sharer, tmp
     reply = await _run_upload(uploads, storage, sharer, _req(
         "POST", "/uploads", tus_resumable="0.2.0", upload_length="3", vector_path="x.bin"))
     assert reply.status == 412
+
+
+class _SlowList(MemoryBackend):
+    """Listing waits once, as a cloud provider does, so parallel requests interleave."""
+
+    async def files(self, folder, limit):
+        await asyncio.sleep(0.01)
+        return await super().files(folder, limit)
+
+
+@pytest.mark.parametrize(("settings", "quota", "allowed"), [
+    (FilesSettings(uploads_per_tenant=2), 10_000, 2),  # the open upload limit
+    (FilesSettings(), 10, 1),  # the quota: each upload reserves 6 of 10 bytes
+])
+async def test_parallel_upload_starts_cannot_pass_the_limits(settings, quota, allowed, sharer, tmp_path) -> None:
+    storage = Storage(_SlowList(), StorageSettings(max_size=4096, signing_key=KEY, max_link_seconds=3600))
+    uploads = Uploads(tmp_path / "staged", settings, quotas=Quotas(quota))
+    replies = await asyncio.gather(*(_run_upload(uploads, storage, sharer, _req(
+        "POST", "/uploads", tus_resumable="1.0.0", upload_length="6", vector_path=f"p{i}.bin"))
+        for i in range(8)))
+    assert sum(reply.status == 201 for reply in replies) == allowed
