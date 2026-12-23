@@ -24,7 +24,7 @@ use v2_core::pulse::{Outcome, Pulse, SpanKind};
 use v2_core::{BodyRule, Error, Head, Parts, Reply, Response, Service};
 
 use crate::group::{Seat, SeatIds};
-use crate::quic::{BidiStream, ClientGone, Connection, LastAccepted};
+use crate::quic::{BidiStream, ClientGone, Connection, HEAD_READ, HeadBudget, LastAccepted};
 use crate::session::Sessions;
 use crate::{Limits, Phase, Report, Running, Stats, Tls, Transport};
 
@@ -302,7 +302,11 @@ async fn connection(incoming: Incoming, shared: Arc<Shared>, mut phase: watch::R
         let h3 = h3::server::builder()
             .max_field_section_size(limits.max_header_bytes)
             .send_grease(false)
-            .build::<_, Bytes>(Connection::new(quic.clone(), last.clone()))
+            .build::<_, Bytes>(Connection::new(
+                quic.clone(),
+                last.clone(),
+                head_bytes(limits),
+            ))
             .await
             .ok()?;
         Some((quic, h3))
@@ -324,8 +328,8 @@ async fn connection(incoming: Incoming, shared: Arc<Shared>, mut phase: watch::R
         tokio::select! {
             accepted = h3.accept() => match accepted {
                 Ok(Some(resolver)) => {
-                    let gone = last.take();
-                    requests.spawn(request(resolver, gone, shared.clone()));
+                    let (gone, head) = last.take().unzip();
+                    requests.spawn(request(resolver, gone, head, shared.clone()));
                 }
                 // The client said goodbye and has all its answers.
                 Ok(None) => {
@@ -363,9 +367,19 @@ async fn connection(incoming: Incoming, shared: Arc<Shared>, mut phase: watch::R
 
 type Stream = RequestStream<BidiStream<Bytes>, Bytes>;
 
+/// What a request stream may deliver before its head is read: the head as
+/// QPACK may send it in the worst case, and room for small unknown frames.
+fn head_bytes(limits: &Limits) -> usize {
+    usize::try_from(limits.max_header_bytes)
+        .unwrap_or(usize::MAX)
+        .saturating_mul(4)
+        .saturating_add(4096)
+}
+
 async fn request(
     resolver: RequestResolver<Connection, Bytes>,
     gone: Option<ClientGone>,
+    head_budget: Option<HeadBudget>,
     shared: Arc<Shared>,
 ) {
     profile::checkpoint(Checkpoint::Http3);
@@ -374,7 +388,12 @@ async fn request(
     let mut record = shared.pulse.as_ref().map(Pulse::start);
     // On bad or oversized headers h3 has already answered or reset the stream.
     let (head, mut stream) = match timeout_at(deadline, resolver.resolve_request()).await {
-        Ok(Ok(resolved)) => resolved,
+        Ok(Ok(resolved)) => {
+            if let Some(budget) = head_budget {
+                budget.store(HEAD_READ, Relaxed);
+            }
+            resolved
+        }
         failed => {
             if let Some(record) = record {
                 let outcome = if failed.is_err() {

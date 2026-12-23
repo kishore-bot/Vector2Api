@@ -244,6 +244,31 @@ async fn oversized_headers_get_431() {
 }
 
 #[tokio::test]
+async fn a_huge_declared_head_is_stopped_early() {
+    let server = serve(vec![ping()], Limits::default());
+    let client = Client::connect(&server).await;
+    let (mut send, _recv) = client.conn.open_bi().await.unwrap();
+    // A HEADERS frame (type 1) that says it is 1 MiB long. h3 would keep
+    // reading until all of it is in memory.
+    send.write_all(&[0x01, 0x80, 0x10, 0x00, 0x00])
+        .await
+        .unwrap();
+    let junk = vec![0; 16 * 1024];
+    let sent = tokio::time::timeout(Duration::from_secs(5), async {
+        for _ in 0..32 {
+            send.write_all(&junk).await?;
+        }
+        Ok::<_, quinn::WriteError>(())
+    })
+    .await;
+    assert!(
+        matches!(sent, Ok(Err(quinn::WriteError::Stopped(_)))),
+        "{sent:?}"
+    );
+    assert_eq!(client.get("/ping").await.unwrap().status, 200);
+}
+
+#[tokio::test]
 async fn overload_is_shed_and_recovers() {
     let gate = Gate::new();
     let server = serve(vec![ping(), gate.route()], short(|l| l.max_inflight = 2));
