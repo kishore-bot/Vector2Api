@@ -22,8 +22,8 @@ use hyper::upgrade::OnUpgrade;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::oneshot;
-use tokio::task::{JoinHandle, JoinSet};
+use tokio::sync::{oneshot, watch};
+use tokio::task::JoinSet;
 use tokio::time::{Instant, MissedTickBehavior, Sleep, interval, sleep, timeout};
 use tokio_rustls::{TlsAcceptor, server::TlsStream};
 use v2_core::Service;
@@ -36,6 +36,11 @@ use crate::tcp_request::{BodyFailure, TcpBody, TcpRequests};
 use crate::{Limits, Stats, Tls, websocket};
 
 const CONNECTION_LIFETIME: Duration = Duration::from_secs(15 * 60);
+/// An HTTP/1.1 connection answers this many requests, then says `Connection: close`.
+const MAX_REQUESTS_PER_CONNECTION: u64 = 1_000;
+/// Open connections from one address (an IPv6 /64 counts as one). Loopback and
+/// NAT clients share an address, so this must let a benchmark of 64 clients in.
+const MAX_CONNECTIONS_PER_ADDRESS: usize = 128;
 const ACCEPT_PAUSE: Duration = Duration::from_millis(50);
 const H2_FRAME: u32 = 16 * 1024;
 const H2_STREAMS: u32 = 32;
@@ -48,9 +53,13 @@ const H2_LOCAL_ERROR_RESETS: usize = 32;
 const H2_TABLE: u32 = 1024;
 
 /// Owns the optional TCP listener and its connections.
+///
+/// Dropping it starts a drain: no new connection is accepted, and open ones
+/// finish their current request and close, for at most `Limits::drain`.
 pub struct TcpServer {
-    task: JoinHandle<()>,
     state: Arc<State>,
+    /// Dropping this wakes the accept loop and every connection.
+    _closing: watch::Sender<()>,
 }
 
 /// The protocols permitted on an optional TLS TCP listener.
@@ -96,6 +105,7 @@ impl TcpServer {
                 .with_grpc(options.grpc)
                 .with_graphql(options.graphql)
         });
+        let (closing, stop) = watch::channel(());
         let state = Arc::new(State {
             tls,
             limits,
@@ -104,9 +114,13 @@ impl TcpServer {
             origins: options.websocket_origins,
             requests,
             refused: AtomicU64::new(0),
+            stop,
         });
-        let task = tokio::spawn(serve(listener, state.clone()));
-        Ok(Self { task, state })
+        tokio::spawn(serve(listener, state.clone()));
+        Ok(Self {
+            state,
+            _closing: closing,
+        })
     }
 
     /// Reads request and connection counters, including after shutdown.
@@ -129,12 +143,6 @@ impl TcpServer {
     }
 }
 
-impl Drop for TcpServer {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
-}
-
 struct State {
     tls: TlsAcceptor,
     limits: Limits,
@@ -143,6 +151,8 @@ struct State {
     origins: Option<Vec<String>>,
     requests: Option<TcpRequests>,
     refused: AtomicU64,
+    /// Ends (with an error from `changed`) when the `TcpServer` is dropped.
+    stop: watch::Receiver<()>,
 }
 
 async fn serve(listener: TcpListener, state: Arc<State>) {
@@ -155,6 +165,7 @@ async fn serve(listener: TcpListener, state: Arc<State>) {
     if measure {
         sample_memory(&state);
     }
+    let mut stop = state.stop.clone();
     loop {
         tokio::select! {
             accept = listener.accept() => {
@@ -167,7 +178,7 @@ async fn serve(listener: TcpListener, state: Arc<State>) {
                 };
                 let ip = address_group(peer.ip());
                 if connections.len() >= state.limits.max_connections.min(256)
-                    || addresses.get(&ip).copied().unwrap_or(0) >= 32 {
+                    || addresses.get(&ip).copied().unwrap_or(0) >= MAX_CONNECTIONS_PER_ADDRESS {
                     state.refused.fetch_add(1, Relaxed);
                     continue;
                 }
@@ -187,8 +198,16 @@ async fn serve(listener: TcpListener, state: Arc<State>) {
                 }
             }
             _ = memory_tick.tick(), if measure => sample_memory(&state),
+            _ = stop.changed() => break,
         }
     }
+    // Stop accepting at once. Open connections get `drain` to finish their
+    // current request; those left over are aborted when `connections` drops.
+    drop(listener);
+    let _ = timeout(state.limits.drain, async {
+        while connections.join_next().await.is_some() {}
+    })
+    .await;
 }
 
 /// The key of the limit for each address. One IPv6 host usually owns a whole
@@ -242,30 +261,69 @@ async fn h1_connection(mut tls: TlsStream<TcpStream>, state: Arc<State>) {
         Err(_) => return,
     };
     let (sender, incoming) = oneshot::channel();
-    let sender = Mutex::new(Some(sender));
-    let service = service_fn(|request: Request<Incoming>| async {
-        let reply = match &state.requests {
-            Some(requests) if !request.headers().contains_key(header::UPGRADE) => {
-                requests.respond(request).await
+    let sender = Arc::new(Mutex::new(Some(sender)));
+    let served = Arc::new(AtomicU64::new(0));
+    let service = service_fn({
+        let (state, sender, served) = (state.clone(), sender.clone(), served.clone());
+        move |request: Request<Incoming>| {
+            let (state, sender, served) = (state.clone(), sender.clone(), served.clone());
+            async move {
+                let number = served.fetch_add(1, Relaxed) + 1;
+                let mut reply = match &state.requests {
+                    Some(requests) if !request.headers().contains_key(header::UPGRADE) => {
+                        requests.respond(request).await
+                    }
+                    _ => {
+                        let upgrade = sender.lock().unwrap().take();
+                        match upgrade {
+                            Some(upgrade) => check_upgrade(request, &state, upgrade),
+                            None => refused(v2_core::Error::BadRequest.into()),
+                        }
+                    }
+                };
+                if number >= MAX_REQUESTS_PER_CONNECTION {
+                    // Hyper closes the connection after this response.
+                    reply
+                        .headers_mut()
+                        .insert(header::CONNECTION, HeaderValue::from_static("close"));
+                }
+                Ok::<_, Infallible>(reply)
             }
-            _ => match sender.lock().unwrap().take() {
-                Some(upgrade) => check_upgrade(request, &state, upgrade),
-                None => refused(v2_core::Error::BadRequest.into()),
-            },
-        };
-        Ok::<_, Infallible>(reply)
+        }
     });
+    // Between requests, the wait for the next request head is `idle_timeout`
+    // (Hyper arms its header timer whenever it waits for a head). Zero turns
+    // idle off, so the connection lives until `CONNECTION_LIFETIME`.
+    let head_wait = match limits.idle_timeout {
+        idle if idle.is_zero() => CONNECTION_LIFETIME,
+        idle => idle,
+    };
     let mut builder = http1::Builder::new();
     builder
-        .keep_alive(false)
+        .keep_alive(true)
         .timer(TokioTimer::new())
-        .header_read_timeout(limits.handshake_timeout)
+        .header_read_timeout(head_wait)
         .max_buf_size(max_head.max(8192));
     let io = replay(prefix, WriteDeadline::new(tls, limits.write_timeout));
-    let conn = builder
-        .serve_connection(TokioIo::new(io), service)
-        .with_upgrades();
-    if conn.await.is_err() {
+    let outcome = {
+        let conn = builder
+            .serve_connection(TokioIo::new(io), service)
+            .with_upgrades();
+        let mut conn = std::pin::pin!(conn);
+        let mut stop = state.stop.clone();
+        let mut draining = false;
+        loop {
+            tokio::select! {
+                result = conn.as_mut() => break result,
+                // A drain lets the current request finish, then closes.
+                _ = stop.changed(), if !draining => {
+                    draining = true;
+                    conn.as_mut().graceful_shutdown();
+                }
+            }
+        }
+    };
+    if outcome.is_err() {
         return;
     }
     drop(sender);
@@ -336,9 +394,15 @@ async fn h2_connection(mut tls: TlsStream<TcpStream>, state: Arc<State>) {
     check.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut quiet_since = Instant::now();
     let mut closing = None;
+    let mut stop = state.stop.clone();
+    let mut draining = false;
     loop {
         tokio::select! {
             _ = conn.as_mut() => return,
+            _ = stop.changed(), if !draining => {
+                draining = true;
+                conn.as_mut().graceful_shutdown();
+            }
             _ = check.tick() => match watch.check(period, stall) {
                 // A peer that grants no flow-control window keeps a response
                 // and its admission forever. Treat it as a stalled write.
