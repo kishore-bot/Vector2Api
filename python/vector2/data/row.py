@@ -15,8 +15,8 @@ run again after a deadlock, the tenant from the caller, the version check,
 the check of tenant references with FOR SHARE, and the same errors.
 
 What Rust cannot do is refused at startup, never left out: JSON fields,
-defaults made by a function, and a write in an app with `@cached` methods,
-whose results it would not clear.
+defaults made by a function, checks in `__post_init__`, and a write in an app
+with `@cached` methods, whose results it would not clear.
 """
 
 import dataclasses
@@ -106,6 +106,12 @@ def plan_row(select: Select[Any], where: str, public: bool, timeout: float = 10.
         raise StartupError(f"{where}: a new row fits no condition. Take out .where(...)")
     if action == "delete" and select.shown:
         raise StartupError(f"{where}: a delete answers null. Take out .only(...)")
+    if action in ("create", "update") and hasattr(meta.cls, "__post_init__"):
+        # `db.add` and `db.update` run it on every row. Rust would leave it out.
+        raise StartupError(
+            f"{where}: {meta.cls.__name__} has __post_init__, which a declared write without Python "
+            "would not run. Use a @command"
+        )
     select = _scoped(select, meta, where, public)
     shapes = {field.name: field for field in meta._read[0]}
     uses_tenant = bool(meta.tenant_name)

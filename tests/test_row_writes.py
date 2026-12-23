@@ -360,6 +360,20 @@ def test_wrong_writes() -> None:
     with pytest.raises(TypeError, match="one route"):
         query(Item).delete().update(Item.qty)
 
+    class Checked(Model, table="w_checked"):
+        id: int = key()
+        name: str
+
+        def __post_init__(self) -> None:
+            if not self.name:
+                raise ValueError("a name")
+
+    # `db.add` runs the check, a write in Rust would not.
+    refused(query(Checked).create(Checked.name), "Checked has __post_init__, which a declared write")
+    refused(query(Checked).update(Checked.name), "Checked has __post_init__, which a declared write")
+    assert plan_row(query(Checked).get(), "Items.x", True).kind == "get"
+    assert plan_row(query(Checked).delete(), "Items.x", True).kind == "delete"
+
 
 @pytest.mark.parametrize(
     ("members", "message"),
