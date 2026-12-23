@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/logo-dark.png">
+    <img src="../assets/logo.png" alt="Vector2API" width="420">
+  </picture>
+</p>
+
 # Vector2API for AI coding tools
 
 Short guide for AI tools (Claude, Codex, Copilot, others). Human docs: [`docs/dev/`](../dev/README.md). Machine index: [`llms.txt`](../../llms.txt).
