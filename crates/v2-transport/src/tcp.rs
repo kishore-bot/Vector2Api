@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::future::Future as _;
 use std::io::{self, Cursor, IoSlice};
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -164,7 +164,7 @@ async fn serve(listener: TcpListener, state: Arc<State>) {
                     sleep(ACCEPT_PAUSE).await;
                     continue;
                 };
-                let ip = peer.ip();
+                let ip = address_group(peer.ip());
                 if connections.len() >= state.limits.max_connections.min(256)
                     || addresses.get(&ip).copied().unwrap_or(0) >= 32 {
                     state.refused.fetch_add(1, Relaxed);
@@ -187,6 +187,18 @@ async fn serve(listener: TcpListener, state: Arc<State>) {
             }
             _ = memory_tick.tick(), if measure => sample_memory(&state),
         }
+    }
+}
+
+/// The key of the limit for each address. One IPv6 host usually owns a whole
+/// /64, so the /64 counts as one address. An IPv4-mapped address is IPv4.
+fn address_group(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => IpAddr::V4(v4),
+            None => IpAddr::V6(Ipv6Addr::from_bits(v6.to_bits() & !u128::from(u64::MAX))),
+        },
+        v4 @ IpAddr::V4(_) => v4,
     }
 }
 
@@ -584,6 +596,16 @@ mod tests {
         let mut read = [0; 5];
         client.read_exact(&mut read).await.unwrap();
         assert_eq!(&read, b"reply");
+    }
+
+    #[test]
+    fn one_ipv6_network_counts_as_one_address() {
+        let group = |text: &str| address_group(text.parse().unwrap()).to_string();
+        assert_eq!(group("2001:db8:1:2:aaaa::1"), "2001:db8:1:2::");
+        assert_eq!(group("2001:db8:1:2:ffff:1:2:3"), "2001:db8:1:2::");
+        assert_ne!(group("2001:db8:1:3::1"), group("2001:db8:1:2::1"));
+        assert_eq!(group("::ffff:192.0.2.7"), "192.0.2.7");
+        assert_eq!(group("192.0.2.7"), "192.0.2.7");
     }
 
     #[tokio::test]
