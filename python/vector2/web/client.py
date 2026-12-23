@@ -205,8 +205,12 @@ class Client:
         inject_traceparent(extra)  # W3C trace context; a no-op without an active trace
         for hop in range(self._max_redirects + 1):
             # The lookup blocks, so it runs in a thread and keeps the event loop free.
-            target = await asyncio.to_thread(resolve_target, url, allow_private=self._allow_private,
-                                             resolve=self._resolve)
+            try:
+                async with asyncio.timeout(self._timeout):
+                    target = await asyncio.to_thread(resolve_target, url, allow_private=self._allow_private,
+                                                     resolve=self._resolve)
+            except TimeoutError as error:
+                raise OutboundError(f"The name lookup for {url!r} took too long") from error
             reply = await self._with_retries(method, target, extra, body)
             if reply.status not in REDIRECT_STATUS or "location" not in reply.headers:
                 return reply

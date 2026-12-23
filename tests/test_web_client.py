@@ -379,3 +379,18 @@ def test_a_path_that_http_cannot_carry_is_an_outbound_error():
     client = Client(resolve=fake_resolver(PUBLIC), retries=0)
     with pytest.raises(OutboundError):
         run(client.request("GET", "https://api.example/\u6f22"))
+
+
+def test_a_name_lookup_has_a_deadline():
+    def stuck(host, port, type=0, **_):
+        time.sleep(1.0)
+        return fake_resolver(PUBLIC)(host, port, type=type)
+
+    async def main():
+        started = time.monotonic()
+        with pytest.raises(OutboundError):
+            await make(Recorder([Response(200, {}, b"")]), [], resolve=stuck, timeout=0.2).request(
+                "GET", "https://api.example/")
+        return time.monotonic() - started
+
+    assert run(main()) < 0.9
