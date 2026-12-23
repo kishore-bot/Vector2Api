@@ -4,10 +4,12 @@ import asyncio
 import json
 import os
 import sys
+import tomllib
 
 from vector2 import _native
 from vector2.cli.load import folder_of, load_app
-from vector2.config.settings import Config, _test_database
+from vector2.config.settings import FILE, Config, _test_database
+from vector2.core import osfs
 from vector2.core.errors import CliError
 
 
@@ -35,11 +37,27 @@ async def _prepare(target):
             await db.create_tables(*models)
 
 
+def follow_the_loop_setting(target) -> None:
+    """@scenario and the app's tests run on `[server] loop` of the dev flavor,
+    unless VECTOR_LOOP is set. A file that cannot be read changes nothing."""
+    if os.environ.get(osfs.LOOP_VARIABLE):
+        return
+    try:
+        with (folder_of(target) / FILE).open("rb") as file:
+            data = tomllib.load(file)
+        server = {**data.get("server", {}), **data.get("flavors", {}).get("dev", {}).get("server", {})}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return
+    if server.get("loop") in osfs.LOOPS:
+        os.environ[osfs.LOOP_VARIABLE] = server["loop"]
+
+
 def main():
     descriptor, parent, target, *options = sys.argv[1:]
     _native.end_with_parent()
     if os.getppid() != int(parent):
         return 1
+    follow_the_loop_setting(target)
     import pytest
 
     sys.path.insert(0, os.getcwd())
@@ -53,7 +71,7 @@ def main():
         token = _test_database.set(database)
         os.environ["_VECTOR_TEST_ISOLATED"] = "1"
         try:
-            asyncio.run(_prepare(target))
+            asyncio.run(_prepare(target), loop_factory=osfs.selector_loop_factory())
         except BaseException:
             _test_database.reset(token)
             raise

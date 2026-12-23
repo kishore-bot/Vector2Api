@@ -24,6 +24,7 @@ from vector2.data.db import open_db
 from vector2.data.tx import Contended, Transaction
 from vector2.payments import PaymentGate, PaymentReceipt, paid
 from vector2.payments import x402
+from vector2.core.osfs import selector_loop_factory
 
 NET = "test-net"
 ASSET = "0x00000000000000000000000000000000000000aa"
@@ -143,7 +144,7 @@ def run_app(tls, database, url, main, *, ap2_key=None, runs=None):
             async with asyncio.timeout(60), app.serve(**tls.files) as server:
                 await main(server, db, gate)
 
-    asyncio.run(run())
+    asyncio.run(run(), loop_factory=selector_loop_factory())
 
 
 def test_unpaid_call_gets_402_with_requirements_and_does_not_run(tls, database):
@@ -422,7 +423,7 @@ def test_a_paid_command_never_runs_or_settles_twice_after_a_conflict(tls, databa
                 assert audit_rows[-1]["action"] == "payment.served"
 
     try:
-        asyncio.run(run())
+        asyncio.run(run(), loop_factory=selector_loop_factory())
     finally:
         server.shutdown()
         server.server_close()

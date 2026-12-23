@@ -40,9 +40,9 @@ workers = 2              # what is different in release
 
 ### The event loop
 
-`[server] loop` picks the asyncio event loop of the Python host: `"uvloop"` (the default) or `"asyncio"`. `vector run`, `vector dev`, `vector jobs`, `@scenario` and the test suite use it.
+`[server] loop` picks the asyncio event loop of the Python host: `"uvloop"` (the default) or `"asyncio"`. `vector run`, `vector dev`, `vector jobs`, `vector profile` and `vector test` (so also `@scenario`) use it. Under plain `pytest`, `@scenario` reads only `VECTOR_LOOP`.
 
-- `"uvloop"` runs [uvloop](https://pypi.org/project/uvloop/) on Linux and macOS. It is installed with Vector2 there. It is the same asyncio API, so asyncio libraries work unchanged.
+- `"uvloop"` runs [uvloop](https://pypi.org/project/uvloop/) on Linux and macOS. It is installed with Vector2 there, and `vector new` copies it into the project's `.venv`. It is the same asyncio API, so asyncio libraries work unchanged.
 - When uvloop cannot be imported, or on another system, the standard asyncio loop runs, and one line on stderr says why.
 - `"asyncio"` always runs the standard loop.
 - Windows always runs asyncio's `SelectorEventLoop`, whatever the setting.

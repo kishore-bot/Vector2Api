@@ -10,6 +10,7 @@ import json
 import pytest
 
 from vector2 import App, Reply, Request, raw, unit
+from vector2.core.osfs import selector_loop_factory
 
 # Larger than the pipe's 64 KiB back-pressure mark, so the body needs several parts.
 PAYLOAD = bytes(range(256)) * 400
@@ -101,7 +102,7 @@ def serve(app, tls, main):
         async with asyncio.timeout(60), app.serve(**tls.files) as server:
             await main(server)
 
-    asyncio.run(run())
+    asyncio.run(run(), loop_factory=selector_loop_factory())
 
 
 def test_streamed_body_arrives_intact(tls):

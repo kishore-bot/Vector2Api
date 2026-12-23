@@ -9,6 +9,7 @@ from vector2.config.settings import Config
 from vector2.core.errors import Invalid, StartupError
 from vector2.core.unit import Caller
 from vector2.data import batch
+from vector2.core.osfs import selector_loop_factory
 
 
 class Req:
@@ -103,17 +104,17 @@ def test_flag_reads_the_current_request_caller(monkeypatch):
     flags.set("beta", "tenant", "acme", False, actor="admin-1")
     use(flags)
     monkeypatch.setattr(batch, "request", lambda: Req(Caller(tenant="acme", user_id="member-1")))
-    assert asyncio.run(flag("beta")) is False
+    assert asyncio.run(flag("beta"), loop_factory=selector_loop_factory()) is False
     monkeypatch.setattr(batch, "request", lambda: Req(Caller(tenant="other", user_id="member-1")))
-    assert asyncio.run(flag("beta")) is True
+    assert asyncio.run(flag("beta"), loop_factory=selector_loop_factory()) is True
     monkeypatch.setattr(batch, "request", lambda: None)
-    assert asyncio.run(flag("beta")) is True  # no caller: 100 is on for everyone, including public calls
+    assert asyncio.run(flag("beta"), loop_factory=selector_loop_factory()) is True  # no caller: 100 is on for everyone, including public calls
 
 
 def test_flag_without_setup_says_how_to_fix_it():
     use(None)
     with pytest.raises(StartupError, match="flags.use"):
-        asyncio.run(flag("beta"))
+        asyncio.run(flag("beta"), loop_factory=selector_loop_factory())
 
 
 def test_config_raw_reads_flags_and_counts_as_used():

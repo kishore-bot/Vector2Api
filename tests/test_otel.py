@@ -12,6 +12,7 @@ from vector2.observe import trace_context
 from vector2.observe.otel import Exporter, otlp_metrics, otlp_traces, trace_spans
 from vector2.web.client import Client, Response
 from vector2.web.metrics import Sample
+from vector2.core.osfs import selector_loop_factory
 
 GOOD = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
 
@@ -112,7 +113,7 @@ def test_the_outbound_client_sends_traceparent():
         with trace_context.use(trace_context.parse(GOOD)):
             await client.request("GET", "https://api.example.test/x")
 
-    asyncio.run(call())
+    asyncio.run(call(), loop_factory=selector_loop_factory())
     assert trace_context.parse(collector_headers[0]["traceparent"]).trace_id == "4bf92f3577b34da6a3ce929d0e0e4736"
 
 
@@ -190,7 +191,7 @@ def test_slow_collector_does_not_block_the_offer_side():
         await sending
         return accepted, elapsed
 
-    accepted, elapsed = asyncio.run(scenario())
+    accepted, elapsed = asyncio.run(scenario(), loop_factory=selector_loop_factory())
     assert elapsed < 0.1
     assert accepted == [True, True, False]
     assert exporter.stats["exported"] == 1
@@ -201,7 +202,7 @@ def test_flush_posts_traces_to_the_otlp_path():
     exporter = Exporter("https://collector.example.test/base/", service="shop", client=_client(collector))
     exporter.offer_trace(_record())
     exporter.offer_metrics([Sample("vector_requests_in_flight", "gauge", "Running.", 1.0)])
-    assert asyncio.run(exporter.flush()) == 2
+    assert asyncio.run(exporter.flush(), loop_factory=selector_loop_factory()) == 2
     assert collector.paths == ["/base/v1/traces", "/base/v1/metrics"]
     assert exporter.stats == {"exported": 2, "dropped": 0, "failed": 0, "queued": 0}
 
@@ -210,12 +211,12 @@ def test_timeouts_and_refused_exports_count_as_failed_and_never_raise():
     exporter = Exporter("https://collector.example.test", service="shop",
                         client=_client(Collector(error=TimeoutError("slow"))))
     exporter.offer_trace(_record())
-    assert asyncio.run(exporter.flush()) == 0
+    assert asyncio.run(exporter.flush(), loop_factory=selector_loop_factory()) == 0
     assert exporter.stats["failed"] == 1
 
     exporter = Exporter("https://collector.example.test", service="shop", client=_client(Collector(status=503)))
     exporter.offer_trace(_record())
-    assert asyncio.run(exporter.flush()) == 0
+    assert asyncio.run(exporter.flush(), loop_factory=selector_loop_factory()) == 0
     assert exporter.stats["failed"] == 1
 
 
@@ -231,6 +232,6 @@ def test_run_drains_the_queue_on_stop():
         stop.set()
         await exporter.run(stop)
 
-    asyncio.run(scenario())
+    asyncio.run(scenario(), loop_factory=selector_loop_factory())
     assert exporter.stats["exported"] == 3
     assert exporter.stats["queued"] == 0

@@ -11,6 +11,7 @@ import pytest
 from vector2.core.errors import VectorError
 from vector2.web import client
 from vector2.web.client import Client, OutboundError, Response, resolve_target, send_once
+from vector2.core.osfs import selector_loop_factory
 
 PUBLIC = "93.184.216.34"
 
@@ -125,7 +126,7 @@ def make(transport, sleeps, **changes):
 
 
 def run(coro):
-    return asyncio.run(coro)
+    return asyncio.run(coro, loop_factory=selector_loop_factory())
 
 
 def test_a_get_is_retried_on_503_then_succeeds():

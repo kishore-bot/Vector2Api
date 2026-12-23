@@ -15,6 +15,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
+from vector2.core.osfs import selector_loop_factory
 
 httpx = pytest.importorskip("httpx", reason="install the proof extra")
 a2a_client = pytest.importorskip("a2a.client", reason="install the proof extra (a2a-sdk 0.3.x)")
@@ -111,7 +112,7 @@ def test_a2a_sdk_card_message_task_and_refusals():
                                                                 params=TaskQueryParams(id=task.id)))
                 assert finished.root.result.status.state.value == "completed"
 
-    asyncio.run(scenario())
+    asyncio.run(scenario(), loop_factory=selector_loop_factory())
 
 
 @pytest.mark.filterwarnings("ignore::DeprecationWarning")
@@ -134,7 +135,7 @@ def test_a2a_sdk_streams_message_stream_events():
                                   and result.status.state.value))
                 return kinds
 
-    kinds = asyncio.run(scenario())
+    kinds = asyncio.run(scenario(), loop_factory=selector_loop_factory())
     assert kinds[0] == ("status-update", "working")
     assert kinds[-1] == ("status-update", "completed")
     assert any(kind == "artifact-update" for kind, _ in kinds)
@@ -160,7 +161,7 @@ def test_ag_ui_events_validate_with_the_official_types():
                 assert post.status_code == 200, post.text
                 return get.text, post.text
 
-    texts = asyncio.run(scenario())
+    texts = asyncio.run(scenario(), loop_factory=selector_loop_factory())
     adapter = TypeAdapter(Event)
     for text in texts:
         frames = [line[len("data: "):] for line in text.splitlines() if line.startswith("data: ")]
@@ -182,7 +183,7 @@ def test_jsonrpc_2_0_answers_pass_an_independent_parser():
                     "jsonrpc": "2.0", "id": 3, "method": "no.such"})
                 return listed.json(), called.json(), unknown.json()
 
-    listed, called, unknown = asyncio.run(scenario())
+    listed, called, unknown = asyncio.run(scenario(), loop_factory=selector_loop_factory())
     for payload in (listed, called, unknown):
         assert payload["jsonrpc"] == "2.0"
         assert jsonrpc.parse(payload) is not None
@@ -209,4 +210,4 @@ def test_utcp_client_reads_the_manual_and_calls_a_tool():
             finally:
                 await client.close()
 
-    assert asyncio.run(scenario()) == {"sum": 10}
+    assert asyncio.run(scenario(), loop_factory=selector_loop_factory()) == {"sum": 10}

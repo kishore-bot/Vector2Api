@@ -8,6 +8,7 @@ import pytest
 
 from vector2 import DeadlineExceeded, ScopeError, scope
 from vector2.runtime.scope import seconds
+from vector2.core.osfs import selector_loop_factory
 
 
 class Probe:
@@ -37,7 +38,7 @@ def run(main, seconds=5):
         assert asyncio.current_task().cancelling() == 0
         return result
 
-    return asyncio.run(guarded())
+    return asyncio.run(guarded(), loop_factory=selector_loop_factory())
 
 
 def test_children_run_together_and_all_finish():

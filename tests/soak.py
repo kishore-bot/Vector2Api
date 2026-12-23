@@ -12,6 +12,7 @@ from pathlib import Path
 import signal
 from statistics import median
 import sys
+from vector2.core.osfs import selector_loop_factory
 
 
 CONNECTIONS = 8
@@ -280,7 +281,7 @@ if __name__ == "__main__":
         parser.add_argument(f"--{flag}", type=Path, required=True)
     parser.add_argument("--rehearsal", action="store_true", help="Measure for 12 seconds after warmup.")
     try:
-        raise SystemExit(asyncio.run(_main(parser.parse_args())))
+        raise SystemExit(asyncio.run(_main(parser.parse_args()), loop_factory=selector_loop_factory()))
     except KeyboardInterrupt:
         raise SystemExit(130) from None
     except asyncio.CancelledError:

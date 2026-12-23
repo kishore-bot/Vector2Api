@@ -12,6 +12,7 @@ import pytest
 from vector2 import App, Reply, Request, after, query, raw, unit, versioned
 from vector2.core.errors import Invalid
 from vector2.core.reply import as_reply, checked_header
+from vector2.core.osfs import selector_loop_factory
 
 
 async def call(tls, port, method, path, *options, token=None):
@@ -37,7 +38,7 @@ def serve(app, tls, main):
         async with asyncio.timeout(60), app.serve(**tls.files) as server:
             await main(server)
 
-    asyncio.run(run())
+    asyncio.run(run(), loop_factory=selector_loop_factory())
 
 
 # ---- No server needed -------------------------------------------------------------------------
