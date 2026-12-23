@@ -296,3 +296,39 @@ async def test_stored_bytes_match_storage_directly(storage, quotas, me) -> None:
     with as_caller(me):
         assert await storage.exists(FileRef("direct.txt"))
 
+
+
+async def test_proppatch_checks_for_a_doctype_in_any_encoding(storage, quotas, me) -> None:
+    # The DOCTYPE check read raw bytes, so a UTF-16 body slipped past it.
+    await run(storage, me, dav("PUT", "/dav/p.txt", b"p"), quotas)
+    body = ('<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE x [<!ENTITY a "aaaa">]>'
+            '<D:propertyupdate xmlns:D="DAV:"><D:set><D:prop><D:x/></D:prop></D:set>'
+            '</D:propertyupdate>').encode("utf-16")
+    reply = await run(storage, me, dav("PROPPATCH", "/dav/p.txt", body), quotas)
+    assert reply.status == 400
+
+
+async def test_proppatch_quotes_the_namespace_it_echoes(storage, quotas, me) -> None:
+    await run(storage, me, dav("PUT", "/dav/p.txt", b"p"), quotas)
+    body = (b'<D:propertyupdate xmlns:D="DAV:"><D:set><D:prop>'
+            b'<x:a xmlns:x="urn:&quot; evil=&quot;1"/></D:prop></D:set></D:propertyupdate>')
+    reply = await run(storage, me, dav("PROPPATCH", "/dav/p.txt", body), quotas)
+    assert reply.status == 207
+    assert b' evil="1"' not in reply.body
+
+
+async def test_one_tenant_cannot_fill_the_lock_table(storage, quotas, me, monkeypatch) -> None:
+    from vector2.files import webdav
+    from vector2.files.locks import Locks
+
+    monkeypatch.setattr(webdav, "LOCKS_PER_TENANT", 2)
+    locks = Locks()
+    other = Caller("globex", "u2", ALL)
+
+    async def lock(caller, path):
+        with as_caller(caller):
+            return (await handle(storage, caller, dav("LOCK", path), quotas=quotas, prefix=PREFIX,
+                                 locks=locks)).status
+
+    assert [await lock(me, f"/dav/{n}.txt") for n in "abc"] == [200, 200, 503]
+    assert await lock(other, "/dav/a.txt") == 200

@@ -77,6 +77,12 @@ class Locks:
         lock = self._live(key)
         return lock is not None and not holds(lock, if_header)
 
+    def held_under(self, key: str) -> int:
+        """How many live locks are on `key` or below it."""
+        below = key + "/"
+        return sum(1 for name in list(self._by_key)
+                   if (name == key or name.startswith(below)) and self._live(name) is not None)
+
     def blocks_tree(self, key: str, if_header: str | None) -> bool:
         """Like `blocks`, for `key` and every file or folder below it."""
         below = key + "/"

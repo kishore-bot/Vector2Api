@@ -23,9 +23,9 @@ from collections.abc import AsyncIterable, AsyncIterator, Mapping
 from dataclasses import dataclass, field
 from urllib.parse import quote, unquote, urlsplit
 from xml.etree import ElementTree
-from xml.sax.saxutils import escape
+from xml.sax.saxutils import escape, quoteattr
 
-from vector2.core.errors import Conflict, Forbidden, Invalid, NotFound, VectorError
+from vector2.core.errors import Conflict, Forbidden, Invalid, NotFound, Overloaded, VectorError
 from vector2.files.http import RangeNotSatisfiable, Reply, download_headers, parse_range, problem, slice_stream
 from vector2.files.locks import Locks, timeout_of, token_in
 from vector2.files.quota import Quotas
@@ -38,6 +38,8 @@ READ = frozenset({"OPTIONS", "GET", "HEAD", "PROPFIND"})
 WRITE = frozenset({"PUT", "DELETE", "MKCOL", "MOVE", "COPY", "PROPPATCH"})
 LOCKING = frozenset({"LOCK", "UNLOCK"})
 PROPFIND_BODY_LIMIT = 64 * 1024
+# Locks one tenant may hold, so one tenant cannot fill the shared table.
+LOCKS_PER_TENANT = 1000
 _TEXT = {"content-type": "text/plain; charset=utf-8"}
 _XML = {"content-type": 'application/xml; charset="utf-8"'}
 
@@ -131,6 +133,8 @@ class _TenantLocks:
         return f"{self._folder}/{key}" if key else self._folder
 
     def take(self, key, timeout):
+        if self._locks.held_under(self._folder) >= LOCKS_PER_TENANT:
+            raise Overloaded("this tenant holds too many WebDAV locks. Unlock some first")
         return self._locks.take(self._key(key), timeout)
 
     def refresh(self, key, timeout, if_header):
@@ -226,8 +230,9 @@ async def _proppatch(storage, key: str, request: DavRequest, prefix: str) -> Rep
         raise NotFound("there is no such file or folder")
     body = await _read_limited(request.body, PROPFIND_BODY_LIMIT)
     upper = body.upper()
-    if b"<!DOCTYPE" in upper or b"<!ENTITY" in upper:
-        raise Invalid("the XML body may not hold a DOCTYPE or ENTITY")
+    # A NUL byte means UTF-16 or UTF-32, where the check below cannot see a DOCTYPE.
+    if b"\x00" in body or b"<!DOCTYPE" in upper or b"<!ENTITY" in upper:
+        raise Invalid("the XML body must be UTF-8 and may not hold a DOCTYPE or ENTITY")
     try:
         root = ElementTree.fromstring(body)
     except ElementTree.ParseError:
@@ -247,7 +252,7 @@ def _prop_element(tag: str) -> str:
     """An empty element for a property name in Clark notation (`{namespace}local`)."""
     if tag.startswith("{"):
         namespace, _, local = tag[1:].partition("}")
-        return f'<P:{escape(local)} xmlns:P="{escape(namespace)}"/>'
+        return f'<P:{escape(local)} xmlns:P={quoteattr(namespace)}/>'
     return f'<{escape(tag)} xmlns=""/>'
 
 
