@@ -13,7 +13,7 @@ response. The engine does not add them yet.
 """
 
 import datetime as dt
-import email.utils
+lazy import email.utils  # the email package loads only for a Sunset header
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass

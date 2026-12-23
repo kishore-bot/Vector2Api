@@ -17,7 +17,7 @@ from typing import Any, overload
 from vector2.core import osfs
 from vector2 import _native
 from vector2.data import batch
-from vector2.data.cache import QueryCache
+lazy from vector2.data.cache import QueryCache  # pickle and copy load only with a database
 from vector2.data.monitor import Monitor
 from vector2.config.settings import DatabaseSettings
 from vector2.core.errors import (
