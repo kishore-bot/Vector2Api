@@ -123,7 +123,7 @@ def main(argv: list[str] | None = None) -> int:
     generate = subparsers.add_parser("g", aliases=["generate"], help="Make a part of a project")
     generate.add_argument("kind", choices=["unit"])
     generate.add_argument("name")
-    check_parser = subparsers.add_parser("check", help="Find mistakes without starting the app")
+    check_parser = subparsers.add_parser("check", help="Find mistakes without starting the server. Imports app.py: trusted code only")
     docs_parser = subparsers.add_parser("docs", help="Write docs/api.md from the code")
     export_parser = subparsers.add_parser("export", help="Export the API without starting the app")
     export_parser.add_argument("format", nargs="?", default=None,

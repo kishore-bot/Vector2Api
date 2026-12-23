@@ -49,7 +49,7 @@ vector call Orders.one id=... --token "$VECTOR_TOKEN"     # a route that needs a
 
 | Command | What it does |
 | --- | --- |
-| `vector check [app.py] [--json]` | Find mistakes without starting the app. |
+| `vector check [app.py] [--json]` | Find mistakes without starting the server. After a clean static scan it imports `app.py`, so run it only on code you trust. |
 | `vector explain [app.py] [OPERATION] [--json] [--borders]` | Print how the app is wired. `OPERATION` shows one, for example `Orders.place`. `--borders` checks the borders between features. |
 | `vector graph deps\|routes` | Static dependency or operation declarations. |
 | `vector docs [app.py]` | Write `docs/api.md` from the code. |
