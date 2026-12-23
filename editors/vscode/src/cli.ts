@@ -16,6 +16,11 @@ export interface RunOptions {
   timeoutMs?: number;
 }
 
+// The CLI could not start at all: Studio shows its setup card instead of a plain error.
+export class CliMissingError extends Error {
+  readonly kind = "cli-missing";
+}
+
 export interface RunResult {
   code: number;
   stdout: string;
@@ -82,11 +87,12 @@ export function runCli(args: string[], options: RunOptions): Promise<RunResult> 
     child.stdout?.on("data", collect(out));
     child.stderr?.on("data", collect(err));
     child.on("error", (error: NodeJS.ErrnoException) => {
-      const hint =
-        error.code === "ENOENT"
-          ? `Cannot find the vector CLI (${bin}). Create .venv in the project, or set vector2api.cliPath.`
-          : error.message;
-      finish(() => reject(new Error(hint)));
+      if (error.code === "ENOENT" || error.code === "EACCES") {
+        const hint = `Cannot find the vector CLI (${bin}). Create .venv in the project, or set vector2api.cliPath.`;
+        finish(() => reject(new CliMissingError(hint)));
+        return;
+      }
+      finish(() => reject(new Error(error.message)));
     });
     child.on("close", (code) => {
       finish(() =>

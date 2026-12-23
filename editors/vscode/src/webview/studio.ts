@@ -8,6 +8,16 @@ import { formatBytes, groupByUnit, previewTarget } from "../core/explorer";
 import { jsonPieces, statusKind, statusText } from "../core/jsonview";
 import { eventRows, sqlRows, timingRows, traceRows } from "../core/pulse";
 import { parseSse } from "../core/sse";
+import { LEVELS, MAX_LINES, compileSearch, highlight, keep, linesAsText } from "../core/logs";
+import { moveSelection, rankPalette } from "../core/palette";
+type LogLine = import("../core/logs").LogLine;
+type LogLevel = import("../core/logs").LogLevel;
+type PaletteItem = import("../core/palette").PaletteItem;
+type PaletteHit = import("../core/palette").PaletteHit;
+type Strip = import("../core/metrics").Strip;
+type SetupCard = import("../core/setup").SetupCard;
+type ServerView = import("../studio/protocol").ServerView;
+type StudioModel = import("../studio/protocol").StudioModel;
 type HostMessage = import("../studio/protocol").HostMessage;
 type SavedDraft = import("../studio/protocol").SavedDraft;
 type StepDraft = import("../studio/protocol").StepDraft;
@@ -30,7 +40,7 @@ declare function acquireVsCodeApi(): {
 const vscodeApi = acquireVsCodeApi();
 
 type Tab = "body" | "headers" | "timing" | "sql" | "events" | "jobs" | "trace" | "stream";
-type Mode = "request" | "scenario" | "diff" | "errors" | "mcp" | "load";
+type Mode = "request" | "scenario" | "diff" | "errors" | "mcp" | "load" | "logs";
 const HISTORY_LIMIT = 30;
 
 interface Answer {
@@ -99,6 +109,19 @@ interface Model {
   load: LoadSummary | null;
   errorFilter: string;
   live: { running: boolean; pending: boolean; items: Array<{ event: string; data: string }>; note: string };
+  models: StudioModel[];
+  server: ServerView | null;
+  strip: Strip | null;
+  setup: SetupCard | null;
+  logs: LogLine[];
+  logLevels: LogLevel[];
+  logScope: string;
+  logSearch: string;
+  logRegex: boolean;
+  follow: boolean;
+  wide: boolean;
+  palette: { open: boolean; hits: PaletteHit[]; index: number; back: HTMLElement | null };
+  tasks: { check: boolean; build: boolean };
 }
 
 const model: Model = {
@@ -134,6 +157,19 @@ const model: Model = {
   load: null,
   errorFilter: "",
   live: { running: false, pending: false, items: [], note: "" },
+  models: [],
+  server: null,
+  strip: null,
+  setup: null,
+  logs: [],
+  logLevels: [...LEVELS],
+  logScope: "",
+  logSearch: "",
+  logRegex: false,
+  follow: true,
+  wide: false,
+  palette: { open: false, hits: [], index: 0, back: null },
+  tasks: { check: false, build: false },
 };
 
 function el<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -199,7 +235,7 @@ function methodBadge(method: string): HTMLElement {
 
 function runsChip(operation: StudioOperation, long: boolean): HTMLElement {
   const runs = operation.runsIn;
-  const text = long ? (runs.rust ? "Rust · no Python" : runs.known ? "Needs Python" : "Python?") : runs.rust ? "Rust" : "Py";
+  const text = long ? (runs.rust ? "Rust · no Python" : runs.known ? "Needs Python" : "Python?") : runs.rust ? "Rust" : "Python";
   return make("span", { class: `chip ${runs.rust ? "chip-rust" : "chip-python"}`, title: runs.reason }, text);
 }
 
@@ -249,13 +285,21 @@ function setMode(mode: Mode): void {
     renderMcp();
   } else if (mode === "load") {
     renderLoad();
+  } else if (mode === "logs") {
+    renderLogScope();
+    renderLogs();
+  }
+  document.body.classList.toggle("logs-open", mode === "logs");
+  if (mode !== "logs" && model.wide) {
+    setWide(false); // full width hides the routes and the answer; its toggle lives only in Logs
   }
 }
 
 // ---- route explorer (left pane) ---------------------------------------------
 
 function explorable(operation: StudioOperation) {
-  return { ...operation, rust: operation.runsIn.rust };
+  const models = model.models.filter((item) => item.operations.includes(operation.name)).map((item) => item.name);
+  return { ...operation, rust: operation.runsIn.rust, tags: models.join(" ") };
 }
 
 function renderCounts(): void {
@@ -265,11 +309,6 @@ function renderCounts(): void {
     : `${model.operations.length} routes · ${rust} in Rust`;
 }
 
-function renderBanner(): void {
-  const banner = el("banner");
-  banner.hidden = model.loadProblem === "";
-  banner.textContent = model.loadProblem === "" ? "" : `The app did not load: ${model.loadProblem}. The routes are from the last load that worked.`;
-}
 
 function renderNativeNote(): void {
   const box = el("native-note");
@@ -452,7 +491,7 @@ function renderHistory(): void {
     const button = make("button", { type: "button", class: "history-item", title: "Open this request and its answer again" });
     const operation = model.operations.find((entry) => entry.name === item.draft.operation);
     button.append(
-      make("span", { class: `status-dot ${statusKind(item.answer.status)}` }, String(item.answer.status)),
+      make("span", { class: `status-dot ${statusClass(item.answer.status)}` }, String(item.answer.status)),
       operation ? methodBadge(operation.method) : make("span"),
       make("span", { class: "name" }, item.draft.operation),
       make("span", { class: "subtle" }, `${item.answer.elapsedMs.toFixed(0)} ms · ${item.at}`),
@@ -600,7 +639,7 @@ function prefill(operation: StudioOperation, draft: Draft): void {
   draft.body = schema.sampleRequired;
 }
 
-function select(name: string): void {
+function select(name: string, keepMode = false): void {
   const operation = model.operations.find((item) => item.name === name);
   if (!operation) {
     return;
@@ -620,7 +659,7 @@ function select(name: string): void {
   renderAddress();
   markSelected();
   updateSend();
-  if (model.mode !== "request") {
+  if (model.mode !== "request" && !keepMode) {
     setMode("request");
   }
 }
@@ -836,7 +875,7 @@ function renderErrors(): void {
     const row = make("div", { class: "row-item" });
     row.append(
       make("span", { class: "code-name" }, item.code),
-      make("span", { class: `status-dot ${item.status < 500 ? "warn" : "err"}` }, String(item.status)),
+      make("span", { class: `status-dot ${statusClass(item.status)}` }, String(item.status)),
       make("span", { class: "hint" }, item.meaning),
     );
     list.append(row);
@@ -902,10 +941,17 @@ function renderLoad(): void {
 
 // ---- response --------------------------------------------------------------
 
-function setStatus(text: string, kind: "" | "ok" | "warn" | "err"): void {
+/** The color class of an HTTP status: s2 to s5, or "err" for anything outside 200 to 599. */
+function statusClass(code: number): string {
+  const kind = Math.floor(code / 100);
+  return kind >= 2 && kind <= 5 ? `s${kind}` : "err";
+}
+
+function setStatus(text: string, kind: "" | "ok" | "warn" | "err", code?: number): void {
   const status = el("status");
   status.textContent = text;
-  status.className = `status-pill ${kind}`.trim();
+  // A known code picks the color by its class alone (409 is orange, not the red of "err").
+  status.className = `status-pill ${code ? statusClass(code) : kind}`.trim();
   if (kind === "" || text === "Error") {
     el("answer-time").textContent = "";
     el("answer-size").textContent = "";
@@ -920,15 +966,18 @@ function bodyText(body: unknown): string {
 }
 
 function showAnswerHead(answer: Answer): void {
-  setStatus(statusText(answer.status), statusKind(answer.status));
+  setStatus(statusText(answer.status), statusKind(answer.status), answer.status);
   el("answer-time").textContent = `${answer.elapsedMs.toFixed(1)} ms`;
   const size = new TextEncoder().encode(bodyText(answer.body)).length;
   el("answer-size").textContent = formatBytes(size);
 }
 
-function bar(share: number): HTMLElement {
+// Span kinds the bars color; any other kind uses the neutral color.
+const SPAN_KINDS = new Set(["endpoint", "native", "database", "cache", "outside", "serialization", "response", "validation", "body", "security", "admission", "job", "file", "lock_wait", "event", "manual"]);
+
+function bar(share: number, kind = ""): HTMLElement {
   const track = make("div", { class: "bar-track" });
-  const fill = make("div", { class: "bar-fill" });
+  const fill = make("div", { class: `bar-fill ${SPAN_KINDS.has(kind) ? `k-${kind}` : ""}`.trim() });
   fill.style.width = `${Math.max(0, Math.min(100, share)).toFixed(1)}%`;
   track.append(fill);
   return track;
@@ -1026,7 +1075,7 @@ function renderTab(): void {
       const line = make("div", { class: "timing-row" });
       line.append(
         make("span", { class: "timing-kind" }, `${row.kind} ×${row.count}`),
-        bar(total > 0 ? (row.ms / total) * 100 : 0),
+        bar(total > 0 ? (row.ms / total) * 100 : 0, row.kind),
         make("span", { class: "timing-ms" }, ms(row.ms)),
       );
       panel.append(line);
@@ -1114,6 +1163,7 @@ function renderTrace(panel: HTMLElement): void {
     return;
   }
   panel.append(make("p", { class: "hint" }, `Route ${pulse.route ?? ""}  ·  ${pulse.outcome}  ·  ${(pulse.duration_ns / 1e6).toFixed(2)} ms`));
+  pulseNote(panel); // a record opened from the logs: which operations share its route
   const rows = traceRows(pulse);
   if (rows.length === 0) {
     panel.append(make("p", {}, "No spans in this record."));
@@ -1121,7 +1171,10 @@ function renderTrace(panel: HTMLElement): void {
   for (const row of rows) {
     const line = make("div", { class: "trace-row" });
     line.style.setProperty("--depth", String(row.depth));
-    line.append(make("span", { class: "trace-kind" }, row.kind), make("span", { class: "timing-ms" }, `${row.ms.toFixed(2)} ms`));
+    line.append(
+      make("span", { class: `trace-kind k-text-${SPAN_KINDS.has(row.kind) ? row.kind : "other"}` }, row.kind),
+      make("span", { class: "timing-ms" }, `${row.ms.toFixed(2)} ms`),
+    );
     panel.append(line);
   }
 }
@@ -1238,6 +1291,556 @@ function showResponse(message: Extract<HostMessage, { type: "response" }>): void
   renderTab();
 }
 
+// ---- header, live strip and setup card ----------------------------------------
+
+const PHASE_TEXT: Record<string, string> = {
+  stopped: "Stopped",
+  starting: "Starting…",
+  running: "Running",
+  reloading: "Reloading…",
+  failed: "Failed",
+};
+
+function renderServer(): void {
+  const view = model.server;
+  if (!view) {
+    return;
+  }
+  const state = view.state;
+  el("app-name").textContent = view.facts.name;
+  el("app-name").hidden = view.facts.name === "";
+  el("app-flavor").textContent = state.flavor || "dev";
+  el("server-dot").className = `dot phase-${state.phase}`;
+  el("server-phase").textContent = PHASE_TEXT[state.phase] ?? state.phase;
+  el("server-phase").title = [state.command, state.detail, view.mismatch].filter((part) => part !== "").join("\n");
+  el("server-url").textContent = state.url;
+  el("server-url").hidden = state.url === "";
+  el("server-protocol").textContent = view.protocol;
+  el("server-where").textContent = model.setup?.where ?? "";
+  renderQuick();
+  renderStrip();
+}
+
+function renderQuick(): void {
+  const phase = model.server?.state.phase ?? "stopped";
+  const owned = model.server?.state.owned ?? false;
+  // Ours while the extension holds the process. After a crash or a CLI that did not start the state
+  // is "failed" with owned false: nothing runs, so Run must work again.
+  const ours = phase !== "stopped" && owned;
+  const run = el<HTMLButtonElement>("q-run");
+  run.hidden = ours;
+  run.disabled = !model.projectOpen;
+  run.title = "Start the app and show its logs";
+  el("q-stop").hidden = !ours;
+  el("q-restart").hidden = !ours;
+  const check = el<HTMLButtonElement>("q-check");
+  check.disabled = model.tasks.check || !model.projectOpen;
+  check.textContent = model.tasks.check ? "✓ Checking…" : "✓ Check";
+  const build = el<HTMLButtonElement>("q-build");
+  build.disabled = model.tasks.build || !model.projectOpen;
+  build.textContent = model.tasks.build ? "⚡ Building…" : "⚡ Build native";
+}
+
+function fixed(value: number | null, digits: number): string {
+  return value === null ? "–" : value.toFixed(digits);
+}
+
+function renderStrip(): void {
+  const strip = model.strip;
+  const running = (model.server?.state.phase ?? "stopped") !== "stopped" || (strip?.workers ?? 0) > 0;
+  el("strip").classList.toggle("idle", !running);
+  el("mx-rps").textContent = strip ? fixed(strip.rps, strip.rps !== null && strip.rps < 10 ? 1 : 0) : "–";
+  el("mx-p99").textContent = strip && strip.p99Ms !== null ? `${strip.p99Ms.toFixed(1)} ms` : "–";
+  el("mx-p99").title = strip?.p99Note || "p99 of the requests of the last minute, from Pulse";
+  const err = el("mx-err");
+  err.textContent = strip && strip.errorRate !== null ? `${(strip.errorRate * 100).toFixed(strip.errorRate < 0.1 ? 1 : 0)}%` : "–";
+  err.title = strip ? `${strip.errors} failed (5xx or not completed) and ${strip.clientErrors} 4xx in the last minute, of ${strip.served} served` : "";
+  err.className = `metric-value ${strip && strip.errorRate !== null && strip.errorRate > 0 ? "bad" : ""}`.trim();
+  el("mx-flight").textContent = strip && strip.workers > 0 ? String(strip.inFlight) : "–";
+  el("mx-workers").textContent = strip && strip.workers > 0 ? String(strip.workers) : "–";
+  const spark = el("spark");
+  spark.replaceChildren();
+  const rates = strip?.rates ?? [];
+  const top = Math.max(1, ...rates);
+  for (const rate of rates.slice(-40)) {
+    const barNode = make("span", { class: "spark-bar" });
+    barNode.style.height = `${Math.max(4, (rate / top) * 100).toFixed(0)}%`;
+    spark.append(barNode);
+  }
+  const note = el("strip-note");
+  if (note.dataset.task === "1") {
+    return;
+  }
+  // Rebuilt only when what it says changes: the strip renders every second, and a rebuilt
+  // "Turn on Pulse" button would lose keyboard focus.
+  const view = model.server;
+  let key: string;
+  if (view?.mismatch) {
+    key = `mismatch:${view.mismatch}`; // first: a wrong address breaks every call, Pulse or not
+  } else if (view?.pulseNote) {
+    key = `pulse:${view.pulseNote}`;
+  } else if (view && view.facts.pulse === "off") {
+    key = `off:${view.canAddPulse}`;
+  } else if (strip?.notice) {
+    key = `notice:${strip.notice}`;
+  } else {
+    key = "";
+  }
+  if (note.dataset.key === key) {
+    return;
+  }
+  note.dataset.key = key;
+  note.replaceChildren();
+  note.className = "strip-note";
+  if (view?.mismatch) {
+    note.textContent = view.mismatch;
+    note.className = "strip-note warn";
+  } else if (view?.pulseNote) {
+    note.textContent = view.pulseNote;
+  } else if (view && view.facts.pulse === "off") {
+    note.append(make("span", {}, "Pulse is off, so there are no request lines or numbers. "));
+    if (view.canAddPulse) {
+      const turnOn = make("button", { type: "button", class: "ghost small", title: "Adds [flavors.dev.pulse] to vector.toml after you confirm" }, "Turn on Pulse for dev");
+      turnOn.addEventListener("click", () => vscodeApi.postMessage({ type: "enablePulse" }));
+      note.append(turnOn);
+    }
+  } else if (strip?.notice) {
+    note.textContent = strip.notice;
+  }
+}
+
+const SETUP_BUTTONS: Record<string, [string, string]> = {
+  pickCli: ["Pick vector CLI…", "primary"],
+  createVenv: ["Create .venv", "secondary"],
+  openSettings: ["Open settings", "secondary"],
+  reopenWsl: ["Reopen in WSL", "primary"],
+  reload: ["Reload", "secondary"],
+  showOutput: ["Show output", "secondary"],
+};
+
+function renderSetup(): void {
+  const card = model.setup;
+  const box = el("setup");
+  const show = card !== null && card.kind !== "ok" && !(card.kind === "no-project" && model.projectOpen);
+  box.hidden = !show;
+  box.className = `setup-card ${card?.kind ?? ""}`.trim();
+  el("server-where").textContent = card?.where ?? "";
+  if (!card || !show) {
+    return;
+  }
+  el("setup-title").textContent = card.title;
+  el("setup-detail").textContent = card.detail;
+  el("setup-hint").textContent = card.hint;
+  const actions = el("setup-actions");
+  actions.replaceChildren();
+  for (const action of card.actions) {
+    const [label, kind] = SETUP_BUTTONS[action] ?? [action, "secondary"];
+    const button = make("button", { type: "button", class: kind, "data-setup": action }, label);
+    button.addEventListener("click", () => vscodeApi.postMessage({ type: "setup", action }));
+    actions.append(button);
+  }
+}
+
+// ---- live logs -----------------------------------------------------------------
+
+function logFilter() {
+  return { levels: model.logLevels, scope: model.logScope, search: model.logSearch, regex: model.logRegex };
+}
+
+function clock(at: number): string {
+  const time = new Date(at);
+  const pad = (value: number, size = 2) => String(value).padStart(size, "0");
+  return `${pad(time.getHours())}:${pad(time.getMinutes())}:${pad(time.getSeconds())}.${pad(time.getMilliseconds(), 3)}`;
+}
+
+function logRow(line: LogLine, search: ReturnType<typeof compileSearch>): HTMLElement {
+  const row = make("div", { class: `log-row lvl-${line.level} src-${line.source}`, "data-seq": String(line.seq) });
+  row.append(
+    make("span", { class: "log-time" }, clock(line.at)),
+    make("span", { class: `log-level lv-${line.level}` }, line.level === "error" ? "ERR" : line.level === "warn" ? "WRN" : line.level === "info" ? "INF" : "DBG"),
+  );
+  if (line.source === "request") {
+    const code = line.status ?? 0;
+    row.append(make("span", { class: `log-status s${Math.floor(code / 100)}` }, line.status === null || line.status === undefined ? "---" : String(line.status)));
+    if (line.method) {
+      row.append(methodBadge(line.method));
+    }
+  } else {
+    row.append(make("span", { class: "log-source" }, line.source === "studio" ? "studio" : "app"));
+  }
+  const text = make("span", { class: "log-text" });
+  const shown = line.source === "request" && line.method ? line.text.replace(/^\S+ \S+ /, "") : line.source === "request" ? line.text.replace(/^\S+ /, "") : line.text;
+  for (const piece of highlight(shown, model.logSearch === "" ? [] : search.ranges(shown))) {
+    text.append(piece.hit ? make("mark", {}, piece.text) : document.createTextNode(piece.text));
+  }
+  row.append(text);
+  if (line.ref) {
+    const open = make("button", { type: "button", class: "log-open", "data-ref": line.ref, title: "Open this request's trace in Studio" }, "trace ›");
+    open.addEventListener("click", () => vscodeApi.postMessage({ type: "openRecord", ref: line.ref ?? "" }));
+    row.append(open);
+  }
+  return row;
+}
+
+function countLevels(): void {
+  const counts: Record<string, number> = { error: 0, warn: 0, info: 0, debug: 0 };
+  for (const line of model.logs) {
+    counts[line.level] += 1;
+  }
+  document.querySelectorAll<HTMLElement>(".lvl-count").forEach((node) => {
+    node.textContent = String(counts[node.dataset.count ?? ""] ?? 0);
+  });
+}
+
+function scrollToEnd(): void {
+  const list = el("log-list");
+  list.scrollTop = list.scrollHeight;
+}
+
+// The whole list again: after a filter change. New lines are appended by addLogs, never re-rendered.
+function renderLogs(): void {
+  const list = el("log-list");
+  const search = compileSearch(model.logSearch, model.logRegex);
+  const filter = logFilter();
+  const shown = model.logs.filter((line) => keep(line, filter, search));
+  const fragment = document.createDocumentFragment();
+  for (const line of shown) {
+    fragment.append(logRow(line, search));
+  }
+  list.replaceChildren(fragment);
+  if (shown.length === 0) {
+    list.append(make("p", { class: "hint log-empty" }, model.logs.length === 0 ? "No lines yet. Run the app (▶ Run) to see its output and one line per request." : "No line matches the filters."));
+  }
+  el("log-matches").textContent = !search.ok
+    ? `Bad expression: ${search.problem}`
+    : model.logSearch !== "" || model.logScope !== "" || model.logLevels.length < LEVELS.length
+      ? `${shown.length} of ${model.logs.length}`
+      : `${model.logs.length} line(s)`;
+  el("log-matches").className = search.ok ? "hint" : "hint bad";
+  countLevels();
+  if (model.follow) {
+    scrollToEnd();
+  }
+}
+
+function addLogs(lines: LogLine[], reset: boolean): void {
+  if (reset) {
+    model.logs = [];
+  }
+  model.logs.push(...lines);
+  const trimmed = model.logs.length > MAX_LINES;
+  if (trimmed) {
+    model.logs = model.logs.slice(model.logs.length - MAX_LINES);
+  }
+  if (model.mode !== "logs") {
+    return; // rendered when the view opens
+  }
+  if (reset) {
+    renderLogs();
+    return;
+  }
+  const list = el("log-list");
+  list.querySelector(".log-empty")?.remove();
+  const search = compileSearch(model.logSearch, model.logRegex);
+  const filter = logFilter();
+  const fragment = document.createDocumentFragment();
+  for (const line of lines) {
+    if (keep(line, filter, search)) {
+      fragment.append(logRow(line, search));
+    }
+  }
+  list.append(fragment);
+  // The page keeps as many rows as lines: the oldest go first.
+  const first = model.logs[0]?.seq ?? 0;
+  while (list.firstElementChild && Number((list.firstElementChild as HTMLElement).dataset.seq ?? first) < first) {
+    list.firstElementChild.remove();
+  }
+  countLevels();
+  el("log-matches").textContent = `${list.children.length} of ${model.logs.length}`;
+  if (model.follow) {
+    scrollToEnd();
+  }
+}
+
+function renderLogScope(): void {
+  const pick = el<HTMLSelectElement>("log-scope");
+  pick.replaceChildren(make("option", { value: "" }, "All units and routes"));
+  const units = [...new Set(model.operations.map((operation) => operation.unit))];
+  for (const unit of units) {
+    pick.append(make("option", { value: unit }, `unit ${unit}`));
+  }
+  for (const route of [...new Set(model.operations.map((operation) => operation.path))].sort()) {
+    pick.append(make("option", { value: route }, `route ${route}`));
+  }
+  pick.value = model.logScope;
+  if (pick.value !== model.logScope) {
+    model.logScope = "";
+  }
+}
+
+function setFollow(on: boolean): void {
+  model.follow = on;
+  el("log-follow").setAttribute("aria-pressed", String(on));
+  el("log-follow").textContent = on ? "Follow" : "Paused";
+  if (on) {
+    scrollToEnd();
+  }
+}
+
+function setWide(on: boolean): void {
+  model.wide = on;
+  el("studio").classList.toggle("wide", on);
+  el("log-wide").setAttribute("aria-pressed", String(on));
+}
+
+// A request line was clicked: show its record in the answer pane, at the Trace tab.
+function openRecord(message: Extract<HostMessage, { type: "record" }>): void {
+  const record = message.record;
+  if (!record) {
+    el("log-note").textContent = "That request's record is no longer kept. Only the newest 500 are.";
+    return;
+  }
+  if (message.operation && !model.wide) {
+    select(message.operation, true);
+  }
+  model.response = {
+    operation: message.operation ?? record.route ?? "",
+    status: record.status ?? 0,
+    elapsedMs: record.duration_ns / 1e6,
+    headers: [],
+    body: undefined,
+    pulse: record,
+    pulseNote: message.operation ? "" : `Route ${record.route ?? "?"} belongs to ${message.candidates.join(", ") || "no operation of this app"}. Pulse keeps no method.`,
+  };
+  if (record.status !== null) {
+    showAnswerHead(model.response);
+  } else {
+    setStatus(record.outcome, "err");
+  }
+  el("answer-time").textContent = `${(record.duration_ns / 1e6).toFixed(2)} ms server`;
+  el("answer-size").textContent = `Pulse #${record.id}`;
+  model.tab = "trace";
+  if (model.wide) {
+    setWide(false);
+  }
+  renderTab();
+  el("btn-tab-trace").focus();
+}
+
+// ---- search everywhere (Ctrl+K) ----------------------------------------------------
+
+const ACTIONS: Array<[string, string, () => void]> = [
+  ["Run the app", "vector dev, with live logs", () => vscodeApi.postMessage({ type: "server", action: "run" })],
+  ["Stop the app", "", () => vscodeApi.postMessage({ type: "server", action: "stop" })],
+  ["Restart the app", "", () => vscodeApi.postMessage({ type: "server", action: "restart" })],
+  ["Check the project", "vector check", () => vscodeApi.postMessage({ type: "check" })],
+  ["Build native", "vector build --native", () => vscodeApi.postMessage({ type: "buildNative" })],
+  ["Show live logs", "Logs view", () => setMode("logs")],
+  ["Logs at full width", "Logs view", () => {
+    setMode("logs");
+    setWide(true);
+  }],
+  ["Clear the logs", "", () => vscodeApi.postMessage({ type: "logsClear" })],
+  ["Show errors only", "Logs view", () => {
+    model.logLevels = ["error"];
+    syncLevelButtons();
+    setMode("logs");
+  }],
+  ["Open Request", "view", () => setMode("request")],
+  ["Open Scenario", "view", () => setMode("scenario")],
+  ["Open API diff", "view", () => setMode("diff")],
+  ["Open Errors", "view: error codes", () => setMode("errors")],
+  ["Open MCP", "view", () => setMode("mcp")],
+  ["Open Load test", "view", () => setMode("load")],
+  ["Filter routes", "the route list on the left", () => {
+    el<HTMLInputElement>("search").focus();
+    el<HTMLInputElement>("search").select();
+  }],
+];
+
+function paletteItems(): PaletteItem[] {
+  const items: PaletteItem[] = ACTIONS.map(([label, detail], index) => ({ kind: "action", id: String(index), label, detail }));
+  for (const operation of model.operations) {
+    items.push({
+      kind: "route",
+      id: operation.name,
+      label: `${operation.method} ${operation.path}`,
+      detail: operation.name,
+      keywords: `${operation.unit} ${operation.runsIn.rust ? "rust" : "python"} ${operation.access}`,
+    });
+  }
+  for (const unit of new Set(model.operations.map((operation) => operation.unit))) {
+    const count = model.operations.filter((operation) => operation.unit === unit).length;
+    items.push({ kind: "unit", id: unit, label: unit, detail: `${count} route(s)` });
+  }
+  for (const item of model.models) {
+    items.push({ kind: "model", id: item.name, label: item.name, detail: item.operations.length === 0 ? "no route uses it" : `used by ${item.operations.join(", ")}` });
+  }
+  for (const item of model.history) {
+    items.push({ kind: "history", id: String(item.id), label: item.draft.operation, detail: `${item.answer.status} · ${item.answer.elapsedMs.toFixed(0)} ms · ${item.at}` });
+  }
+  for (const name of model.savedNames) {
+    items.push({ kind: "saved", id: name, label: name, detail: "saved request" });
+  }
+  for (const name of model.scenarioNames) {
+    items.push({ kind: "scenario", id: name, label: name, detail: "scenario" });
+  }
+  // The newest log lines, so the list stays quick.
+  for (const line of model.logs.slice(-2000).reverse()) {
+    items.push({ kind: "log", id: String(line.seq), label: line.text, detail: `${line.level} · ${clock(line.at)}` });
+  }
+  return items;
+}
+
+let paletteSource: PaletteItem[] = [];
+
+function openPalette(): void {
+  if (model.palette.open) {
+    el<HTMLInputElement>("palette-input").select();
+    return; // the page and the keybinding can both ask
+  }
+  model.palette = { open: true, hits: [], index: 0, back: document.activeElement as HTMLElement | null };
+  paletteSource = paletteItems();
+  el("palette").hidden = false;
+  const input = el<HTMLInputElement>("palette-input");
+  input.value = "";
+  renderPalette();
+  input.focus();
+}
+
+function closePalette(): void {
+  if (!model.palette.open) {
+    return;
+  }
+  model.palette.open = false;
+  el("palette").hidden = true;
+  model.palette.back?.focus();
+}
+
+const KIND_LABEL: Record<string, string> = {
+  action: "action",
+  route: "route",
+  unit: "unit",
+  model: "model",
+  history: "history",
+  saved: "saved",
+  scenario: "scenario",
+  log: "log",
+};
+
+function renderPalette(): void {
+  const query = el<HTMLInputElement>("palette-input").value;
+  model.palette.hits = rankPalette(paletteSource, query, 60);
+  model.palette.index = Math.min(model.palette.index, Math.max(0, model.palette.hits.length - 1));
+  const list = el("palette-list");
+  list.replaceChildren();
+  model.palette.hits.forEach((hit, index) => {
+    const row = make("div", {
+      class: `palette-row kind-${hit.item.kind}`,
+      role: "option",
+      id: `palette-${index}`,
+      "aria-selected": String(index === model.palette.index),
+    });
+    row.append(make("span", { class: `palette-kind kind-${hit.item.kind}` }, KIND_LABEL[hit.item.kind]));
+    const label = make("span", { class: "palette-label" });
+    const operation = hit.item.kind === "route" ? model.operations.find((item) => item.name === hit.item.id) : undefined;
+    if (operation) {
+      label.append(methodBadge(operation.method), document.createTextNode(" "));
+    }
+    const text = operation ? hit.item.label.slice(operation.method.length + 1) : hit.item.label;
+    const shift = operation ? operation.method.length + 1 : 0;
+    const ranges = hit.ranges.map(([start, end]): [number, number] => [Math.max(0, start - shift), Math.max(0, end - shift)]).filter(([start, end]) => end > start);
+    for (const piece of highlight(text.length > 200 ? `${text.slice(0, 200)}…` : text, ranges)) {
+      label.append(piece.hit ? make("mark", {}, piece.text) : document.createTextNode(piece.text));
+    }
+    row.append(label, make("span", { class: "palette-detail" }, hit.item.detail));
+    if (operation) {
+      row.append(runsChip(operation, false));
+    }
+    row.addEventListener("mousedown", (event) => {
+      event.preventDefault();
+      choosePalette(index);
+    });
+    list.append(row);
+  });
+  if (model.palette.hits.length === 0) {
+    list.append(make("p", { class: "hint palette-empty" }, "Nothing matches."));
+  }
+  const input = el("palette-input");
+  input.setAttribute("aria-activedescendant", model.palette.hits.length > 0 ? `palette-${model.palette.index}` : "");
+  document.getElementById(`palette-${model.palette.index}`)?.scrollIntoView({ block: "nearest" });
+}
+
+function choosePalette(index: number): void {
+  const hit = model.palette.hits[index];
+  if (!hit) {
+    return;
+  }
+  closePalette();
+  const item = hit.item;
+  switch (item.kind) {
+    case "action":
+      ACTIONS[Number(item.id)]?.[2]();
+      return;
+    case "route":
+      setWide(false);
+      select(item.id);
+      return;
+    case "unit":
+    case "model": {
+      // Show the unit's routes, or the routes that use the model, in the list on the left.
+      setWide(false);
+      model.filter = item.id;
+      el<HTMLInputElement>("search").value = item.id;
+      model.collapsed.delete(item.id);
+      renderRoutes();
+      const first = treeRows().find((row) => row.dataset.row?.startsWith("op:"));
+      focusRow(first);
+      return;
+    }
+    case "history": {
+      const found = model.history.find((entry) => String(entry.id) === item.id);
+      if (found) {
+        setWide(false);
+        openHistory(found);
+      }
+      return;
+    }
+    case "saved":
+      setWide(false);
+      vscodeApi.postMessage({ type: "load", name: item.id });
+      return;
+    case "scenario":
+      setMode("scenario");
+      vscodeApi.postMessage({ type: "scenarioLoad", name: item.id });
+      return;
+    case "log": {
+      // Show the line in the logs: clear the filters that hide it, then scroll to it.
+      model.logLevels = [...LEVELS];
+      model.logScope = "";
+      model.logSearch = "";
+      el<HTMLInputElement>("log-search").value = "";
+      syncLevelButtons();
+      setFollow(false);
+      setMode("logs");
+      const row = el("log-list").querySelector<HTMLElement>(`[data-seq="${item.id}"]`);
+      if (row) {
+        row.classList.add("flash");
+        row.scrollIntoView({ block: "center" });
+      }
+      return;
+    }
+    default:
+      return;
+  }
+}
+
+function syncLevelButtons(): void {
+  document.querySelectorAll<HTMLButtonElement>(".lvl").forEach((button) => {
+    button.setAttribute("aria-pressed", String(model.logLevels.includes(button.dataset.level as LogLevel)));
+  });
+}
+
 // ---- events ----------------------------------------------------------------
 
 function send(): void {
@@ -1289,25 +1892,30 @@ window.addEventListener("message", (event: MessageEvent<HostMessage>) => {
       model.native = message.native;
       renderIdentities();
       renderCounts();
-      renderBanner();
       renderRoutes();
       renderNativeNote();
       renderErrors();
       renderMcp();
       if (model.selected !== null && current()) {
-        select(model.selected);
+        select(model.selected, true); // a reload must not take the user out of the view they are in
       } else if (model.selected !== null) {
         model.selected = null;
         el("empty").hidden = false;
         el("request").hidden = true;
       }
       updateSend();
+      renderQuick();
+      renderSetup();
+      if (model.mode === "logs") {
+        renderLogScope();
+      }
       break;
     }
     case "schemas": {
       model.schemas = message.byName;
       model.schemaSource = message.source;
       model.schemaNote = message.note;
+      model.models = Array.isArray(message.models) ? message.models : [];
       renderSchemaSource();
       const operation = current();
       if (operation) {
@@ -1347,6 +1955,8 @@ window.addEventListener("message", (event: MessageEvent<HostMessage>) => {
         renderDiff();
       } else if (model.mode === "load") {
         el("load-results").replaceChildren(make("pre", { class: "code error" }, message.message));
+      } else if (model.mode === "logs") {
+        el("log-note").textContent = message.message; // #hint is hidden while the logs show
       } else {
         el("hint").textContent = message.message;
       }
@@ -1386,6 +1996,8 @@ window.addEventListener("message", (event: MessageEvent<HostMessage>) => {
         el("native-note").append(make("p", { class: "hint" }, message.message));
       } else if (model.mode === "scenario") {
         el("scenario-results").replaceChildren(make("p", { class: "status ok" }, message.message));
+      } else if (model.mode === "logs") {
+        el("log-note").textContent = message.message; // #hint is hidden while the logs show
       } else {
         el("hint").textContent = message.message;
       }
@@ -1449,6 +2061,47 @@ window.addEventListener("message", (event: MessageEvent<HostMessage>) => {
         renderTab();
       }
       break;
+    case "server":
+      model.server = message.view;
+      renderServer();
+      break;
+    case "strip":
+      model.strip = message.strip;
+      renderStrip();
+      break;
+    case "setup":
+      model.setup = message.card;
+      renderSetup();
+      break;
+    case "logs":
+      addLogs(message.lines, message.reset);
+      break;
+    case "record":
+      openRecord(message);
+      break;
+    case "palette":
+      openPalette();
+      break;
+    case "mode":
+      setMode(message.mode);
+      break;
+    case "task": {
+      model.tasks[message.what] = message.running;
+      renderQuick();
+      const note = el("strip-note");
+      note.textContent = message.message;
+      note.className = `strip-note ${message.running ? "" : /fail|problem\(s\)|error/i.test(message.message) ? "warn" : "ok"}`.trim();
+      // The result stays a few seconds, then the strip shows its own note again.
+      note.dataset.task = "1";
+      delete note.dataset.key; // its own note comes back in full afterwards
+      if (!message.running) {
+        setTimeout(() => {
+          delete note.dataset.task;
+          renderStrip();
+        }, 6000);
+      }
+      break;
+    }
     case "snapshot":
       model.diffError = "";
       el("diff-results").replaceChildren(make("p", { class: "status ok" }, `${message.note} Compare with a git ref once it is committed.`));
@@ -1571,12 +2224,108 @@ document.addEventListener("keydown", (event) => {
     }
   } else if (modifier && event.key.toLowerCase() === "k") {
     event.preventDefault();
-    el<HTMLInputElement>("search").focus();
-    el<HTMLInputElement>("search").select();
+    openPalette();
+  } else if (event.key === "Escape" && model.palette.open) {
+    event.preventDefault();
+    closePalette();
+  }
+});
+
+// Header, setup and logs.
+el("q-run").addEventListener("click", () => {
+  vscodeApi.postMessage({ type: "server", action: "run" });
+  setMode("logs");
+});
+el("q-stop").addEventListener("click", () => vscodeApi.postMessage({ type: "server", action: "stop" }));
+el("q-restart").addEventListener("click", () => vscodeApi.postMessage({ type: "server", action: "restart" }));
+el("q-check").addEventListener("click", () => vscodeApi.postMessage({ type: "check" }));
+el("q-build").addEventListener("click", () => vscodeApi.postMessage({ type: "buildNative" }));
+el("q-logs").addEventListener("click", () => setMode("logs"));
+el("q-search").addEventListener("click", openPalette);
+document.querySelectorAll<HTMLButtonElement>(".lvl").forEach((button) => {
+  button.addEventListener("click", () => {
+    const level = button.dataset.level as LogLevel;
+    model.logLevels = model.logLevels.includes(level) ? model.logLevels.filter((item) => item !== level) : [...model.logLevels, level];
+    syncLevelButtons();
+    renderLogs();
+  });
+});
+el("log-scope").addEventListener("change", () => {
+  model.logScope = el<HTMLSelectElement>("log-scope").value;
+  renderLogs();
+});
+let logSearchTimer: ReturnType<typeof setTimeout> | undefined;
+el("log-search").addEventListener("input", () => {
+  clearTimeout(logSearchTimer);
+  logSearchTimer = setTimeout(() => {
+    model.logSearch = el<HTMLInputElement>("log-search").value;
+    renderLogs();
+  }, 120);
+});
+el("log-search").addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && el<HTMLInputElement>("log-search").value !== "") {
+    event.preventDefault();
+    event.stopPropagation();
+    el<HTMLInputElement>("log-search").value = "";
+    model.logSearch = "";
+    renderLogs();
+  }
+});
+el("log-regex").addEventListener("click", () => {
+  model.logRegex = !model.logRegex;
+  el("log-regex").setAttribute("aria-pressed", String(model.logRegex));
+  renderLogs();
+});
+el("log-follow").addEventListener("click", () => setFollow(!model.follow));
+el("log-wide").addEventListener("click", () => setWide(!model.wide));
+el("log-clear").addEventListener("click", () => vscodeApi.postMessage({ type: "logsClear" }));
+el("log-copy").addEventListener("click", () => {
+  const search = compileSearch(model.logSearch, model.logRegex);
+  const shown = model.logs.filter((line) => keep(line, logFilter(), search));
+  vscodeApi.postMessage({ type: "copyText", text: linesAsText(shown) });
+});
+// Scrolling up pauses the follow; scrolling back to the end starts it again.
+el("log-list").addEventListener("scroll", () => {
+  const list = el("log-list");
+  const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 24;
+  if (atEnd !== model.follow) {
+    setFollow(atEnd);
+  }
+});
+el("palette-input").addEventListener("input", () => {
+  model.palette.index = 0;
+  renderPalette();
+});
+el("palette-input").addEventListener("keydown", (event) => {
+  const count = model.palette.hits.length;
+  const moves: Record<string, number> = { ArrowDown: 1, ArrowUp: -1, PageDown: 8, PageUp: -8 };
+  if (event.key in moves) {
+    event.preventDefault();
+    const by = moves[event.key];
+    model.palette.index = Math.abs(by) > 1
+      ? Math.max(0, Math.min(count - 1, model.palette.index + by))
+      : moveSelection(model.palette.index, by, count);
+    renderPalette();
+  } else if (event.key === "Enter") {
+    event.preventDefault();
+    choosePalette(model.palette.index);
+  } else if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    closePalette();
+  } else if (event.key === "Tab") {
+    event.preventDefault(); // the dialog keeps the focus
+  }
+});
+el("palette").addEventListener("mousedown", (event) => {
+  if (event.target === el("palette")) {
+    closePalette();
   }
 });
 
 renderHistory();
 renderTab();
+renderQuick();
+renderStrip();
 vscodeApi.postMessage({ type: "ready" });
 })();

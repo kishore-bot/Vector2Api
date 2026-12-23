@@ -7,6 +7,7 @@ import importlib
 import json
 import sys
 import textwrap
+from pathlib import Path
 
 import pytest
 
@@ -281,3 +282,107 @@ def test_call_load_stops_with_an_error_when_the_first_call_fails(folder, monkeyp
     cert.write_text("", encoding="utf-8")
     assert main(["call", "Notes.echo", "--load", "3", "--json", "--ca", str(cert)]) == 1
     assert "connection refused" in capsys.readouterr().err
+
+
+def _follow_records(monkeypatch, reads, live=()):
+    import vector2.runtime.pulse_store as store
+
+    batches = iter(reads)
+    monkeypatch.setattr(store, "read_records", lambda folder, limit: next(batches))
+    monkeypatch.setattr(store, "read_live", lambda folder: list(live))
+
+
+def _record(session, sequence, route="/items"):
+    return {"session": session, "sequence": sequence, "id": sequence, "route": route, "status": 200}
+
+
+def test_pulse_follow_skips_the_kept_records_then_prints_only_new_ones(monkeypatch):
+    from vector2.cli.pulse_follow import follow
+
+    a, b = "a" * 32, "b" * 32
+    _follow_records(monkeypatch, [
+        [_record(a, 1), _record(a, 2)],
+        [_record(a, 1), _record(a, 2), _record(b, 1), _record(a, 3)],
+        [_record(a, 3)],
+    ], live=[{"session": a, "requests_per_second": 2.0}])
+    lines, pauses = [], []
+    assert follow(Path("."), ticks=3, sleep=pauses.append, write=lines.append) == 0
+    frames = [json.loads(line) for line in lines]
+    assert [frame["version"] for frame in frames] == [1, 1, 1]
+    assert frames[0]["records"] == []  # the backlog has no time of its own
+    assert [(r["session"], r["sequence"]) for r in frames[1]["records"]] == [(b, 1), (a, 3)]
+    assert frames[2]["records"] == []
+    assert frames[0]["live"][0]["requests_per_second"] == 2.0
+    assert pauses == [1.0, 1.0]  # no pause after the last frame
+
+
+def test_pulse_follow_reads_further_back_and_says_when_records_were_missed(monkeypatch):
+    import vector2.cli.pulse_follow as feed
+    import vector2.runtime.pulse_store as store
+
+    a = "a" * 32
+    kept: list[dict] = []
+    # The sequences each worker writes before a tick. 28 and 29 never reach the store (the ring
+    # dropped them) before the last tick.
+    writes = iter([range(1, 3), range(3, 8), range(8, 28), [30], [31, 32]])
+
+    def read(folder, limit):
+        return kept[-limit:]
+
+    def live(folder):
+        kept.extend(_record(a, n) for n in next(writes))
+        del kept[:-8]  # the store keeps 8, its retention
+        return []
+
+    monkeypatch.setattr(feed, "_READ", 3)
+    monkeypatch.setattr(store, "read_records", read)
+    monkeypatch.setattr(store, "read_live", live)
+    lines = []
+    feed.follow(Path("."), ticks=5, sleep=lambda _: None, write=lines.append)
+    frames = [json.loads(line) for line in lines]
+    assert frames[0]["records"] == []
+    assert [r["sequence"] for r in frames[1]["records"]] == [3, 4, 5, 6, 7]  # all 5, not the last 3
+    assert frames[1]["notice"] == ""
+    # 20 came, the store kept 8 of them: all 8 are printed, and the notice says the rest were missed.
+    assert [r["sequence"] for r in frames[2]["records"]] == list(range(20, 28))
+    assert frames[2]["notice"] == feed.MISSED
+    assert [r["sequence"] for r in frames[3]["records"]] == [30] and frames[3]["notice"] == feed.MISSED
+    assert [r["sequence"] for r in frames[4]["records"]] == [31, 32] and frames[4]["notice"] == ""
+
+
+def test_pulse_follow_skips_a_busy_tick_and_reports_a_broken_store(monkeypatch):
+    import vector2.runtime.pulse_store as store
+    from vector2.cli.pulse_follow import follow
+
+    def busy(folder, limit):
+        raise store.PulseStoreBusy()
+
+    monkeypatch.setattr(store, "read_live", lambda folder: [])
+    monkeypatch.setattr(store, "read_records", busy)
+    lines = []
+    follow(Path("."), ticks=1, sleep=lambda _: None, write=lines.append)
+    assert json.loads(lines[0]) == {"version": 1, "live": [], "records": [], "notice": "busy"}
+
+    def broken(folder, limit):
+        raise store.PulseStoreError("bad")
+
+    monkeypatch.setattr(store, "read_records", broken)
+    lines.clear()
+    follow(Path("."), ticks=1, sleep=lambda _: None, write=lines.append)
+    assert json.loads(lines[0])["notice"].startswith("Cannot read Pulse records")
+
+
+def test_pulse_follow_stops_when_the_reader_goes(monkeypatch):
+    from vector2.cli.pulse_follow import follow
+
+    _follow_records(monkeypatch, [[]] * 5)
+
+    def gone(line):
+        raise BrokenPipeError
+
+    assert follow(Path("."), sleep=lambda _: None, write=gone) == 0
+
+
+def test_pulse_follow_refuses_a_route(capsys):
+    assert main(["pulse", "--follow", "--route", "/items"]) != 0
+    assert "--route without --follow" in capsys.readouterr().err

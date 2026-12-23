@@ -2,6 +2,7 @@ import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
 import { resolveCli, runCli } from "./cli";
+import { runArguments } from "./core/devserver";
 import { launchConfiguration } from "./core/launch";
 import { appTarget, findProjectRoot } from "./project";
 import { ProjectState } from "./state";
@@ -26,8 +27,9 @@ function requireRoot(): string | undefined {
   return root;
 }
 
-// `vector dev` in a terminal. The CLI runs directly, so no quoting is needed.
-export function runDev(): void {
+// `vector dev` (`vector run --flavor dev` on Windows) in a plain terminal that the extension does not watch. Run app (the extension owns
+// the process and shows live logs in Studio) is the usual way; this one is for a terminal of your own.
+export function runInTerminal(): void {
   const root = requireRoot();
   if (!root) {
     return;
@@ -36,7 +38,7 @@ export function runDev(): void {
     name: "Vector2API dev",
     cwd: root,
     shellPath: resolveCli(root),
-    shellArgs: ["dev", appTarget()],
+    shellArgs: runArguments(process.platform, appTarget()).args, // `vector dev` cannot run on Windows
   });
   terminal.show();
 }

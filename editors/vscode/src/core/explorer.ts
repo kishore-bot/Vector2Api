@@ -10,6 +10,7 @@ export interface Explorable {
   streams: boolean;
   mcp: boolean;
   rust: boolean;
+  tags?: string; // more words to match, such as the models the route uses
 }
 
 // Every word of the search must match somewhere. Words also match the tags: "rust" or "native"
@@ -24,6 +25,7 @@ export function matches(item: Explorable, search: string): boolean {
     item.streams ? "stream" : "",
     item.mcp ? "mcp" : "",
     item.access,
+    item.tags ?? "",
   ].join(" ");
   const haystack = `${item.name} ${item.unit} ${item.method} ${item.path} ${tags}`.toLowerCase();
   return words.every((word) => haystack.includes(word));

@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
-import { debugDev, exportApi, generateUnit, manageSecrets, output, runDev, storeToken } from "./commands";
+import { debugDev, exportApi, generateUnit, manageSecrets, output, runInTerminal, storeToken } from "./commands";
+import { DevServer } from "./devserver";
 import { registerHover } from "./hover";
 import { ProblemsReporter } from "./problems";
 import { createStatusItem, isProjectFile } from "./project";
@@ -16,6 +17,7 @@ import { OperationInfo } from "./core/types";
 export interface ExtensionApi {
   state: ProjectState;
   tree: OperationsTree;
+  server: DevServer;
 }
 
 export function activate(context: vscode.ExtensionContext): ExtensionApi {
@@ -23,6 +25,21 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
   const problems = new ProblemsReporter(state);
   const tree = new OperationsTree(state);
   const status = createStatusItem();
+  const server = new DevServer(state);
+  const serverStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 49);
+  const showServer = () => {
+    const now = server.state;
+    const icons: Record<string, string> = { stopped: "$(play)", starting: "$(loading~spin)", reloading: "$(sync~spin)", running: "$(circle-filled)", failed: "$(error)" };
+    serverStatus.text = now.phase === "stopped" ? "$(play) Run app" : `${icons[now.phase]} app ${now.phase}${now.url ? ` ${now.url.replace(/^https?:\/\//, "")}` : ""}`;
+    serverStatus.tooltip = now.phase === "stopped" ? "Vector2API: start the app (vector dev) with live logs" : `${now.command}\n${now.detail}\nClick for the live logs.`;
+    serverStatus.command = now.phase === "stopped" ? "vector2api.run" : "vector2api.showLogs";
+    if (state.projectRoot) {
+      serverStatus.show();
+    } else {
+      serverStatus.hide();
+    }
+  };
+  const actions = { server, check: () => problems.check() };
 
   const operationOf = (argument: unknown): OperationInfo | undefined => {
     if (typeof argument === "object" && argument !== null && "operation" in argument) {
@@ -38,18 +55,31 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
   context.subscriptions.push(
     output,
     state,
+    server,
+    serverStatus,
+    server.onState(showServer),
     status,
     problems,
     vscode.window.registerTreeDataProvider("vector2api.operations", tree),
     registerHover(state),
     registerTests(),
     vscode.commands.registerCommand("vector2api.refresh", () => state.reload()),
-    vscode.commands.registerCommand("vector2api.run", () => runDev()),
+    vscode.commands.registerCommand("vector2api.run", async () => {
+      const problem = await server.start(!StudioPanel.isOpen);
+      if (problem) {
+        void vscode.window.showErrorMessage(`Vector2API: ${problem}`);
+      }
+    }),
+    vscode.commands.registerCommand("vector2api.stop", () => server.stop()),
+    vscode.commands.registerCommand("vector2api.restart", () => server.restart()),
+    vscode.commands.registerCommand("vector2api.runInTerminal", () => runInTerminal()),
+    vscode.commands.registerCommand("vector2api.showLogs", () => StudioPanel.open(context, state, actions, undefined, "logs")),
+    vscode.commands.registerCommand("vector2api.studioSearch", () => StudioPanel.palette()),
     vscode.commands.registerCommand("vector2api.debug", () => debugDev()),
-    vscode.commands.registerCommand("vector2api.openStudio", () => StudioPanel.open(context, state)),
+    vscode.commands.registerCommand("vector2api.openStudio", () => StudioPanel.open(context, state, actions)),
     vscode.commands.registerCommand("vector2api.callOperation", (argument: unknown) => {
       const operation = operationOf(argument);
-      StudioPanel.open(context, state, operation?.name);
+      StudioPanel.open(context, state, actions, operation?.name);
     }),
     vscode.commands.registerCommand("vector2api.goToOperation", (argument: unknown) => {
       const operation = operationOf(argument);
@@ -84,11 +114,12 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
       } else {
         status.hide();
       }
+      showServer();
     }),
   );
 
   void state.reload();
-  return { state, tree };
+  return { state, tree, server };
 }
 
 export function deactivate(): void {
