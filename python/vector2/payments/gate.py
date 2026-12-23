@@ -18,13 +18,15 @@ Flow for one HTTP call (x402 v2, see x402.py):
 5. The payment is claimed in PostgreSQL. A payment seen before is refused (402). Not run.
 6. The operation runs. A failed operation (status >= 400, or an error) is not settled.
 7. Facilitator `/settle`. Success: the result goes out with `PAYMENT-RESPONSE`.
+   Before settle the claim is marked `settling`; if that fails, 503 goes out and nothing is charged.
    An answer of `success: false`: the result is WITHHELD, 402 goes out, and the claim stays
    `settle_failed`. No money moved.
-   A timeout, an error or an unreadable answer: the money may have moved. The result is
+   A timeout, an error or an answer without a true or false `success`: the money may have moved. The result is
    WITHHELD, 503 goes out without new terms (so the client does not pay twice), and the claim
    stays `settle_unknown`. The owner checks the payment on the network. Not decided here.
    The command is never run again after settle, and the claim, its status and the audit
    rows are written in their own transactions, so a failed command does not erase them.
+   A failure to write them after settle is logged and does not change the answer.
 
 Every decision is an audit row (action `payment.served`, `payment.refused`, `payment.unsettled`).
 The payment payload and the mandate are never written to the audit row, only the payer address,
@@ -34,6 +36,7 @@ amount, network and a reason code. Outside HTTP (no request), a paid operation i
 import functools
 import hashlib
 import inspect
+import logging
 import time
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -48,6 +51,7 @@ from vector2.data.model import Model, key
 from vector2.payments import ap2, x402
 
 MAX_AMOUNT = 10**15
+log = logging.getLogger(__name__)
 
 class PaymentRequired(VectorError):
     """A paid operation was called outside HTTP, where the 402 answer cannot be sent."""
@@ -145,24 +149,33 @@ class PaymentGate:
         # Settle moves money, so the command must not run again after it.
         outside("payment")
         try:
+            # Marked before the money moves, so a crash or a cancel during settle leaves a trace.
+            await self._status(receipt_id, "settling")
+        except Exception:
+            log.exception("payment %s: the claim could not be marked before settle", receipt_id[:16])
+            return Reply.json({"error": {"code": "E_UNAVAILABLE", "message": (
+                "The payment could not be recorded, so nothing was charged. Try again later "
+                "with a new payment.")}}, status=503)
+        try:
             settled = await self._facilitator.settle(body)
         except Unavailable:
-            # The facilitator may have settled before the answer was lost. Asking for a new
-            # payment here could charge the client twice.
-            await self._status(receipt_id, "settle_unknown")
-            await self._log("payment.unsettled", payer, operation, units, "settle_unknown")
+            settled = None
+        success = settled.get("success") if settled is not None else None
+        if success is not True and success is not False:
+            # A timeout, an error or an answer that says neither: the facilitator may have
+            # settled. Asking for a new payment here could charge the client twice.
+            await self._record(receipt_id, "settle_unknown", "payment.unsettled", payer, operation, units,
+                               "settle_unknown")
             return Reply.json({"error": {"code": "E_PAYMENT_UNKNOWN", "message": (
                 "The payment service did not confirm the payment. Do not pay again: "
                 "the owner checks it on the network.")}}, status=503)
-        if settled.get("success") is not True:
+        if success is False:
             reason = str(settled.get("errorReason", "not_settled"))[:200]
-            await self._status(receipt_id, "settle_failed")
-            await self._log("payment.unsettled", payer, operation, units, reason)
+            await self._record(receipt_id, "settle_failed", "payment.unsettled", payer, operation, units, reason)
             return Reply.json({"x402Version": x402.VERSION, "error": f"Settlement failed: {reason}",
                                "resource": {"url": url}, "accepts": [terms]}, status=402,
                               headers=((x402.REQUIRED_HEADER, x402.encode(terms)),))
-        await self._status(receipt_id, "settled")
-        await self._log("payment.served", payer, operation, units, "settled")
+        await self._record(receipt_id, "settled", "payment.served", payer, operation, units, "settled")
         receipt = {"success": True, "transaction": str(settled.get("transaction", ""))[:200],
                    "network": self.network, "payer": payer}
         return reply.with_header(x402.RESPONSE_HEADER, x402.encode(receipt))
@@ -196,11 +209,21 @@ class PaymentGate:
             if row is not None:
                 await self._db.update(row, status=status)
 
+    async def _record(self, receipt_id: str, status: str, action: str, payer: str, operation: str,
+                      units: int, reason: str) -> None:
+        """The claim's status and the audit row after settle. Money may have moved, so a
+        failure here is logged for the owner and does not change the answer."""
+        try:
+            await self._status(receipt_id, status)
+            await self._log(action, payer, operation, units, reason)
+        except Exception:
+            log.exception("payment %s: %s could not be recorded", receipt_id[:16], status)
+
     async def _log(self, action: str, payer: str, operation: str, units: int, reason: str) -> None:
         with apart():
-            await self._record(action, payer, operation, units, reason)
+            await self._audit(action, payer, operation, units, reason)
 
-    async def _record(self, action: str, payer: str, operation: str, units: int, reason: str) -> None:
+    async def _audit(self, action: str, payer: str, operation: str, units: int, reason: str) -> None:
         await audit.record(self._db, tenant=self.tenant, actor=payer[:256] or "anonymous", action=action,
                            target=operation[:512], detail={"amount": str(units), "network": self.network,
                                                            "reason": reason})

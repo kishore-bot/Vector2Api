@@ -97,7 +97,8 @@ def replay_basis(payload: dict) -> str:
     """What identifies one payment. The EVM `exact` payload carries a nonce that is used once;
     two signatures over the same nonce are the same payment. A hex nonce is compared without
     case. A signed `transaction` (other networks) is the payment itself. A payload with both
-    has two possible ids, so a client could pick a new one each time: it is refused."""
+    has two possible ids, and one with neither has only its own text, which the payer can
+    change at will: both are refused."""
     inner = payload.get("payload")
     auth = inner.get("authorization") if type(inner) is dict else None
     nonce = auth.get("nonce") if type(auth) is dict else None
@@ -111,7 +112,7 @@ def replay_basis(payload: dict) -> str:
         return f"{accepted.get('network')}|{accepted.get('asset')}|nonce|{nonce.lower()}"
     if has_transaction:
         return f"{accepted.get('network')}|transaction|{transaction}"
-    return "body|" + json.dumps(inner, sort_keys=True, separators=(",", ":"), default=str)
+    raise Refused("E_PAYMENT_INVALID", "The payment needs an authorization nonce or a signed transaction.")
 
 
 class Facilitator:

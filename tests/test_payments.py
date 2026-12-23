@@ -16,12 +16,12 @@ from decimal import Decimal
 
 import pytest
 
-from vector2 import App, cached, command, query, unit
+from vector2 import App, Caller, Db, Model, cached, command, key, query, unit
 from vector2.config.settings import Config
 from vector2.core.errors import StartupError
 from vector2.data import audit
 from vector2.data.db import open_db
-from vector2.data.tx import Contended
+from vector2.data.tx import Contended, Transaction
 from vector2.payments import PaymentGate, PaymentReceipt, paid
 from vector2.payments import x402
 
@@ -29,6 +29,11 @@ NET = "test-net"
 ASSET = "0x00000000000000000000000000000000000000aa"
 PAY_TO = "0x00000000000000000000000000000000000000bb"
 PAYER = "0x00000000000000000000000000000000000000cc"
+
+
+class Sale(Model, table="paid_sales"):
+    id: int = key()
+    item: str
 
 
 @dataclass
@@ -49,6 +54,15 @@ def fake_facilitator():
                 state.calls.append((action, signature))
             if (action, signature) in (("verify", "0xSLOW"), ("settle", "0xSETTLESLOW")):
                 threading.Event().wait(2)
+            if (action, signature) == ("settle", "0xSETTLEODD"):
+                answer = {}  # neither success nor failure
+                data = json.dumps(answer).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if action == "verify":
                 answer = {"isValid": signature != "0xBAD", "payer": PAYER}
                 if signature == "0xBAD":
@@ -306,14 +320,16 @@ def test_price_must_be_an_exact_decimal_string():
     assert Decimal(gate.units("0.5")) == Decimal(500000)
 
 
-def test_settle_timeout_withholds_the_result_without_asking_for_a_new_payment(tls, database):
-    # A settle that times out may still have moved the money. A new 402 with fresh terms
-    # would invite a second payment, so the answer is 503 and the claim says "unknown".
+@pytest.mark.parametrize("signature", ["0xSETTLESLOW", "0xSETTLEODD"])
+def test_settle_timeout_withholds_the_result_without_asking_for_a_new_payment(tls, database, signature):
+    # A settle that times out, or answers neither success nor failure, may still have moved
+    # the money. A new 402 with fresh terms would invite a second payment, so the answer is
+    # 503 and the claim says "unknown".
     url, state, server = fake_facilitator()
     runs = []
 
     async def main(srv, db, gate):
-        status, headers, body = await call(tls, srv.port, "/paid/answer", payment(signature="0xSETTLESLOW"))
+        status, headers, body = await call(tls, srv.port, "/paid/answer", payment(signature=signature))
         assert status == 503
         assert b'"answer":42' not in body
         assert "payment-required" not in headers and "payment-response" not in headers
@@ -324,7 +340,7 @@ def test_settle_timeout_withholds_the_result_without_asking_for_a_new_payment(tl
         assert audit_rows[-1]["action"] == "payment.unsettled"
         assert "settle_unknown" in str(audit_rows[-1]["detail"])
         # The same payment is not run again.
-        assert (await call(tls, srv.port, "/paid/answer", payment(signature="0xSETTLESLOW")))[0] == 402
+        assert (await call(tls, srv.port, "/paid/answer", payment(signature=signature)))[0] == 402
         assert runs == [1]
 
     try:
@@ -346,6 +362,11 @@ def test_replay_id_ignores_the_case_of_a_hex_nonce_and_refuses_mixed_payloads(tl
         # A payload with both a nonce and a transaction has two possible ids. It is refused.
         status, _, _ = await call(tls, srv.port, "/paid/answer", payment(nonce="0x02", transaction="AQID"))
         assert status == 402
+        # A payload with neither has no id the payer cannot change. It is refused too.
+        bare = payment()
+        bare["payload"] = {"signature": "0xGOOD", "junk": "1"}
+        status, _, body = await call(tls, srv.port, "/paid/answer", bare)
+        assert status == 402 and "nonce" in json.loads(body)["error"]
         assert runs == [1]
 
     try:
@@ -355,36 +376,40 @@ def test_replay_id_ignores_the_case_of_a_hex_nonce_and_refuses_mixed_payloads(tl
         server.server_close()
 
 
-def test_a_paid_command_never_runs_or_settles_twice_after_a_conflict(tls, database):
-    # A deadlock after /settle must not run the command again: the money has moved.
-    # The claim and its status are kept, even though the command's transaction failed.
+def test_a_paid_command_never_runs_or_settles_twice_after_a_conflict(tls, database, monkeypatch):
+    # A deadlock at the command's commit, after /settle, must not run the command again:
+    # the money has moved. The claim, its status and the audit row are kept, even though
+    # the command's own transaction failed (its row is gone).
     url, state, server = fake_facilitator()
     runs = []
+    commit = Transaction.commit
+
+    async def conflict_once(self):
+        if self.where.endswith("buy") and not getattr(conflict_once, "done", False):
+            conflict_once.done = True
+            raise Contended("a deadlock at commit")
+        await commit(self)
+
+    monkeypatch.setattr(Transaction, "commit", conflict_once)
 
     async def run():
         async with open_db(Config({"database": database}).database) as db:
-            await db.create_tables(PaymentReceipt, audit.AuditRow)
+            await db.create_tables(PaymentReceipt, audit.AuditRow, Sale)
             gate = PaymentGate(facilitator=url, network=NET, asset=ASSET, pay_to=PAY_TO, timeout=0.5)
             gate.bind(db)
-            log = gate._log
-
-            async def conflict_once(action, *args):
-                if action == "payment.served" and not getattr(conflict_once, "done", False):
-                    conflict_once.done = True
-                    raise Contended("a deadlock after settle")
-                return await log(action, *args)
-
-            gate._log = conflict_once
 
             @unit(path="/paid")
             class Paid:
+                db: Db
+
                 @command(public=True)
                 @paid(gate, "0.01")
                 async def buy(self) -> dict:
                     runs.append(1)
+                    await self.db.add(Sale(item="answer"))
                     return {"bought": True}
 
-            app = App(Paid, tokens={})
+            app = App(Paid, tokens={}, config={"database": database})
             async with asyncio.timeout(60), app.serve(**tls.files) as srv:
                 status, _, body = await call(tls, srv.port, "/paid/buy", payment(nonce="0x99"),
                                           extra=("-X", "POST"))
@@ -392,6 +417,9 @@ def test_a_paid_command_never_runs_or_settles_twice_after_a_conflict(tls, databa
                 assert runs == [1]
                 assert [a for a, _ in state.calls] == ["verify", "settle"]
                 assert await rows_of(db, "SELECT status FROM payment_receipts") == [{"status": "settled"}]
+                assert await rows_of(db, "SELECT item FROM paid_sales") == []
+                audit_rows = await rows_of(db, "SELECT action FROM audit_rows ORDER BY seq")
+                assert audit_rows[-1]["action"] == "payment.served"
 
     try:
         asyncio.run(run())
@@ -414,3 +442,68 @@ def test_a_paid_operation_cannot_be_cached():
 
     with pytest.raises(StartupError, match="paid"):
         App(Paid, config={})
+
+
+def test_a_paid_command_cannot_be_idempotent(database):
+    # A stored answer would be served again without a payment, and the stored copy of a
+    # withheld answer would be the 402 or 503.
+    gate = PaymentGate(facilitator="http://127.0.0.1:9", network=NET, asset=ASSET, pay_to=PAY_TO)
+
+    @unit(path="/paid")
+    class Paid:
+        @command(idempotent=True)
+        @paid(gate, "0.01")
+        async def buy(self) -> int:
+            return 42
+
+    with pytest.raises(StartupError, match="paid"):
+        App(Paid, config={"database": database}, tokens={"t": Caller("acme", "u1", ())})
+
+
+def test_nothing_is_charged_when_the_payment_cannot_be_marked_before_settle(tls, database):
+    # Before /settle the claim is marked "settling". When that write fails (a full pool,
+    # a lost database), no money has moved yet, so the answer is 503 and settle is not called.
+    url, state, server = fake_facilitator()
+    runs = []
+
+    async def main(srv, db, gate):
+        status_of = gate._status
+
+        async def fail_settling(receipt_id, status):
+            if status == "settling":
+                raise Contended("no connection")
+            await status_of(receipt_id, status)
+
+        gate._status = fail_settling
+        status, headers, body = await call(tls, srv.port, "/paid/answer", payment(nonce="0x31"))
+        assert status == 503 and "payment-required" not in headers
+        assert b'"answer":42' not in body
+        assert [a for a, _ in state.calls] == ["verify"]
+
+    try:
+        run_app(tls, database, url, main, runs=runs)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_settled_payment_is_served_even_when_its_audit_row_fails(tls, database):
+    # The money has moved, so a failed record after settle is logged, not paid for again.
+    url, state, server = fake_facilitator()
+    runs = []
+
+    async def main(srv, db, gate):
+        async def broken_log(*args):
+            raise Contended("audit conflict")
+
+        gate._log = broken_log
+        status, headers, body = await call(tls, srv.port, "/paid/answer", payment(nonce="0x32"))
+        assert status == 200 and json.loads(body) == {"answer": 42}
+        assert "payment-response" in headers
+        assert await rows_of(db, "SELECT status FROM payment_receipts") == [{"status": "settled"}]
+
+    try:
+        run_app(tls, database, url, main, runs=runs)
+    finally:
+        server.shutdown()
+        server.server_close()

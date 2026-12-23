@@ -41,7 +41,11 @@ Call `payments.bind(db)` once at startup. The replay store and the audit log use
 5. The operation runs. An error or status 400+ is not settled.
 6. Facilitator `/settle`: success returns the result with `PAYMENT-RESPONSE`. An answer of `success: false` **withholds** the result (402) and marks the claim `settle_failed`; no money moved. A timeout or an error may have moved the money: the result is withheld with **503** and no new terms, so the client does not pay twice, and the claim is `settle_unknown`. Check that payment on the network. The operation already ran, so **a refund is your decision**. This add-on does not refund.
 
-The claim, its status and the audit rows are written in their own transactions. A paid `@command` never runs again after settle, even after a deadlock.
+Before settle the claim is marked `settling`. If that write fails, the answer is 503 and nothing is charged. An answer from `/settle` without a true or false `success` counts as a timeout.
+
+The claim, its status and the audit rows are written in their own transactions. A paid `@command` never runs again after settle, even after a deadlock, and a failed record after settle is logged without changing the answer. A paid command cannot be `idempotent=True` and a paid operation cannot be `@cached`: both would serve a paid answer again without a payment.
+
+A payment is known by its authorization nonce (EVM) or its signed transaction. A payload with neither, or with both, is refused (402).
 
 Every decision is one audit row (`payment.served`, `payment.refused`, `payment.unsettled`) with the payer, amount, network and a reason code. The payment payload and the mandate are never logged.
 

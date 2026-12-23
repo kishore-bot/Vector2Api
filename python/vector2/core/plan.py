@@ -236,6 +236,9 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
     fresh = method not in READ_METHODS and is_async and not mark.streams
     if mark.idempotent and not fresh:
         raise StartupError(f"{where}: an idempotent command is an async def")
+    if mark.idempotent and getattr(function, "__vector_paid__", False):
+        # A stored answer would be served again without a payment.
+        raise StartupError(f"{where}: a paid command cannot be idempotent. Take idempotent=True off")
     if mark.idempotent and mark.public:
         # Without a caller all clients would share one space of keys.
         raise StartupError(f"{where}: an idempotent command cannot be public")
