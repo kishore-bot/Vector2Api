@@ -10,8 +10,8 @@ What this gives, on POSIX:
 
 On Linux the run is also isolated, with new user, mount, network, PID, IPC and UTS namespaces:
 - no network: only a loopback device that is down;
-- a private root: the system and Python folders read-only, the working folder on a 64 MiB tmpfs,
-  no /proc, /home, /etc or other host files;
+- a private root on a 64 MiB tmpfs that holds the working folder, with the system and Python
+  folders and a few devices bound read-only, and no /proc, /home, /etc or other host files;
 - no host processes: the code is PID 1 of its own namespace;
 - no capabilities: the code runs as an unprivileged user of its namespace with no_new_privs.
 
@@ -28,6 +28,7 @@ add a VM for hostile code that may hold kernel exploits.
 import asyncio
 import json
 import os
+import re
 import signal
 import sys
 import tempfile
@@ -106,8 +107,7 @@ for path in plan["files"]:
     os.makedirs(os.path.dirname(root + path), exist_ok=True)
     open(root + path, "x").close()
     mount(path, root + path, None, BIND)
-    if not path.startswith("/dev/"):
-        read_only(root + path)
+    read_only(root + path)  # devices still read and write; their inodes cannot change
 os.makedirs(root + scratch, mode=0o700)
 
 child = os.fork()
@@ -117,10 +117,12 @@ if child == 0:
         os.chdir(scratch)
         if libc.prctl(38, 1, 0, 0, 0) != 0:  # PR_SET_NO_NEW_PRIVS
             raise OSError(ctypes.get_errno(), "no_new_privs")
-        os.write(status, b"1")
+        os.write(status, b"R")
         os.execve(plan["python"], [plan["python"], "-I", "-S", "-B", "-c", code], plan["env"])
     finally:
         os._exit(127)
+# The runner kills the code through this host PID: the code may leave the process group.
+os.write(status, f"P{child}\n".encode())
 os.close(status)
 _, wait_status = os.waitpid(child, 0)
 if os.WIFSIGNALED(wait_status):
@@ -166,16 +168,34 @@ def _plan(scratch: str, status: int, env: dict) -> str:
                        "env": env, "folders": folders, "links": links, "files": files})
 
 
-async def _started(read_end: int) -> bool:
-    """True once the launcher's child is isolated and about to exec the code."""
+async def _started(read_end: int, launcher: int) -> tuple[bool, int | None]:
+    """Whether the launcher's child is isolated and about to exec the code, and a pidfd for it."""
     loop = asyncio.get_running_loop()
     reader = asyncio.StreamReader()
     transport, _ = await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader),
                                                 os.fdopen(read_end, "rb", buffering=0))
     try:
-        return await reader.read(1) == b"1"
+        status = await reader.read()  # the child's R and the launcher's P<pid>, in any order, until EOF
     finally:
         transport.close()
+    found = re.search(rb"P([0-9]{1,10})\n", status)
+    if len(status) > 64 or b"R" not in status or found is None:
+        return False, None
+    pid = int(found[1])
+    try:
+        pidfd = os.pidfd_open(pid)
+    except OSError:
+        return False, None
+    try:
+        # The pidfd holds this process; check it is still the launcher's child, not a reused PID.
+        with open(f"/proc/{pid}/stat", "rb") as stream:
+            parent = int(stream.read().rsplit(b")", 1)[1].split()[1])
+    except (OSError, ValueError, IndexError):
+        parent = None
+    if parent != launcher:
+        os.close(pidfd)
+        return False, None
+    return True, pidfd
 
 
 def _preexec(memory_mb: int, cpu_seconds: int):
@@ -203,7 +223,7 @@ async def _drain(stream, limit: int) -> tuple[bytes, bool]:
         data += chunk
 
 
-def _kill(process) -> None:
+def _kill(process, pidfd: int | None = None) -> None:
     try:
         if _POSIX:
             os.killpg(process.pid, signal.SIGKILL)
@@ -211,6 +231,12 @@ def _kill(process) -> None:
             process.kill()
     except (ProcessLookupError, PermissionError, OSError):
         pass
+    if pidfd is not None:
+        # PID 1 of the sandbox namespace: every process inside ends with it.
+        try:
+            signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+        except OSError:
+            pass
 
 
 async def run_python(code: str, *, timeout: float = 5.0, memory_mb: int = 256, cpu_seconds: int = 5,
@@ -241,7 +267,7 @@ async def run_python(code: str, *, timeout: float = 5.0, memory_mb: int = 256, c
 
     with tempfile.TemporaryDirectory(prefix="vector2-sandbox-") as scratch:
         kwargs = {"preexec_fn": _preexec(memory_mb, cpu_seconds)} if _POSIX else {}
-        isolated = False
+        isolated, pidfd = False, None
         if isolate:
             read_end, write_end = os.pipe()
             try:
@@ -257,9 +283,12 @@ async def run_python(code: str, *, timeout: float = 5.0, memory_mb: int = 256, c
                 os.close(write_end)
             try:
                 async with asyncio.timeout(MAX_TIMEOUT):
-                    isolated = await _started(read_end)
+                    isolated, pidfd = await _started(read_end, process.pid)
             except TimeoutError:
                 pass
+            except BaseException:
+                _kill(process)
+                raise
             if not isolated:
                 _kill(process)
                 await process.communicate()
@@ -274,8 +303,10 @@ async def run_python(code: str, *, timeout: float = 5.0, memory_mb: int = 256, c
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, **kwargs,
             )
         else:
-            limits += f", no network, private read-only root, {_SCRATCH_MB} MiB scratch, own process IDs"
+            limits += (f", no network, private root with read-only system folders, {_SCRATCH_MB} MiB scratch, "
+                       "own process IDs")
         timed_out = truncated = False
+        out_task = err_task = None
         try:
             async with asyncio.timeout(timeout):
                 # Stop the process as soon as either stream passes the cap; the other
@@ -285,7 +316,7 @@ async def run_python(code: str, *, timeout: float = 5.0, memory_mb: int = 256, c
                 while pending:
                     done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
                     if any(task.result()[1] for task in done):
-                        _kill(process)
+                        _kill(process, pidfd)
                 (out, out_cut), (err, err_cut) = out_task.result(), err_task.result()
                 truncated = out_cut or err_cut
                 # communicate() reads the rest of the pipes and closes them. wait() would
@@ -293,9 +324,19 @@ async def run_python(code: str, *, timeout: float = 5.0, memory_mb: int = 256, c
                 await process.communicate()
         except TimeoutError:
             timed_out = True
-            _kill(process)
+            _kill(process, pidfd)
             for task in (out_task, err_task):
                 task.cancel()
             out, err = b"", b""
             await process.communicate()
+        except BaseException:
+            # A cancelled caller must not leave the code running.
+            _kill(process, pidfd)
+            for task in (out_task, err_task):
+                if task is not None:
+                    task.cancel()
+            raise
+        finally:
+            if pidfd is not None:
+                os.close(pidfd)
         return Outcome(process.returncode, out, err, timed_out, truncated, limits, isolated)

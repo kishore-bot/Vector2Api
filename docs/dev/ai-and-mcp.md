@@ -145,7 +145,7 @@ A case file is JSON: `{"cases": [{"id", "prompt", "expect_tools", "forbid_tools"
 
 - an empty environment, a fresh temporary folder, closed stdin,
 - output caps in bytes, a wall-clock timeout, and CPU and memory limits,
-- on Linux, its own user, mount, network, PID, IPC and UTS namespaces: no network, a private read-only root with only the system and Python folders, a 64 MiB scratch folder, no host processes and no capabilities.
+- on Linux, its own user, mount, network, PID, IPC and UTS namespaces: no network, a private 64 MiB root that holds the scratch folder and shows only the system and Python folders (read-only), no host processes and no capabilities.
 
 When Linux refuses the namespaces (some containers turn off unprivileged user namespaces), or on other systems, a run is refused with `Unavailable`. Pass `allow_weak=True` to run with the limits only; `Outcome.isolated` then is `False`.
 

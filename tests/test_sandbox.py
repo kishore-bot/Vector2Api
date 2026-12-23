@@ -9,6 +9,7 @@ import asyncio
 import os
 import socket
 import sys
+import time
 import uuid
 
 import pytest
@@ -151,3 +152,41 @@ def test_isolated_scratch_space_is_capped_and_private():
     assert not full.ok and b"No space left" in full.stderr, full
     outcome = strict("import os\nprint(os.path.exists('/proc/self'), os.path.exists('/etc/passwd'))")
     assert outcome.stdout.split() == [b"False", b"False"], outcome
+
+
+def running(token):
+    """Host processes whose command line holds the token."""
+    found = []
+    for entry in os.listdir("/proc"):
+        try:
+            with open(f"/proc/{entry}/cmdline", "rb") as stream:
+                if token.encode() in stream.read():
+                    found.append(entry)
+        except OSError:
+            pass
+    return found
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="namespaces exist on Linux only")
+def test_isolated_code_that_leaves_the_process_group_still_ends_at_the_timeout():
+    token = uuid.uuid4().hex
+    started = time.monotonic()
+    outcome = strict(f"# {token}\nimport os, time\nos.setsid()\ntime.sleep(60)", timeout=1.0)
+    assert time.monotonic() - started < 15
+    assert outcome.timed_out and outcome.isolated
+    assert running(token) == []
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="namespaces exist on Linux only")
+def test_isolated_code_cannot_change_host_devices():
+    code = """
+import os
+open("/dev/null", "w").write("x")
+try:
+    os.chmod("/dev/null", 0o666)
+    print("changed")
+except OSError:
+    print("blocked")
+"""
+    outcome = strict(code)
+    assert outcome.ok and outcome.isolated and outcome.stdout.split() == [b"blocked"], outcome
