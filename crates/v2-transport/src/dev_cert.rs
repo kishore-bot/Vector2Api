@@ -22,7 +22,7 @@ const NAMES: [&str; 3] = ["localhost", "127.0.0.1", "::1"];
 /// `(year, month, day)`.
 ///
 /// # Errors
-/// A name that is not a DNS name or an address, or a day that does not exist.
+/// A name that is not a DNS name or an address.
 pub fn dev_certificate(
     names: Vec<String>,
     first: (i32, u8, u8),

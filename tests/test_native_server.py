@@ -413,6 +413,15 @@ async def test_http1_and_http2_answer_as_http3(server_binary, database, tls, mon
         assert statuses == {200, 400, 401, 403, 404}
 
 
+def test_other_protocols_still_need_python(database, monkeypatch, tmp_path) -> None:
+    settings = '[server]\nhttp_tcp = true\nwebsocket_origins = ["https://localhost"]\n'
+    manifest = build(project(tmp_path, database, settings=settings), monkeypatch)
+    data = json.loads(manifest.read_bytes().split(b"\n", 1)[1])
+    assert data["server"]["http_tcp"] is True
+    assert data["missing"] == [{"part": "[server] websocket_origins",
+                                "reason": "vector2-server does not serve this protocol"}]
+
+
 async def test_dev_uses_the_certificate_of_vector_run(server_binary, database, tls, monkeypatch, tmp_path) -> None:
     app_py = project(tmp_path, database)
     await fill(database, app_py)

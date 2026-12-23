@@ -120,7 +120,7 @@ def build_manifest(app: Any, target: str) -> dict:
                      ("websocket_origins", server.websocket_origins is not None),
                      ("webtransport_port", server.webtransport_port is not None)):
         if on:
-            missing.append({"part": f"[server] {name}", "reason": "vector2-server serves plain HTTP only"})
+            missing.append({"part": f"[server] {name}", "reason": "vector2-server does not serve this protocol"})
     if graph.jobs:
         missing.append({"part": "jobs", "reason": f"{len(graph.jobs)} jobs, event listeners and relays run in Python"})
     hooks = [f"{cls.__name__}.{name}" for cls in graph.units for name, member in vars(cls).items()
