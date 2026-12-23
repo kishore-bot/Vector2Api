@@ -118,7 +118,40 @@ def test_call_json_wraps_status_time_and_body(folder, monkeypatch, capsys):
     assert report["status"] == 200
     assert report["body"] == {"id": 481}
     assert report["elapsed_ms"] >= 0
+    assert report["headers"] == []
     assert seen == {"name": "Notes.echo", "values": ["word=seeds"], "token": None}
+
+
+def test_call_json_lists_the_answer_headers_in_order(folder, monkeypatch, capsys):
+    def fake_call(app, name, values, **options):
+        options["answer_headers"].extend([("content-type", "application/json"), ("set-cookie", "a=1"),
+                                          ("set-cookie", "b=2")])
+        return 200, "{}"
+
+    monkeypatch.setattr(cli, "call", fake_call)
+    monkeypatch.setattr(cli, "load_app", lambda path: None)
+    assert main(["call", "Notes.echo", "word=x", "--json", "--ca", "x.pem"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["headers"] == [["content-type", "application/json"], ["set-cookie", "a=1"], ["set-cookie", "b=2"]]
+
+
+def test_call_gives_the_native_headers_to_the_caller(monkeypatch):
+    from vector2 import App, query, unit
+    from vector2.cli import call as call_module
+
+    @unit
+    class Pings:
+        @query(public=True)
+        def ping(self) -> int:
+            return 1
+
+    monkeypatch.setattr(call_module._native, "call",
+                        lambda *args: (200, [("content-type", "application/json"), ("x-a", "1")], b"1"))
+    found: list = []
+    status, text = call_module.call(App(Pings), "Pings.ping", [], url="https://localhost:1", data=None,
+                                    token=None, ca=None, timeout=1, answer_headers=found)
+    assert (status, text) == (200, "1")
+    assert found == [("content-type", "application/json"), ("x-a", "1")]
 
 
 def test_call_json_keeps_a_text_body_and_error_status(folder, monkeypatch, capsys):

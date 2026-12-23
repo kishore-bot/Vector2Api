@@ -466,15 +466,17 @@ def _call(args: argparse.Namespace) -> int:
         return _load(args)
     app, ca = _target(args)
     started = time.perf_counter()  # the app is loaded before the clock starts: only the call is timed
-    status, text = _call_once(args, app, ca)
+    headers: list[tuple[str, str]] = []
+    status, text = _call_once(args, app, ca, headers)
     if args.json:
         try:
             body = json.loads(text)
         except ValueError:
             body = text  # a stream or an empty answer
         elapsed_ms = (time.perf_counter() - started) * 1000
+        # Headers are pairs in their order, since a name such as set-cookie can come twice.
         payload = {"version": 1, "operation": args.operation, "status": status,
-                   "elapsed_ms": round(elapsed_ms, 2), "body": body}
+                   "elapsed_ms": round(elapsed_ms, 2), "headers": [list(pair) for pair in headers], "body": body}
         print(json.dumps(payload, ensure_ascii=False))
         return 0 if status < 400 else 1
     print(text)
@@ -488,7 +490,9 @@ def _target(args: argparse.Namespace):
     return load_app(args.app), args.ca or trusted_for(folder_of(args.app), args.url)
 
 
-def _call_once(args: argparse.Namespace, app, ca: str | None) -> tuple[int, str]:
+def _call_once(args: argparse.Namespace, app, ca: str | None,
+               headers: list[tuple[str, str]] | None = None) -> tuple[int, str]:
+    options = {} if headers is None else {"answer_headers": headers}
     return call(
         app,
         args.operation,
@@ -498,6 +502,7 @@ def _call_once(args: argparse.Namespace, app, ca: str | None) -> tuple[int, str]
         token=args.token,
         ca=ca,
         timeout=args.timeout,
+        **options,
     )
 
 

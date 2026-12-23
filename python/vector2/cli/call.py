@@ -22,8 +22,10 @@ def call(
     token: str | None,
     ca: str | None,
     timeout: float,
+    answer_headers: list[tuple[str, str]] | None = None,
 ) -> tuple[int, str]:
-    """Returns the status and the answer, ready to print."""
+    """Returns the status and the answer, ready to print. The headers of the answer
+    are added to `answer_headers` when it is given, in the order they came."""
     operation = find(app, name)
     address = url.rstrip("/") + target(operation, values)
     headers = []
@@ -40,9 +42,11 @@ def call(
     if token and not operation.public:
         headers.append(("authorization", f"Bearer {token}"))
     try:
-        status, _, answer = _native.call(operation.method, address, headers, body, ca, timeout)
+        status, received, answer = _native.call(operation.method, address, headers, body, ca, timeout)
     except (OSError, ValueError) as error:
         raise CliError(str(error)) from error
+    if answer_headers is not None:
+        answer_headers.extend((str(name), str(value)) for name, value in received)
     text = answer.decode("utf-8", "replace")
     try:
         text = json.dumps(json.loads(text), indent=2, ensure_ascii=False)
