@@ -82,7 +82,8 @@ suite("call arguments", () => {
   test("curl keeps path placeholders for the user to fill in", () => {
     const text = curlFor("POST", "https://localhost:8443/", "/orders/{id}", true);
     assert.ok(text.includes("'https://localhost:8443/orders/{id}'"));
-    assert.ok(text.includes("-d '{}'"));
+    assert.ok(text.includes("--globoff"), "curl would read {id} as a URL pattern");
+    assert.ok(text.includes("--data-raw '{}'"));
   });
 });
 

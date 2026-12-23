@@ -1,6 +1,7 @@
 import * as path from "path";
 import * as vscode from "vscode";
-import { curlFor } from "./core/args";
+import { curlCommand } from "./core/args";
+import { runsIn } from "./core/native";
 import { OperationInfo, UnitInfo } from "./core/types";
 import { ProjectState } from "./state";
 
@@ -25,7 +26,8 @@ export class OperationsTree implements vscode.TreeDataProvider<Node> {
     }
     const op = node.operation;
     const item = new vscode.TreeItem(`${op.method} ${op.path}`, vscode.TreeItemCollapsibleState.None);
-    item.description = `${op.name.split(".").pop() ?? op.name}  ${op.access}`;
+    const runs = runsIn(op);
+    item.description = `${op.name.split(".").pop() ?? op.name}  ${op.access}${runs.rust ? "  · Rust" : ""}`;
     item.tooltip = new vscode.MarkdownString(
       [
         `**${op.name}**`,
@@ -34,11 +36,12 @@ export class OperationsTree implements vscode.TreeDataProvider<Node> {
         op.transaction ? `Transaction: ${op.transaction}` : "",
         op.cache ? `Cache: ${op.cache.ttl_seconds}s` : "",
         op.streams ? "Streams: yes" : "",
+        runs.reason,
       ]
         .filter((line) => line !== "")
         .join("\n\n"),
     );
-    item.iconPath = new vscode.ThemeIcon(op.streams ? "broadcast" : "symbol-method");
+    item.iconPath = new vscode.ThemeIcon(op.streams ? "broadcast" : runs.rust ? "zap" : "symbol-method");
     item.contextValue = "operation";
     item.command = { command: "vector2api.goToOperation", title: "Go to code", arguments: [op] };
     return item;
@@ -78,8 +81,14 @@ export async function goToOperation(root: string | undefined, operation: Operati
   editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenter);
 }
 
-export function copyCurl(operation: OperationInfo, url: string): void {
-  const text = curlFor(operation.method, url, operation.path, operation.params.body);
-  void vscode.env.clipboard.writeText(text);
+export async function copyCurl(operation: OperationInfo, url: string): Promise<void> {
+  const text = curlCommand({
+    method: operation.method,
+    url,
+    path: operation.path,
+    body: operation.params.body ? "{}" : null,
+    token: operation.access !== "public",
+  });
+  await vscode.env.clipboard.writeText(text);
   void vscode.window.showInformationMessage("Copied as curl. Replace the {placeholders} first.");
 }

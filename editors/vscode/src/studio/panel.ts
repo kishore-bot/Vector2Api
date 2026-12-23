@@ -1,11 +1,14 @@
 import * as crypto from "crypto";
 import { execFile } from "child_process";
 import * as fs from "fs";
+import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
 import { RunResult, runCli } from "../cli";
-import { buildCallArgs, buildExplainArgs, isLocalUrl, streamTarget } from "../core/args";
+import { buildCallArgs, buildExplainArgs, curlCommand, isLocalUrl, streamTarget } from "../core/args";
 import { OperationChange, diffApi, shapeOf } from "../core/diff";
+import { NativeManifest, parseManifest, runsIn } from "../core/native";
+import { coverage, operationSchemas, routeKey, sampleBody } from "../core/openapi";
 import { parseLoad, parseCall, parseExplain, parsePulse, ParseError } from "../core/parse";
 import { parseRequest, requestFileName, serializeRequest } from "../core/requests";
 import {
@@ -28,6 +31,7 @@ import { CallResult, AppInfo, PulseRecord, SavedRequest } from "../core/types";
 import { appTarget, findProjectRoot } from "../project";
 import { ProjectState } from "../state";
 import { TOKEN_PREFIX } from "../commands";
+import { goToOperation } from "../tree";
 import {
   HostMessage,
   LoadSummary,
@@ -35,10 +39,13 @@ import {
   StepDraft,
   StudioIdentity,
   StudioOperation,
+  StudioSchema,
   WebviewMessage,
 } from "./protocol";
 import { studioHtml } from "./html";
+import { fetchJson } from "./fetch";
 import { LiveStream } from "./live";
+import { shareNote } from "../core/requests";
 
 // Vector Studio: one webview panel. The host runs the CLI and owns tokens; the page
 // only builds requests and shows answers.
@@ -46,6 +53,11 @@ import { LiveStream } from "./live";
 const REQUESTS_DIR = path.join(".vector", "requests");
 const SCENARIOS_DIR = path.join(".vector", "scenarios");
 const SNAPSHOT_FILE = path.join(".vector", "api-snapshot.json");
+const MANIFEST_FILE = path.join(".vector", "native", "app.manifest");
+// A live /openapi.json is used only when it has most of the routes that explain lists;
+// otherwise another app (or an older run of this one) answers on that port.
+const LIVE_COVERAGE = 0.8;
+const LIVE_TIMEOUT_MS = 1500;
 const MAX_LOAD = 1000;
 const REF = /^[A-Za-z0-9][A-Za-z0-9._/~^-]{0,199}$/;
 
@@ -80,6 +92,9 @@ export class StudioPanel {
   private running = false;
   private live: LiveStream | undefined;
   private readonly pulseBaseline = new Map<string, string | null>();
+  private manifest: { data: NativeManifest; source: string } | undefined;
+  private schemas: { version: number; source: string; note: string; byName: Record<string, StudioSchema> } | undefined;
+  private schemaLoad: Promise<void> | undefined;
 
   private constructor(
     private readonly context: vscode.ExtensionContext,
@@ -102,9 +117,47 @@ export class StudioPanel {
     });
     this.disposables.push(
       webview.onDidReceiveMessage((message: unknown) => void this.handle(message)),
-      state.onDidChange(() => void this.sendInit()),
+      state.onDidChange(() => {
+        this.readManifest();
+        void this.sendInit();
+        if (this.pageReady) {
+          void this.sendSchemas(false); // the code changed: the body shapes may have too
+        }
+      }),
+      // A new identity or a stored token shows at once, without reopening the Studio.
+      vscode.workspace.onDidChangeConfiguration((event) => {
+        if (event.affectsConfiguration("vector2api")) {
+          void this.sendInit();
+        }
+      }),
+      context.secrets.onDidChange((event) => {
+        if (event.key.startsWith(TOKEN_PREFIX)) {
+          void this.sendInit();
+        }
+      }),
       this.panel.onDidDispose(() => this.dispose()),
     );
+    this.readManifest();
+  }
+
+  // The manifest of the last `vector build --native`, if the project has one. It says why a
+  // route needs Python, and which other parts of the app run Python (jobs, hooks, protocols).
+  private readManifest(): void {
+    const root = this.state.projectRoot;
+    this.manifest = undefined;
+    if (!root) {
+      return;
+    }
+    const file = path.join(root, MANIFEST_FILE);
+    try {
+      const stat = fs.statSync(file);
+      this.manifest = {
+        data: parseManifest(fs.readFileSync(file, "utf8")),
+        source: `${MANIFEST_FILE.split(path.sep).join("/")} (${stat.mtime.toLocaleString()})`,
+      };
+    } catch {
+      this.manifest = undefined; // no manifest yet, or one this extension cannot read
+    }
   }
 
   private focusPending(): void {
@@ -135,6 +188,25 @@ export class StudioPanel {
         this.pageReady = true;
         await this.sendInit();
         this.focusPending();
+        await this.sendSchemas(false);
+        return;
+      case "schemas":
+        await this.sendSchemas(message.force === true);
+        return;
+      case "copyCurl":
+        if (isDraft(message.draft)) {
+          await this.copyCurl(message.draft);
+        }
+        return;
+      case "goTo": {
+        const operation = this.state.app?.operations.find((item) => item.name === message.operation);
+        if (operation) {
+          await goToOperation(this.state.projectRoot, operation);
+        }
+        return;
+      }
+      case "nativeCheck":
+        await this.nativeCheck();
         return;
       case "send":
         if (!isDraft(message.draft)) {
@@ -159,7 +231,7 @@ export class StudioPanel {
         this.loadScenario(message.name);
         return;
       case "scenarioSave":
-        this.saveScenario(message.name, message.steps);
+        await this.saveScenario(message.name, message.steps);
         return;
       case "scenarioRun":
         await this.runScenario(message.steps);
@@ -197,8 +269,173 @@ export class StudioPanel {
       access: operation.access,
       streams: operation.streams,
       mcp: operation.mcp,
+      declared: operation.native_row ?? (operation.native_page ? "page" : null),
+      runsIn: runsIn(operation, this.manifest?.data),
+      hasSource: operation.source !== null,
       params: operation.params,
     }));
+  }
+
+  // ---- body shapes from OpenAPI ----------------------------------------------
+
+  // The live /openapi.json of the running app when it answers and matches the code, otherwise
+  // `vector export openapi` into a temporary file. Kept until the app reloads.
+  private async sendSchemas(force: boolean): Promise<void> {
+    const app = this.state.app;
+    if (!app || !this.state.projectRoot) {
+      return;
+    }
+    if (force || !this.schemas || this.schemas.version !== this.state.version) {
+      this.schemaLoad ??= this.loadSchemas().finally(() => {
+        this.schemaLoad = undefined;
+      });
+      await this.schemaLoad;
+    }
+    if (this.schemas) {
+      this.post({ type: "schemas", source: this.schemas.source, note: this.schemas.note, byName: this.schemas.byName });
+    }
+  }
+
+  private async loadSchemas(): Promise<void> {
+    const root = this.state.projectRoot;
+    const app = this.state.app;
+    if (!root || !app) {
+      return;
+    }
+    const version = this.state.version;
+    const config = vscode.workspace.getConfiguration("vector2api");
+    const url = config.get<string>("studio.url", "https://localhost:8443");
+    let doc: unknown;
+    let source = "";
+    let note = "";
+    if (isLocalUrl(url)) {
+      const configured = config.get<string>("studio.caFile", "");
+      const ca = configured !== "" ? configured : path.join(root, ".vector", "cert.pem");
+      try {
+        const live = await fetchJson(`${url.replace(/\/+$/, "")}/openapi.json`, {
+          ca: fs.existsSync(ca) ? ca : undefined,
+          timeoutMs: LIVE_TIMEOUT_MS,
+        });
+        if (coverage(operationSchemas(live), app.operations) >= LIVE_COVERAGE) {
+          doc = live;
+          source = `live ${url}/openapi.json`;
+        } else {
+          note = `The app at ${url} does not match this code, so its /openapi.json was not used.`;
+        }
+      } catch {
+        // No dev server, no TCP listener, or no /openapi.json route: use the export.
+      }
+    }
+    if (doc === undefined) {
+      const exported = await this.exportOpenApi();
+      if (typeof exported === "string") {
+        this.schemas = { version, source: "", note: exported, byName: {} };
+        return;
+      }
+      doc = exported;
+      source = "vector export openapi";
+    }
+    const byRoute = operationSchemas(doc);
+    const byName: Record<string, StudioSchema> = {};
+    for (const operation of app.operations) {
+      const found = byRoute.get(routeKey(operation.method, operation.path));
+      if (!found) {
+        continue;
+      }
+      byName[operation.name] = {
+        params: found.params,
+        bodyText: found.bodyText,
+        answerText: found.answerText,
+        sampleRequired: sampleBody(found.body, doc, false),
+        sampleAll: sampleBody(found.body, doc, true),
+      };
+    }
+    this.schemas = { version, source, note, byName };
+  }
+
+  // `vector export openapi` writes into a folder of our own, never the project's docs/openapi.json.
+  private async exportOpenApi(): Promise<unknown> {
+    let folder: string | undefined;
+    try {
+      // The CLI refuses a path under a symbolic link, and the temp folder can be one (macOS).
+      folder = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "vector-studio-"));
+      const file = path.join(folder, "openapi.json");
+      const outcome = await this.run({ args: ["export", "openapi", appTarget(), "--output", file], timeoutMs: 60_000 });
+      if (typeof outcome === "string") {
+        return `Body shapes are not known: ${outcome}`;
+      }
+      if (outcome.code !== 0) {
+        return `Body shapes are not known: ${outcome.stderr.trim().split("\n").pop() ?? "vector export failed"}`;
+      }
+      return JSON.parse(fs.readFileSync(file, "utf8"));
+    } catch (error) {
+      return `Body shapes are not known: ${(error as Error).message}`;
+    } finally {
+      if (folder) {
+        fs.rmSync(folder, { recursive: true, force: true });
+      }
+    }
+  }
+
+  // ---- runs in Rust or needs Python -----------------------------------------
+
+  // `vector build --native` for the dev flavor, into a temporary file, so the project's own
+  // manifest is not overwritten. Its reasons then show on each route.
+  private async nativeCheck(): Promise<void> {
+    const root = this.state.projectRoot;
+    if (!root) {
+      this.post({ type: "error", message: "No Vector2API project is open." });
+      return;
+    }
+    let folder: string | undefined;
+    try {
+      folder = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "vector-studio-"));
+      const file = path.join(folder, "app.manifest");
+      const outcome = await this.run({
+        args: ["build", appTarget(), "--native", "--flavor", "dev", "--output", file],
+        timeoutMs: 60_000,
+      });
+      if (typeof outcome === "string" || outcome.code !== 0) {
+        const detail = typeof outcome === "string" ? outcome : outcome.stderr.trim().split("\n").pop() ?? "failed";
+        this.post({ type: "notice", message: `vector build --native: ${detail}` });
+        return;
+      }
+      this.manifest = { data: parseManifest(fs.readFileSync(file, "utf8")), source: "vector build --native --flavor dev (just now)" };
+      const summary = outcome.stdout.split("\n").find((line) => line.includes("run without Python")) ?? "";
+      await this.sendInit();
+      this.post({ type: "notice", message: `vector build --native: ${summary.replace(/^wrote\s+\S+:\s*/, "") || "checked"}` });
+    } catch (error) {
+      this.post({ type: "notice", message: `vector build --native: ${(error as Error).message}` });
+    } finally {
+      if (folder) {
+        fs.rmSync(folder, { recursive: true, force: true });
+      }
+    }
+  }
+
+  // ---- curl -------------------------------------------------------------------
+
+  private async copyCurl(draft: SavedDraft): Promise<void> {
+    const operation = this.state.app?.operations.find((item) => item.name === draft.operation);
+    if (!operation) {
+      return;
+    }
+    const url = vscode.workspace.getConfiguration("vector2api").get<string>("studio.url", "https://localhost:8443");
+    const text = curlCommand({
+      method: operation.method,
+      url,
+      path: operation.path,
+      pathParams: operation.params.path,
+      queryParams: operation.params.query.map((item) => item.name),
+      values: draft.values,
+      body: operation.params.body ? draft.body : null,
+      token: operation.access !== "public",
+    });
+    await vscode.env.clipboard.writeText(text);
+    this.post({
+      type: "notice",
+      message: operation.access === "public" ? "Copied as curl." : "Copied as curl. It reads the token from $VECTOR_TOKEN.",
+    });
   }
 
   private async identities(): Promise<StudioIdentity[]> {
@@ -222,6 +459,11 @@ export class StudioPanel {
       errorCodes: this.state.app?.error_codes ?? [],
       url: vscode.workspace.getConfiguration("vector2api").get<string>("studio.url", "https://localhost:8443"),
       projectOpen: this.state.projectRoot !== undefined,
+      loadProblem: this.state.loadProblem ?? "",
+      native: {
+        source: this.manifest?.source ?? "",
+        parts: (this.manifest?.data.missing ?? []).map((item) => `${item.part}: ${item.reason}`),
+      },
     });
     this.sendSaved();
     this.sendScenarioNames();
@@ -236,6 +478,12 @@ export class StudioPanel {
     return directory && fs.existsSync(directory)
       ? fs.readdirSync(directory).filter((file) => file.endsWith(".json")).map((file) => file.slice(0, -5)).sort()
       : [];
+  }
+
+  // "Saved ..." and whether it can be committed: a `vector new` project ignores .vector/.
+  private async savedNote(relative: string): Promise<string> {
+    const root = this.state.projectRoot;
+    return shareNote(relative, root ? await gitIgnores(root, relative) : null);
   }
 
   private sendSaved(): void {
@@ -324,6 +572,7 @@ export class StudioPanel {
       return;
     }
     this.running = true;
+    let operation: { name: string; path: string } | undefined;
     try {
       const target = this.state.app?.operations.find((item) => item.name === draft.operation);
       if (target) {
@@ -343,19 +592,22 @@ export class StudioPanel {
         this.post({ type: "error", message: detail });
         return;
       }
-      const operation = this.state.app?.operations.find((item) => item.name === answer.operation);
-      const pulse = operation ? await this.pulseFor(operation.path) : { record: null, note: "" };
+      // The answer shows at once. Pulse writes its record a moment later, so it follows on its own.
       this.post({
         type: "response",
         operation: answer.operation,
         status: answer.status,
         elapsedMs: answer.elapsed_ms,
+        headers: Array.isArray(answer.headers) ? answer.headers.filter(isHeader) : [],
         body: answer.body,
-        pulse: pulse.record,
-        pulseNote: pulse.note,
       });
+      operation = this.state.app?.operations.find((item) => item.name === answer.operation);
     } finally {
       this.running = false;
+    }
+    if (operation) {
+      const pulse = await this.pulseFor(operation.path);
+      this.post({ type: "pulse", operation: operation.name, pulse: pulse.record, note: pulse.note });
     }
   }
 
@@ -445,7 +697,7 @@ export class StudioPanel {
       };
       fs.mkdirSync(directory, { recursive: true });
       fs.writeFileSync(path.join(directory, file), serializeRequest(request), "utf8");
-      this.post({ type: "notice", message: `Saved ${REQUESTS_DIR}/${file}. Commit it with the code.` });
+      this.post({ type: "notice", message: await this.savedNote(path.join(REQUESTS_DIR, file)) });
       this.sendSaved();
     } catch (error) {
       this.post({ type: "error", message: (error as Error).message });
@@ -502,7 +754,7 @@ export class StudioPanel {
     };
   }
 
-  private saveScenario(name: string, steps: StepDraft[]): void {
+  private async saveScenario(name: string, steps: StepDraft[]): Promise<void> {
     const directory = this.scenariosDirectory();
     if (!directory) {
       this.post({ type: "error", message: "No Vector2API project is open." });
@@ -513,7 +765,7 @@ export class StudioPanel {
       const scenario = this.scenarioFrom(steps);
       fs.mkdirSync(directory, { recursive: true });
       fs.writeFileSync(path.join(directory, file), serializeScenario(scenario), "utf8");
-      this.post({ type: "notice", message: `Saved ${SCENARIOS_DIR}/${file}. Commit it with the code.` });
+      this.post({ type: "notice", message: await this.savedNote(path.join(SCENARIOS_DIR, file)) });
       this.sendScenarioNames();
     } catch (error) {
       this.post({ type: "error", message: (error as Error).message });
@@ -776,7 +1028,7 @@ export class StudioPanel {
       const file = path.join(root, SNAPSHOT_FILE);
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, outcome.stdout, "utf8");
-      this.post({ type: "snapshot", path: SNAPSHOT_FILE });
+      this.post({ type: "snapshot", path: SNAPSHOT_FILE, note: await this.savedNote(SNAPSHOT_FILE) });
     } catch (error) {
       this.post({ type: "error", message: (error as Error).message });
     }
@@ -832,6 +1084,23 @@ function gitShow(cwd: string, ref: string, file: string): Promise<string> {
         resolve(stdout);
       },
     );
+  });
+}
+
+function isHeader(value: unknown): value is [string, string] {
+  return Array.isArray(value) && value.length === 2 && typeof value[0] === "string" && typeof value[1] === "string";
+}
+
+// Whether Git ignores a file of the project: true, false, or null when this is no Git work tree.
+function gitIgnores(cwd: string, file: string): Promise<boolean | null> {
+  return new Promise((resolve) => {
+    execFile("git", ["check-ignore", "-q", "--", file], { cwd, timeout: 5_000, windowsHide: true }, (error) => {
+      if (!error) {
+        resolve(true);
+        return;
+      }
+      resolve((error as { code?: unknown }).code === 1 ? false : null);
+    });
   });
 }
 

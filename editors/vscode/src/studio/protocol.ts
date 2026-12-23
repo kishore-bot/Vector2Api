@@ -4,6 +4,8 @@
 
 import type { CheckResult } from "../core/scenario";
 import type { OperationChange } from "../core/diff";
+import type { RunsIn } from "../core/native";
+import type { ParamSchema } from "../core/openapi";
 import type { ErrorCodeInfo, PulseRecord } from "../core/types";
 
 export interface StudioOperation {
@@ -14,11 +16,23 @@ export interface StudioOperation {
   access: string;
   streams: boolean;
   mcp: boolean;
+  declared: string | null; // "page", "get", "create", "update", "delete" for a declared route
+  runsIn: RunsIn;
+  hasSource: boolean; // Go to code can open it
   params: {
     path: string[];
     query: Array<{ name: string; optional: boolean }>;
     body: boolean;
   };
+}
+
+// What the OpenAPI document says about one operation, ready to show.
+export interface StudioSchema {
+  params: ParamSchema[];
+  bodyText: string; // the body shape in one line
+  answerText: string; // the shape of a successful answer
+  sampleRequired: string; // JSON text: the required fields only
+  sampleAll: string; // JSON text: every field
 }
 
 export interface StudioIdentity {
@@ -67,7 +81,11 @@ export type WebviewMessage =
   | { type: "snapshotSave" }
   | { type: "diff"; ref: string }
   | { type: "streamStart"; draft: SavedDraft }
-  | { type: "streamStop" };
+  | { type: "streamStop" }
+  | { type: "copyCurl"; draft: SavedDraft }
+  | { type: "goTo"; operation: string }
+  | { type: "schemas"; force: boolean }
+  | { type: "nativeCheck" };
 
 // Host -> webview
 export type HostMessage =
@@ -78,16 +96,19 @@ export type HostMessage =
       errorCodes: ErrorCodeInfo[];
       url: string;
       projectOpen: boolean;
+      loadProblem: string; // "" when the last reload worked
+      native: { source: string; parts: string[] }; // what else needs Python, from the manifest
     }
   | {
       type: "response";
       operation: string;
       status: number;
       elapsedMs: number;
+      headers: Array<[string, string]>;
       body: unknown;
-      pulse: PulseRecord | null;
-      pulseNote: string;
     }
+  | { type: "pulse"; operation: string; pulse: PulseRecord | null; note: string }
+  | { type: "schemas"; source: string; note: string; byName: Record<string, StudioSchema> }
   | { type: "error"; message: string }
   | { type: "saved"; names: string[] }
   | { type: "draft"; name: string; draft: SavedDraft }
@@ -108,7 +129,7 @@ export type HostMessage =
   | { type: "scenarioDone"; passed: boolean; stoppedAt: number | null }
   | { type: "load"; summary: LoadSummary }
   | { type: "diff"; source: string; changes: OperationChange[] }
-  | { type: "snapshot"; path: string }
+  | { type: "snapshot"; path: string; note: string }
   | { type: "streamStarted"; operation: string }
   | { type: "streamItem"; index: number; event: string; data: string }
   | { type: "streamEnd"; reason: string; count: number };

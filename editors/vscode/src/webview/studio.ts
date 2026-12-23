@@ -4,6 +4,8 @@
 
 // Bundled into one plain script by esbuild (see package.json), so the page can import the core
 // modules. The type aliases below keep the message types in one place.
+import { formatBytes, groupByUnit, previewTarget } from "../core/explorer";
+import { jsonPieces, statusKind, statusText } from "../core/jsonview";
 import { eventRows, sqlRows, timingRows, traceRows } from "../core/pulse";
 import { parseSse } from "../core/sse";
 type HostMessage = import("../studio/protocol").HostMessage;
@@ -11,6 +13,7 @@ type SavedDraft = import("../studio/protocol").SavedDraft;
 type StepDraft = import("../studio/protocol").StepDraft;
 type StudioIdentity = import("../studio/protocol").StudioIdentity;
 type StudioOperation = import("../studio/protocol").StudioOperation;
+type StudioSchema = import("../studio/protocol").StudioSchema;
 type WebviewMessage = import("../studio/protocol").WebviewMessage;
 type LoadSummary = import("../studio/protocol").LoadSummary;
 type CheckResult = import("../core/scenario").CheckResult;
@@ -26,14 +29,26 @@ declare function acquireVsCodeApi(): {
 (() => {
 const vscodeApi = acquireVsCodeApi();
 
-type Tab = "body" | "timing" | "sql" | "events" | "jobs" | "trace" | "stream";
+type Tab = "body" | "headers" | "timing" | "sql" | "events" | "jobs" | "trace" | "stream";
 type Mode = "request" | "scenario" | "diff" | "errors" | "mcp" | "load";
-const HISTORY_LIMIT = 20;
+const HISTORY_LIMIT = 30;
 
-interface HistoryItem {
+interface Answer {
   operation: string;
   status: number;
   elapsedMs: number;
+  headers: Array<[string, string]>;
+  body: unknown;
+  pulse: PulseRecord | null;
+  pulseNote: string;
+}
+
+// One call, with the request as it was sent, so a click brings back both. In memory only.
+interface HistoryItem {
+  id: number;
+  at: string;
+  draft: SavedDraft;
+  answer: Answer;
 }
 
 interface StepResult {
@@ -47,20 +62,33 @@ interface StepResult {
   problem: string;
 }
 
+interface Draft extends SavedDraft {
+  edited: boolean; // the body was typed or loaded: a schema that arrives later does not replace it
+}
+
 interface Model {
   operations: StudioOperation[];
   identities: StudioIdentity[];
   errorCodes: ErrorCodeInfo[];
+  schemas: Record<string, StudioSchema>;
+  schemaSource: string;
+  schemaNote: string;
   url: string;
   projectOpen: boolean;
+  loadProblem: string;
+  native: { source: string; parts: string[] };
   selected: string | null;
-  drafts: Map<string, SavedDraft>;
+  focused: string | null; // the route row that holds the keyboard focus
+  collapsed: Set<string>; // units folded in the explorer
+  drafts: Map<string, Draft>;
   filter: string;
   history: HistoryItem[];
+  historyId: number;
   tab: Tab;
   mode: Mode;
-  response: { status: number; elapsedMs: number; body: unknown; pulse: PulseRecord | null; pulseNote: string } | null;
+  response: Answer | null;
   busy: boolean;
+  sentDraft: SavedDraft | null;
   savedNames: string[];
   scenarioNames: string[];
   steps: StepDraft[];
@@ -70,23 +98,32 @@ interface Model {
   diffError: string;
   load: LoadSummary | null;
   errorFilter: string;
-  live: { running: boolean; items: Array<{ event: string; data: string }>; note: string };
+  live: { running: boolean; pending: boolean; items: Array<{ event: string; data: string }>; note: string };
 }
 
 const model: Model = {
   operations: [],
   identities: [],
   errorCodes: [],
+  schemas: {},
+  schemaSource: "",
+  schemaNote: "",
   url: "",
   projectOpen: false,
+  loadProblem: "",
+  native: { source: "", parts: [] },
   selected: null,
+  focused: null,
+  collapsed: new Set(),
   drafts: new Map(),
   filter: "",
   history: [],
+  historyId: 0,
   tab: "body",
   mode: "request",
   response: null,
   busy: false,
+  sentDraft: null,
   savedNames: [],
   scenarioNames: [],
   steps: [],
@@ -96,7 +133,7 @@ const model: Model = {
   diffError: "",
   load: null,
   errorFilter: "",
-  live: { running: false, items: [], note: "" },
+  live: { running: false, pending: false, items: [], note: "" },
 };
 
 function el<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -126,10 +163,10 @@ function current(): StudioOperation | undefined {
   return model.operations.find((operation) => operation.name === model.selected);
 }
 
-function draftOf(name: string): SavedDraft {
+function draftOf(name: string): Draft {
   let draft = model.drafts.get(name);
   if (!draft) {
-    draft = { operation: name, values: {}, body: "", identity: null };
+    draft = { operation: name, values: {}, body: "", identity: null, edited: false };
     model.drafts.set(name, draft);
   }
   return draft;
@@ -147,8 +184,8 @@ function bodyProblem(text: string): string | undefined {
   try {
     JSON.parse(text);
     return undefined;
-  } catch {
-    return "The body is not valid JSON.";
+  } catch (error) {
+    return `The body is not valid JSON: ${(error as Error).message}`;
   }
 }
 
@@ -156,13 +193,48 @@ function ms(value: number | null): string {
   return value === null ? "" : `${value.toFixed(1)} ms`;
 }
 
+function methodBadge(method: string): HTMLElement {
+  return make("span", { class: `method m-${method.toLowerCase()}` }, method);
+}
+
+function runsChip(operation: StudioOperation, long: boolean): HTMLElement {
+  const runs = operation.runsIn;
+  const text = long ? (runs.rust ? "Rust · no Python" : runs.known ? "Needs Python" : "Python?") : runs.rust ? "Rust" : "Py";
+  return make("span", { class: `chip ${runs.rust ? "chip-rust" : "chip-python"}`, title: runs.reason }, text);
+}
+
+// Arrow keys move along the buttons of a tab list; the chosen one is the only Tab stop.
+function tabKeys(list: HTMLElement, choose: (button: HTMLButtonElement) => void): void {
+  list.addEventListener("keydown", (event) => {
+    const buttons = [...list.querySelectorAll<HTMLButtonElement>("button[role=tab]")];
+    const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    if (at < 0) {
+      return;
+    }
+    const moves: Record<string, number> = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: buttons.length - 1 };
+    if (!(event.key in moves)) {
+      return;
+    }
+    event.preventDefault();
+    const next = buttons[(moves[event.key] + buttons.length) % buttons.length];
+    next.focus();
+    choose(next);
+  });
+}
+
+function markTabs(selector: string, attribute: string, value: string): void {
+  document.querySelectorAll<HTMLButtonElement>(selector).forEach((button) => {
+    const on = button.dataset[attribute] === value;
+    button.setAttribute("aria-selected", String(on));
+    button.tabIndex = on ? 0 : -1;
+  });
+}
+
 // ---- mode bar --------------------------------------------------------------
 
 function setMode(mode: Mode): void {
   model.mode = mode;
-  document.querySelectorAll<HTMLButtonElement>(".modes button").forEach((button) => {
-    button.setAttribute("aria-selected", String(button.dataset.mode === mode));
-  });
+  markTabs(".modes button", "mode", mode);
   document.querySelectorAll<HTMLElement>(".mode").forEach((section) => {
     section.hidden = section.id !== `mode-${mode}`;
   });
@@ -180,36 +252,196 @@ function setMode(mode: Mode): void {
   }
 }
 
-// ---- operations, saved requests and scenarios (left pane) -------------------
+// ---- route explorer (left pane) ---------------------------------------------
 
-function renderOperations(): void {
-  const list = el("operations");
-  list.replaceChildren();
-  const needle = model.filter.trim().toLowerCase();
-  const shown = model.operations.filter((operation) =>
-    needle === "" || `${operation.name} ${operation.method} ${operation.path}`.toLowerCase().includes(needle),
-  );
-  for (const operation of shown) {
-    const button = make("button", {
-      type: "button",
-      class: "op",
-      role: "option",
-      "aria-selected": String(operation.name === model.selected),
-      "data-name": operation.name,
-    });
-    button.append(
-      make("span", { class: `method m-${operation.method.toLowerCase()}` }, operation.method),
-      make("span", { class: "path" }, operation.path),
-      make("span", { class: "name" }, operation.name),
-    );
-    if (operation.streams) {
-      button.append(make("span", { class: "tag" }, "stream"));
-    }
-    button.addEventListener("click", () => select(operation.name));
-    list.append(button);
+function explorable(operation: StudioOperation) {
+  return { ...operation, rust: operation.runsIn.rust };
+}
+
+function renderCounts(): void {
+  const rust = model.operations.filter((operation) => operation.runsIn.rust).length;
+  el("counts").textContent = model.operations.length === 0
+    ? ""
+    : `${model.operations.length} routes · ${rust} in Rust`;
+}
+
+function renderBanner(): void {
+  const banner = el("banner");
+  banner.hidden = model.loadProblem === "";
+  banner.textContent = model.loadProblem === "" ? "" : `The app did not load: ${model.loadProblem}. The routes are from the last load that worked.`;
+}
+
+function renderNativeNote(): void {
+  const box = el("native-note");
+  box.replaceChildren();
+  if (model.operations.length === 0) {
+    return;
   }
-  if (shown.length === 0) {
-    list.append(make("p", { class: "hint" }, model.projectOpen ? "No operation matches." : "Open a folder with vector.toml."));
+  const check = make("button", { type: "button", class: "ghost small", title: "Run vector build --native --flavor dev into a temporary file" }, "Check with vector build --native");
+  check.addEventListener("click", () => {
+    check.disabled = true;
+    check.textContent = "Checking…";
+    vscodeApi.postMessage({ type: "nativeCheck" });
+  });
+  box.append(check);
+  if (model.native.source !== "") {
+    box.append(make("p", { class: "hint subtle" }, `Reasons from ${model.native.source}.`));
+  }
+  if (model.native.parts.length > 0) {
+    const list = make("ul", { class: "native-parts", "aria-label": "Parts that run Python" });
+    for (const part of model.native.parts) {
+      list.append(make("li", {}, part));
+    }
+    box.append(make("p", { class: "hint" }, "Also needs Python:"), list);
+  }
+}
+
+// The rows that keyboard moves go through, in page order: unit headers and routes.
+function treeRows(): HTMLElement[] {
+  return [...el("routes").querySelectorAll<HTMLElement>("[data-row]")];
+}
+
+function focusRow(row: HTMLElement | undefined): void {
+  if (!row) {
+    return;
+  }
+  for (const other of treeRows()) {
+    other.tabIndex = -1;
+  }
+  row.tabIndex = 0;
+  row.focus();
+  model.focused = row.dataset.row ?? null;
+}
+
+function renderRoutes(): void {
+  const list = el("routes");
+  const hadFocus = list.contains(document.activeElement);
+  list.replaceChildren();
+  const groups = groupByUnit(model.operations.map(explorable), model.filter);
+  const searching = model.filter.trim() !== "";
+  for (const group of groups) {
+    const open = searching || !model.collapsed.has(group.unit);
+    const header = make("button", {
+      type: "button",
+      class: "unit",
+      role: "treeitem",
+      "aria-expanded": String(open),
+      "data-row": `unit:${group.unit}`,
+      tabindex: "-1",
+    });
+    header.append(
+      make("span", { class: "twisty", "aria-hidden": "true" }, open ? "▾" : "▸"),
+      make("span", { class: "unit-name" }, group.unit),
+      make("span", { class: "unit-count" }, String(group.items.length)),
+    );
+    header.addEventListener("click", () => toggleUnit(group.unit));
+    const children = make("div", { role: "group", class: "unit-routes" });
+    children.hidden = !open;
+    for (const operation of group.items) {
+      const row = make("button", {
+        type: "button",
+        class: "route",
+        role: "treeitem",
+        "aria-selected": String(operation.name === model.selected),
+        "data-row": `op:${operation.name}`,
+        "data-name": operation.name,
+        tabindex: "-1",
+        title: `${operation.name}\n${operation.runsIn.reason}`,
+      });
+      const label = make("span", { class: "route-text" });
+      label.append(make("span", { class: "path" }, operation.path), make("span", { class: "name" }, operation.name.split(".").pop() ?? operation.name));
+      row.append(methodBadge(operation.method), label);
+      if (operation.streams) {
+        row.append(make("span", { class: "chip" }, "stream"));
+      }
+      row.append(runsChip(operation, false));
+      row.addEventListener("click", () => select(operation.name));
+      children.append(row);
+    }
+    list.append(header, children);
+  }
+  if (groups.length === 0) {
+    list.append(make("p", { class: "hint" }, model.projectOpen ? "No route matches." : "Open a folder with vector.toml."));
+  }
+  // One Tab stop in the tree: the focused row, the selected route, or the first row.
+  const rows = treeRows();
+  const keep = rows.find((row) => row.dataset.row === model.focused)
+    ?? rows.find((row) => row.dataset.row === `op:${model.selected}`)
+    ?? rows[0];
+  if (keep) {
+    keep.tabIndex = 0;
+    if (hadFocus) {
+      keep.focus();
+    }
+  }
+}
+
+function toggleUnit(unit: string): void {
+  if (model.collapsed.has(unit)) {
+    model.collapsed.delete(unit);
+  } else {
+    model.collapsed.add(unit);
+  }
+  model.focused = `unit:${unit}`;
+  renderRoutes();
+}
+
+// Selecting does not rebuild the tree, so the focus stays where it is.
+function markSelected(): void {
+  for (const row of el("routes").querySelectorAll<HTMLElement>(".route")) {
+    row.setAttribute("aria-selected", String(row.dataset.name === model.selected));
+  }
+}
+
+function treeKeys(event: KeyboardEvent): void {
+  const rows = treeRows().filter((row) => !(row.parentElement as HTMLElement).hidden);
+  const active = document.activeElement as HTMLElement;
+  const at = rows.indexOf(active);
+  if (at < 0) {
+    return;
+  }
+  const row = rows[at];
+  const id = row.dataset.row ?? "";
+  switch (event.key) {
+    case "ArrowDown":
+      event.preventDefault();
+      focusRow(rows[Math.min(rows.length - 1, at + 1)]);
+      return;
+    case "ArrowUp":
+      event.preventDefault();
+      if (at === 0) {
+        el("search").focus();
+      } else {
+        focusRow(rows[at - 1]);
+      }
+      return;
+    case "Home":
+      event.preventDefault();
+      focusRow(rows[0]);
+      return;
+    case "End":
+      event.preventDefault();
+      focusRow(rows[rows.length - 1]);
+      return;
+    case "ArrowLeft":
+      event.preventDefault();
+      if (id.startsWith("unit:")) {
+        if (row.getAttribute("aria-expanded") === "true") {
+          toggleUnit(id.slice(5));
+        }
+      } else {
+        const unit = model.operations.find((item) => `op:${item.name}` === id)?.unit;
+        focusRow(rows.find((item) => item.dataset.row === `unit:${unit}`));
+      }
+      return;
+    case "ArrowRight":
+      event.preventDefault();
+      if (id.startsWith("unit:") && row.getAttribute("aria-expanded") === "false") {
+        toggleUnit(id.slice(5));
+      }
+      return;
+    default:
+      return;
   }
 }
 
@@ -217,21 +449,35 @@ function renderHistory(): void {
   const list = el("history");
   list.replaceChildren();
   for (const item of model.history) {
-    const button = make("button", { type: "button", class: "op history" });
+    const button = make("button", { type: "button", class: "history-item", title: "Open this request and its answer again" });
+    const operation = model.operations.find((entry) => entry.name === item.draft.operation);
     button.append(
-      make("span", { class: `status-dot ${item.status < 400 ? "ok" : "err"}` }, String(item.status)),
-      make("span", { class: "name" }, `${item.operation}  ${item.elapsedMs.toFixed(1)} ms`),
+      make("span", { class: `status-dot ${statusKind(item.answer.status)}` }, String(item.answer.status)),
+      operation ? methodBadge(operation.method) : make("span"),
+      make("span", { class: "name" }, item.draft.operation),
+      make("span", { class: "subtle" }, `${item.answer.elapsedMs.toFixed(0)} ms · ${item.at}`),
     );
-    button.addEventListener("click", () => select(item.operation));
+    button.addEventListener("click", () => openHistory(item));
     list.append(button);
   }
+  if (model.history.length === 0) {
+    list.append(make("p", { class: "hint" }, "Calls you send show here."));
+  }
+}
+
+function openHistory(item: HistoryItem): void {
+  model.drafts.set(item.draft.operation, { ...item.draft, values: { ...item.draft.values }, edited: true });
+  select(item.draft.operation);
+  model.response = item.answer;
+  showAnswerHead(item.answer);
+  renderTab();
 }
 
 function renderSaved(): void {
   const list = el("saved");
   list.replaceChildren();
   for (const name of model.savedNames) {
-    const button = make("button", { type: "button", class: "op", "data-name": name });
+    const button = make("button", { type: "button", class: "history-item", "data-name": name });
     button.append(make("span", { class: "name" }, name));
     button.addEventListener("click", () => vscodeApi.postMessage({ type: "load", name }));
     list.append(button);
@@ -245,7 +491,7 @@ function renderScenarioList(): void {
   const list = el("scenarios");
   list.replaceChildren();
   for (const name of model.scenarioNames) {
-    const button = make("button", { type: "button", class: "op", "data-name": name });
+    const button = make("button", { type: "button", class: "history-item", "data-name": name });
     button.append(make("span", { class: "name" }, name));
     button.addEventListener("click", () => {
       setMode("scenario");
@@ -270,38 +516,88 @@ function renderIdentities(): void {
   dropdown.value = previous;
 }
 
-// ---- request builder -------------------------------------------------------
+// ---- request panel ---------------------------------------------------------
 
-function renderFields(operation: StudioOperation, draft: SavedDraft): void {
+function renderChips(operation: StudioOperation): void {
+  const chips = el("chips");
+  chips.replaceChildren(make("span", { class: "chip" }, operation.access));
+  chips.append(runsChip(operation, true));
+  if (operation.declared) {
+    chips.append(make("span", { class: "chip", title: "Declared with query(Model) in the unit" }, `declared · ${operation.declared}`));
+  }
+  if (operation.streams) {
+    chips.append(make("span", { class: "chip" }, "stream"));
+  }
+  if (operation.mcp) {
+    chips.append(make("span", { class: "chip", title: "Offered to AI agents through MCP" }, "MCP"));
+  }
+}
+
+function renderAddress(): void {
+  const operation = current();
+  if (!operation) {
+    return;
+  }
+  const draft = draftOf(operation.name);
+  el("address-method").className = `method m-${operation.method.toLowerCase()}`;
+  el("address-method").textContent = operation.method;
+  const target = previewTarget(operation.path, operation.params.path, operation.params.query.map((item) => item.name), draft.values);
+  el("address-url").textContent = `${model.url.replace(/\/+$/, "")}${target}`;
+}
+
+function renderFields(operation: StudioOperation, draft: Draft): void {
   const fields = el("fields");
   fields.replaceChildren();
-  const inputs: Array<[string, boolean]> = [
-    ...operation.params.path.map((name): [string, boolean] => [name, true]),
-    ...operation.params.query.map((item): [string, boolean] => [item.name, !item.optional]),
+  const schema = model.schemas[operation.name];
+  const types = new Map((schema?.params ?? []).map((param) => [`${param.in}:${param.name}`, param.type]));
+  const inputs: Array<[string, "path" | "query", boolean]> = [
+    ...operation.params.path.map((name): [string, "path" | "query", boolean] => [name, "path", true]),
+    ...operation.params.query.map((item): [string, "path" | "query", boolean] => [item.name, "query", !item.optional]),
   ];
-  for (const [name, required] of inputs) {
-    const label = make("label", { class: "field" });
+  for (const [name, place, required] of inputs) {
+    const row = make("label", { class: "param" });
+    const head = make("span", { class: "param-name" });
+    head.append(make("span", {}, name), make("span", { class: "param-in" }, place));
+    if (required) {
+      head.append(make("span", { class: "param-required", title: "required" }, "required"));
+    }
     const input = make("input", {
       type: "text",
       "data-name": name,
       autocomplete: "off",
-      placeholder: required ? "required" : "optional",
+      spellcheck: "false",
+      placeholder: types.get(`${place}:${name}`) ?? (required ? "required" : "optional"),
     });
     input.value = draft.values[name] ?? "";
     input.addEventListener("input", () => {
       draft.values[name] = input.value;
+      renderAddress();
       updateSend();
     });
-    label.append(make("span", {}, required ? `${name} *` : name), input);
-    fields.append(label);
+    row.append(head, input);
+    fields.append(row);
   }
-  if (inputs.length === 0) {
-    fields.append(make("p", { class: "hint" }, "No values to fill in."));
+  el("params-section").hidden = inputs.length === 0;
+  el("body-section").hidden = !operation.params.body;
+}
+
+function renderBodyShape(operation: StudioOperation): void {
+  const schema = model.schemas[operation.name];
+  el("body-shape").textContent = schema?.bodyText ?? "";
+  el("body-shape").hidden = !schema || schema.bodyText === "";
+  el("answer-shape").textContent = schema && schema.answerText !== "" ? `Answer: ${schema.answerText}` : "";
+  el<HTMLButtonElement>("body-required").disabled = !schema || schema.sampleRequired === "";
+  el<HTMLButtonElement>("body-all").disabled = !schema || schema.sampleAll === "";
+}
+
+// A body that nobody typed starts from the schema's required fields. An update starts with
+// only its required fields (such as version), so Send does not overwrite data by accident.
+function prefill(operation: StudioOperation, draft: Draft): void {
+  const schema = model.schemas[operation.name];
+  if (!operation.params.body || draft.edited || draft.body.trim() !== "" || !schema) {
+    return;
   }
-  const bodyLabel = document.querySelector<HTMLElement>(".body-label");
-  if (bodyLabel) {
-    bodyLabel.hidden = !operation.params.body;
-  }
+  draft.body = schema.sampleRequired;
 }
 
 function select(name: string): void {
@@ -311,12 +607,18 @@ function select(name: string): void {
   }
   model.selected = name;
   const draft = draftOf(name);
+  prefill(operation, draft);
+  el("empty").hidden = true;
+  el("request").hidden = false;
   el("title").textContent = operation.name;
-  el("meta").textContent = `${operation.method} ${operation.path}  ·  ${operation.access}${operation.mcp ? "  ·  MCP" : ""}`;
+  el("goto").hidden = !operation.hasSource;
+  renderChips(operation);
   renderFields(operation, draft);
+  renderBodyShape(operation);
   el<HTMLTextAreaElement>("body").value = draft.body;
   el<HTMLSelectElement>("identity").value = draft.identity ?? "";
-  renderOperations();
+  renderAddress();
+  markSelected();
   updateSend();
   if (model.mode !== "request") {
     setMode("request");
@@ -336,8 +638,9 @@ function updateSend(): void {
   const draft = draftOf(operation.name);
   draft.body = el<HTMLTextAreaElement>("body").value;
   const missing = missingValues(operation, draft);
-  const badBody = bodyProblem(draft.body);
+  const badBody = operation.params.body ? bodyProblem(draft.body) : undefined;
   sendButton.disabled = model.busy || !model.projectOpen || missing.length > 0 || badBody !== undefined;
+  sendButton.textContent = model.busy ? "Sending…" : "Send";
   hint.textContent = missing.length > 0
     ? `Fill in: ${missing.join(", ")}`
     : badBody ?? (model.projectOpen ? "" : "Open a project with vector.toml first.");
@@ -352,7 +655,31 @@ function snapshot(): SavedDraft {
   draft.body = el<HTMLTextAreaElement>("body").value;
   const identity = el<HTMLSelectElement>("identity").value;
   draft.identity = identity === "" ? null : identity;
-  return { operation: draft.operation, values: { ...draft.values }, body: draft.body, identity: draft.identity };
+  // A route without a body sends none, even when the text box still holds one.
+  return { operation: draft.operation, values: { ...draft.values }, body: operation.params.body ? draft.body : "", identity: draft.identity };
+}
+
+function setBody(text: string): void {
+  const operation = current();
+  if (!operation) {
+    return;
+  }
+  const draft = draftOf(operation.name);
+  draft.body = text;
+  draft.edited = true;
+  el<HTMLTextAreaElement>("body").value = text;
+  updateSend();
+}
+
+function renderSchemaSource(): void {
+  const parts = [];
+  if (model.schemaSource !== "") {
+    parts.push(`Shapes from ${model.schemaSource}.`);
+  }
+  if (model.schemaNote !== "") {
+    parts.push(model.schemaNote);
+  }
+  el("schema-source").textContent = parts.join(" ");
 }
 
 // ---- scenarios -------------------------------------------------------------
@@ -572,12 +899,31 @@ function renderLoad(): void {
   }
 }
 
+
 // ---- response --------------------------------------------------------------
 
 function setStatus(text: string, kind: "" | "ok" | "warn" | "err"): void {
   const status = el("status");
   status.textContent = text;
-  status.className = `status ${kind}`.trim();
+  status.className = `status-pill ${kind}`.trim();
+  if (kind === "" || text === "Error") {
+    el("answer-time").textContent = "";
+    el("answer-size").textContent = "";
+  }
+}
+
+function bodyText(body: unknown): string {
+  if (body === undefined) {
+    return "";
+  }
+  return typeof body === "string" ? body : JSON.stringify(body, null, 2);
+}
+
+function showAnswerHead(answer: Answer): void {
+  setStatus(statusText(answer.status), statusKind(answer.status));
+  el("answer-time").textContent = `${answer.elapsedMs.toFixed(1)} ms`;
+  const size = new TextEncoder().encode(bodyText(answer.body)).length;
+  el("answer-size").textContent = formatBytes(size);
 }
 
 function bar(share: number): HTMLElement {
@@ -595,20 +941,71 @@ function pulseNote(panel: HTMLElement): void {
   }
 }
 
+function jsonBlock(text: string): HTMLElement {
+  const pre = make("pre", { class: "code json" });
+  for (const piece of jsonPieces(text)) {
+    pre.append(piece.kind === "plain" ? document.createTextNode(piece.text) : make("span", { class: `j-${piece.kind}` }, piece.text));
+  }
+  return pre;
+}
+
+function renderBody(panel: HTMLElement): void {
+  const response = model.response;
+  if (!response) {
+    panel.append(make("p", { class: "hint" }, "Send a request to see the answer here."));
+    return;
+  }
+  const text = bodyText(response.body);
+  const tools = make("div", { class: "panel-tools" });
+  const copy = make("button", { type: "button", class: "ghost small" }, "Copy body");
+  copy.addEventListener("click", () => {
+    void navigator.clipboard?.writeText(text).then(
+      () => (copy.textContent = "Copied"),
+      () => (copy.textContent = "Copy failed"),
+    );
+  });
+  tools.append(copy);
+  panel.append(tools);
+  if (text === "") {
+    panel.append(make("p", { class: "hint" }, "The answer has no body."));
+    return;
+  }
+  panel.append(typeof response.body === "string" ? make("pre", { class: "code" }, text) : jsonBlock(text));
+}
+
+function renderHeaders(panel: HTMLElement): void {
+  const response = model.response;
+  if (!response) {
+    panel.append(make("p", { class: "hint" }, "No answer yet."));
+    return;
+  }
+  if (response.headers.length === 0) {
+    panel.append(make("p", { class: "hint" }, "No headers. An older vector CLI does not report them: update it."));
+    return;
+  }
+  const table = make("table", { class: "headers" });
+  const head = make("tr");
+  head.append(make("th", { scope: "col" }, "Name"), make("th", { scope: "col" }, "Value"));
+  table.append(head);
+  for (const [name, value] of response.headers) {
+    const row = make("tr");
+    row.append(make("td", { class: "header-name" }, name), make("td", {}, value));
+    table.append(row);
+  }
+  panel.append(table);
+}
+
 function renderTab(): void {
   const panel = el("panel");
   panel.replaceChildren();
-  document.querySelectorAll<HTMLButtonElement>(".tabs button").forEach((button) => {
-    button.setAttribute("aria-selected", String(button.dataset.tab === model.tab));
-  });
+  markTabs(".tabs button", "tab", model.tab);
   const response = model.response;
   if (model.tab === "body") {
-    if (!response) {
-      panel.append(make("p", { class: "hint" }, "Send a request to see the answer here."));
-      return;
-    }
-    const text = typeof response.body === "string" ? response.body : JSON.stringify(response.body, null, 2);
-    panel.append(make("pre", { class: "code" }, response.body === undefined ? "" : text));
+    renderBody(panel);
+    return;
+  }
+  if (model.tab === "headers") {
+    renderHeaders(panel);
     return;
   }
   if (model.tab === "timing") {
@@ -654,7 +1051,6 @@ function renderTab(): void {
   }
   renderStream(panel);
 }
-
 
 function renderSql(panel: HTMLElement): void {
   const pulse = model.response?.pulse;
@@ -737,7 +1133,7 @@ function renderStream(panel: HTMLElement): void {
   start.disabled = !operation?.streams || model.live.running || model.busy;
   start.addEventListener("click", () => {
     if (current()) {
-      model.live = { running: true, items: [], note: "Opening…" };
+      model.live = { running: true, pending: true, items: [], note: "Opening…" };
       vscodeApi.postMessage({ type: "streamStart", draft: snapshot() });
       renderTab();
     }
@@ -790,49 +1186,6 @@ function renderStream(panel: HTMLElement): void {
   }
 }
 
-function showResponse(message: Extract<HostMessage, { type: "response" }>): void {
-  model.response = {
-    status: message.status,
-    elapsedMs: message.elapsedMs,
-    body: message.body,
-    pulse: message.pulse,
-    pulseNote: message.pulseNote,
-  };
-  model.history.unshift({ operation: message.operation, status: message.status, elapsedMs: message.elapsedMs });
-  model.history = model.history.slice(0, HISTORY_LIMIT);
-  renderHistory();
-  setStatus(
-    `${message.status}  ·  ${message.elapsedMs.toFixed(1)} ms`,
-    message.status < 300 ? "ok" : message.status < 400 ? "warn" : "err",
-  );
-  renderTab();
-}
-
-// ---- events ----------------------------------------------------------------
-
-function send(): void {
-  if (el<HTMLButtonElement>("send").disabled) {
-    return;
-  }
-  model.busy = true;
-  updateSend();
-  setStatus("Sending…", "");
-  vscodeApi.postMessage({
-    type: "send",
-    draft: snapshot(),
-    transport: el<HTMLSelectElement>("transport").value,
-  });
-}
-
-function saveDraft(): void {
-  const name = el<HTMLInputElement>("saveName").value.trim();
-  if (name === "") {
-    el("hint").textContent = "Give the request a name first.";
-    return;
-  }
-  vscodeApi.postMessage({ type: "save", name, draft: snapshot() });
-}
-
 function runScenario(): void {
   if (model.steps.length === 0) {
     el("scenario-results").replaceChildren(make("p", { class: "hint" }, "Add at least one step first."));
@@ -865,30 +1218,126 @@ function runLoad(): void {
   vscodeApi.postMessage({ type: "loadTest", draft: snapshot(), count });
 }
 
+function showResponse(message: Extract<HostMessage, { type: "response" }>): void {
+  const answer: Answer = {
+    operation: message.operation,
+    status: message.status,
+    elapsedMs: message.elapsedMs,
+    headers: message.headers,
+    body: message.body,
+    pulse: null,
+    pulseNote: "Reading Pulse…",
+  };
+  model.response = answer;
+  const draft = model.sentDraft ?? { operation: message.operation, values: {}, body: "", identity: null };
+  model.historyId += 1;
+  model.history.unshift({ id: model.historyId, at: new Date().toLocaleTimeString(), draft, answer });
+  model.history = model.history.slice(0, HISTORY_LIMIT);
+  renderHistory();
+  showAnswerHead(answer);
+  renderTab();
+}
+
+// ---- events ----------------------------------------------------------------
+
+function send(): void {
+  if (el<HTMLButtonElement>("send").disabled || model.mode !== "request") {
+    return;
+  }
+  model.busy = true;
+  model.sentDraft = snapshot();
+  updateSend();
+  setStatus("Sending…", "");
+  vscodeApi.postMessage({
+    type: "send",
+    draft: model.sentDraft,
+    transport: el<HTMLSelectElement>("transport").value,
+  });
+}
+
+function saveDraft(): void {
+  const name = el<HTMLInputElement>("saveName").value.trim();
+  if (name === "") {
+    el("hint").textContent = "Give the request a name first.";
+    el("saveName").focus();
+    return;
+  }
+  vscodeApi.postMessage({ type: "save", name, draft: snapshot() });
+}
+
+// A stream that was asked for but refused (no token, cancelled, no certificate) must not leave
+// Start switched off.
+function endPendingStream(message: string): void {
+  if (model.live.pending) {
+    model.live = { running: false, pending: false, items: [], note: message };
+    if (model.tab === "stream") {
+      renderTab();
+    }
+  }
+}
+
 window.addEventListener("message", (event: MessageEvent<HostMessage>) => {
   const message = event.data;
   switch (message.type) {
-    case "init":
+    case "init": {
       model.operations = message.operations;
       model.identities = message.identities;
       model.errorCodes = message.errorCodes;
       model.url = message.url;
       model.projectOpen = message.projectOpen;
+      model.loadProblem = message.loadProblem;
+      model.native = message.native;
       renderIdentities();
-      renderOperations();
+      renderCounts();
+      renderBanner();
+      renderRoutes();
+      renderNativeNote();
       renderErrors();
       renderMcp();
-      el("meta").title = model.url;
+      if (model.selected !== null && current()) {
+        select(model.selected);
+      } else if (model.selected !== null) {
+        model.selected = null;
+        el("empty").hidden = false;
+        el("request").hidden = true;
+      }
       updateSend();
       break;
+    }
+    case "schemas": {
+      model.schemas = message.byName;
+      model.schemaSource = message.source;
+      model.schemaNote = message.note;
+      renderSchemaSource();
+      const operation = current();
+      if (operation) {
+        const draft = draftOf(operation.name);
+        prefill(operation, draft);
+        renderFields(operation, draft);
+        renderBodyShape(operation);
+        el<HTMLTextAreaElement>("body").value = draft.body;
+        updateSend();
+      }
+      break;
+    }
     case "response":
       model.busy = false;
       showResponse(message);
       updateSend();
       break;
+    case "pulse":
+      if (model.response && model.response.operation === message.operation) {
+        model.response.pulse = message.pulse;
+        model.response.pulseNote = message.note;
+        if (model.tab !== "body" && model.tab !== "headers") {
+          renderTab();
+        }
+      }
+      break;
     case "error":
       model.busy = false;
       setStatus("Error", "err");
+      endPendingStream(message.message);
       if (model.mode === "request") {
         el("panel").replaceChildren(make("pre", { class: "code error" }, message.message));
       } else if (model.mode === "scenario") {
@@ -912,15 +1361,30 @@ window.addEventListener("message", (event: MessageEvent<HostMessage>) => {
       if (message.name === "" && model.drafts.has(message.draft.operation)) {
         select(message.draft.operation);
       } else {
-        model.drafts.set(message.draft.operation, { ...message.draft, values: { ...message.draft.values } });
+        model.drafts.set(message.draft.operation, {
+          ...message.draft,
+          values: { ...message.draft.values },
+          edited: message.name !== "",
+        });
         select(message.draft.operation);
         if (message.name !== "") {
           el<HTMLInputElement>("saveName").value = message.name;
         }
       }
+      if (message.name === "") {
+        // Call in Vector Studio: show the route in the tree and put the focus on its first field.
+        model.filter = "";
+        el<HTMLInputElement>("search").value = "";
+        renderRoutes();
+        el("request").querySelector<HTMLInputElement>("#fields input, #body")?.focus();
+      }
       break;
     case "notice":
-      if (model.mode === "scenario") {
+      endPendingStream(message.message);
+      if (message.message.startsWith("vector build --native") || message.message.includes("run without Python")) {
+        renderNativeNote();
+        el("native-note").append(make("p", { class: "hint" }, message.message));
+      } else if (model.mode === "scenario") {
         el("scenario-results").replaceChildren(make("p", { class: "status ok" }, message.message));
       } else {
         el("hint").textContent = message.message;
@@ -967,7 +1431,7 @@ window.addEventListener("message", (event: MessageEvent<HostMessage>) => {
       renderDiff();
       break;
     case "streamStarted":
-      model.live = { running: true, items: [], note: `Reading ${message.operation} live…` };
+      model.live = { running: true, pending: false, items: [], note: `Reading ${message.operation} live…` };
       model.tab = "stream";
       renderTab();
       break;
@@ -979,6 +1443,7 @@ window.addEventListener("message", (event: MessageEvent<HostMessage>) => {
       break;
     case "streamEnd":
       model.live.running = false;
+      model.live.pending = false;
       model.live.note = `${message.reason} ${message.count} item(s).`;
       if (model.tab === "stream") {
         renderTab();
@@ -986,7 +1451,7 @@ window.addEventListener("message", (event: MessageEvent<HostMessage>) => {
       break;
     case "snapshot":
       model.diffError = "";
-      el("diff-results").replaceChildren(make("p", { class: "status ok" }, `Saved ${message.path}. Commit it, then compare with a git ref later.`));
+      el("diff-results").replaceChildren(make("p", { class: "status ok" }, `${message.note} Compare with a git ref once it is committed.`));
       break;
     default:
       break;
@@ -997,23 +1462,61 @@ window.addEventListener("message", (event: MessageEvent<HostMessage>) => {
 
 el("send").addEventListener("click", send);
 el("save").addEventListener("click", saveDraft);
+el("goto").addEventListener("click", () => {
+  if (model.selected) {
+    vscodeApi.postMessage({ type: "goTo", operation: model.selected });
+  }
+});
+el("curl").addEventListener("click", () => {
+  if (current()) {
+    vscodeApi.postMessage({ type: "copyCurl", draft: snapshot() });
+  }
+});
+el("body-required").addEventListener("click", () => setBody(model.schemas[model.selected ?? ""]?.sampleRequired ?? ""));
+el("body-all").addEventListener("click", () => setBody(model.schemas[model.selected ?? ""]?.sampleAll ?? ""));
+el("body-format").addEventListener("click", () => {
+  const text = el<HTMLTextAreaElement>("body").value;
+  if (bodyProblem(text) === undefined && text.trim() !== "") {
+    setBody(JSON.stringify(JSON.parse(text), null, 2));
+  }
+});
 el("identity").addEventListener("change", () => {
   const operation = current();
   if (operation) {
     draftOf(operation.name).identity = el<HTMLSelectElement>("identity").value || null;
   }
 });
-el("body").addEventListener("input", updateSend);
+el("body").addEventListener("input", () => {
+  const operation = current();
+  if (operation) {
+    draftOf(operation.name).edited = true;
+  }
+  updateSend();
+});
 el("search").addEventListener("input", (event) => {
   model.filter = (event.target as HTMLInputElement).value;
-  renderOperations();
+  renderRoutes();
 });
 el("search").addEventListener("keydown", (event) => {
   if (event.key === "ArrowDown") {
     event.preventDefault();
-    document.querySelector<HTMLButtonElement>("#operations .op")?.focus();
+    const rows = treeRows();
+    focusRow(rows.find((row) => row.dataset.row?.startsWith("op:")) ?? rows[0]);
+  } else if (event.key === "Enter") {
+    // Enter in the search opens the first route that matches.
+    const first = treeRows().find((row) => row.dataset.row?.startsWith("op:"));
+    if (first?.dataset.name) {
+      event.preventDefault();
+      select(first.dataset.name);
+    }
+  } else if (event.key === "Escape" && model.filter !== "") {
+    event.preventDefault();
+    (event.target as HTMLInputElement).value = "";
+    model.filter = "";
+    renderRoutes();
   }
 });
+el("routes").addEventListener("keydown", treeKeys);
 el("scenario-open").addEventListener("click", () => {
   const name = el<HTMLSelectElement>("scenario-pick").value;
   if (name !== "") {
@@ -1039,6 +1542,8 @@ el("error-filter").addEventListener("input", (event) => {
   renderErrors();
 });
 el("load-run").addEventListener("click", runLoad);
+const modeBar = document.querySelector<HTMLElement>(".modes");
+const tabBar = document.querySelector<HTMLElement>(".tabs");
 document.querySelectorAll<HTMLButtonElement>(".modes button").forEach((button) => {
   button.addEventListener("click", () => setMode((button.dataset.mode ?? "request") as Mode));
 });
@@ -1048,6 +1553,15 @@ document.querySelectorAll<HTMLButtonElement>(".tabs button").forEach((button) =>
     renderTab();
   });
 });
+if (modeBar) {
+  tabKeys(modeBar, (button) => setMode((button.dataset.mode ?? "request") as Mode));
+}
+if (tabBar) {
+  tabKeys(tabBar, (button) => {
+    model.tab = (button.dataset.tab ?? "body") as Tab;
+    renderTab();
+  });
+}
 document.addEventListener("keydown", (event) => {
   const modifier = event.ctrlKey || event.metaKey;
   if (modifier && event.key === "Enter") {
@@ -1062,6 +1576,7 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-vscodeApi.postMessage({ type: "ready" });
+renderHistory();
 renderTab();
+vscodeApi.postMessage({ type: "ready" });
 })();

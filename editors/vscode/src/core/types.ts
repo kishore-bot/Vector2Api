@@ -29,7 +29,10 @@ export interface OperationInfo {
   rules: Record<string, { value: unknown; from: string }>;
   injected: Record<string, { provides: string; from: string }>;
   mcp: boolean;
-  source: SourceLocation | null; // the method, as "path:line" in the CLI
+  // Declared routes that the engine answers in Rust, without Python. Missing from an older CLI.
+  native_page?: boolean; // query(Model).page(n)
+  native_row?: "get" | "create" | "update" | "delete" | null; // query(Model).get() and the writes
+  source: SourceLocation | null; // the method, as "path:line" in the CLI; null for a declared route
   params: {
     path: string[];
     query: ParamInfo[];
@@ -67,6 +70,7 @@ export interface CallResult {
   operation: string;
   status: number;
   elapsed_ms: number;
+  headers?: Array<[string, string]>; // in the order they came; missing from an older CLI
   body: unknown;
 }
 

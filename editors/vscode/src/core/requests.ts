@@ -42,3 +42,17 @@ export function parseRequest(text: string): SavedRequest {
     transport: "http3",
   };
 }
+
+// What to tell after a save. A project made by `vector new` has `.vector/` in .gitignore, so
+// "commit it" is only said when Git does not ignore the file.
+export function shareNote(relative: string, ignored: boolean | null): string {
+  const shown = relative.split("\\").join("/");
+  if (ignored === null) {
+    return `Saved ${shown}.`;
+  }
+  if (!ignored) {
+    return `Saved ${shown}. Commit it with the code.`;
+  }
+  const folder = shown.split("/").slice(0, 2).join("/");
+  return `Saved ${shown}. Git ignores it. To commit it, write .vector/* instead of .vector/ in .gitignore and add !${folder}/ below it.`;
+}

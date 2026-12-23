@@ -1,6 +1,9 @@
+import * as fs from "fs";
+import * as path from "path";
 import * as vscode from "vscode";
 import { runCli } from "./cli";
 import { buildExplainArgs } from "./core/args";
+import { declaredLine } from "./core/locate";
 import { parseExplain } from "./core/parse";
 import { AppInfo } from "./core/types";
 import { appTarget, findProjectRoot, setProjectContext } from "./project";
@@ -10,6 +13,8 @@ import { appTarget, findProjectRoot, setProjectContext } from "./project";
 export class ProjectState {
   private info: AppInfo | undefined;
   private root: string | undefined;
+  private problem: string | undefined;
+  private generation = 0;
   private readonly changed = new vscode.EventEmitter<void>();
   readonly onDidChange = this.changed.event;
 
@@ -25,26 +30,74 @@ export class ProjectState {
     return this.info;
   }
 
+  // Why the last reload failed, or undefined when it worked. The app above is then the last one
+  // that loaded, so a save with a typo does not empty the views.
+  get loadProblem(): string | undefined {
+    return this.problem;
+  }
+
+  // Counts the reloads that worked, so a cache built from the app knows when it is old.
+  get version(): number {
+    return this.generation;
+  }
+
   async reload(): Promise<void> {
-    this.root = findProjectRoot();
+    const root = findProjectRoot();
+    if (root !== this.root) {
+      this.info = undefined; // another project: the old app must not show
+    }
+    this.root = root;
     setProjectContext(this.root !== undefined);
     if (this.root === undefined) {
       this.info = undefined;
+      this.problem = undefined;
       this.changed.fire();
       return;
     }
     try {
       const result = await runCli(buildExplainArgs(appTarget()), { cwd: this.root, timeoutMs: 30_000 });
-      this.info = result.code === 0 ? parseExplain(result.stdout) : undefined;
-      if (result.code !== 0) {
-        void vscode.window.showWarningMessage(
-          `Vector2API could not read the app: ${result.stderr.trim().split("\n").pop() ?? "unknown error"}`,
-        );
+      if (result.code === 0) {
+        this.info = withDeclaredSources(parseExplain(result.stdout), this.root);
+        this.problem = undefined;
+        this.generation += 1;
+      } else {
+        this.problem = result.stderr.trim().split("\n").pop() ?? "unknown error";
+        void vscode.window.showWarningMessage(`Vector2API could not read the app: ${this.problem}`);
       }
     } catch (error) {
-      this.info = undefined;
-      void vscode.window.showWarningMessage(`Vector2API: ${(error as Error).message}`);
+      this.problem = (error as Error).message;
+      void vscode.window.showWarningMessage(`Vector2API: ${this.problem}`);
     }
     this.changed.fire();
   }
+}
+
+// A declared route (`one = query(Order).get()`) has no method, so the CLI gives no source. Find its
+// line in the file of its unit, so Go to code and the hover work for it too.
+export function withDeclaredSources(info: AppInfo, root: string): AppInfo {
+  const texts = new Map<string, string | null>();
+  for (const operation of info.operations) {
+    if (operation.source !== null) {
+      continue;
+    }
+    const unit = info.units.find((item) => item.name === operation.unit);
+    if (!unit?.source) {
+      continue;
+    }
+    const file = path.isAbsolute(unit.source.file) ? unit.source.file : path.join(root, unit.source.file);
+    if (!texts.has(file)) {
+      try {
+        texts.set(file, fs.readFileSync(file, "utf8"));
+      } catch {
+        texts.set(file, null);
+      }
+    }
+    const text = texts.get(file);
+    const member = operation.name.slice(operation.name.lastIndexOf(".") + 1);
+    const line = text ? declaredLine(text, operation.unit, member, unit.source.line) : undefined;
+    if (line !== undefined) {
+      operation.source = { file: unit.source.file, line };
+    }
+  }
+  return info;
 }

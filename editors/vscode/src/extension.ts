@@ -12,7 +12,13 @@ import { OperationInfo } from "./core/types";
 // Entry point. The extension only wires commands to the CLI and to the editor.
 // It holds no framework logic: the `vector` CLI describes the app.
 
-export function activate(context: vscode.ExtensionContext): void {
+// What activate returns. Only the VS Code tests use it.
+export interface ExtensionApi {
+  state: ProjectState;
+  tree: OperationsTree;
+}
+
+export function activate(context: vscode.ExtensionContext): ExtensionApi {
   const state = new ProjectState();
   const problems = new ProblemsReporter(state);
   const tree = new OperationsTree(state);
@@ -47,15 +53,12 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.commands.registerCommand("vector2api.goToOperation", (argument: unknown) => {
       const operation = operationOf(argument);
-      if (operation) {
-        void goToOperation(state.projectRoot, operation);
-      }
+      // Returned, so a caller of the command can wait until the editor shows the line.
+      return operation ? goToOperation(state.projectRoot, operation) : undefined;
     }),
     vscode.commands.registerCommand("vector2api.copyCurl", (argument: unknown) => {
       const operation = operationOf(argument);
-      if (operation) {
-        copyCurl(operation, studioUrl());
-      }
+      return operation ? copyCurl(operation, studioUrl()) : undefined;
     }),
     vscode.commands.registerCommand("vector2api.check", async () => {
       const count = await problems.check();
@@ -85,6 +88,7 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   void state.reload();
+  return { state, tree };
 }
 
 export function deactivate(): void {
