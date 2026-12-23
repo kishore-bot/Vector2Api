@@ -95,13 +95,22 @@ def same_terms(accepted: object, expected: dict) -> bool:
 
 def replay_basis(payload: dict) -> str:
     """What identifies one payment. The EVM `exact` payload carries a nonce that is used once;
-    two signatures over the same nonce are the same payment."""
+    two signatures over the same nonce are the same payment. A hex nonce is compared without
+    case. A signed `transaction` (other networks) is the payment itself. A payload with both
+    has two possible ids, so a client could pick a new one each time: it is refused."""
     inner = payload.get("payload")
     auth = inner.get("authorization") if type(inner) is dict else None
     nonce = auth.get("nonce") if type(auth) is dict else None
+    transaction = inner.get("transaction") if type(inner) is dict else None
     accepted = payload.get("accepted") if type(payload.get("accepted")) is dict else {}
-    if isinstance(nonce, str) and nonce:
-        return f"{accepted.get('network')}|{accepted.get('asset')}|nonce|{nonce}"
+    has_nonce = isinstance(nonce, str) and bool(nonce)
+    has_transaction = isinstance(transaction, str) and bool(transaction)
+    if has_nonce and has_transaction:
+        raise Refused("E_PAYMENT_INVALID", "The payment has both a nonce and a transaction.")
+    if has_nonce:
+        return f"{accepted.get('network')}|{accepted.get('asset')}|nonce|{nonce.lower()}"
+    if has_transaction:
+        return f"{accepted.get('network')}|transaction|{transaction}"
     return "body|" + json.dumps(inner, sort_keys=True, separators=(",", ":"), default=str)
 
 

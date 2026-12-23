@@ -2,7 +2,7 @@
 
 The fake facilitator is a local HTTP server, so no provider, key or money is involved.
 Its answers depend on the payment's signature: "0xBAD" is invalid, "0xSETTLEFAIL" does not settle,
-"0xSLOW" answers after the gate's timeout. Each test checks that the operation runs only after
+"0xSLOW" answers after the gate's timeout, "0xSETTLESLOW" settles after the gate's timeout. Each test checks that the operation runs only after
 a valid verify, and never twice for one payment.
 """
 
@@ -16,10 +16,12 @@ from decimal import Decimal
 
 import pytest
 
-from vector2 import App, query, unit
+from vector2 import App, cached, command, query, unit
 from vector2.config.settings import Config
+from vector2.core.errors import StartupError
 from vector2.data import audit
 from vector2.data.db import open_db
+from vector2.data.tx import Contended
 from vector2.payments import PaymentGate, PaymentReceipt, paid
 from vector2.payments import x402
 
@@ -45,7 +47,7 @@ def fake_facilitator():
             signature = body["paymentPayload"]["payload"]["signature"]
             with state.lock:
                 state.calls.append((action, signature))
-            if action == "verify" and signature == "0xSLOW":
+            if (action, signature) in (("verify", "0xSLOW"), ("settle", "0xSETTLESLOW")):
                 threading.Event().wait(2)
             if action == "verify":
                 answer = {"isValid": signature != "0xBAD", "payer": PAYER}
@@ -70,12 +72,12 @@ def fake_facilitator():
     return f"http://127.0.0.1:{server.server_address[1]}", state, server
 
 
-def payment(signature="0xGOOD", nonce="0x01", amount="10000", asset=ASSET, network=NET):
+def payment(signature="0xGOOD", nonce="0x01", amount="10000", asset=ASSET, network=NET, **extra):
     return {
         "x402Version": 2,
         "accepted": {"scheme": "exact", "network": network, "amount": amount, "asset": asset,
                      "payTo": PAY_TO, "maxTimeoutSeconds": 60},
-        "payload": {"signature": signature, "authorization": {"nonce": nonce}},
+        "payload": {"signature": signature, "authorization": {"nonce": nonce}, **extra},
     }
 
 
@@ -302,3 +304,113 @@ def test_price_must_be_an_exact_decimal_string():
     with pytest.raises(ValueError):
         PaymentGate(facilitator="file:///etc/passwd", network=NET, asset=ASSET, pay_to=PAY_TO)
     assert Decimal(gate.units("0.5")) == Decimal(500000)
+
+
+def test_settle_timeout_withholds_the_result_without_asking_for_a_new_payment(tls, database):
+    # A settle that times out may still have moved the money. A new 402 with fresh terms
+    # would invite a second payment, so the answer is 503 and the claim says "unknown".
+    url, state, server = fake_facilitator()
+    runs = []
+
+    async def main(srv, db, gate):
+        status, headers, body = await call(tls, srv.port, "/paid/answer", payment(signature="0xSETTLESLOW"))
+        assert status == 503
+        assert b'"answer":42' not in body
+        assert "payment-required" not in headers and "payment-response" not in headers
+        assert "accepts" not in json.loads(body)
+        assert runs == [1]
+        assert await rows_of(db, "SELECT status FROM payment_receipts") == [{"status": "settle_unknown"}]
+        audit_rows = await rows_of(db, "SELECT action, detail FROM audit_rows ORDER BY seq")
+        assert audit_rows[-1]["action"] == "payment.unsettled"
+        assert "settle_unknown" in str(audit_rows[-1]["detail"])
+        # The same payment is not run again.
+        assert (await call(tls, srv.port, "/paid/answer", payment(signature="0xSETTLESLOW")))[0] == 402
+        assert runs == [1]
+
+    try:
+        run_app(tls, database, url, main, runs=runs)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_replay_id_ignores_the_case_of_a_hex_nonce_and_refuses_mixed_payloads(tls, database):
+    url, state, server = fake_facilitator()
+    runs = []
+
+    async def main(srv, db, gate):
+        assert (await call(tls, srv.port, "/paid/answer", payment(nonce="0xAB")))[0] == 200
+        status, _, body = await call(tls, srv.port, "/paid/answer", payment(nonce="0xab"))
+        assert status == 402
+        assert json.loads(body)["error"] == "This payment was already used."
+        # A payload with both a nonce and a transaction has two possible ids. It is refused.
+        status, _, _ = await call(tls, srv.port, "/paid/answer", payment(nonce="0x02", transaction="AQID"))
+        assert status == 402
+        assert runs == [1]
+
+    try:
+        run_app(tls, database, url, main, runs=runs)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_paid_command_never_runs_or_settles_twice_after_a_conflict(tls, database):
+    # A deadlock after /settle must not run the command again: the money has moved.
+    # The claim and its status are kept, even though the command's transaction failed.
+    url, state, server = fake_facilitator()
+    runs = []
+
+    async def run():
+        async with open_db(Config({"database": database}).database) as db:
+            await db.create_tables(PaymentReceipt, audit.AuditRow)
+            gate = PaymentGate(facilitator=url, network=NET, asset=ASSET, pay_to=PAY_TO, timeout=0.5)
+            gate.bind(db)
+            log = gate._log
+
+            async def conflict_once(action, *args):
+                if action == "payment.served" and not getattr(conflict_once, "done", False):
+                    conflict_once.done = True
+                    raise Contended("a deadlock after settle")
+                return await log(action, *args)
+
+            gate._log = conflict_once
+
+            @unit(path="/paid")
+            class Paid:
+                @command(public=True)
+                @paid(gate, "0.01")
+                async def buy(self) -> dict:
+                    runs.append(1)
+                    return {"bought": True}
+
+            app = App(Paid, tokens={})
+            async with asyncio.timeout(60), app.serve(**tls.files) as srv:
+                status, _, _ = await call(tls, srv.port, "/paid/buy", payment(nonce="0x99"),
+                                          extra=("-X", "POST"))
+                assert status == 409
+                assert runs == [1]
+                assert [a for a, _ in state.calls] == ["verify", "settle"]
+                assert await rows_of(db, "SELECT status FROM payment_receipts") == [{"status": "settled"}]
+
+    try:
+        asyncio.run(run())
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_paid_operation_cannot_be_cached():
+    # A cache hit would skip the gate and serve the paid answer for free.
+    gate = PaymentGate(facilitator="http://127.0.0.1:9", network=NET, asset=ASSET, pay_to=PAY_TO)
+
+    @unit(path="/paid")
+    class Paid:
+        @cached(ttl="1m", share="public")
+        @query(public=True)
+        @paid(gate, "0.01")
+        async def answer(self) -> int:
+            return 42
+
+    with pytest.raises(StartupError, match="paid"):
+        App(Paid, config={})

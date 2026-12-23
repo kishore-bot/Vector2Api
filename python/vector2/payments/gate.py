@@ -18,8 +18,13 @@ Flow for one HTTP call (x402 v2, see x402.py):
 5. The payment is claimed in PostgreSQL. A payment seen before is refused (402). Not run.
 6. The operation runs. A failed operation (status >= 400, or an error) is not settled.
 7. Facilitator `/settle`. Success: the result goes out with `PAYMENT-RESPONSE`.
-   Failure or timeout: the result is WITHHELD, 402 or 503 goes out, and the claim stays
-   `settle_failed`. The operation already ran, so the owner must decide on a refund. Not decided here.
+   An answer of `success: false`: the result is WITHHELD, 402 goes out, and the claim stays
+   `settle_failed`. No money moved.
+   A timeout, an error or an unreadable answer: the money may have moved. The result is
+   WITHHELD, 503 goes out without new terms (so the client does not pay twice), and the claim
+   stays `settle_unknown`. The owner checks the payment on the network. Not decided here.
+   The command is never run again after settle, and the claim, its status and the audit
+   rows are written in their own transactions, so a failed command does not erase them.
 
 Every decision is an audit row (action `payment.served`, `payment.refused`, `payment.unsettled`).
 The payment payload and the mandate are never written to the audit row, only the payer address,
@@ -38,6 +43,7 @@ from vector2.core.errors import Conflict, DatabaseError, StartupError, Unavailab
 from vector2.core.reply import Reply, as_reply, current_request
 from vector2.core.unit import MaxLen
 from vector2.data import audit
+from vector2.data.tx import apart, outside
 from vector2.data.model import Model, key
 from vector2.payments import ap2, x402
 
@@ -112,6 +118,7 @@ class PaymentGate:
             payload = x402.decode(header)
             if not x402.same_terms(payload.get("accepted"), terms):
                 raise x402.Refused("E_PAYMENT_TERMS", "The payment is for other terms.")
+            replay = x402.replay_basis(payload)
             claims = self._mandate(request, operation, units)
         except x402.Refused as error:
             return await self._refuse(operation, "", units, 402, error.code, error.message, terms, url)
@@ -127,7 +134,7 @@ class PaymentGate:
             return await self._refuse(operation, str(answer.get("payer") or payer), units, 402,
                                       "E_PAYMENT_INVALID", f"The payment is not valid: {reason}", terms, url)
         payer = str(answer.get("payer") or payer)[:256]
-        receipt_id = hashlib.sha256(x402.replay_basis(payload).encode("utf-8")).hexdigest()
+        receipt_id = hashlib.sha256(replay.encode("utf-8")).hexdigest()
         if not await self._claim(receipt_id, operation, payer, units, terms):
             return await self._refuse(operation, payer, units, 402, "E_PAYMENT_REPLAY",
                                       "This payment was already used.", terms, url)
@@ -135,10 +142,18 @@ class PaymentGate:
         reply = as_reply(result)
         if reply.status >= 400:
             return reply
+        # Settle moves money, so the command must not run again after it.
+        outside("payment")
         try:
             settled = await self._facilitator.settle(body)
         except Unavailable:
-            settled = {"success": False, "errorReason": "service_unavailable"}
+            # The facilitator may have settled before the answer was lost. Asking for a new
+            # payment here could charge the client twice.
+            await self._status(receipt_id, "settle_unknown")
+            await self._log("payment.unsettled", payer, operation, units, "settle_unknown")
+            return Reply.json({"error": {"code": "E_PAYMENT_UNKNOWN", "message": (
+                "The payment service did not confirm the payment. Do not pay again: "
+                "the owner checks it on the network.")}}, status=503)
         if settled.get("success") is not True:
             reason = str(settled.get("errorReason", "not_settled"))[:200]
             await self._status(receipt_id, "settle_failed")
@@ -167,7 +182,8 @@ class PaymentGate:
                              payer=payer, amount=str(units), status="claimed",
                              created_at=now.isoformat(), expires_at=(now + timedelta(seconds=self.max_seconds)).isoformat())
         try:
-            await self._db.add(row)
+            with apart():
+                await self._db.add(row)
         except (Conflict, DatabaseError) as error:
             if isinstance(error, DatabaseError) and error.code != "23505":
                 raise
@@ -175,11 +191,16 @@ class PaymentGate:
         return True
 
     async def _status(self, receipt_id: str, status: str) -> None:
-        row = await self._db.find(PaymentReceipt, receipt_id)
-        if row is not None:
-            await self._db.update(row, status=status)
+        with apart():
+            row = await self._db.find(PaymentReceipt, receipt_id)
+            if row is not None:
+                await self._db.update(row, status=status)
 
     async def _log(self, action: str, payer: str, operation: str, units: int, reason: str) -> None:
+        with apart():
+            await self._record(action, payer, operation, units, reason)
+
+    async def _record(self, action: str, payer: str, operation: str, units: int, reason: str) -> None:
         await audit.record(self._db, tenant=self.tenant, actor=payer[:256] or "anonymous", action=action,
                            target=operation[:512], detail={"amount": str(units), "network": self.network,
                                                            "reason": reason})

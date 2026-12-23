@@ -241,6 +241,18 @@ def current() -> Transaction | Savepoint | None:
     return _current.get()
 
 
+@contextlib.contextmanager
+def apart():
+    """Database steps in this block run in their own transactions, not in the
+    command's. Use it for a record that must stay even when the command fails,
+    such as a payment claim."""
+    token = _current.set(None)
+    try:
+        yield
+    finally:
+        _current.reset(token)
+
+
 def _known_rollback(error: Exception) -> bool:
     if isinstance(error, Conflict):
         return True
