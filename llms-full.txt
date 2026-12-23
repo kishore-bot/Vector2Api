@@ -100,6 +100,10 @@ class OrderRepo(Repo[Order]):
         return await self.find(customer=customer, status="open").newest().all()
 ```
 
+### API document
+
+In dev the server answers `GET /openapi.json`, the same bytes as `vector export openapi`. `[server] openapi = true|false` overrides it (off in uat and release by default). Do not add an app route at that path while it is on: the start is refused.
+
 ### Typed settings
 
 ```toml

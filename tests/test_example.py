@@ -4,6 +4,7 @@ import asyncio
 import json
 import runpy
 from pathlib import Path
+from vector2.core.osfs import selector_loop_factory
 
 EXAMPLE = Path(__file__).parent.parent / "examples" / "orders.py"
 
@@ -54,4 +55,4 @@ def test_the_order_service(tls):
                 assert (status, error["error"]["code"]) == (400, "E_VALIDATION")
             assert len((await call("GET"))[1]) == 2
 
-    asyncio.run(main())
+    asyncio.run(main(), loop_factory=selector_loop_factory())

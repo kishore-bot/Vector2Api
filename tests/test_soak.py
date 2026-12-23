@@ -8,6 +8,7 @@ import soak
 
 from soak import ClientReport, CONNECTIONS, DURATION, RSS_PEAK_KIB, Sample, Schedule
 from soak import evaluate, parse_client_report
+from vector2.core.osfs import selector_loop_factory
 
 
 def valid_run():
@@ -143,6 +144,6 @@ def test_client_process_is_reaped(monkeypatch, capsys, tmp_path, cancel):
             else:
                 assert "client_report" in await task
 
-    asyncio.run(run())
+    asyncio.run(run(), loop_factory=selector_loop_factory())
     assert process.returncode is not None
     assert "x" * 100 not in capsys.readouterr().out

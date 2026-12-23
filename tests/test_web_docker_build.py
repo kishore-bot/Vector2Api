@@ -25,6 +25,10 @@ def test_the_generated_dockerfile_builds_an_image(tmp_path):
     # The wheel must match the image's Python, so build it with this interpreter.
     subprocess.run(["uv", "build", "--wheel", "--python", sys.executable, "--out-dir", str(wheels)],
                    cwd=ROOT, check=True, timeout=600)
+    # vector2api needs uvloop on Linux. Copy the installed one, so no download is needed.
+    from vector2.cli.venv import _pack_installed
+
+    assert _pack_installed("uvloop", wheels) is not None
     (context / "Dockerfile").write_text(DOCKERFILE.replace("NAME", "shop"), encoding="utf-8")
     (context / ".dockerignore").write_text(DOCKERIGNORE, encoding="utf-8")
     tag = "vector2-test-shop"

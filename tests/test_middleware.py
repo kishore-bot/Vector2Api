@@ -7,6 +7,7 @@ import pytest
 
 from vector2 import App, Caller, StartupError, after, before, query, unit
 from vector2.core.middleware import Call, Outcome, _caller_of
+from vector2.core.osfs import selector_loop_factory
 
 
 def operation(app, name):
@@ -16,7 +17,7 @@ def operation(app, name):
 def run(app, name, *args):
     found = operation(app, name)
     if found.is_async:
-        return asyncio.run(found.call(*args))
+        return asyncio.run(found.call(*args), loop_factory=selector_loop_factory())
     return found.call(*args)
 
 
@@ -202,7 +203,7 @@ def test_cancellation_runs_the_after_hooks_and_is_raised_again():
         with pytest.raises(asyncio.CancelledError):
             await task
 
-    asyncio.run(main())
+    asyncio.run(main(), loop_factory=selector_loop_factory())
     assert seen == [asyncio.CancelledError]
 
 

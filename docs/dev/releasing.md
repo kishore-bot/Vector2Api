@@ -13,6 +13,9 @@ Windows Smart App Control, and some application-control policies, block unsigned
 | --- | --- | --- | --- |
 | Windows wheel (`win_amd64`) | ✅ when signing is configured | ✅ | Authenticode on the `.pyd` inside the wheel |
 | Linux wheels (x86_64, aarch64) | not signed | ✅ | Build provenance only (Sigstore, no certificate) |
+| `vector2-server` wheels (Linux x86_64, aarch64) | not signed | ✅ | Build provenance only. Artifacts `server-wheel-*` |
+
+The `vector2-server` wheel holds only the Rust server executable (`crates/v2-server/pyproject.toml`, maturin `bindings = "bin"`). `pip install "vector2api[native]"` installs it on Linux, next to Python, where `vector run` finds it. Its version is always the version of `vector2api`. There is no Windows build: `vector run` uses it on Linux only. The name `vector2-server` must be reserved on PyPI before a `vector2api` with the `native` extra is published. Until then `[tool.uv] exclude-dependencies` keeps uv from looking for it.
 
 For the Windows wheel the signing runs in this order, in `.github/workflows/wheels.yml`:
 

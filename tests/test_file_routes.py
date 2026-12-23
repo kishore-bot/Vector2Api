@@ -18,6 +18,7 @@ from vector2.data import batch
 from vector2.files.routes import file_units
 from vector2.storage import Storage, StorageSettings
 from vector2.storage.port import FileRef
+from vector2.core.osfs import selector_loop_factory
 
 KEY = Secret("k" * 40)
 WRITER = Caller("acme", "u1", ("files:read", "files:write"))
@@ -87,7 +88,7 @@ def serve(app, tls, main):
         async with asyncio.timeout(60), app.serve(**tls.files) as server:
             await main(server)
 
-    asyncio.run(run())
+    asyncio.run(run(), loop_factory=selector_loop_factory())
 
 
 def tus_id(headers) -> str:

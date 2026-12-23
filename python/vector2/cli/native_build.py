@@ -1,15 +1,16 @@
 """`vector build --native`: the manifest that `vector2-server` serves without Python.
 
-The engine already answers pages (`query(...).page(n)` in a unit) in Rust. In
+The engine already answers pages (`query(...).page(n)` in a unit) and rows by
+their key (`query(...).get()`, `.create()`, `.update()`, `.delete()`) in Rust. In
 the Python-hosted server the interpreter is still loaded for them. This
 command writes what the Rust server needs to answer them alone: the listen
 and TLS settings, limits, auth, the database (the name of its password in the
-vault, never the value), and every route. A route that needs Python is listed
-with the reason, and so are the other parts of the app that run Python. The
+vault, never the value), and every route, with the fixed answer of
+`/openapi.json` when it is on. A route that needs Python is listed with the reason, and so are the other parts of the app that run Python. The
 server refuses to start with any of them unless `--allow-partial` is given,
 and then answers those routes with 501.
 
-The file is one header line, `vector2-native 1 sha256:<hex>`, and then JSON.
+The file is one header line, `vector2-native 3 sha256:<hex>`, and then JSON.
 The digest covers the exact bytes of the JSON.
 """
 
@@ -26,13 +27,14 @@ from pathlib import Path
 from typing import Any
 
 from vector2 import _native
+from vector2.config.private import private_folder
 from vector2.config.settings import FLAVOR_VARIABLE, FLAVORS
 from vector2.core.errors import CliError
 from vector2.core.lifecycle import ON_START, ON_STOP
 from vector2.core.types import Shape
 
 FORMAT = "vector2-native"
-VERSION = 1
+VERSION = 3
 MANIFEST = Path(".vector") / "native" / "app.manifest"
 
 _LIMITS = (
@@ -68,7 +70,7 @@ def command(args: argparse.Namespace) -> int:
     # Paths in the manifest are relative to the folder of vector.toml, so it goes there.
     destination = args.output if args.output is not None else app._config.folder / MANIFEST
     write_manifest(manifest, destination)
-    native = sum(route["page"] is not None for route in manifest["routes"])
+    native = sum(_native_route(route) for route in manifest["routes"])
     print(f"wrote  {destination}: {native} of {len(manifest['routes'])} routes run without Python")
     for line in not_native(manifest):
         print(f"needs Python: {line}")
@@ -83,8 +85,12 @@ def command(args: argparse.Namespace) -> int:
 def not_native(manifest: dict) -> list[str]:
     """The routes and parts that need Python, as `vector2-server` lists them."""
     routes = [f"{r['method']} {r['path']} ({r['name']}): {r['reason']}"
-              for r in manifest["routes"] if r["page"] is None]
+              for r in manifest["routes"] if not _native_route(r)]
     return routes + [f"{m['part']}: {m['reason']}" for m in manifest["missing"]]
+
+
+def _native_route(route: dict) -> bool:
+    return route["page"] is not None or route["row"] is not None or route["fixed"] is not None
 
 
 def render(manifest: dict) -> bytes:
@@ -97,6 +103,9 @@ def write_manifest(manifest: dict, destination: Path) -> None:
     if destination.is_symlink() or (destination.exists() and not destination.is_file()):
         raise CliError("Choose a manifest path that is a regular file.")
     try:
+        if destination.parent.name == "native" and destination.parent.parent.name == ".vector":
+            # The folder of keys and certificates: only for this user, and never seen by Git.
+            private_folder(destination.parent.parent.parent, "native")
         destination.parent.mkdir(parents=True, exist_ok=True)
         fd, name = tempfile.mkstemp(dir=destination.parent, prefix=".vector-native-")
         staged = Path(name)
@@ -116,11 +125,11 @@ def build_manifest(app: Any, target: str) -> dict:
     server = config.server
     missing: list[dict] = []
     warnings: list[str] = []
-    for name, on in (("http_tcp", server.http_tcp), ("grpc", server.grpc), ("graphql", server.graphql),
+    for name, on in (("grpc", server.grpc), ("graphql", server.graphql),
                      ("websocket_origins", server.websocket_origins is not None),
                      ("webtransport_port", server.webtransport_port is not None)):
         if on:
-            missing.append({"part": f"[server] {name}", "reason": "vector2-server serves HTTP/3 only"})
+            missing.append({"part": f"[server] {name}", "reason": "vector2-server does not serve this protocol"})
     if graph.jobs:
         missing.append({"part": "jobs", "reason": f"{len(graph.jobs)} jobs, event listeners and relays run in Python"})
     hooks = [f"{cls.__name__}.{name}" for cls in graph.units for name, member in vars(cls).items()
@@ -131,14 +140,16 @@ def build_manifest(app: Any, target: str) -> dict:
         warnings.append(f"[server] workers = {server.workers}: vector2-server is one process")
     if config.pulse.enabled:
         warnings.append("[pulse] is on: vector2-server records no Pulse traces")
-    routes = [_route(operation) for operation in app._served]
+    routes = [_route(operation) for operation in app._routes()]
     database = None
-    if any(route["page"] is not None for route in routes):
+    # A fixed answer needs no database.
+    if any(route["page"] is not None or route["row"] is not None for route in routes):
         database = _database(app, warnings)
     return {
         "app": str(target),
         "flavor": config.flavor,
-        "server": {"host": server.host, "port": server.port, "cert": server.cert, "key": server.key},
+        "server": {"host": server.host, "port": server.port, "cert": server.cert, "key": server.key,
+                   "http_tcp": server.http_tcp},
         "limits": {name: getattr(app._limits, name) for name in _LIMITS},
         "auth": _auth(app),
         "database": database,
@@ -194,8 +205,35 @@ def _route(operation: Any) -> dict:
         "name": operation.name, "method": operation.method, "path": operation.path, "public": operation.public,
         "allow": operation.allow, "essential": operation.essential,
         "gate": list(operation.gate) if operation.gate is not None else None,
-        "page": None, "reason": None,
+        "page": None, "row": None, "fixed": None, "reason": None,
     }
+    if (fixed := operation.fixed) is not None:
+        headers, body = fixed
+        route["fixed"] = {"headers": [list(header) for header in headers], "body": body.decode("utf-8")}
+        return route
+    if (row := operation.row) is not None:
+        route["row"] = {
+            "kind": row.kind,
+            "key": {"name": row.key.name, "shape": shape_json(row.key.shape)},
+            "statement": row.statement,
+            "params": [_source(source) for source in row.params],
+            "shown": [{"name": field.name, "shape": shape_json(field.shape)} for field in row.shown],
+            "missing": row.missing,
+            "tenant": row.tenant,
+            "body": shape_json(row.body) if row.body is not None else None,
+            "query": [{"name": f.name, "shape": shape_json(f.shape), "optional": False} for f in row.query],
+            "defaults": [_fixed(value) for value in row.defaults],
+            "version_at": row.version_at,
+            "exists": row.exists,
+            "exists_params": [_source(source) for source in row.exists_params],
+            "refs": [list(ref) for ref in row.refs],
+            "rules": [list(rule) for rule in row.rules],
+            "taken": row.taken,
+            "stale": row.stale,
+            "in_use": row.in_use,
+            "timeout": float(row.timeout),
+        }
+        return route
     plan = operation.page
     if plan is None:
         kind = "a stream" if operation.streams else "a @raw route" if operation.raw else "it"
@@ -214,6 +252,13 @@ def _route(operation: Any) -> dict:
         "replica": plan.replica,
     }
     return route
+
+
+def _source(source: tuple) -> list:
+    """Where a `$n` of a row route comes from, as `source` in `v2-server/src/row.rs` reads it."""
+    if source[0] == "fixed":
+        return ["fixed", _fixed(source[1])]
+    return list(source)
 
 
 def shape_json(shape: Shape) -> dict:

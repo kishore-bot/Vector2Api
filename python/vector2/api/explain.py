@@ -179,7 +179,7 @@ def _route_lines(operations: list[Operation]) -> list[str]:
             extras.append(
                 f"injected: {param}: {needed.provides.__name__} from {_provider_name(needed)}"
             )
-        if operation.page is not None:
+        if operation.native:
             extras.append("native")
         if operation.streams:
             extras.append("stream")
@@ -259,6 +259,7 @@ def operation_info(app: App, name: str) -> dict:
         "streams": operation.streams,
         "essential": operation.essential,
         "native_page": operation.page is not None,
+        "native_row": operation.row.kind if operation.row is not None else None,
         "access": access,
         "rules": {name: {"value": value, "from": source} for name, value, source in operation.rules},
         "transaction": operation.isolation if operation.fresh else None,

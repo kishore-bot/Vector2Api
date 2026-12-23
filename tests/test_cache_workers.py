@@ -9,6 +9,7 @@ from vector2 import Model, key
 from vector2.config.settings import Config
 from vector2.data.batch import handler
 from vector2.data.db import open_db
+from vector2.core.osfs import selector_loop_factory
 
 
 class PriceRow(Model, table="cache_worker_prices"):
@@ -79,4 +80,4 @@ async def test_other_worker_keeps_its_value_until_ttl(database):
 
 
 if __name__ == "__main__":
-    asyncio.run(worker())
+    asyncio.run(worker(), loop_factory=selector_loop_factory())

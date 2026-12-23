@@ -24,6 +24,7 @@ from vector2.core.graph import Graph
 from vector2.core.plan import compile_units
 from vector2.web import cors
 from vector2.web.settings import CorsSettings
+from vector2.core.osfs import selector_loop_factory
 
 JSON = ("-H", "content-type: application/json")
 
@@ -81,7 +82,7 @@ def serve(app, tls, main):
         async with asyncio.timeout(60), app.serve(**tls.files) as server:
             await main(server)
 
-    asyncio.run(run())
+    asyncio.run(run(), loop_factory=selector_loop_factory())
 
 
 def operations(*units):

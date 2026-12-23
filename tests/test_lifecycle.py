@@ -7,6 +7,7 @@ import pytest
 
 from vector2 import App, StartupError, on_start, on_stop, query, unit
 from vector2.core.lifecycle import running_hooks
+from vector2.core.osfs import selector_loop_factory
 
 
 def test_start_in_unit_order_and_stop_in_reverse():
@@ -42,7 +43,7 @@ def test_start_in_unit_order_and_stop_in_reverse():
         async with running_hooks(app._graph):
             log.append("serving")
 
-    asyncio.run(main())
+    asyncio.run(main(), loop_factory=selector_loop_factory())
     assert log == [
         "orders up", "orders warm", "stock up",
         "serving",
@@ -80,7 +81,7 @@ def test_a_failing_start_hook_stops_startup_and_stops_the_earlier_ones():
             log.append("serving")
 
     with pytest.raises(StartupError, match="Second.up failed while starting: no database"):
-        asyncio.run(main())
+        asyncio.run(main(), loop_factory=selector_loop_factory())
     assert log == ["first up", "first down"]
 
 
@@ -98,7 +99,7 @@ def test_a_start_hook_that_is_too_slow_stops_startup():
             pass
 
     with pytest.raises(StartupError, match="did not finish starting within 0.01s"):
-        asyncio.run(main())
+        asyncio.run(main(), loop_factory=selector_loop_factory())
 
 
 def test_stop_hooks_run_after_an_error_in_the_body(caplog):
@@ -117,7 +118,7 @@ def test_stop_hooks_run_after_an_error_in_the_body(caplog):
             raise KeyError("body failed")
 
     with pytest.raises(KeyError):
-        asyncio.run(main())
+        asyncio.run(main(), loop_factory=selector_loop_factory())
     assert log == ["down"]
 
 
@@ -143,7 +144,7 @@ def test_a_failing_stop_hook_is_logged_and_the_others_still_run(caplog):
             pass
 
     with caplog.at_level(logging.ERROR, logger="vector2"):
-        asyncio.run(main())
+        asyncio.run(main(), loop_factory=selector_loop_factory())
     assert log == ["first down"]
     assert any("Second.down failed while stopping" in r.getMessage() for r in caplog.records)
 
@@ -171,7 +172,7 @@ def test_a_stop_hook_over_its_timeout_is_cut_off_and_logged(caplog):
             pass
 
     with caplog.at_level(logging.ERROR, logger="vector2"):
-        asyncio.run(main())
+        asyncio.run(main(), loop_factory=selector_loop_factory())
     assert log == ["quick down"]
     assert any("Slow.down did not finish stopping within 0.01s" in r.getMessage() for r in caplog.records)
 
@@ -200,7 +201,7 @@ def test_hooks_do_not_run_for_operations_only_units():
         async with running_hooks(app._graph):
             return "ok"
 
-    assert asyncio.run(main()) == "ok"
+    assert asyncio.run(main(), loop_factory=selector_loop_factory()) == "ok"
 
 
 def test_the_server_runs_start_hooks_before_listening_and_stop_hooks_after(tls):
@@ -226,5 +227,5 @@ def test_the_server_runs_start_hooks_before_listening_and_stop_hooks_after(tls):
         async with app.serve(**tls.files) as server:
             log.append(f"listening:{server.port > 0}")
 
-    asyncio.run(main())
+    asyncio.run(main(), loop_factory=selector_loop_factory())
     assert log == ["up", "listening:True", "down"]

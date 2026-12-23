@@ -17,6 +17,7 @@ import pytest
 from vector2.observe import trace_context
 from vector2.observe.otel import Exporter, trace_spans
 from vector2.web.metrics import Sample
+from vector2.core.osfs import selector_loop_factory
 
 URL = os.environ.get("VECTOR_TEST_OTEL_URL")
 OUT = os.environ.get("VECTOR_TEST_OTEL_OUT")
@@ -84,7 +85,7 @@ def test_collector_receives_spans_and_metrics_intact(encoding):
         assert exporter.offer_metrics([Sample(metric, "gauge", "P55 proof gauge.", 3.0)])
         return await exporter.flush()
 
-    sent = asyncio.run(asyncio.wait_for(send(), 30))
+    sent = asyncio.run(asyncio.wait_for(send(), 30), loop_factory=selector_loop_factory())
     assert sent == 2, exporter.stats
     assert exporter.stats["failed"] == 0
 

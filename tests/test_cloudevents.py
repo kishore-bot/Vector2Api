@@ -13,6 +13,7 @@ from vector2.events.cloudevents import (
     STRUCTURED, CloudEventError, CloudEventRelay, build, from_binary, from_structured, to_binary, to_structured,
     validate,
 )
+from vector2.core.osfs import selector_loop_factory
 
 FIXED = datetime(2026, 12, 22, 9, 30, tzinfo=timezone.utc)
 
@@ -143,7 +144,7 @@ def test_relay_wraps_a_published_event_with_its_stable_id():
         sent.append((headers, body))
 
     relay = CloudEventRelay(sink, source="/shop")
-    asyncio.run(relay.send("0f8fad5b-d9cb-469f-a165-70867728950e", Placed(7, "rush")))
+    asyncio.run(relay.send("0f8fad5b-d9cb-469f-a165-70867728950e", Placed(7, "rush")), loop_factory=selector_loop_factory())
     headers, body = sent[0]
     event = from_structured(body, headers["content-type"])
     assert event["id"] == "0f8fad5b-d9cb-469f-a165-70867728950e"
@@ -159,7 +160,7 @@ def test_relay_binary_mode_uses_ce_headers():
         sent.append((headers, body))
 
     relay = CloudEventRelay(sink, source="/shop", mode="binary")
-    asyncio.run(relay.send("abc", Placed(3)))
+    asyncio.run(relay.send("abc", Placed(3)), loop_factory=selector_loop_factory())
     headers, _ = sent[0]
     assert headers["ce-type"] == "vector2.event.Placed"
     assert headers["ce-id"] == "abc"
@@ -180,7 +181,7 @@ def test_relay_refuses_bad_setup_and_non_events():
         CloudEventRelay(sink, source="/has space")
     relay = CloudEventRelay(sink, source="/shop")
     with pytest.raises(CloudEventError):
-        asyncio.run(relay.send("abc", "not an event"))
+        asyncio.run(relay.send("abc", "not an event"), loop_factory=selector_loop_factory())
 
 
 def test_relay_accepts_decoded_mapping_values():
@@ -190,7 +191,7 @@ def test_relay_accepts_decoded_mapping_values():
         sent.append(body)
 
     relay = CloudEventRelay(sink, source="/shop")
-    asyncio.run(relay.send("abc", {"order_id": 9}))
+    asyncio.run(relay.send("abc", {"order_id": 9}), loop_factory=selector_loop_factory())
     assert json.loads(sent[0])["data"] == {"order_id": 9}
 
 

@@ -19,6 +19,7 @@ from vector2.data.model import Model, key, now, version
 from vector2.data.port.mongo import build_filter, condition, sort_for, validate
 from vector2.data.select import Select
 from vector2.data.tenant import unscoped
+from vector2.core.osfs import selector_loop_factory
 
 URL = os.environ.get("VECTOR_TEST_MONGO", "")
 
@@ -115,7 +116,7 @@ def test_sql_only_features_are_refused_without_a_server():
     with pytest.raises(DatabaseError, match="no SQL"):
         import asyncio
 
-        asyncio.run(port.sql(t"SELECT 1"))
+        asyncio.run(port.sql(t"SELECT 1"), loop_factory=selector_loop_factory())
 
 
 # Tests that need a server.

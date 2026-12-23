@@ -2,6 +2,8 @@ import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
 import { resolveCli, runCli } from "./cli";
+import { runArguments } from "./core/devserver";
+import { launchConfiguration } from "./core/launch";
 import { appTarget, findProjectRoot } from "./project";
 import { ProjectState } from "./state";
 
@@ -12,6 +14,8 @@ export const output = vscode.window.createOutputChannel("Vector2API");
 
 const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$/;
 const UNIT_NAME = /^[a-z][a-z0-9_]*$/;
+// Where `vector export <format>` writes, under docs/ of the project.
+const EXPORT_FILES: Record<string, string> = { openapi: "openapi.json", postman: "postman.json", bruno: "bruno" };
 export const FLAVORS = ["dev", "uat", "release"] as const;
 export const TOKEN_PREFIX = "vector2api.token.";
 
@@ -23,8 +27,9 @@ function requireRoot(): string | undefined {
   return root;
 }
 
-// `vector dev` in a terminal. The CLI runs directly, so no quoting is needed.
-export function runDev(): void {
+// `vector dev` (`vector run --flavor dev` on Windows) in a plain terminal that the extension does not watch. Run app (the extension owns
+// the process and shows live logs in Studio) is the usual way; this one is for a terminal of your own.
+export function runInTerminal(): void {
   const root = requireRoot();
   if (!root) {
     return;
@@ -33,14 +38,9 @@ export function runDev(): void {
     name: "Vector2API dev",
     cwd: root,
     shellPath: resolveCli(root),
-    shellArgs: ["dev", appTarget()],
+    shellArgs: runArguments(process.platform, appTarget()).args, // `vector dev` cannot run on Windows
   });
   terminal.show();
-}
-
-interface LaunchFile {
-  version?: string;
-  configurations?: Array<{ name?: string; [key: string]: unknown }>;
 }
 
 // The project's own interpreter, so debugpy runs the same Python as the CLI.
@@ -52,53 +52,52 @@ function venvPython(root: string): string | undefined {
   return fs.existsSync(candidate) ? candidate : undefined;
 }
 
-// Adds a debugpy launch configuration for `vector dev`, then starts it.
-// Needs debugpy in the project's .venv. The extension does not install it.
+export const LAUNCH_NAME = "Vector2API: dev";
+const DEBUGPY = "ms-python.debugpy";
+
+// Adds the debugpy launch configuration for `vector dev` to the folder's launch settings, once.
+// VS Code's own settings API writes .vscode/launch.json, so its comments stay as they are.
+export async function addLaunchConfiguration(root: string): Promise<string | undefined> {
+  const bin = resolveCli(root);
+  if (!path.isAbsolute(bin)) {
+    return "Debugging needs the path of the vector CLI. Create .venv in the project, or set vector2api.cliPath.";
+  }
+  const folder = vscode.workspace.workspaceFolders?.find((item) => item.uri.fsPath === root);
+  if (!folder) {
+    return "The project is not a folder of this workspace.";
+  }
+  const launch = vscode.workspace.getConfiguration("launch", folder.uri);
+  const configurations = launch.get<Array<{ name?: string }>>("configurations", []);
+  if (!configurations.some((item) => item.name === LAUNCH_NAME)) {
+    await launch.update(
+      "configurations",
+      [...configurations, launchConfiguration(LAUNCH_NAME, bin, venvPython(root), appTarget())],
+      vscode.ConfigurationTarget.WorkspaceFolder,
+    );
+  }
+  return undefined;
+}
+
+// Adds the launch configuration, then starts it. Needs debugpy in the project's .venv and the
+// Python Debugger extension. The extension installs neither.
 export async function debugDev(): Promise<void> {
   const root = requireRoot();
   if (!root) {
     return;
   }
-  const bin = resolveCli(root);
-  if (!path.isAbsolute(bin)) {
-    void vscode.window.showErrorMessage(
-      "Debugging needs the path of the vector CLI. Create .venv in the project, or set vector2api.cliPath.",
+  const problem = await addLaunchConfiguration(root);
+  if (problem) {
+    void vscode.window.showErrorMessage(problem);
+    return;
+  }
+  if (!vscode.extensions.getExtension(DEBUGPY)) {
+    void vscode.window.showWarningMessage(
+      `Added "${LAUNCH_NAME}" to .vscode/launch.json. To start it, install the Python Debugger extension (${DEBUGPY}) and debugpy in .venv.`,
     );
     return;
   }
-  const name = "Vector2API: dev";
-  const launchPath = path.join(root, ".vscode", "launch.json");
-  let launch: LaunchFile = { version: "0.2.0", configurations: [] };
-  if (fs.existsSync(launchPath)) {
-    try {
-      launch = JSON.parse(fs.readFileSync(launchPath, "utf8")) as LaunchFile;
-    } catch {
-      void vscode.window.showErrorMessage(
-        "Cannot add the debug setting: .vscode/launch.json is not plain JSON. Add it by hand (see the README).",
-      );
-      return;
-    }
-  }
-  const configurations = launch.configurations ?? [];
-  if (!configurations.some((item) => item.name === name)) {
-    const python = venvPython(root);
-    configurations.push({
-      name,
-      type: "debugpy",
-      request: "launch",
-      program: bin,
-      args: ["dev", appTarget()],
-      ...(python ? { python } : {}),
-      console: "integratedTerminal",
-      cwd: "${workspaceFolder}",
-      justMyCode: false,
-    });
-  }
-  launch.configurations = configurations;
-  fs.mkdirSync(path.dirname(launchPath), { recursive: true });
-  fs.writeFileSync(launchPath, `${JSON.stringify(launch, null, 2)}\n`, "utf8");
   const folder = vscode.workspace.workspaceFolders?.find((item) => item.uri.fsPath === root);
-  await vscode.debug.startDebugging(folder, name);
+  await vscode.debug.startDebugging(folder, LAUNCH_NAME);
 }
 
 export async function generateUnit(state: ProjectState): Promise<void> {
@@ -136,8 +135,19 @@ export async function exportApi(): Promise<void> {
     return;
   }
   const result = await runCli(["export", format, appTarget()], { cwd: root, timeoutMs: 120_000 });
-  output.appendLine(result.stdout + result.stderr);
-  output.show(true);
+  output.appendLine((result.stdout + result.stderr).trim());
+  if (result.code !== 0) {
+    output.show(true);
+    void vscode.window.showErrorMessage(`vector export ${format} failed. See the Vector2API output.`);
+    return;
+  }
+  const written = path.join(root, "docs", EXPORT_FILES[format]);
+  const choice = await vscode.window.showInformationMessage(`Exported ${format} to docs/${EXPORT_FILES[format]}.`, "Open");
+  if (choice === "Open" && fs.existsSync(written) && fs.statSync(written).isFile()) {
+    await vscode.window.showTextDocument(vscode.Uri.file(written));
+  } else if (choice === "Open") {
+    await vscode.commands.executeCommand("revealInExplorer", vscode.Uri.file(written));
+  }
 }
 
 // Secrets: names and set or remove only. Values are typed into a hidden box and sent
@@ -164,6 +174,12 @@ export async function manageSecrets(): Promise<void> {
   }
   if (action.value === "list") {
     const listed = await runCli(["secrets", "list", "--flavor", flavor, "--app", appTarget()], { cwd: root });
+    if (listed.code !== 0) {
+      output.appendLine(listed.stderr.trim());
+      output.show(true);
+      void vscode.window.showErrorMessage(`Could not list the secrets of ${flavor}. See the Vector2API output.`);
+      return;
+    }
     const names = listed.stdout.trim();
     void vscode.window.showInformationMessage(names === "" ? `No secrets stored for ${flavor}.` : `Stored for ${flavor}: ${names.split("\n").join(", ")}`);
     return;
@@ -177,7 +193,13 @@ export async function manageSecrets(): Promise<void> {
   }
   if (action.value === "remove") {
     const removed = await runCli(["secrets", "remove", name, "--flavor", flavor, "--app", appTarget()], { cwd: root });
-    void vscode.window.showInformationMessage(removed.code === 0 ? `Removed ${name} for ${flavor}.` : "Could not remove the secret. See the Vector2API output.");
+    if (removed.code !== 0) {
+      output.appendLine(removed.stderr.trim());
+      output.show(true);
+      void vscode.window.showErrorMessage("Could not remove the secret. See the Vector2API output.");
+      return;
+    }
+    void vscode.window.showInformationMessage(`Removed ${name} for ${flavor}.`);
     return;
   }
   const value = await vscode.window.showInputBox({
@@ -216,5 +238,11 @@ export async function storeToken(secrets: vscode.SecretStorage): Promise<void> {
     return;
   }
   await secrets.store(`${TOKEN_PREFIX}${name}`, token);
+  if (!identities.some((item) => item.name === name)) {
+    // Studio's "Call as" lists only the identities of the setting, so the new name goes there too.
+    await vscode.workspace
+      .getConfiguration("vector2api")
+      .update("studio.identities", [...identities, { name }], vscode.ConfigurationTarget.Workspace);
+  }
   void vscode.window.showInformationMessage(`Stored the token of ${name}.`);
 }

@@ -2,7 +2,9 @@
 //!
 //! Every queue and count has a limit, and every wait has a deadline.
 
+mod both;
 mod client;
+mod dev_cert;
 mod graph_http;
 mod group;
 mod grpc;
@@ -27,7 +29,9 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use v2_core::Service;
 
+pub use both::serve_both;
 pub use client::{call, call_bounded};
+pub use dev_cert::{dev_certificate, dev_certificate_files};
 pub use graph_http::{
     GraphqlCall, GraphqlFailure, GraphqlFieldSpec, GraphqlPlan, GraphqlPlanner, GraphqlPrepared,
     GraphqlResult,

@@ -280,6 +280,24 @@ impl Route {
         })
     }
 
+    /// A public route that always answers 200 with the same body, such as
+    /// `/openapi.json`. Its query string is not checked, and a body is refused.
+    pub fn fixed(
+        method: Method,
+        path: &str,
+        headers: Vec<(HeaderName, HeaderValue)>,
+        body: Bytes,
+    ) -> Self {
+        let mut route = Self::new(method, path, move |_, _| {
+            let mut response = Response::empty(StatusCode::OK).body(body.clone());
+            response.headers.clone_from(&headers);
+            Reply::Now(response)
+        })
+        .raw_query(true);
+        route.body = BodyRule::Forbidden;
+        route
+    }
+
     /// Requires a bearer token that `auth` accepts.
     pub fn bearer(mut self, auth: Arc<dyn Authenticator>) -> Self {
         self.auth = Some(Bearer::Fixed(auth));
@@ -994,6 +1012,35 @@ mod tests {
         let call = app.admit(&head(&Method::POST, "/a", &headers)).unwrap();
         let _ = app.run(call, Bytes::from_static(b"hello"));
         assert_eq!(seen.lock().unwrap().as_deref(), Some(&b"hello"[..]));
+    }
+
+    #[test]
+    fn a_fixed_route_answers_the_same_body() {
+        let headers = vec![(CONTENT_TYPE, HeaderValue::from_static("application/json"))];
+        let route = Route::fixed(
+            Method::GET,
+            "/openapi.json",
+            headers,
+            Bytes::from_static(b"{}"),
+        );
+        assert_eq!(route.body, BodyRule::Forbidden);
+        let app = App::new(vec![route]).unwrap();
+        let none = HeaderMap::new();
+        for _ in 0..2 {
+            let mut asked = head(&Method::GET, "/openapi.json", &none);
+            asked.query = "anything=1";
+            let call = app.admit(&asked).unwrap();
+            let Reply::Now(answer) = app.run(call, Bytes::new()) else {
+                panic!("answered at once")
+            };
+            assert_eq!(answer.status, StatusCode::OK);
+            assert_eq!(&answer.body[..], b"{}");
+            assert_eq!(answer.headers[0].1, "application/json");
+        }
+        assert!(
+            app.admit(&head(&Method::HEAD, "/openapi.json", &none))
+                .is_ok()
+        );
     }
 
     #[test]

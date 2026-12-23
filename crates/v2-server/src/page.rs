@@ -59,13 +59,7 @@ pub fn operation(
 ) -> impl Fn(Call, Bytes) -> Reply + Send + Sync + 'static {
     let page = Arc::new(page);
     move |call: Call, _body: Bytes| {
-        let tenant = match &call.identity {
-            Some(identity) => Some(identity.tenant.as_str()),
-            None => call
-                .caller
-                .and_then(|caller| tenants.get(caller.tenant as usize))
-                .map(|name| &**name),
-        };
+        let tenant = v2_db::row::tenant_of(&call, &tenants);
         let prepared = match page.prepare(tenant, &call.args) {
             Ok(prepared) => prepared,
             Err(problem) => return Reply::Now(invalid(&[problem])),
@@ -87,11 +81,12 @@ pub fn operation(
     }
 }
 
-/// What the client sees. Like a Python handler, a refusal of the database is
-/// a 500 with the reason in the log.
-fn answer(error: &Error, name: &str) -> Response {
-    if !matches!(error, Error::PoolTimeout | Error::Timeout) {
+/// What the client sees: the answer of the Python host to the same error. A
+/// 500 has its reason in the log, as for a Python handler.
+pub fn answer(error: &Error, name: &str) -> Response {
+    let response = v2_db::answer(error);
+    if response.status.is_server_error() && !matches!(error, Error::PoolTimeout | Error::Timeout) {
         eprintln!("{name} failed: {error}");
     }
-    Refusal::from(error).into()
+    response
 }

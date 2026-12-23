@@ -1,7 +1,7 @@
 //! `vector2-server`: serves the parts of an app that need no Python, from the
 //! manifest of `vector build --native`, with no interpreter in the process.
 //!
-//! The routes, checks, auth, tenant limits and pages are the engine's own
+//! The routes, checks, auth, tenant limits, pages and row routes are the engine's own
 //! (`v2-core`, `v2-db`, `v2-transport`). Only the wiring that `server.rs` of
 //! `v2-python` does from Python objects is done here from the manifest.
 
@@ -14,6 +14,7 @@ pub mod fetch;
 pub mod manifest;
 pub mod oidc;
 pub mod page;
+pub mod row;
 pub mod shape;
 pub mod tokens;
 pub mod vault;
@@ -26,7 +27,10 @@ use std::time::Duration;
 use http::{Method, StatusCode};
 use tokio::runtime::Handle;
 use v2_core::error::error_response;
-use v2_core::{App, Gate, Param, QuerySchema, Reply, Route, TenantLimits, Tenants, Value};
+use v2_core::{
+    App, Gate, Param, QuerySchema, Reply, Route, TenantLimits, Tenants, Value, response_header,
+};
+use v2_db::row::Failed;
 use v2_db::{Pool, Settings, Tls};
 
 use crate::manifest::{Database, Limits, Manifest, RouteSpec};
@@ -45,14 +49,10 @@ pub enum Bearers {
 /// The routes that need Python, and the other parts this server does not
 /// run, as lines for the person. Empty when the app is fully native.
 pub fn not_native(manifest: &Manifest) -> Vec<String> {
-    let routes = manifest
-        .routes
-        .iter()
-        .filter(|r| r.page.is_none())
-        .map(|r| {
-            let reason = r.reason.as_deref().unwrap_or("it runs Python");
-            format!("{} {} ({}): {reason}", r.method, r.path, r.name)
-        });
+    let routes = manifest.routes.iter().filter(|r| !r.is_native()).map(|r| {
+        let reason = r.reason.as_deref().unwrap_or("it runs Python");
+        format!("{} {} ({}): {reason}", r.method, r.path, r.name)
+    });
     let parts = manifest
         .missing
         .iter()
@@ -106,8 +106,8 @@ pub fn limits(spec: &Limits) -> Result<v2_transport::Limits, String> {
     })
 }
 
-/// The application, route for route in the order of the manifest. A page
-/// needs `database`, the pool and the runtime of its thread. A route that
+/// The application, route for route in the order of the manifest. A page or
+/// a row route needs `database`, the pool and the runtime of its thread. A route that
 /// needs Python answers 501, and is only built when the caller allowed it.
 ///
 /// # Errors
@@ -135,14 +135,74 @@ pub fn app(
     for spec in &manifest.routes {
         let method = Method::from_bytes(spec.method.as_bytes())
             .map_err(|e| format!("{}: {e}", spec.name))?;
-        let route = match &spec.page {
-            Some(page) => {
-                let Some((pool, runtime)) = database else {
-                    return Err(format!(
-                        "{} is a page, so the manifest needs [database]",
-                        spec.name
-                    ));
+        let found = || {
+            database.ok_or_else(|| {
+                format!(
+                    "{} runs in the database, so the manifest needs [database]",
+                    spec.name
+                )
+            })
+        };
+        if let Some(fixed) = &spec.fixed {
+            if spec.page.is_some() || spec.row.is_some() || !spec.public {
+                return Err(format!("{} has a fixed answer and more", spec.name));
+            }
+            let headers = fixed
+                .headers
+                .iter()
+                .map(|(name, value)| {
+                    response_header(name, value)
+                        .map_err(|problem| format!("{}: header {name} {problem}", spec.name))
+                })
+                .collect::<Result<_, String>>()?;
+            let body = bytes::Bytes::from(fixed.body.clone().into_bytes());
+            routes.push(Route::fixed(method, &spec.path, headers, body).essential(spec.essential));
+            continue;
+        }
+        let route = match (&spec.page, &spec.row) {
+            (Some(_), Some(_)) => return Err(format!("{} is a page and a row", spec.name)),
+            (None, Some(row)) => {
+                let (pool, runtime) = found()?;
+                let fail = |e: String| format!("{}: {e}", spec.name);
+                let built = row::build(row).map_err(fail)?;
+                let path = if built.kind() == v2_db::row::Kind::Create {
+                    vec![]
+                } else {
+                    vec![Param::new(
+                        &row.key.name,
+                        shape::shape(&row.key.shape).map_err(fail)?,
+                    )]
                 };
+                let query = row
+                    .query
+                    .iter()
+                    .map(|param| Ok(Param::new(&param.name, shape::shape(&param.shape)?)))
+                    .collect::<Result<Vec<_>, String>>()
+                    .map_err(fail)?;
+                let body = row
+                    .body
+                    .as_ref()
+                    .map(shape::shape)
+                    .transpose()
+                    .map_err(fail)?;
+                let name: Arc<str> = spec.name.as_str().into();
+                let failed: Failed = Arc::new(move |error| eprintln!("{name} failed: {error}"));
+                // This server has no cache of tables to clear after a write.
+                let run = v2_db::row::operation(
+                    built,
+                    pool.clone(),
+                    runtime.clone(),
+                    names.clone(),
+                    failed,
+                    None,
+                );
+                Route::new(method, &spec.path, run)
+                    .path_params(path)
+                    .query(QuerySchema::new(query))
+                    .json_body(body)
+            }
+            (Some(page), None) => {
+                let (pool, runtime) = found()?;
                 let built = page::build(page).map_err(|e| format!("{}: {e}", spec.name))?;
                 let query = page
                     .query
@@ -170,7 +230,7 @@ pub fn app(
                     .query(QuerySchema::new(query))
                     .json_body(None)
             }
-            None => python_route(spec, method),
+            (None, None) => python_route(spec, method),
         };
         let mut route = route.essential(spec.essential).tenants(tenants.clone());
         if let Some((unit, max)) = spec.gate {
@@ -247,7 +307,7 @@ mod tests {
 
     const PYTHON: &str = r#"{"name":"Orders.create","method":"POST","path":"/orders/{id}",
         "public":false,"allow":"orders.write","essential":false,"gate":null,"page":null,
-        "reason":"a @command runs a Python handler"}"#;
+        "row":null,"reason":"a @command runs a Python handler"}"#;
 
     fn bearers(manifest: &Manifest) -> Bearers {
         let Some(manifest::Auth::Tokens { tokens }) = &manifest.auth else {
@@ -317,9 +377,26 @@ mod tests {
     }
 
     #[test]
+    fn a_501_comes_after_the_permission_and_says_no_more() {
+        let post = Method::POST;
+        let audit = manifest(&PYTHON.replace("orders.write", "orders.audit"));
+        let refusing = app(&audit, &bearers(&audit), None).unwrap();
+        assert_eq!(status(&refusing, &post, "/orders/7", "", None).0, 401);
+        let (code, body) = status(&refusing, &post, "/orders/7", "", Some("blue"));
+        assert_eq!(code, 403);
+        assert!(!String::from_utf8_lossy(&body).contains("Orders.create"));
+        // With the permission: 501, without the reason from the manifest.
+        let write = manifest(PYTHON);
+        let serving = app(&write, &bearers(&write), None).unwrap();
+        let (code, body) = status(&serving, &post, "/orders/7", "", Some("blue"));
+        assert_eq!(code, 501);
+        assert!(!String::from_utf8_lossy(&body).contains("a @command runs"));
+    }
+
+    #[test]
     fn a_query_route_is_served_with_query_and_needs_python() {
         let spec = r#"{"name":"Orders.search","method":"QUERY","path":"/orders","public":true,
-            "allow":null,"essential":false,"gate":null,"page":null,
+            "allow":null,"essential":false,"gate":null,"page":null,"row":null,
             "reason":"it runs a Python handler"}"#;
         let manifest = manifest(spec);
         let app = app(&manifest, &Bearers::None, None).unwrap();
@@ -329,15 +406,90 @@ mod tests {
     }
 
     #[test]
+    fn a_fixed_answer_is_native_and_needs_no_database() {
+        let spec = r#"{"name":"openapi","method":"GET","path":"/openapi.json","public":true,
+            "allow":null,"essential":false,"gate":null,"page":null,"row":null,"reason":null,
+            "fixed":{"headers":[["content-type","application/json"]],"body":"{\"openapi\":\"3.1.0\"}"}}"#;
+        let bad = manifest(&spec.replace("content-type", "transfer-encoding"));
+        let error = app(&bad, &Bearers::None, None).unwrap_err();
+        assert!(error.contains("header transfer-encoding"), "{error}");
+        let good = manifest(spec);
+        assert_eq!(
+            not_native(&good),
+            vec!["jobs: jobs run in Python".to_owned()]
+        );
+        let served = app(&good, &Bearers::None, None).unwrap();
+        let (code, body) = status(&served, &Method::GET, "/openapi.json", "", None);
+        assert_eq!((code, &body[..]), (200, &br#"{"openapi":"3.1.0"}"#[..]));
+        assert_eq!(
+            status(&served, &Method::POST, "/openapi.json", "", None).0,
+            405
+        );
+    }
+
+    #[test]
     fn a_page_needs_the_database() {
         let page = r#"{"name":"Orders.recent","method":"GET","path":"/orders","public":false,
-            "allow":null,"essential":false,"gate":null,"reason":null,
+            "allow":null,"essential":false,"gate":null,"reason":null,"row":null,
             "page":{"query":[],"statements":["SELECT 1 LIMIT $1","SELECT 2 LIMIT $1"],"values":[],
                 "filters":0,"size":2,"shown":[],"cursor":[[0,{"kind":"int","min":0,"max":9}]],
                 "replica":false}}"#;
         let manifest = manifest(page);
         let error = app(&manifest, &bearers(&manifest), None).unwrap_err();
         assert!(error.contains("needs [database]"), "{error}");
+    }
+
+    const ROW: &str = r#"{"name":"Orders.one","method":"GET","path":"/orders/{id}","public":false,
+        "allow":null,"essential":false,"gate":null,"page":null,"reason":null,
+        "row":{"kind":"get","key":{"name":"id","shape":{"kind":"int","min":1,"max":99,"nullable":false}},
+            "statement":"SELECT \"id\" FROM \"orders\" WHERE \"id\" = $1 AND \"tenant\" = $2",
+            "params":[["key"],["tenant"]],"shown":[{"name":"id","shape":{"kind":"int","min":0,"max":99,"nullable":false}}],
+            "missing":"there is no such Order","tenant":true,"body":null,"query":[],"defaults":[],
+            "version_at":null,"exists":null,"exists_params":[],"refs":[],"rules":[],"taken":"",
+            "stale":"","in_use":"","timeout":10.0}}"#;
+
+    #[test]
+    fn a_row_route_is_native_and_needs_the_database() {
+        let manifest = manifest(ROW);
+        assert_eq!(
+            not_native(&manifest),
+            vec!["jobs: jobs run in Python".to_owned()]
+        );
+        let error = app(&manifest, &bearers(&manifest), None).unwrap_err();
+        assert!(error.contains("Orders.one runs in the database"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_row_route_checks_the_key_before_the_database() {
+        let manifest = manifest(ROW);
+        let settings = Settings {
+            host: "127.0.0.1".into(),
+            port: 9,
+            database: "none".into(),
+            user: "none".into(),
+            password: None,
+            tls: Tls::Off,
+            size: 1,
+            wait: Duration::from_millis(10),
+            statement: Duration::from_secs(1),
+        };
+        let pool = Pool::new(&settings).unwrap();
+        let runtime = Handle::current();
+        let app = app(&manifest, &bearers(&manifest), Some((&pool, &runtime))).unwrap();
+        let get = Method::GET;
+        assert_eq!(status(&app, &get, "/orders/7", "", None).0, 401);
+        let (code, body) = status(&app, &get, "/orders/x", "", Some("blue"));
+        assert_eq!(code, 400);
+        assert!(
+            std::str::from_utf8(&body)
+                .unwrap()
+                .contains(r#""in":"path","field":"id""#)
+        );
+        assert_eq!(status(&app, &get, "/orders/100", "", Some("blue")).0, 400);
+        assert_eq!(
+            status(&app, &Method::DELETE, "/orders/7", "", Some("blue")).0,
+            405
+        );
     }
 
     #[test]

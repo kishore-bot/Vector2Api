@@ -23,6 +23,7 @@ from vector2.observe import trace_context
 from vector2.observe.otel import Exporter
 from vector2.web.metrics import Sample
 from test_otel import GOOD, _record
+from vector2.core.osfs import selector_loop_factory
 
 TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736"
 PROTO_TRACES = "opentelemetry.proto.collector.trace.v1.trace_service_pb2"
@@ -82,7 +83,7 @@ def test_protobuf_traces_decode_with_the_official_messages():
     with FakeCollector() as collector:
         exporter = _exporter(collector.port)
         assert exporter.offer_trace(_record(), trace_context.parse(GOOD))
-        assert asyncio.run(exporter.flush()) == 1
+        assert asyncio.run(exporter.flush(), loop_factory=selector_loop_factory()) == 1
         assert exporter.stats["exported"] == 1
 
     path, media, body = collector.posts[0]
@@ -117,7 +118,7 @@ def test_protobuf_metrics_keep_counters_monotonic_and_gauges_as_gauges():
     with FakeCollector() as collector:
         exporter = _exporter(collector.port)
         assert exporter.offer_metrics(samples)
-        assert asyncio.run(exporter.flush()) == 2
+        assert asyncio.run(exporter.flush(), loop_factory=selector_loop_factory()) == 2
     path, media, body = collector.posts[0]
     assert path == "/v1/metrics" and media == "application/x-protobuf"
     metrics = {m.name: m for m in ExportMetricsServiceRequest.FromString(body).resource_metrics[0]
@@ -133,7 +134,7 @@ def test_json_is_still_the_default_encoding():
         exporter = Exporter(f"http://127.0.0.1:{collector.port}", service="shop", insecure=True,
                             allow_private=True)
         assert exporter.offer_trace(_record())
-        asyncio.run(exporter.flush())
+        asyncio.run(exporter.flush(), loop_factory=selector_loop_factory())
     assert collector.posts[0][1] == "application/json"
     assert b'"resourceSpans"' in collector.posts[0][2]
 
@@ -161,7 +162,7 @@ def test_a_body_that_breaks_the_schema_counts_as_failed(monkeypatch):
     with FakeCollector() as collector:
         exporter = _exporter(collector.port)
         exporter.offer_trace(_record())
-        assert asyncio.run(exporter.flush()) == 0
+        assert asyncio.run(exporter.flush(), loop_factory=selector_loop_factory()) == 0
     assert exporter.stats["failed"] == 1 and collector.posts == []
 
 
@@ -203,7 +204,7 @@ def test_a_real_otelcol_receives_protobuf_traces(tmp_path):
         exporter = Exporter(f"http://127.0.0.1:{port}", service="shop", insecure=True, allow_private=True,
                             encoding="protobuf")
         assert exporter.offer_trace(_record(), trace_context.parse(GOOD))
-        assert asyncio.run(exporter.flush()) == 1
+        assert asyncio.run(exporter.flush(), loop_factory=selector_loop_factory()) == 1
         deadline = time.monotonic() + 15
         while not (out.exists() and "/items/{item}" in out.read_text(encoding="utf-8")):
             if time.monotonic() > deadline:

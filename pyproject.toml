@@ -8,7 +8,11 @@ version = "0.1.0"
 description = "Vector2API: HTTP/3 API server with a Python front and a Rust engine"
 requires-python = "==3.15.*"
 # Windows has no system IANA time zone database; zoneinfo reads it from tzdata.
-dependencies = ["tzdata>=2026.6; sys_platform == 'win32'"]
+# uvloop is the event loop on Linux and macOS ([server] loop); Windows keeps asyncio.
+dependencies = [
+    "tzdata>=2026.6; sys_platform == 'win32'",
+    "uvloop==0.24.0; sys_platform == 'linux' or sys_platform == 'darwin'",
+]
 
 [project.scripts]
 vector = "vector2.cli.main:main"
@@ -42,6 +46,8 @@ agents = [
     "meteorjson==3.13.0",
     "typing-extensions==4.16.0",
 ]
+# `vector run` hands apps that need no Python to the Rust server. Built from crates/v2-server, same version.
+native = ["vector2-server==0.1.0; sys_platform == 'linux'"]
 proof = [
     "a2a-sdk==0.3.26",
     "ag-ui-protocol==1.0.0",
@@ -65,6 +71,11 @@ module-name = "vector2._native"
 python-source = "python"
 features = ["pyo3/extension-module"]
 include = [{path = "native/include/vector2.h", format = "wheel"}, {path = "native/include/vector2.hpp", format = "wheel"}]
+
+[tool.uv]
+# vector2-server is a wheel of its own (crates/v2-server), not on PyPI yet. uv leaves it out,
+# so the lock and `uv sync --all-extras` work. Tests use VECTOR2_SERVER_BIN or cargo.
+exclude-dependencies = ["vector2-server"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

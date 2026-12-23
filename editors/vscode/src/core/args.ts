@@ -1,6 +1,8 @@
 // Builds argument lists for the `vector` CLI. The extension never uses a shell:
 // every value is one argv entry, and names are checked so a value can't add a flag.
 
+import { previewTarget } from "./explorer";
+
 const OPERATION = /^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$/;
 const PARAM = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -58,14 +60,46 @@ export function isLocalUrl(url: string): boolean {
   }
 }
 
-// curl for one operation. Path placeholders stay as {name} so the user fills them in.
-export function curlFor(method: string, url: string, path: string, body: boolean): string {
-  const base = url.replace(/\/+$/, "");
-  const parts = ["curl", "--http3", "-X", method, `'${base}${path}'`];
-  if (body) {
-    parts.push("-H", "'content-type: application/json'", "-d", "'{}'");
+// One argument for a POSIX shell, in single quotes.
+export function shellQuote(text: string): string {
+  return `'${text.replace(/'/g, `'\\''`)}'`;
+}
+
+export interface CurlInput {
+  method: string;
+  url: string; // base URL of the app
+  path: string; // "/orders/{id}"
+  pathParams?: string[];
+  queryParams?: string[];
+  values?: Record<string, string>; // filled-in path and query values
+  body?: string | null; // JSON text; null or undefined when the operation takes no body
+  token?: boolean; // add the authorization header with $VECTOR_TOKEN, never a token itself
+}
+
+// curl for one operation. Values that are filled in go into the path and query; a path value that
+// is not filled in stays as {name}. --globoff keeps curl from reading the braces as a pattern.
+export function curlCommand(input: CurlInput): string {
+  const base = input.url.replace(/\/+$/, "");
+  const target = previewTarget(input.path, input.pathParams ?? [], input.queryParams ?? [], input.values ?? {});
+  const parts = ["curl", "--http3"];
+  if (/[{}[\]]/.test(target)) {
+    parts.push("--globoff");
+  }
+  parts.push("-X", input.method, shellQuote(`${base}${target}`));
+  if (input.token) {
+    // Double quotes, so the shell puts in the token from the environment.
+    parts.push("-H", '"authorization: Bearer $VECTOR_TOKEN"');
+  }
+  if (input.body !== undefined && input.body !== null) {
+    const body = input.body.trim() === "" ? "{}" : input.body;
+    parts.push("-H", shellQuote("content-type: application/json"), "--data-raw", shellQuote(body));
   }
   return parts.join(" ");
+}
+
+// curl for one operation with placeholders only, as the Operations view copies it.
+export function curlFor(method: string, url: string, path: string, body: boolean): string {
+  return curlCommand({ method, url, path, body: body ? "{}" : null });
 }
 
 // The path and query of a streaming call, for a request the extension sends itself.

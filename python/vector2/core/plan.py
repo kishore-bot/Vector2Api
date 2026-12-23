@@ -16,6 +16,7 @@ from vector2.data import batch
 from vector2.data.db import Db
 from vector2.data.model import Model
 from vector2.data.page import PagePlan, filter_shape, pages_of, plan_page
+from vector2.data.row import WRITES, RowPlan, plan_row
 from vector2.data.select import Select
 from vector2.runtime.stream import streaming
 from vector2.data.tx import transactional
@@ -64,6 +65,8 @@ class Operation:
     needs: dict[str, Node]
     # A page that the engine serves without Python. Then `call` is None.
     page: PagePlan | None = None
+    # One row by its key, which the engine serves without Python. See `native`.
+    row: RowPlan | None = None
     # `call` gets one `Again`, which makes the arguments, as often as needed.
     fresh: bool = False
     # Reads an `Idempotency-Key`.
@@ -81,6 +84,14 @@ class Operation:
     request: bool = False
     # The `Reply` class, for an operation that may return one. None for the others.
     reply_type: object = None
+    # Headers and body of a route that always answers the same, such as `/openapi.json`.
+    # The engine answers it without Python, so `call` is None.
+    fixed: tuple[tuple[tuple[str, str], ...], bytes] | None = None
+
+    @property
+    def native(self) -> bool:
+        """The engine answers it alone: a page, a row by its key, or a fixed answer."""
+        return self.page is not None or self.row is not None or self.fixed is not None
 
 
 def compile_units(graph: Graph) -> list[Operation]:
@@ -88,7 +99,7 @@ def compile_units(graph: Graph) -> list[Operation]:
     taken: dict[tuple[str, str], str] = {}
     for cls in graph.units:
         found = [(name, _raw_operation if mark.raw else _operation, mark) for name, mark in _marked(cls)]
-        found += [(name, _page, select) for name, select in pages_of(cls)]
+        found += [(name, _page if select.action is None else _row, select) for name, select in pages_of(cls)]
         for name, make, mark in found:
             operation = make(graph, cls, name, mark)
             # `{id}` and `{name}` match the same requests.
@@ -146,6 +157,63 @@ def _page(graph: Graph, cls: type, name: str, select: Select[Any]) -> Operation:
         needs={},
         page=plan,
     )
+
+
+def _row(graph: Graph, cls: type, name: str, select: Select[Any]) -> Operation:
+    where = f"{cls.__name__}.{name}"
+    mark = select.route
+    writes = select.action in WRITES
+    if writes and graph.cached_methods:
+        # Their results would stay as they were after the write.
+        raise StartupError(
+            f"{where}: the app has @cached methods, which a write without Python would not clear. "
+            "Write a @command instead"
+        )
+    settings = graph._config.database
+    timeout = settings.transaction_timeout if settings is not None else Db.transaction_timeout
+    plan = plan_row(select, where, mark.public, timeout)
+    key = plan.key
+    create = select.action == "create"
+    default = "/" if create else f"/{{{key.name}}}"
+    path = _join(getattr(cls, UNIT_PATH), default if mark.path is None else mark.path, where)
+    found = re.findall(r"\{([^}]*)\}", path)
+    if create and found:
+        raise StartupError(f"{where}: a new row has no key yet, so its path has no {{...}}")
+    if not create and found != [key.name]:
+        raise StartupError(f"{where}: the path of .{select.action}() has {{{key.name}}}, the key, and no other {{...}}")
+    limit_of_unit = vars(cls).get(UNIT_LIMIT)
+    return Operation(
+        name=where,
+        method=plan.method,
+        path=path,
+        public=mark.public,
+        allow=mark.allow,
+        # The Python host calls it after a write, to clear what it keeps of the table.
+        call=_clearing(graph, plan.table) if writes else None,  # type: ignore[arg-type]
+        is_async=False,
+        streams=False,
+        essential=mark.essential,
+        gate=None if limit_of_unit is None else (list(graph.units).index(cls), limit_of_unit),
+        path_params=[] if create else [Parameter(key.name, key.shape, False, None)],
+        query_params=[Parameter(field.name, field.shape, False, None) for field in plan.query],
+        body=plan.body,
+        sources=[],
+        needs={},
+        row=plan,
+    )
+
+
+def _clearing(graph: Graph, table: str) -> Callable[[], None]:
+    """Clears the query cache of the worker for a table that the engine wrote."""
+
+    def clear() -> None:
+        node = graph.pages_db
+        db = graph.values.get(node) if node is not None else None
+        cache = getattr(db, "_cache", None)
+        if cache is not None:
+            cache.invalidate({table})
+
+    return clear
 
 
 # Handlers

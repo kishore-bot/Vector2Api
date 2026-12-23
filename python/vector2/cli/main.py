@@ -65,6 +65,8 @@ def main(argv: list[str] | None = None) -> int:
     pulse = subparsers.add_parser("pulse", help="Read recent local execution records as JSON")
     pulse.add_argument("--limit", type=int, choices=range(1, 1001), metavar="COUNT", default=100)
     pulse.add_argument("--route", metavar="PATH", help="only the records of one route, for example /orders/{id}")
+    pulse.add_argument("--follow", action="store_true",
+                       help="print one JSON line a second: live worker samples and the new records")
     agent = subparsers.add_parser("agent", help="Connect a local coding client to Vector")
     agent_commands = agent.add_subparsers(dest="action", required=True)
     setup = agent_commands.add_parser("setup", allow_abbrev=False, help="Configure project MCP, instructions and hooks")
@@ -366,6 +368,13 @@ def _run(args: argparse.Namespace) -> int:
         )
     host = args.host or server.host
     port = server.port if args.port is None else args.port
+    from vector2.runtime.supervisor import SEAT
+
+    # A worker of a supervisor runs this again: the first process has chosen.
+    if SEAT not in os.environ:
+        from vector2.cli.host import hand_over
+
+        hand_over(app, args.target, host, port, cert, key)  # does not return for vector2-server
     app.run(host, port, cert=cert, key=key, workers=server.workers)
     return 0
 
@@ -459,15 +468,17 @@ def _call(args: argparse.Namespace) -> int:
         return _load(args)
     app, ca = _target(args)
     started = time.perf_counter()  # the app is loaded before the clock starts: only the call is timed
-    status, text = _call_once(args, app, ca)
+    headers: list[tuple[str, str]] = []
+    status, text = _call_once(args, app, ca, headers)
     if args.json:
         try:
             body = json.loads(text)
         except ValueError:
             body = text  # a stream or an empty answer
         elapsed_ms = (time.perf_counter() - started) * 1000
+        # Headers are pairs in their order, since a name such as set-cookie can come twice.
         payload = {"version": 1, "operation": args.operation, "status": status,
-                   "elapsed_ms": round(elapsed_ms, 2), "body": body}
+                   "elapsed_ms": round(elapsed_ms, 2), "headers": [list(pair) for pair in headers], "body": body}
         print(json.dumps(payload, ensure_ascii=False))
         return 0 if status < 400 else 1
     print(text)
@@ -481,7 +492,9 @@ def _target(args: argparse.Namespace):
     return load_app(args.app), args.ca or trusted_for(folder_of(args.app), args.url)
 
 
-def _call_once(args: argparse.Namespace, app, ca: str | None) -> tuple[int, str]:
+def _call_once(args: argparse.Namespace, app, ca: str | None,
+               headers: list[tuple[str, str]] | None = None) -> tuple[int, str]:
+    options = {} if headers is None else {"answer_headers": headers}
     return call(
         app,
         args.operation,
@@ -491,6 +504,7 @@ def _call_once(args: argparse.Namespace, app, ca: str | None) -> tuple[int, str]
         token=args.token,
         ca=ca,
         timeout=args.timeout,
+        **options,
     )
 
 
@@ -538,6 +552,11 @@ def _pulse(args: argparse.Namespace) -> int:
     import json
     from vector2.runtime.pulse_store import PulseStoreBusy, read_records
 
+    if args.follow:
+        if args.route is not None:
+            raise CliError("Use --route without --follow.")
+        from vector2.cli.pulse_follow import follow
+        return follow(Path.cwd())
     try:
         records = read_records(Path.cwd(), limit=args.limit)
         if args.route is not None:

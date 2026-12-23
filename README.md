@@ -1,4 +1,11 @@
-# ⚡ Vector2API
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.png">
+    <img src="docs/assets/logo.png" alt="Vector2API" width="420">
+  </picture>
+</p>
+
+# Vector2API
 
 ![License](https://img.shields.io/badge/license-Apache%202.0-blue?logo=apache&logoColor=white)
 ![Python](https://img.shields.io/badge/python-3.15-3776AB?logo=python&logoColor=white)

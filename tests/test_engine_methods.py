@@ -8,6 +8,7 @@ import asyncio
 import pytest
 
 from vector2 import App, Caller, Reply, Request, query, raw, unit
+from vector2.core.osfs import selector_loop_factory
 
 
 async def call(tls, port, method, path, *options, token=None):
@@ -79,7 +80,7 @@ def serve(app, tls, main):
         async with asyncio.timeout(60), app.serve(**tls.files) as server:
             await main(server)
 
-    asyncio.run(run())
+    asyncio.run(run(), loop_factory=selector_loop_factory())
 
 
 def test_extra_methods_reach_their_raw_routes(tls):

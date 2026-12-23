@@ -10,7 +10,8 @@ ARG BUILD_IMAGE=python:3.15
 ARG RUN_IMAGE=python:3.15-slim
 
 FROM ${BUILD_IMAGE} AS build
-# Put the vector2api wheel in ./wheels before the build. The image installs it from there.
+# Put the vector2api wheel and the uvloop wheel (the event loop) in ./wheels before the
+# build. The image installs them from there, with no network.
 COPY wheels/ /wheels/
 RUN python -m venv /opt/venv \\
     && /opt/venv/bin/pip install --no-cache-dir --no-index --find-links /wheels vector2api

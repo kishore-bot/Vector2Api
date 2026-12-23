@@ -17,6 +17,7 @@ from vector2.data.db import open_db
 from vector2.jobs.store import JobStore
 
 from test_jobs import seed
+from vector2.core.osfs import selector_loop_factory
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="uses POSIX signals and worker processes")
 
@@ -271,4 +272,4 @@ async def test_jobs_cli_supervises_workers_and_redacts_queue(database, tmp_path)
 
 
 if __name__ == "__main__":
-    asyncio.run(worker())
+    asyncio.run(worker(), loop_factory=selector_loop_factory())

@@ -13,6 +13,18 @@ use v2_db::{Fixed, Param};
 pub fn shape(json: &Json) -> Result<Type, String> {
     let get = |name: &str| json.get(name).unwrap_or(&Json::Null);
     let kind = get("kind").as_str().ok_or("a shape has no kind")?;
+    // As `deny_unknown_fields` for the rest of the manifest: a part that is
+    // not understood is refused, not left out.
+    let known: &[&str] = match kind {
+        "int" | "str" | "secret" | "float" => &["min", "max"],
+        "list" => &["min", "max", "item"],
+        "choice" => &["members"],
+        "object" => &["fields"],
+        _ => &[],
+    };
+    let mut keys = vec!["kind", "nullable"];
+    keys.extend_from_slice(known);
+    only(json, &keys, kind)?;
     let int = |name: &str| {
         get(name)
             .as_i64()
@@ -75,6 +87,7 @@ pub fn shape(json: &Json) -> Result<Type, String> {
             let fields = fields
                 .iter()
                 .map(|field| {
+                    only(field, &["name", "shape", "required", "default"], "a field")?;
                     let name = field
                         .get("name")
                         .and_then(Json::as_str)
@@ -109,6 +122,17 @@ pub fn shape(json: &Json) -> Result<Type, String> {
     } else {
         ty
     })
+}
+
+/// `json` is an object with no other keys than `known`.
+fn only(json: &Json, known: &[&str], what: &str) -> Result<(), String> {
+    let object = json
+        .as_object()
+        .ok_or_else(|| format!("{what} is not an object"))?;
+    match object.keys().find(|key| !known.contains(&key.as_str())) {
+        Some(key) => Err(format!("{what}: unknown field {key}")),
+        None => Ok(()),
+    }
 }
 
 /// A value of the conditions of a page: `["int", 5]`, `["text", "open"]`,
@@ -187,6 +211,22 @@ mod tests {
             shape(&json!({"kind": "list", "item": {"kind": "uuid"}, "min": 0, "max": 3})).is_ok()
         );
         assert!(shape(&json!({"kind": "bytes"})).is_err());
+        // A key that this server does not know is refused, as elsewhere in the manifest.
+        for wrong in [
+            json!({"kind": "int", "min": 0, "max": 9, "pattern": "x"}),
+            json!({"kind": "bool", "min": 0}),
+            json!({"kind": "object", "fields": [
+                {"name": "a", "shape": {"kind": "bool"}, "required": true, "default": null, "x": 1}
+            ]}),
+            json!({"kind": "list", "item": {"kind": "uuid", "max_len": 3}, "min": 0, "max": 3}),
+            json!(["int"]),
+        ] {
+            let error = shape(&wrong).unwrap_err();
+            assert!(
+                error.contains("unknown field") || error.contains("no kind"),
+                "{error}"
+            );
+        }
         assert!(shape(&json!({"kind": "int", "min": "a", "max": 1})).is_err());
     }
 

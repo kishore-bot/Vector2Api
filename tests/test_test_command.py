@@ -165,3 +165,24 @@ def test_watch_reruns_after_source_edit(tmp_path):
             process.terminate()
             process.wait(timeout=5)
         process.stdout.close()
+
+
+@pytest.mark.parametrize(
+    ("toml", "given", "found"),
+    [
+        ('[server]\nloop = "asyncio"\n', None, "asyncio"),
+        ('[server]\nloop = "asyncio"\n[flavors.dev.server]\nloop = "uvloop"\n', None, "uvloop"),
+        ('[server]\nloop = "asyncio"\n', "uvloop", "uvloop"),
+        ("[server]\nport = 1\n", None, None),
+        ("[server\n", None, None),
+    ],
+)
+def test_the_test_worker_follows_the_loop_setting(tmp_path, monkeypatch, toml, given, found):
+    from vector2.cli.test_worker import follow_the_loop_setting
+
+    (tmp_path / "vector.toml").write_text(toml)
+    monkeypatch.setenv("VECTOR_LOOP", given or "")  # recorded, so the worker's change is undone
+    if given is None:
+        monkeypatch.delenv("VECTOR_LOOP")
+    follow_the_loop_setting(str(tmp_path / "app.py"))
+    assert os.environ.get("VECTOR_LOOP") == found

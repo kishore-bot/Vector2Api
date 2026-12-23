@@ -45,6 +45,25 @@ vector call Orders.one id=... --token "$VECTOR_TOKEN"     # a route that needs a
 
 `vector dev` and `vector run` also take `--host` and `--port`, which replace `[server] host` and `port`.
 
+`vector build --native` writes `.vector/native/app.manifest`, and `vector2-server MANIFEST` serves the native parts of the app with no Python in the process. It speaks HTTP/3, and also HTTP/1.1 and HTTP/2 on the same port when `[server] http_tcp = true`, as `vector run` does. Without `--cert`, `--key` or `[server] cert` and `key`, the dev flavor uses the dev certificate of `vector run` in `.vector/cert.pem` (made when missing). Other flavors refuse to start without a certificate.
+
+### Which server `vector run` starts
+
+`vector run` writes `.vector/native/app.manifest` again from the app it just loaded, so the file is never old. If no part of the app needs Python, the process turns into `vector2-server`, the Rust server, with the same host, port, certificate and key. It prints one line to stderr that says so. Then stdout says `ready PORT`, not `listening on ...`.
+
+In every other case the Python host serves, as before, and the line names the reasons. The Python host serves when:
+
+- a route has a Python handler, or a part of the app runs Python (jobs, start and stop hooks, and the protocols that `vector build --native` lists);
+- `[server] workers` is more than 1 (the release flavor of `vector new` sets 2);
+- `[pulse]` is on, or `[database] replicas` are set;
+- a provider function of the app opens at start (`App(provide=[...])`);
+- `vector build --native` would refuse the app (another database than PostgreSQL, for example);
+- the computer is not Linux, or `vector2-server` is not installed, or it cannot start.
+
+`vector2-server` is found next to Python (the venv), then on `PATH`, then in `VECTOR2_SERVER_BIN`. Install it with `pip install "vector2api[native]"` (Linux wheels only). The one next to Python must have the version of `vector2api`, or the Python host serves. One from `PATH` or `VECTOR2_SERVER_BIN` is not checked: an old one refuses a newer manifest and stops.
+
+After the switch no Python runs: what the app module does when it is imported (logging setup, threads) does not continue, and errors of pages go to stderr, not to Python logging. To always use the Python host, set `native = false` in `[server]`. A project folder that cannot be written also keeps the Python host. `vector dev` never switches.
+
 ## ✅ Check and explain
 
 | Command | What it does |
@@ -53,7 +72,7 @@ vector call Orders.one id=... --token "$VECTOR_TOKEN"     # a route that needs a
 | `vector explain [app.py] [OPERATION] [--json] [--borders]` | Print how the app is wired. `OPERATION` shows one, for example `Orders.place`. `--borders` checks the borders between features. |
 | `vector graph deps\|routes` | Static dependency or operation declarations. |
 | `vector docs [app.py]` | Write `docs/api.md` from the code. |
-| `vector export [FORMAT] [app.py] [--output PATH] [--asyncapi]` | Export the API. `FORMAT`: `openapi`, `postman`, `bruno`, `proto` or `graphql`. `--asyncapi` writes the AsyncAPI 3.0 event description. |
+| `vector export [FORMAT] [app.py] [--output PATH] [--asyncapi]` | Export the API. `FORMAT`: `openapi`, `postman`, `bruno`, `proto` or `graphql`. `--asyncapi` writes the AsyncAPI 3.0 event description. In dev the server also answers the OpenAPI file at `GET /openapi.json` (`[server] openapi`). |
 | `vector doctor` | Check that this computer can run Vector2API. |
 | `vector audit` | Check the public `uv.lock` and `Cargo.lock` packages online with OSV. |
 
@@ -134,6 +153,7 @@ vector test --integration --coverage
 | --- | --- |
 | `vector dashboard [--once] [--view V] [--width C] [--height R]` | Local Pulse metrics and traces. `V`: `runtime`, `traces`, `deps`, `database`, `security`. |
 | `vector pulse [--limit N] [--route PATH]` | Recent execution records, as JSON. `--route` keeps one route. |
+| `vector pulse --follow` | One JSON line a second until the reader closes the pipe: `{"version": 1, "live": [...], "records": [...], "notice": ""}`. `live` holds the current worker samples (request rate, CPU, memory); `records` only the records that came since the line before. The first line skips the records already kept. When more than 200 came in a second it reads further back. A worker numbers the records it keeps 1, 2, 3, …: when the numbers jump, or nothing read before is still kept, some records were dropped before they were read (by the worker's ring or by `[pulse] retention`), and `notice` says so. The VS Code extension reads it for its live logs. |
 | `vector profile MODE [app.py] [--seconds S] [--port P] [--output HTML]` | Profile a local worker. `MODE`: `cpu`, `memory`, `concurrency`, `io`. |
 
 ## 🤖 Agents, Guard and MCP

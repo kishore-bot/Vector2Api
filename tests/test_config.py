@@ -258,6 +258,9 @@ async def test_run_serves_the_release_flavor(folder, tls, workers):
     try:
         async with asyncio.timeout(20):
             line = (await process.stdout.readline()).decode()
+            # The line that says which host serves, and why.
+            assert line.startswith("vector run: the Python host serves"), line
+            line = (await process.stdout.readline()).decode()
             assert line.startswith("listening on https://127.0.0.1:"), line
             assert ("2 workers" in line) == (workers == 2), line
             url = line.split()[2] + "/shop/page"

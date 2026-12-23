@@ -41,11 +41,53 @@ The benchmarks are in `tests/`:
 
 Profile a local worker with `vector profile cpu|memory|concurrency|io app.py`. See the Pulse traces with `vector dashboard` and `vector pulse`.
 
+## 🔁 The trend check (`perf.yml`)
+
+`.github/workflows/perf.yml` runs `scripts/perf/bench.py` on `ubuntu-latest` with a PostgreSQL service. It runs on every push to `dev`, and by hand (Actions → perf → Run workflow) with `duration` (seconds per cell, default 10) and `clients` (default `1,8,64`). It never runs for pull requests and uses no secret. It only reads: the repository, and the artifacts of earlier runs for the comparison.
+
+> [!WARNING]
+> Shared GitHub runners are noisy, and the load tool runs on the same CPUs as the servers. These numbers show a **trend between runs**, not proof of speed. P47 stays the speed comparison.
+
+Each peer serves the same tiny app, and the answers are checked before any timing (a wrong answer fails the run):
+
+| Peer | Protocols | Routes |
+| --- | --- | --- |
+| `vector2-python`: the Python host, uvloop, flavor release | HTTP/1.1 over TLS (`http_tcp = true`), HTTP/3 | `/bench/hello` (plain JSON), `/bench/items` (20 rows read by a Python handler), `/bench/page` (the same rows, a declared page) |
+| `vector2-server`: `vector build --native`, no Python | HTTP/1.1 over TLS, HTTP/3 | `/bench/page` |
+| `fastapi`: FastAPI on Uvicorn, uvloop, httptools, 1 worker, asyncpg | HTTP/1.1 over TLS | `/bench/hello`, `/bench/items` |
+
+The load tool is [oha](https://github.com/hatoo/oha) 1.17.0, built from its crate (checked against the crates.io checksum), since its release binaries have no HTTP/3. Each cell (peer, protocol, route, clients) starts a fresh server. It gets a warmup, then the timed run, which measures req/s, p50 and p99 latency, errors (non-200 answers and failed requests), peak RSS (`VmHWM`) and the CPU time of the server per request (from `/proc/PID/stat`, without PostgreSQL). The FastAPI versions are pinned with hashes in `scripts/perf/fastapi-requirements.txt`.
+
+The job summary shows the tables. The `perf-results` artifact (kept 90 days) holds `perf.json` with the raw numbers, the versions, the machine and the commit, plus the server logs. The job then compares with the last successful `dev` run. A Vector2 cell that lost more than 15% req/s, or grew more than 15% in peak RSS, is a **warning**, never a failure. Run the workflow again before you act on one.
+
+> [!NOTE]
+> GitHub shows **Run workflow** only once `perf.yml` is on the default branch.
+
+Run it locally on Linux (WSL Arch), with your own build, at least in a short form:
+
+```sh
+# Vector2API and vector2-server from this tree
+python3.15 -m venv ~/perf-vector && ~/perf-vector/bin/pip install dist/*.whl   # maturin build --release --out dist
+cargo build --release -p v2-server
+# FastAPI peer (optional)
+python3.15 -m venv ~/perf-fastapi
+~/perf-fastapi/bin/pip install --require-hashes --only-binary :all: -r scripts/perf/fastapi-requirements.txt
+# oha with HTTP/3 (or the release binary of oha with --protocols h1)
+cargo install oha --version 1.17.0 --locked --features http3
+
+python3 scripts/perf/bench.py run --vector-python ~/perf-vector/bin/python \
+  --vector2-server target/release/vector2-server --fastapi-python ~/perf-fastapi/bin/python \
+  --oha ~/.cargo/bin/oha --pg-bin /usr/bin --duration 2 --clients 1
+```
+
+Without `--db-port`, the script starts a throwaway PostgreSQL with trust auth from `--pg-bin` (as `nobody` in a user namespace when you are root). With `--db-port`, it uses yours: it must accept the user without a password, and the script drops and fills the table `items`. `bench.py compare OLD.json NEW.json` runs the same regression check: it writes the table to `perf-compare.md` (or `--markdown FILE`) and prints a warning line for each cell that crossed 15%.
+
 ## ⚙️ Settings that matter
 
 | Setting | Effect |
 | --- | --- |
 | `[server] workers` | Worker processes (default 1) |
+| `[server] loop` | Event loop: `uvloop` (default, Linux and macOS) or `asyncio` ([config](config.md#the-event-loop)) |
 | `[database] pool` | Connections per worker (default 30) |
 | `[database] cache_entries`, `cache_bytes`, `cache_max_ttl` | Result cache of the database layer |
 | `[database] replicas`, `replica_max_lag` | Read replicas for `replica=True` queries |

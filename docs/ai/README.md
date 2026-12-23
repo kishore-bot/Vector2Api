@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/logo-dark.png">
+    <img src="../assets/logo.png" alt="Vector2API" width="420">
+  </picture>
+</p>
+
 # Vector2API for AI coding tools
 
 Short guide for AI tools (Claude, Codex, Copilot, others). Human docs: [`docs/dev/`](../dev/README.md). Machine index: [`llms.txt`](../../llms.txt).
@@ -9,6 +16,7 @@ Short guide for AI tools (Claude, Codex, Copilot, others). Human docs: [`docs/de
 - Get the caller with `caller: Caller`. Use `caller.tenant`. Never trust a tenant from the request body.
 - Get dependencies by type: `db: Db`, `orders: Repo[Order]`, `storage: Storage`.
 - Use `async def` for anything that waits. A plain `def` must return quickly.
+- The server runs asyncio code on uvloop (Linux, macOS) or the standard loop (`[server] loop`, `VECTOR_LOOP`). Use the public asyncio API only, never loop internals.
 - Errors: raise `NotFound`, `Conflict`, `Invalid`, `Forbidden`, `Unavailable` from `vector2`.
 - Config goes in `vector.toml`. Typed settings use `@settings("section")` (`from vector2.config.settings import settings`).
 - Secrets go in the vault: `vector secrets set section.field`. Never in code or `vector.toml`.
@@ -99,6 +107,29 @@ class OrderRepo(Repo[Order]):
     async def open_for(self, customer: str) -> list[Order]:
         return await self.find(customer=customer, status="open").newest().all()
 ```
+
+### Routes without Python
+
+Simple reads and writes of one table can run in Rust alone. Declare them in the unit, with no method:
+
+```python
+@unit
+class Orders:                                                        # served at /orders
+    recent = query(Order, allow="orders:read").newest().page(20)     # GET    /orders/recent
+    one = query(Order, allow="orders:read").get()                    # GET    /orders/{id}
+    create = query(Order, allow="orders:write").create(Order.customer, Order.status)  # POST /orders
+    change = query(Order, allow="orders:write").update(Order.status) # PATCH  /orders/{id}
+    remove = query(Order, allow="orders:write").delete()             # DELETE /orders/{id}
+```
+
+- `create` and `update` name the fields a client may send. Never list the tenant, the key, `version()`, `now()` or `Deleted`.
+- The tenant comes from the caller. A row of another tenant is 404.
+- With `version()` the client sends the version it read: in the body for `update`, as `?version=` for `delete`. An old one is 409.
+- Startup refuses what Rust cannot do: JSON fields, `default_factory`, middleware, `[cors]`, `[session]`, and writes in an app with `@cached` methods. Write a `@command` for those, and for anything that sends mail, pays, records an audit entry or publishes an event.
+
+### API document
+
+In dev the server answers `GET /openapi.json`, the same bytes as `vector export openapi`. `[server] openapi = true|false` overrides it (off in uat and release by default). Do not add an app route at that path while it is on: the start is refused.
 
 ### Typed settings
 

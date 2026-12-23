@@ -11,6 +11,7 @@ from vector2.authz.authzen import PATH, PolicyClient
 from vector2.core.errors import Forbidden, StartupError
 from vector2.core.unit import Caller
 from vector2.web.client import Client, OutboundError, Response
+from vector2.core.osfs import selector_loop_factory
 
 PDP = "https://pdp.example.test"
 
@@ -55,7 +56,7 @@ def _decide(policy, **changes):
     fields = dict(subject_type="user", subject_id="u1", action="orders:read",
                   resource_type="order", resource_id="o1")
     fields.update(changes)
-    return asyncio.run(policy.decide(**fields))
+    return asyncio.run(policy.decide(**fields), loop_factory=selector_loop_factory())
 
 
 def test_endpoint_must_be_https_and_allowlisted():
@@ -151,10 +152,10 @@ def test_permit_needs_the_local_permission_before_asking_the_policy_point():
     fake = Fake(reply=_ok(True))
     policy = _policy(fake)
     caller = Caller("acme", "u1", ("orders:read",))
-    assert asyncio.run(policy.permit(caller, "orders:write", resource_type="order", resource_id="o1")) is False
-    assert asyncio.run(policy.permit(None, "orders:read", resource_type="order", resource_id="o1")) is False
+    assert asyncio.run(policy.permit(caller, "orders:write", resource_type="order", resource_id="o1"), loop_factory=selector_loop_factory()) is False
+    assert asyncio.run(policy.permit(None, "orders:read", resource_type="order", resource_id="o1"), loop_factory=selector_loop_factory()) is False
     assert fake.calls == []
-    assert asyncio.run(policy.permit(caller, "orders:read", resource_type="order", resource_id="o1")) is True
+    assert asyncio.run(policy.permit(caller, "orders:read", resource_type="order", resource_id="o1"), loop_factory=selector_loop_factory()) is True
     _, _, _, body = fake.calls[0]
     assert json.loads(body)["context"] == {"tenant": "acme"}
 
@@ -163,11 +164,11 @@ def test_require_raises_forbidden_when_the_policy_denies():
     policy = _policy(Fake(reply=_ok(False)))
     caller = Caller("acme", "u1", ("orders:read",))
     with pytest.raises(Forbidden):
-        asyncio.run(policy.require(caller, "orders:read", resource_type="order", resource_id="o1"))
+        asyncio.run(policy.require(caller, "orders:read", resource_type="order", resource_id="o1"), loop_factory=selector_loop_factory())
 
 
 def test_require_raises_forbidden_when_the_policy_point_is_down():
     policy = _policy(Fake(error=OutboundError("down")))
     caller = Caller("acme", "u1", ("orders:read",))
     with pytest.raises(Forbidden):
-        asyncio.run(policy.require(caller, "orders:read", resource_type="order", resource_id="o1"))
+        asyncio.run(policy.require(caller, "orders:read", resource_type="order", resource_id="o1"), loop_factory=selector_loop_factory())

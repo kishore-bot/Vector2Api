@@ -90,7 +90,7 @@ async def started(folder: Path, tls, workers=2, port=0, wait=True):
             *(sys.executable, script, folder, tls.cert, tls.key, str(port), str(workers)),
             stdout=log,
             stderr=log,
-            process_group=0,
+            start_new_session=True,  # its own process group; uvloop refuses process_group
         )
     program = Program(process, out, folder)
     children = set()

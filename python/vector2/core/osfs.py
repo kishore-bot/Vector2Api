@@ -1,5 +1,7 @@
 """Platform helpers for file links, process groups, signals and event loops.
 
+The event loop is uvloop on Linux and macOS, asyncio when it cannot be used.
+
 Linux keeps its exact behavior. Windows has no directory file descriptors,
 `O_NOFOLLOW`, `fcntl` or process groups, so callers either use these helpers
 or refuse to run the feature there (fail closed).
@@ -19,6 +21,11 @@ from vector2.core.errors import StartupError
 WINDOWS = sys.platform == "win32"
 SIGKILL = getattr(signal, "SIGKILL", signal.SIGTERM)  # Windows has no SIGKILL; terminate() is the kill.
 FILE_ATTRIBUTE_REPARSE_POINT = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+# The event loop: "uvloop" (the default) or "asyncio". Overrides [server] loop.
+LOOP_VARIABLE = "VECTOR_LOOP"
+LOOPS = ("uvloop", "asyncio")
+UVLOOP_PLATFORM = sys.platform in ("linux", "darwin")
+_told = False
 
 
 def is_link(info: os.stat_result) -> bool:
@@ -45,9 +52,37 @@ def kill_group(process: subprocess.Popen, sig: int = SIGKILL) -> None:
         process.kill()
 
 
-def selector_loop_factory():
-    """Loop factory for asyncio.run: a SelectorEventLoop on Windows, the default elsewhere."""
-    return asyncio.SelectorEventLoop if WINDOWS else None
+def selector_loop_factory(wanted: str = "uvloop"):
+    """Loop factory for asyncio.run. `wanted` is `[server] loop`; the
+    VECTOR_LOOP variable, when set, wins over it.
+
+    "uvloop" gives uvloop's loop on Linux and macOS when uvloop imports. When it
+    cannot, one line on stderr says why, and asyncio runs instead. "asyncio"
+    gives the default loop. Windows always gets a SelectorEventLoop."""
+    choice = os.environ.get(LOOP_VARIABLE) or wanted
+    if choice not in LOOPS:
+        raise StartupError(f"Set {LOOP_VARIABLE} or [server] loop to uvloop or asyncio, not {choice!r}.")
+    if WINDOWS:
+        return asyncio.SelectorEventLoop
+    if choice == "asyncio":
+        return None
+    if not UVLOOP_PLATFORM:
+        _fall_back(f"uvloop does not run on {sys.platform}")
+        return None
+    try:
+        import uvloop  # loads only when a loop is chosen
+    except ImportError as error:
+        _fall_back(f"uvloop cannot be imported ({error})")
+        return None
+    return uvloop.new_event_loop
+
+
+def _fall_back(reason: str) -> None:
+    """Says once per process why the asyncio loop runs instead of uvloop."""
+    global _told
+    if not _told:
+        _told = True
+        print(f"vector2: {reason}; using the asyncio event loop.", file=sys.stderr, flush=True)
 
 
 def check_selector_loop(loop: asyncio.AbstractEventLoop) -> None:

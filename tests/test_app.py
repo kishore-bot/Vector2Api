@@ -19,6 +19,7 @@ import pytest
 from conftest import until
 
 from vector2 import App, Caller, Limits, MaxLen, NotFound, Range, query, scope, unit
+from vector2.core.osfs import selector_loop_factory
 
 TOKENS = {"demo-blue": Caller("blue"), "demo-green": Caller("green")}
 
@@ -66,7 +67,7 @@ def serve(app, tls, main):
         async with asyncio.timeout(60), app.serve(**tls.files) as server:
             await main(server)
 
-    asyncio.run(run())
+    asyncio.run(run(), loop_factory=selector_loop_factory())
 
 
 def public(fn):
@@ -528,7 +529,7 @@ def test_startup_errors(tls):
 
     serve(app, tls, main)
     with pytest.raises(OSError, match="/nope"):
-        asyncio.run(slow_app()[0].serve(cert="/nope", key="/nope").__aenter__())
+        asyncio.run(slow_app()[0].serve(cert="/nope", key="/nope").__aenter__(), loop_factory=selector_loop_factory())
 
 
 PROGRAM = """
@@ -571,7 +572,7 @@ def test_run_handles_signals(tls, tmp_path, sig, stuck):
                 curl = subprocess.Popen(tls.curl(port, "/stuck"))
                 assert process.stdout.readline() == "stuck\n"
             else:
-                assert asyncio.run(tls.get(port, "/ping")).json == "pong"
+                assert asyncio.run(tls.get(port, "/ping"), loop_factory=selector_loop_factory()).json == "pong"
             process.send_signal(sig)
             assert process.wait(10) == int(stuck)
             assert process.stdout.read() == f"stopped, {int(stuck)} requests cut off\n"

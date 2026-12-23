@@ -105,7 +105,7 @@ async def analyze(db, app, operation: str | None = None) -> str:
         unit, _, method = op.name.partition(".")
         member = inspect.getattr_static(units[unit], method)
         if op.page is None:
-            if operation is None and _unbounded(member):
+            if op.row is None and operation is None and _unbounded(member):
                 lines.append(f"Unbounded read in {op.name}. Add .limit() or use a page")
             continue
         if not isinstance(member, Select):

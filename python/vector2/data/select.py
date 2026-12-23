@@ -5,6 +5,9 @@
 A query with `.page()` in a unit is a route that the engine answers alone:
 
     recent = query(Order).where(Order.tenant == Caller.tenant).newest().page(20)
+
+So is one with `.get()`, `.create(...)`, `.update(...)` or `.delete()`, for one
+row by its key (see `vector2.data.row`).
 """
 
 import dataclasses
@@ -253,6 +256,10 @@ class Select[M: "Model"]:
     shown: tuple[Column, ...] = ()
     # Set by `.lock()`: "FOR UPDATE", and what to do with locked rows.
     locking: str | None = None
+    # Set by `.get()`, `.create()`, `.update()` or `.delete()`: a route for one
+    # row, and the fields that a client may send.
+    action: str | None = None
+    writes: tuple[Column, ...] = ()
 
     def _changed(self, **changes: Any) -> "Select[M]":
         """A copy with some fields changed. It gives what dataclasses.replace
@@ -300,11 +307,42 @@ class Select[M: "Model"]:
         path comes from the name, as for `@query`."""
         if self.most is not None:
             raise TypeError("a page has no limit. The client says how many rows it wants")
+        if self.action is not None:
+            raise TypeError(f"a query is one route: it has .{self.action}() already")
         size = _rows(size, "a page size")
         largest = size if most is None else _rows(most, "the most rows of a page")
         if largest < size:
             raise ValueError(f"most={largest} is less than the page size {size}")
         return self._changed(size=size, largest=largest)
+
+    def get(self) -> "Select[M]":
+        """Makes it a route for one row, which the engine answers without
+        Python when it stands in a unit: `one = query(Order).get()` serves
+        `GET /orders/{id}` with the row, or 404. Its `.where(...)` must fit too."""
+        return self._row("get", ())
+
+    def create(self, *columns: Column) -> "Select[M]":
+        """A route that stores a new row, without Python: `POST /orders` with
+        a JSON body of these fields, `query(Order).create(Order.name)`. The
+        others get their default. Answers with the row as it is stored."""
+        return self._row("create", columns)
+
+    def update(self, *columns: Column) -> "Select[M]":
+        """A route that changes these fields of one row, without Python:
+        `PATCH /orders/{id}`. A field that the body leaves out stays as it is.
+        A model with `version()` needs the version that the client read."""
+        return self._row("update", columns)
+
+    def delete(self) -> "Select[M]":
+        """A route that deletes one row, without Python: `DELETE /orders/{id}`.
+        A soft-delete model keeps the row and marks it."""
+        return self._row("delete", ())
+
+    def _row(self, action: str, columns: tuple[Column, ...]) -> "Select[M]":
+        if self.action is not None or self.size is not None:
+            raise TypeError(f"a query is one route: it has .{self.action or 'page'}() already")
+        self._own(columns)
+        return self._changed(action=action, writes=columns)
 
     def filter(self, *columns: Column) -> "Select[M]":
         """Lets the client ask only for rows with a value: `?state=open`."""

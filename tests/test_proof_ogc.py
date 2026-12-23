@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from vector2.core.osfs import selector_loop_factory
 
 owslib_features = pytest.importorskip("owslib.ogcapi.features", reason="install the proof extra (owslib)")
 
@@ -48,7 +49,7 @@ def test_owslib_reads_landing_conformance_and_collections(database):
 
             return await asyncio.to_thread(client_calls)
 
-    conformance, collections, parks = asyncio.run(scenario())
+    conformance, collections, parks = asyncio.run(scenario(), loop_factory=selector_loop_factory())
     assert "http://www.opengis.net/spec/ogcapi-features-1/1.0/conf/core" in conformance["conformsTo"]
     names = [c["id"] for c in collections["collections"]]
     assert names == ["parks"]

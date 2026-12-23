@@ -11,6 +11,7 @@ UNUSED = (
     "email",  # mail and versioned Sunset headers
     "pickle",  # the query cache
     "tempfile",  # migrations and cloud storage uploads
+    "uvloop",  # the event loop, chosen when the app runs
     "vector2.data.cache",
     "vector2.mail.message",
     "vector2.mail.send",

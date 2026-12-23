@@ -3,16 +3,19 @@
 //! become JSON there. Python is not involved.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use bytes::Bytes;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use pyo3::types::PyTuple;
 use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
 use v2_core::error::invalid;
 use v2_core::pulse::{EventKind, SpanKind};
 use v2_core::{Call, Error as Refusal, Reply, Response};
-use v2_db::{Error, Fixed, Page, Pool};
+use v2_db::row::{Changed, Failed, Kind, Parts, Reference, Row, Source, Statement};
+use v2_db::{Error, Explain, Fixed, Page, Pool};
 
 use crate::database::{Database, param};
 use crate::inbox::{Inbox, Message};
@@ -69,6 +72,125 @@ impl PageSpec<'_> {
     }
 }
 
+/// `vector2.data.row.RowPlan`.
+#[derive(FromPyObject)]
+pub(crate) struct RowSpec<'py> {
+    kind: String,
+    statement: String,
+    /// `("key",)`, `("tenant",)`, `("fixed", value)`, `("field", i)`,
+    /// `("sent", i)`, `("query", i)` or `("uuid",)`.
+    params: Vec<Bound<'py, PyTuple>>,
+    /// `vector2.core.types.FieldShape`
+    shown: Vec<Bound<'py, PyAny>>,
+    missing: String,
+    tenant: bool,
+    defaults: Vec<Bound<'py, PyAny>>,
+    version_at: Option<usize>,
+    exists: Option<String>,
+    exists_params: Vec<Bound<'py, PyTuple>>,
+    refs: Vec<(usize, String, String)>,
+    rules: Vec<(String, u16, String)>,
+    taken: String,
+    stale: String,
+    in_use: String,
+    timeout: f64,
+}
+
+fn source(source: &Bound<'_, PyTuple>) -> PyResult<Source> {
+    let tag: String = source.get_item(0)?.extract()?;
+    let at = || source.get_item(1)?.extract::<usize>();
+    match (tag.as_str(), source.len()) {
+        ("key", 1) => Ok(Source::Key),
+        ("tenant", 1) => Ok(Source::Tenant),
+        ("uuid", 1) => Ok(Source::Uuid),
+        ("field", 2) => at().map(Source::Field),
+        ("sent", 2) => at().map(Source::Sent),
+        ("query", 2) => at().map(Source::Query),
+        ("fixed", 2) => param(&source.get_item(1)?).map(Source::Fixed),
+        _ => Err(PyValueError::new_err(format!("bad row source {tag}"))),
+    }
+}
+
+impl RowSpec<'_> {
+    fn build(self) -> PyResult<Row> {
+        let names = self
+            .shown
+            .iter()
+            .map(|field| field.getattr("name")?.extract::<String>())
+            .collect::<PyResult<Vec<_>>>()?;
+        let shown = names
+            .iter()
+            .zip(&self.shown)
+            .map(|(name, field)| Ok((name.as_str(), compile(&field.getattr("shape")?)?.0)))
+            .collect::<PyResult<_>>()?;
+        let statement = |sql: String, params: &[Bound<'_, PyTuple>]| {
+            Ok::<_, PyErr>(Statement {
+                sql,
+                params: params.iter().map(source).collect::<PyResult<_>>()?,
+            })
+        };
+        let refs = self
+            .refs
+            .into_iter()
+            .map(|(field, sql, missing)| Reference {
+                field,
+                sql,
+                missing,
+            })
+            .collect();
+        let limit = Duration::try_from_secs_f64(self.timeout)
+            .map_err(|_| PyValueError::new_err("the transaction timeout must be 0 or more"))?;
+        Row::new(Parts {
+            kind: Kind::named(&self.kind).map_err(PyValueError::new_err)?,
+            statement: statement(self.statement, &self.params)?,
+            shown,
+            missing: self.missing,
+            tenant: self.tenant,
+            defaults: self.defaults.iter().map(param).collect::<PyResult<_>>()?,
+            version_at: self.version_at,
+            exists: match self.exists {
+                Some(sql) => Some(statement(sql, &self.exists_params)?),
+                None => None,
+            },
+            refs,
+            explain: Explain::new(self.rules, self.taken).map_err(PyValueError::new_err)?,
+            stale: self.stale,
+            in_use: self.in_use,
+            limit,
+        })
+        .map_err(PyValueError::new_err)
+    }
+}
+
+/// The operation behind a row route: the one of `vector2-server` too. After
+/// a write, Python clears what it keeps of the table (`Message::Changed`).
+pub(crate) fn row_operation(
+    spec: RowSpec<'_>,
+    database: Option<&Database>,
+    tenants: Arc<[Box<str>]>,
+    inbox: Arc<Inbox>,
+    handler: usize,
+) -> PyResult<impl Fn(Call, Bytes) -> Reply + Send + Sync + 'static> {
+    let row = spec.build()?;
+    let Some(database) = database else {
+        return Err(PyValueError::new_err("a row route needs the database"));
+    };
+    let changed: Option<Changed> = row.kind().writes().then(|| {
+        let inbox = inbox.clone();
+        Arc::new(move || inbox.push(Message::Changed(handler))) as Changed
+    });
+    let failed: Failed =
+        Arc::new(move |error| inbox.push(Message::Failed(handler, error.to_string())));
+    Ok(v2_db::row::operation(
+        row,
+        database.pool.clone(),
+        database.runtime.clone(),
+        tenants,
+        failed,
+        changed,
+    ))
+}
+
 /// Stops the query when the request is dropped, for example because the
 /// client has left. The server then gets a cancel request.
 struct Aborting<T>(JoinHandle<T>);
@@ -104,13 +226,7 @@ pub(crate) fn operation(
     let (pool, runtime): (Pool, Handle) = (database.pool.clone(), database.runtime.clone());
     let replicas = replica.then(|| database.replicas.clone());
     Ok(move |call: Call, _body: Bytes| {
-        let tenant = match &call.identity {
-            Some(identity) => Some(identity.tenant.as_str()),
-            None => call
-                .caller
-                .and_then(|caller| tenants.get(caller.tenant as usize))
-                .map(|name| &**name),
-        };
+        let tenant = v2_db::row::tenant_of(&call, &tenants);
         let prepared = match page.prepare(tenant, &call.args) {
             Ok(prepared) => prepared,
             Err(problem) => return Reply::Now(invalid(&[problem])),
@@ -153,13 +269,14 @@ pub(crate) fn operation(
     })
 }
 
-/// What the client sees. Like a Python handler, a refusal of the database is a
-/// 500 with the reason in the log.
-fn answer(error: &Error, inbox: &Inbox, handler: usize) -> Response {
-    if !matches!(error, Error::PoolTimeout | Error::Timeout) {
+/// What the client sees: the answer of a Python handler to the same error. A
+/// 500 has its reason in the log.
+pub(crate) fn answer(error: &Error, inbox: &Inbox, handler: usize) -> Response {
+    let response = v2_db::answer(error);
+    if response.status.is_server_error() && !matches!(error, Error::PoolTimeout | Error::Timeout) {
         inbox.push(Message::Failed(handler, error.to_string()));
     }
-    Refusal::from(error).into()
+    response
 }
 
 #[cfg(test)]

@@ -56,6 +56,9 @@ pub(crate) enum Message {
     Stopped(usize),
     /// A route that runs without Python failed: its handler and the reason.
     Failed(usize, String),
+    /// A row route without Python wrote its table: Python clears what it
+    /// keeps of it, with the `call` of the handler.
+    Changed(usize),
 }
 
 #[derive(Default)]

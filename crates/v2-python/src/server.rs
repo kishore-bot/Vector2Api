@@ -23,18 +23,19 @@ use v2_core::error::error_response;
 use v2_core::pulse::SpanKind;
 use v2_core::{
     App, Authenticator, Caller, Data, Error, Gate, Identity, MAX_PERMISSIONS, Param, QuerySchema,
-    RawRequest, Response, Route, StaticTokens, TenantLimits, Tenants, Value, valid_permission,
+    RawRequest, Response, Route, StaticTokens, TenantLimits, Tenants, Value, response_header,
+    valid_permission,
 };
 use v2_transport::{
-    GraphqlPlan, GrpcMethodSpec, GrpcPlan, Http3, Limits, Listen, Running, Seat, Sessions, Stats,
-    TcpOptions, TcpServer, Tls, Transport, WebTransport,
+    GraphqlPlan, GrpcMethodSpec, GrpcPlan, Http3, Limits, Listen, Seat, Sessions, Stats,
+    TcpOptions, TcpServer, Tls, WebTransport, serve_both,
 };
 
 use crate::database::Database;
 use crate::encode::Encoder;
 use crate::inbox::{Answer, Inbox, Job, Message, operation};
 use crate::oidc::Oidc;
-use crate::page::{self, PageSpec};
+use crate::page::{self, PageSpec, RowSpec};
 use crate::pipe::Sink;
 use crate::pulse::{Pulse, Trace};
 use crate::reply;
@@ -156,6 +157,8 @@ struct OperationSpec<'py> {
     sources: Vec<(String, usize)>,
     /// A page that the engine answers without Python.
     page: Option<PageSpec<'py>>,
+    /// One row by its key, which the engine answers without Python.
+    row: Option<RowSpec<'py>>,
     /// The handler gets an `Again` instead of its arguments.
     fresh: bool,
     /// The route reads an `Idempotency-Key`.
@@ -166,6 +169,9 @@ struct OperationSpec<'py> {
     raw: bool,
     /// The class of a `Reply`, for an operation that may return one.
     reply_type: Option<Py<PyAny>>,
+    /// Headers and body of a route that always gives the same answer, such as
+    /// `/openapi.json`. The engine answers it without Python.
+    fixed: Option<(Vec<(String, String)>, PyBackedBytes)>,
 }
 
 struct FixedAuth {
@@ -398,12 +404,48 @@ impl Server {
                 Some(shape) => compile(shape).map(|(ty, builder)| (Some(ty), Some(builder)))?,
                 None => (None, None),
             };
-            let route = match spec.page.take() {
-                None => Route::new(method, &spec.path, operation(inbox.clone(), index)),
-                Some(plan) => {
-                    let found = database.as_deref();
+            let found = database.as_deref();
+            if let Some((headers, body)) = spec.fixed.take() {
+                let headers = headers
+                    .iter()
+                    .map(|(name, value)| {
+                        response_header(name, value).map_err(|problem| {
+                            let message = format!("{}: header {name} {problem}", spec.name);
+                            PyValueError::new_err(message)
+                        })
+                    })
+                    .collect::<PyResult<_>>()?;
+                let body = bytes::Bytes::copy_from_slice(&body);
+                let route = Route::fixed(method, &spec.path, headers, body);
+                routes.push(route.essential(spec.essential));
+                // The inbox finds a handler by the number of its route, so this one keeps its place.
+                handlers.push(Handler {
+                    name: spec.name,
+                    call: spec.call,
+                    args: Vec::new(),
+                    is_async: false,
+                    streams: false,
+                    fresh: false,
+                    reply_type: None,
+                });
+                continue;
+            }
+            let route = match (spec.page.take(), spec.row.take()) {
+                (None, None) => Route::new(method, &spec.path, operation(inbox.clone(), index)),
+                (Some(plan), None) => {
                     let run = page::operation(plan, found, names.clone(), inbox.clone(), index)?;
                     Route::new(method, &spec.path, run)
+                }
+                (None, Some(plan)) => {
+                    let run =
+                        page::row_operation(plan, found, names.clone(), inbox.clone(), index)?;
+                    Route::new(method, &spec.path, run)
+                }
+                (Some(_), Some(_)) => {
+                    return Err(PyValueError::new_err(format!(
+                        "{}: a page and a row",
+                        spec.name
+                    )));
                 }
             };
             let route = route
@@ -631,6 +673,7 @@ impl Server {
                 Message::Room(id) => this.has_room(slf.py(), id),
                 Message::Stopped(cut_off) => this.stopped(slf.py(), cut_off),
                 Message::Failed(handler, reason) => this.failed(slf.py(), handler, reason),
+                Message::Changed(handler) => this.changed(slf.py(), handler),
             };
             // Finish the batch first: every message here is one request.
             result = result.and(outcome);
@@ -1131,6 +1174,16 @@ impl Server {
     }
 
     /// Something in the engine went wrong, and the client got a 500 or 503.
+    /// A row route wrote its table. Its `call` clears the cache of the
+    /// table; a failure there goes to the log, as one of a handler.
+    fn changed(&self, py: Python<'_>, handler: usize) -> PyResult<()> {
+        let handler = &self.handlers[handler];
+        match handler.call.call0(py) {
+            Ok(_) => Ok(()),
+            Err(error) => self.report(py, handler, error),
+        }
+    }
+
     fn failed(&self, py: Python<'_>, handler: usize, reason: String) -> PyResult<()> {
         let error = PyRuntimeError::new_err(reason);
         self.on_error.call1(
@@ -1287,54 +1340,6 @@ struct Upgrades {
     graphql: Option<GraphqlPlan>,
 }
 
-/// Start HTTP/3, and bind TCP on the same port when `tcp` is set. With port 0 the
-/// system picks a UDP port that may already be taken on TCP; then stop and try again.
-async fn serve_both(
-    http3: Http3,
-    app: &Arc<App>,
-    tcp: bool,
-) -> std::io::Result<(Running, Option<tokio::net::TcpListener>)> {
-    const TRIES: usize = 8;
-    let Http3 {
-        listen,
-        tls,
-        limits,
-    } = http3;
-    let any_port = match &listen {
-        Listen::On(addr) if addr.port() == 0 => Some(*addr),
-        _ => None,
-    };
-    let mut listen = Some(listen);
-    for _ in 0..TRIES {
-        let Some(next) = listen.take().or_else(|| any_port.map(Listen::On)) else {
-            break;
-        };
-        let http3 = Http3 {
-            listen: next,
-            tls: tls.clone_identity(),
-            limits: limits.clone(),
-        };
-        let mut running = http3.serve(app.clone())?;
-        if !tcp {
-            return Ok((running, None));
-        }
-        match tokio::net::TcpListener::bind(running.addr()).await {
-            Ok(listener) => return Ok((running, Some(listener))),
-            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && any_port.is_some() => {
-                // Nothing has connected yet, so stop at once.
-                running.stop();
-                running.stop();
-                let _ = running.finished().await;
-            }
-            Err(e) => return Err(e),
-        }
-    }
-    Err(std::io::Error::new(
-        std::io::ErrorKind::AddrInUse,
-        "no free port for both HTTP/3 and TCP",
-    ))
-}
-
 type NetStarted = mpsc::Sender<std::io::Result<(u16, Option<u16>, StatsReader, ActivityReader)>>;
 
 fn net_thread(
@@ -1362,7 +1367,7 @@ fn net_thread(
         let tcp = upgrades.http_tcp || upgrades.websocket_origins.is_some();
         let extras = tcp || upgrades.webtransport_port.is_some();
         let extra = extras.then(|| (http3.tls.clone_identity(), http3.limits.clone()));
-        let (mut running, listener) = match serve_both(http3, &app, tcp).await {
+        let (mut running, listener) = match serve_both(http3, app.clone(), tcp).await {
             Ok(both) => both,
             Err(e) => {
                 let _ = started.send(Err(e));

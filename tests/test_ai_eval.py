@@ -12,6 +12,7 @@ from vector2.ai import evals
 from vector2.ai.evals import Case, Output, parse_cases
 from vector2.cli.main import main
 from vector2.core.errors import Invalid
+from vector2.core.osfs import selector_loop_factory
 
 
 CASES = {"cases": [
@@ -61,19 +62,19 @@ def test_scoring_checks_expected_forbidden_and_text():
 
 def test_replay_run_reports_score_and_threshold():
     cases = parse_cases(CASES)
-    report = asyncio.run(evals.run(cases, threshold=0.75))
+    report = asyncio.run(evals.run(cases, threshold=0.75), loop_factory=selector_loop_factory())
     assert (report.total, report.passed) == (4, 3)
     assert report.score == 0.75
     assert report.threshold_ok and report.ok
-    strict = asyncio.run(evals.run(cases, threshold=0.9))
+    strict = asyncio.run(evals.run(cases, threshold=0.9), loop_factory=selector_loop_factory())
     assert not strict.threshold_ok and not strict.ok
 
 
 def test_regression_against_baseline_fails_the_run():
     cases = parse_cases(CASES)
-    report = asyncio.run(evals.run(cases, threshold=0.0, baseline=1.0, tolerance=0.1))
+    report = asyncio.run(evals.run(cases, threshold=0.0, baseline=1.0, tolerance=0.1), loop_factory=selector_loop_factory())
     assert report.regression and not report.ok
-    steady = asyncio.run(evals.run(cases, threshold=0.0, baseline=0.75, tolerance=0.0))
+    steady = asyncio.run(evals.run(cases, threshold=0.0, baseline=0.75, tolerance=0.0), loop_factory=selector_loop_factory())
     assert not steady.regression and steady.ok
 
 
@@ -85,7 +86,7 @@ def test_a_failing_target_fails_only_its_case():
             raise RuntimeError("provider went away")
         return case.recorded
 
-    report = asyncio.run(evals.run(cases, flaky, threshold=0.0))
+    report = asyncio.run(evals.run(cases, flaky, threshold=0.0), loop_factory=selector_loop_factory())
     failed = [v for v in report.verdicts if not v.passed]
     assert sorted(v.id for v in failed) == ["injected", "lookup"]  # injected fails by design
     assert next(v for v in failed if v.id == "lookup").reasons == ("target failed: RuntimeError",)
@@ -94,13 +95,13 @@ def test_a_failing_target_fails_only_its_case():
 def test_case_without_recording_fails_under_replay():
     case = Case("bare", "hello")
     with pytest.raises(Invalid):
-        asyncio.run(evals.replay_target(case))
-    report = asyncio.run(evals.run((case,), threshold=0.0))
+        asyncio.run(evals.replay_target(case), loop_factory=selector_loop_factory())
+    report = asyncio.run(evals.run((case,), threshold=0.0), loop_factory=selector_loop_factory())
     assert report.passed == 0
 
 
 def test_report_json_lists_failures():
-    report = asyncio.run(evals.run(parse_cases(CASES), threshold=0.9))
+    report = asyncio.run(evals.run(parse_cases(CASES), threshold=0.9), loop_factory=selector_loop_factory())
     data = json.loads(evals.report_json(report))
     assert data["ok"] is False and data["passed"] == 3
     assert [item["id"] for item in data["failed"]] == ["injected"]

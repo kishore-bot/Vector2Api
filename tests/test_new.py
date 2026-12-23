@@ -140,6 +140,9 @@ def test_a_new_project_works_alone(folder, capsys):
     place = run(".venv/bin/python", "-c", "import vector2; print(vector2.__file__)").stdout
     assert place.startswith(str(shop / ".venv"))
     assert "vector2api" in run(".venv/bin/pip", "list").stdout
+    # The event loop comes along, so a new project runs on uvloop too.
+    loop = run(".venv/bin/python", "-c", "from vector2.core.osfs import selector_loop_factory as f; print(f().__module__)")
+    assert (loop.stdout, loop.stderr) == ("uvloop\n", "")
     assert run(".venv/bin/pip", "uninstall", "-y", "vector2api").returncode == 0
     assert not (shop / ".venv/bin/vector").exists()
     assert run(".venv/bin/python", "-c", "import vector2").returncode == 1

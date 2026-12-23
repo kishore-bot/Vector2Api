@@ -257,7 +257,7 @@ def _main(fd: str, parent: str, target: str, host: str, cert: str, key: str) -> 
                 await server.finished()
 
         try:
-            asyncio.run(serve(), loop_factory=osfs.selector_loop_factory())
+            asyncio.run(serve(), loop_factory=osfs.selector_loop_factory(server_settings.loop))
         except Exception as error:
             # The engine says this, not the app.
             if isinstance(error, OSError) and str(error).startswith("cannot listen on"):

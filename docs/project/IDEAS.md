@@ -93,7 +93,7 @@ Source: `reference/VECTOR-IDEAS-ORIGINAL.txt` (private, kept only on the owner's
 | Rust ORM with Python declarations, SeaORM, Diesel, SQLx (L2443 to L2566) | [08](08-orm.md). Crate chosen in P17 |
 | Model, Query, Migration, Relation, Pool, Transaction, Schema, Cache, Replication (L2464) | P18, P17, P20 to P22 |
 | Django-like `objects.filter` API (L2505) | Dropped by the owner ("sucks") |
-| Query DSL, SQL API, Repository API (L2595 to L2680) | DSL and `db.sql` P18. Repository API: Dropped |
+| Query DSL, SQL API, Repository API (L2595 to L2680) | DSL and `db.sql` P18. Repository API: dropped at first, later built as the generic `Repo[T]` (P59) |
 | Typed uppercase `SELECT(...)` DSL (L2622) | Dropped |
 | Automatic transactions, savepoints, isolation, deadlock retry, timeout, read-only (L2682) | P20 (read-only flag included) |
 | Auto SQL safety, identifier check, policies (L2730, L3076 to L3280) | P17, P18, P26 |

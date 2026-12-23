@@ -11,6 +11,7 @@ from protocol_fixtures import ALICE, READER, build_policy
 from vector2 import App
 from vector2.protocols.a2a import A2AServer
 from vector2.protocols.serve import a2a_card_unit, a2a_unit, agui_unit, jsonrpc_unit, utcp_unit
+from vector2.core.osfs import selector_loop_factory
 
 ALICE_TOKEN = "alice-token"
 READER_TOKEN = "reader-token"
@@ -44,7 +45,7 @@ def serve(app, tls, main):
         async with asyncio.timeout(60), app.serve(**tls.files) as server:
             await main(server)
 
-    asyncio.run(run())
+    asyncio.run(run(), loop_factory=selector_loop_factory())
 
 
 def rpc(method, params=None, request_id=1):

@@ -9,7 +9,7 @@ has none of them keeps its operations as they are:
 - versions (`@versioned` units): `Deprecation` and `Sunset` headers, and a 410 once a version is retired.
 
 A wrapped operation takes the request parts first, which the engine passes
-(see `Operation.request`). A native page cannot carry headers, and a stream
+(see `Operation.request`). A native page or row route cannot carry headers, and a stream
 has already sent its headers, so CORS, sessions or versions on either one is a
 startup error. Compression on those is skipped.
 """
@@ -120,9 +120,9 @@ def wire(operations: list[Operation], web: Any, *, classes: dict[str, type], sec
     for op in operations:
         info = versions.get(op.name.rsplit(".", 1)[0])
         needs_headers = cors is not None or sessions is not None or info is not None or _paid(op)
-        if op.page is not None or op.streams:
+        if op.native or op.streams:
             if needs_headers:
-                kind = "a native page" if op.page is not None else "a stream"
+                kind = "a native route" if op.native else "a stream"
                 raise StartupError(
                     f"{op.name} is {kind}, which cannot carry the headers of [cors], [session] or a version. "
                     "Use a @query or @command route, or take the setting out of vector.toml."

@@ -20,6 +20,7 @@ from vector2.core.errors import NotFound, StartupError
 from vector2.events.mail import InboundMail
 from vector2.web.routes import _bearer_ok, extra_routes
 from vector2.web.settings import MetricsSettings, WebSettings
+from vector2.core.osfs import selector_loop_factory
 
 TOKEN = "m" * 40
 GATEWAY = b"gateway-secret-of-at-least-32-bytes!!"
@@ -72,7 +73,7 @@ def serve(app, tls, main):
         async with asyncio.timeout(60), app.serve(**tls.files) as server:
             await main(server)
 
-    asyncio.run(run())
+    asyncio.run(run(), loop_factory=selector_loop_factory())
 
 
 def sign(body: bytes, *, stamp: int, secret: bytes = GATEWAY) -> list[str]:

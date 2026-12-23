@@ -16,6 +16,7 @@ import pytest
 
 from vector2.ai import sandbox
 from vector2.core.errors import Invalid, Unavailable
+from vector2.core.osfs import selector_loop_factory
 
 
 POSIX = os.name == "posix"
@@ -23,7 +24,9 @@ POSIX = os.name == "posix"
 
 def run(code, **options):
     options.setdefault("allow_weak", True)
-    return asyncio.run(sandbox.run_python(code, **options))
+    # Windows: the default (proactor) loop, the one that starts subprocesses.
+    factory = None if sys.platform == "win32" else selector_loop_factory()
+    return asyncio.run(sandbox.run_python(code, **options), loop_factory=factory)
 
 
 def test_snippet_output_and_exit_code():
@@ -48,7 +51,7 @@ def test_bad_input_is_refused_before_running():
 def test_windows_fails_closed_without_allow_weak(monkeypatch):
     monkeypatch.setattr(sandbox, "_POSIX", False)
     with pytest.raises(Unavailable):
-        asyncio.run(sandbox.run_python("print(1)"))
+        asyncio.run(sandbox.run_python("print(1)"), loop_factory=selector_loop_factory())
 
 
 def test_timeout_kills_a_busy_loop():
@@ -96,7 +99,7 @@ def test_interpreter_is_isolated_mode():
 def strict(code, **options):
     """Run without allow_weak: isolated, or refused."""
     try:
-        return asyncio.run(sandbox.run_python(code, **options))
+        return asyncio.run(sandbox.run_python(code, **options), loop_factory=selector_loop_factory())
     except Unavailable:
         pytest.skip("this host does not allow the sandbox namespaces")
 
@@ -104,7 +107,7 @@ def strict(code, **options):
 def test_without_isolation_a_run_is_refused_unless_weak_is_allowed(monkeypatch):
     monkeypatch.setattr(sandbox, "_ISOLATION", False)
     with pytest.raises(Unavailable, match="isolat"):
-        asyncio.run(sandbox.run_python("print(1)"))
+        asyncio.run(sandbox.run_python("print(1)"), loop_factory=selector_loop_factory())
     weak = run("print(1)")
     assert weak.ok and not weak.isolated and "no network isolation" in weak.limits
 

@@ -15,6 +15,7 @@ import pytest
 from vector2 import App, Caller, Invalid, MaxLen, MinLen, Range, StartupError, command, query, stream, unit
 from vector2.core.graph import Graph
 from vector2.core.plan import compile_units
+from vector2.core.osfs import selector_loop_factory
 
 
 class Color(StrEnum):
@@ -150,7 +151,7 @@ def talk(app, tls, *requests):
         async with asyncio.timeout(60), app.serve(**tls.files) as server:
             return [await send(server, *request) for request in requests]
 
-    return asyncio.run(main())
+    return asyncio.run(main(), loop_factory=selector_loop_factory())
 
 
 def fields(reply):

@@ -1,14 +1,18 @@
-"""The routes that the web settings add: `/metrics` and the inbound mail webhook.
+"""The routes that the settings add: `/metrics`, the inbound mail webhook and `/openapi.json`.
 
-Each route is added only when its section is on in vector.toml. With both off,
-`extra_routes` returns nothing and the served operations are not changed.
+`extra_routes` adds `/metrics` and the mail route only when their sections are on in
+vector.toml. With both off it returns nothing. `/openapi.json` is added by `App._routes()`
+when the app is served, because its document is made then.
 
 - `[metrics]` with `enabled = true`: GET `path`, Prometheus text. It needs a bearer `token`.
 - `[mail]` with `inbound_secret`: POST `inbound_path`. It takes the raw body, checks the
   gateway signature with `receive`, and publishes `InboundMail` through the unit that
   declares it in `publishes`.
+- `[server]` with `openapi` on (the default in dev): GET `/openapi.json`, the document of
+  `vector export openapi`. The engine answers it from memory, without Python.
 """
 
+import dataclasses
 import hmac
 import re
 from collections.abc import Callable, Iterable, Mapping
@@ -88,6 +92,33 @@ def inbound_route(settings: MailSettings, events: Any, publisher: type) -> Opera
         return Reply.json({"id": event_id}, status=202)
 
     return raw_route("POST", path, call, is_async=True)
+
+
+OPENAPI_PATH = "/openapi.json"
+# The document is data. A browser must not run or frame it.
+_OPENAPI_HEADERS = (
+    ("content-type", "application/json"),
+    ("x-content-type-options", "nosniff"),
+    ("content-security-policy", "default-src 'none'; frame-ancestors 'none'"),
+    ("cache-control", "no-cache"),
+)
+
+
+def openapi_route(document: bytes) -> Operation:
+    """GET `/openapi.json`: always `document`, public. The engine answers it, so it also
+    runs in `vector2-server`."""
+    operation = raw_route("GET", OPENAPI_PATH, None, is_async=False)
+    return dataclasses.replace(operation, name="openapi", sources=[], request=False,
+                               fixed=(_OPENAPI_HEADERS, document))
+
+
+def openapi_clash(served: Iterable[Operation]) -> None:
+    """Refuses an app route that `/openapi.json` would hide."""
+    if any(op.method == "GET" and op.path == OPENAPI_PATH for op in served):
+        raise StartupError(
+            f"GET {OPENAPI_PATH} is an app route and the API document is on. "
+            "Give the route another path, or set [server] openapi = false in vector.toml"
+        )
 
 
 def _shape(path: str) -> str:

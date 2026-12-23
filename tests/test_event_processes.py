@@ -13,6 +13,7 @@ from vector2.testing import TestApp
 from test_events import Accounting, Delivery, Placed, Receipt, application, effects, record, seed
 from test_job_processes import completed, terminate
 import pytest
+from vector2.core.osfs import selector_loop_factory
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="uses POSIX signals and worker processes")
 
@@ -121,4 +122,4 @@ async def test_two_workers_commit_3000_distinct_listener_effects(database, tmp_p
 
 
 if __name__ == "__main__":
-    asyncio.run(worker())
+    asyncio.run(worker(), loop_factory=selector_loop_factory())

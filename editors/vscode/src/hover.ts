@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import { operationAt } from "./core/locate";
+import { runsIn } from "./core/native";
 import { OperationInfo } from "./core/types";
 import { ProjectState } from "./state";
 
@@ -14,6 +15,7 @@ export function explainMarkdown(operation: OperationInfo): vscode.MarkdownString
     `- Middleware: ${operation.middleware.join(", ") || "none"}`,
     `- Cache: ${operation.cache ? `TTL ${operation.cache.ttl_seconds}s, tags ${operation.cache.tags.join(", ") || "none"}` : "none"}`,
     `- MCP: ${operation.mcp ? "on" : "off"}`,
+    `- Runs in: ${runsIn(operation).reason}`,
   ];
   const rules = Object.entries(operation.rules);
   if (rules.length > 0) {

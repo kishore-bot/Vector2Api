@@ -21,6 +21,7 @@ from vector2.mail.message import build, decode_payload, encode_payload
 from vector2.mail.settings import MailSettings, check
 from vector2.mail.smtp import classify, submit, tls_context
 from vector2.mail.send import JOB_NAME
+from vector2.core.osfs import selector_loop_factory
 
 
 class FakeSmtp:
@@ -233,7 +234,7 @@ def test_mailer_queues_the_payload_under_the_outbox_job():
         queued.append((payload, after))
         return "job-1"
 
-    job_id = asyncio.run(Mailer(settings(), enqueue).send(message(), after="5m"))
+    job_id = asyncio.run(Mailer(settings(), enqueue).send(message(), after="5m"), loop_factory=selector_loop_factory())
     assert job_id == "job-1"
     payload, after = queued[0]
     assert after == "5m"

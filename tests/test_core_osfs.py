@@ -50,21 +50,89 @@ def test_sigkill_has_a_value_on_every_platform():
     assert isinstance(osfs.SIGKILL, int)
 
 
-def test_selector_loop_factory_matches_the_platform():
-    factory = osfs.selector_loop_factory()
-    if osfs.WINDOWS:
-        assert factory is asyncio.SelectorEventLoop
-    else:
-        assert factory is None
+@pytest.fixture
+def loop_choice(monkeypatch):
+    """No VECTOR_LOOP from the environment, and no fallback said yet."""
+    monkeypatch.delenv(osfs.LOOP_VARIABLE, raising=False)
+    monkeypatch.setattr(osfs, "_told", False)
+    return monkeypatch
 
 
 async def _loop_type():
     return type(asyncio.get_running_loop())
 
 
-def test_asyncio_run_with_the_factory_gives_a_selector_loop():
-    loop_type = asyncio.run(_loop_type(), loop_factory=osfs.selector_loop_factory())
+@pytest.mark.skipif(not osfs.UVLOOP_PLATFORM, reason="uvloop runs on Linux and macOS")
+def test_uvloop_is_the_default_on_linux_and_macos(loop_choice, capsys):
+    import uvloop
+
+    assert osfs.selector_loop_factory() is uvloop.new_event_loop
+    assert osfs.selector_loop_factory("uvloop") is uvloop.new_event_loop
+    assert asyncio.run(_loop_type(), loop_factory=osfs.selector_loop_factory()) is uvloop.Loop
+    assert capsys.readouterr().err == ""
+
+
+def test_asyncio_gives_the_platform_loop(loop_choice, capsys):
+    factory = osfs.selector_loop_factory("asyncio")
+    assert factory is (asyncio.SelectorEventLoop if osfs.WINDOWS else None)
+    loop_type = asyncio.run(_loop_type(), loop_factory=factory)
     assert issubclass(loop_type, asyncio.SelectorEventLoop)
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.skipif(not osfs.UVLOOP_PLATFORM, reason="uvloop runs on Linux and macOS")
+def test_the_environment_wins_over_the_setting(loop_choice):
+    import uvloop
+
+    loop_choice.setenv(osfs.LOOP_VARIABLE, "asyncio")
+    assert osfs.selector_loop_factory("uvloop") is None
+    loop_choice.setenv(osfs.LOOP_VARIABLE, "uvloop")
+    assert osfs.selector_loop_factory("asyncio") is uvloop.new_event_loop
+
+
+@pytest.mark.parametrize("given", ["environment", "setting"])
+def test_an_unknown_loop_is_refused(loop_choice, given):
+    if given == "environment":
+        loop_choice.setenv(osfs.LOOP_VARIABLE, "trio")
+    with pytest.raises(StartupError, match="uvloop or asyncio, not 'trio'"):
+        osfs.selector_loop_factory("uvloop" if given == "environment" else "trio")
+
+
+def test_the_setting_is_checked_in_vector_toml():
+    from vector2.config.settings import Config
+
+    assert Config({}).server.loop == "uvloop"
+    assert Config({"server": {"loop": "asyncio"}}).server.loop == "asyncio"
+    with pytest.raises(StartupError, match="loop: must be one of"):
+        Config({"server": {"loop": "trio"}})
+
+
+def test_windows_keeps_its_selector_loop_without_a_word(loop_choice, capsys):
+    loop_choice.setattr(osfs, "WINDOWS", True)
+    assert osfs.selector_loop_factory() is asyncio.SelectorEventLoop
+    assert osfs.selector_loop_factory("asyncio") is asyncio.SelectorEventLoop
+    assert capsys.readouterr().err == ""
+
+
+def test_another_system_falls_back_to_asyncio_once(loop_choice, capsys):
+    loop_choice.setattr(osfs, "WINDOWS", False)
+    loop_choice.setattr(osfs, "UVLOOP_PLATFORM", False)
+    assert osfs.selector_loop_factory() is None
+    assert osfs.selector_loop_factory() is None
+    err = capsys.readouterr().err
+    assert err.count("\n") == 1 and "uvloop does not run on" in err and "using the asyncio event loop" in err
+
+
+def test_a_missing_uvloop_falls_back_to_asyncio_once(loop_choice, capsys):
+    loop_choice.setattr(osfs, "WINDOWS", False)
+    loop_choice.setattr(osfs, "UVLOOP_PLATFORM", True)
+    loop_choice.setitem(sys.modules, "uvloop", None)  # import uvloop raises ImportError
+    assert osfs.selector_loop_factory() is None
+    assert osfs.selector_loop_factory("uvloop") is None
+    err = capsys.readouterr().err
+    assert err.count("\n") == 1 and err.startswith("vector2: uvloop cannot be imported")
+    assert osfs.selector_loop_factory("asyncio") is None
+    assert capsys.readouterr().err == ""
 
 
 def test_check_selector_loop_accepts_a_selector_loop():

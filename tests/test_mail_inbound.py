@@ -17,6 +17,7 @@ from vector2.events.mail import InboundMail
 from vector2.mail import MailSettings, MailTooLarge
 from vector2.mail.inbound import SIGNATURE_HEADER, TIMESTAMP_HEADER, default_verifier, hmac_verifier, parse, receive
 from vector2.config.secret import Secret
+from vector2.core.osfs import selector_loop_factory
 
 SECRET = b"gateway-secret-of-at-least-32-bytes!!"
 BODY = (
@@ -83,22 +84,22 @@ def test_header_names_are_case_insensitive():
 def test_receive_refuses_a_forged_signature_before_publishing():
     headers = sign(BODY, stamp=int(time.time()), secret=b"y" * 40)
     with pytest.raises(Forbidden):
-        asyncio.run(receive(BODY, headers, settings=settings()))
+        asyncio.run(receive(BODY, headers, settings=settings()), loop_factory=selector_loop_factory())
 
 
 def test_receive_refuses_missing_signature_when_inbound_is_off():
     with pytest.raises(Unavailable):
-        asyncio.run(receive(BODY, {}, settings=settings(inbound_secret=None)))
+        asyncio.run(receive(BODY, {}, settings=settings(inbound_secret=None)), loop_factory=selector_loop_factory())
 
 
 def test_receive_uses_a_custom_gateway_verifier():
     with pytest.raises(Forbidden):
-        asyncio.run(receive(BODY, {}, settings=settings(), verify=lambda headers, body: False))
+        asyncio.run(receive(BODY, {}, settings=settings(), verify=lambda headers, body: False), loop_factory=selector_loop_factory())
 
 
 def test_receive_refuses_bodies_over_the_limit_first():
     with pytest.raises(MailTooLarge):
-        asyncio.run(receive(b"x" * 2000, {}, settings=settings(inbound_max_bytes=1024)))
+        asyncio.run(receive(b"x" * 2000, {}, settings=settings(inbound_max_bytes=1024)), loop_factory=selector_loop_factory())
 
 
 def test_default_verifier_uses_the_configured_secret_and_window():
