@@ -145,16 +145,16 @@ jobs:
         run: |
           base=""
           ids=$(gh run list --repo "$REPO" --workflow perf.yml --branch dev --status success --limit 10 \
-                  --json databaseId --jq '.[].databaseId' 2>/dev/null) || ids=""
+                  --json databaseId --jq '.[].databaseId') || ids=""
           for id in $ids; do
             if [ "$id" != "$RUN_ID" ]; then base=$id; break; fi
           done
           if [ -n "$base" ] && gh run download "$base" --repo "$REPO" --name perf-results \
-               --dir "$RUNNER_TEMP/baseline" 2>/dev/null; then
+               --dir "$RUNNER_TEMP/baseline"; then
             python scripts/perf/bench.py compare "$RUNNER_TEMP/baseline/perf.json" perf-results/perf.json \
               --markdown perf-results/compare.md
           else
-            printf '### Compared with the last successful dev run\n\nNo baseline: no earlier successful dev run, or its artifact expired. Nothing is compared.\n' \
+            printf '### Compared with the last successful dev run\n\nNo baseline: no earlier successful dev run, its artifact expired, or the lookup failed (see the step log). Nothing is compared.\n' \
               > perf-results/compare.md
           fi
           cat perf-results/compare.md >> "$GITHUB_STEP_SUMMARY"

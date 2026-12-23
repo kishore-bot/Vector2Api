@@ -39,7 +39,7 @@ The benchmarks are in `tests/`:
 | `bench_sqlguard.py`, `bench_method_cache.py` | Database guard and method cache |
 | `bench_auth.py`, `bench_tenants.py`, `bench_batch.py` | Auth, tenants, batch |
 
-Profile a local worker with `vector profile cpu|memory|concurrency|io app.py`.
+Profile a local worker with `vector profile cpu|memory|concurrency|io app.py`. See the Pulse traces with `vector dashboard` and `vector pulse`.
 
 ## 🔁 The trend check (`perf.yml`)
 
@@ -80,7 +80,7 @@ python3 scripts/perf/bench.py run --vector-python ~/perf-vector/bin/python \
   --oha ~/.cargo/bin/oha --pg-bin /usr/bin --duration 2 --clients 1
 ```
 
-Without `--db-port`, the script starts a throwaway PostgreSQL with trust auth from `--pg-bin` (as `nobody` in a user namespace when you are root). With `--db-port`, it uses yours: it must accept the user without a password, and the script drops and fills the table `items`. `bench.py compare OLD.json NEW.json` prints the same regression check. See the Pulse traces with `vector dashboard` and `vector pulse`.
+Without `--db-port`, the script starts a throwaway PostgreSQL with trust auth from `--pg-bin` (as `nobody` in a user namespace when you are root). With `--db-port`, it uses yours: it must accept the user without a password, and the script drops and fills the table `items`. `bench.py compare OLD.json NEW.json` runs the same regression check: it writes the table to `perf-compare.md` (or `--markdown FILE`) and prints a warning line for each cell that crossed 15%.
 
 ## ⚙️ Settings that matter
 
