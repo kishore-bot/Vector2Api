@@ -10,7 +10,15 @@ name = "vector2-server"
 # Always the version of vector2api (tests/test_run_host.py checks it).
 version = "0.2.0"
 description = "Vector2API: the Rust server for apps that need no Python (vector build --native)"
+readme = "README.md"
+license = "Apache-2.0"
 requires-python = "==3.15.*"
+
+[project.urls]
+Homepage = "https://github.com/kishore-bot/Vector2Api"
+Documentation = "https://github.com/kishore-bot/Vector2Api/blob/dev/docs/dev/README.md"
+Changelog = "https://github.com/kishore-bot/Vector2Api/blob/dev/CHANGELOG.md"
+Issues = "https://github.com/kishore-bot/Vector2Api/issues"
 
 [tool.maturin]
 bindings = "bin"

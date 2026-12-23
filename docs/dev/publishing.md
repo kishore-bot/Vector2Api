@@ -23,7 +23,7 @@ Both names were free on PyPI when this page was written (`https://pypi.org/pypi/
 | `build-wheels.yml` | called by the two below, or by hand | Builds the sdists and wheels. Uploads nothing |
 | `publish.yml` | by hand only | Builds, then uploads to `testpypi` or `pypi`, each after environment approval |
 | `release-assets.yml` | a published GitHub release, or by hand with a tag | Builds the same files and attaches them to that release. Uploads nothing to an index |
-| `wheels.yml` | push to `new-feat`, pull requests, `release-prod` | Tests and signs the Windows wheel. Publishes nothing |
+| `wheels.yml` | push to a work branch (not `dev` or `prod`), pull requests, `release-prod` | Tests and signs the Windows wheel. Publishes nothing |
 
 Shipped builds use the `dist` profile in `Cargo.toml` (fat LTO, one codegen unit, stripped). `pgo` (default on) adds profile-guided optimization to the Linux x86_64 `vector2api` wheel. BOLT is not used: it needs an `llvm-bolt` that matches the Rust compiler's LLVM, and the link must keep relocations. Neither is set up in the manylinux build.
 

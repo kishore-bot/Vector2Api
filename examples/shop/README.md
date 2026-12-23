@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../../docs/assets/logo-dark.png">
+    <img src="../../docs/assets/logo.png" alt="Vector2API" width="420">
+  </picture>
+</p>
+
 # Shop example
 
 A small order service. Two tenants, `acme` and `globex`, share one server and one PostgreSQL database. Each tenant sees only its own orders.

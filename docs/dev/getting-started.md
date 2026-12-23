@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/logo-dark.png">
+    <img src="../assets/logo.png" alt="Vector2API" width="420">
+  </picture>
+</p>
+
 # 🚀 Getting started
 
 This page gets you from nothing to a running backend in about one minute. Then you add your first route.
