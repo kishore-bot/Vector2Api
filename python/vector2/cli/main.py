@@ -65,6 +65,8 @@ def main(argv: list[str] | None = None) -> int:
     pulse = subparsers.add_parser("pulse", help="Read recent local execution records as JSON")
     pulse.add_argument("--limit", type=int, choices=range(1, 1001), metavar="COUNT", default=100)
     pulse.add_argument("--route", metavar="PATH", help="only the records of one route, for example /orders/{id}")
+    pulse.add_argument("--follow", action="store_true",
+                       help="print one JSON line a second: live worker samples and the new records")
     agent = subparsers.add_parser("agent", help="Connect a local coding client to Vector")
     agent_commands = agent.add_subparsers(dest="action", required=True)
     setup = agent_commands.add_parser("setup", allow_abbrev=False, help="Configure project MCP, instructions and hooks")
@@ -550,6 +552,11 @@ def _pulse(args: argparse.Namespace) -> int:
     import json
     from vector2.runtime.pulse_store import PulseStoreBusy, read_records
 
+    if args.follow:
+        if args.route is not None:
+            raise CliError("Use --route without --follow.")
+        from vector2.cli.pulse_follow import follow
+        return follow(Path.cwd())
     try:
         records = read_records(Path.cwd(), limit=args.limit)
         if args.route is not None:
