@@ -377,6 +377,23 @@ mod tests {
     }
 
     #[test]
+    fn a_501_comes_after_the_permission_and_says_no_more() {
+        let post = Method::POST;
+        let audit = manifest(&PYTHON.replace("orders.write", "orders.audit"));
+        let refusing = app(&audit, &bearers(&audit), None).unwrap();
+        assert_eq!(status(&refusing, &post, "/orders/7", "", None).0, 401);
+        let (code, body) = status(&refusing, &post, "/orders/7", "", Some("blue"));
+        assert_eq!(code, 403);
+        assert!(!String::from_utf8_lossy(&body).contains("Orders.create"));
+        // With the permission: 501, without the reason from the manifest.
+        let write = manifest(PYTHON);
+        let serving = app(&write, &bearers(&write), None).unwrap();
+        let (code, body) = status(&serving, &post, "/orders/7", "", Some("blue"));
+        assert_eq!(code, 501);
+        assert!(!String::from_utf8_lossy(&body).contains("a @command runs"));
+    }
+
+    #[test]
     fn a_query_route_is_served_with_query_and_needs_python() {
         let spec = r#"{"name":"Orders.search","method":"QUERY","path":"/orders","public":true,
             "allow":null,"essential":false,"gate":null,"page":null,"row":null,
