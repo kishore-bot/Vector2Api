@@ -1,6 +1,11 @@
 """Exercise the fixed benchmark design and verdicts without a live server."""
 
 import errno
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
 import unittest
 from collections import Counter
 from unittest.mock import Mock, patch
@@ -122,3 +127,29 @@ class PerfRunnerTests(unittest.TestCase):
             pidfile.read_text.return_value = "121\n"
             with self.assertRaisesRegex(RuntimeError, "within the benchmark cgroup"):
                 load_server_pid(pidfile, 101, "/test")
+
+    @unittest.skipUnless(sys.platform == "linux", "PGO wheel builds run on Linux")
+    def test_pgo_build_keeps_profile_paths_and_modes_separate(self):
+        script = Path(__file__).with_name("perf_af_pgo.sh")
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            maturin = root / "maturin"
+            maturin.write_text('#!/bin/sh\nprintf "%s\\n" "$CARGO_ENCODED_RUSTFLAGS" "$@"\n')
+            maturin.chmod(0o700)
+            env = {**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}"}
+            wheels = root / "wheel output"
+            for mode, path in (("generate", root / "raw profiles"), ("use", root / "merged profile.profdata")):
+                with self.subTest(mode=mode):
+                    command = ["bash", script, mode, root, sys.executable, path, wheels]
+                    if mode == "use":
+                        missing = subprocess.run(command, env=env, text=True, capture_output=True)
+                        self.assertEqual(missing.returncode, 2)
+                        path.write_bytes(b"merged fixture")
+                    result = subprocess.run(command, env=env, text=True, capture_output=True, check=True)
+                    flags, *args = result.stdout.split("\n")
+                    expected = [f"-Cprofile-{mode}={path}"]
+                    if mode == "use":
+                        expected.append("-Cllvm-args=-pgo-warn-missing-function")
+                    self.assertEqual(flags.split("\x1f"), expected)
+                    self.assertEqual(args[:-1], ["build", "--release", "--locked", "--offline", "--interpreter",
+                                                sys.executable, "--out", str(wheels)])

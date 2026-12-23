@@ -376,13 +376,24 @@ fn head_bytes(limits: &Limits) -> usize {
         .saturating_add(4096)
 }
 
+#[cold]
+#[inline(never)]
+fn sample_request() {
+    profile::checkpoint(Checkpoint::Http3);
+    // Keep this frame on the stack during capture, even if request is inlined.
+    // The sampler can change the flag, so read it afterwards to prevent a tail call.
+    std::hint::black_box(profile::is_sampling());
+}
+
 async fn request(
     resolver: RequestResolver<Connection, Bytes>,
     gone: Option<ClientGone>,
     head_budget: Option<HeadBudget>,
     shared: Arc<Shared>,
 ) {
-    profile::checkpoint(Checkpoint::Http3);
+    if profile::is_sampling() {
+        sample_request();
+    }
     let limits = &shared.limits;
     let deadline = Instant::now() + limits.request_deadline;
     let mut record = shared.pulse.as_ref().map(Pulse::start);

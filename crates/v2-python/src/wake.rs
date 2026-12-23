@@ -17,6 +17,13 @@ mod imp {
 
     pub(crate) struct Wake(OwnedFd);
 
+    #[cfg(test)]
+    impl std::os::fd::AsFd for Wake {
+        fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+            self.0.as_fd()
+        }
+    }
+
     impl Wake {
         pub(crate) fn new() -> std::io::Result<Self> {
             Ok(Self(
