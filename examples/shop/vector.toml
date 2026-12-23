@@ -1,0 +1,10 @@
+[app]
+name = "shop"
+
+[server]
+port = 8443
+
+[database]
+name = "shop"
+kind = "postgres"
+user = "app"

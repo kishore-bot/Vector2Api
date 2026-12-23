@@ -1,0 +1,4 @@
+.vector/
+secrets.toml
+__pycache__/
+*.pem
