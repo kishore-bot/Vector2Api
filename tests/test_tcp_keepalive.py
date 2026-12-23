@@ -37,6 +37,7 @@ class RawHttp11:
 
     def __init__(self, tls, port):
         context = ssl.create_default_context(cafile=tls.cert)
+        context.set_alpn_protocols(["http/1.1"])
         raw = socket.create_connection(("127.0.0.1", port), timeout=10)
         self.sock = context.wrap_socket(raw, server_hostname="localhost")
         assert self.sock.selected_alpn_protocol() == "http/1.1"
