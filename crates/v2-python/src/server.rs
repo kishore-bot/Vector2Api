@@ -26,8 +26,8 @@ use v2_core::{
     RawRequest, Response, Route, StaticTokens, TenantLimits, Tenants, Value, valid_permission,
 };
 use v2_transport::{
-    GraphqlPlan, GrpcMethodSpec, GrpcPlan, Http3, Limits, Listen, Running, Seat, Sessions, Stats,
-    TcpOptions, TcpServer, Tls, Transport, WebTransport,
+    GraphqlPlan, GrpcMethodSpec, GrpcPlan, Http3, Limits, Listen, Seat, Sessions, Stats,
+    TcpOptions, TcpServer, Tls, WebTransport, serve_both,
 };
 
 use crate::database::Database;
@@ -1287,54 +1287,6 @@ struct Upgrades {
     graphql: Option<GraphqlPlan>,
 }
 
-/// Start HTTP/3, and bind TCP on the same port when `tcp` is set. With port 0 the
-/// system picks a UDP port that may already be taken on TCP; then stop and try again.
-async fn serve_both(
-    http3: Http3,
-    app: &Arc<App>,
-    tcp: bool,
-) -> std::io::Result<(Running, Option<tokio::net::TcpListener>)> {
-    const TRIES: usize = 8;
-    let Http3 {
-        listen,
-        tls,
-        limits,
-    } = http3;
-    let any_port = match &listen {
-        Listen::On(addr) if addr.port() == 0 => Some(*addr),
-        _ => None,
-    };
-    let mut listen = Some(listen);
-    for _ in 0..TRIES {
-        let Some(next) = listen.take().or_else(|| any_port.map(Listen::On)) else {
-            break;
-        };
-        let http3 = Http3 {
-            listen: next,
-            tls: tls.clone_identity(),
-            limits: limits.clone(),
-        };
-        let mut running = http3.serve(app.clone())?;
-        if !tcp {
-            return Ok((running, None));
-        }
-        match tokio::net::TcpListener::bind(running.addr()).await {
-            Ok(listener) => return Ok((running, Some(listener))),
-            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && any_port.is_some() => {
-                // Nothing has connected yet, so stop at once.
-                running.stop();
-                running.stop();
-                let _ = running.finished().await;
-            }
-            Err(e) => return Err(e),
-        }
-    }
-    Err(std::io::Error::new(
-        std::io::ErrorKind::AddrInUse,
-        "no free port for both HTTP/3 and TCP",
-    ))
-}
-
 type NetStarted = mpsc::Sender<std::io::Result<(u16, Option<u16>, StatsReader, ActivityReader)>>;
 
 fn net_thread(
@@ -1362,7 +1314,7 @@ fn net_thread(
         let tcp = upgrades.http_tcp || upgrades.websocket_origins.is_some();
         let extras = tcp || upgrades.webtransport_port.is_some();
         let extra = extras.then(|| (http3.tls.clone_identity(), http3.limits.clone()));
-        let (mut running, listener) = match serve_both(http3, &app, tcp).await {
+        let (mut running, listener) = match serve_both(http3, app.clone(), tcp).await {
             Ok(both) => both,
             Err(e) => {
                 let _ = started.send(Err(e));
