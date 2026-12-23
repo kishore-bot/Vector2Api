@@ -24,6 +24,7 @@ use v2_core::Service;
 
 use crate::http3::{bind, quic_settings};
 use crate::session::{SessionRoute, Sessions, frame};
+use crate::websocket::origin_allowed;
 use crate::{Limits, Tls};
 
 const SESSION_TIME: Duration = Duration::from_secs(3600);
@@ -43,13 +44,15 @@ pub struct WebTransport {
 }
 
 impl WebTransport {
-    /// Binds a WebTransport listener inside the current Tokio runtime.
+    /// Binds a WebTransport listener inside the current Tokio runtime. A
+    /// browser's Origin must be one of `origins`, as for WebSocket.
     pub fn serve(
         addr: SocketAddr,
         tls: Tls,
         limits: Limits,
         service: Arc<dyn Service>,
         sessions: Arc<Sessions>,
+        origins: Vec<String>,
     ) -> io::Result<Self> {
         let endpoint_config = EndpointConfig::new(Arc::new(tls.reset_key()));
         let mut config = quinn::ServerConfig::with_crypto(tls.into_quic()?);
@@ -65,7 +68,13 @@ impl WebTransport {
             Arc::new(TokioRuntime),
         )?;
         let addr = endpoint.local_addr()?;
-        let task = tokio::spawn(serve(endpoint.clone(), Arc::new(limits), service, sessions));
+        let task = tokio::spawn(serve(
+            endpoint.clone(),
+            Arc::new(limits),
+            service,
+            sessions,
+            origins.into(),
+        ));
         Ok(Self {
             endpoint,
             addr,
@@ -92,6 +101,7 @@ async fn serve(
     limits: Arc<Limits>,
     service: Arc<dyn Service>,
     sessions: Arc<Sessions>,
+    origins: Arc<[String]>,
 ) {
     let mut tasks = JoinSet::new();
     loop {
@@ -106,7 +116,7 @@ async fn serve(
                     let _ = incoming.retry();
                 } else {
                     tasks.spawn(serve_connection(
-                        incoming, limits.clone(), service.clone(), sessions.clone(),
+                        incoming, limits.clone(), service.clone(), sessions.clone(), origins.clone(),
                     ));
                 }
             }
@@ -119,6 +129,7 @@ async fn serve_connection(
     limits: Arc<Limits>,
     service: Arc<dyn Service>,
     sessions: Arc<Sessions>,
+    origins: Arc<[String]>,
 ) {
     let handshake = async {
         let quic = incoming.await.ok()?;
@@ -142,6 +153,12 @@ async fn serve_connection(
             return None;
         }
         let (parts, _) = request.into_parts();
+        // Browsers send no credentials on WebTransport, but any page could
+        // read a public answer. The Origin check stops that, as for WebSocket.
+        if !origin_allowed(&parts.headers, &origins) {
+            reject(&quic, connect, v2_core::Error::Forbidden.into()).await;
+            return None;
+        }
         let route = match SessionRoute::admit(service, &sessions, parts.uri, parts.headers) {
             Ok(route) => Arc::new(route),
             Err(error) => {

@@ -77,6 +77,7 @@ async fn independent_client_round_trip_and_disconnect() {
         Limits::default(),
         Arc::new(app),
         Arc::default(),
+        vec!["https://client.example".to_owned()],
     )
     .unwrap();
     let port = server.addr().port().to_string();
