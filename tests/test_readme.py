@@ -78,9 +78,9 @@ async def test_the_example_runs(example, database, tls) -> None:
         assert (await create("green", product="pen", quantity=1))[0] == 403
 
         mine = await tls.get(port, "/orders/recent", token="blue")
-        assert mine.status == 200 and [row["id"] for row in mine.json] == [made["id"]]
+        assert mine.status == 200 and [row["id"] for row in mine.json["rows"]] == [made["id"]]
         # Another tenant sees none of it, on the native list and in Python.
-        assert (await tls.get(port, "/orders/recent", token="green")).json == []
+        assert (await tls.get(port, "/orders/recent", token="green")).json["rows"] == []
         assert (await tls.get(port, f"/orders/{made['id']}/summary", token="green")).status == 404
         assert (await tls.get(port, "/orders/recent")).status == 401
 
