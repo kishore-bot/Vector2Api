@@ -13,7 +13,7 @@ from vector2.cli.mcp_protocol import (
 )
 from vector2.config.oidc import provider
 from vector2.core.errors import StartupError
-from vector2.core.unit import Caller
+from vector2.core.unit import READ_METHODS, Caller
 from vector2.ai.mcp_client import MCPClient, RemoteEndpoint, RemoteTool, _https, _parse
 
 __all__ = ["MCPClient", "MCPServer", "RemoteEndpoint", "RemoteTool"]
@@ -106,7 +106,7 @@ class MCPServer:
         self.selected = {}
         for name in operations:
             item = declared.get(name)
-            if item is None or item.method != "GET" or item.streams or item.public or not item.allow:
+            if item is None or item.method not in READ_METHODS or item.streams or item.public or not item.allow:
                 raise StartupError("Select authenticated unary queries with explicit permissions for MCP.")
             self.selected[name] = item
         AppTools(app, operations, url=local_url, ca=ca, token="startup-check", level="execute")

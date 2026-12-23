@@ -26,7 +26,7 @@ class CorsSettings:
 
     origins: Annotated[list[str], MaxLen(64)] = dataclasses.field(default_factory=list)
     methods: Annotated[list[str], MaxLen(16)] = dataclasses.field(
-        default_factory=lambda: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"])
+        default_factory=lambda: ["GET", "HEAD", "QUERY", "POST", "PUT", "PATCH", "DELETE"])
     headers: Annotated[list[str], MaxLen(32)] = dataclasses.field(
         default_factory=lambda: ["content-type", "authorization"])
     expose: Annotated[list[str], MaxLen(32)] = dataclasses.field(default_factory=list)

@@ -22,9 +22,13 @@ def postman(app: App) -> dict:
 
 
 def bruno(app: App) -> dict[str, str]:
-    """Build a Bruno collection as a mapping from relative paths to file contents."""
+    """Build a Bruno collection as a mapping from relative paths to file contents.
+
+    A QUERY operation is left out: a Bruno file has no block for that method, and
+    its `query` block means query parameters."""
     files = {"bruno.json": json.dumps({"version": "1", "name": _NAME, "type": "collection"}, indent=2) + "\n"}
-    for sequence, operation in enumerate(_operations(app), 1):
+    served = [operation for operation in _operations(app) if operation.method != "QUERY"]
+    for sequence, operation in enumerate(served, 1):
         slug = re.sub(r"[^a-z0-9]+", "-", operation.name.lower()).strip("-")
         files[f"{sequence:04d}-{slug[:80] or 'operation'}.bru"] = _bruno_request(operation, sequence)
     return files

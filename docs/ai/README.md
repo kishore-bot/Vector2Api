@@ -70,7 +70,7 @@ class Orders:
         return await self.orders.add(Order(tenant_id=caller.tenant, customer=new.customer))
 ```
 
-Parameters that are not a dataclass come from the path and query string. One dataclass parameter is read from the JSON body.
+Parameters that are not a dataclass come from the path and query string. One dataclass parameter is read from the JSON body. A `@query` with a body is served with the QUERY method instead of GET.
 
 Check the names with `vector explain app.py` before you rely on them.
 

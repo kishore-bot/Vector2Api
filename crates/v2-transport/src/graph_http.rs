@@ -265,10 +265,17 @@ enum Segment {
 impl GraphqlField {
     fn new(spec: GraphqlFieldSpec) -> Result<Self, GraphqlConfigError> {
         let method = Method::from_bytes(spec.method.as_bytes()).map_err(|_| GraphqlConfigError)?;
+        // GET has no body. QUERY always has one (RFC 10008).
         if !matches!(
             method,
-            Method::GET | Method::POST | Method::PUT | Method::PATCH | Method::DELETE
+            Method::GET
+                | Method::QUERY
+                | Method::POST
+                | Method::PUT
+                | Method::PATCH
+                | Method::DELETE
         ) || (method == Method::GET && spec.has_body)
+            || (method == Method::QUERY && !spec.has_body)
         {
             return Err(GraphqlConfigError);
         }
@@ -462,6 +469,20 @@ mod tests {
             plan.target(1, &values, 128),
             Err(GraphqlFailure::Validation)
         );
+    }
+
+    #[test]
+    fn a_query_field_has_a_body_and_a_get_field_has_none() {
+        let spec = |method: &str, has_body| GraphqlFieldSpec {
+            method: method.into(),
+            has_body,
+            ..field()
+        };
+        let build = |spec| GraphqlPlan::new(vec![spec], Arc::new(Planner)).is_ok();
+        assert!(build(spec("QUERY", true)));
+        assert!(!build(spec("QUERY", false)));
+        assert!(build(spec("GET", false)));
+        assert!(!build(spec("GET", true)));
     }
 
     #[tokio::test]

@@ -35,7 +35,7 @@ class Orders:
 | Decorator | Meaning |
 | --- | --- |
 | `@unit` | Marks the class. Path from the name: `Orders` is `/orders`. `@unit(path=..., max_inflight=...)` for options. |
-| `@query` | A read, served with GET. Path from the method name: `recent` is `/orders/recent`. |
+| `@query` | A read, served with GET (QUERY when it takes a body, see below). Path from the method name: `recent` is `/orders/recent`. |
 | `@command` | A write, served with POST. `method=` can change it. Also `isolation=` (transaction level) and `idempotent=`. |
 | `@stream` | Items go to the client one by one. Server-sent events when the client accepts `text/event-stream`. |
 | `@job` | Runs in the background queue, see [background](background.md). |
@@ -52,6 +52,36 @@ Options on `@query`, `@command` and `@stream`:
 | `mcp` | (query, stream and command) Exposed to MCP clients. Default `True`. |
 
 Use `async def` when the method waits. A plain `def` must return quickly, because it holds up other requests.
+
+### 🔎 Reads with a body: QUERY
+
+A search can be too large or too private for the URL. Give the `@query` one dataclass (or list) parameter. Then it is served with the QUERY method (RFC 10008) instead of GET. QUERY is safe and idempotent like GET, but the query is in the body.
+
+```python
+@dataclass
+class Search:
+    words: str
+    limit: int = 20
+
+
+@unit
+class Orders:
+    @query(allow="orders:read")
+    async def search(self, caller: Caller, ask: Search, sort: str = "new") -> list[Order]:
+        ...
+```
+
+```sh
+curl --http3-only -X QUERY https://localhost:8443/orders/search?sort=new \
+  -H 'content-type: application/json' --data '{"words": "red shoes"}'
+```
+
+- The body is JSON. Another content type gets 415, a missing one 400. Answers carry `Accept-Query: "application/json"`.
+- Path and query string parameters work as for GET. GET and HEAD on a QUERY-only path get 405, with `Allow: QUERY`.
+- It stays a read: no write transaction, a GraphQL `Query` field, an MCP tool at the same level as a GET one, and `vector call` sends QUERY.
+- `@cached` keys on the body as well, so two different bodies are two entries.
+- OpenAPI lists it under `query`. The document is OpenAPI 3.2.0 when the app has a QUERY operation, 3.1.0 otherwise.
+- A `@stream` cannot take a body.
 
 ### 🎁 Dependencies
 
@@ -153,7 +183,7 @@ credentials = false
 max_age = 600
 ```
 
-Defaults: `methods` GET, HEAD, POST, PUT, PATCH, DELETE; `headers` content-type and authorization; `max_age` 600 seconds.
+Defaults: `methods` GET, HEAD, QUERY, POST, PUT, PATCH, DELETE; `headers` content-type and authorization; `max_age` 600 seconds.
 
 ## 🍪 Sessions
 

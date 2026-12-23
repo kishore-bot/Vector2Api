@@ -22,6 +22,7 @@ from vector2.data.tx import transactional
 from vector2.core.types import Shape, accepts, hints, shape_of, type_name
 from vector2.core.unit import (
     OPERATION_MARK,
+    READ_METHODS,
     UNIT_LIMIT,
     UNIT_PATH,
     Caller,
@@ -230,7 +231,9 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
             # Rust passes the sink after all other values.
             slots.append(len(sources))
         call, is_async = graph.bind(where, call, is_async, slots, caller_at)
-    fresh = mark.method != "GET" and is_async and not mark.streams
+    # A read with a body is served with QUERY (RFC 10008). It stays a read.
+    method = "QUERY" if mark.method == "GET" and body is not None else mark.method
+    fresh = method not in READ_METHODS and is_async and not mark.streams
     if mark.idempotent and not fresh:
         raise StartupError(f"{where}: an idempotent command is an async def")
     if mark.idempotent and mark.public:
@@ -256,7 +259,7 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
     limit = vars(cls).get(UNIT_LIMIT)
     return Operation(
         name=where,
-        method=mark.method,
+        method=method,
         path=path,
         public=mark.public,
         allow=mark.allow,
@@ -358,8 +361,8 @@ def _check_body(
             f"field of the table. Take a dataclass with the fields it may set, and use "
             f"{model.__name__}.of(...)"
         )
-    if mark.method == "GET":
-        raise StartupError(f"{here} comes from the request body, but a query has none. Use @command.")
+    if mark.streams:
+        raise StartupError(f"{here} comes from the request body, but a stream has none. Use @query or @command.")
     if other is not None:
         raise StartupError(f"{here}: there is only one body. Put both parts into one dataclass.")
     if shape.nullable or param.default is not param.empty:

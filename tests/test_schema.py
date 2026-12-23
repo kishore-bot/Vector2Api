@@ -12,7 +12,7 @@ from uuid import UUID
 
 import pytest
 
-from vector2 import App, Caller, Invalid, MaxLen, MinLen, Range, StartupError, command, query, unit
+from vector2 import App, Caller, Invalid, MaxLen, MinLen, Range, StartupError, command, query, stream, unit
 from vector2.core.graph import Graph
 from vector2.core.plan import compile_units
 
@@ -358,7 +358,7 @@ def test_mistakes_in_types_are_found_at_startup():
     broken("no value can be between 5 and 1", Annotated[int, Range(5, 1)])
     broken("no value can be between", Annotated[int, Range(max=2**63)])
     broken("more than one Range", Annotated[int, Range(1), Range(2)])
-    broken("a query has none", Inner.__class__ and list[int], method=query)
+    broken("a stream has none", list[int], method=stream)
     broken("always required", list[int] | None)
     broken("Add `= None`", int | None)
 

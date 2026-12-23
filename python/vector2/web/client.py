@@ -21,7 +21,7 @@ from vector2.core.errors import VectorError
 from vector2.observe.trace_context import inject as inject_traceparent
 
 ALLOWED_SCHEMES = ("http", "https")
-IDEMPOTENT = frozenset({"GET", "HEAD", "PUT", "DELETE", "OPTIONS"})
+IDEMPOTENT = frozenset({"GET", "HEAD", "QUERY", "PUT", "DELETE", "OPTIONS"})
 RETRY_STATUS = frozenset({429, 502, 503, 504})
 REDIRECT_STATUS = frozenset({301, 302, 303, 307, 308})
 _CHUNK = 64 * 1024
@@ -193,7 +193,9 @@ class Client:
             if hop == self._max_redirects:
                 raise OutboundError(f"More than {self._max_redirects} redirects")
             url = urljoin(url, reply.headers["location"])
-            if reply.status in (301, 302, 303) and method not in ("GET", "HEAD"):
+            # 303 means GET the new place. After 301 or 302 a QUERY stays a QUERY (RFC 10008).
+            to_get = reply.status == 303 or (reply.status in (301, 302) and method != "QUERY")
+            if to_get and method not in ("GET", "HEAD"):
                 method, body = "GET", None
         raise OutboundError("Too many redirects")  # not reached
 

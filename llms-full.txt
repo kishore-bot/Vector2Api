@@ -70,7 +70,7 @@ class Orders:
         return await self.orders.add(Order(tenant_id=caller.tenant, customer=new.customer))
 ```
 
-Parameters that are not a dataclass come from the path and query string. One dataclass parameter is read from the JSON body.
+Parameters that are not a dataclass come from the path and query string. One dataclass parameter is read from the JSON body. A `@query` with a body is served with the QUERY method instead of GET.
 
 Check the names with `vector explain app.py` before you rely on them.
 
@@ -237,7 +237,7 @@ Import from the top-level `vector2` package unless a path is given.
 ## Units and routes
 
 - `@unit` (or `@unit(path=..., max_inflight=...)`): marks a class. Path from the class name (`Orders` = `/orders`). Annotated attributes are injected by type.
-- `@query` (GET): options `path`, `allow`, `public`, `essential`, `replica`, `mcp`. Path from the method name unless `path` is given.
+- `@query` (GET, or QUERY when it takes a dataclass or list body): options `path`, `allow`, `public`, `essential`, `replica`, `mcp`. Path from the method name unless `path` is given.
 - `@command` (POST by default): options `method`, `path`, `public`, `allow`, `essential`, `isolation`, `idempotent`, `mcp`.
 - `@stream`: items sent one by one; options `path`, `public`, `allow`, `mcp`.
 - `Caller(tenant, user_id="", permissions=())`: the verified caller. Ask for it as a parameter.

@@ -88,7 +88,7 @@ def _option(mark, name, default, *, none_default=True):
     return default if value is None or (none_default and value.value is None) else value.value
 
 
-def _route(base, name, kind, mark, aliases, node=None):
+def _route(base, name, kind, mark, aliases, node=None, dataclasses=frozenset()):
     if isinstance(mark, ast.Call) and not security._keywords(mark).keys() <= _ROUTE_OPTIONS[kind]:
         raise ValueError
     path = _option(mark, "path", f"/{kebab(name)}")
@@ -114,6 +114,10 @@ def _route(base, name, kind, mark, aliases, node=None):
         }
     if not set(params) <= required:
         raise ValueError
+    if kind == "query" and node is not None and mcp_project.takes_body(
+        (mcp_project._type(arg.annotation) for arg in (node.args.posonlyargs + node.args.args)[1:]), dataclasses
+    ):
+        method = "QUERY"
     return method, re.sub(r"\{[^{}]+\}", "{}", path)
 
 
@@ -129,7 +133,7 @@ def _page_mark(value, aliases):
     return None
 
 
-def _members(unit, marker, aliases, codes):
+def _members(unit, marker, aliases, codes, dataclasses=frozenset()):
     routes, marked = [], set()
     names = Counter(child.name for child in unit.body if isinstance(child, _FUNCTIONS))
     for child in unit.body:
@@ -201,7 +205,7 @@ def _members(unit, marker, aliases, codes):
                 else:
                     if len(args.posonlyargs) > 1 or args.kwonlyargs or args.vararg or args.kwarg:
                         raise ValueError
-                    routes.append(_route(base, child.name, kind, mark, aliases, child))
+                    routes.append(_route(base, child.name, kind, mark, aliases, child, dataclasses))
             elif isinstance(child, (ast.Assign, ast.AnnAssign)) and (mark := _page_mark(child.value, aliases)):
                 for target in security._targets(child):
                     if isinstance(target, ast.Name) and not target.id.startswith("_"):
@@ -228,6 +232,7 @@ def _module_name(path):
 
 
 def _contracts(root, codes):
+    dataclasses = mcp_project.dataclass_names(root)
     files = mcp_project._ProjectFiles(root)
     units, app_units = {}, []
     for path, data in files:
@@ -246,7 +251,7 @@ def _contracts(root, codes):
                         key = f"{module}.{node.name}"
                         if key in units:
                             codes.add("G212")
-                        units[key] = _members(node, mark, aliases, codes)
+                        units[key] = _members(node, mark, aliases, codes, dataclasses)
             elif (path == Path("app.py") and isinstance(node, (ast.Assign, ast.AnnAssign))
                   and isinstance(node.value, ast.Call) and security._resolve(node.value.func, aliases) in _APP):
                 app_units.append([

@@ -18,7 +18,7 @@ _LIMIT_FIELDS = {
     "bodyBytes", "headerBytes", "queryBytes", "requestDeadlineSeconds",
     "writeTimeoutSeconds", "tenantInFlight", "tenantRequestsPerSecond", "tenantBurst",
 }
-_METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
+_METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace", "query")
 _COMMON_DOCS = {"description", "summary", "externalDocs"}
 _DOCS = {
     "operation": _COMMON_DOCS | {"tags"},
@@ -171,7 +171,7 @@ def _frozen(value):
 def _contract(doc):
     _validate_tree(doc)
     _object(doc)
-    if doc.get("openapi") != "3.1.0" or _object(doc.get("info")).get("title") != "Vector2API":
+    if doc.get("openapi") not in ("3.1.0", "3.2.0") or _object(doc.get("info")).get("title") != "Vector2API":
         raise ValueError
     limits = _object(doc.get("x-vector-limits"))
     if not _LIMIT_FIELDS <= limits.keys() or any(

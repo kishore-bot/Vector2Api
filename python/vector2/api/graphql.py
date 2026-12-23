@@ -9,6 +9,7 @@ from vector2.api.openapi import _answer, _handler
 from vector2.core.errors import StartupError
 from vector2.core.reply import answer_hint
 from vector2.core.types import Shape, hints
+from vector2.core.unit import READ_METHODS
 
 
 MAX_DOCUMENT_BYTES = 64 * 1024
@@ -169,7 +170,7 @@ def graphql_contracts(app, *, introspection: bool = False) -> GraphqlContracts:
         if operation.streams:
             continue
         name = _valid_name(operation.name.replace(".", "_"))
-        root = "Query" if operation.method == "GET" else "Mutation"
+        root = "Query" if operation.method in READ_METHODS else "Mutation"
         if name in roots[root]:
             raise StartupError("Give each GraphQL root operation a unique unit and handler name.")
         args = {}
