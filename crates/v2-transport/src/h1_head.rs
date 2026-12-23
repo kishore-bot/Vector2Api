@@ -27,14 +27,31 @@ pub(crate) async fn read_head<T: AsyncRead + Unpin>(
         if count == 0 {
             return Err(Refusal::Gone(io::ErrorKind::UnexpectedEof.into()));
         }
+        let start = head_and_body.len();
         head_and_body.extend_from_slice(&next[..count]);
-        if accepted_head(&head_and_body, max_head)? {
+        // Parse again only when the new bytes can end the head. A client that
+        // sends one byte per TLS record must not make each read parse it all.
+        if (start == 0 || ends_head(&head_and_body, start) || head_and_body.len() >= max_head)
+            && accepted_head(&head_and_body, max_head)?
+        {
             return Ok(head_and_body.into());
         }
     }
 }
 
+/// Whether an empty line ends at or after `start`. httparse also takes a bare
+/// `\n` as a line end, so this looks for `\n\n` and `\n\r\n`.
+fn ends_head(input: &[u8], start: usize) -> bool {
+    let from = start.saturating_sub(2);
+    input[from..].iter().enumerate().any(|(at, &byte)| {
+        let rest = &input[from + at + 1..];
+        byte == b'\n' && (rest.starts_with(b"\n") || rest.starts_with(b"\r\n"))
+    })
+}
+
 fn accepted_head(input: &[u8], max_head: usize) -> Result<bool, Refusal> {
+    #[cfg(test)]
+    tests::PARSES.with(|parses| parses.set(parses.get() + 1));
     let mut slots = [httparse::EMPTY_HEADER; MAX_HEADERS];
     let mut parser = httparse::Request::new(&mut slots);
     match parser.parse(input) {
@@ -89,7 +106,59 @@ pub(crate) fn rejection_bytes(error: Refusal) -> Option<Bytes> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+
+    use tokio::io::ReadBuf;
+
     use super::*;
+
+    thread_local! {
+        pub(super) static PARSES: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// Hands out one byte per read, as one byte per TLS record does.
+    struct Trickle(Vec<u8>, usize);
+
+    impl AsyncRead for Trickle {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            output: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            let this = self.get_mut();
+            if let Some(&byte) = this.0.get(this.1) {
+                output.put_slice(&[byte]);
+                this.1 += 1;
+            }
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_head_sent_byte_by_byte_is_parsed_a_few_times_only() {
+        for end in ["\r\n\r\n", "\n\n", "\n\r\n"] {
+            let head = format!(
+                "GET / HTTP/1.1\r\nHost: example.test\r\nX-Pad: {}{end}",
+                "a".repeat(8000)
+            );
+            PARSES.with(|parses| parses.set(0));
+            let Ok(read) = read_head(&mut Trickle(head.clone().into_bytes(), 0), 16 * 1024).await
+            else {
+                panic!("refused {end:?}");
+            };
+            assert_eq!(read, head.as_bytes());
+            let parses = PARSES.with(Cell::get);
+            assert!(parses <= 4, "{parses} parses for {end:?}");
+        }
+        // A head that never ends still stops at the limit.
+        PARSES.with(|parses| parses.set(0));
+        let endless = format!("GET / HTTP/1.1\r\nX-Pad: {}", "a".repeat(9000));
+        let refused = read_head(&mut Trickle(endless.into_bytes(), 0), 4096).await;
+        assert!(matches!(refused, Err(Refusal::TooLarge)));
+        assert!(PARSES.with(Cell::get) <= 3);
+    }
 
     #[test]
     fn the_boundary_preserves_body_bytes() {
