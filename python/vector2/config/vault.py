@@ -246,11 +246,10 @@ class Vault:
             if values := self._all[flavor]:
                 lines.append(f"\n[{flavor}]\n")
                 lines += [f'"{name}" = "{values[name]}"\n' for name in sorted(values)]
-        # Others see the old file or the new one, never half of it.
-        new = self.path.with_name(f".{FILE}.new")
+        # Others see the old file or the new one, never half of it. The new file is made
+        # fresh (O_EXCL), so a link planted next to the vault is never followed.
         try:
-            new.write_text("".join(lines), encoding="utf-8")
-            os.replace(new, self.path)
+            write_private(self.path, "".join(lines))
         except OSError as error:
             raise StartupError(f"cannot write {self.path}: {error.strerror}") from error
 
