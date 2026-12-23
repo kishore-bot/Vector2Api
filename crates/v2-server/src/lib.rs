@@ -27,7 +27,9 @@ use std::time::Duration;
 use http::{Method, StatusCode};
 use tokio::runtime::Handle;
 use v2_core::error::error_response;
-use v2_core::{App, Gate, Param, QuerySchema, Reply, Route, TenantLimits, Tenants, Value};
+use v2_core::{
+    App, Gate, Param, QuerySchema, Reply, Route, TenantLimits, Tenants, Value, response_header,
+};
 use v2_db::row::Failed;
 use v2_db::{Pool, Settings, Tls};
 
@@ -141,6 +143,22 @@ pub fn app(
                 )
             })
         };
+        if let Some(fixed) = &spec.fixed {
+            if spec.page.is_some() || spec.row.is_some() || !spec.public {
+                return Err(format!("{} has a fixed answer and more", spec.name));
+            }
+            let headers = fixed
+                .headers
+                .iter()
+                .map(|(name, value)| {
+                    response_header(name, value)
+                        .map_err(|problem| format!("{}: header {name} {problem}", spec.name))
+                })
+                .collect::<Result<_, String>>()?;
+            let body = bytes::Bytes::from(fixed.body.clone().into_bytes());
+            routes.push(Route::fixed(method, &spec.path, headers, body).essential(spec.essential));
+            continue;
+        }
         let route = match (&spec.page, &spec.row) {
             (Some(_), Some(_)) => return Err(format!("{} is a page and a row", spec.name)),
             (None, Some(row)) => {
@@ -368,6 +386,28 @@ mod tests {
         assert_eq!(status(&app, &Method::QUERY, "/orders", "", None).0, 501);
         assert_eq!(status(&app, &Method::GET, "/orders", "", None).0, 405);
         assert_eq!(status(&app, &Method::HEAD, "/orders", "", None).0, 405);
+    }
+
+    #[test]
+    fn a_fixed_answer_is_native_and_needs_no_database() {
+        let spec = r#"{"name":"openapi","method":"GET","path":"/openapi.json","public":true,
+            "allow":null,"essential":false,"gate":null,"page":null,"row":null,"reason":null,
+            "fixed":{"headers":[["content-type","application/json"]],"body":"{\"openapi\":\"3.1.0\"}"}}"#;
+        let bad = manifest(&spec.replace("content-type", "transfer-encoding"));
+        let error = app(&bad, &Bearers::None, None).unwrap_err();
+        assert!(error.contains("header transfer-encoding"), "{error}");
+        let good = manifest(spec);
+        assert_eq!(
+            not_native(&good),
+            vec!["jobs: jobs run in Python".to_owned()]
+        );
+        let served = app(&good, &Bearers::None, None).unwrap();
+        let (code, body) = status(&served, &Method::GET, "/openapi.json", "", None);
+        assert_eq!((code, &body[..]), (200, &br#"{"openapi":"3.1.0"}"#[..]));
+        assert_eq!(
+            status(&served, &Method::POST, "/openapi.json", "", None).0,
+            405
+        );
     }
 
     #[test]

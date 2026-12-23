@@ -4,7 +4,7 @@
 //! of the file, which is JSON:
 //!
 //! ```text
-//! vector2-native 2 sha256:<64 hex digits>
+//! vector2-native 3 sha256:<64 hex digits>
 //! {"app": ..., "routes": [...], ...}
 //! ```
 //!
@@ -17,8 +17,9 @@ use serde::Deserialize;
 use serde_json::Value as Json;
 
 pub const FORMAT: &str = "vector2-native";
-/// 2: row routes (`row`) next to pages.
-pub const VERSION: u32 = 2;
+/// 2: row routes (`row`) next to pages. 3: fixed answers (`fixed`), such
+/// as `/openapi.json`.
+pub const VERSION: u32 = 3;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -144,6 +145,8 @@ pub struct RouteSpec {
     pub page: Option<PageSpec>,
     /// One row by its key, which this server answers.
     pub row: Option<RowSpec>,
+    /// The same answer each time, such as `/openapi.json`.
+    pub fixed: Option<FixedSpec>,
     /// Why an operation that is neither needs Python.
     pub reason: Option<String>,
 }
@@ -151,8 +154,17 @@ pub struct RouteSpec {
 impl RouteSpec {
     /// Answered by this server, without Python.
     pub fn is_native(&self) -> bool {
-        self.page.is_some() || self.row.is_some()
+        self.page.is_some() || self.row.is_some() || self.fixed.is_some()
     }
+}
+
+/// A route that always gives the same answer, with status 200.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FixedSpec {
+    /// Name and value of each header, as a handler may set them.
+    pub headers: Vec<(String, String)>,
+    pub body: String,
 }
 
 /// `vector2.data.row.RowPlan`.

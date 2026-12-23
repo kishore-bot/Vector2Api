@@ -72,7 +72,7 @@ After the switch no Python runs: what the app module does when it is imported (l
 | `vector explain [app.py] [OPERATION] [--json] [--borders]` | Print how the app is wired. `OPERATION` shows one, for example `Orders.place`. `--borders` checks the borders between features. |
 | `vector graph deps\|routes` | Static dependency or operation declarations. |
 | `vector docs [app.py]` | Write `docs/api.md` from the code. |
-| `vector export [FORMAT] [app.py] [--output PATH] [--asyncapi]` | Export the API. `FORMAT`: `openapi`, `postman`, `bruno`, `proto` or `graphql`. `--asyncapi` writes the AsyncAPI 3.0 event description. |
+| `vector export [FORMAT] [app.py] [--output PATH] [--asyncapi]` | Export the API. `FORMAT`: `openapi`, `postman`, `bruno`, `proto` or `graphql`. `--asyncapi` writes the AsyncAPI 3.0 event description. In dev the server also answers the OpenAPI file at `GET /openapi.json` (`[server] openapi`). |
 | `vector doctor` | Check that this computer can run Vector2API. |
 | `vector audit` | Check the public `uv.lock` and `Cargo.lock` packages online with OSV. |
 

@@ -5,12 +5,12 @@ their key (`query(...).get()`, `.create()`, `.update()`, `.delete()`) in Rust. I
 the Python-hosted server the interpreter is still loaded for them. This
 command writes what the Rust server needs to answer them alone: the listen
 and TLS settings, limits, auth, the database (the name of its password in the
-vault, never the value), and every route. A route that needs Python is listed
-with the reason, and so are the other parts of the app that run Python. The
+vault, never the value), and every route, with the fixed answer of
+`/openapi.json` when it is on. A route that needs Python is listed with the reason, and so are the other parts of the app that run Python. The
 server refuses to start with any of them unless `--allow-partial` is given,
 and then answers those routes with 501.
 
-The file is one header line, `vector2-native 2 sha256:<hex>`, and then JSON.
+The file is one header line, `vector2-native 3 sha256:<hex>`, and then JSON.
 The digest covers the exact bytes of the JSON.
 """
 
@@ -33,7 +33,7 @@ from vector2.core.lifecycle import ON_START, ON_STOP
 from vector2.core.types import Shape
 
 FORMAT = "vector2-native"
-VERSION = 2
+VERSION = 3
 MANIFEST = Path(".vector") / "native" / "app.manifest"
 
 _LIMITS = (
@@ -89,7 +89,7 @@ def not_native(manifest: dict) -> list[str]:
 
 
 def _native_route(route: dict) -> bool:
-    return route["page"] is not None or route["row"] is not None
+    return route["page"] is not None or route["row"] is not None or route["fixed"] is not None
 
 
 def render(manifest: dict) -> bytes:
@@ -136,9 +136,10 @@ def build_manifest(app: Any, target: str) -> dict:
         warnings.append(f"[server] workers = {server.workers}: vector2-server is one process")
     if config.pulse.enabled:
         warnings.append("[pulse] is on: vector2-server records no Pulse traces")
-    routes = [_route(operation) for operation in app._served]
+    routes = [_route(operation) for operation in app._routes()]
     database = None
-    if any(map(_native_route, routes)):
+    # A fixed answer needs no database.
+    if any(route["page"] is not None or route["row"] is not None for route in routes):
         database = _database(app, warnings)
     return {
         "app": str(target),
@@ -200,8 +201,12 @@ def _route(operation: Any) -> dict:
         "name": operation.name, "method": operation.method, "path": operation.path, "public": operation.public,
         "allow": operation.allow, "essential": operation.essential,
         "gate": list(operation.gate) if operation.gate is not None else None,
-        "page": None, "row": None, "reason": None,
+        "page": None, "row": None, "fixed": None, "reason": None,
     }
+    if (fixed := operation.fixed) is not None:
+        headers, body = fixed
+        route["fixed"] = {"headers": [list(header) for header in headers], "body": body.decode("utf-8")}
+        return route
     if (row := operation.row) is not None:
         route["row"] = {
             "kind": row.kind,

@@ -228,6 +228,8 @@ async def test_the_same_answers_as_the_python_hosted_server(
             # One row by its key: another tenant's is 404, as one that never was.
             ("/tickets/1", "blue"), ("/tickets/2", "blue"), ("/tickets/2", "green"), ("/tickets/999", "blue"),
             ("/tickets/1", None), ("/tickets/1", "red"),
+            # The API document of dev, the same bytes from both hosts.
+            ("/openapi.json", None), ("/openapi.json?x=1", "blue"),
         ]
         # Page after page, also with a cursor of another tenant, which shows nothing of it.
         for token in ("blue", "green"):
@@ -329,7 +331,8 @@ async def test_python_routes_need_allow_partial(server_binary, database, tls, mo
     await fill(database, app_py)
     manifest = build(app_py, monkeypatch)
     data = json.loads(manifest.read_bytes().split(b"\n", 1)[1])
-    (python,) = [route for route in data["routes"] if route["page"] is None and route["row"] is None]
+    (python,) = [route for route in data["routes"]
+                 if route["page"] is None and route["row"] is None and route["fixed"] is None]
     assert (python["name"], python["reason"]) == ("Tickets.count", "it runs a Python handler")
 
     refused = subprocess.run([server_binary, str(manifest), "--port", "0", "--cert", tls.cert, "--key", tls.key],
@@ -523,7 +526,7 @@ async def test_declared_writes_in_both_hosts(server_binary, database, tls, monke
         await db.create_tables(module.Memo)
     manifest = build(app_py, monkeypatch)
     data = json.loads(manifest.read_bytes().split(b"\n", 1)[1])
-    assert [(route["method"], route["row"]["kind"]) for route in data["routes"]] == [
+    assert [(route["method"], route["row"]["kind"]) for route in data["routes"] if route["fixed"] is None] == [
         ("PATCH", "update"), ("POST", "create"), ("GET", "get"), ("DELETE", "delete")]
     assert data["missing"] == [] and data["database"] is not None
 

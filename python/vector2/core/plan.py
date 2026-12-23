@@ -84,11 +84,14 @@ class Operation:
     request: bool = False
     # The `Reply` class, for an operation that may return one. None for the others.
     reply_type: object = None
+    # Headers and body of a route that always answers the same, such as `/openapi.json`.
+    # The engine answers it without Python, so `call` is None.
+    fixed: tuple[tuple[tuple[str, str], ...], bytes] | None = None
 
     @property
     def native(self) -> bool:
-        """The engine answers it alone: a page, or a row by its key."""
-        return self.page is not None or self.row is not None
+        """The engine answers it alone: a page, a row by its key, or a fixed answer."""
+        return self.page is not None or self.row is not None or self.fixed is not None
 
 
 def compile_units(graph: Graph) -> list[Operation]:

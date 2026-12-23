@@ -23,7 +23,8 @@ use v2_core::error::error_response;
 use v2_core::pulse::SpanKind;
 use v2_core::{
     App, Authenticator, Caller, Data, Error, Gate, Identity, MAX_PERMISSIONS, Param, QuerySchema,
-    RawRequest, Response, Route, StaticTokens, TenantLimits, Tenants, Value, valid_permission,
+    RawRequest, Response, Route, StaticTokens, TenantLimits, Tenants, Value, response_header,
+    valid_permission,
 };
 use v2_transport::{
     GraphqlPlan, GrpcMethodSpec, GrpcPlan, Http3, Limits, Listen, Seat, Sessions, Stats,
@@ -168,6 +169,9 @@ struct OperationSpec<'py> {
     raw: bool,
     /// The class of a `Reply`, for an operation that may return one.
     reply_type: Option<Py<PyAny>>,
+    /// Headers and body of a route that always gives the same answer, such as
+    /// `/openapi.json`. The engine answers it without Python.
+    fixed: Option<(Vec<(String, String)>, PyBackedBytes)>,
 }
 
 struct FixedAuth {
@@ -401,6 +405,31 @@ impl Server {
                 None => (None, None),
             };
             let found = database.as_deref();
+            if let Some((headers, body)) = spec.fixed.take() {
+                let headers = headers
+                    .iter()
+                    .map(|(name, value)| {
+                        response_header(name, value).map_err(|problem| {
+                            let message = format!("{}: header {name} {problem}", spec.name);
+                            PyValueError::new_err(message)
+                        })
+                    })
+                    .collect::<PyResult<_>>()?;
+                let body = bytes::Bytes::copy_from_slice(&body);
+                let route = Route::fixed(method, &spec.path, headers, body);
+                routes.push(route.essential(spec.essential));
+                // The inbox finds a handler by the number of its route, so this one keeps its place.
+                handlers.push(Handler {
+                    name: spec.name,
+                    call: spec.call,
+                    args: Vec::new(),
+                    is_async: false,
+                    streams: false,
+                    fresh: false,
+                    reply_type: None,
+                });
+                continue;
+            }
             let route = match (spec.page.take(), spec.row.take()) {
                 (None, None) => Route::new(method, &spec.path, operation(inbox.clone(), index)),
                 (Some(plan), None) => {

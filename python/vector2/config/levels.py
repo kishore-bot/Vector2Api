@@ -12,6 +12,7 @@ RULES: dict[str, dict[str, str]] = {
     "tls.server_certificate": {"dev": "ok", "uat": "refuse", "release": "refuse"},
     "tls.database_off": {"dev": "warn", "uat": "refuse", "release": "refuse"},
     "debug.graphql_introspection": {"dev": "ok", "uat": "warn", "release": "refuse"},
+    "debug.openapi": {"dev": "ok", "uat": "ok", "release": "warn"},
     "debug.admin_sql": {"dev": "ok", "uat": "warn", "release": "refuse"},
     "secrets.unreadable": {"dev": "refuse", "uat": "refuse", "release": "refuse"},
     "keys.weak_secret": {"dev": "warn", "uat": "refuse", "release": "refuse"},

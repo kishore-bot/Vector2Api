@@ -254,6 +254,20 @@ public = false                 # refused in release
 
 `/metrics` is off by default. It is served only to the networks in `allow`. The text is Prometheus format (`vector2.web.metrics.render`).
 
+## 📖 API document: /openapi.json
+
+```toml
+[server]
+openapi = true                 # unset: on in dev, off in uat and release
+```
+
+`GET /openapi.json` answers the OpenAPI document of the app, the same bytes as `vector export openapi`. It is public, so turn it on outside dev only for an API that may be seen by anyone (`vector config check` warns in release).
+
+- The document is made once, when the server starts. The engine answers it from memory, without Python, so `vector2-server` serves it too (`vector build --native` writes it into the manifest).
+- The answer has `x-content-type-options: nosniff` and `content-security-policy: default-src 'none'; frame-ancestors 'none'`. There is no HTML viewer: open the URL in a tool that reads OpenAPI.
+- An app route at `GET /openapi.json` stops the start while the document is on. Move the route, or set `openapi = false`.
+- When the setting is unset and the document cannot be made, the app starts without it and logs why. With `openapi = true` that is an error.
+
 ## 🐳 Docker
 
 `vector new my_shop --docker` writes a `Dockerfile` and `.dockerignore` (`python/vector2/web/docker.py`).

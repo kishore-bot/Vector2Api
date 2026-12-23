@@ -16,18 +16,18 @@ from vector2.core import osfs
 from vector2 import _native
 from vector2.config.flags import Flags
 from vector2.config.flags import use as flags_use
-from vector2.config.settings import FILE, Config, Source
+from vector2.config.settings import FILE, Config, Source, openapi_on
 from vector2.mail.settings import read_mail
 from vector2.files.routes import file_units
 from vector2.events.mail import InboundMail
-from vector2.web.routes import extra_routes
+from vector2.web.routes import extra_routes, openapi_clash, openapi_route
 from vector2.web.settings import read_web
 from vector2.web.wiring import wire
 from vector2.core.errors import StartupError, VectorError
 from vector2.core.graph import Graph
 from vector2.core.lifecycle import running_hooks
 from vector2.core.middleware import Middleware, apply_middleware
-from vector2.core.plan import compile_units
+from vector2.core.plan import Operation, compile_units
 from vector2.core.unit import Caller
 from vector2.config.oidc import provider
 from vector2.cli.watch import Watchdog
@@ -231,6 +231,10 @@ class App:
         self._served = [*self._served, *extra_routes(
             self.web, mail, stats=self._runtime_stats, events=self._graph.events,
             publisher=publisher, served=self._served)]
+        # GET /openapi.json, from `[server] openapi`. The document is made when the app is served.
+        self._openapi = openapi_on(self._config)
+        if self._openapi:
+            openapi_clash(self._served)
         self._config.refuse_unused()
         closed = next((o for o in self._compiled if not o.public), None)
         if closed and not self._tokens and self._config.auth is None:
@@ -238,6 +242,24 @@ class App:
                 f"{closed.name} needs a known caller, but the app has no tokens. "
                 "Configure [auth], pass tokens in dev or set public=True on it."
             )
+
+    def _routes(self) -> list[Operation]:
+        """What the engine serves: `_served`, and `/openapi.json` when it is on."""
+        if not self._openapi:
+            return list(self._served)
+        from vector2.api.openapi import openapi
+        from vector2.cli.export import json_bytes
+
+        try:
+            # The bytes of `vector export openapi`.
+            document = json_bytes(openapi(self))
+        except Exception as error:  # noqa: BLE001 - the default of dev must not stop the app
+            if self._config.server.openapi:
+                raise
+            log.warning("GET /openapi.json is off: the document cannot be made (%s: %s). "
+                        "`vector export openapi` shows the same error", type(error).__name__, error)
+            return list(self._served)
+        return [*self._served, openapi_route(document)]
 
     def _runtime_stats(self) -> dict[str, int]:
         """The runtime counters of the last server, for `/metrics`. Empty before the first `serve`."""
@@ -282,7 +304,7 @@ class App:
             database = self._pages_database()
             pulse_database = self._pulse_database(database) if pulse is not None else None
             native = _native.Server(
-                self._served,
+                self._routes(),
                 list(self._tokens.items()),
                 self._limits,
                 public_error=VectorError,

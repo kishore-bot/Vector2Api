@@ -95,6 +95,9 @@ def check(config: Config, vault: Vault | None = None, *, now: float | None = Non
         emit("debug.graphql_introspection", "server.graphql_introspection",
              locate(config, "server", "graphql_introspection"),
              "introspection shows the whole API to anyone. Turn it off outside dev")
+    if server.openapi:
+        emit("debug.openapi", "server.openapi", locate(config, "server", "openapi"),
+             "/openapi.json shows every route to anyone. Turn it off in release unless the API is public")
     if database is not None and database.allow_admin_sql:
         emit("debug.admin_sql", "database.allow_admin_sql", locate(config, "database", "allow_admin_sql"),
              "raw admin SQL is allowed. Turn it off outside dev")

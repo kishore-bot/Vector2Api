@@ -119,6 +119,10 @@ class Orders:                                                        # served at
 - With `version()` the client sends the version it read: in the body for `update`, as `?version=` for `delete`. An old one is 409.
 - Startup refuses what Rust cannot do: JSON fields, `default_factory`, middleware, `[cors]`, `[session]`, and writes in an app with `@cached` methods. Write a `@command` for those, and for anything that sends mail, pays, records an audit entry or publishes an event.
 
+### API document
+
+In dev the server answers `GET /openapi.json`, the same bytes as `vector export openapi`. `[server] openapi = true|false` overrides it (off in uat and release by default). Do not add an app route at that path while it is on: the start is refused.
+
 ### Typed settings
 
 ```toml

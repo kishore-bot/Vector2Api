@@ -98,6 +98,8 @@ class ServerSettings:
     # `vector run` hands an app that needs no Python to vector2-server, on Linux.
     # false: always the Python host.
     native: bool = True
+    # GET /openapi.json. Unset: on in dev, off in uat and release.
+    openapi: bool | None = None
 
     def __post_init__(self):
         if self.grpc and not self.http_tcp:
@@ -121,6 +123,12 @@ class ServerSettings:
             except ValueError:
                 pass
             raise StartupError("vector.toml [server].websocket_origins needs exact HTTP or HTTPS origins.")
+
+
+def openapi_on(config: "Config") -> bool:
+    """`[server] openapi`, or on in dev when it is not set."""
+    setting = config.server.openapi
+    return config.flavor == "dev" if setting is None else setting
 
 
 @dataclasses.dataclass(frozen=True)
