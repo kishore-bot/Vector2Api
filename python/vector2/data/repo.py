@@ -142,6 +142,10 @@ class Query:
         """The row that was stored first comes first."""
         return self._next(self._select.oldest())
 
+    def limit(self, count: int) -> "Query":
+        """At most `count` rows, such as `find(state="open").newest().limit(5)`."""
+        return self._next(self._select.limit(count))
+
     async def all(self) -> list[Any]:
         """All matching rows. Without a page() this follows `Db.all`'s limit."""
         return await self._repo.db.all(self._select)

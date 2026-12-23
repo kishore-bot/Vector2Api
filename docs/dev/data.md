@@ -110,7 +110,7 @@ class Orders:
 
 The app fills `db` for you when a unit declares `Repo[Order]`. `Repo[Order]` sets `model`. (The tests set `db` by hand, as in `tests/test_repo.py`.)
 
-Methods: `get`, `find(**fields)`, `add`, `add_all`, `save`, `remove`, `count`, `exists`. The query from `find` has `where`, `order`, `newest`, `oldest`, `all`, `first`, `count` and `page(size)`.
+Methods: `get`, `find(**fields)`, `add`, `add_all`, `save`, `remove`, `count`, `exists`. The query from `find` has `where`, `order`, `newest`, `oldest`, `limit`, `all`, `first`, `count` and `page(size)`.
 
 ```python
 @unit
