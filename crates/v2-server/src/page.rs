@@ -87,11 +87,12 @@ pub fn operation(
     }
 }
 
-/// What the client sees. Like a Python handler, a refusal of the database is
-/// a 500 with the reason in the log.
-fn answer(error: &Error, name: &str) -> Response {
-    if !matches!(error, Error::PoolTimeout | Error::Timeout) {
+/// What the client sees: the answer of the Python host to the same error. A
+/// 500 has its reason in the log, as for a Python handler.
+pub fn answer(error: &Error, name: &str) -> Response {
+    let response = v2_db::answer(error);
+    if response.status.is_server_error() && !matches!(error, Error::PoolTimeout | Error::Timeout) {
         eprintln!("{name} failed: {error}");
     }
-    Refusal::from(error).into()
+    response
 }

@@ -743,20 +743,30 @@ def _need_transaction(what: str) -> None:
 
 def _explained(error: DatabaseError, meta: Meta) -> Exception | None:
     """What a broken rule of the table means for the client."""
-    if error.code == "23505":
-        for fields, columns in meta.unique_keys.items():
-            if error.constraint == constraint(meta.table, fields, "key"):
-                return Conflict(f"this {' and '.join(columns)} is already taken")
-        for columns in (*((name,) for name in meta.columns), *meta.unique):
-            if error.constraint == constraint(meta.table, columns, "key"):
-                return Conflict(f"this {' and '.join(columns)} is already taken")
-        return Conflict(f"this {meta.cls.__name__} exists already")
+    rules, taken = explanations(meta)
+    unique = error.code == "23505"
+    for name, status, message in rules:
+        if (status == 409) == unique and error.constraint == name:
+            return Conflict(message) if unique else Invalid(message)
+    return Conflict(taken) if unique else None
+
+
+def explanations(meta: Meta) -> tuple[list[tuple[str, int, str]], str]:
+    """Each rule of the table that the client may break, as (constraint, status,
+    message), and the answer to a duplicate of another rule. A 409 rule counts
+    only for a duplicate (23505), the first that fits wins. The engine reads the
+    same list for the rows it writes without Python (`Explain` in v2-db)."""
+    rules: list[tuple[str, int, str]] = []
+    for fields, columns in meta.unique_keys.items():
+        rules.append((constraint(meta.table, fields, "key"), 409, f"this {' and '.join(columns)} is already taken"))
+    for columns in (*((name,) for name in meta.columns), *meta.unique):
+        rules.append((constraint(meta.table, columns, "key"), 409, f"this {' and '.join(columns)} is already taken"))
     for column in meta.columns.values():
-        if column.ref and error.constraint == constraint(meta.table, (column.name,), "fkey"):
-            return Invalid(f"{column.name}: there is no such {meta.target(column).cls.__name__}")
-        if error.constraint == constraint(meta.table, (column.name,), "check"):
-            return Invalid(f"{column.name}: the value is not allowed")
-    return None
+        if column.ref:
+            rules.append((constraint(meta.table, (column.name,), "fkey"), 400,
+                          f"{column.name}: there is no such {meta.target(column).cls.__name__}"))
+        rules.append((constraint(meta.table, (column.name,), "check"), 400, f"{column.name}: the value is not allowed"))
+    return rules, f"this {meta.cls.__name__} exists already"
 
 
 def _select[M: Model](select: Select[M] | type[M]) -> Select[M]:

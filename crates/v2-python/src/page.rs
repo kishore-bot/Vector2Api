@@ -153,13 +153,14 @@ pub(crate) fn operation(
     })
 }
 
-/// What the client sees. Like a Python handler, a refusal of the database is a
-/// 500 with the reason in the log.
-fn answer(error: &Error, inbox: &Inbox, handler: usize) -> Response {
-    if !matches!(error, Error::PoolTimeout | Error::Timeout) {
+/// What the client sees: the answer of a Python handler to the same error. A
+/// 500 has its reason in the log.
+pub(crate) fn answer(error: &Error, inbox: &Inbox, handler: usize) -> Response {
+    let response = v2_db::answer(error);
+    if response.status.is_server_error() && !matches!(error, Error::PoolTimeout | Error::Timeout) {
         inbox.push(Message::Failed(handler, error.to_string()));
     }
-    Refusal::from(error).into()
+    response
 }
 
 #[cfg(test)]

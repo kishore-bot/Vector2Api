@@ -23,6 +23,9 @@ pub enum Error {
     UnknownCaller,
     Forbidden,
     NotFound,
+    /// The request clashes with the current state, such as a value that is
+    /// taken already. See `refusal` for a message of the application.
+    Conflict,
     WrongMethod,
     /// The request did not arrive in time.
     SlowRequest,
@@ -55,6 +58,11 @@ impl Error {
                 "request the permission required for this operation",
             ),
             Self::NotFound => (S::NOT_FOUND, "E_NOT_FOUND", "nothing is served here"),
+            Self::Conflict => (
+                S::CONFLICT,
+                "E_CONFLICT",
+                "the request clashes with the current state",
+            ),
             Self::WrongMethod => (
                 S::METHOD_NOT_ALLOWED,
                 "E_METHOD",
@@ -124,6 +132,13 @@ pub fn too_many(wait: Duration) -> Response {
 pub fn invalid(problems: &[Problem]) -> Response {
     let (status, code, message) = Error::BadRequest.parts();
     error_response(status, code, message, problems)
+}
+
+/// The status and code of `error` with another message, as Python sends a
+/// `VectorError`: `refusal(Error::NotFound, "there is no such Order")`.
+pub fn refusal(error: Error, message: &str) -> Response {
+    let (status, code, _) = error.parts();
+    error_response(status, code, message, &[])
 }
 
 /// An error that the application raised.

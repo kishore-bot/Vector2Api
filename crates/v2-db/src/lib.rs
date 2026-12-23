@@ -14,7 +14,7 @@ mod text;
 
 pub use bind::Param;
 pub use connect::{Settings, Tls};
-pub use error::Error;
+pub use error::{CONTENDED, Error, Explain, LOCKED, answer};
 pub use page::{Fixed, Page, Prepared};
 pub use pool::{Begin, Isolation, Lease, Pool, PoolStats, Savepoint};
 pub use rows::{Kind, Rows};
