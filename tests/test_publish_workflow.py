@@ -48,24 +48,34 @@ def test_no_api_token_or_secret_is_used():
         assert "PYPI_API_TOKEN" not in text
 
 
-def test_only_the_two_upload_jobs_can_write_to_an_index():
+UPLOADS = {"testpypi", "testpypi-server", "pypi", "pypi-server"}
+
+
+def test_only_the_upload_jobs_can_write_to_an_index():
     found = jobs(PUBLISH)
-    assert set(found) == {"build", "testpypi", "pypi"}
+    assert set(found) == {"build"} | UPLOADS
     writers = {name for name, text in found.items() if "id-token: write" in text}
-    assert writers == {"testpypi", "pypi"}
+    assert writers == UPLOADS
     publishers = {name for name, text in found.items() if "pypa/gh-action-pypi-publish@" in text}
-    assert publishers == {"testpypi", "pypi"}
+    assert publishers == UPLOADS
     assert "id-token" not in BUILD and "id-token" not in ASSETS
     assert "pypa/gh-action-pypi-publish" not in BUILD and "pypa/gh-action-pypi-publish" not in ASSETS
 
 
 def test_each_upload_runs_in_its_own_environment():
     found = jobs(PUBLISH)
-    assert re.search(r"^    environment:\n      name: testpypi$", found["testpypi"], re.M)
-    assert re.search(r"^    environment:\n      name: pypi$", found["pypi"], re.M)
-    assert "repository-url: https://test.pypi.org/legacy/" in found["testpypi"]
-    assert "repository-url" not in found["pypi"]
-    assert "needs: build" in found["testpypi"] and "needs: build" in found["pypi"]
+    for name in UPLOADS:
+        text, test = found[name], name.startswith("testpypi")
+        assert re.search(rf"^    environment:\n      name: {name}$", text, re.M)
+        assert ("repository-url: https://test.pypi.org/legacy/" in text) == test
+        assert f"if: inputs.target == '{'testpypi' if test else 'pypi'}'" in text
+        # One publisher covers one project, so each job uploads one package.
+        package = "vector2_server" if name.endswith("-server") else "vector2api"
+        assert f"find dist -type f ! -name '{package}-*' -delete" in text
+    # The server first: the `native` extra of vector2api needs it.
+    assert "needs: [build, testpypi-server]" in found["testpypi"]
+    assert "needs: [build, pypi-server]" in found["pypi"]
+    assert "needs: build\n" in found["testpypi-server"] and "needs: build\n" in found["pypi-server"]
 
 
 def test_publish_builds_through_the_shared_workflow():
@@ -105,6 +115,6 @@ def test_pgo_is_an_input_and_its_steps_are_gated():
 
 def test_docs_name_the_workflows_and_the_environments():
     assert "publish.yml" in DOC and "release-assets.yml" in DOC and "build-wheels.yml" in DOC
-    assert "`pypi`" in DOC and "`testpypi`" in DOC
+    assert all(f"`{name}`" in DOC for name in UPLOADS)
     assert "pip install vector2api" in INSTALL
     assert "not on PyPI yet" in INSTALL

@@ -12,7 +12,7 @@ This page covers the one-time PyPI setup, the order of uploads, and the GitHub r
 | `vector2api` | root `pyproject.toml` | The framework and the `vector2._native` extension (Rust, PyO3) |
 | `vector2-server` | `crates/v2-server/pyproject.toml` | The Rust server executable, no Python. Linux only |
 
-`pip install "vector2api[native]"` pulls in `vector2-server`. **Upload `vector2-server` before `vector2api` reaches users**: the first upload of both is one run, and the `[native]` extra needs the other project to exist.
+`pip install "vector2api[native]"` pulls in `vector2-server`. `publish.yml` uploads both in one run, `vector2-server` first, because the `[native]` extra needs it.
 
 Both names were free on PyPI when this page was written (`https://pypi.org/pypi/<name>/json` returned 404). Check again before the first upload.
 
@@ -35,17 +35,17 @@ No API token is stored. PyPI trusts GitHub's OIDC login for this one workflow an
    - Owner: `kishore-bot`
    - Repository: `Vector2Api`
    - Workflow name: `publish.yml`
-   - Environment name: `testpypi`
-2. **PyPI** (https://pypi.org): the same two entries, with environment name `pypi`.
-3. **GitHub** (repository *Settings, Environments*): create `testpypi` and `pypi`. On each, add yourself as a **required reviewer**. Consider limiting `pypi` to tags such as `v*`.
+   - Environment name: `testpypi` for `vector2api`, `testpypi-server` for `vector2-server`
+2. **PyPI** (https://pypi.org): the same two entries, with environment `pypi` for `vector2api` and `pypi-server` for `vector2-server`.
+3. **GitHub** (repository *Settings, Environments*): create all four environments **before the first run**. On each, add yourself as a **required reviewer**. GitHub makes a missing environment by itself, without any protection. Consider limiting `pypi` and `pypi-server` to tags such as `v*`.
 4. Do not create a `PYPI_API_TOKEN` or any similar secret.
 
-A pending publisher reserves the name. PyPI creates the project at the first upload.
+The environments differ because PyPI refuses two pending publishers with the same repository, workflow and environment. A pending publisher does **not** reserve the name. The first upload creates the project.
 
 ## 🚀 Publishing 0.2.0
 
 1. Make sure the tag `v0.2.0` exists and points at the commit you want. Only the owner creates tags.
-2. **TestPyPI first.** Actions, `publish`, *Run workflow*, choose the tag in *Use workflow from*, `target` = `testpypi`. Approve the `testpypi` environment.
+2. **TestPyPI first.** Actions, `publish`, *Run workflow*, choose the tag in *Use workflow from*, `target` = `testpypi`. Approve `testpypi-server`, then `testpypi`.
 3. Check in a clean venv on Python 3.15:
    ```sh
    python3.15 -m venv /tmp/check
@@ -53,7 +53,7 @@ A pending publisher reserves the name. PyPI creates the project at the first upl
      --extra-index-url https://pypi.org/simple/ "vector2api[native]==0.2.0"
    /tmp/check/bin/vector doctor
    ```
-4. **Then PyPI.** Same steps with `target` = `pypi`. Approve the `pypi` environment.
+4. **Then PyPI.** Same steps with `target` = `pypi`. Approve `pypi-server`, then `pypi`.
 
 PyPI never accepts a version twice. If the upload fails halfway, bump to `0.2.1` rather than reusing a number.
 
