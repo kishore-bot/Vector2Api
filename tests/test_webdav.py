@@ -264,6 +264,18 @@ async def test_folder_cannot_move_into_itself(storage, quotas, me) -> None:
     assert reply.status == 403
 
 
+@pytest.mark.parametrize("method", ["COPY", "MOVE"])
+async def test_file_cannot_overwrite_its_own_folder(storage, quotas, me, method) -> None:
+    # Overwrite T deletes the destination first. Here that is the folder holding the
+    # source, so the call would lose the source and its neighbours.
+    await run(storage, me, dav("PUT", "/dav/f/a.txt", b"a"), quotas)
+    await run(storage, me, dav("PUT", "/dav/f/b.txt", b"b"), quotas)
+    reply = await run(storage, me, dav(method, "/dav/f/a.txt", destination="/dav/f", overwrite="T"), quotas)
+    assert reply.status == 403
+    assert (await run(storage, me, dav("GET", "/dav/f/a.txt"), quotas)).body == b"a"
+    assert (await run(storage, me, dav("GET", "/dav/f/b.txt"), quotas)).body == b"b"
+
+
 async def test_content_length_mismatch_stores_nothing(storage, quotas, me) -> None:
     request = DavRequest("PUT", "/dav/bad.txt", {"content-length": "3"}, _chunks(b"hello"), host="dav.test")
     reply = await run(storage, me, request, quotas)

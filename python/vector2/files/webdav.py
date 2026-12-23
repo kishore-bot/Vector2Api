@@ -400,6 +400,9 @@ async def _copy_or_move(storage, quotas: Quotas, tenant: str, prefix: str, key: 
         raise Forbidden("the destination is the root or the same as the source")
     if dest.startswith(key + "/"):
         raise Forbidden("a folder cannot be copied or moved into itself")
+    if key.startswith(dest + "/"):
+        # Overwrite would delete the destination, and with it the source, before the copy.
+        raise Forbidden("a file or folder cannot be copied or moved onto a folder that holds it")
     overwrite = request.headers.get("overwrite", "T").strip().upper()
     if overwrite not in ("T", "F"):
         raise Invalid("Overwrite must be T or F")
