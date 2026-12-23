@@ -46,6 +46,7 @@ workers = 2              # what is different in release
 - When uvloop cannot be imported, or on another system, the standard asyncio loop runs, and one line on stderr says why.
 - `"asyncio"` always runs the standard loop.
 - Windows always runs asyncio's `SelectorEventLoop`, whatever the setting.
+- One difference was found: uvloop's `asyncio.create_subprocess_exec` refuses `process_group=`. Use `start_new_session=True`, which works on both loops.
 - The environment variable `VECTOR_LOOP` (`uvloop` or `asyncio`) wins over the setting, for example `VECTOR_LOOP=asyncio vector test` to compare.
 
 ## 🎚️ Flavors: dev, uat, release
