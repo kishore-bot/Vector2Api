@@ -1,7 +1,7 @@
 # 📦 Publishing (for the owner)
 
 > [!IMPORTANT]
-> Nothing is published yet. The workflows are ready and have not run on GitHub. The first upload to PyPI needs your approval.
+> Nothing is published yet. `build-wheels` has run on GitHub. `publish` and `release-assets` have not run yet. The first upload to PyPI needs your approval.
 
 This page covers the one-time PyPI setup, the order of uploads, and the GitHub release files.
 
@@ -71,7 +71,7 @@ Nothing from this path reaches PyPI.
 - The PGO steps: instrumented build, training on `tests/test_web_routes.py`, `tests/test_serve_protocols.py` and `tests/test_file_routes.py`, `llvm-profdata merge`, optimized build.
 
 > [!WARNING]
-> The PGO steps and the macOS builds have not run on GitHub. The repository CI builds only Linux and Windows. Check the first TestPyPI run before relying on either.
+> The repository CI builds only Linux and Windows. Run `build-wheels` by hand on `dev` before each release: it also builds the macOS wheels and the PGO wheel, and uploads nothing.
 
 ## ✍️ Windows wheel signing
 

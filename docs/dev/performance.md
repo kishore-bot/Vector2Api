@@ -27,6 +27,24 @@ These figures come from the project's development notes. The P47 record does not
 > [!IMPORTANT]
 > Do not write "faster than Go" without this context. The native in-memory lane is ahead of Go in the gate. The Python lane and the PostgreSQL lane are not, and the Python lanes use more memory.
 
+## 🐍 Against FastAPI on Uvicorn (GitHub, 23 December 2026)
+
+Source: the first run of [the trend check](#-the-trend-check-perfyml), commit `9ed269e`, on a shared 4-CPU GitHub machine. One 10 s run per cell. Requests per second:
+
+| Route | Clients | Vector2 HTTP/3 | Vector2 HTTP/1.1 | FastAPI HTTP/1.1 |
+| --- | ---: | ---: | ---: | ---: |
+| Plain JSON, Python handler | 1 | 10,146 | 743 | 6,586 |
+| Plain JSON, Python handler | 8 | 37,674 | 1,054 | 9,350 |
+| Plain JSON, Python handler | 64 | 38,586 | 959, with errors | 10,262 |
+| 20 database rows, Python handler | 1 | 2,730 | 620 | 1,875 |
+| 20 database rows, Python handler | 8 | 8,647 | 995 | 3,490 |
+| 20 database rows, Python handler | 64 | 11,538 | 938, with errors | 3,612 |
+| 20 database rows, declared route in Rust | 64 | 19,672 | 915, with errors | no such route |
+
+- **HTTP/1.1 was much slower than FastAPI.** That version closed the connection after every answer, and refused more than 32 connections from one address. Both are fixed in 0.2.0. These numbers are from before the fix.
+- **HTTP/3 was faster:** 1.5 to 4 times FastAPI's requests per second. FastAPI on Uvicorn has no HTTP/3, so this compares two servers over two protocols, not the same protocol.
+- Peak memory in these runs: Vector2 with Python 42 to 53 MB, FastAPI 62 to 69 MB, `vector2-server` 8 to 18 MB.
+
 ## 🛠️ Measure it yourself
 
 The benchmarks are in `tests/`:

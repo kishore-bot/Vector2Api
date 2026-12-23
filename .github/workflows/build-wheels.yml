@@ -104,8 +104,8 @@ jobs:
           python-version: "3.15"
 
       # ---- PGO (Linux x86_64 only). Four steps: an instrumented build, a short training
-      # run, merging the profiles, and the optimized build below. The manylinux container
-      # sees the checkout as /io, so the profile paths in .cargo/config.toml use /io.
+      # run, merging the profiles, and the optimized build below. maturin-action mounts
+      # the checkout in the container at its own path, so GITHUB_WORKSPACE is right in both.
       - name: PGO 1 of 4 - set the instrumentation flags
         if: matrix.pgo && inputs.pgo
         shell: bash
@@ -113,7 +113,7 @@ jobs:
           rustup component add llvm-tools
           echo "LLVM_PROFDATA=$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-profdata" >> "$GITHUB_ENV"
           mkdir -p .cargo pgo-raw
-          printf '[build]\nrustflags = ["-Cprofile-generate=/io/pgo-raw"]\n' > .cargo/config.toml
+          printf '[build]\nrustflags = ["-Cprofile-generate=%s/pgo-raw"]\n' "$GITHUB_WORKSPACE" > .cargo/config.toml
 
       - name: PGO 1 of 4 - build the instrumented wheel
         if: matrix.pgo && inputs.pgo
@@ -165,7 +165,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p .cargo
-          printf '[build]\nrustflags = ["-Cprofile-use=/io/pgo-merged.profdata", "-Cllvm-args=-pgo-warn-missing-function"]\n' > .cargo/config.toml
+          printf '[build]\nrustflags = ["-Cprofile-use=%s/pgo-merged.profdata", "-Cllvm-args=-pgo-warn-missing-function"]\n' "$GITHUB_WORKSPACE" > .cargo/config.toml
 
       - name: Build wheel
         if: ${{ !(matrix.pgo && inputs.pgo) }}

@@ -5,7 +5,7 @@ Follow the row order. P41 comes before P40 because gRPC uses HTTP/2.
 P49 and P50 come before P44. P51 through P53 come after P48.
 Commands marked *(planned)* do not exist yet and may change when the phase is designed. All commands run in WSL Arch Linux.
 
-**Next action:** P47 WSL gate ran on 22 December 2026 and does not pass every rule (see the P47 row). P51 to P68 code is merged on `dev` and the full suite passes; each phase still needs its record. The engine hooks for response headers and extra methods are on branch `engine-hooks` and do not pass yet.
+**Next action:** P47 WSL gate ran on 22 December 2026 and does not pass every rule (see the P47 row). P51 to P68 code is merged on `dev` and the full suite passes; each phase still needs its record. P71 is DONE. Version 0.2.0 (pre-release) is next: see [CHANGELOG](../../CHANGELOG.md) and [Publishing](../dev/publishing.md). After it: P72, x86-64-v3 and BOLT trials on branch `perf-v3-bolt`.
 
 ## Stage 0: Reset
 

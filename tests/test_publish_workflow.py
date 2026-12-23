@@ -109,8 +109,9 @@ def test_pgo_is_an_input_and_its_steps_are_gated():
     pgo_steps = re.findall(r"- name: PGO .*\n        if: (.*)", BUILD)
     assert len(pgo_steps) == 6
     assert all("inputs.pgo" in cond for cond in pgo_steps)
-    assert "-Cprofile-generate=/io/pgo-raw" in BUILD
-    assert "-Cprofile-use=/io/pgo-merged.profdata" in BUILD
+    assert "-Cprofile-generate=%s/pgo-raw" in BUILD
+    assert "-Cprofile-use=%s/pgo-merged.profdata" in BUILD
+    assert "/io" not in BUILD  # the container mounts the checkout at its own path
 
 
 def test_docs_name_the_workflows_and_the_environments():
