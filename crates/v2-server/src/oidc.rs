@@ -39,6 +39,7 @@ pub struct Started {
 /// # Errors
 /// The same message as the Python side, with the reason after it.
 pub async fn start(spec: &OidcSpec, folder: &Path) -> Result<Started, String> {
+    check(spec)?;
     let failed = |why: String| {
         format!("OIDC startup failed. Check the issuer, TLS trust and signing keys. ({why})")
     };
@@ -89,6 +90,30 @@ pub async fn start(spec: &OidcSpec, folder: &Path) -> Result<Started, String> {
     })
 }
 
+/// The ranges of `AuthSettings` in `vector2/config/settings.py`. A refresh
+/// interval of 0 would ask the provider for its keys without a pause.
+///
+/// # Errors
+/// The first time that is out of its range.
+pub fn check(spec: &OidcSpec) -> Result<(), String> {
+    let ranges = [
+        ("clock_skew", spec.clock_skew, 0, 60),
+        ("refresh_interval", spec.refresh_interval, 1, 86400),
+        ("max_age", spec.max_age, 2, 86400),
+    ];
+    for (name, value, low, high) in ranges {
+        if !(low..=high).contains(&value) {
+            return Err(format!(
+                "auth.{name} is {value}, but must be from {low} to {high}"
+            ));
+        }
+    }
+    if spec.max_age <= spec.refresh_interval {
+        return Err("Set max_age above refresh_interval".into());
+    }
+    Ok(())
+}
+
 impl Started {
     /// Refreshes the keys every `refresh_interval`, and early when a token
     /// names a key that is not known, at most every 10 seconds. A failed
@@ -114,6 +139,42 @@ impl Started {
             let now = Instant::now();
             early_at = now + self.interval.min(Duration::from_secs(10));
             next_refresh = now + self.interval;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(clock_skew: u64, refresh_interval: u64, max_age: u64) -> OidcSpec {
+        OidcSpec {
+            issuer: "https://issuer.example".into(),
+            audience: "api".into(),
+            algorithms: vec!["RS256".into()],
+            jwks_uri: None,
+            ca: None,
+            clock_skew,
+            refresh_interval,
+            max_age,
+            tenant_claim: "tenant".into(),
+            user_claim: "sub".into(),
+            permissions_claim: "permissions".into(),
+        }
+    }
+
+    #[test]
+    fn times_in_the_ranges_of_python() {
+        assert!(check(&spec(0, 300, 900)).is_ok());
+        assert!(check(&spec(60, 1, 2)).is_ok());
+        for (wrong, message) in [
+            (spec(0, 0, 900), "auth.refresh_interval is 0"),
+            (spec(61, 300, 900), "auth.clock_skew is 61"),
+            (spec(0, 300, 86401), "auth.max_age is 86401"),
+            (spec(0, 900, 900), "max_age above refresh_interval"),
+        ] {
+            let error = check(&wrong).unwrap_err();
+            assert!(error.contains(message), "{error}");
         }
     }
 }
