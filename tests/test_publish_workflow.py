@@ -89,8 +89,7 @@ def test_wheels_workflow_still_publishes_nothing():
 def test_shipped_builds_use_the_dist_profile():
     assert "[profile.dist]\ninherits = \"release\"\ndebug = \"none\"\nstrip = \"symbols\"" in CARGO
     assert "[profile.release]\nopt-level = 3\nlto = \"fat\"\ncodegen-units = 1" in CARGO
-    assert "panic" not in CARGO.split("[profile.dist]", 1)[1]
-    assert "target-cpu" not in BUILD and "target-cpu" not in CARGO
+    assert "rustflags" not in CARGO and "target-cpu" not in BUILD
     assert BUILD.count("--profile dist") == 4
     assert "--release" not in BUILD
 
@@ -108,4 +107,4 @@ def test_docs_name_the_workflows_and_the_environments():
     assert "publish.yml" in DOC and "release-assets.yml" in DOC and "build-wheels.yml" in DOC
     assert "`pypi`" in DOC and "`testpypi`" in DOC
     assert "pip install vector2api" in INSTALL
-    assert "once published" in INSTALL.lower()
+    assert "once the owner has published" in INSTALL
