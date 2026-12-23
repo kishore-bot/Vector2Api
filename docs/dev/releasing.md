@@ -2,6 +2,8 @@
 
 > [!IMPORTANT]
 > The `wheels` workflow **publishes nothing**. It builds the wheels, signs the Windows one when signing is set up, attests every wheel, and uploads them as workflow artifacts. There is no upload to PyPI, no GitHub release and no tag. Publishing is a later, separate decision.
+>
+> PyPI uploads and GitHub release files are in [Publishing](publishing.md).
 
 ## 🎯 Why sign
 
@@ -73,7 +75,7 @@ signtool verify /pa /v .\_native.cp315-win_amd64.pyd
 To check a whole wheel, run the same script the workflow uses:
 
 ```powershell
-python scripts\sign_wheel.py verify vector2api-0.1.0-cp315-cp315-win_amd64.whl
+python scripts\sign_wheel.py verify vector2api-0.2.0-cp315-cp315-win_amd64.whl
 ```
 
 ## 🧬 Verify a build attestation

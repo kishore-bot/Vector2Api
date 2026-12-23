@@ -4,10 +4,19 @@ resolver = "3"
 
 [workspace.package]
 edition = "2024"
-version = "0.1.0"
+version = "0.2.0"
 publish = false
 
 [profile.release]
 opt-level = 3
 lto = "fat"
 codegen-units = 1
+
+# Shipped wheels and server binaries only: `maturin build --profile dist` in
+# .github/workflows/build-wheels.yml. Inherits release. No debug info and stripped symbols.
+# [profile.release] keeps its symbols, so profiles and perf still name the functions.
+# Not used: panic = "abort" (PyO3 needs unwinding) and target-cpu (wheels run on any x86_64).
+[profile.dist]
+inherits = "release"
+debug = "none"
+strip = "symbols"

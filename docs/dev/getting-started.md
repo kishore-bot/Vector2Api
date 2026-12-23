@@ -35,6 +35,28 @@ Optional extras are declared in `pyproject.toml`. Install one with `uv sync --ex
 > [!NOTE]
 > `vector new` copies the Vector2API that is installed *now* into the new project's `.venv`. It needs no network. So install Vector2API first, then run `vector new`.
 
+### Install from PyPI
+
+> [!NOTE]
+> Available once the owner has published `0.2.0`. Until then `pip` finds no such release. Use the wheel below, or build from source.
+
+```sh
+pip install vector2api              # the framework; needs Python 3.15
+pip install "vector2api[native]"    # also the Rust server, vector2-server (Linux only)
+```
+
+`vector2api` ships a source distribution and wheels for Linux x86_64 and aarch64 (manylinux 2.28), macOS arm64 and x86_64, and Windows x86_64. The Linux x86_64 wheel is built with profile-guided optimization. Publishing steps: [Publishing](publishing.md).
+
+### Install a wheel before PyPI
+
+Each run of the `wheels`, `publish` or `release-assets` workflow stores its wheels as workflow artifacts (`wheel-<platform>`, `server-wheel-<platform>` or `pypi-*`). Download one from the run's page on GitHub, then:
+
+```sh
+python3.15 -m pip install ./vector2api-0.2.0-cp315-cp315-manylinux_2_28_x86_64.whl
+```
+
+The `vector2-server` wheel is a separate file. Install it the same way for `vector run` to find the Rust server. There is no GitHub release yet, so no wheel is attached to one.
+
 ## 3. Make a project
 
 ```sh
