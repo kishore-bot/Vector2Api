@@ -4,7 +4,7 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 
 ## 0.2.0 (alpha)
 
-Changes since `v0.1.0`.
+Changes since 0.1.0. The 0.1.0 release and its tag were removed on 24 December 2026.
 
 ### Rust routes
 - Declared get, create, update and delete run in Rust, without Python: `query(Order).get()`, `.create()`, `.update()`, `.delete()`.

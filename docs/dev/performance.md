@@ -41,9 +41,38 @@ Source: the first run of [the trend check](#-the-trend-check-perfyml), commit `9
 | 20 database rows, Python handler | 64 | 11,538 | 938, with errors | 3,612 |
 | 20 database rows, declared route in Rust | 64 | 19,672 | 915, with errors | no such route |
 
-- **HTTP/1.1 was much slower than FastAPI.** That version closed the connection after every answer, and refused more than 32 connections from one address. Both are fixed in 0.2.0. These numbers are from before the fix.
+- **HTTP/1.1 was much slower than FastAPI.** That version closed the connection after every answer, and refused more than 32 connections from one address. Both are fixed in 0.2.0. These numbers are from before the fix. The [next section](#-http11-after-the-keep-alive-fix-github-24-december-2026) has the new ones.
 - **HTTP/3 was faster:** 1.5 to 4 times FastAPI's requests per second. FastAPI on Uvicorn has no HTTP/3, so this compares two servers over two protocols, not the same protocol.
 - Peak memory in these runs: Vector2 with Python 42 to 53 MB, FastAPI 62 to 69 MB, `vector2-server` 8 to 18 MB.
+
+## 🔌 HTTP/1.1 after the keep-alive fix (GitHub, 24 December 2026)
+
+Source: two runs of the trend check, both with the fix. Run A is commit `eee70f6` on an AMD EPYC 7763. Run B is commit `8cbc741` (the files of v0.2.0) on an Intel Xeon Platinum 8573C. Both machines are shared and have 4 CPUs. One 10 s run per cell. HTTP/1.1 over TLS, requests per second:
+
+| Route | Clients | Before the fix | Run A: Vector2 | Run A: FastAPI | Run B: Vector2 | Run B: FastAPI |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Plain JSON, Python handler | 1 | 743 | 6,152 | 4,246 | 8,081 | 6,954 |
+| Plain JSON, Python handler | 8 | 1,054 | 32,458 | 5,648 | 58,518 | 8,478 |
+| Plain JSON, Python handler | 64 | 959, with errors | 40,837 | 5,749 | 73,499 | 8,676 |
+| 20 database rows, Python handler | 1 | 620 | 2,045 | 1,372 | 2,591 | 1,755 |
+| 20 database rows, Python handler | 8 | 995 | 6,196 | 2,232 | 8,758 | 3,098 |
+| 20 database rows, Python handler | 64 | 938, with errors | 8,478 | 2,790 | 12,246 | 3,860 |
+| 20 database rows, declared route in Rust | 64 | 915, with errors | 17,242 | no such route | 26,700 | no such route |
+
+Good:
+
+- **No errors in any cell**, also with 64 clients. Before the fix, 64 clients got errors.
+- Vector2 answered more requests per second than FastAPI in every cell that both have.
+- Peak memory on HTTP/1.1: Vector2 with Python 42 to 48 MB, FastAPI 61 to 69 MB, `vector2-server` 7 to 13 MB.
+
+Bad, or not proven:
+
+- **With 1 client the lead is small.** In run B, plain JSON is only 16% ahead of FastAPI.
+- **HTTP/3 is now slower than HTTP/1.1 under load.** With 64 clients in run B, plain JSON does 37,808 requests per second on HTTP/3 and 73,499 on HTTP/1.1. The declared route does 21,493 and 26,700.
+- **More clients add latency.** The database route with a Python handler has a p99 of 0.5 ms with 1 client and 7.3 ms with 64 clients (run B).
+- **With 1 client on HTTP/1.1, some time is not explained.** The average time per request is about 0.05 ms higher than the median on every Vector2 route. A few slow requests could cause this, for example when a connection closes after 1,000 requests and a new one opens. The cause is not measured.
+- **Run B is not faster code than run A.** The CPU is different, so compare Vector2 and FastAPI only inside one run. The numbers before the fix come from a third run, so that comparison is rough too.
+- The load tool shares the CPUs with the server, and each cell ran only once per run. This is a trend, not a final benchmark.
 
 ## 🛠️ Measure it yourself
 

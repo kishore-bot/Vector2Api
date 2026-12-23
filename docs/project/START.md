@@ -65,4 +65,4 @@ Source files stay in the repo. Sync or build from the repo path into `~/vector2`
 
 ## Old project
 
-The old Vector Time project was removed on purpose ([records/P00.md](records/P00.md)). Never restore it. The tag `vector1-final` is reference only. Useful old files can be read with `git show vector1-final:<path>`, for example `verification/http_bench/`.
+The old Vector Time project was removed on purpose ([records/P00.md](records/P00.md)). Never restore it. Its tag `vector1-final` was deleted on 24 December 2026 at the owner's request, so its files are no longer available.

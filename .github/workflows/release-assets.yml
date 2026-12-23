@@ -43,6 +43,8 @@ jobs:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
+      # No checkout in this job, so gh needs the repository name.
+      GH_REPO: ${{ github.repository }}
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0

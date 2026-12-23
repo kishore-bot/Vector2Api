@@ -61,12 +61,20 @@ jobs:
           working-directory: crates/v2-server
           maturin-version: "1.16.0"
 
+      # One folder: with two, the artifact keeps subfolders, and `dist/*` in
+      # release-assets.yml and publish.yml then matches folders, not files.
+      - name: Put both source distributions in one folder
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir sdist-files
+          cp dist/*.tar.gz crates/v2-server/server-sdist/*.tar.gz sdist-files/
+          ls -l sdist-files
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: pypi-sdist
-          path: |
-            dist/*.tar.gz
-            crates/v2-server/server-sdist/*.tar.gz
+          path: sdist-files/*.tar.gz
           if-no-files-found: error
 
   # vector2api wheels. Linux manylinux 2_28, macOS arm64 and x86_64, Windows x86_64.
