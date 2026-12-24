@@ -9,11 +9,10 @@ import types
 from pathlib import Path
 
 import pytest
-
 from vector2 import StartupError
 
 DOC = Path(__file__).resolve().parents[1] / "docs" / "dev" / "dependency-injection.md"
-BLOCKS = re.findall(r"```python\n(.*?)```", DOC.read_text(encoding="utf-8"), re.S)
+BLOCKS = re.findall(r"```python\n(.*?)```", DOC.read_text(encoding="utf-8"), re.DOTALL)
 
 
 def header(code: str) -> dict[str, str]:
@@ -40,9 +39,9 @@ def test_example_runs(index, monkeypatch):
         compiled = compile(code, f"{DOC.name} block {index + 1}", "exec")
         if "raises" in marks:
             with pytest.raises(StartupError, match=re.escape(marks["raises"])):
-                exec(compiled, module.__dict__)
+                exec(compiled, module.__dict__)  # noqa: S102 - the docs' own examples
         else:
-            exec(compiled, module.__dict__)
+            exec(compiled, module.__dict__)  # noqa: S102 - the docs' own examples
     finally:
         sys.modules.pop(name, None)
 

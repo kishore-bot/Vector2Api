@@ -2,7 +2,6 @@
 test_injection.py so that no other test sees the duplicate."""
 
 from di_shared import Pool
-
 from vector2 import provider, unit
 
 

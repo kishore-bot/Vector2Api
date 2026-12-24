@@ -152,7 +152,9 @@ def provider[T: Callable](source: T | None = None, /, *, scope: Literal["app", "
     if gives is not None and not isinstance(gives, type):
         raise ValueError("gives is a class or a Protocol")
     if flavor is not None:
-        from vector2.config.settings import FLAVORS  # not at import time: settings imports this module
+        from vector2.config.settings import (
+            FLAVORS,  # not at import time: settings imports this module
+        )
 
         names = (flavor,) if isinstance(flavor, str) else flavor
         if not isinstance(names, tuple) or not names or any(name not in FLAVORS for name in names):

@@ -9,7 +9,6 @@ from typing import Annotated, Protocol
 import pytest
 from di_shared import LOG, Pool, Session
 from di_shared_two import Mixed
-
 from vector2 import App, Inject, Named, StartupError, provider, query, unit
 
 # Rule 1: found by type, and only what is asked is made
@@ -269,7 +268,7 @@ class NoDials:
 
 @unit
 class OptionalDials:
-    dials: list[Dial] = []
+    dials: list[Dial] = []  # noqa: RUF012 - a default the framework keeps when nothing matches
 
 
 async def test_a_list_gets_every_provider_of_the_type_in_order():

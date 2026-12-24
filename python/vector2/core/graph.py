@@ -23,15 +23,7 @@ from typing import Annotated, Any, Literal
 from vector2.config.settings import FILE, Config, section_of
 from vector2.core.caching import bind_cached, cached_methods
 from vector2.core.contract import contract_of, view_of
-lazy from vector2.data.cache import QueryCache
-from vector2.data.db import Db, open_db
-from vector2.data.repo import is_repo
-from vector2.storage import Storage, StorageSettings, open_storage
-# The mailer loads only when something asks for it (PEP 810): it needs the email package.
-lazy from vector2.mail.send import JOB_NAME as MAIL_JOB, Mailer
-from vector2.mail.settings import MailSettings, check as check_mail
 from vector2.core.errors import StartupError, Unavailable
-from vector2.data.page import pages_of
 from vector2.core.types import hints, type_name
 from vector2.core.unit import (
     OPERATION_MARK,
@@ -43,7 +35,18 @@ from vector2.core.unit import (
     Caller,
     Named,
 )
+from vector2.data.db import Db, open_db
+from vector2.data.page import pages_of
+from vector2.data.repo import is_repo
 from vector2.jobs.api import BoundJob, Job, jobs_of
+from vector2.mail.settings import MailSettings
+from vector2.mail.settings import check as check_mail
+from vector2.storage import Storage, StorageSettings, open_storage
+lazy from vector2.data.cache import QueryCache
+
+# The mailer loads only when something asks for it (PEP 810): it needs the email package.
+lazy from vector2.mail.send import JOB_NAME as MAIL_JOB
+lazy from vector2.mail.send import Mailer
 
 
 @dataclass(eq=False, slots=True)
@@ -706,9 +709,9 @@ def _marked(name: str) -> list[object]:
     for value in list(vars(module).values()):
         if isinstance(value, type) and UNIT_PATH in vars(value):
             continue
-        if (isinstance(value, type) or inspect.isfunction(value)) and PROVIDER_SCOPE in vars(value):
-            if not any(value is other for other in found):
-                found.append(value)
+        marked = (isinstance(value, type) or inspect.isfunction(value)) and PROVIDER_SCOPE in vars(value)
+        if marked and not any(value is other for other in found):
+            found.append(value)
     return found
 
 
