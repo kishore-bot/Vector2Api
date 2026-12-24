@@ -55,7 +55,7 @@ The strip's **Turn on Pulse for dev** button adds exactly this block, after a co
 - Saved requests in `.vector/requests/` hold no tokens. A new project ignores `.vector/` in Git; Studio says how to commit the requests anyway.
 - A call to a host other than this computer asks for confirmation.
 - Vector Studio's page uses a strict Content Security Policy: no remote resources and no network from the page.
-- Studio changes `vector.toml` only with **Turn on Pulse for dev**, and only after you confirm. **Create .venv** installs only the wheel or checkout you pick (Vector2API is not on PyPI), in a terminal you can see, after a confirm.
+- Studio changes `vector.toml` only with **Turn on Pulse for dev**, and only after you confirm. **Create .venv** installs only the wheel or checkout you pick (it does not install from PyPI yet), in a terminal you can see, after a confirm.
 
 ## 🛠️ Build
 

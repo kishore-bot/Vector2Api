@@ -118,4 +118,4 @@ def test_docs_name_the_workflows_and_the_environments():
     assert "publish.yml" in DOC and "release-assets.yml" in DOC and "build-wheels.yml" in DOC
     assert all(f"`{name}`" in DOC for name in UPLOADS)
     assert "pip install vector2api" in INSTALL
-    assert "not on PyPI yet" in INSTALL
+    assert "not on PyPI" not in INSTALL

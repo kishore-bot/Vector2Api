@@ -312,5 +312,5 @@ def test_the_server_wheel_has_the_version_of_vector2api():
     assert server["project"]["name"] == "vector2-server" and server["project"]["version"] == version
     assert server["tool"]["maturin"]["bindings"] == "bin"
     assert ours["project"]["optional-dependencies"]["native"] == [f"vector2-server=={version}; sys_platform == 'linux'"]
-    # Not on PyPI yet: uv must not resolve it.
+    # Built from this repository: uv must not resolve it.
     assert ours["tool"]["uv"]["exclude-dependencies"] == ["vector2-server"]

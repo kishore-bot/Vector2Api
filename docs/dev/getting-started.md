@@ -15,16 +15,16 @@ This page gets you from nothing to a running backend in about one minute. Then y
 
 ## 1. Install
 
-Vector2API is not on PyPI yet. Install the wheel from the v0.2.0 release:
+Install it from PyPI:
 
 ```sh
 python3.15 -m venv venv
 source venv/bin/activate
-pip install https://github.com/kishore-bot/Vector2Api/releases/download/v0.2.0/vector2api-0.2.0-cp315-cp315-manylinux_2_28_x86_64.whl
+pip install vector2api
 ```
 
 > [!NOTE]
-> The same release page has `vector2-server`, the Rust server for apps that need no Python (Linux only). After the PyPI release, `pip install vector2api` installs the framework, and `pip install "vector2api[native]"` installs both. See [Publishing](publishing.md). On an ARM Linux machine, use the `manylinux_2_28_aarch64` wheel from the same release page.
+> `pip install "vector2api[native]"` also installs `vector2-server`, the Rust server for apps that need no Python (Linux only). pip picks the right wheel for x86_64 or ARM. The same files are on the [v0.2.0 release page](https://github.com/kishore-bot/Vector2Api/releases/tag/v0.2.0).
 
 Check the install:
 
@@ -111,7 +111,7 @@ Real output:
 | Protocol | How | Status |
 | --- | --- | --- |
 | HTTP/3 | `curl --http3-only --cacert .vector/cert.pem ...` | On by default |
-| HTTP/2 and HTTP/1.1 | Add `http_tcp = true` under `[server]` in `vector.toml`, then restart `vector dev` | Works. HTTP/1.1 closes the connection after each answer. Keep-alive is not done yet |
+| HTTP/2 and HTTP/1.1 | Add `http_tcp = true` under `[server]` in `vector.toml`, then restart `vector dev` | Works. HTTP/1.1 keeps the connection open for up to 1,000 requests, and closes it after 30 s without one |
 
 With `http_tcp = true`, `curl --http2` and `curl --http1.1` return the same JSON.
 

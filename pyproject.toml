@@ -81,8 +81,8 @@ features = ["pyo3/extension-module"]
 include = [{path = "native/include/vector2.h", format = "wheel"}, {path = "native/include/vector2.hpp", format = "wheel"}]
 
 [tool.uv]
-# vector2-server is a wheel of its own (crates/v2-server), not on PyPI yet. uv leaves it out,
-# so the lock and `uv sync --all-extras` work. Tests use VECTOR2_SERVER_BIN or cargo.
+# vector2-server is a wheel of its own (crates/v2-server), built from this repository.
+# uv leaves it out, so the lock and `uv sync --all-extras` work. Tests use VECTOR2_SERVER_BIN or cargo.
 exclude-dependencies = ["vector2-server"]
 
 [tool.pytest.ini_options]
