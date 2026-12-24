@@ -17,6 +17,7 @@ from vector2.config.secret import Secret
 from vector2.core.types import _FROM_TEXT, accepts, shape_of
 from vector2.core.unit import Caller
 from vector2.data import batch
+from vector2.web.client import OutboundError, resolve_target
 
 _MAX = 256 * 1024
 _VERSION = "2026-07-28"
@@ -62,14 +63,16 @@ class RemoteEndpoint:
 class MCPClient:
     """A bounded modern Streamable HTTP client with a local tool allowlist."""
 
-    def __init__(self, endpoints, *, timeout=5, parallel=8):
+    def __init__(self, endpoints, *, timeout=5, parallel=8, _resolve=None, _allow_private=False):
+        # `_resolve` and `_allow_private` are for tests with a local server only. Apps never set them.
         if len(endpoints) > 16 or not 0 < timeout <= 30 or not 1 <= parallel <= 32:
             raise ValueError("Configure at most 16 MCP endpoints with bounded timeout and parallelism.")
         self._endpoints = {}
         self._timeout = timeout
         self._parallel = parallel
         self._active = 0
-        self._resolvers = {}
+        self._resolve = _resolve or socket.getaddrinfo
+        self._allow_private = _allow_private
         for name, endpoint in endpoints.items():
             address = _https(endpoint.url)
             if len(endpoint.tools) > 32:
@@ -145,25 +148,16 @@ class MCPClient:
 
     async def _request(self, server, name, tool, payload):
         address, _, token, tls, _ = server
-        port = address.port or 443
-        loop = asyncio.get_running_loop()
-        lookup = self._resolvers.get(name)
-        if lookup is None:
-            lookup = asyncio.create_task(loop.getaddrinfo(address.hostname, port, type=socket.SOCK_STREAM))
-            self._resolvers[name] = lookup
-            # The lookup can outlive an asyncio timeout. Reuse it while pending and
-            # consume failures even if every waiting call has left.
-            def done(task):
-                self._resolvers.pop(name, None)
-                if not task.cancelled():
-                    task.exception()
-            lookup.add_done_callback(done)
-        addresses = await asyncio.shield(lookup)
-        if not addresses:
-            raise ValueError
-        family, _, _, _, peer = addresses[0]
+        # The same address check as RemoteClient: every answer must be public, and the
+        # connection goes to the address this lookup checked, never to a later lookup.
+        try:
+            checked = await asyncio.to_thread(resolve_target, address.geturl(),
+                                              allow_private=self._allow_private, resolve=self._resolve)
+        except OutboundError:
+            raise ValueError from None
+        family = socket.AF_INET6 if ":" in checked.ip else socket.AF_INET
         reader, writer = await asyncio.open_connection(
-            peer[0], peer[1], family=family, flags=socket.AI_NUMERICHOST,
+            checked.ip, address.port or 443, family=family, flags=socket.AI_NUMERICHOST,
             ssl=tls, server_hostname=address.hostname, limit=16384,
         )
         try:
@@ -269,17 +263,28 @@ async def _response(reader):
     return media, body
 
 
-def _sse(body):
+MAX_EVENTS = 64
+
+
+def _sse(body, limit=MAX_EVENTS):
+    """The one response of a text/event-stream answer. Notifications are ignored, a server
+    request (a message with both an id and a method) is refused, and more than `limit` events fail."""
     answer = None
     data = []
+    events = 0
     for line in body.replace(b"\r\n", b"\n").replace(b"\r", b"\n").split(b"\n"):
         if line.startswith(b"data:"):
             data.append(line[5:].removeprefix(b" "))
         elif not line and data:
+            events += 1
+            if events > limit:
+                raise ValueError
             message = _parse(b"\n".join(data))
             data.clear()
             if not isinstance(message, dict) or message.get("jsonrpc") != "2.0" or answer is not None:
                 raise ValueError
+            if "id" in message and "method" in message:
+                raise ValueError  # a request from the server: this client answers none
             if "id" in message:
                 answer = message
             elif not isinstance(message.get("method"), str) or not message["method"].startswith("notifications/"):

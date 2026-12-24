@@ -400,6 +400,12 @@ class Config:
         self._raw.add(section)
         return dict(self.sections.get(section, {}))
 
+    def secret(self, name: str) -> Secret | None:
+        """A vault secret by name, such as a `[connect]` token. None when the vault has no such name."""
+        if self._vault is None or name not in self._vault.names():
+            return None
+        return Secret("x" if self._sealed else self._vault.get(name))
+
     def refuse_unused(self) -> None:
         for section in self.sections:
             if (section not in self._used and section not in self._raw and section != "limits"

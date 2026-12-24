@@ -190,6 +190,9 @@ class Graph:
         if not found and wanted is Storage:
             found = [self._storage(need)]
             self._add(found[0])
+        if not found and _is_class(wanted, "vector2.ai.connect", "Connections"):
+            found = [self._connections(need)]
+            self._add(found[0])
         if not found and _is_class(wanted, "vector2.mail.send", "Mailer") and wanted is Mailer:
             found = [self._mailer(need)]
             self._add(found[0])
@@ -244,6 +247,19 @@ class Graph:
             "Storage", "object", Storage, "app",
             open_storage(settings, self._config.folder, flavor=self._config.flavor),
         )
+
+    def _connections(self, need: str) -> Node:
+        """The `[connect]` remote services. Checked here, at startup; nothing is sent until a call."""
+        from vector2.ai.connect import Connections, read_connections
+
+        specs = read_connections(self._config.raw("connect"))
+        tokens = {}
+        for spec in specs:
+            if spec.token_name is not None and spec.token_name not in tokens:
+                found = self._config.secret(spec.token_name)
+                if found is not None:
+                    tokens[spec.token_name] = found
+        return Node("Connections", "object", Connections, "app", Connections(specs, tokens=tokens))
 
     def _mailer(self, need: str) -> Node:
         """The `[mail]` relay. Sending stores a job for `MailOutbox`, which the app must list in its units."""
