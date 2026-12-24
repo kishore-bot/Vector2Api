@@ -10,7 +10,8 @@ from pathlib import Path
 import pytest
 from test_ai_gateway import identity
 from test_ai_ledger import migrate, rows
-from vector2 import App, Caller, unit
+from test_auth import auth_material, key_provider  # noqa: F401
+from vector2 import App, Caller, provider, unit
 from vector2.ai.gateway import AI, Llm, Message, Reply
 from vector2.ai.knowledge import Answer, Question, cag, rag
 from vector2.ai.ledger import DuplicateRequest, Ledger, Quota, QuotaExceeded, Usage
@@ -23,7 +24,7 @@ from vector2.config.secret import Secret
 from vector2.config.settings import Config
 from vector2.core.errors import DeadlineExceeded, Invalid, StartupError, Unavailable
 from vector2.core.unit import OPERATION_MARK
-from vector2.data.db import open_db
+from vector2.data.db import Db, open_db
 from vector2.rag import _CONTEXT_PREFIX, Rag
 from vector2.rag import schema_sql as rag_schema
 
@@ -132,7 +133,7 @@ def test_declaration_refuses_a_body_public_access_and_a_wrong_return_type():
             async def rules(self, question: str) -> Answer:
                 """Explains."""
 
-    with pytest.raises(StartupError, match="returns Answer"):
+    with pytest.raises(StartupError, match="return `Answer`"):
         class Wrong:
             @rag("manuals", instruct="Answer.")
             async def ask(self, question: str) -> str:
@@ -275,11 +276,118 @@ async def test_cag_serves_a_changed_document_fresh_and_keeps_tenants_apart(datab
 async def test_cag_refuses_a_source_larger_than_the_context_limit(database):
     brain = Brain()
     async with open_db(Config({"database": database}).database) as db:
-        ai, store = await stack(db, brain, max_input=400)
-        await put(store, ME, "rules", ["x" * 300, "y" * 300], source="company-rules")
+        ai, store = await stack(db, brain, max_input=800)
+        await put(store, ME, "rules", ["x" * 200, "y" * 200], source="company-rules")
         with pytest.raises(Invalid, match="Use @rag"):
             await rules(ME, ai, store)
     assert brain.calls == []
+
+
+def count_chunk_reads(db):
+    """Wrap the database runner and count the statements that read chunk text."""
+    reads, real = [], db._run
+
+    async def spy(sql, *args, **kwargs):
+        if "c.position, c.content" in sql:
+            reads.append(sql)
+        return await real(sql, *args, **kwargs)
+
+    db._run = spy
+    return reads
+
+
+async def test_cag_reads_chunks_only_on_a_miss_and_sees_an_update_at_once(database):
+    brain = Brain(Reply("One [1].", Usage(input=1, output=1)), Reply("Two [1].", Usage(input=1, output=1)))
+    async with open_db(Config({"database": database}).database) as db:
+        ai, store = await stack(db, brain)
+        await put(store, ME, "rules", ["rule version one"], source="company-rules", version=1)
+        reads = count_chunk_reads(db)
+        await rules(ME, ai, store)
+        await rules(ME, ai, store)
+        assert len(reads) == 1
+        await put(store, ME, "rules", ["rule version two"], source="company-rules", version=2)
+        await rules(ME, ai, store)
+        assert len(reads) == 2
+    assert "version one" in brain.calls[1][1].text and "version two" in brain.calls[2][1].text
+
+
+async def test_cag_counts_a_source_once_when_requests_load_it_together(database):
+    brain = Brain()
+    async with open_db(Config({"database": database}).database) as db:
+        ai, store = await stack(db, brain)
+        await put(store, ME, "rules", ["rule one"], source="company-rules")
+        both, real = asyncio.Barrier(2), db._run
+
+        async def meet(sql, *args, **kwargs):
+            if "c.position, c.content" in sql:
+                await both.wait()  # both requests missed the cache before one of them fills it
+            return await real(sql, *args, **kwargs)
+
+        db._run = meet
+        async with asyncio.timeout(5):
+            await asyncio.gather(rules(ME, ai, store), rules(ME, ai, store))
+    assert store._cached == sum(len(kept.quoted_text.encode()) for kept in store._texts.values())
+
+
+async def test_cag_refuses_a_big_source_before_any_chunk_is_read(database):
+    brain = Brain()
+    async with open_db(Config({"database": database}).database) as db:
+        ai, store = await stack(db, brain, max_input=800)
+        await put(store, ME, "rules", ["x" * 200, "y" * 200], source="company-rules")
+        reads = count_chunk_reads(db)
+        with pytest.raises(Invalid, match="Use @rag"):
+            await rules(ME, ai, store)
+    assert reads == [] and brain.calls == []
+
+
+async def test_cag_cache_is_a_total_per_worker_limit(database, monkeypatch):
+    import vector2.rag as rag_module
+
+    assert rag_module.MAX_CACHED_BYTES == 4 * 1024 * 1024
+    monkeypatch.setattr(rag_module, "MAX_CACHED_BYTES", 1000)
+    brain = Brain()
+    async with open_db(Config({"database": database}).database) as db:
+        ai, store = await stack(db, brain)
+        for version in (1, 2, 3):
+            await put(store, ME, "rules", ["r" * 380], source="company-rules", version=version)
+            await rules(ME, ai, store)
+        assert store._cached <= 1000 and len(store._texts) <= 2
+
+
+async def test_a_model_answer_with_no_citation_has_no_sources(database):
+    brain = Brain(Reply("Nothing in the rules says so.", Usage(input=5, output=2)))
+    async with open_db(Config({"database": database}).database) as db:
+        ai, store = await stack(db, brain)
+        await put(store, ME, "rules", ["rule one", "rule two"], source="company-rules")
+        answer = await rules(ME, ai, store)
+    assert answer.found and answer.sources == () and answer.text == "Nothing in the rules says so."
+
+
+def test_signature_is_exactly_self_and_question_with_string_annotations_allowed():
+    with pytest.raises(StartupError, match="exactly"):
+        class Wrong:
+            @rag("manuals", instruct="Answer.")
+            async def ask(self, wrong: str) -> Answer:
+                """Asks."""
+
+    with pytest.raises(StartupError, match="exactly"):
+        class Extra:
+            @rag("manuals", instruct="Answer.")
+            async def ask(self, question: str, page: int = 1) -> Answer:
+                """Asks."""
+
+    with pytest.raises(StartupError, match="async def"):
+        class Sync:
+            @rag("manuals", instruct="Answer.")
+            def ask(self, question: str) -> Answer:
+                """Asks."""
+
+    class Quoted:
+        @rag("manuals", instruct="Answer.")
+        async def ask(self, question: "str") -> "Answer":  # noqa: UP037
+            """Asks."""
+
+    assert getattr(Quoted.ask, OPERATION_MARK).method == "POST"
 
 
 async def test_no_key_prompt_or_answer_reaches_logs_or_errors(database, caplog):
@@ -392,3 +500,121 @@ async def test_help_desk_example_answers_through_both_routes_with_a_fake_provide
     assert rule.found and rule.sources[0].source == "company-rules"
     assert len(brain.calls) == 2
 
+
+
+SETTINGS = {"provider": "openai", "model": "self-hosted-model", "base_url": "https://llm.example/v1",
+            "embedding_model": "self-hosted-embed", "embedding_dimensions": 2,
+            "embedding_base_url": "https://embed.example/v1", "sources": ["manuals", "company-rules"]}
+READER = Caller("blue", "reader", ("help:ask",))
+NO_PERMISSION = Caller("blue", "visitor", ("items:read",))
+
+
+def test_guard_borders_and_check_know_both_decorators():
+    from vector2.cli import borders, check, guard_task
+
+    assert guard_task._MARKS["vector2.ai.knowledge.rag"] == "rag"
+    assert guard_task._MARKS["vector2.ai.knowledge.cag"] == "cag"
+    assert {"rag", "cag"} <= borders.ROUTE_MARKS
+    assert {"rag", "cag"} <= check._HANDLERS
+    assert {"instruct", "top_k", "min_score"} <= guard_task._ROUTE_OPTIONS["rag"]
+    assert "instruct" in guard_task._ROUTE_OPTIONS["cag"]
+
+
+async def request_json(tls, port, path, body=None, *, token=None, key=None):
+    """One real HTTP POST through curl, as a client sends it."""
+    options = ["-X", "POST", "-H", "content-type: application/json", "-w", "\n%{http_code}"]
+    if body is not None:
+        options += ["-d", json.dumps(body)]
+    if key is not None:
+        options += ["-H", f"idempotency-key: {key}"]
+    process = await tls.start(port, path, *options, token=token)
+    out, _ = await process.communicate()
+    text, _, status = out.decode().rpartition("\n")
+    return int(status), text
+
+
+async def test_routes_over_real_requests_and_openapi_hides_the_instruction(tls, database, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("VECTOR_FLAVOR", "dev")
+    brain = Brain(Reply("Press the blue button [1].", Usage(input=5, output=3)))
+
+    @provider()
+    def fake_ai(db: Db) -> AI:
+        chat = Llm(brain, "chat-model", max_input=2048, max_output=64)
+        embed = Llm(brain, "embed-model", max_input=512, max_output=1)
+        return AI(Ledger(db), tenant=Quota(), user=Quota(), timeout="5s", retries=0, model=chat, embedding=embed)
+
+    config = {"database": database, "ai": SETTINGS}
+    app = App(Help, provide=[fake_ai], tokens={"reader": READER, "visitor": NO_PERMISSION}, config=config)
+    async with open_db(Config({"database": database}).database) as db:
+        await migrate(db)
+        await apply(db, rag_schema())
+        ai = fake_ai(db)
+        store = Rag(db, GatewayEmbedder(ai, ai.embedding), dimensions=2, allowed_sources=SOURCES)
+        await put(store, READER, "guide", ["apple: press the blue button"], source="manuals")
+    async with app.serve("127.0.0.1", 0, **tls.files) as server:
+        port = server.port
+        status, body = await request_json(tls, port, "/help/ask", {"question": "How do I start an apple?"},
+                                          token="reader")
+        assert status == 200, body
+        answer = json.loads(body)
+        assert answer["found"] is True and answer["text"] == "Press the blue button [1]."
+        assert answer["sources"][0]["source"] == "manuals"
+
+        assert (await request_json(tls, port, "/help/ask", {"question": "apple"}, token="visitor"))[0] == 403
+        assert (await request_json(tls, port, "/help/ask", {"question": "apple"}))[0] == 401
+        assert (await request_json(tls, port, "/help/ask", {"question": "a" * 3000}, token="reader"))[0] in (400, 413, 422)
+        assert (await request_json(tls, port, "/help/ask", {"question": "apple", "extra": 1}, token="reader"))[0] in (400, 422)
+
+        spec = await tls.get(port, "/openapi.json", token="reader")
+        assert spec.status == 200
+        assert '"/help/ask"' in spec.body
+        assert "Answer briefly" not in spec.body and "Answer briefly" not in explain(app)
+
+        before = len(brain.calls)
+        first = await request_json(tls, port, "/help/ask", {"question": "apple retry"}, token="reader", key="k-1")
+        again = await request_json(tls, port, "/help/ask", {"question": "apple retry"}, token="reader", key="k-1")
+        assert first[0] == 200 and again[0] == 409
+        assert len(brain.calls) == before + 1
+
+
+async def test_mcp_lists_and_calls_the_answer_tools(tls, database, key_provider, auth_material, tmp_path, monkeypatch):  # noqa: F811
+    from test_ai_mcp import _bridge, _socket, exchange
+    from vector2.ai.mcp import MCPServer
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("VECTOR_FLAVOR", "dev")
+    _, server_tls, _ = auth_material
+    brain = Brain(Reply("Press the blue button [1].", Usage(input=5, output=3)))
+
+    @provider()
+    def fake_ai(db: Db) -> AI:
+        chat = Llm(brain, "chat-model", max_input=2048, max_output=64)
+        embed = Llm(brain, "embed-model", max_input=512, max_output=1)
+        return AI(Ledger(db), tenant=Quota(), user=Quota(), timeout="5s", retries=0, model=chat, embedding=embed)
+
+    async with open_db(Config({"database": database}).database) as db:
+        await migrate(db)
+        await apply(db, rag_schema())
+        ai = fake_ai(db)
+        store = Rag(db, GatewayEmbedder(ai, ai.embedding), dimensions=2, allowed_sources=SOURCES)
+        await put(store, READER, "guide", ["apple: press the blue button"], source="manuals")
+    with _socket() as sock:
+        resource = f"https://127.0.0.1:{sock.getsockname()[1]}/mcp"
+        config = key_provider.config(audience=resource) | {"database": database, "ai": SETTINGS}
+        app = App(Help, provide=[fake_ai], config=config)
+        async with app.serve("127.0.0.1", 0, **tls.files) as app_server:
+            mcp = MCPServer(app, resource=resource, permission="mcp.read", operations=("Help.ask",),
+                            local_url=f"https://localhost:{app_server.port}", ca=tls.cert)
+            token = key_provider.token(aud=resource, permissions=["mcp.read", "help:ask"])
+            async with mcp.running(), await asyncio.start_server(
+                lambda reader, writer: _bridge(mcp, reader, writer), sock=sock, ssl=server_tls["127.0.0.1"],
+            ):
+                listed = (await exchange(mcp, token))[2]["result"]["tools"]
+                assert [tool["name"] for tool in listed] == ["app.Help.ask"]
+                assert "Answer briefly" not in json.dumps(listed)
+                called = await exchange(mcp, token, "tools/call",
+                                        {"name": "app.Help.ask", "arguments": {"body": {"question": "How to start an apple?"}}})
+                assert called[2]["result"].get("isError") is not True, called[2]
+                answer = called[2]["result"]["structuredContent"]["value"]
+                assert answer["found"] is True and answer["sources"][0]["source"] == "manuals"

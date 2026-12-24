@@ -44,7 +44,7 @@ class AppTools:
                 raise CliError("Choose a declared, named unary app operation.")
             if not operation.mcp:
                 raise CliError(f"{name} is marked mcp=False, so it cannot be an MCP tool.")
-            if level == "read" or (operation.method not in READ_METHODS and level != "write"):
+            if level == "read" or (operation.method not in READ_METHODS and not operation.mcp_read and level != "write"):
                 continue
             if not operation.public and not token:
                 raise CliError("Set VECTOR_MCP_TOKEN for selected authenticated operations.")
