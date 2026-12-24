@@ -214,6 +214,9 @@ def condition(node: Condition, params: _Params) -> str:
                 "Neo4j supports contains and starts_with only. Use a PostgreSQL database for other patterns"
             )
         # The text is a value, so % and _ in it are plain characters, as in PostgreSQL's escaped LIKE.
+        if node.fold:
+            # toLower folds each letter alone (no ß as SS). Both sides are lowered.
+            return f"toLower(n.{q(node.column.name)}) {operator} toLower({params(node.text)})"
         return f"n.{q(node.column.name)} {operator} {params(node.text)}"
     if isinstance(node, Both):
         word = "AND" if node.word.upper() == "AND" else "OR"

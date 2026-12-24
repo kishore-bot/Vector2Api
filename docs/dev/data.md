@@ -221,7 +221,7 @@ broken_at = await audit.verify(db, "acme")       # None when the chain is intact
 Your code does not change between databases. These work the same on all databases:
 
 - The same `Model`, `Repo[T]`, `db.get/find/all/first/count/add/update/change/delete` and `query(...)` code.
-- Filters `=`, `<>`, `<`, `<=`, `>`, `>=`, `In`, `Like` (`contains`, `starts_with`, with `%` and `_` taken as text), `Not`, `and`/`or` and `None`.
+- Filters `=`, `<>`, `<`, `<=`, `>`, `>=`, `In`, `Like` (`contains`, `starts_with`, `icontains`, `istarts_with`, with `%`, `_` and `\` taken as text), `Not`, `and`/`or` and `None`.
 - Tenant isolation on every read and write, and the version and unique checks.
 - Soft delete: `delete` marks the row, reads skip it, `restore` brings it back.
 - Field rules: `Range`, `MinLen`, `MaxLen` and choices refuse a bad value with the same message everywhere.
@@ -266,8 +266,23 @@ replicas = ["db-replica-1:5432"]   # host or host:port, up to 32
 | Raw SQL (`db.sql`) | Yes | Yes | Yes | No | No |
 | Migrations, cache, replicas, jobs | Yes | No | No | No | No |
 | Graph paths (`db.reach`) | No | No | No | No | Yes, up to 5 hops |
+| Search without case (`icontains`) | Yes, `ILIKE`. Letters fold as the database locale does | Only ASCII letters (`Ä` and `ä` differ) | Yes, `LOWER` on both sides. Accents follow the column's collation | Yes, regex with `i`. Unicode case tables, no `ß` as `SS` | Yes, `toLower` on both sides. One letter for one letter, so `ß` stays `ß` |
 
 A Ref check reads the target row and takes no lock on it. Only PostgreSQL locks it. On the other databases, a delete of the target that runs at the same instant can get past the check.
+
+### Search without case
+
+`Model.field.icontains(text)` and `istarts_with(text)` find text whatever the case of its letters. `%`, `_` and `\` in `text` are plain characters on every database, and the search never runs as a pattern you wrote.
+
+- The same SQL-side search does not use a plain index on the column: every row's letters are folded first. Plan for a scan of the table, or a narrower filter (a tenant, a state) first. Vector2 creates no trigram or text index for it.
+- PostgreSQL folds with the locale of the database. Dotted and dotless Turkish `i` are not special there.
+- SQLite folds ASCII letters only, so `Ärger` does not match `ärger`. Its plain `contains` also folds ASCII letters, because SQLite's `LIKE` does.
+- MySQL folds letters by the lowercase rule, then compares with the collation of the column. Accents (`ä` and `a`) match on the usual `_ci` collations.
+- MongoDB uses its regular expression engine with the `i` option. It folds letters with the Unicode tables and does not turn `ß` into `SS`.
+- Neo4j lowers both sides with `toLower`, one letter for one letter, so `ß` stays `ß`.
+- Plain `contains` and `starts_with` stay case-sensitive on PostgreSQL, MongoDB and Neo4j. On MySQL they follow the column's collation.
+
+Tests: `tests/test_one_orm.py::test_search_ignores_case_and_keeps_wildcards_plain` runs on every backend that has a server. Without one, only SQLite and PostgreSQL ran (see the phase record).
 
 ### Relations: `linked`
 

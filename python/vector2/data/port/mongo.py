@@ -138,7 +138,11 @@ def condition(node: Condition) -> dict[str, Any]:
     if isinstance(node, Like):
         start = "" if node.before else "^"
         end = "" if node.after else "$"
-        return {node.column.name: {"$regex": f"{start}{re.escape(node.text)}{end}"}}
+        found = {"$regex": f"{start}{re.escape(node.text)}{end}"}
+        if node.fold:
+            # PCRE with UTF-8: letters fold as the regex engine folds them.
+            found["$options"] = "i"
+        return {node.column.name: found}
     if isinstance(node, Both):
         word = "$and" if node.word.upper() == "AND" else "$or"
         return {word: [condition(node.left), condition(node.right)]}
