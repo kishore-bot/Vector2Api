@@ -81,4 +81,5 @@ Nothing from this path reaches PyPI.
 
 - Check the project page and the file list: two sdists and the wheels for each platform.
 - Trusted Publishing uploads carry PyPI provenance attestations. Check them on the file page.
-- Replace the "not on PyPI" notes in `README.md`, `docs/dev/README.md`, `docs/dev/getting-started.md` and `llms.txt`.
+- A file on PyPI can never be replaced. A fix needs a new version.
+- Do not publish 0.2.0 again: it is on PyPI since 24 December 2026, unsigned on Windows.

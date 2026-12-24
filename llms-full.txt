@@ -230,7 +230,7 @@ Tools Guard knows: `project_map`, `explain`, `inspect_unit`, `explain_contract`,
 - Do not expose every operation to MCP. Use `--expose` for the ones you need.
 - Do not apply proposals or run `vector db apply --approve` on your own. The operator does.
 - Do not describe a feature as built unless the code has it. Mark anything else as planned.
-- Do not build or deploy as if the framework is on PyPI. It is alpha and built from source.
+- Install the framework from PyPI (`pip install vector2api`), and pin the version. It is alpha.
 
 ---
 

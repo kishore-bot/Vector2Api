@@ -84,7 +84,7 @@ vector doctor            # Python, engine, system, UDP buffer, curl
 ```
 
 - Existing files are never replaced. `--no-venv` leaves the `.venv` out.
-- The `.venv` gets a real install of the Vector2API that ran `vector new`, so `pip` can upgrade or remove it. Nothing is downloaded. `vector2api` is not on PyPI and the name is not ours there yet, so the project names it in no dependency file.
+- The `.venv` gets a real install of the Vector2API that ran `vector new`, so `pip` can upgrade or remove it. Nothing is downloaded. The project names `vector2api` in no dependency file: this was decided before the package was on PyPI (24 December 2026).
 - `docs/api.md` lists every operation with its inputs, limits, answer and a `vector call` line. The text of a method goes in too. A file written by hand is kept. OpenAPI is P39.
 - `vector check` finds `self.x = ...` in a handler, because all requests share the unit. It does not see changes inside an object, such as `self.seen.append(...)`.
 - `vector doctor` says `FAIL` for what an app needs and `warn` for the rest. Only `FAIL` gives exit code 1.

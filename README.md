@@ -16,7 +16,7 @@
 **Write Python. Rust serves it.** Vector2API is a Python backend framework with an HTTP/3 engine written in Rust (PyO3 and maturin). You write typed units. The engine does the network, routing, validation, JSON and database work.
 
 > [!WARNING]
-> **Alpha.** Not on PyPI yet. Install the v0.2.0 wheel from the release page, or build from this repository. Run on Linux; on Windows use WSL.
+> **Alpha.** Install it with `pip install vector2api` (Python 3.15), or build from this repository. Run on Linux; on Windows use WSL.
 
 ## ✨ Why Vector2API
 

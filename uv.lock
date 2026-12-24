@@ -1773,7 +1773,7 @@ requires-dist = [
     { name = "utcp", marker = "extra == 'proof'", specifier = "==1.2.0" },
     { name = "utcp-http", marker = "extra == 'proof'", specifier = "==1.1.15" },
     { name = "uvloop", marker = "sys_platform == 'darwin' or sys_platform == 'linux'", specifier = "==0.24.0" },
-    { name = "vector2-server", marker = "sys_platform == 'linux' and extra == 'native'", specifier = "==0.1.0" },
+    { name = "vector2-server", marker = "sys_platform == 'linux' and extra == 'native'", specifier = "==0.2.0" },
 ]
 provides-extras = ["grpc", "graphql", "otel", "mysql", "mongodb", "brokers-redis", "payments", "brokers-kafka", "brokers-rabbitmq", "brokers-nats", "mqtt", "s3", "gcs", "azure", "agents", "native", "proof"]
 
