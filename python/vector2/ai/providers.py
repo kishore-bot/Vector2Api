@@ -10,6 +10,7 @@ from vector2.ai.ledger import Usage
 from vector2.config.secret import Secret
 from vector2.core.errors import Overloaded, Unavailable
 
+
 _RESPONSE_BYTES = 1024 * 1024
 _REQUEST_BYTES = 512 * 1024
 _PARALLEL = 16

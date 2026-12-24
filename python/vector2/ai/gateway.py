@@ -1,28 +1,23 @@
 """Caller-scoped model calls with durable metering and typed results."""
 
 import asyncio
-import json
-import math
-import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from hashlib import sha256
+import json
+import math
+import re
 from typing import Literal, Protocol
 from uuid import uuid4
 
 from vector2 import _native
 from vector2.ai.ledger import Ledger, Quota, Usage
 from vector2.ai.run import use
-from vector2.core.errors import (
-    DeadlineExceeded,
-    Forbidden,
-    Invalid,
-    Unavailable,
-    VectorError,
-)
+from vector2.core.errors import DeadlineExceeded, Forbidden, Invalid, Unavailable, VectorError
 from vector2.core.types import shape_of
 from vector2.data import batch
 from vector2.runtime.scope import seconds, shield
+
 
 _IDENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,119}")
 _MAX_BYTES = 262144
