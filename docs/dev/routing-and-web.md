@@ -166,6 +166,23 @@ app = App(Orders, limits=Limits(max_inflight=512, request_deadline=10))
 
 Requests over a limit get **503**. A `tenant_` limit gives **429**. A request that waits too long for Python is not started. Routes marked `essential` still work when others are refused.
 
+### TCP connections
+
+`max_connections` counts QUIC (HTTP/3) connections, and it is also an upper bound for TCP. The TCP listener (HTTP/1.1, HTTP/2, WebSocket and server-sent events) has two more limits, and the smaller number wins:
+
+| Setting | Default | Why this value |
+| --- | --- | --- |
+| `tcp_connections` | 1,024 | Open TCP connections in all. Server-sent events keep a connection open for as long as the client listens, so a page with many listeners needs room. |
+| `tcp_connections_per_address` | 256 | Open connections from one address. A reverse proxy sends all its users from its own address, so the limit must allow a proxy's pool. 256 still stops one client from taking the whole 1,024. |
+
+A refused connection is closed at once and counted in `vector_connections_refused_total`. It is also written to stderr, one line per minute with the count since the last line. Each connection is a file descriptor, so `ulimit -n` (often 1,024 on Linux by default) must be above `tcp_connections` plus the files the app needs. Otherwise the accept loop waits and the operating system refuses connections.
+
+```python
+app = App(Shop, limits=Limits(tcp_connections=4_096, tcp_connections_per_address=512))
+```
+
+In `vector.toml`: `[limits]` with the same names. `vector2-server` reads them from `.vector/native/app.manifest`.
+
 ### 🚀 Start and stop
 
 ```python

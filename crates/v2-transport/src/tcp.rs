@@ -262,7 +262,7 @@ async fn serve(listener: TcpListener, state: Arc<State>) -> usize {
                     continue;
                 };
                 let ip = address_group(peer.ip());
-                if connections.len() >= state.limits.tcp_connections
+                if connections.len() >= state.limits.tcp_connections.min(state.limits.max_connections)
                     || addresses.get(&ip).copied().unwrap_or(0) >= state.limits.tcp_connections_per_address {
                     state.refused.fetch_add(1, Relaxed);
                     refusals.refused(&state.limits, Instant::now());

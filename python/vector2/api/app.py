@@ -53,7 +53,7 @@ class Limits:
     `max_inflight`, `max_wait` or `max_memory`.
     """
 
-    # QUIC (HTTP/3) connections. TCP has its own two limits below.
+    # QUIC (HTTP/3) connections. TCP is limited by this too, and by the two below: the smallest wins.
     max_connections: int = 10_000
     # Open TCP connections (HTTP/1.1, HTTP/2, WebSocket, SSE) in all, and from
     # one address. A stream of server-sent events keeps its connection open, and
