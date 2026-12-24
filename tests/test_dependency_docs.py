@@ -2,6 +2,8 @@
 header says `# raises: text` must stop at start with that text. `# flavor: name`
 sets the flavor for that block."""
 
+import asyncio
+import functools
 import os
 import re
 import sys
@@ -31,6 +33,8 @@ def test_example_runs(index, monkeypatch):
     code = BLOCKS[index]
     marks = header(code)
     monkeypatch.setenv("VECTOR_FLAVOR", marks.get("flavor", "dev"))
+    if sys.platform == "win32":  # as the guide says for Windows
+        monkeypatch.setattr(asyncio, "run", functools.partial(asyncio.run, loop_factory=asyncio.SelectorEventLoop))
     # A module of its own, in sys.modules, so that automatic lookup sees the providers.
     name = f"di_doc_block_{index}"
     module = types.ModuleType(name)

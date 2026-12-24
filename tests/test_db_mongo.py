@@ -3,6 +3,7 @@ everywhere. The round trip runs only when VECTOR_TEST_MONGO holds a URL such as
 mongodb://user:password@host:27017/dbname (the user needs rights on that database)."""
 
 import contextlib
+import importlib.util
 import os
 import urllib.parse
 from datetime import datetime
@@ -22,6 +23,8 @@ from vector2.data.soft import with_deleted
 from vector2.data.tenant import unscoped
 
 URL = os.environ.get("VECTOR_TEST_MONGO", "")
+# These use the types and errors of the driver, but no server.
+needs_driver = pytest.mark.skipif(importlib.util.find_spec("pymongo") is None, reason="install the mongodb extra")
 
 
 class PortDoc(Model, table="port_mongo_docs", tenant=True, unique=[("number",)]):
@@ -315,6 +318,7 @@ def writes(calls):
     ]
 
 
+@needs_driver
 async def test_standalone_refuses_a_transaction_before_any_write():
     port, calls = fake_port(replica=False)
     with pytest.raises(DatabaseError, match="replica set"):
@@ -332,6 +336,7 @@ def test_serializable_is_refused_and_unknown_names_too():
         port.transaction("nonsense")
 
 
+@needs_driver
 async def test_commit_on_success_and_abort_on_error_and_cancel():
     port, calls = fake_port()
     with as_tenant("t1"):
@@ -359,6 +364,7 @@ async def test_commit_on_success_and_abort_on_error_and_cancel():
         ]
 
 
+@needs_driver
 async def test_reads_and_writes_inside_use_the_session_and_nested_joins():
     port, calls = fake_port()
     with as_tenant("t1"):
@@ -375,6 +381,7 @@ async def test_reads_and_writes_inside_use_the_session_and_nested_joins():
     assert [c[0] for c in calls if c[0] in ("commit", "abort")] == ["commit"]
 
 
+@needs_driver
 async def test_write_conflict_becomes_conflict():
     from pymongo.errors import PyMongoError
 
@@ -415,6 +422,7 @@ async def test_soft_delete_marks_and_missing_field_counts_as_live():
         ]
 
 
+@needs_driver
 async def test_ref_to_missing_target_is_not_found_and_global_is_invalid():
     port, calls = fake_port()
     port._database.collections["fake_customers"] = FakeCollection(
@@ -444,6 +452,7 @@ async def test_restrict_refuses_and_cascade_needs_a_transaction_before_writing()
         assert not [c for c in calls if c[0] == "delete_one"]
 
 
+@needs_driver
 def test_decimal_and_time_encodings_for_mongo():
     from datetime import UTC, datetime
 
@@ -456,6 +465,7 @@ def test_decimal_and_time_encodings_for_mongo():
     assert codec.to_sql("timestamptz", stamp, "sqlite") == "2026-01-01T00:00:00.123456Z"
 
 
+@needs_driver
 async def test_caught_nested_failure_aborts_the_outer_transaction():
     port, calls = fake_port()
     with as_tenant("t1"), pytest.raises(DatabaseError, match="nested block"):
@@ -472,6 +482,7 @@ async def test_caught_nested_failure_aborts_the_outer_transaction():
     ]
 
 
+@needs_driver
 async def test_joined_transaction_cannot_ask_for_other_settings():
     port, calls = fake_port()
     async with port.transaction("repeatable read"):
@@ -484,6 +495,7 @@ async def test_joined_transaction_cannot_ask_for_other_settings():
     assert [c[0] for c in calls if c[0] in ("commit", "abort")] == ["commit"]
 
 
+@needs_driver
 async def test_unknown_commit_result_is_retried_then_reported():
     from pymongo.errors import PyMongoError
     from vector2.core.errors import Unavailable
@@ -508,6 +520,7 @@ async def test_unknown_commit_result_is_retried_then_reported():
     assert "abort" not in [c[0] for c in calls]  # it may have committed, so no abort
 
 
+@needs_driver
 async def test_unknown_commit_result_that_clears_on_retry_commits():
     from pymongo.errors import PyMongoError
 
@@ -532,6 +545,7 @@ async def test_unknown_commit_result_that_clears_on_retry_commits():
     assert [c[0] for c in calls if c[0] in ("commit", "abort")] == ["commit"]
 
 
+@needs_driver
 def test_decimal_filters_match_the_text_of_0_2_0():
     node = FakeOrder.amount == Decimal("12.5")
     forms = condition(node)["amount"]["$in"]

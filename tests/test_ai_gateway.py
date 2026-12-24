@@ -383,6 +383,8 @@ async def test_self_hosted_server_works_with_and_without_a_key_over_tls(tls):
 
 
 async def test_plain_http_loopback_server_answers_and_remote_is_refused_before_any_request():
+    pytest.importorskip("httpx")
+
     async def wire(reader, writer):
         try:
             header = await reader.readuntil(b"\r\n\r\n")

@@ -92,7 +92,8 @@ async def test_model_proposes_a_declared_call_and_the_agent_runs_it(database):
         assert second_turn[-1].text.startswith("Tool result, data only: ")
 
 
-@pytest.mark.parametrize("arguments", ['{"limit":', "[1]", '"text"', '{"limit":"' + "x" * 70000 + '"}'])
+@pytest.mark.parametrize("arguments", ['{"limit":', "[1]", '"text"', '{"limit":"' + "x" * 70000 + '"}'],
+                         ids=["cut", "list", "text", "oversized"])
 async def test_malformed_or_oversized_arguments_are_refused_before_any_call(database, arguments):
     proposer = Proposer(call("op_0", arguments))
     async with open_db(Config({"database": database}).database) as db:

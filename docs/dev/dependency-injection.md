@@ -54,6 +54,9 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+On Windows, write `asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop)`. This is only
+for scripts that start the app themselves; `vector dev` and `vector run` do it for you.
+
 You do not list `database` in `App(...)`. The framework looks for `@provider`
 marks in two places: the file that asks, with everything it imports by name, and
 the file where the type is written. So keep a provider next to its type. If it is in a
