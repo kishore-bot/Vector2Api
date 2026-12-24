@@ -7,7 +7,7 @@ Commands marked *(planned)* do not exist yet and may change when the phase is de
 
 **Next action:** release 0.3.0: P80 to P84 are merged on `dev`. After it: Windows part 2 (`vector2-server` for Windows, several workers, signing) and the speed comparison of the todo test. See [Publishing](../dev/publishing.md).
 
-P86 is reviewed and merged into `dev`.
+P86 to P89 are reviewed and merged into `dev`.
 
 ## Stage 0: Reset
 
@@ -174,4 +174,5 @@ while the P47 gate runs; builds and tests run after it, one branch at a time.
 | P85 | DONE | Fixes after the first comparison with Go and FastAPI | The first answer on a new HTTPS connection takes 0.2 ms, not 42. `workers` above 1 also serves HTTP/1.1 and HTTP/2. [Record](records/P85.md) |
 | P86 | DONE | Developer APIs and runtime controls | All eight [Next ideas](NEXT-IDEAS.md) steps verified. Five databases, 142 Test 4 checks, 258 Rust tests and the Python suite including the Podman image rerun. [Record](records/P86.md) |
 | P87 | DONE | A row with its children in one query, typed `db.sql` | `db.load` and `query(Model).get(View)`: one SELECT on PostgreSQL, read by Rust. `db.sql` needs a class (breaking). `icontains` works on MongoDB. A build with symbols. P86 later made it one statement on all five databases. [Record](records/P87.md) |
+| P88 | DONE | HTTP transport measurements and research decisions | Keep 128 KiB of HTTP/2 receive credit per stream. The lossy 1 MiB upload improved from 2.87 to 5.27 MiB/s on one connection, and 100 MiB uploads finished within the existing deadline. [Record](records/P88.md) |
 | P89 | DONE | Faster TLS handshake | One round trip instead of two, with the post-quantum key exchange X25519MLKEM768: 0.6 to 0.7 ms instead of 2.8. [Record](records/P89.md) |

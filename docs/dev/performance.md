@@ -142,6 +142,36 @@ python3 scripts/perf/bench.py run --vector-python ~/perf-vector/bin/python \
 
 Without `--db-port`, the script starts a throwaway PostgreSQL with trust auth from `--pg-bin` (as `nobody` in a user namespace when you are root). With `--db-port`, it uses yours: it must accept the user without a password, and the script drops and fills the table `items`. `bench.py compare OLD.json NEW.json` runs the same regression check: it writes the table to `perf-compare.md` (or `--markdown FILE`) and prints a warning line for each cell that crossed 15%.
 
+## Compare the HTTP transports locally
+
+`scripts/perf/p88_network.py` measures the Python-hosted Vector server with
+curl. It checks HTTP/1.1, HTTP/2 and HTTP/3 using the same small JSON route
+and 1 MiB and 100 MiB uploads and downloads. Start with a successful
+untimed preflight and collect repeated rows in a new JSONL file:
+
+```sh
+python scripts/perf/p88_network.py --rounds 3 --output protocol-results.jsonl
+```
+
+Use `--server-cpus` and `--client-cpus` to place the server and curl lanes on
+separate CPU sets. A curl lane near one full core can limit a result even
+when total client CPU looks low. Use `--protocol`, `--workload`, and
+`--connections` to isolate a case. Use `--perf-data` with one cell and one
+round for diagnostic samples. Use `--network netem` inside a disposable
+network namespace with a netem qdisc on its loopback interface. Keep build
+and test workloads stopped during timing runs.
+
+`scripts/perf/p88_tls.py` separates cold TCP connect, TLS completion and
+time to the first HTTP response byte, using a shared certificate and the
+same local curl client. Its OpenSSL listener is a TLS reference. The
+[P88 record](../project/records/P88.md) documents both experiments and the
+limits of single-host measurements.
+
+The HTTP/2 server grants 128 KiB of receive credit per stream and 256 KiB
+per connection. P88 measured the per-stream increase on large uploads
+with delay and loss while keeping the request deadline and connection
+credit unchanged.
+
 ## ⚙️ Settings that matter
 
 The release build runs `scripts/perf/first_connection.py` in a clean

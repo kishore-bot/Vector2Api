@@ -22,6 +22,10 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 
 ### Other
 
+- HTTP/2 uses 128 KiB of receive credit per stream, within the existing
+  256 KiB connection window. Large uploads completed within the existing
+  deadline in the delayed, lossy P88 test. The local benchmark drivers
+  and their results are in [P88](docs/project/records/P88.md).
 - Fixed: `icontains` and `istarts_with` on MongoDB were always refused ("the operator $options is not allowed").
 - Fixed: the first answer on every new HTTPS connection (HTTP/1.1 and HTTP/2) waited about 40 ms, because the server did not set `TCP_NODELAY`. HTTP/3 was not affected.
 - Fixed: a new connection needed one round trip too many and slow P-384 keys. The TLS handshake now takes 0.6 to 0.7 ms instead of about 2.8 ms on one computer (HTTP/1.1, HTTP/2 and HTTP/3).
