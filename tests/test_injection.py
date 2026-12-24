@@ -621,3 +621,23 @@ def test_the_native_manifest_carries_only_the_active_flavor(monkeypatch):
     manifest = build_manifest(App(Pay, config={}), "app")
     assert manifest["flavor"] == "dev"
     assert "real_gateway" not in repr(manifest)
+
+
+class Tone:
+    pass
+
+
+@provider(flavor="dev")
+class DevTone(Tone):
+    pass
+
+
+@unit
+class Chime:
+    tone: Tone
+
+
+def test_a_flavored_match_is_not_chosen_over_an_explicit_value_by_guess(monkeypatch):
+    use(monkeypatch, "dev")
+    with pytest.raises(StartupError, match="Chime.tone needs Tone, but there is more than one: Tone, DevTone"):
+        App(Chime, provide=[Tone()], config={})

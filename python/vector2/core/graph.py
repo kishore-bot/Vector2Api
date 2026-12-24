@@ -277,8 +277,15 @@ class Graph:
     def _choose(self, wanted: type, label: str | None, home: str | None, need: str) -> list[Node]:
         """Providers that match. Listed ones win over the ones found in modules."""
         pool = [node for node in self._pool(wanted, home) if node.label == label and _accepts(node, wanted, need)]
+        replaced = [node for node in pool if node.found == "replaced"]
+        if replaced:
+            return replaced
         listed = [node for node in pool if node.found != "automatic"]
-        return listed or pool
+        # An explicit value wins over unflavored ones found in modules. A flavored match is never
+        # chosen over another provider by guess: two matches stay two, and the caller refuses them.
+        if listed and all(node.flavors is None for node in pool):
+            return listed
+        return pool
 
     def _pool(self, wanted: type, home: str | None, every: bool = False) -> list[Node]:
         """Every provider that may be `wanted`: the listed ones, then the marked
