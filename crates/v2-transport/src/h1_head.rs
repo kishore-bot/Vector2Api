@@ -97,7 +97,10 @@ fn accepted_head(input: &[u8], max_head: usize) -> Result<bool, Refusal> {
     Ok(true)
 }
 
-pub(crate) fn rejection_bytes(error: Refusal) -> Option<Bytes> {
+pub(crate) fn rejection_bytes(
+    error: Refusal,
+    format_error: impl FnOnce(v2_core::Response) -> v2_core::Response,
+) -> Option<Bytes> {
     use http::StatusCode;
     let reply = match error {
         Refusal::Gone(error) => {
@@ -107,9 +110,16 @@ pub(crate) fn rejection_bytes(error: Refusal) -> Option<Bytes> {
         Refusal::Malformed => Error::BadRequest.into(),
         Refusal::TooLarge => v2_core::Response::empty(StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE),
     };
+    let reply = format_error(reply);
     let status = reply.status;
+    let content_type = reply
+        .headers
+        .iter()
+        .find(|(name, _)| *name == http::header::CONTENT_TYPE)
+        .and_then(|(_, value)| value.to_str().ok())
+        .unwrap_or("application/json");
     let head = format!(
-        "HTTP/1.1 {} {}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+        "HTTP/1.1 {} {}\r\nConnection: close\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\r\n",
         status.as_u16(),
         status.canonical_reason().unwrap_or("Error"),
         reply.body.len(),

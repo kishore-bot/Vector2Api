@@ -189,6 +189,7 @@ mod tests {
                 path: "/test",
                 query: "limit=1",
                 headers: &headers,
+                peer: None,
             };
             let Reply::Now(response) = app.run(app.admit(&head).unwrap(), Bytes::new()) else {
                 panic!("expected an immediate native reply");

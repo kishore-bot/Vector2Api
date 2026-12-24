@@ -9,9 +9,16 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 - SQLite and MySQL: `db.sql(..., SomeClass)` gives dates, times, UUIDs, decimals and bools as such, and refuses a column that does not fit the class, as PostgreSQL does. Before, a time came back as text.
 
 ### A row with its children in one query
-- New: `await db.load(TaskFull, id)`. The class says what to load, with `Children`, `Through` and `Count` in `Annotated`. PostgreSQL gets one statement; the other databases get one query for each part.
+- New: `await db.load(TaskFull, id)`. The class says what to load, with `Children`, `Through` and `Count` in `Annotated`. Every database gets one statement.
 - New: `query(Task).get(TaskFull)` is the same as a route that Rust answers without Python. Rust reads the children from PostgreSQL's binary form, so no JSON is made in the database.
 - See "A row with its children" in [docs/dev/data.md](docs/dev/data.md).
+
+### Limits, tests and errors
+- New: `Rate(100, per="minute")` limits each caller of a route, and `AdaptiveLimit(...)` changes the number of requests a route works on by its answer time. Workers of one server on Linux share the caller limits. See [docs/dev/routing-and-web.md](docs/dev/routing-and-web.md).
+- New: `vector dev --sql` prints the statements behind each request, and `TestApp.queries(at_most=...)` fails a test that sends too many.
+- New: `vector test --fuzz` sends generated requests from the OpenAPI document to a throwaway app.
+- New: `[server] errors = "problem"` gives errors in the RFC 9457 form.
+- New: `Only(...)` rules say which tool arguments may pass without a human. The description of a remote tool is checked before each call, so each call sends one more request. A shortened UTCP pin of a long description must be reviewed and pinned again.
 
 ### Other
 

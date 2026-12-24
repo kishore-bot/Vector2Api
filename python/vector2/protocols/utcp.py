@@ -94,7 +94,7 @@ class UTCPClient:
             props = inputs.get("properties") if type(inputs.get("properties")) is dict else {}
             if set(props) == {"body"} and type(props["body"]) is dict and inputs.get("required") == ["body"]:
                 schema = props["body"]
-            tools.append({"name": entry.get("name"), "description": str(entry.get("description", ""))[:1024],
+            tools.append({"name": entry.get("name"), "description": entry.get("description", ""),
                           "inputSchema": schema, "url": template["url"]})
         return tools
 

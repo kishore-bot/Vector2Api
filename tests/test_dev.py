@@ -386,3 +386,42 @@ def test_the_certificate_is_trusted_only_for_this_computer(tmp_path):
         assert trusted_for(tmp_path, f"https://{host}:8443") == str(cert)
     assert trusted_for(tmp_path, "https://shop.example") is None
     assert trusted_for(tmp_path, "https://localhost.example") is None
+
+
+async def test_sql_logging_renders_safe_summaries_after_reload(dev):
+    source = """
+from dataclasses import dataclass
+
+from vector2 import App, Db, query, unit
+
+@dataclass
+class Selected:
+    label: str
+    bound: str
+
+@unit
+class Search:
+    db: Db
+
+    @query(public=True)
+    async def rows(self) -> int:
+        bound = "demo-bound"
+        result = await self.db.sql(
+            t"SELECT 'demo-literal' AS label, {bound} AS bound", Selected
+        )
+        return len(result)
+
+app = App(Search, config={"database": {"kind": "sqlite", "name": ":memory:"}})
+"""
+
+    async def body(session):
+        await session.until("ready")
+        for run in range(2):
+            assert await session.get("/search/rows") == (200, b"1")
+            assert (await session.until("sql  ")).strip() == "sql  Search.rows sqlite SELECT"
+            if run == 0:
+                session.edit("demo-literal", "demo-edit")
+                await session.until("ready")
+        assert not any("demo-" in line for line in session.seen)
+
+    await dev(body, source, "--sql")

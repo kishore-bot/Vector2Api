@@ -34,9 +34,11 @@ from vector2.data import tenant
 from vector2.data.db import NO_CLASS, TENANT_HINT, UNLIMITED, Db, _raw_update_hint, in_lock_order, set_many_checks
 from vector2.data.model import Meta, Model, meta_of, quoted
 from vector2.data.port import codec, ddl, features, guard, query
+from vector2.data.query_observer import observe
 from vector2.data.select import Change, Column, Select, is_tenant
 from vector2.data.soft import hides_deleted
 from vector2.data.tx import ISOLATIONS, Isolation
+from vector2.data.view import View
 
 log = logging.getLogger("vector2")
 
@@ -116,8 +118,6 @@ class SqlPort(Db):
     thread. A transaction holds the connection until it ends, so other tasks
     wait for it; this is simple and correct, but a long transaction blocks the rest."""
 
-    _one_statement = False
-
     def __init__(self, connection: Any, dialect: Dialect, kind: str):
         # Db.__init__ builds the native PostgreSQL engine. This adapter has none.
         self._connection = connection
@@ -145,11 +145,12 @@ class SqlPort(Db):
     async def close(self) -> None:
         await asyncio.to_thread(self._connection.close)
 
-    def _execute(self, text: str, values: list[Any]) -> tuple[list[dict[str, Any]], int, Any]:
+    def _execute(self, text: str, values: list[Any], *, raw: bool = False) -> tuple[list[dict[str, Any]], int, Any]:
         """Runs in a worker thread. Returns the rows, how many changed, and the last key."""
         sql, bound = self._dialect.bind(text, values)
         cursor = self._connection.cursor()
         try:
+            observe(self.kind, text, raw=raw)
             cursor.execute(sql, bound)
             names = [column[0] for column in cursor.description] if cursor.description else []
             rows = [dict(zip(names, row, strict=True)) for row in cursor.fetchall()] if names else []
@@ -157,16 +158,20 @@ class SqlPort(Db):
         finally:
             cursor.close()
 
-    async def _statement(self, text: str, values: list[Any], *, writes: bool = False, removing: bool = False):
+    async def _statement(
+        self, text: str, values: list[Any], *, writes: bool = False, removing: bool = False, raw: bool = False,
+    ):
         if writes and self._read_only and self._holder is asyncio.current_task():
             raise DatabaseError("this transaction is read only")
         if self._holder is asyncio.current_task():
-            return await self._call(text, values, removing)
+            return await self._call(text, values, removing, raw=raw)
         async with self._lock:
-            return await self._call(text, values, removing)
+            return await self._call(text, values, removing, raw=raw)
 
-    async def _call(self, text: str, values: list[Any], removing: bool):
+    async def _call(self, text: str, values: list[Any], removing: bool, *, raw: bool = False):
         try:
+            if raw:
+                return await asyncio.to_thread(self._execute, text, values, raw=True)
             return await asyncio.to_thread(self._execute, text, values)
         except VectorError:
             raise
@@ -257,6 +262,15 @@ class SqlPort(Db):
 
     def _value(self, meta: Meta, name: str, value: Any) -> Any:
         return codec.to_sql(meta.columns[name].sql_type, value, self._dialect.style)
+
+    async def _load_view(self, view: View, key: object) -> Any:
+        from vector2.data.port.load import answer
+        from vector2.data.port.load_sql import result, statement
+
+        params = Params()
+        text = statement(view, key, params, self._dialect.name)
+        rows, _, _ = await self._statement(text, params.values)
+        return answer(view, result(view, rows))
 
     async def get[M: Model](self, model: type[M], key: object, *, lock: bool = False, fresh: bool = False) -> M:
         found = await self.find(model, key, lock=lock, fresh=fresh)
@@ -625,7 +639,9 @@ class SqlPort(Db):
         if into is None and not dicts and guard.gives_rows(neutral):
             raise TypeError(NO_CLASS)
         fields = None if into is None else codec.fields_of(into)
-        rows, _, _ = await self._statement(text, params.values, writes=not neutral.lstrip().upper().startswith("SELECT"))
+        rows, _, _ = await self._statement(
+            text, params.values, writes=not neutral.lstrip().upper().startswith("SELECT"), raw=True,
+        )
         if fields is None:
             return rows
         return [codec.into_class(into, fields, row) for row in rows]

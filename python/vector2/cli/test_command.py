@@ -27,6 +27,8 @@ def register(commands):
     test.add_argument("--replay", action="store_true", help="rerun the previous failures with pytest's cache")
     test.add_argument("--watch", action="store_true", help="repeat after Python or configuration changes")
     test.add_argument("--coverage", action="store_true", help="report Python coverage with pytest-cov")
+    test.add_argument("--fuzz", action="store_true", help="exercise the local app from OpenAPI on fresh PostgreSQL")
+    test.add_argument("--seed", type=int, help="reproduce a generated OpenAPI test run")
     test.add_argument("-k", dest="expression", help="pytest name expression")
     for mark in MARKERS:
         test.add_argument("--" + mark, action="store_true", help="select " + mark + " tests")
@@ -145,14 +147,26 @@ def command(args) -> int:
     """Run tests from the current project with optional disposable PostgreSQL."""
     if sys.platform not in ("linux", "win32"):
         raise CliError("Run vector test on Linux or Windows.")
-    if args.database and osfs.WINDOWS:
-        raise CliError("vector test --database needs Linux: the disposable PostgreSQL runs in Linux namespaces. Use WSL.")
-    if importlib.util.find_spec("pytest") is None:
+    database_mode = args.database or args.fuzz
+    if database_mode and osfs.WINDOWS:
+        raise CliError("An isolated test database needs Linux. Use WSL for --database or --fuzz.")
+    if args.seed is not None and not args.fuzz:
+        raise CliError("Use --seed with --fuzz.")
+    if not args.fuzz and importlib.util.find_spec("pytest") is None:
         raise CliError("Install pytest in the Vector environment before running tests.")
     root = Path.cwd()
-    options = _pytest_args(args, root)
+    if args.fuzz:
+        if (args.jobs != 1 or args.watch or args.coverage or args.replay or args.expression or
+                args.paths or any(getattr(args, mark) for mark in MARKERS)):
+            raise CliError("Run --fuzz separately from pytest selections and options.")
+        seed = args.seed if args.seed is not None else 0
+        if not 0 <= seed < 2**64:
+            raise CliError("Choose a --seed from 0 to 2**64 - 1.")
+        options = ["--vector-fuzz", str(seed)]
+    else:
+        options = _pytest_args(args, root)
     context = contextlib.nullcontext
-    if args.database:
+    if database_mode:
         from vector2.cli.test_database import isolated_database
         context = isolated_database
     files = None

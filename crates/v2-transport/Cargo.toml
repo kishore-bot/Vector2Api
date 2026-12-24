@@ -36,3 +36,6 @@ v2-core = { path = "../v2-core" }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "signal"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["fs", "time"] }

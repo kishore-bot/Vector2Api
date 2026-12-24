@@ -165,10 +165,7 @@ class Trips:
 - `data` is the structured answer. With `into=SomeDataclass` it is checked by the framework's type check and
   becomes an instance of that class. A text-only answer with `into` is refused.
 
-**Pins.** Run `vector connect pins weather`. It lists the tools with their descriptions (escaped for the
-terminal) and prints one `pins = {...}` line to paste. It never writes `vector.toml`. A pin covers the whole
-description (at most 8192 characters) and the input schema. A tool that later changes is refused until its
-pin is updated. A missing pin stops the app at startup with that command's name in the message.
+**Pins.** Run `vector connect pins weather`. Review the listed tool descriptions, then paste the displayed `pins = {...}` line into `vector.toml`. Each SHA-256 pin covers the tool name, the whole description (up to 8,192 characters), and the input schema. The app fetches and checks the tool definitions before exposing schemas and immediately before every call. A changed definition blocks the call until you review it and update the configured pin. A missing pin stops the app at startup. If an older UTCP pin covered a description longer than 1,024 characters, review the complete description and replace that pin.
 
 **MCP.** The client first sends the 2026-07-28 stateless envelope. A server that refuses it (error -32022 or
 -32601, or HTTP 400, 404 or 405) gets the `initialize` handshake with 2025-11-25 (2024-11-05, 2025-03-26 and

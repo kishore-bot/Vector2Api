@@ -352,7 +352,8 @@ class Tasks:
 | `only=Item.id` | A list of one column instead of objects |
 | `by=Item.rank.desc()` | The order. Without it the oldest comes first |
 
-- PostgreSQL gets one statement, and all parts show the same moment. SQLite, MySQL, MongoDB and Neo4j get one query for each part (a `Through` needs two), so a change in between can show.
+- Each load issues one database statement. PostgreSQL returns binary records. SQLite and MySQL return ordered SQL rows, MongoDB uses one aggregation, and Neo4j follows the declared references in one Cypher query. The load uses the current transaction.
+- MongoDB limits the aggregate result for one parent to its maximum document size. Use separate queries for a response larger than that limit.
 - The tenant and the soft delete count in every part: the row, the children, the links and what they point at.
 - A list holds up to 1,000 rows. More is an error, never a short list. Write `Annotated[list[X], MaxLen(5000), Children(...)]` for more, up to 9,999.
 - A wrong class stops the app at startup when a route answers with it.

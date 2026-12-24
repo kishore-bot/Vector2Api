@@ -1,6 +1,7 @@
 //! Shared operation dispatcher for upgraded transports.
 
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex};
 
@@ -11,6 +12,7 @@ use http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use tokio::time::timeout;
 use v2_core::limits::Permit;
 use v2_core::pulse::{Outcome, Pulse, Request, Span, SpanKind, Trace};
+use v2_core::route_limits::AdaptivePermit;
 use v2_core::{BodyRule, Call, Error, Head, Parts, Reply, Response, Service};
 
 use crate::Limits;
@@ -109,6 +111,7 @@ pub(crate) struct SessionRoute {
     method: Method,
     uri: Uri,
     headers: HeaderMap,
+    peer: IpAddr,
     _seat: Seat,
 }
 
@@ -118,6 +121,7 @@ impl SessionRoute {
         sessions: &Arc<Sessions>,
         uri: Uri,
         mut headers: HeaderMap,
+        peer: IpAddr,
     ) -> Result<Self, Response> {
         let mut methods = headers.get_all("vector-method").iter();
         let method = match (methods.next(), methods.next()) {
@@ -132,13 +136,16 @@ impl SessionRoute {
         };
         headers.remove(ACCEPT);
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-        let call = check(&service, &method, &uri, &headers, None)?;
+        let head = view(&method, &uri, &headers, peer);
+        let call = catch_unwind(AssertUnwindSafe(|| service.check_session(&head)))
+            .unwrap_or_else(|_| Err(Error::Internal.into()))?;
         let seat = sessions.enter(&call)?;
         Ok(Self {
             service,
             method,
             uri,
             headers,
+            peer,
             _seat: seat,
         })
     }
@@ -152,17 +159,17 @@ impl SessionRoute {
         let mut record = self.service.pulse().map(Pulse::start);
         let trace = record.as_ref().map(|record| record.trace().clone());
         let mut permits = [None, None];
+        let mut adaptive_permit = None;
         let mut endpoint = None;
         let response = match check(
             &self.service,
-            &self.method,
-            &self.uri,
-            &self.headers,
+            &view(&self.method, &self.uri, &self.headers, self.peer),
             trace.as_ref(),
         ) {
             Err(refusal) => refusal,
             Ok(mut call) => {
                 permits = std::mem::take(&mut call.permits);
+                adaptive_permit = call.adaptive_permit.take();
                 if body.len() > limits.max_body_bytes {
                     Error::BodyTooLarge.into()
                 } else if call.body == BodyRule::Forbidden && !body.is_empty() {
@@ -203,28 +210,31 @@ impl SessionRoute {
             endpoint,
             record,
             _permits: permits,
+            _adaptive_permit: adaptive_permit,
         }
+    }
+}
+
+fn view<'a>(method: &'a Method, uri: &'a Uri, headers: &'a HeaderMap, peer: IpAddr) -> Head<'a> {
+    Head {
+        method,
+        path: uri.path(),
+        query: uri.query().unwrap_or(""),
+        headers,
+        peer: Some(peer),
     }
 }
 
 fn check(
     service: &Arc<dyn Service>,
-    method: &Method,
-    uri: &Uri,
-    headers: &HeaderMap,
+    head: &Head<'_>,
     trace: Option<&Arc<Trace>>,
 ) -> Result<Call, Response> {
-    let head = Head {
-        method,
-        path: uri.path(),
-        query: uri.query().unwrap_or(""),
-        headers,
-    };
     catch_unwind(AssertUnwindSafe(|| match trace {
-        None => service.admit(&head),
+        None => service.admit(head),
         Some(trace) => {
             let span = trace.span(SpanKind::Admission, None);
-            service.admit_traced(&head, trace, span.id())
+            service.admit_traced(head, trace, span.id())
         }
     }))
     .unwrap_or_else(|_| Err(Error::Internal.into()))
@@ -238,6 +248,7 @@ pub(crate) struct SessionReply {
     endpoint: Option<Span>,
     record: Option<Request>,
     _permits: [Option<Permit>; 2],
+    _adaptive_permit: Option<AdaptivePermit>,
 }
 
 impl SessionReply {

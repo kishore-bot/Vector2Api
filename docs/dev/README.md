@@ -20,12 +20,14 @@ Read these pages with search on the [documentation website](https://vector2api-d
 | --- | --- |
 | [🚀 Getting started](getting-started.md) | The 60-second path: install, `vector new`, `vector dev`, first call, first route, tests |
 | [🛒 Shop example](../../examples/shop/README.md) | One app with tenants, a database, migrations, a contract call and tests |
+| [From FastAPI](from-fastapi.md) | Migrate an order service one route at a time |
 | [🧱 Project shapes](project-shapes.md) | `monolith`, `modular` and `services` layouts |
 | [⚙️ Config](config.md) | `vector.toml`, flavors `dev`, `uat`, `release`, secrets and the vault |
 | [🌐 Routing and web](routing-and-web.md) | Units, routes, CORS, uploads, sessions, compression, outgoing client, metrics |
 | [💉 Dependency injection](dependency-injection.md) | Providers found by type, constructors, names, interfaces, replace in tests, lists, flavors |
 | [🔁 Coroutines and Flow](coroutines-and-flow.md) | `StateFlow`, `SharedFlow`, `combine`, `zip`, `debounce`, `retry`, with a Kotlin table |
 | [🗄️ Data](data.md) | `Model`, `Db`, `Repo`, PostgreSQL, SQLite, MySQL, MongoDB, audit, soft delete |
+| [Relation loading](data.md#a-row-with-its-children-load) | Fetch a typed row and its child rows together |
 | [📦 Storage](storage.md) | Local, S3, GCS, Azure, share links, WebDAV, tus, FTP and SFTP |
 | [⏱️ Background](background.md) | Jobs, schedules, sagas, outgoing webhooks, brokers |
 | [🤖 AI and MCP](ai-and-mcp.md) | MCP server, guard, agent memory, evals, sandbox, `vector agent` |

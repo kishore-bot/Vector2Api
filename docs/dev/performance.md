@@ -144,6 +144,12 @@ Without `--db-port`, the script starts a throwaway PostgreSQL with trust auth fr
 
 ## ⚙️ Settings that matter
 
+The release build runs `scripts/perf/first_connection.py` in a clean
+environment with its installed Linux x86_64 wheel. It opens eight fresh
+TLS connections and checks that the quickest first HTTP/1.1 response takes
+less than 30 ms after the handshake. The probe prints readiness time and
+process peak RSS for tracking across releases.
+
 | Setting | Effect |
 | --- | --- |
 | `[server] workers` | Worker processes (default 1) |

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::future::Future as _;
 use std::io::{self, Cursor, IoSlice};
-use std::net::{IpAddr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, SocketAddr};
 use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -27,6 +27,7 @@ use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{Instant, MissedTickBehavior, Sleep, interval, sleep, timeout};
 use tokio_rustls::{TlsAcceptor, server::TlsStream};
 use v2_core::Service;
+use v2_core::route_limits::address_group;
 
 use crate::GraphqlPlan;
 use crate::grpc::GrpcPlan;
@@ -274,7 +275,7 @@ async fn serve(listener: TcpListener, state: Arc<State>) -> usize {
                 let _ = socket.set_nodelay(true);
                 let state = state.clone();
                 connections.spawn(async move {
-                    let _ = AssertUnwindSafe(connection(socket, state)).catch_unwind().await;
+                    let _ = AssertUnwindSafe(connection(socket, state, peer.ip())).catch_unwind().await;
                     ip
                 });
             }
@@ -298,18 +299,6 @@ async fn serve(listener: TcpListener, state: Arc<State>) -> usize {
     })
     .await;
     drained.map_or_else(|_| state.in_flight(), |()| 0)
-}
-
-/// The key of the limit for each address. One IPv6 host usually owns a whole
-/// /64, so the /64 counts as one address. An IPv4-mapped address is IPv4.
-fn address_group(ip: IpAddr) -> IpAddr {
-    match ip {
-        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
-            Some(v4) => IpAddr::V4(v4),
-            None => IpAddr::V6(Ipv6Addr::from_bits(v6.to_bits() & !u128::from(u64::MAX))),
-        },
-        v4 @ IpAddr::V4(_) => v4,
-    }
 }
 
 /// Counts refused connections and writes one line for each period, so a flood
@@ -341,7 +330,7 @@ fn sample_memory(state: &State) {
     }
 }
 
-async fn connection(socket: TcpStream, state: Arc<State>) {
+async fn connection(socket: TcpStream, state: Arc<State>, peer: IpAddr) {
     let limits = &state.limits;
     let tls = tokio::select! {
         tls = timeout(limits.handshake_timeout, state.tls.accept(socket)) => tls,
@@ -352,15 +341,15 @@ async fn connection(socket: TcpStream, state: Arc<State>) {
     };
     let _ = timeout(CONNECTION_LIFETIME, async {
         if tls.get_ref().1.alpn_protocol() == Some(b"h2") {
-            h2_connection(tls, state).await;
+            h2_connection(tls, state, peer).await;
         } else {
-            h1_connection(tls, state).await;
+            h1_connection(tls, state, peer).await;
         }
     })
     .await;
 }
 
-async fn h1_connection(mut tls: TlsStream<TcpStream>, state: Arc<State>) {
+async fn h1_connection(mut tls: TlsStream<TcpStream>, state: Arc<State>, peer: IpAddr) {
     let limits = &state.limits;
     let max_head = usize::try_from(limits.max_header_bytes).unwrap_or(usize::MAX);
     let head = tokio::select! {
@@ -370,7 +359,10 @@ async fn h1_connection(mut tls: TlsStream<TcpStream>, state: Arc<State>) {
     let prefix = match head {
         Ok(Ok(prefix)) => prefix,
         Ok(Err(refusal)) => {
-            if let Some(reply) = rejection_bytes(refusal) {
+            if let Some(reply) = rejection_bytes(refusal, |reply| match &state.requests {
+                Some(requests) => requests.format_error(reply),
+                None => reply,
+            }) {
                 let _ = timeout(limits.write_timeout, async {
                     tls.write_all(&reply).await?;
                     tls.shutdown().await
@@ -392,12 +384,12 @@ async fn h1_connection(mut tls: TlsStream<TcpStream>, state: Arc<State>) {
                 let number = served.fetch_add(1, Relaxed) + 1;
                 let mut reply = match &state.requests {
                     Some(requests) if !request.headers().contains_key(header::UPGRADE) => {
-                        requests.respond(request).await
+                        requests.respond(request, peer).await
                     }
                     _ => {
                         let upgrade = sender.lock().unwrap().take();
                         match upgrade {
-                            Some(upgrade) => check_upgrade(request, &state, upgrade),
+                            Some(upgrade) => check_upgrade(request, &state, upgrade, peer),
                             None => refused(v2_core::Error::BadRequest.into()),
                         }
                     }
@@ -461,7 +453,7 @@ async fn h1_connection(mut tls: TlsStream<TcpStream>, state: Arc<State>) {
     }
 }
 
-async fn h2_connection(mut tls: TlsStream<TcpStream>, state: Arc<State>) {
+async fn h2_connection(mut tls: TlsStream<TcpStream>, state: Arc<State>, peer: IpAddr) {
     let limits = &state.limits;
     // Replay the fixed-size HTTP/2 connection preface for Hyper's validation.
     // Before the HTTP/2 keep-alive starts, the peer must send the preface in time.
@@ -495,13 +487,13 @@ async fn h2_connection(mut tls: TlsStream<TcpStream>, state: Arc<State>) {
     let service = service_fn({
         let watch = watch.clone();
         let state = state.clone();
-        move |request| {
+        move |request: Request<Incoming>| {
             let state = state.clone();
             let watch = watch.clone();
             async move {
                 let waiting = watch.register();
                 let requests = state.requests.as_ref().expect("HTTP/2 requires TCP HTTP");
-                let reply = requests.respond(request).await;
+                let reply = requests.respond(request, peer).await;
                 Ok::<_, Infallible>(reply.map(|body| Watched {
                     body,
                     rest: Bytes::new(),
@@ -665,6 +657,7 @@ fn check_upgrade(
     mut request: Request<Incoming>,
     state: &State,
     upgraded: oneshot::Sender<(OnUpgrade, SessionRoute)>,
+    peer: IpAddr,
 ) -> Response<TcpBody> {
     let Some(origins) = &state.origins else {
         return refused(v2_core::Error::NotFound.into());
@@ -691,6 +684,7 @@ fn check_upgrade(
         &state.sessions,
         request.uri().clone(),
         std::mem::take(head.headers_mut()),
+        peer,
     ) {
         Ok(route) => route,
         Err(response) => return refused(response),

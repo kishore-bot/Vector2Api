@@ -298,6 +298,7 @@ This is the example from `examples/test_orders_scenario.py`. Run it with `vector
 | Helper | Meaning |
 | --- | --- |
 | `TestApp(app)` | Async context manager. `call(operation, arguments, token=..., data=...)` returns a `Reply`. |
+| `TestApp.queries(at_most=...)` | Assert a maximum number of database queries during a test block. |
 | `TestApp.run_due_jobs(max_jobs=...)` | Run the jobs that are due now. |
 | `TestApp.published_events()` | Events published during the test. |
 | `TestApp.advance_jobs(by)`, `advance_cache(by)`, `clear_cache()` | Move time for jobs and cache. |
@@ -306,6 +307,13 @@ This is the example from `examples/test_orders_scenario.py`. Run it with `vector
 | `Reply.json` | The body as Python data. |
 
 Pass `provide=[...]` to `App` to replace a dependency in tests, for example a fake `Store` or `Shop("EUR")` settings.
+
+```python
+async with client.queries(at_most=1) as queries:
+    expect(await client.call("Orders.recent")).success()
+```
+
+The block counts database statements from requests on this test listener, including native PostgreSQL routes. Transaction control statements are excluded. `queries.count` holds the total and `queries.statements` holds up to 32 summaries. Each summary shows the handler, backend, and a redacted query template. Templates replace identifiers with `<id>` and values with `?`. Handwritten SQL shows its query verb. MongoDB shows the command and recognized pipeline stages. An assertion failure groups identical summaries by count.
 
 ## 🗄️ Database fixtures
 
@@ -319,6 +327,24 @@ Pass `provide=[...]` to `App` to replace a dependency in tests, for example a fa
 | `tls` | Certificates for HTTP/3 tests. |
 
 Run them with `vector test --database`, which provisions a fresh cluster. The repository also has `tests/postgres.sh` and `tests/replica.sh`; read them before you run them.
+
+## Generate OpenAPI contract cases
+
+```sh
+vector test --fuzz --seed 7 --app app.py
+```
+
+Run on Linux with PostgreSQL available. The command starts a disposable
+database and sends a bounded sequence to a loopback HTTPS TestApp. It uses
+the app's OpenAPI document to sample ordinary parameter and JSON types,
+checks malformed bodies, and reports 5xx, undocumented statuses and
+responses that fail the documented schema. It prints the seed and case
+index without printing request values. Run with the same seed and app to
+reproduce a failure.
+
+Use a dev test app with fixed caller tokens and fake external services.
+The generator covers JSON routes and the schema forms that the Vector
+exporter emits. Stream and custom protocol cases belong in explicit tests.
 
 ## 📊 What the repository tests
 

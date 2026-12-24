@@ -1,6 +1,6 @@
 """Keeps one worker process per seat alive.
 
-Runs as a program of its own, `python runtime/supervisor.py ADDRESS UDP TCP COMMAND...`,
+Runs as a program of its own, `python runtime/supervisor.py ADDRESS UDP TCP RATES COMMAND...`,
 which takes the place of the process that called `App.run(workers=n)`. So the
 supervisor holds no copy of the app, and it imports nothing but these modules.
 
@@ -15,6 +15,7 @@ import time
 
 # For a worker: "UDP socket,TCP socket,index,count,pid of the supervisor". -1: no such socket.
 SEAT = "VECTOR2_SEAT"
+RATE_FDS = "VECTOR2_RATE_FDS"
 # A worker sends this when it serves. Such signals queue up, none gets lost.
 READY = getattr(signal, "SIGRTMIN", signal.SIGINT)  # Linux only; Windows never supervises
 # To the workers. They get SIGTERM from others too, for example from systemd,
@@ -31,10 +32,11 @@ WAKE_UPS = {*STOPS, getattr(signal, "SIGCHLD", signal.SIGINT), READY}
 
 
 class Worker:
-    def __init__(self, index: int, fd: int, tcp: int = -1):
+    def __init__(self, index: int, fd: int, tcp: int = -1, *, rates: tuple[int, ...] = ()):
         self.index = index
         self.fd = fd
         self.tcp = tcp
+        self.rates = rates
         # The program before this one had to leave the sockets open for us.
         self.inheritable(False)
         self.pid = 0  # 0 means: not running
@@ -58,15 +60,19 @@ class Worker:
         seat = f"{self.fd},{self.tcp},{self.index},{count},{os.getpid()}"
         # The worker gets its own sockets and not those of the others.
         self.inheritable(True)
+        for fd in self.rates:
+            os.set_inheritable(fd, True)
         try:
             self.pid = os.posix_spawn(
                 sys.executable,
                 command,
-                {**os.environ, SEAT: seat},
+                {**os.environ, SEAT: seat, RATE_FDS: ",".join(map(str, self.rates))},
                 setsigmask=(),
             )
         finally:
             self.inheritable(False)
+            for fd in self.rates:
+                os.set_inheritable(fd, False)
         self.started = time.monotonic()
 
     def ended(self) -> int | None:
@@ -85,10 +91,14 @@ class Worker:
 
 
 class Supervisor:
-    def __init__(self, address: str, fds: list[int], command: list[str], tcp: list[int] | None = None):
+    def __init__(self, address: str, fds: list[int], command: list[str], tcp: list[int] | None = None,
+                 rates: tuple[int, ...] = ()):
         self.address = address
         self.command = command
-        self.workers = [Worker(index, *pair) for index, pair in enumerate(zip(fds, tcp or [-1] * len(fds), strict=True))]
+        for fd in rates:
+            os.set_inheritable(fd, False)
+        sockets = zip(fds, tcp or [-1] * len(fds), strict=True)
+        self.workers = [Worker(index, *pair, rates=rates) for index, pair in enumerate(sockets)]
         self.announced = False
         self.stops = 0
         self.exit_code = 0
@@ -160,5 +170,6 @@ class Supervisor:
 
 
 if __name__ == "__main__":
-    _, address, fds, tcp, *command = sys.argv
-    sys.exit(Supervisor(address, [int(fd) for fd in fds.split(",")], command, [int(fd) for fd in tcp.split(",")]).run())
+    _, address, fds, tcp, rates, *command = sys.argv
+    sys.exit(Supervisor(address, [int(fd) for fd in fds.split(",")], command,
+                        [int(fd) for fd in tcp.split(",")], tuple(map(int, rates.split(","))) if rates else ()).run())

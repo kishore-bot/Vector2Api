@@ -10,3 +10,9 @@ from vector2 import MaxLen, Range
 class NewOrder:
     product: Annotated[str, MaxLen(40)]
     quantity: Annotated[int, Range(1, 20)]
+
+
+@dataclass
+class EditDraft:
+    product: Annotated[str, MaxLen(40)] | None = None
+    quantity: Annotated[int, Range(1, 20)] | None = None

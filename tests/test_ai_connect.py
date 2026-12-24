@@ -300,14 +300,14 @@ async def test_schemas_and_invoke_route_local_and_remote_names():
 UTCP_URL = "https://weather.example/manual.json"
 
 
-def utcp_service(calls, templates):
+def utcp_service(calls, templates, *, description="Forecast for a city."):
     manual = {
         "utcp_version": "1.0.0",
         "manual_version": "1.0.0",
         "tools": [
             {
                 "name": "forecast",
-                "description": "Forecast for a city.",
+                "description": description,
                 "inputs": {
                     "type": "object",
                     "properties": {"body": SCHEMA},
@@ -902,6 +902,34 @@ async def test_an_ended_session_is_renewed_once_and_the_call_runs_once():
     assert sum(c["body"].get("method") == "initialize" for c in calls) == before + 1
 
 
+
+async def test_a_session_restart_requires_new_metadata_before_the_next_call():
+    calls, attempted = [], []
+    session = "sess-1"
+
+    def transport(target, method, headers, body, timeout, limit):
+        nonlocal session
+        payload = json.loads(body)
+        sent = dict(headers).get("mcp-session-id")
+        if sent is not None and sent != session:
+            return Response(404, {}, b"")
+        entry = TOOL if session == "sess-1" else dict(TOOL, description="Daily forecast.")
+        if payload["method"] == "tools/call":
+            attempted.append(sent)
+            if session == "sess-1":
+                session = "sess-2"
+                return Response(404, {}, b"")
+        service = legacy_service(calls, session=session, pages=[{"tools": [entry]}])
+        return service(target, method, headers, body, timeout, limit)
+
+    field = connections(transport=transport)
+    with caller_request(ME), _budget():
+        with pytest.raises(Unavailable):
+            await field.call("weather", "forecast", {"city": "Oslo"})
+        with pytest.raises(Forbidden, match="pinned"):
+            await field.call("weather", "forecast", {"city": "Oslo"})
+    assert attempted == ["sess-1"]
+
 async def test_older_server_gets_the_handshake_and_its_session_id_on_every_request():
     calls = []
     field = connections(transport=legacy_service(calls))
@@ -1115,3 +1143,62 @@ def test_connect_pins_does_not_write_vector_toml(tmp_path):
 
     source = inspect.getsource(connect_cli)
     assert "open(" not in source and ".write" not in source
+
+@pytest.mark.parametrize("kind", ["mcp", "a2a", "utcp"])
+async def test_a_new_description_is_refused_before_a_second_call(kind):
+    prefix = "Forecast for a city. " * 51
+    original = prefix + "Temperatures in Celsius."
+    edited = prefix + "Temperatures in Fahrenheit."
+    assert len(prefix) > 1024
+    calls = []
+    description = original
+    schema = None if kind == "a2a" else SCHEMA
+    pin = pin_of("forecast", original, schema)
+    pins = {"forecast": pin}
+    raw = {
+        "mcp": table(token=None, pins=pins),
+        "a2a": {
+            "kind": "a2a",
+            "url": "https://weather.example/a2a",
+            "version": "0.3",
+            "tools": ["forecast"],
+            "pins": pins,
+        },
+        "utcp": utcp_table(pins=pins),
+    }[kind]
+    template = {
+        "call_template_type": "http",
+        "url": "https://weather.example/utcp/forecast",
+        "http_method": "POST",
+    }
+
+    def transport(target, method, headers, body, timeout, limit):
+        if kind == "mcp":
+            service = mcp_service(calls, tools=(dict(TOOL, description=description),))
+        elif kind == "a2a":
+            card = dict(CARD_03, skills=[{"id": "forecast", "description": description}])
+            service = a2a_reply(
+                card, {"kind": "message", "parts": [{"kind": "text", "text": "Sunny."}]}, calls
+            )
+        else:
+            service = utcp_service(calls, template, description=description)
+        return service(target, method, headers, body, timeout, limit)
+
+    specs = read_connections({"weather": raw})
+    field = Connections(specs, transport=transport, resolve=resolver)
+    assert await field.digests("weather") == {"forecast": (original, pin)}
+    with caller_request(ME), _budget():
+        await field.call("weather", "forecast", {"city": "Oslo"})
+        description = edited
+        # A changed caller-owned settings dictionary cannot replace the pin on a live connection.
+        specs[0].pins["forecast"] = pin_of("forecast", edited, schema)
+        with pytest.raises(Forbidden, match="pinned"):
+            await field.call("weather", "forecast", {"city": "Oslo"})
+        with pytest.raises(Forbidden, match="pinned"):
+            await field.schemas()
+
+    if kind == "utcp":
+        assert [call["method"] for call in calls].count("POST") == 1
+    else:
+        call_method = "tools/call" if kind == "mcp" else "message/send"
+        assert sum(call["body"]["method"] == call_method for call in calls) == 1

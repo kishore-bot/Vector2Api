@@ -36,7 +36,7 @@ _SUFFIXES = (".py", ".toml")
 _PAUSE = 0.2
 
 
-def develop(target: str, host: str | None, port: int | None) -> int:
+def develop(target: str, host: str | None, port: int | None, *, sql: bool = False) -> int:
     """Runs until Ctrl+C or SIGTERM."""
     folder = folder_of(target)
     if not folder.is_dir():
@@ -44,7 +44,10 @@ def develop(target: str, host: str | None, port: int | None) -> int:
     cert, key = dev_certificate(folder)
     os.environ[FLAVOR_VARIABLE] = "dev"
     with contextlib.suppress(asyncio.CancelledError, KeyboardInterrupt):
-        asyncio.run(_develop(folder, [target, host or "", str(cert), str(key)], port))
+        options = [target, host or "", str(cert), str(key)]
+        if sql:
+            options.append("--sql")
+        asyncio.run(_develop(folder, options, port))
     print("stopped", flush=True)
     return 0
 
@@ -231,7 +234,7 @@ def _forget_bytecode(name: str) -> None:
             os.unlink(importlib.util.cache_from_source(name))
 
 
-def _main(fd: str, parent: str, target: str, host: str, cert: str, key: str) -> int:
+def _main(fd: str, parent: str, target: str, host: str, cert: str, key: str, sql: str = "") -> int:
     """The process of one version."""
     _native.end_with_parent()
     # Windows: a venv's python.exe starts the real Python, so the parent PID is
@@ -248,7 +251,8 @@ def _main(fd: str, parent: str, target: str, host: str, cert: str, key: str) -> 
         folder = str(folder_of(target).resolve())
         try:
             app = load_app(target)
-            if app._config.database is not None:
+            database = app._config.database
+            if database is not None and database.kind == "postgres":
                 migrate(app, Path(folder), "dev")
             path = docs_path(target)
             if is_outdated(app, path):
@@ -266,7 +270,12 @@ def _main(fd: str, parent: str, target: str, host: str, cert: str, key: str) -> 
         port = int(wanted[0]) if wanted else server_settings.port
 
         async def serve() -> None:
-            async with app.serve(host or server_settings.host, port, cert=cert, key=key) as server:
+            from vector2.data.query_observer import Observer
+
+            async with app._serve(
+                host or server_settings.host, port, cert, key, None,
+                query_observer=Observer(log=True) if sql == "--sql" else None,
+            ) as server:
                 loop = asyncio.get_running_loop()
                 for sig in (signal.SIGTERM, signal.SIGINT):
                     try:

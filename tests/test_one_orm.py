@@ -28,6 +28,7 @@ from vector2 import (
     Conflict,
     Count,
     Db,
+    DatabaseError,
     Deleted,
     Invalid,
     MaxLen,
@@ -159,6 +160,27 @@ class OneBook(Model, table="one_orm_books", tenant=True):
     deleted_at: Deleted = None
 
 
+class OneSample(Model, table="one_orm_samples", tenant=True):
+    id: int = key()
+    tenant_id: str
+    shelf_id: Annotated[int, Ref(OneShelf, on_delete="cascade")]
+    ratio: float
+    big: int
+    flag: bool
+    text: str
+    words: list[str]
+    detail: Detail | None = None
+    note: str | None = None
+    maybe: float | None = None
+    at: datetime
+
+
+class OneMark(Model, table="one_orm_marks", tenant=True):
+    id: int = key()
+    tenant_id: str
+    sample_id: Annotated[int, Ref(OneSample, on_delete="cascade")]
+
+
 class OneReader(Model, table="one_orm_readers", tenant=True):
     id: int = key()
     tenant_id: str
@@ -196,9 +218,33 @@ class ShelfFull:
     loans: Annotated[int, Count(OneLoan.shelf_id)]
 
 
+@dataclass
+class ShelfSamples:
+    id: int
+    samples: Annotated[list[OneSample], Children(OneSample.shelf_id)]
+    ratios: Annotated[list[float], Children(OneSample.shelf_id, only=OneSample.ratio)]
+
+
+@dataclass
+class SampleHead:
+    id: int
+    ratio: float
+    flag: bool
+    words: list[str]
+    detail: Detail | None
+    maybe: float | None
+    marks: Annotated[int, Count(OneMark.sample_id)]
+
+
+@dataclass
+class ShortShelf:
+    books: Annotated[list[int], Children(OneBook.shelf_id, only=OneBook.id), MaxLen(1)]
+
 MODELS = (
     OneShelf,
     OneBook,
+    OneSample,
+    OneMark,
     OneReader,
     OneLoan,
     OneAmount,
@@ -991,7 +1037,10 @@ async def test_set_many_moves_rows_in_one_update(target: Target) -> None:
 
 
 async def test_load_gives_a_row_with_its_children(target: Target) -> None:
-    async with target.open() as db:
+    from vector2.data.query_observer import Observer, observing
+
+    observer = Observer()
+    async with observing(observer), target.open() as db:
         await ready(target, db)
         # MongoDB keeps milliseconds, so the time has no more.
         at = datetime(2026, 12, 24, 10, 0, 0, 120000, tzinfo=UTC)
@@ -1011,7 +1060,9 @@ async def test_load_gives_a_row_with_its_children(target: Target) -> None:
                 await db.add(OneLoan(shelf_id=shelf.id, reader_id=reader.id))
             await db.delete(readers[2])
 
-            full = await db.load(ShelfFull, shelf.id)
+            with observer.queries(at_most=1) as statements:
+                full = await db.load(ShelfFull, shelf.id)
+            assert statements.count == 1
             assert (type(full), full.id, full.name, full.opened) == (ShelfFull, shelf.id, "a", date(2026, 1, 2))
             assert full.books == [
                 BookView(b.id, b.title, b.price, b.ident, b.at, b.day, b.level, b.payload)
@@ -1020,8 +1071,54 @@ async def test_load_gives_a_row_with_its_children(target: Target) -> None:
             assert full.prices == [decimal.Decimal(text) for text in ("12.5", "13.5", "14.5")]
             assert full.readers == [readers[1], readers[0]]
             assert full.loans == 4
+            with observer.queries(at_most=1) as statements:
+                with pytest.raises(DatabaseError, match="column books: has more than 1 rows"):
+                    await db.load(ShortShelf, shelf.id)
+            assert statements.count == 1
             assert await db.load(ShelfFull, empty.id) == ShelfFull(empty.id, "empty", None, [], [], [], 0)
+
+            class Rollback(Exception):
+                pass
+
+            with pytest.raises(Rollback):
+                async with db.transaction():
+                    await db.add(OneLoan(shelf_id=shelf.id, reader_id=readers[0].id))
+                    with observer.queries(at_most=1) as statements:
+                        assert (await db.load(ShelfFull, shelf.id)).loans == 5
+                    assert statements.count == 1
+                    raise Rollback
+            assert await db.load(ShelfFull, shelf.id) == full
             with pytest.raises(NotFound, match="no such OneShelf"):
                 await db.load(ShelfFull, 10**9)
         with tenant_of(tenant_name()), pytest.raises(NotFound):
             await db.load(ShelfFull, shelf.id)
+
+
+async def test_load_keeps_every_value_exactly(target: Target) -> None:
+    from vector2.data.view import load_in_parts, view_of
+
+    at = datetime(2026, 12, 24, 23, 59, 59, 999000, tzinfo=UTC)
+    values = [
+        (0.1 + 0.2, 2**63 - 1, True, 'quote " back \\ line \n tab \t', ["a", 'b"c'], 1 / 3),
+        (-1.0, -(2**63), False, "\u00e9 \u4e2d \U0001f600 '", [], None),
+        (123456789.12345679, 0, True, "", ["\u00e9"], 5e-324),
+        (1.7976931348623157e308, 2**53 + 1, False, "null", ["null", ""], 0.0),
+    ]
+    async with target.open() as db:
+        await ready(target, db)
+        with tenant_of(tenant_name()):
+            shelf = await db.add(OneShelf(name="a"))
+            made = [
+                await db.add(OneSample(shelf_id=shelf.id, ratio=ratio, big=big, flag=flag, text=text, words=words,
+                                       detail=Detail(1, "x") if flag else None, maybe=maybe, at=at))
+                for ratio, big, flag, text, words, maybe in values
+            ]
+            full = await db.load(ShelfSamples, shelf.id)
+            assert full.samples == made
+            assert full.ratios == [ratio for ratio, *_ in values]
+            assert full == await load_in_parts(db, view_of(ShelfSamples), shelf.id)
+            assert [type(row.flag) for row in full.samples] == [bool] * len(values)
+            await db.add(OneMark(sample_id=made[0].id))
+            for row, marks in zip(made, [1, 0, 0, 0], strict=True):
+                head = await db.load(SampleHead, row.id)
+                assert head == SampleHead(row.id, row.ratio, row.flag, row.words, row.detail, row.maybe, marks)

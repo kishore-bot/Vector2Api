@@ -21,6 +21,7 @@ class Seat:
     index: int
     count: int
     tcp: int | None = None  # the listening socket for HTTP/1.1 and HTTP/2
+    rate_fds: tuple[int, ...] = ()
 
     def ready(self) -> None:
         """Tells the supervisor that this worker serves."""
@@ -38,13 +39,15 @@ def own_seat() -> Seat | None:
     _native.end_with_parent()
     if os.getppid() != supervisor:
         sys.exit("the supervisor of this worker is gone")
-    for each in (fd, tcp):
+    rates = os.environ.pop(_supervisor.RATE_FDS, "")
+    rate_fds = tuple(map(int, rates.split(","))) if rates else ()
+    for each in (fd, tcp, *rate_fds):
         if each >= 0:
             os.set_inheritable(each, False)
-    return Seat(fd, index, count, tcp if tcp >= 0 else None)
+    return Seat(fd, index, count, tcp if tcp >= 0 else None, rate_fds)
 
 
-def supervise(address: str, host: str, count: int, *, tcp: bool = False) -> NoReturn:
+def supervise(address: str, host: str, count: int, *, tcp: bool = False, caller_rates: bool = False) -> NoReturn:
     """Opens the port, also for TCP when `tcp` is set, and turns this process into the supervisor."""
     if osfs.WINDOWS:
         raise StartupError("Several workers need Linux, because they share one UDP port. "
@@ -52,9 +55,16 @@ def supervise(address: str, host: str, count: int, *, tcp: bool = False) -> NoRe
     if not sys.orig_argv[1:]:
         raise StartupError("run(workers=...) needs a program file, not an interactive session")
     port, fds, tcp_fds = _open_port(address, count, tcp)
-    for fd in (*fds, *tcp_fds):
-        os.set_inheritable(fd, True)
-    _start_supervisor(f"https://{host}:{port}", fds, tcp_fds)
+    rate_fds = []
+    try:
+        if caller_rates:
+            rate_fds = _native.open_route_rates()
+        for fd in (*fds, *tcp_fds, *rate_fds):
+            os.set_inheritable(fd, True)
+        _start_supervisor(f"https://{host}:{port}", fds, tcp_fds, rate_fds)
+    finally:
+        for fd in (*fds, *tcp_fds, *rate_fds):
+            os.close(fd)
 
 
 def _open_port(address: str, count: int, tcp: bool) -> tuple[int, list[int], list[int]]:
@@ -84,7 +94,8 @@ def supervise_jobs(count: int) -> NoReturn:
     _start_supervisor("", [-1] * count)
 
 
-def _start_supervisor(address: str, fds: list[int], tcp: list[int] | None = None) -> NoReturn:
+def _start_supervisor(address: str, fds: list[int], tcp: list[int] | None = None,
+                      rate_fds: list[int] | None = None) -> NoReturn:
     if osfs.WINDOWS:
         raise StartupError("Several workers need Linux. Run one worker on Windows.")
     sys.stdout.flush()
@@ -92,7 +103,7 @@ def _start_supervisor(address: str, fds: list[int], tcp: list[int] | None = None
     # Nothing of the app is left after this. Isolated and without `site`, it
     # needs a few megabytes and cannot pick up a wrong module.
     command = [sys.executable, "-I", "-S", _supervisor.__file__]
-    numbers = [",".join(map(str, each)) for each in (fds, tcp or [-1] * len(fds))]
+    numbers = [",".join(map(str, each)) for each in (fds, tcp or [-1] * len(fds), rate_fds or [])]
     os.execv(sys.executable, [*command, address, *numbers, *sys.orig_argv])
 
 

@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from typing import Annotated, Any, Literal, overload
 
 from vector2.core.errors import StartupError
+from vector2.core.route_limits import AdaptiveLimit, Rate
 from vector2.core.rules import RuleSet
 from vector2.data.select import RouteMark, Select
 from vector2.data.tx import ISOLATIONS, Isolation
@@ -27,6 +28,14 @@ class Caller:
         if (not isinstance(self.permissions, tuple) or len(self.permissions) > 64
                 or not all(_valid_permission(name) for name in self.permissions)):
             raise ValueError("Caller needs a tuple of up to 64 valid permission names")
+
+    @property
+    def _rate_subject(self) -> str | None:
+        if not self.user_id:
+            return None
+        from hashlib import sha256
+
+        return sha256(self.user_id.encode("utf-8")).hexdigest()
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +84,8 @@ class OperationMark:
     transactional: bool = True
     # A POST that changes no application data: MCP may call it as a read (see `@rag`).
     mcp_read: bool = False
+    rate: Rate | None = None
+    adaptive: AdaptiveLimit | None = None
 
 
 class _Injected:
@@ -196,6 +207,7 @@ class Named:
 def query(
     model: type, /, *, path: str | None = None, public: bool = False,
     essential: bool = False, replica: bool = False, allow: str | None = None,
+    rate: Rate | None = None, adaptive: AdaptiveLimit | None = None,
 ) -> Select[Any]: ...
 @overload
 def query[F: Callable](fn: F, /) -> F: ...
@@ -203,8 +215,10 @@ def query[F: Callable](fn: F, /) -> F: ...
 def query[F: Callable](
     *, path: str | None = None, public: bool = False, essential: bool = False,
     replica: bool = False, allow: str | None = None, mcp: bool = True,
+    rate: Rate | None = None, adaptive: AdaptiveLimit | None = None,
 ) -> Callable[[F], F]: ...
-def query(fn=None, /, *, path=None, public=False, essential=False, replica=False, allow=None, mcp=True):
+def query(fn=None, /, *, path=None, public=False, essential=False, replica=False, allow=None, mcp=True,
+          rate=None, adaptive=None):
     """Marks a method as a read, served with GET.
 
     A read may take one dataclass or list parameter as its JSON body. Then it
@@ -218,6 +232,7 @@ def query(fn=None, /, *, path=None, public=False, essential=False, replica=False
     is for routes such as a health check, which must work under overload.
     Set replica=True only when a slightly older result is acceptable.
     Set `allow="orders:read"` to require that permission on the caller.
+    Set `rate` for a per-caller quota or `adaptive` for a latency-based concurrency cap.
 
     With a model it starts a query for the database instead:
     `query(Order).where(Order.state == "open").newest().limit(20)`. With
@@ -228,23 +243,25 @@ def query(fn=None, /, *, path=None, public=False, essential=False, replica=False
     """
     if isinstance(fn, RuleSet):
         return _from_rules(fn, query, path=path, public=public, essential=essential, replica=replica,
-                           allow=allow, mcp=mcp)
+                           allow=allow, mcp=mcp, rate=rate, adaptive=adaptive)
     if isinstance(fn, type):
         if not hasattr(fn, "__vector_model__"):
             raise TypeError(f"query(...) needs a method or a model, and {fn.__name__} is neither")
         _validate_allow(public, allow)
-        return Select(fn, route=RouteMark(path, public, essential, replica, allow))
+        _validate_limits(rate, adaptive)
+        return Select(fn, route=RouteMark(path, public, essential, replica, allow, rate, adaptive))
     return _mark(fn, "GET", path, public, allow=allow, essential=essential,
-                 extra={"replica": replica, "mcp": mcp})
+                 rate=rate, adaptive=adaptive, extra={"replica": replica, "mcp": mcp})
 
 
 @overload
 def stream[F: Callable](fn: F, /) -> F: ...
 @overload
 def stream[F: Callable](
-    *, path: str | None = None, public: bool = False, allow: str | None = None, mcp: bool = True
+    *, path: str | None = None, public: bool = False, allow: str | None = None, mcp: bool = True,
+    rate: Rate | None = None,
 ) -> Callable[[F], F]: ...
-def stream(fn=None, /, *, path=None, public=False, allow=None, mcp=True):
+def stream(fn=None, /, *, path=None, public=False, allow=None, mcp=True, rate=None):
     """Marks a method whose items go to the client one by one, served with GET.
 
     It returns a `Flow`, or it is an `async def` with `yield`. Clients that
@@ -254,8 +271,8 @@ def stream(fn=None, /, *, path=None, public=False, allow=None, mcp=True):
     Set `allow` to require a permission.
     """
     if isinstance(fn, RuleSet):
-        return _from_rules(fn, stream, path=path, public=public, allow=allow, mcp=mcp)
-    return _mark(fn, "GET", path, public, allow=allow, streams=True, extra={"mcp": mcp})
+        return _from_rules(fn, stream, path=path, public=public, allow=allow, mcp=mcp, rate=rate)
+    return _mark(fn, "GET", path, public, allow=allow, rate=rate, streams=True, extra={"mcp": mcp})
 
 
 @overload
@@ -271,6 +288,8 @@ def command[F: Callable](
     isolation: Isolation = "read committed",
     idempotent: bool = False,
     mcp: bool = True,
+    rate: Rate | None = None,
+    adaptive: AdaptiveLimit | None = None,
 ) -> Callable[[F], F]: ...
 def command(
     fn=None,
@@ -284,6 +303,8 @@ def command(
     isolation="read committed",
     idempotent=False,
     mcp=True,
+    rate=None,
+    adaptive=None,
 ):
     """Marks a method as a write, served with POST, PUT, PATCH or DELETE.
 
@@ -300,17 +321,19 @@ def command(
     """
     if isinstance(fn, RuleSet):
         return _from_rules(fn, command, method=method, path=path, public=public, allow=allow,
-                           essential=essential, isolation=isolation, idempotent=idempotent, mcp=mcp)
+                           essential=essential, isolation=isolation, idempotent=idempotent, mcp=mcp,
+                           rate=rate, adaptive=adaptive)
     if method not in COMMAND_METHODS:
         raise ValueError(f"a command uses one of {', '.join(COMMAND_METHODS)}, not {method!r}")
     if isolation not in ISOLATIONS:
         raise ValueError(f"isolation is one of {', '.join(ISOLATIONS)}, not {isolation!r}")
     extra = {"isolation": isolation, "idempotent": idempotent, "mcp": mcp}
-    return _mark(fn, method, path, public, allow=allow, essential=essential, extra=extra)
+    return _mark(fn, method, path, public, allow=allow, essential=essential,
+                 rate=rate, adaptive=adaptive, extra=extra)
 
 
 def raw[F: Callable](method: str, path: str | None = None, *, public: bool = False, allow: str | None = None,
-                     essential: bool = False) -> Callable[[F], F]:
+                     essential: bool = False, rate: Rate | None = None) -> Callable[[F], F]:
     """Marks a method as a raw route, served with any of `RAW_METHODS`.
 
     The method takes one parameter, `request: Request`, and returns a `Reply`
@@ -321,7 +344,7 @@ def raw[F: Callable](method: str, path: str | None = None, *, public: bool = Fal
     """
     if method not in RAW_METHODS:
         raise ValueError(f"a raw route uses one of {', '.join(RAW_METHODS)}, not {method!r}")
-    return _mark(None, method, path, public, allow=allow, essential=essential,
+    return _mark(None, method, path, public, allow=allow, essential=essential, rate=rate,
                  extra={"raw": True, "mcp": False})
 
 
@@ -341,7 +364,7 @@ def _from_rules(rules: RuleSet, decorator, **given):
     a keyword set to its default value does not override. `path`, `mcp` and
     `method` belong to the decorator, not to the rule set."""
     defaults = inspect.signature(decorator).parameters
-    kept = {name: given[name] for name in ("path", "mcp", "method") if name in given}
+    kept = {name: given[name] for name in ("path", "mcp", "method", "rate", "adaptive") if name in given}
     overrides = {name: value for name, value in given.items()
                  if name not in kept and value != defaults[name].default}
     merged = {**dict(rules.options), **overrides}
@@ -377,12 +400,22 @@ def _validate_allow(public: bool, allow: str | None) -> None:
             raise StartupError("Set allow to a permission name up to 256 UTF-8 bytes without whitespace or controls")
 
 
-def _mark(fn, method, path, public, *, allow=None, streams=False, essential=False, extra=None):
+def _validate_limits(rate, adaptive) -> None:
+    if rate is not None and not isinstance(rate, Rate):
+        raise TypeError("rate needs a Rate, such as Rate(100, per='minute')")
+    if adaptive is not None and not isinstance(adaptive, AdaptiveLimit):
+        raise TypeError("adaptive needs an AdaptiveLimit")
+
+
+def _mark(fn, method, path, public, *, allow=None, streams=False, essential=False, rate=None, adaptive=None,
+          extra=None):
     _validate_allow(public, allow)
+    _validate_limits(rate, adaptive)
 
     def mark(fn):
         own = f"/{kebab(fn.__name__)}" if path is None else path
-        found = OperationMark(method, own, public, streams, essential, allow=allow, **(extra or {}))
+        found = OperationMark(method, own, public, streams, essential, allow=allow, rate=rate,
+                              adaptive=adaptive, **(extra or {}))
         setattr(fn, OPERATION_MARK, found)
         return fn
 

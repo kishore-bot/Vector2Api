@@ -27,6 +27,7 @@ use std::time::Duration;
 use http::{Method, StatusCode};
 use tokio::runtime::Handle;
 use v2_core::error::error_response;
+use v2_core::route_limits::{AdaptiveLimit, RateStore, RouteRate, local_rates};
 use v2_core::{
     App, Gate, Param, QuerySchema, Reply, Route, TenantLimits, Tenants, Value, response_header,
 };
@@ -132,6 +133,11 @@ pub fn app(
         Bearers::None => (Tenants::new(0, per_tenant), Arc::from([])),
     };
     let tenants = Arc::new(tenants);
+    let rates = manifest
+        .routes
+        .iter()
+        .any(|route| route.is_native() && route.rate.is_some())
+        .then(local_rates);
     let mut gates = HashMap::new();
     let mut routes = Vec::with_capacity(manifest.routes.len());
     for spec in &manifest.routes {
@@ -158,7 +164,8 @@ pub fn app(
                 })
                 .collect::<Result<_, String>>()?;
             let body = bytes::Bytes::from(fixed.body.clone().into_bytes());
-            routes.push(Route::fixed(method, &spec.path, headers, body).essential(spec.essential));
+            let route = Route::fixed(method, &spec.path, headers, body).essential(spec.essential);
+            routes.push(with_route_limits(route, spec, rates.as_ref())?);
             continue;
         }
         let route = match (&spec.page, &spec.row) {
@@ -253,9 +260,32 @@ pub fn app(
         if let Some(permission) = &spec.allow {
             route = route.allow(permission);
         }
+        if spec.is_native() {
+            route = with_route_limits(route, spec, rates.as_ref())?;
+        }
         routes.push(route);
     }
-    App::new(routes).map_err(|e| e.to_string())
+    App::new(routes)
+        .map(|app| app.with_problem_details(manifest.server.problem_details))
+        .map_err(|e| e.to_string())
+}
+
+fn with_route_limits(
+    mut route: Route,
+    spec: &RouteSpec,
+    store: Option<&Arc<dyn RateStore>>,
+) -> Result<Route, String> {
+    if let (Some((requests, seconds)), Some(store)) = (spec.rate, store) {
+        let rate = RouteRate::new(requests, seconds)
+            .ok_or_else(|| format!("{}: invalid route rate", spec.name))?;
+        route = route.caller_rate(rate, store.clone());
+    }
+    if let Some((minimum, maximum, target_ms)) = spec.adaptive {
+        let limit = AdaptiveLimit::new(minimum, maximum, Duration::from_millis(target_ms.into()))
+            .ok_or_else(|| format!("{}: invalid adaptive limit", spec.name))?;
+        route = route.adaptive_limit(limit);
+    }
+    Ok(route)
 }
 
 /// A route that needs Python: 501, after the same auth as its real route.
@@ -335,6 +365,7 @@ mod tests {
             path,
             query,
             headers: &headers,
+            peer: None,
         };
         let response = match app.admit(&head) {
             Err(response) => response,
@@ -439,6 +470,33 @@ mod tests {
         let manifest = manifest(page);
         let error = app(&manifest, &bearers(&manifest), None).unwrap_err();
         assert!(error.contains("needs [database]"), "{error}");
+    }
+
+    #[test]
+    fn a_native_manifest_installs_both_route_limits() {
+        let spec = r#"{"name":"health","method":"GET","path":"/health","public":true,
+            "allow":null,"essential":false,"gate":null,"page":null,"row":null,"reason":null,
+            "rate":[2,60],"adaptive":[1,8,100],"fixed":{"headers":[],"body":"ready"}}"#;
+        let manifest = manifest(spec);
+        let app = app(&manifest, &Bearers::None, None).unwrap();
+        let headers = HeaderMap::new();
+        let head = Head {
+            method: &Method::GET,
+            path: "/health",
+            query: "",
+            headers: &headers,
+            peer: None,
+        };
+        let first = app.admit(&head).unwrap();
+        assert_eq!(app.admit(&head).unwrap_err().status, 503);
+        drop(first);
+        assert_eq!(status(&app, &Method::GET, "/health", "", None).0, 200);
+        let refused = app.admit(&head).unwrap_err();
+        assert_eq!(refused.status, 429);
+        assert!(refused.headers.iter().any(|(name, value)| {
+            *name == http::header::RETRY_AFTER
+                && value.to_str().unwrap().parse::<u64>().unwrap() > 0
+        }));
     }
 
     const ROW: &str = r#"{"name":"Orders.one","method":"GET","path":"/orders/{id}","public":false,
