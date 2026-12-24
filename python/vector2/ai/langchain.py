@@ -87,7 +87,7 @@ class _Chat(BaseChatModel):
         if (not isinstance(tools, Sequence) or len(tools) > 32
                 or any(type(tool) is not _Operation for tool in tools)
                 or len({tool.name for tool in tools}) != len(tools)):
-            raise Invalid("Bind distinct tools produced by the Vector2 app_tools adapter.")
+            raise Invalid("Bind distinct tools produced by the Vector2API app_tools adapter.")
         result = self.model_copy()
         result._selected = tuple(
             {"name": tool.name, "description": tool.description, "inputSchema": tool.args_schema} for tool in tools
@@ -96,7 +96,7 @@ class _Chat(BaseChatModel):
 
     async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):
         if stop or kwargs:
-            raise Invalid("Use the model limits configured in the Vector2 gateway.")
+            raise Invalid("Use the model limits configured in the Vector2API gateway.")
         if not 1 <= len(messages) <= 128 - bool(self._selected):
             raise Invalid("Supply a bounded LangChain message history.")
         history = tuple(map(_message, messages))

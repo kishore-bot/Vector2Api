@@ -2,7 +2,7 @@
 """Performance trend check: Vector2API next to FastAPI, on one tiny app (Linux only).
 
   bench.py run [options]                   measure, write JSON and a Markdown table
-  bench.py compare BASELINE CURRENT        warn when Vector2 got slower or bigger
+  bench.py compare BASELINE CURRENT        warn when Vector2API got slower or bigger
 
 Peers, each with the same answers (checked before any timing):
   vector2-python   the Python host (uvloop), HTTP/1.1 over TLS ([server] http_tcp) and HTTP/3
@@ -648,9 +648,9 @@ def command_compare(args: argparse.Namespace) -> int:
                   "Runners are noisy: run the workflow again before acting on it.", ""]
         lines += [f"- {w}" for w in warnings]
         for w in warnings:
-            print(f"::warning title=Vector2 performance::{w} (shared runners are noisy; check again)")
+            print(f"::warning title=Vector2API performance::{w} (shared runners are noisy; check again)")
     else:
-        lines.append(f"No Vector2 cell lost more than {REGRESSION:.0%} req/s or grew more than {REGRESSION:.0%} in RSS.")
+        lines.append(f"No Vector2API cell lost more than {REGRESSION:.0%} req/s or grew more than {REGRESSION:.0%} in RSS.")
     lines.append("")
     Path(args.markdown).write_text("\n".join(lines))
     return 0
@@ -676,7 +676,7 @@ def main() -> int:
     r.add_argument("--work", help="work folder (default: a new temporary one)")
     r.add_argument("--json", default="perf.json")
     r.add_argument("--markdown", default="perf.md")
-    c = sub.add_parser("compare", help="warn when Vector2 got slower or bigger than the baseline")
+    c = sub.add_parser("compare", help="warn when Vector2API got slower or bigger than the baseline")
     c.add_argument("baseline")
     c.add_argument("current")
     c.add_argument("--markdown", default="perf-compare.md")

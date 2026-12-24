@@ -86,9 +86,9 @@ def _fall_back(reason: str) -> None:
 
 
 def check_selector_loop(loop: asyncio.AbstractEventLoop) -> None:
-    """Vector2 watches its engine with add_reader, which Windows' Proactor loop lacks."""
+    """Vector2API watches its engine with add_reader, which Windows' Proactor loop lacks."""
     if WINDOWS and not isinstance(loop, asyncio.SelectorEventLoop):
         raise StartupError(
-            "On Windows, Vector2 needs a SelectorEventLoop. Run it with "
+            "On Windows, Vector2API needs a SelectorEventLoop. Run it with "
             "asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop)."
         )

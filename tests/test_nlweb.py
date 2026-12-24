@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from protocol_fixtures import ALICE, NOBODY, READER
+from protocol_fixtures import NOBODY, READER
 from vector2 import Caller
 from vector2.protocols.nlweb import ASK, MAX_TEXT, ask_operation
 from vector2.protocols.policy import Policy, PolicyDenied

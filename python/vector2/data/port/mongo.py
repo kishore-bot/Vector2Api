@@ -209,12 +209,6 @@ def sort_for(select: Select[Any]) -> list[tuple[str, int]]:
     return [(sort.column.name, -1 if sort.down else 1) for sort in select.all_sorts()]
 
 
-def _is_write_conflict(error: BaseException) -> bool:
-    has_label = getattr(error, "has_error_label", None)
-    labelled = bool(has_label and has_label("TransientTransactionError"))
-    return labelled or getattr(error, "code", None) == _WRITE_CONFLICT
-
-
 class MongoPort(Db):
     """`Db`'s methods for MongoDB. Raw SQL and the cache are refused."""
 

@@ -32,4 +32,4 @@ class Hello:
 
 For apps that need no Python at run time, `pip install "vector2api[native]"` adds the Rust server `vector2-server` (Linux).
 
-[Getting started](https://github.com/kishore-bot/Vector2Api/blob/dev/docs/dev/getting-started.md) · [Docs](https://github.com/kishore-bot/Vector2Api/blob/dev/docs/dev/README.md) · [Example](https://github.com/kishore-bot/Vector2Api/tree/dev/examples/shop) · [Changelog](https://github.com/kishore-bot/Vector2Api/blob/dev/CHANGELOG.md) · [Source](https://github.com/kishore-bot/Vector2Api)
+[Getting started](https://vector2api-docs.kishoreabhi222.workers.dev/getting-started) · [Docs](https://vector2api-docs.kishoreabhi222.workers.dev/) · [Example](https://github.com/kishore-bot/Vector2Api/tree/dev/examples/shop) · [Changelog](https://github.com/kishore-bot/Vector2Api/blob/dev/CHANGELOG.md) · [Source](https://github.com/kishore-bot/Vector2Api)
