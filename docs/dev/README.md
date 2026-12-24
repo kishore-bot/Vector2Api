@@ -12,6 +12,8 @@
 
 Vector2API is a Python backend framework. You write units (classes) in Python. A Rust engine serves them over HTTP/3, and does the network, routing, validation, JSON and database work.
 
+Read these pages with search on the [documentation website](https://vector2api-docs.kishoreabhi222.workers.dev/).
+
 ## 🧭 Pages
 
 | Page | What you learn |

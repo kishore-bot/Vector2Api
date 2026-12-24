@@ -10,4 +10,4 @@ You do not run it yourself. Install it with the framework, and `vector run` star
 pip install "vector2api[native]"
 ```
 
-[Docs](https://github.com/kishore-bot/Vector2Api/blob/dev/docs/dev/README.md) · [Source](https://github.com/kishore-bot/Vector2Api)
+[Docs](https://vector2api-docs.kishoreabhi222.workers.dev/) · [Source](https://github.com/kishore-bot/Vector2Api)
