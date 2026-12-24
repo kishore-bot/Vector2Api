@@ -6,10 +6,19 @@ Fake providers record what would leave the process. No test calls a real provide
 import logging
 
 import pytest
-
 from test_ai_gateway import ALICE, identity
-from test_ai_ledger import migrate, rows
-from vector2.ai.gateway import AI, Delta, Llm, Message, Reply, StreamEnd, ToolCall, ToolDef, Turn
+from test_ai_ledger import migrate
+from vector2.ai.gateway import (
+    AI,
+    Delta,
+    Llm,
+    Message,
+    Reply,
+    StreamEnd,
+    ToolCall,
+    ToolDef,
+    Turn,
+)
 from vector2.ai.ledger import Ledger, Quota, Usage
 from vector2.ai.redact import Privacy, Redaction
 from vector2.config.settings import Config

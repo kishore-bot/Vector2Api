@@ -6,7 +6,6 @@ The summary model is a fake provider that counts its calls. No test calls a real
 import asyncio
 
 import pytest
-
 from test_ai_gateway import identity
 from test_ai_ledger import migrate
 from test_ai_usage import apply
