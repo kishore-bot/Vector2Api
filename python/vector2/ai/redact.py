@@ -6,10 +6,11 @@ The gateway creates one per call and never shares it.
 
 Two placeholder forms exist:
 
-- With a tenant (the gateway always passes one): `[EMAIL_<16 hex>]`. The hex is a hash of the
-  tenant, the kind and the value. The same value gives the same placeholder on every call, so a
-  cached document prefix stays byte-identical and provider caches stay valid. Two tenants never
-  share a placeholder. Anyone who knows a value and its tenant can compute its placeholder.
+- With a tenant (the gateway always passes one): `[EMAIL_<16 hex>]`. The hex is an HMAC-SHA256,
+  keyed with the app's secret `ai.redact_key`, over the tenant, the kind and the value. The same value
+  gives the same placeholder on every call, so a cached document prefix stays byte-identical and
+  provider caches stay valid. Without the key, a provider cannot compute the placeholder of a
+  phone number and test guesses. The key is never the provider's key.
 - Without a tenant (`Redaction(literals=...)` directly): numbered, `[EMAIL_1]`, in order of first
   appearance in the request. This form is for one-off use. It is not stable across calls.
 
@@ -23,12 +24,14 @@ Phone numbers are matched by digit count, so some formats are missed and some lo
 are not phones are replaced. Literal strings are matched exactly, case-sensitive.
 """
 
+import hmac
 import re
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from hashlib import sha256
 from json import dumps
 
+from vector2.config.secret import Secret
 from vector2.core.errors import Invalid
 
 KINDS = ("email", "phone")
@@ -36,6 +39,7 @@ MAX_TEXT = 65536
 MAX_LITERALS = 32
 MAX_LITERAL = 200
 MAX_MAPPED = 4096
+MIN_KEY_CHARS = 32
 _LABEL = {"email": "EMAIL", "phone": "PHONE"}
 _EMAIL = r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,4}"
 _PHONE = r"\+?[0-9](?:[ .()-]?[0-9]){6,14}"
@@ -52,10 +56,14 @@ class Privacy:
 
     kinds: tuple[str, ...] = ()
     literals: Callable[[], Sequence[str]] | None = None
+    # The HMAC key for placeholders. It is hidden from repr and from logs.
+    key: Secret | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if type(self.kinds) is not tuple or any(kind not in KINDS for kind in self.kinds):
             raise ValueError("Redact only the kinds \"email\" and \"phone\".")
+        if self.key is not None and (type(self.key) is not Secret or len(self.key.reveal()) < MIN_KEY_CHARS):
+            raise ValueError(f"The redaction key needs at least {MIN_KEY_CHARS} characters.")
 
     @property
     def active(self) -> bool:
@@ -94,6 +102,9 @@ class Redaction:
         # Longest first, so a literal that contains another one is matched whole.
         self._literals = tuple(sorted(set(literals), key=len, reverse=True))
         self._tenant, self._limit = tenant, limit
+        self._key = None if privacy is None or privacy.key is None else privacy.key.reveal().encode("utf-8")
+        if tenant is not None and self._key is None:
+            raise Invalid("Redaction with a tenant needs the app's redaction key.")
         self._pattern = _pattern(kinds, self._literals)
         self._original: dict[str, str] = {}
         self._issued: dict[tuple[str, str], str] = {}
@@ -139,7 +150,7 @@ class Redaction:
                 self._issued[(label, value)] = known
                 self._original[known] = value
             return known
-        digest = sha256(f"{self._tenant}\0{label}\0{value}".encode()).hexdigest()[:16]
+        digest = hmac.new(self._key, f"{self._tenant}\0{label}\0{value}".encode(), sha256).hexdigest()[:16]
         placeholder = f"[{label}_{digest}]"
         known = self._original.get(placeholder)
         if known is None:

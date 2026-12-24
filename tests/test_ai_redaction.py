@@ -4,6 +4,8 @@ Fake providers record what would leave the process. No test calls a real provide
 """
 
 import logging
+from hashlib import sha256
+from types import SimpleNamespace
 
 import pytest
 from test_ai_gateway import ALICE, identity
@@ -21,11 +23,15 @@ from vector2.ai.gateway import (
 )
 from vector2.ai.ledger import Ledger, Quota, Usage
 from vector2.ai.redact import Privacy, Redaction
+from vector2.ai import settings as ai_settings
+from vector2.config.secret import Secret
+from vector2.core.errors import StartupError
 from vector2.config.settings import Config
 from vector2.core.errors import Invalid, Unavailable
 from vector2.data.db import open_db
 
-PRIVACY = Privacy(kinds=("email", "phone"), literals=lambda: ("Project Atlas",))
+KEY = Secret("k" * 40)
+PRIVACY = Privacy(kinds=("email", "phone"), literals=lambda: ("Project Atlas",), key=KEY)
 EMAIL = "ann.lee@example.com"
 PHONE = "+44 20 7946 0958"
 
@@ -225,3 +231,33 @@ async def test_redacted_estimate_covers_a_placeholder_longer_than_its_value(data
         with pytest.raises(Invalid):
             await identity(ALICE, lambda: ai.complete(tight, (Message("user", "a@b.co"),), key="t-1"))
         assert provider.sent == []
+
+
+def test_placeholders_are_keyed_not_a_plain_hash_a_provider_could_guess():
+    # Without the key, an attacker who knows the tenant and the scheme can test phone numbers by hash.
+    guessed = "[PHONE_" + sha256(f"blue\0PHONE\0{PHONE}".encode()).hexdigest()[:16] + "]"
+    assert placeholder(PHONE) != guessed
+    assert Redaction(tenant="blue", privacy=PRIVACY).redact(PHONE) == Redaction(tenant="blue", privacy=PRIVACY).redact(PHONE)
+
+
+def test_a_different_key_gives_different_placeholders():
+    other = Privacy(kinds=("email", "phone"), key=Secret("j" * 40))
+    assert Redaction(tenant="blue", privacy=other).redact(EMAIL) != placeholder(EMAIL)
+
+
+def test_the_key_never_shows_in_repr_and_short_keys_are_refused():
+    assert "k" * 40 not in repr(PRIVACY) and "k" * 40 not in repr(KEY)
+    with pytest.raises(ValueError):
+        Privacy(kinds=("email",), key=Secret("short"))
+
+
+def test_tenant_redaction_without_a_key_is_refused():
+    with pytest.raises(Invalid):
+        Redaction(tenant="blue", privacy=Privacy(kinds=("email",)))
+
+
+def test_startup_names_the_secret_to_set_when_redaction_has_no_key():
+    found = SimpleNamespace(redact=["email"], redact_key=None)
+    with pytest.raises(StartupError, match="vector secrets set ai.redact_key --flavor dev"):
+        ai_settings._redact_key_required(found, "dev")
+    ai_settings._redact_key_required(SimpleNamespace(redact=None, redact_key=None), "dev")

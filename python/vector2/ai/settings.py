@@ -52,6 +52,8 @@ class AiSettings:
     monthly_cost: Annotated[int, Range(0, 1000000000000000)] = 10000000
     # Replace these kinds of text before it leaves the process: "email", "phone". Off when unset.
     redact: Annotated[list[str], MaxLen(2)] | None = None
+    # The key for placeholders, from the vault. Required, and at least 32 characters, when redact is set.
+    redact_key: Secret | None = None
     # Warn when settled spend reaches this share of the daily or monthly budget. 0 turns it off.
     budget_warning: Annotated[float, Range(0, 1)] = 0.8
     # Warn when the last 15 minutes reach this many times the average 15 minutes of the day before. 0 turns it off.
@@ -104,6 +106,7 @@ def models(found: AiSettings, flavor: str | None) -> tuple[Llm, Llm]:
 
     No connection is opened here, and no database is needed."""
     check(found)
+    _redact_key_required(found, flavor)
     chat = _provider(found.provider, found.api_key, found.base_url, flavor, "provider")
     embedding = _provider(found.embedding_provider, found.embedding_api_key or found.api_key,
                           found.embedding_base_url, flavor, "embedding_provider")
@@ -125,11 +128,20 @@ def _quota(found: AiSettings) -> Quota:
 
 
 def privacy(found: AiSettings, literals: Callable[[], Sequence[str]] | None = None) -> Privacy:
-    """The `[ai] redact` kinds, plus the app's literal-string hook, if it gives one."""
+    """The `[ai] redact` kinds, the placeholder key, and the app's literal-string hook, if it gives one."""
     kinds = tuple(found.redact or ())
     if any(kind not in KINDS for kind in kinds) or len(set(kinds)) != len(kinds):
         raise StartupError(f"[ai] redact takes each of {', '.join(KINDS)} at most once")
-    return Privacy(kinds, literals)
+    try:
+        return Privacy(kinds, literals, key=found.redact_key if kinds else None)
+    except ValueError as error:
+        raise StartupError(f"[ai] {error}") from None
+
+
+def _redact_key_required(found: AiSettings, flavor: str | None) -> None:
+    if found.redact and found.redact_key is None:
+        raise StartupError("[ai] redact needs the secret ai.redact_key (at least 32 characters). "
+                           f"Use `vector secrets set ai.redact_key --flavor {flavor}`")
 
 
 def alerts(found: AiSettings) -> AlertPolicy:

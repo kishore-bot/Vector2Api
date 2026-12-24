@@ -678,14 +678,23 @@ async def test_a_connections_field_in_a_unit_serves_one_real_request(tls):
         resolve=resolver,
     )
 
+    @dataclass
+    class Forecast:
+        temp: int
+
+    @dataclass
+    class Plan:
+        city: str
+        forecast: Forecast
+
     @unit
     class Trips:
         connect: Connections
 
         @query
-        async def plan(self, caller: Caller, city: str) -> dict:
+        async def plan(self, caller: Caller, city: str) -> Plan:
             forecast = (await self.connect.call("weather", "forecast", {"city": city})).data
-            return {"city": city, "forecast": forecast}
+            return Plan(city, Forecast(forecast["temp"]))
 
     app = App(Trips, provide=[field], tokens={"blue": Caller("blue", "alice", ())})
     async with app.serve(**tls.files) as server:
