@@ -644,7 +644,7 @@ class SqlPort(Db):
             elif isinstance(value, type):
                 parts.append(quoted(meta_of(value).table))
             elif is_tenant(value):
-                raise TypeError(_TENANT_HINT)
+                raise TypeError(TENANT_HINT)
             else:
                 parts.append(params(codec.plain(value, self._dialect.style)))
         return "".join(parts)
