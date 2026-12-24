@@ -186,10 +186,12 @@ class A2AClient:
     """
 
     def __init__(self, endpoint: str, allowed_hosts: Sequence[str], *, token: str | None = None,
-                 timeout: float = 10.0, transport=None, resolve=None, version: str = "auto"):
+                 timeout: float = 10.0, transport=None, resolve=None, version: str = "auto",
+                 allow_private: bool = False):
         if version not in ("auto", "0.3", "1.0"):
             raise ValueError("A2A version must be auto, 1.0 or 0.3")
-        self._remote = RemoteClient(allowed_hosts, timeout=timeout, transport=transport, resolve=resolve)
+        self._remote = RemoteClient(allowed_hosts, timeout=timeout, transport=transport, resolve=resolve,
+                                    allow_private=allow_private)
         self._endpoint = endpoint
         self._token = token
         self._pinned = None if version == "auto" else version

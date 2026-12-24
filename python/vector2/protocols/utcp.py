@@ -60,14 +60,15 @@ class UTCPClient:
     """
 
     def __init__(self, manual_url: str, *, token: str | None = None, timeout: float = 10.0,
-                 transport=None, resolve=None):
+                 transport=None, resolve=None, allow_private: bool = False):
         parts = urlsplit(manual_url) if type(manual_url) is str else None
         if parts is None or not parts.hostname:
             raise ValueError("The UTCP manual needs an absolute HTTPS URL")
         self._url = checked_url(manual_url, frozenset({parts.hostname.lower()}))
         self._host = parts.hostname.lower()
         self._token = token
-        self._remote = RemoteClient([self._host], timeout=timeout, transport=transport, resolve=resolve)
+        self._remote = RemoteClient([self._host], timeout=timeout, transport=transport, resolve=resolve,
+                                    allow_private=allow_private)
 
     async def tools(self) -> list[dict]:
         """The HTTP tools of the manual: name, description, input schema, url and the token-free call."""

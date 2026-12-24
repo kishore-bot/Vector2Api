@@ -58,12 +58,14 @@ def checked_url(url: str, allowed_hosts: frozenset[str]) -> str:
 class RemoteClient:
     """Send GET and JSON POST requests to allowlisted HTTPS hosts only."""
 
-    def __init__(self, allowed_hosts, *, timeout: float = 10.0, transport=None, resolve=None):
+    def __init__(self, allowed_hosts, *, timeout: float = 10.0, transport=None, resolve=None,
+                 allow_private: bool = False):  # allow_private: tests with a loopback server only
         hosts = frozenset(host.lower() for host in allowed_hosts)
         if not 0 < len(hosts) <= MAX_HOSTS or not 0 < timeout <= MAX_TIMEOUT:
             raise ValueError("Allow 1 to 32 hosts and a timeout of up to 30 seconds")
         self._hosts = hosts
-        kwargs = {"timeout": timeout, "retries": 0, "max_redirects": 0, "max_response": MAX_RESPONSE}
+        kwargs = {"timeout": timeout, "retries": 0, "max_redirects": 0, "max_response": MAX_RESPONSE,
+                  "allow_private": allow_private}
         if transport is not None:
             kwargs["transport"] = transport
         if resolve is not None:

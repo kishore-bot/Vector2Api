@@ -400,7 +400,7 @@ class _Tool:
 class _Link:
     """One connection at runtime: its client, verified tools and its concurrency count."""
 
-    def __init__(self, spec: Spec, token: Secret | None, transport, resolve):
+    def __init__(self, spec: Spec, token: Secret | None, transport, resolve, allow_private: bool = False):
         self.spec = spec
         self.host = _host(spec.url)
         self.active = 0
@@ -409,15 +409,17 @@ class _Link:
         self.handshake: tuple[str, str | None] | None = None  # MCP: (version, session id) of the older path
         token_text = token.reveal() if token is not None else None
         if spec.kind == "mcp":
-            self.remote = RemoteClient([self.host], timeout=spec.timeout, transport=transport, resolve=resolve)
+            self.remote = RemoteClient([self.host], timeout=spec.timeout, transport=transport, resolve=resolve,
+                                       allow_private=allow_private)
             self.token = token_text
         elif spec.kind == "a2a":
             self.remote = A2AClient(spec.url, [self.host], token=token_text, timeout=spec.timeout,
-                                    transport=transport, resolve=resolve, version=spec.version)
+                                    transport=transport, resolve=resolve, version=spec.version,
+                                    allow_private=allow_private)
             self.token = None
         else:
             self.remote = UTCPClient(spec.url, token=token_text, timeout=spec.timeout,
-                                     transport=transport, resolve=resolve)
+                                     transport=transport, resolve=resolve, allow_private=allow_private)
             self.token = None
 
     async def listing(self, *, check_pins: bool = True) -> dict[str, _Tool]:
@@ -625,7 +627,9 @@ class Connections:
     """The named remote tools of one app. Ask for it by type; it is built from `[connect]`."""
 
     def __init__(self, specs: Sequence[Spec], *, tokens: Mapping[str, Secret] | None = None,
-                 transport=None, resolve=None):
+                 transport=None, resolve=None, _allow_private: bool = False):
+        # `transport`, `resolve` and `_allow_private` are test switches (loopback servers in tests/proof).
+        # Apps never set them.
         tokens = tokens or {}
         self._links: dict[str, _Link] = {}
         self._remote: dict[str, tuple[str, str]] = {}
@@ -638,7 +642,7 @@ class Connections:
                         f"vector.toml [connect.{spec.name}] names the secret {spec.token_name}, "
                         f"which is not set. Use `vector secrets set {spec.token_name}`"
                     )
-            self._links[spec.name] = _Link(spec, token, transport, resolve)
+            self._links[spec.name] = _Link(spec, token, transport, resolve, _allow_private)
             for tool in spec.tools:
                 self._remote[f"{spec.name}.{tool}"] = (spec.name, tool)
 
