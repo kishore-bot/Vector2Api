@@ -123,6 +123,9 @@ async def test_state_sends_the_newest_value_first_and_then_changes(tls):
     async with App(Feed).serve(**tls.files) as server, asyncio.timeout(20):
         listener = start(tls, server.port, "/feed/feed")
         await until(lambda: state.listeners == 1)
+        # Let the response take the first value before the next change, so the
+        # listener sees both. (Without the wait, a slow listener skips 5: by design.)
+        await asyncio.sleep(0.3)
         state.value = Item(6)
         state.close()
         code, body, _ = await listener
