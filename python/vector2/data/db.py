@@ -20,6 +20,7 @@ from vector2 import _native
 from vector2.data import batch
 lazy from vector2.data.cache import QueryCache  # pickle and copy load only with a database
 from vector2.data.monitor import Monitor
+from vector2.data.query_observer import observe
 from vector2.config.settings import DatabaseSettings
 from vector2.core.errors import (
     Conflict,
@@ -37,7 +38,7 @@ from vector2.data.schema import create_sql
 from vector2.data.select import Change, Column, Place, Select, is_tenant
 from vector2.data.soft import hides_deleted
 from vector2.data.tenant import check_sql, is_unscoped, scope
-from vector2.data.view import load_in_parts, view_of
+from vector2.data.view import View, view_of
 from vector2.data.tx import Contended, Isolation, current, transaction
 from vector2.core.types import shape_of
 from vector2.runtime import pulse
@@ -101,8 +102,6 @@ class Db:
     transaction_timeout = 10.0
     long_transaction = 1.0
     # `load` reads the children in the same statement. The other databases read them one by one.
-    _one_statement = True
-
     def __init__(self, native: _native.Database, *, read_only: bool = False):
         self._native = native
         self._admin_sql = False
@@ -237,13 +236,15 @@ class Db:
 
         Raises `NotFound` when there is no such row. See `vector2.data.view`."""
         about = view_of(view)
-        if not self._one_statement:
-            return await load_in_parts(self, about, key)
-        sql, values = about.query(key)
-        rows, _ = await self._read(sql, values, self._reader(view))
-        if not rows:
+        row = await self._load_view(about, key)
+        if row is None:
             raise NotFound(f"there is no such {about.root.cls.__name__}")
-        return rows[0]
+        return row
+
+    async def _load_view(self, view: View, key: object) -> Any:
+        sql, values = view.query(key)
+        rows, _ = await self._read(sql, values, self._reader(view.cls))
+        return rows[0] if rows else None
 
     async def reach[M: Model](self, row: Model, model: type[M], *, depth: int = 2, limit: int = 100) -> list[M]:
         """Graph paths: the rows of `model` reachable from `row`. Needs Neo4j."""
@@ -635,6 +636,8 @@ class Db:
         started = time.perf_counter()
         affected = None
         try:
+            if not internal:
+                observe("postgres", sql, raw=by_hand)
             with pulse._during("database"):
                 if column_checks is None:
                     ticket = self._native.run(sql, values, by_hand, future, reader, tx_id)

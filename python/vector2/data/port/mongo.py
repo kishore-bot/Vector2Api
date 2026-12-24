@@ -37,9 +37,11 @@ from vector2.data.db import UNLIMITED, Db
 from vector2.data.model import ColumnMeta, Meta, Model, meta_of
 from vector2.data.port import codec, rules
 from vector2.data.port.known import every_model as _every_model
+from vector2.data.query_observer import active, observe_mongo
 from vector2.data.select import Both, Compare, Condition, In, Like, Not, Select
 from vector2.data.soft import hides_deleted
 from vector2.data.tx import ISOLATIONS
+from vector2.data.view import View
 
 # The only operators a filter may use. Logic operators go at the top or around them.
 _COMPARE = {"=": "$eq", "<>": "$ne", "<": "$lt", "<=": "$lte", ">": "$gt", ">=": "$gte"}
@@ -215,8 +217,6 @@ def sort_for(select: Select[Any]) -> list[tuple[str, int]]:
 
 class MongoPort(Db):
     """`Db`'s methods for MongoDB. Raw SQL and the cache are refused."""
-
-    _one_statement = False
 
     def __init__(self, client: Any, database: Any):
         # Db.__init__ builds the native PostgreSQL engine. This adapter has none.
@@ -416,6 +416,21 @@ class MongoPort(Db):
                 for name, column in meta.columns.items()
             }
         )
+
+    async def _load_projection(self, plan, key):
+        from vector2.data.port.load_mongo import pipeline, result
+
+        cursor = await self._collection(plan.root.meta).aggregate(pipeline(plan, key), session=self._session())
+        rows = await cursor.to_list(1)
+        return result(plan, rows[0] if rows else None)
+
+    async def _load_view(self, view: View, key: object) -> Any:
+        from vector2.data.port.load import answer
+        from vector2.data.port.load_mongo import pipeline, result
+
+        cursor = await self._collection(view.root).aggregate(pipeline(view, key), session=self._session())
+        rows = await cursor.to_list(1)
+        return answer(view, result(view, rows[0] if rows else None))
 
     async def get[M: Model](
         self, model: type[M], key: object, *, lock: bool = False, fresh: bool = False
@@ -877,6 +892,20 @@ async def open_mongo(
     }
     if settings.ca:
         options["tlsCAFile"] = str(folder / settings.ca)
+    if active():
+        from pymongo.monitoring import CommandListener
+
+        class Queries(CommandListener):
+            def started(self, event):
+                observe_mongo(event.command_name, event.command)
+
+            def succeeded(self, event):
+                pass
+
+            def failed(self, event):
+                pass
+
+        options["event_listeners"] = [Queries()]
     client = AsyncMongoClient(**options)
     port = MongoPort(client, client[settings.name])
     port.wait = settings.wait

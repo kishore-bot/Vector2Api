@@ -17,6 +17,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from vector2.core.route_limits import AdaptiveLimit, Rate
     from vector2.data.model import Model
 
 # The highest limit of one query.
@@ -42,6 +43,8 @@ class RouteMark:
     essential: bool = False
     replica: bool = False
     allow: str | None = None
+    rate: "Rate | None" = None
+    adaptive: "AdaptiveLimit | None" = None
 
 
 class Column:

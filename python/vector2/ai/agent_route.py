@@ -45,6 +45,7 @@ from vector2.ai.agent_store import (
 from vector2.ai.connect import Connections
 from vector2.ai.gateway import AI
 from vector2.ai.knowledge import _empty_body
+from vector2.ai.tool_rules import Only, checked_rules
 from vector2.core.errors import (
     Conflict,
     DeadlineExceeded,
@@ -124,6 +125,7 @@ class AgentRoute:
         name: str,
         tools: tuple[str, ...],
         approve: tuple[str, ...],
+        rules: tuple[Only, ...],
         instruction: str,
         allow: str,
         steps: int,
@@ -135,6 +137,7 @@ class AgentRoute:
         approval: int,
     ):
         self.name, self.tools, self.approve = name, tools, approve
+        self.rules = rules
         self.instruction, self.allow = instruction, allow
         self.steps, self.tool_calls, self.tokens, self.deadline = (
             steps,
@@ -192,26 +195,25 @@ class AgentRoute:
                 )
 
     async def schemas(self) -> tuple[dict, ...]:
-        remote = []
-        if self._connections is not None:
-            remote = [
-                item
-                for item in await self._connections.schemas()
-                if item["name"] in self.remote
-            ]
+        remote = await self._connections.schemas(names=self.remote) if self.remote else ()
         return (*self.local.schemas(), *remote)
 
     def fingerprint(self, schemas) -> str:
         """Changes when a tool is removed, its schema changes, or the agent's declaration changes."""
+        definition = [
+            self.name,
+            sorted(self.tools),
+            sorted(self.approve),
+            self.allow,
+            sha256(self.instruction.encode("utf-8")).hexdigest(),
+            list(schemas),
+        ]
+        if self.rules:
+            definition.append([rule._definition() for rule in self.rules])
+        if self.remote:
+            definition.append(self._connections._pins_for(self.remote))
         text = json.dumps(
-            [
-                self.name,
-                sorted(self.tools),
-                sorted(self.approve),
-                self.allow,
-                sha256(self.instruction.encode("utf-8")).hexdigest(),
-                list(schemas),
-            ],
+            definition,
             sort_keys=True,
             ensure_ascii=False,
             allow_nan=False,
@@ -284,6 +286,7 @@ def agent_route(
     instruct: str,
     allow: str,
     approve=(),
+    rules: tuple[Only, ...] | list[Only] = (),
     steps: int = 12,
     tool_calls: int = 8,
     tokens: int = 65536,
@@ -296,8 +299,8 @@ def agent_route(
     """Declare an agent route: `async def (self, task: str) -> AgentAnswer` with an empty body.
 
     `tools` names local operations (`orders.list`, a unit method) and remote tools (`weather.forecast`).
-    `approve` names tools that need a reviewer before each call. `instruct` is the model's task and is
-    never published. `fields` names non-secret argument fields to keep in the audit log. `run_ttl` bounds
+    `approve` names tools that need a reviewer before each call. `rules` sends calls that fail an `Only`
+    rule to the same review. `instruct` is the model's task and is never published. `fields` names non-secret argument fields to keep in the audit log. `run_ttl` bounds
     a paused run; `approval` bounds one approval (60 seconds to 24 hours). `deadline` bounds one segment
     of a run, including the approved call that resumes it (up to five minutes).
     """
@@ -313,6 +316,8 @@ def agent_route(
         raise StartupError(
             "Only declared tools can need approval. Check approve= against tools=."
         )
+    by_tool = checked_rules(rules, names)
+    constraints = tuple(by_tool[name] for name in sorted(by_tool))
     if "memory.remember" in names and "memory.remember" not in approved:
         raise StartupError(
             "memory.remember needs approve=, so a person checks each note before it is stored."
@@ -357,6 +362,7 @@ def agent_route(
             name=_agent_name(where),
             tools=names,
             approve=approved,
+            rules=constraints,
             instruction=instruct,
             allow=allow,
             steps=steps,
@@ -598,6 +604,7 @@ async def _segment(session: _Session) -> AgentAnswer:
         name=route.name,
         tools=route.tools,
         approve=route.approve,
+        rules=route.rules,
         steps=session.steps,
         tool_calls=session.tool_calls,
         tokens=session.tokens,

@@ -39,7 +39,7 @@ APP = '''
 from typing import Annotated, Literal
 
 from test_models import Everything
-from vector2 import App, Caller, MaxLen, Model, key, query, unit
+from vector2 import AdaptiveLimit, App, Caller, MaxLen, Model, Rate, key, query, unit
 
 
 class Ticket(Model):
@@ -437,6 +437,30 @@ async def test_http1_and_http2_answer_as_http3(server_binary, database, tls, mon
                 assert await answer(tls, port, path, token, version) == (protocol, *http3[1:]), (version, path)
         statuses = {(await answer(tls, port, path, token, "--http2"))[1] for path, token in cases}
         assert statuses == {200, 400, 401, 403, 404}
+
+
+async def test_route_limits_on_a_native_page_match_the_hosted_server(server_binary, database, tls, monkeypatch, tmp_path):
+    app_py = project(tmp_path, database, settings="[server]\nhttp_tcp = true\n", extra="""
+    limited = mine(rate=Rate(1), adaptive=AdaptiveLimit(1, 4, 50)).newest().page(2)
+""")
+    app_py.write_text(app_py.read_text().replace('Caller("blue")', 'Caller("blue", "same-user")'))
+    await fill(database, app_py)
+    manifest = build(app_py, monkeypatch)
+    raw = manifest.read_bytes()
+    data = json.loads(raw.split(b"\n", 1)[1])
+    route = next(route for route in data["routes"] if route["name"] == "Tickets.limited")
+    assert route["rate"] == [1, 60] and route["adaptive"] == [1, 4, 50]
+    assert b"same-user" not in raw
+
+    app = load_app(str(app_py))
+    path = "/tickets/limited"
+    async with native(server_binary, manifest, tls) as (_, port), app.serve(**tls.files) as hosted:
+        for address in (port, hosted.port):
+            assert (await answer(tls, address, path, "blue", "--http1.1"))[1] == 200
+            _, status, headers, body = await answer(tls, address, path, "blue-2", "--http2")
+            assert status == 429 and json.loads(body)["error"]["code"] == "E_RATE_LIMIT"
+            assert 1 <= int(headers["retry-after"]) <= 60
+            assert (await fetch(tls, address, path, "green"))[0] == 200
 
 
 def test_other_protocols_still_need_python(database, monkeypatch, tmp_path) -> None:
@@ -873,3 +897,16 @@ def test_the_manifest_goes_to_the_private_folder(monkeypatch, tmp_path) -> None:
     assert manifest.is_file() and (home / ".gitignore").read_text() == "*\n"
     if os.name != "nt":  # Windows has no POSIX modes
         assert (home.stat().st_mode & 0o777, manifest.parent.stat().st_mode & 0o777) == (0o700, 0o700)
+
+
+async def test_manifest_problem_details_on_quic_and_tcp(server_binary, database, tls, monkeypatch, tmp_path) -> None:
+    app_py = project(tmp_path, database, settings='\n[server]\nhttp_tcp = true\nerrors = "problem"\n')
+    await fill(database, app_py)
+    manifest = build(app_py, monkeypatch)
+    assert json.loads(manifest.read_bytes().split(b"\n", 1)[1])["server"]["problem_details"]
+    async with native(server_binary, manifest, tls) as (_, port):
+        for version in ("--http3-only", "--http1.1"):
+            _, status, headers, body = await answer(tls, port, "/absent", version=version)
+            assert status == 404 and headers["content-type"] == "application/problem+json"
+            problem = json.loads(body)
+            assert (problem["status"], problem["code"], problem["type"]) == (404, "E_NOT_FOUND", "about:blank")

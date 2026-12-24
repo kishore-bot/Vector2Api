@@ -150,7 +150,8 @@ def build_manifest(app: Any, target: str) -> dict:
         "app": str(target),
         "flavor": config.flavor,
         "server": {"host": server.host, "port": server.port, "cert": server.cert, "key": server.key,
-                   "http_tcp": server.http_tcp},
+                   "http_tcp": server.http_tcp,
+                   **({"problem_details": True} if server.errors == "problem" else {})},
         "limits": {name: getattr(app._limits, name) for name in _LIMITS},
         "auth": _auth(app),
         "database": database,
@@ -166,10 +167,12 @@ def _auth(app: Any) -> dict | None:
         return {"kind": "oidc", **{name: getattr(settings, name) for name in _OIDC}}
     if not app._tokens:
         return None
+    rate_subjects = any(op.rate is not None for op in app._operations if op.native)
     # Only a digest: the file must not hand out a token.
     return {"kind": "tokens", "tokens": [
         {"sha256": hashlib.sha256(token.encode("utf-8")).hexdigest(), "tenant": caller.tenant,
-         "permissions": list(caller.permissions)}
+         "permissions": list(caller.permissions),
+         **({"rate_subject": caller._rate_subject} if rate_subjects and caller.user_id else {})}
         for token, caller in app._tokens.items()
     ]}
 
@@ -208,6 +211,10 @@ def _route(operation: Any) -> dict:
         "gate": list(operation.gate) if operation.gate is not None else None,
         "page": None, "row": None, "fixed": None, "reason": None,
     }
+    if operation.rate_spec is not None:
+        route["rate"] = operation.rate_spec
+    if operation.adaptive_spec is not None:
+        route["adaptive"] = operation.adaptive_spec
     if (fixed := operation.fixed) is not None:
         headers, body = fixed
         route["fixed"] = {"headers": [list(header) for header in headers], "body": body.decode("utf-8")}

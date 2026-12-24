@@ -78,6 +78,8 @@ ready  https://localhost:8443 in 0.15 s
 
 `vector dev` makes a development certificate in `.vector/cert.pem`. It serves the app on port 8443 and reloads after each change. Leave it running.
 
+Use `vector dev --sql` to print the handler, database, and a redacted query template for each statement. The template shows structure with identifiers and values masked. Handwritten SQL shows its query verb.
+
 ## 4. Make the first call
 
 In a second terminal, in `myapp`:

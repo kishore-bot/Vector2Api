@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::future::Future;
+use std::net::IpAddr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::{Pin, pin};
 use std::sync::atomic::Ordering::Relaxed;
@@ -19,6 +20,7 @@ use hyper::body::{Body, Frame, Incoming, SizeHint};
 use tokio::time::{Instant, Sleep, sleep_until, timeout_at};
 use v2_core::limits::Permit;
 use v2_core::pulse::{Outcome, Pulse, Request as PulseRequest, Span, SpanKind};
+use v2_core::route_limits::AdaptivePermit;
 use v2_core::{BodyRule, Error, Head, Parts, Reply, Response as AppResponse, Service};
 
 use crate::graph_http::{self, GraphqlFailure, GraphqlPlan, GraphqlResult};
@@ -93,17 +95,21 @@ impl TcpRequests {
             .store(bytes.unwrap_or(0), Relaxed);
     }
 
-    pub(crate) async fn respond(&self, req: Request<Incoming>) -> Response<TcpBody> {
+    pub(crate) fn format_error(&self, response: AppResponse) -> AppResponse {
+        self.service.format_error(response)
+    }
+
+    pub(crate) async fn respond(&self, req: Request<Incoming>, peer: IpAddr) -> Response<TcpBody> {
         if let Some(plan) = &self.graphql
             && req.uri().path() == "/graphql"
         {
-            return self.respond_graphql(req, plan).await;
+            return self.respond_graphql(req, plan, peer).await;
         }
         if req.version() == Version::HTTP_2
             && let Some(plan) = &self.grpc
             && grpc::is_grpc(req.headers())
         {
-            return self.respond_grpc(req, plan).await;
+            return self.respond_grpc(req, plan, peer).await;
         }
         let deadline = Instant::now() + self.limits.request_deadline;
         let (head, mut incoming) = req.into_parts();
@@ -122,12 +128,17 @@ impl TcpRequests {
                 &[],
             )
         } else if let Ok(declared) = content_length(head.version, &head.headers) {
-            self.dispatch(&head, &mut incoming, declared, deadline, &mut finish)
+            self.dispatch(&head, &mut incoming, declared, deadline, &mut finish, peer)
                 .await
         } else {
             Error::BadRequest.into()
         };
         let close = head.version != Version::HTTP_2 && !incoming.is_end_stream();
+        let response = if response.status.is_client_error() || response.status.is_server_error() {
+            self.service.format_error(response)
+        } else {
+            response
+        };
         self.response(response, finish, head.method == Method::HEAD, close)
     }
 
@@ -135,6 +146,7 @@ impl TcpRequests {
         &self,
         request: Request<Incoming>,
         plan: &GraphqlPlan,
+        peer: IpAddr,
     ) -> Response<TcpBody> {
         let deadline = Instant::now() + self.limits.request_deadline;
         let max = self.limits.max_body_bytes;
@@ -207,7 +219,7 @@ impl TcpRequests {
                     finish.shed = true;
                     Error::Busy.into()
                 } else {
-                    match self.admit(&target, &mut finish) {
+                    match self.admit(&target, &mut finish, peer) {
                         Ok(call) => self.execute(call, input.body, deadline, &mut finish).await,
                         Err(refusal) => refusal,
                     }
@@ -258,7 +270,12 @@ impl TcpRequests {
         )
     }
 
-    async fn respond_grpc(&self, request: Request<Incoming>, plan: &GrpcPlan) -> Response<TcpBody> {
+    async fn respond_grpc(
+        &self,
+        request: Request<Incoming>,
+        plan: &GrpcPlan,
+        peer: IpAddr,
+    ) -> Response<TcpBody> {
         let entered_at = Instant::now();
         let mut finish = Finish::new(
             self.counters.clone(),
@@ -303,7 +320,7 @@ impl TcpRequests {
                 return Err(GrpcStatus::ResourceExhausted);
             }
             let call = self
-                .admit(&head, &mut finish)
+                .admit(&head, &mut finish, peer)
                 .map_err(|error| GrpcStatus::from_http(error.status))?;
             if call.body == BodyRule::Forbidden && !input.body.is_empty() {
                 return Err(GrpcStatus::InvalidArgument);
@@ -360,8 +377,9 @@ impl TcpRequests {
         declared: Option<u64>,
         deadline: Instant,
         finish: &mut Finish,
+        peer: IpAddr,
     ) -> AppResponse {
-        let call = match self.admit(head, finish) {
+        let call = match self.admit(head, finish, peer) {
             Ok(call) => call,
             Err(refusal) => return refusal,
         };
@@ -395,12 +413,14 @@ impl TcpRequests {
         &self,
         head: &http::request::Parts,
         finish: &mut Finish,
+        peer: IpAddr,
     ) -> Result<v2_core::Call, AppResponse> {
         let view = Head {
             method: &head.method,
             path: head.uri.path(),
             query: head.uri.query().unwrap_or(""),
             headers: &head.headers,
+            peer: Some(peer),
         };
         let trace = finish.record.as_ref().map(|record| record.trace().clone());
         let admitted = catch_unwind(AssertUnwindSafe(|| match &trace {
@@ -419,6 +439,7 @@ impl TcpRequests {
             Ok(Ok(call)) => call,
         };
         finish.permits = std::mem::take(&mut call.permits);
+        finish.adaptive_permit = call.adaptive_permit.take();
         let max = self.limits.max_inflight;
         let memory = self.counters.memory_bytes.load(Relaxed);
         if !call.essential
@@ -556,6 +577,7 @@ struct Finish {
     endpoint: Option<Span>,
     writing: Option<Span>,
     permits: [Option<Permit>; 2],
+    adaptive_permit: Option<AdaptivePermit>,
     session: Option<Seat>,
     authenticated: Option<Seat>,
 }
@@ -573,6 +595,7 @@ impl Finish {
             endpoint: None,
             writing: None,
             permits: [None, None],
+            adaptive_permit: None,
             session: None,
             authenticated: None,
         }

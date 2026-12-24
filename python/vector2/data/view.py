@@ -14,7 +14,7 @@
 
 The class says what to load. On PostgreSQL it is one SELECT: each list is an
 `ARRAY(SELECT ROW(...) ...)`, which Rust reads from its binary form (`record.rs`
-in v2-db). The other databases read each part with a query of its own.
+in v2-db). Each adapter makes one statement from the same view.
 
 The tenant and the soft delete stand in every part: in the row, the children,
 the links and what the links point at. A list longer than its limit (1,000, or
@@ -206,9 +206,13 @@ class View:
     def _statements(self) -> dict[tuple[bool, bool], tuple[str, tuple[str, ...]]]:
         return {}
 
+    def caller_tenant(self) -> str | None:
+        """Validate the model mappings and require a caller for any tenant model."""
+        return None if self.tenant_meta is None else scope(self.tenant_meta)
+
     def query(self, key: object) -> tuple[str, list[Any]]:
         """The statement and its values, for the caller of this request."""
-        tenant = None if self.tenant_meta is None else scope(self.tenant_meta)
+        tenant = self.caller_tenant()
         sql, params = self.statement(scoped=tenant is not None, hidden=hides_deleted())
         return sql, [key if param == KEY else tenant for param in params]
 
@@ -229,9 +233,7 @@ def has_relations(cls: type) -> bool:
 
 
 async def load_in_parts(db: "Db", view: View, key: object) -> Any:
-    """The same answer with a query for each part, for the databases that have
-    no `record[]`. Changes between the queries can be seen, unless a
-    transaction holds them off."""
+    """Read each part separately, as a reference for checking a compiled view."""
     row = await db.get(view.root.cls, key)
     key = getattr(row, view.root.key.name)
     values = {}

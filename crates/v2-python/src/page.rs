@@ -15,7 +15,7 @@ use v2_core::error::invalid;
 use v2_core::pulse::{EventKind, SpanKind};
 use v2_core::{Call, Error as Refusal, Reply, Response};
 use v2_db::row::{Changed, Failed, Kind, Parts, Reference, Row, Source, Statement};
-use v2_db::{Error, Explain, Fixed, Page, Pool};
+use v2_db::{Error, Explain, Fixed, Page, Pool, QueryObserver};
 
 use crate::database::{Database, param};
 use crate::inbox::{Inbox, Message};
@@ -170,6 +170,7 @@ pub(crate) fn row_operation(
     tenants: Arc<[Box<str>]>,
     inbox: Arc<Inbox>,
     handler: usize,
+    observe: Option<QueryObserver>,
 ) -> PyResult<impl Fn(Call, Bytes) -> Reply + Send + Sync + 'static> {
     let row = spec.build()?;
     let Some(database) = database else {
@@ -183,7 +184,7 @@ pub(crate) fn row_operation(
         Arc::new(move |error| inbox.push(Message::Failed(handler, error.to_string())));
     Ok(v2_db::row::operation(
         row,
-        database.pool.clone(),
+        database.pool.clone().observing(observe),
         database.runtime.clone(),
         tenants,
         failed,
@@ -217,13 +218,15 @@ pub(crate) fn operation(
     tenants: Arc<[Box<str>]>,
     inbox: Arc<Inbox>,
     handler: usize,
+    observe: Option<QueryObserver>,
 ) -> PyResult<impl Fn(Call, Bytes) -> Reply + Send + Sync + 'static> {
     let replica = spec.replica;
     let page = Arc::new(spec.build()?);
     let Some(database) = database else {
         return Err(PyValueError::new_err("a page needs the database"));
     };
-    let (pool, runtime): (Pool, Handle) = (database.pool.clone(), database.runtime.clone());
+    let pool: Pool = database.pool.clone().observing(observe.clone());
+    let runtime: Handle = database.runtime.clone();
     let replicas = replica.then(|| database.replicas.clone());
     Ok(move |call: Call, _body: Bytes| {
         let tenant = v2_db::row::tenant_of(&call, &tenants);
@@ -232,7 +235,10 @@ pub(crate) fn operation(
             Err(problem) => return Reply::Now(invalid(&[problem])),
         };
         let (page, pool, inbox) = (page.clone(), pool.clone(), inbox.clone());
-        let selected = replicas.as_ref().and_then(|healthy| healthy.pick());
+        let selected = replicas
+            .as_ref()
+            .and_then(|healthy| healthy.pick())
+            .map(|(reader, worker)| (reader.observing(observe.clone()), worker));
         let trace = call.trace.map(|trace| Trace::new(trace, call.endpoint));
         let task = runtime.spawn(async move {
             let _span = trace.as_ref().map(|trace| trace.step(SpanKind::Database));

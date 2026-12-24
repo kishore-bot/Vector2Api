@@ -12,6 +12,7 @@ from vector2.core.answers import check_answer
 from vector2.core.contract import _event_context
 from vector2.core.errors import StartupError
 from vector2.core.reply import Reply, Request, as_reply
+from vector2.core.route_limits import AdaptiveLimit, Rate
 from vector2.core.graph import CALLER, Graph, Node
 from vector2.data import batch
 from vector2.data.db import Db
@@ -93,6 +94,16 @@ class Operation:
     # Headers and body of a route that always answers the same, such as `/openapi.json`.
     # The engine answers it without Python, so `call` is None.
     fixed: tuple[tuple[tuple[str, str], ...], bytes] | None = None
+    rate: Rate | None = None
+    adaptive: AdaptiveLimit | None = None
+
+    @property
+    def rate_spec(self) -> tuple[int, int] | None:
+        return self.rate._spec() if self.rate is not None else None
+
+    @property
+    def adaptive_spec(self) -> tuple[int, int, int] | None:
+        return self.adaptive._spec() if self.adaptive is not None else None
 
     @property
     def native(self) -> bool:
@@ -172,6 +183,8 @@ def _page(graph: Graph, cls: type, name: str, select: Select[Any]) -> Operation:
         sources=[],
         needs={},
         page=plan,
+        rate=mark.rate,
+        adaptive=mark.adaptive,
     )
 
 
@@ -216,6 +229,8 @@ def _row(graph: Graph, cls: type, name: str, select: Select[Any]) -> Operation:
         sources=[],
         needs={},
         row=plan,
+        rate=mark.rate,
+        adaptive=mark.adaptive,
     )
 
 
@@ -368,6 +383,8 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
         mcp_read=mark.mcp_read,
         rules=mark.rules,
         mcp=mark.mcp,
+        rate=mark.rate,
+        adaptive=mark.adaptive,
         # A handler that returns a Reply sets its own status and headers.
         reply_type=Reply if found.get("return") is Reply else None,
     )
@@ -424,6 +441,7 @@ def _raw_operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> O
         raw=True,
         request=True,
         reply_type=Reply,
+        rate=mark.rate,
     )
 
 

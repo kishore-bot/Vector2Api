@@ -19,6 +19,7 @@ Read it after the [getting-started guide](../../docs/dev/getting-started.md).
 | A native list (no Python per request) | `recent` in `features/orders/unit.py`: `GET /orders/recent` |
 | Declared get, create, update and delete | `one`, `draft`, `move`, `drop` in the same file |
 | A Python command | `place`: `POST /orders/place` |
+| A handwritten partial update | `edit` changes only the supplied draft fields |
 | A call to another unit | `place` calls `Stock.reserve`, a `@contract` in `features/stock/unit.py` |
 | Permissions | `allow="shop.read"` and `allow="shop.write"`. Tokens are in `app.py` |
 | Migrations | `migrations/0001_models.json`, made by `vector db generate` |
@@ -31,6 +32,7 @@ POST    /orders/place   place   body
 POST    /orders         draft   body  native
 DELETE  /orders/{id}    drop    path: id  native
 PATCH   /orders/{id}    move    path: id  body  native
+PATCH   /orders/{id}/draft edit path: id  body
 GET     /orders/{id}    one     path: id  native
 GET     /orders/recent  recent  query: limit?, cursor?  native
 ```

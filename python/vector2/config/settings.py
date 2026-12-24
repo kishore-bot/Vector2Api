@@ -92,6 +92,7 @@ class ServerSettings:
     websocket_origins: Annotated[list[str], MaxLen(32)] | None = None
     webtransport_port: Annotated[int, Range(0, 65535)] | None = None
     http_tcp: bool = False
+    errors: Literal["vector", "problem"] = "vector"
     grpc: bool = False
     graphql: bool = False
     graphql_introspection: bool = False

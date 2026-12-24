@@ -7,6 +7,8 @@ Commands marked *(planned)* do not exist yet and may change when the phase is de
 
 **Next action:** release 0.3.0: P80 to P84 are merged on `dev`. After it: Windows part 2 (`vector2-server` for Windows, several workers, signing) and the speed comparison of the todo test. See [Publishing](../dev/publishing.md).
 
+P86 is verified locally on `new-feat2` for review.
+
 ## Stage 0: Reset
 
 | ID | Status | Build | Proof |
@@ -170,3 +172,4 @@ while the P47 gate runs; builds and tests run after it, one branch at a time.
 | P82 | DONE | Windows, part 1 | `vector dev`, `run`, `test`, `call`, `check` and `doctor` run on real Windows; the rest says that it needs Linux. [Record](records/P82.md) |
 | P83 | DONE | Framework gaps, input | `+` in a query is a space. A body field may be a union of plain types, refused at startup when JSON cannot tell its members apart. The idempotency digest uses canonical JSON, old keys still match. `MaxLen` counts characters; a text without `MaxLen` holds 4,096. Points 4, 7, 8 and 9 are in another branch. [Record](records/P83.md) |
 | P85 | DONE | Fixes after the first comparison with Go and FastAPI | The first answer on a new HTTPS connection takes 0.2 ms, not 42. `workers` above 1 also serves HTTP/1.1 and HTTP/2. [Record](records/P85.md) |
+| P86 | DONE | Developer APIs and runtime controls | All eight [Next ideas](NEXT-IDEAS.md) steps verified. Five databases, 142 Test 4 checks, 258 Rust tests and the Python suite including the Podman image rerun. [Record](records/P86.md) |

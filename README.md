@@ -65,7 +65,7 @@ sequenceDiagram
 
 ## 🚀 Quick start
 
-New here? Follow the [60-second getting-started guide](docs/dev/getting-started.md). It installs the release wheel, makes an app, runs it and makes the first call. The [shop example](examples/shop/README.md) shows tenants, a database and tests.
+New here? Follow the [60-second getting-started guide](docs/dev/getting-started.md). Coming from FastAPI, use the [migration guide](docs/dev/from-fastapi.md). The [shop example](examples/shop/README.md) uses the same typed `Model` for persisted rows and API responses.
 
 To build from this repository instead, on Linux or WSL:
 

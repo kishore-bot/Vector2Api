@@ -8,19 +8,22 @@ Budgets (per run, through `vector2.ai.run.run`): model turns (`steps`), tool cal
 model tokens (`tokens`, reported by the planner) and wall-clock time (`deadline`). Tool results
 go back to the planner as quoted JSON text, labelled as data. A result cannot widen the tool list.
 
-Human approval: operations in `approve` need `review(tool, arguments)` to return True first.
+Human approval: operations in `approve` and calls outside their `Only` argument rules need
+`review(tool, arguments)` to return True first.
 With no reviewer wired, the run stops with `ApprovalRequired` so a job can resume it later.
 """
 
 import json
 import re
 from collections.abc import Awaitable, Callable, Sequence
+from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import uuid4
 
 from vector2.ai import run as budget
 from vector2.ai.gateway import AI, Llm, Message, ToolDef
+from vector2.ai.tool_rules import Only, checked_rules
 from vector2.core.errors import Forbidden, Invalid, Overloaded
 from vector2.runtime.scope import seconds
 
@@ -94,7 +97,8 @@ class Agent:
     """A declared agent: a planner function plus its tool list and budgets."""
 
     def __init__(self, planner: Planner, *, name: str, tools: Sequence[str], approve: Sequence[str] = (),
-                 steps: int = 12, tool_calls: int = 8, tokens: int = 65536, deadline: str | float = "60s"):
+                 rules: Sequence[Only] = (), steps: int = 12, tool_calls: int = 8,
+                 tokens: int = 65536, deadline: str | float = "60s"):
         if not callable(planner) or not _AGENT.fullmatch(name):
             raise ValueError("Declare an agent with a callable planner and a lowercase name.")
         tools = tuple(tools)
@@ -114,6 +118,7 @@ class Agent:
             raise ValueError("Set the agent deadline up to five minutes.")
         self.planner, self.name = planner, name
         self.tools, self.approve = frozenset(tools), frozenset(approve)
+        self._rules = checked_rules(rules, self.tools)
         self.steps, self.tool_calls, self.tokens, self.deadline = steps, tool_calls, tokens, duration
 
     async def run(self, *, invoke: Invoke, review: Review | None = None,
@@ -144,22 +149,24 @@ class Agent:
                 arguments = _arguments(step.arguments)
                 if len(calls) >= self.tool_calls:
                     raise Overloaded("The agent reached its tool call limit.")
-                if step.tool in self.approve:
+                rule = self._rules.get(step.tool)
+                if step.tool in self.approve or (rule is not None and not rule._matches(arguments)):
                     if review is None:
                         raise ApprovalRequired(step.tool, arguments)
-                    if not await review(step.tool, arguments):
+                    if await review(step.tool, deepcopy(arguments)) is not True:
                         raise Forbidden("The reviewer rejected this tool call.")
                 calls.append((step.tool, arguments))
                 observations.append(_observation(step.tool, await invoke(step.tool, arguments)))
             raise Overloaded("The agent reached its step limit.")
 
 
-def agent(*, tools: Sequence[str], approve: Sequence[str] = (), name: str | None = None, steps: int = 12,
-          tool_calls: int = 8, tokens: int = 65536, deadline: str | float = "60s"):
+def agent(*, tools: Sequence[str], approve: Sequence[str] = (), rules: Sequence[Only] = (),
+          name: str | None = None, steps: int = 12, tool_calls: int = 8, tokens: int = 65536,
+          deadline: str | float = "60s"):
     """Declare an agent over a planner function. The planner receives observations and returns a Step."""
     def declare(planner: Planner) -> Agent:
-        return Agent(planner, name=name or planner.__name__, tools=tools, approve=approve, steps=steps,
-                     tool_calls=tool_calls, tokens=tokens, deadline=deadline)
+        return Agent(planner, name=name or planner.__name__, tools=tools, approve=approve, rules=rules,
+                     steps=steps, tool_calls=tool_calls, tokens=tokens, deadline=deadline)
     return declare
 
 

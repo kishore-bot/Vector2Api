@@ -1,9 +1,9 @@
 """The order routes. Each route sees only the caller's tenant."""
 
-from vector2 import Db, command, query, unit
+from vector2 import Conflict, Db, command, query, unit
 
 from features.orders.models import Order
-from features.orders.schemas import NewOrder
+from features.orders.schemas import EditDraft, NewOrder
 from features.stock.unit import Stock
 
 
@@ -23,3 +23,12 @@ class Orders:
     async def place(self, new: NewOrder) -> Order:
         await self.stock.reserve(new.product, new.quantity)
         return await self.db.add(Order.of(new, state="placed"))
+
+    @command(method="PATCH", path="/{id}/draft", allow="shop.write")
+    async def edit(self, id: int, patch: EditDraft) -> Order:
+        row = await self.db.get(Order, id, lock=True)
+        if row.state != "draft":
+            raise Conflict("Only draft orders can be edited.")
+        fields = {name: value for name, value in (("product", patch.product), ("quantity", patch.quantity))
+                  if value is not None}
+        return await self.db.update(row, **fields) if fields else row

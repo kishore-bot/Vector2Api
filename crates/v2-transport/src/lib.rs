@@ -13,6 +13,8 @@ mod http3;
 mod operation_uri;
 mod quic;
 mod session;
+#[cfg(target_os = "linux")]
+pub mod shared_rates;
 mod tcp;
 mod tcp_request;
 mod tls;

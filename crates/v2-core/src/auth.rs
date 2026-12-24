@@ -21,6 +21,11 @@ pub trait Authenticator: Send + Sync + 'static {
     fn permits(&self, _caller: Caller, _permission: &str) -> bool {
         false
     }
+
+    /// Stable quota account for a verified caller, when several tokens can represent one person.
+    fn rate_subject(&self, _caller: Caller) -> Option<(&str, &str)> {
+        None
+    }
 }
 
 /// The verified tenant, subject and permissions of one request.

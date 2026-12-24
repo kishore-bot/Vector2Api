@@ -28,6 +28,7 @@ from vector2 import (
     Conflict,
     Count,
     Db,
+    DatabaseError,
     Deleted,
     Invalid,
     MaxLen,
@@ -194,6 +195,10 @@ class ShelfFull:
     readers: Annotated[list[OneReader], Through(OneLoan.shelf_id, OneLoan.reader_id, by=OneReader.name)]
     loans: Annotated[int, Count(OneLoan.shelf_id)]
 
+
+@dataclass
+class ShortShelf:
+    books: Annotated[list[int], Children(OneBook.shelf_id, only=OneBook.id), MaxLen(1)]
 
 MODELS = (
     OneShelf,
@@ -986,7 +991,10 @@ async def test_set_many_moves_rows_in_one_update(target: Target) -> None:
 
 
 async def test_load_gives_a_row_with_its_children(target: Target) -> None:
-    async with target.open() as db:
+    from vector2.data.query_observer import Observer, observing
+
+    observer = Observer()
+    async with observing(observer), target.open() as db:
         await ready(target, db)
         # MongoDB keeps milliseconds, so the time has no more.
         at = datetime(2026, 12, 24, 10, 0, 0, 120000, tzinfo=UTC)
@@ -1006,7 +1014,9 @@ async def test_load_gives_a_row_with_its_children(target: Target) -> None:
                 await db.add(OneLoan(shelf_id=shelf.id, reader_id=reader.id))
             await db.delete(readers[2])
 
-            full = await db.load(ShelfFull, shelf.id)
+            with observer.queries(at_most=1) as statements:
+                full = await db.load(ShelfFull, shelf.id)
+            assert statements.count == 1
             assert (type(full), full.id, full.name, full.opened) == (ShelfFull, shelf.id, "a", date(2026, 1, 2))
             assert full.books == [
                 BookView(b.id, b.title, b.price, b.ident, b.at, b.day, b.level, b.payload)
@@ -1015,7 +1025,23 @@ async def test_load_gives_a_row_with_its_children(target: Target) -> None:
             assert full.prices == [decimal.Decimal(text) for text in ("12.5", "13.5", "14.5")]
             assert full.readers == [readers[1], readers[0]]
             assert full.loans == 4
+            with observer.queries(at_most=1) as statements:
+                with pytest.raises(DatabaseError, match="column books: has more than 1 rows"):
+                    await db.load(ShortShelf, shelf.id)
+            assert statements.count == 1
             assert await db.load(ShelfFull, empty.id) == ShelfFull(empty.id, "empty", None, [], [], [], 0)
+
+            class Rollback(Exception):
+                pass
+
+            with pytest.raises(Rollback):
+                async with db.transaction():
+                    await db.add(OneLoan(shelf_id=shelf.id, reader_id=readers[0].id))
+                    with observer.queries(at_most=1) as statements:
+                        assert (await db.load(ShelfFull, shelf.id)).loans == 5
+                    assert statements.count == 1
+                    raise Rollback
+            assert await db.load(ShelfFull, shelf.id) == full
             with pytest.raises(NotFound, match="no such OneShelf"):
                 await db.load(ShelfFull, 10**9)
         with tenant_of(tenant_name()), pytest.raises(NotFound):

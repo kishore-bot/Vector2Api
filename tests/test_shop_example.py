@@ -78,7 +78,12 @@ async def test_the_shop(shop, database, tls) -> None:
         # A draft is made without stock, is not in the list, and can be changed.
         status, draft = await call("POST", "/orders", {"product": "tea", "quantity": 3})
         assert (status, draft["state"]) == (200, "draft")
+        status, edited = await call("PATCH", f"/orders/{draft['id']}/draft", {"quantity": 4})
+        assert (status, edited["product"], edited["quantity"]) == (200, "tea", 4)
+        assert (await call("PATCH", f"/orders/{draft['id']}/draft", {"quantity": 0}))[0] == 400
+        assert (await call("PATCH", f"/orders/{draft['id']}/draft", {}, token="ben-token"))[0] == 404
         assert (await call("PATCH", f"/orders/{draft['id']}", {"state": "paid"}))[1]["state"] == "paid"
+        assert (await call("PATCH", f"/orders/{draft['id']}/draft", {"quantity": 5}))[0] == 409
         # Only drafts can be deleted: a placed order stays.
         assert (await call("DELETE", path))[0] == 404
         assert (await call("GET", path))[0] == 200

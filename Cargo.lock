@@ -2558,6 +2558,7 @@ dependencies = [
  "quinn-proto",
  "rcgen",
  "ring",
+ "rustix 1.1.6",
  "rustls",
  "serde_json",
  "socket2",

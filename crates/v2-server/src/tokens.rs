@@ -10,6 +10,7 @@ pub struct DigestTokens {
     /// SHA-256 of each token, and its caller.
     known: Vec<([u8; 32], Caller)>,
     permissions: Vec<Vec<String>>,
+    rate_subjects: Vec<Option<(String, String)>>,
 }
 
 impl DigestTokens {
@@ -21,6 +22,7 @@ impl DigestTokens {
         let mut tenants: Vec<Box<str>> = Vec::new();
         let mut known = Vec::with_capacity(tokens.len());
         let mut permissions = Vec::with_capacity(tokens.len());
+        let mut rate_subjects = Vec::with_capacity(tokens.len());
         for (token, id) in tokens.iter().zip(0u32..) {
             let digest = hex32(&token.sha256).ok_or("a token digest is 64 hex digits")?;
             let tenant = match tenants.iter().position(|name| **name == *token.tenant) {
@@ -38,8 +40,21 @@ impl DigestTokens {
             let tenant = u32::try_from(tenant).map_err(|_| "too many tenants")?;
             known.push((digest, Caller { id, tenant }));
             permissions.push(token.permissions.clone());
+            rate_subjects.push(
+                token
+                    .rate_subject
+                    .as_ref()
+                    .map(|subject| (token.tenant.clone(), subject.clone())),
+            );
         }
-        Ok((Self { known, permissions }, tenants))
+        Ok((
+            Self {
+                known,
+                permissions,
+                rate_subjects,
+            },
+            tenants,
+        ))
     }
 }
 
@@ -66,6 +81,13 @@ impl Authenticator for DigestTokens {
             .get(caller.id as usize)
             .is_some_and(|names| names.iter().any(|name| name == permission))
     }
+
+    fn rate_subject(&self, caller: Caller) -> Option<(&str, &str)> {
+        self.rate_subjects
+            .get(caller.id as usize)?
+            .as_ref()
+            .map(|(tenant, account)| (tenant.as_str(), account.as_str()))
+    }
 }
 
 fn hex32(text: &str) -> Option<[u8; 32]> {
@@ -89,6 +111,7 @@ mod tests {
             sha256: sha256_hex(token.as_bytes()),
             tenant: tenant.into(),
             permissions: permissions.iter().map(|p| (*p).to_owned()).collect(),
+            rate_subject: None,
         }
     }
 

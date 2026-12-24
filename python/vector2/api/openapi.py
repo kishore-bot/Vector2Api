@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 
 _JSON = "application/json"
 _ERROR = {"$ref": "#/components/schemas/VectorError"}
+_PROBLEM = "application/problem+json"
 _BEARER = "bearerAuth"
 _PATH_PART = re.compile(r"\{([^}]+)\}")
 _COMMON_ERRORS = {
@@ -60,18 +61,33 @@ _ERROR_SCHEMA = {
         },
     },
 }
+_PROBLEM_SCHEMA = {
+    "type": "object",
+    "required": ["type", "title", "status", "detail", "code"],
+    "properties": {
+        "type": {"type": "string", "format": "uri-reference"},
+        "title": {"type": "string"},
+        "status": {"type": "integer"},
+        "detail": {"type": "string"},
+        "code": {"type": "string"},
+        "fields": copy.deepcopy(_ERROR_SCHEMA["properties"]["error"]["properties"]["fields"]),
+    },
+}
 
 
 def openapi(app: "App") -> dict[str, Any]:
     """Build an OpenAPI document locally without starting application services."""
     limits = app._limits
+    problem = app._config.server.errors == "problem"
+    mime = _PROBLEM if problem else _JSON
+    error = "#/components/schemas/ProblemDetails" if problem else _ERROR["$ref"]
     paths: dict[str, dict[str, Any]] = {}
     canonical: dict[str, str] = {}
     names = Counter(operation.name for operation in app._operations)
     for operation in sorted(app._operations, key=lambda item: (item.path, item.method, item.name)):
         path = canonical.setdefault(_PATH_PART.sub("{}", operation.path), operation.path)
         function = _handler(app, operation)
-        spec = _operation(operation, function, path)
+        spec = _operation(operation, function, path, mime, error)
         if names[operation.name] > 1:
             spec["operationId"] = f"{operation.name} {operation.method} {path}"
         paths.setdefault(path, {})[operation.method.lower()] = spec
@@ -82,7 +98,8 @@ def openapi(app: "App") -> dict[str, Any]:
         "paths": paths,
         "components": {
             "securitySchemes": {_BEARER: {"type": "http", "scheme": "bearer"}},
-            "schemas": {"VectorError": copy.deepcopy(_ERROR_SCHEMA)},
+            "schemas": ({"ProblemDetails": copy.deepcopy(_PROBLEM_SCHEMA)} if problem else
+                        {"VectorError": copy.deepcopy(_ERROR_SCHEMA)}),
         },
         "x-vector-limits": {
             "bodyBytes": limits.max_body_bytes,
@@ -112,7 +129,7 @@ def _finite(value):
     return value if value is not None and math.isfinite(value) else None
 
 
-def _operation(operation: Operation, function, path: str) -> dict:
+def _operation(operation: Operation, function, path: str, error_mime: str, error_schema: str) -> dict:
     path_names = _PATH_PART.findall(path)
     parameters = [
         {"name": name, "in": "path", "required": True, "schema": _input(parameter.shape)}
@@ -136,7 +153,9 @@ def _operation(operation: Operation, function, path: str) -> dict:
     response = _success(operation, function)
     errors = dict(_COMMON_ERRORS)
     if not operation.public:
-        errors.update({"401": "E_UNAUTHORIZED", "429": "E_RATE_LIMIT"})
+        errors["401"] = "E_UNAUTHORIZED"
+    if not operation.public or operation.rate is not None:
+        errors["429"] = "E_RATE_LIMIT"
     if operation.allow:
         errors["403"] = "E_FORBIDDEN"
     if operation.body is not None:
@@ -151,10 +170,10 @@ def _operation(operation: Operation, function, path: str) -> dict:
         "parameters": parameters,
         "responses": {
             "200": {"description": "Operation completed.", "content": response},
-            **{status: _error(code) for status, code in sorted(errors.items())},
+            **{status: _error(code, error_mime, error_schema) for status, code in sorted(errors.items())},
             "default": {
                 "description": "Error returned by the application.",
-                "content": {_JSON: {"schema": dict(_ERROR)}},
+                "content": {error_mime: {"schema": {"$ref": error_schema}}},
             },
         },
     }
@@ -166,13 +185,18 @@ def _operation(operation: Operation, function, path: str) -> dict:
         spec["x-vector-permission"] = operation.allow
     if operation.gate is not None:
         spec["x-vector-unit-in-flight"] = operation.gate[1]
+    if operation.rate is not None:
+        spec["responses"]["429"]["headers"] = {
+            "Retry-After": {"description": "Seconds left in the caller's rate window.",
+                            "schema": {"type": "integer", "minimum": 1}},
+        }
     return spec
 
 
-def _error(code: str) -> dict:
+def _error(code: str, mime: str, schema: str) -> dict:
     return {
         "description": code,
-        "content": {_JSON: {"schema": dict(_ERROR)}},
+        "content": {mime: {"schema": {"$ref": schema}}},
         "x-vector-error-codes": [code],
     }
 

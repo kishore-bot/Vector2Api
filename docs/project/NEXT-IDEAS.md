@@ -1,23 +1,27 @@
 # Next ideas: what developers need, and what research says
 
-Written on 24 December 2026. Nothing in part 4 is built, and no work on it has started. Votes, points and views were read on that day from the GitHub, Stack Overflow and Hacker News APIs. They count people who care, not people who agree with our answer.
+Written on 24 December 2026. Votes, points and views were read on that day from the GitHub, Stack Overflow and Hacker News APIs. They count people who care, not people who agree with our answer.
 
 "Source" means that the page or paper says it. "Our view" is our own judgement.
+
+Completed items have passed their focused checks on `new-feat2`. See the
+[P86 record](records/P86.md) for phase-wide validation and release status.
 
 ## 1. The next steps, in order
 
 | # | Step | Why | Size |
 | --- | --- | --- | --- |
-| 1 | Load a row with its children in one query | Our ORM sends about six queries where the Go and FastAPI todo servers send one (part 5) | M |
-| 2 | Show the SQL of a request, and a query limit in tests | The SQL log question for Spring has 748,000 views; hidden relation queries are the top async SQLAlchemy question | S |
-| 3 | A rate limit for each caller on a route | FastAPI has none, so people add `slowapi` (2,073 stars). We have one rate for each tenant (`tenant_rate`), for the whole app only | M |
-| 4 | A guide "From FastAPI", with one real project | "How to structure a FastAPI project": 90 votes, 118,000 views. The official template has 46,537 stars | S |
-| 5 | Rules for tool arguments, and a fixed hash of tool descriptions | "The S in MCP stands for Security": 730 points. Papers P1 to P3 | M |
-| 6 | Tests made from the OpenAPI document (`vector test --fuzz`) | P6 found 755 bugs in 14 of 16 services with this method | M |
-| 7 | Error answers in the RFC 9457 form, as a setting | Asked for in FastAPI (12 votes); a web standard | S |
-| 8 | A limit for each route that follows its latency | P4 and P5. Only useful for apps with much traffic | L |
+| 1 | **Completed.** Load a row with its children in one query | Our ORM sent about six queries where the Go and FastAPI todo servers send one (part 5) | M |
+| 2 | **Completed.** Show the statements of a request and set a query budget in tests | The SQL log question for Spring has 748,000 views; hidden relation queries are the top async SQLAlchemy question | S |
+| 3 | **Completed.** A rate limit for each caller on a route | FastAPI users add `slowapi` (2,073 stars). Vector previously provided app-wide per-tenant rate limits | M |
+| 4 | **Completed.** A guide "From FastAPI", with one real project | "How to structure a FastAPI project": 90 votes, 118,000 views. The official template has 46,537 stars | S |
+| 5 | **Completed.** Rules for tool arguments and approved description hashes | "The S in MCP stands for Security": 730 points. Papers P1 to P3 | M |
+| 6 | **Completed.** Tests made from the OpenAPI document (`vector test --fuzz`) | P6 found 755 bugs in 14 of 16 services with this method | M |
+| 7 | **Completed.** Opt-in error answers in the RFC 9457 form | Asked for in FastAPI (12 votes); a web standard | S |
+| 8 | **Completed.** A route concurrency limit that follows its latency | P4 and P5. Only useful for apps with much traffic | L |
 
-A small thing for every release: a speed check of new connections in CI. It would have found the bug in part 5.
+**Completed.** The Linux release smoke probe checks a fresh HTTPS connection and
+records readiness and peak memory.
 
 Our view on the order: 1 to 4 help every user in the first week. 5 fits what makes this project different. 8 waits until somebody has that problem.
 
@@ -71,25 +75,27 @@ The abstract of each paper was read, not the full text. All numbers are the auth
 
 - **P9. Semantic Caching for Low-Cost LLM Serving**, 2025, [arXiv 2508.07675](https://arxiv.org/abs/2508.07675). Reuses an answer for a similar question. Tested on made-up data only. Our view: not now. A wrong hit gives a wrong answer without an error.
 
-## 4. Sketches
+## 4. APIs
 
-These are proposals. None of this code works today.
+The P86 record links to the developer guides and verification for these workflows.
 
-**Step 1: a row and its children in one query**
+**Step 1: a row and its children in one query (built)**
 
 ```python
 @dataclass
 class TaskFull:
     id: int
     title: str
-    labels: list[Label] = through(TaskLabel, by=Label.name)
-    items: list[Item] = children(Item.task_id, by=Item.id)
-    comments: int = count(Comment.task_id)
+    labels: Annotated[list[Label], Through(TaskLabel.task_id, TaskLabel.label_id, by=Label.name)]
+    items: Annotated[list[Item], Children(Item.task_id, by=Item.id)]
+    comments: Annotated[int, Count(Comment.task_id)]
 
-full = await self.db.load(TaskFull, id)      # one SELECT with jsonb_agg on PostgreSQL
+full = await self.db.load(TaskFull, id)      # one database statement
 ```
 
-The class of the answer says what to load, so nobody writes SQL or loops. MySQL, SQLite and MongoDB can do the same in one statement; Neo4j already follows relations. Proof: one statement in the SQL log, the same answer as now on all five databases, and a new run of Test 4.
+The class of the answer declares the relations to load. PostgreSQL sends
+binary records that Rust reads. SQLite, MySQL, MongoDB and Neo4j also load
+the parent and relations in one statement. See [the guide](../dev/data.md).
 
 **Step 2: see and limit queries**
 
@@ -99,11 +105,13 @@ class TestOrders:
     api: TestApp
 
     async def test_list_stays_flat(self):
-        async with self.api.queries(at_most=3):      # fails and prints each SQL text with its count
-            await self.api.get("/orders?limit=50")
+        async with self.api.queries(at_most=3):
+            await self.api.request("GET", "/orders?limit=50")
 ```
 
-`vector dev --sql` prints the statements of each request, without values. Proof: a route with one query for each row must fail the test, and pass after it uses `Repo.linked`, on all five databases.
+`vector dev --sql` prints redacted statement shapes. If a test exceeds its
+budget, the assertion groups the sampled shapes by count. The same
+two-query budget passes with `Repo.linked` on all five databases.
 
 **Step 3: a rate for each caller**
 
@@ -112,22 +120,27 @@ class TestOrders:
 async def recent(self, caller: Caller) -> list[Order]: ...
 ```
 
-It answers 429 with `Retry-After`. The key is the caller, or the address on a public route. Decide first: counts in one process are cheap, but two workers then allow twice the rate. Proof: 200 calls at once give exactly 100 answers with 200, also with two workers.
+The limit answers 429 with `Retry-After`. It uses the caller or the socket
+peer address on a public route. Two Linux workers share the allowance and
+return exactly 100 successful responses in the 200-request test.
 
 **Step 5: rules for tools**
 
 ```python
-@agent_route(tools=[Mail.send, Files.read], rules=[
-    Only(Mail.send, to=r".+@example\.com"),      # another address waits for a person
+@agent_route(tools=["mail.send", "files.read"], rules=[
+    Only("mail.send", to=r".+@example\.com"),
 ])
 async def support(self, ask: Ask) -> Answer: ...
 ```
 
-The hash of each outside tool's description is stored when a person accepts it. A changed description stops the tool. Proof: the cases of P2 with and without the rules, and a set of normal tasks that must still work.
+Remote calls use the approved description hash. A change stops the tool
+until the new pin is reviewed. Argument exceptions use human approval.
 
 **Step 6: tests from the document**
 
-`vector test --fuzz --seed 7` sends made-up valid and invalid requests to a fresh database. It fails on a 500, on a status that the document does not name, and on a body that does not match. The seed repeats a run. First question: use Schemathesis (3,933 stars), or our own typed plan.
+`vector test --fuzz --seed 7` derives a bounded sequence of inputs from the
+app's OpenAPI document, using disposable PostgreSQL. It checks for server
+errors, undocumented statuses and responses outside their declared schema.
 
 **Step 7: RFC 9457**
 
@@ -139,7 +152,7 @@ The todo servers of Test 4 (Vector2API, Go, FastAPI) do the same work. The compa
 
 1. The first answer on every new HTTPS connection waited about 42 ms (Go: 0.07 ms). The server did not set `TCP_NODELAY`. It is fixed for 0.3.1. HTTP/3 never had it.
 2. With HTTP/1.1 or HTTP/2 switched on, the server refused to run more than one worker. So Python code had one CPU core for those clients. Fixed for 0.3.1.
-3. One task with its labels, items, blockers and comment count takes about six queries with our ORM. Go and FastAPI do it in one, written by hand. Not fixed: step 1.
+3. One task with its labels, items, blockers and comment count takes about six queries with our ORM. Go and FastAPI do it in one, written by hand. Fixed: step 1.
 4. A TLS handshake takes about 2 ms longer than in Go or Uvicorn. The reason is not known yet.
 
 Our view: tests ask "is the answer right". Nobody asked "how long does it take next to the others".

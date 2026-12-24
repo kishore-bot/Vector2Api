@@ -292,6 +292,21 @@ public = false                 # refused in release
 
 ## 📖 API document: /openapi.json
 
+### Error responses
+
+```toml
+[server]
+errors = "problem"
+```
+
+The HTTP transports send framework errors as `application/problem+json`.
+The body contains `type`, `title`, `status` and `detail`, with
+`code` and validation `fields` as extensions. `type` is `about:blank`.
+Status codes, authentication challenges, and retry headers retain their
+HTTP meaning. OpenAPI advertises the selected media type and schema.
+The default `errors = "vector"` uses the Vector JSON envelope. gRPC and
+GraphQL use their own protocol error forms. [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html).
+
 ```toml
 [server]
 openapi = true                 # unset: on in dev, off in uat and release
@@ -318,3 +333,27 @@ http_tcp = true                                    # needed for grpc and graphql
 grpc = true
 graphql = true
 ```
+
+## Route admission
+
+```python
+from vector2 import AdaptiveLimit, Caller, Rate, query, unit
+
+@unit
+class Orders:
+    @query(
+        allow="orders:read",
+        rate=Rate(100, per="minute"),
+        adaptive=AdaptiveLimit(minimum=4, maximum=32, target_ms=80),
+    )
+    async def recent(self, caller: Caller) -> list[Order]:
+        return await self.orders.recent(caller.tenant)
+```
+
+`Rate` supports `second`, `minute` and `hour`. Each caller's window starts with its first admission on the declared route. URL parameters and query strings share the route's allowance. The response is `429 E_RATE_LIMIT` after the allowance is used. `Retry-After` gives the remaining window in seconds, rounded up. Verified callers are keyed by tenant and subject. Fixed credentials with an empty `user_id` have individual allowances. Public routes use the socket peer's IP address and ignore forwarding headers, so clients behind the same proxy share its allowance.
+
+All HTTP listeners in one app use the same counters. Linux workers share their supervisor's bounded counters, including across worker replacements. Separate server instances each have their own allowances. The table has 16 shards with 256 slots each. It reuses expired slots and answers `503 E_OVERLOAD` if a shard fills or its lock stays busy. Use `rate` on queries, commands, native queries, raw routes and streams.
+
+`AdaptiveLimit` is available on queries, commands and native queries. It bounds active requests on one route per worker and starts at `minimum`. The permit stays held until the response finishes or the client disconnects. The controller runs after at least eight samples and 100 ms. It lowers the cap by a quarter, at least one place, when at least a quarter of samples reach `target_ms`. If every sample is fast and the route refused work at its cap, it adds one place. Timing covers validation and handler work after reads of the request body, and ends before writing the response. Slow failures and cancellations can reduce the cap. Requests above the cap get `503 E_OVERLOAD` with `Retry-After: 1`.
+
+Choose `target_ms` from the route's healthy handler latency and allow room below the request deadline. Choose `maximum` to fit the route's share of the worker and its dependencies. Global, unit and tenant limits continue to apply. Set a route policy only where its callers need a separate budget or its latency changes under load.

@@ -8,8 +8,8 @@ import sys
 import tempfile
 import types
 import typing
-from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
-from contextlib import AsyncExitStack
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping, Sequence
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 from functools import wraps
 from pathlib import Path
@@ -27,6 +27,7 @@ from vector2.core.graph import Node
 from vector2.core.graph import _provider as _graph_provider
 from vector2.core.unit import PROVIDER_SCOPE, UNIT_PATH, Named, provider
 from vector2.data.db import Db
+from vector2.data.query_observer import Observer, QueryCount
 
 
 def scenario[**P, T](function: Callable[P, Coroutine[Any, Any, T]]) -> Callable[P, T]:
@@ -51,6 +52,7 @@ class Reply:
 
     status: int
     body: bytes = field(repr=False)
+    headers: tuple[tuple[str, str], ...] = ()
 
     @property
     def json(self) -> Any:
@@ -71,6 +73,7 @@ class TestApp:
         self._stack: AsyncExitStack | None = None
         self._endpoint: tuple[str, str] | None = None
         self._jobs = None
+        self._queries = Observer()
 
     async def __aenter__(self) -> Self:
         if self._stack is not None:
@@ -84,7 +87,10 @@ class TestApp:
                 directory = startup.enter_context(tempfile.TemporaryDirectory(prefix="vector-test-tls-"))
                 cert, key = dev_certificate(Path(directory))
                 server = await startup.enter_async_context(
-                    self._app._serve("127.0.0.1", 0, cert, key, None, persist_pulse=False, manual_jobs=True)
+                    self._app._serve(
+                        "127.0.0.1", 0, cert, key, None, persist_pulse=False, manual_jobs=True,
+                        query_observer=self._queries,
+                    )
                 )
                 self._jobs = server._jobs
                 self._endpoint = (f"https://127.0.0.1:{server.port}", str(cert))
@@ -103,6 +109,14 @@ class TestApp:
         finally:
             self._stack = None
             self._jobs = None
+
+    @asynccontextmanager
+    async def queries(self, *, at_most: int) -> AsyncIterator[QueryCount]:
+        """Count database statements from requests on this TestApp during the block."""
+        if self._endpoint is None:
+            raise RuntimeError("TestApp is inactive. Assert queries inside an async with block.")
+        with self._queries.queries(at_most) as captured:
+            yield captured
 
     async def run_due_jobs(self, *, max_jobs: int = 1000) -> int:
         """Run due jobs immediately and return the number of attempts made."""
@@ -162,7 +176,6 @@ class TestApp:
         """Send one operation request with path/query values and optional JSON and bearer token."""
         if self._endpoint is None:
             raise RuntimeError("TestApp is inactive. Call it inside an async with block.")
-        origin, cert = self._endpoint
         operation = find(self._app, name)
         arguments = [
             f"{key}={str(value).lower() if isinstance(value, bool) else value}"
@@ -184,13 +197,25 @@ class TestApp:
             headers.append(("content-type", "application/json"))
         if token is not None:
             headers.append(("authorization", f"Bearer {token}"))
+        return await self.request(operation.method, path, headers=headers, body=body, timeout=timeout)
+
+    async def request(
+        self, method: str, path: str, *, headers: Sequence[tuple[str, str]] = (),
+        body: bytes = b"", timeout: float = 10,
+    ) -> Reply:
+        """Send a raw HTTP/3 request to this TestApp's temporary listener."""
+        if self._endpoint is None:
+            raise RuntimeError("TestApp is inactive. Call it inside an async with block.")
+        if not path.startswith("/") or path.startswith("//") or any(ch in path for ch in "\r\n"):
+            raise ValueError("Pass an absolute path on this TestApp.")
+        origin, cert = self._endpoint
         try:
-            status, _, body = await asyncio.to_thread(
-                _native.call, operation.method, origin + path, headers, body, cert, timeout,
+            status, returned, body = await asyncio.to_thread(
+                _native.call, method, origin + path, list(headers), body, cert, timeout,
             )
         except (OSError, ValueError):
-            raise CliError(f"HTTP/3 call to {operation.name} failed. Check the request and its timeout.") from None
-        return Reply(status, body)
+            raise CliError("HTTP/3 call to the test app failed. Check the request and its timeout.") from None
+        return Reply(status, body, tuple(returned))
 
 
 class Expectation:
@@ -215,6 +240,8 @@ class Expectation:
         if code is not None:
             payload = self._reply.json
             envelope = payload.get("error") if isinstance(payload, dict) else None
+            if isinstance(payload, dict) and payload.get("status") == status:
+                envelope = payload
             if not isinstance(envelope, dict) or envelope.get("code") != code:
                 raise AssertionError(f"HTTP {status} did not return the expected Vector error code.")
         return self
