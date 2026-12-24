@@ -104,7 +104,7 @@ session_expiry_seconds = 86400
 Secrets: `vector secrets set mqtt.password`.
 
 > [!WARNING]
-> The MQTT transport needs a client library. The code says `pip install 'vector2[mqtt]'`, but **`pyproject.toml` declares no `mqtt` extra yet**. Install the client library yourself until the extra is added.
+> The MQTT transport needs a client library. The code says `pip install 'vector2api[mqtt]'`, but **`pyproject.toml` declares no `mqtt` extra yet**. Install the client library yourself until the extra is added.
 
 ## 🗺️ OGC API Features and geo
 
