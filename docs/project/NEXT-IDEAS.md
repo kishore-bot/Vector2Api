@@ -11,45 +11,56 @@ Completed items have passed their focused checks on `new-feat2`. See the
 
 | # | Step | Why | Size |
 | --- | --- | --- | --- |
-| 1 | **Completed.** Load a row with its children in one query | Our ORM sent about six queries where the Go and FastAPI todo servers send one (part 5) | M |
-| 2 | **Completed.** Show the statements of a request and set a query budget in tests | The SQL log question for Spring has 748,000 views; hidden relation queries are the top async SQLAlchemy question | S |
-| 3 | **Completed.** A rate limit for each caller on a route | FastAPI users add `slowapi` (2,073 stars). Vector previously provided app-wide per-tenant rate limits | M |
-| 4 | **Completed.** A guide "From FastAPI", with one real project | "How to structure a FastAPI project": 90 votes, 118,000 views. The official template has 46,537 stars | S |
-| 5 | **Completed.** Rules for tool arguments and approved description hashes | "The S in MCP stands for Security": 730 points. Papers P1 to P3 | M |
-| 6 | **Completed.** Tests made from the OpenAPI document (`vector test --fuzz`) | P6 found 755 bugs in 14 of 16 services with this method | M |
-| 7 | **Completed.** Opt-in error answers in the RFC 9457 form | Asked for in FastAPI (12 votes); a web standard | S |
-| 8 | **Completed.** A route concurrency limit that follows its latency | P4 and P5. Only useful for apps with much traffic | L |
+| 1 | ✅ **Completed.** Load a row with its children in one query | Our ORM sent about six queries where the Go and FastAPI todo servers send one (part 5) | M |
+| 2 | ✅ **Completed.** Show the statements of a request and set a query budget in tests | The SQL log question for Spring has 748,000 views; hidden relation queries are the top async SQLAlchemy question | S |
+| 3 | ✅ **Completed.** A rate limit for each caller on a route | FastAPI users add `slowapi` (2,073 stars). Vector previously provided app-wide per-tenant rate limits | M |
+| 4 | ✅ **Completed.** A guide "From FastAPI", with one real project | "How to structure a FastAPI project": 90 votes, 118,000 views. The official template has 46,537 stars | S |
+| 5 | ✅ **Completed.** Rules for tool arguments and approved description hashes | "The S in MCP stands for Security": 730 points. Papers P1 to P3 | M |
+| 6 | ✅ **Completed.** Tests made from the OpenAPI document (`vector test --fuzz`) | P6 found 755 bugs in 14 of 16 services with this method | M |
+| 7 | ✅ **Completed.** Opt-in error answers in the RFC 9457 form | Asked for in FastAPI (12 votes); a web standard | S |
+| 8 | ✅ **Completed.** A route concurrency limit that follows its latency | P4 and P5. Only useful for apps with much traffic | L |
 
-**Completed.** The Linux release smoke probe checks a fresh HTTPS connection and
+✅ **Completed.** The Linux release smoke probe checks a fresh HTTPS connection and
 records readiness and peak memory.
 
 Our view on the order: 1 to 4 help every user in the first week. 5 fits what makes this project different. 8 waits until somebody has that problem.
 
 ## 2. What developers ask for
 
-| Need | Source | We have today | Gap |
+| Need | Source | We have today | Status |
 | --- | --- | --- | --- |
-| Understand a refused request | [Error 422 with POST](https://stackoverflow.com/questions/59929028): 128 votes, 347,000 views | `400 E_VALIDATION` with a sentence for each field | Collect the most common mistakes in one page of the docs |
-| Know why requests wait for each other | [Runs calls in serial](https://stackoverflow.com/questions/71516140): 118 votes; [background task blocks others](https://stackoverflow.com/questions/67599119): 77 votes | `@on(blocking)`, `@on(cpu)`; `vector dev` names code that holds up the event loop (`cli/watch.py`) | Say it in the guide of step 4 |
-| A clear project structure | [Best practices for structure](https://stackoverflow.com/questions/64943693): 90 votes, 118,000 views | `vector new --shape`, `vector g unit`, `vector split` | Step 4 |
-| One class for the API and the database | [Bridge Pydantic with SQLAlchemy](https://github.com/fastapi/fastapi/issues/214): 83 reactions; [Oxyde, an ORM with a Rust core](https://news.ycombinator.com/item?id=47364260): 155 points. One comment there: "I've wasted so many hours keeping API schemas and ORM models in sync" | `Model` is both; `Repo[T]` | None. Say it early in the README |
-| Change only some fields | [Make every field optional](https://stackoverflow.com/questions/67699451): 82 votes, 177,000 views | `query(Order).update(Order.status)` makes a `PATCH` | The same for a handler that a person writes |
-| Routes as classes | [Class-based views](https://github.com/fastapi/fastapi/issues/270): 71 reactions | `@unit` classes | None |
-| Sessions | [First-class sessions](https://github.com/fastapi/fastapi/issues/754): 123 reactions | `[sessions]`, see "Sessions" in `docs/dev/routing-and-web.md` | None |
-| The QUERY method | [QUERY and RFC 10008](https://github.com/fastapi/fastapi/discussions/15839): 34 votes, the most for a FastAPI discussion since 2025 | `@query` with a body answers QUERY | None. We are early here |
-| HTTP/3 | [Granian: HTTP3](https://github.com/emmett-framework/granian/issues/550): 7 reactions | The default | None. The low number says: HTTP/3 alone does not win users |
-| A file or upload next to JSON | [File and JSON body](https://stackoverflow.com/questions/65504438): 84 votes, 115,000 views | Uploads, see `docs/dev/routing-and-web.md` | Check that one route can take both, then show it |
-| See the SQL | [Log SQL in Spring Boot](https://stackoverflow.com/questions/30118683): 557 votes, 748,000 views | `vector db explain` for one page | Step 2 |
-| Relations without hidden queries | [Relationships with async SQLAlchemy](https://stackoverflow.com/questions/70104873): 27 votes | `Repo.linked` loads in groups | Step 2 makes a mistake visible |
-| Settings from a `.env` file | [Spring issue](https://github.com/spring-projects/spring-boot/issues/24229): 75 reactions; [Nest question](https://stackoverflow.com/questions/63285055): 203,000 views | `vector.toml`, flavors and an encrypted vault | None planned. A `.env` file with keys in it is what the vault replaces |
-| Work that survives a restart | Hacker News: [pg_durable](https://news.ycombinator.com/item?id=48414367) 474 points, [SQLite engine](https://news.ycombinator.com/item?id=45992316) 178, [Absurd](https://news.ycombinator.com/item?id=45797228) 169 | Jobs and sagas in PostgreSQL | One page that shows a crash and the recovery |
-| Safe tools for agents | [The "S" in MCP](https://news.ycombinator.com/item?id=43600192): 730 points; [a mail server with a back door](https://news.ycombinator.com/item?id=45395957): 308 points | Approvals, audit log, sandbox, `vector guard` | Step 5 |
-| Less memory, faster start | FastAPI: [memory growth](https://github.com/fastapi/fastapi/discussions/14742) 20 votes, [startup time](https://github.com/fastapi/fastapi/discussions/16110) 12 votes | Measured in Test 3 | Add start time and memory to `perf` in CI |
-| A project that will not stop | FastAPI: [slow development](https://github.com/fastapi/fastapi/discussions/3970) 88 votes, the most of all discussions; [find maintainers](https://github.com/fastapi/fastapi/issues/4263) 87 reactions | One maintainer | A public plan and quick answers to issues. No code can fix this |
+| Understand a refused request | [Error 422 with POST](https://stackoverflow.com/questions/59929028): 128 votes, 347,000 views | `400 E_VALIDATION` with a sentence for each field | ✅ Common errors in the [FastAPI guide](../dev/from-fastapi.md#common-request-errors). |
+| Know why requests wait for each other | [Runs calls in serial](https://stackoverflow.com/questions/71516140): 118 votes; [background task blocks others](https://stackoverflow.com/questions/67599119): 77 votes | `@on(blocking)`, `@on(cpu)`; `vector dev` names code that holds up the event loop (`cli/watch.py`) | ✅ Blocking work explained in the [FastAPI guide](../dev/from-fastapi.md#keep-blocking-work-off-the-event-loop). |
+| A clear project structure | [Best practices for structure](https://stackoverflow.com/questions/64943693): 90 votes, 118,000 views | `vector new --shape`, `vector g unit`, `vector split` | ✅ A unit-by-unit migration in the [Shop example](../dev/from-fastapi.md). |
+| One class for the API and the database | [Bridge Pydantic with SQLAlchemy](https://github.com/fastapi/fastapi/issues/214): 83 reactions; [Oxyde, an ORM with a Rust core](https://news.ycombinator.com/item?id=47364260): 155 points. One comment there: "I've wasted so many hours keeping API schemas and ORM models in sync" | `Model` is both; `Repo[T]` | ✅ Covered in the [README](../../README.md). |
+| Change only some fields | [Make every field optional](https://stackoverflow.com/questions/67699451): 82 votes, 177,000 views | `query(Order).update(Order.status)` makes a `PATCH` | ✅ Handwritten draft `PATCH` in the [Shop example](../dev/from-fastapi.md#run-the-same-example). |
+| Routes as classes | [Class-based views](https://github.com/fastapi/fastapi/issues/270): 71 reactions | `@unit` classes | ✅ Available through `@unit`. |
+| Sessions | [First-class sessions](https://github.com/fastapi/fastapi/issues/754): 123 reactions | `[sessions]`, see "Sessions" in `docs/dev/routing-and-web.md` | ✅ Available through `[sessions]`. |
+| The QUERY method | [QUERY and RFC 10008](https://github.com/fastapi/fastapi/discussions/15839): 34 votes, the most for a FastAPI discussion since 2025 | `@query` with a body answers QUERY | ✅ Available through `@query` with a body. |
+| HTTP/3 | [Granian: HTTP3](https://github.com/emmett-framework/granian/issues/550): 7 reactions | The default | ✅ Enabled by default. |
+| A file or upload next to JSON | [File and JSON body](https://stackoverflow.com/questions/65504438): 84 votes, 115,000 views | Uploads, see `docs/dev/routing-and-web.md` | ✅ Documented and tested in a [single multipart request](../dev/from-fastapi.md#extra-parts-and-durable-work). |
+| See the SQL | [Log SQL in Spring Boot](https://stackoverflow.com/questions/30118683): 557 votes, 748,000 views | `vector db explain` for one page | ✅ `vector dev --sql` prints redacted statement shapes. |
+| Relations without hidden queries | [Relationships with async SQLAlchemy](https://stackoverflow.com/questions/70104873): 27 votes | `Repo.linked` loads in groups | ✅ `Db.load` uses one statement on all five backends. `TestApp.queries` can enforce a query budget. |
+| Settings from a `.env` file | [Spring issue](https://github.com/spring-projects/spring-boot/issues/24229): 75 reactions; [Nest question](https://stackoverflow.com/questions/63285055): 203,000 views | `vector.toml`, flavors and an encrypted vault | **Out of scope.** Settings use `vector.toml`, flavors and the encrypted vault. |
+| Work that survives a restart | Hacker News: [pg_durable](https://news.ycombinator.com/item?id=48414367) 474 points, [SQLite engine](https://news.ycombinator.com/item?id=45992316) 178, [Absurd](https://news.ycombinator.com/item?id=45797228) 169 | Jobs and sagas in PostgreSQL | ✅ [Job recovery guide](../dev/background.md#recover-a-job-after-a-worker-exits) with a verified worker-restart example. |
+| Safe tools for agents | [The "S" in MCP](https://news.ycombinator.com/item?id=43600192): 730 points; [a mail server with a back door](https://news.ycombinator.com/item?id=45395957): 308 points | Approvals, audit log, sandbox, `vector guard` | ✅ Argument rules, human approval and approved remote description hashes. |
+| Less memory, faster start | FastAPI: [memory growth](https://github.com/fastapi/fastapi/discussions/14742) 20 votes, [startup time](https://github.com/fastapi/fastapi/discussions/16110) 12 votes | Measured in Test 3 | ✅ The release smoke probe records readiness time and peak RSS. |
+| A project that will not stop | FastAPI: [slow development](https://github.com/fastapi/fastapi/discussions/3970) 88 votes, the most of all discussions; [find maintainers](https://github.com/fastapi/fastapi/issues/4263) 87 reactions | One maintainer | **Ongoing.** Public roadmap and issue follow-up. |
 
 ## 3. Papers
 
 The abstract of each paper was read, not the full text. All numbers are the authors' own, on their setup.
+
+The papers are research references. These ticks refer to the related
+Vector2API work verified in [P86](records/P86.md):
+
+- ✅ P1–P3 informed tool argument rules and approved description hashes. The
+  tests used local fakes.
+- ✅ P4–P5 informed the route admission work. Vector uses its own
+  latency-based concurrency limit.
+- ✅ P6 informed Vector's own OpenAPI contract generator.
+- **Research only.** P7 covers free-threaded Python, P8 compares network
+  protocols, and P9 covers semantic caching.
 
 **Agents and tools**
 
@@ -77,9 +88,9 @@ The abstract of each paper was read, not the full text. All numbers are the auth
 
 ## 4. APIs
 
-The P86 record links to the developer guides and verification for these workflows.
+The [P86 record](records/P86.md) links to the developer guides and verification for these workflows.
 
-**Step 1: a row and its children in one query (built)**
+**✅ Step 1: a row and its children in one query**
 
 ```python
 @dataclass
@@ -97,7 +108,7 @@ The class of the answer declares the relations to load. PostgreSQL sends
 binary records that Rust reads. SQLite, MySQL, MongoDB and Neo4j also load
 the parent and relations in one statement. See [the guide](../dev/data.md).
 
-**Step 2: see and limit queries**
+**✅ Step 2: see and limit queries**
 
 ```python
 @app_test
@@ -113,7 +124,7 @@ class TestOrders:
 budget, the assertion groups the sampled shapes by count. The same
 two-query budget passes with `Repo.linked` on all five databases.
 
-**Step 3: a rate for each caller**
+**✅ Step 3: a rate for each caller**
 
 ```python
 @query(allow="orders:read", rate=Rate(100, per="minute"))
@@ -124,7 +135,12 @@ The limit answers 429 with `Retry-After`. It uses the caller or the socket
 peer address on a public route. Two Linux workers share the allowance and
 return exactly 100 successful responses in the 200-request test.
 
-**Step 5: rules for tools**
+**✅ Step 4: migrate from FastAPI**
+
+The [migration guide](../dev/from-fastapi.md) uses the Shop example to show
+typed dependencies, handwritten partial updates and a multipart request.
+
+**✅ Step 5: rules for tools**
 
 ```python
 @agent_route(tools=["mail.send", "files.read"], rules=[
@@ -136,24 +152,37 @@ async def support(self, ask: Ask) -> Answer: ...
 Remote calls use the approved description hash. A change stops the tool
 until the new pin is reviewed. Argument exceptions use human approval.
 
-**Step 6: tests from the document**
+**✅ Step 6: tests from the document**
 
 `vector test --fuzz --seed 7` derives a bounded sequence of inputs from the
 app's OpenAPI document, using disposable PostgreSQL. It checks for server
 errors, undocumented statuses and responses outside their declared schema.
 
-**Step 7: RFC 9457**
+**✅ Step 7: RFC 9457**
 
 `[server] errors = "problem"` answers `application/problem+json` with `type`, `title`, `status` and `detail`. The present form stays the default.
+
+**✅ Step 8: adapt route concurrency to latency**
+
+Set `adaptive=AdaptiveLimit(minimum=4, maximum=32, target_ms=80)` on a
+supported route to adjust its concurrency cap within those bounds. See
+[Route admission](../dev/routing-and-web.md#route-admission).
 
 ## 5. What our own comparison found
 
 The todo servers of Test 4 (Vector2API, Go, FastAPI) do the same work. The comparison showed four things that 3,400 tests did not.
 
-1. The first answer on every new HTTPS connection waited about 42 ms (Go: 0.07 ms). The server did not set `TCP_NODELAY`. It is fixed for 0.3.1. HTTP/3 never had it.
-2. With HTTP/1.1 or HTTP/2 switched on, the server refused to run more than one worker. So Python code had one CPU core for those clients. Fixed for 0.3.1.
-3. One task with its labels, items, blockers and comment count takes about six queries with our ORM. Go and FastAPI do it in one, written by hand. Fixed: step 1.
-4. A TLS handshake takes about 2 ms longer than in Go or Uvicorn. The reason is not known yet.
+1. ✅ **Fixed in P85.** The first answer on a new HTTPS connection waited
+   about 42 ms in the original comparison (Go: 0.07 ms). The TCP listener now
+   sets `TCP_NODELAY`. See the [P85 record](records/P85.md).
+2. ✅ **Fixed in P85.** Multiple workers now serve HTTP/1.1 and HTTP/2.
+3. ✅ **Fixed in P86.** Loading a task with its labels, items, blockers and
+   comment count previously took about six queries. The typed loader uses
+   one statement, and the updated Vector2API app passed all 142 shared
+   Test 4 checks. See the [P86 record](records/P86.md).
+4. **Open.** The original TLS handshake took about 2 ms longer than in Go
+   or Uvicorn. The cause remains unknown. The release smoke probe reports
+   TLS handshake time separately from first-response time.
 
 Our view: tests ask "is the answer right". Nobody asked "how long does it take next to the others".
 
