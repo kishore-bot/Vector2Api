@@ -6,6 +6,7 @@ at most, and a response size limit of 256 KiB. The network work is done by `vect
 """
 
 import json
+from collections.abc import Mapping
 from urllib.parse import urlsplit
 
 from vector2.web.client import Client, Response
@@ -54,18 +55,26 @@ class RemoteClient:
     async def get(self, url: str, *, token: str | None = None) -> bytes:
         return await self._send("GET", url, None, token)
 
-    async def post_json(self, url: str, body: object, *, token: str | None = None) -> bytes:
+    async def post_json(self, url: str, body: object, *, token: str | None = None,
+                        headers: Mapping[str, str] | None = None) -> bytes:
         try:
             data = json.dumps(body, allow_nan=False, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         except (ValueError, TypeError, RecursionError):
             raise RemoteError("Send a finite JSON body.") from None
         if len(data) > MAX_RESPONSE:
             raise RemoteError("Keep the request body within 256 KiB.")
-        return await self._send("POST", url, data, token)
+        return await self._send("POST", url, data, token, headers)
 
-    async def _send(self, method: str, url: str, body: bytes | None, token: str | None) -> bytes:
+    async def _send(self, method: str, url: str, body: bytes | None, token: str | None,
+                    extra: Mapping[str, str] | None = None) -> bytes:
         checked = checked_url(url, self._hosts)
         headers = {"accept": "application/json"}
+        for key, value in (extra or {}).items():
+            # Only plain, short header values: no line breaks, no field that could replace the auth header.
+            if (type(key) is not str or type(value) is not str or not key.startswith("mcp-") or len(value) > 128
+                    or not value.isascii() or not value.isprintable()):
+                raise RemoteError("Send only short MCP header values.")
+            headers[key] = value
         if body is not None:
             headers["content-type"] = "application/json"
         if token is not None:

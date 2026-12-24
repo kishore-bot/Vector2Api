@@ -10,10 +10,12 @@ decides that). Each tool points at its own HTTPS route, `<base_url>/utcp/<operat
 route must call `Policy.invoke("utcp", ...)`. The route is not wired into the app here.
 """
 
+import json
 from urllib.parse import urlsplit
 
 from vector2.core.unit import Caller
 from vector2.protocols.policy import Policy
+from vector2.protocols.remote import RemoteClient, RemoteError, checked_url
 
 UTCP_VERSION = "1.0.0"
 
@@ -44,3 +46,60 @@ def manual(policy: Policy, caller: Caller, *, base_url: str) -> dict:
             },
         })
     return {"utcp_version": UTCP_VERSION, "manual_version": UTCP_VERSION, "tools": tools}
+
+
+UTCP_CLIENT_MAX_TOOLS = 32
+_HTTP_METHODS = frozenset({"POST"})
+
+
+class UTCPClient:
+    """Read one UTCP manual over HTTPS and describe its HTTP tools, for a connection.
+
+    Only tools whose call template is HTTP POST to the manual's own host are listed. Any other
+    template (another host, another method, a stdio or MCP template) is dropped and cannot be called.
+    """
+
+    def __init__(self, manual_url: str, *, token: str | None = None, timeout: float = 10.0,
+                 transport=None, resolve=None):
+        parts = urlsplit(manual_url) if type(manual_url) is str else None
+        if parts is None or not parts.hostname:
+            raise ValueError("The UTCP manual needs an absolute HTTPS URL")
+        self._url = checked_url(manual_url, frozenset({parts.hostname.lower()}))
+        self._host = parts.hostname.lower()
+        self._token = token
+        self._remote = RemoteClient([self._host], timeout=timeout, transport=transport, resolve=resolve)
+
+    async def tools(self) -> list[dict]:
+        """The HTTP tools of the manual: name, description, input schema, url and the token-free call."""
+        try:
+            manual = json.loads(await self._remote.get(self._url, token=self._token))
+        except (RemoteError, ValueError, RecursionError):
+            raise RemoteError("The UTCP manual could not be read.") from None
+        found = manual.get("tools") if type(manual) is dict else None
+        if type(found) is not list or len(found) > UTCP_CLIENT_MAX_TOOLS:
+            raise RemoteError("The UTCP manual has no usable tools list.")
+        tools = []
+        for entry in found:
+            template = entry.get("tool_call_template") if type(entry) is dict else None
+            if type(template) is not dict or template.get("call_template_type") != "http":
+                continue
+            target = urlsplit(template.get("url", "")) if type(template.get("url")) is str else None
+            if (target is None or target.scheme != "https" or (target.hostname or "").lower() != self._host
+                    or target.username or target.password or template.get("http_method") not in _HTTP_METHODS):
+                continue  # another host, another method or a plain URL: never called
+            inputs = entry.get("inputs") if type(entry.get("inputs")) is dict else {}
+            schema = inputs
+            # Our own manual wraps the arguments under `body`; the call sends the inner object as the body.
+            props = inputs.get("properties") if type(inputs.get("properties")) is dict else {}
+            if set(props) == {"body"} and type(props["body"]) is dict and inputs.get("required") == ["body"]:
+                schema = props["body"]
+            tools.append({"name": entry.get("name"), "description": str(entry.get("description", ""))[:1024],
+                          "inputSchema": schema, "url": template["url"]})
+        return tools
+
+    async def call(self, url: str, arguments: dict) -> object:
+        """POST the arguments as the JSON body to a template URL that `tools` accepted."""
+        try:
+            return json.loads(await self._remote.post_json(url, arguments, token=self._token))
+        except (RemoteError, ValueError, RecursionError):
+            raise RemoteError("The UTCP tool call failed.") from None
