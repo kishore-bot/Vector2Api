@@ -209,7 +209,7 @@ class _Session:
         try:
             server_version = version("vector2api")
         except PackageNotFoundError:
-            server_version = "0.2.0"
+            server_version = "0.2.1"
         self.protocol_version = requested if requested in _VERSIONS else _VERSIONS[0]
         return {
             "protocolVersion": self.protocol_version,

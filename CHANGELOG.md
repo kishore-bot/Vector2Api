@@ -2,7 +2,7 @@
 
 All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 
-## Unreleased
+## 0.2.1 (alpha)
 
 ### Change your code
 - A route must say which class it returns. `dict`, `Any` and a missing return type now stop the app at startup. Return a dataclass, a `Model` or a `Reply`.

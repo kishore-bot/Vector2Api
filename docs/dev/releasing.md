@@ -75,7 +75,7 @@ signtool verify /pa /v .\_native.cp315-win_amd64.pyd
 To check a whole wheel, run the same script the workflow uses:
 
 ```powershell
-python scripts\sign_wheel.py verify vector2api-0.2.0-cp315-cp315-win_amd64.whl
+python scripts\sign_wheel.py verify vector2api-0.2.1-cp315-cp315-win_amd64.whl
 ```
 
 ## 🧬 Verify a build attestation
