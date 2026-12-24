@@ -6,15 +6,14 @@ name: build-wheels
 #
 # Shipped builds use the `dist` profile (Cargo.toml): fat LTO, one codegen unit, no debug
 # info, stripped symbols. The dev and test builds keep [profile.release] unchanged.
-# The Linux x86_64 vector2api wheel also uses profile-guided optimization (PGO) when `pgo`
-# is on. BOLT is not used: it needs an llvm-bolt matching rustc's LLVM and relocations kept
-# in the link, neither of which the manylinux build provides here.
+# The Linux x86_64 vector2api and vector2-server wheels use profile-guided optimization
+# (PGO) when `pgo` is on. The standalone server uses the generic x86_64 CPU baseline.
 
 on:
   workflow_call:
     inputs:
       pgo:
-        description: "Profile-guided optimization for the Linux x86_64 vector2api wheel"
+        description: "Profile-guided optimization for the Linux x86_64 vector2api and vector2-server wheels"
         type: boolean
         default: true
       ref:
@@ -24,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       pgo:
-        description: "Profile-guided optimization for the Linux x86_64 vector2api wheel"
+        description: "Profile-guided optimization for the Linux x86_64 vector2api and vector2-server wheels"
         type: boolean
         default: true
       ref:
@@ -243,7 +242,108 @@ jobs:
         with:
           python-version: "3.15"
 
+      - name: Server PGO - select Rust and its matching llvm-profdata
+        id: server-rust
+        if: matrix.name == 'linux-x86_64' && inputs.pgo
+        shell: bash
+        run: |
+          rustup update stable --no-self-update
+          rustc +stable -vV
+          toolchain="$(rustc +stable -vV | sed -n 's/^release: //p')"
+          [[ "$toolchain" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          rustup component add llvm-tools --toolchain stable
+          profdata="$(rustc +stable --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-profdata"
+          "$profdata" --version
+          echo "version=$toolchain" >> "$GITHUB_OUTPUT"
+          echo "SERVER_LLVM_PROFDATA=$profdata" >> "$GITHUB_ENV"
+          mkdir -p server-pgo/raw
+
+      - name: Server PGO - build the Python exporter wheel
+        if: matrix.name == 'linux-x86_64' && inputs.pgo
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          command: build
+          args: --profile dist --locked --out server-pgo/exporter -i python3.15
+          manylinux: "2_28"
+          maturin-version: "1.16.0"
+          rust-toolchain: ${{ steps.server-rust.outputs.version }}
+          before-script-linux: |
+            if command -v dnf >/dev/null; then dnf install -y clang-devel
+            elif command -v yum >/dev/null; then yum install -y clang-devel
+            else apt-get update && apt-get install -y libclang-dev; fi
+
+      # maturin-action starts in crates/v2-server and mounts the checkout at its host path.
+      - name: Server PGO - build the instrumented wheel
+        if: matrix.name == 'linux-x86_64' && inputs.pgo
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          command: build
+          working-directory: crates/v2-server
+          args: --profile dist --locked --out server-pgo-instrumented --target x86_64-unknown-linux-gnu
+          manylinux: "2_28"
+          maturin-version: "1.16.0"
+          rust-toolchain: ${{ steps.server-rust.outputs.version }}
+          before-script-linux: |
+            export RUSTFLAGS="-Cprofile-generate=$(realpath ../..)/server-pgo/raw"
+
+      - name: Server PGO - train the instrumented executable
+        if: matrix.name == 'linux-x86_64' && inputs.pgo
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          scratch="$(mktemp -d "$RUNNER_TEMP/server-pgo.XXXXXXXX")"
+          python -m venv "$scratch/venv"
+          py="$scratch/venv/bin/python"
+          "$py" -m pip install --quiet server-pgo/exporter/*.whl crates/v2-server/server-pgo-instrumented/*.whl
+
+          dir="$scratch/curl-h3"
+          mkdir -p "$dir"
+          curl -fsSL --retry 3 -o "$dir/curl.tar.xz" https://github.com/stunnel/static-curl/releases/download/8.24.0/curl-linux-x86_64-musl-8.24.0.tar.xz
+          echo "baedef270fcafd7aa5cbf45a53848ac50d8ad26478a205bc1eb5c0c79155b7a6  $dir/curl.tar.xz" | sha256sum -c -
+          tar -xJf "$dir/curl.tar.xz" -C "$dir"
+          h3_curl="$(find "$dir" -type f -name curl -print -quit)"
+          test -x "$h3_curl"
+          "$h3_curl" --version | grep -w HTTP3
+          export PATH="$(dirname "$h3_curl"):$scratch/venv/bin:$PATH"
+
+          # Use the runner's PostgreSQL tools. The driver starts its own temporary cluster.
+          initdb="$(find /usr/lib/postgresql -type f -name initdb | sort -V | tail -n 1)"
+          test -x "$initdb"
+          LLVM_PROFILE_FILE="$GITHUB_WORKSPACE/server-pgo/raw/%p-%m.profraw" \
+            "$py" scripts/perf/train_server_pgo.py \
+              --server "$scratch/venv/bin/vector2-server" --pg-bin "$(dirname "$initdb")" --work "$scratch"
+
+      - name: Server PGO - merge the profiles
+        if: matrix.name == 'linux-x86_64' && inputs.pgo
+        shell: bash
+        run: |
+          shopt -s nullglob
+          profiles=(server-pgo/raw/*.profraw)
+          if (( ${#profiles[@]} == 0 )); then
+            echo "Standalone server training produced no raw profiles" >&2
+            exit 1
+          fi
+          for profile in "${profiles[@]}"; do test -s "$profile"; done
+          "$SERVER_LLVM_PROFDATA" merge --failure-mode=any -o server-pgo/merged.profdata "${profiles[@]}"
+          test -s server-pgo/merged.profdata
+
+      - name: Server PGO - build the optimized wheel
+        if: matrix.name == 'linux-x86_64' && inputs.pgo
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          command: build
+          working-directory: crates/v2-server
+          args: --profile dist --locked --out server-dist --target x86_64-unknown-linux-gnu
+          manylinux: "2_28"
+          maturin-version: "1.16.0"
+          rust-toolchain: ${{ steps.server-rust.outputs.version }}
+          before-script-linux: |
+            profile="$(realpath ../..)/server-pgo/merged.profdata"
+            test -s "$profile"
+            export RUSTFLAGS="-Cprofile-use=$profile -Cllvm-args=-pgo-warn-missing-function"
+
       - name: Build the vector2-server wheel
+        if: ${{ !(matrix.name == 'linux-x86_64' && inputs.pgo) }}
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           command: build
