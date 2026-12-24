@@ -126,19 +126,24 @@ def feed(self, caller: Caller) -> SharedFlow[Item]:
     return flows[caller.tenant]        # the same auth and tenant checks as any stream
 ```
 
-- The item is encoded to JSON once, in Rust. Every listener gets the same bytes,
-  so no Python runs per listener and item. NDJSON and SSE both work.
-- Each listener has its own queue of `buffer` items. `overflow` works as above.
+- The item is encoded to JSON once, in Rust, and only when some listener or the
+  replay needs it. Every listener gets the same bytes, so no Python runs per
+  listener and item. NDJSON and SSE both work.
+- Each listener queues up to `max(replay, buffer)` items. `overflow` works as above.
   A `StateFlow` sends the newest value first, then only the newest changes.
+- A listener takes the replay when it joins, not when it subscribes.
 - A client that leaves is removed at once. Idle connections get the usual
   keep-alive line.
-- `max_listeners` is enforced. A listener over the limit gets an error answer.
+- `max_listeners` is one limit for Python listeners and `@stream` listeners
+  together. A listener over the limit gets `503` with `E_OVERLOAD`.
 - `overflow="wait"` stays in Python: each listener runs its own generator, so
   it is slower. Use `drop_oldest` or `drop_newest` for many listeners.
-- An item over 64 KiB is refused for SSE listeners, because one event holds at
-  most 64 KiB.
-- Not done yet: the app's shutdown does not close these flows. Close them yourself
-  (`bus.close()`) before the server stops.
+- An item too big for one SSE event (64 KiB) makes `emit` raise `ValueError`
+  while an SSE listener is attached. Nothing is delivered to anyone, so
+  NDJSON listeners do not get it either. Send smaller items, or detach the SSE
+  listeners. With only NDJSON listeners, the item is sent whole.
+- When the app shuts down, every stream listener ends after the items it holds,
+  without `close()`. The flow is still open: a new app can attach listeners to it.
 
 ## Several workers
 
