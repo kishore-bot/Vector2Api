@@ -21,18 +21,21 @@ from typing import Any, Literal
 from vector2.config.settings import FILE, Config, section_of
 from vector2.core.caching import bind_cached, cached_methods
 from vector2.core.contract import contract_of, view_of
-lazy from vector2.data.cache import QueryCache
-from vector2.data.db import Db, open_db
-from vector2.data.repo import is_repo
-from vector2.storage import Storage, StorageSettings, open_storage
-# The mailer loads only when something asks for it (PEP 810): it needs the email package.
-lazy from vector2.mail.send import JOB_NAME as MAIL_JOB, Mailer
-from vector2.mail.settings import MailSettings, check as check_mail
 from vector2.core.errors import StartupError, Unavailable
-from vector2.data.page import pages_of
 from vector2.core.types import hints, type_name
 from vector2.core.unit import OPERATION_MARK, PROVIDER_SCOPE, UNIT_PATH, Caller
+from vector2.data.db import Db, open_db
+from vector2.data.page import pages_of
+from vector2.data.repo import is_repo
 from vector2.jobs.api import BoundJob, Job, jobs_of
+from vector2.mail.settings import MailSettings
+from vector2.mail.settings import check as check_mail
+from vector2.storage import Storage, StorageSettings, open_storage
+lazy from vector2.data.cache import QueryCache
+
+# The mailer loads only when something asks for it (PEP 810): it needs the email package.
+lazy from vector2.mail.send import JOB_NAME as MAIL_JOB
+lazy from vector2.mail.send import Mailer
 
 
 @dataclass(eq=False, slots=True)
@@ -45,12 +48,16 @@ class Node:
     scope: Literal["app", "request"]
     # The class, the function or the object itself.
     source: Any
-    needs: dict[str, "Node"] = field(default_factory=dict)
+    needs: dict[str, Node] = field(default_factory=dict)
     # Places that asked for it, such as `Orders.store`.
     used_by: list[str] = field(default_factory=list)
 
 
 CALLER = Node("Caller", "caller", Caller, "request", None)
+
+
+# The `[ai]` classes. Checked by name, so an app without AI never imports them.
+_AI_CLASSES = (("vector2.ai.gateway", "AI"), ("vector2.rag", "Rag"), ("vector2.ai.memory", "Memory"))
 
 
 class Graph:
@@ -189,6 +196,9 @@ class Graph:
         if not found and _is_class(wanted, "vector2.mail.send", "Mailer") and wanted is Mailer:
             found = [self._mailer(need)]
             self._add(found[0])
+        if not found and any(_is_class(wanted, module, name) for module, name in _AI_CLASSES):
+            found = [self._ai_part(wanted, need)]
+            self._add(found[0])
         if not found:
             raise StartupError(f"{need}, but nothing provides it. Add it to App(..., provide=[...]).")
         if len(found) > 1:
@@ -262,6 +272,25 @@ class Graph:
                 yield db
 
         return Node("Db", "function", Db, "app", database)
+
+    def _ai_part(self, wanted: type, need: str) -> Node:
+        """The gateway, RAG or memory of `[ai]`. It is read and checked when a unit first asks."""
+        from vector2.ai import settings as ai_settings
+        from vector2.ai.gateway import AI
+
+        found = self._read("ai", ai_settings.AiSettings, need)
+        db = self.find(Db, need, "app")
+        if wanted is AI:
+            # Settings are checked now, so a wrong value stops the app before it serves.
+            models = ai_settings.models(found, self._config.flavor)
+            node = Node("AI", "function", AI, "app", lambda db: ai_settings.gateway(found, db, models))
+            node.needs["db"] = db
+            return node
+        gateway = self.find(AI, need, "app")
+        make = ai_settings.rag if _is_class(wanted, "vector2.rag", "Rag") else ai_settings.memory
+        node = Node(wanted.__name__, "function", wanted, "app", lambda db, ai: make(found, db, ai))
+        node.needs.update(db=db, ai=gateway)
+        return node
 
     def _read(self, section: str, wanted: type, need: str) -> object:
         try:
