@@ -35,7 +35,11 @@ def render(condition: Condition, place: Place, style: str, null_safe_not_equal: 
         return f"{quoted(condition.column.name)} IN ({', '.join(places)})"
     if isinstance(condition, Like):
         text = condition.text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        return f"{quoted(condition.column.name)} LIKE {place(condition.before + text + condition.after)} {_ESCAPE}"
+        value = place(condition.before + text + condition.after)
+        if condition.fold:
+            # LOWER on both sides: SQLite folds ASCII only, MySQL follows the column's collation.
+            return f"LOWER({quoted(condition.column.name)}) LIKE LOWER({value}) {_ESCAPE}"
+        return f"{quoted(condition.column.name)} LIKE {value} {_ESCAPE}"
     if isinstance(condition, Both):
         left = render(condition.left, place, style, null_safe_not_equal)
         right = render(condition.right, place, style, null_safe_not_equal)

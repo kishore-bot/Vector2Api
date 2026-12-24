@@ -53,7 +53,14 @@ class Limits:
     `max_inflight`, `max_wait` or `max_memory`.
     """
 
+    # QUIC (HTTP/3) connections. TCP is limited by this too, and by the two below: the smallest wins.
     max_connections: int = 10_000
+    # Open TCP connections (HTTP/1.1, HTTP/2, WebSocket, SSE) in all, and from
+    # one address. A stream of server-sent events keeps its connection open, and
+    # a reverse proxy sends all its users from one address, so the defaults are
+    # high. The process may need a higher `ulimit -n`: each connection is a file.
+    tcp_connections: int = 1_024
+    tcp_connections_per_address: int = 256
     max_streams_per_connection: int = 100
     max_inflight: int = 1_024
     max_queue: int = 4_096

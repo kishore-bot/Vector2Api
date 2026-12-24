@@ -138,7 +138,11 @@ def condition(node: Condition) -> dict[str, Any]:
     if isinstance(node, Like):
         start = "" if node.before else "^"
         end = "" if node.after else "$"
-        return {node.column.name: {"$regex": f"{start}{re.escape(node.text)}{end}"}}
+        found = {"$regex": f"{start}{re.escape(node.text)}{end}"}
+        if node.fold:
+            # PCRE with UTF-8: letters fold as the regex engine folds them.
+            found["$options"] = "i"
+        return {node.column.name: found}
     if isinstance(node, Both):
         word = "$and" if node.word.upper() == "AND" else "$or"
         return {word: [condition(node.left), condition(node.right)]}
@@ -390,6 +394,9 @@ class MongoPort(Db):
         raise DatabaseError(
             "MongoDB has no SQL. Use get, find, add, save, remove, count or exists"
         )
+
+    async def set_many(self, model: type, column: Any, values: dict, *, keep_version: bool = False) -> list:
+        raise DatabaseError("MongoDB has no set_many. Use update or change for each row")
 
     async def admin_sql(
         self, statement: Any, into: type | None = None, *, allow_all: bool = False

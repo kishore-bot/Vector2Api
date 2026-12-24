@@ -68,7 +68,9 @@ Every queue and count has a hard limit. No unbounded queue exists anywhere.
 
 | Limit | Default | On exceed |
 | --- | --- | --- |
-| `max_connections` | 10,000 | Refuse new QUIC connections. From half of it, clients must prove their address first |
+| `max_connections` | 10,000 | Refuse new QUIC connections. From half of it, clients must prove their address first. Also an upper bound for TCP |
+| `tcp_connections` | 1,024 | Refuse new TCP connections (HTTP/1.1, HTTP/2, WebSocket, SSE). The smaller of this and `max_connections` counts. Counted in the metrics, one log line per minute |
+| `tcp_connections_per_address` | 256 | Refuse TCP connections from one address (an IPv6 /64 is one). Same counting |
 | `max_streams_per_connection` | 100 | QUIC stream limit |
 | `max_inflight` requests | 1,024, the last sixteenth only for essential routes | 503 |
 | `max_queue` (calls waiting for Python) | 4,096 | 503 |

@@ -1,0 +1,121 @@
+//! TCP connection limits: the total and the per-address limit of `Limits`, and
+//! what a refused connection counts as. The loopback range is one host per
+//! address, so 127.0.0.2 and 127.0.0.3 are other clients for the limit.
+
+mod support;
+
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+
+use http::Method;
+use rustls::pki_types::{CertificateDer, ServerName};
+use support::{Identity, LOOPBACK, until};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
+use tokio_rustls::TlsConnector;
+use tokio_rustls::client::TlsStream;
+use v2_core::{App, Reply, Response, Route};
+use v2_transport::{Limits, Sessions, TcpOptions, TcpServer, Tls};
+
+fn ping() -> Route {
+    Route::new(Method::GET, "/ping", |_, _| {
+        Reply::Now(Response::json(b"\"pong\"".to_vec()))
+    })
+}
+
+async fn start(identity: &Identity, limits: Limits) -> (TcpServer, SocketAddr) {
+    let listener = TcpListener::bind(LOOPBACK).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = App::new(vec![ping()]).unwrap();
+    let server = TcpServer::serve_on(
+        listener,
+        Tls::new(vec![identity.cert.clone()], identity.key.clone_key()),
+        limits,
+        Arc::new(app),
+        Arc::new(Sessions::default()),
+        TcpOptions {
+            http: true,
+            websocket_origins: None,
+            grpc: None,
+            graphql: None,
+        },
+    )
+    .unwrap();
+    (server, addr)
+}
+
+/// Opens `count` TCP connections from one local address and keeps them.
+async fn open(from: IpAddr, to: SocketAddr, count: usize) -> Vec<TcpStream> {
+    let mut sockets = Vec::with_capacity(count);
+    for _ in 0..count {
+        let socket = TcpSocket::new_v4().unwrap();
+        socket.bind(SocketAddr::new(from, 0)).unwrap();
+        sockets.push(socket.connect(to).await.unwrap());
+    }
+    sockets
+}
+
+#[allow(deprecated)] // The ring provider is the one the server uses.
+async fn tls(stream: TcpStream, cert: &CertificateDer<'static>) -> TlsStream<TcpStream> {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(cert.clone()).unwrap();
+    let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    let name = ServerName::try_from("localhost").unwrap();
+    TlsConnector::from(Arc::new(config))
+        .connect(name, stream)
+        .await
+        .unwrap()
+}
+
+fn loopback(last: u8) -> IpAddr {
+    IpAddr::from([127, 0, 0, last])
+}
+
+#[tokio::test]
+async fn default_limits_keep_more_than_256_connections() {
+    let identity = Identity::new();
+    let (mut server, addr) = start(&identity, Limits::default()).await;
+    let refused = server.stats_reader();
+    // 150 from each of two addresses: 300 open, and no address is near its limit.
+    let mut open_sockets = open(loopback(1), addr, 150).await;
+    open_sockets.extend(open(loopback(2), addr, 150).await);
+    // The last connection is answered, so every one before it was accepted
+    // (the accept loop takes them in order).
+    let last = open(loopback(3), addr, 1).await.pop().unwrap();
+    let mut last = tls(last, &identity.cert).await;
+    last.write_all(b"GET /ping HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    let mut answer = Vec::new();
+    last.read_to_end(&mut answer).await.unwrap();
+    assert!(
+        answer.starts_with(b"HTTP/1.1 200"),
+        "{}",
+        String::from_utf8_lossy(&answer)
+    );
+    assert_eq!(refused().refused_connections, 0);
+    server.stop();
+    drop(open_sockets);
+    server.finished().await;
+}
+
+#[tokio::test]
+async fn one_address_is_limited_to_256_by_default() {
+    let identity = Identity::new();
+    let (mut server, addr) = start(&identity, Limits::default()).await;
+    let stats = server.stats_reader();
+    // 256 are accepted; the 257th from the same address is refused. It is the
+    // last connection, so when it is counted the others were handled.
+    let _open_sockets = open(loopback(1), addr, 257).await;
+    until(|| stats().refused_connections == 1).await;
+    assert_eq!(stats().refused_connections, 1);
+    server.stop();
+    server.finished().await;
+}

@@ -74,11 +74,24 @@ pub struct Server {
     pub http_tcp: bool,
 }
 
+fn default_tcp_connections() -> usize {
+    1_024
+}
+
+fn default_tcp_connections_per_address() -> usize {
+    256
+}
+
 /// `vector2.Limits`, without the Python queue. Times are in seconds.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Limits {
     pub max_connections: usize,
+    /// Files written before these existed get the defaults.
+    #[serde(default = "default_tcp_connections")]
+    pub tcp_connections: usize,
+    #[serde(default = "default_tcp_connections_per_address")]
+    pub tcp_connections_per_address: usize,
     pub max_streams_per_connection: u32,
     pub max_inflight: usize,
     #[serde(deserialize_with = "present")]
