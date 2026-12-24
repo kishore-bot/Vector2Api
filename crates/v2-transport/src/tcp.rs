@@ -38,9 +38,8 @@ use crate::{Limits, Report, Running, Stats, Tls, websocket};
 const CONNECTION_LIFETIME: Duration = Duration::from_secs(15 * 60);
 /// An HTTP/1.1 connection answers this many requests, then says `Connection: close`.
 const MAX_REQUESTS_PER_CONNECTION: u64 = 1_000;
-/// Open connections from one address (an IPv6 /64 counts as one). Loopback and
-/// NAT clients share an address, so this must let a benchmark of 64 clients in.
-const MAX_CONNECTIONS_PER_ADDRESS: usize = 128;
+/// At most one refusal line per period, however many connections are refused.
+const REFUSAL_LOG_PERIOD: Duration = Duration::from_secs(60);
 const ACCEPT_PAUSE: Duration = Duration::from_millis(50);
 /// How long a stop waits for the first request of a connection that has sent none.
 const STOP_GRACE: Duration = Duration::from_millis(250);
@@ -243,6 +242,7 @@ impl State {
 async fn serve(listener: TcpListener, state: Arc<State>) -> usize {
     let mut connections = JoinSet::new();
     let mut addresses = HashMap::<IpAddr, usize>::new();
+    let mut refusals = RefusalLog::default();
     let measure = state.requests.is_some()
         && (state.limits.max_memory.is_some() || state.service.pulse().is_some());
     let mut memory_tick = interval(Duration::from_millis(250));
@@ -262,9 +262,10 @@ async fn serve(listener: TcpListener, state: Arc<State>) -> usize {
                     continue;
                 };
                 let ip = address_group(peer.ip());
-                if connections.len() >= state.limits.max_connections.min(256)
-                    || addresses.get(&ip).copied().unwrap_or(0) >= MAX_CONNECTIONS_PER_ADDRESS {
+                if connections.len() >= state.limits.tcp_connections
+                    || addresses.get(&ip).copied().unwrap_or(0) >= state.limits.tcp_connections_per_address {
                     state.refused.fetch_add(1, Relaxed);
+                    refusals.refused(&state.limits, Instant::now());
                     continue;
                 }
                 *addresses.entry(ip).or_default() += 1;
@@ -305,6 +306,29 @@ fn address_group(ip: IpAddr) -> IpAddr {
             None => IpAddr::V6(Ipv6Addr::from_bits(v6.to_bits() & !u128::from(u64::MAX))),
         },
         v4 @ IpAddr::V4(_) => v4,
+    }
+}
+
+/// Counts refused connections and writes one line for each period, so a flood
+/// of them does not flood the log. The metrics have the exact count.
+#[derive(Default)]
+struct RefusalLog {
+    unlogged: u64,
+    next: Option<Instant>,
+}
+
+impl RefusalLog {
+    fn refused(&mut self, limits: &Limits, now: Instant) {
+        self.unlogged += 1;
+        if self.next.is_some_and(|next| now < next) {
+            return;
+        }
+        eprintln!(
+            "vector2: {} TCP connection(s) refused since the last line (tcp_connections {}, tcp_connections_per_address {})",
+            self.unlogged, limits.tcp_connections, limits.tcp_connections_per_address,
+        );
+        self.unlogged = 0;
+        self.next = Some(now + REFUSAL_LOG_PERIOD);
     }
 }
 
