@@ -54,7 +54,7 @@ async def running():
     def make_app(base):
         policy = Policy([Operation(name="add", handler=add, permission="math", params={"a": int, "b": int},
                                    required=frozenset({"a", "b"}), description="Add two integers.")])
-        server = A2AServer(policy, name="Vector2 proof", description="P54 proof agent",
+        server = A2AServer(policy, name="Vector2API proof", description="P54 proof agent",
                            url=base + "/protocols/a2a", skills=["add"])
         return App(jsonrpc_unit(policy), a2a_unit(server), a2a_card_unit(server), agui_unit(policy),
                    utcp_unit(policy, base_url=base), tokens={TOKEN: Caller("proof", "alice", ("math",))})
@@ -86,7 +86,7 @@ def test_a2a_sdk_card_message_task_and_refusals():
         async with running() as (base, cert):
             async with httpx.AsyncClient(verify=_context(cert), headers=_auth(), timeout=30) as http:
                 card = await A2ACardResolver(http, base).get_agent_card()
-                assert card.name == "Vector2 proof"
+                assert card.name == "Vector2API proof"
                 assert card.protocol_version == "0.3.0"
                 client = A2AClient(httpx_client=http, agent_card=card)
 

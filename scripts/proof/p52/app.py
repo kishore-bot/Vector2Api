@@ -16,7 +16,7 @@ class Outbox:
 
     @command(public=True)
     async def send(self, to: str, subject: str) -> str:
-        return await self.mail.send(Message(to=[to], subject=subject, text="Hello from the Vector2 P52 proof."))
+        return await self.mail.send(Message(to=[to], subject=subject, text="Hello from the Vector2API P52 proof."))
 
 
 app = App(Outbox, MailOutbox, config=WORK / "vector.toml")

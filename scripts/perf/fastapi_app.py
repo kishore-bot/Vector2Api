@@ -2,7 +2,7 @@
 
 Served by Uvicorn (uvloop, httptools, one worker, TLS, HTTP/1.1). The database comes
 from PERF_DB_DSN, a postgresql:// URL. The pool has as many connections as [database]
-pool of the Vector2 peers (30).
+pool of the Vector2API peers (30).
 """
 
 import base64
