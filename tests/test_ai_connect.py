@@ -15,7 +15,7 @@ import pytest
 from protocol_fixtures import resolver
 from vector2 import App, Caller, query, unit
 from vector2.ai import mcp_client
-from vector2.ai.connect import Connections, pin_of, read_connections
+from vector2.ai.connect import Connections, Result, pin_of, read_connections
 from vector2.ai.mcp_client import (
     MCPCallError,
     MCPClient,
@@ -161,7 +161,7 @@ async def test_declared_tool_is_called_with_the_connection_token_only():
     calls = []
     field = connections(transport=mcp_service(calls))
     with caller_request(ME), _budget():
-        assert await field.call("weather", "forecast", {"city": "Oslo"}) == {"temp": 21}
+        assert (await field.call("weather", "forecast", {"city": "Oslo"})).data == {"temp": 21}
     headers = calls[-1]["headers"]
     assert headers["authorization"] == "Bearer svc-token-123"
     assert calls[-1]["body"]["params"]["name"] == "forecast"
@@ -260,7 +260,7 @@ async def test_parallel_limit_refuses_the_second_call():
 
     results = await asyncio.gather(one(), one(), return_exceptions=True)
     assert sum(isinstance(r, Overloaded) for r in results) == 1
-    assert sum(isinstance(r, dict) for r in results) == 1
+    assert sum(isinstance(r, Result) for r in results) == 1
 
 
 async def test_tool_budget_of_the_agent_run_is_enforced():
@@ -353,7 +353,7 @@ async def test_utcp_manual_calls_only_templates_on_the_connections_host():
         resolve=resolver,
     )
     with caller_request(ME), _budget():
-        assert await field.call("weather", "forecast", {"city": "Oslo"}) == {"temp": 21}
+        assert (await field.call("weather", "forecast", {"city": "Oslo"})).data == {"temp": 21}
     assert calls[-1]["host"] == "weather.example" and calls[-1]["method"] == "POST"
 
 
@@ -411,8 +411,8 @@ async def test_a2a_connection_sends_one_message_and_returns_the_artifact():
     calls = []
     field = Connections(a2a_specs(), transport=a2a_service(calls), resolve=resolver)
     with caller_request(ME), _budget():
-        assert await field.call("weather", "forecast", {"city": "Oslo"}) == {"temp": 21}
-    assert calls[-1]["body"]["params"]["message"]["parts"][0]["data"] == {
+        assert (await field.call("weather", "forecast", {"city": "Oslo"})).data == {"temp": 21}
+    assert calls[-1]["body"]["params"]["message"]["parts"][-1]["data"] == {
         "operation": "forecast",
         "arguments": {"city": "Oslo"},
     }
@@ -573,7 +573,7 @@ def mcp_stream_service(*, wrong_id=False, extra_request=False):
 async def test_mcp_connection_reads_an_event_stream_answer():
     field = connections(transport=mcp_stream_service())
     with caller_request(ME), _budget():
-        assert await field.call("weather", "forecast", {"city": "Oslo"}) == {"temp": 21}
+        assert (await field.call("weather", "forecast", {"city": "Oslo"})).data == {"temp": 21}
 
 
 async def test_mcp_connection_refuses_an_answer_for_another_request_or_a_server_request():
@@ -620,9 +620,9 @@ def test_a2a_0_3_wire_bytes_validate_with_the_pinned_sdk_models():
         with caller_request(ME), _budget():
             return await field.call("weather", "forecast", {"city": "Oslo"})
 
-    assert asyncio.run(go()) == {"temp": 21}
+    assert asyncio.run(go()).data == {"temp": 21}
     request = SendMessageRequest.model_validate(calls[-1]["body"])
-    assert request.params.message.parts[0].root.data == {"operation": "forecast", "arguments": {"city": "Oslo"}}
+    assert request.params.message.parts[-1].root.data == {"operation": "forecast", "arguments": {"city": "Oslo"}}
     reply = asyncio.run(_reply_of_our_server(calls[-1]["body"]))
     assert SendMessageResponse.model_validate(reply).root.result.status.state.value == "completed"
 
@@ -683,7 +683,7 @@ async def test_a_connections_field_in_a_unit_serves_one_real_request(tls):
 
         @query
         async def plan(self, caller: Caller, city: str) -> dict:
-            forecast = await self.connect.call("weather", "forecast", {"city": city})
+            forecast = (await self.connect.call("weather", "forecast", {"city": city})).data
             return {"city": city, "forecast": forecast}
 
     app = App(Trips, provide=[field], tokens={"blue": Caller("blue", "alice", ())})

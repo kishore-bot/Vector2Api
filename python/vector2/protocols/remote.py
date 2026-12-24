@@ -7,6 +7,7 @@ at most, and a response size limit of 256 KiB. The network work is done by `vect
 
 import json
 from collections.abc import Mapping
+from typing import NamedTuple
 from urllib.parse import urlsplit
 
 from vector2.web.client import Client, Response
@@ -14,10 +15,27 @@ from vector2.web.client import Client, Response
 MAX_TIMEOUT = 30.0
 MAX_RESPONSE = 256 * 1024
 MAX_HOSTS = 32
+MAX_TEXT = 32768  # characters of text an answer may carry
 
 
 class RemoteError(Exception):
     """A remote call was refused or failed. The message is safe to show."""
+
+
+class RemoteStatus(RemoteError):
+    """The remote host answered with a status outside 2xx. Only the number is kept."""
+
+    def __init__(self, status: int):
+        super().__init__(f"The remote host answered {status}.")
+        self.status = status
+
+
+class Reply(NamedTuple):
+    """One answer: its media type, its body and the few protocol headers we read (lower case names)."""
+
+    media: str
+    body: bytes
+    headers: Mapping[str, str]
 
 
 def checked_url(url: str, allowed_hosts: frozenset[str]) -> str:
@@ -67,8 +85,8 @@ class RemoteClient:
         return await self._send("POST", url, data, token, headers)
 
     async def post_message(self, url: str, body: object, *, token: str | None = None,
-                           headers: Mapping[str, str] | None = None) -> tuple[str, bytes]:
-        """POST one JSON-RPC message. The answer is JSON or one text/event-stream; returns (media type, body)."""
+                           headers: Mapping[str, str] | None = None) -> Reply:
+        """POST one JSON-RPC message. The answer is JSON or one text/event-stream."""
         try:
             data = json.dumps(body, allow_nan=False, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         except (ValueError, TypeError, RecursionError):
@@ -79,10 +97,10 @@ class RemoteClient:
 
     async def _send(self, method: str, url: str, body: bytes | None, token: str | None,
                     extra: Mapping[str, str] | None = None) -> bytes:
-        return (await self._exchange(method, url, body, token, extra))[1]
+        return (await self._exchange(method, url, body, token, extra)).body
 
     async def _exchange(self, method: str, url: str, body: bytes | None, token: str | None,
-                        extra: Mapping[str, str] | None = None, *, events: bool = False) -> tuple[str, bytes]:
+                        extra: Mapping[str, str] | None = None, *, events: bool = False) -> Reply:
         checked = checked_url(url, self._hosts)
         headers = {"accept": "application/json, text/event-stream" if events else "application/json"}
         for key, value in (extra or {}).items():
@@ -102,8 +120,10 @@ class RemoteClient:
         except Exception:
             raise RemoteError("The remote call failed or hit its limits.") from None
         if not 200 <= reply.status < 300:
-            raise RemoteError(f"The remote host answered {reply.status}.")
+            raise RemoteStatus(reply.status)
         if len(reply.body) > MAX_RESPONSE:
             raise RemoteError("The remote reply is larger than 256 KiB.")
-        media = {name.lower(): value for name, value in reply.headers.items()}.get("content-type", "")
-        return media.split(";", 1)[0].strip().lower(), reply.body
+        lower = {name.lower(): value for name, value in reply.headers.items()}
+        media = lower.get("content-type", "").split(";", 1)[0].strip().lower()
+        kept = {name: lower[name] for name in ("mcp-session-id",) if name in lower}
+        return Reply(media, reply.body, kept)
