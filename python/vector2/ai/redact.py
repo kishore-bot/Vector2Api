@@ -125,7 +125,7 @@ class Redaction:
 
         return _PLACEHOLDER_RE.sub(back, text)
 
-    def stream(self) -> "StreamRestorer":
+    def stream(self) -> StreamRestorer:
         return StreamRestorer(self)
 
     def _placeholder(self, label: str, value: str) -> str:
@@ -139,7 +139,7 @@ class Redaction:
                 self._issued[(label, value)] = known
                 self._original[known] = value
             return known
-        digest = sha256(f"{self._tenant}\0{label}\0{value}".encode("utf-8")).hexdigest()[:16]
+        digest = sha256(f"{self._tenant}\0{label}\0{value}".encode()).hexdigest()[:16]
         placeholder = f"[{label}_{digest}]"
         known = self._original.get(placeholder)
         if known is None:
