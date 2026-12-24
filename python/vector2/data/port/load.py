@@ -1,4 +1,4 @@
-﻿"""Build typed views from the records returned by database adapters."""
+"""Build typed views from the records returned by database adapters."""
 
 import json
 from datetime import UTC

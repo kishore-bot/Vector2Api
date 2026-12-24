@@ -1,4 +1,4 @@
-﻿"""Neo4j relation views using the edges managed by each model Ref."""
+"""Neo4j relation views using the edges managed by each model Ref."""
 
 from vector2.data.model import Meta
 from vector2.data.port.load import same_tenant

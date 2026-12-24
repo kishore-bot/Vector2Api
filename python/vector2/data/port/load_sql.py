@@ -1,4 +1,4 @@
-﻿"""Render a relation view as one SQL statement on SQLite and MySQL."""
+"""Render a relation view as one SQL statement on SQLite and MySQL."""
 
 import json
 from typing import Any
@@ -66,6 +66,10 @@ def _object(meta: Meta, names: tuple[str, ...], alias: str, style: str) -> str:
         expression = f"{alias}.{q(name)}"
         if style == "mysql" and meta.columns[name].sql_type == "numeric":
             expression = f"CAST({expression} AS CHAR)"
+        elif style == "sqlite" and meta.columns[name].sql_type == "double precision":
+            # JSON_OBJECT of an older SQLite (3.46 for one) writes 15 digits. As text, 17 digits give
+            # the same float back. PRINTF writes NULL as 0, so NULL stays outside.
+            expression = f"CASE WHEN {expression} IS NOT NULL THEN PRINTF('%!.17g', {expression}) END"
         args.extend((f"'{name}'", expression))
     # SQLite limits function arguments. Keep one object equivalent for wide
     # projections as well, using disjoint keys to avoid overwriting values.

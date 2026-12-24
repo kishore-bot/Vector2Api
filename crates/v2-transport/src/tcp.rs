@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::future::Future as _;
 use std::io::{self, Cursor, IoSlice};
-use std::net::{IpAddr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, SocketAddr};
 use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -27,6 +27,7 @@ use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{Instant, MissedTickBehavior, Sleep, interval, sleep, timeout};
 use tokio_rustls::{TlsAcceptor, server::TlsStream};
 use v2_core::Service;
+use v2_core::route_limits::address_group;
 
 use crate::GraphqlPlan;
 use crate::grpc::GrpcPlan;
@@ -298,18 +299,6 @@ async fn serve(listener: TcpListener, state: Arc<State>) -> usize {
     })
     .await;
     drained.map_or_else(|_| state.in_flight(), |()| 0)
-}
-
-/// The key of the limit for each address. One IPv6 host usually owns a whole
-/// /64, so the /64 counts as one address. An IPv4-mapped address is IPv4.
-fn address_group(ip: IpAddr) -> IpAddr {
-    match ip {
-        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
-            Some(v4) => IpAddr::V4(v4),
-            None => IpAddr::V6(Ipv6Addr::from_bits(v6.to_bits() & !u128::from(u64::MAX))),
-        },
-        v4 @ IpAddr::V4(_) => v4,
-    }
 }
 
 /// Counts refused connections and writes one line for each period, so a flood

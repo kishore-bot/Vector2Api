@@ -202,7 +202,8 @@ def _failure(case: Case, reply, document: dict) -> str | None:
     expected = case.spec["responses"].get(str(reply.status))
     if expected is None:
         return f"HTTP {reply.status} is absent from OpenAPI"
-    if case.malformed and reply.status != 400:
+    # A quota is checked before the body, so a documented 429 is right here too.
+    if case.malformed and reply.status not in (400, 429):
         return f"malformed JSON returned HTTP {reply.status} instead of HTTP 400"
     headers = {name.lower(): value for name, value in reply.headers}
     mime = headers.get("content-type", "").partition(";")[0].strip().lower()

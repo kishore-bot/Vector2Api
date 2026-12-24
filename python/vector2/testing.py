@@ -52,7 +52,7 @@ class Reply:
 
     status: int
     body: bytes = field(repr=False)
-    headers: tuple[tuple[str, str], ...] = ()
+    headers: tuple[tuple[str, str], ...] = field(default=(), repr=False)
 
     @property
     def json(self) -> Any:

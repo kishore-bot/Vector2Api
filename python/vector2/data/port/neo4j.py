@@ -579,18 +579,6 @@ class Neo4jPort(Db):
 
     # Reading
 
-    async def _load_projection(self, plan, key):
-        from vector2.data.port.load_neo4j import cypher
-
-        params = _Params()
-        text = cypher(self, plan, key, params)
-
-        async def work(run: _Run):
-            return await run(text, params.values)
-
-        rows = await self._exec(work, plan.root.meta.cls.__name__, "read", read=True)
-        return rows[0] if rows else None
-
     async def _load_view(self, view: View, key: object) -> Any:
         from vector2.data.port.load import answer
         from vector2.data.port.load_neo4j import statement

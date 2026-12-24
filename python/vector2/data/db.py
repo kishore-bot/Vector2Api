@@ -101,7 +101,7 @@ class Db:
     # Seconds. `[database]` in vector.toml sets them.
     transaction_timeout = 10.0
     long_transaction = 1.0
-    # `load` reads the children in the same statement. The other databases read them one by one.
+
     def __init__(self, native: _native.Database, *, read_only: bool = False):
         self._native = native
         self._admin_sql = False

@@ -58,6 +58,13 @@ async def test_openapi_generator_replays_and_checks_a_running_app():
     assert len(made) == 5
     assert any(case.malformed for case in made)
     assert await check_app(app, 7) == 0
+    # A quota comes before the body, so malformed JSON may get its 429.
+    broken = next(case for case in made if case.malformed)
+    limited = Reply(429, b"{}", (("content-type", "text/plain"),))
+    broken.spec["responses"]["429"] = {"content": {"text/plain": {}}}
+    assert _failure(broken, limited, document) is None
+    assert "malformed" in _failure(broken, Reply(200, b"{}"), document)
+    assert "secret" not in repr(Reply(200, b"", (("set-cookie", "secret"),)))
 
 
 def test_openapi_contract_reports_each_failure_without_echoing_values():

@@ -417,13 +417,6 @@ class MongoPort(Db):
             }
         )
 
-    async def _load_projection(self, plan, key):
-        from vector2.data.port.load_mongo import pipeline, result
-
-        cursor = await self._collection(plan.root.meta).aggregate(pipeline(plan, key), session=self._session())
-        rows = await cursor.to_list(1)
-        return result(plan, rows[0] if rows else None)
-
     async def _load_view(self, view: View, key: object) -> Any:
         from vector2.data.port.load import answer
         from vector2.data.port.load_mongo import pipeline, result

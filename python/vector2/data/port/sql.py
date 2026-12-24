@@ -263,14 +263,6 @@ class SqlPort(Db):
     def _value(self, meta: Meta, name: str, value: Any) -> Any:
         return codec.to_sql(meta.columns[name].sql_type, value, self._dialect.style)
 
-    async def _load_projection(self, plan, key):
-        from vector2.data.port.load_sql import port_rows, sql_port
-
-        params = Params()
-        text = sql_port(plan, key, params, self._dialect.name)
-        rows, _, _ = await self._statement(text, params.values)
-        return port_rows(plan, rows)
-
     async def _load_view(self, view: View, key: object) -> Any:
         from vector2.data.port.load import answer
         from vector2.data.port.load_sql import result, statement
