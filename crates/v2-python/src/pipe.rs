@@ -22,11 +22,11 @@ use crate::inbox::{Answer, Inbox, Message, Ticket};
 use crate::pulse::Trace;
 
 /// The Python side waits when this much is buffered.
-const FULL: usize = 64 * 1024;
+pub(crate) const FULL: usize = 64 * 1024;
 /// Includes the SSE prefix and both trailing newlines.
-const EVENT_MAX: usize = 64 * 1024;
-const EVENT_PREFIX: &[u8] = b"data: ";
-const EVENT_END: &[u8] = b"\n\n";
+pub(crate) const EVENT_MAX: usize = 64 * 1024;
+pub(crate) const EVENT_PREFIX: &[u8] = b"data: ";
+pub(crate) const EVENT_END: &[u8] = b"\n\n";
 
 #[derive(Default)]
 struct State {
@@ -163,6 +163,12 @@ pub(crate) struct Sink {
 
 #[pymethods]
 impl Sink {
+    /// Whether the items go out as server-sent events.
+    #[getter]
+    fn events(&self) -> bool {
+        self.events
+    }
+
     /// Starts the response, if it has not started. After this a failure can
     /// only break the stream off.
     fn open(&self) -> PyResult<()> {
@@ -253,6 +259,18 @@ impl Sink {
             room.call_method1(py, intern!(py, "set_result"), (py.None(),))?;
         }
         Ok(())
+    }
+
+    /// Answers with `answer` if nothing was answered yet. False when the stream
+    /// already started, so the caller can say so.
+    pub(crate) fn attach(&self, answer: Answer) -> bool {
+        match self.unopened() {
+            Some(reply) => {
+                let _ = reply.send(answer);
+                true
+            }
+            None => false,
+        }
     }
 
     /// The sender for an ordinary answer, when nothing was sent yet.

@@ -12,6 +12,12 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 - `@provider` classes and functions (also with `yield`) are found by type. `provide=[...]` is optional.
 - New: constructor parameters, `Named`, interfaces with `gives=`, `list[T]`, `replace=[...]` in tests, and `@provider(flavor="dev")`. See [Dependency injection](docs/dev/dependency-injection.md).
 
+### Flow
+- New: `StateFlow` (a value and its changes) and `SharedFlow` (one source, many listeners, bounded, with `overflow` and `max_listeners`). `flow.share(scope, ...)` and `flow.state(scope, ...)` feed them inside a scope. In one process only. See [Coroutines and Flow](docs/dev/coroutines-and-flow.md).
+- New operators on `Flow`: `combine`, `zip`, `merge`, `debounce`, `distinct`, `flat_map_latest`, `on_each`, `catch` and `retry`.
+- A `@stream` route can return a `SharedFlow` or `StateFlow`. Rust encodes each item once and sends the same bytes to every listener (NDJSON and SSE), with a bounded queue per listener. A client that leaves is removed at once. At app shutdown every listener ends after the items it holds; the flow stays usable. One `max_listeners` limit covers Python and `@stream` listeners; a listener over it gets 503 `E_OVERLOAD`. An item too big for SSE makes `emit` raise while an SSE listener is attached.
+- `map`, `filter`, `on_each` and `distinct` share one loop, so a chain of them costs much less for each item.
+
 ### AI
 - New: `@rag` and `@cag` routes that return an `Answer` with its sources.
 - New: `@agent_route` runs an agent as a route. It pauses for a person's approval, and an audit log keeps each tool call.
@@ -27,7 +33,18 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 - `Repo.linked(rows, Model.ref_field)` loads the rows that a Ref points at, without one query per row.
 - Decimals sort and compare exactly on SQLite, MongoDB and Neo4j. SQLite now refuses more than 34 significant digits.
 
+### Test classes with injection
+- `@app_test(App(...))` runs a class of tests over HTTP/3. `api: TestApp` and `mail: Fake[Mail]` are filled by type, with a new app for each test.
+- `@unit_test(Unit)` runs one unit with no server. `Fake[T]` records calls, and an answer must have the method's return type.
+- `@cases(...)` gives named cases. A mistake in a test class stops the test module at import, with the text that says what to write.
+- In `@unit_test`, a provider that the unit needs and the test does not declare is a strict fake. `Real[T]` takes the real one. An undeclared `Db` is an error.
+- A hand-written fake class can be a field (`mail: HandMail`). Shared fields come from a base class that test classes inherit. `@cases` works with pytest fixtures.
+- Return types are checked. Static methods, class methods, generators and nested classes stop the import. A property or attribute of a fake fails when the app reads it, unless the test sets it.
+- A unit test fakes a `Db` (`db: Fake[Db]`) without database settings. A unit that another unit needs is a strict fake of its contract, or `Real[Unit]` for the real one.
+- `vector test --database` runs the app on a fresh PostgreSQL cluster for the run; rows from one test stay for the next test of the run.
+
 ### Fixed
+- A stop cut off running HTTP/1.1 and HTTP/2 requests when no HTTP/3 request was open. The server, `vector2-server` too, now waits for them as for HTTP/3: at most `[limits] drain` seconds. Requests cut off after that are counted, a silent connection does not hold the stop, and a second signal still stops at once.
 - Agent memory (`vector2.ai.memory`) failed on a real PostgreSQL.
 - Soft delete (`Deleted`) removed the row for real on SQLite, MySQL and MongoDB. It now marks the row, as on PostgreSQL.
 - MongoDB skipped field rules (`Range`, `MinLen`, `MaxLen`, choices).

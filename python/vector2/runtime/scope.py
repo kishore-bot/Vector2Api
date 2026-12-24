@@ -2,7 +2,7 @@
 
 import asyncio
 import re
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from contextvars import ContextVar
 from typing import Any
 
@@ -101,6 +101,8 @@ class scope:
         self._errors: list[BaseException] = []
         self._owner: asyncio.Task | None = None
         self._ending = False
+        # Run when the body ends, before the children are waited for (see flow.share).
+        self._closers: list[Callable[[], None]] = []
         # True after we cancelled the owner because of a failure.
         self._interrupted = False
 
@@ -158,6 +160,8 @@ class scope:
 
     async def __aexit__(self, _type, error: BaseException | None, _tb) -> bool:
         self._ending = True
+        for close in self._closers:
+            close()
         raised = error
         _deadline.reset(self._token)
         if self._interrupted:
