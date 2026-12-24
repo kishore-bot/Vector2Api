@@ -9,9 +9,9 @@ from uuid import uuid4
 from vector2.core.errors import Conflict, Invalid, VectorError
 from vector2.data.db import Db
 
-
 _MAX_AMOUNT = 10**15
 Status = Literal["succeeded", "failed", "cancelled", "uncertain"]
+_FEATURE_BYTES = 128
 
 
 class QuotaExceeded(VectorError):
@@ -77,12 +77,39 @@ class Usage:
     cached: int = 0
     reasoning: int = 0
     cost: int = 0
-    # Cache writes, priced by Llm. The ledger stores only the five columns above.
+    # Cache writes, priced by Llm. The ledger stores them in written_tokens (v2).
     written: int = 0
 
     def __post_init__(self) -> None:
         for value in astuple(self):
             _integer(value, _MAX_AMOUNT)
+
+
+@dataclass(frozen=True, slots=True)
+class AlertPolicy:
+    """When to warn about spend. `budget_share` is a fraction of the tenant's daily or monthly
+    budget (0 turns it off). `spike_factor` is how many times the average 15-minute spend of the
+    last day the latest 15 minutes must reach (0 turns it off)."""
+
+    budget_share: float = 0.8
+    spike_factor: float = 3.0
+
+    def __post_init__(self) -> None:
+        if type(self.budget_share) not in (int, float) or not 0 <= self.budget_share <= 1:
+            raise ValueError("Set the budget warning share from 0 to 1.")
+        if type(self.spike_factor) not in (int, float) or not 0 <= self.spike_factor <= 1000:
+            raise ValueError("Set the spike warning factor from 0 to 1000.")
+
+
+@dataclass(frozen=True, slots=True)
+class Alert:
+    """A spend warning, given once per window. It holds no user or message content."""
+
+    tenant: str
+    kind: Literal["budget_daily", "budget_monthly", "spike"]
+    window: str
+    observed: int
+    threshold: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,9 +122,14 @@ class Reservation:
     fence: str = field(repr=False)
 
 
-def schema_sql() -> str:
-    """Return the PostgreSQL migration for offline review and deployment."""
-    return files("vector2.ai").joinpath("ledger_schema.sql").read_text(encoding="utf-8")
+def schema_sql(*, upgrade: bool = False) -> str:
+    """Return the PostgreSQL migration. A fresh install gets v1 then v2. `upgrade` gives only the
+    v1 to v2 step, for a database that already has the 0.2.0 schema."""
+    resources = files("vector2.ai")
+    step = resources.joinpath("ledger_upgrade_v2.sql").read_text(encoding="utf-8")
+    if upgrade:
+        return step
+    return resources.joinpath("ledger_schema.sql").read_text(encoding="utf-8") + "\n" + step
 
 
 class Ledger:
@@ -109,10 +141,14 @@ class Ledger:
     async def reserve(
         self, tenant: str, user: str, key: str, provider: str, model: str, estimate: Usage, *,
         tenant_quota: Quota, user_quota: Quota, lease: int = 300, request_id: str | None = None,
+        feature: str = "",
     ) -> Reservation:
-        """Reserve worst-case usage before dispatching to the provider."""
+        """Reserve worst-case usage before dispatching to the provider. `feature` names the
+        operation that made the call, for the usage report. It is not used for admission."""
         for value in (tenant, user, provider, model):
             _identifier(value)
+        if type(feature) is not str or len(feature.encode("utf-8")) > _FEATURE_BYTES or "\0" in feature:
+            raise Invalid("Name the AI feature in at most 128 bytes.")
         digest = sha256(_identifier(key)).hexdigest()
         fence = uuid4().hex
         request_id = fence if request_id is None else request_id
@@ -124,9 +160,9 @@ class Ledger:
             raise Invalid("Supply typed AI usage and tenant and user quotas.")
         rows, _ = await self._db._run(
             "SELECT vector2_ai.reserve($1, $2, $3, $4, $5, $6, $7, "
-            "$8::bigint[], $9::bigint[], $10::bigint[], $11::bigint) AS decision",
+            "$8::bigint[], $9::bigint[], $10::bigint[], $11::bigint, $12) AS decision",
             [tenant, user, digest, fence, provider, model, request_id, list(astuple(estimate))[:5],
-             list(astuple(tenant_quota)), list(astuple(user_quota)), lease],
+             list(astuple(tenant_quota)), list(astuple(user_quota)), lease, feature],
             alone=True, internal=True,
         )
         match rows[0]["decision"]:
@@ -152,6 +188,24 @@ class Ledger:
         await self._db._run(
             "SELECT vector2_ai.settle($1, $2, $3, $4, $5, $6::bigint[])",
             [reservation.tenant, reservation.user, reservation.digest, reservation.fence,
-             status, list(astuple(usage))[:5] if usage is not None else None],
+             status, list(astuple(usage)) if usage is not None else None],
             alone=True, internal=True,
         )
+
+    async def warnings(self, tenant: str, *, daily_limit: int, monthly_limit: int,
+                       policy: AlertPolicy, check_spike: bool = False) -> list[Alert]:
+        """Record the spend warnings that are due now. Each window is returned to one caller only.
+
+        The database inserts each warning once; concurrent workers race on that insert, so the
+        loser gets nothing back."""
+        _identifier(tenant)
+        _integer(daily_limit, _MAX_AMOUNT)
+        _integer(monthly_limit, _MAX_AMOUNT)
+        rows, _ = await self._db._run(
+            "SELECT alert_kind, alert_window, alert_observed, alert_threshold FROM vector2_ai.warn("
+            "$1, clock_timestamp(), $2, $3, $4::numeric, $5::numeric, $6::boolean)",
+            [tenant, daily_limit, monthly_limit, policy.budget_share, policy.spike_factor, check_spike],
+            alone=True, internal=True,
+        )
+        return [Alert(tenant, row["alert_kind"], row["alert_window"], int(row["alert_observed"]),
+                      int(row["alert_threshold"])) for row in rows]
