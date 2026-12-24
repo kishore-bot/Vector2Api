@@ -15,7 +15,13 @@ import pytest
 from protocol_fixtures import resolver
 from vector2.ai import mcp_client
 from vector2.ai.connect import Connections, pin_of, read_connections
-from vector2.ai.mcp_client import MCPCallError, MCPClient, RemoteEndpoint, RemoteTool, _sse
+from vector2.ai.mcp_client import (
+    MCPCallError,
+    MCPClient,
+    RemoteEndpoint,
+    RemoteTool,
+    _sse,
+)
 from vector2.ai.redact import Redaction
 from vector2.ai.run import _active, _Budget
 from vector2.config.secret import Secret

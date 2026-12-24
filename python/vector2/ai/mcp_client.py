@@ -11,7 +11,7 @@ from datetime import datetime
 from email.parser import BytesHeaderParser
 from types import MappingProxyType
 
-from vector2.cli.mcp_protocol import _ProtocolError, _finite_float, _json_bytes
+from vector2.cli.mcp_protocol import _finite_float, _json_bytes, _ProtocolError
 from vector2.config.oidc import _chunks, _endpoint
 from vector2.config.secret import Secret
 from vector2.core.types import _FROM_TEXT, accepts, shape_of
