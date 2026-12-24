@@ -7,7 +7,7 @@ Every listener has its own bounded queue. Nothing is shared between processes.
 import asyncio
 from collections import deque
 from collections.abc import Callable
-from typing import Literal, Self
+from typing import Any, Literal, Self
 
 from vector2.runtime.flow import Flow, _at_least_one, _not_negative
 from vector2.runtime.scope import scope as scope_type
@@ -115,18 +115,35 @@ class SharedFlow[T](Flow[T]):
         if overflow not in OVERFLOWS:
             raise ValueError(f"overflow must be one of {', '.join(OVERFLOWS)}, not {overflow!r}")
         self._replay: deque[T] = deque(maxlen=replay) if replay else deque()
+        self._replay_size = replay
+        self._buffer = buffer
         self._capacity = replay + buffer
         self._overflow: Overflow = overflow
         self._max = _check_listeners(max_listeners)
         self._subs: set[Subscription[T]] = set()
         self._closed = False
         self._moved = asyncio.Event()
+        # The Rust fan-out for `@stream` listeners, made on first use. See `_fanout`.
+        self._fan: Any = None
         super().__init__(self._collect)
 
     @property
     def listeners(self) -> int:
-        """How many listeners are subscribed now."""
-        return len(self._subs)
+        """How many listeners are subscribed now, in Python and in `@stream` responses."""
+        return len(self._subs) + (self._fan.listeners if self._fan is not None else 0)
+
+    def _fanout(self) -> Any:
+        """The native fan-out that `@stream` attaches to. None for overflow="wait", which
+        stays in Python. Encodes each item once; listeners do not run Python."""
+        if self._overflow == "wait":
+            return None
+        if self._fan is None:
+            self._fan = _native_fanout(self._replay_size, self._buffer, self._overflow, self._max)
+            for item in self._replay:
+                self._fan.emit(item)
+            if self._closed:
+                self._fan.close()
+        return self._fan
 
     @property
     def closed(self) -> bool:
@@ -167,6 +184,8 @@ class SharedFlow[T](Flow[T]):
             sub._offer(item)
         if self._replay.maxlen:
             self._replay.append(item)
+        if self._fan is not None:
+            self._fan.emit(item)
         return True
 
     async def emit(self, item: T) -> None:
@@ -183,6 +202,15 @@ class SharedFlow[T](Flow[T]):
         for sub in self._subs:
             sub._ready.set()
         self._moved.set()
+        if self._fan is not None:
+            self._fan.close()
+
+
+def _native_fanout(replay: int, buffer: int, overflow: str, max_listeners: int) -> Any:
+    """A Rust `Fanout` (see crates/v2-python/src/fanout.rs)."""
+    from vector2._native import Fanout
+
+    return Fanout(replay, buffer, overflow, max_listeners)
 
 
 class StateFlow[T](Flow[T]):
@@ -205,6 +233,7 @@ class StateFlow[T](Flow[T]):
         self._max = _check_listeners(max_listeners)
         self._listeners = 0
         self._closed = False
+        self._fan: Any = None
         super().__init__(self._collect)
 
     @property
@@ -221,6 +250,17 @@ class StateFlow[T](Flow[T]):
         self._version += 1
         old, self._changed = self._changed, asyncio.Event()
         old.set()
+        if self._fan is not None:
+            self._fan.emit(new)
+
+    def _fanout(self) -> Any:
+        """The native fan-out for `@stream`: the newest value only, sent first to a new listener."""
+        if self._fan is None:
+            self._fan = _native_fanout(1, 1, "drop_oldest", self._max)
+            self._fan.emit(self._value)
+            if self._closed:
+                self._fan.close()
+        return self._fan
 
     def update(self, change: Callable[[T], T]) -> None:
         """`value = change(value)`. Runs without an await, so no other task can interleave."""
@@ -228,7 +268,8 @@ class StateFlow[T](Flow[T]):
 
     @property
     def listeners(self) -> int:
-        return self._listeners
+        """Listeners in Python and in `@stream` responses."""
+        return self._listeners + (self._fan.listeners if self._fan is not None else 0)
 
     def close(self) -> None:
         """Ends the flow. Listeners get the last value they have not seen, then stop."""
@@ -237,6 +278,8 @@ class StateFlow[T](Flow[T]):
         self._closed = True
         old, self._changed = self._changed, asyncio.Event()
         old.set()
+        if self._fan is not None:
+            self._fan.close()
 
     async def _collect(self):
         if self._listeners >= self._max:

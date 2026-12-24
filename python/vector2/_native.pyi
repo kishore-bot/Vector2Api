@@ -10,6 +10,24 @@ from typing import Any
 class Database:
     def __init__(self, settings: Any, failure: Any, makers: Any) -> None: ...
 
+class Fanout:
+    """One flow of items to `@stream` listeners. Items are encoded once in Rust."""
+
+    def __init__(
+        self,
+        replay: int = 0,
+        buffer: int = 64,
+        overflow: str = "drop_oldest",
+        max_listeners: int = 1000,
+    ) -> None: ...
+    def emit(self, item: Any) -> None: ...
+    def attach(self, sink: Any, events: bool) -> None: ...
+    def close(self) -> None: ...
+    @property
+    def listeners(self) -> int: ...
+    @property
+    def closed(self) -> bool: ...
+
 class Json:
     """JSON that is sent as it is, when a handler returns it as its whole answer."""
 

@@ -19,6 +19,11 @@ def streaming(handler: Callable, where: str) -> Callable[..., Coroutine[Any, Any
         items = handler(*args)
         if inspect.isawaitable(items):
             items = await items
+        # A SharedFlow or StateFlow: the native fan-out sends its items to this
+        # response, so no Python code runs per listener and item.
+        if (native := getattr(items, "_fanout", None)) is not None and (fan := native()) is not None:
+            fan.attach(sink, sink.events)
+            return
         if not hasattr(items, "__aiter__"):
             raise TypeError(f"{where} returned {type(items).__name__}, not a Flow")
         items = aiter(items)

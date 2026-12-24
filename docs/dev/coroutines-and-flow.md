@@ -116,6 +116,30 @@ assert pairs == [0, 2, 4, 6, 8]
 - Leaving a loop early, or a cancel, closes every source at once. Their
   `finally` blocks run.
 
+## Streams to clients
+
+A `@stream` route can return a `SharedFlow` or `StateFlow` directly:
+
+```python
+@stream
+def feed(self, caller: Caller) -> SharedFlow[Item]:
+    return flows[caller.tenant]        # the same auth and tenant checks as any stream
+```
+
+- The item is encoded to JSON once, in Rust. Every listener gets the same bytes,
+  so no Python runs per listener and item. NDJSON and SSE both work.
+- Each listener has its own queue of `buffer` items. `overflow` works as above.
+  A `StateFlow` sends the newest value first, then only the newest changes.
+- A client that leaves is removed at once. Idle connections get the usual
+  keep-alive line.
+- `max_listeners` is enforced. A listener over the limit gets an error answer.
+- `overflow="wait"` stays in Python: each listener runs its own generator, so
+  it is slower. Use `drop_oldest` or `drop_newest` for many listeners.
+- An item over 64 KiB is refused for SSE listeners, because one event holds at
+  most 64 KiB.
+- Not done yet: the app's shutdown does not close these flows. Close them yourself
+  (`bus.close()`) before the server stops.
+
 ## Several workers
 
 These flows are in memory, in one process. They do not reach another worker.
