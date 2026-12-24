@@ -79,8 +79,10 @@ def _certificate(folder):
 
 def command(args):
     """Profile one trusted app process on loopback and create a flame graph."""
-    if sys.platform != "linux" or not 1 <= args.seconds <= 60 or not 0 <= args.port <= 65535:
-        raise CliError("Run the profiler on Linux with 1 to 60 seconds and a valid port.")
+    if sys.platform != "linux":
+        raise CliError("vector profile needs Linux: it reads Linux process counters and samples. Use WSL on Windows.")
+    if not 1 <= args.seconds <= 60 or not 0 <= args.port <= 65535:
+        raise CliError("Run the profiler with 1 to 60 seconds and a valid port.")
     path = args.output or Path(f"profile-{args.mode}-{uuid4().hex[:12]}.html")
     if path.exists() or path.is_symlink():
         raise CliError("Choose a new HTML output file.")

@@ -71,6 +71,7 @@ async def test_extension_operation_and_bounds(tls, examples, language, prefix):
             extension.call(b"!")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="builds with gcc flags, and the Windows job has no gcc")
 def test_startup_refuses_nontrusted_file_and_incompatible_abi(examples):
     with pytest.raises(ValueError, match="trusted=True"):
         NativeExtension(examples / "c.so")

@@ -3,6 +3,7 @@
 import json
 
 import pytest
+from conftest import SYMLINKS
 
 from vector2.cli import mcp_project
 
@@ -95,6 +96,7 @@ def test_config_summary_uses_only_the_top_level_file(tmp_path):
     assert mcp_project.config_summary(tmp_path) == {"present": False, "complete": True, "sections": []}
 
 
+@SYMLINKS
 @pytest.mark.parametrize("kind", ["symlink", "hardlink", "directory", "oversized", "malformed"])
 def test_config_summary_refuses_unsafe_or_invalid_files(tmp_path, monkeypatch, kind):
     outside = tmp_path / "outside.toml"

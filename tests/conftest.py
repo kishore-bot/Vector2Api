@@ -15,6 +15,24 @@ import pytest
 from vector2.core.osfs import selector_loop_factory
 
 
+def _symlinks_allowed() -> bool:
+    """Windows lets only some users create symbolic links (Developer Mode or the privilege)."""
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as folder:
+        try:
+            os.symlink(folder, os.path.join(folder, "probe"), target_is_directory=True)
+        except OSError:
+            return False
+    return True
+
+
+SYMLINKS = pytest.mark.skipif(
+    not _symlinks_allowed(),
+    reason="this user cannot create symbolic links (on Windows: Developer Mode or the symlink privilege)",
+)
+
+
 @dataclass(frozen=True)
 class Reply:
     status: int
