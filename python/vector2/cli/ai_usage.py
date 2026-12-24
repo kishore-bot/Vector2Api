@@ -4,7 +4,7 @@ import argparse
 import asyncio
 import json
 from dataclasses import asdict
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from vector2.ai.usage import usage_report
 from vector2.cli.load import load_app
@@ -13,12 +13,21 @@ from vector2.core.errors import CliError, DatabaseError, Invalid, VectorError
 from vector2.data.db import open_db
 
 
+def _day(text: str, flag: str) -> date:
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        raise CliError(f"Give {flag} as a day, YYYY-MM-DD.") from None
+
+
 def run_usage(args: argparse.Namespace) -> int:
-    """Print the report for `--tenant`. Costs are estimates from the configured prices."""
-    end = date.fromisoformat(args.end) if args.end else date.today()
-    start = date.fromisoformat(args.start) if args.start else end - timedelta(days=args.days - 1)
+    """Print the report for `--tenant`. Days are UTC days. Costs are estimates from the configured prices."""
     if not args.tenant:
         raise CliError("Name the tenant with --tenant. The report never mixes tenants.")
+    if type(args.days) is not int or not 1 <= args.days <= 366:
+        raise CliError("Give --days from 1 to 366.")
+    end = _day(args.end, "--end") if args.end else datetime.now(UTC).date()
+    start = _day(args.start, "--start") if args.start else end - timedelta(days=args.days - 1)
     app = load_app(args.app)
     try:
         report = asyncio.run(_load(app, args.tenant, start, end),

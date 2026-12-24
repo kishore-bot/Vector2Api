@@ -232,8 +232,8 @@ def test_ai_usage_cli_needs_a_tenant(capsys):
 class Priced:
     name = "fake"
 
-    def __init__(self, usage=Usage(input=10, output=2)):
-        self.usage = usage
+    def __init__(self, usage=None):
+        self.usage = usage or Usage(input=10, output=2)
 
     async def chat(self, model, messages, limit, key):
         return Reply("answer", self.usage)
@@ -327,3 +327,67 @@ async def test_a_v1_worker_and_the_new_code_both_work_after_the_upgrade_with_onl
             worker_rows = await worker._run(
                 "SELECT feature, status FROM vector2_ai.calls ORDER BY admitted_at", [])
     assert [(r["feature"], r["status"]) for r in worker_rows[0]] == [("", "succeeded"), ("orders.ask", "succeeded")]
+
+
+async def _seed_usage(database, tenant="blue", feature="orders.ask"):
+    async with open_db(Config({"database": database}).database) as db:
+        await migrate(db)
+        ledger = Ledger(db)
+        held = await ledger.reserve(tenant, "ann", "seed-1", "fake", "m", Usage(input=2, output=1, cost=3),
+                                    tenant_quota=Quota(), user_quota=Quota(), feature=feature)
+        await ledger.settle(held, Usage(input=2, output=1, cost=3))
+
+
+async def test_the_usage_route_needs_the_permission_and_shows_only_the_callers_tenant(database, tls):
+    from vector2 import App, Caller
+    from vector2.ai.usage import AiUsage
+
+    await _seed_usage(database)
+    today = datetime.now(UTC).date().isoformat()
+    app = App(AiUsage, config={"database": database}, tokens={
+        "reader": Caller("blue", "ann", ("ai-usage:read",)),
+        "plain": Caller("blue", "ann", ()),
+        "other": Caller("green", "carol", ("ai-usage:read",)),
+    })
+    path = f"/ai-usage/report?start={today}&end={today}"
+    async with app.serve(**tls.files) as server:
+        allowed = await tls.get(server.port, path, token="reader")
+        denied = await tls.get(server.port, path, token="plain")
+        second = await tls.get(server.port, path, token="other")
+    assert allowed.status == 200
+    assert [row["feature"] for row in allowed.json["rows"]] == ["orders.ask"]
+    assert denied.status in (401, 403)
+    assert second.status == 200 and second.json["rows"] == []
+
+
+def test_the_cli_reports_one_tenant_end_to_end_and_refuses_bad_dates(database, tmp_path, capsys):
+    import asyncio
+
+    from vector2.cli.main import main
+    from vector2.core.osfs import selector_loop_factory
+
+    asyncio.run(_seed_usage(database), loop_factory=selector_loop_factory())
+    app_file = tmp_path / "usage_app.py"
+    app_file.write_text(
+        "from vector2 import App, Caller\n"
+        "from vector2.ai.usage import AiUsage\n"
+        f"app = App(AiUsage, config={{'database': {database!r}}}, "
+        "tokens={'reader': Caller('blue', 'ann', ('ai-usage:read',))})\n",
+        encoding="utf-8",
+    )
+    today = datetime.now(UTC).date().isoformat()
+    assert main(["ai", "usage", "--app", str(app_file), "--tenant", "blue", "--start", today, "--end", today]) == 0
+    out = capsys.readouterr().out
+    assert "Usage for tenant blue" in out and "orders.ask" in out
+    assert main(["ai", "usage", "--app", str(app_file), "--tenant", "blue", "--start", "2026-13-40"]) != 0
+    assert "YYYY-MM-DD" in capsys.readouterr().err
+
+
+async def test_an_empty_feature_takes_the_running_operation_name(database):
+    async with open_db(Config({"database": database}).database) as db:
+        await migrate(db)
+        ai = AI(Ledger(db), tenant=Quota(daily_cost=300), user=Quota(daily_cost=300))
+        priced = Llm(Priced(), "priced", max_input=64, max_output=2, input_price=4, output_price=4)
+        await identity(ALICE, lambda: ai.complete(priced, (Message("user", "hi"),), key="op-1"))
+        features = await rows(db, "SELECT feature FROM vector2_ai.calls")
+    assert [row["feature"] for row in features] == ["test.operation"]

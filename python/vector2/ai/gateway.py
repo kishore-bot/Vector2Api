@@ -30,6 +30,7 @@ from vector2.data import batch
 from vector2.runtime.scope import seconds, shield
 
 _IDENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,119}")
+_FEATURE_BYTES = 128
 _TOOL = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _MAX_BYTES = 262144
 _MAX_TEXTS = 128
@@ -246,6 +247,13 @@ async def _close(source) -> None:
     """Close a provider stream, which also closes its HTTP connection."""
     with suppress(Exception):
         await source.aclose()
+
+
+def _operation() -> str:
+    """The running operation's name, used as the usage feature when the caller names none."""
+    request = batch.request()
+    name = str(request.where) if request is not None and request.where else ""
+    return name.encode("utf-8")[:_FEATURE_BYTES].decode("utf-8", "ignore").replace("\0", "")
 
 
 class _Breaker:
@@ -493,7 +501,7 @@ class AI:
         reservation = await self._ledger.reserve(
             who.tenant, who.user_id, reservation_key, candidate.provider.name, candidate.name, budget,
             tenant_quota=self._tenant, user_quota=self._user, request_id=request_id,
-            lease=math.ceil(self._timeout) + 5, feature=feature,
+            lease=math.ceil(self._timeout) + 5, feature=feature or _operation(),
         )
         return reservation_key, budget, reservation
 
