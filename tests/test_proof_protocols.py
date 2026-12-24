@@ -40,12 +40,6 @@ async def add(params, caller):
     return {"sum": params["a"] + params["b"]}
 
 
-def _free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
-
-
 @asynccontextmanager
 async def running():
     """Start the app (engine over HTTP/3) and its HTTPS front. Yields (base URL, certificate path)."""
