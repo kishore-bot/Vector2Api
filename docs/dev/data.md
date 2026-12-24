@@ -255,9 +255,9 @@ replicas = ["db-replica-1:5432"]   # host or host:port, up to 32
 | --- | --- | --- | --- | --- |
 | Transactions | Yes, nested ones are savepoints | Yes, nested ones are savepoints | Yes, nested ones are savepoints | Yes, with a replica set. Nested ones join the outer one. A standalone server is refused before any write |
 | Isolation names | All three | Any name; SQLite always runs serializable, which is at least as strong | All three | `read committed` and `repeatable read` only (snapshot). `serializable` is refused |
-| Decimal `<`, `>`, order | Yes | Refused (stored as text) | Yes | Yes (Decimal128, 34 digits at most) |
+| Decimal `<`, `>`, order | Yes | Refused (stored as text) | Yes, up to 10 decimal places and 28 whole digits, else refused | Yes (Decimal128, 34 digits at most) |
 | Times | Microseconds | Microseconds, stored in UTC | Microseconds, in UTC | Milliseconds. Microseconds are cut (rounded down) on write and in filters |
-| Ref checks on add/update | Same tenant, and the row must exist (a soft-deleted target is not checked) | Same tenant, not deleted | Same tenant, not deleted | Same tenant, not deleted (no foreign keys, so checked in code) |
+| Ref checks on add/update | Same tenant, and the row must exist | Same tenant, and the row must exist | Same tenant, and the row must exist | Same tenant, and the row must exist (no foreign keys, so checked in code) |
 | `on_delete` | Done by foreign keys | Done by foreign keys | Done by foreign keys | Done in code. `cascade` and `set_null` need a transaction, so they are refused on a standalone server |
 | Row locks (`lock=True`) | Yes | No | Yes | No: use a `version()` field and `save()` |
 | Raw SQL (`db.sql`) | Yes | Yes | Yes | No |
@@ -281,7 +281,7 @@ It makes one `db.all(... In ...)` query per 1000 keys. The tenant and soft-delet
 
 - A row with `deleted_at: Deleted = None` is marked, not removed. The same rule holds on all four databases.
 - A row where the field is missing (Mongo) or null counts as not deleted.
-- A soft delete does not cascade to rows that point at it, on any database.
+- A soft delete does not cascade to rows that point at it, on any database. A new row may point at a soft-deleted row, as on PostgreSQL.
 - Before this change, SQLite and MongoDB removed rows for real when `delete` ran. Rows already removed are gone.
 
 ### Rows written by 0.2.0
@@ -290,7 +290,8 @@ Old rows still read. They may compare wrongly with new rows:
 
 - SQLite times written by 0.2.0 kept the caller's offset (`+00:00`). Text order and equality against new rows (`Z`, fixed width) can be wrong. Rewrite them, or filter them in code.
 - SQLite decimals written by 0.2.0 were text such as `12.50`. Equality with the new form (`12.5`) can miss them.
-- MongoDB times written by 0.2.0 already had milliseconds only, so they match new filters. Decimals stored as text there do not sort with Decimal128 values.
+- MongoDB times written by 0.2.0 already had milliseconds only, so they match new filters.
+- MongoDB decimals written by 0.2.0 are text. `=` and `In` filters match both the text and the new Decimal128 form. Range filters (`<`, `>`) and ORDER BY match only the new form, so old rows are missed there.
 
 ## 🛠️ Migrations and checks
 

@@ -101,7 +101,29 @@ class OneValue(Model, table="one_orm_values", tenant=True):
     level: Literal["low", "high"]
 
 
-MODELS = (OneCustomer, OneOrder, OneNote, OneTag, OneMemo, OneValue)
+class OneBranch(Model, table="one_orm_branches", tenant=True):
+    id: int = key()
+    tenant_id: str
+    name: str
+    deleted_at: Deleted = None
+
+
+class OneTicket(Model, table="one_orm_tickets", tenant=True):
+    id: int = key()
+    tenant_id: str
+    branch_id: Annotated[int, Ref(OneBranch)]
+
+
+MODELS = (
+    OneCustomer,
+    OneOrder,
+    OneNote,
+    OneTag,
+    OneMemo,
+    OneValue,
+    OneBranch,
+    OneTicket,
+)
 
 # Environment variable per backend that needs a server.
 SERVERS = {
@@ -402,6 +424,18 @@ async def test_soft_delete_and_restore(target: Target) -> None:
             assert await memos.count() == 1
 
 
+async def test_ref_to_soft_deleted_target_is_allowed(target: Target) -> None:
+    """As on PostgreSQL: a soft-deleted row still exists, so a new row may point at it."""
+    async with target.open() as db:
+        await ready(target, db)
+        branches = repo_of(db, OneBranch)
+        with tenant_of(tenant_name()):
+            branch = await branches.add(OneBranch(name="old"))
+            await branches.remove(branch)
+            ticket = await repo_of(db, OneTicket).add(OneTicket(branch_id=branch.id))
+            assert (await repo_of(db, OneTicket).get(ticket.id)).branch_id == branch.id
+
+
 # Transactions
 
 
@@ -575,3 +609,17 @@ def test_rows_written_by_0_2_0_still_read() -> None:
     old_time = codec.from_sql("timestamptz", "2026-12-24T10:00:00.5+00:00")
     assert old_time == datetime(2026, 12, 24, 10, 0, 0, 500000, tzinfo=UTC)
     assert codec.from_sql("numeric", "12.50") == decimal.Decimal("12.5")
+
+
+def test_mysql_refuses_decimals_it_would_round() -> None:
+    """DECIMAL(38,10) rounds silently past 10 places, so such a value is refused."""
+    from vector2.core.errors import Invalid
+    from vector2.data.port import codec
+
+    assert codec.to_sql("numeric", decimal.Decimal("1.5"), "mysql") == decimal.Decimal(
+        "1.5"
+    )
+    with pytest.raises(Invalid):
+        codec.to_sql("numeric", decimal.Decimal("1.12345678901"), "mysql")
+    with pytest.raises(Invalid):
+        codec.to_sql("numeric", decimal.Decimal("1" * 29), "mysql")

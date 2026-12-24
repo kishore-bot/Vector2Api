@@ -12,9 +12,11 @@ A transaction inside another one joins it. The key counter stays outside, so
 generated keys may have gaps. Ref checks read the target; they are not locks.
 """
 
+import asyncio
 import contextlib
 import contextvars
 import re
+import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -54,10 +56,50 @@ _active: contextvars.ContextVar[tuple[object, _Txn] | None] = contextvars.Contex
 )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class _Txn:
     session: Any
     read_only: bool
+    isolation: str | None
+    # Set when a joined block inside raised. The outer transaction then aborts.
+    failed: bool = False
+
+
+# How often a commit is asked again when MongoDB cannot say whether it happened.
+COMMIT_TRIES = 3
+
+
+def _has_label(error: BaseException, label: str) -> bool:
+    has = getattr(error, "has_error_label", None)
+    return bool(has and has(label))
+
+
+def _conflict_of(error: BaseException) -> Exception | None:
+    """The Conflict for a driver write conflict, or None for any other error."""
+    if not isinstance(error, Exception) or isinstance(error, VectorError):
+        return None
+    if (
+        _has_label(error, "TransientTransactionError")
+        or getattr(error, "code", None) == _WRITE_CONFLICT
+    ):
+        return Conflict(
+            "another request changed the same data at the same time, try again"
+        )
+    return None
+
+
+def _numeric_forms(value: Any) -> list[Any]:
+    """What a decimal filter matches: the Decimal128 of new rows, and the text
+    that 0.2.0 wrote (`12.50`, `-3`), as a pattern. Range filters match Decimal128 only."""
+    stored = codec.to_sql("numeric", value, "mongo")
+    text = codec._canonical(value)
+    negative = "-" if text.startswith("-") else ""
+    whole, dot, fraction = text.lstrip("-").partition(".")
+    if dot:
+        body = re.escape(whole) + r"\." + re.escape(fraction) + "0*"
+    else:
+        body = re.escape(whole) + r"(\.0*)?"
+    return [stored, re.compile("^" + re.escape(negative) + body + "$")]
 
 
 def condition(node: Condition) -> dict[str, Any]:
@@ -75,6 +117,9 @@ def condition(node: Condition) -> dict[str, Any]:
             )
         if node.value is None:
             return {field: {"$eq" if node.sign == "=" else "$ne": None}}
+        if about.sql_type == "numeric" and node.sign in ("=", "<>"):
+            same = {field: {"$in": _numeric_forms(node.value)}}
+            return same if node.sign == "=" else {"$nor": [same]}
         return {
             field: {
                 _COMPARE[node.sign]: codec.to_sql(about.sql_type, node.value, "mongo")
@@ -82,7 +127,12 @@ def condition(node: Condition) -> dict[str, Any]:
         }
     if isinstance(node, In):
         about = node.column.model.__vector_model__.columns[node.column.name]
-        values = [codec.to_sql(about.sql_type, value, "mongo") for value in node.values]
+        if about.sql_type == "numeric":
+            values = [form for value in node.values for form in _numeric_forms(value)]
+        else:
+            values = [
+                codec.to_sql(about.sql_type, value, "mongo") for value in node.values
+            ]
         return {node.column.name: {"$in": values}}
     if isinstance(node, Like):
         start = "" if node.before else "^"
@@ -189,6 +239,8 @@ class MongoPort(Db):
         self._replicas = None
         self._readers: dict = {}
         self._txn_ready = False
+        # Seconds a commit may keep retrying. open_mongo sets it from the settings.
+        self.wait = 10.0
 
     def _collection(self, meta: Meta) -> Any:
         return self._database[meta.table]
@@ -262,8 +314,20 @@ class MongoPort(Db):
     ) -> AsyncIterator[None]:
         found = _active.get()
         if found is not None and found[0] is self:
-            # Joined: the outer transaction commits or aborts everything.
-            yield
+            outer = found[1]
+            if (
+                isolation is not None and isolation != outer.isolation
+            ) or read_only != outer.read_only:
+                raise DatabaseError(
+                    "a transaction inside another one cannot ask for a different isolation or read_only: "
+                    "the outer transaction decides. Remove the argument, or make it match the outer one"
+                )
+            try:
+                yield
+            except BaseException:
+                # The caller may catch this and go on. The outer commit must not keep the half-done part.
+                outer.failed = True
+                raise
             return
         await self._replica_set()
         from pymongo.read_concern import ReadConcern
@@ -274,31 +338,65 @@ class MongoPort(Db):
             "repeatable read": ReadConcern("snapshot"),
         }[isolation]
         session = await self._client.start_session()
-        token = _active.set((self, _Txn(session, read_only)))
+        txn = _Txn(session, read_only, isolation)
+        token = _active.set((self, txn))
         try:
             if concern is None:
                 session.start_transaction()
             else:
                 session.start_transaction(read_concern=concern)
-            yield
-            await session.commit_transaction()
-        except BaseException as error:
-            if session.in_transaction:
-                with contextlib.suppress(Exception):
-                    await session.abort_transaction()
-            if (
-                isinstance(error, Exception)
-                and not isinstance(error, VectorError)
-                and _is_write_conflict(error)
-            ):
-                raise Conflict(
-                    "another request changed the same data at the same time, try again"
-                ) from error
-            raise
+            try:
+                yield
+                if txn.failed:
+                    raise DatabaseError(
+                        "a nested block of this transaction failed, so the whole transaction "
+                        "is aborted and nothing is saved"
+                    )
+            except BaseException as error:
+                await self._abort(session)
+                converted = _conflict_of(error)
+                if converted is None:
+                    raise
+                raise converted from error
+            await self._commit(session)
         finally:
             _active.reset(token)
             with contextlib.suppress(Exception):
                 await session.end_session()
+
+    async def _abort(self, session: Any) -> None:
+        if session.in_transaction:
+            with contextlib.suppress(Exception):
+                await session.abort_transaction()
+
+    async def _commit(self, session: Any) -> None:
+        """Commits. When MongoDB cannot say whether the commit happened, the commit is
+        asked again (a commit may be repeated) until COMMIT_TRIES or the time limit. Then
+        the result is reported as unknown, and the transaction is not aborted, since it
+        may have committed."""
+        from pymongo.errors import PyMongoError
+
+        deadline = time.monotonic() + self.wait
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                await session.commit_transaction()
+                return
+            except PyMongoError as error:
+                if _has_label(error, "UnknownTransactionCommitResult"):
+                    if attempt < COMMIT_TRIES and time.monotonic() < deadline:
+                        await asyncio.sleep(0.1 * attempt)
+                        continue
+                    raise Unavailable(
+                        "MongoDB did not confirm the commit, so the result is unknown. "
+                        "Check the data before you retry the work"
+                    ) from error
+                await self._abort(session)
+                converted = _conflict_of(error)
+                if converted is None:
+                    raise
+                raise converted from error
 
     # Refused features
 
@@ -448,7 +546,6 @@ class MongoPort(Db):
                         "$eq": codec.to_sql(target.key.sql_type, value, "mongo")
                     }
                 },
-                *hidden(target),
             ]
             if target.tenant_name:
                 clauses.append({target.tenant_name: {"$eq": row_tenant}})
@@ -748,6 +845,7 @@ async def open_mongo(
         options["tlsCAFile"] = str(folder / settings.ca)
     client = AsyncMongoClient(**options)
     port = MongoPort(client, client[settings.name])
+    port.wait = settings.wait
     try:
         await port.ping()
     except Unavailable:

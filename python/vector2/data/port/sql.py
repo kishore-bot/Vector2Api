@@ -352,7 +352,6 @@ class SqlPort(Db):
             clauses = [f"{quoted(target.key.name)} = {params(self._value(target, target.key.name, value))}"]
             if target.tenant_name:
                 clauses.append(f"{quoted(target.tenant_name)} = {params(row_tenant)}")
-            _hide(target, clauses)
             sql = f"SELECT 1 FROM {quoted(target.table)} WHERE {' AND '.join(clauses)}"
             rows, _, _ = await self._statement(sql, params.values)
             if not rows:

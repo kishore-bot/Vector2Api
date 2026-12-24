@@ -92,7 +92,14 @@ def to_sql(sql_type: str, value: Any, style: str) -> Any:
         return str(value)
     if sql_type == "numeric":
         if style == "mysql":
-            return value
+            # DECIMAL(38,10): more digits would be rounded by the server without an error.
+            text = _canonical(value)
+            whole, _, fraction = text.lstrip("-").partition(".")
+            if len(fraction) > 10 or len(whole.lstrip("0")) > 28:
+                raise Invalid(
+                    "MySQL keeps 10 decimal places and 28 whole digits, so this decimal does not fit"
+                )
+            return Decimal(text)
         if style == "mongo":
             return _decimal128(value)
         return _canonical(value)
