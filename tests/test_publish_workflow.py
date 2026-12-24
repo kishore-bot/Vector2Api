@@ -100,7 +100,13 @@ def test_shipped_builds_use_the_dist_profile():
     assert "[profile.dist]\ninherits = \"release\"\ndebug = \"none\"\nstrip = \"symbols\"" in CARGO
     assert "[profile.release]\nopt-level = 3\nlto = \"fat\"\ncodegen-units = 1" in CARGO
     assert "rustflags" not in CARGO and "target-cpu" not in BUILD
-    assert BUILD.count("--profile dist") == 4
+    build_args = re.findall(
+        r"^          command: build\n(?:          working-directory: .*\n)?          args: (.*)",
+        BUILD,
+        re.M,
+    )
+    assert len(build_args) == len(re.findall(r"^          command: build$", BUILD, re.M)) == 7
+    assert all(args.startswith("--profile dist ") for args in build_args)
     assert "--release" not in BUILD
 
 
@@ -112,6 +118,49 @@ def test_pgo_is_an_input_and_its_steps_are_gated():
     assert "-Cprofile-generate=%s/pgo-raw" in BUILD
     assert "-Cprofile-use=%s/pgo-merged.profdata" in BUILD
     assert "/io" not in BUILD  # the container mounts the checkout at its own path
+
+
+def test_server_pgo_is_gated_and_builds_only_the_optimized_wheel_for_upload():
+    server = jobs(BUILD)["server-wheels"]
+    gate = "matrix.name == 'linux-x86_64' && inputs.pgo"
+    steps = dict(re.findall(r"^      - name: (.+)\n((?:(?!      - ).*\n)*)", server, re.M))
+    pgo_steps = [step for name, step in steps.items() if name.startswith("Server PGO - ")]
+    assert len(pgo_steps) == 6
+    assert all(f"        if: {gate}\n" in step for step in pgo_steps)
+    assert f"        if: ${{{{ !({gate}) }}}}" in steps["Build the vector2-server wheel"]
+
+    toolchain = "rust-toolchain: ${{ steps.server-rust.outputs.version }}"
+    instrumented = steps["Server PGO - build the instrumented wheel"]
+    optimized = steps["Server PGO - build the optimized wheel"]
+    for step in (instrumented, optimized):
+        assert toolchain in step
+        assert 'manylinux: "2_28"' in step
+        assert "working-directory: crates/v2-server" in step
+    assert "--out server-pgo-instrumented " in instrumented
+    assert "-Cprofile-generate=" in instrumented
+    assert "--out server-dist " in optimized
+    assert "-Cprofile-use=" in optimized
+    assert "path: crates/v2-server/server-dist/*.whl" in server
+
+
+def test_server_pgo_requires_training_and_nonempty_profiles():
+    server = jobs(BUILD)["server-wheels"]
+    assert "rustup component add llvm-tools --toolchain stable" in server
+    assert "profiles=(server-pgo/raw/*.profraw)" in server
+    assert 'if (( ${#profiles[@]} == 0 )); then' in server
+    assert 'for profile in "${profiles[@]}"; do test -s "$profile"; done' in server
+    assert '"$SERVER_LLVM_PROFDATA" merge --failure-mode=any' in server
+    assert "test -s server-pgo/merged.profdata" in server
+    markers = (
+        "--out server-pgo/exporter ",
+        "-Cprofile-generate=",
+        "scripts/perf/train_server_pgo.py",
+        '"$SERVER_LLVM_PROFDATA" merge',
+        "-Cprofile-use=",
+        "actions/upload-artifact@",
+    )
+    positions = [server.index(marker) for marker in markers]
+    assert positions == sorted(positions)
 
 
 def test_docs_name_the_workflows_and_the_environments():

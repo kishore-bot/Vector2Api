@@ -25,7 +25,7 @@ Both names were free on PyPI when this page was written (`https://pypi.org/pypi/
 | `release-assets.yml` | a published GitHub release, or by hand with a tag | Builds the same files and attaches them to that release. Uploads nothing to an index |
 | `wheels.yml` | push to a work branch (not `dev` or `prod`), pull requests, `release-prod` | Tests and signs the Windows wheel. Publishes nothing |
 
-Shipped builds use the `dist` profile in `Cargo.toml` (fat LTO, one codegen unit, stripped). `pgo` (default on) adds profile-guided optimization to the Linux x86_64 `vector2api` wheel. BOLT is not used: it needs an `llvm-bolt` that matches the Rust compiler's LLVM, and the link must keep relocations. Neither is set up in the manylinux build.
+Shipped builds use the `dist` profile in `Cargo.toml` (fat LTO, one codegen unit, stripped). The `pgo` input defaults to `true` and enables profile-guided optimization for the Linux x86_64 `vector2api` and `vector2-server` wheels. Set `pgo` to `false` to build both with plain `dist`. The server uses the generic CPU baseline on each architecture. Its Linux aarch64 wheel always uses plain `dist`.
 
 ## 🔐 One-time setup: Trusted Publishing
 
@@ -68,7 +68,8 @@ Nothing from this path reaches PyPI.
 ## ⚡ What the build checks
 
 - Each wheel is installed in a clean venv and `vector2._native` is imported. The Linux `vector2-server` wheel must print usage and must not link Python.
-- The PGO steps: instrumented build, training on `tests/test_web_routes.py`, `tests/test_serve_protocols.py` and `tests/test_file_routes.py`, `llvm-profdata merge`, optimized build.
+- `vector2api` trains its instrumented build on `tests/test_web_routes.py`, `tests/test_serve_protocols.py` and `tests/test_file_routes.py` before the optimized build.
+- `vector2-server` trains its instrumented executable against a temporary PostgreSQL cluster using `scripts/perf/train_server_pgo.py`. It checks the declared page and get, create, update, and delete over loopback HTTPS with HTTP/3 and HTTP/1.1. The server drains on SIGTERM, then the workflow requires nonempty profiles, merges them with the Rust toolchain's `llvm-profdata`, and builds the final wheel with that data.
 
 > [!WARNING]
 > The repository CI builds only Linux and Windows. Run `build-wheels` by hand on `dev` before each release: it also builds the macOS wheels and the PGO wheel, and uploads nothing.
