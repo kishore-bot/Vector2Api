@@ -2,17 +2,20 @@
 
 import json
 import os
-import select
+import queue
 import signal
 import subprocess
+import sys
+import threading
 import time
 from pathlib import Path
 
 import pytest
-from test_dev import VECTOR
-import sys
+from test_dev import NEW_GROUP, STOP_SIGNAL, VECTOR
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="uses select, POSIX signals and process groups")
+WINDOWS = sys.platform == "win32"
+# Windows cannot signal a process in another group, so the watch test gets its own.
+NEED_LINUX_DATABASE = pytest.mark.skipif(WINDOWS, reason="--database starts PostgreSQL in Linux namespaces")
 
 def run(root, *args, status=0):
     result = subprocess.run([VECTOR, "test", *args], cwd=root, text=True,
@@ -61,6 +64,7 @@ def test_rejects_invalid_options_before_running_tests(tmp_path, args):
     assert "must never import this" not in run(tmp_path, *args, status=1)
 
 
+@NEED_LINUX_DATABASE
 def test_isolated_app_ignores_configured_database_and_cleans_up(tmp_path):
     (tmp_path / "vector.toml").write_text('''
 [database]
@@ -109,6 +113,7 @@ async def isolated_data(vector_database):
     assert not (tmp_path / "migrations").exists()
 
 
+@NEED_LINUX_DATABASE
 def test_applies_recorded_migrations_without_writing_history(tmp_path):
     from vector2.data.migrate import history
     from vector2.data.migrate.catalog import KEYS
@@ -144,27 +149,37 @@ def test_watch_reruns_after_source_edit(tmp_path):
     test = tmp_path / "test_edit.py"
     test.write_text("def test_first(): pass\n")
     process = subprocess.Popen([VECTOR, "test", "--watch"], cwd=tmp_path, stdout=subprocess.PIPE,
-                               stderr=subprocess.STDOUT, start_new_session=True)
+                               stderr=subprocess.STDOUT, creationflags=NEW_GROUP,
+                               **({} if WINDOWS else {"start_new_session": True}))
+    # A reader thread works the same on both systems; select() does not read pipes on Windows.
+    chunks: queue.Queue[bytes] = queue.Queue()
+    threading.Thread(target=lambda: [chunks.put(c) for c in iter(lambda: os.read(process.stdout.fileno(), 8192), b"")],
+                     daemon=True).start()
     try:
         deadline = time.monotonic() + 12
         output = b""
         for count in (1, 2):
             while output.count(b"Waiting for Python") < count:
                 left = deadline - time.monotonic()
-                assert left > 0 and select.select([process.stdout], [], [], left)[0], output
-                chunk = os.read(process.stdout.fileno(), 8192)
-                assert chunk, output
-                output += chunk
+                assert left > 0, output
+                output += chunks.get(timeout=left)
             if count == 1:
                 test.write_text("def test_second(): pass\ndef test_third(): pass\n")
         assert b"1 passed" in output and b"2 passed" in output
-        process.send_signal(signal.SIGTERM)
+        process.send_signal(STOP_SIGNAL)
         assert process.wait(timeout=5) == 130
     finally:
         if process.poll() is None:
             process.terminate()
             process.wait(timeout=5)
         process.stdout.close()
+
+
+@pytest.mark.skipif(not WINDOWS, reason="the Windows wording of the Linux-only database")
+def test_database_says_it_needs_linux_on_windows(tmp_path):
+    (tmp_path / "test_never.py").write_text("def test_never(): pass\n")
+    output = run(tmp_path, "--database", status=1)
+    assert "needs Linux" in output and "Traceback" not in output
 
 
 @pytest.mark.parametrize(

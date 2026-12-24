@@ -64,6 +64,10 @@ def _pytest_args(args, root):
 
 
 def _stop(process):
+    if osfs.WINDOWS:
+        if process.poll() is None:
+            osfs.kill_tree(process)
+        return process.wait(timeout=3)
     try:
         osfs.kill_group(process, signal.SIGTERM)
     except ProcessLookupError:
@@ -98,6 +102,13 @@ def _run(options, app, database):
             os.write(write_fd, payload)
             os.close(write_fd)
             write_fd = None
+        if osfs.WINDOWS:
+            process = subprocess.Popen(
+                [sys.executable, "-I", "-B", "-m", "vector2.cli.test_worker",
+                 "-1", str(os.getpid()), app, *options],
+                env=env, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+            )
+            return process.wait()
         process = subprocess.Popen(
             [sys.executable, "-I", "-B", "-m", "vector2.cli.test_worker",
              str(read_fd if read_fd is not None else -1), str(os.getpid()), app, *options],
@@ -120,7 +131,9 @@ def _signals():
 
     previous = {}
     try:
-        for code in (signal.SIGTERM, getattr(signal, "SIGHUP", signal.SIGTERM)):
+        # Windows has no SIGTERM from a console; Ctrl+Break is its stop signal.
+        codes = (signal.SIGTERM, signal.SIGBREAK) if osfs.WINDOWS else (signal.SIGTERM, getattr(signal, "SIGHUP", signal.SIGTERM))
+        for code in codes:
             previous[code] = signal.signal(code, interrupted)
         yield
     finally:
@@ -130,8 +143,8 @@ def _signals():
 
 def command(args) -> int:
     """Run tests from the current project with optional disposable PostgreSQL."""
-    if sys.platform != "linux":
-        raise CliError("Run vector test on Linux.")
+    if args.database and osfs.WINDOWS:
+        raise CliError("vector test --database needs Linux: the disposable PostgreSQL runs in Linux namespaces. Use WSL.")
     if importlib.util.find_spec("pytest") is None:
         raise CliError("Install pytest in the Vector environment before running tests.")
     root = Path.cwd()

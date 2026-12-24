@@ -52,6 +52,26 @@ def kill_group(process: subprocess.Popen, sig: int = SIGKILL) -> None:
         process.kill()
 
 
+def inherit(handles: list[int]) -> dict:
+    """Popen options that give a child these open handles (sockets or pipes, not
+    C runtime fds). Linux passes the descriptors; Windows marks the handles
+    inheritable and lists them, so nothing else leaks to the child."""
+    if not WINDOWS:
+        return {"pass_fds": handles}
+    for handle in handles:
+        os.set_handle_inheritable(handle, True)
+    startup = subprocess.STARTUPINFO()
+    startup.lpAttributeList = {"handle_list": list(handles)}
+    return {"startupinfo": startup}
+
+
+def kill_tree(process: subprocess.Popen) -> None:
+    """Windows only: ends the process and every process it started. A venv's
+    python.exe starts the real Python, so killing one PID is not enough."""
+    subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+
+
 def selector_loop_factory(wanted: str = "uvloop"):
     """Loop factory for asyncio.run. `wanted` is `[server] loop`; the
     VECTOR_LOOP variable, when set, wins over it.
