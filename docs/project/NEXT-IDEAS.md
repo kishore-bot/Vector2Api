@@ -45,6 +45,10 @@ Our view on the order: 1 to 4 help every user in the first week. 5 fits what mak
 
 ## 3. Papers
 
+[P88](records/P88.md) reviews the full text of P7, P8 and P9 and links to
+newer research. It records the HTTP transport measurements and the
+decisions to keep process workers and defer semantic response caching.
+
 The abstract of each paper was read, not the full text. All numbers are the authors' own, on their setup.
 
 **Agents and tools**
@@ -140,7 +144,11 @@ The todo servers of Test 4 (Vector2API, Go, FastAPI) do the same work. The compa
 1. The first answer on every new HTTPS connection waited about 42 ms (Go: 0.07 ms). The server did not set `TCP_NODELAY`. It is fixed for 0.3.1. HTTP/3 never had it.
 2. With HTTP/1.1 or HTTP/2 switched on, the server refused to run more than one worker. So Python code had one CPU core for those clients. Fixed for 0.3.1.
 3. One task with its labels, items, blockers and comment count takes about six queries with our ORM. Go and FastAPI do it in one, written by hand. Fixed: step 1.
-4. A TLS handshake takes about 2 ms longer than in Go or Uvicorn. The reason is not known yet.
+4. **Open.** The original TLS handshake took about 2 ms longer than in Go
+   or Uvicorn. P88 separated TCP connect, TLS, and first-byte timing.
+   Vector's cold HTTP/1.1 handshake was 0.123 ms slower than the local
+   OpenSSL reference at the median. Repeating the original peer
+   comparison remains open. See [P88](records/P88.md#cold-tls).
 
 Our view: tests ask "is the answer right". Nobody asked "how long does it take next to the others".
 

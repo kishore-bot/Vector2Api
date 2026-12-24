@@ -5,7 +5,7 @@ Follow the row order. P41 comes before P40 because gRPC uses HTTP/2.
 P49 and P50 come before P44. P51 through P53 come after P48.
 Commands marked *(planned)* do not exist yet and may change when the phase is designed. All commands run in WSL Arch Linux.
 
-**Next action:** release 0.3.0: P80 to P84 are merged on `dev`. After it: Windows part 2 (`vector2-server` for Windows, several workers, signing) and the speed comparison of the todo test. See [Publishing](../dev/publishing.md).
+**Next action:** release 0.3.0: P80 to P84 are merged on `dev`. After it: Windows part 2 (`vector2-server` for Windows, several workers, signing) and the speed comparison of the todo test. P88 is ready for local review on `new-feat3`. See [Publishing](../dev/publishing.md).
 
 ## Stage 0: Reset
 
@@ -171,4 +171,4 @@ while the P47 gate runs; builds and tests run after it, one branch at a time.
 | P83 | DONE | Framework gaps, input | `+` in a query is a space. A body field may be a union of plain types, refused at startup when JSON cannot tell its members apart. The idempotency digest uses canonical JSON, old keys still match. `MaxLen` counts characters; a text without `MaxLen` holds 4,096. Points 4, 7, 8 and 9 are in another branch. [Record](records/P83.md) |
 | P85 | DONE | Fixes after the first comparison with Go and FastAPI | The first answer on a new HTTPS connection takes 0.2 ms, not 42. `workers` above 1 also serves HTTP/1.1 and HTTP/2. [Record](records/P85.md) |
 | P87 | DONE | A row with its children in one query, typed `db.sql` | `db.load` and `query(Model).get(View)`: one SELECT on PostgreSQL, read by Rust. `db.sql` needs a class (breaking). `icontains` works on MongoDB. A build with symbols. P86 is in the branch `new-feat2`. [Record](records/P87.md) |
-| P88 | ACTIVE | HTTP transport measurements and research decisions | Compare HTTP/1.1, HTTP/2 and HTTP/3 on loopback and private netem. Profile before tuning. Decide on free threading and semantic caching. [Record](records/P88.md) |
+| P88 | DONE | HTTP transport measurements and research decisions | Keep 128 KiB of HTTP/2 receive credit per stream. The lossy 1 MiB upload improved from 2.87 to 5.27 MiB/s on one connection, and 100 MiB uploads finished within the existing deadline. [Record](records/P88.md) |
