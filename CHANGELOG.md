@@ -12,7 +12,7 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 - Breaking: the ORM checks text lengths with `char_length`, not `octet_length`. A table made before this version keeps its old check until it is migrated.
 - New: a body field may be a union of plain types, such as `int | str | None`. Each JSON value is read by the one member of its kind. A union that JSON cannot tell apart stops the app at startup, with a sentence that says what to write: `int | float` (write `float`), `date | str` (write `str`), `list[int] | list[str]`. A union is not allowed in a path or query value.
 - An `Idempotency-Key` digest now uses the parsed JSON: spaces and member order do not change it. `1` and `1.0` differ. Keys stored before this version still match their request.
-- A route must say which class it returns. `dict`, `Any` and a missing return type now stop the app at startup. Return a dataclass, a `Model` or a `Reply`. `dict`, `Any` and a missing return type now stop the app at startup. Return a dataclass, a `Model` or a `Reply`.
+- A route must say which class it returns. `dict`, `Any` and a missing return type now stop the app at startup. Return a dataclass, a `Model` or a `Reply`.
 - The AI ledger has a new schema. Apply `vector ai upgrade` before the new version starts. Workers of 0.2.0 keep working after it.
 
 ### Automatic dependency injection
