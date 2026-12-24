@@ -407,6 +407,7 @@ class _Link:
         self.checked_at = None
         self.tools: dict[str, _Tool] = {}
         self.handshake: tuple[str, str | None] | None = None  # MCP: (version, session id) of the older path
+        self.protocol: str | None = None  # the MCP version in use once a request has been answered
         token_text = token.reveal() if token is not None else None
         if spec.kind == "mcp":
             self.remote = RemoteClient([self.host], timeout=spec.timeout, transport=transport, resolve=resolve,
@@ -494,7 +495,9 @@ async def _mcp_request(link: _Link, method: str, params: dict, headers: dict) ->
     the initialize handshake (2025-11-25 or an older revision), then its session id on every request."""
     if link.handshake is None:
         try:
-            return await _mcp_exchange(link, method, params, headers, modern=True)
+            result = await _mcp_exchange(link, method, params, headers, modern=True)
+            link.protocol = _VERSION
+            return result
         except _Legacy:
             pass
         except RemoteStatus as refused:
@@ -526,6 +529,7 @@ async def _handshake(link: _Link) -> None:
     await link.remote.post_message(link.spec.url, {"jsonrpc": "2.0", "method": "notifications/initialized"},
                                    token=link.token, headers=headers)
     link.handshake = (version, session)
+    link.protocol = version
 
 
 async def _mcp_tools(link: _Link) -> list:
@@ -623,6 +627,24 @@ def _text(content: object) -> str | None:
     return text
 
 
+def _into(into: type, data: object):
+    """The framework's type check on a remote answer. A protobuf Value (A2A) sends every number as a double,
+    so 21 arrives as 21.0: if the answer does not fit as sent, whole numbers are read as integers and checked again."""
+    try:
+        return _structured(into, json.dumps(data, allow_nan=False, ensure_ascii=False))
+    except (Invalid, ValueError, TypeError, RecursionError):
+        pass
+    def whole(value):
+        if type(value) is float and value.is_integer() and abs(value) < 2**53:
+            return int(value)
+        if type(value) is dict:
+            return {key: whole(child) for key, child in value.items()}
+        if type(value) is list:
+            return [whole(child) for child in value]
+        return value
+    return _structured(into, json.dumps(whole(data), allow_nan=False, ensure_ascii=False))
+
+
 class Connections:
     """The named remote tools of one app. Ask for it by type; it is built from `[connect]`."""
 
@@ -683,6 +705,11 @@ class Connections:
             raise Unavailable(str(failed) or f"The remote service {connection} could not be listed.") from None
         return {name: (tool.description, pin_of(name, tool.description, tool.schema)) for name, tool in found.items()}
 
+    def protocol(self, connection: str) -> str | None:
+        """The MCP version a connection uses, once it has answered: 2026-07-28 or the handshake version."""
+        link = self._links.get(connection)
+        return None if link is None else link.protocol
+
     def invoke_for(self, local: Callable[[str, dict], Awaitable[Any]], *, local_names: Sequence[str] = ()):
         """One `invoke` for `Agent.run`: remote names go to `call`, everything else to `local`. It returns the data, or the text."""
         self.check_local(local_names)
@@ -722,7 +749,7 @@ class Connections:
         if answer.data is None:
             raise Unavailable("The remote service sent no structured data for this typed call.")
         try:
-            value = _structured(into, json.dumps(answer.data, allow_nan=False, ensure_ascii=False))
+            value = _into(into, answer.data)
         except Invalid:
             raise Unavailable("The remote answer does not match the declared type.") from None
         return Result(value, answer.text)
@@ -755,4 +782,4 @@ class Connections:
                 raise RemoteError("bad reply")
             return Result(raw)
         except (RemoteError, KeyError, IndexError, TypeError, AttributeError):
-            raise Unavailable("The remote service refused or failed the call.") from None
+                raise Unavailable("The remote service refused or failed the call.") from None
