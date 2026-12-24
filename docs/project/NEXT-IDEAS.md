@@ -180,9 +180,10 @@ The todo servers of Test 4 (Vector2API, Go, FastAPI) do the same work. The compa
    comment count previously took about six queries. The typed loader uses
    one statement, and the updated Vector2API app passed all 142 shared
    Test 4 checks. See the [P86 record](records/P86.md).
-4. **Open.** The original TLS handshake took about 2 ms longer than in Go
-   or Uvicorn. The cause remains unknown. The release smoke probe reports
-   TLS handshake time separately from first-response time.
+4. ✅ **Fixed in P89.** The TLS handshake took about 2 ms longer than in Go
+   or Uvicorn. The server had no post-quantum key exchange, so it asked every
+   current client for a second, slower key. It now takes 0.6 to 0.7 ms instead of 2.8.
+   See the [P89 record](records/P89.md).
 
 Our view: tests ask "is the answer right". Nobody asked "how long does it take next to the others".
 

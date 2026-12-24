@@ -177,9 +177,8 @@ async fn exchange(
 }
 
 fn config(ca: Option<&Path>) -> io::Result<quinn::ClientConfig> {
-    // See `Tls::into_quic`.
-    #[allow(deprecated)]
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    // See `Tls::into_rustls`.
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let given = ca.map(read_certificates).transpose()?;
     let mut roots = RootCertStore::empty();
     match &given {

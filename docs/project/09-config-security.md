@@ -333,7 +333,7 @@ TLS 1.3 only. 0-RTT only for `query`. Certificates: local for dev, supplied for 
 
 ## Crypto rules
 
-Use audited libraries only (for example `rustls`, `ring` or `aws-lc-rs`, chosen and version-checked when used). No custom crypto. Post-quantum (FIPS 203, 204, 205) is after Linux.
+Use audited libraries only (for example `rustls`, `ring` or `aws-lc-rs`, chosen and version-checked when used). No custom crypto. TLS uses the hybrid post-quantum key exchange X25519MLKEM768 (FIPS 203) since [P89](records/P89.md). Post-quantum signatures (FIPS 204, 205) are after Linux.
 
 ## Not built now
 

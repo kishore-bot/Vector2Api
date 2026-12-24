@@ -2,12 +2,30 @@
 
 use std::io;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Once};
 
 use quinn::crypto::rustls::QuicServerConfig;
 use ring::hmac;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+
+/// The library collects its first random numbers from the timing of the
+/// processor. That takes 30 to 50 ms, once for each process. This does it in
+/// the background at the start, so that the first connection does not wait.
+fn warm_up() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        // Without this thread the first connection does the work itself.
+        let _ = std::thread::Builder::new()
+            .name("v2-tls-warm".into())
+            .spawn(|| {
+                let provider = rustls::crypto::aws_lc_rs::default_provider();
+                for group in &provider.kx_groups {
+                    let _ = group.start();
+                }
+            });
+    });
+}
 
 /// A certificate chain and its private key.
 pub struct Tls {
@@ -52,14 +70,15 @@ impl Tls {
     // Early data (0-RTT) stays off, which is the rustls default. An attacker
     // can replay it, so P06 turns it on only for `query` operations.
     //
-    // The ring provider is marked deprecated because it has no post-quantum
-    // key exchange. It is the provider measured in P02.
-    #[allow(deprecated)]
+    // This provider has X25519MLKEM768, the key exchange that current clients
+    // send a key for. Without it, rustls asks them for a P-384 key: one more
+    // round trip and slower keys.
     pub(crate) fn into_rustls(
         self,
         alpn_protocols: Vec<Vec<u8>>,
     ) -> io::Result<rustls::ServerConfig> {
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        warm_up();
         let mut config = rustls::ServerConfig::builder_with_provider(provider)
             .with_protocol_versions(&[&rustls::version::TLS13])
             .map_err(io::Error::other)?
@@ -74,5 +93,56 @@ impl Tls {
         QuicServerConfig::try_from(self.into_rustls(vec![b"h3".to_vec()])?)
             .map(Arc::new)
             .map_err(io::Error::other)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustls::pki_types::{PrivatePkcs8KeyDer, ServerName};
+    use rustls::{ClientConfig, ClientConnection, HandshakeKind, NamedGroup, ServerConnection};
+
+    /// The server must take the key that the client sends first, and not ask
+    /// for another one (HelloRetryRequest).
+    #[test]
+    fn a_handshake_needs_one_round_trip_and_is_post_quantum() {
+        let made = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        let cert = made.cert.der().clone();
+        let key = PrivatePkcs8KeyDer::from(made.signing_key.serialize_der());
+        let tls = Tls::new(vec![cert.clone()], key.into());
+        let mut server = ServerConnection::new(Arc::new(tls.into_rustls(vec![]).unwrap())).unwrap();
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(cert).unwrap();
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let config = ClientConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let name = ServerName::try_from("localhost").unwrap();
+        let mut client = ClientConnection::new(Arc::new(config), name).unwrap();
+        while client.is_handshaking() || server.is_handshaking() {
+            let mut bytes = Vec::new();
+            while client.wants_write() {
+                client.write_tls(&mut bytes).unwrap();
+            }
+            let mut rest = bytes.as_slice();
+            while !rest.is_empty() {
+                server.read_tls(&mut rest).unwrap();
+                server.process_new_packets().unwrap();
+            }
+            bytes.clear();
+            while server.wants_write() {
+                server.write_tls(&mut bytes).unwrap();
+            }
+            let mut rest = bytes.as_slice();
+            while !rest.is_empty() {
+                client.read_tls(&mut rest).unwrap();
+                client.process_new_packets().unwrap();
+            }
+        }
+        assert_eq!(server.handshake_kind(), Some(HandshakeKind::Full));
+        let group = server.negotiated_key_exchange_group().unwrap();
+        assert_eq!(group.name(), NamedGroup::X25519MLKEM768);
     }
 }
