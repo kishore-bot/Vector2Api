@@ -7,8 +7,7 @@ PostGIS and skips otherwise.
 
 import pytest
 
-from vector2.core.errors import Invalid, NotFound, StartupError
-from vector2.geo.types import GeometryError
+from vector2.core.errors import Invalid, NotFound
 from vector2.ogc import Exposure, OgcService, bbox_of, crs_of, limit_of, offset_of, ogc_unit
 from vector2.ogc.params import CRS84, EPSG_4326
 

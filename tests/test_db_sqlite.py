@@ -3,7 +3,7 @@ enforced by the adapter, the SQL guard, and the feature report. Needs only the
 standard library."""
 
 import contextlib
-from datetime import UTC, datetime
+from datetime import datetime
 
 import pytest
 

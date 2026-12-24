@@ -8,7 +8,6 @@ Skips when a client is missing or curl has no HTTP/3.
 
 import asyncio
 import json
-import os
 import sys
 import uuid
 from contextlib import asynccontextmanager
@@ -39,12 +38,6 @@ TOKEN = "p54-proof-token"
 
 async def add(params, caller):
     return {"sum": params["a"] + params["b"]}
-
-
-def _free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
 
 
 @asynccontextmanager
