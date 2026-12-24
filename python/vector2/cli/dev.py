@@ -276,6 +276,7 @@ def _main(fd: str, parent: str, target: str, host: str, cert: str, key: str) -> 
                 tell(f"ready {server.port}")
                 if osfs.WINDOWS:
                     _watch_link(lines, loop, server.stop)
+                    asyncio.ensure_future(osfs.wake_for_signals())
                 await server.finished()
 
         try:

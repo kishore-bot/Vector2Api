@@ -101,3 +101,12 @@ def test_a_blocked_engine_stops_with_one_sentence(monkeypatch, capsys):
     assert entry.main(["doctor"]) == 1
     out = capsys.readouterr().out
     assert "FAIL  engine: cannot load" in out and "Traceback" not in out
+
+
+@pytest.mark.skipif(not WINDOWS, reason="the Windows answer to several workers")
+def test_several_workers_say_they_need_linux(tmp_path):
+    (tmp_path / "app.py").write_text(APP)
+    (tmp_path / "vector.toml").write_text("[server]\nport = 0\n\n[flavors.dev.server]\nworkers = 2\n")
+    result = vector(tmp_path, "run", "--flavor", "dev", timeout=60)
+    assert result.returncode == 1
+    assert "Several workers need Linux" in result.stderr and "Traceback" not in result.stderr

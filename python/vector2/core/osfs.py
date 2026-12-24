@@ -72,6 +72,14 @@ def kill_tree(process: subprocess.Popen) -> None:
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
 
+async def wake_for_signals(seconds: float = 0.2) -> None:
+    """Windows only: a Selector loop sleeps in select() and does not wake for Ctrl+C,
+    so the signal handler would wait for the next network event. A short timer
+    lets the handler run within `seconds`."""
+    while True:
+        await asyncio.sleep(seconds)
+
+
 def selector_loop_factory(wanted: str = "uvloop"):
     """Loop factory for asyncio.run. `wanted` is `[server] loop`; the
     VECTOR_LOOP variable, when set, wins over it.
