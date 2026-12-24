@@ -46,6 +46,8 @@ log = logging.getLogger("vector2")
 # Without a limit a query may give so many rows. More is an error, because a
 # table grows, and one day the answer would be too large.
 UNLIMITED = 1000
+# Rows that one `set_many` changes. Bigger dicts are split by the caller.
+SET_MANY_LIMIT = 1000
 
 _MAKERS = {
     "date": date.fromisoformat,
@@ -337,6 +339,48 @@ class Db:
             raise NotFound(f"there is no such {model.__name__}")
         names = " and ".join(change.column.name for change in changes if change.bound is not None)
         raise Conflict(f"{names}: not enough left for this change")
+
+    async def set_many[M: Model](
+        self, model: type[M], column: Column, values: dict[object, Any], *, keep_version: bool = False
+    ) -> list[M]:
+        """Sets one field of many rows, each to its own value, in one transaction:
+
+            await db.set_many(Item, Item.position, {item_id: 1, other_id: 2}, keep_version=True)
+
+        All or none: a key with no row of this tenant (or a deleted one) raises
+        `NotFound` and nothing changes. Keys are the model's keys, at most
+        `SET_MANY_LIMIT` at a time. A model with a `version()` needs
+        `keep_version=True`, which says that these changes do not count as a new
+        version, so a reader who read the old version gets no `Conflict`."""
+        meta = meta_of(model)
+        tenant = scope(meta)
+        if column.model is not model:
+            raise TypeError(f"{column!r} does not belong to {model.__name__}")
+        name = column.name
+        if name in (meta.key.name, meta.tenant_name, meta.version_name):
+            raise Invalid(f"{name}: set_many cannot change the key, the tenant or the version")
+        if meta.version_name and not keep_version:
+            raise TypeError(
+                f"{meta.cls.__name__} has a version. Say keep_version=True to set these rows without "
+                "a new version, which readers that saw the old version will not notice"
+            )
+        if not values:
+            raise TypeError("say what to set: db.set_many(Item, Item.position, {id: 1})")
+        if len(values) > SET_MANY_LIMIT:
+            raise Invalid(f"set_many changes up to {SET_MANY_LIMIT} rows at a time. Split the dict")
+        moved = []
+        async with self.transaction():
+            for key, value in values.items():
+                (stored,) = _values(meta, {name: value})
+                sql = f"UPDATE {quoted(meta.table)} SET {quoted(name)} = $2 WHERE {quoted(meta.key.name)} = $1"
+                params: list[Any] = [key, stored]
+                sql += _tenant_and(meta, tenant, params)
+                sql += f" RETURNING {meta.names}"
+                rows = await self._write(meta, sql, params)
+                if not rows:
+                    raise NotFound(f"there is no such {model.__name__} with key {key!r}")
+                moved.append(rows[0])
+        return moved
 
     async def delete(self, row: Model) -> None:
         """Deletes the row. Raises `NotFound` when it is gone already, and
