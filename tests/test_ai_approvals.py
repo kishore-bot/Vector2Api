@@ -18,6 +18,10 @@ from test_ai_agent_route import (
     AgentRuns,
     Desk,
     Orders,
+    Other,
+    OtherRuns,
+    Quick,
+    QuickRuns,
     app_for,
     final,
     prepare,
@@ -479,7 +483,7 @@ async def test_the_store_lets_only_another_user_decide_unless_self_approval_is_a
             None,
             new=True,
             task="t",
-            agent="help",
+            agent="desk_help",
             fingerprint="f" * 64,
             observations="[]",
             pending="{}",
@@ -498,10 +502,22 @@ async def test_the_store_lets_only_another_user_decide_unless_self_approval_is_a
         )
         with pytest.raises(Exception, match="decided, expired"):
             await store.decide(
-                "blue", "ana", "a" * 32, 1, decision="approved", allow_self=False
+                "blue",
+                "ana",
+                "desk_help",
+                "a" * 32,
+                1,
+                decision="approved",
+                allow_self=False,
             )
         row = await store.decide(
-            "blue", "ana", "a" * 32, 1, decision="approved", allow_self=True
+            "blue",
+            "ana",
+            "desk_help",
+            "a" * 32,
+            1,
+            decision="approved",
+            allow_self=True,
         )
         assert row.decided_by == "ana" and expires is not None
 
@@ -539,3 +555,150 @@ async def test_finished_runs_are_purged_with_their_approvals(
     assert await sql(database, "SELECT count(*) AS n FROM vector2_agent.approvals") == [
         {"n": 0}
     ]
+
+
+async def test_an_approver_of_one_agent_cannot_decide_the_calls_of_another(
+    database, tls, tmp_path, monkeypatch
+):
+    """DEE holds the approver permission of both agents, and may still decide only its own agent's calls."""
+    setup_env(monkeypatch, tmp_path)
+    await prepare(
+        database,
+        [
+            propose("orders.refund", '{"query_order":"o-1","query_amount":5}'),
+            final("Done."),
+        ],
+    )
+    app = app_for(database, Orders, Desk, AgentRuns, Other, OtherRuns)
+    async with app.serve("127.0.0.1", 0, **tls.files) as server:
+        port = server.port
+        status, body = await request_json(
+            tls, port, "/other/help", {"task": "Refund o-1."}, token="ana"
+        )
+        assert status == 200, body
+        answer = json.loads(body)
+        assert answer["status"] == "waiting"
+        run = answer["run"]
+
+        status, body = await get(tls, port, "/agent-runs/waiting", "dee")
+        assert status == 200 and json.loads(body) == []
+        status, _ = await request_json(
+            tls, port, f"/agent-runs/{run}/approve?step=1", None, token="dee"
+        )
+        assert status == 409  # the other agent's call is not this agent's to decide
+
+        status, body = await get(tls, port, "/other-runs/waiting", "dee")
+        assert status == 200 and json.loads(body)[0]["run"] == run
+        status, _ = await request_json(
+            tls, port, f"/other-runs/{run}/approve?step=1", None, token="dee"
+        )
+        assert status == 200
+        status, body = await request_json(
+            tls, port, f"/other-runs/{run}/continue", None, token="ana"
+        )
+        assert status == 200, body
+        assert json.loads(body)["status"] == "done"
+
+        status, body = await get(tls, port, f"/agent-runs/audit?run={run}", "dee")
+        assert status == 200 and json.loads(body) == []
+        status, body = await get(tls, port, f"/other-runs/audit?run={run}", "dee")
+        assert status == 200 and len(json.loads(body)) == 3
+    assert EFFECTS == [("o-1", 5)]
+
+
+async def test_an_approved_call_that_outlives_the_route_deadline_ends_unknown(
+    database, tls, tmp_path, monkeypatch
+):
+    from time import monotonic
+
+    from vector2.ai.agent_local import LocalTools
+
+    setup_env(monkeypatch, tmp_path)
+    brain = await prepare(
+        database,
+        [
+            propose("orders.refund", '{"query_order":"o-1","query_amount":5}'),
+            final("Never."),
+        ],
+    )
+
+    async def slow(self, name, arguments, caller, *, key=None):
+        await asyncio.sleep(10)
+
+    monkeypatch.setattr(LocalTools, "call", slow)
+    app = app_for(database, Orders, Quick, QuickRuns)
+    async with app.serve("127.0.0.1", 0, **tls.files) as server:
+        port = server.port
+        status, body = await request_json(
+            tls, port, "/quick/help", {"task": "Refund o-1."}, token="ana"
+        )
+        run = json.loads(body)["run"]
+        status, _ = await request_json(
+            tls, port, f"/quick-runs/{run}/approve?step=1", None, token="rev"
+        )
+        assert status == 200
+        started = monotonic()
+        status, body = await request_json(
+            tls, port, f"/quick-runs/{run}/continue", None, token="ana"
+        )
+        took = monotonic() - started
+    assert status == 200 and json.loads(body)["status"] == "unknown"
+    assert (
+        took < 8
+    )  # the 1-second route deadline bounds the approved call, not the 10 seconds it sleeps
+    assert len(brain.seen) == 1  # the run is never planned again
+
+
+async def test_a_running_run_with_an_open_call_gets_an_unknown_row_for_it(
+    database, tls, tmp_path, monkeypatch
+):
+    setup_env(monkeypatch, tmp_path)
+    brain = await prepare(
+        database,
+        [
+            propose("orders.refund", '{"query_order":"o-1","query_amount":5}'),
+            final("Done."),
+        ],
+    )
+    app = app_for(database, Orders, Desk, AgentRuns)
+    real_save = AgentStore.save_segment
+
+    async def crash(self, *args, **kwargs):
+        raise RuntimeError("simulated crash after the call, before the result is saved")
+
+    async with app.serve("127.0.0.1", 0, **tls.files) as server:
+        port = server.port
+        run, _ = await pause_refund(tls, port)
+        assert (
+            await request_json(
+                tls, port, f"/agent-runs/{run}/approve?step=1", None, token="rev"
+            )
+        )[0] == 200
+        monkeypatch.setattr(AgentStore, "save_segment", crash)
+        status, _ = await request_json(
+            tls, port, f"/agent-runs/{run}/continue", None, token="ana"
+        )
+        assert status == 500
+        monkeypatch.setattr(AgentStore, "save_segment", real_save)
+        # A second call was proposed in the same segment and never got its outcome.
+        await sql(
+            database,
+            "INSERT INTO vector2_agent.audit (tenant, actor, run, step, agent, tool, digest, outcome) "
+            f"VALUES ('blue', 'ana', '{run}', 2, 'desk_help', 'orders.recent', '{'a' * 64}', 'proposed')",
+        )
+        await sql(
+            database,
+            "UPDATE vector2_agent.runs SET lease_until = now() - interval '1 second'",
+        )
+        planned = len(brain.seen)
+        status, body = await request_json(
+            tls, port, f"/agent-runs/{run}/continue", None, token="ana"
+        )
+        assert status == 200 and json.loads(body)["status"] == "unknown"
+    assert len(brain.seen) == planned  # never planned again
+    rows = await sql(
+        database,
+        f"SELECT step, outcome FROM vector2_agent.audit WHERE run = '{run}' ORDER BY seq",
+    )
+    assert [(row["step"], row["outcome"]) for row in rows][-1] == (2, "unknown")
+    assert sum(1 for row in rows if row["outcome"] == "unknown") == 1

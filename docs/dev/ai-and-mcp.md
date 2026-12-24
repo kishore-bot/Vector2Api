@@ -268,16 +268,29 @@ class Desk:
 AgentRuns = agent_units(Desk.help, approver="agent:approve", audit="agent:audit")
 ```
 
+- The agent's name is its unit and method, such as `desk_help`. Two routes with one name are a startup error.
 - A tool in `approve=` pauses the run. It is stored in PostgreSQL and the answer status is `waiting`.
-- `AgentRuns` adds these routes: `GET /agent-runs/waiting`, `POST /agent-runs/{run}/approve`, `POST /agent-runs/{run}/reject`, `POST /agent-runs/{run}/continue`, and `GET /agent-runs/audit`.
+- `agent_units(..., name="AgentRuns", path="/agent-runs")` adds these routes: `GET /agent-runs/waiting`, `POST /agent-runs/{run}/approve`, `POST /agent-runs/{run}/reject`, `POST /agent-runs/{run}/continue`, and `GET /agent-runs/audit`. Give a second agent its own `name` and `path`. The reviewer routes are never MCP tools, and an agent cannot list them in `tools=`.
+- An approver sees and decides only the calls of its own agent. Another agent's call is a 409, even for a user who holds both permissions.
 - An approval is bound to the run, the step, the tool and the argument digest. It is used once and expires after one hour by default. Nobody approves their own run unless `self_approve=True`.
 - `continue` checks the original user's current permissions again. If the app's declaration changed since the run paused, the run is refused.
-- A call that was in flight when the process died is never repeated. The run ends as `unknown`.
-- Every call writes an intent row before it runs, then an outcome row. If the intent row cannot be written, the tool does not run. The `vector2_agent.audit` table is append-only for the app role.
+- A segment has one deadline, and it covers the approved call too. The run's lease is the deadline plus 30 seconds.
+- A call that may have run and has no result ends the run as `unknown`. This covers a crash, a timeout, and a cancel. A run whose lease expired while running ends `unknown` too, and it is never planned again.
+- Every call writes an intent row before it runs, then an outcome row. If the intent row cannot be written, the tool does not run.
+- A tool's own error message goes to the planner, so it can correct its arguments. Other exceptions show only "the tool failed".
+
+Audit and grants: the schema in `python/vector2/ai/agent_schema.sql` lists its exact grants. The application group `vector2_agent_app` can insert into `vector2_agent.audit` but cannot update or delete it. Only the maintenance group `vector2_agent_maintenance` can run `vector2_agent.purge_audit(...)`, which deletes a bounded number of old rows.
 
 The tests that cover this are `tests/test_ai_agent_route.py`, `tests/test_ai_approvals.py` and `tests/test_ai_audit.py`.
 
-Not covered yet: the tenant concurrency gate and the HTTP body limit do not apply to in-process tool calls. MCP calls are not audited. The existing `@agent` is not connected to the audit log. A tool that writes but is not in `approve=` runs without a person.
+Not covered yet:
+
+- The tenant concurrency gate and the HTTP body limit do not apply to in-process tool calls.
+- MCP calls are not in the audit log.
+- The existing `@agent` is not connected to the audit log.
+- A tool that writes but is not in `approve=` runs without a person. Startup logs a warning for each such tool, and the app still starts.
+- A remote tool needs a `[connect]` section or a `Connections` instance. A provider function is not read at startup, so its remote tools are refused there.
+- A process that crashes before a call is saved leaves a `proposed` row with no outcome. Nothing reads that row back yet.
 
 ## ✅ Checklist for an AI feature
 

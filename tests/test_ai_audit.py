@@ -6,7 +6,6 @@ bypasses row-level security, so those checks would prove nothing with the test's
 
 import asyncio
 import json
-from datetime import UTC, datetime, timedelta
 
 import pytest
 from test_ai_agent_route import (
@@ -42,14 +41,13 @@ async def restricted(database):
     """
     settings = Config({"database": database}).database
     ROLE = f"agent_{database['name']}"
+    # The agent privileges come from the group role that agent_schema.sql grants, never from direct grants.
     grants = [
         f"CREATE ROLE {ROLE}",
-        f"GRANT USAGE ON SCHEMA vector2_agent, vector2_ai TO {ROLE}",
-        f"GRANT SELECT, INSERT, UPDATE, DELETE ON vector2_agent.runs, vector2_agent.approvals TO {ROLE}",
-        f"GRANT SELECT, INSERT ON vector2_agent.audit TO {ROLE}",
-        f"GRANT USAGE ON ALL SEQUENCES IN SCHEMA vector2_agent TO {ROLE}",
+        f"GRANT vector2_agent_app TO {ROLE}",
+        f"GRANT USAGE ON SCHEMA vector2_ai TO {ROLE}",
         f"GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA vector2_ai TO {ROLE}",
-        f"GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA vector2_agent, vector2_ai TO {ROLE}",
+        f"GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA vector2_ai TO {ROLE}",
         f"ALTER DATABASE {database['name']} SET role TO {ROLE}",
     ]
     async with open_db(settings) as owner:
@@ -278,13 +276,61 @@ async def test_the_application_role_sees_only_its_tenant_and_the_purge_is_bounde
         assert len(await store.audit_rows("blue")) == 3
         assert len(await store.audit_rows("green")) == 1
         assert await store.audit_rows("red") == []
-        later = datetime.now(UTC) + timedelta(hours=1)
-        assert await store.purge_audit("blue", later, limit=2) == 2
-        assert await store.purge_audit("blue", later, limit=2) == 1
-        assert await store.purge_audit("blue", later, limit=2) == 0
-        assert len(await store.audit_rows("green")) == 1  # another tenant is untouched
-        with pytest.raises(Exception, match="at most|between|from 1 to"):
-            await store.purge_audit("blue", later, limit=0)
+
+
+async def test_only_the_maintenance_role_can_purge_and_the_application_cannot_change_the_log(
+    database,
+):
+    """Grants are checked with SET ROLE on a superuser session, so each role is tested on its own."""
+    await prepare(database, [])
+    settings = Config({"database": database}).database
+    async with open_db(settings) as db:
+        for _ in range(3):
+            await AgentStore(db).audit(
+                "blue",
+                "ana",
+                agent="desk_help",
+                tool="orders.refund",
+                outcome="proposed",
+            )
+    later = "now() + interval '1 hour'"
+    async with open_db(settings) as db:
+
+        async def as_role(role: str, statement: str, args=()):
+            # SET LOCAL ROLE lasts for this transaction only, and a failed check rolls it back.
+            async with db.transaction():
+                await db._run(f"SET LOCAL ROLE {role}", [])
+                await db._run(
+                    "SELECT pg_catalog.set_config('vector2_agent.tenant', 'blue', true)",
+                    [],
+                )
+                rows, _ = await db._run(statement, list(args))
+                return rows
+
+        with pytest.raises(Exception, match="permission denied"):
+            await as_role(
+                "vector2_agent_app", "UPDATE vector2_agent.audit SET tool = 'changed'"
+            )
+        with pytest.raises(Exception, match="permission denied"):
+            await as_role("vector2_agent_app", "DELETE FROM vector2_agent.audit")
+        with pytest.raises(Exception, match="permission denied"):
+            await as_role(
+                "vector2_agent_app",
+                f"SELECT vector2_agent.purge_audit('blue', {later}, 10)",
+            )
+        removed = []
+        for _ in range(3):
+            rows = await as_role(
+                "vector2_agent_maintenance",
+                f"SELECT vector2_agent.purge_audit('blue', {later}, 2) AS removed",
+            )
+            removed.append(rows[0]["removed"])
+        assert removed == [2, 1, 0]
+        with pytest.raises(Exception, match="22023|form that its type needs"):
+            await as_role(
+                "vector2_agent_maintenance",
+                f"SELECT vector2_agent.purge_audit('blue', {later}, 0)",
+            )
 
 
 async def test_parallel_audit_writes_never_lose_a_row(database):

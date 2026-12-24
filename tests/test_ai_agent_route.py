@@ -5,6 +5,7 @@ test_ai_audit.py import them.
 """
 
 import json
+import sys
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
@@ -34,12 +35,17 @@ OTHER_USER = Caller("blue", "bo", ("desk:run", "orders:read", "orders:refund"))
 OTHER_TENANT = Caller(
     "green", "gia", ("desk:run", "orders:read", "orders:refund", "agent:approve")
 )
+# Holds the approver permission of both agents: it must still decide only the calls of its own agent.
+DEE = Caller(
+    "blue", "dee", ("agent:approve", "other:approve", "agent:audit", "other:audit")
+)
 TOKENS = {
     "ana": ANA,
     "nov": NOVICE,
     "rev": REVIEWER,
     "bo": OTHER_USER,
     "gia": OTHER_TENANT,
+    "dee": DEE,
 }
 
 
@@ -90,6 +96,68 @@ class Desk:
 
 
 AgentRuns = agent_units(Desk.help, approver="agent:approve", audit="agent:audit")
+
+
+@unit
+class Other:
+    """A second agent, with its own reviewer permission and its own unit of reviewer routes."""
+
+    @agent_route(
+        tools=["orders.recent", "orders.refund"],
+        approve=["orders.refund"],
+        instruct=INSTRUCT,
+        allow="desk:run",
+    )
+    async def help(self, task: str) -> AgentAnswer:
+        """Helps with refunds in a second desk."""
+
+
+OtherRuns = agent_units(
+    Other.help,
+    approver="other:approve",
+    audit="other:audit",
+    name="OtherRuns",
+    path="/other-runs",
+)
+
+
+@unit
+class Quick:
+    """An agent whose deadline is one second, to test that an approved call is bounded by it."""
+
+    @agent_route(
+        tools=["orders.refund"],
+        approve=["orders.refund"],
+        instruct=INSTRUCT,
+        allow="desk:run",
+        deadline="1s",
+    )
+    async def help(self, task: str) -> AgentAnswer:
+        """Refunds quickly."""
+
+
+QuickRuns = agent_units(
+    Quick.help,
+    approver="agent:approve",
+    audit="agent:audit",
+    name="QuickRuns",
+    path="/quick-runs",
+)
+
+
+@unit
+class Picky:
+    @query(allow="orders:read")
+    async def lookup(self, order: str) -> Order:
+        """Finds one order by its id."""
+        raise Invalid("Use an order id like o-1.")
+
+
+@unit
+class Pick:
+    @agent_route(tools=["picky.lookup"], instruct=INSTRUCT, allow="desk:run")
+    async def help(self, task: str) -> AgentAnswer:
+        """Finds orders."""
 
 
 class Brain:
@@ -159,7 +227,7 @@ async def migrate_agent(db):
     statement, in_function = [], False
     async with db.transaction():
         for line in schema_sql().splitlines():
-            if line.startswith("--"):
+            if line.startswith("--") or line.strip() in ("BEGIN;", "COMMIT;"):
                 continue
             statement.append(line)
             if line.count("$$") % 2:
@@ -525,3 +593,168 @@ async def test_a_remote_tool_runs_through_connections_and_is_audited(
         {"tool": "weather.forecast", "outcome": "proposed"},
         {"tool": "weather.forecast", "outcome": "executed"},
     ]
+
+
+# Naming, startup refusals and the reviewer routes, from the review of 8c80ece.
+
+
+def name_of(route) -> str:
+    return getattr(route, AGENT_ROUTE_MARK).name
+
+
+async def test_two_agents_side_by_side_keep_their_own_names_and_reviewer_routes(
+    database,
+):
+    app = app_for(database, Orders, Desk, AgentRuns, Other, OtherRuns)
+    assert name_of(Desk.help) == "desk_help"
+    assert name_of(Other.help) == "other_help"
+    names = {op.name for op in app._compiled}
+    assert {"AgentRuns.approve", "OtherRuns.approve"} <= names
+    reviewer = [
+        op for op in app._compiled if op.name.startswith(("AgentRuns.", "OtherRuns."))
+    ]
+    assert reviewer and all(not op.mcp for op in reviewer)
+
+
+async def test_two_routes_with_one_name_are_refused_at_startup(database):
+    module = sys.modules[__name__]
+    original = (
+        module.Desk
+    )  # the module's Desk, kept before this test defines another Desk
+
+    @unit
+    class Desk:
+        @agent_route(
+            tools=["orders.recent"], instruct=INSTRUCT, allow="desk:run", path="/clash"
+        )
+        async def help(self, task: str) -> AgentAnswer:
+            """Clashes with the desk agent by name."""
+
+    with pytest.raises(StartupError, match="named desk_help"):
+        app_for(database, Orders, original, Desk)
+
+
+async def test_two_agent_unit_sets_on_one_path_are_refused_at_startup(database):
+    AgainRuns = agent_units(Desk.help, approver="agent:approve", audit="agent:audit")
+    # The app's own route check reports the clash: both units serve the same reviewer paths.
+    with pytest.raises(StartupError, match="both serve POST /agent-runs"):
+        app_for(database, Orders, Desk, AgentRuns, AgainRuns)
+
+
+async def test_an_agent_may_not_call_another_agent_or_a_reviewer_route(database):
+    @unit
+    class Chained:
+        @agent_route(tools=["desk.help"], instruct=INSTRUCT, allow="desk:run")
+        async def help(self, task: str) -> AgentAnswer:
+            """Calls another agent."""
+
+    with pytest.raises(StartupError, match="agent operation"):
+        app_for(database, Orders, Desk, Chained)
+
+    @unit
+    class Reviewed:
+        @agent_route(tools=["agent_runs.approve"], instruct=INSTRUCT, allow="desk:run")
+        async def help(self, task: str) -> AgentAnswer:
+            """Tries to approve its own calls."""
+
+    with pytest.raises(StartupError, match="agent operation"):
+        app_for(database, Orders, Desk, AgentRuns, Reviewed)
+
+
+async def test_a_tool_error_message_reaches_the_planner_so_it_can_correct_itself(
+    database, tls, tmp_path, monkeypatch
+):
+    from test_ai_approvals import setup_env
+
+    setup_env(monkeypatch, tmp_path)
+    brain = await prepare(
+        database,
+        [propose("picky.lookup", '{"query_order":"x"}'), final("Asked again.")],
+    )
+    app = app_for(database, Picky, Pick)
+    async with app.serve("127.0.0.1", 0, **tls.files) as server:
+        status, body = await request_json(
+            tls, server.port, "/pick/help", {"task": "Find x."}, token="ana"
+        )
+    assert status == 200
+    assert json.loads(body)["text"] == "Asked again."
+    assert "Use an order id like o-1." in str(brain.seen[1][0])
+
+
+async def test_a_local_only_agent_runs_in_an_app_without_a_connect_section(
+    database, tls, tmp_path, monkeypatch
+):
+    from test_ai_approvals import setup_env
+
+    setup_env(monkeypatch, tmp_path)
+    await prepare(database, [propose("orders.recent", "{}"), final("Two orders.")])
+    app = app_for(database, Orders, Desk, AgentRuns)
+    async with app.serve("127.0.0.1", 0, **tls.files) as server:
+        status, body = await request_json(
+            tls, server.port, "/desk/help", {"task": "List."}, token="ana"
+        )
+    assert status == 200 and json.loads(body)["status"] == "done"
+
+
+async def test_remote_tools_from_a_provider_function_are_refused_at_startup(database):
+    from test_ai_connect import TOOL, connections, mcp_service
+    from vector2.ai.connect import Connections
+
+    @unit
+    class Remote:
+        @agent_route(tools=["weather.forecast"], instruct=INSTRUCT, allow="desk:run")
+        async def help(self, task: str) -> AgentAnswer:
+            """Asks the weather."""
+
+    weather = connections(transport=mcp_service([], tools=(TOOL,)))
+
+    @provider()
+    def late() -> Connections:
+        return weather
+
+    with pytest.raises(StartupError, match="Remote tools need a"):
+        App(
+            Remote,
+            provide=[fake_ai, late],
+            tokens=TOKENS,
+            config={"database": database, "ai": SETTINGS},
+        )
+
+
+async def test_the_audit_and_approval_indexes_exist(database):
+    from test_ai_approvals import sql
+
+    await prepare(database, [])
+    rows = await sql(
+        database,
+        "SELECT indexname FROM pg_indexes WHERE schemaname = 'vector2_agent'",
+    )
+    assert {"approvals_waiting", "audit_run", "audit_agent"} <= {
+        row["indexname"] for row in rows
+    }
+
+
+async def test_a_call_that_times_out_ends_the_run_unknown_and_is_not_planned_again(
+    database, tls, tmp_path, monkeypatch
+):
+    from test_ai_approvals import setup_env, sql
+
+    setup_env(monkeypatch, tmp_path)
+    brain = await prepare(database, [propose("orders.recent", "{}"), final("Never.")])
+
+    async def timed_out(self, name, arguments, caller, *, key=None):
+        raise TimeoutError()
+
+    monkeypatch.setattr(LocalTools, "call", timed_out)
+    app = app_for(database, Orders, Desk, AgentRuns)
+    async with app.serve("127.0.0.1", 0, **tls.files) as server:
+        status, body = await request_json(
+            tls, server.port, "/desk/help", {"task": "List."}, token="ana"
+        )
+    assert status == 200 and json.loads(body)["status"] == "unknown"
+    assert len(brain.seen) == 1  # the planner is never asked again
+    rows = await sql(
+        database,
+        "SELECT outcome FROM vector2_agent.audit WHERE agent = 'desk_help' ORDER BY seq",
+    )
+    assert [row["outcome"] for row in rows] == ["proposed", "unknown"]
