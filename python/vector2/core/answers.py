@@ -3,7 +3,7 @@
 import dataclasses
 import types
 import typing
-from collections.abc import AsyncIterable, Iterable, Mapping
+from collections.abc import AsyncIterable, Collection, Iterable, Mapping
 from typing import Annotated, Any
 
 from vector2.core.errors import StartupError
@@ -44,20 +44,21 @@ def _check(hint: Any, here: str, seen: set[type]) -> None:
         return None
     if issubclass(base, Mapping) or typing.is_typeddict(base):
         raise StartupError(f"{here} returns {type_name(hint)}. {_USE_A_CLASS}.")
-    if dataclasses.is_dataclass(base):
-        if base not in seen:
-            seen.add(base)
-            fields = hints(base, here)
-            for field in dataclasses.fields(base):
-                _check(fields.get(field.name, Any), f"{here}: {base.__name__}.{field.name}", seen)
-        return None
-    if issubclass(base, (list, tuple, set, frozenset)) or base in (Iterable, AsyncIterable) or (
-        issubclass(base, AsyncIterable)
-    ):
-        if not inner:
-            raise StartupError(f"{here} returns {type_name(hint)}. Say what is in it, such as list[Order].")
-        # An async generator also names what it is sent, which no client sees.
-        for member in inner[:1] if issubclass(base, AsyncIterable) else inner:
-            if member is not Ellipsis:
-                _check(member, here, seen)
+    streams = issubclass(base, AsyncIterable)
+    if not inner and base not in (str, bytes, bytearray, memoryview) and (streams or issubclass(base, Collection)) and not _own(base):
+        raise StartupError(f"{here} returns {type_name(hint)}. Say what is in it, such as list[Order].")
+    # An async generator also names what it is sent, which no client sees.
+    for member in inner[:1] if streams else inner:
+        if member is not Ellipsis:
+            _check(member, here, seen)
+    if dataclasses.is_dataclass(base) and base not in seen:
+        seen.add(base)
+        fields = hints(base, here)
+        for field in dataclasses.fields(base):
+            _check(fields.get(field.name, Any), f"{here}: {base.__name__}.{field.name}", seen)
     return None
+
+
+def _own(base: type) -> bool:
+    """A class of the app that happens to be a collection, such as an Enum or a dataclass with `__iter__`."""
+    return base.__module__ not in ("builtins", "collections", "collections.abc", "vector2.runtime.flow")

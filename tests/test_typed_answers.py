@@ -1,6 +1,6 @@
 """A route's answer is a class with named fields. A `dict`, `Any` or no type is refused at start."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Literal, TypedDict
@@ -64,7 +64,7 @@ def build(answer):
 
 @pytest.mark.parametrize("answer", [
     dict, dict[str, Any], dict[str, int], list[dict], Any, object, list, Bag, Row, dict | None,
-    AsyncIterator[dict], Flow[dict], Loose,
+    AsyncIterator[dict], Flow[dict], Loose, Page[dict], Page[Any], Sequence[dict], Sequence, list[Page[dict]],
 ])
 def test_an_answer_without_named_fields_is_refused(answer):
     with pytest.raises(StartupError, match="Return a dataclass|list\\[Order\\]"):
@@ -77,7 +77,8 @@ def test_an_answer_without_a_return_type_is_refused():
 
 
 @pytest.mark.parametrize("answer", [
-    Price, Note, list[Note], tuple[int, str], tuple[Price, ...], None, Page[Price], Node, Colour,
+    Price, Note, list[Note], tuple[int, str], tuple[Price, ...], None, Page[Price], Page[Page[Price]], Sequence[Price], Node, Colour,
+    str, bytes, list[str],
     Literal["on", "off"], Reply, AsyncIterator[Price], Flow[Price],
 ])
 def test_a_typed_answer_is_accepted(answer):
