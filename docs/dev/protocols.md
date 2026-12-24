@@ -133,18 +133,20 @@ url = "https://weather.example/mcp"   # HTTPS only, no credentials
 tools = ["forecast"]                  # the allow list is required
 pins = { forecast = "sha256:..." }    # one digest per tool
 timeout = 5                           # seconds, at most 30
-parallel = 4                          # calls at once, at most 16
+parallel = 4                          # calls in flight at once, per worker, at most 16
 token = "WEATHER_TOKEN"               # the NAME of a vault secret, never the value
+version = "1.0"                      # A2A only: "1.0" (default) or "0.3"
 ```
 
-The app asks for the field by type and calls the tool with its prefixed name:
+Declare the field like any other dependency, and call the tool by its prefixed name:
 
 ```python
+from vector2 import Caller, query, unit
 from vector2.ai.connect import Connections
 
 @unit
 class Trips:
-    connect: Inject[Connections]
+    connect: Connections
 
     @query(allow="trips.plan")
     async def plan(self, caller: Caller, city: str):
@@ -152,5 +154,14 @@ class Trips:
         return {"city": city, "forecast": forecast}
 ```
 
-A pin is `pin_of(name, description, input_schema)` run on the tool listing you reviewed. A remote tool whose description or schema changes is refused until you update its pin. The caller's own token is never sent, and remote answers are checked against the input and output schema and a size limit. Calls are not retried. Use `connect.invoke_for(local_invoke, local_names=[...])` as the `invoke` of `@agent`, so local and remote tools share one list.
+How to get a pin: run `pin_of(name, description, input_schema)` from `vector2.ai.connect` on the tool
+listing you reviewed (for A2A, pass `None` as the schema), and paste the digest into `pins`. A remote
+tool whose description or schema later changes is refused until you update its pin.
+
+Limits: `parallel` counts the calls in flight in one worker, so with four workers the service can see up
+to four times that many at once. The caller's own token is never sent; remote answers are checked against
+the input and output schema and a size limit, and calls are not retried. Inside an `@agent` run, each call
+uses one tool from the run's budget. Use `connect.invoke_for(local_invoke, local_names=[...])` as the
+`invoke` of `@agent`, so local and remote tools share one list.
+
 Redact text before it leaves with `vector2.ai.redact.Redaction` (emails, phone numbers and your literal strings).
