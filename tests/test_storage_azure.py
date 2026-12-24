@@ -172,7 +172,7 @@ def test_release_refuses_a_plain_http_endpoint(tmp_path: Path) -> None:
 def test_missing_sdk_is_a_startup_error() -> None:
     if cloud.has_module("azure.storage.blob"):
         pytest.skip("azure-storage-blob is installed here")
-    with pytest.raises(StartupError, match=r"vector2\[azure\]"):
+    with pytest.raises(StartupError, match=r"vector2api\[azure\]"):
         AzureBackend(settings())
 
 

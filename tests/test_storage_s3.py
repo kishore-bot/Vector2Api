@@ -226,7 +226,7 @@ def test_release_refuses_a_plain_http_endpoint(tmp_path: Path) -> None:
 def test_missing_boto3_is_a_startup_error() -> None:
     if cloud.has_module("boto3"):
         pytest.skip("boto3 is installed here")
-    with pytest.raises(StartupError, match=r"vector2\[s3\]"):
+    with pytest.raises(StartupError, match=r"vector2api\[s3\]"):
         S3Backend(settings())
 
 
