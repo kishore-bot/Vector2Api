@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
+from vector2.core.answers import check_answer
 from vector2.core.contract import _event_context
 from vector2.core.errors import StartupError
 from vector2.core.reply import Reply, Request, as_reply
@@ -231,6 +232,7 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
     path = _join(getattr(cls, UNIT_PATH), mark.path, where)
     placeholders = re.findall(r"\{([^}]*)\}", path)
     found = hints(function, where)
+    check_answer(found, where)
     path_params: dict[str, Parameter] = {}
     query_params: list[Parameter] = []
     body: Shape | None = None
