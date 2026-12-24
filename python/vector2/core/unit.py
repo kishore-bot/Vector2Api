@@ -89,6 +89,7 @@ UNIT_LIMIT = "__vector_limit__"
 CONTRACT_MARK = "__vector_contract__"
 PROVIDER_SCOPE = "__vector_scope__"
 OPERATION_MARK = "__vector_operation__"
+AGENT_ROUTE_MARK = "__vector_agent_route__"
 COMMAND_METHODS = ("POST", "PUT", "PATCH", "DELETE")
 # Methods of a read. A `@query` with a body is served with QUERY (RFC 10008), the others with GET.
 READ_METHODS = ("GET", "QUERY")

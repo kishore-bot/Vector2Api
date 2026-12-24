@@ -23,12 +23,10 @@ from typing import Any
 from vector2 import _native
 from vector2.cli.mcp_operations import AppTools
 from vector2.core.errors import Forbidden, Invalid, Overloaded, StartupError
-from vector2.core.idempotency import route
 from vector2.core.unit import Caller
 
 MAX_ARGUMENT_BYTES = 65536
 MAX_RESULT_BYTES = 16384
-_KEYED_OPERATION = "AgentRoute"
 
 
 def tool_name(where: str) -> str:
