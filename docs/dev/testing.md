@@ -2,6 +2,160 @@
 
 Vector2API tests are normal pytest tests. `vector test` runs them with the right options. Tests that use the database need PostgreSQL.
 
+## 💉 Test classes with injection
+
+A test class says by type what it needs. `api: TestApp` is the running app. `mail: Fake[Mail]` puts a fake in
+place of `Mail` for that test only. The framework builds a new app for each test, puts the fakes in, runs the
+test and closes the app. This also happens when the test fails or is cancelled. A provider that must clean up
+on failure uses `try: yield ... finally: ...`, because the error is raised at `yield`. It is plain pytest: no
+plugin is needed.
+
+```python
+from collections.abc import AsyncIterator
+from typing import Protocol
+
+from vector2 import App, provider, query, unit
+from vector2.testing import Fake, TestApp, app_test, cases, expect, unit_test
+
+
+class Mail(Protocol):
+    async def send(self, to: str) -> str: ...
+
+
+@provider
+async def smtp() -> AsyncIterator[Mail]:
+    raise RuntimeError("the real mail server must not open in a test")
+    yield  # pragma: no cover
+
+
+@unit
+class Orders:
+    mail: Mail
+
+    @query(public=True)
+    async def receipt(self, product: str) -> str:
+        return await self.mail.send(product)
+
+
+@app_test(App(Orders))
+class TestOrders:
+    api: TestApp              # the running app, called over HTTP/3
+    mail: Fake[Mail]          # replaces Mail in the app, for each test
+
+    async def sends_a_receipt(self):
+        self.mail.answer(Mail.send, "sent")           # the answer must have the method's return type
+        expect(await self.api.call("Orders.receipt", {"product": "pen"})).equals("sent")
+        assert len(self.mail.calls(Mail.send)) == 1   # calls are recorded, in order
+
+    @cases(pen=("pen", "sent pen"), cup=("cup", "sent cup"))
+    async def answers_each_product(self, product: str, text: str):
+        self.mail.answer(Mail.send, text)
+        expect(await self.api.call("Orders.receipt", {"product": product})).equals(text)
+
+
+@unit_test(Orders)
+class TestOrdersUnit:
+    orders: Orders            # the unit under test: no server, no network
+    mail: Fake[Mail]
+
+    async def receipt_is_the_answer(self):
+        self.mail.answer(Mail.send, "sent")
+        assert await self.orders.receipt("pen") == "sent"
+```
+
+Run it with `vector test` or `python -m pytest`. `@cases` gives each case its own test name, such as
+`test_answers_each_product[pen]`, so `-k pen` works. A unit test (`@unit_test`) runs one unit with no server:
+its field `orders: Orders` is the unit, with its fields filled in from the app.
+
+The class is checked when the module is imported. A wrong field stops the import with the text that says what
+to write:
+
+```python
+# raises: TestBad.clock: Clock is not a test field. Write clock: Fake[Clock]
+from vector2 import App, query, unit
+from vector2.testing import app_test, TestApp
+
+
+class Clock:
+    pass
+
+
+@unit
+class Shop:
+    @query(public=True)
+    def name(self) -> str:
+        return "shop"
+
+
+@app_test(App(Shop))
+class TestBad:
+    api: TestApp
+    clock: Clock
+```
+
+```python
+# raises: TestBad.pool: nothing in the app gives Pool. Remove the field, or add a @provider for Pool.
+from vector2 import App, query, unit
+from vector2.testing import Fake, app_test
+
+
+class Pool:
+    pass
+
+
+@unit
+class Shop:
+    @query(public=True)
+    def name(self) -> str:
+        return "shop"
+
+
+@app_test(App(Shop))
+class TestBad:
+    pool: Fake[Pool]
+```
+
+```python
+# raises: TestApp needs @app_test.
+from vector2 import App, query, unit
+from vector2.testing import TestApp, unit_test
+
+
+@unit
+class Shop:
+    @query(public=True)
+    def name(self) -> str:
+        return "shop"
+
+
+@unit_test(Shop)
+class TestBad:
+    shop: Shop
+    api: TestApp
+```
+
+| Error | When | What to do |
+| --- | --- | --- |
+| `... is not a test field` | a field is neither `TestApp`, `Fake[T]` nor the unit | write `Fake[T]` or remove the field |
+| `... nothing in the app gives T` | no provider of T | add a `@provider`, or remove the field |
+| `... N providers give T` | more than one unnamed provider | name the one: `Fake[Annotated[T, Named("x")]]` |
+| `... nothing in the app asks for T` | a unit does not need T | remove the fake |
+| `Fake[T] has no method x` | `answer` or `calls` got a method that T does not have | use a method of T |
+| `Fake[T].answer(...): m returns int, not str` | the answer has the wrong type | answer with the return type |
+| `Fake[T] has no answer for T.m` | the app called a method that must return a value | call `answer` first |
+
+The last one fails the test, even when the app caught the error and returned a 500. It is raised at the end
+of the test, so the message is the one you see.
+
+| Question | Android Hilt | NestJS | Go | Here |
+| --- | --- | --- | --- | --- |
+| Test fields | `@Inject` fields of the test class | `Test.createTestingModule` | a table of named cases | typed fields of the class |
+| Fake for one test | `@BindValue` | `overrideProvider(...)` | a hand-written fake | `Fake[T]` field |
+| Fake for a folder | `@TestInstallIn` | a shared module | a shared test helper | not yet (see below) |
+| Missing fake | a compile error | `useMocker` makes an automatic mock | a compile error | a clear error at import |
+| Cleanup | `@After` | `afterEach` | `t.Cleanup` | `yield` in the provider; use `try/finally` for failures |
+| New graph per test | yes | yes | yes | yes |
+
 ## ▶️ Run
 
 ```sh

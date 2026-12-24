@@ -27,6 +27,11 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 - `Repo.linked(rows, Model.ref_field)` loads the rows that a Ref points at, without one query per row.
 - Decimals sort and compare exactly on SQLite, MongoDB and Neo4j. SQLite now refuses more than 34 significant digits.
 
+### Test classes with injection
+- `@app_test(App(...))` runs a class of tests over HTTP/3. `api: TestApp` and `mail: Fake[Mail]` are filled by type, with a new app for each test.
+- `@unit_test(Unit)` runs one unit with no server. `Fake[T]` records calls, and an answer must have the method's return type.
+- `@cases(...)` gives named cases. A mistake in a test class stops the test module at import, with the text that says what to write.
+
 ### Fixed
 - Agent memory (`vector2.ai.memory`) failed on a real PostgreSQL.
 - Soft delete (`Deleted`) removed the row for real on SQLite, MySQL and MongoDB. It now marks the row, as on PostgreSQL.
