@@ -293,12 +293,12 @@ await db.set_many(Item, Item.position, {first.id: 1, second.id: 2}, keep_version
 ```
 
 - All or none: one transaction. A key with no row of this tenant (or a deleted row) raises `NotFound`, and nothing changes.
-- Typed: each value goes through the field's own rules, as in `db.update`.
+- Typed: each value goes through the field's own rules, as in `db.update`. A field that points at a row of a tenant model is refused; use `db.update`, which checks that row.
 - Tenant-safe: each statement carries the tenant of the caller, so a row of another tenant never changes, even with its key.
 - Bounded: at most `SET_MANY_LIMIT` (1,000) keys; split a longer dict.
 - A model with `version()` needs `keep_version=True`. It says that these changes do not count as a new version. A reader who read the old version then gets no `Conflict`. Use it only for values such as positions that no other write depends on.
 - It is one statement per key inside the transaction, not one SQL statement for all keys. Plain UPDATE statements stay simple on every database.
-- Available on PostgreSQL, SQLite and MySQL. MongoDB and Neo4j do not have it yet and raise `AttributeError` (see the phase record).
+- Available on PostgreSQL, SQLite and MySQL. MongoDB and Neo4j do not have it and say so.
 
 ### Raw SQL errors
 

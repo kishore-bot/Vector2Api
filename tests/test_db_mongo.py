@@ -577,6 +577,7 @@ def test_set_many_is_refused_in_one_sentence():
 
     import vector2.data.port.mongo as port
 
-    adapter = next(cls for _, cls in inspect.getmembers(port, inspect.isclass) if "set_many" in vars(cls))
+    adapter = next(cls for _, cls in inspect.getmembers(port, inspect.isclass)
+                   if "set_many" in vars(cls) and cls.__module__ == port.__name__)
     with pytest.raises(DatabaseError, match="MongoDB has no set_many"):
         asyncio.run(adapter.set_many(None, None, None, {}))
