@@ -70,20 +70,32 @@ class Llm:
     max_output: int = 512
     input_price: int = 0
     output_price: int = 0
+    # Optional prices for cache hits and cache writes. None bills them at input_price, as before.
+    cached_input_price: int | None = None
+    cache_write_price: int | None = None
 
     def __post_init__(self):
         if not (_IDENT.fullmatch(self.name) and _IDENT.fullmatch(self.provider.name)):
             raise ValueError("Choose short, declared provider and model identifiers.")
+        optional = (self.cached_input_price, self.cache_write_price)
         for value, maximum in ((self.max_input, _MAX_BYTES), (self.max_output, 16384),
-                               (self.input_price, 1000000), (self.output_price, 1000000)):
+                               (self.input_price, 1000000), (self.output_price, 1000000),
+                               *((price, 1000000) for price in optional if price is not None)):
             if type(value) is not int or not 0 <= value <= maximum:
                 raise ValueError("Choose bounded token limits and nonnegative integer prices.")
         if self.max_input == 0 or self.max_output == 0:
             raise ValueError("Choose positive model token limits.")
 
     def price(self, usage: Usage) -> Usage:
-        """Estimate cost at the configured rates, without cache discounts."""
-        return replace(usage, cost=self.input_price * usage.input + self.output_price * usage.output)
+        """Estimate cost. Input counts include cache hits and writes, which take their own rates when set."""
+        cached = self.input_price if self.cached_input_price is None else self.cached_input_price
+        written = self.input_price if self.cache_write_price is None else self.cache_write_price
+        fresh = usage.input - usage.cached - usage.written
+        if fresh < 0:
+            raise Invalid("The reported cache counts exceed the input tokens.")
+        cost = (self.input_price * fresh + cached * usage.cached + written * usage.written
+                + self.output_price * usage.output)
+        return replace(usage, cost=cost)
 
 
 def caller():

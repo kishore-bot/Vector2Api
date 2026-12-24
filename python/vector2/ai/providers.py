@@ -141,7 +141,8 @@ class Anthropic(_HttpProvider):
         cached = _int(usage, "cache_read_input_tokens", 0)
         total = _int(usage, "input_tokens") + cached + _int(usage, "cache_creation_input_tokens", 0)
         return Reply("".join(block["text"] for block in result["content"] if block["type"] == "text"),
-                     Usage(input=total, output=_int(usage, "output_tokens"), cached=cached))
+                     Usage(input=total, output=_int(usage, "output_tokens"), cached=cached,
+                           written=_int(usage, "cache_creation_input_tokens", 0)))
 
     async def embed(self, model: str, texts: tuple[str, ...], key: str) -> Reply[list[list[float]]]:
         """Report that Anthropic does not implement the embedding interface."""

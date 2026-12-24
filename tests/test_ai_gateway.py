@@ -248,7 +248,7 @@ async def test_tool_proposals_cannot_change_identity_and_commands_need_exact_app
         "completion_tokens_details": {"reasoning_tokens": 2}}}, Usage(input=4, output=3, cached=1, reasoning=2)),
     (Anthropic, {"content": [{"type": "text", "text": "hello"}], "usage": {
         "input_tokens": 4, "output_tokens": 3, "cache_read_input_tokens": 1,
-        "cache_creation_input_tokens": 2}}, Usage(input=7, output=3, cached=1)),
+        "cache_creation_input_tokens": 2}}, Usage(input=7, output=3, cached=1, written=2)),
     (Gemini, {"candidates": [{"content": {"parts": [{"thought": True, "text": "private"}, {"text": "hello"}]}}],
               "usageMetadata": {"promptTokenCount": 4, "candidatesTokenCount": 3, "thoughtsTokenCount": 2}},
      Usage(input=4, output=5, reasoning=2)),
@@ -300,3 +300,15 @@ async def test_provider_https_uses_only_the_configured_endpoint(tls):
         with pytest.raises(Unavailable):
             await provider.chat("redirect", messages, 4, "two")
         assert requests.get_nowait()[0] == path and requests.empty()
+
+
+def test_cache_prices_default_to_input_price_and_split_cache_hits_and_writes():
+    plain = Llm(Fake(), "test-model", input_price=2, output_price=3)
+    assert plain.price(Usage(input=10, output=4, cached=6, written=2)).cost == 2 * 10 + 3 * 4
+    priced = Llm(Fake(), "test-model", input_price=10, output_price=30, cached_input_price=1, cache_write_price=12)
+    usage = priced.price(Usage(input=10, output=2, cached=6, written=2))
+    assert usage.cost == 10 * 2 + 1 * 6 + 12 * 2 + 30 * 2
+    with pytest.raises(Invalid):
+        priced.price(Usage(input=4, cached=3, written=3))
+    with pytest.raises(ValueError):
+        Llm(Fake(), "test-model", cached_input_price=-1)
