@@ -761,7 +761,6 @@ def rich_service(calls, schema=RICH):
 
 
 def rich_connections(calls, schema=RICH, **changes):
-    tool = {"name": "forecast", "description": "Forecast for a city.", "inputSchema": schema}
     pin = pin_of("forecast", "Forecast for a city.", schema)
     return connections(transport=rich_service(calls, schema), pins={"forecast": pin}, **changes)
 

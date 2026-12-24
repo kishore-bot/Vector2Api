@@ -48,7 +48,7 @@ def command(args) -> int:
         print(f"  {shown}{more}")
         lines.append(f'{safe_text(tool)} = "{digest}"')
     if lines:
-        print("")
+        print()
         print("Paste into the table of this connection in vector.toml:")
         print(f"pins = {{ {', '.join(lines)} }}")
     return 0

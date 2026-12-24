@@ -105,12 +105,23 @@ if __name__ == "__main__" and sys.argv[1:2] == ["--serve"]:  # the child: runs i
         return wrapped
 
     def _agent():
-        from a2a.helpers.proto_helpers import new_artifact, new_data_part, new_task, new_text_artifact
+        from a2a.helpers.proto_helpers import (
+            new_artifact,
+            new_data_part,
+            new_task,
+            new_text_artifact,
+        )
         from a2a.server.agent_execution.agent_executor import AgentExecutor
         from a2a.server.request_handlers import DefaultRequestHandlerV2
         from a2a.server.routes import create_agent_card_routes, create_jsonrpc_routes
         from a2a.server.tasks import InMemoryTaskStore
-        from a2a.types.a2a_pb2 import AgentCapabilities, AgentCard, AgentInterface, AgentSkill, TaskState
+        from a2a.types.a2a_pb2 import (
+            AgentCapabilities,
+            AgentCard,
+            AgentInterface,
+            AgentSkill,
+            TaskState,
+        )
         from starlette.applications import Starlette
 
         class Weather(AgentExecutor):
@@ -161,20 +172,19 @@ if __name__ == "__main__" and sys.argv[1:2] == ["--serve"]:  # the child: runs i
     asyncio.run(_main(_directory, _ports))
     raise SystemExit(0)
 
-import dataclasses  # noqa: E402
-import http.client  # noqa: E402
-import json  # noqa: E402
-import os  # noqa: E402
-import socket  # noqa: E402
-import ssl  # noqa: E402
-import subprocess  # noqa: E402
-import tempfile  # noqa: E402
-from pathlib import Path  # noqa: E402
+import dataclasses
+import http.client
+import json
+import os
+import socket
+import ssl
+import subprocess
+from pathlib import Path
 
-import pytest  # noqa: E402
-from vector2 import App, Caller, query, unit  # noqa: E402
-from vector2.ai.connect import Connections, read_connections  # noqa: E402
-from vector2.web.client import OutboundError, Response  # noqa: E402
+import pytest
+from vector2 import App, Caller, query, unit
+from vector2.ai.connect import Connections, read_connections
+from vector2.web.client import OutboundError, Response
 
 INTEROP = os.environ.get("VECTOR_INTEROP_PYTHON")
 pytestmark = pytest.mark.skipif(not INTEROP, reason="set VECTOR_INTEROP_PYTHON to the SDK venv python")

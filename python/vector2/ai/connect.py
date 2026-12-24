@@ -49,7 +49,14 @@ from vector2.core.errors import (
     Unavailable,
 )
 from vector2.protocols.a2a import A2AClient
-from vector2.protocols.remote import MAX_TEXT, Reply, RemoteClient, RemoteError, RemoteStatus, checked_url
+from vector2.protocols.remote import (
+    MAX_TEXT,
+    RemoteClient,
+    RemoteError,
+    RemoteStatus,
+    Reply,
+    checked_url,
+)
 from vector2.protocols.utcp import UTCPClient
 
 KINDS = frozenset({"mcp", "a2a", "utcp"})
