@@ -31,6 +31,9 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 - `@app_test(App(...))` runs a class of tests over HTTP/3. `api: TestApp` and `mail: Fake[Mail]` are filled by type, with a new app for each test.
 - `@unit_test(Unit)` runs one unit with no server. `Fake[T]` records calls, and an answer must have the method's return type.
 - `@cases(...)` gives named cases. A mistake in a test class stops the test module at import, with the text that says what to write.
+- In `@unit_test`, a provider that the unit needs and the test does not declare is a strict fake. `Real[T]` takes the real one. An undeclared `Db` is an error.
+- A hand-written fake class can be a field (`mail: HandMail`). Shared fields come from a base class that test classes inherit. `@cases` works with pytest fixtures.
+- Return types are checked, and members that a fake cannot take (properties, attributes, static methods) stop the import.
 
 ### Fixed
 - Agent memory (`vector2.ai.memory`) failed on a real PostgreSQL.

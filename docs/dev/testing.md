@@ -67,6 +67,18 @@ Run it with `vector test` or `python -m pytest`. `@cases` gives each case its ow
 `test_answers_each_product[pen]`, so `-k pen` works. A unit test (`@unit_test`) runs one unit with no server:
 its field `orders: Orders` is the unit, with its fields filled in from the app.
 
+In a unit test, every provider that the unit needs, also indirectly, and that the test does not declare becomes a strict fake, like NestJS `useMocker`. A call to it without an answer fails the test. To use the real provider, declare it as `prices: Real[Prices]`. A unit test never connects to a database: an undeclared `Db` stops the import and says to write `db: Fake[Db]`.
+
+### Fakes by hand, shared fakes, and fixtures
+
+- **A hand-written fake** (Go style) is a class with `@provider(gives=Mail)`. A field `mail: HandMail` takes that instance. It must be app-wide and take no constructor arguments. See `tests/test_testing_review.py`.
+- **Shared fakes** (Hilt `@TestInstallIn`): put the fields in a base class in a `conftest.py` or a shared module, and inherit it: `class TestOrders(SharedMailTests)`. The tests of the base class run too. See `tests/di_review_shared.py`.
+- **`@cases` with pytest fixtures**: the cases fill the first parameters, one value each. Fixtures such as `tmp_path` fill the rest.
+- **Return types** are checked. `str | None`, `list[str]` and aliases are checked item by item. A method with no return type stops the import. A fake call with arguments that the real method does not take fails the test.
+- **Refused at import**: properties, static and class methods, generators, attributes and nested classes; a plain `def test_...` (it must be `async def`); a test class with no tests.
+- **An error that the unit catches** still fails the test, with the fake's own message.
+- **Database**: an app test that uses `Db` runs only with `vector test --database`, on the test database that it creates. Without it, the test is skipped with `requires vector test --database`. A test class never connects to the database in `vector.toml`.
+
 The class is checked when the module is imported. A wrong field stops the import with the text that says what
 to write:
 
@@ -136,12 +148,22 @@ class TestBad:
 
 | Error | When | What to do |
 | --- | --- | --- |
-| `... is not a test field` | a field is neither `TestApp`, `Fake[T]` nor the unit | write `Fake[T]` or remove the field |
+| `... is not a test field` | a field is not `TestApp`, the unit, `Fake[T]`, `Real[T]` or a hand-written fake class | write `Fake[T]` or `Real[T]`, or a hand-written fake class |
 | `... nothing in the app gives T` | no provider of T | add a `@provider`, or remove the field |
-| `... N providers give T` | more than one unnamed provider | name the one: `Fake[Annotated[T, Named("x")]]` |
-| `... nothing in the app asks for T` | a unit does not need T | remove the fake |
+| `... N providers give T: names` | more than one provider of T | name the one: `Annotated[T, Named("x")]` |
+| `... nothing in the app asks for T` | a unit does not need T | remove the field |
+| `... is per request` | a request-scoped provider, as a fake or a real part | make it app-wide |
+| `... is a property` (or an attribute, static method, class method, generator, nested class) | a member that a fake does not take | make it a plain method |
+| `... has no return type` | the answer cannot be checked | add the return type, such as `-> str` |
+| `... cannot check the return type` | a type that is not a plain class, union or container | use a plain type |
+| `... needs Db. Write x: Fake[Db]` | a unit test uses `Db` with no fake | write the fake |
+| `TestApp needs @app_test` | `TestApp` in a unit test | declare the unit as a field instead |
+| `... must be async def` | a test is a plain `def` | make it `async def` |
+| `... has no tests` | a test class with no `test_` method | add a test |
+| `... must start with Test` | the class name does not start with `Test` | rename the class |
 | `Fake[T] has no method x` | `answer` or `calls` got a method that T does not have | use a method of T |
 | `Fake[T].answer(...): m returns int, not str` | the answer has the wrong type | answer with the return type |
+| `T.m got arguments the real method does not take` | a fake call with the wrong arguments | match the real signature |
 | `Fake[T] has no answer for T.m` | the app called a method that must return a value | call `answer` first |
 
 The last one fails the test, even when the app caught the error and returned a 500. It is raised at the end
@@ -150,9 +172,9 @@ of the test, so the message is the one you see.
 | Question | Android Hilt | NestJS | Go | Here |
 | --- | --- | --- | --- | --- |
 | Test fields | `@Inject` fields of the test class | `Test.createTestingModule` | a table of named cases | typed fields of the class |
-| Fake for one test | `@BindValue` | `overrideProvider(...)` | a hand-written fake | `Fake[T]` field |
-| Fake for a folder | `@TestInstallIn` | a shared module | a shared test helper | not yet (see below) |
-| Missing fake | a compile error | `useMocker` makes an automatic mock | a compile error | a clear error at import |
+| Fake for one test | `@BindValue` | `overrideProvider(...)` | a hand-written fake | `Fake[T]` field, or a hand-written fake class |
+| Fake for a folder | `@TestInstallIn` | a shared module | a shared test helper | a base class with the fields, which the test classes inherit |
+| Missing fake | a compile error | `useMocker` makes an automatic mock | a compile error | a strict fake in a unit test; a clear error at import in an app test |
 | Cleanup | `@After` | `afterEach` | `t.Cleanup` | `yield` in the provider; use `try/finally` for failures |
 | New graph per test | yes | yes | yes | yes |
 
