@@ -788,22 +788,24 @@ async fn http3_and_tcp_share_one_port() {
     };
     let app: Arc<App> = Arc::new(App::new(vec![ping()]).unwrap());
     let any = Listen::On(LOOPBACK.parse().unwrap());
-    let (running, tcp) = v2_transport::serve_both(http3(any), app.clone(), true)
-        .await
-        .unwrap();
+    let (running, tcp) =
+        v2_transport::serve_both(http3(any), app.clone(), v2_transport::TcpPort::Same)
+            .await
+            .unwrap();
     let tcp = tcp.expect("a TCP listener");
     assert_eq!(tcp.local_addr().unwrap(), running.addr());
 
     let any = Listen::On(LOOPBACK.parse().unwrap());
-    let (_alone, none) = v2_transport::serve_both(http3(any), app.clone(), false)
-        .await
-        .unwrap();
+    let (_alone, none) =
+        v2_transport::serve_both(http3(any), app.clone(), v2_transport::TcpPort::Off)
+            .await
+            .unwrap();
     assert!(none.is_none());
 
     // A port that was asked for is not changed when its TCP side is taken.
     let taken = std::net::TcpListener::bind(LOOPBACK).unwrap();
     let asked = Listen::On(taken.local_addr().unwrap());
-    let refused = v2_transport::serve_both(http3(asked), app, true).await;
+    let refused = v2_transport::serve_both(http3(asked), app, v2_transport::TcpPort::Same).await;
     assert_eq!(
         refused.err().map(|e| e.kind()),
         Some(std::io::ErrorKind::AddrInUse)

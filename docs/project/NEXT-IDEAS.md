@@ -8,7 +8,7 @@ Written on 24 December 2026. Nothing in part 4 is built. Votes, points and views
 
 | # | Step | Why | Size |
 | --- | --- | --- | --- |
-| 1 | Speed checks for new connections in CI | We found a 40 ms wait on every new HTTPS connection only by comparing with Go (part 5) | S |
+| 1 | Load a row with its children in one query | Our ORM sends about six queries where the Go and FastAPI todo servers send one (part 5) | M |
 | 2 | Show the SQL of a request, and a query limit in tests | The SQL log question for Spring has 748,000 views; hidden relation queries are the top async SQLAlchemy question | S |
 | 3 | A rate limit for each caller on a route | FastAPI has none, so people add `slowapi` (2,073 stars). We have one rate for each tenant (`tenant_rate`), for the whole app only | M |
 | 4 | A guide "From FastAPI", with one real project | "How to structure a FastAPI project": 90 votes, 118,000 views. The official template has 46,537 stars | S |
@@ -16,6 +16,8 @@ Written on 24 December 2026. Nothing in part 4 is built. Votes, points and views
 | 6 | Tests made from the OpenAPI document (`vector test --fuzz`) | P6 found 755 bugs in 14 of 16 services with this method | M |
 | 7 | Error answers in the RFC 9457 form, as a setting | Asked for in FastAPI (12 votes); a web standard | S |
 | 8 | A limit for each route that follows its latency | P4 and P5. Only useful for apps with much traffic | L |
+
+A small thing for every release: a speed check of new connections in CI. It would have found the bug in part 5.
 
 Our view on the order: 1 to 4 help every user in the first week. 5 fits what makes this project different. 8 waits until somebody has that problem.
 
@@ -73,6 +75,22 @@ The abstract of each paper was read, not the full text. All numbers are the auth
 
 These are proposals. None of this code works today.
 
+**Step 1: a row and its children in one query**
+
+```python
+@dataclass
+class TaskFull:
+    id: int
+    title: str
+    labels: list[Label] = through(TaskLabel, by=Label.name)
+    items: list[Item] = children(Item.task_id, by=Item.id)
+    comments: int = count(Comment.task_id)
+
+full = await self.db.load(TaskFull, id)      # one SELECT with jsonb_agg on PostgreSQL
+```
+
+The class of the answer says what to load, so nobody writes SQL or loops. MySQL, SQLite and MongoDB can do the same in one statement; Neo4j already follows relations. Proof: one statement in the SQL log, the same answer as now on all five databases, and a new run of Test 4.
+
 **Step 2: see and limit queries**
 
 ```python
@@ -117,9 +135,13 @@ The hash of each outside tool's description is stored when a person accepts it. 
 
 ## 5. What our own comparison found
 
-The todo servers of Test 4 (Vector2API, Go, FastAPI) do the same work. The comparison showed one bug that 3,400 tests did not: the first answer on every new HTTPS connection waited about 42 ms (Go: 0.07 ms). The server did not set `TCP_NODELAY`. It is fixed for 0.3.1. HTTP/3 never had it.
+The todo servers of Test 4 (Vector2API, Go, FastAPI) do the same work. The comparison showed three things that 3,400 tests did not.
 
-Our view: this is why step 1 is first. Tests ask "is the answer right"; nobody asked "how long does the first one take".
+1. The first answer on every new HTTPS connection waited about 42 ms (Go: 0.07 ms). The server did not set `TCP_NODELAY`. It is fixed for 0.3.1. HTTP/3 never had it.
+2. With HTTP/1.1 or HTTP/2 switched on, the server refused to run more than one worker. So Python code had one CPU core for those clients. Fixed for 0.3.1.
+3. One task with its labels, items, blockers and comment count takes about six queries with our ORM. Go and FastAPI do it in one, written by hand. Not fixed: step 1.
+
+Our view: tests ask "is the answer right". Nobody asked "how long does it take next to the others".
 
 ## 6. Not now
 

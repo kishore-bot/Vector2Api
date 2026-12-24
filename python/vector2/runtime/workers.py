@@ -20,6 +20,7 @@ class Seat:
     fd: int
     index: int
     count: int
+    tcp: int | None = None  # the listening socket for HTTP/1.1 and HTTP/2
 
     def ready(self) -> None:
         """Tells the supervisor that this worker serves."""
@@ -32,29 +33,48 @@ def own_seat() -> Seat | None:
     value = os.environ.pop(_supervisor.SEAT, None)
     if value is None:
         return None
-    fd, index, count, supervisor = map(int, value.split(","))
+    fd, tcp, index, count, supervisor = map(int, value.split(","))
     # Without a supervisor a worker would hold the port for ever.
     _native.end_with_parent()
     if os.getppid() != supervisor:
         sys.exit("the supervisor of this worker is gone")
-    if fd >= 0:
-        os.set_inheritable(fd, False)
-    return Seat(fd, index, count)
+    for each in (fd, tcp):
+        if each >= 0:
+            os.set_inheritable(each, False)
+    return Seat(fd, index, count, tcp if tcp >= 0 else None)
 
 
-def supervise(address: str, host: str, count: int) -> NoReturn:
-    """Opens the port and turns this process into the supervisor."""
+def supervise(address: str, host: str, count: int, *, tcp: bool = False) -> NoReturn:
+    """Opens the port, also for TCP when `tcp` is set, and turns this process into the supervisor."""
     if osfs.WINDOWS:
         raise StartupError("Several workers need Linux, because they share one UDP port. "
                            "Set workers = 1 for Windows, or run on Linux with WSL.")
     if not sys.orig_argv[1:]:
         raise StartupError("run(workers=...) needs a program file, not an interactive session")
-    fds = _native.open_group(address, count)
-    for fd in fds:
+    port, fds, tcp_fds = _open_port(address, count, tcp)
+    for fd in (*fds, *tcp_fds):
         os.set_inheritable(fd, True)
-    with socket.socket(fileno=os.dup(fds[0])) as first:
-        port = first.getsockname()[1]
-    _start_supervisor(f"https://{host}:{port}", fds)
+    _start_supervisor(f"https://{host}:{port}", fds, tcp_fds)
+
+
+def _open_port(address: str, count: int, tcp: bool) -> tuple[int, list[int], list[int]]:
+    """The port, the UDP sockets and the TCP sockets, one of each for every worker."""
+    name, _, wanted = address.rpartition(":")
+    for left in reversed(range(8)):
+        fds = _native.open_group(address, count)
+        with socket.socket(fileno=os.dup(fds[0])) as first:
+            port = first.getsockname()[1]
+        if not tcp:
+            return port, fds, []
+        try:
+            return port, fds, _native.open_tcp_group(f"{name}:{port}", count)
+        except OSError:
+            for fd in fds:
+                os.close(fd)
+            # With port 0 the system picks a UDP port, which TCP may already use: try another one.
+            if wanted != "0" or not left:
+                raise
+    raise AssertionError("not reached")
 
 
 def supervise_jobs(count: int) -> NoReturn:
@@ -64,7 +84,7 @@ def supervise_jobs(count: int) -> NoReturn:
     _start_supervisor("", [-1] * count)
 
 
-def _start_supervisor(address: str, fds: list[int]) -> NoReturn:
+def _start_supervisor(address: str, fds: list[int], tcp: list[int] | None = None) -> NoReturn:
     if osfs.WINDOWS:
         raise StartupError("Several workers need Linux. Run one worker on Windows.")
     sys.stdout.flush()
@@ -72,8 +92,8 @@ def _start_supervisor(address: str, fds: list[int]) -> NoReturn:
     # Nothing of the app is left after this. Isolated and without `site`, it
     # needs a few megabytes and cannot pick up a wrong module.
     command = [sys.executable, "-I", "-S", _supervisor.__file__]
-    numbers = ",".join(map(str, fds))
-    os.execv(sys.executable, [*command, address, numbers, *sys.orig_argv])
+    numbers = [",".join(map(str, each)) for each in (fds, tcp or [-1] * len(fds))]
+    os.execv(sys.executable, [*command, address, *numbers, *sys.orig_argv])
 
 
 def on_signals(loop, stop) -> None:

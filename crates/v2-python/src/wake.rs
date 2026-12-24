@@ -139,3 +139,39 @@ pub(crate) fn udp_into_raw(socket: std::net::UdpSocket) -> Fd {
     use std::os::windows::io::IntoRawSocket;
     socket.into_raw_socket() as Fd
 }
+
+/// Takes over a listening TCP socket that the supervisor passed as a number.
+///
+/// # Safety
+/// `fd` must be an open TCP listener that nothing else will close.
+#[cfg(unix)]
+pub(crate) unsafe fn tcp_from_raw(fd: Fd) -> std::net::TcpListener {
+    use std::os::fd::FromRawFd;
+    // SAFETY: the caller guarantees that `fd` is an open listener it owns.
+    unsafe { std::net::TcpListener::from_raw_fd(fd) }
+}
+
+/// Gives up a listening TCP socket as a number. The caller must close it later.
+#[cfg(unix)]
+pub(crate) fn tcp_into_raw(socket: std::net::TcpListener) -> Fd {
+    use std::os::fd::IntoRawFd;
+    socket.into_raw_fd()
+}
+
+/// Takes over a listening TCP socket that the supervisor passed as a number.
+///
+/// # Safety
+/// `fd` must be an open TCP listener that nothing else will close.
+#[cfg(windows)]
+pub(crate) unsafe fn tcp_from_raw(fd: Fd) -> std::net::TcpListener {
+    use std::os::windows::io::FromRawSocket;
+    // SAFETY: the caller guarantees that `fd` is an open listener it owns.
+    unsafe { std::net::TcpListener::from_raw_socket(fd as u64) }
+}
+
+/// Gives up a listening TCP socket as a number. The caller must close it later.
+#[cfg(windows)]
+pub(crate) fn tcp_into_raw(socket: std::net::TcpListener) -> Fd {
+    use std::os::windows::io::IntoRawSocket;
+    socket.into_raw_socket() as Fd
+}

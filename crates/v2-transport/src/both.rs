@@ -12,7 +12,18 @@ use crate::{Http3, Listen, Running, Transport};
 /// How often port 0 is tried before giving up.
 const TRIES: usize = 8;
 
-/// Starts HTTP/3, and binds TCP on the same port when `tcp` is set. With port 0
+/// Where TCP listens.
+#[derive(Debug)]
+pub enum TcpPort {
+    /// Nowhere: HTTP/3 only.
+    Off,
+    /// On the port of HTTP/3.
+    Same,
+    /// On a socket from `open_tcp_group`.
+    Shared(std::net::TcpListener),
+}
+
+/// Starts HTTP/3, and TCP as `tcp` says. With port 0
 /// the system picks a UDP port that may already be taken on TCP; then this stops
 /// and tries again.
 ///
@@ -21,7 +32,7 @@ const TRIES: usize = 8;
 pub async fn serve_both(
     http3: Http3,
     service: Arc<dyn Service>,
-    tcp: bool,
+    tcp: TcpPort,
 ) -> io::Result<(Running, Option<TcpListener>)> {
     let Http3 {
         listen,
@@ -43,8 +54,13 @@ pub async fn serve_both(
             limits: limits.clone(),
         };
         let mut running = http3.serve(service.clone())?;
-        if !tcp {
-            return Ok((running, None));
+        match tcp {
+            TcpPort::Off => return Ok((running, None)),
+            TcpPort::Same => {}
+            TcpPort::Shared(socket) => {
+                socket.set_nonblocking(true)?;
+                return Ok((running, Some(TcpListener::from_std(socket)?)));
+            }
         }
         match TcpListener::bind(running.addr()).await {
             Ok(listener) => return Ok((running, Some(listener))),

@@ -17,7 +17,7 @@ use v2_server::tokens::DigestTokens;
 use v2_server::vault::{KEY_FILE_VARIABLE, Vault};
 use v2_server::{Bearers, app, database_settings, limits, not_native, oidc};
 use v2_transport::{
-    Http3, Listen, Listeners, Sessions, TcpOptions, TcpServer, Tls, dev_certificate_files,
+    Http3, Listen, Listeners, Sessions, TcpOptions, TcpPort, TcpServer, Tls, dev_certificate_files,
     serve_both,
 };
 
@@ -257,8 +257,9 @@ async fn serve(
     // Before `ready`, so a stop right after it still drains.
     let mut stops = Stops::listen().map_err(|e| e.to_string())?;
     let tcp = manifest.server.http_tcp;
+    let port = if tcp { TcpPort::Same } else { TcpPort::Off };
     let extra = tcp.then(|| (http3.tls.clone_identity(), http3.limits.clone()));
-    let (running, listener) = serve_both(http3, app.clone(), tcp)
+    let (running, listener) = serve_both(http3, app.clone(), port)
         .await
         .map_err(|e| e.to_string())?;
     let sockets = match (listener, extra) {

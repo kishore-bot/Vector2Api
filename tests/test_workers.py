@@ -2,9 +2,12 @@
 
 import asyncio
 import contextlib
+import json
 import os
 import re
 import signal
+import socket
+import ssl
 import sys
 import time
 from pathlib import Path
@@ -54,7 +57,8 @@ if (HERE / "hang").exists():
     (HERE / "hanging").touch()
     time.sleep(60)
 if __name__ == "__main__":
-    App(Info).run(port=int(sys.argv[4]), cert=sys.argv[2], key=sys.argv[3], workers=int(sys.argv[5]))
+    config = {"server": {"http_tcp": True}} if (HERE / "tcp").exists() else None
+    App(Info, config=config).run(port=int(sys.argv[4]), cert=sys.argv[2], key=sys.argv[3], workers=int(sys.argv[5]))
 """
 
 
@@ -149,6 +153,47 @@ async def test_a_worker_has_only_its_own_listening_socket(tmp_path, tls):
             seen.append({x[8:-1] for x in links if x.startswith("socket:")} & ours)
         assert sorted(map(len, seen)) == [1, 1, 1]
         assert set.union(*seen) == ours
+
+
+def tcp_get(tls, port: int, path: str) -> bytes:
+    """One request on a new HTTP/1.1 connection."""
+    context = ssl.create_default_context(cafile=tls.cert)
+    with (socket.create_connection(("127.0.0.1", port), timeout=20) as raw,
+          context.wrap_socket(raw, server_hostname="localhost") as connection):
+        connection.sendall(f"GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".encode())
+        answer = b""
+        while part := connection.recv(65536):
+            answer += part
+    assert answer.startswith(b"HTTP/1.1 200"), answer
+    return answer.partition(b"\r\n\r\n")[2]
+
+
+async def test_workers_share_the_port_over_tcp_too(tmp_path, tls):
+    (tmp_path / "tcp").touch()
+    async with started(tmp_path, tls, workers=3) as program:
+        assert "(HTTP/3, HTTP/2 and HTTP/1.1, 3 workers)" in program.text
+
+        async def over_tcp(count=60) -> set[int]:
+            answers = await asyncio.gather(
+                *(asyncio.to_thread(tcp_get, tls, program.port, "/info/worker") for _ in range(count)))
+            return {int(json.loads(answer)["pid"]) for answer in answers}
+
+        assert await over_tcp() == program.children()
+        assert await pids(program, tls, 60) == program.children()
+        # Connections that come while a worker is replaced wait for the new one: none fails.
+        dead = min(program.children())
+        os.kill(dead, signal.SIGKILL)
+        await until(lambda: not alive(dead))
+        assert dead not in await over_tcp()
+        # A stop finishes the running request and refuses new connections.
+        slow = asyncio.create_task(asyncio.to_thread(tcp_get, tls, program.port, "/info/slow"))
+        await until((tmp_path / "slow").exists)
+        port = program.port
+        program.process.terminate()
+        assert await slow == b'"done"'
+        assert await program.process.wait() == 0
+        with pytest.raises(ConnectionRefusedError):
+            socket.create_connection(("127.0.0.1", port), timeout=5)
 
 
 async def test_a_dead_worker_is_replaced(tmp_path, tls):

@@ -5,9 +5,12 @@
 //! client's address, as it does by default. Here it picks by the connection ID
 //! in the packet. Each process puts its number into the first byte of the IDs
 //! that it gives out, and a small filter in the kernel reads that byte.
+//!
+//! TCP (HTTP/1.1 and HTTP/2) needs no filter: a connection belongs to one pair
+//! of addresses, and the kernel spreads new ones over the listening sockets.
 
 use std::io;
-use std::net::{SocketAddr, UdpSocket};
+use std::net::{SocketAddr, TcpListener, UdpSocket};
 #[cfg(target_os = "linux")]
 use std::os::fd::AsRawFd;
 use std::time::Duration;
@@ -16,7 +19,7 @@ use quinn::{ConnectionId, ConnectionIdGenerator};
 use quinn_proto::InvalidCid;
 use ring::rand::{SecureRandom, SystemRandom};
 #[cfg(unix)]
-use socket2::SockRef;
+use socket2::{Domain, Protocol, SockRef, Socket, Type};
 
 use crate::http3::bind;
 
@@ -76,6 +79,56 @@ pub fn open_group(addr: SocketAddr, count: usize) -> io::Result<Vec<UdpSocket>> 
         route_by_connection_id(&group[0], count)?;
     }
     Ok(group)
+}
+
+/// Connections that may wait until a process accepts them, as in tokio.
+#[cfg(unix)]
+const BACKLOG: i32 = 1024;
+
+/// Opens `count` listening TCP sockets on one port, in the order of the seats.
+///
+/// The process that calls this keeps them open too. So a connection that arrives
+/// while a process is replaced waits for the new one.
+#[cfg(unix)]
+pub fn open_tcp_group(addr: SocketAddr, count: usize) -> io::Result<Vec<TcpListener>> {
+    if count == 0 || count > MAX_SEATS {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("a group has 1 to {MAX_SEATS} processes, not {count}"),
+        ));
+    }
+    let open = |addr: SocketAddr, shared: bool| {
+        let socket = Socket::new(Domain::for_address(addr), Type::STREAM, Some(Protocol::TCP))?;
+        // A new start must not wait for old connections of the last one to expire.
+        socket.set_reuse_address(true)?;
+        socket.set_reuse_port(shared)?;
+        socket
+            .bind(&addr.into())
+            .map_err(|e| io::Error::new(e.kind(), format!("cannot listen on TCP {addr}: {e}")))?;
+        Ok::<_, io::Error>(socket)
+    };
+    // As above: the first one takes the port alone.
+    let first = open(addr, false)?;
+    first.set_reuse_port(true)?;
+    let mut group: Vec<TcpListener> = Vec::with_capacity(count);
+    first.listen(BACKLOG)?;
+    group.push(first.into());
+    let addr = group[0].local_addr()?;
+    for _ in 1..count {
+        let socket = open(addr, true)?;
+        socket.listen(BACKLOG)?;
+        group.push(socket.into());
+    }
+    Ok(group)
+}
+
+/// Several processes on one port need Unix.
+#[cfg(not(unix))]
+pub fn open_tcp_group(_addr: SocketAddr, _count: usize) -> io::Result<Vec<TcpListener>> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "several processes on one TCP port need Linux",
+    ))
 }
 
 /// Tells the kernel how to choose among the sockets of the group.
@@ -191,6 +244,7 @@ mod tests {
         let addr = "127.0.0.1:0".parse().unwrap();
         for count in [0, MAX_SEATS + 1] {
             assert!(open_group(addr, count).is_err());
+            assert!(open_tcp_group(addr, count).is_err());
         }
         // Neither a second group nor a single server may join.
         #[cfg(target_os = "linux")]
@@ -199,6 +253,11 @@ mod tests {
             let taken = group[0].local_addr().unwrap();
             assert!(open_group(taken, 2).is_err());
             assert!(bind(taken, false).is_err());
+            let group = open_tcp_group(addr, 3).unwrap();
+            let taken = group[0].local_addr().unwrap();
+            assert!(group.iter().all(|s| s.local_addr().unwrap() == taken));
+            assert!(open_tcp_group(taken, 2).is_err());
+            assert!(TcpListener::bind(taken).is_err());
         }
     }
 }

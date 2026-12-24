@@ -117,6 +117,8 @@ def guarded_columns(sql: str, allow_all: bool, admin: bool) -> Any:
     """Returns the rewritten statement and any separate proofs for unsupported parts."""
 
 def new_key() -> Any: ...
+def open_tcp_group(addr: Any, count: Any) -> Any: ...
+
 def open_group(addr: Any, count: Any) -> Any:
     """Opens one socket per worker on the same port. The caller owns them."""
 

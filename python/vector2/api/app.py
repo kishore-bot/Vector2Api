@@ -353,7 +353,7 @@ class App:
             port, webtransport_port = native.start(
                 loop, _address(host, port), cert, key, place,
                 websocket_origins=network.websocket_origins, webtransport_port=network.webtransport_port,
-                http_tcp=network.http_tcp,
+                http_tcp=network.http_tcp, tcp_socket=seat.tcp if seat else None,
                 grpc=protocols,
                 graphql=graphql,
             )
@@ -500,12 +500,12 @@ class App:
         and counts its own limits. One that dies is replaced."""
         if not 1 <= workers <= 64:
             raise ValueError(f"workers must be 1 to 64, not {workers}")
-        if workers > 1 and (self._config.server.http_tcp or self._config.server.websocket_origins is not None
+        if workers > 1 and (self._config.server.websocket_origins is not None
                             or self._config.server.webtransport_port is not None):
-            raise StartupError("HTTP over TCP, WebSocket and WebTransport need one worker.")
+            raise StartupError("WebSocket and WebTransport need one worker.")
         seat = own_seat()
         if workers > 1 and not seat:
-            supervise(_address(host, port), host, workers)
+            supervise(_address(host, port), host, workers, tcp=self._config.server.http_tcp)
 
         async def main() -> int:
             async with self._serve(host, port, cert, key, seat) as server:
