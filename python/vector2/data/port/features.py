@@ -73,6 +73,11 @@ ADAPTERS: dict[str, Adapter] = {
         "mysql", "MySQL", _TENANT_NOTE,
         _SQL_COMMON | {"isolation_levels": True, "lock_for_update": True},
     ),
+    "neo4j": Adapter(
+        "neo4j", "Neo4j", _TENANT_NOTE + " (a tenant predicate on every node and relationship)",
+        {name: False for name in FEATURES}
+        | {"transactions": True, "foreign_keys": True, "create_tables": True, "json_columns": True},
+    ),
     "mongodb": Adapter(
         "mongodb", "MongoDB", _TENANT_NOTE + " (filter on every query, no $where)",
         {name: False for name in FEATURES} | {"create_tables": True, "json_columns": True},

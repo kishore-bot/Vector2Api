@@ -201,8 +201,8 @@ class DatabaseSettings:
 
     # The name of the database. For sqlite, the file path (relative to vector.toml).
     name: str
-    # "postgres" (the default), "sqlite", "mysql" or "mongodb".
-    kind: Literal["postgres", "sqlite", "mysql", "mongodb"] = "postgres"
+    # "postgres" (the default), "sqlite", "mysql", "mongodb" or "neo4j".
+    kind: Literal["postgres", "sqlite", "mysql", "mongodb", "neo4j"] = "postgres"
     user: str = ""
     password: Secret | None = None
     # A name, an address, or the folder of a Unix socket.

@@ -1,8 +1,8 @@
 """Values in the form each database stores them, and back again.
 
-`style` is "sqlite", "mysql" or "mongo". Times are kept as timezone-aware
+`style` is "sqlite", "mysql", "mongo" or "neo4j". Times are kept as timezone-aware
 datetimes in the program. SQLite keeps them as ISO text with an offset, MySQL
-as UTC without an offset, MongoDB as its own UTC datetime.
+as UTC without an offset, MongoDB as its own UTC datetime, Neo4j as fixed UTC text.
 """
 
 import dataclasses
@@ -43,9 +43,12 @@ def to_sql(sql_type: str, value: Any, style: str) -> Any:
             return value.astimezone(UTC).replace(tzinfo=None)
         if style == "mongo":
             return value.astimezone(UTC)
+        if style == "neo4j":
+            # Fixed UTC text with microseconds: it sorts in time order and reads back exactly.
+            return value.astimezone(UTC).isoformat(timespec="microseconds")
         return value.isoformat()
     if sql_type == "date":
-        if style == "sqlite":
+        if style in ("sqlite", "neo4j"):
             return value.isoformat()
         if style == "mongo":
             return datetime.combine(value, time(), tzinfo=UTC)
