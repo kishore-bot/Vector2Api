@@ -244,5 +244,5 @@ async def test_errors_say_what_to_write_instead(tmp_path, settings):
         with as_tenant("acme"):
             with pytest.raises(TypeError, match="write the tenant as a value"):
                 await db.sql(t"SELECT 1 WHERE {CallerClass.tenant} = 'x'")
-            with pytest.raises(VectorError, match="write db.update"):
+            with pytest.raises(VectorError, match="Write db.update"):
                 await db.sql(t"UPDATE port_sqlite_orders SET amount = 5 WHERE id = 1")
