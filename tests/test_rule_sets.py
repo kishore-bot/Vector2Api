@@ -1,5 +1,7 @@
 """Named rule sets: one bundle of operation options, applied by name."""
 
+from collections.abc import AsyncIterator
+
 import pytest
 
 from vector2 import App, Caller, command, query, rules, stream, unit
@@ -82,7 +84,7 @@ def test_a_rule_set_option_the_decorator_does_not_take_is_refused():
         @unit
         class Orders:
             @stream(Admin)
-            async def watch(self):
+            async def watch(self) -> AsyncIterator[int]:
                 yield 1
 
 

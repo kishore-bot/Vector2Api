@@ -38,6 +38,16 @@ class Sale(Model, table="paid_sales"):
 
 
 @dataclass
+class Answer:
+    answer: int
+
+
+@dataclass
+class Bought:
+    bought: bool
+
+
+@dataclass
 class Fake:
     calls: list = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -136,9 +146,9 @@ def run_app(tls, database, url, main, *, ap2_key=None, runs=None):
             class Paid:
                 @query(public=True)
                 @paid(gate, "0.01")
-                async def answer(self) -> dict:
+                async def answer(self) -> Answer:
                     runs.append(1)
-                    return {"answer": 42}
+                    return Answer(42)
 
             app = App(Paid, tokens={})
             async with asyncio.timeout(60), app.serve(**tls.files) as server:
@@ -405,10 +415,10 @@ def test_a_paid_command_never_runs_or_settles_twice_after_a_conflict(tls, databa
 
                 @command(public=True)
                 @paid(gate, "0.01")
-                async def buy(self) -> dict:
+                async def buy(self) -> Bought:
                     runs.append(1)
                     await self.db.add(Sale(item="answer"))
-                    return {"bought": True}
+                    return Bought(True)
 
             app = App(Paid, tokens={}, config={"database": database})
             async with asyncio.timeout(60), app.serve(**tls.files) as srv:

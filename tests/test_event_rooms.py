@@ -1,6 +1,7 @@
 """Named live event rooms exercise authenticated routes over HTTP/3."""
 
 import asyncio
+from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, aclosing
 
 from conftest import until
@@ -24,7 +25,7 @@ class Rooms:
     db: Db
 
     @stream
-    async def read(self, room: str | None = None, alternate: bool = False):
+    async def read(self, room: str | None = None, alternate: bool = False) -> AsyncIterator[str | int]:
         event_type = Alternate if alternate else Sent
         async with aclosing(aiter(live_events(event_type, room=room, buffer=1))) as events:
             pending = asyncio.create_task(anext(events))
@@ -48,7 +49,7 @@ class Rooms:
             return identifier
 
     @stream(public=True)
-    async def public_read(self, room: str):
+    async def public_read(self, room: str) -> AsyncIterator[Sent]:
         async for item in live_events(Sent, room=room):
             yield item
 

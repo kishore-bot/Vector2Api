@@ -78,7 +78,7 @@ def test_safe_patterns_and_offline_project(tmp_path):
             history = query(Order, allow="orders:read").page(20)
 
             @query(public=True)
-            def hello(self, name: str):
+            def hello(self, name: str) -> str:
                 return f"Hello, {name}"
 
         async def load(db, id):

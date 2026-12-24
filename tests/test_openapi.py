@@ -8,7 +8,7 @@ from enum import StrEnum
 from typing import Annotated
 
 from vector2 import App, Caller, Db, Flow, Limits, MaxLen, Model, Range, Secret, command, key, query, stream, unit
-from vector2.api.openapi import openapi
+from vector2.api.openapi import _answer, openapi
 
 
 class Status(StrEnum):
@@ -63,10 +63,10 @@ class Items:
         yield Item(1, Decimal("1"))
 
     @stream(path="/generic", public=True)
-    def generic(self) -> Flow[dict[str, int]]: ...
+    def generic(self) -> Flow[Item]: ...
 
     @stream(path="/untyped", public=True)
-    async def untyped(self):
+    async def untyped(self) -> AsyncIterator[None]:
         yield None
 
 
@@ -138,7 +138,9 @@ def test_unary_native_and_stream_responses():
     assert changes["text/event-stream"]["x-vector-item-schema"] == item
     assert changes["text/event-stream"]["x-vector-frame-bytes"] == 65536
     generic = paths["/items/generic"]["get"]["responses"]["200"]["content"]["text/event-stream"]
-    assert generic["x-vector-item-schema"] == {"type": "object", "additionalProperties": {"type": "integer"}}
+    assert generic["x-vector-item-schema"] == item
+    # No route may answer a dict or leave the type out, so these two schemas are asked for directly.
+    assert _answer(dict[str, int], "generic") == {"type": "object", "additionalProperties": {"type": "integer"}}
     untyped = paths["/items/untyped"]["get"]["responses"]["200"]["content"]["text/event-stream"]
     assert untyped["x-vector-item-schema"] == {}
 

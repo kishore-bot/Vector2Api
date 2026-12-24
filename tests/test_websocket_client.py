@@ -4,6 +4,7 @@ import asyncio
 import json
 import ssl
 from contextlib import AsyncExitStack
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
 import pytest
@@ -109,7 +110,7 @@ async def test_websocket_delivers_10000_stream_items_and_cancels_on_disconnect(t
     @unit
     class Socket:
         @stream
-        async def items(self, waiting: bool = False):
+        async def items(self, waiting: bool = False) -> AsyncIterator[int | str]:
             nonlocal produced
             if waiting:
                 try:
@@ -153,7 +154,7 @@ async def test_websocket_session_caps_preserve_the_other_tenants_access(tls, web
     @unit
     class Socket:
         @stream
-        async def items(self, caller: Caller):
+        async def items(self, caller: Caller) -> AsyncIterator[str]:
             yield caller.tenant
 
     tokens = {f"blue-{index}": Caller("blue", user_id=str(index)) for index in range(5)}
