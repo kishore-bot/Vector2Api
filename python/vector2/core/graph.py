@@ -2,8 +2,10 @@
 order in which it starts. Built once, at startup."""
 
 import contextlib
+import dataclasses
 import functools
 import inspect
+import sys
 import types
 import typing
 from collections.abc import (
@@ -16,7 +18,7 @@ from collections.abc import (
     Sequence,
 )
 from dataclasses import MISSING, dataclass, field
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from vector2.config.settings import FILE, Config, section_of
 from vector2.core.caching import bind_cached, cached_methods
@@ -31,7 +33,16 @@ from vector2.mail.settings import MailSettings, check as check_mail
 from vector2.core.errors import StartupError, Unavailable
 from vector2.data.page import pages_of
 from vector2.core.types import hints, type_name
-from vector2.core.unit import OPERATION_MARK, PROVIDER_SCOPE, UNIT_PATH, Caller
+from vector2.core.unit import (
+    OPERATION_MARK,
+    PROVIDER_FLAVORS,
+    PROVIDER_GIVES,
+    PROVIDER_NAME,
+    PROVIDER_SCOPE,
+    UNIT_PATH,
+    Caller,
+    Named,
+)
 from vector2.jobs.api import BoundJob, Job, jobs_of
 
 
@@ -48,6 +59,30 @@ class Node:
     needs: dict[str, "Node"] = field(default_factory=dict)
     # Places that asked for it, such as `Orders.store`.
     used_by: list[str] = field(default_factory=list)
+    # The @provider(name=...) text, or None for an unnamed provider.
+    label: str | None = None
+    # "listed" (App provide/replace), "automatic" (a @provider found in a module) or "built".
+    found: str = "listed"
+    # Where an automatic provider is: "module:line".
+    origin: str | None = None
+    # The constructor parameters of a provided class, which are passed when it is made.
+    takes: tuple[str, ...] = ()
+    # True for the node that gives every provider of a type, as a list.
+    collects: bool = False
+    # The flavors where it is used. None: every flavor.
+    flavors: tuple[str, ...] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Want:
+    """One thing a unit, class or provider function asks for."""
+
+    wanted: type
+    label: str | None = None
+    # `list[X]`: every provider of X, in order.
+    many: bool = False
+    # A parameter or field with a default: it may get nothing.
+    optional: bool = False
 
 
 CALLER = Node("Caller", "caller", Caller, "request", None)
@@ -66,6 +101,7 @@ class Graph:
         config: Config | None = None,
         *,
         relay=None,
+        replace: Iterable[object] = (),
     ):
         self._config = config or Config({})
         for cls in units:
@@ -74,13 +110,22 @@ class Graph:
         if len(set(units)) != len(units):
             raise StartupError("a unit is listed more than once")
         self.units = {cls: Node(cls.__name__, "unit", cls, "app", cls) for cls in units}
+        # Providers found in modules, by their source. One source is one node.
+        self._described: dict[object, Node] = {}
+        self._excluded: set[object] = set()
         self.providers = [_provider(source) for source in provide]
         self._nodes = [*self.providers, *self.units.values()]
+        self._replace(list(replace))
+        for node in self.providers:
+            if node.found == "listed" and node.flavors is not None and self._config.flavor not in node.flavors:
+                raise StartupError(
+                    f"{node.name} is for the flavor {', '.join(node.flavors)}, not {self._config.flavor!r}. "
+                    "Remove it from provide=[...], or use replace=[...] in a test."
+                )
         _refuse_twins(self._nodes)
         # A copy, because settings are added when something asks for them.
         for node in list(self._nodes):
-            for name, wanted in _wants(node).items():
-                node.needs[name] = self.find(wanted, f"{node.name}.{name}", node.scope)
+            self._wire(node)
         # The database that the engine uses for pages.
         self.pages_db: Node | None = None
         # The database that keeps the answers of idempotent commands.
@@ -113,9 +158,9 @@ class Graph:
         # What exists now. Functions of the app add theirs when it starts.
         self.values: dict[Node, object] = {}
         for node in self.order:
-            if node.kind in ("unit", "class"):
+            if node.kind == "unit":
                 _refuse_arguments(node)
-            if node.scope == "app" and node.kind != "function":
+            if node.scope == "app" and node.kind != "function" and not node.takes:
                 ready = node.kind in ("object", "settings")
                 self.values[node] = node.source if ready else node.source()
         for node, name, place, method, mark in declarations:
@@ -171,48 +216,208 @@ class Graph:
             self._fill(node)
         self._running = False
 
-    def find(self, wanted: type, place: str, scope: str) -> Node:
-        """The one node that provides `wanted`."""
-        need = f"{place} needs {type_name(wanted)}"
+    def find(
+        self, wanted: type, place: str, scope: str, label: str | None = None, home: str | None = None
+    ) -> Node:
+        """The one node that provides `wanted`, and `label` if one is given.
+
+        `home` is the module of the class or function that asks. Without it the
+        module is worked out from the unit's name in `place`.
+        """
+        need = f"{place} needs {_named(wanted, label)}"
         if wanted is Caller:
             found = [CALLER]
         elif is_repo(wanted):
             # Exact match only: a custom repo must not stand in for Repo[Model].
             found = [node for node in self._nodes if node.provides is wanted] or [self._repo(wanted, need)]
         else:
-            found = [node for node in self._nodes if _is_a(node.provides, wanted, need)]
-        if not found and (section := section_of(wanted)):
+            found = self._choose(wanted, label, self._home_of(place) if home is None else home, need)
+        if label is None and not found and (section := section_of(wanted)):
             found = [Node(wanted.__name__, "settings", wanted, "app", self._read(section, wanted, need))]
             self._add(found[0])
-        if not found and wanted is Db:
+        if label is None and not found and wanted is Db:
             found = [self._database(need)]
             self._add(found[0])
-        if not found and wanted is Storage:
+        if label is None and not found and wanted is Storage:
             found = [self._storage(need)]
             self._add(found[0])
-        if not found and _is_class(wanted, "vector2.ai.connect", "Connections"):
+        if label is None and not found and _is_class(wanted, "vector2.ai.connect", "Connections"):
             found = [self._connections(need)]
             self._add(found[0])
-        if not found and _is_class(wanted, "vector2.mail.send", "Mailer") and wanted is Mailer:
+        if label is None and not found and _is_class(wanted, "vector2.mail.send", "Mailer") and wanted is Mailer:
             found = [self._mailer(need)]
             self._add(found[0])
-        if not found and any(_is_class(wanted, module, name) for module, name in _AI_CLASSES):
+        if label is None and not found and any(_is_class(wanted, module, name) for module, name in _AI_CLASSES):
             found = [self._ai_part(wanted, need)]
             self._add(found[0])
         if not found:
-            raise StartupError(f"{need}, but nothing provides it. Add it to App(..., provide=[...]).")
+            raise StartupError(self._missing(wanted, label, home or self._home_of(place), need))
         if len(found) > 1:
-            names = ", ".join(node.name for node in found)
-            raise StartupError(f"{need}, but there is more than one: {names}.")
+            names = ", ".join(_title(node) for node in found)
+            hint = ""
+            if any(node.found == "automatic" for node in found):
+                hint = (f" Give them names with @provider(name=...), and ask with Annotated[{type_name(wanted)}, "
+                        "Named(...)].")
+            raise StartupError(f"{need}, but there is more than one: {names}.{hint}")
         (node,) = found
         if scope == "app" and node.scope == "request":
             raise StartupError(
                 f"{need}, which exists only during one request, but {place.split('.')[0]} is shared "
                 "by all requests. Take it as a handler parameter instead."
             )
+        if node.found == "automatic" and node not in self._nodes:
+            self._adopt(node)
         if node is not CALLER:
             node.used_by.append(place)
         return node
+
+    def _choose(self, wanted: type, label: str | None, home: str | None, need: str) -> list[Node]:
+        """Providers that match. Listed ones win over the ones found in modules."""
+        pool = [node for node in self._pool(wanted, home) if node.label == label and _accepts(node, wanted, need)]
+        listed = [node for node in pool if node.found != "automatic"]
+        return listed or pool
+
+    def _pool(self, wanted: type, home: str | None, every: bool = False) -> list[Node]:
+        """Every provider that may be `wanted`: the listed ones, then the marked
+        ones of the visible modules. Only the active flavor's, unless `every`.
+        A replacement counts in every flavor."""
+        listed = [node for node in self._nodes if node.found != "automatic" and not node.collects]
+        pool = listed + [node for node in self._visible(wanted, home) if node not in listed]
+        if every:
+            return pool
+        return [node for node in pool if node.flavors is None or node.found == "replaced"
+                or self._config.flavor in node.flavors]
+
+    def _visible(self, wanted: type, home: str | None) -> list[Node]:
+        """The marked classes and functions in the asker's module (`home`, or all
+        unit modules) and in the module that defines the wanted type."""
+        modules = [home] if home is not None else [cls.__module__ for cls in self.units]
+        return self._scan([*modules, getattr(wanted, "__module__", None) or ""])
+
+    def _scan(self, names: Iterable[str]) -> list[Node]:
+        """The marked classes and functions of these modules, as nodes not yet in the graph."""
+        found = []
+        for name in dict.fromkeys(names):
+            for source in _marked(name):
+                if source in self._excluded:
+                    continue
+                if (node := self._described.get(source)) is None:
+                    node = _provider(source)
+                    node.found = "automatic"
+                    node.origin = _origin(source)
+                    self._described[source] = node
+                found.append(node)
+        return found
+
+    def _home_of(self, place: str) -> str | None:
+        head = place.split(".")[0]
+        return next((cls.__module__ for cls in self.units if cls.__name__ == head), None)
+
+    def _missing(self, wanted: type, label: str | None, home: str | None, need: str) -> str:
+        if _is_protocol(wanted):
+            return (f"{need}, but no provider says it gives {type_name(wanted)}. Add gives={type_name(wanted)} "
+                    "to its @provider, or return it from a provider function. A protocol matches only its exact "
+                    "type. Use a normal base class if subclasses should match.")
+        # Nothing matched in the active flavor, so a match limited to other flavors is the reason.
+        elsewhere = [node for node in self._pool(wanted, home, every=True)
+                     if node.flavors is not None and node.label == label and _accepts(node, wanted, need)]
+        if elsewhere:
+            flavors = ", ".join(sorted({flavor for node in elsewhere for flavor in node.flavors or ()})) or "none"
+            return (f"{need}, but there is no provider in the flavor {self._config.flavor!r}. Providers exist "
+                    f"for: {flavors}. Add one for {self._config.flavor!r} with @provider(flavor=...).")
+        names = sorted({node.label for node in self._pool(wanted, home)
+                        if node.label is not None and _accepts(node, wanted, need)})
+        shown = ", ".join(names) or "none"
+        if label is not None:
+            return f"{need}, but nothing provides it with that name. Names of {type_name(wanted)}: {shown}."
+        if names:
+            return (f"{need}, but nothing provides an unnamed {type_name(wanted)}. Names here: {shown}. "
+                    f"Ask with Annotated[{type_name(wanted)}, Named(...)].")
+        return f"{need}, but nothing provides it. Mark a class or function with @provider, or pass provide=[...]."
+
+    def _wire(self, node: Node) -> None:
+        """Finds what the node asks for. Automatic providers found on the way join the graph."""
+        wants, takes = _needs_of(node)
+        node.takes = takes
+        home = getattr(node.source, "__module__", None)
+        for name, want in wants.items():
+            place = f"{node.name}.{name}"
+            if want.many:
+                needed = self._collect(want, place, node.scope, home)
+            else:
+                needed = self.find(want.wanted, place, node.scope, label=want.label, home=home)
+            if needed is not None:
+                node.needs[name] = needed
+
+    def _collect(self, want: Want, place: str, scope: str, home: str | None) -> Node | None:
+        """Every provider of `want.wanted` (or its subclasses), in order, as a list."""
+        need = f"{place} needs every {type_name(want.wanted)}"
+        members = [node for node in self._pool(want.wanted, home) if _accepts(node, want.wanted, need)]
+        if not members:
+            if want.optional:
+                return None
+            raise StartupError(f"{need}, but nothing provides it. Mark a class or function with @provider, or "
+                               "pass provide=[...]. To allow none, give the parameter a default, such as = []")
+        for member in members:
+            if scope == "app" and member.scope == "request":
+                raise StartupError(f"{need}: {_title(member)} exists only during one request, but "
+                                   f"{place.split('.')[0]} is shared by all requests.")
+        for member in members:
+            if member.found == "automatic" and member not in self._nodes:
+                self._adopt(member)
+            member.used_by.append(place)
+        keys = [f"_{index}" for index in range(len(members))]
+        node = Node(f"every {type_name(want.wanted)}", "function", list, scope, _collector(keys),
+                    needs=dict(zip(keys, members)), collects=True)
+        self._adopt(node)
+        return node
+
+    def _adopt(self, node: Node) -> None:
+        """Registers an automatic provider or a list, and finds what it needs. Once the app is
+        built, the order and the values are updated too."""
+        self._nodes.append(node)
+        if not node.collects:
+            self.providers.append(node)
+            self._wire(node)
+        if not hasattr(self, "_shown"):
+            return
+        if self._running:
+            raise StartupError(f"{node.name} is asked for after the app started. Ask for it at startup.")
+        self.order = _in_order(self._nodes)
+        if node.scope == "app" and node.kind != "function" and not node.takes:
+            ready = node.kind in ("object", "settings")
+            self.values[node] = self._shown[node] = node.source if ready else node.source()
+            self._fill(node)
+
+    def _replace(self, replacements: list[object]) -> None:
+        """Each `replace=` item takes the place of the one provider with its type and name.
+        Anything else is an error, so a typo is never silent. The replaced provider never opens."""
+        units = [cls.__module__ for cls in self.units]
+        for source in replacements:
+            new = _provider(source)
+            new.found = "replaced"
+            modules = [*units, getattr(source, "__module__", None) or "", getattr(new.provides, "__module__", None) or ""]
+            found = [node for node in self._nodes if node.found != "automatic" and not node.collects
+                     and node.provides is new.provides and node.label == new.label]
+            for node in self._scan(modules):
+                if node.source is source:
+                    continue
+                if node.provides is new.provides and node.label == new.label and node not in found:
+                    found.append(node)
+            if len(found) != 1:
+                named = f" named {new.label!r}" if new.label else ""
+                raise StartupError(f"replace={new.name} matches {len(found)} providers of "
+                                   f"{type_name(new.provides)}{named}. It must match exactly one.")
+            target = found[0]
+            if target in self._nodes:
+                self._nodes.remove(target)
+                self.providers.remove(target)
+            else:
+                self._excluded.add(target.source)
+            self._nodes.append(new)
+            self.providers.append(new)
+            # The replacement is listed once; its own module-level copy must not be found too.
+            self._excluded.add(source)
 
     def _add(self, node: Node) -> None:
         """Registers a provider made on demand.
@@ -313,8 +518,19 @@ class Graph:
             raise
 
     def provider_of(self, hint: object) -> Node | None:
-        """The provider whose type is exactly `hint`."""
-        return next((node for node in self._nodes if node.provides is hint), None)
+        """A provider of `hint`. An `Annotated[X, ...]` hint counts X. A `list[X]` hint
+        counts any provider of X or a subclass, so a body can never send them."""
+        hint = _strip(hint)
+        many = typing.get_origin(hint) is list
+        if many:
+            (item,) = typing.get_args(hint)
+            hint = _strip(item)
+        if not isinstance(hint, type):
+            return None
+        pool = self._pool(hint, None, every=True)
+        if many:
+            return next((node for node in pool if _accepts(node, hint, "")), None)
+        return next((node for node in pool if node.provides is hint and not node.collects), None)
 
     @contextlib.asynccontextmanager
     async def running(self) -> AsyncIterator[None]:
@@ -325,7 +541,7 @@ class Graph:
         try:
             async with contextlib.AsyncExitStack() as stack:
                 for node in self.order:
-                    if node.kind != "function" or node.scope != "app":
+                    if node.scope != "app" or (node.kind != "function" and not node.takes):
                         continue
                     try:
                         opened = await _open(stack, node, self._arguments(node, {}))
@@ -379,7 +595,9 @@ class Graph:
 
     def _fill(self, node: Node) -> None:
         """Sets the attributes whose values exist by now."""
-        if node.kind in ("unit", "class") and node in self.values:
+        if node.kind in ("unit", "class") and node in self.values and not (
+            node.kind == "class" and dataclasses.is_dataclass(node.source)
+        ):
             for name, needed in node.needs.items():
                 if needed in self._shown:
                     setattr(self.values[node], name, self._shown[needed])
@@ -446,12 +664,87 @@ def _provider(source: object) -> Node:
     if isinstance(source, type):
         if UNIT_PATH in vars(source):
             raise StartupError(f"{source.__name__} is a unit. List it as App({source.__name__}, ...).")
-        scope = vars(source).get(PROVIDER_SCOPE, "app")
-        return Node(source.__name__, "class", source, scope, source)
+        marks = vars(source)
+        gives = marks.get(PROVIDER_GIVES)
+        if gives is not None:
+            _check_gives(source, gives)
+        return Node(source.__name__, "class", source if gives is None else gives, marks.get(PROVIDER_SCOPE, "app"),
+                    source, label=marks.get(PROVIDER_NAME), flavors=marks.get(PROVIDER_FLAVORS))
     if inspect.isfunction(source) or inspect.ismethod(source):
         scope = getattr(source, PROVIDER_SCOPE, "app")
-        return Node(source.__name__, "function", _returned(source), scope, source)
+        return Node(source.__name__, "function", _returned(source), scope, source,
+                    label=getattr(source, PROVIDER_NAME, None), flavors=getattr(source, PROVIDER_FLAVORS, None))
     return Node(type(source).__name__, "object", type(source), "app", source)
+
+
+def _check_gives(cls: type, gives: type) -> None:
+    """A class that says it gives an interface must have its members. Nothing is guessed."""
+    if _is_protocol(gives):
+        missing = [name for name in typing.get_protocol_members(gives) if not _has_member(cls, name)]
+        if missing:
+            raise StartupError(f"{cls.__name__} says it gives {gives.__name__}, but has no "
+                               f"{', '.join(missing)}. Add them, or fix gives=.")
+    elif not issubclass(cls, gives):
+        raise StartupError(f"{cls.__name__} says it gives {gives.__name__}, but does not extend it.")
+
+
+def _has_member(cls: type, name: str) -> bool:
+    return hasattr(cls, name) or name in inspect.get_annotations(cls)
+
+
+def _is_protocol(hint: object) -> bool:
+    return getattr(hint, "_is_protocol", False) is True
+
+
+def _marked(name: str) -> list[object]:
+    """The classes and functions marked with @provider that a module has, defined or imported.
+    A module is read only if it is already imported: nothing is loaded by the framework."""
+    module = sys.modules.get(name)
+    if module is None:
+        return []
+    found: list[object] = []
+    for value in list(vars(module).values()):
+        if isinstance(value, type) and UNIT_PATH in vars(value):
+            continue
+        if (isinstance(value, type) or inspect.isfunction(value)) and PROVIDER_SCOPE in vars(value):
+            if not any(value is other for other in found):
+                found.append(value)
+    return found
+
+
+def _origin(source: object) -> str:
+    line = getattr(getattr(source, "__code__", None), "co_firstlineno", None)
+    if line is None:
+        try:
+            line = inspect.getsourcelines(source)[1]
+        except (OSError, TypeError):
+            line = "?"
+    return f"{getattr(source, '__module__', '?')}:{line}"
+
+
+def _title(node: Node) -> str:
+    text = node.name if node.label is None else f"{node.name} named {node.label!r}"
+    return f"{text} at {node.origin}" if node.origin else text
+
+
+def _named(wanted: type, label: str | None) -> str:
+    return type_name(wanted) if label is None else f"{type_name(wanted)} named {label!r}"
+
+
+def _accepts(node: Node, wanted: type, need: str) -> bool:
+    """The provider's type is `wanted`, or a subclass of it. A protocol takes only its exact type."""
+    if node.provides is wanted:
+        return True
+    if _is_protocol(wanted):
+        return False
+    return _is_a(node.provides, wanted, need)
+
+
+def _collector(keys: list[str]) -> Callable[..., list]:
+    def collect(**items: object) -> list:
+        return [items[key] for key in keys]
+
+    return collect
 
 
 def _returned(function: Callable) -> type:
@@ -473,29 +766,93 @@ def _returned(function: Callable) -> type:
     return hint
 
 
-def _wants(node: Node) -> dict[str, type]:
+def _needs_of(node: Node) -> tuple[dict[str, Want], tuple[str, ...]]:
+    """What a node asks for, and the constructor parameters that are passed when it is made."""
     if node.kind == "object":
-        return {}
-    wants = {}
+        return {}, ()
     if node.kind == "function":
-        found = hints(node.source, node.name)
-        for param in inspect.signature(node.source).parameters.values():
-            place = f"{node.name}.{param.name}"
-            if param.default is not param.empty:
-                continue
-            if param.kind in (param.POSITIONAL_ONLY, param.VAR_POSITIONAL, param.VAR_KEYWORD):
-                raise StartupError(f"{place}: use plain parameters, without *, ** or /")
-            if param.name not in found:
-                raise StartupError(f"{place} needs a type, such as {param.name}: Settings")
-            wants[param.name] = found[param.name]
-    else:
-        for name, hint in hints(node.source, node.name).items():
-            if not _has_default(node.source, name) and typing.get_origin(hint) is not typing.ClassVar:
-                wants[name] = hint
-    for name, hint in wants.items():
-        if not isinstance(hint, type):
-            raise StartupError(f"{node.name}.{name} must name a class, not {type_name(hint)}")
+        return _function_wants(node), ()
+    wants = {}
+    for name, hint in hints(node.source, node.name).items():
+        if typing.get_origin(hint) is typing.ClassVar:
+            continue
+        optional = _has_default(node.source, name)
+        if optional and not _is_list(hint):
+            continue
+        wants[name] = _want(hint, f"{node.name}.{name}", optional)
+    if node.kind != "class":
+        return wants, ()
+    init = _init_wants(node)
+    wants.update(init)
+    return wants, tuple(init)
+
+
+def _function_wants(node: Node) -> dict[str, Want]:
+    found = hints(node.source, node.name)
+    wants = {}
+    for param in inspect.signature(node.source).parameters.values():
+        place = f"{node.name}.{param.name}"
+        optional = param.default is not param.empty
+        if optional and not _is_list(found.get(param.name)):
+            continue
+        if param.kind in (param.POSITIONAL_ONLY, param.VAR_POSITIONAL, param.VAR_KEYWORD):
+            raise StartupError(f"{place}: use plain parameters, without *, ** or /")
+        if param.name not in found:
+            raise StartupError(f"{place} needs a type, such as {param.name}: Settings")
+        wants[param.name] = _want(found[param.name], place, optional)
     return wants
+
+
+def _init_wants(node: Node) -> dict[str, Want]:
+    """The required parameters of a provided class's constructor, which need a type."""
+    cls = node.source
+    if cls.__init__ is object.__init__:
+        return {}
+    try:
+        params = inspect.signature(cls).parameters.values()
+    except (TypeError, ValueError):
+        return {}
+    found = hints(cls.__init__, f"{node.name}.__init__")
+    wants = {}
+    for param in params:
+        if param.kind in (param.VAR_POSITIONAL, param.VAR_KEYWORD) or param.default is not param.empty:
+            continue
+        place = f"{node.name}.{param.name}"
+        if param.kind is param.POSITIONAL_ONLY:
+            raise StartupError(f"{place}: use plain parameters, without /")
+        if param.name not in found:
+            raise StartupError(f"cannot create {node.name}: provided classes take no arguments unless each "
+                               f"has a type, such as {param.name}: Settings. {place} needs one.")
+        wants[param.name] = _want(found[param.name], place)
+    return wants
+
+
+def _strip(hint: object) -> object:
+    return typing.get_args(hint)[0] if typing.get_origin(hint) is Annotated else hint
+
+
+def _is_list(hint: object) -> bool:
+    return typing.get_origin(_strip(hint)) is list
+
+
+def _want(hint: object, where: str, optional: bool = False) -> Want:
+    """Reads a type hint: `Pool`, `Annotated[Pool, Named("reports")]` or `list[HealthCheck]`."""
+    label = None
+    if typing.get_origin(hint) is Annotated:
+        base, *extra = typing.get_args(hint)
+        names = [item for item in extra if isinstance(item, Named)]
+        if len(names) > 1:
+            raise StartupError(f"{where}: use one Named, not {len(names)}")
+        label = names[0].name if names else None
+        hint = base
+    if typing.get_origin(hint) is list:
+        (item,) = typing.get_args(hint)
+        if not isinstance(item, type):
+            raise StartupError(f"{where} must be list[SomeClass], not list[{type_name(item)}]")
+        return Want(item, None, True, optional)
+    if not isinstance(hint, type):
+        raise StartupError(f"{where} must name a class, not {type_name(hint)}")
+    return Want(hint, label)
 
 
 def _has_default(cls: type, name: str) -> bool:
@@ -520,14 +877,14 @@ def _is_a(provided: type, wanted: type, need: str) -> bool:
 
 
 def _refuse_twins(nodes: list[Node]) -> None:
-    seen: dict[type, Node] = {}
+    seen: dict[tuple[type, str | None], Node] = {}
     for node in nodes:
-        if other := seen.get(node.provides):
+        if other := seen.get((node.provides, node.label)):
             raise StartupError(
-                f"{type_name(node.provides)} is provided more than once: by {other.name} and "
-                f"{node.name}. Keep one, or give one of them its own type."
+                f"{type_name(node.provides)} is provided more than once: by {_title(other)} and "
+                f"{_title(node)}. Keep one, or give one of them its own name with @provider(name=...)."
             )
-        seen[node.provides] = node
+        seen[(node.provides, node.label)] = node
 
 
 def _in_order(nodes: Iterable[Node]) -> list[Node]:
@@ -558,8 +915,7 @@ def _refuse_arguments(node: Node) -> None:
     try:
         inspect.signature(node.source).bind()
     except TypeError as e:
-        what = "units" if node.kind == "unit" else "provided classes"
-        raise StartupError(f"cannot create {node.name}: {what} take no arguments ({e})") from e
+        raise StartupError(f"cannot create {node.name}: units take no arguments ({e})") from e
 
 
 def _is_plain(function: Callable) -> bool:
@@ -571,11 +927,14 @@ def _is_plain(function: Callable) -> bool:
 
 
 def _make(node: Node, arguments: dict[str, object]) -> object:
-    """Creates a value that needs no waiting and no closing."""
+    """Creates a value that needs no waiting and no closing. A class gets its constructor
+    parameters in the constructor, and its other needs as attributes. A dataclass gets all in
+    its constructor."""
     if node.kind == "class":
-        made = node.source()
+        made = node.source(**{name: arguments[name] for name in node.takes})
         for name, value in arguments.items():
-            setattr(made, name, value)
+            if not (name in node.takes and dataclasses.is_dataclass(node.source)):
+                setattr(made, name, value)
         return made
     return _checked(node, node.source(**arguments))
 
@@ -596,7 +955,12 @@ async def _open(
 
 
 def _checked(node: Node, made: object) -> object:
-    if not isinstance(made, node.provides):
+    if _is_protocol(node.provides):
+        missing = [name for name in typing.get_protocol_members(node.provides) if not hasattr(made, name)]
+        if missing:
+            raise TypeError(f"{node.name} gave {type(made).__name__}, which has no {', '.join(missing)} "
+                            f"of {node.provides.__name__}")
+    elif not isinstance(made, node.provides):
         raise TypeError(f"{node.name} gave {type(made).__name__}, not {node.provides.__name__}")
     return made
 

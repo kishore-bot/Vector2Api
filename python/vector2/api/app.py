@@ -165,7 +165,8 @@ class App:
     """An application made of units.
 
     `provide` lists what units ask for by type: objects, classes, or functions
-    that return or yield one. A function may be async. What comes after its
+    that return or yield one. A class or function marked with `@provider` is found
+    without being listed. `replace` swaps in a fake for one provider, in tests. A function may be async. What comes after its
     `yield` runs when the app stops. `tokens` maps bearer tokens to callers. It
     is for development and tests only. Configure [auth] for provider tokens.
 
@@ -188,6 +189,7 @@ class App:
         config: Source | None = None,
         relay: "EventRelay | None" = None,
         middleware: Iterable[Middleware] = (),
+        replace: Iterable[object] = (),
     ):
         if config is None:
             # Next to the file that creates the app, wherever that is run from.
@@ -198,7 +200,7 @@ class App:
             raise StartupError("Remove fixed tokens. They require dev without [auth].")
         # File routes (WebDAV, uploads, links) come from [files]. None is added unless it is on.
         units = (*units, *file_units(self._config))
-        self._graph = Graph(units, provide, boundaries, self._config, relay=relay)
+        self._graph = Graph(units, provide, boundaries, self._config, relay=relay, replace=replace)
         self._compiled = apply_middleware(compile_units(self._graph), self._graph, middleware)
         # Documentation and MCP read `_operations`, which leaves out the raw routes.
         self._operations = [operation for operation in self._compiled if not operation.raw]
