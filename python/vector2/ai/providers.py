@@ -114,7 +114,7 @@ class _HttpProvider:
                     if response.status_code != 200 or response.headers.get("content-encoding", "identity") != "identity":
                         raise ValueError
                     yield response
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - mapped to a gateway error below
             raise _failure(error) from None
         finally:
             self._active -= 1

@@ -111,6 +111,41 @@ vector ai schema                    # print the ledger SQL to review
 
 The ledger table is created by a migration you review. The SQL is in `python/vector2/ai/ledger_schema.sql`.
 
+### Streaming text
+
+`AI.stream(model, messages, key=...)` yields text as it arrives. It uses the same quota, deadline, output limit and settlement as `chat`. A fallback is used only if the first event fails. Structured output is never streamed: use `chat` with a type for a checked result.
+
+```python
+@stream(...)
+async def answer(self, question: str):
+    return Flow(lambda: ai.stream(model, [Message("user", question)], key=f"ask-{request_id}"))
+```
+
+Closing the stream closes the provider connection and settles the call as `uncertain`. `vector2.protocols.agui.text_events(chunks)` turns the same text into AG-UI `TEXT_MESSAGE_*` events. The events were checked against the `ag-ui-protocol` 1.0.0 types.
+
+### Tool proposals and a planner for `@agent`
+
+`AI.propose(model, messages, tools)` returns a `Turn`: text and a tuple of `ToolCall` values (`id`, `name`, `arguments` as JSON text). The model never runs anything. `ToolDef` names must be 1 to 64 letters, digits, `_` or `-`.
+
+`model_planner(ai, model, Tools.schemas(), task=...)` turns proposals into `Step`s for an `Agent`. Undeclared names are refused, malformed or oversized arguments are refused, and tool results come back quoted as data. Only the first proposed call runs per turn.
+
+```python
+planner = model_planner(ai, model, tools.schemas(), task="List the two newest orders.")
+declared = Agent(planner, name="orders", tools=["orders.list"])
+result = await declared.run(invoke=lambda name, args: tools.call(name, args, token=token))
+```
+
+Limit: this gateway uses Chat Completions for OpenAI-compatible servers. OpenAI's current docs say some newer models need the Responses API for tool calling, so tool proposals may be refused on those models. Gemini tool schemas go through `parametersJsonSchema`.
+
+### Self-hosted servers, concurrency and breakers
+
+- `[ai] base_url` takes HTTPS. Plain `http://` is allowed only for `localhost` or a loopback IP, and any other host is refused at startup. A key is optional for a local server.
+- `[ai] parallel` (default 4) limits model calls running at once for each user. The limit is held in the PostgreSQL ledger, so it holds across workers.
+- Each worker keeps a circuit breaker per provider and model. It opens after five failures in a row, uses the fallback while open, and allows one trial call after 30 seconds. A refused quota or bad caller input is not a provider failure. The breakers live in memory, at most 256 pairs, so they reset on restart.
+- `[ai] cached_input_price` and `cache_write_price` (optional, integer micro-units) price cache hits and cache writes. Unset, both bill at `input_price`.
+
+Tests: `tests/test_ai_stream.py`, `tests/test_ai_tool_calls.py`, and the gateway tests for breaker, quota and `base_url`. Nothing here has been run against a live provider.
+
 ## 📚 Answers from documents: `@rag` and `@cag`
 
 Use them when a route should answer from your own documents. Both are `POST` routes. They take the question in the body, check `allow=` like any route, and return `Answer`. The model instruction is `instruct=`. It never appears in OpenAPI, the docs or `vector explain`. The docstring is the public description.

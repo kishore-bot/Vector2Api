@@ -178,7 +178,7 @@ def _offered(tools: Sequence[dict]) -> tuple[tuple[ToolDef, ...], dict[str, str]
                 or type(item.get("description")) is not str or type(item.get("inputSchema")) is not dict):
             raise ValueError("Offer tools shaped like Tools.schemas(): name, description and inputSchema.")
         alias = f"op_{index}"
-        text = f"Operation {item['name']}. {item['description']}".encode("utf-8")[:1024].decode("utf-8", "ignore")
+        text = f"Operation {item['name']}. {item['description']}".encode()[:1024].decode("utf-8", "ignore")
         defs.append(ToolDef(alias, text, item["inputSchema"]))
         names[alias] = item["name"]
     return tuple(defs), names

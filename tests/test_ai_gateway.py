@@ -11,7 +11,7 @@ import pytest
 from test_ai_ledger import migrate, rows
 from vector2 import App, Caller, command, query, unit
 from vector2.ai.gateway import AI, Llm, Message, Rejected, Reply, context
-from vector2.ai.ledger import DuplicateRequest, Ledger, Quota, SpendLimit, Usage
+from vector2.ai.ledger import DuplicateRequest, Ledger, Quota, QuotaExceeded, SpendLimit, Usage
 from vector2.ai.providers import Anthropic, Gemini, OpenAI
 from vector2.ai.run import run
 from vector2.ai.tools import Approvals, Tools
@@ -19,7 +19,7 @@ from vector2.cli.guard_store import activity
 from vector2.cli.main import main
 from vector2.config.secret import Secret
 from vector2.config.settings import Config
-from vector2.core.errors import DeadlineExceeded, Forbidden, Invalid, Overloaded
+from vector2.core.errors import DeadlineExceeded, Forbidden, Invalid, Overloaded, Unavailable
 from vector2.data import batch
 from vector2.data.db import open_db
 
@@ -312,3 +312,88 @@ def test_cache_prices_default_to_input_price_and_split_cache_hits_and_writes():
         priced.price(Usage(input=4, cached=3, written=3))
     with pytest.raises(ValueError):
         Llm(Fake(), "test-model", cached_input_price=-1)
+
+
+async def test_breaker_opens_after_five_failures_then_uses_fallback_and_recovers(database, monkeypatch):
+    from vector2.ai import gateway
+
+    primary = Fake(*[RuntimeError("down")] * 5, Reply("primary back", Usage(input=1, output=1)))
+    backup = Fake(*[Reply("backup", Usage(input=1, output=1))] * 2)
+    async with open_db(Config({"database": database}).database) as db:
+        await migrate(db)
+        ai = AI(Ledger(db), tenant=Quota(), user=Quota())
+        message = (Message("user", "fixture prompt"),)
+        for index in range(5):
+            with pytest.raises(Unavailable):
+                await identity(ALICE, lambda index=index: ai.chat(model(primary), message, key=f"fail{index}"))
+        answer = await identity(ALICE, lambda: ai.chat(model(primary), message, key="open",
+                                                       fallback=model(backup)))
+        assert answer == "backup" and len(primary.keys) == 5
+        monkeypatch.setattr(gateway, "_BREAKER_RETRY", 0.0)
+        answer = await identity(ALICE, lambda: ai.chat(model(primary), message, key="trial",
+                                                       fallback=model(backup)))
+        assert answer == "primary back" and len(primary.keys) == 6
+        assert all(breaker.allow() for breaker in ai._breakers.values())
+
+
+async def test_refused_quota_is_not_a_provider_failure(database):
+    primary = Fake(Reply("one", Usage(input=1, output=1)))
+    async with open_db(Config({"database": database}).database) as db:
+        await migrate(db)
+        ai = AI(Ledger(db), tenant=Quota(), user=Quota(requests_per_minute=1))
+        message = (Message("user", "fixture prompt"),)
+        await identity(ALICE, lambda: ai.chat(model(primary), message, key="first"))
+        with pytest.raises(QuotaExceeded):
+            await identity(ALICE, lambda: ai.chat(model(primary), message, key="second"))
+        assert [breaker._failures for breaker in ai._breakers.values()] == [0]
+
+
+def test_plain_http_is_only_for_loopback_addresses():
+    OpenAI(None, base="http://127.0.0.1:8000/v1")
+    OpenAI(None, base="http://localhost:8000/v1")
+    for base in ("http://vllm.internal:8000/v1", "http://10.0.0.5/v1", "ftp://127.0.0.1/v1"):
+        with pytest.raises(ValueError):
+            OpenAI(None, base=base)
+
+
+async def test_self_hosted_server_works_with_and_without_a_key_over_tls(tls):
+    pytest.importorskip("httpx")
+    seen = []
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(tls.cert, tls.key)
+
+    async def wire(reader, writer):
+        try:
+            header = await reader.readuntil(b"\r\n\r\n")
+            fields = dict(line.split(b": ", 1) for line in header.split(b"\r\n")[1:] if b": " in line)
+            body = await reader.readexactly(int(fields[b"Content-Length"]))
+            seen.append((fields.get(b"authorization"), json.loads(body)["model"]))
+            data = b'{"choices":[{"message":{"content":"fake answer"}}]}'
+            writer.write(f"HTTP/1.1 200 OK\r\nContent-Length: {len(data)}\r\n\r\n".encode() + data)
+            await writer.drain()
+        finally:
+            writer.close()
+
+    async with await asyncio.start_server(wire, "127.0.0.1", 0, ssl=context) as server:
+        base = f"https://localhost:{server.sockets[0].getsockname()[1]}/v1"
+        for key in (None, Secret("fixture-key")):
+            provider = OpenAI(key, base=base, ca=tls.cert)
+            assert await provider.chat("local-model", (Message("user", "fixture"),), 4, "one") == Reply("fake answer", None)
+    assert seen[0] == (None, "local-model") and seen[1] == (b"Bearer fixture-key", "local-model")
+
+
+async def test_plain_http_loopback_server_answers_and_remote_is_refused_before_any_request():
+    async def wire(reader, writer):
+        try:
+            header = await reader.readuntil(b"\r\n\r\n")
+            fields = dict(line.split(b": ", 1) for line in header.split(b"\r\n")[1:] if b": " in line)
+            await reader.readexactly(int(fields[b"Content-Length"]))
+            data = b'{"choices":[{"message":{"content":"plain local"}}]}'
+            writer.write(f"HTTP/1.1 200 OK\r\nContent-Length: {len(data)}\r\n\r\n".encode() + data)
+            await writer.drain()
+        finally:
+            writer.close()
+
+    async with await asyncio.start_server(wire, "127.0.0.1", 0) as server:
+        provider = OpenAI(None, base=f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1")
+        assert await provider.chat("local", (Message("user", "fixture"),), 4, "p") == Reply("plain local", None)

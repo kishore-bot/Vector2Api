@@ -5,7 +5,6 @@ Fake streams and a local fake TLS server only. No real provider is called."""
 import asyncio
 from contextlib import suppress
 import json
-from pathlib import Path
 import ssl
 
 import pytest

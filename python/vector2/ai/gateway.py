@@ -277,7 +277,7 @@ class AI:
             raise ValueError("Set a model deadline up to 60 seconds and up to three retries.")
         self._ledger, self._tenant, self._user = ledger, tenant, user
         self._timeout, self._retries = duration, retries
-        self._breakers: dict[tuple[str, str], _Breaker] = {}
+        self._breakers: dict[tuple[object, str], _Breaker] = {}
         # The configured defaults, used by operations such as @rag and @cag.
         self.model, self.embedding = model, embedding
 
@@ -355,7 +355,7 @@ class AI:
                 breaker.release()
                 await shield(self._ledger.settle(reservation, status="failed"))
                 continue
-            except BaseException as error:
+            except BaseException as error:  # noqa: BLE001 - every stop, including cancel, is settled
                 await _close(source)
                 raise await self._lost(breaker, reservation, error)
             usage, sent = None, 0
@@ -371,7 +371,7 @@ class AI:
                     else:
                         raise Unavailable("The model provider returned an invalid stream event.")
                     part = await _next(source, deadline)
-            except BaseException as error:
+            except BaseException as error:  # noqa: BLE001 - every stop, including cancel, is settled
                 await _close(source)
                 raise await self._lost(breaker, reservation, error)
             breaker.success()
@@ -387,7 +387,7 @@ class AI:
         raise Unavailable("The configured model provider refused the call. Check its settings and retry later.")
 
     def _breaker(self, candidate: Llm) -> _Breaker:
-        key = (candidate.provider.name, candidate.name)
+        key = (candidate.provider, candidate.name)
         found = self._breakers.get(key)
         if found is None:
             if len(self._breakers) >= _MAX_BREAKERS:
@@ -462,7 +462,7 @@ class AI:
                 breaker.failure()
                 await shield(self._ledger.settle(reservation, status="uncertain"))
                 raise DeadlineExceeded("The model timed out. Check the usage ledger before retrying.") from None
-            except Exception:
+            except Exception:  # noqa: BLE001 - any provider failure becomes one safe error
                 breaker.failure()
                 await shield(self._ledger.settle(reservation, status="uncertain"))
                 raise Unavailable("The model call could not be confirmed. Check its usage before retrying.") from None

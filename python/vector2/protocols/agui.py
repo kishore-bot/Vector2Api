@@ -116,7 +116,7 @@ async def text_events(chunks, *, thread_id: str | None = None, run_id: str | Non
     except (TypeError, ValueError):
         yield event(RUN_ERROR, message="The model stream could not be shown.", code="E_STREAM", runId=run_key)
         return
-    except Exception as error:  # The message is the gateway's safe text, shown as is.
+    except Exception as error:  # noqa: BLE001 - the gateway's safe text is shown as is.
         yield event(RUN_ERROR, message=str(error)[:512] or "The model stream failed.", code="E_STREAM", runId=run_key)
         return
     finally:
