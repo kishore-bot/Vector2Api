@@ -92,7 +92,7 @@ Orders.one needs a return type, such as -> Order, or -> None. Return a dataclass
 Orders.one returns dict. Return a dataclass or a Model, so the fields have names and types.
 ```
 
-`dict`, `Mapping`, `TypedDict`, `Any` and `object` are refused anywhere in the answer, also inside a list or a field. A `dict` body is refused too (`Orders.create(body): dict is not supported yet. ...`). Instead:
+`dict`, `Mapping`, `TypedDict`, `Any` and `object` are refused in the answer, also inside a list, a tuple, a stream or a dataclass field. A `dict` body is refused too (`Orders.create(body): dict is not supported yet. ...`). Instead:
 
 - Return a `@dataclass` or a `Model`, or a list of them. Use `-> None` when there is nothing to say.
 - For rows of your own SQL, name the class: `await db.sql(t"...", into=Order)`.

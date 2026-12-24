@@ -461,7 +461,7 @@ def test_asyncio_libraries_work(tls):
             return line.decode().strip()
 
         @public
-        async def threads(self) -> list[bool | str]:
+        async def threads(self) -> list[bool]:
             name = await asyncio.to_thread(lambda: threading.current_thread().name)
             return [name != threading.current_thread().name, asyncio.current_task() is not None]
 
