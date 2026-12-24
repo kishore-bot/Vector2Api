@@ -45,9 +45,22 @@ from vector2.ai.agent_store import (
 from vector2.ai.connect import Connections
 from vector2.ai.gateway import AI
 from vector2.ai.knowledge import _empty_body
-from vector2.core.errors import Conflict, Forbidden, StartupError, VectorError
+from vector2.core.errors import (
+    Conflict,
+    DeadlineExceeded,
+    Forbidden,
+    StartupError,
+    VectorError,
+)
 from vector2.core.types import hints
-from vector2.core.unit import AGENT_ROUTE_MARK, Caller, Inject, MaxLen, _mark
+from vector2.core.unit import (
+    AGENT_ROUTE_MARK,
+    READ_METHODS,
+    Caller,
+    Inject,
+    MaxLen,
+    _mark,
+)
 from vector2.data.db import Db
 from vector2.runtime.scope import seconds
 
@@ -171,7 +184,7 @@ class AgentRoute:
             if name in self.approve:
                 continue
             op = self.local.operation(name)
-            if name in self.remote or (op is not None and op.method != "GET"):
+            if name in self.remote or (op is not None and op.method not in READ_METHODS):
                 log.warning(
                     "%s: %s is in tools= but not in approve=, so it runs without a reviewer.",
                     where,
@@ -746,8 +759,8 @@ async def _execute(
             duration_ms=_ms(started),
         )
         raise
-    except TimeoutError:
-        # The deadline passed mid-call: the call may have run, so its outcome is unknown.
+    except TimeoutError, DeadlineExceeded:
+        # The deadline passed mid-call, here or at the remote service: the call may have run, so its outcome is unknown.
         await _shielded(
             store.audit(
                 session.tenant,
@@ -813,18 +826,21 @@ async def _execute(
             )
         )
         raise
-    await store.audit(
-        session.tenant,
-        actor,
-        agent=route.name,
-        tool=name,
-        outcome="executed",
-        run=session.run_id,
-        step=step,
-        digest=digest,
-        fields=fields,
-        approver=approver,
-        duration_ms=_ms(started),
+    # The call has run: its row is written even when the caller is cancelled now.
+    await _shielded(
+        store.audit(
+            session.tenant,
+            actor,
+            agent=route.name,
+            tool=name,
+            outcome="executed",
+            run=session.run_id,
+            step=step,
+            digest=digest,
+            fields=fields,
+            approver=approver,
+            duration_ms=_ms(started),
+        )
     )
     session.may_have_run = False
     return value
@@ -982,10 +998,7 @@ async def _recover(
 
 def _connections_of(graph) -> Connections | None:
     """The app's Connections instance, when one is read at startup. A provider function is not read here."""
-    try:
-        node = graph.find(Connections, "agent routes", "app")
-    except StartupError:
-        return None
+    node = graph.find(Connections, "agent routes", "app")
     return node.source if isinstance(node.source, Connections) else None
 
 

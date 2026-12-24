@@ -147,6 +147,8 @@ def agent_units(
         key: value for key, value in vars(Units).items() if not key.startswith("__")
     }
     cls = type(name, (), namespace)
+    # Providers are looked up where the agent is written, as for the agent's own unit.
+    cls.__module__ = function.__module__
     setattr(cls, AGENT_UNITS, path)
     return unit(path=path)(cls)
 

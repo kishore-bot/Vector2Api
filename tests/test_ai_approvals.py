@@ -31,6 +31,7 @@ from test_ai_decorators import request_json
 from vector2 import Caller
 from vector2.ai.agent_route import AGENT_ROUTE_MARK
 from vector2.ai.agent_store import AgentStore
+from vector2.ai.gateway import Rejected
 from vector2.config.settings import Config
 from vector2.data.db import open_db
 
@@ -702,3 +703,86 @@ async def test_a_running_run_with_an_open_call_gets_an_unknown_row_for_it(
     )
     assert [(row["step"], row["outcome"]) for row in rows][-1] == (2, "unknown")
     assert sum(1 for row in rows if row["outcome"] == "unknown") == 1
+
+
+def broken(tools, messages):
+    """A planner step at which the provider refuses the call."""
+    raise Rejected
+
+
+async def _state(database):
+    return (await sql(database, "SELECT state FROM vector2_agent.runs"))[0]["state"]
+
+
+async def _outcomes(database):
+    rows = await sql(database, "SELECT outcome FROM vector2_agent.audit ORDER BY seq")
+    return [row["outcome"] for row in rows]
+
+
+async def test_a_provider_error_after_the_approved_call_ends_the_run_at_once(
+    database, tls, tmp_path, monkeypatch
+):
+    setup_env(monkeypatch, tmp_path)
+    refund = propose("orders.refund", '{"query_order":"o-1","query_amount":5}')
+    await prepare(database, [refund, broken])
+    app = app_for(database, Orders, Desk, AgentRuns)
+    async with app.serve("127.0.0.1", 0, **tls.files) as server:
+        port = server.port
+        run, _ = await pause_refund(tls, port)
+        await request_json(tls, port, f"/agent-runs/{run}/approve?step=1", None, token="rev")
+        status, _ = await request_json(tls, port, f"/agent-runs/{run}/continue", None, token="ana")
+        assert status == 503
+        assert await _state(database) == "refused"
+        status, _ = await request_json(tls, port, f"/agent-runs/{run}/continue", None, token="ana")
+        assert status == 409
+    assert EFFECTS == [("o-1", 5)]
+    assert await _outcomes(database) == ["proposed", "approved", "executed"]
+
+
+async def test_a_step_limit_in_a_continued_run_ends_it_at_once(
+    database, tls, tmp_path, monkeypatch
+):
+    setup_env(monkeypatch, tmp_path)
+    refund = propose("orders.refund", '{"query_order":"o-1","query_amount":5}')
+    await prepare(database, [refund, *[propose("orders.recent", "{}")] * 20])
+    app = app_for(database, Orders, Desk, AgentRuns)
+    async with app.serve("127.0.0.1", 0, **tls.files) as server:
+        port = server.port
+        run, _ = await pause_refund(tls, port)
+        await request_json(tls, port, f"/agent-runs/{run}/approve?step=1", None, token="rev")
+        status, _ = await request_json(tls, port, f"/agent-runs/{run}/continue", None, token="ana")
+        assert status >= 400
+        assert await _state(database) == "refused"
+    assert EFFECTS == [("o-1", 5)]
+
+
+async def test_a_cancel_during_the_approved_call_ends_the_run_unknown(
+    database, tls, tmp_path, monkeypatch
+):
+    from vector2.ai.agent_local import LocalTools
+    from vector2.ai.agent_route import continue_run
+
+    setup_env(monkeypatch, tmp_path)
+    await prepare(database, [propose("orders.refund", '{"query_order":"o-1","query_amount":5}')])
+    app = app_for(database, Orders, Desk, AgentRuns)
+    async with app.serve("127.0.0.1", 0, **tls.files) as server:
+        run, _ = await pause_refund(tls, server.port)
+        await request_json(tls, server.port, f"/agent-runs/{run}/approve?step=1", None, token="rev")
+
+    started = asyncio.Event()
+
+    async def slow(self, name, arguments, caller, *, key=None):
+        started.set()
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(LocalTools, "call", slow)
+    async with open_db(Config({"database": database}).database) as db:
+        task = asyncio.create_task(
+            continue_run(getattr(Desk.help, AGENT_ROUTE_MARK), run, ANA, None, AgentStore(db))
+        )
+        await started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert await _state(database) == "unknown"
+    assert await _outcomes(database) == ["proposed", "approved", "unknown"]
