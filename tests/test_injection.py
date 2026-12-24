@@ -538,3 +538,87 @@ async def test_a_replacement_wins_in_every_flavor(monkeypatch):
     async with app._graph.running():
         assert isinstance(app._graph.values[app._graph.units[Shop]].store, FakeStore)
     assert "open store" not in LOG
+
+
+class Route:
+    name = ""
+
+
+@provider(flavor="dev")
+class DevRoute(Route):
+    name = "dev"
+
+
+@provider(flavor="release")
+class ReleaseRoute(Route):
+    name = "release"
+
+
+@provider(flavor="uat")
+def uat_route() -> Route:
+    route = Route()
+    route.name = "uat"
+    return route
+
+
+@unit
+class Router:
+    route: Route
+
+
+@pytest.mark.parametrize("flavor", ["dev", "uat", "release"])
+async def test_each_flavor_gets_its_own_class_or_function(monkeypatch, flavor):
+    use(monkeypatch, flavor)
+    app = App(Router, config={})
+    async with app._graph.running():
+        assert app._graph.values[app._graph.units[Router]].route.name == flavor
+
+
+class Cloud:
+    pass
+
+
+class Cart:
+    pass
+
+
+@provider(flavor="dev")
+class DevCart(Cart):
+    pass
+
+
+@provider(flavor="release")
+class ReleaseCart(Cart):
+    def __init__(self, cloud: Cloud) -> None:
+        self.cloud = cloud
+
+
+@unit
+class Shopping:
+    cart: Cart
+
+
+def test_a_provider_of_another_flavor_needs_nothing_from_this_one(monkeypatch):
+    use(monkeypatch, "dev")
+    app = App(Shopping, config={})
+    assert isinstance(app._graph.values[app._graph.units[Shopping]].cart, DevCart)
+    use(monkeypatch, "release")
+    with pytest.raises(StartupError, match="ReleaseCart.cloud needs Cloud, but nothing provides it"):
+        App(Shopping, config={})
+
+
+def test_explain_shows_where_an_automatic_provider_was_found():
+    from vector2.api.explain import explain
+
+    text = explain(App(Stamp, config={}))
+    assert "Clock" in text
+    assert "test_injection.py:" in text
+
+
+def test_the_native_manifest_carries_only_the_active_flavor(monkeypatch):
+    from vector2.cli.native_build import build_manifest
+
+    use(monkeypatch, "dev")
+    manifest = build_manifest(App(Pay, config={}), "app")
+    assert manifest["flavor"] == "dev"
+    assert "real_gateway" not in repr(manifest)
