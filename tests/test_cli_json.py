@@ -8,6 +8,7 @@ import json
 import sys
 import textwrap
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -109,7 +110,7 @@ def test_call_json_wraps_status_time_and_body(folder, monkeypatch, capsys):
         return 200, '{"id": 481}'
 
     monkeypatch.setattr(cli, "call", fake_call)
-    monkeypatch.setattr(cli, "load_app", lambda path: None)
+    monkeypatch.setattr(cli, "load_app", lambda path: SimpleNamespace(_config=SimpleNamespace(server=SimpleNamespace(port=8443))))
     cert = folder / "dev.pem"
     cert.write_text("", encoding="utf-8")
     assert main(["call", "Notes.echo", "word=seeds", "--json", "--ca", str(cert)]) == 0
@@ -130,7 +131,7 @@ def test_call_json_lists_the_answer_headers_in_order(folder, monkeypatch, capsys
         return 200, "{}"
 
     monkeypatch.setattr(cli, "call", fake_call)
-    monkeypatch.setattr(cli, "load_app", lambda path: None)
+    monkeypatch.setattr(cli, "load_app", lambda path: SimpleNamespace(_config=SimpleNamespace(server=SimpleNamespace(port=8443))))
     assert main(["call", "Notes.echo", "word=x", "--json", "--ca", "x.pem"]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["headers"] == [["content-type", "application/json"], ["set-cookie", "a=1"], ["set-cookie", "b=2"]]
@@ -157,7 +158,7 @@ def test_call_gives_the_native_headers_to_the_caller(monkeypatch):
 
 def test_call_json_keeps_a_text_body_and_error_status(folder, monkeypatch, capsys):
     monkeypatch.setattr(cli, "call", lambda app, name, values, **options: (403, "forbidden"))
-    monkeypatch.setattr(cli, "load_app", lambda path: None)
+    monkeypatch.setattr(cli, "load_app", lambda path: SimpleNamespace(_config=SimpleNamespace(server=SimpleNamespace(port=8443))))
     assert main(["call", "Notes.add", "--json", "--ca", "x.pem"]) == 1
     report = json.loads(capsys.readouterr().out)
     assert report["status"] == 403
@@ -205,7 +206,7 @@ def test_explain_json_lists_the_framework_error_codes(folder, capsys):
 def test_call_load_prints_count_errors_and_percentiles(folder, monkeypatch, capsys):
     statuses = iter([200, 200, 500, 200])
     monkeypatch.setattr(cli, "call", lambda app, name, values, **options: (next(statuses), "{}"))
-    monkeypatch.setattr(cli, "load_app", lambda path: None)
+    monkeypatch.setattr(cli, "load_app", lambda path: SimpleNamespace(_config=SimpleNamespace(server=SimpleNamespace(port=8443))))
     cert = folder / "dev.pem"
     cert.write_text("", encoding="utf-8")
     assert main(["call", "Notes.echo", "word=x", "--load", "4", "--json", "--ca", str(cert)]) == 1
@@ -220,7 +221,7 @@ def test_call_load_prints_count_errors_and_percentiles(folder, monkeypatch, caps
 
 
 def test_call_load_needs_json(folder, monkeypatch):
-    monkeypatch.setattr(cli, "load_app", lambda path: None)
+    monkeypatch.setattr(cli, "load_app", lambda path: SimpleNamespace(_config=SimpleNamespace(server=SimpleNamespace(port=8443))))
     assert main(["call", "Notes.echo", "--load", "2", "--ca", "x.pem"]) == 1
 
 
@@ -262,7 +263,7 @@ def test_call_load_counts_a_failed_later_call_as_an_error(folder, monkeypatch, c
         return outcome, "{}"
 
     monkeypatch.setattr(cli, "call", fake_call)
-    monkeypatch.setattr(cli, "load_app", lambda path: None)
+    monkeypatch.setattr(cli, "load_app", lambda path: SimpleNamespace(_config=SimpleNamespace(server=SimpleNamespace(port=8443))))
     cert = folder / "dev.pem"
     cert.write_text("", encoding="utf-8")
     assert main(["call", "Notes.echo", "--load", "3", "--json", "--ca", str(cert)]) == 1
@@ -277,7 +278,7 @@ def test_call_load_stops_with_an_error_when_the_first_call_fails(folder, monkeyp
         raise CliError("connection refused")
 
     monkeypatch.setattr(cli, "call", refused)
-    monkeypatch.setattr(cli, "load_app", lambda path: None)
+    monkeypatch.setattr(cli, "load_app", lambda path: SimpleNamespace(_config=SimpleNamespace(server=SimpleNamespace(port=8443))))
     cert = folder / "dev.pem"
     cert.write_text("", encoding="utf-8")
     assert main(["call", "Notes.echo", "--load", "3", "--json", "--ca", str(cert)]) == 1

@@ -2,11 +2,11 @@
 #!/bin/bash -l
 # P52 proof driver: mailpit (STARTTLS + AUTH) in podman, our app over HTTP/3, independent curl client.
 set -u
-SP=$SCRATCH
+HERE=$(cd "$(dirname "$0")" && pwd)
 V=$HOME/vector2/venv-wprf1/bin
 export PATH="$V:$HOME/.local/bin:$PATH"
 A=$HOME/vector2/proof/mail-app; mkdir -p $A && cd $A || exit 1
-cp $SP/p52_app.py $A/serve.py
+cp "$HERE/serve.py" $A/serve.py
 [ -f cert.pem ] || openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -keyout key.pem -out cert.pem -subj /CN=localhost -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" 2>/dev/null
 [ -f pw.txt ] || { openssl rand -hex 16 > pw.txt; openssl rand -hex 16 > inbound.txt; printf 'sender@example.test:%s\n' "$(cat pw.txt)" > smtp-auth.txt; }
 cat > vector.toml <<TOML

@@ -134,23 +134,25 @@ async def fronted(make_app):
     async def run():
         port = free_port()
         base = f"https://127.0.0.1:{port}"
-        async with TestApp(make_app(base)) as engine:
-            origin, engine_cert = engine._endpoint
-            front_cert, front_key = dev_certificate(Path(tempfile.mkdtemp(prefix="front-cert-")))
-            front = H3Front(origin, str(engine_cert), str(front_cert), str(front_key), port).start()
-            import aiohttp.connector
+        # The folder with the front's certificate goes away with the front.
+        with tempfile.TemporaryDirectory(prefix="front-cert-") as folder:
+            async with TestApp(make_app(base)) as engine:
+                origin, engine_cert = engine._endpoint
+                front_cert, front_key = dev_certificate(Path(folder))
+                front = H3Front(origin, str(engine_cert), str(front_cert), str(front_key), port).start()
+                import aiohttp.connector
 
-            aiohttp.connector._SSL_CONTEXT_VERIFIED.load_verify_locations(cafile=str(front_cert))
-            saved = {name: os.environ.get(name) for name in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE")}
-            os.environ["SSL_CERT_FILE"] = os.environ["REQUESTS_CA_BUNDLE"] = str(front_cert)
-            try:
-                yield base, str(front_cert)
-            finally:
-                front.stop()
-                for name, value in saved.items():
-                    if value is None:
-                        os.environ.pop(name, None)
-                    else:
-                        os.environ[name] = value
+                aiohttp.connector._SSL_CONTEXT_VERIFIED.load_verify_locations(cafile=str(front_cert))
+                saved = {name: os.environ.get(name) for name in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE")}
+                os.environ["SSL_CERT_FILE"] = os.environ["REQUESTS_CA_BUNDLE"] = str(front_cert)
+                try:
+                    yield base, str(front_cert)
+                finally:
+                    front.stop()
+                    for name, value in saved.items():
+                        if value is None:
+                            os.environ.pop(name, None)
+                        else:
+                            os.environ[name] = value
 
     return run()

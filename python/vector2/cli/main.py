@@ -198,7 +198,7 @@ def main(argv: list[str] | None = None) -> int:
     call_parser.add_argument("operation", help="for example Orders.recent")
     call_parser.add_argument("values", nargs="*", metavar="name=value")
     call_parser.add_argument("--app", default="app.py", help="file or module with the app")
-    call_parser.add_argument("--url", default="https://localhost:8443")
+    call_parser.add_argument("--url", help="default: https://localhost with the port of [server]")
     call_parser.add_argument("--data", help="JSON body, or @file.json")
     call_parser.add_argument("--token", help="or set VECTOR_TOKEN")
     call_parser.add_argument("--ca", help="certificate file to trust")
@@ -504,7 +504,10 @@ def _call(args: argparse.Namespace) -> int:
 
 
 def _target(args: argparse.Namespace):
-    return load_app(args.app), args.ca or trusted_for(folder_of(args.app), args.url)
+    app = load_app(args.app)
+    if args.url is None:
+        args.url = f"https://localhost:{app._config.server.port}"
+    return app, args.ca or trusted_for(folder_of(args.app), args.url)
 
 
 def _call_once(args: argparse.Namespace, app, ca: str | None,

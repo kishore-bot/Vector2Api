@@ -1,7 +1,7 @@
 //! Runs the HTTP/3 server on its own thread and Python handlers on the
 //! asyncio thread.
 
-use crate::wake::{Fd, udp_from_raw, udp_into_raw};
+use crate::wake::{Fd, tcp_from_raw, tcp_into_raw, udp_from_raw, udp_into_raw};
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -28,7 +28,7 @@ use v2_core::{
 };
 use v2_transport::{
     GraphqlPlan, GrpcMethodSpec, GrpcPlan, Http3, Limits, Listen, Listeners, Seat, Sessions, Stats,
-    TcpOptions, TcpServer, Tls, WebTransport, serve_both,
+    TcpOptions, TcpPort, TcpServer, Tls, WebTransport, serve_both,
 };
 
 use crate::database::Database;
@@ -534,7 +534,7 @@ impl Server {
     }
 
     /// Opens the port and returns its number. `event_loop` runs the handlers.
-    #[pyo3(signature = (event_loop, addr, cert, key, seat, *, websocket_origins=None, webtransport_port=None, http_tcp=false, grpc=None, graphql=None))]
+    #[pyo3(signature = (event_loop, addr, cert, key, seat, *, websocket_origins=None, webtransport_port=None, http_tcp=false, tcp_socket=None, grpc=None, graphql=None))]
     #[allow(clippy::too_many_arguments)] // Python bridge.
     fn start(
         &self,
@@ -547,6 +547,7 @@ impl Server {
         websocket_origins: Option<Vec<String>>,
         webtransport_port: Option<u16>,
         http_tcp: bool,
+        tcp_socket: Option<Fd>,
         grpc: Option<(PyBackedBytes, Vec<GrpcOperationSpec>)>,
         graphql: Option<Bound<'_, PyAny>>,
     ) -> PyResult<(u16, Option<u16>)> {
@@ -564,13 +565,19 @@ impl Server {
                 .map_err(|error| PyValueError::new_err(error.to_string()))
             })
             .transpose()?;
-        if seat.is_some()
-            && (websocket_origins.is_some() || webtransport_port.is_some() || http_tcp)
-        {
+        if seat.is_some() && (websocket_origins.is_some() || webtransport_port.is_some()) {
             return Err(PyValueError::new_err(
-                "HTTP over TCP, WebSocket and WebTransport need one worker",
+                "WebSocket and WebTransport need one worker",
             ));
         }
+        if seat.is_some() && http_tcp != tcp_socket.is_some() {
+            return Err(PyValueError::new_err(
+                "a worker with HTTP over TCP needs its TCP socket",
+            ));
+        }
+        // SAFETY: as for the UDP socket below. Taken first, so that it is closed
+        // when a later step fails.
+        let tcp_socket = tcp_socket.map(|fd| unsafe { tcp_from_raw(fd) });
         let listen = match seat {
             None => Listen::On(parse(addr)?),
             Some((fd, index, count)) => {
@@ -619,6 +626,7 @@ impl Server {
                         websocket_origins,
                         webtransport_port,
                         http_tcp,
+                        tcp_socket,
                         grpc,
                         graphql,
                     },
@@ -1322,6 +1330,13 @@ pub(crate) fn open_group(addr: &str, count: usize) -> PyResult<Vec<Fd>> {
     Ok(sockets.into_iter().map(udp_into_raw).collect())
 }
 
+/// Opens one listening TCP socket per worker on the same port. The caller owns them.
+#[pyfunction]
+pub(crate) fn open_tcp_group(addr: &str, count: usize) -> PyResult<Vec<Fd>> {
+    let sockets = v2_transport::open_tcp_group(parse(addr)?, count)?;
+    Ok(sockets.into_iter().map(tcp_into_raw).collect())
+}
+
 /// This process gets SIGTERM when its parent ends, however that happens.
 /// Only Linux can do that. Elsewhere the parent must stop its workers itself.
 #[cfg(target_os = "linux")]
@@ -1340,6 +1355,8 @@ struct Upgrades {
     websocket_origins: Option<Vec<String>>,
     webtransport_port: Option<u16>,
     http_tcp: bool,
+    /// The listening socket of this worker, when several share the port.
+    tcp_socket: Option<std::net::TcpListener>,
     grpc: Option<GrpcPlan>,
     graphql: Option<GraphqlPlan>,
 }
@@ -1369,9 +1386,14 @@ fn net_thread(
     let cut_off = runtime.block_on(async {
         let app = Arc::new(app);
         let tcp = upgrades.http_tcp || upgrades.websocket_origins.is_some();
+        let port = match upgrades.tcp_socket {
+            Some(socket) => TcpPort::Shared(socket),
+            None if tcp => TcpPort::Same,
+            None => TcpPort::Off,
+        };
         let extras = tcp || upgrades.webtransport_port.is_some();
         let extra = extras.then(|| (http3.tls.clone_identity(), http3.limits.clone()));
-        let (running, listener) = match serve_both(http3, app.clone(), tcp).await {
+        let (running, listener) = match serve_both(http3, app.clone(), port).await {
             Ok(both) => both,
             Err(e) => {
                 let _ = started.send(Err(e));

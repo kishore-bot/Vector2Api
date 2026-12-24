@@ -1,6 +1,6 @@
 """Keeps one worker process per seat alive.
 
-Runs as a program of its own, `python runtime/supervisor.py ADDRESS FDS COMMAND...`,
+Runs as a program of its own, `python runtime/supervisor.py ADDRESS UDP TCP COMMAND...`,
 which takes the place of the process that called `App.run(workers=n)`. So the
 supervisor holds no copy of the app, and it imports nothing but these modules.
 
@@ -13,7 +13,7 @@ import signal
 import sys
 import time
 
-# For a worker: "socket,index,count,pid of the supervisor".
+# For a worker: "UDP socket,TCP socket,index,count,pid of the supervisor". -1: no such socket.
 SEAT = "VECTOR2_SEAT"
 # A worker sends this when it serves. Such signals queue up, none gets lost.
 READY = getattr(signal, "SIGRTMIN", signal.SIGINT)  # Linux only; Windows never supervises
@@ -31,23 +31,33 @@ WAKE_UPS = {*STOPS, getattr(signal, "SIGCHLD", signal.SIGINT), READY}
 
 
 class Worker:
-    def __init__(self, index: int, fd: int):
-        # The program before this one had to leave the sockets open for us.
-        if fd >= 0:
-            os.set_inheritable(fd, False)
+    def __init__(self, index: int, fd: int, tcp: int = -1):
         self.index = index
         self.fd = fd
+        self.tcp = tcp
+        # The program before this one had to leave the sockets open for us.
+        self.inheritable(False)
         self.pid = 0  # 0 means: not running
         self.was_ready = False
         self.started = 0.0
         self.pause = 0.0
         self.start_at = 0.0
 
+    def inheritable(self, value: bool) -> None:
+        for fd in (self.fd, self.tcp):
+            if fd >= 0:
+                os.set_inheritable(fd, value)
+
+    def close_tcp(self) -> None:
+        """New connections are refused once the worker has closed its copy too."""
+        if self.tcp >= 0:
+            os.close(self.tcp)
+            self.tcp = -1
+
     def start(self, command: list[str], count: int) -> None:
-        seat = f"{self.fd},{self.index},{count},{os.getpid()}"
-        # The worker gets its own socket and not those of the others.
-        if self.fd >= 0:
-            os.set_inheritable(self.fd, True)
+        seat = f"{self.fd},{self.tcp},{self.index},{count},{os.getpid()}"
+        # The worker gets its own sockets and not those of the others.
+        self.inheritable(True)
         try:
             self.pid = os.posix_spawn(
                 sys.executable,
@@ -56,8 +66,7 @@ class Worker:
                 setsigmask=(),
             )
         finally:
-            if self.fd >= 0:
-                os.set_inheritable(self.fd, False)
+            self.inheritable(False)
         self.started = time.monotonic()
 
     def ended(self) -> int | None:
@@ -76,10 +85,10 @@ class Worker:
 
 
 class Supervisor:
-    def __init__(self, address: str, fds: list[int], command: list[str]):
+    def __init__(self, address: str, fds: list[int], command: list[str], tcp: list[int] | None = None):
         self.address = address
         self.command = command
-        self.workers = [Worker(index, fd) for index, fd in enumerate(fds)]
+        self.workers = [Worker(index, *pair) for index, pair in enumerate(zip(fds, tcp or [-1] * len(fds), strict=True))]
         self.announced = False
         self.stops = 0
         self.exit_code = 0
@@ -115,7 +124,8 @@ class Supervisor:
             if not self.announced and all(w.was_ready for w in self.workers):
                 self.announced = True
                 count = len(self.workers)
-                message = (f"listening on {self.address} (HTTP/3 only, {count} workers)"
+                kinds = "HTTP/3, HTTP/2 and HTTP/1.1" if self.workers[0].tcp >= 0 else "HTTP/3 only"
+                message = (f"listening on {self.address} ({kinds}, {count} workers)"
                            if self.workers[0].fd >= 0 else f"running jobs ({count} workers)")
                 print(message, flush=True)
 
@@ -124,6 +134,7 @@ class Supervisor:
         sig = (DRAIN, CUT_OFF, KILL)[min(self.stops, 2)]
         self.stops += 1
         for worker in self.workers:
+            worker.close_tcp()
             if worker.pid:
                 os.kill(worker.pid, sig)
 
@@ -149,5 +160,5 @@ class Supervisor:
 
 
 if __name__ == "__main__":
-    _, address, fds, *command = sys.argv
-    sys.exit(Supervisor(address, [int(fd) for fd in fds.split(",")], command).run())
+    _, address, fds, tcp, *command = sys.argv
+    sys.exit(Supervisor(address, [int(fd) for fd in fds.split(",")], command, [int(fd) for fd in tcp.split(",")]).run())

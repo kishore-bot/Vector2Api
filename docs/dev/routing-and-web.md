@@ -177,6 +177,8 @@ Requests over a limit get **503**. A `tenant_` limit gives **429**. A request th
 | `tcp_connections` | 1,024 | Open TCP connections in all. Server-sent events keep a connection open for as long as the client listens, so a page with many listeners needs room. |
 | `tcp_connections_per_address` | 256 | Open connections from one address. A reverse proxy sends all its users from its own address, so the limit must allow a proxy's pool. 256 still stops one client from taking the whole 1,024. |
 
+With `[server] workers` above 1, every worker listens for HTTP/3, HTTP/2 and HTTP/1.1 on the same port, and the system spreads new connections over them. Each worker counts its own limits. WebSocket (`websocket_origins`) and WebTransport still need one worker.
+
 A refused connection is closed at once and counted in `vector_connections_refused_total`. It is also written to stderr, one line per minute with the count since the last line. Each connection is a file descriptor, so `ulimit -n` (often 1,024 on Linux by default) must be above `tcp_connections` plus the files the app needs. Otherwise the accept loop waits and the operating system refuses connections.
 
 ```python

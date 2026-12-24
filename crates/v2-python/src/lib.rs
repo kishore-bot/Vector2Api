@@ -37,6 +37,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(vault::seal, m)?)?;
     m.add_function(wrap_pyfunction!(vault::unseal, m)?)?;
     m.add_function(wrap_pyfunction!(server::open_group, m)?)?;
+    m.add_function(wrap_pyfunction!(server::open_tcp_group, m)?)?;
     m.add_function(wrap_pyfunction!(server::end_with_parent, m)?)?;
     m.add_function(wrap_pyfunction!(encode::encode, m)?)?;
     m.add_function(wrap_pyfunction!(encode::stored_json, m)?)?;

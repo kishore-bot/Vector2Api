@@ -1,7 +1,9 @@
 use std::path::Path;
 
 fn main() {
-    let native = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native");
+    // Read when the script runs: a cached script may come from another copy of the repository.
+    let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets it");
+    let native = Path::new(&manifest).join("../../native");
     let include = native.join("include");
     println!("cargo:rerun-if-changed={}", native.display());
 

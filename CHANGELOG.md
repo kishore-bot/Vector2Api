@@ -2,6 +2,13 @@
 
 All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 
+## 0.3.1 (not released)
+
+- Fixed: the first answer on every new HTTPS connection (HTTP/1.1 and HTTP/2) waited about 40 ms, because the server did not set `TCP_NODELAY`. HTTP/3 was not affected.
+- New: `[server] workers` above 1 also works with `http_tcp = true`. Before, the app refused to start, so HTTP/1.1 and HTTP/2 were limited to one CPU core for Python code. WebSocket and WebTransport still need one worker.
+- `vector call` without `--url` uses the port of `[server]` in `vector.toml`. It always used 8443.
+- `vector doctor` on Windows says what to do when Application Control blocks the unsigned engine file.
+
 ## 0.3.0 (alpha)
 
 ### Change your code

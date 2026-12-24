@@ -29,14 +29,14 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use v2_core::Service;
 
-pub use both::serve_both;
+pub use both::{TcpPort, serve_both};
 pub use client::{call, call_bounded};
 pub use dev_cert::{dev_certificate, dev_certificate_files};
 pub use graph_http::{
     GraphqlCall, GraphqlFailure, GraphqlFieldSpec, GraphqlPlan, GraphqlPlanner, GraphqlPrepared,
     GraphqlResult,
 };
-pub use group::{MAX_SEATS, Seat, open_group};
+pub use group::{MAX_SEATS, Seat, open_group, open_tcp_group};
 pub use grpc::{GrpcMethodSpec, GrpcPlan};
 pub use http3::{Http3, Listen};
 pub use session::Sessions;

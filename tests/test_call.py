@@ -71,6 +71,24 @@ async def test_calls_with_values_body_and_token(file, tls, capsys, monkeypatch):
         assert err == "status 403\n"
 
 
+async def test_the_port_of_the_settings_is_the_default(file, tls, capsys):
+    async with load_app(str(file)).serve(**tls.files) as server:
+        (file.parent / "vector.toml").write_text(f"[server]\nport = {server.port}\n")
+        options = ["--app", str(file), "--ca", tls.cert]
+        assert await asyncio.to_thread(main, ["call", "notes.echo", "word=a", *options]) == 0
+        assert json.loads(capsys.readouterr().out) == ["a"]
+        # --load takes the same way to the address.
+        assert await asyncio.to_thread(main, ["call", "notes.echo", "word=a", *options, "--json", "--load", "2"]) == 0
+        assert json.loads(capsys.readouterr().out)["load"]["errors"] == 0
+
+
+async def test_a_given_url_wins_over_the_settings(file, tls, capsys):
+    (file.parent / "vector.toml").write_text("[server]\nport = 1\n")
+    async with load_app(str(file)).serve(**tls.files) as server:
+        assert await run(file, tls, server, "notes.echo", "word=a") == 0
+    assert json.loads(capsys.readouterr().out) == ["a"]
+
+
 async def test_a_call_without_a_token_is_refused_by_the_server(file, tls, capsys):
     async with load_app(str(file)).serve(**tls.files) as server:
         assert await run(file, tls, server, "Notes.by", "name=x") == 1

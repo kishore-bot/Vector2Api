@@ -2,6 +2,9 @@
 
 import asyncio
 import json
+import socket
+import ssl
+import time
 from dataclasses import dataclass
 
 import pytest
@@ -231,3 +234,29 @@ async def test_a_silent_tcp_connection_does_not_hold_a_stop(tls):
         began = loop.time()
     assert loop.time() - began < 3
     writer.close()
+
+
+async def test_the_first_answer_on_a_new_connection_does_not_wait_for_the_client(tls):
+    """Without TCP_NODELAY the first answer waits for the client to confirm the TLS session
+    tickets, which takes 40 ms or more. The fastest of 8 connections shows the delay, not a busy computer."""
+
+    @unit(path="/")
+    class Hello:
+        @query(public=True, path="/hello")
+        async def hello(self) -> str:
+            return "hello"
+
+    context = ssl.create_default_context(cafile=tls.cert)
+
+    def first_answer(port: int) -> float:
+        with socket.create_connection(("localhost", port)) as raw:
+            raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            with context.wrap_socket(raw, server_hostname="localhost") as connection:
+                started = time.perf_counter()
+                connection.sendall(b"GET /hello HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                assert connection.recv(4096).startswith(b"HTTP/1.1 200")
+                return time.perf_counter() - started
+
+    async with App(Hello, config={"server": {"http_tcp": True}}).serve(**tls.files) as server:
+        times = [await asyncio.to_thread(first_answer, server.port) for _ in range(8)]
+    assert min(times) < 0.03, [round(value * 1000, 1) for value in times]
