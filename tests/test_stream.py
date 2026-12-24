@@ -91,7 +91,7 @@ async def test_an_item_arrives_before_the_next_one_exists(tls):
     @unit
     class Clock:
         @stream(public=True)
-        async def own(self):
+        async def own(self) -> AsyncIterator[int]:
             yield 1
             await more.wait()
             yield 2
@@ -110,7 +110,7 @@ async def test_transport_activity_tracks_http3_stream_lifetime(tls):
     @unit
     class Clock:
         @stream(public=True)
-        async def hold(self):
+        async def hold(self) -> AsyncIterator[int]:
             yield 1
             await finish.wait()
 
@@ -139,7 +139,7 @@ async def test_a_large_stream_is_complete(tls):
     @unit
     class Big:
         @stream(public=True)
-        async def own(self):
+        async def own(self) -> AsyncIterator[list[int | str]]:
             for n in range(20_000):
                 yield [n, "x" * (n % 200)]
 
@@ -155,7 +155,7 @@ async def test_sse_order_and_response_headers(tls):
     @unit
     class Feed:
         @stream(public=True)
-        async def items(self):
+        async def items(self) -> AsyncIterator[tuple[int, str]]:
             for n in range(10_000):
                 yield n, "雪\r\n"
 
@@ -178,7 +178,7 @@ async def test_sse_frame_limit(tls):
     @unit
     class Feed:
         @stream(public=True)
-        async def items(self, extra: int):
+        async def items(self, extra: int) -> AsyncIterator[str]:
             # Quotes use two bytes each. With the prefix, quotes and line
             # endings, this has a total size of 64 KiB plus extra bytes.
             yield '"' * ((64 * 1024 - 10) // 2) + "x" * extra
@@ -201,14 +201,14 @@ async def test_a_slow_client_slows_the_source(tls, events):
     @unit
     class Big:
         @stream(public=True)
-        async def own(self):
+        async def own(self) -> AsyncIterator[str]:
             nonlocal made
             while True:
                 made += 1
                 yield "x" * 1000
 
         @stream(public=True)
-        async def other(self):
+        async def other(self) -> AsyncIterator[str]:
             yield "ready"
 
     async with App(Big).serve(**tls.files) as server, asyncio.timeout(20):
@@ -248,7 +248,7 @@ async def test_the_source_closes_when_the_client_leaves(tls, events):
     @unit
     class Clock:
         @stream
-        async def waits(self, caller: Caller, tick: Inject[Tick], broken: bool = False):
+        async def waits(self, caller: Caller, tick: Inject[Tick], broken: bool = False) -> AsyncIterator[list[str | int]]:
             try:
                 yield [caller.tenant, tick.n]
                 if broken:
@@ -277,27 +277,27 @@ async def test_failures(tls, caplog):
     @unit
     class Clock:
         @stream(public=True)
-        async def before(self):
+        async def before(self) -> AsyncIterator[int]:
             raise NotFound("no such clock")
             yield
 
         @stream(public=True)
-        async def middle(self):
+        async def middle(self) -> AsyncIterator[int]:
             yield 1
             await asyncio.sleep(0.05)
             raise ValueError("secret detail")
 
         @stream(public=True)
-        async def public_error(self):
+        async def public_error(self) -> AsyncIterator[int]:
             yield 1
             raise NotFound("gone while reading")
 
         @stream(public=True)
-        async def unknown_type(self):
+        async def unknown_type(self) -> AsyncIterator[str]:
             yield object()
 
         @stream(public=True)
-        def not_a_flow(self):
+        def not_a_flow(self) -> list[int]:
             return [1]
 
     async with App(Clock).serve(**tls.files) as server:
@@ -324,7 +324,7 @@ async def test_a_quiet_stream_stays_open(tls):
     @unit
     class Clock:
         @stream(public=True)
-        async def quiet(self):
+        async def quiet(self) -> AsyncIterator[int]:
             await asyncio.sleep(2.5)
             yield 1
 
@@ -345,7 +345,7 @@ async def test_streams_and_queries_share_the_loop(tls):
     @unit
     class Clock:
         @stream(public=True)
-        async def fast(self):
+        async def fast(self) -> AsyncIterator[str]:
             while True:
                 yield "x" * 100
 
@@ -367,11 +367,11 @@ def test_mistakes():
             App(unit(type("U", (), {"f": method})))
 
     @query(public=True)
-    async def query_yields(self):
+    async def query_yields(self) -> AsyncIterator[int]:
         yield 1
 
     @stream(public=True)
-    def plain_yields(self):
+    def plain_yields(self) -> AsyncIterator[int]:
         yield 1
 
     broken("it cannot yield. Use @stream", query_yields)

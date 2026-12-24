@@ -2,6 +2,7 @@
 
 import builtins
 import json
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
 import pytest
@@ -41,7 +42,7 @@ class Ledger:
     async def submit(self, batch: Batch) -> Entry: ...
 
     @stream
-    async def updates(self):
+    async def updates(self) -> AsyncIterator[int]:
         yield 1
 
 

@@ -60,6 +60,20 @@ class Orders:
         raise NotFound(f"order {id} does not exist")
 
 
+@dataclass
+class Nothing:
+    """Written as `{}`."""
+
+
+@dataclass
+class Mixed:
+    int: list[int]
+    float: list[float]
+    other: tuple[bool, bool, None]
+    text: str
+    empty: list[Nothing | list[int] | str]
+
+
 def serve(app, tls, main):
     """Runs `main(server)` against a running app."""
 
@@ -113,33 +127,33 @@ def test_results_and_arguments(tls):
     @unit(path="/")
     class Values:
         @public
-        def all(self):
-            return {
-                "int": [0, -5, 2**63 - 1, 2**80],
-                "float": [1.5, -0.0, 1e300],
-                "other": (True, False, None),
-                "text": 'é "x" \\ \n \x01 😀',
-                "empty": [{}, [], ""],
-            }
+        def all(self) -> Mixed:
+            return Mixed(
+                [0, -5, 2**63 - 1, 2**80],
+                [1.5, -0.0, 1e300],
+                (True, False, None),
+                'é "x" \\ \n \x01 😀',
+                [Nothing(), [], ""],
+            )
 
         @public
-        def args(self, text: str, n: int | None = None, s: Annotated[str, MaxLen(3)] = "abc"):
+        def args(self, text: str, n: int | None = None, s: Annotated[str, MaxLen(3)] = "abc") -> list[str | int | None]:
             return [text, n, s]
 
         @public
-        async def nan(self):
+        async def nan(self) -> float:
             return float("nan")
 
         @public
-        async def strange(self):
+        async def strange(self) -> str:
             return {1: 2}
 
         @public
-        async def unknown(self):
+        async def unknown(self) -> str:
             return object()
 
         @public
-        async def endless(self):
+        async def endless(self) -> list[int]:
             loop = []
             loop.append(loop)
             return loop
@@ -169,25 +183,25 @@ def test_a_crash_is_logged_and_hidden_from_the_client(tls, caplog):
     @unit(path="/")
     class Crash:
         @public
-        async def now(self):
+        async def now(self) -> None:
             raise RuntimeError("secret detail")
 
         @public
-        async def later(self):
+        async def later(self) -> None:
             await asyncio.sleep(0.001)
             raise RuntimeError("secret detail")
 
         @public
-        def plain(self):
+        def plain(self) -> None:
             raise RuntimeError("secret detail")
 
         @public
-        async def missing(self):
+        async def missing(self) -> None:
             await asyncio.sleep(0.001)
             raise NotFound("gone")
 
         @public
-        async def ok(self):
+        async def ok(self) -> str:
             return "fine"
 
     async def main(server):
@@ -219,7 +233,7 @@ class Slow:
         self.children = 0
 
     @public
-    async def wait(self):
+    async def wait(self) -> str:
         self.started += 1
         try:
             async with scope() as s:
@@ -239,12 +253,12 @@ class Slow:
             self.children -= 1
 
     @public
-    async def deadline(self):
+    async def deadline(self) -> None:
         async with scope(deadline="20ms"):
             await asyncio.sleep(60)
 
     @public
-    async def ping(self):
+    async def ping(self) -> str:
         return "pong"
 
 
@@ -319,7 +333,7 @@ def test_a_full_queue_answers_busy(tls):
     @unit(path="/")
     class Block:
         @public
-        def block(self, n: int):
+        def block(self, n: int) -> int:
             time.sleep(0.5)  # nothing else can run meanwhile
             return n
 
@@ -343,7 +357,7 @@ def test_a_long_queue_is_worked_off(tls):
         first = True
 
         @public
-        def burst(self, n: int):
+        def burst(self, n: int) -> int:
             if self.first:
                 self.first = False
                 time.sleep(0.5)  # the other requests pile up meanwhile
@@ -369,7 +383,7 @@ def test_a_thousand_requests_never_mix_tenants(tls, tmp_path):
     @unit(path="/")
     class Who:
         @query
-        async def who(self, caller: Caller, n: int):
+        async def who(self, caller: Caller, n: int) -> list[str | int]:
             nonlocal waits
             if n % 2:
                 waits += 1
@@ -413,13 +427,13 @@ def test_context_variables_never_leak_into_another_request(tls):
     @unit(path="/")
     class Context:
         @public
-        def plain(self, name: str):
+        def plain(self, name: str) -> str:
             before = current.get()
             current.set(name)
             return before
 
         @public
-        async def waiting(self, name: str):
+        async def waiting(self, name: str) -> str:
             before = current.get()
             current.set(name)
             await asyncio.sleep(0)
@@ -438,7 +452,7 @@ def test_asyncio_libraries_work(tls):
         port = 0
 
         @public
-        async def streams(self):
+        async def streams(self) -> str:
             reader, writer = await asyncio.open_connection("127.0.0.1", self.port)
             writer.write(b"hello\n")
             line = await reader.readline()
@@ -447,12 +461,12 @@ def test_asyncio_libraries_work(tls):
             return line.decode().strip()
 
         @public
-        async def threads(self):
+        async def threads(self) -> list[bool | str]:
             name = await asyncio.to_thread(lambda: threading.current_thread().name)
             return [name != threading.current_thread().name, asyncio.current_task() is not None]
 
         @public
-        async def library(self):
+        async def library(self) -> list[list[int] | bool]:
             done = []
 
             async def add(n):
@@ -539,11 +553,11 @@ from vector2 import App, Limits, query, unit
 @unit(path="/")
 class Demo:
     @query(public=True)
-    async def ping(self):
+    async def ping(self) -> str:
         return "pong"
 
     @query(public=True)
-    async def stuck(self):
+    async def stuck(self) -> None:
         print("stuck", flush=True)
         await asyncio.sleep(60)
 

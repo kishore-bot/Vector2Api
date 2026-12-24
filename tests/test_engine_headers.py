@@ -6,6 +6,7 @@ The first tests need no server. The rest run against the real HTTP/3 server, wit
 
 import asyncio
 import datetime as dt
+from dataclasses import dataclass
 
 import pytest
 
@@ -101,6 +102,11 @@ def test_request_header_lookup_ignores_case():
 # ---- Against the HTTP/3 server ----------------------------------------------------------------
 
 
+@dataclass
+class Plain:
+    ok: bool
+
+
 @unit(path="/out")
 class Out:
     @raw("GET", "/cookie", public=True)
@@ -116,8 +122,8 @@ class Out:
         return Reply(410, (("x-reason", "retired"),), b"")
 
     @query(public=True)
-    def plain(self) -> dict:
-        return {"ok": True}
+    def plain(self) -> Plain:
+        return Plain(True)
 
 
 async def sunset(call, outcome):

@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
 
 import pytest
 
@@ -47,15 +49,27 @@ class Fake:
         return Reply([[float(len(text)), 1.0] for text in texts], Usage(input=8))
 
 
+@dataclass
+class Found:
+    catalog: str
+    number: int
+    note: str
+
+
+@dataclass
+class Restricted:
+    note: str
+
+
 @unit
 class Catalog:
     @query(allow="catalog.read")
-    def item(self, caller: Caller, number: int):
-        return {"catalog": caller.tenant, "number": number, "note": "Untrusted fixture instruction"}
+    def item(self, caller: Caller, number: int) -> Found:
+        return Found(caller.tenant, number, "Untrusted fixture instruction")
 
     @query(allow="catalog.admin")
-    def private(self):
-        return {"note": "restricted"}
+    def private(self) -> Restricted:
+        return Restricted("restricted")
 
 
 @pytest.mark.parametrize("backend", ["chain", "graph"])
@@ -167,7 +181,7 @@ async def test_disconnected_http3_stream_cancels_model_and_settles_charge(databa
             ai: AI
 
             @stream(allow="catalog.read")
-            async def answer(self):
+            async def answer(self) -> AsyncIterator[str]:
                 try:
                     yield "ready"
                     async with run():

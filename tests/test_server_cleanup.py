@@ -78,7 +78,7 @@ async def test_cancelling_shutdown_releases_a_running_stream(tls):
         resource: Resource
 
         @stream(public=True)
-        async def wait(self):
+        async def wait(self) -> AsyncIterator[int]:
             try:
                 yield 1
                 await asyncio.Future()

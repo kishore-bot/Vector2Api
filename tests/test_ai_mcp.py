@@ -21,8 +21,8 @@ from vector2.data import batch
 @unit
 class Catalog:
     @query(allow="catalog.read")
-    def item(self, caller: Caller, number: int):
-        return {"catalog": caller.tenant, "number": number}
+    def item(self, caller: Caller, number: int) -> Item:
+        return Item(caller.tenant, number)
 
 
 @dataclass

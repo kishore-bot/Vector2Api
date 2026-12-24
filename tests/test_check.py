@@ -34,7 +34,7 @@ from vector2 import query
 
 class Unit:
     @query
-    def m(self):
+    def m(self) -> None:
         self.x = 1
 """,
         "mod_plain",
@@ -52,7 +52,7 @@ from vector2 import command
 
 class Unit:
     @command
-    def m(self):
+    def m(self) -> None:
         self.x += 1
 """,
         "mod_augment",
@@ -69,7 +69,7 @@ from vector2 import stream
 
 class Unit:
     @stream
-    def m(self):
+    def m(self) -> None:
         self.a, self.b = 1, 2
 """,
         "mod_tuple",
@@ -88,7 +88,7 @@ from vector2 import command
 
 class Unit:
     @command
-    def m(self):
+    def m(self) -> None:
         def inner():
             self.x = 1
 """,
@@ -122,7 +122,7 @@ from vector2 import query
 
 class Unit:
     @vector2.query
-    def m(self):
+    def m(self) -> None:
         self.x = 1
 """,
         "mod_attribute",
@@ -139,7 +139,7 @@ from vector2 import query
 
 class Unit:
     @query
-    def m(self):
+    def m(self) -> None:
         self.x = 1
 """,
         "mod_line",
@@ -162,7 +162,7 @@ from vector2 import query
 
 class Unit:
     @query
-    def m(self):
+    def m(self) -> int:
         return self.x
 """,
         "mod_read",
