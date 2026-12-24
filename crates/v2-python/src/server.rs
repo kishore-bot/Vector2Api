@@ -27,7 +27,7 @@ use v2_core::{
     valid_permission,
 };
 use v2_transport::{
-    GraphqlPlan, GrpcMethodSpec, GrpcPlan, Http3, Limits, Listen, Seat, Sessions, Stats,
+    GraphqlPlan, GrpcMethodSpec, GrpcPlan, Http3, Limits, Listen, Listeners, Seat, Sessions, Stats,
     TcpOptions, TcpServer, Tls, WebTransport, serve_both,
 };
 
@@ -1367,7 +1367,7 @@ fn net_thread(
         let tcp = upgrades.http_tcp || upgrades.websocket_origins.is_some();
         let extras = tcp || upgrades.webtransport_port.is_some();
         let extra = extras.then(|| (http3.tls.clone_identity(), http3.limits.clone()));
-        let (mut running, listener) = match serve_both(http3, app.clone(), tcp).await {
+        let (running, listener) = match serve_both(http3, app.clone(), tcp).await {
             Ok(both) => both,
             Err(e) => {
                 let _ = started.send(Err(e));
@@ -1438,16 +1438,16 @@ fn net_thread(
         });
         let _ = started.send(Ok((running.addr().port(), wt_port, stats, activity)));
         let mut open = true;
+        let mut listeners = Listeners::new(running, sockets);
         loop {
             tokio::select! {
-                report = running.finished() => {
+                report = listeners.finished() => {
                     return Some(report.map_or(0, |report| report.cut_off));
                 }
                 stop = stops.recv(), if open => {
                     open = stop.is_some();
-                    drop(sockets.take());
                     drop(webtransport.take());
-                    running.stop();
+                    listeners.stop();
                 }
             }
         }

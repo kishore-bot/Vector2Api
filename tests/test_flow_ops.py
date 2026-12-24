@@ -472,3 +472,36 @@ async def test_merge_slow_side_does_not_block_a_fast_side():
     fast = Source(["f1", "f2", "f3"])
     got = await slow.flow().merge(fast.flow()).collect()
     assert got[:3] == ["f1", "f2", "f3"]
+
+
+async def test_steps_on_one_item_share_one_loop_and_keep_their_order():
+    seen = []
+
+    async def later(n):
+        await asyncio.sleep(0)
+        return n * 10
+
+    numbers = Flow(lambda: _count(6)).filter(lambda n: n % 2).map(later).on_each(seen.append).distinct(lambda n: n > 20)
+    assert await numbers.collect() == [10, 30]
+    assert seen == [10, 30, 50]
+    # Every reader starts anew: `distinct` remembers nothing of the reader before.
+    assert await numbers.collect() == [10, 30]
+
+
+async def test_a_failing_step_closes_the_source():
+    closed = []
+
+    async def source():
+        try:
+            yield 1
+        finally:
+            closed.append(True)
+
+    with pytest.raises(ZeroDivisionError):
+        await Flow(source).map(lambda n: n).map(lambda n: n / 0).collect()
+    assert closed == [True]
+
+
+async def _count(n):
+    for i in range(n):
+        yield i

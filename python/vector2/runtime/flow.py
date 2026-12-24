@@ -7,12 +7,22 @@ from collections import deque
 from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator, Callable, Iterable, Iterator
 from contextlib import aclosing
 from itertools import islice
+from types import GeneratorType
 from typing import Any
 
 from vector2.runtime.scope import scope
 
 # Most items that `collect` takes when no limit is given.
 MAX_COLLECT = 10_000
+
+
+# What a step of `Flow._each` does with the item.
+_CHANGE, _KEEP, _LOOK, _FRESH = range(4)
+
+
+def _waits(result: Any) -> bool:
+    """`inspect.isawaitable`, but fast for a plain value."""
+    return hasattr(result, "__await__") or (type(result) is GeneratorType and inspect.isawaitable(result))
 
 
 class ChannelClosed(Exception):
@@ -80,15 +90,38 @@ class Flow[T]:
         if not callable(source):
             raise TypeError("a Flow needs a function that returns an async iterator")
         self._source = source
+        # Steps that look at one item at a time. One loop runs them all, so a
+        # chain of them costs no generator per step.
+        self._each: tuple[tuple[int, Callable[..., Any]], ...] = ()
 
     def __aiter__(self) -> AsyncGenerator[T]:
         return self._read()
 
+    def _with(self, kind: int, act: Callable[..., Any]) -> "Flow[Any]":
+        flow: Flow[Any] = Flow(self._source)
+        flow._each = (*self._each, (kind, act))
+        return flow
+
     async def _read(self) -> AsyncGenerator[T]:
         items = aiter(self._source())
         try:
+            if not self._each:
+                async for item in items:
+                    yield item
+                return
+            # A `_FRESH` step has a state, so every reader gets its own.
+            steps = [(_KEEP, act()) if kind == _FRESH else (kind, act) for kind, act in self._each]
             async for item in items:
-                yield item
+                for kind, act in steps:
+                    result = act(item)
+                    if _waits(result):
+                        result = await result
+                    if kind == _CHANGE:
+                        item = result
+                    elif kind == _KEEP and not result:
+                        break
+                else:
+                    yield item
         finally:
             if close := getattr(items, "aclose", None):
                 await close()
@@ -103,22 +136,10 @@ class Flow[T]:
 
     def map[R](self, change: Callable[[T], Any]) -> "Flow[R]":
         """`change` may be async. Then the next item waits for it."""
-
-        async def step(items):
-            async for item in items:
-                result = change(item)
-                yield await result if inspect.isawaitable(result) else result
-
-        return self._then(step)
+        return self._with(_CHANGE, change)
 
     def filter(self, keep: Callable[[T], Any]) -> "Flow[T]":
-        async def step(items):
-            async for item in items:
-                result = keep(item)
-                if await result if inspect.isawaitable(result) else result:
-                    yield item
-
-        return self._then(step)
+        return self._with(_KEEP, keep)
 
     def take(self, n: int) -> "Flow[T]":
         """The first `n` items. Closes the source after them."""
@@ -172,29 +193,26 @@ class Flow[T]:
 
     def on_each(self, act: Callable[[T], Any]) -> "Flow[T]":
         """Runs `act` for every item and passes the item on. `act` may be async."""
-
-        async def step(items):
-            async for item in items:
-                result = act(item)
-                if inspect.isawaitable(result):
-                    await result
-                yield item
-
-        return self._then(step)
+        return self._with(_LOOK, act)
 
     def distinct(self, key: Callable[[T], Any] | None = None) -> "Flow[T]":
         """Drops an item equal to the one before it (Kotlin `distinctUntilChanged`).
         `key` picks what is compared. Only neighbours are compared, so memory stays flat."""
 
-        async def step(items):
+        def fresh() -> Callable[[T], bool]:
             last: Any = _MISSING
-            async for item in items:
-                marked = key(item) if key else item
-                if last is _MISSING or marked != last:
-                    last = marked
-                    yield item
 
-        return self._then(step)
+            def changed(item: T) -> bool:
+                nonlocal last
+                marked = key(item) if key else item
+                if last is not _MISSING and not marked != last:
+                    return False
+                last = marked
+                return True
+
+            return changed
+
+        return self._with(_FRESH, fresh)
 
     def debounce(self, seconds: float) -> "Flow[T]":
         """Emits an item once no newer item came for `seconds`. When the source ends,

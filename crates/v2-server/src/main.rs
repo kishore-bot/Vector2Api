@@ -17,7 +17,8 @@ use v2_server::tokens::DigestTokens;
 use v2_server::vault::{KEY_FILE_VARIABLE, Vault};
 use v2_server::{Bearers, app, database_settings, limits, not_native, oidc};
 use v2_transport::{
-    Http3, Listen, Sessions, TcpOptions, TcpServer, Tls, dev_certificate_files, serve_both,
+    Http3, Listen, Listeners, Sessions, TcpOptions, TcpServer, Tls, dev_certificate_files,
+    serve_both,
 };
 
 /// How long `close` waits for queries that still run.
@@ -257,11 +258,10 @@ async fn serve(
     let mut stops = Stops::listen().map_err(|e| e.to_string())?;
     let tcp = manifest.server.http_tcp;
     let extra = tcp.then(|| (http3.tls.clone_identity(), http3.limits.clone()));
-    let (mut running, listener) = serve_both(http3, app.clone(), tcp)
+    let (running, listener) = serve_both(http3, app.clone(), tcp)
         .await
         .map_err(|e| e.to_string())?;
-    // Named, as its drop stops it.
-    let mut sockets = match (listener, extra) {
+    let sockets = match (listener, extra) {
         (Some(listener), Some((tls, limits))) => Some(
             TcpServer::serve_on(
                 listener,
@@ -296,9 +296,10 @@ async fn serve(
         running.addr(),
         manifest.routes.len()
     );
+    let mut listeners = Listeners::new(running, sockets);
     loop {
         tokio::select! {
-            report = running.finished() => {
+            report = listeners.finished() => {
                 // As `App.run`: requests that were cut off are a failure.
                 let cut_off = report.map_err(|e| e.to_string())?.cut_off;
                 if cut_off > 0 {
@@ -306,12 +307,8 @@ async fn serve(
                 }
                 return Ok(());
             }
-            // First signal: finish what runs. Second: cut it off. TCP closes
-            // at the first, as in the Python-hosted server.
-            () = stops.next() => {
-                drop(sockets.take());
-                running.stop();
-            }
+            // First signal: finish what runs. Second: cut it off.
+            () = stops.next() => listeners.stop(),
         }
     }
 }

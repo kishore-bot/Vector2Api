@@ -170,3 +170,64 @@ async def test_tcp_tenant_and_caller_limits_leave_room_for_other_tenants(tls):
             assert await request(tls, server.port, "/health", "--http2", token="beta-one") == (200, "2", b"true")
         finally:
             release.set()
+
+
+@pytest.mark.parametrize(("protocol", "version"), [("--http1.1", "1.1"), ("--http2", "2")])
+async def test_a_stop_waits_for_the_running_tcp_request(tls, protocol, version):
+    started = asyncio.Event()
+
+    @unit(path="/")
+    class Operations:
+        @query(public=True, path="/slow")
+        async def slow(self) -> int:
+            started.set()
+            await asyncio.sleep(0.5)
+            return 1
+
+    app = App(Operations, config={"server": {"http_tcp": True}})
+    async with app.serve(**tls.files) as server:
+        answer = asyncio.create_task(request(tls, server.port, "/slow", protocol))
+        await asyncio.wait_for(started.wait(), 5)
+    assert await asyncio.wait_for(answer, 5) == (200, version, b"1")
+
+
+async def test_a_stop_cuts_off_and_counts_a_tcp_request_after_the_drain_time(tls):
+    started = asyncio.Event()
+
+    @unit(path="/")
+    class Operations:
+        @query(public=True, path="/slow")
+        async def slow(self) -> int:
+            started.set()
+            await asyncio.sleep(30)
+            return 1
+
+    app = App(Operations, config={"server": {"http_tcp": True}}, limits=Limits(drain=0.3, request_deadline=60))
+    loop = asyncio.get_running_loop()
+    async with app.serve(**tls.files) as server:
+        curl = tls.curl(server.port, "/slow")
+        curl[curl.index("--http3-only")] = "--http1.1"
+        process = await asyncio.create_subprocess_exec(*curl, stdout=asyncio.subprocess.DEVNULL)
+        await asyncio.wait_for(started.wait(), 5)
+        began = loop.time()
+        server.stop()
+        assert await asyncio.wait_for(server.finished(), 5) == 1
+        assert loop.time() - began >= 0.3
+    assert await asyncio.wait_for(process.wait(), 5) != 0
+
+
+async def test_a_silent_tcp_connection_does_not_hold_a_stop(tls):
+    @unit(path="/")
+    class Operations:
+        @query(public=True, path="/health")
+        def health(self) -> bool:
+            return True
+
+    app = App(Operations, config={"server": {"http_tcp": True}})
+    loop = asyncio.get_running_loop()
+    async with app.serve(**tls.files) as server:
+        _, writer = await asyncio.open_connection("127.0.0.1", server.port)
+        assert await request(tls, server.port, "/health", "--http1.1") == (200, "1.1", b"true")
+        began = loop.time()
+    assert loop.time() - began < 3
+    writer.close()

@@ -107,6 +107,10 @@ pairs = await Flow(clicks).zip(Flow(clicks), fn=lambda a, b: a + b).collect()
 assert pairs == [0, 2, 4, 6, 8]
 ```
 
+`map`, `filter`, `on_each` and `distinct` look at one item at a time. One loop
+runs a whole chain of them, so a longer chain costs little more than your own
+functions. The other operators run a generator each.
+
 ## Errors and cancel
 
 - An error in a source reaches the reader after the items before it.
@@ -138,6 +142,10 @@ def feed(self, caller: Caller) -> SharedFlow[Item]:
   together. A listener over the limit gets `503` with `E_OVERLOAD`.
 - `overflow="wait"` stays in Python: each listener runs its own generator, so
   it is slower. Use `drop_oldest` or `drop_newest` for many listeners.
+- Every listener is an open request, so `Limits.max_inflight` counts it. With the
+  default of 1,024 one server takes 960 listeners and answers the next one with
+  `503`. Raise it for more. HTTP/1.1 and HTTP/2 also take at most 128
+  connections from one address.
 - An item too big for one SSE event (64 KiB) makes `emit` raise `ValueError`
   while an SSE listener is attached. Nothing is delivered to anyone, so
   NDJSON listeners do not get it either. Send smaller items, or detach the SSE
