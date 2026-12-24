@@ -186,6 +186,7 @@ Add `deleted_at: Deleted = None`. Then:
 - `db.delete(row)` sets `deleted_at` and keeps the row.
 - Reads skip deleted rows.
 - `with_deleted()` (in `vector2.data.soft`) reads them too, as a context manager. `restore(db, row)` brings one back.
+- This works on every database. See [Databases](#-databases) for the differences.
 
 ## 🧾 Audit log
 
@@ -211,10 +212,23 @@ broken_at = await audit.verify(db, "acme")       # None when the chain is intact
 | --- | --- | --- |
 | `postgres` (default) | Native Rust engine | Replicas (`replicas`, `replica_max_lag`), `replica=True` on queries. |
 | `sqlite` | `vector2.data.port.sqlite` | `name` is the file, relative to `vector.toml`. |
-| `mysql` | `vector2.data.port.mysql` | Needs the `mysql` extra and `user`. |
-| `mongodb` | `vector2.data.port.mongo` | Needs the `mongodb` extra and `user`. |
+| `mysql` | `vector2.data.port.mysql` | Needs the `mysql` extra (`pip install "vector2api[mysql]"`) and `user`. |
+| `mongodb` | `vector2.data.port.mongo` | Needs the `mongodb` extra (`pip install "vector2api[mongodb]"`) and `user`. Transactions need a replica set. |
+| `neo4j` | `vector2.data.port.neo4j` | Needs the `neo4j` extra and `user`. Set `port = 7687` (the default 5432 is PostgreSQL's). Community Edition. |
 
-Not every feature works on every adapter. Check the feature report: `vector2.data.port.features` lists what each adapter supports.
+### The same everywhere
+
+Your code does not change between databases. These work the same on all databases:
+
+- The same `Model`, `Repo[T]`, `db.get/find/all/first/count/add/update/change/delete` and `query(...)` code.
+- Filters `=`, `<>`, `<`, `<=`, `>`, `>=`, `In`, `Like` (`contains`, `starts_with`, with `%` and `_` taken as text), `Not`, `and`/`or` and `None`.
+- Tenant isolation on every read and write, and the version and unique checks.
+- Soft delete: `delete` marks the row, reads skip it, `restore` brings it back.
+- Field rules: `Range`, `MinLen`, `MaxLen` and choices refuse a bad value with the same message everywhere.
+- `add_all` and `transaction()` (all or nothing).
+- `Repo.linked(rows, Model.ref_field)`, which loads the rows that a Ref points at.
+
+The shared suite `tests/test_one_orm.py` runs these same tests on every backend. Feature differences come from `vector2.data.port.features` (`ADAPTERS[kind].features`), not from the kind name.
 
 ```toml
 [database]
@@ -236,6 +250,83 @@ replicas = ["db-replica-1:5432"]   # host or host:port, up to 32
 ```
 
 `replicas` is for PostgreSQL only. Passwords come from the vault: `vector secrets set database.password`.
+
+### Where the databases differ
+
+| Topic | PostgreSQL | SQLite | MySQL | MongoDB | Neo4j |
+| --- | --- | --- | --- | --- | --- |
+| Transactions | Yes, nested ones are savepoints | Yes, nested ones are savepoints | Yes, nested ones are savepoints | Yes, with a replica set. Nested ones join the outer one. A standalone server is refused before any write | Yes. Nested ones join the outer one; a failed inner block fails the whole transaction |
+| Isolation names | All three | Any name; SQLite always runs serializable, which is at least as strong | All three | `read committed` and `repeatable read` only (snapshot). `serializable` is refused | `read committed` only; other names are refused |
+| Decimal `<`, `>`, order | Yes | Yes, by a sort key (34 significant digits, exponents -999 to 999; more is refused) | Yes, up to 10 decimal places and 28 whole digits, else refused | Yes (Decimal128, 34 digits at most) | Yes, by a hidden sort key with the same limits as SQLite |
+| Times | Microseconds | Microseconds, stored in UTC | Microseconds, in UTC | Milliseconds. Microseconds are cut (rounded down) on write and in filters | Microseconds, stored as fixed-width UTC text |
+| Field rules (`Range`, `MinLen`, `MaxLen`, choices) | Yes, as a CHECK in the database | Yes, as a CHECK | Yes, as a CHECK | Yes, checked in code on add, update and change (same message) | Yes, checked in code on add, update and change (same message) |
+| Ref checks on add/update | Same tenant, and the row must exist | Same tenant, and the row must exist | Same tenant, and the row must exist | Same tenant, and the row must exist (no foreign keys, so checked in code) | Same tenant, and the row must exist (checked in code; each Ref is also a relationship) |
+| `on_delete` | Done by foreign keys | Done by foreign keys | Done by foreign keys | Done in code. `cascade` and `set_null` need a transaction, so they are refused on a standalone server | Done in code, in one transaction, before anything is written. Every model the program defines is known to it |
+| Row locks (`lock=True`) | Yes | No | Yes | No: use a `version()` field and `save()` | Only `get`/`find` with `lock=True`, inside a transaction. `.lock()` is refused |
+| Raw SQL (`db.sql`) | Yes | Yes | Yes | No | No |
+| Migrations, cache, replicas, jobs | Yes | No | No | No | No |
+| Graph paths (`db.reach`) | No | No | No | No | Yes, up to 5 hops |
+
+A Ref check reads the target row and takes no lock on it. Only PostgreSQL locks it. On the other databases, a delete of the target that runs at the same instant can get past the check.
+
+### Relations: `linked`
+
+`Repo.linked` loads the rows that Ref fields point at, without one query per row:
+
+```python
+orders = await orders_repo.find().all()  # any list of Order rows works
+customers = await orders_repo.linked(orders, Order.customer_id)
+name = customers[order.customer_id].name
+```
+
+It makes one `db.all(... In ...)` query per 1000 keys. The tenant and soft-delete filters come from `db.all`, so a deleted or other-tenant customer has no entry.
+
+### Soft delete on each database
+
+- A row with `deleted_at: Deleted = None` is marked, not removed. The same rule holds on all databases.
+- A row where the field is missing (Mongo) or null counts as not deleted.
+- A soft delete does not cascade to rows that point at it, on any database. A new row may point at a soft-deleted row, as on PostgreSQL. Neo4j follows the same rule.
+- Before this change, SQLite and MongoDB removed rows for real when `delete` ran. Rows already removed are gone.
+
+### Rows written by 0.2.0
+
+Old rows still read. They may compare wrongly with new rows:
+
+- SQLite times written by 0.2.0 kept the caller's offset (`+00:00`). Text order and equality against new rows (`Z`, fixed width) can be wrong. Rewrite them, or filter them in code.
+- SQLite decimals written by 0.2.0 are text such as `12.50`. They sort, compare and match as the new form (`12.5`) does.
+- MongoDB times written by 0.2.0 already had milliseconds only, so they match new filters.
+- MongoDB decimals written by 0.2.0 are text. `=` and `In` filters match both the text and the new Decimal128 form. Range filters (`<`, `>`) and ORDER BY match only the new form, so old rows are missed there.
+
+### Neo4j
+
+With `kind = "neo4j"` the same `Model`, `Repo[T]` and queries work. Each table is a label, each column a property, and a `Ref` field is also a relationship from the row to its target.
+
+```toml
+[database]
+name = "neo4j"
+kind = "neo4j"
+user = "app"
+host = "127.0.0.1"
+port = 7687
+tls = "auto"
+```
+
+```python
+class Customer(Model):
+    id: int = key()
+    name: str
+
+class Order(Model):
+    id: int = key()
+    customer_id: Annotated[int, Ref(Customer)]
+    total: int
+
+# db.add(Order(...)) also creates (:orders)-[:CUSTOMER_ID]->(:customers).
+# Rows within 2 hops of a customer, nearest first, each once:
+orders = await db.reach(customer, Order, depth=2, limit=100)
+```
+
+`reach` walks only nodes of the same tenant that are not soft-deleted. It is a Neo4j feature: other databases raise a clear error. Cascades and `reach` know every model the program defines, so import them all before you use them. Transactions use read committed only. Decimal `<`, `>`, ordering and `change()` on decimals, and `sql`, are not available on Neo4j. Field rules are checked in code.
 
 ## 🛠️ Migrations and checks
 

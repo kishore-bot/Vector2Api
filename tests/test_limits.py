@@ -3,6 +3,7 @@
 import asyncio
 import subprocess
 import time
+from collections.abc import AsyncIterator
 
 import pytest
 from conftest import until
@@ -45,7 +46,7 @@ def waiting_app(**limits):
             return await gate.wait()
 
         @stream
-        async def feed(self):
+        async def feed(self) -> AsyncIterator[bool]:
             yield await gate.wait()
 
     @unit

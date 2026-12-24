@@ -21,7 +21,6 @@ from vector2.ai.gateway import Message, caller
 from vector2.core.errors import Conflict, Invalid
 from vector2.data.db import Db
 
-
 MAX_ENTRY_BYTES = 2048
 MAX_ENTRIES_PER_USER = 1000
 DEFAULT_TTL_DAYS = 90
@@ -122,8 +121,8 @@ class Memory:
 
     async def _set_scope(self, tenant: str, user: str) -> None:
         await self._db._run(
-            "SELECT pg_catalog.set_config('vector2_memory.tenant', $1, true), "
-            "pg_catalog.set_config('vector2_memory.owner', $2, true)",
+            "SELECT pg_catalog.set_config('vector2_memory.tenant', $1, true) AS tenant_scope, "
+            "pg_catalog.set_config('vector2_memory.owner', $2, true) AS owner_scope",
             [tenant, user],
         )
 

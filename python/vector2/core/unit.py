@@ -70,6 +70,10 @@ class OperationMark:
     mcp: bool = True
     # A raw route: any method, the body as bytes, and the handler gets a Request.
     raw: bool = False
+    # False runs a POST without a transaction, so a model call holds no connection.
+    transactional: bool = True
+    # A POST that changes no application data: MCP may call it as a read (see `@rag`).
+    mcp_read: bool = False
 
 
 class _Injected:
@@ -84,7 +88,11 @@ UNIT_PATH = "__vector_path__"
 UNIT_LIMIT = "__vector_limit__"
 CONTRACT_MARK = "__vector_contract__"
 PROVIDER_SCOPE = "__vector_scope__"
+PROVIDER_NAME = "__vector_name__"
+PROVIDER_GIVES = "__vector_gives__"
+PROVIDER_FLAVORS = "__vector_flavors__"
 OPERATION_MARK = "__vector_operation__"
+AGENT_ROUTE_MARK = "__vector_agent_route__"
 COMMAND_METHODS = ("POST", "PUT", "PATCH", "DELETE")
 # Methods of a read. A `@query` with a body is served with QUERY (RFC 10008), the others with GET.
 READ_METHODS = ("GET", "QUERY")
@@ -123,21 +131,64 @@ def unit(cls=None, /, *, path=None, max_inflight=None):
     return mark if cls is None else mark(cls)
 
 
-def provider[T: Callable](*, scope: Literal["app", "request"] = "app") -> Callable[[T], T]:
-    """Says how long a provided class or function result lives.
+def provider[T: Callable](source: T | None = None, /, *, scope: Literal["app", "request"] = "app",
+                         name: str | None = None, gives: type | None = None,
+                         flavor: str | tuple[str, ...] | None = None) -> T | Callable[[T], T]:
+    """Marks a class or a function as a provider: the framework builds it when a
+    unit (or another provider) asks for its type. Use it bare or with options.
 
-    `app`: one for all requests, the default without this decorator.
-    `request`: a new one for every request. Handlers ask for it with
-    `Inject[...]`. It may ask for the `Caller`.
+    `scope`: `app` (one for all requests, the default) or `request` (a new one
+    for every request; handlers ask for it with `Inject[...]`).
+    `name`: a name for this provider, for when two providers share a type. Ask
+    for it with `Annotated[Pool, Named("reports")]`.
+    `gives`: the interface a class provides, such as a `Protocol`. Only classes
+    use it; a function says what it gives in its return type.
+    `flavor`: the flavor or flavors where this provider is used, such as
+    `"release"` or `("dev", "uat")`. Without it, it is used in every flavor.
     """
     if scope not in ("app", "request"):
         raise ValueError(f"scope is 'app' or 'request', not {scope!r}")
+    if name is not None and (not isinstance(name, str) or not name.strip()):
+        raise ValueError("name is a text, not empty")
+    if gives is not None and not isinstance(gives, type):
+        raise ValueError("gives is a class or a Protocol")
+    if flavor is not None:
+        from vector2.config.settings import (
+            FLAVORS,  # not at import time: settings imports this module
+        )
 
-    def mark(source: T) -> T:
-        setattr(source, PROVIDER_SCOPE, scope)
-        return source
+        names = (flavor,) if isinstance(flavor, str) else flavor
+        if not isinstance(names, tuple) or not names or any(name not in FLAVORS for name in names):
+            raise ValueError(f"flavor is one of {', '.join(FLAVORS)}, or a tuple of them, not {flavor!r}")
+        flavor = tuple(dict.fromkeys(names))
 
-    return mark
+    def mark(target: T) -> T:
+        if not (inspect.isclass(target) or inspect.isfunction(target)):
+            raise TypeError("@provider goes on a class or a function")
+        if gives is not None and not inspect.isclass(target):
+            raise TypeError("gives= goes on a class. A function says what it gives in its return type.")
+        setattr(target, PROVIDER_SCOPE, scope)
+        if name is not None:
+            setattr(target, PROVIDER_NAME, name)
+        if flavor is not None:
+            setattr(target, PROVIDER_FLAVORS, flavor)
+        if gives is not None:
+            setattr(target, PROVIDER_GIVES, gives)
+        return target
+
+    return mark if source is None else mark(source)
+
+
+@dataclass(frozen=True, slots=True)
+class Named:
+    """Picks one provider when several give the same type. Use it where the
+    value is needed: `reports: Annotated[Pool, Named("reports")]`."""
+
+    name: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.name, str) or not self.name.strip():
+            raise ValueError("Named needs a name, such as Named('reports')")
 
 
 @overload

@@ -10,6 +10,7 @@ import hmac
 import json
 import re
 import time
+from dataclasses import dataclass
 
 import pytest
 
@@ -81,11 +82,16 @@ def sign(body: bytes, *, stamp: int, secret: bytes = GATEWAY) -> list[str]:
     return ["-H", f"X-Vector-Timestamp: {stamp}", "-H", f"X-Vector-Signature: sha256={digest}"]
 
 
+@dataclass
+class Plain:
+    ok: bool
+
+
 @unit(path="/out")
 class Out:
     @query(public=True)
-    def plain(self) -> dict:
-        return {"ok": True}
+    def plain(self) -> Plain:
+        return Plain(True)
 
     @raw("GET", "/missing", public=True)
     def missing(self, request: Request) -> Reply:

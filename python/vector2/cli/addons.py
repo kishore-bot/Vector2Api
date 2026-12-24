@@ -67,6 +67,8 @@ ADDONS: dict[str, Addon] = {
     "sqlite": Addon("P65", False),
     "mongodb": Addon("P65", True, modules=("vector2.data.port.mongo",), extra="mongodb",
                      requires=('"pymongo>=4.9,<5"',)),
+    "neo4j": Addon("P74", True, modules=("vector2.data.port.neo4j",), extra="neo4j",
+                   requires=('"neo4j>=6.0,<7"',)),
     "mail": Addon("P52", True, modules=("vector2.mail",)),
     "files": Addon("P51", True, modules=("vector2.files",)),
     "mqtt": Addon("P56", True, modules=("vector2.mqtt",)),

@@ -6,6 +6,8 @@ at most, and a response size limit of 256 KiB. The network work is done by `vect
 """
 
 import json
+from collections.abc import Mapping
+from typing import NamedTuple
 from urllib.parse import urlsplit
 
 from vector2.web.client import Client, Response
@@ -13,10 +15,27 @@ from vector2.web.client import Client, Response
 MAX_TIMEOUT = 30.0
 MAX_RESPONSE = 256 * 1024
 MAX_HOSTS = 32
+MAX_TEXT = 32768  # characters of text an answer may carry
 
 
 class RemoteError(Exception):
     """A remote call was refused or failed. The message is safe to show."""
+
+
+class RemoteStatus(RemoteError):
+    """The remote host answered with a status outside 2xx. Only the number is kept."""
+
+    def __init__(self, status: int):
+        super().__init__(f"The remote host answered {status}.")
+        self.status = status
+
+
+class Reply(NamedTuple):
+    """One answer: its media type, its body and the few protocol headers we read (lower case names)."""
+
+    media: str
+    body: bytes
+    headers: Mapping[str, str]
 
 
 def checked_url(url: str, allowed_hosts: frozenset[str]) -> str:
@@ -39,33 +58,59 @@ def checked_url(url: str, allowed_hosts: frozenset[str]) -> str:
 class RemoteClient:
     """Send GET and JSON POST requests to allowlisted HTTPS hosts only."""
 
-    def __init__(self, allowed_hosts, *, timeout: float = 10.0, transport=None, resolve=None):
+    def __init__(self, allowed_hosts, *, timeout: float = 10.0, transport=None, resolve=None,
+                 allow_private: bool = False):  # allow_private: tests with a loopback server only
         hosts = frozenset(host.lower() for host in allowed_hosts)
         if not 0 < len(hosts) <= MAX_HOSTS or not 0 < timeout <= MAX_TIMEOUT:
             raise ValueError("Allow 1 to 32 hosts and a timeout of up to 30 seconds")
         self._hosts = hosts
-        kwargs = {"timeout": timeout, "retries": 0, "max_redirects": 0, "max_response": MAX_RESPONSE}
+        kwargs = {"timeout": timeout, "retries": 0, "max_redirects": 0, "max_response": MAX_RESPONSE,
+                  "allow_private": allow_private}
         if transport is not None:
             kwargs["transport"] = transport
         if resolve is not None:
             kwargs["resolve"] = resolve
         self._client = Client(**kwargs)
 
-    async def get(self, url: str, *, token: str | None = None) -> bytes:
-        return await self._send("GET", url, None, token)
+    async def get(self, url: str, *, token: str | None = None,
+                  headers: Mapping[str, str] | None = None) -> bytes:
+        return await self._send("GET", url, None, token, headers)
 
-    async def post_json(self, url: str, body: object, *, token: str | None = None) -> bytes:
+    async def post_json(self, url: str, body: object, *, token: str | None = None,
+                        headers: Mapping[str, str] | None = None) -> bytes:
         try:
             data = json.dumps(body, allow_nan=False, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         except (ValueError, TypeError, RecursionError):
             raise RemoteError("Send a finite JSON body.") from None
         if len(data) > MAX_RESPONSE:
             raise RemoteError("Keep the request body within 256 KiB.")
-        return await self._send("POST", url, data, token)
+        return await self._send("POST", url, data, token, headers)
 
-    async def _send(self, method: str, url: str, body: bytes | None, token: str | None) -> bytes:
+    async def post_message(self, url: str, body: object, *, token: str | None = None,
+                           headers: Mapping[str, str] | None = None) -> Reply:
+        """POST one JSON-RPC message. The answer is JSON or one text/event-stream."""
+        try:
+            data = json.dumps(body, allow_nan=False, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        except (ValueError, TypeError, RecursionError):
+            raise RemoteError("Send a finite JSON body.") from None
+        if len(data) > MAX_RESPONSE:
+            raise RemoteError("Keep the request body within 256 KiB.")
+        return await self._exchange("POST", url, data, token, headers, events=True)
+
+    async def _send(self, method: str, url: str, body: bytes | None, token: str | None,
+                    extra: Mapping[str, str] | None = None) -> bytes:
+        return (await self._exchange(method, url, body, token, extra)).body
+
+    async def _exchange(self, method: str, url: str, body: bytes | None, token: str | None,
+                        extra: Mapping[str, str] | None = None, *, events: bool = False) -> Reply:
         checked = checked_url(url, self._hosts)
-        headers = {"accept": "application/json"}
+        headers = {"accept": "application/json, text/event-stream" if events else "application/json"}
+        for key, value in (extra or {}).items():
+            # Only plain, short header values: no line breaks, no field that could replace the auth header.
+            if (type(key) is not str or type(value) is not str or not key.startswith(("mcp-", "a2a-")) or len(value) > 128
+                    or not value.isascii() or not value.isprintable()):
+                raise RemoteError("Send only short protocol header values.")
+            headers[key] = value
         if body is not None:
             headers["content-type"] = "application/json"
         if token is not None:
@@ -77,7 +122,10 @@ class RemoteClient:
         except Exception:
             raise RemoteError("The remote call failed or hit its limits.") from None
         if not 200 <= reply.status < 300:
-            raise RemoteError(f"The remote host answered {reply.status}.")
+            raise RemoteStatus(reply.status)
         if len(reply.body) > MAX_RESPONSE:
             raise RemoteError("The remote reply is larger than 256 KiB.")
-        return reply.body
+        lower = {name.lower(): value for name, value in reply.headers.items()}
+        media = lower.get("content-type", "").split(";", 1)[0].strip().lower()
+        kept = {name: lower[name] for name in ("mcp-session-id",) if name in lower}
+        return Reply(media, reply.body, kept)

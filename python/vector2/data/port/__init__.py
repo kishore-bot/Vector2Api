@@ -1,4 +1,4 @@
-"""Database adapters for `[database] kind`: SQLite, MySQL and MongoDB.
+"""Database adapters for `[database] kind`: SQLite, MySQL, MongoDB and Neo4j.
 
 PostgreSQL stays in `vector2.data.db`. `open_db` hands every other kind to
 `open_port`, which returns a `Db`-shaped object, so `Repo[T]`, `query(...)` and
@@ -14,7 +14,7 @@ from vector2.config.settings import DatabaseSettings
 from vector2.core.errors import StartupError
 from vector2.data.port import features
 
-KINDS = ("postgres", "sqlite", "mysql", "mongodb")
+KINDS = ("postgres", "sqlite", "mysql", "mongodb", "neo4j")
 
 
 @contextlib.asynccontextmanager
@@ -35,6 +35,11 @@ async def open_port(settings: DatabaseSettings, folder: Path = Path()) -> AsyncI
             from vector2.data.port.mongo import open_mongo
 
             async with open_mongo(settings, folder) as db:
+                yield db
+        case "neo4j":
+            from vector2.data.port.neo4j import open_neo4j
+
+            async with open_neo4j(settings, folder) as db:
                 yield db
         case kind:
             raise StartupError(f"there is no database kind {kind!r}. Use one of {', '.join(KINDS)}")

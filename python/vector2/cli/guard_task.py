@@ -35,6 +35,7 @@ _MARKS = {
     for module in ("vector2", "vector2.core.unit")
     for mark in ("query", "command", "stream", "contract")
 }
+_MARKS.update({"vector2.ai.knowledge.rag": "rag", "vector2.ai.knowledge.cag": "cag"})
 _MARKS.update({name: "job" for name in mcp_project._JOB})
 _MARKS.update({name: "listen" for name in mcp_project._LISTEN})
 _JOB_OPTIONS = {"aliases", "allow", "concurrency", "cron", "deadline", "every", "priority", "retries", "timezone"}
@@ -44,6 +45,8 @@ _ROUTE_OPTIONS = {
     "query": {"path", "public", "essential", "replica", "allow"},
     "command": {"path", "public", "essential", "allow", "method", "isolation", "idempotent"},
     "stream": {"path", "public", "allow"},
+    "rag": {"path", "allow", "mcp", "instruct", "top_k", "min_score"},
+    "cag": {"path", "allow", "mcp", "instruct"},
 }
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 _IDENT = r"[A-Za-z_][A-Za-z_0-9]{0,62}"
@@ -92,7 +95,10 @@ def _route(base, name, kind, mark, aliases, node=None, dataclasses=frozenset()):
     if isinstance(mark, ast.Call) and not security._keywords(mark).keys() <= _ROUTE_OPTIONS[kind]:
         raise ValueError
     path = _option(mark, "path", f"/{kebab(name)}")
-    method = _option(mark, "method", "POST", none_default=False) if kind == "command" else "GET"
+    if kind in ("rag", "cag"):
+        method = "POST"
+    else:
+        method = _option(mark, "method", "POST", none_default=False) if kind == "command" else "GET"
     if not isinstance(path, str) or method not in ("GET", *COMMAND_METHODS):
         raise ValueError
     if kind == "command" and method == "GET":

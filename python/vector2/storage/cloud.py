@@ -1,7 +1,7 @@
 """What the cloud providers share: the SDK imports, the names of objects, the
 check for a missing object, and the listing rules that match local disk.
 
-The SDKs are optional extras (`vector2[s3]`, `vector2[gcs]`, `vector2[azure]`).
+The SDKs are optional extras (`vector2api[s3]`, `vector2api[gcs]`, `vector2api[azure]`).
 They are imported when a backend is made, never when this module loads, so an
 app that keeps its files on local disk needs none of them.
 """
@@ -26,7 +26,7 @@ def sdk(name: str, extra: str) -> ModuleType:
         return importlib.import_module(name)
     except ImportError as error:
         raise StartupError(
-            f"[storage] needs the package {name!r}. Install it with: pip install 'vector2[{extra}]'"
+            f"[storage] needs the package {name!r}. Install it with: pip install 'vector2api[{extra}]'"
         ) from error
 
 

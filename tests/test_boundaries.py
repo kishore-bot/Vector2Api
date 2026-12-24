@@ -46,7 +46,7 @@ def orders_with(**kwargs):
         stock: Stock
 
         @query(public=True)
-        def get(self):
+        def get(self) -> None:
             seen.append(self)
 
     app = App(Orders, Stock, **kwargs)
@@ -124,7 +124,7 @@ def test_boundaries_hold_for_providers_and_parameters():
         report: Report
 
         @query(public=True)
-        def get(self, stock: Inject[Stock], copy: Inject[Copy]):
+        def get(self, stock: Inject[Stock], copy: Inject[Copy]) -> None:
             seen.extend([stock, copy.stock, self.report.stock])
 
     app = App(Orders, Stock, provide=[Report, copy])

@@ -2,6 +2,41 @@
 
 All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 
+## Unreleased
+
+### Change your code
+- A route must say which class it returns. `dict`, `Any` and a missing return type now stop the app at startup. Return a dataclass, a `Model` or a `Reply`.
+- The AI ledger has a new schema. Apply `vector ai upgrade` before the new version starts. Workers of 0.2.0 keep working after it.
+
+### Automatic dependency injection
+- `@provider` classes and functions (also with `yield`) are found by type. `provide=[...]` is optional.
+- New: constructor parameters, `Named`, interfaces with `gives=`, `list[T]`, `replace=[...]` in tests, and `@provider(flavor="dev")`. See [Dependency injection](docs/dev/dependency-injection.md).
+
+### AI
+- New: `@rag` and `@cag` routes that return an `Answer` with its sources.
+- New: `@agent_route` runs an agent as a route. It pauses for a person's approval, and an audit log keeps each tool call.
+- New: `[connect.NAME]` calls declared MCP, A2A and UTCP tools.
+- The gateway can stream, propose tool calls and use a self-hosted server.
+- New: `vector ai usage` and the `AiUsage` unit report tokens and cost by day, user and feature. Warnings come at 80% of the budget and on a sudden rise.
+- New: `[ai] redact` hides emails and phone numbers from the model. It needs the secret `ai.redact_key`.
+- New: `History` keeps a long chat inside a token budget.
+
+### One ORM for five databases
+- New: Neo4j (`kind = "neo4j"`). A `Ref` is also a real relationship, and `db.reach` finds rows up to 5 steps away.
+- MongoDB has transactions (a replica set is needed), Ref checks and `on_delete`.
+- `Repo.linked(rows, Model.ref_field)` loads the rows that a Ref points at, without one query per row.
+- Decimals sort and compare exactly on SQLite, MongoDB and Neo4j. SQLite now refuses more than 34 significant digits.
+
+### Fixed
+- Agent memory (`vector2.ai.memory`) failed on a real PostgreSQL.
+- Soft delete (`Deleted`) removed the row for real on SQLite, MySQL and MongoDB. It now marks the row, as on PostgreSQL.
+- MongoDB skipped field rules (`Range`, `MinLen`, `MaxLen`, choices).
+- MySQL could round a decimal without a message. It now refuses it.
+- Install hints named the package `vector2`. They now say `vector2api`.
+
+### Performance and build
+- The Linux x86_64 wheel of `vector2-server` is built with PGO ([P73](docs/project/records/P73.md)).
+
 ## 0.2.0 (alpha)
 
 Changes since 0.1.0. The 0.1.0 release and its tag were removed on 24 December 2026.

@@ -30,7 +30,7 @@ FLAVORS = ("dev", "uat", "release")
 # vector.toml without a class in the app. `refuse_unused` accepts them.
 KNOWN_SECTIONS = frozenset({
     "cors", "session", "compression", "uploads", "http_client", "metrics", "mail", "storage",
-    "mqtt", "flags", "otel", "ftp", "files", "geo", "brokers", "shape",
+    "mqtt", "flags", "otel", "ftp", "files", "geo", "brokers", "shape", "ai",
 })
 # Set by `vector dev` and `vector run`.
 FLAVOR_VARIABLE = "VECTOR_FLAVOR"
@@ -201,8 +201,8 @@ class DatabaseSettings:
 
     # The name of the database. For sqlite, the file path (relative to vector.toml).
     name: str
-    # "postgres" (the default), "sqlite", "mysql" or "mongodb".
-    kind: Literal["postgres", "sqlite", "mysql", "mongodb"] = "postgres"
+    # "postgres" (the default), "sqlite", "mysql", "mongodb" or "neo4j".
+    kind: Literal["postgres", "sqlite", "mysql", "mongodb", "neo4j"] = "postgres"
     user: str = ""
     password: Secret | None = None
     # A name, an address, or the folder of a Unix socket.
@@ -399,6 +399,12 @@ class Config:
         such as the flags of `[flags]`. Counts as used, so `refuse_unused` accepts it."""
         self._raw.add(section)
         return dict(self.sections.get(section, {}))
+
+    def secret(self, name: str) -> Secret | None:
+        """A vault secret by name, such as a `[connect]` token. None when the vault has no such name."""
+        if self._vault is None or name not in self._vault.names():
+            return None
+        return Secret("x" if self._sealed else self._vault.get(name))
 
     def refuse_unused(self) -> None:
         for section in self.sections:

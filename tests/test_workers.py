@@ -16,21 +16,25 @@ from vector2.runtime.supervisor import Supervisor
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="uses POSIX signals and forked worker processes")
 PROGRAM = """
 import asyncio, os, sys, time
+from dataclasses import dataclass
 from pathlib import Path
 from vector2 import App, query, unit
 
 HERE = Path(sys.argv[1])
 
+@dataclass
+class Worker:
+    pid: str
+    blocked: str
+    seat: str
+
+
 @unit
 class Info:
     @query(public=True)
-    async def worker(self) -> dict[str, str]:
+    async def worker(self) -> Worker:
         blocked = next(x for x in open("/proc/self/status") if x.startswith("SigBlk"))
-        return {
-            "pid": str(os.getpid()),
-            "blocked": str(int(blocked.split()[1], 16)),
-            "seat": os.environ.get("VECTOR2_SEAT", "none"),
-        }
+        return Worker(str(os.getpid()), str(int(blocked.split()[1], 16)), os.environ.get("VECTOR2_SEAT", "none"))
 
     @query(public=True)
     async def slow(self) -> str:
