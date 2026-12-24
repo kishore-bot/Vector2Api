@@ -18,7 +18,7 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://github.com/kishore-bot/Vector2Api"
-Documentation = "https://github.com/kishore-bot/Vector2Api/blob/dev/docs/dev/README.md"
+Documentation = "https://vector2api-docs.kishoreabhi222.workers.dev/"
 Changelog = "https://github.com/kishore-bot/Vector2Api/blob/dev/CHANGELOG.md"
 Issues = "https://github.com/kishore-bot/Vector2Api/issues"
 

@@ -219,6 +219,8 @@ async def order_is_created():
 
 Run: `vector test`. Mark tests that need the database with `pytest.mark.integration`.
 
+For new tests, a class with `@app_test(App(...))` and typed fields (`api: TestApp`, `mail: Fake[Mail]`) is shorter. See [testing](../dev/testing.md#-test-classes-with-injection).
+
 ### Feature flag
 
 ```toml

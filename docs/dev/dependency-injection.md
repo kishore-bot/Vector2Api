@@ -368,6 +368,11 @@ asyncio.run(main())
 Run a release build with `VECTOR_FLAVOR=release`. A flavor with no provider stops
 the app, and the error lists the flavors that have one.
 
+## 🧪 Fakes in test classes
+
+In a test class, `name: Fake[Type]` replaces the provider of `Type` for that test. It is the same
+`replace=` as above, with the test-class rules. See [Test classes with injection](testing.md#-test-classes-with-injection).
+
 ## 🧭 Errors you will see
 
 Each example below stops at start. The `# raises:` line is the error text that

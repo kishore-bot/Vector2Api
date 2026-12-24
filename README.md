@@ -7,6 +7,8 @@
 
 # Vector2API
 
+**[Documentation website](https://vector2api-docs.kishoreabhi222.workers.dev/)** · [Getting started](https://vector2api-docs.kishoreabhi222.workers.dev/getting-started)
+
 ![License](https://img.shields.io/badge/license-Apache%202.0-blue?logo=apache&logoColor=white)
 ![Python](https://img.shields.io/badge/python-3.15-3776AB?logo=python&logoColor=white)
 ![Rust](https://img.shields.io/badge/rust-2024%20edition-DEA584?logo=rust&logoColor=black)
@@ -104,6 +106,7 @@ class Hello:
 
 | Doc | For |
 | --- | --- |
+| 🌐 [Documentation website](https://vector2api-docs.kishoreabhi222.workers.dev/) | The same guides in the browser, with search |
 | 📘 [Developer docs](docs/dev/README.md) | Building apps: config, routes, data, storage, jobs, AI, protocols, CLI, testing |
 | 🤖 [AI tool guide](docs/ai/README.md) | AI coding tools: rules, recipes, MCP and Guard flow |
 | 🧭 [llms.txt](llms.txt) and [llms-full.txt](llms-full.txt) | Machine-readable index and full text |
