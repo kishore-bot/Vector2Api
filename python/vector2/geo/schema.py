@@ -10,7 +10,6 @@ GiST indexes with `USING GIST`).
 """
 
 from collections.abc import Iterable
-from string.templatelib import Template
 
 from vector2.data.model import constraint, quoted
 from vector2.geo.sql import _name

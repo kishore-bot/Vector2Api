@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from vector2.config.rules import RULES, check, refused, run_checks
+from vector2.config.rules import RULES, check, refused
 from vector2.config.settings import KNOWN_SECTIONS, Config
 from vector2.core.errors import StartupError
 from vector2.files.ftp import FtpSettings, check as ftp_check

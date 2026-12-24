@@ -11,8 +11,6 @@ The SQL itself runs only in tests/test_ogc_features.py, against PostGIS, and ski
 import asyncio
 import json
 
-import pytest
-
 from ogc_fake_db import FakeOgcDb
 from test_engine_headers import call
 from vector2 import App, Caller

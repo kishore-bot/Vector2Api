@@ -8,7 +8,6 @@ through `[files]` in the app's config and gives the app a `Storage` object.
 
 import asyncio
 import contextlib
-import re
 
 import pytest
 

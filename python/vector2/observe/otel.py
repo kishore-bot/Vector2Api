@@ -38,7 +38,6 @@ STATUS_ERROR = 2
 AGGREGATION_CUMULATIVE = 2
 _ERROR_OUTCOMES = frozenset({"error", "deadline"})
 _MASK64 = (1 << 64) - 1
-_MASK128 = (1 << 128) - 1
 ENCODINGS = ("json", "protobuf")
 _CONTENT_TYPES = {"json": "application/json", "protobuf": "application/x-protobuf"}
 _EXTRA = "Install the otel extra for protobuf export: pip install 'vector2api[otel]'"
