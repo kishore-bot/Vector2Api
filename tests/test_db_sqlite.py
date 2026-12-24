@@ -1,4 +1,3 @@
-from string.templatelib import Template  # noqa: F401 (t-strings in the tests below)
 """The SQLite adapter: the same `Db` and `Repo[T]` surface, tenant isolation
 enforced by the adapter, the SQL guard, and the feature report. Needs only the
 standard library."""
