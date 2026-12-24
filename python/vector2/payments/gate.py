@@ -4,11 +4,15 @@
                            asset="0x0000000000000000000000000000000000000001", pay_to="0x0000000000000000000000000000000000000002")
     payments.bind(db)                  # the Db, once at startup; the replay store and audit use it
 
+    @dataclass
+    class Answer:
+        text: str
+
     @unit(path="/answers")
     class Answers:
         @command(public=True)
         @paid(payments, "0.01")
-        async def create(self, question: str) -> dict: ...
+        async def create(self, question: str) -> Answer: ...
 
 Flow for one HTTP call (x402 v2, see x402.py):
 1. No `PAYMENT-SIGNATURE` header: 402 with the requirements in `PAYMENT-REQUIRED`. Not run.
