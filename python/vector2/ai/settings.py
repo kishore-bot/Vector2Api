@@ -20,13 +20,16 @@ class AiSettings:
     provider: Literal["openai", "anthropic", "gemini"]
     model: str
     api_key: Secret | None = None
-    # Only for an OpenAI-compatible server such as vLLM. HTTPS only.
+    # Only for an OpenAI-compatible server such as vLLM. HTTPS, or plain HTTP to a loopback address.
     base_url: str = ""
     max_input: Annotated[int, Range(1, 262144)] = 8192
     max_output: Annotated[int, Range(1, 16384)] = 512
     # Micro-units per token, as the gateway's Llm class needs them.
     input_price: Annotated[int, Range(0, 1000000)] = 0
     output_price: Annotated[int, Range(0, 1000000)] = 0
+    # Optional cache-hit and cache-write rates. Unset, they bill at input_price.
+    cached_input_price: Annotated[int, Range(0, 1000000)] | None = None
+    cache_write_price: Annotated[int, Range(0, 1000000)] | None = None
     embedding_provider: Literal["openai", "gemini"] = "openai"
     embedding_model: str = ""
     embedding_api_key: Secret | None = None
@@ -95,7 +98,8 @@ def models(found: AiSettings, flavor: str | None) -> tuple[Llm, Llm]:
     embedding = _provider(found.embedding_provider, found.embedding_api_key or found.api_key,
                           found.embedding_base_url, flavor, "embedding_provider")
     model = _llm(chat, found.model, max_input=found.max_input, max_output=found.max_output,
-                 input_price=found.input_price, output_price=found.output_price)
+                 input_price=found.input_price, output_price=found.output_price,
+                 cached_input_price=found.cached_input_price, cache_write_price=found.cache_write_price)
     embed = _llm(embedding, found.embedding_model, max_input=found.embedding_max_input, max_output=1,
                  input_price=found.embedding_price)
     _quota(found)
