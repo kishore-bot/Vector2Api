@@ -301,6 +301,55 @@ fn schema_handles_required_text_and_order() {
     assert!(schema.parse("n=1&q=12345").is_err(), "q is too long");
 }
 
+#[test]
+fn query_plus_is_a_space_and_path_plus_stays() {
+    let schema = QuerySchema::new(vec![Param::text("q", 8), Param::int("n", -5, 5)]);
+    assert_eq!(
+        schema.parse("n=1&q=a+b").unwrap(),
+        [text("a b"), Value::Int(1)],
+        "a plus in a query value is a space"
+    );
+    assert_eq!(
+        schema.parse("n=1&q=a+%2B+b").unwrap(),
+        [text("a + b"), Value::Int(1)],
+        "%2B is a real plus"
+    );
+    assert_eq!(
+        schema.parse("n=1&q=%2B").unwrap(),
+        [text("+"), Value::Int(1)]
+    );
+    assert!(
+        schema.parse("n=1&q+x=1").is_err(),
+        "a plus in a name is a space, so the name is unknown"
+    );
+    let app = App::new(vec![Route::new(Method::GET, "/items/{name}", |call, _| {
+        let same = call.path.first() == Some(&text("a+b"));
+        let status = if same {
+            http::StatusCode::OK
+        } else {
+            http::StatusCode::BAD_REQUEST
+        };
+        Reply::Now(Response::empty(status))
+    })])
+    .unwrap();
+    let path = send(&app, Method::GET, "/items/a+b", "", &[]);
+    assert_eq!(path.status, 200, "a plus in the path stays a plus");
+}
+
+#[test]
+fn text_limits_count_characters() {
+    let schema = QuerySchema::new(vec![Param::text("q", 3)]);
+    assert_eq!(
+        schema.parse("q=%C3%A9%C3%A8%C3%A0").unwrap(),
+        [text("\u{e9}\u{e8}\u{e0}")],
+        "three characters of two bytes each fit a limit of three"
+    );
+    assert!(
+        schema.parse("q=%C3%A9%C3%A8%C3%A0x").is_err(),
+        "four characters"
+    );
+}
+
 fn echo(name: &'static str) -> impl Fn(Call, Bytes) -> Reply + Send + Sync + 'static {
     move |call, _| {
         let parts: Vec<String> = call

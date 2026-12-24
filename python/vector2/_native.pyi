@@ -10,6 +10,32 @@ from typing import Any
 class Database:
     def __init__(self, settings: Any, failure: Any, makers: Any) -> None: ...
 
+class Fanout:
+    """One flow of items to `@stream` listeners. Items are encoded once in Rust."""
+
+    def __init__(
+        self,
+        replay: int = 0,
+        buffer: int = 64,
+        overflow: str = "drop_oldest",
+        max_listeners: int = 1000,
+    ) -> None: ...
+    def frame(self, item: Any) -> "Encoded":
+        """Encodes an item. Raises before anything is delivered."""
+    def deliver(self, item: "Encoded") -> None: ...
+    def emit(self, item: Any) -> None: ...
+    def attach(self, sink: Any, events: bool, first: "Encoded | None" = None) -> None: ...
+    def stop(self) -> None:
+        """Ends the listeners after what they hold. The flow stays open."""
+    def close(self) -> None: ...
+    @property
+    def listeners(self) -> int: ...
+    @property
+    def closed(self) -> bool: ...
+
+class Encoded:
+    """One item, encoded once for NDJSON and SSE (see `Fanout.frame`)."""
+
 class Json:
     """JSON that is sent as it is, when a handler returns it as its whole answer."""
 

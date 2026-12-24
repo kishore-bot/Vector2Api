@@ -169,7 +169,8 @@ def test_results_and_arguments(tls):
             "text": 'é "x" \\ \n \x01 😀',
             "empty": [{}, [], ""],
         }
-        assert (await get("/args?text=a%20b+c%C3%A9")).json == ["a b+cé", None, "abc"]
+        assert (await get("/args?text=a%20b%2Bc%C3%A9")).json == ["a b+cé", None, "abc"]
+        assert (await get("/args?text=a+b")).json[0] == "a b", "a plus in a query is a space"
         assert (await get("/args?n=-7&s=&text=")).json == ["", -7, ""]
         for bad in ("/args", "/args?text=a&s=abcd", "/args?text=a&n=1.0"):
             assert (await get(bad)).status == 400, bad

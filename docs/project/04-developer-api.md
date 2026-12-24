@@ -779,7 +779,8 @@ async def create(self, caller: Caller, new: NewOrder) -> Order: ...
 
 | Type | In JSON | Notes |
 | --- | --- | --- |
-| `int`, `float`, `bool`, `str` | the same | `1.0` is not an `int`. Text has at most 1024 bytes unless `MaxLen` says more |
+| `int`, `float`, `bool`, `str` | the same | `1.0` is not an `int`. Text has at most 4096 characters unless `MaxLen` says more (up to 262144). `MaxLen` and `MinLen` count characters; a text is also at most 1 MiB of UTF-8 |
+| `A \| B` (a union, in a body) | the same | Each JSON value is read by the one member of its kind: a number, text, `true`/`false`, a list or an object. `int \| str \| None` is fine. Two members of one kind stop the app at startup, with what to write instead: `int \| float` (write `float`), `date \| str` (write `str`). Not allowed in a path or query value |
 | `date`, `datetime` | `"2026-12-20"`, `"2026-12-20T10:00:00Z"` | A `datetime` always needs an offset, in and out |
 | `UUID`, `Decimal` | text | `Decimal` as text loses no digit. Use it for money |
 | `Enum`, `Literal` | the value | All values are text, or all are whole numbers |

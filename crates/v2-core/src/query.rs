@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use crate::Value;
 use crate::schema::{MAX_PROBLEMS, Place, Problem, Type, shorten};
 
-/// Longest query string accepted, in bytes.
+/// Longest query string accepted, in bytes, before decoding. Stated in the error.
 pub const MAX_QUERY: usize = 1024;
 
 /// One value in a path or a query string.
@@ -32,7 +32,7 @@ impl Param {
         Self::new(name, Type::Int { min, max })
     }
 
-    /// UTF-8 text of at most `max_len` bytes.
+    /// UTF-8 text of at most `max_len` characters.
     pub fn text(name: &str, max_len: usize) -> Self {
         let min_len = 0;
         Self::new(name, Type::Text { min_len, max_len })
@@ -71,14 +71,17 @@ impl QuerySchema {
             message: message.into(),
         };
         if raw.len() > MAX_QUERY {
-            return Err(vec![problem("", "is too long")]);
+            return Err(vec![problem(
+                "",
+                "is too long: a query string may have at most 1024 bytes",
+            )]);
         }
         let mut problems = Vec::new();
         let mut args: Vec<Option<Value>> = vec![None; self.params.len()];
         for pair in raw.split('&').filter(|_| !raw.is_empty()) {
             let decoded = pair
                 .split_once('=')
-                .and_then(|(name, value)| Some((percent_decode(name)?, percent_decode(value)?)));
+                .and_then(|(name, value)| Some((query_decode(name)?, query_decode(value)?)));
             let Some((name, value)) = decoded else {
                 return Err(vec![problem("", "is not written as name=value&name=value")]);
             };
@@ -118,7 +121,17 @@ impl QuerySchema {
     }
 }
 
-/// Decodes `%XX` and requires valid UTF-8. `+` stays a plus sign.
+/// Decodes a name or value of a query string. `+` is a space, as in HTML forms,
+/// and `%2B` is a plus sign. Requires valid UTF-8.
+pub(crate) fn query_decode(input: &str) -> Option<Cow<'_, str>> {
+    if !input.contains('+') {
+        return percent_decode(input);
+    }
+    percent_decode(&input.replace('+', " ")).map(|text| Cow::Owned(text.into_owned()))
+}
+
+/// Decodes `%XX` and requires valid UTF-8. `+` stays a plus sign, because a
+/// path is not a form.
 pub(crate) fn percent_decode(input: &str) -> Option<Cow<'_, str>> {
     if !input.contains('%') {
         return Some(Cow::Borrowed(input));

@@ -116,7 +116,7 @@ await db.sql(t"SELECT product, sum(quantity)::bigint AS pieces FROM {Order} "
 
 | Topic | Rule |
 | --- | --- |
-| Conditions | `== != < <= > >=`, `.in_()`, `.contains()`, `.starts_with()`, combined with `&`, `\|`, `~`. `and` and `or` are an error, because Python would drop one side |
+| Conditions | `== != < <= > >=`, `.in_()`, `.contains()`, `.starts_with()`, `.icontains()`, `.istarts_with()` (no case), combined with `&`, `\|`, `~`. `and` and `or` are an error, because Python would drop one side |
 | `None` | As in Python: `!= 5` and `~(...)` include rows without a value |
 | No limit | Up to 1,000 rows. More is an error, never a list that is cut off |
 | Broken rules | A duplicate is `E_CONFLICT`, a wrong value or reference is `E_VALIDATION`, each with the name of the field |
@@ -385,7 +385,7 @@ With provider authentication, saved replies also belong to the verified user.
 The subject is appended to the route with a colon, so an old tenant-only reply
 cannot be returned to a newly authenticated user.
 
-`@command(idempotent=True)` reads the header `Idempotency-Key`: 1 to 255 visible ASCII characters, else 400 for the field in `header`.
+`@command(idempotent=True)` reads the header `Idempotency-Key`: 1 to 255 visible ASCII characters, else 400 for the field in `header`. The key is kept with a digest of the request: the method, path and query, and the JSON body in a canonical form (spaces and member order do not matter; `1` and `1.0` differ; a body that is not JSON is compared byte for byte). The same key with another request gets 422 `E_IDEMPOTENCY_KEY`. Keys stored before this version still match their request.
 
 | Case | Answer |
 | --- | --- |

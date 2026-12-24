@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import contextvars
+import hashlib
 import json
 import logging
 from dataclasses import dataclass, field
@@ -32,6 +33,7 @@ from vector2 import (
     version,
 )
 from vector2.config.settings import Config
+from vector2.core.idempotency import client_key
 from vector2.data.db import open_db
 from vector2.data.page import plan_page
 
@@ -100,6 +102,7 @@ class Shop:
     @command(idempotent=True)
     async def pay(self, buy: Buy, caller: Caller) -> Sale:
         STATE["paid"] += 1
+        STATE["client_key"] = client_key()
         if gate := STATE.get("gate"):
             await gate.wait()
         return await self.db.add(Sale(tenant=caller.tenant, product=buy.product, quantity=buy.quantity))
@@ -389,10 +392,20 @@ async def test_commands_run_in_one_transaction(database, tls, caplog) -> None:
 
         # The same key and request: one run, the same bytes.
         once = await post(tls, port, "/shop/pay", {"product": 1, "quantity": 5}, key="order-1")
+        assert STATE["client_key"] == "order-1"
         again = await post(tls, port, "/shop/pay", {"product": 1, "quantity": 5}, key="order-1")
         assert (once.status, again.status) == (200, 200)
         assert again.body == once.body
         assert STATE["paid"] == 1
+        # Other spaces and another field order are the same request.
+        spaced = await post(tls, port, "/shop/pay", {"quantity": 5, "product": 1}, key="order-1")
+        assert (spaced.status, spaced.body) == (200, once.body)
+        # A key stored before the canonical digest still matches its request.
+        legacy = hashlib.sha256(b"POST /shop/pay?\n" + json.dumps({"product": 1, "quantity": 5}).encode()).hexdigest()
+        async with open_db(Config({"database": database}).database) as keys_db:
+            await keys_db._run("UPDATE vector2_idempotency SET digest = $1 WHERE key = 'order-1' AND tenant = 'blue'", [legacy])
+        old = await post(tls, port, "/shop/pay", {"product": 1, "quantity": 5}, key="order-1")
+        assert (old.status, old.body) == (200, once.body)
         other = await post(tls, port, "/shop/pay", {"product": 1, "quantity": 6}, key="order-1")
         assert (other.status, other.error) == (422, "E_IDEMPOTENCY_KEY")
         # The key belongs to the tenant: another one runs on its own.
@@ -404,6 +417,7 @@ async def test_commands_run_in_one_transaction(database, tls, caplog) -> None:
             assert wrong.status == 400
             assert wrong.json["error"]["fields"][0]["in"] == "header"
         plain = [await post(tls, port, "/shop/pay", {"product": 1, "quantity": 5}) for _ in range(2)]
+        assert STATE["client_key"] is None
         assert [reply.status for reply in plain] == [200, 200]
         assert STATE["paid"] == 4
         # While the first one runs, the second one with the key is refused.
@@ -467,9 +481,9 @@ async def test_a_key_is_never_run_twice_under_a_snapshot(database) -> None:
                         [key],
                         alone=True,
                     )
-                    await db._claim("blue", "Shop.pay", key, "d")
+                    await db._claim("blue", "Shop.pay", key, "d", "legacy")
             async with db.transaction(level):
-                assert str(await db._claim("blue", "Shop.pay", key, "d")) == '"done"'
+                assert str(await db._claim("blue", "Shop.pay", key, "d", "legacy")) == '"done"'
 
 
 def test_an_idempotent_command_is_not_public() -> None:

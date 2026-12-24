@@ -83,6 +83,11 @@ _LAZY = {
     "ChannelClosed": "vector2.runtime.flow",
     "Flow": "vector2.runtime.flow",
     "Seq": "vector2.runtime.flow",
+    "FlowClosed": "vector2.runtime.flow_shared",
+    "SharedFlow": "vector2.runtime.flow_shared",
+    "StateFlow": "vector2.runtime.flow_shared",
+    "Subscription": "vector2.runtime.flow_shared",
+    "TooManyListeners": "vector2.runtime.flow_shared",
     "channel": "vector2.runtime.flow",
     "seq": "vector2.runtime.flow",
     "Pool": "vector2.runtime.pools",
@@ -117,6 +122,11 @@ __all__ = [
     "DeadlineExceeded",
     "EventRelay",
     "Flow",
+    "FlowClosed",
+    "SharedFlow",
+    "StateFlow",
+    "Subscription",
+    "TooManyListeners",
     "Forbidden",
     "Handle",
     "Index",
@@ -234,6 +244,7 @@ if TYPE_CHECKING:
         VectorError,
     )
     from vector2.runtime.flow import Channel, ChannelClosed, Flow, Seq, channel, seq
+    from vector2.runtime.flow_shared import FlowClosed, SharedFlow, StateFlow, Subscription, TooManyListeners
     from vector2.data.model import Deleted, Index, Model, Ref, Unique, key, now, version
     from vector2.config.flags import flag
     from vector2.core.versions import versioned

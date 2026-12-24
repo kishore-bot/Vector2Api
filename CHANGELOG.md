@@ -5,12 +5,25 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 ## 0.3.0 (alpha)
 
 ### Change your code
+- Breaking: `MaxLen` and `MinLen` count characters, not UTF-8 bytes. A text of 3 accented letters now fits `MaxLen(3)`. A text of 1 accented letter now fails `MinLen(2)`. Error messages say "characters".
+- Breaking: a `str` with no `MaxLen` holds at most 4,096 characters, not 1,024 bytes. Every text is also at most 1 MiB of UTF-8. A `MaxLen` above 262,144 characters stops the app at startup.
+- Breaking: a query string may be at most 1,024 bytes (as before), and the error now says so. In a query, `+` means a space, as in HTML forms. Send a real plus sign as `%2B`. `vector call` already does.
+- Breaking: the OpenAPI extensions `x-vector-min-bytes` and `x-vector-max-bytes` are gone. Text uses `minLength` and `maxLength` (characters), and `x-vector-max-bytes` now gives the byte ceiling.
+- Breaking: the ORM checks text lengths with `char_length`, not `octet_length`. A table made before this version keeps its old check until it is migrated.
+- New: a body field may be a union of plain types, such as `int | str | None`. Each JSON value is read by the one member of its kind. A union that JSON cannot tell apart stops the app at startup, with a sentence that says what to write: `int | float` (write `float`), `date | str` (write `str`), `list[int] | list[str]`. A union is not allowed in a path or query value.
+- An `Idempotency-Key` digest now uses the parsed JSON: spaces and member order do not change it. `1` and `1.0` differ. Keys stored before this version still match their request.
 - A route must say which class it returns. `dict`, `Any` and a missing return type now stop the app at startup. Return a dataclass, a `Model` or a `Reply`.
 - The AI ledger has a new schema. Apply `vector ai upgrade` before the new version starts. Workers of 0.2.0 keep working after it.
 
 ### Automatic dependency injection
 - `@provider` classes and functions (also with `yield`) are found by type. `provide=[...]` is optional.
 - New: constructor parameters, `Named`, interfaces with `gives=`, `list[T]`, `replace=[...]` in tests, and `@provider(flavor="dev")`. See [Dependency injection](docs/dev/dependency-injection.md).
+
+### Flow
+- New: `StateFlow` (a value and its changes) and `SharedFlow` (one source, many listeners, bounded, with `overflow` and `max_listeners`). `flow.share(scope, ...)` and `flow.state(scope, ...)` feed them inside a scope. In one process only. See [Coroutines and Flow](docs/dev/coroutines-and-flow.md).
+- New operators on `Flow`: `combine`, `zip`, `merge`, `debounce`, `distinct`, `flat_map_latest`, `on_each`, `catch` and `retry`.
+- A `@stream` route can return a `SharedFlow` or `StateFlow`. Rust encodes each item once and sends the same bytes to every listener (NDJSON and SSE), with a bounded queue per listener. A client that leaves is removed at once. At app shutdown every listener ends after the items it holds; the flow stays usable. One `max_listeners` limit covers Python and `@stream` listeners; a listener over it gets 503 `E_OVERLOAD`. An item too big for SSE makes `emit` raise while an SSE listener is attached.
+- `map`, `filter`, `on_each` and `distinct` share one loop, so a chain of them costs much less for each item.
 
 ### AI
 - New: `@rag` and `@cag` routes that return an `Answer` with its sources.
@@ -27,7 +40,32 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 - `Repo.linked(rows, Model.ref_field)` loads the rows that a Ref points at, without one query per row.
 - Decimals sort and compare exactly on SQLite, MongoDB and Neo4j. SQLite now refuses more than 34 significant digits.
 
+### Search and writes (P84)
+- New: `Model.field.icontains(text)` and `istarts_with(text)` search without case on every database. `%`, `_` and `\` are plain text. SQLite folds ASCII letters only; each database's letter rules are in [Search without case](docs/dev/data.md#search-without-case).
+
+- New: `Limits.tcp_connections` (default 1,024) and `Limits.tcp_connections_per_address` (default 256) set the TCP limits, in `vector.toml` `[limits]` and in `vector2-server`. They were fixed in code: 256 in all and 128 per address. `max_connections` still caps TCP too. Refused connections are in the metrics and logged once a minute.
+
+- New: `db.set_many(Model, Model.field, {key: value}, keep_version=...)` sets one field of many rows, all or none, tenant-safe, at most 1,000 keys. A model with `version()` needs `keep_version=True` (an explicit choice: readers of the old version get no `Conflict`). See [Many rows in one update](docs/dev/data.md#many-rows-in-one-update).
+- Errors name the fix: `{Caller.tenant}` in `db.sql` and a raw `UPDATE ... SET` now say what to write instead.
+
+### Test classes with injection
+- `@app_test(App(...))` runs a class of tests over HTTP/3. `api: TestApp` and `mail: Fake[Mail]` are filled by type, with a new app for each test.
+- `@unit_test(Unit)` runs one unit with no server. `Fake[T]` records calls, and an answer must have the method's return type.
+- `@cases(...)` gives named cases. A mistake in a test class stops the test module at import, with the text that says what to write.
+- In `@unit_test`, a provider that the unit needs and the test does not declare is a strict fake. `Real[T]` takes the real one. An undeclared `Db` is an error.
+- A hand-written fake class can be a field (`mail: HandMail`). Shared fields come from a base class that test classes inherit. `@cases` works with pytest fixtures.
+- Return types are checked. Static methods, class methods, generators and nested classes stop the import. A property or attribute of a fake fails when the app reads it, unless the test sets it.
+- A unit test fakes a `Db` (`db: Fake[Db]`) without database settings. A unit that another unit needs is a strict fake of its contract, or `Real[Unit]` for the real one.
+- `vector test --database` runs the app on a fresh PostgreSQL cluster for the run; rows from one test stay for the next test of the run.
+
+### Windows
+- `vector dev` (with reload), `run` with one worker, `test`, `call`, `check`, `explain`, `config` and `doctor` work on Windows. Before, `vector dev` and `vector test` crashed or refused.
+- A feature that needs Linux (`profile`, `mcp`, `guard`, `pulse`, several workers, `test --database`) says so in one line. `vector doctor` lists them.
+- Ctrl+C and Ctrl+Break let running requests finish. The Windows wheel is not signed yet.
+
 ### Fixed
+- `client_key()` gave None in a command that runs in a transaction. It now gives the `Idempotency-Key` there too.
+- A stop cut off running HTTP/1.1 and HTTP/2 requests when no HTTP/3 request was open. The server, `vector2-server` too, now waits for them as for HTTP/3: at most `[limits] drain` seconds. Requests cut off after that are counted, a silent connection does not hold the stop, and a second signal still stops at once.
 - Agent memory (`vector2.ai.memory`) failed on a real PostgreSQL.
 - Soft delete (`Deleted`) removed the row for real on SQLite, MySQL and MongoDB. It now marks the row, as on PostgreSQL.
 - MongoDB skipped field rules (`Range`, `MinLen`, `MaxLen`, choices).

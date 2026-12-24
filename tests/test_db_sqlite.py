@@ -9,7 +9,7 @@ import pytest
 
 from vector2 import Model, NotFound, StartupError
 from vector2.config.settings import DatabaseSettings
-from vector2.core.errors import Conflict, DatabaseError, Forbidden, Invalid
+from vector2.core.errors import Conflict, DatabaseError, Forbidden, Invalid, VectorError
 from vector2.core.unit import Caller
 from vector2.data import batch
 from vector2.data.db import open_db
@@ -223,3 +223,26 @@ async def test_missing_file_folder_is_a_startup_error(tmp_path):
     with pytest.raises(StartupError, match="sqlite cannot open"):
         async with open_db(bad, tmp_path):
             pass
+
+
+async def test_search_without_case_folds_ascii_only(tmp_path, settings):
+    """SQLite's LIKE folds ASCII letters only. "Ä" and "ä" stay different."""
+    async with open_db(settings, tmp_path) as db:
+        await db.create_tables(PortOrder)
+        with as_tenant("acme"):
+            await db.add(PortOrder(tenant_id=None, number="Ärger"))
+            assert await db.count(where(PortOrder.number.icontains("RGER"))) == 1
+            assert await db.count(where(PortOrder.number.icontains("ärger"))) == 0
+            assert await db.count(where(PortOrder.number.istarts_with("ärg"))) == 0
+
+
+async def test_errors_say_what_to_write_instead(tmp_path, settings):
+    from vector2.core.unit import Caller as CallerClass
+
+    async with open_db(settings, tmp_path) as db:
+        await db.create_tables(PortOrder)
+        with as_tenant("acme"):
+            with pytest.raises(TypeError, match="write the tenant as a value"):
+                await db.sql(t"SELECT 1 WHERE {CallerClass.tenant} = 'x'")
+            with pytest.raises(VectorError, match="Write db.update"):
+                await db.sql(t"UPDATE port_sqlite_orders SET amount = 5 WHERE id = 1")

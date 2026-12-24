@@ -10,7 +10,9 @@ Kotlin ideas in Python. All of this works since P09, unless a line says otherwis
 | `supervisorScope` | `scope(isolate=True)` | One failure does not cancel the others |
 | `withTimeout` | `deadline="2s"` | Passed to every child and database call |
 | `Dispatchers.Default/IO` | `@on(cpu)`, `@on(blocking)` | Bounded pools. Blocking the main loop is detected and reported |
-| `Flow` | `Flow[T]` | Cold stream. Operators: `filter`, `map`, `buffer(n)`, `take`, `collect` |
+| `Flow` | `Flow[T]` | Cold stream. Operators: `filter`, `map`, `buffer(n)`, `take`, `collect`, `combine`, `zip`, `merge`, `debounce`, `distinct`, `flat_map_latest`, `on_each`, `catch`, `retry` |
+| `StateFlow` | `StateFlow(initial)` | A value and its changes. Equal values are not sent again. A slow listener skips to the newest |
+| `SharedFlow` | `SharedFlow(replay, buffer, overflow)` | One source, many listeners. Bounded per listener and in number. Overflow drops or waits |
 | `Sequence` | `seq(items)` | Lazy, for data that is already there. Same operator names as `Flow`. Built on Python generators |
 | `Channel` | `channel(n)` | Bounded. Slow reader slows the writer |
 | `GlobalScope` | Not available | Long work must be a `@job` ([P35](PHASES.md)) |
@@ -92,9 +94,13 @@ A watchdog asks the loop for an answer four times a second. When none comes with
 - `asyncio.timeout`, `TaskGroup`, `to_thread`, streams and libraries on top of them (tested with `anyio`) work inside handlers and scopes.
 - A scope does not see a task that a library starts with `asyncio.create_task`. Start work with `s.start` so that it ends with its scope.
 
+## Hot flows (P80)
+
+`StateFlow` and `SharedFlow` live in one process, each listener has its own bounded queue, and a source is owned by a scope (`flow.share(s)`, `flow.state(s, initial)`). The source is cancelled when the scope body ends. Operators on `Flow` follow the same rules as the cold ones. A `@stream` route may return a `SharedFlow` or `StateFlow`. Rust then fans the items out, encoding each item once. Full table and examples: [Coroutines and Flow](../dev/coroutines-and-flow.md).
+
 ## Tests
 
-`tests/test_scope.py`, `test_flow.py`, `test_pools.py`, `test_stream.py`, and the stream tests in `crates/v2-transport/tests/http3.rs`. Cancelling a database call is tested in P17.
+`tests/test_scope.py`, `test_flow.py`, `test_flow_shared.py`, `test_flow_ops.py`, `test_flow_docs.py`, `test_pools.py`, `test_stream.py`, and the stream tests in `crates/v2-transport/tests/http3.rs`. Cancelling a database call is tested in P17.
 
 ## Not built
 

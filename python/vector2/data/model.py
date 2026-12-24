@@ -179,7 +179,7 @@ class ColumnMeta:
     index: bool
     ref: Ref | None
     soft: bool = False
-    # The same limits as `checks`, as Python values: ("min", 0), ("max_bytes", 10),
+    # The same limits as `checks`, as Python values: ("min", 0), ("max_chars", 10),
     # ("choice", ("a", "b")). The ports that check in Python read these.
     limits: tuple[tuple[str, Any], ...] = ()
 
@@ -358,6 +358,8 @@ def _column(name: str, shape: Shape, rules: list[Any], made: Any, here: str) -> 
     _checked_name(name, here)
     if shape.kind == "secret":
         raise StartupError(f"{here}: a Secret cannot be stored yet")
+    if shape.kind == "union":
+        raise StartupError(f"{here}: a union cannot be a column. Write the one type that the column holds")
     if shape.kind == "choice":
         sql_type = "bigint" if all(type(value) is int for value in shape.build) else "text"
     else:
@@ -402,7 +404,7 @@ def _checks(column: str, shape: Shape, rules: list[Any]) -> typing.Iterator[str]
         yield f"{column} IN ({', '.join(map(_literal, shape.build))})"
     if shape.kind not in ("int", "float", "str"):
         return  # JSON is checked when it is written
-    size = f"octet_length({column})" if shape.kind == "str" else column
+    size = f"char_length({column})" if shape.kind == "str" else column
     for rule in rules:
         if isinstance(rule, Range | MinLen) and rule.min is not None:
             yield f"{size} >= {_literal(rule.min)}"
@@ -411,7 +413,7 @@ def _checks(column: str, shape: Shape, rules: list[Any]) -> typing.Iterator[str]
 
 
 def _limits(shape: Shape, rules: list[Any]) -> tuple[tuple[str, Any], ...]:
-    """What `_checks` says, as Python values. Strings count bytes, as octet_length does."""
+    """What `_checks` says, as Python values. Strings count characters, as char_length does."""
     if shape.kind == "choice":
         return (("choice", tuple(shape.build)),)
     if shape.kind not in ("int", "float", "str"):
@@ -420,9 +422,9 @@ def _limits(shape: Shape, rules: list[Any]) -> tuple[tuple[str, Any], ...]:
     found: list[tuple[str, Any]] = []
     for rule in rules:
         if isinstance(rule, Range | MinLen) and rule.min is not None:
-            found.append(("min_bytes" if text else "min", rule.min))
+            found.append(("min_chars" if text else "min", rule.min))
         if isinstance(rule, Range | MaxLen) and rule.max is not None:
-            found.append(("max_bytes" if text else "max", rule.max))
+            found.append(("max_chars" if text else "max", rule.max))
     return tuple(found)
 
 

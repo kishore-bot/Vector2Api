@@ -17,6 +17,12 @@ pub fn write_value(out: &mut Vec<u8>, value: &Value) {
 /// Writes checked data. Object fields come in the order of the type. A field
 /// that was left out gets its default, or stays out when it has none.
 pub fn write_data(out: &mut Vec<u8>, ty: &Type, data: &Data) {
+    if let Type::Union(members) = ty.unwrapped() {
+        let kind = crate::schema::data_kind(data);
+        if let Some(member) = members.iter().find(|member| member.json_kind() == kind) {
+            return write_data(out, member, data);
+        }
+    }
     match (data, ty.unwrapped()) {
         (Data::Value(value), _) => write_value(out, value),
         (Data::List(items), Type::List { item, .. }) => {

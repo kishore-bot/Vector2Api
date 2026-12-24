@@ -1,7 +1,7 @@
 # 📦 Publishing (for the owner)
 
 > [!IMPORTANT]
-> Nothing is published yet. `build-wheels` has run on GitHub. `publish` and `release-assets` have not run yet. The first upload to PyPI needs your approval.
+> 0.2.0 of both packages is on PyPI since 24 December 2026. A file there can never be replaced, so every change needs a new version. Every upload needs the approval of the owner.
 
 This page covers the one-time PyPI setup, the order of uploads, and the GitHub release files.
 

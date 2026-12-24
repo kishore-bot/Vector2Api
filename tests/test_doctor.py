@@ -36,10 +36,19 @@ def test_check_engine():
 
 def test_check_os():
     assert check_os("Linux").ok
-    check = check_os("Windows")
+    check = check_os("Darwin")
     assert not check.ok
-    assert check.detail == "Windows"
+    assert check.detail == "Darwin"
     assert "WSL" in check.fix
+
+
+def test_check_os_on_windows_says_what_needs_linux():
+    # A warning, not a failure: the commands that work there still work.
+    check = check_os("Windows")
+    assert not check.ok and not check.needed
+    assert check.detail.startswith("Windows, unsigned build. Works: new, dev, run, test")
+    assert "Needs Linux (use WSL): profile, mcp, guard" in check.detail
+    assert not any_failed([check_python((3, 15)), check])
 
 
 def test_check_buffer(tmp_path):

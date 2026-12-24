@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from conftest import SYMLINKS
 
 from vector2.cli.main import main
 
@@ -70,6 +71,7 @@ def test_cli_writes_deterministic_files_and_never_exports_tokens(exported, monke
     assert len(list(exported["bruno"].rglob("*.bru"))) >= 3
 
 
+@SYMLINKS
 def test_export_refuses_symbolic_link_destination(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     Path("app.py").write_text(APP, encoding="utf-8")

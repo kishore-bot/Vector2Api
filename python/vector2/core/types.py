@@ -19,7 +19,11 @@ from vector2.core.unit import MaxLen, MinLen, Range
 INT64 = Range(-(2**63), 2**63 - 1)
 FLOAT = Range(-math.inf, math.inf)
 # Limits that apply when a type names none.
-MAX_TEXT = 1024
+# A str without MaxLen holds at most this many characters.
+MAX_TEXT = 4096
+# The longest MaxLen a str may have, in characters: 4 bytes each is 1 MiB.
+MAX_TEXT_CHARS = 262144
+MAX_TEXT_BYTES = 1 << 20
 MAX_ITEMS = 1000
 
 # Kinds written as text in JSON, and what turns the text into an object.
@@ -31,8 +35,14 @@ _FROM_TEXT: dict[type, tuple[str, Any]] = {
 }
 _SUPPORTED = (
     "int, float, str, Secret, bool, date, datetime, UUID, Decimal, an Enum, a Literal, "
-    "a dataclass, a list of these, or one of them with `| None`"
+    "a dataclass, a list of these, one of them with `| None`, or a union of them"
 )
+# The kind of JSON value that each shape reads. A union may have one member of each kind.
+_JSON_KIND = {
+    "bool": "bool", "int": "number", "float": "number", "str": "text", "secret": "text",
+    "date": "text", "datetime": "text", "uuid": "text", "decimal": "text", "list": "list",
+    "object": "object",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +57,8 @@ class Shape:
     build: Any = None
     item: "Shape | None" = None
     fields: "tuple[FieldShape, ...]" = ()
+    # The members of a union, each for its own kind of JSON value.
+    members: "tuple[Shape, ...]" = ()
 
     @property
     def is_body(self) -> bool:
@@ -75,6 +87,7 @@ def shape_of(hint: Any, here: str, inside: tuple[type, ...] = ()) -> Shape:
     """The shape of a type hint. `inside` holds the dataclasses around it."""
     rules: list[Any] = []
     nullable = False
+    union: list[Any] = []
     while True:
         if isinstance(hint, typing.TypeAliasType):
             hint = hint.__value__
@@ -83,15 +96,58 @@ def shape_of(hint: Any, here: str, inside: tuple[type, ...] = ()) -> Shape:
             rules += found
         elif isinstance(hint, types.UnionType) or typing.get_origin(hint) is typing.Union:
             members = [m for m in typing.get_args(hint) if m is not types.NoneType]
+            nullable = nullable or len(members) != len(typing.get_args(hint))
             if len(members) != 1:
-                raise _unsupported(hint, here)
-            hint, nullable = members[0], True
+                union = members
+                break
+            hint = members[0]
         else:
             break
+    if union:
+        used = _Rules(rules, here)
+        used.refuse_unused(hint)
+        return dataclasses.replace(_union(union, here, inside), nullable=nullable)
     used = _Rules(rules, here)
     shape = _base(hint, here, used, inside)
     used.refuse_unused(hint)
     return dataclasses.replace(shape, nullable=nullable)
+
+
+def _union(hints_: list[Any], here: str, inside: tuple[type, ...]) -> Shape:
+    """A union reads each JSON kind with one member. Two members of one kind are refused,
+    because a JSON value could be either of them."""
+    members: list[tuple[str, Shape]] = []
+    for hint in hints_:
+        shape = shape_of(hint, f"{here}, in the union", inside)
+        if shape.nullable:
+            raise StartupError(f"{here}: write `| None` once, at the end of the union, and not in a member")
+        if shape.kind == "union":
+            members += [(type_name(hint), member) for member in shape.members]
+        else:
+            members.append((type_name(hint), shape))
+    taken: dict[str, str] = {}
+    for name, shape in members:
+        kind = _json_kind(shape)
+        if kind in taken:
+            raise StartupError(f"{here}: {taken[kind]} and {name} both take JSON {kind} values, so a "
+                               f"value cannot tell them apart. {_pick(kind, taken[kind], name)}")
+        taken[kind] = name
+    return Shape("union", members=tuple(shape for _, shape in members))
+
+
+def _json_kind(shape: Shape) -> str:
+    if shape.kind == "choice":
+        return "number" if all(type(value) is int for value in shape.build) else "text"
+    return _JSON_KIND[shape.kind]
+
+
+def _pick(kind: str, first: str, second: str) -> str:
+    names = {first, second}
+    if kind == "number" and "float" in names:
+        return "Write float alone: it takes whole numbers too."
+    if kind == "text" and "str" in names:
+        return "Write str alone and turn the text into the other type in your code."
+    return "Write one of them alone."
 
 
 def accepts(shape: Shape, value: Any) -> bool:
@@ -105,8 +161,10 @@ def accepts(shape: Shape, value: Any) -> bool:
             return type(value) is int and shape.min <= value <= shape.max
         case "float":
             return type(value) in (int, float) and shape.min <= value <= shape.max
+        case "union":
+            return any(accepts(member, value) for member in shape.members)
         case "str":
-            return type(value) is str and shape.min <= len(value.encode()) <= shape.max
+            return type(value) is str and shape.min <= len(value) <= shape.max and len(value.encode()) <= MAX_TEXT_BYTES
         case "choice":
             return any(type(c) is type(value) and c == value for c in shape.build.values())
         case "datetime":
@@ -154,6 +212,13 @@ class _Rules:
             )
 
 
+def _text_length(rules: _Rules, here: str) -> tuple[int, int]:
+    low, high = rules.length(MAX_TEXT)
+    if high > MAX_TEXT_CHARS:
+        raise StartupError(f"{here}: MaxLen is at most {MAX_TEXT_CHARS} characters, which is 1 MiB of UTF-8")
+    return low, high
+
+
 def _base(hint: Any, here: str, rules: _Rules, inside: tuple[type, ...]) -> Shape:
     if hint is bool:
         return Shape("bool")
@@ -162,9 +227,9 @@ def _base(hint: Any, here: str, rules: _Rules, inside: tuple[type, ...]) -> Shap
     if hint is float:
         return Shape("float", *map(float, rules.range(FLOAT)))
     if hint is str:
-        return Shape("str", *rules.length(MAX_TEXT))
+        return Shape("str", *_text_length(rules, here))
     if hint is Secret:
-        return Shape("secret", *rules.length(MAX_TEXT), build=Secret)
+        return Shape("secret", *_text_length(rules, here), build=Secret)
     if hint in _FROM_TEXT:
         kind, build = _FROM_TEXT[hint]
         return Shape(kind, build=build)

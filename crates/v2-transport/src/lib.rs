@@ -40,7 +40,7 @@ pub use group::{MAX_SEATS, Seat, open_group};
 pub use grpc::{GrpcMethodSpec, GrpcPlan};
 pub use http3::{Http3, Listen};
 pub use session::Sessions;
-pub use tcp::{TcpOptions, TcpServer};
+pub use tcp::{Listeners, TcpOptions, TcpServer};
 pub use tls::Tls;
 pub use webtransport::WebTransport;
 
@@ -55,6 +55,12 @@ pub struct Limits {
     /// More connections are refused. From half of this, clients must first
     /// prove that they own their address.
     pub max_connections: usize,
+    /// Open TCP connections (HTTP/1.1, HTTP/2, WebSocket) in all. More are
+    /// refused and counted. Each one holds a file descriptor, so the process
+    /// limit must be above this too.
+    pub tcp_connections: usize,
+    /// Open TCP connections from one address (an IPv6 /64 counts as one).
+    pub tcp_connections_per_address: usize,
     pub max_streams_per_connection: u32,
     /// Requests being worked on. More get 503 with `retry-after`.
     /// The last sixteenth is kept for essential routes.
@@ -83,6 +89,8 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             max_connections: 10_000,
+            tcp_connections: 1_024,
+            tcp_connections_per_address: 256,
             max_streams_per_connection: 100,
             max_inflight: 1_024,
             max_memory: None,

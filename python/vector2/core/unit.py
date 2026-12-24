@@ -40,15 +40,16 @@ class Range:
 
 @dataclass(frozen=True, slots=True)
 class MinLen:
-    """Shortest `str` in UTF-8 bytes, or fewest items of a list."""
+    """Shortest `str` in characters, or fewest items of a list."""
 
     min: int
 
 
 @dataclass(frozen=True, slots=True)
 class MaxLen:
-    """Longest `str` in UTF-8 bytes, or most items of a list. Without it the
-    limits are 1024 bytes and 1000 items."""
+    """Longest `str` in characters, or most items of a list. Without it a
+    `str` may have 4096 characters and a list 1000 items. A `str` is also at
+    most 1 MiB of UTF-8, and MaxLen may be at most 262144 characters."""
 
     max: int
 

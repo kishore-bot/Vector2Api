@@ -84,11 +84,25 @@ class Column:
         return In(self, list(values))
 
     def contains(self, text: str) -> "Condition":
-        """The text is somewhere in it. Large and small letters differ."""
+        """The text is somewhere in it. On PostgreSQL, MongoDB and Neo4j large
+        and small letters differ. SQLite's LIKE folds ASCII letters, so there it
+        ignores them too. See `icontains` for the same on every database."""
         return Like(self, text, "%", "%")
 
     def starts_with(self, text: str) -> "Condition":
+        """The text is at the start. Letters are compared as `contains` does."""
         return Like(self, text, "", "%")
+
+    def icontains(self, text: str) -> "Condition":
+        """The text is somewhere in it, and letters are the same whatever their
+        case. `%`, `_` and `\\` in the text are plain characters. ASCII letters
+        fold on every database; other letters fold where the database folds
+        them (see docs/dev/data.md). Such a search does not use a plain index."""
+        return Like(self, text, "%", "%", fold=True)
+
+    def istarts_with(self, text: str) -> "Condition":
+        """As `starts_with`, ignoring the case of letters, as `icontains` does."""
+        return Like(self, text, "", "%", fold=True)
 
     def asc(self) -> "Sort":
         """Smallest first."""
@@ -207,11 +221,14 @@ class Like(Condition):
     text: str
     before: str
     after: str
+    # Letters compare without case (`icontains`, `istarts_with`).
+    fold: bool = False
 
     def render(self, place: Place) -> str:
         # In a pattern these three have a meaning.
         text = self.text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        return f'"{self.column.name}" LIKE {place(self.before + text + self.after)}'
+        operator = "ILIKE" if self.fold else "LIKE"
+        return f'"{self.column.name}" {operator} {place(self.before + text + self.after)}'
 
     def columns(self) -> Iterable[Column]:
         return (self.column,)

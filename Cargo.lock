@@ -2452,6 +2452,7 @@ dependencies = [
  "bytes",
  "http",
  "itoa",
+ "ring",
  "ryu",
  "serde",
  "serde_json",

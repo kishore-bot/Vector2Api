@@ -362,6 +362,33 @@ async def test_filters(target: Target) -> None:
             )
 
 
+async def test_search_ignores_case_and_keeps_wildcards_plain(target: Target) -> None:
+    """ASCII letters on every database. `%`, `_` and `\\` are plain text."""
+    async with target.open() as db:
+        await ready(target, db)
+        with tenant_of(tenant_name()):
+            buyer = await customer(db)
+            await order(db, buyer, number="50%_Off\\x", amount=10, state="open")
+            await order(db, buyer, number="plain", amount=20, state="done")
+            await order(db, buyer, number="A-100", amount=30, state="open")
+            select = Select(OneOrder)
+            number = OneOrder.number
+
+            async def numbers(condition) -> set[str]:
+                return {row.number for row in await db.all(select.where(condition))}
+
+            assert await numbers(number.icontains("OFF")) == {"50%_Off\\x"}
+            assert await numbers(number.icontains("%_off")) == {"50%_Off\\x"}
+            assert await numbers(number.icontains("PLAIN")) == {"plain"}
+            assert await numbers(number.icontains("a-1")) == {"A-100"}
+            assert await numbers(number.icontains("%")) == {"50%_Off\\x"}
+            assert await numbers(number.icontains("\\")) == {"50%_Off\\x"}
+            assert await numbers(number.icontains("zzz")) == set()
+            assert await numbers(number.istarts_with("a-")) == {"A-100"}
+            assert await numbers(number.istarts_with("50%")) == {"50%_Off\\x"}
+            assert await numbers(number.istarts_with("%")) == set()
+
+
 async def test_order_limit_first_count_exists(target: Target) -> None:
     async with target.open() as db:
         await ready(target, db)
@@ -850,3 +877,44 @@ def test_mysql_refuses_decimals_it_would_round() -> None:
         codec.to_sql("numeric", decimal.Decimal("1.12345678901"), "mysql")
     with pytest.raises(Invalid):
         codec.to_sql("numeric", decimal.Decimal("1" * 29), "mysql")
+
+
+async def test_set_many_moves_rows_in_one_update(target: Target) -> None:
+    """Many rows get their own typed value in one call. All or none, tenant-safe."""
+    async with target.open() as db:
+        await ready(target, db)
+        with tenant_of(tenant_name()):
+            buyer = await customer(db)
+            first = await order(db, buyer, number="move-1", amount=1)
+            second = await order(db, buyer, number="move-2", amount=2)
+            before = {row.id: row.row_version for row in await db.all(Select(OneOrder))}
+            moved = await db.set_many(
+                OneOrder, OneOrder.amount, {first.id: 10, second.id: 20}, keep_version=True
+            )
+            assert {row.amount for row in moved} == {10, 20}
+            assert {row.id: row.row_version for row in await db.all(Select(OneOrder))} == before
+            # A row of another tenant, though its id is given, never changes.
+            other = tenant_name()
+            with tenant_of(other):
+                other_buyer = await customer(db)
+                stranger = await order(db, other_buyer, number="move-x", amount=5)
+            with pytest.raises(NotFound):
+                await db.set_many(
+                    OneOrder, OneOrder.amount, {first.id: 99, stranger.id: 99}, keep_version=True
+                )
+            assert (await db.get(OneOrder, first.id)).amount == 10
+            with tenant_of(other):
+                assert (await db.get(OneOrder, stranger.id)).amount == 5
+            with pytest.raises(TypeError, match="keep_version"):
+                await db.set_many(OneOrder, OneOrder.amount, {first.id: 1})
+            # The customer may belong to another tenant, so only `update` sets it.
+            with pytest.raises(Invalid, match="tenant reference"):
+                await db.set_many(
+                    OneOrder, OneOrder.customer_id, {first.id: other_buyer.id}, keep_version=True
+                )
+            back = await db.set_many(OneOrder, OneOrder.amount, {second.id: 2, first.id: 1}, keep_version=True)
+            assert [row.id for row in back] == [second.id, first.id]
+            with pytest.raises(Invalid, match="up to 1000"):
+                await db.set_many(
+                    OneOrder, OneOrder.amount, {i: 1 for i in range(1001)}, keep_version=True
+                )

@@ -90,7 +90,7 @@ def target(operation: Operation, values: list[str]) -> str:
         allowed = [p.name for p in (*operation.path_params, *operation.query_params)]
         takes = ", ".join(allowed) if allowed else "no values"
         raise CliError(f"{operation.name} does not know {unknown[0]}. It takes {takes}")
-    # The server reads a plus sign as a plus sign, so a space must be %20.
+    # The server reads a plus sign as a space, so quote() sends a real plus as %2B and a space as %20.
     return path + (f"?{urlencode(given, quote_via=quote)}" if given else "")
 
 

@@ -53,7 +53,14 @@ class Limits:
     `max_inflight`, `max_wait` or `max_memory`.
     """
 
+    # QUIC (HTTP/3) connections. TCP is limited by this too, and by the two below: the smallest wins.
     max_connections: int = 10_000
+    # Open TCP connections (HTTP/1.1, HTTP/2, WebSocket, SSE) in all, and from
+    # one address. A stream of server-sent events keeps its connection open, and
+    # a reverse proxy sends all its users from one address, so the defaults are
+    # high. The process may need a higher `ulimit -n`: each connection is a file.
+    tcp_connections: int = 1_024
+    tcp_connections_per_address: int = 256
     max_streams_per_connection: int = 100
     max_inflight: int = 1_024
     max_queue: int = 4_096
@@ -195,6 +202,11 @@ class App:
             # Next to the file that creates the app, wherever that is run from.
             file = sys._getframe(1).f_globals.get("__file__")
             config = Path(file).with_name(FILE) if file else {}
+        # What `vector2.testing` needs to build this app again with other `replace=` items.
+        # Kept as given, before the file routes are added below.
+        provide, middleware, replace = tuple(provide), tuple(middleware), tuple(replace)
+        self._recipe = (units, {"provide": provide, "tokens": tokens, "limits": limits, "boundaries": boundaries,
+                                "config": config, "relay": relay, "middleware": middleware, "replace": replace})
         self._config = Config(config)
         if tokens and (self._config.flavor != "dev" or self._config.auth is not None):
             raise StartupError("Remove fixed tokens. They require dev without [auth].")
@@ -374,6 +386,10 @@ class App:
             finally:
                 if runner is not None:
                     runner.stop_claiming()
+                # Flow listeners end after what they hold, so the drain does not wait for them.
+                from vector2.runtime.flow_shared import end_streams
+
+                end_streams()
                 handlers_settled = False
                 try:
                     if reading:
@@ -503,6 +519,12 @@ class App:
                             loop.add_signal_handler(sig, server.stop)
                         except NotImplementedError:  # Windows loops cannot watch signals
                             pass
+                    if osfs.WINDOWS:
+                        # Ctrl+C and Ctrl+Break drain like SIGINT and SIGTERM. Asyncio
+                        # would raise KeyboardInterrupt and cut the requests off instead.
+                        for sig in (signal.SIGINT, signal.SIGBREAK):
+                            signal.signal(sig, lambda *_: loop.call_soon_threadsafe(server.stop))
+                        asyncio.ensure_future(osfs.wake_for_signals())
                     print(f"listening on https://{_address(host, server.port)}", flush=True)
                     if server.webtransport_port is not None:
                         print(f"WebTransport on {_address(host, server.webtransport_port)}", flush=True)

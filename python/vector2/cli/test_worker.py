@@ -55,7 +55,8 @@ def follow_the_loop_setting(target) -> None:
 def main():
     descriptor, parent, target, *options = sys.argv[1:]
     _native.end_with_parent()
-    if os.getppid() != int(parent):
+    # Windows: a venv's python.exe starts the real Python, so the parent is not ours.
+    if not osfs.WINDOWS and os.getppid() != int(parent):
         return 1
     follow_the_loop_setting(target)
     import pytest

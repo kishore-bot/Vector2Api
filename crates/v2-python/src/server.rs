@@ -27,7 +27,7 @@ use v2_core::{
     valid_permission,
 };
 use v2_transport::{
-    GraphqlPlan, GrpcMethodSpec, GrpcPlan, Http3, Limits, Listen, Seat, Sessions, Stats,
+    GraphqlPlan, GrpcMethodSpec, GrpcPlan, Http3, Limits, Listen, Listeners, Seat, Sessions, Stats,
     TcpOptions, TcpServer, Tls, WebTransport, serve_both,
 };
 
@@ -195,6 +195,8 @@ impl Authenticator for FixedAuth {
 #[derive(FromPyObject)]
 struct LimitsSpec {
     max_connections: usize,
+    tcp_connections: usize,
+    tcp_connections_per_address: usize,
     max_streams_per_connection: u32,
     max_inflight: usize,
     max_queue: usize,
@@ -220,6 +222,8 @@ impl LimitsSpec {
         };
         Ok(Limits {
             max_connections: self.max_connections,
+            tcp_connections: self.tcp_connections,
+            tcp_connections_per_address: self.tcp_connections_per_address,
             max_streams_per_connection: self.max_streams_per_connection,
             max_inflight: self.max_inflight,
             max_memory: self.max_memory,
@@ -1221,8 +1225,8 @@ struct Input {
     data: Option<Data>,
     sink: Option<Py<Sink>>,
     request: Option<Box<RawRequest>>,
-    /// The idempotency key and the digest of the request.
-    key: Option<(Box<str>, Box<str>)>,
+    /// The idempotency key, the current digest and the legacy digest of the request.
+    key: Option<(Box<str>, Box<str>, Box<str>)>,
 }
 
 /// Makes the arguments of one request again, as the client sent them, for a
@@ -1257,13 +1261,13 @@ impl Again {
         server.caller(py, &self.input)
     }
 
-    /// `(key, digest)` when the client sent an `Idempotency-Key`.
+    /// `(key, digest, legacy_digest)` when the client sent an `Idempotency-Key`.
     #[getter]
-    fn key(&self) -> Option<(&str, &str)> {
+    fn key(&self) -> Option<(&str, &str, &str)> {
         self.input
             .key
             .as_ref()
-            .map(|(key, digest)| (&**key, &**digest))
+            .map(|(key, digest, legacy)| (&**key, &**digest, &**legacy))
     }
 }
 
@@ -1367,7 +1371,7 @@ fn net_thread(
         let tcp = upgrades.http_tcp || upgrades.websocket_origins.is_some();
         let extras = tcp || upgrades.webtransport_port.is_some();
         let extra = extras.then(|| (http3.tls.clone_identity(), http3.limits.clone()));
-        let (mut running, listener) = match serve_both(http3, app.clone(), tcp).await {
+        let (running, listener) = match serve_both(http3, app.clone(), tcp).await {
             Ok(both) => both,
             Err(e) => {
                 let _ = started.send(Err(e));
@@ -1438,16 +1442,16 @@ fn net_thread(
         });
         let _ = started.send(Ok((running.addr().port(), wt_port, stats, activity)));
         let mut open = true;
+        let mut listeners = Listeners::new(running, sockets);
         loop {
             tokio::select! {
-                report = running.finished() => {
+                report = listeners.finished() => {
                     return Some(report.map_or(0, |report| report.cut_off));
                 }
                 stop = stops.recv(), if open => {
                     open = stop.is_some();
-                    drop(sockets.take());
                     drop(webtransport.take());
-                    running.stop();
+                    listeners.stop();
                 }
             }
         }
