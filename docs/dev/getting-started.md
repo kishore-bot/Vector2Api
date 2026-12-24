@@ -10,8 +10,8 @@
 This page gets you from nothing to a running backend in about one minute. Then you add your first route.
 
 > [!IMPORTANT]
-> Vector2API is alpha. Run it on Linux. On Windows, use WSL (Ubuntu or Arch).
-> The wheel is for Python 3.15 on Linux (x86_64 and aarch64).
+> Vector2API is alpha. Run it on Linux. On Windows, most daily commands work; see [Windows](#windows-unsigned-build).
+> The wheel is for Python 3.15 on Linux (x86_64 and aarch64) and Windows (x86_64).
 
 ## 1. Install
 
@@ -241,6 +241,35 @@ Run `vector check` to find mistakes without starting the app. `vector docs` (als
 - [Data](data.md): models, the database, and migrations.
 - [Testing](testing.md): `vector test`, `TestApp`, and scenarios.
 - [CLI](cli.md): every command.
+
+## Windows (unsigned build)
+
+The Windows wheel is not signed yet. From version 0.3.0, install it the same way, with Python 3.15:
+
+```powershell
+uv venv --python 3.15 .venv
+uv pip install vector2api
+vector doctor
+```
+
+| Command | On Windows | Notes |
+| --- | --- | --- |
+| `vector new` | Works | Writes the app and its `.venv` |
+| `vector dev` | Works | Reloads when a file changes. Stops cleanly with Ctrl+C |
+| `vector run` | Works with one worker | Several workers need Linux (set `workers = 1`) |
+| `vector test` | Works | `--database` needs Linux |
+| `vector call` | Works | Also with `--load` |
+| `vector check`, `explain`, `config` | Works | |
+| `vector doctor` | Works | Says what needs Linux |
+| `vector db`, `vector jobs` | Needs a PostgreSQL server | Refuse with one clear line without `[database]`; not yet tested against a server on Windows |
+| `vector profile` | Needs Linux | |
+| `vector mcp`, `vector guard`, `vector pulse` | Needs Linux | |
+| `vector build --native` (`vector2-server`) | Needs Linux | |
+| AI sandbox for tool code | Needs Linux | Refuses unless `allow_weak=True` |
+
+Use WSL for anything marked "Needs Linux". On Windows the wheel is **unsigned**: Windows may warn about it, and Smart App Control or a company policy can block the engine file (`vector2._native`). `vector doctor` says whether the engine loads.
+
+Ask `vector doctor` first. It checks Python, the engine, the OS and the curl HTTP/3 support.
 
 ## Build from source
 

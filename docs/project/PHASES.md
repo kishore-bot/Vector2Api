@@ -166,3 +166,4 @@ while the P47 gate runs; builds and tests run after it, one branch at a time.
 | P79 | DONE | Automatic dependency injection | `App(Orders)` works with `@provider` alone, also with `yield`, names, interfaces, lists and flavors. [Record](records/P79.md) |
 | P80 | DONE | Coroutines and Flow: `StateFlow`, `SharedFlow`, Flow operators | A Rust fan-out for `@stream` encodes each item once. 1,000 HTTP/3 listeners got every item. A stop now waits for HTTP/1.1 and HTTP/2 requests too. [Record](records/P80.md) |
 | P81 | DONE | Test classes with injection | `@app_test` and `@unit_test` fill `api` and `Fake[T]` fields by type. A new app and new fakes for each test, also after a failure or a cancel. [Record](records/P81.md) |
+| P82 | DONE | Windows, part 1 | `vector dev`, `run`, `test`, `call`, `check` and `doctor` run on real Windows; the rest says that it needs Linux. [Record](records/P82.md) |

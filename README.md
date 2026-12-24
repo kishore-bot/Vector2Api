@@ -18,7 +18,7 @@
 **Write Python. Rust serves it.** Vector2API is a Python backend framework with an HTTP/3 engine written in Rust (PyO3 and maturin). You write typed units. The engine does the network, routing, validation, JSON and database work.
 
 > [!WARNING]
-> **Alpha.** Install it with `pip install vector2api` (Python 3.15), or build from this repository. Run on Linux; on Windows use WSL.
+> **Alpha.** Install it with `pip install vector2api` (Python 3.15), or build from this repository. Run on Linux. On Windows most daily commands work; see [Windows](#-windows-unsigned-build).
 
 ## ✨ Why Vector2API
 
@@ -101,6 +101,29 @@ class Hello:
 
 > [!TIP]
 > Start with the [getting-started guide](docs/dev/getting-started.md). It covers config, routes and tests step by step.
+
+## 🪟 Windows (unsigned build)
+
+The Windows wheel is not signed yet. Most daily commands work on Windows, and the rest need Linux (use WSL).
+
+| Command | On Windows | Notes |
+| --- | --- | --- |
+| `vector new` | Works | Writes the app and its `.venv` |
+| `vector dev` | Works | Reloads when a file changes. Stops cleanly with Ctrl+C |
+| `vector run` | Works with one worker | Several workers need Linux (set `workers = 1`) |
+| `vector test` | Works | `--database` needs Linux |
+| `vector call` | Works | Also with `--load` |
+| `vector check`, `explain`, `config` | Works | |
+| `vector doctor` | Works | Says what needs Linux |
+| `vector db`, `vector jobs` | Needs a PostgreSQL server | Refuse with one clear line without `[database]`; not yet tested against a server on Windows |
+| `vector profile` | Needs Linux | |
+| `vector mcp`, `vector guard`, `vector pulse` | Needs Linux | |
+| `vector build --native` (`vector2-server`) | Needs Linux | |
+| AI sandbox for tool code | Needs Linux | Refuses unless `allow_weak=True` |
+
+Use WSL for anything marked "Needs Linux". On Windows the wheel is **unsigned**: Windows may warn about it, and Smart App Control or a company policy can block the engine file (`vector2._native`). `vector doctor` says whether the engine loads.
+
+Run `vector doctor` to see what this computer can do.
 
 ## 📚 Documentation
 

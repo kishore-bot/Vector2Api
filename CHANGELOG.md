@@ -48,6 +48,11 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 - A unit test fakes a `Db` (`db: Fake[Db]`) without database settings. A unit that another unit needs is a strict fake of its contract, or `Real[Unit]` for the real one.
 - `vector test --database` runs the app on a fresh PostgreSQL cluster for the run; rows from one test stay for the next test of the run.
 
+### Windows
+- `vector dev` (with reload), `run` with one worker, `test`, `call`, `check`, `explain`, `config` and `doctor` work on Windows. Before, `vector dev` and `vector test` crashed or refused.
+- A feature that needs Linux (`profile`, `mcp`, `guard`, `pulse`, several workers, `test --database`) says so in one line. `vector doctor` lists them.
+- Ctrl+C and Ctrl+Break let running requests finish. The Windows wheel is not signed yet.
+
 ### Fixed
 - A stop cut off running HTTP/1.1 and HTTP/2 requests when no HTTP/3 request was open. The server, `vector2-server` too, now waits for them as for HTTP/3: at most `[limits] drain` seconds. Requests cut off after that are counted, a silent connection does not hold the stop, and a second signal still stops at once.
 - Agent memory (`vector2.ai.memory`) failed on a real PostgreSQL.

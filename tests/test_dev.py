@@ -1,6 +1,8 @@
 """`vector dev`: hot reload and the local certificate."""
 
 import asyncio
+import contextlib
+import ctypes
 import datetime
 import os
 import re
@@ -9,6 +11,7 @@ import socket
 import stat
 import subprocess
 import sys
+from ctypes import wintypes
 from pathlib import Path
 
 import pytest
@@ -17,11 +20,17 @@ from vector2 import _native
 from vector2.api.certificate import dev_certificate, trusted_for
 from vector2.cli.dev import Files
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="uses POSIX signals and POSIX file modes")
+WINDOWS = sys.platform == "win32"
 SECOND = 1_700_000_000 * 10**9
-VECTOR = str(Path(sys.executable).with_name("vector"))
+VECTOR = str(Path(sys.executable).with_name("vector.exe" if WINDOWS else "vector"))
+# Windows has no SIGTERM or SIGINT for another process. Ctrl+Break reaches the
+# group of a process created in its own group, and `vector dev` handles it.
+STOP_SIGNAL = signal.CTRL_BREAK_EVENT if WINDOWS else signal.SIGTERM
+NEW_GROUP = subprocess.CREATE_NEW_PROCESS_GROUP if WINDOWS else 0
+pytestmark = pytest.mark.subprocess_loop
 APP = """\
 import asyncio
+import contextlib
 from collections.abc import AsyncIterator
 from vector2 import App, query, unit
 
@@ -45,6 +54,56 @@ async def store() -> AsyncIterator[Store]:
 
 app = App(Shop, provide=[store])
 """
+
+
+if WINDOWS:
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    class _Entry(ctypes.Structure):
+        _fields_ = [
+            ("size", wintypes.DWORD), ("usage", wintypes.DWORD), ("pid", wintypes.DWORD),
+            ("heap", ctypes.c_size_t), ("module", wintypes.DWORD), ("threads", wintypes.DWORD),
+            ("parent", wintypes.DWORD), ("priority", wintypes.LONG), ("flags", wintypes.DWORD),
+            ("exe", wintypes.WCHAR * 260),
+        ]
+
+    def _process_table() -> dict[int, int]:
+        """Every process as {pid: parent pid}, from a Toolhelp snapshot."""
+        snapshot = kernel.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
+        table, entry = {}, _Entry(size=ctypes.sizeof(_Entry))
+        found = kernel.Process32FirstW(snapshot, ctypes.byref(entry))
+        while found:
+            table[entry.pid] = entry.parent
+            found = kernel.Process32NextW(snapshot, ctypes.byref(entry))
+        kernel.CloseHandle(snapshot)
+        return table
+
+    def _descendants(pid: int) -> list[int]:
+        """Every process under `pid`, except `pid` itself."""
+        table = _process_table()
+        below, grew = {pid}, True
+        while grew:
+            grew = False
+            for child, parent in table.items():
+                if parent in below and child not in below:
+                    below.add(child)
+                    grew = True
+        below.discard(pid)
+        return sorted(below)
+
+    def _leaves(pid: int) -> list[int]:
+        """The processes under `pid` that have no child: the app itself."""
+        below = _descendants(pid)
+        parents = {p for p in _process_table().values()}
+        return [p for p in below if p not in parents]
+
+
+def _children(pid: int) -> list[int]:
+    """The app's process: on Windows the leaf under the launcher, since a venv's
+    python.exe starts the real Python."""
+    if WINDOWS:
+        return _leaves(pid)
+    return [int(Path(f"/proc/{pid}/task/{pid}/children").read_text().split()[0])]
 
 
 class Dev:
@@ -76,8 +135,9 @@ class Dev:
         assert old in text
         self.file.write_text(text.replace(old, new))
         # Always within one second, so that Python's own cache is put to the test.
+        # Windows keeps 100 ns steps, so each edit is 1 µs later than the last.
         self.edits += 1
-        os.utime(self.file, ns=(SECOND, SECOND + self.edits))
+        os.utime(self.file, ns=(SECOND, SECOND + self.edits * 1000))
 
     async def get(self, path: str) -> tuple[int, bytes]:
         url = f"https://localhost:{self.port}{path}"
@@ -86,8 +146,7 @@ class Dev:
         return status, body
 
     async def child(self) -> int:
-        pid = self.process.pid
-        return int(Path(f"/proc/{pid}/task/{pid}/children").read_text().split()[0])
+        return _children(self.process.pid)[0]
 
 
 @pytest.fixture
@@ -106,12 +165,13 @@ def dev(tmp_path):
             env=env,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
+            creationflags=NEW_GROUP,
         )
         try:
             await body(Dev(tmp_path, process))
         finally:
             if process.returncode is None:
-                process.send_signal(signal.SIGTERM)
+                process.send_signal(STOP_SIGNAL)
                 try:
                     await asyncio.wait_for(process.wait(), 10)
                 except TimeoutError:
@@ -122,6 +182,14 @@ def dev(tmp_path):
 
 
 def gone(pid: int) -> bool:
+    if WINDOWS:
+        handle = kernel.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+        if not handle:
+            return True
+        try:
+            return kernel.WaitForSingleObject(handle, 0) == 0
+        finally:
+            kernel.CloseHandle(handle)
     try:
         return Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[0] == "Z"
     except OSError:
@@ -218,12 +286,12 @@ async def test_a_reload_lets_requests_finish_but_not_for_ever(dev):
     await dev(body)
 
 
-@pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM])
+@pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM] if not WINDOWS else [STOP_SIGNAL])
 async def test_it_stops_with_its_app(dev, sig):
     async def body(it):
         await it.until("ready")
         child = await it.child()
-        it.process.send_signal(sig)
+        it.process.send_signal(sig if not WINDOWS else STOP_SIGNAL)
         await it.until("store closed")  # the app can clean up
         await it.until("stopped")
         assert await asyncio.wait_for(it.process.wait(), 10) == 0
@@ -236,12 +304,21 @@ async def test_the_app_does_not_outlive_it(dev):
     async def body(it):
         await it.until("ready")
         child = await it.child()
-        it.process.kill()
+        if WINDOWS:
+            # Kill every process above the app, as a crash would. Windows cannot
+            # send a signal the process handles, so the app sees its link close.
+            for pid in [it.process.pid, *_descendants(it.process.pid)]:
+                if pid != child:
+                    with contextlib.suppress(OSError):
+                        os.kill(pid, signal.SIGTERM)
+        else:
+            it.process.kill()
         async with asyncio.timeout(10):
             while not gone(child):
                 await asyncio.sleep(0.01)
             await it.process.communicate()
-        assert it.process.returncode == -signal.SIGKILL
+        if not WINDOWS:
+            assert it.process.returncode == -signal.SIGKILL
 
     await dev(body)
 
@@ -252,7 +329,7 @@ async def test_made_docs_stay_up_to_date(dev, tmp_path):
         assert not (tmp_path / "docs").exists()  # nobody asked for them
         subprocess.run([VECTOR, "docs"], cwd=tmp_path, check=True, capture_output=True)
         it.edit("async def word(self)", "async def word(self, size: int = 7)")
-        await it.until("wrote  docs/api.md")
+        await it.until(f"wrote  {Path('docs/api.md')}")  # the system's separator
         await it.until("ready")
         assert "default `7`" in (tmp_path / "docs/api.md").read_text()
 
@@ -274,16 +351,18 @@ async def test_which_files_count(tmp_path):
     (tmp_path / "vector.toml").write_text("")
     (tmp_path / "gone.py").unlink()
     async with asyncio.timeout(5):
-        assert await change == ["gone.py", "units/a.py", "vector.toml"]
+        # Paths come back with the system's separator: "/" on Linux, "\\" on Windows.
+        assert [name.replace(os.sep, "/") for name in await change] == ["gone.py", "units/a.py", "vector.toml"]
         # A change during the start of a version is not lost.
         (tmp_path / "units/a.py").write_text("333")
-        assert await files.changed() == ["units/a.py"]
+        assert [name.replace(os.sep, "/") for name in await files.changed()] == ["units/a.py"]
 
 
 def test_the_certificate(tmp_path):
     cert, key = dev_certificate(tmp_path)
-    assert stat.S_IMODE(key.stat().st_mode) == 0o600
-    assert stat.S_IMODE(key.parent.stat().st_mode) == 0o700
+    if not WINDOWS:  # Windows does not keep POSIX mode bits; the ACLs are its own
+        assert stat.S_IMODE(key.stat().st_mode) == 0o600
+        assert stat.S_IMODE(key.parent.stat().st_mode) == 0o700
     assert (tmp_path / ".vector/.gitignore").read_text() == "*\n"
     first = cert.read_text(), key.read_text()
     dev_certificate(tmp_path)

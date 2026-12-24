@@ -15,6 +15,7 @@ import os
 import signal
 import socket
 import sys
+import threading
 import time
 from collections.abc import Awaitable
 from pathlib import Path
@@ -42,7 +43,7 @@ def develop(target: str, host: str | None, port: int | None) -> int:
         raise CliError(f"no such folder: {folder}")
     cert, key = dev_certificate(folder)
     os.environ[FLAVOR_VARIABLE] = "dev"
-    with contextlib.suppress(asyncio.CancelledError):
+    with contextlib.suppress(asyncio.CancelledError, KeyboardInterrupt):
         asyncio.run(_develop(folder, [target, host or "", str(cert), str(key)], port))
     print("stopped", flush=True)
     return 0
@@ -65,6 +66,10 @@ async def _develop(folder: Path, options: list[str], port: int | None) -> None:
             loop.add_signal_handler(sig, stop)
         except NotImplementedError:  # Windows loops cannot watch signals
             pass
+    if osfs.WINDOWS:
+        # Ctrl+C is a KeyboardInterrupt there. Ctrl+Break (SIGBREAK) is the
+        # other way to ask for a clean stop, as with SIGTERM on Linux.
+        signal.signal(signal.SIGBREAK, lambda *_: loop.call_soon_threadsafe(stop))
     files = Files(folder)
     old: Version | None = None
     new: Version | None = None
@@ -132,7 +137,7 @@ class Version:
             process = await asyncio.create_subprocess_exec(
                 *(sys.executable, "-m", "vector2.cli.dev", str(theirs.fileno()), str(os.getpid())),
                 *options,
-                pass_fds=[theirs.fileno()],
+                **osfs.inherit([theirs.fileno()]),
             )
         return cls(process, reader, writer)
 
@@ -149,6 +154,19 @@ class Version:
 
     async def stop(self) -> None:
         """Finish the running requests, then cut them off, then kill."""
+        if osfs.WINDOWS:
+            # Windows has no SIGTERM that a process can handle: send_signal kills
+            # at once. So ask over the link, then kill after the same grace time.
+            with contextlib.suppress(OSError):
+                self.tell("stop")
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self.process.wait(), _GRACE)
+            if self.process.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    self.process.kill()
+            await self.process.wait()
+            self._writer.close()
+            return
         for sig in (signal.SIGTERM, signal.SIGTERM, osfs.SIGKILL):
             if self.process.returncode is not None:
                 break
@@ -216,7 +234,9 @@ def _forget_bytecode(name: str) -> None:
 def _main(fd: str, parent: str, target: str, host: str, cert: str, key: str) -> int:
     """The process of one version."""
     _native.end_with_parent()
-    if os.getppid() != int(parent):
+    # Windows: a venv's python.exe starts the real Python, so the parent PID is
+    # not ours. The end of the link tells us that the parent is gone instead.
+    if not osfs.WINDOWS and os.getppid() != int(parent):
         return 1
     with socket.socket(fileno=int(fd)) as link, link.makefile("rw") as lines:
         link.set_inheritable(False)
@@ -254,6 +274,9 @@ def _main(fd: str, parent: str, target: str, host: str, cert: str, key: str) -> 
                     except NotImplementedError:  # Windows loops cannot watch signals
                         pass
                 tell(f"ready {server.port}")
+                if osfs.WINDOWS:
+                    _watch_link(lines, loop, server.stop)
+                    asyncio.ensure_future(osfs.wake_for_signals())
                 await server.finished()
 
         try:
@@ -266,6 +289,22 @@ def _main(fd: str, parent: str, target: str, host: str, cert: str, key: str) -> 
                 _print_error(error, folder)
             return 1
     return 0
+
+
+def _watch_link(lines, loop: asyncio.AbstractEventLoop, stop) -> None:
+    """Windows only: stops the server when the parent says `stop`, or when its end
+    of the link closes (the parent died). Ctrl+Break also stops it, as it does
+    for the parent. Linux uses the parent's signals and the orphan check."""
+    signal.signal(signal.SIGBREAK, lambda *_: loop.call_soon_threadsafe(stop))
+
+    def read() -> None:
+        with contextlib.suppress(OSError, ValueError):
+            while (line := lines.readline()) and line.strip() != "stop":
+                pass
+        with contextlib.suppress(RuntimeError):  # the loop may be closed already
+            loop.call_soon_threadsafe(stop)
+
+    threading.Thread(target=read, name="vector-dev-link", daemon=True).start()
 
 
 def _print_error(error: Exception, folder: str) -> None:
@@ -282,4 +321,7 @@ def _print_error(error: Exception, folder: str) -> None:
 
 
 if __name__ == "__main__":
-    sys.exit(_main(*sys.argv[1:]))
+    try:
+        sys.exit(_main(*sys.argv[1:]))
+    except KeyboardInterrupt:  # Ctrl+C reaches the version too; it stops quietly
+        sys.exit(0)
