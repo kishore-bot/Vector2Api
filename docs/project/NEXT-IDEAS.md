@@ -1,6 +1,6 @@
 # Next ideas: what developers need, and what research says
 
-Written on 24 December 2026. Nothing in part 4 is built. Votes, points and views were read on that day from the GitHub, Stack Overflow and Hacker News APIs. They count people who care, not people who agree with our answer.
+Written on 24 December 2026. Nothing in part 4 is built, and no work on it has started. Votes, points and views were read on that day from the GitHub, Stack Overflow and Hacker News APIs. They count people who care, not people who agree with our answer.
 
 "Source" means that the page or paper says it. "Our view" is our own judgement.
 
@@ -135,11 +135,12 @@ The hash of each outside tool's description is stored when a person accepts it. 
 
 ## 5. What our own comparison found
 
-The todo servers of Test 4 (Vector2API, Go, FastAPI) do the same work. The comparison showed three things that 3,400 tests did not.
+The todo servers of Test 4 (Vector2API, Go, FastAPI) do the same work. The comparison showed four things that 3,400 tests did not.
 
 1. The first answer on every new HTTPS connection waited about 42 ms (Go: 0.07 ms). The server did not set `TCP_NODELAY`. It is fixed for 0.3.1. HTTP/3 never had it.
 2. With HTTP/1.1 or HTTP/2 switched on, the server refused to run more than one worker. So Python code had one CPU core for those clients. Fixed for 0.3.1.
 3. One task with its labels, items, blockers and comment count takes about six queries with our ORM. Go and FastAPI do it in one, written by hand. Not fixed: step 1.
+4. A TLS handshake takes about 2 ms longer than in Go or Uvicorn. The reason is not known yet.
 
 Our view: tests ask "is the answer right". Nobody asked "how long does it take next to the others".
 
