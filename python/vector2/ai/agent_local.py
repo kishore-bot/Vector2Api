@@ -217,10 +217,18 @@ def _known(op) -> set[str]:
     return names | {"body"} if op.body is not None else names
 
 
-def from_app(compiled, wanted: tuple[str, ...]) -> LocalTools:
+def from_app(
+    compiled,
+    wanted: tuple[str, ...],
+    *,
+    refused_ops: frozenset[str] = frozenset(),
+    refused_units: frozenset[str] = frozenset(),
+) -> LocalTools:
     """The operations an agent declares, taken from the app's compiled operations, checked now.
 
     `wanted` holds the tool names (`orders.refund`). A name that no operation has is a startup error.
+    `refused_ops` and `refused_units` name the agent routes and the reviewer operations of agent units:
+    an agent may never call them, so that an agent can never approve its own calls.
     """
     by_name: dict[str, Any] = {}
     declared = set(wanted)
@@ -239,6 +247,10 @@ def from_app(compiled, wanted: tuple[str, ...]) -> LocalTools:
         if op is None:
             raise StartupError(
                 f"The agent declares {name}, which is no operation of this app."
+            )
+        if op.name in refused_ops or op.name.partition(".")[0] in refused_units:
+            raise StartupError(
+                f"{name} is an agent operation. An agent may not call another agent or the reviewer routes."
             )
         check_operation(op, where=name)
         selected[name] = op

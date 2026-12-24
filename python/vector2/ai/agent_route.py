@@ -14,11 +14,17 @@ writes its audit row before it runs and its outcome row after (`agent_store`). A
 gets a `waiting` answer with the run id. `continue_run` resumes it as the original user, after a
 reviewer approves that exact call (see `agent_units`). No transaction or connection is held while
 the model runs.
+
+A run that stops with a call that may have run ends `unknown`. A run whose lease expired while it was
+running ends `unknown` too, and is never planned again.
 """
 
+import asyncio
 import dataclasses
 import inspect
 import json
+import logging
+import math
 import re
 from collections.abc import Callable
 from hashlib import sha256
@@ -28,23 +34,36 @@ from uuid import uuid4
 
 from vector2.ai import run as budget
 from vector2.ai.agent_decl import Agent, _observation, model_planner
-from vector2.ai.agent_local import LocalTools, from_app
-from vector2.ai.agent_store import AgentStore, ApprovalRow, digest_of, named_fields
+from vector2.ai.agent_local import LocalTools, from_app, tool_name
+from vector2.ai.agent_store import (
+    LEASE_GRACE_SECONDS,
+    AgentStore,
+    ApprovalRow,
+    digest_of,
+    named_fields,
+)
 from vector2.ai.connect import Connections
 from vector2.ai.gateway import AI
 from vector2.ai.knowledge import _empty_body
-from vector2.core.errors import Conflict, Forbidden, StartupError
+from vector2.core.errors import Conflict, Forbidden, StartupError, VectorError
 from vector2.core.types import hints
 from vector2.core.unit import AGENT_ROUTE_MARK, Caller, Inject, MaxLen, _mark
 from vector2.data.db import Db
 from vector2.runtime.scope import seconds
 
 AGENT_ROUTE = AGENT_ROUTE_MARK
+AGENT_UNITS = "__vector_agent_units__"
+log = logging.getLogger("vector2.ai")
 _NAME = re.compile(r"[a-z][a-z0-9_.]{0,63}")
 _AGENT = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _KEEP = 16
 _MAX_TOOL_NAME = 128
+_MAX_ERROR = 512
 _LIMIT_TEXT = "The agent reached its step, tool or token limit."
+_TIME_TEXT = "The agent ran out of time."
+_UNKNOWN_TEXT = (
+    "A tool call may have run and its result is not known, so the run has stopped."
+)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -79,6 +98,10 @@ class _Pause(Exception):
     """Raised from the reviewer hook to stop `Agent.run` at an approval. The run is stored by then."""
 
 
+class _Unknown(Exception):
+    """A tool call timed out or was interrupted after it may have run. Its unknown row is written; the run stops."""
+
+
 class AgentRoute:
     """A declared agent. `bind` attaches the app's operations and connections at startup."""
 
@@ -109,25 +132,60 @@ class AgentRoute:
         self.fields, self.run_ttl, self.approval = fields, run_ttl, approval
         self.local: LocalTools | None = None
         self.remote: frozenset[str] = frozenset()
+        self._connections: Connections | None = None
 
-    def bind(self, compiled, connections: Connections, where: str) -> None:
+    def bind(
+        self,
+        compiled,
+        connections: Connections | None,
+        where: str,
+        *,
+        refused_ops: frozenset[str],
+        refused_units: frozenset[str],
+    ) -> None:
         """Startup check: each tool is a local operation of the app or a declared remote tool, and nothing else."""
-        remote = frozenset(connections.names())
+        remote = (
+            frozenset(connections.names()) if connections is not None else frozenset()
+        )
         local_names = tuple(name for name in self.tools if name not in remote)
-        connections.check_local(local_names)
+        app_names = {tool_name(op.name) for op in compiled}
+        missing = [name for name in local_names if name not in app_names]
+        if missing:
+            raise StartupError(
+                f"{where}: {missing[0]} is not an operation of this app. Remote tools need a [connect] "
+                "section or a Connections instance, which the app reads at startup."
+            )
+        if connections is not None:
+            connections.check_local(local_names)
         for name in self.approve:
             if name not in self.tools:
                 raise StartupError(
                     f"{where}: approve= names {name}, which is not in tools=."
                 )
-        self.local = from_app(compiled, local_names)
+        self.local = from_app(
+            compiled, local_names, refused_ops=refused_ops, refused_units=refused_units
+        )
         self.remote = frozenset(self.tools) - frozenset(local_names)
         self._connections = connections
+        for name in self.tools:
+            if name in self.approve:
+                continue
+            op = self.local.operation(name)
+            if name in self.remote or (op is not None and op.method != "GET"):
+                log.warning(
+                    "%s: %s is in tools= but not in approve=, so it runs without a reviewer.",
+                    where,
+                    name,
+                )
 
-    async def schemas(self, connections: Connections) -> tuple[dict, ...]:
-        remote = [
-            item for item in await connections.schemas() if item["name"] in self.remote
-        ]
+    async def schemas(self) -> tuple[dict, ...]:
+        remote = []
+        if self._connections is not None:
+            remote = [
+                item
+                for item in await self._connections.schemas()
+                if item["name"] in self.remote
+            ]
         return (*self.local.schemas(), *remote)
 
     def fingerprint(self, schemas) -> str:
@@ -157,7 +215,6 @@ class _Session:
         route: AgentRoute,
         store: AgentStore,
         ai: AI,
-        connections: Connections,
         who: Caller,
         run_id: str,
         task: str,
@@ -171,13 +228,9 @@ class _Session:
         observations: list,
         step: int,
         version: int | None,
+        deadline_at: float,
     ):
-        self.route, self.store, self.ai, self.connections = (
-            route,
-            store,
-            ai,
-            connections,
-        )
+        self.route, self.store, self.ai = route, store, ai
         self.who, self.run_id, self.task, self.owner = who, run_id, task, owner
         self.fingerprint, self.schemas = fingerprint, schemas
         self.steps, self.tool_calls, self.tokens = steps, tool_calls, tokens
@@ -187,6 +240,9 @@ class _Session:
             step,
             version,
         )
+        self.deadline_at = deadline_at
+        # True from the moment a tool call starts until its outcome row is written.
+        self.may_have_run = False
         self.waiting: Waiting | None = None
 
     @property
@@ -229,7 +285,8 @@ def agent_route(
     `tools` names local operations (`orders.list`, a unit method) and remote tools (`weather.forecast`).
     `approve` names tools that need a reviewer before each call. `instruct` is the model's task and is
     never published. `fields` names non-secret argument fields to keep in the audit log. `run_ttl` bounds
-    a paused run; `approval` bounds one approval (60 seconds to 24 hours).
+    a paused run; `approval` bounds one approval (60 seconds to 24 hours). `deadline` bounds one segment
+    of a run, including the approved call that resumes it (up to five minutes).
     """
     names = tuple(tools)
     if not names or len(names) > 32 or len(set(names)) != len(names):
@@ -303,10 +360,9 @@ def agent_route(
             body: Task,
             ai: Inject[AI],
             db: Inject[Db],
-            connections: Inject[Connections],
             who: Caller,
         ) -> AgentAnswer:
-            return await start(route, body.task, who, ai, AgentStore(db), connections)
+            return await start(route, body.task, who, ai, AgentStore(db))
 
         handler.__name__, handler.__qualname__, handler.__doc__ = (
             fn.__name__,
@@ -318,7 +374,6 @@ def agent_route(
             "body": Task,
             "ai": Inject[AI],
             "db": Inject[Db],
-            "connections": Inject[Connections],
             "who": Caller,
             "return": AgentAnswer,
         }
@@ -336,7 +391,9 @@ def agent_route(
 
 
 def _agent_name(where: str) -> str:
-    name = re.sub(r"[^a-z0-9_]", "_", where.split(".")[-1].lower())[:64] or "agent"
+    """`Desk.help` becomes `desk_help`. The unit and the method together name the agent."""
+    parts = where.split(".")[-2:]
+    name = re.sub(r"[^a-z0-9_]", "_", "_".join(parts).lower())[:64]
     if not _AGENT.fullmatch(name):
         raise StartupError(
             f"{where}: name the agent route with lowercase letters and digits."
@@ -380,23 +437,55 @@ def _ms(started: float) -> int:
     return min(int((monotonic() - started) * 1000), 86400000)
 
 
+def _lease(route: AgentRoute) -> int:
+    """A running segment keeps its lease for the whole deadline, plus a grace period."""
+    return math.ceil(route.deadline) + LEASE_GRACE_SECONDS
+
+
+def _left(session: _Session) -> float:
+    return max(session.deadline_at - monotonic(), 0.001)
+
+
+async def _shielded(coro):
+    """Run a write to the end even when the caller is cancelled while it waits."""
+    task = asyncio.ensure_future(coro)
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await task
+        raise
+
+
+async def _finish_shielded(session: _Session, state: str) -> None:
+    if session.version is None:
+        return
+    await _shielded(
+        session.store.finish(
+            session.tenant,
+            session.owner,
+            session.run_id,
+            session.version,
+            state=state,
+            answer=None,
+        )
+    )
+
+
 async def start(
     route: AgentRoute,
     task: str,
     who: Caller,
     ai: AI,
     store: AgentStore,
-    connections: Connections,
 ) -> AgentAnswer:
     """Start a run: plan, act, and stop at a finish, a refusal or an approval pause."""
     if route.local is None:
         raise StartupError("This agent route is not bound to the app.")
-    schemas = await route.schemas(connections)
+    schemas = await route.schemas()
     session = _Session(
         route=route,
         store=store,
         ai=ai,
-        connections=connections,
         who=who,
         run_id=uuid4().hex,
         task=task,
@@ -410,6 +499,7 @@ async def start(
         observations=[],
         step=0,
         version=None,
+        deadline_at=monotonic() + route.deadline,
     )
     return await _segment(session)
 
@@ -419,6 +509,9 @@ async def _segment(session: _Session) -> AgentAnswer:
     route, store = session.route, session.store
     if min(session.steps, session.tool_calls, session.tokens) < 1:
         return await _stop(session, "refused", _LIMIT_TEXT)
+    left = session.deadline_at - monotonic()
+    if left <= 0:
+        return await _stop(session, "refused", _TIME_TEXT)
     planner = model_planner(
         session.ai,
         session.ai.model,
@@ -495,7 +588,7 @@ async def _segment(session: _Session) -> AgentAnswer:
         steps=session.steps,
         tool_calls=session.tool_calls,
         tokens=session.tokens,
-        deadline=route.deadline,
+        deadline=left,
     )
     try:
         result = await agent.run(
@@ -503,6 +596,15 @@ async def _segment(session: _Session) -> AgentAnswer:
         )
     except _Pause:
         return _answer("waiting", "", session.run_id, (session.waiting,))
+    except _Unknown:
+        await _finish_shielded(session, "unknown")
+        return _answer("unknown", _UNKNOWN_TEXT, _stored_id(session))
+    except BaseException:
+        # A limit, a refusal, a deadline, a provider error or a cancel ends the run at once.
+        await _finish_shielded(
+            session, "unknown" if session.may_have_run else "refused"
+        )
+        raise
     if session.version is not None:
         await store.finish(
             session.tenant,
@@ -513,6 +615,10 @@ async def _segment(session: _Session) -> AgentAnswer:
             answer=result.answer,
         )
     return _answer("done", result.answer)
+
+
+def _stored_id(session: _Session) -> str | None:
+    return session.run_id if session.version is not None else None
 
 
 def _keep(session: _Session, observation: dict) -> None:
@@ -530,7 +636,7 @@ async def _stop(session: _Session, state: str, text: str) -> AgentAnswer:
             state=state,
             answer=None,
         )
-    return _answer(state, text, session.run_id if session.version is not None else None)
+    return _answer(state, text, _stored_id(session))
 
 
 async def _pause(
@@ -574,13 +680,20 @@ async def _pause(
     session.waiting = _waiting(row, session.run_id)
 
 
+def _message(error: VectorError) -> str:
+    text = str(error).strip()
+    return text[:_MAX_ERROR] if text else "the tool failed"
+
+
 async def _execute(
     session: _Session, name: str, arguments: dict, *, approved: ApprovalRow | None
 ):
     """One tool call: the intent row first (unless an approval already wrote it), the call, then the outcome row.
 
     If the intent row cannot be written, this raises before the tool runs. A refusal by the engine
-    is a `Forbidden` and stops the run.
+    is a `Forbidden` and stops the run. A timeout raises `_Unknown`, and an interrupt is re-raised,
+    after the unknown row is written. A tool's own error becomes an observation the planner sees,
+    so it can correct its arguments.
     """
     route, store = session.route, session.store
     digest = digest_of(arguments)
@@ -603,14 +716,22 @@ async def _execute(
             fields=fields,
         )
     started = monotonic()
+    session.may_have_run = True
     try:
-        if name in route.remote:
-            value = await session.connections.invoke_for(_no_local)(name, arguments)
-        else:
-            value = await route.local.call(
-                name, arguments, session.who, key=(f"{session.run_id}-{step}", digest)
-            )
+        async with asyncio.timeout(_left(session)):
+            if name in route.remote:
+                value = await session.route._connections.invoke_for(_no_local)(
+                    name, arguments
+                )
+            else:
+                value = await route.local.call(
+                    name,
+                    arguments,
+                    session.who,
+                    key=(f"{session.run_id}-{step}", digest),
+                )
     except Forbidden:
+        session.may_have_run = False
         await store.audit(
             session.tenant,
             actor,
@@ -625,7 +746,25 @@ async def _execute(
             duration_ms=_ms(started),
         )
         raise
-    except Exception:  # noqa: BLE001 - a failed tool is an observation the planner sees, not a crash
+    except TimeoutError:
+        # The deadline passed mid-call: the call may have run, so its outcome is unknown.
+        await _shielded(
+            store.audit(
+                session.tenant,
+                actor,
+                agent=route.name,
+                tool=name,
+                outcome="unknown",
+                run=session.run_id,
+                step=step,
+                digest=digest,
+                fields=fields,
+                approver=approver,
+                duration_ms=_ms(started),
+            )
+        )
+        raise _Unknown() from None
+    except VectorError as error:
         await store.audit(
             session.tenant,
             actor,
@@ -639,7 +778,41 @@ async def _execute(
             approver=approver,
             duration_ms=_ms(started),
         )
+        session.may_have_run = False
+        return {"error": _message(error)}
+    except Exception:  # noqa: BLE001 - any other tool failure is an observation, with no detail shown
+        await store.audit(
+            session.tenant,
+            actor,
+            agent=route.name,
+            tool=name,
+            outcome="failed",
+            run=session.run_id,
+            step=step,
+            digest=digest,
+            fields=fields,
+            approver=approver,
+            duration_ms=_ms(started),
+        )
+        session.may_have_run = False
         return {"error": "the tool failed"}
+    except BaseException:
+        await _shielded(
+            store.audit(
+                session.tenant,
+                actor,
+                agent=route.name,
+                tool=name,
+                outcome="unknown",
+                run=session.run_id,
+                step=step,
+                digest=digest,
+                fields=fields,
+                approver=approver,
+                duration_ms=_ms(started),
+            )
+        )
+        raise
     await store.audit(
         session.tenant,
         actor,
@@ -653,6 +826,7 @@ async def _execute(
         approver=approver,
         duration_ms=_ms(started),
     )
+    session.may_have_run = False
     return value
 
 
@@ -666,7 +840,6 @@ async def continue_run(
     who: Caller,
     ai: AI,
     store: AgentStore,
-    connections: Connections,
 ) -> AgentAnswer:
     """Resume a paused run as its original owner, after its approval. Refuses anything that changed."""
     if route.local is None:
@@ -676,7 +849,7 @@ async def continue_run(
         raise Conflict("There is no such run for this caller.")
     if row.state in ("done", "refused", "unknown"):
         raise Conflict("This run has already finished.")
-    schemas = await route.schemas(connections)
+    schemas = await route.schemas()
     if route.fingerprint(schemas) != row.fingerprint:
         await store.finish(
             who.tenant, who.user_id, run_id, row.version, state="refused", answer=None
@@ -685,76 +858,48 @@ async def continue_run(
     if row.state == "running":
         if not row.lease_expired:
             raise Conflict("This run is busy. Try again shortly.")
-        if row.in_flight is not None:
-            # A tool call had started and its result was never saved. Never run it again.
-            flight = json.loads(row.in_flight)
-            if not await store.outcome_written(who.tenant, run_id, flight["step"]):
-                await store.audit(
-                    who.tenant,
-                    who.user_id,
-                    agent=route.name,
-                    tool=flight["tool"],
-                    outcome="unknown",
-                    run=run_id,
-                    step=flight["step"],
-                )
-            await store.finish(
-                who.tenant,
-                who.user_id,
-                run_id,
-                row.version,
-                state="unknown",
-                answer=None,
-            )
-            return _answer(
-                "unknown",
-                "The last tool call has no saved result, so the run has stopped.",
-                run_id,
-            )
+        return await _recover(route, run_id, who, store, row.version)
     pending = json.loads(row.pending or "{}")
-    approved = None
-    if row.state == "waiting":
-        approval = await store.approval(who.tenant, run_id, pending.get("step", 0))
-        if (
-            approval is None
-            or approval.tool != pending.get("tool")
-            or approval.digest != pending.get("digest")
-        ):
-            raise Conflict("There is no approval for this run.")
-        if approval.expired and approval.decision != "rejected":
-            await store.finish(
-                who.tenant,
-                who.user_id,
-                run_id,
-                row.version,
-                state="refused",
-                answer=None,
-            )
-            raise Conflict(
-                "This approval expired. The run has stopped; start a new run."
-            )
-        if approval.decision == "pending":
-            return _answer("waiting", "", run_id, (_waiting(approval, run_id),))
-        if approval.decision == "rejected":
-            await store.finish(
-                who.tenant,
-                who.user_id,
-                run_id,
-                row.version,
-                state="refused",
-                answer=None,
-            )
-            return _answer(
-                "refused",
-                "A reviewer rejected this tool call, so the run has stopped.",
-                run_id,
-            )
-        approved = approval
+    approval = await store.approval(who.tenant, run_id, pending.get("step", 0))
+    if (
+        approval is None
+        or approval.tool != pending.get("tool")
+        or approval.digest != pending.get("digest")
+    ):
+        raise Conflict("There is no approval for this run.")
+    if approval.expired and approval.decision != "rejected":
+        await store.finish(
+            who.tenant,
+            who.user_id,
+            run_id,
+            row.version,
+            state="refused",
+            answer=None,
+        )
+        raise Conflict("This approval expired. The run has stopped; start a new run.")
+    if approval.decision == "pending":
+        return _answer("waiting", "", run_id, (_waiting(approval, run_id),))
+    if approval.decision == "rejected":
+        await store.finish(
+            who.tenant,
+            who.user_id,
+            run_id,
+            row.version,
+            state="refused",
+            answer=None,
+        )
+        return _answer(
+            "refused",
+            "A reviewer rejected this tool call, so the run has stopped.",
+            run_id,
+        )
+    arguments = json.loads(approval.arguments)
+    if digest_of(arguments) != approval.digest:
+        raise Conflict("The stored arguments do not match their approval.")
     session = _Session(
         route=route,
         store=store,
         ai=ai,
-        connections=connections,
         who=who,
         run_id=run_id,
         task=row.task,
@@ -766,53 +911,35 @@ async def continue_run(
         tokens=row.tokens_left,
         segment=row.segment + 1,
         observations=json.loads(row.observations),
-        step=pending.get("step", 0),
-        version=row.version,
-    )
-    if approved is None:
-        claimed = await store.claim(
-            who.tenant,
-            who.user_id,
-            run_id,
-            row.version,
-            step=None,
-            tool=None,
-            digest=None,
-            in_flight=None,
-        )
-        session.version = claimed.version
-        return await _segment(session)
-    arguments = json.loads(approved.arguments)
-    if digest_of(arguments) != approved.digest:
-        raise Conflict("The stored arguments do not match their approval.")
-    in_flight = _json(
-        {"step": approved.step, "tool": approved.tool, "digest": approved.digest}
+        step=approval.step,
+        version=None,
+        deadline_at=monotonic() + route.deadline,
     )
     claimed = await store.claim(
         who.tenant,
         who.user_id,
         run_id,
         row.version,
-        step=approved.step,
-        tool=approved.tool,
-        digest=approved.digest,
-        in_flight=in_flight,
+        step=approval.step,
+        tool=approval.tool,
+        digest=approval.digest,
+        in_flight=_json(
+            {"step": approval.step, "tool": approval.tool, "digest": approval.digest}
+        ),
+        lease_seconds=_lease(route),
     )
     session.version = claimed.version
-    session.step = approved.step
     try:
-        value = await _execute(session, approved.tool, arguments, approved=approved)
-    except Forbidden:
-        await store.finish(
-            who.tenant,
-            who.user_id,
-            run_id,
-            session.version,
-            state="refused",
-            answer=None,
+        value = await _execute(session, approval.tool, arguments, approved=approval)
+    except _Unknown:
+        await _finish_shielded(session, "unknown")
+        return _answer("unknown", _UNKNOWN_TEXT, run_id)
+    except BaseException:
+        await _finish_shielded(
+            session, "unknown" if session.may_have_run else "refused"
         )
         raise
-    _keep(session, _observation(approved.tool, value))
+    _keep(session, _observation(approval.tool, value))
     session.version = await store.save_segment(
         who.tenant,
         who.user_id,
@@ -825,6 +952,43 @@ async def continue_run(
     return await _segment(session)
 
 
+async def _recover(
+    route: AgentRoute, run_id: str, who: Caller, store: AgentStore, version: int
+) -> AgentAnswer:
+    """A running run whose lease expired. A call may have run, so the run ends unknown and is never planned again."""
+    finished = await store.finish(
+        who.tenant, who.user_id, run_id, version, state="unknown", answer=None
+    )
+    if not finished:
+        raise Conflict("This run is busy. Try again shortly.")
+    for step in await store.open_steps(who.tenant, run_id):
+        await store.audit(
+            who.tenant,
+            who.user_id,
+            agent=route.name,
+            tool=step.tool,
+            outcome="unknown",
+            run=run_id,
+            step=step.step,
+            digest=step.digest,
+            fields=step.fields,
+        )
+    return _answer(
+        "unknown",
+        "The run stopped before it finished, so a tool call may have run. It was not repeated.",
+        run_id,
+    )
+
+
+def _connections_of(graph) -> Connections | None:
+    """The app's Connections instance, when one is read at startup. A provider function is not read here."""
+    try:
+        node = graph.find(Connections, "agent routes", "app")
+    except StartupError:
+        return None
+    return node.source if isinstance(node.source, Connections) else None
+
+
 def bind_agent_routes(graph, compiled) -> list[AgentRoute]:
     """Attach every agent route of the app to its operations and connections. Called once, at startup."""
     marked = [
@@ -833,12 +997,29 @@ def bind_agent_routes(graph, compiled) -> list[AgentRoute]:
         for name, value in vars(cls).items()
         if hasattr(value, AGENT_ROUTE)
     ]
+    units = [cls for cls in graph.units if hasattr(cls, AGENT_UNITS)]
     if not marked:
         return []
-    connections = graph.find(Connections, "agent routes", "app").source
+    names: dict[str, str] = {}
+    for cls, name, route in marked:
+        if route.name in names:
+            raise StartupError(
+                f"Two agent routes are named {route.name} ({names[route.name]} and {cls.__name__}.{name}). "
+                "Rename one of their units or methods."
+            )
+        names[route.name] = f"{cls.__name__}.{name}"
+    connections = _connections_of(graph)
+    refused_ops = frozenset(f"{cls.__name__}.{name}" for cls, name, _ in marked)
+    refused_units = frozenset(cls.__name__ for cls in units)
     found = []
     for cls, name, route in marked:
-        route.bind(compiled, connections, f"{cls.__name__}.{name}")
+        route.bind(
+            compiled,
+            connections,
+            f"{cls.__name__}.{name}",
+            refused_ops=refused_ops,
+            refused_units=refused_units,
+        )
         found.append(route)
     return found
 

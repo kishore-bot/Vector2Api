@@ -21,7 +21,10 @@ OUTCOMES = frozenset(
 )
 MAX_ARGUMENT_BYTES = 65536
 MAX_FIELD_BYTES = 1024
-LEASE_SECONDS = 120
+LEASE_GRACE_SECONDS = (
+    30  # added to the route's deadline, so a healthy segment never loses its lease
+)
+_SETTLED = frozenset({"executed", "failed", "refused", "rejected", "unknown"})
 
 
 def schema_sql() -> str:
@@ -162,15 +165,27 @@ class AgentStore:
             internal=True,
         )
 
-    async def outcome_written(self, tenant: str, run: str, step: int) -> bool:
-        """True when this call's executed or failed row exists, so its outcome is known."""
+    async def open_steps(self, tenant: str, run: str) -> list[AuditRow]:
+        """The proposed or approved calls of one run that have no outcome row. Each may have run."""
         rows = await self.audit_rows(tenant, run=run, limit=500)
-        return any(
-            row.step == step and row.outcome in ("executed", "failed") for row in rows
-        )
+        settled = {row.step for row in rows if row.outcome in _SETTLED}
+        opened = {}
+        for row in reversed(rows):  # oldest first
+            if (
+                row.step is not None
+                and row.step not in settled
+                and row.outcome in ("proposed", "approved")
+            ):
+                opened.setdefault(row.step, row)
+        return list(opened.values())
 
     async def audit_rows(
-        self, tenant: str, *, run: str | None = None, limit: int = 100
+        self,
+        tenant: str,
+        *,
+        agent: str | None = None,
+        run: str | None = None,
+        limit: int = 100,
     ) -> list[AuditRow]:
         if type(limit) is not int or not 1 <= limit <= 500:
             raise Invalid("Read from 1 to 500 audit rows at a time.")
@@ -178,26 +193,14 @@ class AgentStore:
             await self._scope(tenant, None)
             rows, _ = await self._db._run(
                 "SELECT at, actor, run, step, agent, tool, digest, fields, outcome, duration_ms, approver "
-                "FROM vector2_agent.audit WHERE tenant = $1 AND ($2::text IS NULL OR run = $2) "
-                "ORDER BY seq DESC LIMIT $3",
-                [tenant, run, limit],
+                "FROM vector2_agent.audit WHERE tenant = $1 AND ($2::text IS NULL OR agent = $2) "
+                "AND ($3::text IS NULL OR run = $3) ORDER BY seq DESC LIMIT $4",
+                [tenant, agent, run, limit],
             )
         return [
             AuditRow(**{k: row[k] for k in AuditRow.__dataclass_fields__})
             for row in rows
         ]
-
-    async def purge_audit(
-        self, tenant: str, before: datetime, limit: int = 1000
-    ) -> int:
-        if type(limit) is not int or not 1 <= limit <= 10000:
-            raise Invalid("Delete from 1 to 10000 audit rows at a time.")
-        async with self._db.transaction():
-            rows, _ = await self._db._run(
-                "SELECT vector2_agent.purge_audit($1, $2, $3) AS removed",
-                [tenant, before, limit],
-            )
-        return int(rows[0]["removed"])
 
     # Runs
 
@@ -220,39 +223,39 @@ class AgentStore:
         run_id: str,
         version: int,
         *,
-        step: int | None,
-        tool: str | None,
-        digest: str | None,
-        in_flight: str | None,
+        step: int,
+        tool: str,
+        digest: str,
+        in_flight: str,
+        lease_seconds: int,
     ) -> RunRow:
-        """Take the run for one segment, and use its approval, in one transaction.
+        """Use one approval and take the run for one segment, in one transaction.
 
         The compare-and-set on `version` lets exactly one of two parallel continues win. The approval
-        is used in the same transaction, so it works once. A run whose lease is still live is taken by
-        nobody else. `step` is None only when recovering a run whose lease expired, with nothing in flight.
+        is used in the same transaction, so it works once. A waiting run is taken once; a run that is
+        running is never taken here, because its lease expired and it becomes `unknown` instead.
         """
         async with self._db.transaction():
             await self._scope(tenant, owner)
-            if step is not None:
-                used, _ = await self._db._run(
-                    "UPDATE vector2_agent.approvals SET used = true "
-                    "WHERE tenant = $1 AND run = $2 AND step = $3 AND tool = $4 AND digest = $5 "
-                    "AND decision = 'approved' AND NOT used AND expires_at > now() RETURNING step",
-                    [tenant, run_id, step, tool, digest],
+            used, _ = await self._db._run(
+                "UPDATE vector2_agent.approvals SET used = true "
+                "WHERE tenant = $1 AND run = $2 AND step = $3 AND tool = $4 AND digest = $5 "
+                "AND decision = 'approved' AND NOT used AND expires_at > now() RETURNING step",
+                [tenant, run_id, step, tool, digest],
+            )
+            if not used:
+                raise Conflict(
+                    "This approval is missing, used, rejected or expired. Ask for a new approval."
                 )
-                if not used:
-                    raise Conflict(
-                        "This approval is missing, used, rejected or expired. Ask for a new approval."
-                    )
             rows, _ = await self._db._run(
                 "UPDATE vector2_agent.runs SET state = 'running', version = version + 1, "
                 "lease_until = now() + make_interval(secs => $4), in_flight = $5 "
                 "WHERE tenant = $1 AND id = $2 AND version = $3 AND owner = $6 AND expires_at > now() "
-                "AND (state = 'waiting' OR (state = 'running' AND lease_until < now())) "
+                "AND state = 'waiting' "
                 "RETURNING id, owner, agent, fingerprint, state, task, observations, pending, in_flight, answer, "
                 "segment, steps_left, tool_calls_left, tokens_left, version, expires_at, lease_until, "
                 "(lease_until < now()) AS lease_expired",
-                [tenant, run_id, version, LEASE_SECONDS, in_flight, owner],
+                [tenant, run_id, version, lease_seconds, in_flight, owner],
             )
         if not rows:
             raise Conflict(
@@ -350,12 +353,13 @@ class AgentStore:
                 if not rows:
                     raise Conflict("The run changed while it ran. Read it again.")
             await self._db._run(
-                "INSERT INTO vector2_agent.approvals (tenant, run, step, tool, digest, requested_by, arguments, "
-                "expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8))",
+                "INSERT INTO vector2_agent.approvals (tenant, run, step, agent, tool, digest, requested_by, "
+                "arguments, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(secs => $9))",
                 [
                     tenant,
                     run_id,
                     approval["step"],
+                    agent,
                     approval["tool"],
                     approval["digest"],
                     owner,
@@ -373,15 +377,17 @@ class AgentStore:
         *,
         state: str,
         answer: str | None,
-    ) -> None:
+    ) -> bool:
+        """Set the final state. False when another writer changed the run first."""
         async with self._db.transaction():
             await self._scope(tenant, owner)
-            await self._db._run(
+            rows, _ = await self._db._run(
                 "UPDATE vector2_agent.runs SET state = $4, answer = $5, in_flight = NULL, pending = NULL, "
                 "lease_until = NULL, version = version + 1 WHERE tenant = $1 AND id = $2 AND version = $3 "
-                "AND owner = $6",
+                "AND owner = $6 RETURNING id",
                 [tenant, run_id, version, state, answer, owner],
             )
+        return bool(rows)
 
     async def purge_runs(
         self, tenant: str, owner: str, *, before: datetime, limit: int = 100
@@ -406,22 +412,24 @@ class AgentStore:
         self,
         tenant: str,
         approver: str,
+        agent: str,
         run_id: str,
         step: int,
         *,
         decision: str,
         allow_self: bool,
     ) -> ApprovalRow:
+        """Decide one pending approval of `agent`. An approver of another agent's run gets a Conflict."""
         if decision not in ("approved", "rejected"):
             raise Invalid("A decision is approved or rejected.")
         async with self._db.transaction():
             await self._scope(tenant, None)
             rows, _ = await self._db._run(
-                "UPDATE vector2_agent.approvals SET decision = $5, decided_by = $4, decided_at = now() "
-                "WHERE tenant = $1 AND run = $2 AND step = $3 AND decision = 'pending' AND expires_at > now() "
-                "AND ($6 OR requested_by <> $4) "
+                "UPDATE vector2_agent.approvals SET decision = $6, decided_by = $4, decided_at = now() "
+                "WHERE tenant = $1 AND agent = $5 AND run = $2 AND step = $3 AND decision = 'pending' "
+                "AND expires_at > now() AND ($7 OR requested_by <> $4) "
                 "RETURNING run, step, tool, digest, requested_by, arguments, decision, decided_by, expires_at, used, (expires_at <= now()) AS expired",
-                [tenant, run_id, step, approver, decision, allow_self],
+                [tenant, run_id, step, approver, agent, decision, allow_self],
             )
         if not rows:
             raise Conflict(
@@ -429,14 +437,16 @@ class AgentStore:
             )
         return ApprovalRow(**rows[0])
 
-    async def waiting(self, tenant: str, *, limit: int = 50) -> list[ApprovalRow]:
+    async def waiting(
+        self, tenant: str, agent: str, *, limit: int = 50
+    ) -> list[ApprovalRow]:
         async with self._db.transaction():
             await self._scope(tenant, None)
             rows, _ = await self._db._run(
                 "SELECT run, step, tool, digest, requested_by, arguments, decision, decided_by, expires_at, used, (expires_at <= now()) AS expired "
-                "FROM vector2_agent.approvals WHERE tenant = $1 AND decision = 'pending' AND expires_at > now() "
-                "ORDER BY expires_at LIMIT $2",
-                [tenant, limit],
+                "FROM vector2_agent.approvals WHERE tenant = $1 AND agent = $2 AND decision = 'pending' "
+                "AND expires_at > now() ORDER BY expires_at LIMIT $3",
+                [tenant, agent, limit],
             )
         return [ApprovalRow(**row) for row in rows]
 

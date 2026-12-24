@@ -3,30 +3,32 @@
     AgentRuns = agent_units(Desk.help, approver="desk:review", audit="desk:audit")
     app = App(Desk, AgentRuns, ...)
 
-Operations (under `/agent-runs` by default):
+Operations (under `/agent-runs` by default, or the `path=` you give):
 
-- `GET  /waiting`                 approvals waiting in the caller's tenant (`approver`). Shows the arguments.
+- `GET  /waiting`                 approvals of this agent that wait in the caller's tenant (`approver`).
+                                  Shows the arguments.
 - `POST /{run}/approve?step=n`    approve one call (`approver`). The approver may not be the run's owner,
                                   unless `self_approve=True`.
 - `POST /{run}/reject?step=n`     reject one call (`approver`).
 - `POST /{run}/continue`          resume the run as its owner (the agent route's `allow`). Refuses a run
                                   that changed, is busy, is unapproved or expired.
-- `GET  /audit?run=`              the tenant's audit rows, newest first (`audit`).
+- `GET  /audit?run=`              this agent's audit rows, newest first (`audit`).
 
-Every decision writes an audit row, and the run's owner decides nothing on their own run by default.
+Every decision writes an audit row. The run's owner decides nothing on their own run by default.
+These operations are never MCP tools, and an agent may not declare them as tools.
 """
 
 import dataclasses
 
 from vector2.ai.agent_route import (
     AGENT_ROUTE,
+    AGENT_UNITS,
     AgentAnswer,
     AgentRoute,
     Waiting,
     continue_run,
 )
 from vector2.ai.agent_store import AgentStore, AuditRow
-from vector2.ai.connect import Connections
 from vector2.ai.gateway import AI
 from vector2.core.errors import Invalid, StartupError
 from vector2.core.unit import Caller, Inject, _mark, command, query, unit
@@ -58,9 +60,14 @@ def agent_units(
     approver: str,
     audit: str,
     self_approve: bool = False,
+    name: str = "AgentRuns",
     path: str = "/agent-runs",
 ):
-    """Build the unit of typed operations for one agent route. Its permissions are the ones named here."""
+    """Build the unit of typed operations for one agent route. Its permissions are the ones named here.
+
+    `name` is the unit's name and `path` its URL prefix. Give each agent its own of both when an app has
+    more than one agent route.
+    """
     route = _route_of(function)
     if type(approver) is not str or type(audit) is not str or not approver or not audit:
         raise StartupError("Name the approver and audit permissions as text.")
@@ -68,13 +75,16 @@ def agent_units(
         raise StartupError(
             "The approver and audit permissions must differ from the route's allow=."
         )
+    if type(name) is not str or not name.isidentifier() or not name[:1].isupper():
+        raise StartupError(
+            "Name the agent units with a capitalised identifier, such as AgentRuns."
+        )
 
-    @unit(path=path)
-    class AgentRuns:
-        @query(allow=approver, path="/waiting")
+    class Units:
+        @query(allow=approver, path="/waiting", mcp=False)
         async def waiting(self, who: Caller, db: Inject[Db]) -> list[Waiting]:
-            """Approvals that wait for a reviewer in this tenant, with the arguments."""
-            rows = await AgentStore(db).waiting(who.tenant)
+            """Approvals of this agent that wait for a reviewer in this tenant, with the arguments."""
+            rows = await AgentStore(db).waiting(who.tenant, route.name)
             return [
                 Waiting(
                     row.run,
@@ -86,7 +96,7 @@ def agent_units(
                 for row in rows
             ]
 
-        @command(allow=approver, path="/{run}/approve")
+        @command(allow=approver, path="/{run}/approve", mcp=False)
         async def approve(
             self, run: str, step: int, who: Caller, db: Inject[Db]
         ) -> Decision:
@@ -95,7 +105,7 @@ def agent_units(
                 route, AgentStore(db), who, run, step, "approved", self_approve
             )
 
-        @command(allow=approver, path="/{run}/reject")
+        @command(allow=approver, path="/{run}/reject", mcp=False)
         async def reject(
             self, run: str, step: int, who: Caller, db: Inject[Db]
         ) -> Decision:
@@ -110,10 +120,9 @@ def agent_units(
             who: Caller,
             ai: Inject[AI],
             db: Inject[Db],
-            connections: Inject[Connections],
         ) -> AgentAnswer:
             """Resume a paused run as the user who started it, after its approval."""
-            return await continue_run(route, run, who, ai, AgentStore(db), connections)
+            return await continue_run(route, run, who, ai, AgentStore(db))
 
         # Not a transaction: the claim must commit before the tool runs, and a refusal must keep its state.
         continue_ = _mark(
@@ -125,14 +134,21 @@ def agent_units(
             extra={"transactional": False, "mcp": False},
         )
 
-        @query(allow=audit, path="/audit")
+        @query(allow=audit, path="/audit", mcp=False)
         async def audit_rows(
             self, who: Caller, db: Inject[Db], run: str = ""
         ) -> list[AuditRow]:
-            """The tenant's audit rows, newest first. `run` narrows them to one run."""
-            return await AgentStore(db).audit_rows(who.tenant, run=run or None)
+            """This agent's audit rows in the tenant, newest first. `run` narrows them to one run."""
+            return await AgentStore(db).audit_rows(
+                who.tenant, agent=route.name, run=run or None
+            )
 
-    return AgentRuns
+    namespace = {
+        key: value for key, value in vars(Units).items() if not key.startswith("__")
+    }
+    cls = type(name, (), namespace)
+    setattr(cls, AGENT_UNITS, path)
+    return unit(path=path)(cls)
 
 
 async def _decide(
@@ -149,7 +165,13 @@ async def _decide(
             "Give the step of the approval request, a whole number from 1 to 1000."
         )
     row = await store.decide(
-        who.tenant, who.user_id, run, step, decision=decision, allow_self=self_approve
+        who.tenant,
+        who.user_id,
+        route.name,
+        run,
+        step,
+        decision=decision,
+        allow_self=self_approve,
     )
     await store.audit(
         who.tenant,
