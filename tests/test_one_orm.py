@@ -10,9 +10,11 @@ Feature differences are read from `features.ADAPTERS[kind].features`, never
 from the kind name. The tests use only the public Db and Repo API.
 """
 
+import asyncio
 import contextlib
 import decimal
 import os
+import types
 import urllib.parse
 import uuid
 from dataclasses import dataclass, replace
@@ -41,6 +43,7 @@ from vector2.core.unit import Caller
 from vector2.data import batch
 from vector2.data import repo as repo_module
 from vector2.data.db import open_db
+from vector2.data.model import meta_of
 from vector2.data.port import features
 from vector2.data.repo import Repo
 from vector2.data.soft import restore, with_deleted
@@ -196,12 +199,60 @@ def target(request, tmp_path):
     return Target(kind, settings_from_url(kind, url), tmp_path, url)
 
 
+def _reset_mysql(target: Target) -> None:
+    """MySQL keeps its tables between runs and refuses to create one that exists, so the
+    shared tables are dropped before a run creates them."""
+    import pymysql
+
+    settings = target.settings
+    connection = pymysql.connect(
+        host=settings.host,
+        port=settings.port,
+        user=settings.user,
+        password=settings.password.reveal() if settings.password else "",
+        database=settings.name,
+        autocommit=True,
+    )
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SET FOREIGN_KEY_CHECKS = 0")
+            for model in MODELS:
+                cursor.execute(f"DROP TABLE IF EXISTS `{meta_of(model).table}`")
+            cursor.execute("SET FOREIGN_KEY_CHECKS = 1")
+    finally:
+        connection.close()
+
+
 async def ready(target: Target, db: Db) -> None:
     """Creates the tables once per database: SQL refuses tables that exist."""
     marker = (target.kind, target.name)
     if marker not in _made:
+        if target.kind == "mysql":
+            _reset_mysql(target)
         await db.create_tables(*MODELS)
         _made.add(marker)
+
+
+def fresh_model(name: str) -> type[Model]:
+    """A model with a table of its own, so its first keys are the first keys of a table."""
+    suffix = uuid.uuid4().hex[:10]
+
+    def body(namespace: dict[str, Any]) -> None:
+        namespace["__annotations__"] = {
+            "id": int,
+            "tenant_id": str,
+            "quantity": int,
+            "row_version": int,
+        }
+        namespace["id"] = key()
+        namespace["row_version"] = version()
+
+    return types.new_class(
+        f"{name}{suffix}",
+        (Model,),
+        {"table": f"one_orm_fresh_{suffix}", "tenant": True},
+        body,
+    )
 
 
 @contextlib.contextmanager
@@ -349,9 +400,9 @@ async def test_field_rules_on_add_update_and_change(target: Target) -> None:
     async with target.open() as db:
         await ready(target, db)
         with tenant_of(tenant_name()):
-            row = await db.add(OneRule(tenant_id=None, qty=5, code="ab"))
+            row = await db.add(OneRule(qty=5, code="ab"))
             with pytest.raises(Invalid):
-                await db.add(OneRule(tenant_id=None, qty=11))
+                await db.add(OneRule(qty=11))
             with pytest.raises(Invalid):
                 await db.update(row, code="abcd")
             with pytest.raises(Invalid):
@@ -362,6 +413,81 @@ async def test_field_rules_on_add_update_and_change(target: Target) -> None:
             assert changed.qty == 10
             with pytest.raises(Invalid):
                 await db.change(OneRule, row.id, OneRule.qty.increment(1))
+
+
+async def test_concurrent_adds_get_different_keys(target: Target) -> None:
+    """Twenty adds at once, on a table with no rows, get twenty different keys."""
+    async with target.open() as db:
+        model = fresh_model("Serial")
+        await db.create_tables(model)
+        with tenant_of(tenant_name()):
+            rows = await asyncio.gather(*(db.add(model(quantity=i)) for i in range(20)))
+            assert len({row.id for row in rows}) == 20
+
+
+async def test_concurrent_decrements_stop_at_the_bound(target: Target) -> None:
+    """Twenty decrements of 1 on a stock of 10 with bound 0: exactly ten succeed."""
+    async with target.open() as db:
+        model = fresh_model("Stock")
+        await db.create_tables(model)
+        with tenant_of(tenant_name()):
+            row = await db.add(model(quantity=10))
+            results = await asyncio.gather(
+                *(
+                    db.change(model, row.id, model.quantity.decrement(1))
+                    for _ in range(20)
+                ),
+                return_exceptions=True,
+            )
+            wins = [r for r in results if not isinstance(r, BaseException)]
+            losses = [r for r in results if isinstance(r, BaseException)]
+            assert len(wins) == 10, results
+            assert all(isinstance(error, Conflict) for error in losses), losses
+            assert (await db.get(model, row.id)).quantity == 0
+
+
+async def test_concurrent_updates_of_one_version_let_one_win(target: Target) -> None:
+    """Twenty updates that all read version 1: exactly one wins, the others see a Conflict."""
+    async with target.open() as db:
+        model = fresh_model("Versioned")
+        await db.create_tables(model)
+        with tenant_of(tenant_name()):
+            row = await db.add(model(quantity=0))
+            results = await asyncio.gather(
+                *(db.update(row, quantity=i + 1) for i in range(20)),
+                return_exceptions=True,
+            )
+            wins = [r for r in results if not isinstance(r, BaseException)]
+            losses = [r for r in results if isinstance(r, BaseException)]
+            assert len(wins) == 1, results
+            assert all(isinstance(error, Conflict) for error in losses), losses
+            stored = await db.get(model, row.id)
+            assert stored.quantity == wins[0].quantity
+            assert stored.row_version == 2
+
+
+async def test_a_cancelled_transaction_leaves_nothing_behind(target: Target) -> None:
+    async with target.open() as db:
+        model = fresh_model("Held")
+        await db.create_tables(model)
+        started = asyncio.Event()
+
+        async def hold() -> None:
+            async with db.transaction():
+                await db.add(model(quantity=77))
+                started.set()
+                await asyncio.sleep(3600)
+
+        with tenant_of(tenant_name()):
+            task = asyncio.create_task(hold())
+            await started.wait()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert await db.count(Select(model).where(model.quantity == 77)) == 0
+            # The pool and the connection still work after the cancel.
+            row = await db.add(model(quantity=1))
+            assert (await db.get(model, row.id)).quantity == 1
 
 
 async def test_version_conflict(target: Target) -> None:

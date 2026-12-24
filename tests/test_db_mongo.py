@@ -269,7 +269,7 @@ class FakeSession:
         self.calls = calls
         self.in_transaction = False
 
-    def start_transaction(self, read_concern=None):
+    async def start_transaction(self, read_concern=None):
         self.in_transaction = True
         self.calls.append(("start", None, None, None))
 
@@ -289,7 +289,8 @@ class FakeClient:
     def __init__(self, calls):
         self.calls, self.sessions = calls, 0
 
-    async def start_session(self):
+    def start_session(self):
+        # As in pymongo: starting a session is a plain call, not a coroutine.
         self.sessions += 1
         return FakeSession(self.calls)
 

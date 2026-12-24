@@ -158,7 +158,8 @@ def _plain(about: Any, column: Any, *, ordering: bool = True) -> None:
             f"{column!r} is stored as JSON, so it cannot be compared. Use a PostgreSQL database for it"
         )
     if about.sql_type == "numeric" and ordering:
-        raise DatabaseError(_DECIMAL_ORDER)
+        # TypeError, as on SQLite: the same error for the same mistake on every backend.
+        raise TypeError(_DECIMAL_ORDER)
 
 
 def condition(node: Condition, params: _Params) -> str:
@@ -338,7 +339,9 @@ class Neo4jPort(Db):
     def _model(self, meta: Meta, props: dict[str, Any]) -> Any:
         return meta.cls(
             **{
-                name: codec.from_sql(column.sql_type, props.get(name))
+                name: codec.from_column(
+                    meta.cls, name, column.sql_type, props.get(name)
+                )
                 for name, column in meta.columns.items()
             }
         )
@@ -456,7 +459,10 @@ class Neo4jPort(Db):
 
     async def ping(self) -> None:
         try:
-            await self._driver.verify_connectivity(database=self._database)
+            # A plain query on the database: verify_connectivity's keyword form is a preview feature.
+            async with self._driver.session(database=self._database) as session:
+                result = await session.run("RETURN 1 AS ok")
+                await result.consume()
         except Exception:  # noqa: BLE001 - the driver's error classes are imported only in open_neo4j
             raise Unavailable("the database cannot be reached, try again") from None
 
@@ -916,7 +922,7 @@ class Neo4jPort(Db):
             if field.ref:
                 raise Invalid(f"{column.name}: use db.update() to change a reference")
             if field.sql_type == "numeric":
-                raise DatabaseError(_DECIMAL_ORDER)
+                raise TypeError(_DECIMAL_ORDER)
         version = meta.version_name
 
         async def work(run: _Run) -> list[dict[str, Any]] | None:

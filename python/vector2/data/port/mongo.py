@@ -326,14 +326,15 @@ class MongoPort(Db):
             "read committed": ReadConcern("majority"),
             "repeatable read": ReadConcern("snapshot"),
         }[isolation]
-        session = await self._client.start_session()
+        # The real driver starts a session without waiting; the transaction calls do wait.
+        session = self._client.start_session()
         txn = _Txn(session, read_only, isolation)
         token = _active.set((self, txn))
         try:
             if concern is None:
-                session.start_transaction()
+                await session.start_transaction()
             else:
-                session.start_transaction(read_concern=concern)
+                await session.start_transaction(read_concern=concern)
             try:
                 yield
                 if txn.failed:

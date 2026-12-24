@@ -6,9 +6,10 @@ VECTOR_TEST_NEO4J holds a URL such as bolt://user:password@host:7687/name."""
 import contextlib
 import os
 import urllib.parse
+import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Any
 
 import pytest
 from vector2.config.secret import Secret
@@ -248,7 +249,7 @@ def test_in_with_nothing_matches_nothing():
 
 def test_decimal_order_is_refused_with_a_clear_message():
     for node in (Order.price > Decimal(1), Order.price <= Decimal(1)):
-        with pytest.raises(DatabaseError, match="PostgreSQL"):
+        with pytest.raises(TypeError, match="PostgreSQL"):
             condition(node, _Params())
 
 
@@ -790,6 +791,79 @@ async def test_neo4j_roundtrip_tenant_and_versions(tmp_path):
                 await db.update(second, state="late")
         with as_tenant("globex"):
             assert await db.find(Note, note.id) is None
+
+
+class Ticket(Model, table="port_neo_tickets", tenant=True):
+    id: int = key()
+    tenant_id: str
+    order_id: Annotated[int, Ref(Order)]
+    deleted_at: Deleted = None
+
+
+async def _raw(settings: DatabaseSettings, statement: str, **params: Any) -> None:
+    """Cypher the port would refuse to write, such as a link into another tenant."""
+    from neo4j import AsyncGraphDatabase
+
+    driver = AsyncGraphDatabase.driver(
+        f"bolt://{settings.host}:{settings.port}",
+        auth=(settings.user, settings.password.reveal()),
+        encrypted=False,
+    )
+    try:
+        async with driver.session(database=settings.name) as session:
+            await session.run(statement, **params)
+    finally:
+        await driver.close()
+
+
+@pytest.mark.skipif(
+    not URL, reason="set VECTOR_TEST_NEO4J to run against a Neo4j server"
+)
+async def test_neo4j_reach_is_nearest_first_bounded_and_stays_in_the_tenant(tmp_path):
+    settings = settings_from_url(URL)
+    acme, other = f"acme{uuid.uuid4().hex[:8]}", f"other{uuid.uuid4().hex[:8]}"
+    async with open_db(settings, tmp_path) as db:
+        await db.create_tables(Customer, Order, Ticket)
+        with as_tenant(acme):
+            ann = await db.add(Customer(name=f"ann-{uuid.uuid4().hex}"))
+            o1 = await db.add(Order(customer_id=ann.id))
+            o2 = await db.add(Order(customer_id=ann.id))
+            t1 = await db.add(Ticket(order_id=o1.id))
+            t2 = await db.add(Ticket(order_id=o2.id))
+            await db.delete(t2)
+            tr = await db.add(Ticket(order_id=o1.id))
+        with as_tenant(other):
+            their = await db.add(Customer(name=f"their-{uuid.uuid4().hex}"))
+            rogue = await db.add(Order(customer_id=their.id))
+        # A rogue order of another tenant linked to Ann, and a ticket of acme behind it.
+        await _raw(
+            settings,
+            "MATCH (r:port_neo_orders {id: $rogue}), (c:port_neo_customers {id: $ann}) "
+            "CREATE (r)-[:CUSTOMER_ID {field: 'customer_id'}]->(c)",
+            rogue=rogue.id,
+            ann=ann.id,
+        )
+        await _raw(
+            settings,
+            "MATCH (t:port_neo_tickets {id: $tr})-[old:ORDER_ID]->(:port_neo_orders {id: $o1}), "
+            "(r:port_neo_orders {id: $rogue}) "
+            "DELETE old CREATE (t)-[:ORDER_ID {field: 'order_id'}]->(r)",
+            tr=tr.id,
+            o1=o1.id,
+            rogue=rogue.id,
+        )
+        with as_tenant(acme):
+            assert {row.id for row in await db.reach(ann, Order, depth=1)} == {
+                o1.id,
+                o2.id,
+            }
+            assert [row.id for row in await db.reach(ann, Ticket, depth=2)] == [t1.id]
+            assert [row.id for row in await db.reach(t1, Order, depth=1)] == [o1.id]
+            assert [row.id for row in await db.reach(t1, Order, depth=3)] == [
+                o1.id,
+                o2.id,
+            ]
+            assert len(await db.reach(t1, Order, depth=3, limit=1)) == 1
 
 
 # Field rules: checked in Python, with the message PostgreSQL gives for a CHECK.
