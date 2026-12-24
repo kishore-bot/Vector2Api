@@ -15,6 +15,10 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 
 ### Other
 
+- HTTP/2 uses 128 KiB of receive credit per stream, within the existing
+  256 KiB connection window. Large uploads completed within the existing
+  deadline in the delayed, lossy P88 test. The local benchmark drivers
+  and their results are in [P88](docs/project/records/P88.md).
 - Fixed: `icontains` and `istarts_with` on MongoDB were always refused ("the operator $options is not allowed").
 - Fixed: the first answer on every new HTTPS connection (HTTP/1.1 and HTTP/2) waited about 40 ms, because the server did not set `TCP_NODELAY`. HTTP/3 was not affected.
 - New: `[server] workers` above 1 also works with `http_tcp = true`. Before, the app refused to start, so HTTP/1.1 and HTTP/2 were limited to one CPU core for Python code. WebSocket and WebTransport still need one worker.

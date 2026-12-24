@@ -167,6 +167,11 @@ same local curl client. Its OpenSSL listener is a TLS reference. The
 [P88 record](../project/records/P88.md) documents both experiments and the
 limits of single-host measurements.
 
+The HTTP/2 server grants 128 KiB of receive credit per stream and 256 KiB
+per connection. P88 measured the per-stream increase on large uploads
+with delay and loss while keeping the request deadline and connection
+credit unchanged.
+
 ## ⚙️ Settings that matter
 
 | Setting | Effect |
