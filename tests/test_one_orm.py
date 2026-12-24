@@ -24,8 +24,11 @@ from vector2 import (
     Conflict,
     Db,
     Deleted,
+    Invalid,
+    MaxLen,
     Model,
     NotFound,
+    Range,
     Ref,
     Select,
     key,
@@ -114,7 +117,15 @@ class OneTicket(Model, table="one_orm_tickets", tenant=True):
     branch_id: Annotated[int, Ref(OneBranch)]
 
 
+class OneRule(Model, table="one_orm_rules", tenant=True):
+    id: int = key()
+    tenant_id: str
+    qty: Annotated[int, Range(0, 10)] = 0
+    code: Annotated[str, MaxLen(3)] = "abc"
+
+
 MODELS = (
+    OneRule,
     OneCustomer,
     OneOrder,
     OneNote,
@@ -331,6 +342,26 @@ async def test_change_with_bound(target: Target) -> None:
             assert down.amount == 0
             with pytest.raises(Conflict):
                 await db.change(OneOrder, row.id, OneOrder.amount.decrement(1))
+
+
+async def test_field_rules_on_add_update_and_change(target: Target) -> None:
+    """Range and MaxLen hold on every database: SQL by CHECK, MongoDB and Neo4j in Python."""
+    async with target.open() as db:
+        await ready(target, db)
+        with tenant_of(tenant_name()):
+            row = await db.add(OneRule(tenant_id=None, qty=5, code="ab"))
+            with pytest.raises(Invalid):
+                await db.add(OneRule(tenant_id=None, qty=11))
+            with pytest.raises(Invalid):
+                await db.update(row, code="abcd")
+            with pytest.raises(Invalid):
+                await db.change(OneRule, row.id, OneRule.qty.increment(6))
+            kept = await db.get(OneRule, row.id)
+            assert kept.qty == 5 and kept.code == "ab"
+            changed = await db.change(OneRule, row.id, OneRule.qty.increment(5))
+            assert changed.qty == 10
+            with pytest.raises(Invalid):
+                await db.change(OneRule, row.id, OneRule.qty.increment(1))
 
 
 async def test_version_conflict(target: Target) -> None:

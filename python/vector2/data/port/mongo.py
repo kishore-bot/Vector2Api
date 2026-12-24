@@ -35,7 +35,8 @@ from vector2.core.errors import (
 from vector2.data import tenant
 from vector2.data.db import UNLIMITED, Db
 from vector2.data.model import ColumnMeta, Meta, Model, meta_of
-from vector2.data.port import codec
+from vector2.data.port import codec, rules
+from vector2.data.port.known import every_model as _every_model
 from vector2.data.select import Both, Compare, Condition, In, Like, Not, Select
 from vector2.data.soft import hides_deleted
 from vector2.data.tx import ISOLATIONS
@@ -206,18 +207,6 @@ def validate(node: Any, fields: set[str], *, top: bool = True) -> None:
 
 def sort_for(select: Select[Any]) -> list[tuple[str, int]]:
     return [(sort.column.name, -1 if sort.down else 1) for sort in select.all_sorts()]
-
-
-def _every_model() -> list[type[Model]]:
-    """The models loaded in this process. Used to find the Refs that point at a model."""
-    found: list[type[Model]] = []
-    stack = list(Model.__subclasses__())
-    while stack:
-        model = stack.pop()
-        if "__vector_model__" in vars(model):
-            found.append(model)
-        stack.extend(model.__subclasses__())
-    return found
 
 
 def _is_write_conflict(error: BaseException) -> bool:
@@ -562,6 +551,7 @@ class MongoPort(Db):
         scope = tenant.scope(meta)
         self._writable()
         document: dict[str, Any] = {}
+        checked: dict[str, Any] = {}
         for column in meta.columns.values():
             value = getattr(row, column.name)
             if column.name == meta.tenant_name and scope is not None:
@@ -583,7 +573,9 @@ class MongoPort(Db):
                     value = 1
             if value is None and not column.nullable:
                 raise Invalid(f"{column.name}: is required")
+            checked[column.name] = value
             document[column.name] = codec.to_sql(column.sql_type, value, "mongo")
+        rules.check_values(meta, checked)
         row_tenant = document.get(meta.tenant_name) if meta.tenant_name else None
         given = {name: getattr(row, name) for name in document}
         await self._check_references(meta, given, row_tenant)
@@ -610,6 +602,7 @@ class MongoPort(Db):
                 raise TypeError(
                     f"{meta.cls.__name__}.{name} cannot be changed this way"
                 )
+        rules.check_values(meta, changes)
         key = getattr(row, meta.key.name)
         row_tenant = (
             scope
@@ -658,6 +651,11 @@ class MongoPort(Db):
             name = change.column.name
             by = change.by if change.up else -change.by
             increments[name] = by
+            for op, number in rules.change_window(
+                meta.columns[name], change.up, change.by
+            ):
+                # The value after the change must obey the field rules, in this same filter.
+                clauses.append({name: {"$gte" if op == ">=" else "$lte": number}})
             if change.bound is not None:
                 # After the change the value must stay within the bound.
                 if change.up:
@@ -672,8 +670,10 @@ class MongoPort(Db):
         )
         if result.matched_count:
             return await self.find(model, key)
-        if await self.find(model, key) is None:
+        row = await self.find(model, key)
+        if row is None:
             raise NotFound(f"there is no such {model.__name__}")
+        rules.explain_change(meta, row, changes)
         raise Conflict("not enough left for this change")
 
     async def delete(self, row: Model) -> None:

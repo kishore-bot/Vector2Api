@@ -179,6 +179,9 @@ class ColumnMeta:
     index: bool
     ref: Ref | None
     soft: bool = False
+    # The same limits as `checks`, as Python values: ("min", 0), ("max_bytes", 10),
+    # ("choice", ("a", "b")). The ports that check in Python read these.
+    limits: tuple[tuple[str, Any], ...] = ()
 
     @property
     def is_json(self) -> bool:
@@ -386,6 +389,7 @@ def _column(name: str, shape: Shape, rules: list[Any], made: Any, here: str) -> 
         nullable=shape.nullable,
         made=made,
         checks=tuple(_checks(quoted(name), shape, rules)),
+        limits=_limits(shape, rules),
         unique=max(unique, key=lambda rule: rule.across_tenants, default=None),
         index=bool(refs) or any(isinstance(rule, Index) for rule in rules),
         ref=refs[0] if refs else None,
@@ -404,6 +408,22 @@ def _checks(column: str, shape: Shape, rules: list[Any]) -> typing.Iterator[str]
             yield f"{size} >= {_literal(rule.min)}"
         if isinstance(rule, Range | MaxLen) and rule.max is not None:
             yield f"{size} <= {_literal(rule.max)}"
+
+
+def _limits(shape: Shape, rules: list[Any]) -> tuple[tuple[str, Any], ...]:
+    """What `_checks` says, as Python values. Strings count bytes, as octet_length does."""
+    if shape.kind == "choice":
+        return (("choice", tuple(shape.build)),)
+    if shape.kind not in ("int", "float", "str"):
+        return ()
+    text = shape.kind == "str"
+    found: list[tuple[str, Any]] = []
+    for rule in rules:
+        if isinstance(rule, Range | MinLen) and rule.min is not None:
+            found.append(("min_bytes" if text else "min", rule.min))
+        if isinstance(rule, Range | MaxLen) and rule.max is not None:
+            found.append(("max_bytes" if text else "max", rule.max))
+    return tuple(found)
 
 
 def _literal(value: object) -> str:

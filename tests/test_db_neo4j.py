@@ -21,12 +21,18 @@ from vector2.core.errors import (
     StartupError,
     Unavailable,
 )
-from vector2.core.unit import Caller
+from vector2.core.unit import Caller, MaxLen, Range
 from vector2.data import batch
 from vector2.data.db import Db, open_db
 from vector2.data.model import Deleted, Model, Ref, key, now, version
 from vector2.data.port import codec
-from vector2.data.port.neo4j import Neo4jPort, _Params, condition, q
+from vector2.data.port.neo4j import (
+    _COUNTER_CONSTRAINT,
+    Neo4jPort,
+    _Params,
+    condition,
+    q,
+)
 from vector2.data.select import Select
 
 URL = os.environ.get("VECTOR_TEST_NEO4J", "")
@@ -56,6 +62,13 @@ class Order(Model, table="port_neo_orders", tenant=True):
     customer_id: Annotated[int, Ref(Customer)]
     price: Decimal = Decimal(0)
     note: str | None = None
+
+
+class Limited(Model, table="port_neo_limited", tenant=True):
+    id: int = key()
+    tenant_id: str
+    qty: Annotated[int, Range(0, 10)] = 0
+    code: Annotated[str, MaxLen(3)] = "abc"
 
 
 class Stock(Model, table="port_neo_stock", tenant=True):
@@ -233,14 +246,23 @@ def test_in_with_nothing_matches_nothing():
     assert params.values == {"p0": ["a", "b"]}
 
 
-def test_decimal_comparisons_are_refused_with_a_clear_message():
-    with pytest.raises(DatabaseError, match="PostgreSQL"):
-        condition(Order.price > Decimal(1), _Params())
+def test_decimal_order_is_refused_with_a_clear_message():
+    for node in (Order.price > Decimal(1), Order.price <= Decimal(1)):
+        with pytest.raises(DatabaseError, match="PostgreSQL"):
+            condition(node, _Params())
 
 
-def test_decimal_round_trips_as_exact_text():
-    assert codec.to_sql("numeric", Decimal("1.50"), "neo4j") == "1.50"
-    assert codec.from_sql("numeric", "1.50") == Decimal("1.50")
+def test_decimal_equality_and_in_are_exact_because_the_text_is_canonical():
+    params = _Params()
+    assert condition(Order.price == Decimal("1.50"), params) == "n.`price` = $p0"
+    assert params.values["p0"] == "1.5"
+    assert condition(Order.price.in_([Decimal("2.0")]), _Params()) == "n.`price` IN $p0"
+
+
+def test_decimal_round_trips_and_equal_numbers_store_equal_text():
+    stored = codec.to_sql("numeric", Decimal("1.50"), "neo4j")
+    assert codec.from_sql("numeric", stored) == Decimal("1.50")
+    assert stored == codec.to_sql("numeric", Decimal("1.5"), "neo4j")
 
 
 def test_times_are_fixed_utc_text_that_sorts_in_time_order():
@@ -364,7 +386,12 @@ async def test_change_puts_the_bound_in_the_match_after_the_lock():
 
 
 async def test_change_without_rows_is_not_found_or_conflict():
-    port, _ = port_with(lambda c, p: [{"found": 1}] if "count(n)" in c else [])
+    def script(cypher, params):
+        if "properties(n) AS props" in cypher and "SET" not in cypher:
+            return [{"props": {"id": 1, "tenant_id": "acme", "quantity": 0}}]
+        return []
+
+    port, _ = port_with(script)
     with as_tenant("acme"), pytest.raises(Conflict, match="not enough left"):
         await port.change(Stock, 1, Stock.quantity.decrement(1))
 
@@ -463,7 +490,6 @@ async def test_delete_set_null_empties_the_child_property_then_deletes_the_node(
 
     port, driver = port_with(script)
     # Order is the child, so it must be known to this process.
-    port._metas["port_neo_orders"] = Order.__vector_model__
     with as_tenant("acme"):
         await port.delete(Customer(id=1, tenant_id="acme", name="a", row_version=1))
     texts = cypher_of(driver)
@@ -667,12 +693,6 @@ async def test_reach_is_bounded_tenant_checked_and_soft_delete_aware():
     port2, driver2 = port_with(
         lambda c, p: [{"found": 1}] if "count(s)" in c else [{"props": {"id": 2}}]
     )
-    port2._metas.update(
-        {
-            "port_neo_orders": Order.__vector_model__,
-            "port_neo_customers": Customer.__vector_model__,
-        }
-    )
     with as_tenant("acme"):
         found = await port2.reach(
             Customer(id=1, tenant_id="acme", name="a", row_version=1),
@@ -770,3 +790,67 @@ async def test_neo4j_roundtrip_tenant_and_versions(tmp_path):
                 await db.update(second, state="late")
         with as_tenant("globex"):
             assert await db.find(Note, note.id) is None
+
+
+# Field rules: checked in Python, with the message PostgreSQL gives for a CHECK.
+
+
+async def test_field_rules_refuse_add_before_anything_is_written():
+    port, driver = port_with(counters(lambda c, p: []))
+    with as_tenant("acme"):
+        with pytest.raises(Invalid, match="qty: the value is not allowed"):
+            await port.add(Limited(tenant_id=None, qty=11))
+        with pytest.raises(Invalid, match="code"):
+            await port.add(Limited(tenant_id=None, qty=1, code="abcd"))
+    assert not any(text.startswith("CREATE (n:") for text, _ in driver.statements)
+
+
+async def test_change_puts_the_rule_in_its_filter_and_explains_a_refusal():
+    def script(cypher, params):
+        if "SET n.`qty` = n.`qty` +" in cypher:
+            return []
+        if "properties(n) AS props" in cypher and "SET" not in cypher:
+            return [{"props": {"id": 1, "tenant_id": "acme", "qty": 10, "code": "a"}}]
+        return []
+
+    port, driver = port_with(script)
+    with as_tenant("acme"), pytest.raises(Invalid, match="qty"):
+        await port.change(Limited, 1, Limited.qty.increment(1))
+    change = next(
+        text for text, _ in driver.statements if "SET n.`qty` = n.`qty` +" in text
+    )
+    # Range(0, 10): the value before a +1 must be at most 9, and at least -1.
+    assert "n.`qty` <= $" in change and "n.`qty` >= $" in change
+
+
+async def test_update_checks_the_new_value_before_it_writes():
+    port, driver = port_with(lambda c, p: [])
+    row = Limited(id=1, tenant_id="acme", qty=2, code="a")
+    with as_tenant("acme"), pytest.raises(Invalid, match="code"):
+        await port.update(row, code="toolong")
+    assert not any(
+        text.startswith("MATCH") and "SET" in text for text, _ in driver.statements
+    )
+
+
+async def test_the_counter_constraint_is_made_once_before_the_first_key():
+    def script(cypher, params):
+        if cypher.startswith("CREATE (n:"):
+            return [
+                {
+                    "id": "4:x:5",
+                    "props": {
+                        "id": 1,
+                        "tenant_id": "acme",
+                        "body": "a",
+                        "row_version": 1,
+                    },
+                }
+            ]
+        return []
+
+    port, driver = port_with(counters(script))
+    with as_tenant("acme"):
+        await port.add(Note(tenant_id=None, body="a"))
+        await port.add(Note(tenant_id=None, body="b"))
+    assert driver.schema.count(_COUNTER_CONSTRAINT) == 1

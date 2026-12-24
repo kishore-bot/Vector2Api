@@ -98,7 +98,16 @@ ADAPTERS: dict[str, Adapter] = {
     "neo4j": Adapter(
         "neo4j", "Neo4j", _TENANT_NOTE + " (a tenant predicate on every node and relationship)",
         {name: False for name in FEATURES}
-        | {"transactions": True, "foreign_keys": True, "create_tables": True, "json_columns": True},
+        | {
+            "transactions": True,
+            "foreign_keys": True,
+            "create_tables": True,
+            "json_columns": True,
+            "soft_delete": True,
+            "linked": True,
+            "decimal_order": False,
+            "microsecond_times": True,
+        },
     ),
     "mongodb": Adapter(
         "mongodb",

@@ -32,15 +32,16 @@ from vector2.core.errors import (
 from vector2.data import tenant
 from vector2.data.db import UNLIMITED, Db
 from vector2.data.model import Meta, Model, constraint, meta_of
-from vector2.data.port import codec
+from vector2.data.port import codec, rules
+from vector2.data.port.known import metas_by_table
 from vector2.data.select import Both, Change, Compare, Condition, In, Like, Not, Select
 from vector2.data.soft import hides_deleted
 
 _COUNTERS = "vector2_counters"
 _LOCK = "vector2_lock"
-_DECIMAL = (
-    "decimal columns cannot be compared, sorted or changed on Neo4j, because they are stored as text. "
-    "Use a PostgreSQL database for them"
+_DECIMAL_ORDER = (
+    "decimal columns cannot be sorted, compared with < or >, or changed on Neo4j, because they are stored "
+    "as text. = and <> work. Use a PostgreSQL database for the rest"
 )
 _LIKE = {("%", "%"): "CONTAINS", ("", "%"): "STARTS WITH", ("%", ""): "ENDS WITH"}
 _NEO4J_ERRORS = frozenset({"Neo4jError", "DriverError", "IncompleteCommit"})
@@ -60,6 +61,9 @@ _OPEN: contextvars.ContextVar[_Open | None] = contextvars.ContextVar(
     "vector2_neo4j_transaction", default=None
 )
 _Run = Callable[..., Awaitable[list[dict[str, Any]]]]
+
+
+_COUNTER_CONSTRAINT = f"CREATE CONSTRAINT {_COUNTERS}_name IF NOT EXISTS FOR (n:`{_COUNTERS}`) REQUIRE n.name IS UNIQUE"
 
 
 def q(name: str) -> str:
@@ -144,21 +148,24 @@ def _runner(open_: _Open) -> _Run:
     return run
 
 
-def _plain(about: Any, column: Any) -> None:
-    """Refuses the comparisons that Neo4j cannot answer the way PostgreSQL does."""
+def _plain(about: Any, column: Any, *, ordering: bool = True) -> None:
+    """Refuses the comparisons that Neo4j cannot answer the way PostgreSQL does.
+
+    A decimal is stored as canonical text, so = and <> are exact, but its order is not.
+    """
     if about.is_json:
         raise TypeError(
             f"{column!r} is stored as JSON, so it cannot be compared. Use a PostgreSQL database for it"
         )
-    if about.sql_type == "numeric":
-        raise DatabaseError(_DECIMAL)
+    if about.sql_type == "numeric" and ordering:
+        raise DatabaseError(_DECIMAL_ORDER)
 
 
 def condition(node: Condition, params: _Params) -> str:
     """The Cypher of one condition, with values as parameters. Pure: no server needed."""
     if isinstance(node, Compare):
         about = node.column.model.__vector_model__.columns[node.column.name]
-        _plain(about, node.column)
+        _plain(about, node.column, ordering=node.sign not in ("=", "<>"))
         prop = f"n.{q(node.column.name)}"
         if node.value is None:
             return f"{prop} IS NULL" if node.sign == "=" else f"{prop} IS NOT NULL"
@@ -173,7 +180,7 @@ def condition(node: Condition, params: _Params) -> str:
         return f"{prop} {node.sign} {value}"
     if isinstance(node, In):
         about = node.column.model.__vector_model__.columns[node.column.name]
-        _plain(about, node.column)
+        _plain(about, node.column, ordering=False)
         if not node.values:
             return "false"
         values = [codec.to_sql(about.sql_type, value, "neo4j") for value in node.values]
@@ -197,14 +204,6 @@ def condition(node: Condition, params: _Params) -> str:
         # Like PostgreSQL's IS NOT TRUE: an unknown result (null) counts as not matching.
         return f"(NOT coalesce({condition(node.inner, params)}, false))"
     raise TypeError(f"{type(node).__name__} is not a condition Neo4j supports")
-
-
-def _refuse_checks(meta: Meta, names: Any) -> None:
-    for name in names:
-        if meta.columns[name].checks:
-            raise DatabaseError(
-                f"{name}: CHECK rules are not enforced on Neo4j yet. Remove the rule or use PostgreSQL"
-            )
 
 
 def _select(select: Select[Any] | type[Model]) -> Select[Any]:
@@ -244,15 +243,13 @@ class Neo4jPort(Db):
         self._cache = None
         self._replicas = None
         self._readers: dict = {}
-        # Every model this process has used. Reach and cascades only walk labels listed here.
-        self._metas: dict[str, Meta] = {}
+        # Set once the key counter's constraint exists in this process.
+        self._counters_ready = False
 
     # Plumbing
 
     def _meta(self, model: object) -> Meta:
-        meta = meta_of(model)
-        self._metas[meta.table] = meta
-        return meta
+        return meta_of(model)
 
     def _session(self, read_only: bool) -> Any:
         return self._driver.session(
@@ -421,7 +418,7 @@ class Neo4jPort(Db):
             for row in rows:
                 if row["on_delete"] == "restrict":
                     raise Conflict(f"this {name} is still in use")
-                child = self._metas.get(row["label"])
+                child = metas_by_table().get(row["label"])
                 if child is None:
                     raise DatabaseError(
                         f"a {row['label']} row refers to this row, but its model is not loaded. "
@@ -694,7 +691,7 @@ class Neo4jPort(Db):
 
     def _path_predicate(self, params: _Params, tenant_value: str | None) -> str:
         options = []
-        for meta in self._metas.values():
+        for meta in metas_by_table().values():
             parts = [f"labels(x)[0] = {params(meta.table)}"]
             if meta.tenant_name:
                 # Without a tenant value nothing in a tenant model matches. That fails closed.
@@ -708,6 +705,17 @@ class Neo4jPort(Db):
 
     async def _next_key(self, meta: Meta) -> int:
         """A bigint key from a counter node. It runs in its own transaction, so gaps are allowed."""
+        if not self._counters_ready:
+            # Made once per process, outside any transaction: schema changes cannot be in one.
+            try:
+                async with self._driver.session(database=self._database) as session:
+                    result = await session.run(_COUNTER_CONSTRAINT)
+                    await result.consume()
+            except Exception as error:
+                if _is_driver(error):
+                    raise _translate(error, meta.cls.__name__, "write") from error
+                raise
+            self._counters_ready = True
         for attempt in range(3):
 
             async def work(run: _Run) -> int:
@@ -760,9 +768,7 @@ class Neo4jPort(Db):
             if value is None and not column.nullable:
                 raise Invalid(f"{column.name}: is required")
             given[column.name] = value
-        _refuse_checks(
-            meta, [name for name, value in given.items() if value is not None]
-        )
+        rules.check_values(meta, given)
         tenant_value = given[meta.tenant_name] if meta.tenant_name else None
         refs = [
             (meta.columns[name], value)
@@ -807,9 +813,7 @@ class Neo4jPort(Db):
                 raise Invalid(
                     f"{name}: the tenant of {meta.cls.__name__} cannot change"
                 )
-        _refuse_checks(
-            meta, [name for name, value in changes.items() if value is not None]
-        )
+        rules.check_values(meta, changes)
         key = getattr(row, meta.key.name)
         if key is None:
             raise TypeError(
@@ -912,8 +916,7 @@ class Neo4jPort(Db):
             if field.ref:
                 raise Invalid(f"{column.name}: use db.update() to change a reference")
             if field.sql_type == "numeric":
-                raise DatabaseError(_DECIMAL)
-        _refuse_checks(meta, [change.column.name for change in changes])
+                raise DatabaseError(_DECIMAL_ORDER)
         version = meta.version_name
 
         async def work(run: _Run) -> list[dict[str, Any]] | None:
@@ -935,6 +938,11 @@ class Neo4jPort(Db):
                 name = q(change.column.name)
                 by = params(change.by)
                 sets.append(f"n.{name} = n.{name} {'+' if change.up else '-'} {by}")
+                for op, number in rules.change_window(
+                    meta.columns[change.column.name], change.up, change.by
+                ):
+                    # The value after the change must obey the field rules, in this same WHERE.
+                    clauses.append(f"n.{name} {op} {params(number)}")
                 if change.bound is not None:
                     bound = params(change.bound)
                     # Checked after the lock, so the bound holds for the value that is really there.
@@ -956,10 +964,11 @@ class Neo4jPort(Db):
                 self._key_clause(meta, "n", key, check)
             ]
             found = await run(
-                f"{_match(meta, exists)} RETURN count(n) AS found", check.values
+                f"{_match(meta, exists)} RETURN properties(n) AS props", check.values
             )
-            if not found or not found[0]["found"]:
+            if not found:
                 raise NotFound(f"there is no such {model.__name__}")
+            rules.explain_change(meta, self._model(meta, found[0]["props"]), changes)
             names = " and ".join(
                 change.column.name for change in changes if change.bound is not None
             )
@@ -1024,9 +1033,7 @@ class Neo4jPort(Db):
             raise DatabaseError(
                 "create_tables cannot run inside a transaction on Neo4j"
             )
-        statements = [
-            f"CREATE CONSTRAINT {_COUNTERS}_name IF NOT EXISTS FOR (n:{q(_COUNTERS)}) REQUIRE n.name IS UNIQUE"
-        ]
+        statements = [_COUNTER_CONSTRAINT]
         for model in models:
             meta = self._meta(model)
             unique = list(dict.fromkeys([(meta.key.name,), *meta.unique_keys]))

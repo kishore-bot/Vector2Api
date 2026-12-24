@@ -218,12 +218,13 @@ broken_at = await audit.verify(db, "acme")       # None when the chain is intact
 
 ### The same everywhere
 
-Your code does not change between databases. These work the same on PostgreSQL, SQLite, MySQL and MongoDB:
+Your code does not change between databases. These work the same on all databases:
 
 - The same `Model`, `Repo[T]`, `db.get/find/all/first/count/add/update/change/delete` and `query(...)` code.
 - Filters `=`, `<>`, `<`, `<=`, `>`, `>=`, `In`, `Like` (`contains`, `starts_with`, with `%` and `_` taken as text), `Not`, `and`/`or` and `None`.
 - Tenant isolation on every read and write, and the version and unique checks.
 - Soft delete: `delete` marks the row, reads skip it, `restore` brings it back.
+- Field rules: `Range`, `MinLen`, `MaxLen` and choices refuse a bad value with the same message everywhere.
 - `add_all` and `transaction()` (all or nothing).
 - `Repo.linked(rows, Model.ref_field)`, which loads the rows that a Ref points at.
 
@@ -252,17 +253,19 @@ replicas = ["db-replica-1:5432"]   # host or host:port, up to 32
 
 ### Where the databases differ
 
-| Topic | PostgreSQL | SQLite | MySQL | MongoDB |
-| --- | --- | --- | --- | --- |
-| Transactions | Yes, nested ones are savepoints | Yes, nested ones are savepoints | Yes, nested ones are savepoints | Yes, with a replica set. Nested ones join the outer one. A standalone server is refused before any write |
-| Isolation names | All three | Any name; SQLite always runs serializable, which is at least as strong | All three | `read committed` and `repeatable read` only (snapshot). `serializable` is refused |
-| Decimal `<`, `>`, order | Yes | Refused (stored as text) | Yes, up to 10 decimal places and 28 whole digits, else refused | Yes (Decimal128, 34 digits at most) |
-| Times | Microseconds | Microseconds, stored in UTC | Microseconds, in UTC | Milliseconds. Microseconds are cut (rounded down) on write and in filters |
-| Ref checks on add/update | Same tenant, and the row must exist | Same tenant, and the row must exist | Same tenant, and the row must exist | Same tenant, and the row must exist (no foreign keys, so checked in code) |
-| `on_delete` | Done by foreign keys | Done by foreign keys | Done by foreign keys | Done in code. `cascade` and `set_null` need a transaction, so they are refused on a standalone server |
-| Row locks (`lock=True`) | Yes | No | Yes | No: use a `version()` field and `save()` |
-| Raw SQL (`db.sql`) | Yes | Yes | Yes | No |
-| Migrations, cache, replicas, jobs | Yes | No | No | No |
+| Topic | PostgreSQL | SQLite | MySQL | MongoDB | Neo4j |
+| --- | --- | --- | --- | --- | --- |
+| Transactions | Yes, nested ones are savepoints | Yes, nested ones are savepoints | Yes, nested ones are savepoints | Yes, with a replica set. Nested ones join the outer one. A standalone server is refused before any write | Yes. Nested ones join the outer one; a failed inner block fails the whole transaction |
+| Isolation names | All three | Any name; SQLite always runs serializable, which is at least as strong | All three | `read committed` and `repeatable read` only (snapshot). `serializable` is refused | `read committed` only; other names are refused |
+| Decimal `<`, `>`, order | Yes | Refused (stored as text) | Yes, up to 10 decimal places and 28 whole digits, else refused | Yes (Decimal128, 34 digits at most) | Refused (stored as canonical text). `=` and `<>` work |
+| Times | Microseconds | Microseconds, stored in UTC | Microseconds, in UTC | Milliseconds. Microseconds are cut (rounded down) on write and in filters | Microseconds, stored as fixed-width UTC text |
+| Field rules (`Range`, `MinLen`, `MaxLen`, choices) | Yes, as a CHECK in the database | Yes, as a CHECK | Yes, as a CHECK | Yes, checked in code on add, update and change (same message) | Yes, checked in code on add, update and change (same message) |
+| Ref checks on add/update | Same tenant, and the row must exist | Same tenant, and the row must exist | Same tenant, and the row must exist | Same tenant, and the row must exist (no foreign keys, so checked in code) | Same tenant, and the row must exist (checked in code; each Ref is also a relationship) |
+| `on_delete` | Done by foreign keys | Done by foreign keys | Done by foreign keys | Done in code. `cascade` and `set_null` need a transaction, so they are refused on a standalone server | Done in code, in one transaction, before anything is written. Every model the program defines is known to it |
+| Row locks (`lock=True`) | Yes | No | Yes | No: use a `version()` field and `save()` | Only `get`/`find` with `lock=True`, inside a transaction. `.lock()` is refused |
+| Raw SQL (`db.sql`) | Yes | Yes | Yes | No | No |
+| Migrations, cache, replicas, jobs | Yes | No | No | No | No |
+| Graph paths (`db.reach`) | No | No | No | No | Yes, up to 5 hops |
 
 A Ref check reads the target row and takes no lock on it. Only PostgreSQL locks it. On the other databases, a delete of the target that runs at the same instant can get past the check.
 
@@ -280,9 +283,9 @@ It makes one `db.all(... In ...)` query per 1000 keys. The tenant and soft-delet
 
 ### Soft delete on each database
 
-- A row with `deleted_at: Deleted = None` is marked, not removed. The same rule holds on all four databases.
+- A row with `deleted_at: Deleted = None` is marked, not removed. The same rule holds on all databases.
 - A row where the field is missing (Mongo) or null counts as not deleted.
-- A soft delete does not cascade to rows that point at it, on any database. A new row may point at a soft-deleted row, as on PostgreSQL.
+- A soft delete does not cascade to rows that point at it, on any database. A new row may point at a soft-deleted row, as on PostgreSQL. Neo4j follows the same rule.
 - Before this change, SQLite and MongoDB removed rows for real when `delete` ran. Rows already removed are gone.
 
 ### Rows written by 0.2.0
@@ -323,7 +326,7 @@ class Order(Model):
 orders = await db.reach(customer, Order, depth=2, limit=100)
 ```
 
-`reach` walks only nodes of the same tenant that are not soft-deleted, and only models this process has used or created. It is a Neo4j feature: other databases raise a clear error. Transactions use read committed only. Decimal columns, `CHECK` rules and `sql` are not available on Neo4j.
+`reach` walks only nodes of the same tenant that are not soft-deleted. It is a Neo4j feature: other databases raise a clear error. Cascades and `reach` know every model the program defines, so import them all before you use them. Transactions use read committed only. Decimal `<`, `>`, ordering and `change()` on decimals, and `sql`, are not available on Neo4j. Field rules are checked in code.
 
 ## 🛠️ Migrations and checks
 
