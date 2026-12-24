@@ -12,6 +12,10 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 - `@provider` classes and functions (also with `yield`) are found by type. `provide=[...]` is optional.
 - New: constructor parameters, `Named`, interfaces with `gives=`, `list[T]`, `replace=[...]` in tests, and `@provider(flavor="dev")`. See [Dependency injection](docs/dev/dependency-injection.md).
 
+### Flow
+- New: `StateFlow` (a value and its changes) and `SharedFlow` (one source, many listeners, bounded, with `overflow` and `max_listeners`). `flow.share(scope, ...)` and `flow.state(scope, ...)` feed them inside a scope. In one process only. See [Coroutines and Flow](docs/dev/coroutines-and-flow.md).
+- New operators on `Flow`: `combine`, `zip`, `merge`, `debounce`, `distinct`, `flat_map_latest`, `on_each`, `catch` and `retry`.
+
 ### AI
 - New: `@rag` and `@cag` routes that return an `Answer` with its sources.
 - New: `@agent_route` runs an agent as a route. It pauses for a person's approval, and an audit log keeps each tool call.
