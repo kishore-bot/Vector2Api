@@ -14,6 +14,7 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 
 ### AI
 - New: `@rag` and `@cag` routes that return an `Answer` with its sources.
+- New: `@agent_route` runs an agent as a route. It pauses for a person's approval, and an audit log keeps each tool call.
 - New: `[connect.NAME]` calls declared MCP, A2A and UTCP tools.
 - The gateway can stream, propose tool calls and use a self-hosted server.
 - New: `vector ai usage` and the `AiUsage` unit report tokens and cost by day, user and feature. Warnings come at 80% of the budget and on a sudden rise.

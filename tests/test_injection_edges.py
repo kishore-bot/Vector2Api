@@ -258,3 +258,36 @@ class Lonely:
         assert (await t.call("Same.n")).json == "A"
     with pytest.raises(Exception, match=r"A at zz_a.*import it in zz_b"):
         App(b.Lonely)
+
+
+async def test_a_ready_unit_of_the_framework_uses_the_apps_provider(monkeypatch):
+    ready = _module(
+        monkeypatch,
+        "vector2.zz_ready",
+        """
+from vector2 import unit, query, Inject
+class Clock:
+    name = "none"
+@unit(path="/ready")
+class Ready:
+    @query(public=True)
+    def n(self, c: Inject[Clock]) -> str: return c.name
+""",
+    )
+    app_module = _module(
+        monkeypatch,
+        "zz_app",
+        """
+from vector2 import provider, unit, query
+from vector2.zz_ready import Clock
+@provider
+def clock() -> Clock:
+    made = Clock(); made.name = "app"; return made
+@unit
+class Mine:
+    @query(public=True)
+    def n(self) -> str: return "mine"
+""",
+    )
+    async with TestApp(App(app_module.Mine, ready.Ready)) as t:
+        assert (await t.call("Ready.n")).json == "app"

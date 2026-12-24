@@ -312,7 +312,10 @@ class Graph:
     def _visible(self, wanted: type, home: str | None) -> list[Node]:
         """The marked classes and functions in the asker's module (`home`, or all
         unit modules) and in the module that defines the wanted type."""
-        modules = [home] if home is not None else [cls.__module__ for cls in self.units]
+        modules = [home] if home is not None else []
+        if home is None or home.startswith("vector2."):
+            # A ready unit of the framework, such as AiUsage, uses the providers the app wrote.
+            modules += [cls.__module__ for cls in self.units]
         return self._scan([*modules, getattr(wanted, "__module__", None) or ""])
 
     def _scan(self, names: Iterable[str]) -> list[Node]:
