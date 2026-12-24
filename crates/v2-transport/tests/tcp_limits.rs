@@ -95,7 +95,11 @@ async fn default_limits_keep_more_than_256_connections() {
         .unwrap();
     let mut answer = Vec::new();
     last.read_to_end(&mut answer).await.unwrap();
-    assert!(answer.starts_with(b"HTTP/1.1 200"), "{}", String::from_utf8_lossy(&answer));
+    assert!(
+        answer.starts_with(b"HTTP/1.1 200"),
+        "{}",
+        String::from_utf8_lossy(&answer)
+    );
     assert_eq!(refused().refused_connections, 0);
     server.stop();
     drop(open_sockets);
