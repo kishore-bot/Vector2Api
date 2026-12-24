@@ -92,12 +92,12 @@ def test_the_docs_say_what_the_code_says(folder, capsys):
     assert "Open to everyone." in create and "--token" not in create
     assert "Body: [NewOrder](#neworder)" in create and "--data @body.json" in create
     assert "Answer: nothing" in part("Orders.cancel")
-    assert "| `why` | query | text, 0 to 1024 bytes, or null | no |" in part("Orders.cancel")
+    assert "| `why` | query | text, 0 to 4096 characters, or null | no |" in part("Orders.cancel")
     assert "Answer: a stream of [Order](#order)" in part("Orders.changes")
     # Limits hold for requests. Order is only an answer, Line is in both.
     assert "| `lines` | list of [Line](#line) | yes |" in part("Order")
     assert "| `state` | one of `open`, `paid` | yes |" in part("Order")
-    assert "| `product` | text, 0 to 50 bytes | yes |" in part("Line")
+    assert "| `product` | text, 0 to 50 characters | yes |" in part("Line")
     assert "| `amount` | int, 1 to 9 | yes |" in part("Line")
     assert "| `lines` | list of [Line](#line), 0 to 3 items | yes |" in part("NewOrder")
 

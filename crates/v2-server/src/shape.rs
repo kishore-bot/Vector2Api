@@ -20,6 +20,7 @@ pub fn shape(json: &Json) -> Result<Type, String> {
         "list" => &["min", "max", "item"],
         "choice" => &["members"],
         "object" => &["fields"],
+        "union" => &["members"],
         _ => &[],
     };
     let mut keys = vec!["kind", "nullable"];
@@ -114,6 +115,26 @@ pub fn shape(json: &Json) -> Result<Type, String> {
                 })
                 .collect::<Result<_, String>>()?;
             Type::Object(fields)
+        }
+        "union" => {
+            let members = get("members").as_array().ok_or("a union has no members")?;
+            let types = members.iter().map(shape).collect::<Result<Vec<_>, _>>()?;
+            // Python refuses these first. Refused here as well, so a manifest cannot slip one by.
+            for (at, ty) in types.iter().enumerate() {
+                if matches!(ty, Type::Nullable(_)) {
+                    return Err("a member of a union may not take null".into());
+                }
+                if types[..at]
+                    .iter()
+                    .any(|other| other.json_kind() == ty.json_kind())
+                {
+                    return Err(format!(
+                        "a union has two members that both take JSON {} values",
+                        ty.json_kind()
+                    ));
+                }
+            }
+            Type::Union(types)
         }
         other => return Err(format!("unknown shape {other}")),
     };
@@ -228,6 +249,28 @@ mod tests {
             );
         }
         assert!(shape(&json!({"kind": "int", "min": "a", "max": 1})).is_err());
+    }
+
+    #[test]
+    fn reads_a_union_and_refuses_two_members_of_one_kind() {
+        let union = shape(&json!({"kind": "union", "nullable": true, "members": [
+            {"kind": "int", "min": 0, "max": 9, "nullable": false},
+            {"kind": "str", "min": 0, "max": 9, "nullable": false}
+        ]}))
+        .unwrap();
+        assert_eq!(union.json_kind(), "union");
+        assert!(
+            matches!(&union, Type::Nullable(inner) if matches!(&**inner, Type::Union(m) if m.len() == 2))
+        );
+        let clash = json!({"kind": "union", "nullable": false, "members": [
+            {"kind": "int", "min": 0, "max": 9, "nullable": false},
+            {"kind": "float", "min": null, "max": null, "nullable": false}
+        ]});
+        assert!(
+            shape(&clash)
+                .unwrap_err()
+                .contains("both take JSON number values")
+        );
     }
 
     #[test]

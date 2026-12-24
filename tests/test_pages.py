@@ -161,7 +161,7 @@ def test_docs_and_explain() -> None:
     text = explain(app)
     assert "/items  " in text and "query: limit?, cursor?, state?  native" in text
     docs = render(app)
-    assert "`GET /items`" in docs and "| `cursor` | query | text, 1 to 1024 bytes | no |" in docs
+    assert "`GET /items`" in docs and "| `cursor` | query | text, 1 to 1024 characters | no |" in docs
     assert "| `limit` | query | int, 1 to 3 | no, default `2` |" in docs
     # A filter is a value, never null: then it is left out.
     assert "| `state` | query | one of `open`, `done` | no |" in docs

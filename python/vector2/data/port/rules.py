@@ -8,6 +8,7 @@ that cannot be read raises `DatabaseError`, so it never passes silently.
 from typing import Any
 
 from vector2.core.errors import DatabaseError, Invalid
+from vector2.core.types import MAX_TEXT_BYTES
 from vector2.data.model import ColumnMeta, Meta
 
 
@@ -47,11 +48,12 @@ def _holds(kind: str, bound: Any, value: Any) -> bool:
         return value >= bound
     if kind == "max":
         return value <= bound
-    if kind in ("min_bytes", "max_bytes"):
+    if kind in ("min_chars", "max_chars"):
         if not isinstance(value, str):
             raise TypeError(kind)
-        size = len(value.encode("utf-8"))
-        return size >= bound if kind == "min_bytes" else size <= bound
+        if len(value.encode("utf-8")) > MAX_TEXT_BYTES:
+            return False
+        return len(value) >= bound if kind == "min_chars" else len(value) <= bound
     raise DatabaseError(f"unknown field rule {kind!r}")
 
 

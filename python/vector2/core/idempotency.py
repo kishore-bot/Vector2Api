@@ -4,12 +4,12 @@ import contextlib
 from collections.abc import Iterator
 from contextvars import ContextVar
 
-_current: ContextVar[tuple[str, str] | None] = ContextVar("vector2_route_key", default=None)
+_current: ContextVar[tuple[str, str, str] | None] = ContextVar("vector2_route_key", default=None)
 
 
 @contextlib.contextmanager
-def route(key: tuple[str, str] | None) -> Iterator[None]:
-    """Makes `key`, the header and the digest of the request, visible while the handler runs."""
+def route(key: tuple[str, str, str] | None) -> Iterator[None]:
+    """Makes `key`, the header, the digest and the legacy digest of the request, visible while the handler runs."""
     token = _current.set(key)
     try:
         yield

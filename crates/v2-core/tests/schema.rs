@@ -89,7 +89,7 @@ fn every_problem_is_reported_with_its_place() {
             "colour: is not a known field",
             "lines[0].quantity: must be at least 1",
             "lines[1].quantity: must be a whole number",
-            "lines[1].product: must have at most 10 bytes",
+            "lines[1].product: must have at most 10 characters",
             "lines[2].product: must not be null",
             "lines[2].quantity: is required",
         ]

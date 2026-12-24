@@ -1225,8 +1225,8 @@ struct Input {
     data: Option<Data>,
     sink: Option<Py<Sink>>,
     request: Option<Box<RawRequest>>,
-    /// The idempotency key and the digest of the request.
-    key: Option<(Box<str>, Box<str>)>,
+    /// The idempotency key, the current digest and the legacy digest of the request.
+    key: Option<(Box<str>, Box<str>, Box<str>)>,
 }
 
 /// Makes the arguments of one request again, as the client sent them, for a
@@ -1261,13 +1261,13 @@ impl Again {
         server.caller(py, &self.input)
     }
 
-    /// `(key, digest)` when the client sent an `Idempotency-Key`.
+    /// `(key, digest, legacy_digest)` when the client sent an `Idempotency-Key`.
     #[getter]
-    fn key(&self) -> Option<(&str, &str)> {
+    fn key(&self) -> Option<(&str, &str, &str)> {
         self.input
             .key
             .as_ref()
-            .map(|(key, digest)| (&**key, &**digest))
+            .map(|(key, digest, legacy)| (&**key, &**digest, &**legacy))
     }
 }
 

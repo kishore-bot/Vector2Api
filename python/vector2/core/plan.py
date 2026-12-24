@@ -473,6 +473,8 @@ def _parameter(param: inspect.Parameter, shape: Shape, here: str) -> Parameter:
         raise StartupError(f"{here} is part of the path and must be a single value")
     if shape.kind == "secret":
         raise StartupError(f"{here} is a Secret. Addresses end up in logs, so take it in the body.")
+    if shape.kind == "union":
+        raise StartupError(f"{here} is a union. A path or query value takes one type, such as str or int. Write that one type.")
     if shape.nullable and not optional:
         raise StartupError(f"{here} can be None only when it is left out. Add `= None`.")
     if optional and not accepts(shape, default):

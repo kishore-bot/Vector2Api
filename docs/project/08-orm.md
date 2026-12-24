@@ -385,7 +385,7 @@ With provider authentication, saved replies also belong to the verified user.
 The subject is appended to the route with a colon, so an old tenant-only reply
 cannot be returned to a newly authenticated user.
 
-`@command(idempotent=True)` reads the header `Idempotency-Key`: 1 to 255 visible ASCII characters, else 400 for the field in `header`.
+`@command(idempotent=True)` reads the header `Idempotency-Key`: 1 to 255 visible ASCII characters, else 400 for the field in `header`. The key is kept with a digest of the request: the method, path and query, and the JSON body in a canonical form (spaces and member order do not matter; `1` and `1.0` differ; a body that is not JSON is compared byte for byte). The same key with another request gets 422 `E_IDEMPOTENCY_KEY`. Keys stored before this version still match their request.
 
 | Case | Answer |
 | --- | --- |

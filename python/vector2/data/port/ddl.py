@@ -35,6 +35,9 @@ def _table(meta: Meta, dialect) -> str:
     for column in meta.columns.values():
         if column.checks:
             check = " AND ".join(column.checks)
+            if dialect.name == "sqlite":
+                # SQLite counts characters with length(); it has no char_length.
+                check = check.replace("char_length(", "length(")
             lines.append(f"CONSTRAINT {quoted(constraint(meta.table, (column.name,), 'check'))} CHECK ({check})")
     for fields in meta.unique_keys:
         name = quoted(constraint(meta.table, fields, "key"))

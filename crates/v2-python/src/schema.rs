@@ -5,6 +5,7 @@ use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyString};
+use v2_core::schema::data_kind;
 use v2_core::{Data, Field, Type, Value, parse_json};
 
 use crate::encode::Encoder;
@@ -20,6 +21,8 @@ pub(crate) enum Builder {
     /// A class and its fields in schema order. Called with the fields that
     /// were sent, so the class applies its own defaults.
     Object(Py<PyAny>, Vec<(Py<PyString>, Builder)>),
+    /// One builder for each member of a union, with the JSON kind it reads.
+    Union(Vec<(&'static str, Builder)>),
 }
 
 pub(crate) fn compile(shape: &Bound<'_, PyAny>) -> PyResult<(Type, Builder)> {
@@ -94,6 +97,16 @@ pub(crate) fn compile(shape: &Bound<'_, PyAny>) -> PyResult<(Type, Builder)> {
             let build = Builder::Object(get("build")?.unbind(), builders);
             (Type::Object(fields), build)
         }
+        "union" => {
+            let mut types = Vec::new();
+            let mut builders = Vec::new();
+            for member in get("members")?.try_iter()? {
+                let (ty, build) = compile(&member?)?;
+                builders.push((ty.json_kind(), build));
+                types.push(ty);
+            }
+            (Type::Union(types), Builder::Union(builders))
+        }
         other => return Err(PyValueError::new_err(format!("unknown shape {other}"))),
     };
     let ty = if get("nullable")?.extract()? {
@@ -166,12 +179,18 @@ impl Builder {
             Self::Plain => Ok(plain),
             Self::FromText(build) => build.bind(py).call1((plain,)),
             Self::Choice(members) => members.bind(py).get_item(plain)?.ok_or_else(mismatch),
+            Self::Union(members) => match value {
+                Value::Null => Ok(py.None().into_bound(py)),
+                _ => member(members, data_kind_of(value))?.value(py, value),
+            },
             Self::List(_) | Self::Object(..) => Err(mismatch()),
         }
     }
 
     pub(crate) fn data<'py>(&self, py: Python<'py>, data: &Data) -> PyResult<Bound<'py, PyAny>> {
         match (data, self) {
+            (Data::Value(Value::Null), _) => Ok(py.None().into_bound(py)),
+            (_, Self::Union(members)) => member(members, data_kind(data))?.data(py, data),
             (Data::Value(value), _) => self.value(py, value),
             (Data::List(items), Self::List(build)) => {
                 let items = items
@@ -191,6 +210,24 @@ impl Builder {
             }
             _ => Err(mismatch()),
         }
+    }
+}
+
+/// The builder of the union member that reads this JSON kind.
+fn member<'a>(members: &'a [(&'static str, Builder)], kind: &str) -> PyResult<&'a Builder> {
+    members
+        .iter()
+        .find(|(member, _)| *member == kind)
+        .map(|(_, build)| build)
+        .ok_or_else(mismatch)
+}
+
+fn data_kind_of(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "bool",
+        Value::Int(_) | Value::Float(_) => "number",
+        Value::Text(_) => "text",
     }
 }
 

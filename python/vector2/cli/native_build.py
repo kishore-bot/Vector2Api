@@ -275,6 +275,8 @@ def shape_json(shape: Shape) -> dict:
         out["members"] = list(shape.build)
     if kind == "list":
         out["item"] = shape_json(shape.item)
+    elif kind == "union":
+        out["members"] = [shape_json(member) for member in shape.members]
     elif kind == "object":
         out["fields"] = [
             {"name": field.name, "shape": shape_json(field.shape), "required": bool(field.required),
