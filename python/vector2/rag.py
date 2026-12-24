@@ -15,6 +15,7 @@ from vector2.core.errors import Conflict, Forbidden, Invalid
 from vector2.data import batch
 from vector2.data.db import Db
 
+
 TEXT_BYTES = 1024 * 1024
 MAX_CHUNKS = 128
 CHUNK_BYTES = 16 * 1024
@@ -69,15 +70,17 @@ class RagContext:
 
 @dataclass(frozen=True, slots=True)
 class SourceText:
-    """Every chunk of one source, quoted as data, with a digest of its document versions."""
+    """Every chunk of one source, quoted as data, with the digest of its document versions."""
 
     quoted_text: str
     citations: tuple[Citation, ...]
     digest: str
 
 
-_MAX_CACHED_SOURCES = 16
-_MAX_CACHED_BYTES = 4 * 1024 * 1024
+# The cache holds at most this many bytes of quoted text per worker, in total.
+MAX_CACHED_BYTES = 4 * 1024 * 1024
+# Bytes that the quoting adds per chunk, counted before any chunk is read.
+_QUOTE_OVERHEAD = 64
 
 
 def schema_sql(*, upgrade: bool = False) -> str:
@@ -123,6 +126,7 @@ class Rag:
         self._embedder = embedder
         self._dimensions = dimensions
         self._texts: OrderedDict[tuple[str, str, str], SourceText] = OrderedDict()
+        self._cached = 0
 
     async def _vectors(self, texts):
         output = await self._embedder.embed(texts)
@@ -275,42 +279,61 @@ class Rag:
             rows, _ = await self._db._run(sql, [tenant, vector, self._dimensions, top_k, source])
         return rows
 
-    async def source_text(self, source: str) -> SourceText:
-        """All chunks of one configured source for the caller's tenant, read in one statement.
+    async def source_text(self, source: str, *, limit: int) -> SourceText:
+        """Every chunk of one configured source for the caller's tenant, quoted as data.
 
-        The digest comes from the same rows as the text, so a concurrent update cannot pair
-        new text with an old digest. The per-worker cache is keyed by tenant, source and digest.
+        One snapshot holds the document names, versions, dates and sizes. The size is checked
+        in SQL against `limit` before any chunk is read. Chunks are read only on a cache miss,
+        in the same snapshot. The key is the tenant, the source and the digest of the versions,
+        so an update of any document is a different key.
         """
         tenant = _tenant()
         source = self._source(source)
         if source is None:
             raise Invalid("Use a RAG source ID configured for this application.")
-        async with self._db.transaction():
+        async with self._db.transaction("repeatable read", read_only=True):
             await self._set_tenant(tenant)
-            rows, _ = await self._db._run(
-                "SELECT d.document, d.version, d.dated, c.position, c.content "
-                "FROM vector2_rag.documents AS d JOIN vector2_rag.chunks AS c "
+            documents, _ = await self._db._run(
+                "SELECT d.document, d.version, d.dated, count(c.position) AS chunks, "
+                "coalesce(sum(octet_length(c.content)), 0) AS bytes "
+                "FROM vector2_rag.documents AS d LEFT JOIN vector2_rag.chunks AS c "
                 "ON c.tenant = d.tenant AND c.document = d.document AND c.version = d.version "
-                "WHERE d.tenant = $1 AND d.source = $2 ORDER BY d.document, c.position",
+                "WHERE d.tenant = $1 AND d.source = $2 "
+                "GROUP BY d.document, d.version, d.dated ORDER BY d.document",
                 [tenant, source],
             )
-        digest = hashlib.sha256(json.dumps(
-            [[row["document"], row["version"], row["position"], row["content"]] for row in rows],
-            ensure_ascii=True, separators=(",", ":")).encode("utf-8")).hexdigest()
-        key = (tenant, source, digest)
-        if (found := self._texts.get(key)) is not None:
-            self._texts.move_to_end(key)
-            return found
+            size = sum(int(row["bytes"]) + int(row["chunks"]) * _QUOTE_OVERHEAD for row in documents)
+            if size > limit:
+                raise Invalid("The RAG source is larger than this call allows. Use @rag for it.")
+            digest = hashlib.sha256(json.dumps(
+                [[row["document"], row["version"], row["dated"].isoformat(), int(row["chunks"]), int(row["bytes"])]
+                 for row in documents], ensure_ascii=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+            key = (tenant, source, digest)
+            if (found := self._texts.get(key)) is not None:
+                self._texts.move_to_end(key)
+                return found
+            rows = []
+            if documents:
+                rows, _ = await self._db._run(
+                    "SELECT d.document, d.version, d.dated, c.position, c.content "
+                    "FROM vector2_rag.documents AS d JOIN vector2_rag.chunks AS c "
+                    "ON c.tenant = d.tenant AND c.document = d.document AND c.version = d.version "
+                    "WHERE d.tenant = $1 AND d.source = $2 ORDER BY d.document, c.position",
+                    [tenant, source],
+                )
         quoted, citations = [], []
         for row in rows:
-            entry = json.dumps({"citation": len(citations) + 1, "text": row["content"]}, ensure_ascii=True) + "\n"
-            quoted.append(entry)
-            citations.append(Citation(row["document"], row["position"] - 1, source, row["version"],
-                                      row["dated"], tenant))
+            quoted.append(json.dumps({"citation": len(citations) + 1, "text": row["content"]}, ensure_ascii=True) + "\n")
+            citations.append(Citation(row["document"], row["position"] - 1, source, row["version"], row["dated"], tenant))
         text = _CONTEXT_PREFIX + "".join(quoted) if quoted else ""
         built = SourceText(text, tuple(citations), digest)
-        if len(text.encode("utf-8")) <= _MAX_CACHED_BYTES:
+        size = len(text.encode("utf-8"))
+        if size > limit:
+            raise Invalid("The RAG source is larger than this call allows. Use @rag for it.")
+        if size <= MAX_CACHED_BYTES:
             self._texts[key] = built
-            while len(self._texts) > _MAX_CACHED_SOURCES:
-                self._texts.popitem(last=False)
+            self._cached += size
+            while self._cached > MAX_CACHED_BYTES:
+                _, old = self._texts.popitem(last=False)
+                self._cached -= len(old.quoted_text.encode("utf-8"))
         return built
