@@ -37,11 +37,18 @@ def main(argv: list[str] | None = None) -> int:
     release.register(subparsers)
     native_build.register(subparsers)
     ai = subparsers.add_parser("ai", help="Review the model gateway ledger migration, or run AI evals")
-    ai.add_argument("action", choices=("schema", "eval"), help="Print the ledger SQL, or score recorded AI cases")
+    ai.add_argument("action", choices=("schema", "upgrade", "eval", "usage"),
+                    help="Print the ledger SQL (fresh or the v1 upgrade), score recorded AI cases, or report usage")
     ai.add_argument("path", nargs="?", help="For eval: the case file (JSON)")
     ai.add_argument("--baseline", help="For eval: a saved JSON report to compare against")
     ai.add_argument("--threshold", type=float, default=0.9, help="For eval: minimum pass rate (default 0.9)")
     ai.add_argument("--tolerance", type=float, default=0.0, help="For eval: allowed drop below the baseline")
+    ai.add_argument("--app", default="app.py", help="For usage: file or module with the app")
+    ai.add_argument("--tenant", help="For usage: the tenant to report (required)")
+    ai.add_argument("--days", type=int, default=30, help="For usage: days ending today, or --end (default 30)")
+    ai.add_argument("--start", help="For usage: first day, YYYY-MM-DD")
+    ai.add_argument("--end", help="For usage: last day, YYYY-MM-DD (default today)")
+    ai.add_argument("--json", action="store_true", help="For usage: print JSON")
     rag = subparsers.add_parser("rag", help="Review the tenant-scoped retrieval migration")
     rag.add_argument("action", choices=("schema", "upgrade"), help="Print the fresh or v1 upgrade SQL")
     from vector2.cli.jobs import register as register_jobs
@@ -635,9 +642,13 @@ def _ai(args: argparse.Namespace) -> int:
         from vector2.cli.ai_eval import run_eval
 
         return run_eval(args)
+    if args.action == "usage":
+        from vector2.cli.ai_usage import run_usage
+
+        return run_usage(args)
     from vector2.ai.ledger import schema_sql
 
-    print(schema_sql(), end="")
+    print(schema_sql(upgrade=args.action == "upgrade"), end="")
     return 0
 
 
