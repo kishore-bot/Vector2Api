@@ -9,7 +9,7 @@ name: publish
 # upload waits for an approval. See docs/dev/publishing.md for the one-time setup.
 #
 # Run it by hand (Actions, publish, Run workflow) with `target` = testpypi first, then pypi.
-# Choose the tag (for example v0.2.1) in the "Use workflow from" box to upload that release.
+# Choose the tag (for example v0.3.0) in the "Use workflow from" box to upload that release.
 # Nothing else starts an upload. GitHub release files: see release-assets.yml.
 
 on:
@@ -67,8 +67,8 @@ jobs:
           # Only this package: the publisher of this environment covers one project.
           find dist -type f ! -name 'vector2_server-*' -delete
           ls -l dist
-          found=(dist/vector2_server-0.2.1*)
-          if [ ! -e "${found[0]}" ]; then echo "::error::no vector2_server-0.2.1 file in dist"; exit 1; fi
+          found=(dist/vector2_server-0.3.0*)
+          if [ ! -e "${found[0]}" ]; then echo "::error::no vector2_server-0.3.0 file in dist"; exit 1; fi
 
       - name: Upload with Trusted Publishing (no token)
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
@@ -101,8 +101,8 @@ jobs:
           # Only this package: the publisher of this environment covers one project.
           find dist -type f ! -name 'vector2api-*' -delete
           ls -l dist
-          found=(dist/vector2api-0.2.1*)
-          if [ ! -e "${found[0]}" ]; then echo "::error::no vector2api-0.2.1 file in dist"; exit 1; fi
+          found=(dist/vector2api-0.3.0*)
+          if [ ! -e "${found[0]}" ]; then echo "::error::no vector2api-0.3.0 file in dist"; exit 1; fi
 
       - name: Upload with Trusted Publishing (no token)
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
@@ -134,8 +134,8 @@ jobs:
           # Only this package: the publisher of this environment covers one project.
           find dist -type f ! -name 'vector2_server-*' -delete
           ls -l dist
-          found=(dist/vector2_server-0.2.1*)
-          if [ ! -e "${found[0]}" ]; then echo "::error::no vector2_server-0.2.1 file in dist"; exit 1; fi
+          found=(dist/vector2_server-0.3.0*)
+          if [ ! -e "${found[0]}" ]; then echo "::error::no vector2_server-0.3.0 file in dist"; exit 1; fi
 
       - name: Upload with Trusted Publishing (no token)
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
@@ -167,8 +167,8 @@ jobs:
           # Only this package: the publisher of this environment covers one project.
           find dist -type f ! -name 'vector2api-*' -delete
           ls -l dist
-          found=(dist/vector2api-0.2.1*)
-          if [ ! -e "${found[0]}" ]; then echo "::error::no vector2api-0.2.1 file in dist"; exit 1; fi
+          found=(dist/vector2api-0.3.0*)
+          if [ ! -e "${found[0]}" ]; then echo "::error::no vector2api-0.3.0 file in dist"; exit 1; fi
 
       - name: Upload with Trusted Publishing (no token)
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
