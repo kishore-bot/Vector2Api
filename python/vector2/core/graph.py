@@ -21,21 +21,18 @@ from typing import Any, Literal
 from vector2.config.settings import FILE, Config, section_of
 from vector2.core.caching import bind_cached, cached_methods
 from vector2.core.contract import contract_of, view_of
+lazy from vector2.data.cache import QueryCache
+from vector2.data.db import Db, open_db
+from vector2.data.repo import is_repo
+from vector2.storage import Storage, StorageSettings, open_storage
+# The mailer loads only when something asks for it (PEP 810): it needs the email package.
+lazy from vector2.mail.send import JOB_NAME as MAIL_JOB, Mailer
+from vector2.mail.settings import MailSettings, check as check_mail
 from vector2.core.errors import StartupError, Unavailable
+from vector2.data.page import pages_of
 from vector2.core.types import hints, type_name
 from vector2.core.unit import OPERATION_MARK, PROVIDER_SCOPE, UNIT_PATH, Caller
-from vector2.data.db import Db, open_db
-from vector2.data.page import pages_of
-from vector2.data.repo import is_repo
 from vector2.jobs.api import BoundJob, Job, jobs_of
-from vector2.mail.settings import MailSettings
-from vector2.mail.settings import check as check_mail
-from vector2.storage import Storage, StorageSettings, open_storage
-lazy from vector2.data.cache import QueryCache
-
-# The mailer loads only when something asks for it (PEP 810): it needs the email package.
-lazy from vector2.mail.send import JOB_NAME as MAIL_JOB
-lazy from vector2.mail.send import Mailer
 
 
 @dataclass(eq=False, slots=True)
@@ -48,7 +45,7 @@ class Node:
     scope: Literal["app", "request"]
     # The class, the function or the object itself.
     source: Any
-    needs: dict[str, Node] = field(default_factory=dict)
+    needs: dict[str, "Node"] = field(default_factory=dict)
     # Places that asked for it, such as `Orders.store`.
     used_by: list[str] = field(default_factory=list)
 
