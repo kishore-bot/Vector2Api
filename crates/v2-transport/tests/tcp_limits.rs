@@ -90,7 +90,9 @@ async fn default_limits_keep_more_than_256_connections() {
     // (the accept loop takes them in order).
     let last = open(loopback(3), addr, 1).await.pop().unwrap();
     let mut last = tls(last, &identity.cert).await;
-    last.write_all(b"GET /ping HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").await.unwrap();
+    last.write_all(b"GET /ping HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .await
+        .unwrap();
     let mut answer = Vec::new();
     last.read_to_end(&mut answer).await.unwrap();
     assert!(answer.starts_with(b"HTTP/1.1 200"), "{}", String::from_utf8_lossy(&answer));
