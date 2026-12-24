@@ -65,10 +65,25 @@ class RemoteClient:
             raise RemoteError("Keep the request body within 256 KiB.")
         return await self._send("POST", url, data, token, headers)
 
+    async def post_message(self, url: str, body: object, *, token: str | None = None,
+                           headers: Mapping[str, str] | None = None) -> tuple[str, bytes]:
+        """POST one JSON-RPC message. The answer is JSON or one text/event-stream; returns (media type, body)."""
+        try:
+            data = json.dumps(body, allow_nan=False, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        except (ValueError, TypeError, RecursionError):
+            raise RemoteError("Send a finite JSON body.") from None
+        if len(data) > MAX_RESPONSE:
+            raise RemoteError("Keep the request body within 256 KiB.")
+        return await self._exchange("POST", url, data, token, headers, events=True)
+
     async def _send(self, method: str, url: str, body: bytes | None, token: str | None,
                     extra: Mapping[str, str] | None = None) -> bytes:
+        return (await self._exchange(method, url, body, token, extra))[1]
+
+    async def _exchange(self, method: str, url: str, body: bytes | None, token: str | None,
+                        extra: Mapping[str, str] | None = None, *, events: bool = False) -> tuple[str, bytes]:
         checked = checked_url(url, self._hosts)
-        headers = {"accept": "application/json"}
+        headers = {"accept": "application/json, text/event-stream" if events else "application/json"}
         for key, value in (extra or {}).items():
             # Only plain, short header values: no line breaks, no field that could replace the auth header.
             if (type(key) is not str or type(value) is not str or not key.startswith("mcp-") or len(value) > 128
@@ -89,4 +104,5 @@ class RemoteClient:
             raise RemoteError(f"The remote host answered {reply.status}.")
         if len(reply.body) > MAX_RESPONSE:
             raise RemoteError("The remote reply is larger than 256 KiB.")
-        return reply.body
+        media = {name.lower(): value for name, value in reply.headers.items()}.get("content-type", "")
+        return media.split(";", 1)[0].strip().lower(), reply.body

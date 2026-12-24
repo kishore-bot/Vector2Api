@@ -566,3 +566,34 @@ def test_sse_refuses_a_server_request_and_too_many_events():
         _sse(answer, limit=0)
     with pytest.raises(ValueError):
         _sse(b'data: {"jsonrpc":"2.0","method":"notifications/x"}\n\n')  # no answer at all
+
+
+def mcp_stream_service(*, wrong_id=False, extra_request=False):
+    """Answers tools/list as JSON and tools/call as a text/event-stream, as the spec allows."""
+    def transport(target, method, headers, body, timeout, limit):
+        payload = json.loads(body)
+        if payload["method"] == "tools/list":
+            reply = {"jsonrpc": "2.0", "id": payload["id"], "result": {"tools": [TOOL]}}
+            return Response(200, {"content-type": "application/json"}, json.dumps(reply).encode())
+        answer = {"jsonrpc": "2.0", "id": "other" if wrong_id else payload["id"],
+                  "result": {"resultType": "complete", "structuredContent": {"temp": 21}, "isError": False}}
+        frames = [b'data: {"jsonrpc":"2.0","method":"notifications/progress","params":{}}\n\n']
+        if extra_request:
+            frames.append(b'data: {"jsonrpc":"2.0","id":"s1","method":"sampling/createMessage"}\n\n')
+        frames.append(b"data: " + json.dumps(answer).encode() + b"\n\n")
+        return Response(200, {"content-type": "text/event-stream; charset=utf-8"}, b"".join(frames))
+    return transport
+
+
+async def test_mcp_connection_reads_an_event_stream_answer():
+    field = connections(transport=mcp_stream_service())
+    with caller_request(ME), _budget():
+        assert await field.call("weather", "forecast", {"city": "Oslo"}) == {"temp": 21}
+
+
+async def test_mcp_connection_refuses_an_answer_for_another_request_or_a_server_request():
+    for service in (mcp_stream_service(wrong_id=True), mcp_stream_service(extra_request=True)):
+        field = connections(transport=service)
+        with caller_request(ME), _budget():
+            with pytest.raises(Unavailable):
+                await field.call("weather", "forecast", {"city": "x"})

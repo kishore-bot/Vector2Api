@@ -33,7 +33,7 @@ from time import monotonic
 from typing import Any
 
 from vector2.ai.gateway import caller
-from vector2.ai.mcp_client import _META, _VERSION
+from vector2.ai.mcp_client import _META, _VERSION, _sse
 from vector2.ai.run import use
 from vector2.config.secret import Secret
 from vector2.core.errors import (
@@ -334,30 +334,43 @@ class _Link:
         return self.tools
 
 
+async def _mcp_post(link: _Link, method: str, params: dict, headers: dict) -> dict:
+    """One MCP request. The answer is JSON or one event stream, and it must carry our request id."""
+    request_id = uuid.uuid4().hex
+    body = {
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "method": method,
+        "params": {**params, "_meta": _meta()},
+    }
+    media, raw = await link.remote.post_message(
+        link.spec.url,
+        body,
+        token=link.token,
+        headers={**headers, "mcp-protocol-version": _VERSION},
+    )
+    if media == "text/event-stream":
+        try:
+            reply = _sse(raw)
+        except ValueError:
+            raise RemoteError("The event stream is not valid.") from None
+    elif media == "application/json":
+        reply = _json(raw)
+    else:
+        raise RemoteError("The remote reply is neither JSON nor an event stream.")
+    if type(reply) is not dict or reply.get("id") != request_id or "error" in reply:
+        raise RemoteError("The reply does not answer this request.")
+    return reply.get("result")
+
+
 async def _list(link: _Link) -> dict[str, _Tool]:
     try:
         if link.spec.kind == "mcp":
-            body = {
-                "jsonrpc": "2.0",
-                "id": uuid.uuid4().hex,
-                "method": "tools/list",
-                "params": {"_meta": _meta()},
-            }
-            reply = _json(
-                await link.remote.post_json(
-                    link.spec.url,
-                    body,
-                    token=link.token,
-                    headers={
-                        "mcp-method": "tools/list",
-                        "mcp-protocol-version": _VERSION,
-                    },
-                )
-            )
-            result = (
-                reply.get("result")
-                if type(reply) is dict and "error" not in reply
-                else None
+            result = await _mcp_post(
+                link,
+                "tools/list",
+                {},
+                {"mcp-method": "tools/list"},
             )
             entries = result.get("tools") if type(result) is dict else None
             if type(entries) is not list:
@@ -527,30 +540,16 @@ class Connections:
     async def _send(self, link: _Link, tool: str, entry: _Tool, args: dict) -> Any:
         try:
             if link.spec.kind == "mcp":
-                body = {
-                    "jsonrpc": "2.0",
-                    "id": uuid.uuid4().hex,
-                    "method": "tools/call",
-                    "params": {"name": tool, "arguments": args, "_meta": _meta()},
-                }
-                reply = _json(
-                    await link.remote.post_json(
-                        link.spec.url,
-                        body,
-                        token=link.token,
-                        headers={
-                            "mcp-method": "tools/call",
-                            "mcp-name": tool,
-                            "mcp-protocol-version": _VERSION,
-                        },
-                    )
+                result = await _mcp_post(
+                    link,
+                    "tools/call",
+                    {"name": tool, "arguments": args},
+                    {"mcp-method": "tools/call", "mcp-name": tool},
                 )
-                result = reply.get("result") if type(reply) is dict else None
                 if (
                     type(result) is not dict
                     or result.get("isError") is True
                     or type(result.get("structuredContent")) is not dict
-                    or "error" in reply
                 ):
                     raise RemoteError("bad reply")
                 return result["structuredContent"]
