@@ -1,28 +1,33 @@
 """Caller-scoped model calls with durable metering and typed results."""
 
 import asyncio
-from collections.abc import AsyncIterator, Mapping, Sequence
-from contextlib import suppress
-from dataclasses import dataclass, replace
-from hashlib import sha256
 import inspect
 import json
 import logging
 import math
 import re
 import time
-from typing import Any, Callable, Literal, Protocol
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from contextlib import suppress
+from dataclasses import dataclass, replace
+from hashlib import sha256
+from typing import Any, Literal, Protocol
 from uuid import uuid4
 
 from vector2 import _native
 from vector2.ai.ledger import Alert, AlertPolicy, Ledger, Quota, Usage
 from vector2.ai.redact import Privacy, Redaction, StreamRestorer
 from vector2.ai.run import use
-from vector2.core.errors import DeadlineExceeded, Forbidden, Invalid, Unavailable, VectorError
+from vector2.core.errors import (
+    DeadlineExceeded,
+    Forbidden,
+    Invalid,
+    Unavailable,
+    VectorError,
+)
 from vector2.core.types import shape_of
 from vector2.data import batch
 from vector2.runtime.scope import seconds, shield
-
 
 _IDENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,119}")
 _TOOL = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -280,7 +285,7 @@ class AI:
     def __init__(self, ledger: Ledger, *, tenant: Quota, user: Quota,
                  timeout: str | float = "20s", retries: int = 1,
                  model: Llm | None = None, embedding: Llm | None = None,
-                 privacy: Privacy = Privacy(), alerts: AlertPolicy = AlertPolicy(),
+                 privacy: Privacy | None = None, alerts: AlertPolicy | None = None,
                  on_alert: Callable[[Alert], Any] | None = None):
         duration = seconds(timeout)
         if not 0 < duration <= 60 or type(retries) is not int or not 0 <= retries <= 3:
@@ -291,7 +296,9 @@ class AI:
         # The configured defaults, used by operations such as @rag and @cag.
         self.model, self.embedding = model, embedding
         # Redaction of outgoing text, spend warnings, and the app's hook for those warnings.
-        self._privacy, self._alerts, self._on_alert = privacy, alerts, on_alert
+        self._privacy = Privacy() if privacy is None else privacy
+        self._alerts = AlertPolicy() if alerts is None else alerts
+        self._on_alert = on_alert
 
     async def chat[T](self, model: Llm, messages: Sequence[Message], *, key: str,
                       output: type[T] | None = None, fallback: Llm | None = None,
@@ -367,7 +374,7 @@ class AI:
         if not isinstance(texts, Sequence) or isinstance(texts, str) or not 1 <= len(texts) <= _MAX_TEXTS:
             raise Invalid("Supply from 1 to 128 model inputs.")
         texts = tuple(texts)
-        sent, redaction, estimate = self._outbound_texts(texts)
+        sent, estimate = self._outbound_texts(texts)
         result = (await self._call("embed", model, sent, estimate, key, None, feature)).value
         if (type(result) is not list or len(result) != len(texts) or any(
             type(vector) is not list or not 1 <= len(vector) <= 4096 or any(
@@ -384,9 +391,9 @@ class AI:
         plain = _estimate(texts)
         redaction = self._redaction(who)
         if redaction is None:
-            return texts, None, plain
+            return texts, plain
         sent = tuple(redaction.redact(text) for text in texts)
-        return sent, redaction, max(plain, _estimate(sent))
+        return sent, max(plain, _estimate(sent))
 
     async def stream(self, model: Llm, messages: Sequence[Message], *, key: str,
                      fallback: Llm | None = None, feature: str = "") -> AsyncIterator[str]:

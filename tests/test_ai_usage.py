@@ -2,15 +2,22 @@
 
 import asyncio
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from importlib.resources import files
 
 import pytest
-
 from test_ai_gateway import ALICE, identity
 from test_ai_ledger import migrate, reserve, rows
 from vector2.ai.gateway import AI, Llm, Message, Reply
-from vector2.ai.ledger import Alert, AlertPolicy, Ledger, Quota, QuotaExceeded, Usage, schema_sql
+from vector2.ai.ledger import (
+    Alert,
+    AlertPolicy,
+    Ledger,
+    Quota,
+    QuotaExceeded,
+    Usage,
+    schema_sql,
+)
 from vector2.ai.usage import usage_report
 from vector2.config.settings import Config
 from vector2.core.errors import Invalid
@@ -203,3 +210,19 @@ async def test_a_failing_warning_hook_never_breaks_the_call(database):
         reply = await identity(ALICE, lambda: ai.complete(priced, (Message("user", "hi"),), key="hook-1"))
     assert reply.value == "answer"
     assert [a.kind for a in seen] == ["budget_daily"]
+
+
+def test_ai_upgrade_cli_prints_only_the_v2_step(capsys):
+    from vector2.cli.main import main
+
+    assert main(["ai", "upgrade"]) == 0
+    out = capsys.readouterr().out
+    assert out == schema_sql(upgrade=True)
+    assert "CREATE TABLE vector2_ai.refusals" in out and "CREATE TABLE vector2_ai.calls" not in out
+
+
+def test_ai_usage_cli_needs_a_tenant(capsys):
+    from vector2.cli.main import main
+
+    assert main(["ai", "usage", "--app", "missing.py"]) != 0
+    assert "--tenant" in capsys.readouterr().err

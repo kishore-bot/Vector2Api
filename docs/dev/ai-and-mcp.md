@@ -210,6 +210,50 @@ vector rag schema       # the retrieval migration, fresh install
 vector rag upgrade      # the v1 upgrade SQL
 ```
 
+## 💰 Usage, cost and spend warnings
+
+The ledger records each call's feature name, start and end time, outcome, cache-read and cache-write tokens, and cost. Refusals by quota are counted per day. Costs are **estimates**: the tokens the provider reported, times the prices in `[ai]`. They are not an invoice.
+
+A 0.2.0 database upgrades with `vector ai upgrade` (it prints only the v1 to v2 step, additive, old rows get feature `""`). Re-grant EXECUTE on the functions afterwards, because the step replaces two of them. A new install uses `vector ai schema`.
+
+`vector2.ai.usage.usage_report` returns one tenant's rows by day, user, feature, provider and model. The window is at most 366 days and the report has at most 1000 rows. `AiUsage` is a ready unit you add yourself, with its own permission `ai-usage:read`:
+
+```python
+app = App(AiUsage, ...)          # GET-style query at /ai-usage, needs ai-usage:read
+```
+
+```sh
+vector ai usage --tenant acme --days 30 --app app.py   # operator view; --json for JSON
+```
+
+Set `[ai] budget_warning = 0.8` (share of the daily or monthly budget) and `spike_factor = 3.0` (the last 15 minutes against the average 15 minutes of the day before). 0 turns either off. Each warning is written once per window, even with several workers, as a log line with no personal data. Pass `on_alert=` to `settings.gateway(...)` to receive a typed `Alert`. A failing hook never breaks a model call. Budget warnings use settled spend, so reserved spend in flight is not counted yet.
+
+## 🙈 Redaction in the gateway
+
+Off by default. Turn it on with `[ai] redact = ["email", "phone"]`, and pass literal strings the app knows with `literals=`, which is called once per request:
+
+```python
+gateway = settings.gateway(found, db, models, literals=lambda: current_customer_names())
+```
+
+Chat, stream, tool proposals and embeddings all redact the user and document text before it leaves the process. Placeholders such as `[EMAIL_3f9a0c1d2e4b5a6f]` come back in the reply, including across stream chunks. A placeholder is a hash of the tenant and the value, so the same document gives the same text on every call and a provider's prefix cache keeps working. Two tenants never share a placeholder. Text a user types as a placeholder is restored as typed.
+
+Tool arguments are **never** restored. They reach app code and other systems, and an email written into JSON can break it. Your tool gets the placeholder and looks up the real value from its own data.
+
+It does not detect names, addresses, account numbers or other free text. Phone numbers are matched by digit count, so some formats are missed and some long numbers are replaced. Anyone who knows a value and its tenant can compute its placeholder. If the literal hook fails, the call is refused and nothing is sent.
+
+## 🧵 Long chats
+
+`vector2.ai.history.History` keeps a conversation inside a token budget. The newest messages stay whole. Older ones become one short summary, made by a cheaper model through the gateway (metered under feature `history.summary`).
+
+```python
+history = History(db, ai, summarizer=cheap_model, tokens=8192)
+await history.append("support", [Message("user", text), Message("assistant", answer)])
+fitted = await history.fit("support", system=[Message("system", "Be brief.")])
+```
+
+`fitted.messages` is what to send. System messages are never stored or summarised. The summary is quoted JSON marked as data, not instructions. A stored summary is reused until new messages overflow the budget. If the summary call fails, `fitted.summary_failed` is true and only the newest messages are sent. `delete(thread)` and `purge_expired()` remove stored text. Tables are per user and tenant, with row-level security forced (`history_schema.sql`). Parallel appends are ordered on the thread row and lose nothing.
+
 ## 🧪 Evals
 
 Score an agent or tool against recorded cases, with no model call:
