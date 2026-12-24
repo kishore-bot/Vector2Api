@@ -42,26 +42,26 @@ No API token is stored. PyPI trusts GitHub's OIDC login for this one workflow an
 
 The environments differ because PyPI refuses two pending publishers with the same repository, workflow and environment. A pending publisher does **not** reserve the name. The first upload creates the project.
 
-## 🚀 Publishing 0.2.1
+## 🚀 Publishing 0.3.0
 
-1. Make sure the tag `v0.2.1` exists and points at the commit you want. Only the owner creates tags.
+1. Make sure the tag `v0.3.0` exists and points at the commit you want. Only the owner creates tags.
 2. **TestPyPI first.** Actions, `publish`, *Run workflow*, choose the tag in *Use workflow from*, `target` = `testpypi`. Approve `testpypi-server`, then `testpypi`.
 3. Check in a clean venv on Python 3.15:
    ```sh
    python3.15 -m venv /tmp/check
    /tmp/check/bin/pip install --index-url https://test.pypi.org/simple/ \
-     --extra-index-url https://pypi.org/simple/ "vector2api[native]==0.2.1"
+     --extra-index-url https://pypi.org/simple/ "vector2api[native]==0.3.0"
    /tmp/check/bin/vector doctor
    ```
 4. **Then PyPI.** Same steps with `target` = `pypi`. Approve `pypi-server`, then `pypi`.
 
-PyPI never accepts a version twice. If the upload fails halfway, bump to `0.2.2` rather than reusing a number.
+PyPI never accepts a version twice. If the upload fails halfway, bump to `0.3.1` rather than reusing a number.
 
 ## 📎 GitHub release files
 
-1. Create the GitHub release for `v0.2.1` (the owner's action).
+1. Create the GitHub release for `v0.3.0` (the owner's action).
 2. It starts `release-assets.yml` by itself. The optimized sdists and wheels are attached to the release.
-3. To rebuild the files for an existing release: Actions, `release-assets`, *Run workflow*, `tag` = `v0.2.1`.
+3. To rebuild the files for an existing release: Actions, `release-assets`, *Run workflow*, `tag` = `v0.3.0`.
 
 Nothing from this path reaches PyPI.
 
@@ -76,7 +76,7 @@ Nothing from this path reaches PyPI.
 
 ## ✍️ Windows wheel signing
 
-`publish.yml` and `build-wheels.yml` do **not** sign the Windows `.pyd`. The signing steps live in `wheels.yml` and need the names in [Releasing](releasing.md). Without a signature, some Windows machines block the import (Application Control). Decide before the PyPI upload whether `0.2.1` ships unsigned on Windows.
+`publish.yml` and `build-wheels.yml` do **not** sign the Windows `.pyd`. The signing steps live in `wheels.yml` and need the names in [Releasing](releasing.md). Without a signature, some Windows machines block the import (Application Control). Decide before the PyPI upload whether `0.3.0` ships unsigned on Windows.
 
 ## ✅ After an upload
 

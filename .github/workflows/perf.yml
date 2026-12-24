@@ -6,7 +6,7 @@ name: perf
 # between runs, not proof of speed. The P47 comparison stays separate.
 #
 # Nothing is published and no secret is used. It never runs for pull requests.
-# A drop of Vector2 req/s or a growth of its peak RSS by more than 15% against the last
+# A drop of Vector2API req/s or a growth of its peak RSS by more than 15% against the last
 # successful dev run is a warning in the summary, not a failure. A wrong answer fails.
 
 on:

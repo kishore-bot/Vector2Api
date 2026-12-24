@@ -31,7 +31,7 @@ These figures come from the project's development notes. The P47 record does not
 
 Source: the first run of [the trend check](#-the-trend-check-perfyml), commit `9ed269e`, on a shared 4-CPU GitHub machine. One 10 s run per cell. Requests per second:
 
-| Route | Clients | Vector2 HTTP/3 | Vector2 HTTP/1.1 | FastAPI HTTP/1.1 |
+| Route | Clients | Vector2API HTTP/3 | Vector2API HTTP/1.1 | FastAPI HTTP/1.1 |
 | --- | ---: | ---: | ---: | ---: |
 | Plain JSON, Python handler | 1 | 10,146 | 743 | 6,586 |
 | Plain JSON, Python handler | 8 | 37,674 | 1,054 | 9,350 |
@@ -43,13 +43,13 @@ Source: the first run of [the trend check](#-the-trend-check-perfyml), commit `9
 
 - **HTTP/1.1 was much slower than FastAPI.** That version closed the connection after every answer, and refused more than 32 connections from one address. Both are fixed in 0.2.0. These numbers are from before the fix. The [next section](#-http11-after-the-keep-alive-fix-github-24-december-2026) has the new ones.
 - **HTTP/3 was faster:** 1.5 to 4 times FastAPI's requests per second. FastAPI on Uvicorn has no HTTP/3, so this compares two servers over two protocols, not the same protocol.
-- Peak memory in these runs: Vector2 with Python 42 to 53 MB, FastAPI 62 to 69 MB, `vector2-server` 8 to 18 MB.
+- Peak memory in these runs: Vector2API with Python 42 to 53 MB, FastAPI 62 to 69 MB, `vector2-server` 8 to 18 MB.
 
 ## 🔌 HTTP/1.1 after the keep-alive fix (GitHub, 24 December 2026)
 
 Source: two runs of the trend check, both with the fix. Run A is commit `eee70f6` on an AMD EPYC 7763. Run B is commit `8cbc741` (the files of v0.2.0) on an Intel Xeon Platinum 8573C. Both machines are shared and have 4 CPUs. One 10 s run per cell. HTTP/1.1 over TLS, requests per second:
 
-| Route | Clients | Before the fix | Run A: Vector2 | Run A: FastAPI | Run B: Vector2 | Run B: FastAPI |
+| Route | Clients | Before the fix | Run A: Vector2API | Run A: FastAPI | Run B: Vector2API | Run B: FastAPI |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Plain JSON, Python handler | 1 | 743 | 6,152 | 4,246 | 8,081 | 6,954 |
 | Plain JSON, Python handler | 8 | 1,054 | 32,458 | 5,648 | 58,518 | 8,478 |
@@ -62,16 +62,16 @@ Source: two runs of the trend check, both with the fix. Run A is commit `eee70f6
 Good:
 
 - **No errors in any cell**, also with 64 clients. Before the fix, 64 clients got errors.
-- Vector2 answered more requests per second than FastAPI in every cell that both have.
-- Peak memory on HTTP/1.1: Vector2 with Python 42 to 48 MB, FastAPI 61 to 69 MB, `vector2-server` 7 to 13 MB.
+- Vector2API answered more requests per second than FastAPI in every cell that both have.
+- Peak memory on HTTP/1.1: Vector2API with Python 42 to 48 MB, FastAPI 61 to 69 MB, `vector2-server` 7 to 13 MB.
 
 Bad, or not proven:
 
 - **With 1 client the lead is small.** In run B, plain JSON is only 16% ahead of FastAPI.
 - **HTTP/3 is now slower than HTTP/1.1 under load.** With 64 clients in run B, plain JSON does 37,808 requests per second on HTTP/3 and 73,499 on HTTP/1.1. The declared route does 21,493 and 26,700.
 - **More clients add latency.** The database route with a Python handler has a p99 of 0.5 ms with 1 client and 7.3 ms with 64 clients (run B).
-- **With 1 client on HTTP/1.1, some time is not explained.** The average time per request is about 0.05 ms higher than the median on every Vector2 route. A few slow requests could cause this, for example when a connection closes after 1,000 requests and a new one opens. The cause is not measured.
-- **Run B is not faster code than run A.** The CPU is different, so compare Vector2 and FastAPI only inside one run. The numbers before the fix come from a third run, so that comparison is rough too.
+- **With 1 client on HTTP/1.1, some time is not explained.** The average time per request is about 0.05 ms higher than the median on every Vector2API route. A few slow requests could cause this, for example when a connection closes after 1,000 requests and a new one opens. The cause is not measured.
+- **Run B is not faster code than run A.** The CPU is different, so compare Vector2API and FastAPI only inside one run. The numbers before the fix come from a third run, so that comparison is rough too.
 - The load tool shares the CPUs with the server, and each cell ran only once per run. This is a trend, not a final benchmark.
 
 ## 🛠️ Measure it yourself
@@ -105,7 +105,7 @@ Each peer serves the same tiny app, and the answers are checked before any timin
 
 The load tool is [oha](https://github.com/hatoo/oha) 1.17.0, built from its crate (checked against the crates.io checksum), since its release binaries have no HTTP/3. Each cell (peer, protocol, route, clients) starts a fresh server. It gets a warmup, then the timed run, which measures req/s, p50 and p99 latency, errors (non-200 answers and failed requests), peak RSS (`VmHWM`) and the CPU time of the server per request (from `/proc/PID/stat`, without PostgreSQL). The FastAPI versions are pinned with hashes in `scripts/perf/fastapi-requirements.txt`.
 
-The job summary shows the tables. The `perf-results` artifact (kept 90 days) holds `perf.json` with the raw numbers, the versions, the machine and the commit, plus the server logs. The job then compares with the last successful `dev` run. A Vector2 cell that lost more than 15% req/s, or grew more than 15% in peak RSS, is a **warning**, never a failure. Run the workflow again before you act on one.
+The job summary shows the tables. The `perf-results` artifact (kept 90 days) holds `perf.json` with the raw numbers, the versions, the machine and the commit, plus the server logs. The job then compares with the last successful `dev` run. A Vector2API cell that lost more than 15% req/s, or grew more than 15% in peak RSS, is a **warning**, never a failure. Run the workflow again before you act on one.
 
 > [!NOTE]
 > GitHub shows **Run workflow** only once `perf.yml` is on the default branch.
