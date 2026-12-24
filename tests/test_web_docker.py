@@ -1,7 +1,5 @@
 """`vector new --docker` writes a multi-stage Dockerfile and a safe .dockerignore."""
 
-from pathlib import Path
-
 from vector2.cli.new import new_project
 from vector2.web.docker import DOCKERFILE, DOCKERIGNORE
 

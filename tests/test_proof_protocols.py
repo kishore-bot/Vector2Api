@@ -8,7 +8,6 @@ Skips when a client is missing or curl has no HTTP/3.
 
 import asyncio
 import json
-import os
 import sys
 import uuid
 from contextlib import asynccontextmanager
