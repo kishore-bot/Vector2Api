@@ -18,10 +18,12 @@ from typing import Any, ClassVar
 from vector2.core.errors import Invalid, StartupError
 from vector2.data.db import Db
 from vector2.data.model import Model, meta_of
-from vector2.data.select import Select
+from vector2.data.select import Column, Select
 
 # Rows that one `add_all` may store. Bigger lists are split by the caller.
 ADD_ALL_LIMIT = 1000
+# Keys per query in Repo.linked.
+LINKED_KEYS = 1000
 
 
 class Repo:
@@ -85,6 +87,37 @@ class Repo:
             self._row(row)
         async with self.db.transaction():
             return [await self.db.add(row) for row in rows]
+
+    async def linked(self, rows: Iterable[Any], ref: Column) -> dict[Any, Any]:
+        """The rows that a Ref field points at, keyed by their key:
+
+            customers = await repo.linked(orders, Order.customer_id)
+            customers[order.customer_id].name
+
+        One query per 1000 keys, with the tenant and soft-delete filters of
+        `db.all`. A key that is missing or deleted has no entry."""
+        if not isinstance(ref, Column):
+            raise TypeError("linked takes a Ref field, such as Order.customer_id")
+        owner = meta_of(ref.model)
+        field = owner.columns[ref.name]
+        if field.ref is None:
+            raise TypeError(f"{ref.model.__name__}.{ref.name} is not a Ref, so there is nothing to link")
+        target = owner.target(field)
+        unique: dict[Any, None] = {}
+        for row in rows:
+            if not isinstance(row, ref.model):
+                raise TypeError(f"linked takes {ref.model.__name__} rows, not {type(row).__name__}")
+            value = getattr(row, ref.name)
+            if value is not None:
+                unique[value] = None
+        keys = list(unique)
+        found: dict[Any, Any] = {}
+        key_field = getattr(target.cls, target.key.name)
+        for start in range(0, len(keys), LINKED_KEYS):
+            chunk = keys[start:start + LINKED_KEYS]
+            for row in await self.db.all(Select(target.cls).where(key_field.in_(chunk)).limit(len(chunk))):
+                found[getattr(row, target.key.name)] = row
+        return found
 
     async def save(self, row: Any) -> Any:
         """Writes the changed fields of a row that was read. With a `version()`

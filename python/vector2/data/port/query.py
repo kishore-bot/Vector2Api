@@ -8,8 +8,8 @@ here. Values pass through `codec.to_sql` and become parameters.
 from collections.abc import Callable
 from typing import Any
 
-from vector2.data.port import codec
 from vector2.data.model import quoted
+from vector2.data.port import codec
 from vector2.data.select import Both, Compare, Condition, In, Like, Not
 
 # Takes a value, adds it to the statement, and returns its place.
@@ -50,6 +50,11 @@ def _compare(condition: Compare, place: Place, style: str, null_safe_not_equal: 
     about = condition.column.model.__vector_model__.columns[condition.column.name]
     if about.is_json:
         raise TypeError(f"{condition.column!r} is stored as JSON, so it cannot be compared. Use db.sql")
+    if about.sql_type == "numeric" and style == "sqlite" and condition.sign not in ("=", "<>"):
+        raise TypeError(
+            f"{condition.column!r} is a decimal, stored as text on SQLite, so {condition.sign} would "
+            "compare wrongly. Use an integer field, or filter in code"
+        )
     value = place(codec.to_sql(about.sql_type, condition.value, style))
     if condition.sign == "<>" and about.nullable:
         # In Python None is not 5. SQL would leave such a row out.

@@ -1,12 +1,24 @@
 """Values in the form each database stores them, and back again.
 
 `style` is "sqlite", "mysql" or "mongo". Times are kept as timezone-aware
-datetimes in the program. SQLite keeps them as ISO text with an offset, MySQL
-as UTC without an offset, MongoDB as its own UTC datetime.
+datetimes in the program.
+
+- SQLite keeps a time as text in UTC with a fixed width, `2026-12-24T10:00:00.000000Z`,
+  so text order is time order. Rows that 0.2.0 wrote with an offset (`+00:00`)
+  still read back, but they do not compare or sort with the new rows.
+- MySQL keeps UTC without an offset.
+- MongoDB keeps a UTC datetime with milliseconds only. Microseconds are cut off
+  (rounded down) on write and in filters alike, so equality on the same value
+  still matches. The row that `add` returns shows the cut value.
+- SQLite keeps a decimal as canonical text (`12.5`, `100`), so equality works.
+  `<`, `>` and ORDER BY on a decimal are refused there, because text order is wrong.
+  MongoDB keeps it as Decimal128 (at most 34 digits) and sorts correctly.
+  Rows that 0.2.0 wrote as text (`12.50`) read back, but do not match the new form.
 """
 
 import dataclasses
 import json
+import typing
 import uuid
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
@@ -29,6 +41,31 @@ def json_default(value: object) -> Any:
     raise TypeError(f"{type(value).__name__} cannot be stored as JSON")
 
 
+def _canonical(value: Decimal) -> str:
+    """A decimal as text with no exponent and no trailing zeros, exact. Equal numbers give equal text."""
+    if not isinstance(value, Decimal):
+        value = Decimal(str(value))
+    if not value.is_finite():
+        raise Invalid("a decimal must be a finite number")
+    text = format(value, "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return "0" if text in ("", "-0") else text
+
+
+def _decimal128(value: Decimal) -> Any:
+    """A Decimal128, which MongoDB sorts and compares as a number. Refuses more than 34 digits."""
+    from bson.decimal128 import Decimal128
+
+    text = _canonical(value)
+    if len(text.lstrip("-").replace(".", "").lstrip("0")) > 34:
+        raise Invalid("a decimal may have at most 34 digits in MongoDB")
+    try:
+        return Decimal128(Decimal(text))
+    except ArithmeticError, ValueError:
+        raise Invalid("this decimal is out of range for MongoDB") from None
+
+
 def to_sql(sql_type: str, value: Any, style: str) -> Any:
     """The value of one column, ready for the driver."""
     if value is None:
@@ -39,11 +76,12 @@ def to_sql(sql_type: str, value: Any, style: str) -> Any:
     if sql_type == "timestamptz":
         if not isinstance(value, datetime) or value.tzinfo is None:
             raise Invalid("a time needs a time zone, such as datetime.now(UTC)")
+        utc = value.astimezone(UTC)
         if style == "mysql":
-            return value.astimezone(UTC).replace(tzinfo=None)
+            return utc.replace(tzinfo=None)
         if style == "mongo":
-            return value.astimezone(UTC)
-        return value.isoformat()
+            return utc.replace(microsecond=utc.microsecond // 1000 * 1000)
+        return f"{utc:%Y-%m-%dT%H:%M:%S}.{utc.microsecond:06d}Z"
     if sql_type == "date":
         if style == "sqlite":
             return value.isoformat()
@@ -53,7 +91,11 @@ def to_sql(sql_type: str, value: Any, style: str) -> Any:
     if sql_type == "uuid":
         return str(value)
     if sql_type == "numeric":
-        return value if style == "mysql" else str(value)
+        if style == "mysql":
+            return value
+        if style == "mongo":
+            return _decimal128(value)
+        return _canonical(value)
     return value
 
 
@@ -66,7 +108,7 @@ def plain(value: Any, style: str) -> Any:
     if isinstance(value, uuid.UUID):
         return str(value)
     if isinstance(value, Decimal):
-        return value if style == "mysql" else str(value)
+        return to_sql("numeric", value, style)
     if isinstance(value, list | dict | tuple):
         return to_sql("jsonb", value, style)
     return value
@@ -100,7 +142,53 @@ def from_sql(sql_type: str, value: Any) -> Any:
         case "uuid":
             return value if isinstance(value, uuid.UUID) else uuid.UUID(str(value))
         case "numeric":
-            return value if isinstance(value, Decimal) else Decimal(str(value))
+            if isinstance(value, Decimal):
+                return value
+            if hasattr(value, "to_decimal"):
+                return value.to_decimal()
+            return Decimal(str(value))
         case "jsonb":
             return json.loads(value) if isinstance(value, str | bytes) else value
     return value
+
+
+def from_column(cls: type, name: str, sql_type: str, value: Any) -> Any:
+    """One column of a row read from the database, as the model field wants it.
+    A JSON field that is a dataclass comes back as that dataclass, as on PostgreSQL."""
+    found = from_sql(sql_type, value)
+    if sql_type == "jsonb" and found is not None:
+        return rebuild(_hints(cls).get(name), found)
+    return found
+
+
+def rebuild(hint: Any, value: Any) -> Any:
+    """Turns JSON dicts and lists back into the dataclasses that the hint names."""
+    if value is None or hint is None:
+        return value
+    args = typing.get_args(hint)
+    origin = typing.get_origin(hint)
+    if origin is typing.Union or (
+        origin is None and type(hint).__name__ == "UnionType"
+    ):
+        for option in args:
+            if option is not type(None):
+                return rebuild(option, value)
+    if origin is list and isinstance(value, list) and args:
+        return [rebuild(args[0], item) for item in value]
+    if dataclasses.is_dataclass(hint) and isinstance(value, dict):
+        fields = _hints(hint)
+        return hint(
+            **{name: rebuild(fields.get(name), item) for name, item in value.items()}
+        )
+    return value
+
+
+_HINTS: dict[type, dict[str, Any]] = {}
+
+
+def _hints(cls: type | None) -> dict[str, Any]:
+    if cls is None:
+        return {}
+    if cls not in _HINTS:
+        _HINTS[cls] = typing.get_type_hints(cls)
+    return _HINTS[cls]

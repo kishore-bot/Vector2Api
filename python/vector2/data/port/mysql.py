@@ -77,7 +77,7 @@ def connect(settings: DatabaseSettings, folder: Path) -> Any:
     try:
         import pymysql
     except ImportError:
-        raise StartupError('MySQL needs its driver. Install the extra: pip install "vector2[mysql]"') from None
+        raise StartupError('MySQL needs its driver. Install the extra: pip install "vector2api[mysql]"') from None
     tls: dict[str, Any] | None = None
     if settings.tls != "off":
         # A non-empty dict: an empty one is false, and the driver would not use TLS.

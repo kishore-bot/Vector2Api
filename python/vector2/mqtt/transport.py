@@ -75,7 +75,7 @@ def _paho_client(settings: MqttSettings) -> Any:
         from paho.mqtt import client as mqtt
         from paho.mqtt.enums import CallbackAPIVersion, MQTTProtocolVersion
     except ImportError as error:
-        raise StartupError("MQTT needs the extra: pip install 'vector2[mqtt]'") from error
+        raise StartupError("MQTT needs the extra: pip install 'vector2api[mqtt]'") from error
     return mqtt.Client(
         CallbackAPIVersion.VERSION2, client_id=settings.client_id,
         protocol=MQTTProtocolVersion.MQTTv5, manual_ack=True,

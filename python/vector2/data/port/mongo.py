@@ -5,27 +5,59 @@ the tenant filter, and the filter is built here from the condition objects of
 the models. Values are always wrapped in an operator, so a value that looks like
 an operator is only a value. Refused: `$where`, JavaScript, `$expr`, and any
 operator outside the short list below. SQL-only features raise a clear error.
+
+Transactions need a replica set (a standalone server has none). `db.transaction()`
+keeps one client session in a ContextVar; every read and write inside uses it.
+A transaction inside another one joins it. The key counter stays outside, so
+generated keys may have gaps. Ref checks read the target; they are not locks.
 """
 
 import contextlib
+import contextvars
 import re
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from vector2.config.settings import DatabaseSettings
-from vector2.core.errors import Conflict, DatabaseError, Invalid, NotFound, StartupError, Unavailable
+from vector2.core.errors import (
+    Conflict,
+    DatabaseError,
+    Invalid,
+    NotFound,
+    StartupError,
+    Unavailable,
+    VectorError,
+)
 from vector2.data import tenant
-from vector2.data.port import codec
 from vector2.data.db import UNLIMITED, Db
-from vector2.data.model import Meta, Model, meta_of
+from vector2.data.model import ColumnMeta, Meta, Model, meta_of
+from vector2.data.port import codec
 from vector2.data.select import Both, Compare, Condition, In, Like, Not, Select
+from vector2.data.soft import hides_deleted
+from vector2.data.tx import ISOLATIONS
 
 # The only operators a filter may use. Logic operators go at the top or around them.
 _COMPARE = {"=": "$eq", "<>": "$ne", "<": "$lt", "<=": "$lte", ">": "$gt", ">=": "$gte"}
-_FIELD_OPERATORS = frozenset({"$eq", "$ne", "$lt", "$lte", "$gt", "$gte", "$in", "$regex"})
+_FIELD_OPERATORS = frozenset(
+    {"$eq", "$ne", "$lt", "$lte", "$gt", "$gte", "$in", "$regex"}
+)
 _LOGIC = frozenset({"$and", "$or", "$nor"})
 _COUNTERS = "vector2_counters"
+# MongoDB error code of a write conflict between two transactions.
+_WRITE_CONFLICT = 112
+# The transaction of this task: (port, _Txn). Set by db.transaction(), read by every call.
+_active: contextvars.ContextVar[tuple[object, _Txn] | None] = contextvars.ContextVar(
+    "vector2_mongo_transaction",
+    default=None,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _Txn:
+    session: Any
+    read_only: bool
 
 
 def condition(node: Condition) -> dict[str, Any]:
@@ -34,12 +66,20 @@ def condition(node: Condition) -> dict[str, Any]:
         field = node.column.name
         about = node.column.model.__vector_model__.columns[field]
         if about.is_json:
-            raise TypeError(f"{node.column!r} is stored as JSON, so it cannot be compared. Use db.sql")
+            raise TypeError(
+                f"{node.column!r} is stored as JSON, so it cannot be compared. Use db.sql"
+            )
         if isinstance(node.value, dict | list | tuple | set):
-            raise Invalid(f"{field}: a filter takes one value, not a document or a list")
+            raise Invalid(
+                f"{field}: a filter takes one value, not a document or a list"
+            )
         if node.value is None:
             return {field: {"$eq" if node.sign == "=" else "$ne": None}}
-        return {field: {_COMPARE[node.sign]: codec.to_sql(about.sql_type, node.value, "mongo")}}
+        return {
+            field: {
+                _COMPARE[node.sign]: codec.to_sql(about.sql_type, node.value, "mongo")
+            }
+        }
     if isinstance(node, In):
         about = node.column.model.__vector_model__.columns[node.column.name]
         values = [codec.to_sql(about.sql_type, value, "mongo") for value in node.values]
@@ -56,11 +96,22 @@ def condition(node: Condition) -> dict[str, Any]:
     raise TypeError(f"{type(node).__name__} is not a condition MongoDB supports")
 
 
-def build_filter(meta: Meta, scope: str | None, conditions: tuple[Condition, ...] = ()) -> dict[str, Any]:
-    """The whole filter of a query: the tenant first, then the conditions. Checked before it is returned."""
+def hidden(meta: Meta) -> list[dict[str, Any]]:
+    """The filter that hides soft-deleted rows. `{field: null}` also matches a
+    missing field, so a document without the field counts as not deleted."""
+    if meta.soft_name and hides_deleted():
+        return [{meta.soft_name: {"$eq": None}}]
+    return []
+
+
+def build_filter(
+    meta: Meta, scope: str | None, conditions: tuple[Condition, ...] = ()
+) -> dict[str, Any]:
+    """The whole filter of a query: the tenant, the soft-delete mark, then the conditions. Checked before it is returned."""
     clauses: list[dict[str, Any]] = []
     if scope is not None:
         clauses.append({meta.tenant_name: {"$eq": scope}})
+    clauses += hidden(meta)
     clauses += [condition(node) for node in conditions]
     query = {"$and": clauses} if clauses else {}
     validate(query, set(meta.columns))
@@ -78,19 +129,27 @@ def validate(node: Any, fields: set[str], *, top: bool = True) -> None:
             for item in value:
                 validate(item, fields, top=False)
         elif key.startswith("$"):
-            raise DatabaseError(f"MongoDB filter refused: the operator {key} is not allowed")
+            raise DatabaseError(
+                f"MongoDB filter refused: the operator {key} is not allowed"
+            )
         elif key not in fields:
             raise Invalid(f"{key}: there is no such field")
         elif isinstance(value, dict):
             if not value:
-                raise DatabaseError(f"MongoDB filter refused: {key} has an empty operator document")
+                raise DatabaseError(
+                    f"MongoDB filter refused: {key} has an empty operator document"
+                )
             for operator, operand in value.items():
                 if operator not in _FIELD_OPERATORS:
-                    raise DatabaseError(f"MongoDB filter refused: the operator {operator} is not allowed")
+                    raise DatabaseError(
+                        f"MongoDB filter refused: the operator {operator} is not allowed"
+                    )
                 if operator == "$in" and not isinstance(operand, list):
                     raise DatabaseError("MongoDB filter refused: $in takes a list")
                 if isinstance(operand, dict):
-                    raise DatabaseError(f"MongoDB filter refused: {key} takes a plain value")
+                    raise DatabaseError(
+                        f"MongoDB filter refused: {key} takes a plain value"
+                    )
         elif isinstance(value, list | tuple | set):
             raise DatabaseError(f"MongoDB filter refused: {key} takes one value")
 
@@ -99,8 +158,26 @@ def sort_for(select: Select[Any]) -> list[tuple[str, int]]:
     return [(sort.column.name, -1 if sort.down else 1) for sort in select.all_sorts()]
 
 
+def _every_model() -> list[type[Model]]:
+    """The models loaded in this process. Used to find the Refs that point at a model."""
+    found: list[type[Model]] = []
+    stack = list(Model.__subclasses__())
+    while stack:
+        model = stack.pop()
+        if "__vector_model__" in vars(model):
+            found.append(model)
+        stack.extend(model.__subclasses__())
+    return found
+
+
+def _is_write_conflict(error: BaseException) -> bool:
+    has_label = getattr(error, "has_error_label", None)
+    labelled = bool(has_label and has_label("TransientTransactionError"))
+    return labelled or getattr(error, "code", None) == _WRITE_CONFLICT
+
+
 class MongoPort(Db):
-    """`Db`'s methods for MongoDB. A transaction, raw SQL and the cache are refused."""
+    """`Db`'s methods for MongoDB. Raw SQL and the cache are refused."""
 
     def __init__(self, client: Any, database: Any):
         # Db.__init__ builds the native PostgreSQL engine. This adapter has none.
@@ -111,113 +188,290 @@ class MongoPort(Db):
         self._cache = None
         self._replicas = None
         self._readers: dict = {}
+        self._txn_ready = False
 
     def _collection(self, meta: Meta) -> Any:
         return self._database[meta.table]
 
-    async def _run(self, sql: str, values: list[Any], reader=None, **options: Any) -> tuple[list, int]:
-        raise DatabaseError("MongoDB has no SQL. This feature needs a PostgreSQL database")
+    def _session(self) -> Any:
+        """The session of the transaction of this task on this port, or None."""
+        found = _active.get()
+        return found[1].session if found is not None and found[0] is self else None
+
+    def _writable(self) -> None:
+        found = _active.get()
+        if found is not None and found[0] is self and found[1].read_only:
+            raise DatabaseError("this transaction is read only")
+
+    async def _run(
+        self, sql: str, values: list[Any], reader=None, **options: Any
+    ) -> tuple[list, int]:
+        raise DatabaseError(
+            "MongoDB has no SQL. This feature needs a PostgreSQL database"
+        )
 
     def diagnostics(self) -> dict[str, Any]:
         return {"kind": self.kind}
 
     async def ping(self) -> None:
+        from pymongo.errors import PyMongoError
+
         try:
             await self._database.command("ping")
-        except Exception:
+        except PyMongoError:
             raise Unavailable("the database cannot be reached, try again") from None
 
     async def close(self) -> None:
         await self._client.close()
 
-    # Refused features
+    # Transactions
 
     def transaction(self, isolation: Any = None, *, read_only: bool = False):
-        raise DatabaseError("MongoDB has no transactions in this release. Write one document at a time")
+        """Everything inside happens together, or not at all. A transaction inside
+        another one joins it: a failure inside still undoes the outer one.
+        MongoDB gives snapshot isolation, so "repeatable read" and "read committed"
+        are honoured, and "serializable" is refused."""
+        if isolation is not None and isolation not in ISOLATIONS:
+            raise TypeError(f"isolation must be one of {', '.join(ISOLATIONS)}")
+        if isolation == "serializable":
+            raise DatabaseError(
+                "MongoDB gives snapshot isolation, which is repeatable read. serializable cannot be "
+                "honoured, so it is refused. Use isolation='repeatable read'"
+            )
+        return self._transaction(isolation, read_only)
 
-    async def sql(self, statement: Any, into: type | None = None, *, allow_all: bool = False) -> list:
-        raise DatabaseError("MongoDB has no SQL. Use get, find, add, save, remove, count or exists")
+    async def _replica_set(self) -> None:
+        if self._txn_ready:
+            return
+        from pymongo.errors import PyMongoError
 
-    async def admin_sql(self, statement: Any, into: type | None = None, *, allow_all: bool = False) -> list:
+        try:
+            hello = await self._database.command("hello")
+        except PyMongoError:
+            raise Unavailable("the database cannot be reached, try again") from None
+        if "setName" not in hello and hello.get("msg") != "isdbgrid":
+            raise DatabaseError(
+                "MongoDB transactions need a replica set. This server is standalone: start it as a "
+                "replica set, even with one member, to use db.transaction() and add_all()"
+            )
+        self._txn_ready = True
+
+    @contextlib.asynccontextmanager
+    async def _transaction(
+        self, isolation: str | None, read_only: bool
+    ) -> AsyncIterator[None]:
+        found = _active.get()
+        if found is not None and found[0] is self:
+            # Joined: the outer transaction commits or aborts everything.
+            yield
+            return
+        await self._replica_set()
+        from pymongo.read_concern import ReadConcern
+
+        concern = {
+            None: None,
+            "read committed": ReadConcern("majority"),
+            "repeatable read": ReadConcern("snapshot"),
+        }[isolation]
+        session = await self._client.start_session()
+        token = _active.set((self, _Txn(session, read_only)))
+        try:
+            if concern is None:
+                session.start_transaction()
+            else:
+                session.start_transaction(read_concern=concern)
+            yield
+            await session.commit_transaction()
+        except BaseException as error:
+            if session.in_transaction:
+                with contextlib.suppress(Exception):
+                    await session.abort_transaction()
+            if (
+                isinstance(error, Exception)
+                and not isinstance(error, VectorError)
+                and _is_write_conflict(error)
+            ):
+                raise Conflict(
+                    "another request changed the same data at the same time, try again"
+                ) from error
+            raise
+        finally:
+            _active.reset(token)
+            with contextlib.suppress(Exception):
+                await session.end_session()
+
+    # Refused features
+
+    async def sql(
+        self, statement: Any, into: type | None = None, *, allow_all: bool = False
+    ) -> list:
+        raise DatabaseError(
+            "MongoDB has no SQL. Use get, find, add, save, remove, count or exists"
+        )
+
+    async def admin_sql(
+        self, statement: Any, into: type | None = None, *, allow_all: bool = False
+    ) -> list:
         raise DatabaseError("MongoDB has no SQL. Admin SQL is for PostgreSQL")
 
     # Reading
 
     def _model(self, meta: Meta, document: dict[str, Any]) -> Any:
-        return meta.cls(**{
-            name: codec.from_sql(column.sql_type, document.get(name)) for name, column in meta.columns.items()
-        })
+        return meta.cls(
+            **{
+                name: codec.from_column(
+                    meta.cls, name, column.sql_type, document.get(name)
+                )
+                for name, column in meta.columns.items()
+            }
+        )
 
-    async def get[M: Model](self, model: type[M], key: object, *, lock: bool = False, fresh: bool = False) -> M:
+    async def get[M: Model](
+        self, model: type[M], key: object, *, lock: bool = False, fresh: bool = False
+    ) -> M:
         found = await self.find(model, key, lock=lock, fresh=fresh)
         if found is None:
             raise NotFound(f"there is no such {model.__name__}")
         return found
 
-    async def find[M: Model](self, model: type[M], key: object, *, lock: bool = False, fresh: bool = False) -> M | None:
+    async def find[M: Model](
+        self, model: type[M], key: object, *, lock: bool = False, fresh: bool = False
+    ) -> M | None:
         if lock:
-            raise DatabaseError("MongoDB has no row locks. Use a version field and save()")
+            raise DatabaseError(
+                "MongoDB has no row locks. Use a version field and save()"
+            )
         meta = meta_of(model)
         query = build_filter(meta, tenant.scope(meta))
-        key_filter = {meta.key.name: {"$eq": codec.to_sql(meta.key.sql_type, key, "mongo")}}
+        key_filter = {
+            meta.key.name: {"$eq": codec.to_sql(meta.key.sql_type, key, "mongo")}
+        }
         query = {"$and": [query, key_filter]} if query else key_filter
         validate(query, set(meta.columns))
-        document = await self._collection(meta).find_one(query, {"_id": 0})
+        document = await self._collection(meta).find_one(
+            query, {"_id": 0}, session=self._session()
+        )
         return self._model(meta, document) if document else None
 
     def _select(self, select: Select[Any] | type[Model]) -> Select[Any]:
         if not isinstance(select, Select):
             return Select(meta_of(select).cls)
-        if select.size is not None or select.filters or select.shown or select.action is not None:
-            raise TypeError("a query with .page(), .filter() or .only() is a route. Leave them out to read in code")
+        if (
+            select.size is not None
+            or select.filters
+            or select.shown
+            or select.action is not None
+        ):
+            raise TypeError(
+                "a query with .page(), .filter() or .only() is a route. Leave them out to read in code"
+            )
         if select.locking:
-            raise DatabaseError("MongoDB has no row locks. Use a version field and save()")
+            raise DatabaseError(
+                "MongoDB has no row locks. Use a version field and save()"
+            )
         return select
 
-    async def all[M: Model](self, select: Select[M] | type[M], *, cache: str | float | None = None) -> list[M]:
+    async def all[M: Model](
+        self, select: Select[M] | type[M], *, cache: str | float | None = None
+    ) -> list[M]:
         if cache is not None:
             raise DatabaseError("MongoDB has no worker cache. Remove cache=")
         select = self._select(select)
         meta = meta_of(select.model)
         query = build_filter(meta, tenant.scope(meta), select.conditions)
         limit = select.most or UNLIMITED + 1
-        documents = await self._collection(meta).find(query, {"_id": 0}, sort=sort_for(select), limit=limit).to_list(limit)
+        cursor = self._collection(meta).find(
+            query,
+            {"_id": 0},
+            sort=sort_for(select),
+            limit=limit,
+            session=self._session(),
+        )
+        documents = await cursor.to_list(limit)
         if select.most is None and len(documents) > UNLIMITED:
-            raise DatabaseError(f"a query for {select.model.__name__} found more than {UNLIMITED} rows. Add .limit(...)")
+            raise DatabaseError(
+                f"a query for {select.model.__name__} found more than {UNLIMITED} rows. Add .limit(...)"
+            )
         return [self._model(meta, document) for document in documents]
 
     async def first[M: Model](self, select: Select[M] | type[M]) -> M | None:
         select = self._select(select)
         meta = meta_of(select.model)
         query = build_filter(meta, tenant.scope(meta), select.conditions)
-        document = await self._collection(meta).find_one(query, {"_id": 0}, sort=sort_for(select))
+        document = await self._collection(meta).find_one(
+            query,
+            {"_id": 0},
+            sort=sort_for(select),
+            session=self._session(),
+        )
         return self._model(meta, document) if document else None
 
     async def count(self, select: Select[Any] | type[Model]) -> int:
         select = self._select(select)
         meta = meta_of(select.model)
         query = build_filter(meta, tenant.scope(meta), select.conditions)
-        return await self._collection(meta).count_documents(query)
+        return await self._collection(meta).count_documents(
+            query, session=self._session()
+        )
 
     # Writing
 
     async def _next_key(self, meta: Meta) -> int:
+        # The counter is outside any transaction: a rolled-back row leaves a gap.
         from pymongo import ReturnDocument
 
         counter = await self._database[_COUNTERS].find_one_and_update(
-            {"_id": meta.table}, {"$inc": {"seq": 1}}, upsert=True, return_document=ReturnDocument.AFTER,
+            {"_id": meta.table},
+            {"$inc": {"seq": 1}},
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
         )
         return int(counter["seq"])
+
+    async def _check_references(
+        self, meta: Meta, values: dict[str, Any], row_tenant: str | None
+    ) -> None:
+        """A Ref must point at a row that exists and is not soft-deleted. For a
+        tenant model the row must be in the same tenant. Missing: NotFound for a
+        tenant target (as PostgreSQL), Invalid for a global one (as its foreign key)."""
+        session = self._session()
+        for name, value in values.items():
+            column = meta.columns[name]
+            if column.ref is None or value is None:
+                continue
+            target = meta.target(column)
+            if target.tenant_name and row_tenant is None:
+                raise NotFound(f"there is no such {target.cls.__name__}")
+            clauses: list[dict[str, Any]] = [
+                {
+                    target.key.name: {
+                        "$eq": codec.to_sql(target.key.sql_type, value, "mongo")
+                    }
+                },
+                *hidden(target),
+            ]
+            if target.tenant_name:
+                clauses.append({target.tenant_name: {"$eq": row_tenant}})
+            found = await self._collection(target).find_one(
+                {"$and": clauses}, {"_id": 1}, session=session
+            )
+            if found is None:
+                if target.tenant_name:
+                    raise NotFound(f"there is no such {target.cls.__name__}")
+                raise Invalid("a referenced row does not exist")
 
     async def add[M: Model](self, row: M) -> M:
         meta = meta_of(type(row))
         scope = tenant.scope(meta)
+        self._writable()
         document: dict[str, Any] = {}
         for column in meta.columns.values():
             value = getattr(row, column.name)
             if column.name == meta.tenant_name and scope is not None:
                 if value is not None:
-                    raise Invalid(f"{column.name}: leave the tenant field empty to use the caller's tenant")
+                    raise Invalid(
+                        f"{column.name}: leave the tenant field empty to use the caller's tenant"
+                    )
                 value = scope
             if value is None and column.made:
                 if column.made == "key" and column.sql_type == "bigint":
@@ -233,8 +487,11 @@ class MongoPort(Db):
             if value is None and not column.nullable:
                 raise Invalid(f"{column.name}: is required")
             document[column.name] = codec.to_sql(column.sql_type, value, "mongo")
+        row_tenant = document.get(meta.tenant_name) if meta.tenant_name else None
+        given = {name: getattr(row, name) for name in document}
+        await self._check_references(meta, given, row_tenant)
         try:
-            await self._collection(meta).insert_one(document)
+            await self._collection(meta).insert_one(document, session=self._session())
         except Exception as error:
             if type(error).__name__ == "DuplicateKeyError":
                 raise Conflict(f"this {meta.cls.__name__} exists already") from None
@@ -244,22 +501,43 @@ class MongoPort(Db):
     async def update[M: Model](self, row: M, **changes: Any) -> M:
         meta = meta_of(type(row))
         scope = tenant.scope(meta)
+        self._writable()
         if not changes:
             raise TypeError("say what to change: db.update(order, quantity=5)")
         for name in changes:
-            if name not in meta.columns or name in (meta.key.name, meta.version_name, meta.tenant_name):
-                raise TypeError(f"{meta.cls.__name__}.{name} cannot be changed this way")
+            if name not in meta.columns or name in (
+                meta.key.name,
+                meta.version_name,
+                meta.tenant_name,
+            ):
+                raise TypeError(
+                    f"{meta.cls.__name__}.{name} cannot be changed this way"
+                )
         key = getattr(row, meta.key.name)
-        clauses = [{meta.key.name: {"$eq": codec.to_sql(meta.key.sql_type, key, "mongo")}}]
+        row_tenant = (
+            scope
+            if scope is not None
+            else (getattr(row, meta.tenant_name) if meta.tenant_name else None)
+        )
+        await self._check_references(meta, changes, row_tenant)
+        clauses: list[dict[str, Any]] = [
+            {meta.key.name: {"$eq": codec.to_sql(meta.key.sql_type, key, "mongo")}}
+        ]
         if scope is not None:
             clauses.append({meta.tenant_name: {"$eq": scope}})
-        update: dict[str, Any] = {"$set": {
-            name: codec.to_sql(meta.columns[name].sql_type, value, "mongo") for name, value in changes.items()
-        }}
+        clauses += hidden(meta)
+        update: dict[str, Any] = {
+            "$set": {
+                name: codec.to_sql(meta.columns[name].sql_type, value, "mongo")
+                for name, value in changes.items()
+            }
+        }
         if version := meta.version_name:
             clauses.append({version: {"$eq": getattr(row, version)}})
             update["$inc"] = {version: 1}
-        result = await self._collection(meta).update_one({"$and": clauses}, update)
+        result = await self._collection(meta).update_one(
+            {"$and": clauses}, update, session=self._session()
+        )
         if result.matched_count == 0:
             raise await self._missing(meta, key, scope)
         return await self.find(meta.cls, key)
@@ -267,11 +545,17 @@ class MongoPort(Db):
     async def change[M: Model](self, model: type[M], key: object, *changes: Any) -> M:
         meta = meta_of(model)
         scope = tenant.scope(meta)
+        self._writable()
         if not changes:
-            raise TypeError("say what to change: db.change(Stock, id, Stock.quantity.decrement(1))")
-        clauses = [{meta.key.name: {"$eq": codec.to_sql(meta.key.sql_type, key, "mongo")}}]
+            raise TypeError(
+                "say what to change: db.change(Stock, id, Stock.quantity.decrement(1))"
+            )
+        clauses = [
+            {meta.key.name: {"$eq": codec.to_sql(meta.key.sql_type, key, "mongo")}}
+        ]
         if scope is not None:
             clauses.append({meta.tenant_name: {"$eq": scope}})
+        clauses += hidden(meta)
         increments: dict[str, Any] = {}
         for change in changes:
             name = change.column.name
@@ -286,7 +570,9 @@ class MongoPort(Db):
         update: dict[str, Any] = {"$inc": increments}
         if version := meta.version_name:
             update["$inc"][version] = 1
-        result = await self._collection(meta).update_one({"$and": clauses}, update)
+        result = await self._collection(meta).update_one(
+            {"$and": clauses}, update, session=self._session()
+        )
         if result.matched_count:
             return await self.find(model, key)
         if await self.find(model, key) is None:
@@ -296,23 +582,107 @@ class MongoPort(Db):
     async def delete(self, row: Model) -> None:
         meta = meta_of(type(row))
         scope = tenant.scope(meta)
+        self._writable()
         key = getattr(row, meta.key.name)
-        clauses = [{meta.key.name: {"$eq": codec.to_sql(meta.key.sql_type, key, "mongo")}}]
+        clauses = [
+            {meta.key.name: {"$eq": codec.to_sql(meta.key.sql_type, key, "mongo")}}
+        ]
         if scope is not None:
             clauses.append({meta.tenant_name: {"$eq": scope}})
-        if version := meta.version_name:
+        clauses += hidden(meta)
+        version = meta.version_name
+        if version:
             clauses.append({version: {"$eq": getattr(row, version)}})
-        result = await self._collection(meta).delete_one({"$and": clauses})
+        if meta.soft_name:
+            # A soft delete marks the row. Rows that reference it are not touched, as in PostgreSQL.
+            stamp = codec.to_sql("timestamptz", _now(), "mongo")
+            update: dict[str, Any] = {"$set": {meta.soft_name: stamp}}
+            if version:
+                update["$inc"] = {version: 1}
+            result = await self._collection(meta).update_one(
+                {"$and": clauses}, update, session=self._session()
+            )
+            if result.matched_count == 0:
+                raise await self._missing(meta, key, scope)
+            return
+        rule = await _references(meta)
+        if any(column.ref.on_delete != "restrict" for _, column in rule):
+            # Cascades and null-outs must land together with the delete, so they need a transaction.
+            async with self.transaction():
+                await self._delete_hard(meta, row, key, clauses, scope)
+            return
+        await self._delete_hard(meta, row, key, clauses, scope)
+
+    async def _delete_hard(
+        self,
+        meta: Meta,
+        row: Model,
+        key: object,
+        clauses: list[dict[str, Any]],
+        scope: str | None,
+    ) -> None:
+        session = self._session()
+        found = await self._collection(meta).find_one(
+            {"$and": clauses}, {"_id": 1}, session=session
+        )
+        if found is None:
+            raise await self._missing(meta, key, scope)
+        await self._release(meta, key, scope, session)
+        result = await self._collection(meta).delete_one(
+            {"$and": clauses}, session=session
+        )
         if result.deleted_count == 0:
             raise await self._missing(meta, key, scope)
 
+    async def _release(
+        self, meta: Meta, key: object, tenant_value: str | None, session: Any
+    ) -> None:
+        """Applies the on_delete of every Ref that points at this row, before it goes."""
+        for other, column in await _references(meta):
+            filter_: dict[str, Any] = {
+                column.name: {"$eq": codec.to_sql(meta.key.sql_type, key, "mongo")}
+            }
+            if other.tenant_name and tenant_value is not None:
+                filter_ = {
+                    "$and": [filter_, {other.tenant_name: {"$eq": tenant_value}}]
+                }
+            collection = self._collection(other)
+            policy = column.ref.on_delete
+            if policy == "restrict":
+                if (
+                    await collection.find_one(filter_, {"_id": 1}, session=session)
+                    is not None
+                ):
+                    raise Conflict(f"this {meta.cls.__name__} is still in use")
+            elif policy == "set_null":
+                await collection.update_many(
+                    filter_, {"$set": {column.name: None}}, session=session
+                )
+            else:
+                children = await collection.find(
+                    filter_, {other.key.name: 1, "_id": 0}, session=session
+                ).to_list(None)
+                for child in children:
+                    child_key = child[other.key.name]
+                    await self._release(other, child_key, tenant_value, session)
+                    await collection.delete_one(
+                        {other.key.name: child_key}, session=session
+                    )
+
     async def _missing(self, meta: Meta, key: object, scope: str | None) -> Exception:
         if meta.version_name:
-            clauses = [{meta.key.name: {"$eq": codec.to_sql(meta.key.sql_type, key, "mongo")}}]
+            clauses = [
+                {meta.key.name: {"$eq": codec.to_sql(meta.key.sql_type, key, "mongo")}}
+            ]
             if scope is not None:
                 clauses.append({meta.tenant_name: {"$eq": scope}})
-            if await self._collection(meta).find_one({"$and": clauses}):
-                return Conflict(f"this {meta.cls.__name__} was changed by somebody else since it was read. Read it again")
+            clauses += hidden(meta)
+            if await self._collection(meta).find_one(
+                {"$and": clauses}, {"_id": 1}, session=self._session()
+            ):
+                return Conflict(
+                    f"this {meta.cls.__name__} was changed by somebody else since it was read. Read it again"
+                )
         return NotFound(f"there is no such {meta.cls.__name__}")
 
     async def create_tables(self, *models: type[Model]) -> None:
@@ -322,12 +692,31 @@ class MongoPort(Db):
             collection = self._collection(meta)
             await collection.create_index([(meta.key.name, 1)], unique=True)
             for fields in meta.unique_keys:
-                await collection.create_index([(name, 1) for name in fields], unique=True)
+                await collection.create_index(
+                    [(name, 1) for name in fields], unique=True
+                )
             for column in meta.columns.values():
                 if column.index and (column.name,) not in meta.unique_keys:
                     await collection.create_index([(column.name, 1)])
             for group in meta.index:
                 await collection.create_index([(name, 1) for name in group])
+
+
+async def _references(meta: Meta) -> list[tuple[Meta, ColumnMeta]]:
+    """The (model, column) pairs of every Ref that points at this model's table."""
+    found: list[tuple[Meta, ColumnMeta]] = []
+    for model in _every_model():
+        other = meta_of(model)
+        for column in other.columns.values():
+            if column.ref is not None and other.target(column).table == meta.table:
+                found.append((other, column))
+    return found
+
+
+def _now() -> Any:
+    from datetime import UTC, datetime
+
+    return datetime.now(UTC)
 
 
 def uuid_v7() -> str:
@@ -337,12 +726,16 @@ def uuid_v7() -> str:
 
 
 @contextlib.asynccontextmanager
-async def open_mongo(settings: DatabaseSettings, folder: Path = Path()) -> AsyncIterator[MongoPort]:
+async def open_mongo(
+    settings: DatabaseSettings, folder: Path = Path()
+) -> AsyncIterator[MongoPort]:
     """Connects and closes at the end. The driver is imported only here."""
     try:
         from pymongo import AsyncMongoClient
     except ImportError:
-        raise StartupError('MongoDB needs its driver. Install the extra: pip install "vector2[mongodb]"') from None
+        raise StartupError(
+            'MongoDB needs its driver. Install the extra: pip install "vector2api[mongodb]"'
+        ) from None
     options: dict[str, Any] = {
         "host": settings.host,
         "port": settings.port,
@@ -359,7 +752,9 @@ async def open_mongo(settings: DatabaseSettings, folder: Path = Path()) -> Async
         await port.ping()
     except Unavailable:
         await client.close()
-        raise StartupError("MongoDB cannot be reached. Check host, port, user, password and TLS") from None
+        raise StartupError(
+            "MongoDB cannot be reached. Check host, port, user, password and TLS"
+        ) from None
     try:
         yield port
     finally:

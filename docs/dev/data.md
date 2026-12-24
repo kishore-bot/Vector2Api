@@ -186,6 +186,7 @@ Add `deleted_at: Deleted = None`. Then:
 - `db.delete(row)` sets `deleted_at` and keeps the row.
 - Reads skip deleted rows.
 - `with_deleted()` (in `vector2.data.soft`) reads them too, as a context manager. `restore(db, row)` brings one back.
+- This works on every database. See [Databases](#-databases) for the differences.
 
 ## 🧾 Audit log
 
@@ -211,10 +212,21 @@ broken_at = await audit.verify(db, "acme")       # None when the chain is intact
 | --- | --- | --- |
 | `postgres` (default) | Native Rust engine | Replicas (`replicas`, `replica_max_lag`), `replica=True` on queries. |
 | `sqlite` | `vector2.data.port.sqlite` | `name` is the file, relative to `vector.toml`. |
-| `mysql` | `vector2.data.port.mysql` | Needs the `mysql` extra and `user`. |
-| `mongodb` | `vector2.data.port.mongo` | Needs the `mongodb` extra and `user`. |
+| `mysql` | `vector2.data.port.mysql` | Needs the `mysql` extra (`pip install "vector2api[mysql]"`) and `user`. |
+| `mongodb` | `vector2.data.port.mongo` | Needs the `mongodb` extra (`pip install "vector2api[mongodb]"`) and `user`. Transactions need a replica set. |
 
-Not every feature works on every adapter. Check the feature report: `vector2.data.port.features` lists what each adapter supports.
+### The same everywhere
+
+Your code does not change between databases. These work the same on PostgreSQL, SQLite, MySQL and MongoDB:
+
+- The same `Model`, `Repo[T]`, `db.get/find/all/first/count/add/update/change/delete` and `query(...)` code.
+- Filters `=`, `<>`, `<`, `<=`, `>`, `>=`, `In`, `Like` (`contains`, `starts_with`, with `%` and `_` taken as text), `Not`, `and`/`or` and `None`.
+- Tenant isolation on every read and write, and the version and unique checks.
+- Soft delete: `delete` marks the row, reads skip it, `restore` brings it back.
+- `add_all` and `transaction()` (all or nothing).
+- `Repo.linked(rows, Model.ref_field)`, which loads the rows that a Ref points at.
+
+The shared suite `tests/test_one_orm.py` runs these same tests on every backend. Feature differences come from `vector2.data.port.features` (`ADAPTERS[kind].features`), not from the kind name.
 
 ```toml
 [database]
@@ -236,6 +248,49 @@ replicas = ["db-replica-1:5432"]   # host or host:port, up to 32
 ```
 
 `replicas` is for PostgreSQL only. Passwords come from the vault: `vector secrets set database.password`.
+
+### Where the databases differ
+
+| Topic | PostgreSQL | SQLite | MySQL | MongoDB |
+| --- | --- | --- | --- | --- |
+| Transactions | Yes, nested ones are savepoints | Yes, nested ones are savepoints | Yes, nested ones are savepoints | Yes, with a replica set. Nested ones join the outer one. A standalone server is refused before any write |
+| Isolation names | All three | Any name; SQLite always runs serializable, which is at least as strong | All three | `read committed` and `repeatable read` only (snapshot). `serializable` is refused |
+| Decimal `<`, `>`, order | Yes | Refused (stored as text) | Yes | Yes (Decimal128, 34 digits at most) |
+| Times | Microseconds | Microseconds, stored in UTC | Microseconds, in UTC | Milliseconds. Microseconds are cut (rounded down) on write and in filters |
+| Ref checks on add/update | Same tenant, and the row must exist (a soft-deleted target is not checked) | Same tenant, not deleted | Same tenant, not deleted | Same tenant, not deleted (no foreign keys, so checked in code) |
+| `on_delete` | Done by foreign keys | Done by foreign keys | Done by foreign keys | Done in code. `cascade` and `set_null` need a transaction, so they are refused on a standalone server |
+| Row locks (`lock=True`) | Yes | No | Yes | No: use a `version()` field and `save()` |
+| Raw SQL (`db.sql`) | Yes | Yes | Yes | No |
+| Migrations, cache, replicas, jobs | Yes | No | No | No |
+
+A Ref check reads the target row and takes no lock on it. Only PostgreSQL locks it. On the other databases, a delete of the target that runs at the same instant can get past the check.
+
+### Relations: `linked`
+
+`Repo.linked` loads the rows that Ref fields point at, without one query per row:
+
+```python
+orders = await orders_repo.find().all()  # any list of Order rows works
+customers = await orders_repo.linked(orders, Order.customer_id)
+name = customers[order.customer_id].name
+```
+
+It makes one `db.all(... In ...)` query per 1000 keys. The tenant and soft-delete filters come from `db.all`, so a deleted or other-tenant customer has no entry.
+
+### Soft delete on each database
+
+- A row with `deleted_at: Deleted = None` is marked, not removed. The same rule holds on all four databases.
+- A row where the field is missing (Mongo) or null counts as not deleted.
+- A soft delete does not cascade to rows that point at it, on any database.
+- Before this change, SQLite and MongoDB removed rows for real when `delete` ran. Rows already removed are gone.
+
+### Rows written by 0.2.0
+
+Old rows still read. They may compare wrongly with new rows:
+
+- SQLite times written by 0.2.0 kept the caller's offset (`+00:00`). Text order and equality against new rows (`Z`, fixed width) can be wrong. Rewrite them, or filter them in code.
+- SQLite decimals written by 0.2.0 were text such as `12.50`. Equality with the new form (`12.5`) can miss them.
+- MongoDB times written by 0.2.0 already had milliseconds only, so they match new filters. Decimals stored as text there do not sort with Decimal128 values.
 
 ## 🛠️ Migrations and checks
 

@@ -149,7 +149,7 @@ class RedisStreams:
         try:
             import redis.asyncio as redis
         except ImportError as error:
-            raise StartupError("Redis Streams needs the extra: pip install 'vector2[brokers-redis]'") from error
+            raise StartupError("Redis Streams needs the extra: pip install 'vector2api[brokers-redis]'") from error
         return cls(redis.from_url(url), **options)
 
     async def publish(self, topic: str, payload: bytes, headers: Mapping[str, str] | None = None) -> str:
@@ -253,7 +253,7 @@ class KafkaBroker:
         try:
             from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
         except ImportError as error:
-            raise StartupError("Kafka needs the extra: pip install 'vector2[brokers-kafka]'") from error
+            raise StartupError("Kafka needs the extra: pip install 'vector2api[brokers-kafka]'") from error
         producer = AIOKafkaProducer(bootstrap_servers=bootstrap_servers, acks="all")
         await producer.start()
 
@@ -348,7 +348,7 @@ class RabbitBroker:
         try:
             import aio_pika
         except ImportError as error:
-            raise StartupError("RabbitMQ needs the extra: pip install 'vector2[brokers-rabbitmq]'") from error
+            raise StartupError("RabbitMQ needs the extra: pip install 'vector2api[brokers-rabbitmq]'") from error
         connection = await aio_pika.connect_robust(url)
         broker = cls(await connection.channel(), **options)
         broker._connection = connection
@@ -429,7 +429,7 @@ class NatsBroker:
         try:
             import nats
         except ImportError as error:
-            raise StartupError("NATS needs the extra: pip install 'vector2[brokers-nats]'") from error
+            raise StartupError("NATS needs the extra: pip install 'vector2api[brokers-nats]'") from error
         connection = await nats.connect(url)
         broker = cls(connection.jetstream(), **options)
         broker._connection = connection

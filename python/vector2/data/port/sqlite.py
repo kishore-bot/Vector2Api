@@ -41,8 +41,9 @@ def _classify(error: BaseException) -> str:
 
 
 def _begin(isolation: str | None, read_only: bool) -> list[str]:
-    # SQLite runs one writer at a time, which is serializable. The isolation
-    # argument has no effect here. Read-only is enforced by the adapter.
+    # Isolation: SQLite always runs serializable, which is at least as strong as
+    # any name asked for, so every name is accepted and none is weakened. Read-only
+    # is enforced by the adapter.
     return ["BEGIN"]
 
 
