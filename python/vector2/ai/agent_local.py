@@ -16,6 +16,7 @@ import dataclasses
 import datetime as dt
 import enum
 import json
+import math
 import re
 from collections.abc import Mapping
 from typing import Any
@@ -38,15 +39,23 @@ def tool_name(where: str) -> str:
 def check_operation(op, *, where: str) -> None:
     """Refuse, at startup, an operation an agent may not call through this path."""
     if op.call is None or op.native:
-        raise StartupError(f"{where}: an agent cannot call a native page or row. Use a @query or @command.")
+        raise StartupError(
+            f"{where}: an agent cannot call a native page or row. Use a @query or @command."
+        )
     if op.streams:
-        raise StartupError(f"{where}: an agent cannot call a stream. Use a @query or @command.")
+        raise StartupError(
+            f"{where}: an agent cannot call a stream. Use a @query or @command."
+        )
     if op.raw:
         raise StartupError(f"{where}: an agent cannot call a raw route.")
     if op.public:
-        raise StartupError(f"{where}: an agent calls only authenticated operations. Remove public=True.")
+        raise StartupError(
+            f"{where}: an agent calls only authenticated operations. Remove public=True."
+        )
     if not op.allow:
-        raise StartupError(f"{where}: an agent calls only operations with allow=, so the permission is checked.")
+        raise StartupError(
+            f"{where}: an agent calls only operations with allow=, so the permission is checked."
+        )
 
 
 class _Again:
@@ -63,8 +72,10 @@ class _Again:
 
 def _json(value: object, where: str) -> str:
     try:
-        text = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-    except (TypeError, ValueError, RecursionError):
+        text = json.dumps(
+            value, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+        )
+    except TypeError, ValueError, RecursionError:
         raise Invalid(f"{where}: send finite, JSON-compatible values.") from None
     if len(text.encode("utf-8")) > MAX_ARGUMENT_BYTES:
         raise Invalid(f"{where}: keep the arguments within 64 KiB.")
@@ -85,13 +96,16 @@ def plain(value: object, depth: int = 0) -> Any:
     if value is None or type(value) in (str, int, bool):
         return value
     if type(value) is float:
-        return value if value == value and abs(value) != float("inf") else None
+        return value if math.isfinite(value) else None
     if isinstance(value, enum.Enum):
         return plain(value.value, depth + 1)
     if isinstance(value, (dt.date, dt.datetime)):
         return value.isoformat()
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        return {f.name: plain(getattr(value, f.name), depth + 1) for f in dataclasses.fields(value)}
+        return {
+            f.name: plain(getattr(value, f.name), depth + 1)
+            for f in dataclasses.fields(value)
+        }
     if isinstance(value, (list, tuple)):
         return [plain(item, depth + 1) for item in value]
     if isinstance(value, Mapping):
@@ -120,13 +134,26 @@ class LocalTools:
 
     def schemas(self) -> tuple[dict, ...]:
         """`Tools.schemas()` shape: name, description and inputSchema, one per tool."""
-        return tuple({"name": name, "description": f"Call {name} of this app.",
-                      "inputSchema": AppTools._schema(op)} for name, op in self._ops.items())
+        return tuple(
+            {
+                "name": name,
+                "description": f"Call {name} of this app.",
+                "inputSchema": AppTools._schema(op),
+            }
+            for name, op in self._ops.items()
+        )
 
     def operation(self, name: str):
         return self._ops.get(name)
 
-    async def call(self, name: str, arguments: dict, caller: Caller, *, key: tuple[str, str] | None = None):
+    async def call(
+        self,
+        name: str,
+        arguments: dict,
+        caller: Caller,
+        *,
+        key: tuple[str, str] | None = None,
+    ):
         """Run one declared operation as `caller`. Refusals are `Forbidden`, bad values `Invalid`."""
         op = self._ops.get(name)
         if op is None or op.allow not in caller.permissions:
@@ -145,14 +172,18 @@ class LocalTools:
                     raise Invalid(f"{name} needs a body.")
                 args.append(_decode(op.body, arguments["body"], f"{name} body"))
             else:
-                parameter = op.path_params[index] if kind == "path" else op.query_params[index]
+                parameter = (
+                    op.path_params[index] if kind == "path" else op.query_params[index]
+                )
                 field = f"{kind}_{parameter.name}"
                 if field not in arguments:
                     if not parameter.optional:
                         raise Invalid(f"{name} needs {field}.")
                     args.append(parameter.default)
                     continue
-                args.append(_decode(parameter.shape, arguments[field], f"{name} {field}"))
+                args.append(
+                    _decode(parameter.shape, arguments[field], f"{name} {field}")
+                )
         gate = self._gates.get(op.gate[0]) if op.gate is not None else None
         if gate is not None:
             if gate.used >= gate.limit:
@@ -160,7 +191,9 @@ class LocalTools:
             gate.used += 1
         try:
             if op.fresh:
-                result = await op.call(_Again(tuple(args), caller, key if op.keyed else None))
+                result = await op.call(
+                    _Again(tuple(args), caller, key if op.keyed else None)
+                )
             else:
                 result = op.call(*args)
                 if op.is_async:
@@ -169,13 +202,18 @@ class LocalTools:
             if gate is not None:
                 gate.used -= 1
         value = plain(result)
-        if len(json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")) > MAX_RESULT_BYTES:
+        if (
+            len(json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8"))
+            > MAX_RESULT_BYTES
+        ):
             return {"error": "result too large to show"}
         return value
 
 
 def _known(op) -> set[str]:
-    names = {f"path_{p.name}" for p in op.path_params} | {f"query_{p.name}" for p in op.query_params}
+    names = {f"path_{p.name}" for p in op.path_params} | {
+        f"query_{p.name}" for p in op.query_params
+    }
     return names | {"body"} if op.body is not None else names
 
 
@@ -191,13 +229,17 @@ def from_app(compiled, wanted: tuple[str, ...]) -> LocalTools:
         if name not in declared:
             continue
         if name in by_name:
-            raise StartupError(f"Two operations are named {name}. Rename one of their units or methods.")
+            raise StartupError(
+                f"Two operations are named {name}. Rename one of their units or methods."
+            )
         by_name[name] = op
     selected = {}
     for name in wanted:
         op = by_name.get(name)
         if op is None:
-            raise StartupError(f"The agent declares {name}, which is no operation of this app.")
+            raise StartupError(
+                f"The agent declares {name}, which is no operation of this app."
+            )
         check_operation(op, where=name)
         selected[name] = op
     return LocalTools(selected)

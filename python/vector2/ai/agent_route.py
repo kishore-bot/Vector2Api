@@ -33,7 +33,7 @@ from vector2.ai.agent_store import AgentStore, ApprovalRow, digest_of, named_fie
 from vector2.ai.connect import Connections
 from vector2.ai.gateway import AI
 from vector2.ai.knowledge import _empty_body
-from vector2.core.errors import Conflict, Forbidden, Overloaded, StartupError
+from vector2.core.errors import Conflict, Forbidden, StartupError
 from vector2.core.types import hints
 from vector2.core.unit import AGENT_ROUTE_MARK, Caller, Inject, MaxLen, _mark
 from vector2.data.db import Db
@@ -82,12 +82,30 @@ class _Pause(Exception):
 class AgentRoute:
     """A declared agent. `bind` attaches the app's operations and connections at startup."""
 
-    def __init__(self, *, name: str, tools: tuple[str, ...], approve: tuple[str, ...], instruction: str,
-                 allow: str, steps: int, tool_calls: int, tokens: int, deadline: float,
-                 fields: tuple[str, ...], run_ttl: int, approval: int):
+    def __init__(
+        self,
+        *,
+        name: str,
+        tools: tuple[str, ...],
+        approve: tuple[str, ...],
+        instruction: str,
+        allow: str,
+        steps: int,
+        tool_calls: int,
+        tokens: int,
+        deadline: float,
+        fields: tuple[str, ...],
+        run_ttl: int,
+        approval: int,
+    ):
         self.name, self.tools, self.approve = name, tools, approve
         self.instruction, self.allow = instruction, allow
-        self.steps, self.tool_calls, self.tokens, self.deadline = steps, tool_calls, tokens, deadline
+        self.steps, self.tool_calls, self.tokens, self.deadline = (
+            steps,
+            tool_calls,
+            tokens,
+            deadline,
+        )
         self.fields, self.run_ttl, self.approval = fields, run_ttl, approval
         self.local: LocalTools | None = None
         self.remote: frozenset[str] = frozenset()
@@ -99,35 +117,76 @@ class AgentRoute:
         connections.check_local(local_names)
         for name in self.approve:
             if name not in self.tools:
-                raise StartupError(f"{where}: approve= names {name}, which is not in tools=.")
+                raise StartupError(
+                    f"{where}: approve= names {name}, which is not in tools=."
+                )
         self.local = from_app(compiled, local_names)
         self.remote = frozenset(self.tools) - frozenset(local_names)
         self._connections = connections
 
     async def schemas(self, connections: Connections) -> tuple[dict, ...]:
-        remote = [item for item in await connections.schemas() if item["name"] in self.remote]
+        remote = [
+            item for item in await connections.schemas() if item["name"] in self.remote
+        ]
         return (*self.local.schemas(), *remote)
 
     def fingerprint(self, schemas) -> str:
         """Changes when a tool is removed, its schema changes, or the agent's declaration changes."""
-        text = json.dumps([self.name, sorted(self.tools), sorted(self.approve), self.allow,
-                           sha256(self.instruction.encode("utf-8")).hexdigest(), list(schemas)],
-                          sort_keys=True, ensure_ascii=False, allow_nan=False)
+        text = json.dumps(
+            [
+                self.name,
+                sorted(self.tools),
+                sorted(self.approve),
+                self.allow,
+                sha256(self.instruction.encode("utf-8")).hexdigest(),
+                list(schemas),
+            ],
+            sort_keys=True,
+            ensure_ascii=False,
+            allow_nan=False,
+        )
         return sha256(text.encode("utf-8")).hexdigest()
 
 
 class _Session:
     """One request's view of one run: who asked, the stored state, and what the run may call."""
 
-    def __init__(self, *, route: AgentRoute, store: AgentStore, ai: AI, connections: Connections, who: Caller,
-                 run_id: str, task: str, owner: str, fingerprint: str, schemas: tuple[dict, ...],
-                 steps: int, tool_calls: int, tokens: int, segment: int, observations: list, step: int,
-                 version: int | None):
-        self.route, self.store, self.ai, self.connections = route, store, ai, connections
+    def __init__(
+        self,
+        *,
+        route: AgentRoute,
+        store: AgentStore,
+        ai: AI,
+        connections: Connections,
+        who: Caller,
+        run_id: str,
+        task: str,
+        owner: str,
+        fingerprint: str,
+        schemas: tuple[dict, ...],
+        steps: int,
+        tool_calls: int,
+        tokens: int,
+        segment: int,
+        observations: list,
+        step: int,
+        version: int | None,
+    ):
+        self.route, self.store, self.ai, self.connections = (
+            route,
+            store,
+            ai,
+            connections,
+        )
         self.who, self.run_id, self.task, self.owner = who, run_id, task, owner
         self.fingerprint, self.schemas = fingerprint, schemas
         self.steps, self.tool_calls, self.tokens = steps, tool_calls, tokens
-        self.segment, self.observations, self.step, self.version = segment, observations, step, version
+        self.segment, self.observations, self.step, self.version = (
+            segment,
+            observations,
+            step,
+            version,
+        )
         self.waiting: Waiting | None = None
 
     @property
@@ -139,16 +198,32 @@ def _signature(fn: Callable, where: str) -> None:
     if not inspect.iscoroutinefunction(fn):
         raise StartupError(f"{where}: an @agent_route method is `async def`")
     parameters = list(inspect.signature(fn).parameters.values())
-    if [p.name for p in parameters] != ["self", "task"] or parameters[1].default is not inspect.Parameter.empty:
-        raise StartupError(f"{where}: an @agent_route method takes exactly (self, task: str)")
+    if [p.name for p in parameters] != ["self", "task"] or parameters[
+        1
+    ].default is not inspect.Parameter.empty:
+        raise StartupError(
+            f"{where}: an @agent_route method takes exactly (self, task: str)"
+        )
     found = hints(fn, where)
     if found.get("task") is not str or found.get("return") is not AgentAnswer:
         raise StartupError(f"{where}: write `task: str` and return `AgentAnswer`")
 
 
-def agent_route(*, tools, instruct: str, allow: str, approve=(), steps: int = 12, tool_calls: int = 8,
-                tokens: int = 65536, deadline: str | float = "60s", fields=(), run_ttl: str | float = "24h",
-                approval: str | float = "1h", path: str | None = None):
+def agent_route(
+    *,
+    tools,
+    instruct: str,
+    allow: str,
+    approve=(),
+    steps: int = 12,
+    tool_calls: int = 8,
+    tokens: int = 65536,
+    deadline: str | float = "60s",
+    fields=(),
+    run_ttl: str | float = "24h",
+    approval: str | float = "1h",
+    path: str | None = None,
+):
     """Declare an agent route: `async def (self, task: str) -> AgentAnswer` with an empty body.
 
     `tools` names local operations (`orders.list`, a unit method) and remote tools (`weather.forecast`).
@@ -160,18 +235,34 @@ def agent_route(*, tools, instruct: str, allow: str, approve=(), steps: int = 12
     if not names or len(names) > 32 or len(set(names)) != len(names):
         raise StartupError("Declare from 1 to 32 distinct tools.")
     if any(type(name) is not str or not _NAME.fullmatch(name) for name in names):
-        raise StartupError("Tool names are lowercase, such as orders.list or weather.forecast.")
+        raise StartupError(
+            "Tool names are lowercase, such as orders.list or weather.forecast."
+        )
     approved = tuple(approve)
     if not set(approved) <= set(names):
-        raise StartupError("Only declared tools can need approval. Check approve= against tools=.")
+        raise StartupError(
+            "Only declared tools can need approval. Check approve= against tools=."
+        )
     if "memory.remember" in names and "memory.remember" not in approved:
-        raise StartupError("memory.remember needs approve=, so a person checks each note before it is stored.")
-    if type(instruct) is not str or not instruct.strip() or len(instruct.encode("utf-8")) > 4096:
-        raise StartupError("Set instruct= to the model's task, 1 to 4096 bytes of text.")
+        raise StartupError(
+            "memory.remember needs approve=, so a person checks each note before it is stored."
+        )
+    if (
+        type(instruct) is not str
+        or not instruct.strip()
+        or len(instruct.encode("utf-8")) > 4096
+    ):
+        raise StartupError(
+            "Set instruct= to the model's task, 1 to 4096 bytes of text."
+        )
     if type(allow) is not str or not allow:
-        raise StartupError("An agent route needs allow=, so a caller must hold a permission.")
+        raise StartupError(
+            "An agent route needs allow=, so a caller must hold a permission."
+        )
     if not (1 <= steps <= 64 and 1 <= tool_calls <= 32 and 1 <= tokens <= 1048576):
-        raise StartupError("Choose steps 1 to 64, tool calls 1 to 32 and tokens up to 1048576.")
+        raise StartupError(
+            "Choose steps 1 to 64, tool calls 1 to 32 and tokens up to 1048576."
+        )
     duration = seconds(deadline)
     if not 0 < duration <= 300:
         raise StartupError("Set the agent deadline up to five minutes.")
@@ -181,7 +272,10 @@ def agent_route(*, tools, instruct: str, allow: str, approve=(), steps: int = 12
     wait = seconds(approval)
     if not 60 <= wait <= 86400:
         raise StartupError("Set the approval lifetime from 60 seconds to 24 hours.")
-    if any(type(name) is not str or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", name) for name in fields):
+    if any(
+        type(name) is not str or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", name)
+        for name in fields
+    ):
         raise StartupError("Name audit fields as lowercase argument names.")
     keep = tuple(fields)
 
@@ -189,20 +283,54 @@ def agent_route(*, tools, instruct: str, allow: str, approve=(), steps: int = 12
         where = fn.__qualname__
         _signature(fn, where)
         _empty_body(fn, where)
-        route = AgentRoute(name=_agent_name(where), tools=names, approve=approved, instruction=instruct,
-                           allow=allow, steps=steps, tool_calls=tool_calls, tokens=tokens, deadline=duration,
-                           fields=keep, run_ttl=int(pause), approval=int(wait))
+        route = AgentRoute(
+            name=_agent_name(where),
+            tools=names,
+            approve=approved,
+            instruction=instruct,
+            allow=allow,
+            steps=steps,
+            tool_calls=tool_calls,
+            tokens=tokens,
+            deadline=duration,
+            fields=keep,
+            run_ttl=int(pause),
+            approval=int(wait),
+        )
 
-        async def handler(self, body: Task, ai: Inject[AI], db: Inject[Db], connections: Inject[Connections],
-                          who: Caller) -> AgentAnswer:
+        async def handler(
+            self,
+            body: Task,
+            ai: Inject[AI],
+            db: Inject[Db],
+            connections: Inject[Connections],
+            who: Caller,
+        ) -> AgentAnswer:
             return await start(route, body.task, who, ai, AgentStore(db), connections)
 
-        handler.__name__, handler.__qualname__, handler.__doc__ = fn.__name__, fn.__qualname__, fn.__doc__
+        handler.__name__, handler.__qualname__, handler.__doc__ = (
+            fn.__name__,
+            fn.__qualname__,
+            fn.__doc__,
+        )
         handler.__module__ = fn.__module__
-        handler.__annotations__ = {"body": Task, "ai": Inject[AI], "db": Inject[Db],
-                                   "connections": Inject[Connections], "who": Caller, "return": AgentAnswer}
+        handler.__annotations__ = {
+            "body": Task,
+            "ai": Inject[AI],
+            "db": Inject[Db],
+            "connections": Inject[Connections],
+            "who": Caller,
+            "return": AgentAnswer,
+        }
         setattr(handler, AGENT_ROUTE, route)
-        return _mark(handler, "POST", path, False, allow=allow, extra={"mcp": False, "transactional": False})
+        return _mark(
+            handler,
+            "POST",
+            path,
+            False,
+            allow=allow,
+            extra={"mcp": False, "transactional": False},
+        )
 
     return mark
 
@@ -210,51 +338,95 @@ def agent_route(*, tools, instruct: str, allow: str, approve=(), steps: int = 12
 def _agent_name(where: str) -> str:
     name = re.sub(r"[^a-z0-9_]", "_", where.split(".")[-1].lower())[:64] or "agent"
     if not _AGENT.fullmatch(name):
-        raise StartupError(f"{where}: name the agent route with lowercase letters and digits.")
+        raise StartupError(
+            f"{where}: name the agent route with lowercase letters and digits."
+        )
     return name
 
 
 def _json(value) -> str:
-    return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"), sort_keys=True)
+    return json.dumps(
+        value,
+        ensure_ascii=False,
+        allow_nan=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    )
 
 
-def _answer(status: str, text: str = "", run: str | None = None, waiting=()) -> AgentAnswer:
+def _answer(
+    status: str, text: str = "", run: str | None = None, waiting=()
+) -> AgentAnswer:
     return AgentAnswer(status, text, run, tuple(waiting))
 
 
 def _waiting(row: ApprovalRow, run: str) -> Waiting:
-    return Waiting(run=run, step=row.step, tool=row.tool, arguments=row.arguments,
-                   expires_at=row.expires_at.isoformat())
+    return Waiting(
+        run=run,
+        step=row.step,
+        tool=row.tool,
+        arguments=row.arguments,
+        expires_at=row.expires_at.isoformat(),
+    )
 
 
 def _bounded_tool(name: object) -> str:
-    return name[:_MAX_TOOL_NAME] if type(name) is str and name.isprintable() else "invalid"
+    return (
+        name[:_MAX_TOOL_NAME] if type(name) is str and name.isprintable() else "invalid"
+    )
 
 
 def _ms(started: float) -> int:
     return min(int((monotonic() - started) * 1000), 86400000)
 
 
-async def start(route: AgentRoute, task: str, who: Caller, ai: AI, store: AgentStore,
-                connections: Connections) -> AgentAnswer:
+async def start(
+    route: AgentRoute,
+    task: str,
+    who: Caller,
+    ai: AI,
+    store: AgentStore,
+    connections: Connections,
+) -> AgentAnswer:
     """Start a run: plan, act, and stop at a finish, a refusal or an approval pause."""
     if route.local is None:
         raise StartupError("This agent route is not bound to the app.")
     schemas = await route.schemas(connections)
-    session = _Session(route=route, store=store, ai=ai, connections=connections, who=who, run_id=uuid4().hex,
-                       task=task, owner=who.user_id, fingerprint=route.fingerprint(schemas), schemas=schemas,
-                       steps=route.steps, tool_calls=route.tool_calls, tokens=route.tokens, segment=1,
-                       observations=[], step=0, version=None)
-    return await _segment(session, approved=None)
+    session = _Session(
+        route=route,
+        store=store,
+        ai=ai,
+        connections=connections,
+        who=who,
+        run_id=uuid4().hex,
+        task=task,
+        owner=who.user_id,
+        fingerprint=route.fingerprint(schemas),
+        schemas=schemas,
+        steps=route.steps,
+        tool_calls=route.tool_calls,
+        tokens=route.tokens,
+        segment=1,
+        observations=[],
+        step=0,
+        version=None,
+    )
+    return await _segment(session)
 
 
-async def _segment(session: _Session, *, approved: ApprovalRow | None) -> AgentAnswer:
+async def _segment(session: _Session) -> AgentAnswer:
     """Run the planner from the stored state until it finishes, is refused, or waits for an approval."""
     route, store = session.route, session.store
     if min(session.steps, session.tool_calls, session.tokens) < 1:
         return await _stop(session, "refused", _LIMIT_TEXT)
-    planner = model_planner(session.ai, session.ai.model, session.schemas, task=session.task,
-                            instruction=route.instruction, key=f"agent-{session.run_id}-{session.segment}")
+    planner = model_planner(
+        session.ai,
+        session.ai.model,
+        session.schemas,
+        task=session.task,
+        instruction=route.instruction,
+        key=f"agent-{session.run_id}-{session.segment}",
+    )
     turns = 0
     executed = 0
 
@@ -263,8 +435,14 @@ async def _segment(session: _Session, *, approved: ApprovalRow | None) -> AgentA
         turns += 1
         step = await planner(observations)
         if step.tool is not None and step.tool not in route.tools:
-            await store.audit(session.tenant, session.who.user_id, agent=route.name,
-                              tool=_bounded_tool(step.tool), outcome="refused", run=session.run_id)
+            await store.audit(
+                session.tenant,
+                session.who.user_id,
+                agent=route.name,
+                tool=_bounded_tool(step.tool),
+                outcome="refused",
+                run=session.run_id,
+            )
         return step
 
     async def invoke(name: str, arguments: dict):
@@ -277,27 +455,63 @@ async def _segment(session: _Session, *, approved: ApprovalRow | None) -> AgentA
     async def review(name: str, arguments: dict) -> bool:
         op = route.local.operation(name)
         if op is not None and op.allow not in session.who.permissions:
-            await store.audit(session.tenant, session.who.user_id, agent=route.name, tool=name, outcome="refused",
-                              run=session.run_id)
+            await store.audit(
+                session.tenant,
+                session.who.user_id,
+                agent=route.name,
+                tool=name,
+                outcome="refused",
+                run=session.run_id,
+            )
             raise Forbidden("The selected operation is unavailable to this caller.")
         session.step += 1
         digest = digest_of(arguments)
-        await store.audit(session.tenant, session.who.user_id, agent=route.name, tool=name, outcome="proposed",
-                          run=session.run_id, step=session.step, digest=digest,
-                          fields=named_fields(arguments, route.fields))
-        await _pause(session, tool=name, arguments=arguments, digest=digest, turns=turns,
-                     executed=executed)
+        await store.audit(
+            session.tenant,
+            session.who.user_id,
+            agent=route.name,
+            tool=name,
+            outcome="proposed",
+            run=session.run_id,
+            step=session.step,
+            digest=digest,
+            fields=named_fields(arguments, route.fields),
+        )
+        await _pause(
+            session,
+            tool=name,
+            arguments=arguments,
+            digest=digest,
+            turns=turns,
+            executed=executed,
+        )
         raise _Pause()
 
-    agent = Agent(plan, name=route.name, tools=route.tools, approve=route.approve, steps=session.steps,
-                  tool_calls=session.tool_calls, tokens=session.tokens, deadline=route.deadline)
+    agent = Agent(
+        plan,
+        name=route.name,
+        tools=route.tools,
+        approve=route.approve,
+        steps=session.steps,
+        tool_calls=session.tool_calls,
+        tokens=session.tokens,
+        deadline=route.deadline,
+    )
     try:
-        result = await agent.run(invoke=invoke, review=review, context=list(session.observations))
+        result = await agent.run(
+            invoke=invoke, review=review, context=list(session.observations)
+        )
     except _Pause:
         return _answer("waiting", "", session.run_id, (session.waiting,))
     if session.version is not None:
-        await store.finish(session.tenant, session.owner, session.run_id, session.version, state="done",
-                           answer=result.answer)
+        await store.finish(
+            session.tenant,
+            session.owner,
+            session.run_id,
+            session.version,
+            state="done",
+            answer=result.answer,
+        )
     return _answer("done", result.answer)
 
 
@@ -308,33 +522,61 @@ def _keep(session: _Session, observation: dict) -> None:
 
 async def _stop(session: _Session, state: str, text: str) -> AgentAnswer:
     if session.version is not None:
-        await session.store.finish(session.tenant, session.owner, session.run_id, session.version,
-                                   state=state, answer=None)
+        await session.store.finish(
+            session.tenant,
+            session.owner,
+            session.run_id,
+            session.version,
+            state=state,
+            answer=None,
+        )
     return _answer(state, text, session.run_id if session.version is not None else None)
 
 
-async def _pause(session: _Session, *, tool: str, arguments: dict, digest: str, turns: int,
-                 executed: int) -> None:
+async def _pause(
+    session: _Session,
+    *,
+    tool: str,
+    arguments: dict,
+    digest: str,
+    turns: int,
+    executed: int,
+) -> None:
     """Store the paused run and its approval request, then record what waits. Budgets are what is left."""
     active = budget._active.get()
     tokens_left = 0 if active is None else active.remaining_tokens
     pending = _json({"step": session.step, "tool": tool, "digest": digest})
     await session.store.pause(
-        session.tenant, session.owner, session.run_id, session.version, new=session.version is None,
-        task=session.task, agent=session.route.name, fingerprint=session.fingerprint,
-        observations=_json(session.observations), pending=pending,
+        session.tenant,
+        session.owner,
+        session.run_id,
+        session.version,
+        new=session.version is None,
+        task=session.task,
+        agent=session.route.name,
+        fingerprint=session.fingerprint,
+        observations=_json(session.observations),
+        pending=pending,
         steps_left=max(session.steps - turns, 0),
         tool_calls_left=max(session.tool_calls - executed - 1, 0),
-        tokens_left=max(tokens_left, 0), segment=session.segment,
-        approval={"step": session.step, "tool": tool, "digest": digest, "arguments": _json(arguments),
-                  "lifetime": session.route.approval},
+        tokens_left=max(tokens_left, 0),
+        segment=session.segment,
+        approval={
+            "step": session.step,
+            "tool": tool,
+            "digest": digest,
+            "arguments": _json(arguments),
+            "lifetime": session.route.approval,
+        },
         expires_seconds=session.route.run_ttl,
     )
     row = await session.store.approval(session.tenant, session.run_id, session.step)
     session.waiting = _waiting(row, session.run_id)
 
 
-async def _execute(session: _Session, name: str, arguments: dict, *, approved: ApprovalRow | None):
+async def _execute(
+    session: _Session, name: str, arguments: dict, *, approved: ApprovalRow | None
+):
     """One tool call: the intent row first (unless an approval already wrote it), the call, then the outcome row.
 
     If the intent row cannot be written, this raises before the tool runs. A refusal by the engine
@@ -349,28 +591,68 @@ async def _execute(session: _Session, name: str, arguments: dict, *, approved: A
     actor = session.who.user_id
     approver = None if approved is None else approved.decided_by
     if approved is None:
-        await store.audit(session.tenant, actor, agent=route.name, tool=name, outcome="proposed",
-                          run=session.run_id, step=step, digest=digest, fields=fields)
+        await store.audit(
+            session.tenant,
+            actor,
+            agent=route.name,
+            tool=name,
+            outcome="proposed",
+            run=session.run_id,
+            step=step,
+            digest=digest,
+            fields=fields,
+        )
     started = monotonic()
     try:
         if name in route.remote:
             value = await session.connections.invoke_for(_no_local)(name, arguments)
         else:
-            value = await route.local.call(name, arguments, session.who,
-                                           key=(f"{session.run_id}-{step}", digest))
+            value = await route.local.call(
+                name, arguments, session.who, key=(f"{session.run_id}-{step}", digest)
+            )
     except Forbidden:
-        await store.audit(session.tenant, actor, agent=route.name, tool=name, outcome="refused",
-                          run=session.run_id, step=step, digest=digest, fields=fields, approver=approver,
-                          duration_ms=_ms(started))
+        await store.audit(
+            session.tenant,
+            actor,
+            agent=route.name,
+            tool=name,
+            outcome="refused",
+            run=session.run_id,
+            step=step,
+            digest=digest,
+            fields=fields,
+            approver=approver,
+            duration_ms=_ms(started),
+        )
         raise
-    except Exception:
-        await store.audit(session.tenant, actor, agent=route.name, tool=name, outcome="failed",
-                          run=session.run_id, step=step, digest=digest, fields=fields, approver=approver,
-                          duration_ms=_ms(started))
+    except Exception:  # noqa: BLE001 - a failed tool is an observation the planner sees, not a crash
+        await store.audit(
+            session.tenant,
+            actor,
+            agent=route.name,
+            tool=name,
+            outcome="failed",
+            run=session.run_id,
+            step=step,
+            digest=digest,
+            fields=fields,
+            approver=approver,
+            duration_ms=_ms(started),
+        )
         return {"error": "the tool failed"}
-    await store.audit(session.tenant, actor, agent=route.name, tool=name, outcome="executed",
-                      run=session.run_id, step=step, digest=digest, fields=fields, approver=approver,
-                      duration_ms=_ms(started))
+    await store.audit(
+        session.tenant,
+        actor,
+        agent=route.name,
+        tool=name,
+        outcome="executed",
+        run=session.run_id,
+        step=step,
+        digest=digest,
+        fields=fields,
+        approver=approver,
+        duration_ms=_ms(started),
+    )
     return value
 
 
@@ -378,8 +660,14 @@ async def _no_local(name: str, arguments: dict):
     raise Forbidden("The selected operation is unavailable to this caller.")
 
 
-async def continue_run(route: AgentRoute, run_id: str, who: Caller, ai: AI, store: AgentStore,
-                       connections: Connections) -> AgentAnswer:
+async def continue_run(
+    route: AgentRoute,
+    run_id: str,
+    who: Caller,
+    ai: AI,
+    store: AgentStore,
+    connections: Connections,
+) -> AgentAnswer:
     """Resume a paused run as its original owner, after its approval. Refuses anything that changed."""
     if route.local is None:
         raise StartupError("This agent route is not bound to the app.")
@@ -390,7 +678,9 @@ async def continue_run(route: AgentRoute, run_id: str, who: Caller, ai: AI, stor
         raise Conflict("This run has already finished.")
     schemas = await route.schemas(connections)
     if route.fingerprint(schemas) != row.fingerprint:
-        await store.finish(who.tenant, who.user_id, run_id, row.version, state="refused", answer=None)
+        await store.finish(
+            who.tenant, who.user_id, run_id, row.version, state="refused", answer=None
+        )
         raise Conflict("The app changed since this run paused. Start a new run.")
     if row.state == "running":
         if not row.lease_expired:
@@ -399,59 +689,150 @@ async def continue_run(route: AgentRoute, run_id: str, who: Caller, ai: AI, stor
             # A tool call had started and its result was never saved. Never run it again.
             flight = json.loads(row.in_flight)
             if not await store.outcome_written(who.tenant, run_id, flight["step"]):
-                await store.audit(who.tenant, who.user_id, agent=route.name, tool=flight["tool"], outcome="unknown",
-                                  run=run_id, step=flight["step"])
-            await store.finish(who.tenant, who.user_id, run_id, row.version, state="unknown", answer=None)
-            return _answer("unknown", "The last tool call has no saved result, so the run has stopped.", run_id)
+                await store.audit(
+                    who.tenant,
+                    who.user_id,
+                    agent=route.name,
+                    tool=flight["tool"],
+                    outcome="unknown",
+                    run=run_id,
+                    step=flight["step"],
+                )
+            await store.finish(
+                who.tenant,
+                who.user_id,
+                run_id,
+                row.version,
+                state="unknown",
+                answer=None,
+            )
+            return _answer(
+                "unknown",
+                "The last tool call has no saved result, so the run has stopped.",
+                run_id,
+            )
     pending = json.loads(row.pending or "{}")
     approved = None
     if row.state == "waiting":
         approval = await store.approval(who.tenant, run_id, pending.get("step", 0))
-        if approval is None or approval.tool != pending.get("tool") or approval.digest != pending.get("digest"):
+        if (
+            approval is None
+            or approval.tool != pending.get("tool")
+            or approval.digest != pending.get("digest")
+        ):
             raise Conflict("There is no approval for this run.")
         if approval.expired and approval.decision != "rejected":
-            await store.finish(who.tenant, who.user_id, run_id, row.version, state="refused", answer=None)
-            raise Conflict("This approval expired. The run has stopped; start a new run.")
+            await store.finish(
+                who.tenant,
+                who.user_id,
+                run_id,
+                row.version,
+                state="refused",
+                answer=None,
+            )
+            raise Conflict(
+                "This approval expired. The run has stopped; start a new run."
+            )
         if approval.decision == "pending":
             return _answer("waiting", "", run_id, (_waiting(approval, run_id),))
         if approval.decision == "rejected":
-            await store.finish(who.tenant, who.user_id, run_id, row.version, state="refused", answer=None)
-            return _answer("refused", "A reviewer rejected this tool call, so the run has stopped.", run_id)
+            await store.finish(
+                who.tenant,
+                who.user_id,
+                run_id,
+                row.version,
+                state="refused",
+                answer=None,
+            )
+            return _answer(
+                "refused",
+                "A reviewer rejected this tool call, so the run has stopped.",
+                run_id,
+            )
         approved = approval
-    session = _Session(route=route, store=store, ai=ai, connections=connections, who=who, run_id=run_id,
-                       task=row.task, owner=row.owner, fingerprint=row.fingerprint, schemas=schemas,
-                       steps=row.steps_left, tool_calls=row.tool_calls_left, tokens=row.tokens_left,
-                       segment=row.segment + 1, observations=json.loads(row.observations),
-                       step=pending.get("step", 0), version=row.version)
+    session = _Session(
+        route=route,
+        store=store,
+        ai=ai,
+        connections=connections,
+        who=who,
+        run_id=run_id,
+        task=row.task,
+        owner=row.owner,
+        fingerprint=row.fingerprint,
+        schemas=schemas,
+        steps=row.steps_left,
+        tool_calls=row.tool_calls_left,
+        tokens=row.tokens_left,
+        segment=row.segment + 1,
+        observations=json.loads(row.observations),
+        step=pending.get("step", 0),
+        version=row.version,
+    )
     if approved is None:
-        claimed = await store.claim(who.tenant, who.user_id, run_id, row.version, step=None, tool=None,
-                                    digest=None, in_flight=None)
+        claimed = await store.claim(
+            who.tenant,
+            who.user_id,
+            run_id,
+            row.version,
+            step=None,
+            tool=None,
+            digest=None,
+            in_flight=None,
+        )
         session.version = claimed.version
-        return await _segment(session, approved=None)
+        return await _segment(session)
     arguments = json.loads(approved.arguments)
     if digest_of(arguments) != approved.digest:
         raise Conflict("The stored arguments do not match their approval.")
-    in_flight = _json({"step": approved.step, "tool": approved.tool, "digest": approved.digest})
-    claimed = await store.claim(who.tenant, who.user_id, run_id, row.version, step=approved.step,
-                                tool=approved.tool, digest=approved.digest, in_flight=in_flight)
+    in_flight = _json(
+        {"step": approved.step, "tool": approved.tool, "digest": approved.digest}
+    )
+    claimed = await store.claim(
+        who.tenant,
+        who.user_id,
+        run_id,
+        row.version,
+        step=approved.step,
+        tool=approved.tool,
+        digest=approved.digest,
+        in_flight=in_flight,
+    )
     session.version = claimed.version
     session.step = approved.step
     try:
         value = await _execute(session, approved.tool, arguments, approved=approved)
     except Forbidden:
-        await store.finish(who.tenant, who.user_id, run_id, session.version, state="refused", answer=None)
+        await store.finish(
+            who.tenant,
+            who.user_id,
+            run_id,
+            session.version,
+            state="refused",
+            answer=None,
+        )
         raise
     _keep(session, _observation(approved.tool, value))
-    session.version = await store.save_segment(who.tenant, who.user_id, run_id, session.version,
-                                               observations=_json(session.observations), in_flight=None,
-                                               segment=session.segment)
-    return await _segment(session, approved=approved)
+    session.version = await store.save_segment(
+        who.tenant,
+        who.user_id,
+        run_id,
+        session.version,
+        observations=_json(session.observations),
+        in_flight=None,
+        segment=session.segment,
+    )
+    return await _segment(session)
 
 
 def bind_agent_routes(graph, compiled) -> list[AgentRoute]:
     """Attach every agent route of the app to its operations and connections. Called once, at startup."""
-    marked = [(cls, name, getattr(value, AGENT_ROUTE)) for cls in graph.units for name, value in vars(cls).items()
-              if hasattr(value, AGENT_ROUTE)]
+    marked = [
+        (cls, name, getattr(value, AGENT_ROUTE))
+        for cls in graph.units
+        for name, value in vars(cls).items()
+        if hasattr(value, AGENT_ROUTE)
+    ]
     if not marked:
         return []
     connections = graph.find(Connections, "agent routes", "app").source
@@ -462,5 +843,13 @@ def bind_agent_routes(graph, compiled) -> list[AgentRoute]:
     return found
 
 
-__all__ = ["AgentAnswer", "AgentRoute", "Task", "Waiting", "agent_route", "bind_agent_routes", "continue_run",
-           "start"]
+__all__ = [
+    "AgentAnswer",
+    "AgentRoute",
+    "Task",
+    "Waiting",
+    "agent_route",
+    "bind_agent_routes",
+    "continue_run",
+    "start",
+]

@@ -9,12 +9,22 @@ declaration refuses to continue; finished runs are purged.
 
 import asyncio
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
-from vector2 import Caller
-from test_ai_agent_route import ANA, EFFECTS, AgentRuns, Desk, Orders, app_for, final, prepare, propose
+from test_ai_agent_route import (
+    ANA,
+    EFFECTS,
+    AgentRuns,
+    Desk,
+    Orders,
+    app_for,
+    final,
+    prepare,
+    propose,
+)
 from test_ai_decorators import request_json
+from vector2 import Caller
 from vector2.ai.agent_route import AGENT_ROUTE_MARK
 from vector2.ai.agent_store import AgentStore
 from vector2.config.settings import Config
@@ -40,7 +50,9 @@ async def sql(database, text):
 
 
 async def pause_refund(tls, port, *, token="ana", task="Refund o-1."):
-    status, body = await request_json(tls, port, "/desk/help", {"task": task}, token=token)
+    status, body = await request_json(
+        tls, port, "/desk/help", {"task": task}, token=token
+    )
     assert status == 200, body
     answer = json.loads(body)
     assert answer["status"] == "waiting"
@@ -52,137 +64,274 @@ def setup_env(monkeypatch, tmp_path):
     monkeypatch.setenv("VECTOR_FLAVOR", "dev")
 
 
-async def test_a_reviewer_approves_and_the_owner_continues_once(database, tls, tmp_path, monkeypatch):
+async def test_a_reviewer_approves_and_the_owner_continues_once(
+    database, tls, tmp_path, monkeypatch
+):
     setup_env(monkeypatch, tmp_path)
-    await prepare(database, [propose("orders.refund", '{"query_order":"o-1","query_amount":5}'), final("Refunded o-1.")])
-    app = app_for(database, Orders, Desk, AgentRuns)
-    async with app.serve("127.0.0.1", 0, **tls.files) as server:
-        port = server.port
-        run, waiting = await pause_refund(tls, port)
-        assert EFFECTS == []
-
-        status, body = await get(tls, port, "/agent-runs/waiting", "rev")
-        assert status == 200 and json.loads(body)[0]["run"] == run  # the reviewer sees the arguments
-        assert json.loads(json.loads(body)[0]["arguments"]) == {"query_order": "o-1", "query_amount": 5}
-
-        assert (await request_json(tls, port, f"/agent-runs/{run}/approve?step=1", None, token="ana"))[0] == 403
-        status, body = await request_json(tls, port, f"/agent-runs/{run}/approve?step=1", None, token="rev")
-        assert status == 200, body
-        assert json.loads(body) == {"run": run, "step": 1, "tool": "orders.refund", "decision": "approved"}
-        assert EFFECTS == []  # approving runs nothing
-
-        status, body = await request_json(tls, port, f"/agent-runs/{run}/continue", None, token="ana")
-        assert status == 200, body
-        assert json.loads(body) == {"status": "done", "text": "Refunded o-1.", "run": None, "waiting": []}
-        assert EFFECTS == [("o-1", 5)]
-
-        # Finished: continuing or approving again changes nothing.
-        assert (await request_json(tls, port, f"/agent-runs/{run}/continue", None, token="ana"))[0] == 409
-        assert (await request_json(tls, port, f"/agent-runs/{run}/approve?step=1", None, token="rev"))[0] == 409
-        assert EFFECTS == [("o-1", 5)]
-
-
-async def test_the_approval_fits_one_run_step_and_tool(database, tls, tmp_path, monkeypatch):
-    setup_env(monkeypatch, tmp_path)
-    await prepare(database, [propose("orders.refund", '{"query_order":"o-1","query_amount":5}'), final("Done.")])
+    await prepare(
+        database,
+        [
+            propose("orders.refund", '{"query_order":"o-1","query_amount":5}'),
+            final("Refunded o-1."),
+        ],
+    )
     app = app_for(database, Orders, Desk, AgentRuns)
     async with app.serve("127.0.0.1", 0, **tls.files) as server:
         port = server.port
         run, _ = await pause_refund(tls, port)
-        assert (await request_json(tls, port, f"/agent-runs/{run}/approve?step=2", None, token="rev"))[0] == 409
-        assert (await request_json(tls, port, f"/agent-runs/{'0' * 32}/approve?step=1", None, token="rev"))[0] == 409
-        status, body = await request_json(tls, port, f"/agent-runs/{run}/continue", None, token="ana")
-        assert status == 200 and json.loads(body)["status"] == "waiting"  # not approved yet: still waiting
+        assert EFFECTS == []
+
+        status, body = await get(tls, port, "/agent-runs/waiting", "rev")
+        assert (
+            status == 200 and json.loads(body)[0]["run"] == run
+        )  # the reviewer sees the arguments
+        assert json.loads(json.loads(body)[0]["arguments"]) == {
+            "query_order": "o-1",
+            "query_amount": 5,
+        }
+
+        assert (
+            await request_json(
+                tls, port, f"/agent-runs/{run}/approve?step=1", None, token="ana"
+            )
+        )[0] == 403
+        status, body = await request_json(
+            tls, port, f"/agent-runs/{run}/approve?step=1", None, token="rev"
+        )
+        assert status == 200, body
+        assert json.loads(body) == {
+            "run": run,
+            "step": 1,
+            "tool": "orders.refund",
+            "decision": "approved",
+        }
+        assert EFFECTS == []  # approving runs nothing
+
+        status, body = await request_json(
+            tls, port, f"/agent-runs/{run}/continue", None, token="ana"
+        )
+        assert status == 200, body
+        assert json.loads(body) == {
+            "status": "done",
+            "text": "Refunded o-1.",
+            "run": None,
+            "waiting": [],
+        }
+        assert EFFECTS == [("o-1", 5)]
+
+        # Finished: continuing or approving again changes nothing.
+        assert (
+            await request_json(
+                tls, port, f"/agent-runs/{run}/continue", None, token="ana"
+            )
+        )[0] == 409
+        assert (
+            await request_json(
+                tls, port, f"/agent-runs/{run}/approve?step=1", None, token="rev"
+            )
+        )[0] == 409
+        assert EFFECTS == [("o-1", 5)]
+
+
+async def test_the_approval_fits_one_run_step_and_tool(
+    database, tls, tmp_path, monkeypatch
+):
+    setup_env(monkeypatch, tmp_path)
+    await prepare(
+        database,
+        [
+            propose("orders.refund", '{"query_order":"o-1","query_amount":5}'),
+            final("Done."),
+        ],
+    )
+    app = app_for(database, Orders, Desk, AgentRuns)
+    async with app.serve("127.0.0.1", 0, **tls.files) as server:
+        port = server.port
+        run, _ = await pause_refund(tls, port)
+        assert (
+            await request_json(
+                tls, port, f"/agent-runs/{run}/approve?step=2", None, token="rev"
+            )
+        )[0] == 409
+        assert (
+            await request_json(
+                tls, port, f"/agent-runs/{'0' * 32}/approve?step=1", None, token="rev"
+            )
+        )[0] == 409
+        status, body = await request_json(
+            tls, port, f"/agent-runs/{run}/continue", None, token="ana"
+        )
+        assert (
+            status == 200 and json.loads(body)["status"] == "waiting"
+        )  # not approved yet: still waiting
         assert EFFECTS == []
 
 
-async def test_nobody_may_approve_their_own_run_by_default(database, tls, tmp_path, monkeypatch):
+async def test_nobody_may_approve_their_own_run_by_default(
+    database, tls, tmp_path, monkeypatch
+):
     import test_ai_agent_route as route_tests
 
     setup_env(monkeypatch, tmp_path)
     self_reviewer = Caller("blue", "ana", ANA.permissions + ("agent:approve",))
     route_tests.TOKENS["self"] = self_reviewer
     try:
-        await prepare(database, [propose("orders.refund", '{"query_order":"o-1","query_amount":5}'), final("Done.")])
+        await prepare(
+            database,
+            [
+                propose("orders.refund", '{"query_order":"o-1","query_amount":5}'),
+                final("Done."),
+            ],
+        )
         app = app_for(database, Orders, Desk, AgentRuns)
         async with app.serve("127.0.0.1", 0, **tls.files) as server:
             port = server.port
             run, _ = await pause_refund(tls, port, token="self")
-            assert (await request_json(tls, port, f"/agent-runs/{run}/approve?step=1", None, token="self"))[0] == 409
+            assert (
+                await request_json(
+                    tls, port, f"/agent-runs/{run}/approve?step=1", None, token="self"
+                )
+            )[0] == 409
             assert EFFECTS == []
     finally:
         route_tests.TOKENS.pop("self", None)
 
 
-async def test_a_reject_stops_the_run_and_nothing_runs(database, tls, tmp_path, monkeypatch):
+async def test_a_reject_stops_the_run_and_nothing_runs(
+    database, tls, tmp_path, monkeypatch
+):
     setup_env(monkeypatch, tmp_path)
-    await prepare(database, [propose("orders.refund", '{"query_order":"o-1","query_amount":5}')])
+    await prepare(
+        database, [propose("orders.refund", '{"query_order":"o-1","query_amount":5}')]
+    )
     app = app_for(database, Orders, Desk, AgentRuns)
     async with app.serve("127.0.0.1", 0, **tls.files) as server:
         port = server.port
         run, _ = await pause_refund(tls, port)
-        status, body = await request_json(tls, port, f"/agent-runs/{run}/reject?step=1", None, token="rev")
+        status, body = await request_json(
+            tls, port, f"/agent-runs/{run}/reject?step=1", None, token="rev"
+        )
         assert status == 200 and json.loads(body)["decision"] == "rejected"
-        status, body = await request_json(tls, port, f"/agent-runs/{run}/continue", None, token="ana")
+        status, body = await request_json(
+            tls, port, f"/agent-runs/{run}/continue", None, token="ana"
+        )
         assert status == 200 and json.loads(body)["status"] == "refused"
         assert EFFECTS == []
         assert json.loads((await get(tls, port, "/agent-runs/waiting", "rev"))[1]) == []
 
 
-async def test_other_users_and_other_tenants_can_neither_see_nor_continue_a_run(database, tls, tmp_path,
-                                                                               monkeypatch):
+async def test_other_users_and_other_tenants_can_neither_see_nor_continue_a_run(
+    database, tls, tmp_path, monkeypatch
+):
     setup_env(monkeypatch, tmp_path)
-    await prepare(database, [propose("orders.refund", '{"query_order":"o-1","query_amount":5}'), final("Done.")])
+    await prepare(
+        database,
+        [
+            propose("orders.refund", '{"query_order":"o-1","query_amount":5}'),
+            final("Done."),
+        ],
+    )
     app = app_for(database, Orders, Desk, AgentRuns)
     async with app.serve("127.0.0.1", 0, **tls.files) as server:
         port = server.port
         run, _ = await pause_refund(tls, port)
         # A colleague in the same tenant with the same permissions cannot continue the run of another user.
-        assert (await request_json(tls, port, f"/agent-runs/{run}/continue", None, token="bo"))[0] == 409
+        assert (
+            await request_json(
+                tls, port, f"/agent-runs/{run}/continue", None, token="bo"
+            )
+        )[0] == 409
         # A reviewer of another tenant does not see the request, and cannot decide it.
         listed = json.loads((await get(tls, port, "/agent-runs/waiting", "gia"))[1])
         assert listed == []
-        assert (await request_json(tls, port, f"/agent-runs/{run}/approve?step=1", None, token="gia"))[0] == 409
+        assert (
+            await request_json(
+                tls, port, f"/agent-runs/{run}/approve?step=1", None, token="gia"
+            )
+        )[0] == 409
         assert EFFECTS == []
 
 
 async def test_an_expired_approval_cannot_be_used(database, tls, tmp_path, monkeypatch):
     setup_env(monkeypatch, tmp_path)
-    await prepare(database, [propose("orders.refund", '{"query_order":"o-1","query_amount":5}'), final("Done.")])
+    await prepare(
+        database,
+        [
+            propose("orders.refund", '{"query_order":"o-1","query_amount":5}'),
+            final("Done."),
+        ],
+    )
     app = app_for(database, Orders, Desk, AgentRuns)
     async with app.serve("127.0.0.1", 0, **tls.files) as server:
         port = server.port
         run, _ = await pause_refund(tls, port)
-        await sql(database, "UPDATE vector2_agent.approvals SET expires_at = now() - interval '1 second'")
-        assert (await request_json(tls, port, f"/agent-runs/{run}/approve?step=1", None, token="rev"))[0] == 409
-        assert (await request_json(tls, port, f"/agent-runs/{run}/continue", None, token="ana"))[0] == 409
+        await sql(
+            database,
+            "UPDATE vector2_agent.approvals SET expires_at = now() - interval '1 second'",
+        )
+        assert (
+            await request_json(
+                tls, port, f"/agent-runs/{run}/approve?step=1", None, token="rev"
+            )
+        )[0] == 409
+        assert (
+            await request_json(
+                tls, port, f"/agent-runs/{run}/continue", None, token="ana"
+            )
+        )[0] == 409
         assert EFFECTS == []
 
 
-async def test_parallel_approvals_let_exactly_one_through(database, tls, tmp_path, monkeypatch):
+async def test_parallel_approvals_let_exactly_one_through(
+    database, tls, tmp_path, monkeypatch
+):
     setup_env(monkeypatch, tmp_path)
-    await prepare(database, [propose("orders.refund", '{"query_order":"o-1","query_amount":5}'), final("Done.")])
+    await prepare(
+        database,
+        [
+            propose("orders.refund", '{"query_order":"o-1","query_amount":5}'),
+            final("Done."),
+        ],
+    )
     app = app_for(database, Orders, Desk, AgentRuns)
     async with app.serve("127.0.0.1", 0, **tls.files) as server:
         port = server.port
         run, _ = await pause_refund(tls, port)
         first, second = await asyncio.gather(
-            request_json(tls, port, f"/agent-runs/{run}/approve?step=1", None, token="rev"),
-            request_json(tls, port, f"/agent-runs/{run}/approve?step=1", None, token="rev"),
+            request_json(
+                tls, port, f"/agent-runs/{run}/approve?step=1", None, token="rev"
+            ),
+            request_json(
+                tls, port, f"/agent-runs/{run}/approve?step=1", None, token="rev"
+            ),
         )
         assert sorted([first[0], second[0]]) == [200, 409]
-        decided = await sql(database, "SELECT decision, decided_by FROM vector2_agent.approvals")
+        decided = await sql(
+            database, "SELECT decision, decided_by FROM vector2_agent.approvals"
+        )
         assert decided == [{"decision": "approved", "decided_by": "rev"}]
 
 
-async def test_parallel_continues_run_the_tool_once(database, tls, tmp_path, monkeypatch):
+async def test_parallel_continues_run_the_tool_once(
+    database, tls, tmp_path, monkeypatch
+):
     setup_env(monkeypatch, tmp_path)
-    await prepare(database, [propose("orders.refund", '{"query_order":"o-1","query_amount":5}'), final("Done.")])
+    await prepare(
+        database,
+        [
+            propose("orders.refund", '{"query_order":"o-1","query_amount":5}'),
+            final("Done."),
+        ],
+    )
     app = app_for(database, Orders, Desk, AgentRuns)
     async with app.serve("127.0.0.1", 0, **tls.files) as server:
         port = server.port
         run, _ = await pause_refund(tls, port)
-        assert (await request_json(tls, port, f"/agent-runs/{run}/approve?step=1", None, token="rev"))[0] == 200
+        assert (
+            await request_json(
+                tls, port, f"/agent-runs/{run}/approve?step=1", None, token="rev"
+            )
+        )[0] == 200
         first, second = await asyncio.gather(
             request_json(tls, port, f"/agent-runs/{run}/continue", None, token="ana"),
             request_json(tls, port, f"/agent-runs/{run}/continue", None, token="ana"),
@@ -191,10 +340,17 @@ async def test_parallel_continues_run_the_tool_once(database, tls, tmp_path, mon
         assert EFFECTS == [("o-1", 5)]
 
 
-async def test_a_crash_after_the_effect_is_reported_unknown_and_never_repeated(database, tls, tmp_path,
-                                                                               monkeypatch):
+async def test_a_crash_after_the_effect_is_reported_unknown_and_never_repeated(
+    database, tls, tmp_path, monkeypatch
+):
     setup_env(monkeypatch, tmp_path)
-    await prepare(database, [propose("orders.refund", '{"query_order":"o-1","query_amount":5}'), final("Done.")])
+    await prepare(
+        database,
+        [
+            propose("orders.refund", '{"query_order":"o-1","query_amount":5}'),
+            final("Done."),
+        ],
+    )
     app = app_for(database, Orders, Desk, AgentRuns)
     real_save = AgentStore.save_segment
 
@@ -204,60 +360,110 @@ async def test_a_crash_after_the_effect_is_reported_unknown_and_never_repeated(d
     async with app.serve("127.0.0.1", 0, **tls.files) as server:
         port = server.port
         run, _ = await pause_refund(tls, port)
-        assert (await request_json(tls, port, f"/agent-runs/{run}/approve?step=1", None, token="rev"))[0] == 200
+        assert (
+            await request_json(
+                tls, port, f"/agent-runs/{run}/approve?step=1", None, token="rev"
+            )
+        )[0] == 200
         monkeypatch.setattr(AgentStore, "save_segment", crash)
-        status, _ = await request_json(tls, port, f"/agent-runs/{run}/continue", None, token="ana")
+        status, _ = await request_json(
+            tls, port, f"/agent-runs/{run}/continue", None, token="ana"
+        )
         assert status == 500
         assert EFFECTS == [("o-1", 5)]
         monkeypatch.setattr(AgentStore, "save_segment", real_save)
         # The lease of the crashed request runs out. The run must now say the outcome is unknown.
-        await sql(database, "UPDATE vector2_agent.runs SET lease_until = now() - interval '1 second'")
-        status, body = await request_json(tls, port, f"/agent-runs/{run}/continue", None, token="ana")
+        await sql(
+            database,
+            "UPDATE vector2_agent.runs SET lease_until = now() - interval '1 second'",
+        )
+        status, body = await request_json(
+            tls, port, f"/agent-runs/{run}/continue", None, token="ana"
+        )
         assert status == 200, body
         assert json.loads(body)["status"] == "unknown"
         assert EFFECTS == [("o-1", 5)]
-        assert (await request_json(tls, port, f"/agent-runs/{run}/continue", None, token="ana"))[0] == 409
+        assert (
+            await request_json(
+                tls, port, f"/agent-runs/{run}/continue", None, token="ana"
+            )
+        )[0] == 409
     state = await sql(database, "SELECT state, in_flight FROM vector2_agent.runs")
     assert state == [{"state": "unknown", "in_flight": None}]
 
 
 async def test_budgets_are_kept_over_the_pause(database, tls, tmp_path, monkeypatch):
     setup_env(monkeypatch, tmp_path)
-    await prepare(database, [propose("orders.refund", '{"query_order":"o-1","query_amount":5}'), final("Done.")])
+    await prepare(
+        database,
+        [
+            propose("orders.refund", '{"query_order":"o-1","query_amount":5}'),
+            final("Done."),
+        ],
+    )
     app = app_for(database, Orders, Desk, AgentRuns)
     async with app.serve("127.0.0.1", 0, **tls.files) as server:
         port = server.port
         run, _ = await pause_refund(tls, port)
-        stored = await sql(database, "SELECT steps_left, tool_calls_left, tokens_left FROM vector2_agent.runs")
+        stored = await sql(
+            database,
+            "SELECT steps_left, tool_calls_left, tokens_left FROM vector2_agent.runs",
+        )
         # The planner used one of 12 steps; the proposed call takes one of 8 tool calls.
         assert stored[0]["steps_left"] == 11 and stored[0]["tool_calls_left"] == 7
         assert 0 < stored[0]["tokens_left"] <= 65536
-        assert (await request_json(tls, port, f"/agent-runs/{run}/approve?step=1", None, token="rev"))[0] == 200
-        assert (await request_json(tls, port, f"/agent-runs/{run}/continue", None, token="ana"))[0] == 200
+        assert (
+            await request_json(
+                tls, port, f"/agent-runs/{run}/approve?step=1", None, token="rev"
+            )
+        )[0] == 200
+        assert (
+            await request_json(
+                tls, port, f"/agent-runs/{run}/continue", None, token="ana"
+            )
+        )[0] == 200
     assert EFFECTS == [("o-1", 5)]
 
 
-async def test_a_changed_declaration_refuses_to_continue(database, tls, tmp_path, monkeypatch):
+async def test_a_changed_declaration_refuses_to_continue(
+    database, tls, tmp_path, monkeypatch
+):
     setup_env(monkeypatch, tmp_path)
-    await prepare(database, [propose("orders.refund", '{"query_order":"o-1","query_amount":5}'), final("Done.")])
+    await prepare(
+        database,
+        [
+            propose("orders.refund", '{"query_order":"o-1","query_amount":5}'),
+            final("Done."),
+        ],
+    )
     app = app_for(database, Orders, Desk, AgentRuns)
     route = getattr(Desk.help, AGENT_ROUTE_MARK)
     async with app.serve("127.0.0.1", 0, **tls.files) as server:
         port = server.port
         run, _ = await pause_refund(tls, port)
-        assert (await request_json(tls, port, f"/agent-runs/{run}/approve?step=1", None, token="rev"))[0] == 200
+        assert (
+            await request_json(
+                tls, port, f"/agent-runs/{run}/approve?step=1", None, token="rev"
+            )
+        )[0] == 200
         original = route.instruction
         route.instruction = original + " Changed after the pause."
         try:
-            status, body = await request_json(tls, port, f"/agent-runs/{run}/continue", None, token="ana")
+            status, body = await request_json(
+                tls, port, f"/agent-runs/{run}/continue", None, token="ana"
+            )
         finally:
             route.instruction = original
         assert status == 409 and "changed" in body
     assert EFFECTS == []
-    assert await sql(database, "SELECT state FROM vector2_agent.runs") == [{"state": "refused"}]
+    assert await sql(database, "SELECT state FROM vector2_agent.runs") == [
+        {"state": "refused"}
+    ]
 
 
-async def test_the_store_lets_only_another_user_decide_unless_self_approval_is_allowed(database):
+async def test_the_store_lets_only_another_user_decide_unless_self_approval_is_allowed(
+    database,
+):
     from test_ai_agent_route import migrate_agent
     from test_ai_ledger import migrate
 
@@ -265,31 +471,71 @@ async def test_the_store_lets_only_another_user_decide_unless_self_approval_is_a
         await migrate(db)
         await migrate_agent(db)
         store = AgentStore(db)
-        expires = datetime.now(timezone.utc) + timedelta(hours=1)
-        await store.pause("blue", "ana", "a" * 32, None, new=True, task="t", agent="help",
-                          fingerprint="f" * 64, observations="[]", pending="{}", steps_left=5,
-                          tool_calls_left=3, tokens_left=100, segment=1,
-                          approval={"step": 1, "tool": "orders.refund", "digest": "d" * 64,
-                                    "arguments": "{}", "lifetime": 3600},
-                          expires_seconds=3600)
+        expires = datetime.now(UTC) + timedelta(hours=1)
+        await store.pause(
+            "blue",
+            "ana",
+            "a" * 32,
+            None,
+            new=True,
+            task="t",
+            agent="help",
+            fingerprint="f" * 64,
+            observations="[]",
+            pending="{}",
+            steps_left=5,
+            tool_calls_left=3,
+            tokens_left=100,
+            segment=1,
+            approval={
+                "step": 1,
+                "tool": "orders.refund",
+                "digest": "d" * 64,
+                "arguments": "{}",
+                "lifetime": 3600,
+            },
+            expires_seconds=3600,
+        )
         with pytest.raises(Exception, match="decided, expired"):
-            await store.decide("blue", "ana", "a" * 32, 1, decision="approved", allow_self=False)
-        row = await store.decide("blue", "ana", "a" * 32, 1, decision="approved", allow_self=True)
+            await store.decide(
+                "blue", "ana", "a" * 32, 1, decision="approved", allow_self=False
+            )
+        row = await store.decide(
+            "blue", "ana", "a" * 32, 1, decision="approved", allow_self=True
+        )
         assert row.decided_by == "ana" and expires is not None
 
 
-async def test_finished_runs_are_purged_with_their_approvals(database, tls, tmp_path, monkeypatch):
+async def test_finished_runs_are_purged_with_their_approvals(
+    database, tls, tmp_path, monkeypatch
+):
     setup_env(monkeypatch, tmp_path)
-    await prepare(database, [propose("orders.refund", '{"query_order":"o-1","query_amount":5}'), final("Done.")])
+    await prepare(
+        database,
+        [
+            propose("orders.refund", '{"query_order":"o-1","query_amount":5}'),
+            final("Done."),
+        ],
+    )
     app = app_for(database, Orders, Desk, AgentRuns)
     async with app.serve("127.0.0.1", 0, **tls.files) as server:
         port = server.port
         run, _ = await pause_refund(tls, port)
-        assert (await request_json(tls, port, f"/agent-runs/{run}/approve?step=1", None, token="rev"))[0] == 200
-        assert (await request_json(tls, port, f"/agent-runs/{run}/continue", None, token="ana"))[0] == 200
+        assert (
+            await request_json(
+                tls, port, f"/agent-runs/{run}/approve?step=1", None, token="rev"
+            )
+        )[0] == 200
+        assert (
+            await request_json(
+                tls, port, f"/agent-runs/{run}/continue", None, token="ana"
+            )
+        )[0] == 200
     async with open_db(Config({"database": database}).database) as db:
         store = AgentStore(db)
-        later = datetime.now(timezone.utc) + timedelta(days=1)
+        later = datetime.now(UTC) + timedelta(days=1)
         assert await store.purge_runs("blue", "ana", before=later, limit=10) == 1
         assert await store.purge_runs("blue", "ana", before=later, limit=10) == 0
-    assert await sql(database, "SELECT count(*) AS n FROM vector2_agent.approvals") == [{"n": 0}]
+    assert await sql(database, "SELECT count(*) AS n FROM vector2_agent.approvals") == [
+        {"n": 0}
+    ]

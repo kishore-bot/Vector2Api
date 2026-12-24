@@ -12,17 +12,15 @@ import json
 from datetime import datetime
 from hashlib import sha256
 from importlib.resources import files
-from typing import Any
 
 from vector2.core.errors import Conflict, Invalid
 from vector2.data.db import Db
 
-OUTCOMES = frozenset({"proposed", "refused", "approved", "rejected", "executed", "failed", "unknown"})
+OUTCOMES = frozenset(
+    {"proposed", "refused", "approved", "rejected", "executed", "failed", "unknown"}
+)
 MAX_ARGUMENT_BYTES = 65536
 MAX_FIELD_BYTES = 1024
-DEFAULT_APPROVAL_SECONDS = 3600
-MIN_APPROVAL_SECONDS = 60
-MAX_APPROVAL_SECONDS = 86400
 LEASE_SECONDS = 120
 
 
@@ -32,7 +30,13 @@ def schema_sql() -> str:
 
 def digest_of(arguments: dict) -> str:
     """The digest that binds an approval to one exact set of arguments."""
-    text = json.dumps(arguments, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    text = json.dumps(
+        arguments,
+        sort_keys=True,
+        ensure_ascii=False,
+        allow_nan=False,
+        separators=(",", ":"),
+    )
     if len(text.encode("utf-8")) > MAX_ARGUMENT_BYTES:
         raise Invalid("Keep tool arguments within 64 KiB.")
     return sha256(text.encode("utf-8")).hexdigest()
@@ -122,24 +126,52 @@ class AgentStore:
 
     # Audit: each write commits on its own connection, before the tool call (intent) or after it (outcome).
 
-    async def audit(self, tenant: str, actor: str, *, agent: str, tool: str, outcome: str,
-                    run: str | None = None, step: int | None = None, digest: str | None = None,
-                    fields: str | None = None, duration_ms: int | None = None,
-                    approver: str | None = None) -> None:
+    async def audit(
+        self,
+        tenant: str,
+        actor: str,
+        *,
+        agent: str,
+        tool: str,
+        outcome: str,
+        run: str | None = None,
+        step: int | None = None,
+        digest: str | None = None,
+        fields: str | None = None,
+        duration_ms: int | None = None,
+        approver: str | None = None,
+    ) -> None:
         if outcome not in OUTCOMES:
             raise Invalid("Unknown audit outcome.")
         await self._db._run(
             "SELECT vector2_agent.audit_write($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
-            [tenant, actor, run, step, agent, tool, digest, fields, outcome, duration_ms, approver],
-            alone=True, internal=True,
+            [
+                tenant,
+                actor,
+                run,
+                step,
+                agent,
+                tool,
+                digest,
+                fields,
+                outcome,
+                duration_ms,
+                approver,
+            ],
+            alone=True,
+            internal=True,
         )
 
     async def outcome_written(self, tenant: str, run: str, step: int) -> bool:
         """True when this call's executed or failed row exists, so its outcome is known."""
         rows = await self.audit_rows(tenant, run=run, limit=500)
-        return any(row.step == step and row.outcome in ("executed", "failed") for row in rows)
+        return any(
+            row.step == step and row.outcome in ("executed", "failed") for row in rows
+        )
 
-    async def audit_rows(self, tenant: str, *, run: str | None = None, limit: int = 100) -> list[AuditRow]:
+    async def audit_rows(
+        self, tenant: str, *, run: str | None = None, limit: int = 100
+    ) -> list[AuditRow]:
         if type(limit) is not int or not 1 <= limit <= 500:
             raise Invalid("Read from 1 to 500 audit rows at a time.")
         async with self._db.transaction():
@@ -150,28 +182,24 @@ class AgentStore:
                 "ORDER BY seq DESC LIMIT $3",
                 [tenant, run, limit],
             )
-        return [AuditRow(**{k: row[k] for k in AuditRow.__dataclass_fields__}) for row in rows]
+        return [
+            AuditRow(**{k: row[k] for k in AuditRow.__dataclass_fields__})
+            for row in rows
+        ]
 
-    async def purge_audit(self, tenant: str, before: datetime, limit: int = 1000) -> int:
+    async def purge_audit(
+        self, tenant: str, before: datetime, limit: int = 1000
+    ) -> int:
         if type(limit) is not int or not 1 <= limit <= 10000:
             raise Invalid("Delete from 1 to 10000 audit rows at a time.")
         async with self._db.transaction():
             rows, _ = await self._db._run(
-                "SELECT vector2_agent.purge_audit($1, $2, $3) AS removed", [tenant, before, limit])
+                "SELECT vector2_agent.purge_audit($1, $2, $3) AS removed",
+                [tenant, before, limit],
+            )
         return int(rows[0]["removed"])
 
     # Runs
-
-    async def create_run(self, tenant: str, owner: str, run: RunRow) -> None:
-        async with self._db.transaction():
-            await self._scope(tenant, owner)
-            await self._db._run(
-                "INSERT INTO vector2_agent.runs (tenant, owner, id, agent, fingerprint, state, task, observations, "
-                "pending, in_flight, segment, steps_left, tool_calls_left, tokens_left, expires_at) "
-                "VALUES ($1, $2, $3, $4, $5, 'waiting', $6, $7, $8, NULL, $9, $10, $11, $12, $13)",
-                [tenant, owner, run.id, run.agent, run.fingerprint, run.task, run.observations, run.pending,
-                 run.segment, run.steps_left, run.tool_calls_left, run.tokens_left, run.expires_at],
-            )
 
     async def load_run(self, tenant: str, owner: str, run_id: str) -> RunRow | None:
         async with self._db.transaction():
@@ -185,8 +213,18 @@ class AgentStore:
             )
         return RunRow(**rows[0]) if rows else None
 
-    async def claim(self, tenant: str, owner: str, run_id: str, version: int, *, step: int | None,
-                    tool: str | None, digest: str | None, in_flight: str | None) -> RunRow:
+    async def claim(
+        self,
+        tenant: str,
+        owner: str,
+        run_id: str,
+        version: int,
+        *,
+        step: int | None,
+        tool: str | None,
+        digest: str | None,
+        in_flight: str | None,
+    ) -> RunRow:
         """Take the run for one segment, and use its approval, in one transaction.
 
         The compare-and-set on `version` lets exactly one of two parallel continues win. The approval
@@ -203,7 +241,9 @@ class AgentStore:
                     [tenant, run_id, step, tool, digest],
                 )
                 if not used:
-                    raise Conflict("This approval is missing, used, rejected or expired. Ask for a new approval.")
+                    raise Conflict(
+                        "This approval is missing, used, rejected or expired. Ask for a new approval."
+                    )
             rows, _ = await self._db._run(
                 "UPDATE vector2_agent.runs SET state = 'running', version = version + 1, "
                 "lease_until = now() + make_interval(secs => $4), in_flight = $5 "
@@ -215,11 +255,22 @@ class AgentStore:
                 [tenant, run_id, version, LEASE_SECONDS, in_flight, owner],
             )
         if not rows:
-            raise Conflict("This run is busy, already continued, or expired. Read it again.")
+            raise Conflict(
+                "This run is busy, already continued, or expired. Read it again."
+            )
         return RunRow(**rows[0])
 
-    async def save_segment(self, tenant: str, owner: str, run_id: str, version: int, *, observations: str,
-                           in_flight: str | None, segment: int) -> int:
+    async def save_segment(
+        self,
+        tenant: str,
+        owner: str,
+        run_id: str,
+        version: int,
+        *,
+        observations: str,
+        in_flight: str | None,
+        segment: int,
+    ) -> int:
         async with self._db.transaction():
             await self._scope(tenant, owner)
             rows, _ = await self._db._run(
@@ -231,10 +282,26 @@ class AgentStore:
             raise Conflict("The run changed while it ran. Read it again.")
         return int(rows[0]["version"])
 
-    async def pause(self, tenant: str, owner: str, run_id: str, version: int | None, *, new: bool,
-                    task: str, agent: str, fingerprint: str, observations: str, pending: str,
-                    steps_left: int, tool_calls_left: int, tokens_left: int, segment: int,
-                    approval: dict, expires_seconds: int) -> None:
+    async def pause(
+        self,
+        tenant: str,
+        owner: str,
+        run_id: str,
+        version: int | None,
+        *,
+        new: bool,
+        task: str,
+        agent: str,
+        fingerprint: str,
+        observations: str,
+        pending: str,
+        steps_left: int,
+        tool_calls_left: int,
+        tokens_left: int,
+        segment: int,
+        approval: dict,
+        expires_seconds: int,
+    ) -> None:
         """Store a paused run and its approval request in one transaction. A new run is inserted."""
         async with self._db.transaction():
             await self._scope(tenant, owner)
@@ -244,8 +311,21 @@ class AgentStore:
                     "observations, pending, in_flight, segment, steps_left, tool_calls_left, tokens_left, expires_at) "
                     "VALUES ($1, $2, $3, $4, $5, 'waiting', $6, $7, $8, NULL, $9, $10, $11, $12, "
                     "now() + make_interval(secs => $13))",
-                    [tenant, owner, run_id, agent, fingerprint, task, observations, pending, segment,
-                     steps_left, tool_calls_left, tokens_left, expires_seconds],
+                    [
+                        tenant,
+                        owner,
+                        run_id,
+                        agent,
+                        fingerprint,
+                        task,
+                        observations,
+                        pending,
+                        segment,
+                        steps_left,
+                        tool_calls_left,
+                        tokens_left,
+                        expires_seconds,
+                    ],
                 )
             else:
                 rows, _ = await self._db._run(
@@ -253,20 +333,47 @@ class AgentStore:
                     "in_flight = NULL, steps_left = $6, tool_calls_left = $7, tokens_left = $8, segment = $9, "
                     "version = version + 1, lease_until = NULL, expires_at = now() + make_interval(secs => $10) "
                     "WHERE tenant = $1 AND id = $2 AND version = $3 AND owner = $11 RETURNING id",
-                    [tenant, run_id, version, observations, pending, steps_left, tool_calls_left, tokens_left,
-                     segment, expires_seconds, owner],
+                    [
+                        tenant,
+                        run_id,
+                        version,
+                        observations,
+                        pending,
+                        steps_left,
+                        tool_calls_left,
+                        tokens_left,
+                        segment,
+                        expires_seconds,
+                        owner,
+                    ],
                 )
                 if not rows:
                     raise Conflict("The run changed while it ran. Read it again.")
             await self._db._run(
                 "INSERT INTO vector2_agent.approvals (tenant, run, step, tool, digest, requested_by, arguments, "
                 "expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8))",
-                [tenant, run_id, approval["step"], approval["tool"], approval["digest"], owner,
-                 approval["arguments"], approval["lifetime"]],
+                [
+                    tenant,
+                    run_id,
+                    approval["step"],
+                    approval["tool"],
+                    approval["digest"],
+                    owner,
+                    approval["arguments"],
+                    approval["lifetime"],
+                ],
             )
 
-    async def finish(self, tenant: str, owner: str, run_id: str, version: int, *, state: str,
-                     answer: str | None) -> None:
+    async def finish(
+        self,
+        tenant: str,
+        owner: str,
+        run_id: str,
+        version: int,
+        *,
+        state: str,
+        answer: str | None,
+    ) -> None:
         async with self._db.transaction():
             await self._scope(tenant, owner)
             await self._db._run(
@@ -276,7 +383,9 @@ class AgentStore:
                 [tenant, run_id, version, state, answer, owner],
             )
 
-    async def purge_runs(self, tenant: str, owner: str, *, before: datetime, limit: int = 100) -> int:
+    async def purge_runs(
+        self, tenant: str, owner: str, *, before: datetime, limit: int = 100
+    ) -> int:
         """Delete this owner's finished or expired runs created before `before`, at most `limit`. Approvals go with them."""
         if type(limit) is not int or not 1 <= limit <= 1000:
             raise Invalid("Delete from 1 to 1000 runs at a time.")
@@ -293,8 +402,16 @@ class AgentStore:
 
     # Approvals: the approver's view is tenant-wide, so the approver never needs the run itself.
 
-    async def decide(self, tenant: str, approver: str, run_id: str, step: int, *, decision: str,
-                     allow_self: bool) -> ApprovalRow:
+    async def decide(
+        self,
+        tenant: str,
+        approver: str,
+        run_id: str,
+        step: int,
+        *,
+        decision: str,
+        allow_self: bool,
+    ) -> ApprovalRow:
         if decision not in ("approved", "rejected"):
             raise Invalid("A decision is approved or rejected.")
         async with self._db.transaction():
@@ -307,7 +424,9 @@ class AgentStore:
                 [tenant, run_id, step, approver, decision, allow_self],
             )
         if not rows:
-            raise Conflict("This request is decided, expired, or you may not decide your own run.")
+            raise Conflict(
+                "This request is decided, expired, or you may not decide your own run."
+            )
         return ApprovalRow(**rows[0])
 
     async def waiting(self, tenant: str, *, limit: int = 50) -> list[ApprovalRow]:
@@ -330,13 +449,3 @@ class AgentStore:
                 [tenant, run_id, step],
             )
         return ApprovalRow(**rows[0]) if rows else None
-
-
-def approval_lifetime(seconds: int) -> int:
-    if type(seconds) is not int or not MIN_APPROVAL_SECONDS <= seconds <= MAX_APPROVAL_SECONDS:
-        raise Invalid("Set the approval lifetime from 60 seconds to 24 hours.")
-    return seconds
-
-
-def as_json(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
