@@ -124,6 +124,7 @@ def mcp_service(calls, *, tools=(TOOL,), result=None, status=200, text=None, del
         ({"parallel": 0}, "parallel"),
         ({"token": "has a space"}, "token"),
         ({"surprise": 1}, "surprise"),
+    ({"kind": "a2a", "version": "2.0"}, "version"),
     ],
 )
 def test_wrong_settings_fail_at_startup_with_the_table_named(changes, text):
@@ -375,46 +376,30 @@ async def test_utcp_template_to_another_host_is_refused():
 # --- a2a --------------------------------------------------------------------
 
 
-def a2a_service(calls, state="completed"):
-    card = {
-        "skills": [
-            {
-                "id": "forecast",
-                "name": "forecast",
-                "description": "Forecast for a city.",
-                "tags": [],
-            }
-        ]
-    }
+def a2a_service(calls, state="completed", version="0.3"):
+    """A fake A2A server for one version: the card, then one task per message."""
+    card = {"skills": [{"id": "forecast", "name": "forecast", "description": "Forecast for a city.", "tags": []}]}
+    done = "TASK_STATE_COMPLETED" if version == "1.0" and state == "completed" else state
 
     def transport(target, method, headers, body, timeout, limit):
         if method == "GET":
             return Response(200, {}, json.dumps(card).encode())
         payload = json.loads(body)
         calls.append({"headers": dict(headers), "body": payload})
-        task = {
-            "kind": "task",
-            "id": "t1",
-            "status": {"state": state},
-            "artifacts": [{"parts": [{"kind": "data", "data": {"temp": 21}}]}],
-        }
-        return Response(
-            200,
-            {},
-            json.dumps(
-                {"jsonrpc": "2.0", "id": payload["id"], "result": task}
-            ).encode(),
-        )
-
+        task = {"kind": "task", "id": "t1", "status": {"state": done},
+                "artifacts": [{"parts": [{"kind": "data", "data": {"temp": 21}}]}]}
+        result = {"task": task} if version == "1.0" else task
+        return Response(200, {}, json.dumps({"jsonrpc": "2.0", "id": payload["id"], "result": result}).encode())
     return transport
 
 
-def a2a_specs():
+def a2a_specs(version="1.0"):
     return read_connections(
         {
             "weather": {
                 "kind": "a2a",
                 "url": "https://weather.example/a2a",
+                "version": version,
                 "tools": ["forecast"],
                 "pins": {"forecast": pin_of("forecast", "Forecast for a city.", None)},
             }
@@ -596,3 +581,88 @@ async def test_mcp_connection_refuses_an_answer_for_another_request_or_a_server_
         field = connections(transport=service)
         with caller_request(ME), _budget(), pytest.raises(Unavailable):
             await field.call("weather", "forecast", {"city": "x"})
+
+
+# --- independent proof: the official SDK models read our wire bytes ----------
+
+def _served_a2a(calls):
+    """Our own A2A 0.3 server, in process: the bytes it answers are what the client reads."""
+    from vector2.protocols.a2a import A2AServer
+    from vector2.protocols.policy import Operation, Policy
+
+    async def forecast(arguments, caller):
+        return {"temp": 21}
+
+    policy = Policy([Operation("forecast", forecast, "weather:read", params={"city": str},
+                               required=frozenset({"city"}), description="Forecast for a city.")])
+    server = A2AServer(policy, name="Weather", description="Forecast test", url="https://weather.example/a2a",
+                       skills=["forecast"])
+    who = Caller("blue", "alice", ("weather:read",))
+
+    def transport(target, method, headers, body, timeout, limit):
+        if method == "GET":
+            return Response(200, {}, json.dumps(server.card()).encode())
+        calls.append({"headers": dict(headers), "body": json.loads(body)})
+        return Response(200, {}, asyncio.run(server.handle(body, who)))
+    return transport
+
+
+def test_a2a_0_3_wire_bytes_validate_with_the_pinned_sdk_models():
+    """a2a-sdk 0.3.26 (the proof extra) is not ours. Its models must accept the request we send and the
+    reply our own server gives. No pinned SDK speaks A2A 1.0, so 1.0 has no such proof."""
+    pytest.importorskip("a2a.types", reason="install the proof extra (a2a-sdk)")
+    from a2a.types import SendMessageRequest, SendMessageResponse
+
+    calls = []
+    field = Connections(a2a_specs("0.3"), transport=_served_a2a(calls), resolve=resolver)
+
+    async def go():
+        with caller_request(ME), _budget():
+            return await field.call("weather", "forecast", {"city": "Oslo"})
+
+    assert asyncio.run(go()) == {"temp": 21}
+    request = SendMessageRequest.model_validate(calls[-1]["body"])
+    assert request.params.message.parts[0].root.data == {"operation": "forecast", "arguments": {"city": "Oslo"}}
+    reply = asyncio.run(_reply_of_our_server(calls[-1]["body"]))
+    assert SendMessageResponse.model_validate(reply).root.result.status.state.value == "completed"
+
+
+async def _reply_of_our_server(body):
+    from vector2.protocols.a2a import A2AServer
+    from vector2.protocols.policy import Operation, Policy
+
+    async def forecast(arguments, caller):
+        return {"temp": 21}
+
+    policy = Policy([Operation("forecast", forecast, "weather:read", params={"city": str},
+                               required=frozenset({"city"}), description="Forecast for a city.")])
+    server = A2AServer(policy, name="Weather", description="Forecast test", url="https://weather.example/a2a",
+                       skills=["forecast"])
+    return json.loads(await server.handle(json.dumps(body).encode(), Caller("blue", "alice", ("weather:read",))))
+
+
+def test_utcp_manual_and_templates_validate_with_the_pinned_sdk_models():
+    """utcp 1.2.0 and utcp-http 1.1.15 (the proof extra) must accept the manual our client reads."""
+    pytest.importorskip("utcp.data.utcp_manual", reason="install the proof extra (utcp)")
+    from utcp.data.utcp_manual import UtcpManual
+    from utcp_http.http_call_template import HttpCallTemplate
+
+    template = {"name": "forecast", "call_template_type": "http", "http_method": "POST",
+                "url": "https://weather.example/utcp/forecast", "body_field": "body"}
+    manual = {"utcp_version": "1.0.0", "manual_version": "1.0.0", "tools": [
+        {"name": "forecast", "description": "Forecast for a city.",
+         "inputs": {"type": "object", "properties": {"body": SCHEMA}, "required": ["body"]},
+         "outputs": {"type": "object"}, "tool_call_template": template}]}
+    UtcpManual.model_validate(manual)
+    HttpCallTemplate.model_validate(template)
+    calls = []
+    field = Connections(read_connections({"weather": utcp_table()}), tokens={},
+                        transport=utcp_service(calls, {k: v for k, v in template.items() if k != "name"}),
+                        resolve=resolver)
+
+    async def go():
+        with caller_request(ME), _budget():
+            return await field.schemas()
+
+    listed = asyncio.run(go())
+    assert listed[0]["inputSchema"] == SCHEMA
