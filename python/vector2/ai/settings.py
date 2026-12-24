@@ -4,9 +4,13 @@ from typing import Annotated, Literal
 from uuid import uuid4
 
 from vector2.ai.gateway import AI, Llm
-from vector2.ai.ledger import Ledger, Quota
+from collections.abc import Callable, Sequence
+from typing import Any
+
+from vector2.ai.ledger import Alert, AlertPolicy, Ledger, Quota
 from vector2.ai.memory import Memory
 from vector2.ai.providers import Anthropic, Gemini, OpenAI
+from vector2.ai.redact import KINDS, Privacy
 from vector2.config.secret import Secret
 from vector2.config.settings import settings
 from vector2.core.errors import Invalid, StartupError
@@ -48,6 +52,12 @@ class AiSettings:
     parallel: Annotated[int, Range(1, 1024)] = 4
     daily_cost: Annotated[int, Range(0, 1000000000000000)] = 1000000
     monthly_cost: Annotated[int, Range(0, 1000000000000000)] = 10000000
+    # Replace these kinds of text before it leaves the process: "email", "phone". Off when unset.
+    redact: Annotated[list[str], MaxLen(2)] | None = None
+    # Warn when settled spend reaches this share of the daily or monthly budget. 0 turns it off.
+    budget_warning: Annotated[float, Range(0, 1)] = 0.8
+    # Warn when the last 15 minutes reach this many times the average 15 minutes of the day before. 0 turns it off.
+    spike_factor: Annotated[float, Range(0, 1000)] = 3.0
 
 
 def _provider(name: str, key: Secret | None, base: str, flavor: str | None, field: str):
@@ -87,6 +97,8 @@ def check(found: AiSettings) -> None:
         raise StartupError("[ai] base_url is only for provider = \"openai\" (an OpenAI-compatible server)")
     if found.embedding_base_url and found.embedding_provider != "openai":
         raise StartupError("[ai] embedding_base_url is only for embedding_provider = \"openai\"")
+    privacy(found)
+    alerts(found)
 
 
 def models(found: AiSettings, flavor: str | None) -> tuple[Llm, Llm]:
@@ -114,12 +126,32 @@ def _quota(found: AiSettings) -> Quota:
         raise StartupError(f"[ai] {error}") from None
 
 
-def gateway(found: AiSettings, db: Db, models_: tuple[Llm, Llm]) -> AI:
-    """The model gateway: chat and embeddings, metered in the PostgreSQL ledger."""
+def privacy(found: AiSettings, literals: Callable[[], Sequence[str]] | None = None) -> Privacy:
+    """The `[ai] redact` kinds, plus the app's literal-string hook, if it gives one."""
+    kinds = tuple(found.redact or ())
+    if any(kind not in KINDS for kind in kinds) or len(set(kinds)) != len(kinds):
+        raise StartupError(f"[ai] redact takes each of {', '.join(KINDS)} at most once")
+    return Privacy(kinds, literals)
+
+
+def alerts(found: AiSettings) -> AlertPolicy:
+    try:
+        return AlertPolicy(found.budget_warning, found.spike_factor)
+    except ValueError as error:
+        raise StartupError(f"[ai] {error}") from None
+
+
+def gateway(found: AiSettings, db: Db, models_: tuple[Llm, Llm], *,
+            literals: Callable[[], Sequence[str]] | None = None,
+            on_alert: Callable[[Alert], Any] | None = None) -> AI:
+    """The model gateway: chat and embeddings, metered in the PostgreSQL ledger.
+
+    `literals` and `on_alert` are the app's typed hooks. See `vector2.ai.redact` and `vector2.ai.usage`."""
     quota = _quota(found)
     model, embed = models_
     return AI(Ledger(db), tenant=quota, user=quota, timeout=found.timeout, retries=found.retries,
-              model=model, embedding=embed)
+              model=model, embedding=embed, privacy=privacy(found, literals), alerts=alerts(found),
+              on_alert=on_alert)
 
 
 class GatewayEmbedder:
