@@ -21,7 +21,6 @@ from vector2.ai.gateway import Message, caller
 from vector2.core.errors import Conflict, Invalid
 from vector2.data.db import Db
 
-
 MAX_ENTRY_BYTES = 2048
 MAX_ENTRIES_PER_USER = 1000
 DEFAULT_TTL_DAYS = 90

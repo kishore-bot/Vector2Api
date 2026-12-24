@@ -2,8 +2,6 @@
 
 from test_ai_gateway import ALICE, identity
 from test_ai_usage import apply
-from vector2.ai.gateway import AI
-from vector2.ai.ledger import Ledger, Quota
 from vector2.ai.memory import Memory, schema_sql
 from vector2.config.settings import Config
 from vector2.core.unit import Caller

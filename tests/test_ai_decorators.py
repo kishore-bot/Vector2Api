@@ -4,6 +4,7 @@ import asyncio
 import importlib.util
 import json
 import logging
+import re
 from datetime import date
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from vector2.ai.gateway import AI, Llm, Message, Reply
 from vector2.ai.knowledge import Answer, Question, cag, rag
 from vector2.ai.ledger import DuplicateRequest, Ledger, Quota, QuotaExceeded, Usage
 from vector2.ai.providers import Anthropic, Gemini, OpenAI
+from vector2.ai.redact import Privacy
 from vector2.ai.settings import GatewayEmbedder
 from vector2.api.docs import render
 from vector2.api.explain import explain
@@ -83,7 +85,7 @@ async def apply(db, sql):
                 statement = []
 
 
-async def stack(db, brain, *, quota=None, max_input=2048, timeout="5s", retries=0):
+async def stack(db, brain, *, quota=None, max_input=2048, timeout="5s", retries=0, privacy=None):
     """The gateway and Rag as the app wires them, with the fake provider behind them."""
     ready = (await rows(db, "SELECT to_regclass('vector2_ai.calls') IS NOT NULL AS ledger, "
                             "to_regclass('vector2_rag.chunks') IS NOT NULL AS retrieval"))[0]
@@ -94,7 +96,8 @@ async def stack(db, brain, *, quota=None, max_input=2048, timeout="5s", retries=
     chat = Llm(brain, "chat-model", max_input=max_input, max_output=64)
     embed = Llm(brain, "embed-model", max_input=512, max_output=1)
     quota = quota or Quota()
-    ai = AI(Ledger(db), tenant=quota, user=quota, timeout=timeout, retries=retries, model=chat, embedding=embed)
+    ai = AI(Ledger(db), tenant=quota, user=quota, timeout=timeout, retries=retries, model=chat, embedding=embed,
+            privacy=privacy)
     return ai, Rag(db, GatewayEmbedder(ai, embed), dimensions=2, allowed_sources=SOURCES)
 
 
@@ -150,6 +153,27 @@ async def test_rag_answers_from_the_matching_passage_and_drops_a_wrong_citation(
     assert len(answer.sources) == 1 and answer.sources[0].document == "apples" and answer.sources[0].source == "manuals"
     assert answer.usage.input == 30 and answer.usage.output == 9
     assert len(brain.calls) == 1
+
+
+async def test_redacted_email_stays_out_of_the_model_and_citations_survive(database):
+    brain = Brain()
+
+    async def cite():
+        # The model sees only the placeholder. It answers with that placeholder and a citation.
+        sent = " ".join(message.text for message in brain.calls[-1])
+        placeholder = re.search(r"\[EMAIL_[0-9a-f]{16}\]", sent).group(0)
+        return Reply(f"Apple ships in May [1]. Contact {placeholder} [1].", Usage(input=30, output=9))
+
+    brain.replies.append(cite)
+    privacy = Privacy(kinds=("email",), key=Secret("k" * 40))
+    async with open_db(Config({"database": database}).database) as db:
+        ai, store = await stack(db, brain, privacy=privacy)
+        await put(store, ME, "apples", ["apple ships in May. Contact ann@example.com for orders."])
+        answer = await ask(ME, ai, store)
+    sent = " ".join(message.text for call in brain.calls for message in call)
+    assert "ann@example.com" not in sent and "[EMAIL_" in sent
+    assert "Contact ann@example.com [1]." in answer.text and "[1]" in answer.text and "[EMAIL_" not in answer.text
+    assert answer.found and len(answer.sources) == 1 and answer.sources[0].document == "apples"
 
 
 async def test_no_match_means_no_model_call(database):

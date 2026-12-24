@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 from test_ai_gateway import ALICE, identity
 from test_ai_ledger import migrate
+from vector2.ai import settings as ai_settings
 from vector2.ai.gateway import (
     AI,
     Delta,
@@ -23,11 +24,9 @@ from vector2.ai.gateway import (
 )
 from vector2.ai.ledger import Ledger, Quota, Usage
 from vector2.ai.redact import Privacy, Redaction
-from vector2.ai import settings as ai_settings
 from vector2.config.secret import Secret
-from vector2.core.errors import StartupError
 from vector2.config.settings import Config
-from vector2.core.errors import Invalid, Unavailable
+from vector2.core.errors import Invalid, StartupError, Unavailable
 from vector2.data.db import open_db
 
 KEY = Secret("k" * 40)
