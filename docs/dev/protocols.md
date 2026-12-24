@@ -121,3 +121,36 @@ graphql_introspection = false   # true only for development
 ```
 
 Install the extras first: `uv sync --extra grpc --extra graphql`. `graphql_introspection` needs `graphql = true`.
+
+## 🔌 Connect to other AI services
+
+Declare each remote service in `vector.toml`. Nothing is sent at startup; the first call lists its tools and checks them.
+
+```toml
+[connect.weather]
+kind = "mcp"                          # "mcp", "a2a" or "utcp"
+url = "https://weather.example/mcp"   # HTTPS only, no credentials
+tools = ["forecast"]                  # the allow list is required
+pins = { forecast = "sha256:..." }    # one digest per tool
+timeout = 5                           # seconds, at most 30
+parallel = 4                          # calls at once, at most 16
+token = "WEATHER_TOKEN"               # the NAME of a vault secret, never the value
+```
+
+The app asks for the field by type and calls the tool with its prefixed name:
+
+```python
+from vector2.ai.connect import Connections
+
+@unit
+class Trips:
+    connect: Inject[Connections]
+
+    @query(allow="trips.plan")
+    async def plan(self, caller: Caller, city: str):
+        forecast = await self.connect.call("weather", "forecast", {"city": city})
+        return {"city": city, "forecast": forecast}
+```
+
+A pin is `pin_of(name, description, input_schema)` run on the tool listing you reviewed. A remote tool whose description or schema changes is refused until you update its pin. The caller's own token is never sent, and remote answers are checked against the input and output schema and a size limit. Calls are not retried. Use `connect.invoke_for(local_invoke, local_names=[...])` as the `invoke` of `@agent`, so local and remote tools share one list.
+Redact text before it leaves with `vector2.ai.redact.Redaction` (emails, phone numbers and your literal strings).
