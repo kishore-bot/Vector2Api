@@ -286,48 +286,48 @@ async def test_qualified_columns_are_resolved_before_execution(database):
     async with open_db(Config({"database": database}).database) as db:
         await db._run("CREATE TABLE notes (version int, count int, rank int)", [])
         await db.sql(t"INSERT INTO notes VALUES (1, 2, 3)")
-        await db.sql(t"INSERT INTO notes AS n (version, count, rank) VALUES (4, 5, 6) RETURNING n.version")
+        await db._dicts(t"INSERT INTO notes AS n (version, count, rank) VALUES (4, 5, 6) RETURNING n.version")
         statement = t"SELECT n.version, n.count, n.rank FROM public.notes AS n WHERE n.version = 1"
         expected = [{"version": 1, "count": 2, "rank": 3}]
-        assert await db.sql(statement) == expected
-        assert await db.sql(statement) == expected
-        assert await db.sql(t"SELECT n.version FROM (SELECT version FROM notes) AS n WHERE n.version = 1") == [{"version": 1}]
-        assert await db.sql(t"WITH selected AS (SELECT version FROM notes WHERE version = 1) SELECT n.version FROM selected n") == [{"version": 1}]
+        assert await db._dicts(statement) == expected
+        assert await db._dicts(statement) == expected
+        assert await db._dicts(t"SELECT n.version FROM (SELECT version FROM notes) AS n WHERE n.version = 1") == [{"version": 1}]
+        assert await db._dicts(t"WITH selected AS (SELECT version FROM notes WHERE version = 1) SELECT n.version FROM selected n") == [{"version": 1}]
         async with db.transaction():
-            assert await db.sql(t"SELECT n.version FROM notes n WHERE n.version = 1 FOR UPDATE OF n") == [{"version": 1}]
+            assert await db._dicts(t"SELECT n.version FROM notes n WHERE n.version = 1 FOR UPDATE OF n") == [{"version": 1}]
         with pytest.raises(DatabaseError, match="SQL guard refused"):
-            await db.sql(t"SELECT (n).version FROM notes AS n")
+            await db._dicts(t"SELECT (n).version FROM notes AS n")
         await db._run("ALTER TABLE notes RENAME COLUMN version TO revision", [])
         with pytest.raises(DatabaseError):
-            await db.sql(statement)
-        assert await db.sql(t"SELECT n.revision FROM notes AS n WHERE n.revision = 1") == [{"revision": 1}]
+            await db._dicts(statement)
+        assert await db._dicts(t"SELECT n.revision FROM notes AS n WHERE n.revision = 1") == [{"revision": 1}]
 
 
 async def test_guarded_projections_and_schema_qualified_columns(database):
     async with open_db(Config({"database": database}).database) as db:
         await db._run("CREATE TABLE public.notes (id int)", [])
         await db.sql(t"INSERT INTO public.notes VALUES (7)")
-        assert await db.sql(t"WITH x AS (SELECT * FROM notes) SELECT x.id FROM x") == [{"id": 7}]
-        assert await db.sql(t"SELECT x.id FROM (SELECT * FROM notes) x") == [{"id": 7}]
-        assert await db.sql(t"SELECT x.count FROM (SELECT count(*) FROM notes) x") == [{"count": 1}]
-        assert await db.sql(t"SELECT public.notes.id FROM public.notes") == [{"id": 7}]
-        assert await db.sql(t"""
+        assert await db._dicts(t"WITH x AS (SELECT * FROM notes) SELECT x.id FROM x") == [{"id": 7}]
+        assert await db._dicts(t"SELECT x.id FROM (SELECT * FROM notes) x") == [{"id": 7}]
+        assert await db._dicts(t"SELECT x.count FROM (SELECT count(*) FROM notes) x") == [{"count": 1}]
+        assert await db._dicts(t"SELECT public.notes.id FROM public.notes") == [{"id": 7}]
+        assert await db._dicts(t"""
             WITH RECURSIVE vector_column_proof_0 AS (SELECT * FROM notes)
             SELECT x.id FROM vector_column_proof_0 x
         """) == [{"id": 7}]
         async with db.transaction():
             with pytest.raises(DatabaseError, match=r'Cannot prove "x"\."id".*instead of \* in "x"'):
-                await db.sql(t"SELECT x.id FROM (SELECT * FROM notes CROSS JOIN notes other) x")
+                await db._dicts(t"SELECT x.id FROM (SELECT * FROM notes CROSS JOIN notes other) x")
             with pytest.raises(DatabaseError, match=r'Cannot prove "picked"\."id".*instead of \* in "picked"'):
-                await db.sql(t"""
+                await db._dicts(t"""
                     WITH RECURSIVE picked AS (SELECT * FROM pending), pending AS (SELECT 7 AS id)
                     SELECT picked.id FROM picked
                 """)
-            assert await db.sql(t"""
+            assert await db._dicts(t"""
                 WITH RECURSIVE picked(id) AS (SELECT * FROM pending), pending AS (SELECT 7 AS id)
                 SELECT picked.id FROM picked
             """) == [{"id": 7}]
-            assert await db.sql(t"SELECT n.id FROM notes n FOR UPDATE OF n") == [{"id": 7}]
+            assert await db._dicts(t"SELECT n.id FROM notes n FOR UPDATE OF n") == [{"id": 7}]
 
 
 async def test_model_columns_and_typed_names_share_current_schema_proof(database):
@@ -339,14 +339,14 @@ async def test_model_columns_and_typed_names_share_current_schema_proof(database
         await db.create_tables(Note)
         await db.sql(t"INSERT INTO notes (body) VALUES ({'fixture'})")
         column = t"{Note.body}"
-        assert await db.sql(t"SELECT {column} FROM {Note}") == [{"body": "fixture"}]
-        assert await db.sql(t'SELECT "notes"."body" FROM "notes"') == [{"body": "fixture"}]
+        assert await db._dicts(t"SELECT {column} FROM {Note}") == [{"body": "fixture"}]
+        assert await db._dicts(t'SELECT "notes"."body" FROM "notes"') == [{"body": "fixture"}]
         with pytest.raises(DatabaseError, match=r'Cannot prove "notes"\."body"'):
-            await db.sql(t"SELECT {Note.body} FROM (SELECT id FROM {Note}) notes")
+            await db._dicts(t"SELECT {Note.body} FROM (SELECT id FROM {Note}) notes")
         await db._run("ALTER TABLE notes RENAME COLUMN body TO text", [])
         with pytest.raises(DatabaseError, match=r"could not resolve.*body"):
-            await db.sql(t"SELECT {Note.body} FROM {Note}")
-        assert await db.sql(t"SELECT n.text FROM notes n") == [{"text": "fixture"}]
+            await db._dicts(t"SELECT {Note.body} FROM {Note}")
+        assert await db._dicts(t"SELECT n.text FROM notes n") == [{"text": "fixture"}]
 
 
 async def test_sql_guard_preserves_binding_and_requires_explicit_allow_all(database, caplog):
@@ -355,16 +355,16 @@ async def test_sql_guard_preserves_binding_and_requires_explicit_allow_all(datab
         body = "café ' ; -- literal /* fixture */"
         await db.sql(t"INSERT INTO notes (id, body) VALUES ({1}, {body})")
         await db.sql(t"INSERT INTO notes (id, body) VALUES ({2}, {body})")
-        assert await db.sql(t"SELECT body FROM notes WHERE id = {1}") == [{"body": body}]
+        assert await db._dicts(t"SELECT body FROM notes WHERE id = {1}") == [{"body": body}]
 
         with pytest.raises(DatabaseError) as caught:
-            await db.sql(t"UPDATE notes SET body = 'sqlguard-private-fixture' RETURNING id")
+            await db._dicts(t"UPDATE notes SET body = 'sqlguard-private-fixture' RETURNING id")
         assert "sqlguard-private-fixture" not in str(caught.value)
         assert "sqlguard-private-fixture" not in caplog.text
-        assert await db.sql(t"SELECT body FROM notes ORDER BY id") == [{"body": body}, {"body": body}]
+        assert await db._dicts(t"SELECT body FROM notes ORDER BY id") == [{"body": body}, {"body": body}]
 
-        updated = await db.sql(t"UPDATE notes SET body = {'changed'} RETURNING id", allow_all=True)
+        updated = await db._dicts(t"UPDATE notes SET body = {'changed'} RETURNING id", allow_all=True)
         assert sorted(row["id"] for row in updated) == [1, 2]
-        deleted = await db.sql(t"DELETE FROM notes RETURNING id", allow_all=True)
+        deleted = await db._dicts(t"DELETE FROM notes RETURNING id", allow_all=True)
         assert sorted(row["id"] for row in deleted) == [1, 2]
-        assert await db.sql(t"SELECT id FROM notes") == []
+        assert await db._dicts(t"SELECT id FROM notes") == []

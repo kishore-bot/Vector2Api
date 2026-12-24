@@ -19,7 +19,7 @@ class FakeOgcDb(Db):
         self.rows = rows
         self.statements = []
 
-    async def sql(self, statement, into=None, *, allow_all=False):
+    async def _dicts(self, statement, into=None, *, allow_all=False):
         self.statements.append(statement)
         text = "".join(statement.strings)
         # A nested template (the geometry column of in_bbox) is SQL text, not a bound value.

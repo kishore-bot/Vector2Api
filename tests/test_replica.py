@@ -55,7 +55,7 @@ class Reads:
         async with self.db.transaction():
             await self.db.get(Item, 1, lock=True)
             assert not (await self.db.get(Location, 1)).standby
-        row, = await self.db.sql(t"SELECT pg_is_in_recovery() AS standby")
+        row, = await self.db._dicts(t"SELECT pg_is_in_recovery() AS standby")
         return row["standby"]
 
     @query(public=True, replica=True)

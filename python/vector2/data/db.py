@@ -13,7 +13,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 from string.templatelib import Interpolation, Template
-from typing import Any, overload
+from typing import Any, Never, overload
 
 from vector2.core import osfs
 from vector2 import _native
@@ -37,6 +37,7 @@ from vector2.data.schema import create_sql
 from vector2.data.select import Change, Column, Place, Select, is_tenant
 from vector2.data.soft import hides_deleted
 from vector2.data.tenant import check_sql, is_unscoped, scope
+from vector2.data.view import load_in_parts, view_of
 from vector2.data.tx import Contended, Isolation, current, transaction
 from vector2.core.types import shape_of
 from vector2.runtime import pulse
@@ -99,6 +100,8 @@ class Db:
     # Seconds. `[database]` in vector.toml sets them.
     transaction_timeout = 10.0
     long_transaction = 1.0
+    # `load` reads the children in the same statement. The other databases read them one by one.
+    _one_statement = True
 
     def __init__(self, native: _native.Database, *, read_only: bool = False):
         self._native = native
@@ -221,6 +224,26 @@ class Db:
         if state:
             state.remember(self, current(), meta, rows, generation, tenant)
         return rows
+
+    async def load[V](self, view: type[V], key: object) -> V:
+        """A row and its children, as the class `view` says, in one query:
+
+            @dataclass
+            class OrderFull:
+                id: int
+                lines: Annotated[list[Line], Children(Line.order_id)]
+
+            order = await db.load(OrderFull, id)
+
+        Raises `NotFound` when there is no such row. See `vector2.data.view`."""
+        about = view_of(view)
+        if not self._one_statement:
+            return await load_in_parts(self, about, key)
+        sql, values = about.query(key)
+        rows, _ = await self._read(sql, values, self._reader(view))
+        if not rows:
+            raise NotFound(f"there is no such {about.root.cls.__name__}")
+        return rows[0]
 
     async def reach[M: Model](self, row: Model, model: type[M], *, depth: int = 2, limit: int = 100) -> list[M]:
         """Graph paths: the rows of `model` reachable from `row`. Needs Neo4j."""
@@ -477,24 +500,29 @@ class Db:
     # SQL by hand
 
     @overload
-    async def sql(self, statement: Template, *, allow_all: bool = False) -> list[dict[str, Any]]: ...
+    async def sql(self, statement: Template, *, allow_all: bool = False) -> list[Never]: ...
     @overload
     async def sql[T](self, statement: Template, into: type[T], *, allow_all: bool = False) -> list[T]: ...
     async def sql(self, statement: Template, into: type | None = None, *, allow_all: bool = False) -> list:
         """Runs a statement that you write yourself, as a t-string:
 
-            await db.sql(t"SELECT * FROM {Order} WHERE {Order.quantity} > {least}")
+            await db.sql(t"SELECT * FROM {Order} WHERE {Order.quantity} > {least}", Order)
 
         A value in braces is sent next to the SQL and never becomes part of it.
         Models and their columns become names. Another t-string is put in. A
         plain text or an f-string is refused, because nobody could see any more
         which part of it came from outside.
 
-        Every row is a dict, or an object of the dataclass `into`, whose fields
-        have the names of the columns. Set allow_all=True explicitly for an
+        Every row is an object of `into`: a Model, or a dataclass whose fields
+        have the names of the columns. Only a write without RETURNING needs no
+        class, because it gives no rows. Set allow_all=True explicitly for an
         UPDATE or DELETE without a WHERE clause.
         """
         return await self._handwritten(statement, into, allow_all, admin=False)
+
+    async def _dicts(self, statement: Template, *, allow_all: bool = False) -> list[dict[str, Any]]:
+        """`sql` for the framework itself, where the columns are not known before. Each row is a dict."""
+        return await self._handwritten(statement, None, allow_all, admin=False, dicts=True)
 
     async def admin_sql(self, statement: Template, into: type | None = None, *, allow_all: bool = False) -> list:
         """Run an audited admin query with db:admin permission and an enabled database."""
@@ -505,7 +533,7 @@ class Db:
             if not self._admin_sql or caller is None or "db:admin" not in caller.permissions:
                 raise Forbidden("Admin SQL requires db:admin and an enabled database")
             result = "failed"
-            rows = await self._handwritten(statement, into, allow_all, admin=True)
+            rows = await self._handwritten(statement, into, allow_all, admin=True, dicts=True)
             result = "ok"
             return rows
         finally:
@@ -515,14 +543,14 @@ class Db:
                 caller.tenant if caller else None, result,
             )
 
-    async def _handwritten(self, statement, into, allow_all, *, admin):
+    async def _handwritten(self, statement, into, allow_all, *, admin=False, dicts=False):
         if type(allow_all) is not bool:
             raise TypeError("allow_all must be True or False")
         values: list[Any] = []
         text = _written(statement, _places(values))
         hint = _raw_update_hint(text)
         try:
-            prepared, columns, references = _native.guarded_columns(text, allow_all, admin)
+            prepared, columns, references, gives_rows = _native.guarded_columns(text, allow_all, admin)
         except ValueError as error:
             if str(error) != "SQL statement rejected by the guard":
                 raise DatabaseError(f"SQL guard refused the statement. {error}{hint}") from None
@@ -530,6 +558,8 @@ class Db:
                 "SQL guard refused the statement. Use only SELECT, INSERT, UPDATE or DELETE "
                 "with permitted functions and a WHERE clause for updates and deletes." + hint
             ) from None
+        if gives_rows and into is None and not dicts:
+            raise TypeError(NO_CLASS)
         try:
             await check_sql(self, text)
         except Forbidden as error:
@@ -841,6 +871,11 @@ def _tenant_and(meta: Meta, tenant: str | None, values: list[Any]) -> str:
         sql += f" AND {quoted(meta.soft_name)} IS NULL"
     return sql
 
+
+NO_CLASS = (
+    'say which class the rows are: db.sql(t"SELECT ...", Order). Use a Model, or a @dataclass '
+    "whose fields have the names of the columns. Only a write without RETURNING needs none"
+)
 
 TENANT_HINT = (
     "Caller.tenant works only in a page. In db.sql write the tenant as a value: "

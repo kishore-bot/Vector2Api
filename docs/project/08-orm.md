@@ -106,6 +106,7 @@ await db.get(Order, 5)                        # 404 for the client if it does no
 await db.find(Order, 5)                       # or None
 await db.all(query(Order).where(Order.state == "open", Order.quantity >= 5).newest().limit(20))
 await db.first(...), await db.count(...)
+full = await db.load(OrderFull, 5)            # with its children, see docs/dev/data.md
 order = await db.add(Order.of(new))           # the row as it is stored, with its key
 order = await db.update(order, quantity=6)
 await db.delete(order)
@@ -121,7 +122,7 @@ await db.sql(t"SELECT product, sum(quantity)::bigint AS pieces FROM {Order} "
 | No limit | Up to 1,000 rows. More is an error, never a list that is cut off |
 | Broken rules | A duplicate is `E_CONFLICT`, a wrong value or reference is `E_VALIDATION`, each with the name of the field |
 | SQL by hand | Only as a t-string. A value in braces is sent next to the SQL. Models and columns become names. An f-string is refused, so an injection cannot be written by accident |
-| `into=` | A dataclass with the names and types of the columns. Without it each row is a dict |
+| The class (`into`) | Always needed when the statement gives rows: a `Model`, or a dataclass with the names and types of the columns. Rows are never dicts. A write without `RETURNING` needs none |
 | Cancelled | When the request ends early, the server stops the statement |
 | Storing | In a command, in its transaction. Elsewhere each call on its own, unless inside `db.transaction()` |
 

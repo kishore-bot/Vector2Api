@@ -216,6 +216,8 @@ def sort_for(select: Select[Any]) -> list[tuple[str, int]]:
 class MongoPort(Db):
     """`Db`'s methods for MongoDB. Raw SQL and the cache are refused."""
 
+    _one_statement = False
+
     def __init__(self, client: Any, database: Any):
         # Db.__init__ builds the native PostgreSQL engine. This adapter has none.
         self._client = client

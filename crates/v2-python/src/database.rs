@@ -691,6 +691,10 @@ impl Reader {
                 None => PyDict::new(py),
             };
             for (column, place) in places.iter().enumerate() {
+                if let Some(children) = rows.children(row, column, &place.ty).map_err(&failed)? {
+                    values.set_item(&place.name, place.builder.data(py, &children)?)?;
+                    continue;
+                }
                 let value = rows.get(row, column).map_err(&failed)?;
                 let built = place.build(py, &value).map_err(|problem| match problem {
                     Problem::Python(e) => e,

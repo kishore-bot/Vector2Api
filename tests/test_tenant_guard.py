@@ -103,7 +103,7 @@ async def test_maintenance_cannot_escape_or_log_values(database, caplog):
             row = await db.add(GuardRecord(org="blue", note="private-row-marker"))
             await db._run("CREATE VIEW guard_alias AS SELECT * FROM guard_records", [])
             with unscoped():
-                assert (await db.sql(t"SELECT note FROM guard_alias"))[0]["note"] == row.note
+                assert (await db._dicts(t"SELECT note FROM guard_alias"))[0]["note"] == row.note
             assert await db.count(GuardRecord) == 1
             with pytest.raises(Forbidden):
                 await asyncio.create_task(db.get(GuardRecord, row.id))
@@ -112,7 +112,7 @@ async def test_maintenance_cannot_escape_or_log_values(database, caplog):
         for statement in (t"SELECT * FROM {GuardRecord}", t'SELECT * FROM "guard_records"',
                           t"SELECT * FROM guard_alias"):
             with pytest.raises(Forbidden, match="unscoped"):
-                await db.sql(statement)
+                await db._dicts(statement)
         with pytest.raises(RuntimeError):
             with unscoped():
                 raise RuntimeError("maintenance aborted")

@@ -590,7 +590,7 @@ async def test_sql_by_hand(database) -> None:
             await db.add(Order(customer_id=1, product=product, quantity=quantity))
         least, names = 2, ["pen", "ink", "'); DROP TABLE orders; --"]
         only = t"WHERE {Order.quantity} >= {least} AND {Order.product} = ANY({names})"
-        rows = await db.sql(t"SELECT product, quantity FROM {Order} {only} ORDER BY product")
+        rows = await db._dicts(t"SELECT product, quantity FROM {Order} {only} ORDER BY product")
         assert rows == [{"product": "ink", "quantity": 5}, {"product": "pen", "quantity": 2}]
         totals = await db.sql(
             t"""SELECT product, sum(quantity)::bigint AS pieces, max(created) AS last
@@ -599,7 +599,7 @@ async def test_sql_by_hand(database) -> None:
         )
         assert [(t.product, t.pieces, t.note) for t in totals] == [("ink", 5, "none")]
         assert await db.sql(t"SELECT * FROM {Order} ORDER BY id", into=Order) == await db.all(Order)
-        odd = await db.sql(
+        odd = await db._dicts(
             t"""SELECT {date(2026, 1, 2)}::date AS d, {Decimal("1.50")}::numeric AS n, NULL AS x,
                 '[1, {{"a": null}}]'::jsonb AS j, {UUID(int=5)}::uuid AS u,
                 '2026-01-02'::timestamp AS t"""
@@ -637,7 +637,7 @@ async def test_wrong_sql_by_hand(database) -> None:
             with pytest.raises(DatabaseError, match="only SELECT"):
                 await db.sql(statement)
         with pytest.raises(DatabaseError) as caught:
-            await db.sql(t"SELECT * FROM nothing")
+            await db._dicts(t"SELECT * FROM nothing")
         assert (caught.value.code, caught.value.constraint) == ("42P01", None)
         for statement, message in [
             (t"SELECT 1 AS a", "column b: the class needs it"),
@@ -649,9 +649,24 @@ async def test_wrong_sql_by_hand(database) -> None:
             with pytest.raises(DatabaseError, match=message):
                 await db.sql(statement, into=Pair)
         with pytest.raises(DatabaseError, match="column a: is there twice"):
-            await db.sql(t"SELECT 1 AS a, 2 AS a")
+            await db._dicts(t"SELECT 1 AS a, 2 AS a")
         with pytest.raises(TypeError, match="is not a dataclass"):
             await db.sql(t"SELECT 1 AS a", into=dict)
+        # No class: refused before the database sees the statement. Also when it would find no row.
+        for statement in (
+            t"SELECT * FROM nothing",
+            t"WITH x AS (SELECT 1 AS a) SELECT a FROM x",
+            t"INSERT INTO nothing (a) VALUES (1) RETURNING a",
+            t"UPDATE nothing SET a = 1 WHERE a = 2 RETURNING a",
+            t"DELETE FROM nothing WHERE a = 2 RETURNING a",
+        ):
+            with pytest.raises(TypeError, match="say which class the rows are"):
+                await db.sql(statement)
+        # A write without RETURNING has no rows, so it needs none.
+        await db.create_tables(Customer)
+        assert await db.sql(t"INSERT INTO {Customer} (mail) VALUES ('returning')") == []
+        made = await db.sql(t"UPDATE {Customer} SET mail = 'b' WHERE mail = 'returning' RETURNING *", Customer)
+        assert made == await db.all(Customer) and type(made[0]) is Customer
 
 
 # Waiting, stopping and failing
@@ -678,7 +693,7 @@ async def test_a_cancelled_call_stops_on_the_server(database) -> None:
                     await db._run("SELECT pg_sleep(4)", [])
         start = time.perf_counter()
         # There is one connection, so this needs the place of the old one.
-        assert await db.sql(t"SELECT 1 AS a") == [{"a": 1}]
+        assert await db._dicts(t"SELECT 1 AS a") == [{"a": 1}]
         assert time.perf_counter() - start < 1
         rows, _ = await other._run(ACTIVE, [])
         assert rows == [{"n": 0}]
@@ -686,8 +701,8 @@ async def test_a_cancelled_call_stops_on_the_server(database) -> None:
 
 async def test_a_cancel_at_the_same_moment_as_the_answer(database, caplog) -> None:
     async with connect(database) as db:
-        given_up = asyncio.create_task(db.sql(t"SELECT 1 AS a"))
-        other = asyncio.create_task(db.sql(t"SELECT 2 AS a"))
+        given_up = asyncio.create_task(db._dicts(t"SELECT 1 AS a"))
+        other = asyncio.create_task(db._dicts(t"SELECT 2 AS a"))
         await asyncio.sleep(0)
         time.sleep(0.2)  # both answers arrive while this loop is busy
         asyncio.get_running_loop().call_soon(given_up.cancel)
@@ -702,10 +717,10 @@ async def test_limits_of_time(database) -> None:
         slow = asyncio.create_task(db._run("SELECT pg_sleep(3)", []))
         await asyncio.sleep(0.05)
         with pytest.raises(PoolTimeout):
-            await db.sql(t"SELECT 1")
+            await db._dicts(t"SELECT 1")
         with pytest.raises(DeadlineExceeded):
             await slow
-        assert await db.sql(t"SELECT 1 AS a") == [{"a": 1}]
+        assert await db._dicts(t"SELECT 1 AS a") == [{"a": 1}]
 
 
 async def test_closing_does_not_hang_and_leaves_nothing(database) -> None:
@@ -716,7 +731,7 @@ async def test_closing_does_not_hang_and_leaves_nothing(database) -> None:
             await asyncio.sleep(0.1)
             waiting.cancel()
         assert time.perf_counter() - start < 1.5
-        for call in (db.sql(t"SELECT 1"), db.count(Customer)):
+        for call in (db._dicts(t"SELECT 1"), db.count(Customer)):
             with pytest.raises(RuntimeError, match="the database is closed"):
                 await call
         await asyncio.sleep(0.1)
@@ -739,7 +754,7 @@ async def test_a_lost_connection(database, caplog) -> None:
         assert (caught.value.status, caught.value.code) == (503, "E_DATABASE_DOWN")
         assert str(caught.value) == "the database cannot be reached, try again"
         assert "connection was lost" in caplog.text
-        assert await db.sql(t"SELECT 1 AS a") == [{"a": 1}]
+        assert await db._dicts(t"SELECT 1 AS a") == [{"a": 1}]
 
 
 @pytest.mark.parametrize(
@@ -786,7 +801,7 @@ class Orders:
 
     @query(public=True)
     async def broken(self) -> int:
-        return (await self.db.sql(t"SELECT secret_column FROM {Order}"))[0]["secret_column"]
+        return (await self.db._dicts(t"SELECT secret_column FROM {Order}"))[0]["secret_column"]
 
 
 async def test_an_app_with_a_database(database, tls, caplog) -> None:

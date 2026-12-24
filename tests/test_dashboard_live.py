@@ -24,7 +24,7 @@ class LiveDatabase:
 
     @query(public=True)
     async def exists(self) -> bool:
-        return (await self.db.sql(t"SELECT true AS present"))[0]["present"]
+        return (await self.db._dicts(t"SELECT true AS present"))[0]["present"]
 
 
 async def _sample(folder, condition):

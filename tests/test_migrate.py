@@ -93,7 +93,7 @@ async def test_history_drift_and_rollback(database, tmp_path):
         await db.sql(t"INSERT INTO items (price) VALUES (42)")
         with pytest.raises(CliError, match="delete stored data"):
             await run(app, tmp_path, "rollback", approve=token)
-        assert await db.sql(t"SELECT price FROM items") == [{"price": 42}]
+        assert await db._dicts(t"SELECT price FROM items") == [{"price": 42}]
         async with db.transaction():
             rows, _ = await db._run("SELECT pg_try_advisory_xact_lock(22021, 1) AS held", [])
             assert rows == [{"held": True}]
@@ -124,8 +124,8 @@ async def test_baseline(database, tmp_path, keys):
             await run(app, tmp_path, "dev")
         token = await _approval(app, tmp_path, "baseline")
         await run(app, tmp_path, "baseline", approve=token)
-        assert await db.sql(t"SELECT * FROM unrelated") == []
-        rows = await db.sql(t"SELECT answer FROM vector2_idempotency")
+        assert await db._dicts(t"SELECT * FROM unrelated") == []
+        rows = await db._dicts(t"SELECT answer FROM vector2_idempotency")
         assert rows == ([{"answer": "answer"}] if keys else [])
 
 
@@ -140,7 +140,7 @@ async def test_rename_and_failed_apply(database, tmp_path):
         await run(app, tmp_path, "generate", renames={"items.label": "title"})
         token = await _approval(app, tmp_path, "apply")
         await run(app, tmp_path, "apply", approve=token)
-        assert await db.sql(t"SELECT title FROM items") == [{"title": "keep"}]
+        assert await db._dicts(t"SELECT title FROM items") == [{"title": "keep"}]
         app = _project(tmp_path, database, "    title: str\n    a: int | None = None\n    b: int")
         await run(app, tmp_path, "generate")
         with pytest.raises(CliError, match="approve"):

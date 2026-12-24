@@ -31,7 +31,7 @@ from vector2.core.errors import (
     VectorError,
 )
 from vector2.data import tenant
-from vector2.data.db import TENANT_HINT, UNLIMITED, Db, _raw_update_hint, in_lock_order, set_many_checks
+from vector2.data.db import NO_CLASS, TENANT_HINT, UNLIMITED, Db, _raw_update_hint, in_lock_order, set_many_checks
 from vector2.data.model import Meta, Model, meta_of, quoted
 from vector2.data.port import codec, ddl, features, guard, query
 from vector2.data.select import Change, Column, Select, is_tenant
@@ -115,6 +115,8 @@ class SqlPort(Db):
     """A `Db` over one connection. Statements run one at a time, in a worker
     thread. A transaction holds the connection until it ends, so other tasks
     wait for it; this is simple and correct, but a long transaction blocks the rest."""
+
+    _one_statement = False
 
     def __init__(self, connection: Any, dialect: Dialect, kind: str):
         # Db.__init__ builds the native PostgreSQL engine. This adapter has none.
@@ -604,7 +606,9 @@ class SqlPort(Db):
     async def admin_sql(self, statement: Template, into: type | None = None, *, allow_all: bool = False) -> list:
         raise Forbidden(f"admin SQL is for PostgreSQL. {features.ADAPTERS[self.kind].label} has none")
 
-    async def _handwritten(self, statement: Template, into: type | None, allow_all: bool) -> list:
+    async def _handwritten(
+        self, statement: Template, into: type | None, allow_all: bool, *, admin: bool = False, dicts: bool = False
+    ) -> list:
         if type(allow_all) is not bool:
             raise TypeError("allow_all must be True or False")
         params = Params()
@@ -618,11 +622,13 @@ class SqlPort(Db):
             if not hint:
                 raise
             raise type(error)(f"{error}{hint}") from None
+        if into is None and not dicts and guard.gives_rows(neutral):
+            raise TypeError(NO_CLASS)
+        fields = None if into is None else codec.fields_of(into)
         rows, _, _ = await self._statement(text, params.values, writes=not neutral.lstrip().upper().startswith("SELECT"))
-        if into is None:
+        if fields is None:
             return rows
-        names = [field.name for field in dataclasses.fields(into)]
-        return [into(**{name: row[name] for name in names}) for row in rows]
+        return [codec.into_class(into, fields, row) for row in rows]
 
     def _written(self, statement: object, params: Params) -> str:
         if not isinstance(statement, Template):

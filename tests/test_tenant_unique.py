@@ -128,7 +128,7 @@ async def test_reviewed_migration_replaces_global_unique(database, tmp_path, mon
 
     async with open_db(upgraded._config.database) as db:
         with unscoped():
-            assert await db.sql(t"SELECT * FROM upgraded_handles ORDER BY id") == [
+            assert await db._dicts(t"SELECT * FROM upgraded_handles ORDER BY id") == [
                 {"id": 1, "tenant_id": "blue", "handle": "shared"},
                 {"id": 2, "tenant_id": "green", "handle": "keep"},
             ]

@@ -354,16 +354,22 @@ def _rules(hint: Any) -> list[Any]:
     return []
 
 
+def column_type(shape: Shape) -> str:
+    """The SQL type that holds a value of this shape."""
+    if shape.kind == "choice":
+        return "bigint" if all(type(value) is int for value in shape.build) else "text"
+    if shape.kind not in _SQL_TYPES:
+        raise TypeError(f"a {shape.kind} cannot be read from a column")
+    return _SQL_TYPES[shape.kind]
+
+
 def _column(name: str, shape: Shape, rules: list[Any], made: Any, here: str) -> ColumnMeta:
     _checked_name(name, here)
     if shape.kind == "secret":
         raise StartupError(f"{here}: a Secret cannot be stored yet")
     if shape.kind == "union":
         raise StartupError(f"{here}: a union cannot be a column. Write the one type that the column holds")
-    if shape.kind == "choice":
-        sql_type = "bigint" if all(type(value) is int for value in shape.build) else "text"
-    else:
-        sql_type = _SQL_TYPES[shape.kind]
+    sql_type = column_type(shape)
     if made == "key" and (shape.nullable or shape.kind not in ("int", "uuid", "str")):
         raise StartupError(f"{here}: a key is an int, a UUID or a str")
     if made == "now" and (shape.nullable or shape.kind != "datetime"):

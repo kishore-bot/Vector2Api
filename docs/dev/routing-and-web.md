@@ -97,7 +97,7 @@ Orders.one returns dict. Return a dataclass or a Model, so the fields have names
 `dict`, `Mapping`, `TypedDict`, `Any` and `object` are refused in the answer, also inside a list, a tuple, a stream or a dataclass field. A `dict` body is refused too (`Orders.create(body): dict is not supported yet. ...`). Instead:
 
 - Return a `@dataclass` or a `Model`, or a list of them. Use `-> None` when there is nothing to say.
-- For rows of your own SQL, name the class: `await db.sql(t"...", into=Order)`.
+- For rows of your own SQL, name the class: `await db.sql(t"...", Order)`. Without a class it is a `TypeError`, before the database sees the statement. Only a write without `RETURNING` needs none.
 - For JSON whose keys are not known before, return `Reply.json(value)` and write `-> Reply`.
 
 ### 🎁 Dependencies
