@@ -7,6 +7,8 @@ Remote text is shown with every non-printable character escaped, so escape codes
 import asyncio
 
 from vector2.ai.connect import Connections, read_connections, safe_text
+from vector2.cli.load import folder_of
+from vector2.config.settings import FILE, Config
 from vector2.core.errors import CliError, Forbidden, Unavailable
 
 SHOWN = 300  # characters of each description printed; the pin still covers all of it
@@ -17,13 +19,12 @@ def register(subparsers) -> None:
     actions = connect.add_subparsers(dest="action", required=True)
     pins = actions.add_parser("pins", help="List a connection's tools and print the pins to paste into vector.toml")
     pins.add_argument("name", help="the connection, for example weather for [connect.weather]")
-    pins.add_argument("--app", default="app.py", help="file or module with the app")
+    pins.add_argument("--app", default="app.py", help="file or module with the app; its folder holds vector.toml")
 
 
 def command(args) -> int:
-    from vector2.cli.load import load_app
-
-    config = load_app(args.app)._config
+    # The app itself is not loaded: it does not start before its pins are written.
+    config = Config(folder_of(args.app) / FILE)
     raw = config.raw("connect")
     if args.name not in raw:
         raise CliError(f"vector.toml has no [connect.{args.name}] table")

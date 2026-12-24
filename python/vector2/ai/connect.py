@@ -511,6 +511,16 @@ async def _mcp_request(link: _Link, method: str, params: dict, headers: dict) ->
             if refused.status not in (400, 404, 405):
                 raise
         await _handshake(link)
+        return await _mcp_exchange(link, method, params, headers, modern=False)
+    used = link.handshake
+    try:
+        return await _mcp_exchange(link, method, params, headers, modern=False)
+    except RemoteStatus as refused:
+        # 404 for a session id means that the server ended the session and did not handle the request.
+        if refused.status != 404 or used[1] is None:
+            raise
+    if link.handshake is used:  # another call may have renewed it already
+        await _handshake(link)
     return await _mcp_exchange(link, method, params, headers, modern=False)
 
 

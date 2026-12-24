@@ -864,6 +864,35 @@ def legacy_service(calls, *, session="sess-1", version="2025-11-25", pages=None,
     return transport
 
 
+async def test_an_ended_session_is_renewed_once_and_the_call_runs_once():
+    calls, ran = [], []
+    live, broken = ["sess-1"], []
+    first = legacy_service(calls)
+
+    def transport(target, method, headers, body, timeout, limit):
+        payload = json.loads(body) if body else {}
+        sent = {name.lower(): value for name, value in headers.items()}.get("mcp-session-id")
+        if payload.get("method") == "initialize":
+            return legacy_service(calls, session=live[0])(target, method, headers, body, timeout, limit)
+        if sent is not None and (broken or sent != live[0]):
+            return Response(404, {}, b"")
+        if payload.get("method") == "tools/call":
+            ran.append(sent)
+        return first(target, method, headers, body, timeout, limit)
+
+    field = connections(transport=transport)
+    with caller_request(ME), _budget():
+        await field.call("weather", "forecast", {"city": "Oslo"})
+        live[0] = "sess-2"  # the server restarted and forgot the old session
+        assert (await field.call("weather", "forecast", {"city": "Oslo"})).data == {"temp": 21}
+        broken.append(True)  # a server that refuses every session: one renewal, then a clear error
+        before = sum(c["body"].get("method") == "initialize" for c in calls)
+        with pytest.raises(Unavailable):
+            await field.call("weather", "forecast", {"city": "Oslo"})
+    assert ran == ["sess-1", "sess-2"]
+    assert sum(c["body"].get("method") == "initialize" for c in calls) == before + 1
+
+
 async def test_older_server_gets_the_handshake_and_its_session_id_on_every_request():
     calls = []
     field = connections(transport=legacy_service(calls))
@@ -1049,26 +1078,19 @@ def test_safe_text_shows_escape_codes_and_bidi_marks_as_text():
     assert shown.startswith("\\x1b[31mred\\x1b[0m") and "\\u202e" in shown and "\U0001f600" in shown
 
 
-def test_connect_pins_command_prints_pins_and_escapes_descriptions(monkeypatch, capsys):
+def test_connect_pins_command_prints_pins_and_escapes_descriptions(monkeypatch, capsys, tmp_path):
     from vector2.cli import connect as connect_cli
 
     hostile = "Forecast \x1b]0;owned\x07 for a city.\n" + "x" * 400
     service = long_service(hostile)
 
-    class FakeConfig:
-        def raw(self, section):
-            return {"weather": table(pins=None)}
-
-        def secret(self, name):
-            return Secret("svc-token-123")
-
-    class FakeApp:
-        _config = FakeConfig()
-
-    monkeypatch.setattr("vector2.cli.load.load_app", lambda target: FakeApp())
+    # A real project folder whose app cannot start yet, because its pins are missing.
+    (tmp_path / "vector.toml").write_text(
+        '[connect.weather]\nkind = "mcp"\nurl = "https://weather.example/mcp"\ntools = ["forecast"]\n', encoding="utf-8")
+    (tmp_path / "app.py").write_text("raise RuntimeError('the command must not load the app')\n", encoding="utf-8")
     monkeypatch.setattr(connect_cli, "Connections", lambda specs, **kw: Connections(
         specs, transport=service, resolve=resolver, **kw))
-    args = type("Args", (), {"name": "weather", "app": "app.py"})()
+    args = type("Args", (), {"name": "weather", "app": str(tmp_path / "app.py")})()
     assert connect_cli.command(args) == 0  # a missing pin does not stop the command
     out = capsys.readouterr().out
     assert "\x1b" not in out and "\x07" not in out and "\\x1b" in out
