@@ -219,6 +219,13 @@ class Db:
             state.remember(self, current(), meta, rows, generation, tenant)
         return rows
 
+    async def reach[M: Model](self, row: Model, model: type[M], *, depth: int = 2, limit: int = 100) -> list[M]:
+        """Graph paths: the rows of `model` reachable from `row`. Needs Neo4j."""
+        raise DatabaseError(
+            "reach needs Neo4j, because it walks graph paths. Use a Neo4j database for it, "
+            "or read the rows with a query"
+        )
+
     # Writing
 
     async def add[M: Model](self, row: M) -> M:

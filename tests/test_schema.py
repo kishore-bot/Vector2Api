@@ -94,7 +94,7 @@ class Shop:
         self.seen = []
 
     @command(path="/", public=True)
-    async def create(self, new: NewOrder):
+    async def create(self, new: NewOrder) -> NewOrder:
         self.seen.append(new)
         return new
 
@@ -104,11 +104,11 @@ class Shop:
         return every
 
     @command(method="PUT", path="/{key}", public=True)
-    def replace(self, key: UUID, names: list[str], level: Level = Level.LOW):
+    def replace(self, key: UUID, names: list[str], level: Level = Level.LOW) -> list[UUID | list[str] | Level]:
         return [key, names, level]
 
     @command(method="DELETE", path="/{key}", public=True)
-    def remove(self, key: UUID):
+    def remove(self, key: UUID) -> None:
         return None
 
     @query(public=True)
@@ -119,7 +119,7 @@ class Shop:
         strict: bool = False,
         ratio: Annotated[float, Range(0, 1)] = 0.5,
         day: date | None = None,
-    ):
+    ) -> None:
         self.seen.append((since, color, strict, ratio, day))
         return None
 
@@ -296,11 +296,11 @@ def test_results_that_json_cannot_hold(tls, caplog):
     @unit(path="/")
     class Results:
         @query(public=True)
-        def get(self, name: str):
+        def get(self, name: str) -> datetime | Decimal | set[int]:
             return values[name]
 
         @query(public=True)
-        def exponent(self):
+        def exponent(self) -> list[Decimal]:
             return [Decimal("1E+3"), Decimal("1E-7")]
 
     with caplog.at_level(logging.ERROR, "vector2"):
@@ -316,7 +316,7 @@ def test_mistakes_in_types_are_found_at_startup():
     def broken(match, hint, *, method=command):
         def handler(self, x): ...
 
-        handler.__annotations__ = {"x": hint}
+        handler.__annotations__ = {"x": hint, "return": None}
         cls = unit(type("U", (), {"f": method(handler)}))
         with pytest.raises(StartupError, match=match):
             compile_units(Graph([cls], []))
@@ -366,7 +366,7 @@ def test_mistakes_in_types_are_found_at_startup():
     @unit
     class Two:
         @command
-        def f(self, a: list[int], b: list[int]): ...
+        def f(self, a: list[int], b: list[int]) -> None: ...
 
     with pytest.raises(StartupError, match="only one body"):
         compile_units(Graph([Two], []))
@@ -374,7 +374,7 @@ def test_mistakes_in_types_are_found_at_startup():
     @unit
     class Default:
         @command
-        def f(self, a: int = None): ...
+        def f(self, a: int = None) -> None: ...
 
     with pytest.raises(StartupError, match="breaks the parameter's own rules"):
         compile_units(Graph([Default], []))
@@ -387,7 +387,7 @@ def test_commands_are_closed_by_default(tls):
     @unit(path="/")
     class Closed:
         @command(path="/")
-        def create(self, caller: Caller, n: list[int]):
+        def create(self, caller: Caller, n: list[int]) -> str:
             return caller.tenant
 
     with pytest.raises(StartupError, match="Closed.create needs a known caller"):

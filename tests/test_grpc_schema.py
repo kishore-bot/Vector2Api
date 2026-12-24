@@ -50,8 +50,8 @@ class Health:
     def ping(self) -> None: ...
 
     @query(public=True)
-    def unknown(self):
-        return {"ok": True}
+    def unknown(self) -> int | str:
+        return 1
 
 
 def app(*units):

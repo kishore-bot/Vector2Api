@@ -1,6 +1,7 @@
 """Postman and Bruno files are deterministic views of the compiled app."""
 
 import json
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
@@ -29,7 +30,7 @@ class Inventory:
         return len(changes)
 
     @stream(public=True)
-    async def alerts(self):
+    async def alerts(self) -> AsyncIterator[int]:
         yield 1
 
 

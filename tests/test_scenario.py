@@ -24,13 +24,19 @@ class Stock:
         return self.levels[name]
 
 
+@dataclass
+class Bought:
+    tenant: str
+    left: int
+
+
 @unit
 class Orders:
     stock: Stock
 
     @command(path="/{name}", allow="stock:write")
-    async def buy(self, name: str, change: Change, caller: Caller) -> dict[str, str | int]:
-        return {"tenant": caller.tenant, "left": self.stock.reserve(name, change.count)}
+    async def buy(self, name: str, change: Change, caller: Caller) -> Bought:
+        return Bought(caller.tenant, self.stock.reserve(name, change.count))
 
     @query(public=True)
     def echo(self, count: int, active: bool) -> list[int | bool]:

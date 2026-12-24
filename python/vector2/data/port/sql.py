@@ -17,16 +17,25 @@ import re
 import uuid
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from string.templatelib import Interpolation, Template
 from typing import Any
 
-from vector2.core.errors import Conflict, DatabaseError, Forbidden, Invalid, NotFound, Unavailable, VectorError
+from vector2.core.errors import (
+    Conflict,
+    DatabaseError,
+    Forbidden,
+    Invalid,
+    NotFound,
+    Unavailable,
+    VectorError,
+)
 from vector2.data import tenant
-from vector2.data.port import codec
 from vector2.data.db import UNLIMITED, Db
 from vector2.data.model import Meta, Model, meta_of, quoted
-from vector2.data.port import ddl, features, guard, query
+from vector2.data.port import codec, ddl, features, guard, query
 from vector2.data.select import Change, Column, Select
+from vector2.data.soft import hides_deleted
 from vector2.data.tx import ISOLATIONS, Isolation
 
 log = logging.getLogger("vector2")
@@ -34,6 +43,8 @@ log = logging.getLogger("vector2")
 # The placeholder inside a statement, while it is built. NUL is refused in SQL
 # text, so a value can never be confused with the text around it.
 _TOKEN = "\x00{}\x00"
+# How often a SQLite decimal change re-reads and tries again before it gives up.
+_CHANGE_TRIES = 50
 
 
 class Params:
@@ -87,6 +98,17 @@ class Dialect:
         if self.name == "mysql":
             return f"NOT ({name} <=> {value})"
         return f"{name} IS NOT {value}"
+
+
+def _hide(meta: Meta, clauses: list[str]) -> None:
+    """Adds the soft-delete filter, unless with_deleted() is active. Each query of this adapter uses it."""
+    if meta.soft_name and hides_deleted():
+        clauses.append(f"{quoted(meta.soft_name)} IS NULL")
+
+
+def _hidden(meta: Meta) -> str:
+    """The same filter as text, for a statement that already has a WHERE."""
+    return f" AND {quoted(meta.soft_name)} IS NULL" if meta.soft_name and hides_deleted() else ""
 
 
 class SqlPort(Db):
@@ -227,7 +249,8 @@ class SqlPort(Db):
 
     def _model(self, meta: Meta, row: dict[str, Any]) -> Any:
         return meta.cls(**{
-            name: codec.from_sql(column.sql_type, row[name]) for name, column in meta.columns.items()
+            name: codec.from_column(meta.cls, name, column.sql_type, row[name])
+            for name, column in meta.columns.items()
         })
 
     def _value(self, meta: Meta, name: str, value: Any) -> Any:
@@ -246,6 +269,7 @@ class SqlPort(Db):
         clauses = [f"{quoted(meta.key.name)} = {params(self._value(meta, meta.key.name, key))}"]
         if scope is not None:
             clauses.append(f"{quoted(meta.tenant_name)} = {params(scope)}")
+        _hide(meta, clauses)
         sql = f"SELECT {self._names(meta)} FROM {quoted(meta.table)} WHERE {' AND '.join(clauses)}"
         if lock:
             self._need_transaction("lock=True")
@@ -260,11 +284,15 @@ class SqlPort(Db):
         clauses = [query.render(c, params, self._dialect.style, self._dialect.not_equal) for c in select.conditions]
         if scope is not None:
             clauses.append(f"{quoted(meta.tenant_name)} = {params(scope)}")
+        _hide(meta, clauses)
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
         table = quoted(meta.table)
         if count:
             return f'SELECT count(*) AS "count" FROM {table}{where}'
-        order = ", ".join(f"{quoted(sort.column.name)}{' DESC' if sort.down else ''}" for sort in select.all_sorts())
+        order = ", ".join(
+            f"{self._sort_column(meta, sort.column.name)}{' DESC' if sort.down else ''}"
+            for sort in select.all_sorts()
+        )
         sql = f"SELECT {self._names(meta)} FROM {table}{where} ORDER BY {order} LIMIT {params(most)}"
         if select.locking:
             features.require(self.kind, "lock_for_update")
@@ -308,30 +336,33 @@ class SqlPort(Db):
     # Writing
 
     async def _check_references(self, meta: Meta, values: dict[str, Any], row_tenant: str | None) -> None:
-        """A reference to a tenant's row must point into the same tenant. The
-        database checks that the row exists, not whose it is."""
+        """A Ref must point at a row that exists and is not soft-deleted. For a
+        tenant model the row must be in the same tenant. Missing: NotFound for a
+        tenant target, Invalid for a global one."""
         for name, value in values.items():
             column = meta.columns[name]
             if not column.ref or value is None:
                 continue
             target = meta.target(column)
-            if not target.tenant_name:
-                continue
+            if target.tenant_name and row_tenant is None:
+                raise NotFound(f"there is no such {target.cls.__name__}")
             params = Params()
-            sql = (
-                f"SELECT 1 FROM {quoted(target.table)} WHERE {quoted(target.key.name)} = "
-                f"{params(self._value(target, target.key.name, value))} AND {quoted(target.tenant_name)} = "
-                f"{params(row_tenant)}"
-            )
+            clauses = [f"{quoted(target.key.name)} = {params(self._value(target, target.key.name, value))}"]
+            if target.tenant_name:
+                clauses.append(f"{quoted(target.tenant_name)} = {params(row_tenant)}")
+            sql = f"SELECT 1 FROM {quoted(target.table)} WHERE {' AND '.join(clauses)}"
             rows, _, _ = await self._statement(sql, params.values)
             if not rows:
-                raise NotFound(f"there is no such {target.cls.__name__}")
+                if target.tenant_name:
+                    raise NotFound(f"there is no such {target.cls.__name__}")
+                raise Invalid("a referenced row does not exist")
 
     async def _fetch(self, meta: Meta, key: Any, scope: str | None) -> Any:
         params = Params()
         clauses = [f"{quoted(meta.key.name)} = {params(self._value(meta, meta.key.name, key))}"]
         if scope is not None:
             clauses.append(f"{quoted(meta.tenant_name)} = {params(scope)}")
+        _hide(meta, clauses)
         sql = f"SELECT {self._names(meta)} FROM {quoted(meta.table)} WHERE {' AND '.join(clauses)}"
         rows, _, _ = await self._statement(sql, params.values)
         if not rows:
@@ -343,6 +374,7 @@ class SqlPort(Db):
         clauses = [f"{quoted(meta.key.name)} = {params(self._value(meta, meta.key.name, key))}"]
         if scope is not None:
             clauses.append(f"{quoted(meta.tenant_name)} = {params(scope)}")
+        _hide(meta, clauses)
         sql = f"SELECT 1 FROM {quoted(meta.table)} WHERE {' AND '.join(clauses)}"
         rows, _, _ = await self._statement(sql, params.values)
         return bool(rows)
@@ -413,11 +445,61 @@ class SqlPort(Db):
             where += f" AND {quoted(meta.tenant_name)} = {params(scope)}"
         if version:
             where += f" AND {quoted(version)} = {params(self._value(meta, version, getattr(row, version)))}"
+        where += _hidden(meta)
         sql = f"UPDATE {quoted(meta.table)} SET {', '.join(sets)} WHERE {where}"
         _, changed, _ = await self._statement(sql, params.values, writes=True)
         if changed == 0:
             raise await self._missing(meta, key, scope)
         return await self._fetch(meta, key, scope)
+
+    def _sort_column(self, meta: Meta, name: str) -> str:
+        """A column in ORDER BY. A decimal on SQLite is ordered by its sort key, not its text."""
+        if self._dialect.name == "sqlite" and meta.columns[name].sql_type == "numeric":
+            return f"vector2_sort({quoted(name)})"
+        return quoted(name)
+
+    async def _change_in_code(
+        self, model: type[Model], meta: Meta, scope: str | None, key: object, changes: tuple[Change, ...]
+    ) -> Model:
+        """SQLite, a change that holds a decimal: computed with Decimal, then written only if the row
+        still holds the values it was read with. Two writers never both apply to the same value."""
+        version = meta.version_name
+        for _ in range(_CHANGE_TRIES):
+            row = await self._fetch(meta, key, scope)
+            moved: dict[str, Any] = {}
+            for change in changes:
+                name = change.column.name
+                current = getattr(row, name)
+                if current is None:
+                    raise Conflict(f"{name}: not enough left for this change")
+                target = codec.exact_move(current, change.by, change.up)
+                if change.bound is not None and (target > change.bound if change.up else target < change.bound):
+                    # Read just now, so the answer is current: the bound does not hold.
+                    raise Conflict(f"{name}: not enough left for this change")
+                moved[name] = target
+            params = Params()
+            sets = [
+                f"{quoted(name)} = {params(codec.to_sql(meta.columns[name].sql_type, value, 'sqlite'))}"
+                for name, value in moved.items()
+            ]
+            guards = [f"{quoted(meta.key.name)} = {params(self._value(meta, meta.key.name, key))}"]
+            for name in moved:
+                old = getattr(row, name)
+                if meta.columns[name].sql_type == "numeric":
+                    guards.append(f"vector2_sort({quoted(name)}) = {params(codec.sort_key(old))}")
+                else:
+                    guards.append(f"{quoted(name)} = {params(self._value(meta, name, old))}")
+            if version:
+                sets.append(f"{quoted(version)} = {quoted(version)} + 1")
+                guards.append(f"{quoted(version)} = {params(getattr(row, version))}")
+            if scope is not None:
+                guards.append(f"{quoted(meta.tenant_name)} = {params(scope)}")
+            where = " AND ".join(guards) + _hidden(meta)
+            sql = f"UPDATE {quoted(meta.table)} SET {', '.join(sets)} WHERE {where}"
+            _, changed, _ = await self._statement(sql, params.values, writes=True)
+            if changed:
+                return await self._fetch(meta, key, scope)
+        raise Conflict("the row kept changing while this change tried to apply. Try again")
 
     async def change[M: Model](self, model: type[M], key: object, *changes: Change) -> M:
         meta = meta_of(model)
@@ -426,6 +508,13 @@ class SqlPort(Db):
             raise TypeError("say what to change: db.change(Stock, id, Stock.quantity.decrement(1))")
         if len({change.column.name for change in changes if isinstance(change, Change)}) != len(changes):
             raise TypeError("change each field once")
+        if self._dialect.name == "sqlite" and any(
+            isinstance(change, Change)
+            and change.column.name in meta.columns
+            and meta.columns[change.column.name].sql_type == "numeric"
+            for change in changes
+        ):
+            return await self._change_in_code(model, meta, scope, key, changes)
         params = Params()
         sets: list[str] = []
         guards: list[str] = []
@@ -448,6 +537,7 @@ class SqlPort(Db):
         where = " AND ".join([f"{quoted(meta.key.name)} = {params(self._value(meta, meta.key.name, key))}", *guards])
         if scope is not None:
             where += f" AND {quoted(meta.tenant_name)} = {params(scope)}"
+        where += _hidden(meta)
         sql = f"UPDATE {quoted(meta.table)} SET {', '.join(sets)} WHERE {where}"
         _, changed, _ = await self._statement(sql, params.values, writes=True)
         if changed:
@@ -464,11 +554,21 @@ class SqlPort(Db):
         if key is None:
             raise TypeError(f"this {meta.cls.__name__} is not stored yet. Use what db.add returns")
         params = Params()
-        sql = f"DELETE FROM {quoted(meta.table)} WHERE {quoted(meta.key.name)} = {params(self._value(meta, meta.key.name, key))}"
+        where = f"{quoted(meta.key.name)} = {params(self._value(meta, meta.key.name, key))}"
         if version := meta.version_name:
-            sql += f" AND {quoted(version)} = {params(self._value(meta, version, getattr(row, version)))}"
+            where += f" AND {quoted(version)} = {params(self._value(meta, version, getattr(row, version)))}"
         if scope is not None:
-            sql += f" AND {quoted(meta.tenant_name)} = {params(scope)}"
+            where += f" AND {quoted(meta.tenant_name)} = {params(scope)}"
+        where += _hidden(meta)
+        if soft := meta.soft_name:
+            # A soft delete marks the row. Rows that reference it are not touched, as in PostgreSQL.
+            stamp = params(self._value(meta, soft, datetime.now(UTC)))
+            sets = f"{quoted(soft)} = {stamp}"
+            if version := meta.version_name:
+                sets += f", {quoted(version)} = {quoted(version)} + 1"
+            sql = f"UPDATE {quoted(meta.table)} SET {sets} WHERE {where}"
+        else:
+            sql = f"DELETE FROM {quoted(meta.table)} WHERE {where}"
         _, changed, _ = await self._statement(sql, params.values, writes=True, removing=True)
         if not changed:
             raise await self._missing(meta, key, scope)

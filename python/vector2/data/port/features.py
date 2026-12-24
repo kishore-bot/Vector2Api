@@ -11,18 +11,22 @@ FEATURES: dict[str, str] = {
     "transactions": "transactions and savepoints (async with db.transaction())",
     "isolation_levels": "choosing an isolation level per transaction",
     "lock_for_update": "row locks with .lock() and lock=True",
-    "sql_t_strings": "db.sql(t\"...\") with the SQL guard",
+    "sql_t_strings": 'db.sql(t"...") with the SQL guard',
     "foreign_keys": "foreign keys between tables (ref=...)",
     "create_tables": "creating tables from the models in tests",
     "migrations": "vector db migrate, apply and rollback (planner is PostgreSQL only)",
     "row_level_security": "database-enforced row isolation (PostgreSQL RLS)",
     "admin_sql": "db.admin_sql with an audit trail",
-    "cache": "worker-local query cache (cache=\"30s\")",
+    "cache": 'worker-local query cache (cache="30s")',
     "replicas": "read replicas with replica=True",
     "jobs_and_events": "durable jobs, events and the outbox",
     "idempotency_keys": "Idempotency-Key replies stored in the database",
     "pgvector": "vector search for RAG and the AI ledger",
     "json_columns": "list and object fields stored as JSON",
+    "soft_delete": "Deleted fields: delete marks the row, reads skip it, restore() brings it back",
+    "linked": "Repo.linked(rows, Model.ref_field): the rows that Ref fields point at, in one query per 1000 keys",
+    "decimal_order": "< > and ORDER BY on decimal fields, exact",
+    "microsecond_times": "times kept to the microsecond (MongoDB keeps milliseconds)",
 }
 
 # Per adapter: the features it has (True) or lacks (False). SQLite and MySQL share a base.
@@ -42,6 +46,9 @@ _SQL_COMMON = {
     "idempotency_keys": False,
     "pgvector": False,
     "json_columns": True,
+    "soft_delete": True,
+    "linked": True,
+    "microsecond_times": True,
 }
 
 _TENANT_NOTE = (
@@ -63,19 +70,60 @@ class Adapter:
 
 ADAPTERS: dict[str, Adapter] = {
     "postgres": Adapter(
-        "postgres", "PostgreSQL", "row-level security plus the tenant predicate",
+        "postgres",
+        "PostgreSQL",
+        "row-level security plus the tenant predicate",
         {name: True for name in FEATURES},
     ),
     "sqlite": Adapter(
-        "sqlite", "SQLite", _TENANT_NOTE, dict(_SQL_COMMON),
+        "sqlite",
+        "SQLite",
+        _TENANT_NOTE,
+        dict(_SQL_COMMON) | {"decimal_order": True},
     ),
     "mysql": Adapter(
-        "mysql", "MySQL", _TENANT_NOTE,
-        _SQL_COMMON | {"isolation_levels": True, "lock_for_update": True},
+        "mysql",
+        "MySQL",
+        _TENANT_NOTE,
+        _SQL_COMMON
+        | {
+            "isolation_levels": True,
+            "lock_for_update": True,
+            "soft_delete": True,
+            "linked": True,
+            "decimal_order": True,
+            "microsecond_times": True,
+        },
+    ),
+    "neo4j": Adapter(
+        "neo4j", "Neo4j", _TENANT_NOTE + " (a tenant predicate on every node and relationship)",
+        {name: False for name in FEATURES}
+        | {
+            "transactions": True,
+            "foreign_keys": True,
+            "create_tables": True,
+            "json_columns": True,
+            "soft_delete": True,
+            "linked": True,
+            "decimal_order": True,
+            "microsecond_times": True,
+        },
     ),
     "mongodb": Adapter(
-        "mongodb", "MongoDB", _TENANT_NOTE + " (filter on every query, no $where)",
-        {name: False for name in FEATURES} | {"create_tables": True, "json_columns": True},
+        "mongodb",
+        "MongoDB",
+        _TENANT_NOTE + " (filter on every query, no $where)",
+        {name: False for name in FEATURES}
+        | {
+            "transactions": True,  # needs a replica set, see the mongo module
+            "isolation_levels": True,  # repeatable read and read committed only
+            "create_tables": True,
+            "json_columns": True,
+            "soft_delete": True,
+            "linked": True,
+            "decimal_order": True,
+            "microsecond_times": False,
+        },
     ),
 }
 

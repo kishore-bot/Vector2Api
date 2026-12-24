@@ -21,16 +21,24 @@ PEER = """
 import argparse
 import gc
 import os
+from dataclasses import dataclass
 from vector2 import App, Caller, query, unit
 
 class Store:
     pass
 
+@dataclass
+class Recent:
+    pid: int
+    tenant: str
+    gc: bool
+
+
 @unit(path="/v1/orders")
 class Orders:
     @query(path="/")
-    async def recent(self, caller: Caller) -> dict[str, int | str | bool]:
-        return {"pid": os.getpid(), "tenant": caller.tenant, "gc": gc.isenabled()}
+    async def recent(self, caller: Caller) -> Recent:
+        return Recent(os.getpid(), caller.tenant, gc.isenabled())
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()

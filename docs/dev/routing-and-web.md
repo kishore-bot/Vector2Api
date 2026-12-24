@@ -83,6 +83,21 @@ curl --http3-only -X QUERY https://localhost:8443/orders/search?sort=new \
 - OpenAPI lists it under `query`. The document is OpenAPI 3.2.0 when the app has a QUERY operation, 3.1.0 otherwise.
 - A `@stream` cannot take a body.
 
+### 🧱 Bodies and answers are classes, never a dict
+
+A request body and an answer are classes with named fields. Every `@query`, `@command` and `@stream` says what it returns. The app does not start otherwise:
+
+```text
+Orders.one needs a return type, such as -> Order, or -> None. Return a dataclass or a Model, so the fields have names and types.
+Orders.one returns dict. Return a dataclass or a Model, so the fields have names and types.
+```
+
+`dict`, `Mapping`, `TypedDict`, `Any` and `object` are refused in the answer, also inside a list, a tuple, a stream or a dataclass field. A `dict` body is refused too (`Orders.create(body): dict is not supported yet. ...`). Instead:
+
+- Return a `@dataclass` or a `Model`, or a list of them. Use `-> None` when there is nothing to say.
+- For rows of your own SQL, name the class: `await db.sql(t"...", into=Order)`.
+- For JSON whose keys are not known before, return `Reply.json(value)` and write `-> Reply`.
+
 ### 🎁 Dependencies
 
 Annotated attributes are filled in by type:
@@ -96,7 +111,7 @@ class Orders:
     db: Db
 ```
 
-Provide objects to the app with `App(..., provide=[...])`. `@provider(scope="request")` makes a value that lives for one request. Handlers ask for it with `Inject[...]`.
+Mark a class or function with `@provider` and the framework finds it by type, with no listing. `@provider(scope="request")` makes a value that lives for one request. Handlers ask for it with `Inject[...]`. `App(..., provide=[...])` is for ready values. Names, interfaces, lists, replacements in tests and flavors are in [dependency injection](dependency-injection.md).
 
 ### 🧱 Middleware
 

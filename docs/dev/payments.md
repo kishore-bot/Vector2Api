@@ -13,6 +13,8 @@ An API can charge AI agents per call. The client gets HTTP `402 Payment Required
 ## 🧾 Charge an operation
 
 ```python
+from dataclasses import dataclass
+
 from vector2 import command, unit
 from vector2.payments import PaymentGate, paid
 
@@ -23,11 +25,15 @@ payments = PaymentGate(
     pay_to="0x0000000000000000000000000000000000000002",  # where the money goes
 )
 
+@dataclass
+class Answer:
+    text: str
+
 @unit(path="/answers")
 class Answers:
     @command(public=True)
     @paid(payments, "0.01")              # the price as a string, in the asset's units
-    async def create(self, question: str) -> dict: ...
+    async def create(self, question: str) -> Answer: ...
 ```
 
 Call `payments.bind(db)` once at startup. The replay store and the audit log use that database.

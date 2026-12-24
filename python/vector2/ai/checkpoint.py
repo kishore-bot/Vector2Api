@@ -64,7 +64,7 @@ def scoped(saver: Any, *, max_issued: int = MAX_ISSUED) -> Any:
     try:
         from langgraph.checkpoint.base import BaseCheckpointSaver
     except ImportError as error:
-        raise StartupError("LangGraph checkpoints need the agents extra: pip install 'vector2[agents]'") from error
+        raise StartupError("LangGraph checkpoints need the agents extra: pip install 'vector2api[agents]'") from error
 
     class ScopedSaver(BaseCheckpointSaver):
         def __init__(self):

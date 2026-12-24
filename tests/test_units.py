@@ -159,7 +159,7 @@ def test_classes_are_wired_like_units_and_shared():
         db: Db
 
         @query(public=True)
-        def get(self):
+        def get(self) -> None:
             seen.append(self)
 
     app = App(Orders, provide=[Real, Cache, Slotted, Db])
@@ -270,7 +270,7 @@ async def test_a_request_resource_closes_when_the_client_leaves(tls):
     @unit
     class Orders:
         @query(public=True)
-        async def slow(self, db: Inject[Db]):
+        async def slow(self, db: Inject[Db]) -> None:
             started.set()
             await asyncio.sleep(60)
 
@@ -413,7 +413,7 @@ def test_a_client_can_never_send_what_a_provider_gives():
     @unit
     class Orders:
         @command
-        def create(self, user: User): ...
+        def create(self, user: User) -> None: ...
 
     broken(r"Orders.create\(user\) is a User, which user provides. Write user: Inject\[User\]",
            Orders, provide=[user])
@@ -421,7 +421,7 @@ def test_a_client_can_never_send_what_a_provider_gives():
     @unit
     class Forgot:
         @command
-        def create(self, user: Inject[User]): ...
+        def create(self, user: Inject[User]) -> None: ...
 
     broken(r"Forgot.create\(user\) needs User, but nothing provides it", Forgot)
 
@@ -473,6 +473,6 @@ def test_public_handlers_cannot_need_the_caller():
     @unit
     class Orders:
         @query(public=True)
-        def get(self, cart: Inject[Cart]): ...
+        def get(self, cart: Inject[Cart]) -> None: ...
 
     broken("Orders.get: a public handler has no caller", Orders, provide=[cart])

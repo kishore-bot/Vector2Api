@@ -1,8 +1,10 @@
 """Tenant-scoped retrieval over PostgreSQL pgvector."""
 
+import hashlib
 import json
 import math
 import re
+from collections import OrderedDict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -66,6 +68,21 @@ class RagContext:
     estimated_tokens: int
 
 
+@dataclass(frozen=True, slots=True)
+class SourceText:
+    """Every chunk of one source, quoted as data, with the digest of its document versions."""
+
+    quoted_text: str
+    citations: tuple[Citation, ...]
+    digest: str
+
+
+# The cache holds at most this many bytes of quoted text per worker, in total.
+MAX_CACHED_BYTES = 4 * 1024 * 1024
+# Bytes that the quoting adds per chunk, counted before any chunk is read.
+_QUOTE_OVERHEAD = 64
+
+
 def schema_sql(*, upgrade: bool = False) -> str:
     """Return reviewed SQL for a fresh install or for upgrading an existing v1 schema."""
     resources = files("vector2")
@@ -108,6 +125,8 @@ class Rag:
         self._db = db
         self._embedder = embedder
         self._dimensions = dimensions
+        self._texts: OrderedDict[tuple[str, str, str], SourceText] = OrderedDict()
+        self._cached = 0
 
     async def _vectors(self, texts):
         output = await self._embedder.embed(texts)
@@ -194,6 +213,7 @@ class Rag:
 
     async def context(
         self, text: str, *, token_budget: int, min_score: float = 0.2, top_k: int = 20,
+        source: str | None = None,
     ) -> RagContext:
         """Quote matching excerpts as data within a conservative UTF-8 byte budget."""
         tenant = _tenant()
@@ -201,7 +221,7 @@ class Rag:
             raise Invalid("Set the RAG context token budget from 1 to 65536.")
         if type(min_score) not in (int, float) or not -1 <= min_score <= 1:
             raise Invalid("Set the minimum cosine similarity from -1 to 1.")
-        rows = await self._search(tenant, text, top_k, metadata=True)
+        rows = await self._search(tenant, text, top_k, metadata=True, source=self._source(source))
         quoted = []
         citations = []
         seen = set()
@@ -223,18 +243,29 @@ class Rag:
             return RagContext("", (), 0)
         return RagContext(_CONTEXT_PREFIX + "".join(quoted), tuple(citations), token_budget - remaining)
 
-    async def _search(self, tenant, text, top_k, *, metadata=False):
+    def _source(self, source):
+        """None searches every source. A named source must be configured for the application."""
+        if source is None:
+            return None
+        if type(source) is not str or source not in self._sources:
+            raise Invalid("Use a RAG source ID configured for this application.")
+        return source
+
+    async def _search(self, tenant, text, top_k, *, metadata=False, source=None):
         _text(text, CHUNK_BYTES)
         if type(top_k) is not int or not 1 <= top_k <= MAX_TOP_K:
             raise Invalid("Set RAG top_k from 1 to 100.")
         vector, = await self._vectors((text,))
         async with self._db.transaction():
             await self._set_tenant(tenant)
+            # The source filter sits inside the shortlist, so LIMIT counts only matching chunks.
             shortlist = (
                 "SELECT tenant, document, position, content, version, "
                 "embedding OPERATOR(public.<=>) $2::text::public.vector AS distance "
                 "FROM vector2_rag.chunks "
                 "WHERE tenant = $1 AND public.vector_dims(embedding) = $3::int8 "
+                "AND ($5::text IS NULL OR document IN (SELECT d.document FROM vector2_rag.documents AS d "
+                "WHERE d.tenant = $1 AND d.source = $5::text)) "
                 "ORDER BY distance, document, position LIMIT $4"
             )
             sql = shortlist
@@ -245,5 +276,65 @@ class Rag:
                     "ON d.tenant = h.tenant AND d.document = h.document AND d.version = h.version "
                     "ORDER BY h.distance, h.document, h.position"
                 )
-            rows, _ = await self._db._run(sql, [tenant, vector, self._dimensions, top_k])
+            rows, _ = await self._db._run(sql, [tenant, vector, self._dimensions, top_k, source])
         return rows
+
+    async def source_text(self, source: str, *, limit: int) -> SourceText:
+        """Every chunk of one configured source for the caller's tenant, quoted as data.
+
+        One snapshot holds the document names, versions, dates and sizes. The size is checked
+        in SQL against `limit` before any chunk is read. Chunks are read only on a cache miss,
+        in the same snapshot. The key is the tenant, the source and the digest of the versions,
+        so an update of any document is a different key.
+        """
+        tenant = _tenant()
+        source = self._source(source)
+        if source is None:
+            raise Invalid("Use a RAG source ID configured for this application.")
+        async with self._db.transaction("repeatable read", read_only=True):
+            await self._set_tenant(tenant)
+            documents, _ = await self._db._run(
+                "SELECT d.document, d.version, d.dated, count(c.position) AS chunks, "
+                "coalesce(sum(octet_length(c.content)), 0) AS bytes "
+                "FROM vector2_rag.documents AS d LEFT JOIN vector2_rag.chunks AS c "
+                "ON c.tenant = d.tenant AND c.document = d.document AND c.version = d.version "
+                "WHERE d.tenant = $1 AND d.source = $2 "
+                "GROUP BY d.document, d.version, d.dated ORDER BY d.document",
+                [tenant, source],
+            )
+            size = sum(int(row["bytes"]) + int(row["chunks"]) * _QUOTE_OVERHEAD for row in documents)
+            if size > limit:
+                raise Invalid("The RAG source is larger than this call allows. Use @rag for it.")
+            digest = hashlib.sha256(json.dumps(
+                [[row["document"], row["version"], row["dated"].isoformat(), int(row["chunks"]), int(row["bytes"])]
+                 for row in documents], ensure_ascii=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+            key = (tenant, source, digest)
+            if (found := self._texts.get(key)) is not None:
+                self._texts.move_to_end(key)
+                return found
+            rows = []
+            if documents:
+                rows, _ = await self._db._run(
+                    "SELECT d.document, d.version, d.dated, c.position, c.content "
+                    "FROM vector2_rag.documents AS d JOIN vector2_rag.chunks AS c "
+                    "ON c.tenant = d.tenant AND c.document = d.document AND c.version = d.version "
+                    "WHERE d.tenant = $1 AND d.source = $2 ORDER BY d.document, c.position",
+                    [tenant, source],
+                )
+        quoted, citations = [], []
+        for row in rows:
+            quoted.append(json.dumps({"citation": len(citations) + 1, "text": row["content"]}, ensure_ascii=True) + "\n")
+            citations.append(Citation(row["document"], row["position"] - 1, source, row["version"], row["dated"], tenant))
+        text = _CONTEXT_PREFIX + "".join(quoted) if quoted else ""
+        built = SourceText(text, tuple(citations), digest)
+        size = len(text.encode("utf-8"))
+        if size > limit:
+            raise Invalid("The RAG source is larger than this call allows. Use @rag for it.")
+        # Another request may have stored the same key while this one was reading: count it once.
+        if size <= MAX_CACHED_BYTES and key not in self._texts:
+            self._texts[key] = built
+            self._cached += size
+            while self._cached > MAX_CACHED_BYTES:
+                _, old = self._texts.popitem(last=False)
+                self._cached -= len(old.quoted_text.encode("utf-8"))
+        return built

@@ -21,6 +21,7 @@ Spec versions: see the docstrings of `jsonrpc`, `a2a`, `agui` and `utcp`.
 import json
 import re
 from collections.abc import AsyncIterable, AsyncIterator
+from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from vector2 import Caller, Reply, Request, raw, stream, unit
@@ -137,6 +138,74 @@ def a2a_card_unit(server: A2AServer, *, path: str = "/.well-known") -> type:
     return A2ACard
 
 
+# The AG-UI events the stream route sends, one class each. The field order is the order on the wire.
+@dataclass
+class _Run:
+    type: str
+    threadId: str
+    runId: str
+
+
+@dataclass
+class _ToolStart:
+    type: str
+    toolCallId: str
+    toolCallName: str
+
+
+@dataclass
+class _ToolArgs:
+    type: str
+    toolCallId: str
+    delta: str
+
+
+@dataclass
+class _ToolEnd:
+    type: str
+    toolCallId: str
+
+
+@dataclass
+class _ToolResult:
+    type: str
+    toolCallId: str
+    messageId: str
+    role: str
+    content: str
+
+
+@dataclass
+class _RunError:
+    type: str
+    message: str
+    code: str
+    runId: str
+
+
+@dataclass
+class _Refused:
+    """A run error from before the run had an id."""
+
+    type: str
+    message: str
+    code: str
+
+
+type _AguiEvent = _Run | _ToolStart | _ToolArgs | _ToolEnd | _ToolResult | _RunError | _Refused
+
+
+_AGUI_EVENTS = {agui.RUN_STARTED: _Run, agui.RUN_FINISHED: _Run, agui.TOOL_START: _ToolStart,
+                agui.TOOL_ARGS: _ToolArgs, agui.TOOL_END: _ToolEnd, agui.TOOL_RESULT: _ToolResult}
+
+
+def _agui_event(item: dict) -> _AguiEvent:
+    kind = item["type"]
+    if kind == agui.RUN_ERROR:
+        return _RunError(**item) if "runId" in item else _Refused(**item)
+    return _AGUI_EVENTS[kind](**item)
+
+
 def agui_unit(policy: Policy, *, path: str = "/protocols/agui") -> type:
     """AG-UI runs as SSE. GET takes `operation` and `arguments` (a JSON object) in the query;
     POST takes an AG-UI RunAgentInput. Needs a token."""
@@ -144,7 +213,7 @@ def agui_unit(policy: Policy, *, path: str = "/protocols/agui") -> type:
     @unit(path=path)
     class AgUi:
         @stream(mcp=False)
-        async def run(self, caller: Caller, operation: str, arguments: str = "{}") -> AsyncIterator[dict]:
+        async def run(self, caller: Caller, operation: str, arguments: str = "{}") -> AsyncIterator[_AguiEvent]:
             try:
                 values = json.loads(arguments)
             except (ValueError, RecursionError):
@@ -154,7 +223,7 @@ def agui_unit(policy: Policy, *, path: str = "/protocols/agui") -> type:
             else:
                 events = await agui.run(policy, operation, values, caller)
             for item in events:
-                yield item
+                yield _agui_event(item)
 
         @raw("POST", "/run")
         async def post_run(self, request: Request) -> Reply:

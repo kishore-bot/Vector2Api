@@ -57,6 +57,7 @@ Three flavors: `dev`, `uat` and `release` (`FLAVORS` in `python/vector2/config/s
 
 - Put differences under `[flavors.<name>.<section>]`.
 - The flavor comes from the environment variable `VECTOR_FLAVOR`. Without it, the flavor is `dev`.
+- A provider can be for some flavors only, such as a fake payment in `dev`: see [dependency injection](dependency-injection.md), the flavors section.
 - `vector dev` and `vector run` set it. `vector run --flavor release` is the default for `run`.
 - Some rules are stricter in `release`. For example, the metrics `public` option and private HTTP client targets are refused there.
 
