@@ -395,6 +395,9 @@ class MongoPort(Db):
             "MongoDB has no SQL. Use get, find, add, save, remove, count or exists"
         )
 
+    async def set_many(self, model: type, column: Any, values: dict, *, keep_version: bool = False) -> list:
+        raise DatabaseError("MongoDB has no set_many. Use update or change for each row")
+
     async def admin_sql(
         self, statement: Any, into: type | None = None, *, allow_all: bool = False
     ) -> list:

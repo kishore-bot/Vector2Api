@@ -31,7 +31,7 @@ from vector2.core.errors import (
     VectorError,
 )
 from vector2.data import tenant
-from vector2.data.db import TENANT_HINT, UNLIMITED, Db, _raw_update_hint, set_many_checks
+from vector2.data.db import TENANT_HINT, UNLIMITED, Db, _raw_update_hint, in_lock_order, set_many_checks
 from vector2.data.model import Meta, Model, meta_of, quoted
 from vector2.data.port import codec, ddl, features, guard, query
 from vector2.data.select import Change, Column, Select, is_tenant
@@ -458,9 +458,9 @@ class SqlPort(Db):
         """As `Db.set_many`: one transaction, all or none, tenant-safe."""
         meta = set_many_checks(model, column, values, keep_version)
         scope = tenant.scope(meta)
-        moved = []
+        moved = {}
         async with self.transaction():
-            for key, value in values.items():
+            for key, value in in_lock_order(values):
                 params = Params()
                 sets = f"{quoted(column.name)} = {params(self._value(meta, column.name, value))}"
                 where = f"{quoted(meta.key.name)} = {params(self._value(meta, meta.key.name, key))}"
@@ -472,8 +472,8 @@ class SqlPort(Db):
                 )
                 if changed == 0:
                     raise NotFound(f"there is no such {model.__name__} with key {key!r}")
-                moved.append(await self._fetch(meta, key, scope))
-        return moved
+                moved[key] = await self._fetch(meta, key, scope)
+        return [moved[key] for key in values]
 
     def _sort_column(self, meta: Meta, name: str) -> str:
         """A column in ORDER BY. A decimal on SQLite is ordered by its sort key, not its text."""

@@ -907,6 +907,13 @@ async def test_set_many_moves_rows_in_one_update(target: Target) -> None:
                 assert (await db.get(OneOrder, stranger.id)).amount == 5
             with pytest.raises(TypeError, match="keep_version"):
                 await db.set_many(OneOrder, OneOrder.amount, {first.id: 1})
+            # The customer may belong to another tenant, so only `update` sets it.
+            with pytest.raises(Invalid, match="tenant reference"):
+                await db.set_many(
+                    OneOrder, OneOrder.customer_id, {first.id: other_buyer.id}, keep_version=True
+                )
+            back = await db.set_many(OneOrder, OneOrder.amount, {second.id: 2, first.id: 1}, keep_version=True)
+            assert [row.id for row in back] == [second.id, first.id]
             with pytest.raises(Invalid, match="up to 1000"):
                 await db.set_many(
                     OneOrder, OneOrder.amount, {i: 1 for i in range(1001)}, keep_version=True

@@ -569,3 +569,14 @@ def test_search_without_case_is_a_case_insensitive_regex():
     node = condition(PortDoc.number.icontains("a.b*"))
     assert node == {"number": {"$regex": r"a\.b\*", "$options": "i"}}
     assert condition(PortDoc.number.istarts_with("A")) == {"number": {"$regex": "^A", "$options": "i"}}
+
+
+def test_set_many_is_refused_in_one_sentence():
+    import asyncio
+    import inspect
+
+    import vector2.data.port.mongo as port
+
+    adapter = next(cls for _, cls in inspect.getmembers(port, inspect.isclass) if "set_many" in vars(cls))
+    with pytest.raises(DatabaseError, match="MongoDB has no set_many"):
+        asyncio.run(adapter.set_many(None, None, None, {}))

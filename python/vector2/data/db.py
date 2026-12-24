@@ -355,9 +355,9 @@ class Db:
         meta = set_many_checks(model, column, values, keep_version)
         tenant = scope(meta)
         name = column.name
-        moved = []
+        moved = {}
         async with self.transaction():
-            for key, value in values.items():
+            for key, value in in_lock_order(values):
                 (stored,) = _values(meta, {name: value})
                 sql = f"UPDATE {quoted(meta.table)} SET {quoted(name)} = $2 WHERE {quoted(meta.key.name)} = $1"
                 params: list[Any] = [key, stored]
@@ -366,8 +366,8 @@ class Db:
                 rows = await self._write(meta, sql, params)
                 if not rows:
                     raise NotFound(f"there is no such {model.__name__} with key {key!r}")
-                moved.append(rows[0])
-        return moved
+                moved[key] = rows[0]
+        return [moved[key] for key in values]
 
     async def delete(self, row: Model) -> None:
         """Deletes the row. Raises `NotFound` when it is gone already, and
@@ -854,6 +854,9 @@ def set_many_checks(model: type[Model], column: Column, values: dict, keep_versi
         raise TypeError(f"{column!r} does not belong to {model.__name__}")
     if column.name in (meta.key.name, meta.tenant_name, meta.version_name):
         raise Invalid(f"{column.name}: set_many cannot change the key, the tenant or the version")
+    field = meta.columns[column.name]
+    if field.ref and meta.target(field).tenant_name:
+        raise Invalid(f"{column.name}: use db.update() to set a tenant reference")
     if meta.version_name and not keep_version:
         raise TypeError(
             f"{meta.cls.__name__} has a version. Say keep_version=True to set these rows without "
@@ -864,6 +867,11 @@ def set_many_checks(model: type[Model], column: Column, values: dict, keep_versi
     if len(values) > SET_MANY_LIMIT:
         raise Invalid(f"set_many changes up to {SET_MANY_LIMIT} rows at a time. Split the dict")
     return meta
+
+
+def in_lock_order(values: dict[object, Any]) -> list[tuple[object, Any]]:
+    """The same order in every call, so two calls on the same rows wait and do not deadlock."""
+    return sorted(values.items(), key=lambda item: str(item[0]))
 
 
 def _raw_update_hint(text: str) -> str:

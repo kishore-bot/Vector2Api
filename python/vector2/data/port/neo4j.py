@@ -559,6 +559,9 @@ class Neo4jPort(Db):
             "Neo4j has no SQL. Use get, find, all, first, count, add, update, change, delete or reach"
         )
 
+    async def set_many(self, model: type, column: Any, values: dict, *, keep_version: bool = False) -> list:
+        raise DatabaseError("Neo4j has no set_many. Use update or change for each row")
+
     async def admin_sql(
         self, statement: Any, into: type | None = None, *, allow_all: bool = False
     ) -> list:

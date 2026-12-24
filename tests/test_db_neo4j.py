@@ -955,3 +955,14 @@ def test_search_without_case_lowers_both_sides():
     assert text == "toLower(n.`body`) CONTAINS toLower($p0)"
     assert params.values["p0"] == "50%_' x"
     assert condition(Note.body.istarts_with("a"), _Params()) == "toLower(n.`body`) STARTS WITH toLower($p0)"
+
+
+def test_set_many_is_refused_in_one_sentence():
+    import asyncio
+    import inspect
+
+    import vector2.data.port.neo4j as port
+
+    adapter = next(cls for _, cls in inspect.getmembers(port, inspect.isclass) if "set_many" in vars(cls))
+    with pytest.raises(DatabaseError, match="Neo4j has no set_many"):
+        asyncio.run(adapter.set_many(None, None, None, {}))
