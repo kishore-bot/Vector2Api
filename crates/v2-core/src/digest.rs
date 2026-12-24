@@ -5,10 +5,14 @@
 //! number kept exactly as written, so `1` and `1.0` differ and big integers
 //! are never rounded. Members with the same name keep their order, because a
 //! later one may win. A body that is not JSON, or is nested deeper than
-//! serde_json allows, is hashed as the bytes that were sent.
+//! `MAX_DEPTH`, is hashed as the bytes that were sent.
 
 use ring::digest::{Context, SHA256};
 use serde::de::IgnoredAny;
+
+/// Lists and objects inside each other. The walk calls itself for each level, so
+/// this bounds its stack, whatever a client sends.
+const MAX_DEPTH: usize = 64;
 
 /// Hex SHA-256 digests of one request. `current` has the version prefix `v2:`.
 /// `legacy` is the digest that keys stored before this rule have: the request
@@ -48,10 +52,14 @@ fn hex(bytes: &[u8]) -> String {
 
 /// The canonical form of a body that is valid JSON, or None.
 fn canonical_json(body: &[u8]) -> Option<Vec<u8>> {
-    // serde_json refuses nesting past its own limit, so the walk below recurses
-    // no deeper than that, and it only ever reads bytes that were checked here.
+    // The walk only reads bytes that were checked here. `IgnoredAny` has no
+    // nesting limit, so the walk has its own.
     serde_json::from_slice::<IgnoredAny>(body).ok()?;
-    let mut walk = Walk { bytes: body, at: 0 };
+    let mut walk = Walk {
+        bytes: body,
+        at: 0,
+        depth: 0,
+    };
     let mut out = Vec::with_capacity(body.len());
     walk.value(&mut out)?;
     Some(out)
@@ -60,6 +68,7 @@ fn canonical_json(body: &[u8]) -> Option<Vec<u8>> {
 struct Walk<'a> {
     bytes: &'a [u8],
     at: usize,
+    depth: usize,
 }
 
 impl Walk<'_> {
@@ -72,8 +81,19 @@ impl Walk<'_> {
 
     fn value(&mut self, out: &mut Vec<u8>) -> Option<()> {
         match self.peek()? {
-            b'{' => self.object(out),
-            b'[' => self.array(out),
+            open @ (b'{' | b'[') => {
+                if self.depth == MAX_DEPTH {
+                    return None;
+                }
+                self.depth += 1;
+                if open == b'{' {
+                    self.object(out)?;
+                } else {
+                    self.array(out)?;
+                }
+                self.depth -= 1;
+                Some(())
+            }
             b'"' => {
                 out.extend_from_slice(self.string()?.as_bytes());
                 Some(())
@@ -213,11 +233,16 @@ mod tests {
     }
 
     #[test]
-    fn deep_input_is_refused_by_the_parser_and_hashed_as_sent() {
-        let deep = format!("{}{}", "[".repeat(5000), "]".repeat(5000));
-        let digests = request_digests(LINE, deep.as_bytes());
-        assert!(digests.current.starts_with("v2:"));
-        assert_ne!(digests.current, digests.legacy);
+    fn deep_input_is_hashed_as_sent_and_does_not_overflow_the_stack() {
+        for (open, close) in [("[", "]"), ("{\"a\":", "}")] {
+            let nested = |depth: usize, space: &str| {
+                format!("{}1{space}{}", open.repeat(depth), close.repeat(depth))
+            };
+            // Up to the limit spaces do not count. Past it the bytes do.
+            assert_eq!(current(&nested(64, "")), current(&nested(64, " ")));
+            assert_ne!(current(&nested(65, "")), current(&nested(65, " ")));
+            assert!(current(&nested(400_000, "")).starts_with("v2:"));
+        }
     }
 
     #[test]
