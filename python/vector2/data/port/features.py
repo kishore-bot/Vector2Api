@@ -25,7 +25,7 @@ FEATURES: dict[str, str] = {
     "json_columns": "list and object fields stored as JSON",
     "soft_delete": "Deleted fields: delete marks the row, reads skip it, restore() brings it back",
     "linked": "Repo.linked(rows, Model.ref_field): the rows that Ref fields point at, in one query per 1000 keys",
-    "decimal_order": "< > and ORDER BY on decimal fields (SQLite keeps them as text, so these are refused)",
+    "decimal_order": "< > and ORDER BY on decimal fields, exact",
     "microsecond_times": "times kept to the microsecond (MongoDB keeps milliseconds)",
 }
 
@@ -79,7 +79,7 @@ ADAPTERS: dict[str, Adapter] = {
         "sqlite",
         "SQLite",
         _TENANT_NOTE,
-        dict(_SQL_COMMON),
+        dict(_SQL_COMMON) | {"decimal_order": True},
     ),
     "mysql": Adapter(
         "mysql",
@@ -105,7 +105,7 @@ ADAPTERS: dict[str, Adapter] = {
             "json_columns": True,
             "soft_delete": True,
             "linked": True,
-            "decimal_order": False,
+            "decimal_order": True,
             "microsecond_times": True,
         },
     ),

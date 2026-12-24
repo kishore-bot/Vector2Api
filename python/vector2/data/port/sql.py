@@ -43,6 +43,8 @@ log = logging.getLogger("vector2")
 # The placeholder inside a statement, while it is built. NUL is refused in SQL
 # text, so a value can never be confused with the text around it.
 _TOKEN = "\x00{}\x00"
+# How often a SQLite decimal change re-reads and tries again before it gives up.
+_CHANGE_TRIES = 50
 
 
 class Params:
@@ -287,14 +289,10 @@ class SqlPort(Db):
         table = quoted(meta.table)
         if count:
             return f'SELECT count(*) AS "count" FROM {table}{where}'
-        for sort in select.all_sorts():
-            about = meta.columns[sort.column.name]
-            if about.sql_type == "numeric" and self._dialect.name == "sqlite":
-                raise TypeError(
-                    f"{sort.column!r} is a decimal, stored as text on SQLite, so it cannot be ordered. "
-                    "Use an integer field, or sort in code"
-                )
-        order = ", ".join(f"{quoted(sort.column.name)}{' DESC' if sort.down else ''}" for sort in select.all_sorts())
+        order = ", ".join(
+            f"{self._sort_column(meta, sort.column.name)}{' DESC' if sort.down else ''}"
+            for sort in select.all_sorts()
+        )
         sql = f"SELECT {self._names(meta)} FROM {table}{where} ORDER BY {order} LIMIT {params(most)}"
         if select.locking:
             features.require(self.kind, "lock_for_update")
@@ -454,6 +452,55 @@ class SqlPort(Db):
             raise await self._missing(meta, key, scope)
         return await self._fetch(meta, key, scope)
 
+    def _sort_column(self, meta: Meta, name: str) -> str:
+        """A column in ORDER BY. A decimal on SQLite is ordered by its sort key, not its text."""
+        if self._dialect.name == "sqlite" and meta.columns[name].sql_type == "numeric":
+            return f"vector2_sort({quoted(name)})"
+        return quoted(name)
+
+    async def _change_in_code(
+        self, model: type[Model], meta: Meta, scope: str | None, key: object, changes: tuple[Change, ...]
+    ) -> Model:
+        """SQLite, a change that holds a decimal: computed with Decimal, then written only if the row
+        still holds the values it was read with. Two writers never both apply to the same value."""
+        version = meta.version_name
+        for _ in range(_CHANGE_TRIES):
+            row = await self._fetch(meta, key, scope)
+            moved: dict[str, Any] = {}
+            for change in changes:
+                name = change.column.name
+                current = getattr(row, name)
+                if current is None:
+                    raise Conflict(f"{name}: not enough left for this change")
+                target = codec.exact_move(current, change.by, change.up)
+                if change.bound is not None and (target > change.bound if change.up else target < change.bound):
+                    # Read just now, so the answer is current: the bound does not hold.
+                    raise Conflict(f"{name}: not enough left for this change")
+                moved[name] = target
+            params = Params()
+            sets = [
+                f"{quoted(name)} = {params(codec.to_sql(meta.columns[name].sql_type, value, 'sqlite'))}"
+                for name, value in moved.items()
+            ]
+            guards = [f"{quoted(meta.key.name)} = {params(self._value(meta, meta.key.name, key))}"]
+            for name in moved:
+                old = getattr(row, name)
+                if meta.columns[name].sql_type == "numeric":
+                    guards.append(f"vector2_sort({quoted(name)}) = {params(codec.sort_key(old))}")
+                else:
+                    guards.append(f"{quoted(name)} = {params(self._value(meta, name, old))}")
+            if version:
+                sets.append(f"{quoted(version)} = {quoted(version)} + 1")
+                guards.append(f"{quoted(version)} = {params(getattr(row, version))}")
+            if scope is not None:
+                guards.append(f"{quoted(meta.tenant_name)} = {params(scope)}")
+            where = " AND ".join(guards) + _hidden(meta)
+            sql = f"UPDATE {quoted(meta.table)} SET {', '.join(sets)} WHERE {where}"
+            _, changed, _ = await self._statement(sql, params.values, writes=True)
+            if changed:
+                return await self._fetch(meta, key, scope)
+        raise Conflict("the row kept changing while this change tried to apply. Try again")
+
     async def change[M: Model](self, model: type[M], key: object, *changes: Change) -> M:
         meta = meta_of(model)
         scope = tenant.scope(meta)
@@ -461,6 +508,13 @@ class SqlPort(Db):
             raise TypeError("say what to change: db.change(Stock, id, Stock.quantity.decrement(1))")
         if len({change.column.name for change in changes if isinstance(change, Change)}) != len(changes):
             raise TypeError("change each field once")
+        if self._dialect.name == "sqlite" and any(
+            isinstance(change, Change)
+            and change.column.name in meta.columns
+            and meta.columns[change.column.name].sql_type == "numeric"
+            for change in changes
+        ):
+            return await self._change_in_code(model, meta, scope, key, changes)
         params = Params()
         sets: list[str] = []
         guards: list[str] = []

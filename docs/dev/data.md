@@ -257,7 +257,7 @@ replicas = ["db-replica-1:5432"]   # host or host:port, up to 32
 | --- | --- | --- | --- | --- | --- |
 | Transactions | Yes, nested ones are savepoints | Yes, nested ones are savepoints | Yes, nested ones are savepoints | Yes, with a replica set. Nested ones join the outer one. A standalone server is refused before any write | Yes. Nested ones join the outer one; a failed inner block fails the whole transaction |
 | Isolation names | All three | Any name; SQLite always runs serializable, which is at least as strong | All three | `read committed` and `repeatable read` only (snapshot). `serializable` is refused | `read committed` only; other names are refused |
-| Decimal `<`, `>`, order | Yes | Refused (stored as text) | Yes, up to 10 decimal places and 28 whole digits, else refused | Yes (Decimal128, 34 digits at most) | Refused (stored as canonical text). `=` and `<>` work |
+| Decimal `<`, `>`, order | Yes | Yes, by a sort key (34 significant digits, exponents -999 to 999; more is refused) | Yes, up to 10 decimal places and 28 whole digits, else refused | Yes (Decimal128, 34 digits at most) | Yes, by a hidden sort key with the same limits as SQLite |
 | Times | Microseconds | Microseconds, stored in UTC | Microseconds, in UTC | Milliseconds. Microseconds are cut (rounded down) on write and in filters | Microseconds, stored as fixed-width UTC text |
 | Field rules (`Range`, `MinLen`, `MaxLen`, choices) | Yes, as a CHECK in the database | Yes, as a CHECK | Yes, as a CHECK | Yes, checked in code on add, update and change (same message) | Yes, checked in code on add, update and change (same message) |
 | Ref checks on add/update | Same tenant, and the row must exist | Same tenant, and the row must exist | Same tenant, and the row must exist | Same tenant, and the row must exist (no foreign keys, so checked in code) | Same tenant, and the row must exist (checked in code; each Ref is also a relationship) |
@@ -293,7 +293,7 @@ It makes one `db.all(... In ...)` query per 1000 keys. The tenant and soft-delet
 Old rows still read. They may compare wrongly with new rows:
 
 - SQLite times written by 0.2.0 kept the caller's offset (`+00:00`). Text order and equality against new rows (`Z`, fixed width) can be wrong. Rewrite them, or filter them in code.
-- SQLite decimals written by 0.2.0 were text such as `12.50`. Equality with the new form (`12.5`) can miss them.
+- SQLite decimals written by 0.2.0 are text such as `12.50`. They sort, compare and match as the new form (`12.5`) does.
 - MongoDB times written by 0.2.0 already had milliseconds only, so they match new filters.
 - MongoDB decimals written by 0.2.0 are text. `=` and `In` filters match both the text and the new Decimal128 form. Range filters (`<`, `>`) and ORDER BY match only the new form, so old rows are missed there.
 

@@ -25,7 +25,7 @@ from vector2.core.errors import (
 from vector2.core.unit import Caller, MaxLen, Range
 from vector2.data import batch
 from vector2.data.db import Db, open_db
-from vector2.data.model import Deleted, Model, Ref, key, now, version
+from vector2.data.model import Deleted, Model, Ref, key, meta_of, now, version
 from vector2.data.port import codec
 from vector2.data.port.neo4j import (
     _COUNTER_CONSTRAINT,
@@ -247,17 +247,36 @@ def test_in_with_nothing_matches_nothing():
     assert params.values == {"p0": ["a", "b"]}
 
 
-def test_decimal_order_is_refused_with_a_clear_message():
-    for node in (Order.price > Decimal(1), Order.price <= Decimal(1)):
-        with pytest.raises(TypeError, match="PostgreSQL"):
-            condition(node, _Params())
+def test_decimal_order_compares_the_hidden_sort_key_never_the_text():
+    params = _Params()
+    assert condition(Order.price > Decimal(1), params) == "n.`vector2_sort_price` > $p0"
+    assert params.values["p0"] == codec.sort_key(Decimal(1))
+    assert condition(Order.price <= Decimal("0.5"), _Params()) == (
+        "n.`vector2_sort_price` <= $p0"
+    )
+
+
+def test_a_decimal_is_written_with_its_sort_key_and_a_null_is_written_with_neither():
+    port, _ = port_with()
+    props = port._props(meta_of(Order), {"price": Decimal("1.50"), "note": None})
+    assert props["price"] == "1.5"
+    assert props["vector2_sort_price"] == codec.sort_key(Decimal("1.5"))
+    assert "note" not in props and "vector2_sort_note" not in props
+    nulled = port._props(meta_of(Order), {"price": None})
+    assert nulled == {}
 
 
 def test_decimal_equality_and_in_are_exact_because_the_text_is_canonical():
     params = _Params()
-    assert condition(Order.price == Decimal("1.50"), params) == "n.`price` = $p0"
-    assert params.values["p0"] == "1.5"
-    assert condition(Order.price.in_([Decimal("2.0")]), _Params()) == "n.`price` IN $p0"
+    assert (
+        condition(Order.price == Decimal("1.50"), params)
+        == "n.`vector2_sort_price` = $p0"
+    )
+    assert params.values["p0"] == codec.sort_key(Decimal("1.5"))
+    assert (
+        condition(Order.price.in_([Decimal("2.0")]), _Params())
+        == "n.`vector2_sort_price` IN $p0"
+    )
 
 
 def test_decimal_round_trips_and_equal_numbers_store_equal_text():

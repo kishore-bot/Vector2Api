@@ -648,21 +648,51 @@ class MongoPort(Db):
             clauses.append({meta.tenant_name: {"$eq": scope}})
         clauses += hidden(meta)
         increments: dict[str, Any] = {}
+
+        def wire(name: str, value: Any) -> Any:
+            # A decimal goes to the server as Decimal128: exact, and compared as a number.
+            column = meta.columns[name]
+            return (
+                codec.to_sql(column.sql_type, value, "mongo")
+                if column.sql_type == "numeric"
+                else value
+            )
+
         for change in changes:
             name = change.column.name
             by = change.by if change.up else -change.by
-            increments[name] = by
+            increments[name] = wire(name, by)
             for op, number in rules.change_window(
                 meta.columns[name], change.up, change.by
             ):
                 # The value after the change must obey the field rules, in this same filter.
-                clauses.append({name: {"$gte" if op == ">=" else "$lte": number}})
+                clauses.append(
+                    {name: {"$gte" if op == ">=" else "$lte": wire(name, number)}}
+                )
             if change.bound is not None:
                 # After the change the value must stay within the bound.
                 if change.up:
-                    clauses.append({name: {"$lte": change.bound - change.by}})
+                    clauses.append(
+                        {
+                            name: {
+                                "$lte": wire(
+                                    name,
+                                    codec.exact_move(change.bound, change.by, False),
+                                )
+                            }
+                        }
+                    )
                 else:
-                    clauses.append({name: {"$gte": change.bound + change.by}})
+                    clauses.append(
+                        {
+                            name: {
+                                "$gte": wire(
+                                    name,
+                                    codec.exact_move(change.bound, change.by, True),
+                                )
+                            }
+                        }
+                    )
         update: dict[str, Any] = {"$inc": increments}
         if version := meta.version_name:
             update["$inc"][version] = 1

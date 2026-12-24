@@ -14,6 +14,7 @@ import asyncio
 import contextlib
 import decimal
 import os
+import random
 import types
 import urllib.parse
 import uuid
@@ -127,7 +128,14 @@ class OneRule(Model, table="one_orm_rules", tenant=True):
     code: Annotated[str, MaxLen(3)] = "abc"
 
 
+class OneAmount(Model, table="one_orm_amounts", tenant=True):
+    id: int = key()
+    tenant_id: str
+    amount: decimal.Decimal
+
+
 MODELS = (
+    OneAmount,
     OneRule,
     OneCustomer,
     OneOrder,
@@ -488,6 +496,68 @@ async def test_a_cancelled_transaction_leaves_nothing_behind(target: Target) -> 
             # The pool and the connection still work after the cancel.
             row = await db.add(model(quantity=1))
             assert (await db.get(model, row.id)).quantity == 1
+
+
+def fits_every_database(rng: random.Random) -> decimal.Decimal:
+    """Random, and within every backend's limits: MySQL keeps 10 places and 28 whole digits."""
+    digits = rng.randint(1, 18)
+    coefficient = [rng.randint(0, 9) for _ in range(digits)]
+    coefficient[0] = rng.randint(1, 9) if rng.random() < 0.9 else 0
+    if rng.random() < 0.2:
+        coefficient[-1] = 0
+    exponent = rng.randint(-10, 10)
+    return decimal.Decimal((rng.randint(0, 1), tuple(coefficient), exponent))
+
+
+async def test_decimals_sort_filter_and_change_exactly(target: Target) -> None:
+    """300 random decimals sort and filter as Python does, and a change is exact."""
+    rng = random.Random(20261224)
+    values = [fits_every_database(rng) for _ in range(300)]
+    values += [
+        decimal.Decimal(0),
+        decimal.Decimal("-0.0000000001"),
+        decimal.Decimal("12.50"),
+    ]
+    async with target.open() as db:
+        await ready(target, db)
+        with tenant_of(tenant_name()):
+            await repo_of(db, OneAmount).add_all(
+                [OneAmount(amount=value) for value in values]
+            )
+            ascending = await db.all(Select(OneAmount).order(OneAmount.amount))
+            assert [row.amount for row in ascending] == sorted(values)
+            descending = await db.all(Select(OneAmount).order(OneAmount.amount.desc()))
+            assert [row.amount for row in descending] == sorted(values, reverse=True)
+            for bound in (
+                decimal.Decimal("0.5"),
+                decimal.Decimal("-3.25"),
+                decimal.Decimal("12.5"),
+            ):
+                assert await db.count(
+                    Select(OneAmount).where(OneAmount.amount < bound)
+                ) == sum(1 for value in values if value < bound)
+                assert await db.count(
+                    Select(OneAmount).where(OneAmount.amount >= bound)
+                ) == sum(1 for value in values if value >= bound)
+            assert (
+                await db.count(
+                    Select(OneAmount).where(OneAmount.amount == decimal.Decimal("12.5"))
+                )
+                == 1
+            )
+            row = await db.add(OneAmount(amount=decimal.Decimal("1.50")))
+            up = await db.change(
+                OneAmount, row.id, OneAmount.amount.increment(decimal.Decimal("0.25"))
+            )
+            assert up.amount == decimal.Decimal("1.75")
+            with pytest.raises(Conflict):
+                await db.change(
+                    OneAmount, row.id, OneAmount.amount.decrement(decimal.Decimal(2))
+                )
+            down = await db.change(
+                OneAmount, row.id, OneAmount.amount.decrement(decimal.Decimal("1.75"))
+            )
+            assert down.amount == 0
 
 
 async def test_version_conflict(target: Target) -> None:

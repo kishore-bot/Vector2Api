@@ -12,6 +12,7 @@ from pathlib import Path
 
 from vector2.config.settings import DatabaseSettings
 from vector2.core.errors import StartupError
+from vector2.data.port import codec
 from vector2.data.port.sql import Dialect, SqlPort
 
 _TYPES = {
@@ -65,6 +66,7 @@ def connect(settings: DatabaseSettings, folder: Path) -> sqlite3.Connection:
     target = settings.name if settings.name == ":memory:" else str(folder / settings.name)
     # Autocommit: transactions are started with BEGIN by the adapter.
     connection = sqlite3.connect(target, isolation_level=None, check_same_thread=False, timeout=settings.wait)
+    connection.create_function("vector2_sort", 1, codec.sort_text, deterministic=True)
     connection.execute("PRAGMA foreign_keys = ON")
     if target != ":memory:":
         connection.execute("PRAGMA journal_mode = WAL")

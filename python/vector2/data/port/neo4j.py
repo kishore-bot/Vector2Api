@@ -7,13 +7,15 @@ and are quoted with backticks. Every value is a query parameter. Every query
 carries the tenant predicate, and soft delete hides nodes as PostgreSQL does.
 
 Refused, with a clear message: `sql`, `admin_sql`, `lock=True` outside a
-transaction, `.lock()`, `cache=`, numeric (decimal) comparisons and sorts, and
-`CHECK` rules, which Neo4j does not enforce here yet.
+transaction, `.lock()`, `cache=`, and `CHECK` rules, which Neo4j does not enforce
+here yet. A decimal orders and compares by a hidden sort key (34 significant digits,
+exponents from -999 to 999).
 """
 
 import asyncio
 import contextlib
 import contextvars
+import operator
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime
@@ -39,10 +41,25 @@ from vector2.data.soft import hides_deleted
 
 _COUNTERS = "vector2_counters"
 _LOCK = "vector2_lock"
-_DECIMAL_ORDER = (
-    "decimal columns cannot be sorted, compared with < or >, or changed on Neo4j, because they are stored "
-    "as text. = and <> work. Use a PostgreSQL database for the rest"
-)
+
+
+def sort_name(column: str) -> str:
+    """The hidden property that holds a decimal's sort key. It is never a model field."""
+    return f"vector2_sort_{column}"
+
+
+def _stored(meta: Any, values: dict[str, Any]) -> dict[str, Any]:
+    """Stored properties for `values`. A decimal also gets its sort key, written in the same write."""
+    out: dict[str, Any] = {}
+    for name, value in values.items():
+        column = meta.columns[name]
+        out[name] = codec.to_sql(column.sql_type, value, "neo4j")
+        if column.sql_type == "numeric":
+            out[sort_name(name)] = None if value is None else codec.sort_key(value)
+    return out
+
+
+_OPS = {">=": operator.ge, "<=": operator.le}
 _LIKE = {("%", "%"): "CONTAINS", ("", "%"): "STARTS WITH", ("%", ""): "ENDS WITH"}
 _NEO4J_ERRORS = frozenset({"Neo4jError", "DriverError", "IncompleteCommit"})
 _UNREACHABLE = frozenset(
@@ -148,25 +165,19 @@ def _runner(open_: _Open) -> _Run:
     return run
 
 
-def _plain(about: Any, column: Any, *, ordering: bool = True) -> None:
-    """Refuses the comparisons that Neo4j cannot answer the way PostgreSQL does.
-
-    A decimal is stored as canonical text, so = and <> are exact, but its order is not.
-    """
+def _plain(about: Any, column: Any) -> None:
+    """Refuses the comparisons that Neo4j cannot answer the way PostgreSQL does."""
     if about.is_json:
         raise TypeError(
             f"{column!r} is stored as JSON, so it cannot be compared. Use a PostgreSQL database for it"
         )
-    if about.sql_type == "numeric" and ordering:
-        # TypeError, as on SQLite: the same error for the same mistake on every backend.
-        raise TypeError(_DECIMAL_ORDER)
 
 
 def condition(node: Condition, params: _Params) -> str:
     """The Cypher of one condition, with values as parameters. Pure: no server needed."""
     if isinstance(node, Compare):
         about = node.column.model.__vector_model__.columns[node.column.name]
-        _plain(about, node.column, ordering=node.sign not in ("=", "<>"))
+        _plain(about, node.column)
         prop = f"n.{q(node.column.name)}"
         if node.value is None:
             return f"{prop} IS NULL" if node.sign == "=" else f"{prop} IS NOT NULL"
@@ -174,16 +185,24 @@ def condition(node: Condition, params: _Params) -> str:
             raise Invalid(
                 f"{node.column.name}: a filter takes one value, not a document or a list"
             )
-        value = params(codec.to_sql(about.sql_type, node.value, "neo4j"))
+        if about.sql_type == "numeric":
+            # The sort key orders and compares as the number does; the text is only stored.
+            prop = f"n.{q(sort_name(node.column.name))}"
+            value = params(codec.sort_key(node.value))
+        else:
+            value = params(codec.to_sql(about.sql_type, node.value, "neo4j"))
         if node.sign == "<>" and about.nullable:
             # In Python None is not 5. PostgreSQL keeps such a row, so this one keeps it too.
             return f"({prop} IS NULL OR {prop} <> {value})"
         return f"{prop} {node.sign} {value}"
     if isinstance(node, In):
         about = node.column.model.__vector_model__.columns[node.column.name]
-        _plain(about, node.column, ordering=False)
+        _plain(about, node.column)
         if not node.values:
             return "false"
+        if about.sql_type == "numeric":
+            keys = [codec.sort_key(value) for value in node.values]
+            return f"n.{q(sort_name(node.column.name))} IN {params(keys)}"
         values = [codec.to_sql(about.sql_type, value, "neo4j") for value in node.values]
         return f"n.{q(node.column.name)} IN {params(values)}"
     if isinstance(node, Like):
@@ -349,8 +368,8 @@ class Neo4jPort(Db):
     def _props(self, meta: Meta, values: dict[str, Any]) -> dict[str, Any]:
         """Stored values. A null is not stored at all: a Neo4j property with a null value does not exist."""
         return {
-            name: codec.to_sql(meta.columns[name].sql_type, value, "neo4j")
-            for name, value in values.items()
+            name: value
+            for name, value in _stored(meta, values).items()
             if value is not None
         }
 
@@ -623,7 +642,12 @@ class Neo4jPort(Db):
     def _sort(self, sort: Any) -> str:
         about = sort.column.model.__vector_model__.columns[sort.column.name]
         _plain(about, sort.column)
-        return f"n.{q(sort.column.name)}{' DESC' if sort.down else ''}"
+        name = (
+            sort_name(sort.column.name)
+            if about.sql_type == "numeric"
+            else sort.column.name
+        )
+        return f"n.{q(name)}{' DESC' if sort.down else ''}"
 
     async def count(self, select: Select[Any] | type[Model]) -> int:
         select = _select(select)
@@ -835,10 +859,7 @@ class Neo4jPort(Db):
             for name, value in changes.items()
             if meta.columns[name].ref
         ]
-        sets_values = {
-            name: codec.to_sql(meta.columns[name].sql_type, value, "neo4j")
-            for name, value in changes.items()
-        }
+        sets_values = _stored(meta, changes)
         version = meta.version_name
 
         async def work(run: _Run) -> list[dict[str, Any]] | None:
@@ -893,6 +914,52 @@ class Neo4jPort(Db):
         rows = await self._exec(work, meta.cls.__name__, "write")
         return self._model(meta, rows[0]["props"])
 
+    async def _decimal_change(
+        self,
+        run: _Run,
+        meta: Meta,
+        clauses: list[str],
+        params: _Params,
+        changes: Any,
+        version: str | None,
+    ) -> list[dict[str, Any]]:
+        """A change that holds a decimal. The caller has locked the node in this transaction, so the
+        value read here is the value that is really there. The change is computed with Decimal and
+        written only if every bound and field rule holds. Otherwise nothing is written and [] comes back."""
+        read = await run(
+            f"{_match(meta, clauses)} RETURN properties(n) AS props", params.values
+        )
+        if not read:
+            return []
+        current = self._model(meta, read[0]["props"])
+        values: dict[str, Any] = {}
+        for change in changes:
+            name = change.column.name
+            value = getattr(current, name)
+            if value is None:
+                return []
+            target = codec.exact_move(value, change.by, change.up)
+            if change.bound is not None and (
+                target > change.bound if change.up else target < change.bound
+            ):
+                return []
+            for op, number in rules.change_window(
+                meta.columns[name], change.up, change.by
+            ):
+                if not _OPS[op](value, number):
+                    return []
+            values[name] = target
+        sets = [
+            f"n.{q(name)} = {params(value)}"
+            for name, value in _stored(meta, values).items()
+        ]
+        if version:
+            sets.append(f"n.{q(version)} = n.{q(version)} + 1")
+        return await run(
+            f"{_match(meta, clauses)} SET {', '.join(sets)} RETURN elementId(n) AS id, properties(n) AS props",
+            params.values,
+        )
+
     async def change[M: Model](
         self, model: type[M], key: object, *changes: Change
     ) -> M:
@@ -921,9 +988,10 @@ class Neo4jPort(Db):
             field = meta.columns[column.name]
             if field.ref:
                 raise Invalid(f"{column.name}: use db.update() to change a reference")
-            if field.sql_type == "numeric":
-                raise TypeError(_DECIMAL_ORDER)
         version = meta.version_name
+        decimal_change = any(
+            meta.columns[change.column.name].sql_type == "numeric" for change in changes
+        )
 
         async def work(run: _Run) -> list[dict[str, Any]] | None:
             params = _Params()
@@ -939,30 +1007,35 @@ class Neo4jPort(Db):
             clauses = self._where(meta, "n", scope, params) + [
                 self._key_clause(meta, "n", key, params)
             ]
-            sets = []
-            for change in changes:
-                name = q(change.column.name)
-                by = params(change.by)
-                sets.append(f"n.{name} = n.{name} {'+' if change.up else '-'} {by}")
-                for op, number in rules.change_window(
-                    meta.columns[change.column.name], change.up, change.by
-                ):
-                    # The value after the change must obey the field rules, in this same WHERE.
-                    clauses.append(f"n.{name} {op} {params(number)}")
-                if change.bound is not None:
-                    bound = params(change.bound)
-                    # Checked after the lock, so the bound holds for the value that is really there.
-                    clauses.append(
-                        f"n.{name} + {by} <= {bound}"
-                        if change.up
-                        else f"n.{name} - {by} >= {bound}"
-                    )
-            if version:
-                sets.append(f"n.{q(version)} = n.{q(version)} + 1")
-            rows = await run(
-                f"{_match(meta, clauses)} SET {', '.join(sets)} RETURN elementId(n) AS id, properties(n) AS props",
-                params.values,
-            )
+            if decimal_change:
+                rows = await self._decimal_change(
+                    run, meta, clauses, params, changes, version
+                )
+            else:
+                sets = []
+                for change in changes:
+                    name = q(change.column.name)
+                    by = params(change.by)
+                    sets.append(f"n.{name} = n.{name} {'+' if change.up else '-'} {by}")
+                    for op, number in rules.change_window(
+                        meta.columns[change.column.name], change.up, change.by
+                    ):
+                        # The value after the change must obey the field rules, in this same WHERE.
+                        clauses.append(f"n.{name} {op} {params(number)}")
+                    if change.bound is not None:
+                        bound = params(change.bound)
+                        # Checked after the lock, so the bound holds for the value that is really there.
+                        clauses.append(
+                            f"n.{name} + {by} <= {bound}"
+                            if change.up
+                            else f"n.{name} - {by} >= {bound}"
+                        )
+                if version:
+                    sets.append(f"n.{q(version)} = n.{q(version)} + 1")
+                rows = await run(
+                    f"{_match(meta, clauses)} SET {', '.join(sets)} RETURN elementId(n) AS id, properties(n) AS props",
+                    params.values,
+                )
             if rows:
                 return rows
             check = _Params()

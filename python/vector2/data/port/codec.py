@@ -10,12 +10,14 @@ datetimes in the program.
 - MongoDB keeps a UTC datetime with milliseconds only. Microseconds are cut off
   (rounded down) on write and in filters alike, so equality on the same value
   still matches. The row that `add` returns shows the cut value.
-- SQLite keeps a decimal as canonical text (`12.5`, `100`), so equality works.
-  `<`, `>` and ORDER BY on a decimal are refused there, because text order is wrong.
-  MongoDB keeps it as Decimal128 (at most 34 digits) and sorts correctly.
-  Rows that 0.2.0 wrote as text (`12.50`) read back, but do not match the new form.
-- Neo4j keeps a time as fixed-width UTC text and a decimal as text. `<`, `>` and ORDER BY
-  on a decimal are refused there.
+- SQLite keeps a decimal as canonical text (`12.5`, `100`). Comparisons and ORDER BY use
+  `sort_key`, a fixed-width text form that sorts as the number does, through the function
+  `vector2_sort` registered on every connection. Rows that 0.2.0 wrote as text (`12.50`)
+  match too.
+- Neo4j keeps a time as fixed-width UTC text. A decimal is stored as canonical text, and a
+  hidden property holds its `sort_key` for comparisons and ORDER BY.
+- MongoDB keeps a decimal as Decimal128 (at most 34 digits) and sorts correctly.
+- Decimals on SQLite and Neo4j: at most 34 significant digits, exponents from -999 to 999.
 """
 
 import dataclasses
@@ -23,7 +25,7 @@ import json
 import typing
 import uuid
 from datetime import UTC, date, datetime, time
-from decimal import Decimal
+from decimal import Context, Decimal
 from enum import Enum
 from typing import Any
 
@@ -53,6 +55,60 @@ def _canonical(value: Decimal) -> str:
     if "." in text:
         text = text.rstrip("0").rstrip(".")
     return "0" if text in ("", "-0") else text
+
+
+# A decimal sorts as text on SQLite and Neo4j. Every sort key has the same width, so the
+# text order is the number order. Negative numbers are complemented, so the bigger
+# magnitude sorts first.
+SORT_DIGITS = 34
+SORT_EXPONENT = 999
+_SORT_WIDTH = 1 + 4 + SORT_DIGITS
+_COMPLEMENT = str.maketrans("0123456789", "9876543210")
+
+
+def sort_key(value: Any) -> str:
+    """A text form of a decimal whose text order is the order of the numbers. Exact.
+
+    One sign character, a 4-digit exponent and 34 digits: 39 characters for every value.
+    Refuses a value with more than 34 significant digits, or an exponent beyond +-999.
+    """
+    if not isinstance(value, Decimal):
+        value = Decimal(str(value))
+    if not value.is_finite():
+        raise Invalid("a decimal must be a finite number")
+    sign, digits, exponent = value.as_tuple()
+    if not any(digits):
+        return "1" + "0" * (_SORT_WIDTH - 1)
+    adjusted = exponent + len(digits) - 1
+    coefficient = list(digits)
+    while coefficient[-1] == 0:
+        coefficient.pop()
+    if len(coefficient) > SORT_DIGITS or abs(adjusted) > SORT_EXPONENT:
+        raise Invalid(
+            f"a decimal sorts on SQLite and Neo4j only with at most {SORT_DIGITS} significant digits "
+            f"and an exponent from -{SORT_EXPONENT} to {SORT_EXPONENT}"
+        )
+    body = "".join(map(str, coefficient)).ljust(SORT_DIGITS, "0")
+    if sign:
+        return "0" + f"{9999 - (adjusted + 1000):04d}" + body.translate(_COMPLEMENT)
+    return "2" + f"{adjusted + 1000:04d}" + body
+
+
+# Decimal sums are exact: this many digits is more than two 34-digit values with far-apart exponents need.
+_EXACT = Context(prec=2200)
+
+
+def exact_move(current: Any, by: Any, up: bool) -> Any:
+    """The value after a change, computed exactly. A decimal is never turned into a float."""
+    if not isinstance(current, Decimal) and not isinstance(by, Decimal):
+        return current + by if up else current - by
+    amount = Decimal(str(by)) if isinstance(current, Decimal) else by
+    return _EXACT.add(current, amount) if up else _EXACT.subtract(current, amount)
+
+
+def sort_text(text: str | None) -> str | None:
+    """The SQLite function `vector2_sort`: the sort key of a stored decimal text."""
+    return None if text is None else sort_key(Decimal(text))
 
 
 def _decimal128(value: Decimal) -> Any:
@@ -107,6 +163,10 @@ def to_sql(sql_type: str, value: Any, style: str) -> Any:
             return Decimal(text)
         if style == "mongo":
             return _decimal128(value)
+        if style in ("sqlite", "neo4j"):
+            sort_key(
+                value
+            )  # refuses what cannot sort there, before anything is written
         return _canonical(value)
     return value
 

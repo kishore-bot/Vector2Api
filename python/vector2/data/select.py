@@ -13,6 +13,7 @@ row by its key (see `vector2.data.row`).
 import dataclasses
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -117,9 +118,11 @@ class Change:
     bound: int | float | None
 
 
-def _amount(by: object) -> int | float:
-    if isinstance(by, bool) or not isinstance(by, int | float) or not by > 0:
+def _amount(by: object) -> int | float | Decimal:
+    if isinstance(by, bool) or not isinstance(by, int | float | Decimal) or not by > 0:
         raise ValueError(f"change by a number above 0, not {by!r}")
+    if isinstance(by, Decimal) and not by.is_finite():
+        raise ValueError(f"change by a finite number, not {by!r}")
     return by
 
 
