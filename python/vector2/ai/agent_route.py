@@ -396,12 +396,13 @@ async def continue_run(route: AgentRoute, run_id: str, who: Caller, ai: AI, stor
         if not row.lease_expired:
             raise Conflict("This run is busy. Try again shortly.")
         if row.in_flight is not None:
-            # A tool call had started and its outcome was never saved. Never run it again.
+            # A tool call had started and its result was never saved. Never run it again.
             flight = json.loads(row.in_flight)
-            await store.audit(who.tenant, who.user_id, agent=route.name, tool=flight["tool"], outcome="unknown",
-                              run=run_id, step=flight["step"])
+            if not await store.outcome_written(who.tenant, run_id, flight["step"]):
+                await store.audit(who.tenant, who.user_id, agent=route.name, tool=flight["tool"], outcome="unknown",
+                                  run=run_id, step=flight["step"])
             await store.finish(who.tenant, who.user_id, run_id, row.version, state="unknown", answer=None)
-            return _answer("unknown", "The outcome of the last tool call is unknown, so the run has stopped.", run_id)
+            return _answer("unknown", "The last tool call has no saved result, so the run has stopped.", run_id)
     pending = json.loads(row.pending or "{}")
     approved = None
     if row.state == "waiting":

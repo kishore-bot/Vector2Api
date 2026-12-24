@@ -134,6 +134,11 @@ class AgentStore:
             alone=True, internal=True,
         )
 
+    async def outcome_written(self, tenant: str, run: str, step: int) -> bool:
+        """True when this call's executed or failed row exists, so its outcome is known."""
+        rows = await self.audit_rows(tenant, run=run, limit=500)
+        return any(row.step == step and row.outcome in ("executed", "failed") for row in rows)
+
     async def audit_rows(self, tenant: str, *, run: str | None = None, limit: int = 100) -> list[AuditRow]:
         if type(limit) is not int or not 1 <= limit <= 500:
             raise Invalid("Read from 1 to 500 audit rows at a time.")

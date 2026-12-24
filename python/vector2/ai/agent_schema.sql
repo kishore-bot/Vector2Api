@@ -1,6 +1,7 @@
 -- Agent runs, approvals and the AI tool audit log. Apply as the deployment database owner.
--- The application role needs SELECT and INSERT on these tables, plus UPDATE and DELETE on
--- vector2_agent.runs and vector2_agent.approvals. It gets no UPDATE or DELETE on vector2_agent.audit.
+-- The application role needs SELECT, INSERT, UPDATE and DELETE on vector2_agent.runs and
+-- vector2_agent.approvals, and SELECT and INSERT on vector2_agent.audit. It gets no UPDATE or DELETE on
+-- vector2_agent.audit: purge_audit (SECURITY DEFINER) is the only way to delete rows from it.
 -- Every table is row-level-secured and forced, and the app sets the scope per transaction:
 --   vector2_agent.tenant  the caller's tenant
 --   vector2_agent.owner   the user who started the run (runs only)
@@ -118,8 +119,9 @@ END;
 $$;
 
 -- Bounded retention: deletes this tenant's audit rows older than `p_before`, at most `p_limit`.
+-- SECURITY DEFINER, so the application role needs no DELETE on the audit table: this is the only way to delete.
 CREATE FUNCTION vector2_agent.purge_audit(p_tenant text, p_before timestamptz, p_limit integer)
-RETURNS integer LANGUAGE plpgsql AS $$
+RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, vector2_agent AS $$
 DECLARE
     removed integer;
 BEGIN
