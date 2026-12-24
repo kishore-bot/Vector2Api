@@ -36,7 +36,6 @@ from vector2.core.errors import (
     Unavailable,
 )
 from vector2.core.graph import Graph
-from vector2.core.unit import Caller
 from vector2.data.batch import caller_request
 from vector2.web.client import Response
 
