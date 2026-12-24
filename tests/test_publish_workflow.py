@@ -168,3 +168,21 @@ def test_docs_name_the_workflows_and_the_environments():
     assert all(f"`{name}`" in DOC for name in UPLOADS)
     assert "pip install vector2api" in INSTALL
     assert "not on PyPI" not in INSTALL
+
+
+def test_every_place_that_names_the_version_has_the_current_one():
+    import tomllib
+
+    version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    assert tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"] == version
+    places = {
+        ".github/workflows/publish.yml": r"dist/vector2(?:_server|api)-([0-9.]+)\*",
+        "python/vector2/ai/connect.py": r'"name": "Vector2API", "version": "([^"]+)"',
+        "python/vector2/ai/mcp.py": r'"name": "Vector2API", "version": "([^"]+)"',
+        "python/vector2/ai/mcp_client.py": r'"name": "Vector2API", "version": "([^"]+)"',
+        "python/vector2/cli/mcp_protocol.py": r'server_version = "([^"]+)"',
+    }
+    for name, pattern in places.items():
+        found = re.findall(pattern, (ROOT / name).read_text(encoding="utf-8"))
+        assert found and set(found) == {version}, name
+    assert f"\n## {version} " in (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")

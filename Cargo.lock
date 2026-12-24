@@ -2447,7 +2447,7 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
 name = "v2-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "bytes",
  "http",
@@ -2459,7 +2459,7 @@ dependencies = [
 
 [[package]]
 name = "v2-dashboard"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "ratatui",
  "serde",
@@ -2468,7 +2468,7 @@ dependencies = [
 
 [[package]]
 name = "v2-db"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "bytes",
  "futures-util",
@@ -2486,7 +2486,7 @@ dependencies = [
 
 [[package]]
 name = "v2-native"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "cc",
  "libloading 0.9.1",
@@ -2495,7 +2495,7 @@ dependencies = [
 
 [[package]]
 name = "v2-python"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -2517,7 +2517,7 @@ dependencies = [
 
 [[package]]
 name = "v2-server"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -2537,7 +2537,7 @@ dependencies = [
 
 [[package]]
 name = "v2-transport"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -2569,7 +2569,7 @@ dependencies = [
 
 [[package]]
 name = "vector2-sdk"
-version = "0.2.0"
+version = "0.2.1"
 
 [[package]]
 name = "wasi"
