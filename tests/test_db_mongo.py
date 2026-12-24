@@ -569,6 +569,11 @@ def test_search_without_case_is_a_case_insensitive_regex():
     node = condition(PortDoc.number.icontains("a.b*"))
     assert node == {"number": {"$regex": r"a\.b\*", "$options": "i"}}
     assert condition(PortDoc.number.istarts_with("A")) == {"number": {"$regex": "^A", "$options": "i"}}
+    # The whole filter passes the check of its operators too.
+    assert node in build_filter(PortDoc.__vector_model__, "acme", (PortDoc.number.icontains("a.b*"),))["$and"]
+    for bad in ({"$regex": "a", "$options": "x"}, {"$options": "i"}, {"$eq": "a", "$options": "i"}):
+        with pytest.raises(DatabaseError, match="options"):
+            validate({"number": bad}, FIELDS)
 
 
 def test_set_many_is_refused_in_one_sentence():

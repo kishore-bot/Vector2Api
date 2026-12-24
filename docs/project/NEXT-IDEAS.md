@@ -1,6 +1,6 @@
 # Next ideas: what developers need, and what research says
 
-Written on 24 December 2026. Nothing in part 4 is built, and no work on it has started. Votes, points and views were read on that day from the GitHub, Stack Overflow and Hacker News APIs. They count people who care, not people who agree with our answer.
+Written on 24 December 2026. Step 1 is built since then ([P87](records/P87.md)); nothing else in part 4 is. Votes, points and views were read on that day from the GitHub, Stack Overflow and Hacker News APIs. They count people who care, not people who agree with our answer.
 
 "Source" means that the page or paper says it. "Our view" is our own judgement.
 
@@ -8,7 +8,7 @@ Written on 24 December 2026. Nothing in part 4 is built, and no work on it has s
 
 | # | Step | Why | Size |
 | --- | --- | --- | --- |
-| 1 | Load a row with its children in one query | Our ORM sends about six queries where the Go and FastAPI todo servers send one (part 5) | M |
+| 1 | **Built.** Load a row with its children in one query | Our ORM sent about six queries where the Go and FastAPI todo servers send one (part 5) | M |
 | 2 | Show the SQL of a request, and a query limit in tests | The SQL log question for Spring has 748,000 views; hidden relation queries are the top async SQLAlchemy question | S |
 | 3 | A rate limit for each caller on a route | FastAPI has none, so people add `slowapi` (2,073 stars). We have one rate for each tenant (`tenant_rate`), for the whole app only | M |
 | 4 | A guide "From FastAPI", with one real project | "How to structure a FastAPI project": 90 votes, 118,000 views. The official template has 46,537 stars | S |
@@ -73,23 +73,23 @@ The abstract of each paper was read, not the full text. All numbers are the auth
 
 ## 4. Sketches
 
-These are proposals. None of this code works today.
+Step 1 works. The others are proposals: that code does not work today.
 
-**Step 1: a row and its children in one query**
+**Step 1: a row and its children in one query (built)**
 
 ```python
 @dataclass
 class TaskFull:
     id: int
     title: str
-    labels: list[Label] = through(TaskLabel, by=Label.name)
-    items: list[Item] = children(Item.task_id, by=Item.id)
-    comments: int = count(Comment.task_id)
+    labels: Annotated[list[Label], Through(TaskLabel.task_id, TaskLabel.label_id, by=Label.name)]
+    items: Annotated[list[Item], Children(Item.task_id, by=Item.id)]
+    comments: Annotated[int, Count(Comment.task_id)]
 
-full = await self.db.load(TaskFull, id)      # one SELECT with jsonb_agg on PostgreSQL
+full = await self.db.load(TaskFull, id)      # one SELECT on PostgreSQL
 ```
 
-The class of the answer says what to load, so nobody writes SQL or loops. MySQL, SQLite and MongoDB can do the same in one statement; Neo4j already follows relations. Proof: one statement in the SQL log, the same answer as now on all five databases, and a new run of Test 4.
+The class of the answer says what to load, so nobody writes SQL or loops. PostgreSQL sends binary records and Rust reads them, so there is no JSON work in the database. The other databases use one query for each part; one statement there is still open. See [the guide](../dev/data.md).
 
 **Step 2: see and limit queries**
 
@@ -139,7 +139,7 @@ The todo servers of Test 4 (Vector2API, Go, FastAPI) do the same work. The compa
 
 1. The first answer on every new HTTPS connection waited about 42 ms (Go: 0.07 ms). The server did not set `TCP_NODELAY`. It is fixed for 0.3.1. HTTP/3 never had it.
 2. With HTTP/1.1 or HTTP/2 switched on, the server refused to run more than one worker. So Python code had one CPU core for those clients. Fixed for 0.3.1.
-3. One task with its labels, items, blockers and comment count takes about six queries with our ORM. Go and FastAPI do it in one, written by hand. Not fixed: step 1.
+3. One task with its labels, items, blockers and comment count takes about six queries with our ORM. Go and FastAPI do it in one, written by hand. Fixed: step 1.
 4. A TLS handshake takes about 2 ms longer than in Go or Uvicorn. The reason is not known yet.
 
 Our view: tests ask "is the answer right". Nobody asked "how long does it take next to the others".
