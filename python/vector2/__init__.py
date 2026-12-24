@@ -93,9 +93,12 @@ _LAZY = {
     "shield": "vector2.runtime.scope",
     "FileRef": "vector2.storage",
     "Storage": "vector2.storage",
+    "Answer": "vector2.ai.knowledge",
+    "cag": "vector2.ai.knowledge",
 }
 
 __all__ = [
+    "Answer",
     "App",
     "BoundaryError",
     "Call",
@@ -148,6 +151,7 @@ __all__ = [
     "agent_flow",
     "before",
     "cached",
+    "cag",
     "channel",
     "command",
     "contract",

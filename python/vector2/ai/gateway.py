@@ -1,12 +1,14 @@
 """Caller-scoped model calls with durable metering and typed results."""
 
 import asyncio
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from hashlib import sha256
 import json
 import math
 import re
+import time
 from typing import Literal, Protocol
 from uuid import uuid4
 
@@ -20,8 +22,14 @@ from vector2.runtime.scope import seconds, shield
 
 
 _IDENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,119}")
+_TOOL = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _MAX_BYTES = 262144
 _MAX_TEXTS = 128
+_MAX_TOOLS = 32
+_MAX_SCHEMA = 16384
+_BREAKER_FAILURES = 5
+_BREAKER_RETRY = 30.0
+_MAX_BREAKERS = 256
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,6 +38,8 @@ class Message:
 
     role: Literal["system", "user", "assistant"]
     text: str
+    # Ask the provider to cache this message and everything before it, where its API supports it.
+    cache: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,6 +48,60 @@ class Reply[T]:
 
     value: T
     usage: Usage | None
+
+
+@dataclass(frozen=True, slots=True)
+class Delta:
+    """One piece of streamed model text."""
+
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class StreamEnd:
+    """The last event of a stream, with the usage the provider reported, if any."""
+
+    usage: Usage | None
+
+
+@dataclass(frozen=True, slots=True)
+class ToolDef:
+    """A tool the model may propose a call to. `schema` is a JSON Schema object for its arguments."""
+
+    name: str
+    description: str
+    schema: dict
+
+    def __post_init__(self) -> None:
+        if type(self.name) is not str or not _TOOL.fullmatch(self.name):
+            raise ValueError("Name tools with 1 to 64 letters, digits, underscores or hyphens.")
+        if type(self.description) is not str or len(self.description.encode("utf-8")) > 1024:
+            raise ValueError("Describe each tool in up to 1024 bytes.")
+        if type(self.schema) is not dict or self.schema.get("type") != "object":
+            raise ValueError("Give each tool a JSON Schema object for its arguments.")
+        try:
+            size = len(json.dumps(self.schema, allow_nan=False).encode("utf-8"))
+        except (TypeError, ValueError, RecursionError):
+            raise ValueError("Give each tool a JSON-serializable schema.") from None
+        if size > _MAX_SCHEMA:
+            raise ValueError("Keep each tool schema within 16 KiB.")
+
+
+@dataclass(frozen=True, slots=True)
+class ToolCall:
+    """A proposed call. The model names a tool and gives JSON text for its arguments. Nothing runs here."""
+
+    id: str
+    name: str
+    arguments: str
+
+
+@dataclass(frozen=True, slots=True)
+class Turn:
+    """One model turn: its text, and any tool calls it proposed."""
+
+    text: str
+    calls: tuple[ToolCall, ...]
 
 
 class Rejected(Exception):
@@ -57,6 +121,12 @@ class Provider(Protocol):
 
     async def embed(self, model: str, texts: tuple[str, ...], key: str) -> Reply[list[list[float]]]: ...
 
+    def stream(self, model: str, messages: tuple[Message, ...], limit: int,
+               key: str) -> AsyncIterator[Delta | StreamEnd]: ...
+
+    async def propose(self, model: str, messages: tuple[Message, ...], tools: tuple[ToolDef, ...],
+                      limit: int, key: str) -> Reply[Turn]: ...
+
 
 @dataclass(frozen=True, slots=True)
 class Llm:
@@ -68,20 +138,32 @@ class Llm:
     max_output: int = 512
     input_price: int = 0
     output_price: int = 0
+    # Optional rates for cache hits and cache writes. None bills them at input_price, as before.
+    cached_input_price: int | None = None
+    cache_write_price: int | None = None
 
     def __post_init__(self):
         if not (_IDENT.fullmatch(self.name) and _IDENT.fullmatch(self.provider.name)):
             raise ValueError("Choose short, declared provider and model identifiers.")
+        optional = (self.cached_input_price, self.cache_write_price)
         for value, maximum in ((self.max_input, _MAX_BYTES), (self.max_output, 16384),
-                               (self.input_price, 1000000), (self.output_price, 1000000)):
+                               (self.input_price, 1000000), (self.output_price, 1000000),
+                               *((price, 1000000) for price in optional if price is not None)):
             if type(value) is not int or not 0 <= value <= maximum:
                 raise ValueError("Choose bounded token limits and nonnegative integer prices.")
         if self.max_input == 0 or self.max_output == 0:
             raise ValueError("Choose positive model token limits.")
 
     def price(self, usage: Usage) -> Usage:
-        """Estimate cost at the configured rates, without cache discounts."""
-        return replace(usage, cost=self.input_price * usage.input + self.output_price * usage.output)
+        """Estimate cost. Input counts include cache hits and writes, which take their own rates when set."""
+        cached = self.input_price if self.cached_input_price is None else self.cached_input_price
+        written = self.input_price if self.cache_write_price is None else self.cache_write_price
+        fresh = usage.input - usage.cached - usage.written
+        if fresh < 0:
+            raise Invalid("The reported cache counts exceed the input tokens.")
+        cost = (self.input_price * fresh + cached * usage.cached + written * usage.written
+                + self.output_price * usage.output)
+        return replace(usage, cost=cost)
 
 
 def caller():
@@ -106,6 +188,25 @@ def _estimate(texts: Sequence[str]) -> int:
     return 32 + sum(_bytes(text) + 16 for text in texts)
 
 
+def _messages(messages) -> tuple[Message, ...]:
+    if not isinstance(messages, Sequence) or not 1 <= len(messages) <= _MAX_TEXTS:
+        raise Invalid("Supply from 1 to 128 model messages.")
+    messages = tuple(messages)
+    if any(type(message) is not Message or message.role not in ("system", "user", "assistant")
+           for message in messages):
+        raise Invalid("Use declared model message roles and text.")
+    return messages
+
+
+def _tools(tools) -> tuple[ToolDef, ...]:
+    if not isinstance(tools, Sequence) or len(tools) > _MAX_TOOLS:
+        raise Invalid("Offer from 0 to 32 tools.")
+    tools = tuple(tools)
+    if any(type(tool) is not ToolDef for tool in tools) or len({tool.name for tool in tools}) != len(tools):
+        raise Invalid("Offer distinct ToolDef values.")
+    return tools
+
+
 def _structured(hint, value: str):
     try:
         result, findings = _native.check(shape_of(hint, "model result"), value)
@@ -116,38 +217,109 @@ def _structured(hint, value: str):
     return result
 
 
+async def _next(source, deadline: float):
+    """The next stream event, or None at the end. The model deadline covers every wait."""
+    try:
+        async with asyncio.timeout_at(deadline):
+            return await anext(source)
+    except StopAsyncIteration:
+        return None
+    except TimeoutError:
+        raise DeadlineExceeded("The model deadline expired. Check the usage ledger before retrying.") from None
+
+
+async def _close(source) -> None:
+    """Close a provider stream, which also closes its HTTP connection."""
+    with suppress(Exception):
+        await source.aclose()
+
+
+class _Breaker:
+    """Per-worker circuit breaker for one provider and model. It opens after five failures in a row."""
+
+    def __init__(self, clock=time.monotonic):
+        self._clock, self._failures, self._opened, self._trial = clock, 0, None, False
+
+    def allow(self) -> bool:
+        if self._opened is None:
+            return True
+        if self._trial or self._clock() - self._opened < _BREAKER_RETRY:
+            return False
+        self._trial = True  # One trial call after the retry period.
+        return True
+
+    def success(self) -> None:
+        self._failures, self._opened, self._trial = 0, None, False
+
+    def failure(self) -> None:
+        if self._trial:
+            self._trial, self._opened = False, self._clock()
+            return
+        if self._opened is not None:
+            return
+        self._failures += 1
+        if self._failures >= _BREAKER_FAILURES:
+            self._opened = self._clock()
+
+    def refused(self, error: Rejected) -> None:
+        """Overload and rate-limit answers count as failures. A bad request or key does not."""
+        self.failure() if error.retryable else self.release()
+
+    def release(self) -> None:
+        """A trial ended without a verdict, such as a refused quota or a cancelled call."""
+        self._trial = False
+
+
 class AI:
     """An opt-in model gateway backed by PostgreSQL quotas and a usage ledger."""
 
     def __init__(self, ledger: Ledger, *, tenant: Quota, user: Quota,
-                 timeout: str | float = "20s", retries: int = 1):
+                 timeout: str | float = "20s", retries: int = 1,
+                 model: Llm | None = None, embedding: Llm | None = None):
         duration = seconds(timeout)
         if not 0 < duration <= 60 or type(retries) is not int or not 0 <= retries <= 3:
             raise ValueError("Set a model deadline up to 60 seconds and up to three retries.")
         self._ledger, self._tenant, self._user = ledger, tenant, user
         self._timeout, self._retries = duration, retries
+        self._breakers: dict[tuple[object, str], _Breaker] = {}
+        # The configured defaults, used by operations such as @rag and @cag.
+        self.model, self.embedding = model, embedding
 
     async def chat[T](self, model: Llm, messages: Sequence[Message], *, key: str,
                       output: type[T] | None = None, fallback: Llm | None = None) -> T | str:
         """Run one metered chat call, optionally decoding a P06 response type."""
-        if not isinstance(messages, Sequence) or not 1 <= len(messages) <= _MAX_TEXTS:
-            raise Invalid("Supply from 1 to 128 model messages.")
-        messages = tuple(messages)
-        if any(type(message) is not Message or message.role not in ("system", "user", "assistant")
-               for message in messages):
-            raise Invalid("Use declared model message roles and text.")
+        reply = await self.complete(model, messages, key=key, fallback=fallback)
+        return reply.value if output is None else _structured(output, reply.value)
+
+    async def complete(self, model: Llm, messages: Sequence[Message], *, key: str,
+                       fallback: Llm | None = None) -> Reply[str]:
+        """Run one metered chat call and return its text with the usage the provider reported."""
+        messages = _messages(messages)
         estimate = _estimate(tuple(message.text for message in messages))
-        text = await self._call("chat", model, messages, estimate, key, fallback)
-        if type(text) is not str or _bytes(text) > _MAX_BYTES:
+        reply = await self._call("chat", model, messages, estimate, key, fallback)
+        if type(reply.value) is not str or _bytes(reply.value) > _MAX_BYTES:
             raise Invalid("The model returned unsupported or oversized chat content.")
-        return text if output is None else _structured(output, text)
+        return reply
+
+    async def propose(self, model: Llm, messages: Sequence[Message], tools: Sequence[ToolDef], *,
+                      key: str, fallback: Llm | None = None) -> Reply[Turn]:
+        """Ask for text or tool-call proposals. Tools are only proposed here; the caller decides what runs."""
+        messages, tools = _messages(messages), _tools(tools)
+        schemas = tuple(json.dumps(tool.schema, sort_keys=True) for tool in tools)
+        estimate = _estimate(tuple(m.text for m in messages) + schemas)
+        reply = await self._call("tools", model, (messages, tools), estimate, key, fallback)
+        turn = reply.value
+        if type(turn) is not Turn or _bytes(turn.text) > _MAX_BYTES or any(
+                type(call) is not ToolCall or len(call.arguments.encode("utf-8")) > 65536 for call in turn.calls):
+            raise Invalid("The model returned an invalid tool proposal.")
+        return reply
 
     async def embed(self, model: Llm, texts: Sequence[str], *, key: str) -> list[list[float]]:
         """Run one metered embedding batch with finite bounded vectors."""
         if not isinstance(texts, Sequence) or isinstance(texts, str) or not 1 <= len(texts) <= _MAX_TEXTS:
             raise Invalid("Supply from 1 to 128 model inputs.")
         texts = tuple(texts)
-        result = await self._call("embed", model, texts, _estimate(texts), key, None)
+        result = (await self._call("embed", model, texts, _estimate(texts), key, None)).value
         if (type(result) is not list or len(result) != len(texts) or any(
             type(vector) is not list or not 1 <= len(vector) <= 4096 or any(
                 type(n) not in (int, float) or not -1e18 <= n <= 1e18 or not math.isfinite(n) for n in vector
@@ -158,13 +330,111 @@ class AI:
             raise Invalid("The model provider returned inconsistent embedding dimensions.")
         return result
 
-    async def _call(self, kind, model, inputs, estimated_input, key, fallback):
+    async def stream(self, model: Llm, messages: Sequence[Message], *, key: str,
+                     fallback: Llm | None = None) -> AsyncIterator[str]:
+        """Yield model text as it arrives, under the same quota, deadline, output limit and settlement as chat.
+
+        A fallback is used only when the first event fails. After text has been yielded there is no
+        retry and no fallback. Structured output is not streamed; use `chat` for a checked result.
+        Closing the iterator closes the provider connection and settles the call as uncertain.
+        """
+        messages = _messages(messages)
+        estimate = _estimate(tuple(message.text for message in messages))
+        who, request_id = self._begin(key, model, fallback, estimate)
+        deadline = asyncio.get_running_loop().time() + self._timeout
+        for index, candidate in enumerate((model, fallback)):
+            if candidate is None:
+                break
+            reservation_key, budget, reservation = await self._reserve(
+                "chat", candidate, index, key, who, request_id)
+            breaker = self._breaker(candidate)
+            if not breaker.allow():
+                await shield(self._ledger.settle(reservation, status="failed"))
+                continue
+            source = candidate.provider.stream(candidate.name, messages, candidate.max_output, reservation_key)
+            try:
+                part = await _next(source, deadline)
+            except Rejected as error:
+                await _close(source)
+                breaker.refused(error)
+                await shield(self._ledger.settle(reservation, status="failed"))
+                continue
+            except BaseException as error:  # noqa: BLE001 - every stop, including cancel, is settled
+                await _close(source)
+                raise await self._lost(breaker, reservation, error)
+            usage, sent = None, 0
+            try:
+                while part is not None:
+                    if type(part) is Delta:
+                        sent += _bytes(part.text)
+                        if sent > _MAX_BYTES:
+                            raise Invalid("The model returned oversized content.")
+                        yield part.text
+                    elif type(part) is StreamEnd:
+                        usage = part.usage
+                    else:
+                        raise Unavailable("The model provider returned an invalid stream event.")
+                    part = await _next(source, deadline)
+            except BaseException as error:  # noqa: BLE001 - every stop, including cancel, is settled
+                await _close(source)
+                raise await self._lost(breaker, reservation, error)
+            breaker.success()
+            try:
+                actual = candidate.price(usage) if usage is not None else None
+            except VectorError:
+                await shield(self._ledger.settle(reservation, status="uncertain"))
+                raise Unavailable("The reported usage exceeded the accounting range.") from None
+            await shield(self._ledger.settle(reservation, actual))
+            if actual is not None and (actual.input > budget.input or actual.output > budget.output):
+                raise Invalid("The model provider exceeded a configured token limit.")
+            return
+        raise Unavailable("The configured model provider refused the call. Check its settings and retry later.")
+
+    def _breaker(self, candidate: Llm) -> _Breaker:
+        key = (candidate.provider, candidate.name)
+        found = self._breakers.get(key)
+        if found is None:
+            if len(self._breakers) >= _MAX_BREAKERS:
+                del self._breakers[next(iter(self._breakers))]
+            found = self._breakers[key] = _Breaker()
+        return found
+
+    def _begin(self, key, model, fallback, estimated_input):
         who = caller()
         if type(key) is not str or not _IDENT.fullmatch(key):
             raise Invalid("Supply a short stable idempotency key for the model call.")
         if any(estimated_input > candidate.max_input for candidate in (model, fallback) if candidate is not None):
             raise Invalid("Reduce the model input to its token budget.")
-        request_id = str(uuid4())
+        return who, str(uuid4())
+
+    async def _reserve(self, kind, candidate, index, key, who, request_id):
+        reservation_key = sha256(f"vector:model:{kind}:{index}:{key}".encode()).hexdigest()
+        budget = candidate.price(Usage(input=candidate.max_input,
+                                       output=0 if kind == "embed" else candidate.max_output))
+        use(tokens=budget.input + budget.output, in_turn=True)
+        reservation = await self._ledger.reserve(
+            who.tenant, who.user_id, reservation_key, candidate.provider.name, candidate.name, budget,
+            tenant_quota=self._tenant, user_quota=self._user, request_id=request_id,
+            lease=math.ceil(self._timeout) + 5,
+        )
+        return reservation_key, budget, reservation
+
+    async def _lost(self, breaker: _Breaker, reservation, error: BaseException) -> BaseException:
+        """Settle a call that stopped early. Its usage is unknown, so the estimate stays charged."""
+        if isinstance(error, (asyncio.CancelledError, GeneratorExit)):
+            breaker.release()
+            await shield(self._ledger.settle(reservation, status="uncertain"))
+            return error
+        breaker.failure()
+        await shield(self._ledger.settle(reservation, status="uncertain"))
+        if isinstance(error, (TimeoutError, DeadlineExceeded)):
+            return DeadlineExceeded("The model timed out. Check the usage ledger before retrying.")
+        if isinstance(error, VectorError):
+            return error
+        return Unavailable("The model call could not be confirmed. Check its usage before retrying.")
+
+    async def _call(self, kind, model, inputs, estimated_input, key, fallback):
+        who, request_id = self._begin(key, model, fallback, estimated_input)
         # Keep the parent operation key stable even when it falls back.
         try:
             async with asyncio.timeout(self._timeout) as lifetime:
@@ -176,41 +446,45 @@ class AI:
         for index, candidate in enumerate((model, fallback)):
             if candidate is None:
                 break
-            reservation_key = sha256(f"vector:model:{index}:{key}".encode()).hexdigest()
-            budget = candidate.price(Usage(input=candidate.max_input,
-                                           output=candidate.max_output if kind == "chat" else 0))
-            use(tokens=budget.input + budget.output, in_turn=True)
-            reservation = await self._ledger.reserve(
-                who.tenant, who.user_id, reservation_key, candidate.provider.name, candidate.name, budget,
-                tenant_quota=self._tenant, user_quota=self._user, request_id=request_id,
-                lease=math.ceil(self._timeout) + 5,
-            )
+            reservation_key, budget, reservation = await self._reserve(
+                kind, candidate, index, key, who, request_id)
+            breaker = self._breaker(candidate)
+            if not breaker.allow():
+                await shield(self._ledger.settle(reservation, status="failed"))
+                continue
             try:
                 result = await self._attempt(kind, candidate, inputs, reservation_key)
-            except Rejected:
+            except Rejected as error:
+                breaker.refused(error)
                 await shield(self._ledger.settle(reservation, status="failed"))
                 continue
             except asyncio.CancelledError:
+                breaker.release()
                 await shield(self._ledger.settle(reservation, status="uncertain" if lifetime.expired() else "cancelled"))
                 raise
             except (TimeoutError, DeadlineExceeded):
+                breaker.failure()
                 await shield(self._ledger.settle(reservation, status="uncertain"))
                 raise DeadlineExceeded("The model timed out. Check the usage ledger before retrying.") from None
-            except Exception:
+            except Exception:  # noqa: BLE001 - any provider failure becomes one safe error
+                breaker.failure()
                 await shield(self._ledger.settle(reservation, status="uncertain"))
                 raise Unavailable("The model call could not be confirmed. Check its usage before retrying.") from None
             if type(result) is not Reply or (result.usage is not None and type(result.usage) is not Usage):
+                breaker.failure()
                 await shield(self._ledger.settle(reservation, status="uncertain"))
                 raise Unavailable("The model provider returned an invalid response.")
             try:
                 actual = candidate.price(result.usage) if result.usage is not None else None
             except VectorError:
+                breaker.failure()
                 await shield(self._ledger.settle(reservation, status="uncertain"))
                 raise Unavailable("The reported usage exceeded the accounting range.") from None
+            breaker.success()
             await shield(self._ledger.settle(reservation, actual))
             if actual is not None and (actual.input > budget.input or actual.output > budget.output):
                 raise Invalid("The model provider exceeded a configured token limit.")
-            return result.value
+            return Reply(result.value, actual)
         raise Unavailable("The configured model provider refused the call. Check its settings and retry later.")
 
     async def _attempt(self, kind, model, inputs, key):
@@ -218,6 +492,9 @@ class AI:
             try:
                 if kind == "chat":
                     return await model.provider.chat(model.name, inputs, model.max_output, key)
+                if kind == "tools":
+                    messages, tools = inputs
+                    return await model.provider.propose(model.name, messages, tools, model.max_output, key)
                 return await model.provider.embed(model.name, inputs, key)
             except Rejected as error:
                 if not error.retryable or attempt == self._retries:

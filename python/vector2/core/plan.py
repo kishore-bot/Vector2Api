@@ -20,6 +20,7 @@ from vector2.data.page import PagePlan, filter_shape, pages_of, plan_page
 from vector2.data.row import WRITES, RowPlan, plan_row
 from vector2.data.select import Select
 from vector2.runtime.stream import streaming
+from vector2.core.idempotency import route
 from vector2.data.tx import transactional
 from vector2.core.types import Shape, accepts, hints, shape_of, type_name
 from vector2.core.unit import (
@@ -79,6 +80,10 @@ class Operation:
     rules: tuple = ()
     mcp: bool = True
     middleware: tuple[str, ...] = ()
+    # False: a POST that runs without a transaction, so it holds no connection during a model call.
+    transactional: bool = True
+    # A POST that changes no application data, so MCP may call it as a read.
+    mcp_read: bool = False
     # A `@raw` route. Its call takes the request parts first, then the caller when it is not public.
     raw: bool = False
     # Rust passes the request parts as the first argument of `call`.
@@ -93,6 +98,16 @@ class Operation:
     def native(self) -> bool:
         """The engine answers it alone: a page, a row by its key, or a fixed answer."""
         return self.page is not None or self.row is not None or self.fixed is not None
+
+
+def untransacted(call):
+    """A POST outside a transaction. The engine passes its arguments and `Idempotency-Key` in an `Again`."""
+
+    async def run(again):
+        with route(again.key):
+            return await call(*again())
+
+    return run
 
 
 def compile_units(graph: Graph) -> list[Operation]:
@@ -325,10 +340,12 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
             sources.append(("caller", 0))
         caller_at = None if mark.public else sources.index(("caller", 0))
         call = batch.handler(call, where, caller_at, mark.public, extra, mark.replica, mark.streams)
-    if fresh:
+    if fresh and mark.transactional:
         keys = graph.keys_db if mark.idempotent else None
         keys_of = None if keys is None else (lambda: graph.values[keys])
         call = transactional(call, where, mark.isolation, keys_of)  # type: ignore[arg-type]
+    elif fresh:
+        call = untransacted(call)
     limit = vars(cls).get(UNIT_LIMIT)
     return Operation(
         name=where,
@@ -347,8 +364,10 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
         sources=sources,
         needs=needs,
         fresh=fresh,
-        keyed=mark.idempotent,
+        keyed=mark.idempotent or (fresh and not mark.transactional),
         isolation=mark.isolation,
+        transactional=mark.transactional,
+        mcp_read=mark.mcp_read,
         rules=mark.rules,
         mcp=mark.mcp,
         # A handler that returns a Reply sets its own status and headers.

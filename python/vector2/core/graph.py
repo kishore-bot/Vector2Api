@@ -53,6 +53,10 @@ class Node:
 CALLER = Node("Caller", "caller", Caller, "request", None)
 
 
+# The `[ai]` classes. Checked by name, so an app without AI never imports them.
+_AI_CLASSES = (("vector2.ai.gateway", "AI"), ("vector2.rag", "Rag"), ("vector2.ai.memory", "Memory"))
+
+
 class Graph:
     def __init__(
         self,
@@ -189,6 +193,9 @@ class Graph:
         if not found and _is_class(wanted, "vector2.mail.send", "Mailer") and wanted is Mailer:
             found = [self._mailer(need)]
             self._add(found[0])
+        if not found and any(_is_class(wanted, module, name) for module, name in _AI_CLASSES):
+            found = [self._ai_part(wanted, need)]
+            self._add(found[0])
         if not found:
             raise StartupError(f"{need}, but nothing provides it. Add it to App(..., provide=[...]).")
         if len(found) > 1:
@@ -262,6 +269,25 @@ class Graph:
                 yield db
 
         return Node("Db", "function", Db, "app", database)
+
+    def _ai_part(self, wanted: type, need: str) -> Node:
+        """The gateway, RAG or memory of `[ai]`. It is read and checked when a unit first asks."""
+        from vector2.ai import settings as ai_settings
+        from vector2.ai.gateway import AI
+
+        found = self._read("ai", ai_settings.AiSettings, need)
+        db = self.find(Db, need, "app")
+        if wanted is AI:
+            # Settings are checked now, so a wrong value stops the app before it serves.
+            models = ai_settings.models(found, self._config.flavor)
+            node = Node("AI", "function", AI, "app", lambda db: ai_settings.gateway(found, db, models))
+            node.needs["db"] = db
+            return node
+        gateway = self.find(AI, need, "app")
+        make = ai_settings.rag if _is_class(wanted, "vector2.rag", "Rag") else ai_settings.memory
+        node = Node(wanted.__name__, "function", wanted, "app", lambda db, ai: make(found, db, ai))
+        node.needs.update(db=db, ai=gateway)
+        return node
 
     def _read(self, section: str, wanted: type, need: str) -> object:
         try:

@@ -77,6 +77,8 @@ class Usage:
     cached: int = 0
     reasoning: int = 0
     cost: int = 0
+    # Cache writes, priced by Llm. The ledger stores only the five columns above.
+    written: int = 0
 
     def __post_init__(self) -> None:
         for value in astuple(self):
@@ -123,7 +125,7 @@ class Ledger:
         rows, _ = await self._db._run(
             "SELECT vector2_ai.reserve($1, $2, $3, $4, $5, $6, $7, "
             "$8::bigint[], $9::bigint[], $10::bigint[], $11::bigint) AS decision",
-            [tenant, user, digest, fence, provider, model, request_id, list(astuple(estimate)),
+            [tenant, user, digest, fence, provider, model, request_id, list(astuple(estimate))[:5],
              list(astuple(tenant_quota)), list(astuple(user_quota)), lease],
             alone=True, internal=True,
         )
@@ -150,6 +152,6 @@ class Ledger:
         await self._db._run(
             "SELECT vector2_ai.settle($1, $2, $3, $4, $5, $6::bigint[])",
             [reservation.tenant, reservation.user, reservation.digest, reservation.fence,
-             status, list(astuple(usage)) if usage is not None else None],
+             status, list(astuple(usage))[:5] if usage is not None else None],
             alone=True, internal=True,
         )

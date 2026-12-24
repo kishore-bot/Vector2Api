@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 # Decorators whose functions share the unit across calls.
-_HANDLERS = {"query", "command", "stream", "contract", "job", "listen"}
+_HANDLERS = {"query", "command", "stream", "contract", "job", "listen", "rag", "cag"}
 
 
 @dataclass(frozen=True, slots=True)

@@ -111,6 +111,88 @@ vector ai schema                    # print the ledger SQL to review
 
 The ledger table is created by a migration you review. The SQL is in `python/vector2/ai/ledger_schema.sql`.
 
+### Streaming text
+
+`AI.stream(model, messages, key=...)` yields text as it arrives. It uses the same quota, deadline, output limit and settlement as `chat`. A fallback is used only if the first event fails. Structured output is never streamed: use `chat` with a type for a checked result.
+
+```python
+@stream(...)
+async def answer(self, question: str):
+    return Flow(lambda: ai.stream(model, [Message("user", question)], key=f"ask-{request_id}"))
+```
+
+Closing the stream closes the provider connection and settles the call as `uncertain`. `vector2.protocols.agui.text_events(chunks)` turns the same text into AG-UI `TEXT_MESSAGE_*` events. The events were checked against the `ag-ui-protocol` 1.0.0 types.
+
+### Tool proposals and a planner for `@agent`
+
+`AI.propose(model, messages, tools)` returns a `Turn`: text and a tuple of `ToolCall` values (`id`, `name`, `arguments` as JSON text). The model never runs anything. `ToolDef` names must be 1 to 64 letters, digits, `_` or `-`.
+
+`model_planner(ai, model, Tools.schemas(), task=...)` turns proposals into `Step`s for an `Agent`. Undeclared names are refused, malformed or oversized arguments are refused, and tool results come back quoted as data. Only the first proposed call runs per turn.
+
+```python
+planner = model_planner(ai, model, tools.schemas(), task="List the two newest orders.")
+declared = Agent(planner, name="orders", tools=["orders.list"])
+result = await declared.run(invoke=lambda name, args: tools.call(name, args, token=token))
+```
+
+Limit: this gateway uses Chat Completions for OpenAI-compatible servers. OpenAI's current docs say some newer models need the Responses API for tool calling, so tool proposals may be refused on those models. Gemini tool schemas go through `parametersJsonSchema`.
+
+### Self-hosted servers, concurrency and breakers
+
+- `[ai] base_url` takes HTTPS. Plain `http://` is allowed only for `localhost` or a loopback IP, and any other host is refused at startup. A key is optional for a local server.
+- `[ai] parallel` (default 4) limits model calls running at once for each user. The limit is held in the PostgreSQL ledger, so it holds across workers.
+- Each worker keeps a circuit breaker per provider and model. It opens after five failures in a row, uses the fallback while open, and allows one trial call after 30 seconds. A refused quota or bad caller input is not a provider failure. The breakers live in memory, at most 256 pairs, so they reset on restart.
+- `[ai] cached_input_price` and `cache_write_price` (optional, integer micro-units) price cache hits and cache writes. Unset, both bill at `input_price`.
+
+Tests: `tests/test_ai_stream.py`, `tests/test_ai_tool_calls.py`, and the gateway tests for breaker, quota and `base_url`. Nothing here has been run against a live provider.
+
+## 📚 Answers from documents: `@rag` and `@cag`
+
+Use them when a route should answer from your own documents. Both are `POST` routes. They take the question in the body, check `allow=` like any route, and return `Answer`. The model instruction is `instruct=`. It never appears in OpenAPI, the docs or `vector explain`. The docstring is the public description.
+
+```python
+@unit
+class Help:
+    @rag("manuals", instruct="Answer briefly, only from the manuals.", top_k=5, allow="help:ask")
+    async def ask(self, question: str) -> Answer:
+        """Answers a question about our products."""
+
+    @cag("company-rules", instruct="Explain the company rules.", allow="help:ask")
+    async def rules(self, question: str) -> Answer:
+        """Explains the company rules."""
+```
+
+The body must be empty (a docstring or `...`). The method must be exactly `(self, question: str) -> Answer` and `async def`; anything else stops the app at startup. Type hints are read with the framework's `hints()`, so string annotations work. The public body is only `question`.
+
+`rag`, `cag` and `Answer` live in `vector2.ai.knowledge`, and that import is the one to use: `from vector2.ai.knowledge import rag, cag, Answer`. The top-level `rag` name is not exported, because it would hide the `vector2.rag` module. `Answer` and `cag` are exported from `vector2`. The decorators are typed: they return the same function type they received.
+
+**RAG or CAG?**
+
+- **RAG** (`@rag`) searches the source for the closest passages (`top_k`, `min_score`) and sends only those. Use it for large sources. Cost grows with the question, not with the size of the source.
+- **CAG** (`@cag`) sends every passage of one small source, in a fixed order, on each call. Use it when the whole source fits the model's context limit. The provider caches the unchanged prefix, so repeat questions cost less. If the source is too large, the call is refused and you should use `@rag`.
+
+**How big a @cag source may be.** `max_input` counts one token per UTF-8 byte, so a byte of text is one unit of the limit. With the default `max_input = 8192`, the passages of a `@cag` source may total about 7,000 bytes, less the instruction, the question and a fixed reserve of 256 bytes. Each passage also counts 64 bytes for its quote. To allow a bigger source, raise `max_input` (up to 262144) and raise `tokens` so it covers `max_input + max_output`; the app refuses to start otherwise. A source over the limit is refused before any passage is read.
+
+**Settings.** `[ai]` in vector.toml holds `provider`, `model`, `max_input`, `max_output`, prices, `embedding_provider`, `embedding_model`, `embedding_dimensions`, `sources`, `timeout`, `retries` and the quotas. Keys are never in the file: `vector secrets set ai.api_key` and, for a separate embeddings key, `ai.embedding_api_key`. `base_url` and `embedding_base_url` point at an OpenAI-compatible server (HTTPS only). Wrong values stop the app when it starts. The settings are read only by apps that use AI.
+
+**Loading documents.** A document is a list of text chunks, up to 128 chunks of 16 KiB and 1 MiB in total. Each document belongs to one configured source and has a version. Load it with `Rag.ingest(document, chunks, source=..., version=..., dated=..., media_type="text/plain")`. A version must be newer than the stored one. Embeddings for the chunks go through the gateway, in batches that fit the embedding limit.
+
+**Costs and limits.**
+
+- Every model and embedding call is metered in the ledger. Quota is reserved before the call and settled after it.
+- Each call reserves `max_input` plus `max_output` tokens, so `tokens` must cover both.
+- Unknown or failed calls are charged conservatively. A retry with the same key is refused, not charged again. Only safe errors are retried.
+- A question longer than the context limit is refused before any call.
+- A `@rag` answer with no passage above `min_score` makes no model call. It returns `found=False` with a fixed text.
+- Citation numbers the model invents are removed from the text, and only real passages are returned as sources. If the model cites nothing, `sources` is empty; it is not filled with every passage.
+- Documents are quoted as JSON data in a user message. Their text is never placed in the system instruction.
+- Answers are not cached. A CAG source is cached in memory per worker, keyed by tenant, source and a digest of every document's name, version, date and size. The cache holds at most 4 MiB in total per worker, and the least recently used entries leave first. A `@cag` call reads only the document names, versions and sizes; it reads the chunk text only on a cache miss, in the same snapshot. Any new version changes the digest, so the next call sees it at once. `Rag` has no delete call, so a removed document is only seen as a changed source when a version is written.
+- Idempotency: `@rag` and `@cag` are `fresh` routes that run outside a transaction, so no database transaction is held during the model call. With an `Idempotency-Key` header, the model call key is a hash of the tenant, the user, the operation, the header and the question; a repeat is refused by the ledger, not charged. Without the header, each call gets a fresh key, so a client retry is charged again. The code is in `core/plan.py` (`untransacted`) and `core/idempotency.py`. The stored-answer path in `data/tx.py` is not used for model calls.
+
+**MCP.** `mcp=True` is the default, so an answer route is an MCP tool with the same `allow=` check. The MCP tool takes `body.question`. The instruction is not sent to MCP clients. Use `mcp=False` to hide a route from MCP.
+
+**Prompt caching on the wire.** Anthropic gets one `cache_control` breakpoint after the documents. OpenAI caches the stable prefix automatically. Gemini uses its implicit cache on the stable prefix. Explicit Gemini caches (`cachedContents`) are not used.
+
 ## 🧠 Agent memory
 
 `vector2.ai.memory.Memory` has three layers:
