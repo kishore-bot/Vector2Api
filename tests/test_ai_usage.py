@@ -1,7 +1,7 @@
 """Usage report, the 0.2.0 to v2 ledger upgrade, and spend warnings, with real PostgreSQL."""
 
 import asyncio
-from dataclasses import replace
+from dataclasses import astuple, replace
 from datetime import UTC, datetime, timedelta
 from importlib.resources import files
 
@@ -182,9 +182,10 @@ async def test_spike_warning_compares_the_last_15_minutes_with_the_day_before(da
         policy = AlertPolicy(budget_share=0, spike_factor=3)
         held = await reserve(ledger, "spike", tenant="blue", cost=100, tenant_quota=Quota(daily_cost=10**9, monthly_cost=10**9))
         await settle(ledger, held, Usage(cost=100))
-        first = await ledger.warnings("blue", daily_limit=10**9, monthly_limit=10**9, policy=policy)
+        first = await ledger.warnings("blue", daily_limit=10**9, monthly_limit=10**9, policy=policy, check_spike=True)
         assert [a.kind for a in first] == ["spike"] and first[0].observed == 100 and first[0].threshold == 30
-        assert await ledger.warnings("blue", daily_limit=10**9, monthly_limit=10**9, policy=policy) == []
+        assert await ledger.warnings("blue", daily_limit=10**9, monthly_limit=10**9, policy=policy,
+                                     check_spike=True) == []
 
 
 async def test_a_failing_warning_hook_never_breaks_the_call(database):
@@ -226,3 +227,103 @@ def test_ai_usage_cli_needs_a_tenant(capsys):
 
     assert main(["ai", "usage", "--app", "missing.py"]) != 0
     assert "--tenant" in capsys.readouterr().err
+
+
+class Priced:
+    name = "fake"
+
+    def __init__(self, usage=Usage(input=10, output=2)):
+        self.usage = usage
+
+    async def chat(self, model, messages, limit, key):
+        return Reply("answer", self.usage)
+
+
+class SpyLedger(Ledger):
+    def __init__(self, db):
+        super().__init__(db)
+        self.checks = []
+
+    async def warnings(self, tenant, **kwargs):
+        self.checks.append(kwargs["check_spike"])
+        return await super().warnings(tenant, **kwargs)
+
+
+async def test_a_slow_hook_never_turns_a_settled_answer_into_a_timeout(database):
+    import time
+
+    def slow(alert):
+        time.sleep(3)
+
+    async with open_db(Config({"database": database}).database) as db:
+        await migrate(db)
+        priced = Llm(Priced(), "priced", max_input=64, max_output=2, input_price=4, output_price=4)
+        ai = AI(Ledger(db), tenant=Quota(daily_cost=300), user=Quota(daily_cost=300), on_alert=slow,
+                alerts=AlertPolicy(budget_share=0.1, spike_factor=0), timeout="1s")
+        started = time.monotonic()
+        reply = await identity(ALICE, lambda: ai.complete(priced, (Message("user", "hi"),), key="slow-1"))
+        elapsed = time.monotonic() - started
+    assert reply.value == "answer" and elapsed < 2.5
+
+
+async def test_warnings_are_skipped_for_a_free_call_and_the_spike_scan_runs_once_a_minute(database):
+    async with open_db(Config({"database": database}).database) as db:
+        await migrate(db)
+        spy = SpyLedger(db)
+        free = Llm(Priced(Usage()), "free", max_input=64, max_output=2, input_price=0, output_price=0)
+        paid = Llm(Priced(), "paid", max_input=64, max_output=2, input_price=4, output_price=4)
+        ai = AI(spy, tenant=Quota(daily_cost=1000), user=Quota(daily_cost=1000),
+                alerts=AlertPolicy(budget_share=0.1, spike_factor=3))
+        await identity(ALICE, lambda: ai.complete(free, (Message("user", "hi"),), key="free-1"))
+        assert spy.checks == []
+        await identity(ALICE, lambda: ai.complete(paid, (Message("user", "hi"),), key="paid-1"))
+        await identity(ALICE, lambda: ai.complete(paid, (Message("user", "hi"),), key="paid-2"))
+        assert spy.checks == [True, False]
+
+
+async def test_a_v1_worker_and_the_new_code_both_work_after_the_upgrade_with_only_documented_grants(database):
+    role = f"ai_worker_{database['name']}"
+    settings = Config({"database": database}).database
+    async with open_db(settings) as owner:
+        await apply(owner, files("vector2.ai").joinpath("ledger_schema.sql").read_text(encoding="utf-8"))
+        # The v1 grants, as ledger_schema.sql describes them, for the application role.
+        await owner._run(f"CREATE ROLE {role}", [])
+        await owner._run(f"GRANT USAGE ON SCHEMA vector2_ai TO {role}", [])
+        await owner._run(f"GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA vector2_ai TO {role}", [])
+        await owner._run(f"GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA vector2_ai TO {role}", [])
+        await apply(owner, schema_sql(upgrade=True))
+        # The header of the upgrade lists the grants; the test runs exactly those lines.
+        grants = [line[3:].replace("<app role>", role)
+                  for line in schema_sql(upgrade=True).splitlines() if line.startswith("-- GRANT ")]
+        assert len(grants) == 4
+        for grant in grants:
+            await owner._run(grant, [])
+        await owner._run(f"ALTER DATABASE {database['name']} SET role TO {role}", [])
+    async with open_db(settings) as worker:
+        async with worker.transaction():
+            # A v1 worker: eleven reserve arguments and five settle entries.
+            decision, _ = await worker._run(
+                "SELECT vector2_ai.reserve($1, $2, $3, $4, $5, $6, $7, $8::bigint[], $9::bigint[], $10::bigint[], "
+                "$11::bigint) AS decision",
+                ["blue", "ann", "v1-digest", "v1-fence", "fake", "m", "req",
+                 [5, 5, 0, 0, 5], list(astuple(Quota())), list(astuple(Quota())), 300],
+            )
+        assert decision[0]["decision"] == "admitted"
+        async with worker.transaction():
+            await worker._run("SELECT set_config('vector2_ai.tenant', 'blue', true)", [])
+            await worker._run("SELECT vector2_ai.settle('blue', 'ann', 'v1-digest', 'v1-fence', 'succeeded', "
+                              "ARRAY[7, 3, 0, 0, 4]::bigint[])", [])
+        # The new code: feature names, warnings, and a refusal.
+        ledger = Ledger(worker)
+        held = await ledger.reserve("blue", "ann", "v2-digest", "fake", "m", Usage(input=1, output=1, cost=1),
+                                    tenant_quota=Quota(), user_quota=Quota(), feature="orders.ask")
+        await ledger.settle(held, Usage(input=2, output=2, written=3, cost=2))
+        await ledger.warnings("blue", daily_limit=10, monthly_limit=100, policy=AlertPolicy(), check_spike=True)
+        with pytest.raises(QuotaExceeded):
+            await ledger.reserve("blue", "ann", "v2-over", "fake", "m", Usage(input=1, output=1),
+                                 tenant_quota=Quota(), user_quota=replace(Quota(), tokens=1), feature="orders.ask")
+        async with worker.transaction():
+            await worker._run("SELECT set_config('vector2_ai.tenant', 'blue', true)", [])
+            worker_rows = await worker._run(
+                "SELECT feature, status FROM vector2_ai.calls ORDER BY admitted_at", [])
+    assert [(r["feature"], r["status"]) for r in worker_rows[0]] == [("", "succeeded"), ("orders.ask", "succeeded")]

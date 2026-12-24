@@ -1,8 +1,18 @@
 -- AI ledger v1 to v2: feature names, cache-write tokens, refusal counts, spend warnings.
 -- Review and apply as the deployment database owner before upgrading the app.
+--
+-- Rolling upgrade: v1 workers keep working during this step and after it. The 11-argument reserve
+-- and the 5-entry settle keep their signatures and return types, so they are replaced with
+-- CREATE OR REPLACE, which keeps their grants. They store feature '' and no written tokens.
+--
+-- Grants this step needs. The deployer runs them as the owner once the step has run. The test
+-- suite runs the lines that start with "-- GRANT", with <app role> replaced by the role name.
+-- GRANT SELECT, INSERT, UPDATE ON vector2_ai.refusals, vector2_ai.alerts TO <app role>;
+-- GRANT EXECUTE ON FUNCTION vector2_ai.admit(text, text, text, text, text, text, text, text, bigint[], bigint[], bigint[], bigint) TO <app role>;
+-- GRANT EXECUTE ON FUNCTION vector2_ai.reserve(text, text, text, text, text, text, text, bigint[], bigint[], bigint[], bigint, text) TO <app role>;
+-- GRANT EXECUTE ON FUNCTION vector2_ai.warn(text, timestamptz, bigint, bigint, numeric, numeric, boolean) TO <app role>;
+--
 -- Existing rows get feature '' and written_tokens 0, which the report shows as "(none)" and zero.
--- DROP FUNCTION removes the EXECUTE grants of the v1 functions. Grant EXECUTE on the functions
--- of this file to the trusted application role again, as in ledger_schema.sql.
 BEGIN;
 
 ALTER TABLE vector2_ai.calls
@@ -44,7 +54,7 @@ CREATE POLICY alerts_tenant ON vector2_ai.alerts
     USING (tenant = NULLIF(pg_catalog.current_setting('vector2_ai.tenant', true), ''))
     WITH CHECK (tenant = NULLIF(pg_catalog.current_setting('vector2_ai.tenant', true), ''));
 
--- The v1 reserve body, with the feature name stored on the call. reserve() wraps it.
+-- The admission body: the v1 reserve, with the feature name stored on the call.
 CREATE FUNCTION vector2_ai.admit(
     p_tenant text, p_subject text, p_digest text, p_fence text, p_provider text,
     p_model text, p_request text, p_feature text, estimate bigint[], tenant_quota bigint[],
@@ -122,6 +132,7 @@ BEGIN
 END;
 $$;
 
+-- Admission with a feature name. It records each refusal by quota or spend.
 CREATE FUNCTION vector2_ai.reserve(
     p_tenant text, p_subject text, p_digest text, p_fence text, p_provider text,
     p_model text, p_request text, estimate bigint[], tenant_quota bigint[],
@@ -146,11 +157,23 @@ BEGIN
 END;
 $$;
 
-DROP FUNCTION vector2_ai.settle(text, text, text, text, text, bigint[]);
+-- The v1 signature, for workers that have not been restarted yet. It admits without a feature name.
+CREATE OR REPLACE FUNCTION vector2_ai.reserve(
+    p_tenant text, p_subject text, p_digest text, p_fence text, p_provider text,
+    p_model text, p_request text, estimate bigint[], tenant_quota bigint[],
+    user_quota bigint[], lease_seconds bigint
+) RETURNS text LANGUAGE plpgsql VOLATILE
+SET search_path TO pg_catalog AS $$
+BEGIN
+    RETURN vector2_ai.reserve(p_tenant, p_subject, p_digest, p_fence, p_provider, p_model, p_request,
+                              estimate, tenant_quota, user_quota, lease_seconds, '');
+END;
+$$;
 
--- Same contract as v1, with cache-write tokens. Its actual array has six entries: input, output,
--- cached, reasoning, cost and written. The five-entry form of v1 callers keeps written_tokens.
-CREATE FUNCTION vector2_ai.settle(
+-- Same signature and return type as v1, so CREATE OR REPLACE keeps its grants. The actual array
+-- has six entries in v2: input, output, cached, reasoning, cost and written. A five-entry array
+-- from a v1 worker leaves written_tokens unchanged.
+CREATE OR REPLACE FUNCTION vector2_ai.settle(
     p_tenant text, p_subject text, p_digest text, p_fence text, p_status text, actual bigint[]
 ) RETURNS boolean LANGUAGE plpgsql VOLATILE
 SET search_path TO pg_catalog SET vector2_ai.tenant TO '' AS $$
@@ -189,13 +212,14 @@ BEGIN
 END;
 $$;
 
--- Spend warnings for the tenant total. Each one is inserted once per window: concurrent workers
--- race on the primary key, so only the first insert returns a row and only that worker reports it.
--- Budget warnings use settled spend. The spike compares the last 15 minutes with the average
--- 15-minute slot of the 24 hours before, and needs some history first.
+-- Spend warnings for the tenant total. Each warning is inserted once per window. No lock is taken:
+-- concurrent inserts race on the primary key, so only the first one returns a row and only that
+-- worker reports it. Budget warnings use settled spend and run on every call. The spike scan
+-- (check_spike) compares the last 15 minutes with the average 15-minute slot of the 24 hours
+-- before, and the caller runs it at most once a minute per tenant.
 CREATE FUNCTION vector2_ai.warn(
     p_tenant text, p_now timestamptz, daily_limit bigint, monthly_limit bigint,
-    budget_share numeric, spike_factor numeric
+    budget_share numeric, spike_factor numeric, check_spike boolean
 ) RETURNS TABLE (alert_kind text, alert_window text, alert_observed bigint, alert_threshold bigint)
 LANGUAGE plpgsql VOLATILE SET search_path TO pg_catalog SET vector2_ai.tenant TO '' AS $$
 DECLARE
@@ -203,21 +227,22 @@ DECLARE
     month_start date;
     day_spend numeric;
     month_spend numeric;
-    last_slot numeric;
-    slot_average numeric;
+    last_slot numeric := 0;
+    slot_average numeric := 0;
 BEGIN
     PERFORM set_config('vector2_ai.tenant', p_tenant, true);
-    PERFORM pg_advisory_xact_lock(hashtextextended(p_tenant, 4901));
     today := (p_now AT TIME ZONE 'UTC')::date;
     month_start := date_trunc('month', today::timestamp)::date;
     SELECT coalesce(sum(cost) FILTER (WHERE day = today), 0), coalesce(sum(cost), 0)
     INTO day_spend, month_spend
     FROM vector2_ai.spend WHERE tenant = p_tenant AND subject = '' AND day BETWEEN month_start AND today;
-    SELECT coalesce(sum(cost) FILTER (WHERE accounted_at > p_now - interval '15 minutes'), 0),
-           coalesce(sum(cost) FILTER (WHERE accounted_at <= p_now - interval '15 minutes'), 0) / 95.0
-    INTO last_slot, slot_average
-    FROM vector2_ai.calls
-    WHERE tenant = p_tenant AND accounted_at > p_now - interval '24 hours' AND accounted_at <= p_now;
+    IF check_spike AND spike_factor > 0 THEN
+        SELECT coalesce(sum(cost) FILTER (WHERE accounted_at > p_now - interval '15 minutes'), 0),
+               coalesce(sum(cost) FILTER (WHERE accounted_at <= p_now - interval '15 minutes'), 0) / 95.0
+        INTO last_slot, slot_average
+        FROM vector2_ai.calls
+        WHERE tenant = p_tenant AND accounted_at > p_now - interval '24 hours' AND accounted_at <= p_now;
+    END IF;
 
     RETURN QUERY
     WITH candidates(kind, window_key, observed, threshold) AS (
@@ -229,7 +254,8 @@ BEGIN
         UNION ALL
         SELECT 'spike', (floor(extract(epoch FROM p_now) / 900))::bigint::text, last_slot::bigint,
                (spike_factor * slot_average)::bigint
-        WHERE spike_factor > 0 AND last_slot > 0 AND slot_average > 0 AND last_slot >= spike_factor * slot_average
+        WHERE check_spike AND spike_factor > 0 AND last_slot > 0 AND slot_average > 0
+          AND last_slot >= spike_factor * slot_average
     ), fired AS (
         INSERT INTO vector2_ai.alerts AS a (tenant, kind, window_key, observed, threshold)
         SELECT p_tenant, c.kind, c.window_key, c.observed, c.threshold FROM candidates AS c

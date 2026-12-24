@@ -193,7 +193,7 @@ class Ledger:
         )
 
     async def warnings(self, tenant: str, *, daily_limit: int, monthly_limit: int,
-                       policy: AlertPolicy) -> list[Alert]:
+                       policy: AlertPolicy, check_spike: bool = False) -> list[Alert]:
         """Record the spend warnings that are due now. Each window is returned to one caller only.
 
         The database inserts each warning once; concurrent workers race on that insert, so the
@@ -203,8 +203,8 @@ class Ledger:
         _integer(monthly_limit, _MAX_AMOUNT)
         rows, _ = await self._db._run(
             "SELECT alert_kind, alert_window, alert_observed, alert_threshold FROM vector2_ai.warn("
-            "$1, clock_timestamp(), $2, $3, $4::numeric, $5::numeric)",
-            [tenant, daily_limit, monthly_limit, policy.budget_share, policy.spike_factor],
+            "$1, clock_timestamp(), $2, $3, $4::numeric, $5::numeric, $6::boolean)",
+            [tenant, daily_limit, monthly_limit, policy.budget_share, policy.spike_factor, check_spike],
             alone=True, internal=True,
         )
         return [Alert(tenant, row["alert_kind"], row["alert_window"], int(row["alert_observed"]),

@@ -39,6 +39,11 @@ _BREAKER_FAILURES = 5
 _BREAKER_RETRY = 30.0
 _MAX_BREAKERS = 256
 _log = logging.getLogger("vector2.ai")
+# Warnings never hold up an answer for longer than this, query and hook together.
+_WARN_SECONDS = 2.0
+# The spike scan runs at most this often per tenant and worker.
+_SPIKE_EVERY = 60.0
+_MAX_SPIKE_TENANTS = 256
 
 
 @dataclass(frozen=True, slots=True)
@@ -299,6 +304,7 @@ class AI:
         self._privacy = Privacy() if privacy is None else privacy
         self._alerts = AlertPolicy() if alerts is None else alerts
         self._on_alert = on_alert
+        self._spike_at: dict[str, float] = {}
 
     async def chat[T](self, model: Llm, messages: Sequence[Message], *, key: str,
                       output: type[T] | None = None, fallback: Llm | None = None,
@@ -456,7 +462,7 @@ class AI:
                 await shield(self._ledger.settle(reservation, status="uncertain"))
                 raise Unavailable("The reported usage exceeded the accounting range.") from None
             await shield(self._ledger.settle(reservation, actual))
-            await self._warn(who.tenant)
+            await self._warn(who.tenant, 0 if actual is None else actual.cost)
             if actual is not None and (actual.input > budget.input or actual.output > budget.output):
                 raise Invalid("The model provider exceeded a configured token limit.")
             return
@@ -510,9 +516,12 @@ class AI:
         # Keep the parent operation key stable even when it falls back.
         try:
             async with asyncio.timeout(self._timeout) as lifetime:
-                return await self._dispatch(kind, inputs, key, model, fallback, who, request_id, lifetime, feature)
+                reply = await self._dispatch(kind, inputs, key, model, fallback, who, request_id, lifetime, feature)
         except TimeoutError:
             raise DeadlineExceeded("The model deadline expired. Check the usage ledger before retrying.") from None
+        # Outside the model deadline: a settled answer is never lost to a slow warning.
+        await self._warn(who.tenant, 0 if reply.usage is None else reply.usage.cost)
+        return reply
 
     async def _dispatch(self, kind, inputs, key, model, fallback, who, request_id, lifetime, feature=""):
         for index, candidate in enumerate((model, fallback)):
@@ -554,34 +563,48 @@ class AI:
                 raise Unavailable("The reported usage exceeded the accounting range.") from None
             breaker.success()
             await shield(self._ledger.settle(reservation, actual))
-            await self._warn(who.tenant)
             if actual is not None and (actual.input > budget.input or actual.output > budget.output):
                 raise Invalid("The model provider exceeded a configured token limit.")
             return Reply(result.value, actual)
         raise Unavailable("The configured model provider refused the call. Check its settings and retry later.")
 
-    async def _warn(self, tenant: str) -> None:
-        """Give the spend warnings that are due. A failure here never fails the model call."""
+    def _spike_due(self, tenant: str) -> bool:
+        """True at most once a minute per tenant. The map is bounded, so a flood of tenants cannot grow it."""
+        now = time.monotonic()
+        last = self._spike_at.get(tenant)
+        if last is not None and now - last < _SPIKE_EVERY:
+            return False
+        if last is None and len(self._spike_at) >= _MAX_SPIKE_TENANTS:
+            del self._spike_at[next(iter(self._spike_at))]
+        self._spike_at[tenant] = now
+        return True
+
+    async def _warn(self, tenant: str, cost: int) -> None:
+        """Give the spend warnings that are due. Bounded to two seconds for the query and the hook together.
+
+        A call that cost nothing checks nothing. The hook runs in a thread, so a slow or blocking
+        hook cannot stall the loop. Any failure is logged without values and never reaches the caller."""
         policy = self._alerts
-        if policy.budget_share == 0 and policy.spike_factor == 0:
+        if cost <= 0 or (policy.budget_share == 0 and policy.spike_factor == 0):
             return
         try:
-            alerts = await self._ledger.warnings(tenant, daily_limit=self._tenant.daily_cost,
-                                                 monthly_limit=self._tenant.monthly_cost, policy=policy)
-        except Exception:  # noqa: BLE001 - warnings are best effort
-            _log.warning("AI spend warnings could not be checked.")
-            return
-        for alert in alerts:
-            _log.warning("AI spend warning %s for window %s: observed %d, threshold %d",
-                         alert.kind, alert.window, alert.observed, alert.threshold)
-            if self._on_alert is None:
-                continue
-            try:
-                outcome = self._on_alert(alert)
-                if inspect.isawaitable(outcome):
-                    await outcome
-            except Exception:  # noqa: BLE001 - a failing app hook never breaks a model call
-                _log.warning("The AI spend warning hook failed.")
+            async with asyncio.timeout(_WARN_SECONDS):
+                alerts = await self._ledger.warnings(
+                    tenant, daily_limit=self._tenant.daily_cost, monthly_limit=self._tenant.monthly_cost,
+                    policy=policy, check_spike=policy.spike_factor > 0 and self._spike_due(tenant))
+                for alert in alerts:
+                    _log.warning("AI spend warning %s for window %s: observed %d, threshold %d",
+                                 alert.kind, alert.window, alert.observed, alert.threshold)
+                    if self._on_alert is None:
+                        continue
+                    try:
+                        outcome = await asyncio.to_thread(self._on_alert, alert)
+                        if inspect.isawaitable(outcome):
+                            await outcome
+                    except Exception:  # noqa: BLE001 - a failing app hook never breaks a model call
+                        _log.warning("The AI spend warning hook failed.")
+        except Exception:  # noqa: BLE001 - warnings are best effort; a timeout lands here too
+            _log.warning("AI spend warnings were skipped.")
 
     async def _attempt(self, kind, model, inputs, key):
         for attempt in range(self._retries + 1):
