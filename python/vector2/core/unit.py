@@ -92,6 +92,7 @@ PROVIDER_NAME = "__vector_name__"
 PROVIDER_GIVES = "__vector_gives__"
 PROVIDER_FLAVORS = "__vector_flavors__"
 OPERATION_MARK = "__vector_operation__"
+AGENT_ROUTE_MARK = "__vector_agent_route__"
 COMMAND_METHODS = ("POST", "PUT", "PATCH", "DELETE")
 # Methods of a read. A `@query` with a body is served with QUERY (RFC 10008), the others with GET.
 READ_METHODS = ("GET", "QUERY")

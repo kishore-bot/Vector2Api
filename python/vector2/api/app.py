@@ -28,7 +28,7 @@ from vector2.core.graph import Graph
 from vector2.core.lifecycle import running_hooks
 from vector2.core.middleware import Middleware, apply_middleware
 from vector2.core.plan import Operation, compile_units
-from vector2.core.unit import Caller
+from vector2.core.unit import AGENT_ROUTE_MARK, Caller
 from vector2.config.oidc import provider
 from vector2.cli.watch import Watchdog
 from vector2.runtime.workers import Seat, on_signals, own_seat, supervise
@@ -202,6 +202,11 @@ class App:
         units = (*units, *file_units(self._config))
         self._graph = Graph(units, provide, boundaries, self._config, relay=relay, replace=replace)
         self._compiled = apply_middleware(compile_units(self._graph), self._graph, middleware)
+        # `@agent_route` methods: their tools are checked against these operations now, so a wrong name fails here.
+        if any(hasattr(value, AGENT_ROUTE_MARK) for cls in self._graph.units for value in vars(cls).values()):
+            from vector2.ai.agent_route import bind_agent_routes
+
+            bind_agent_routes(self._graph, self._compiled)
         # Documentation and MCP read `_operations`, which leaves out the raw routes.
         self._operations = [operation for operation in self._compiled if not operation.raw]
         self._tokens = dict(tokens or {})
