@@ -8,7 +8,7 @@ build-backend = "maturin"
 [project]
 name = "vector2-server"
 # Always the version of vector2api (tests/test_run_host.py checks it).
-version = "0.2.1"
+version = "0.3.0"
 description = "Vector2API: the Rust server for apps that need no Python (vector build --native)"
 readme = "README.md"
 license = "Apache-2.0"

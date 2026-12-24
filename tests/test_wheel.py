@@ -12,7 +12,7 @@ from vector2.cli import wheel as verify
 from vector2.core.errors import CliError
 
 
-DIST = "vector2api-0.2.1.dist-info"
+DIST = "vector2api-0.3.0.dist-info"
 METADATA = f"{DIST}/METADATA"
 WHEEL = f"{DIST}/WHEEL"
 RECORD = f"{DIST}/RECORD"
@@ -24,7 +24,7 @@ def package(tmp_path):
     def build(*, change=None, manifest=None, tag=verify.TAG):
         files = {"vector2/__init__.py": b"", "native/include/vector2.h": b"/* C23 */",
                  "native/include/vector2.hpp": b"/* C++26 */", NATIVE: b"\x7fELF\x02\x01\x01" + bytes(9) + b"\x03\0\x3e\0",
-                 METADATA: b"Name: vector2api\nVersion: 0.2.1\n",
+                 METADATA: b"Name: vector2api\nVersion: 0.3.0\n",
                  WHEEL: f"Root-Is-Purelib: false\nTag: {verify.TAG}\n".encode()}
         if change is not None:
             change(files)
@@ -36,7 +36,7 @@ def package(tmp_path):
         output = io.StringIO(newline="")
         csv.writer(output).writerows(records)
         files[RECORD] = output.getvalue().encode()
-        path = tmp_path / f"vector2api-0.2.1-{tag}.whl"
+        path = tmp_path / f"vector2api-0.3.0-{tag}.whl"
         with ZipFile(path, "w") as archive:
             for name, contents in files.items():
                 archive.writestr(name, contents)
