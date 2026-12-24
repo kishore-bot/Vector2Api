@@ -5,6 +5,7 @@ import contextlib
 import dataclasses
 import json
 import logging
+import re
 import time
 import uuid
 from collections.abc import AsyncIterator
@@ -488,16 +489,20 @@ class Db:
             raise TypeError("allow_all must be True or False")
         values: list[Any] = []
         text = _written(statement, _places(values))
+        hint = _raw_update_hint(text)
         try:
             prepared, columns, references = _native.guarded_columns(text, allow_all, admin)
         except ValueError as error:
             if str(error) != "SQL statement rejected by the guard":
-                raise DatabaseError(f"SQL guard refused the statement. {error}") from None
+                raise DatabaseError(f"SQL guard refused the statement. {error}{hint}") from None
             raise DatabaseError(
                 "SQL guard refused the statement. Use only SELECT, INSERT, UPDATE or DELETE "
-                "with permitted functions and a WHERE clause for updates and deletes."
+                "with permitted functions and a WHERE clause for updates and deletes." + hint
             ) from None
-        await check_sql(self, text)
+        try:
+            await check_sql(self, text)
+        except Forbidden as error:
+            raise Forbidden(f"{error}{hint}") from None
         reader = None if into is None else self._reader(into)
         try:
             if columns and current() is None:
@@ -805,10 +810,21 @@ def _tenant_and(meta: Meta, tenant: str | None, values: list[Any]) -> str:
     return sql
 
 
+def _raw_update_hint(text: str) -> str:
+    """What to write instead of a raw UPDATE with SET, which the models do not check."""
+    if re.match(r"\s*UPDATE\b", text, re.IGNORECASE) and re.search(r"\bSET\b", text, re.IGNORECASE):
+        return (" A raw UPDATE with SET changes columns the models do not check. "
+                "Write db.update(row, field=value), or db.change(Model, key, Model.field.increment()).")
+    return ""
+
+
 def _places(values: list[Any]) -> Place:
     def place(value: Any) -> str:
         if is_tenant(value):
-            raise TypeError("Caller.tenant works only in a page. Here take caller.tenant")
+            raise TypeError(
+                "Caller.tenant works only in a page. In db.sql write the tenant as a value: "
+                "take caller: Caller in the route and write {caller.tenant}"
+            )
         values.append(value)
         return f"${len(values)}"
 

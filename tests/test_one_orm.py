@@ -877,3 +877,36 @@ def test_mysql_refuses_decimals_it_would_round() -> None:
         codec.to_sql("numeric", decimal.Decimal("1.12345678901"), "mysql")
     with pytest.raises(Invalid):
         codec.to_sql("numeric", decimal.Decimal("1" * 29), "mysql")
+
+
+async def test_set_many_moves_rows_in_one_update(target: Target) -> None:
+    """Many rows get their own typed value in one call. All or none, tenant-safe."""
+    async with target.open() as db:
+        await ready(target, db)
+        with tenant_of(tenant_name()):
+            buyer = await customer(db)
+            first = await order(db, buyer, number="move-1", amount=1)
+            second = await order(db, buyer, number="move-2", amount=2)
+            before = {row.id: row.row_version for row in await db.all(Select(OneOrder))}
+            moved = await db.set_many(
+                OneOrder, OneOrder.amount, {first.id: 10, second.id: 20}, keep_version=True
+            )
+            assert {row.amount for row in moved} == {10, 20}
+            assert {row.id: row.row_version for row in await db.all(Select(OneOrder))} == before
+            # A row of another tenant, though its id is given, never changes.
+            with tenant_of(tenant_name() + "-other"):
+                other_buyer = await customer(db)
+                stranger = await order(db, other_buyer, number="move-x", amount=5)
+            with pytest.raises(NotFound):
+                await db.set_many(
+                    OneOrder, OneOrder.amount, {first.id: 99, stranger.id: 99}, keep_version=True
+                )
+            assert (await db.get(OneOrder, first.id)).amount == 10
+            with tenant_of(tenant_name() + "-other"):
+                assert (await db.get(OneOrder, stranger.id)).amount == 5
+            with pytest.raises(TypeError, match="keep_version"):
+                await db.set_many(OneOrder, OneOrder.amount, {first.id: 1})
+            with pytest.raises(Invalid, match="at most 1000"):
+                await db.set_many(
+                    OneOrder, OneOrder.amount, {i: 1 for i in range(1001)}, keep_version=True
+                )
