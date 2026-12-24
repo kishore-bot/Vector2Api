@@ -143,6 +143,8 @@ def _signals():
 
 def command(args) -> int:
     """Run tests from the current project with optional disposable PostgreSQL."""
+    if sys.platform not in ("linux", "win32"):
+        raise CliError("Run vector test on Linux or Windows.")
     if args.database and osfs.WINDOWS:
         raise CliError("vector test --database needs Linux: the disposable PostgreSQL runs in Linux namespaces. Use WSL.")
     if importlib.util.find_spec("pytest") is None:
