@@ -594,6 +594,5 @@ async def test_mcp_connection_reads_an_event_stream_answer():
 async def test_mcp_connection_refuses_an_answer_for_another_request_or_a_server_request():
     for service in (mcp_stream_service(wrong_id=True), mcp_stream_service(extra_request=True)):
         field = connections(transport=service)
-        with caller_request(ME), _budget():
-            with pytest.raises(Unavailable):
-                await field.call("weather", "forecast", {"city": "x"})
+        with caller_request(ME), _budget(), pytest.raises(Unavailable):
+            await field.call("weather", "forecast", {"city": "x"})
