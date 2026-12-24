@@ -352,22 +352,9 @@ class Db:
         `SET_MANY_LIMIT` at a time. A model with a `version()` needs
         `keep_version=True`, which says that these changes do not count as a new
         version, so a reader who read the old version gets no `Conflict`."""
-        meta = meta_of(model)
+        meta = set_many_checks(model, column, values, keep_version)
         tenant = scope(meta)
-        if column.model is not model:
-            raise TypeError(f"{column!r} does not belong to {model.__name__}")
         name = column.name
-        if name in (meta.key.name, meta.tenant_name, meta.version_name):
-            raise Invalid(f"{name}: set_many cannot change the key, the tenant or the version")
-        if meta.version_name and not keep_version:
-            raise TypeError(
-                f"{meta.cls.__name__} has a version. Say keep_version=True to set these rows without "
-                "a new version, which readers that saw the old version will not notice"
-            )
-        if not values:
-            raise TypeError("say what to set: db.set_many(Item, Item.position, {id: 1})")
-        if len(values) > SET_MANY_LIMIT:
-            raise Invalid(f"set_many changes up to {SET_MANY_LIMIT} rows at a time. Split the dict")
         moved = []
         async with self.transaction():
             for key, value in values.items():
@@ -854,6 +841,31 @@ def _tenant_and(meta: Meta, tenant: str | None, values: list[Any]) -> str:
     return sql
 
 
+TENANT_HINT = (
+    "Caller.tenant works only in a page. In db.sql write the tenant as a value: "
+    "take caller: Caller in the route and write {caller.tenant}"
+)
+
+
+def set_many_checks(model: type[Model], column: Column, values: dict, keep_version: bool) -> Meta:
+    """The rules of `set_many`, the same for every database. Returns the model's meta."""
+    meta = meta_of(model)
+    if column.model is not model:
+        raise TypeError(f"{column!r} does not belong to {model.__name__}")
+    if column.name in (meta.key.name, meta.tenant_name, meta.version_name):
+        raise Invalid(f"{column.name}: set_many cannot change the key, the tenant or the version")
+    if meta.version_name and not keep_version:
+        raise TypeError(
+            f"{meta.cls.__name__} has a version. Say keep_version=True to set these rows without "
+            "a new version, which readers that saw the old version will not notice"
+        )
+    if not values:
+        raise TypeError("say what to set: db.set_many(Item, Item.position, {id: 1})")
+    if len(values) > SET_MANY_LIMIT:
+        raise Invalid(f"set_many changes up to {SET_MANY_LIMIT} rows at a time. Split the dict")
+    return meta
+
+
 def _raw_update_hint(text: str) -> str:
     """What to write instead of a raw UPDATE with SET, which the models do not check."""
     if re.match(r"\s*UPDATE\b", text, re.IGNORECASE) and re.search(r"\bSET\b", text, re.IGNORECASE):
@@ -865,10 +877,7 @@ def _raw_update_hint(text: str) -> str:
 def _places(values: list[Any]) -> Place:
     def place(value: Any) -> str:
         if is_tenant(value):
-            raise TypeError(
-                "Caller.tenant works only in a page. In db.sql write the tenant as a value: "
-                "take caller: Caller in the route and write {caller.tenant}"
-            )
+            raise TypeError(TENANT_HINT)
         values.append(value)
         return f"${len(values)}"
 

@@ -894,7 +894,8 @@ async def test_set_many_moves_rows_in_one_update(target: Target) -> None:
             assert {row.amount for row in moved} == {10, 20}
             assert {row.id: row.row_version for row in await db.all(Select(OneOrder))} == before
             # A row of another tenant, though its id is given, never changes.
-            with tenant_of(tenant_name() + "-other"):
+            other = tenant_name()
+            with tenant_of(other):
                 other_buyer = await customer(db)
                 stranger = await order(db, other_buyer, number="move-x", amount=5)
             with pytest.raises(NotFound):
@@ -902,7 +903,7 @@ async def test_set_many_moves_rows_in_one_update(target: Target) -> None:
                     OneOrder, OneOrder.amount, {first.id: 99, stranger.id: 99}, keep_version=True
                 )
             assert (await db.get(OneOrder, first.id)).amount == 10
-            with tenant_of(tenant_name() + "-other"):
+            with tenant_of(other):
                 assert (await db.get(OneOrder, stranger.id)).amount == 5
             with pytest.raises(TypeError, match="keep_version"):
                 await db.set_many(OneOrder, OneOrder.amount, {first.id: 1})
