@@ -147,7 +147,7 @@ def _signature(fn: Callable, where: str) -> None:
 
 
 def agent_route(*, tools, instruct: str, allow: str, approve=(), steps: int = 12, tool_calls: int = 8,
-                tokens: int = 65536, deadline: str | float = "60s", fields=(), run_ttl: str | float = "1d",
+                tokens: int = 65536, deadline: str | float = "60s", fields=(), run_ttl: str | float = "24h",
                 approval: str | float = "1h", path: str | None = None):
     """Declare an agent route: `async def (self, task: str) -> AgentAnswer` with an empty body.
 

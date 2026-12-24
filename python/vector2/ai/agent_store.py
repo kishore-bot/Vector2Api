@@ -114,8 +114,8 @@ class AgentStore:
 
     async def _scope(self, tenant: str, owner: str | None) -> None:
         await self._db._run(
-            "SELECT pg_catalog.set_config('vector2_agent.tenant', $1, true), "
-            "pg_catalog.set_config('vector2_agent.owner', $2, true)",
+            "SELECT pg_catalog.set_config('vector2_agent.tenant', $1, true) AS tenant_scope, "
+            "pg_catalog.set_config('vector2_agent.owner', $2, true) AS owner_scope",
             [tenant, owner or ""],
         )
 
@@ -268,6 +268,21 @@ class AgentStore:
                 "lease_until = NULL, version = version + 1 WHERE tenant = $1 AND id = $2 AND version = $3",
                 [tenant, run_id, version, state, answer],
             )
+
+    async def purge_runs(self, tenant: str, owner: str, *, before: datetime, limit: int = 100) -> int:
+        """Delete this owner's finished or expired runs created before `before`, at most `limit`. Approvals go with them."""
+        if type(limit) is not int or not 1 <= limit <= 1000:
+            raise Invalid("Delete from 1 to 1000 runs at a time.")
+        async with self._db.transaction():
+            await self._scope(tenant, owner)
+            rows, _ = await self._db._run(
+                "WITH old AS (SELECT id FROM vector2_agent.runs WHERE tenant = $1 AND owner = $2 "
+                "AND created_at < $3 AND (state IN ('done', 'refused', 'unknown') OR expires_at < now()) "
+                "ORDER BY created_at LIMIT $4) "
+                "DELETE FROM vector2_agent.runs r USING old WHERE r.tenant = $1 AND r.id = old.id RETURNING r.id",
+                [tenant, owner, before, limit],
+            )
+        return len(rows)
 
     # Approvals: the approver's view is tenant-wide, so the approver never needs the run itself.
 
