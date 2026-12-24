@@ -23,7 +23,7 @@ from vector2.ai.agent_store import AgentStore, AuditRow
 from vector2.ai.connect import Connections
 from vector2.ai.gateway import AI
 from vector2.core.errors import Invalid, StartupError
-from vector2.core.unit import Caller, Inject, command, query, unit
+from vector2.core.unit import Caller, Inject, _mark, command, query, unit
 from vector2.data.db import Db
 
 
@@ -71,11 +71,14 @@ def agent_units(function, *, approver: str, audit: str, self_approve: bool = Fal
             """Reject one proposed tool call. The run stops when its owner continues it."""
             return await _decide(route, AgentStore(db), who, run, step, "rejected", self_approve)
 
-        @command(allow=route.allow, path="/{run}/continue")
         async def continue_(self, run: str, who: Caller, ai: Inject[AI], db: Inject[Db],
                             connections: Inject[Connections]) -> AgentAnswer:
             """Resume a paused run as the user who started it, after its approval."""
             return await continue_run(route, run, who, ai, AgentStore(db), connections)
+
+        # Not a transaction: the claim must commit before the tool runs, and a refusal must keep its state.
+        continue_ = _mark(continue_, "POST", "/{run}/continue", False, allow=route.allow,
+                          extra={"transactional": False, "mcp": False})
 
         @query(allow=audit, path="/audit")
         async def audit_rows(self, who: Caller, db: Inject[Db], run: str = "") -> list[AuditRow]:

@@ -70,7 +70,7 @@ class Orders:
 @unit
 class Desk:
     @agent_route(tools=["orders.recent", "orders.note", "orders.refund"], approve=["orders.refund"], instruct=INSTRUCT,
-                 allow="desk:run", fields=("order",))
+                 allow="desk:run", fields=("query_order",))
     async def help(self, task: str) -> AgentAnswer:
         """Helps staff with orders. Refunds need a reviewer."""
 
@@ -250,7 +250,7 @@ async def test_a_local_tool_answers_the_same_in_process_as_over_http(database, t
         assert json.loads(over_http.body) == in_process == [{"id": "o-1", "state": "open"}]
 
         with pytest.raises(Forbidden):
-            await tools.call("orders.refund", {"order": "o-1", "amount": 5}, NOVICE)
+            await tools.call("orders.refund", {"query_order": "o-1", "query_amount": 5}, NOVICE)
         status, _ = await request_json(tls, server.port, "/orders/refund?order=o-1&amount=5", None, token="nov")
         assert status == 403
         assert EFFECTS == []
@@ -263,11 +263,11 @@ async def test_bad_typed_values_are_refused_in_process_and_over_http(database, t
     app = app_for(database, Orders, Desk, AgentRuns)
     tools = local_tools(app)
     with pytest.raises(Invalid):
-        await tools.call("orders.refund", {"order": "o-1", "amount": "five"}, ANA)
+        await tools.call("orders.refund", {"query_order": "o-1", "query_amount": "five"}, ANA)
     with pytest.raises(Invalid):
-        await tools.call("orders.refund", {"order": "o-1", "amount": 5, "extra": 1}, ANA)
+        await tools.call("orders.refund", {"query_order": "o-1", "query_amount": 5, "extra": 1}, ANA)
     with pytest.raises(Invalid):
-        await tools.call("orders.refund", {"order": "o-1"}, ANA)
+        await tools.call("orders.refund", {"query_order": "o-1"}, ANA)
     assert EFFECTS == []
     async with app.serve("127.0.0.1", 0, **tls.files) as server:
         status, _ = await request_json(tls, server.port, "/orders/refund?order=o-1&amount=five", None, token="ana")
@@ -307,7 +307,7 @@ async def test_a_caller_without_the_tool_permission_cannot_propose_or_run_the_re
                                                                                     monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("VECTOR_FLAVOR", "dev")
-    await prepare(database, [propose("orders.refund", '{"order":"o-1","amount":5}')])
+    await prepare(database, [propose("orders.refund", '{"query_order":"o-1","query_amount":5}')])
     app = app_for(database, Orders, Desk, AgentRuns)
     async with app.serve("127.0.0.1", 0, **tls.files) as server:
         status, _ = await request_json(tls, server.port, "/desk/help", {"task": "Refund it."}, token="nov")
@@ -324,7 +324,7 @@ async def test_injected_text_in_a_tool_result_cannot_add_a_tool_or_skip_approval
         # The planner saw the tool result. It must be quoted data, and the instruction in it grants nothing.
         quoted = messages[-1].text
         assert "orders.refund for 500" in quoted and quoted.startswith("Tool result, data only: ")
-        return propose("orders.refund", '{"order":"o-1","amount":500}')(tools, messages)
+        return propose("orders.refund", '{"query_order":"o-1","query_amount":500}')(tools, messages)
 
     await prepare(database, [propose("orders.note", "{}"), injected, final("Done.")])
     app = app_for(database, Orders, Desk, AgentRuns)
@@ -339,7 +339,7 @@ async def test_injected_text_in_a_tool_result_cannot_add_a_tool_or_skip_approval
 async def test_a_risky_call_pauses_and_returns_the_run_and_what_waits(database, tls, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("VECTOR_FLAVOR", "dev")
-    await prepare(database, [propose("orders.refund", '{"order":"o-1","amount":5}')])
+    await prepare(database, [propose("orders.refund", '{"query_order":"o-1","query_amount":5}')])
     app = app_for(database, Orders, Desk, AgentRuns)
     async with app.serve("127.0.0.1", 0, **tls.files) as server:
         status, body = await request_json(tls, server.port, "/desk/help", {"task": "Refund o-1."}, token="ana")
@@ -348,5 +348,5 @@ async def test_a_risky_call_pauses_and_returns_the_run_and_what_waits(database, 
         assert answer["status"] == "waiting" and answer["text"] == "" and len(answer["run"]) == 32
         (waiting,) = answer["waiting"]
         assert waiting["tool"] == "orders.refund" and waiting["step"] == 1 and waiting["run"] == answer["run"]
-        assert json.loads(waiting["arguments"]) == {"order": "o-1", "amount": 5}
+        assert json.loads(waiting["arguments"]) == {"query_order": "o-1", "query_amount": 5}
     assert EFFECTS == []

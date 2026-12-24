@@ -104,6 +104,7 @@ class ApprovalRow:
     decided_by: str | None
     expires_at: datetime
     used: bool
+    expired: bool
 
 
 class AgentStore:
@@ -174,8 +175,8 @@ class AgentStore:
                 "SELECT id, owner, agent, fingerprint, state, task, observations, pending, in_flight, answer, "
                 "segment, steps_left, tool_calls_left, tokens_left, version, expires_at, lease_until, "
                 "(lease_until < now()) AS lease_expired "
-                "FROM vector2_agent.runs WHERE tenant = $1 AND id = $2",
-                [tenant, run_id],
+                "FROM vector2_agent.runs WHERE tenant = $1 AND id = $2 AND owner = $3",
+                [tenant, run_id, owner],
             )
         return RunRow(**rows[0]) if rows else None
 
@@ -201,12 +202,12 @@ class AgentStore:
             rows, _ = await self._db._run(
                 "UPDATE vector2_agent.runs SET state = 'running', version = version + 1, "
                 "lease_until = now() + make_interval(secs => $4), in_flight = $5 "
-                "WHERE tenant = $1 AND id = $2 AND version = $3 AND expires_at > now() "
+                "WHERE tenant = $1 AND id = $2 AND version = $3 AND owner = $6 AND expires_at > now() "
                 "AND (state = 'waiting' OR (state = 'running' AND lease_until < now())) "
                 "RETURNING id, owner, agent, fingerprint, state, task, observations, pending, in_flight, answer, "
                 "segment, steps_left, tool_calls_left, tokens_left, version, expires_at, lease_until, "
                 "(lease_until < now()) AS lease_expired",
-                [tenant, run_id, version, LEASE_SECONDS, in_flight],
+                [tenant, run_id, version, LEASE_SECONDS, in_flight, owner],
             )
         if not rows:
             raise Conflict("This run is busy, already continued, or expired. Read it again.")
@@ -218,8 +219,8 @@ class AgentStore:
             await self._scope(tenant, owner)
             rows, _ = await self._db._run(
                 "UPDATE vector2_agent.runs SET observations = $4, in_flight = $5, segment = $6, "
-                "version = version + 1 WHERE tenant = $1 AND id = $2 AND version = $3 RETURNING version",
-                [tenant, run_id, version, observations, in_flight, segment],
+                "version = version + 1 WHERE tenant = $1 AND id = $2 AND version = $3 AND owner = $7 RETURNING version",
+                [tenant, run_id, version, observations, in_flight, segment, owner],
             )
         if not rows:
             raise Conflict("The run changed while it ran. Read it again.")
@@ -246,9 +247,9 @@ class AgentStore:
                     "UPDATE vector2_agent.runs SET state = 'waiting', observations = $4, pending = $5, "
                     "in_flight = NULL, steps_left = $6, tool_calls_left = $7, tokens_left = $8, segment = $9, "
                     "version = version + 1, lease_until = NULL, expires_at = now() + make_interval(secs => $10) "
-                    "WHERE tenant = $1 AND id = $2 AND version = $3 RETURNING id",
+                    "WHERE tenant = $1 AND id = $2 AND version = $3 AND owner = $11 RETURNING id",
                     [tenant, run_id, version, observations, pending, steps_left, tool_calls_left, tokens_left,
-                     segment, expires_seconds],
+                     segment, expires_seconds, owner],
                 )
                 if not rows:
                     raise Conflict("The run changed while it ran. Read it again.")
@@ -265,8 +266,9 @@ class AgentStore:
             await self._scope(tenant, owner)
             await self._db._run(
                 "UPDATE vector2_agent.runs SET state = $4, answer = $5, in_flight = NULL, pending = NULL, "
-                "lease_until = NULL, version = version + 1 WHERE tenant = $1 AND id = $2 AND version = $3",
-                [tenant, run_id, version, state, answer],
+                "lease_until = NULL, version = version + 1 WHERE tenant = $1 AND id = $2 AND version = $3 "
+                "AND owner = $6",
+                [tenant, run_id, version, state, answer, owner],
             )
 
     async def purge_runs(self, tenant: str, owner: str, *, before: datetime, limit: int = 100) -> int:
@@ -296,7 +298,7 @@ class AgentStore:
                 "UPDATE vector2_agent.approvals SET decision = $5, decided_by = $4, decided_at = now() "
                 "WHERE tenant = $1 AND run = $2 AND step = $3 AND decision = 'pending' AND expires_at > now() "
                 "AND ($6 OR requested_by <> $4) "
-                "RETURNING run, step, tool, digest, requested_by, arguments, decision, decided_by, expires_at, used",
+                "RETURNING run, step, tool, digest, requested_by, arguments, decision, decided_by, expires_at, used, (expires_at <= now()) AS expired",
                 [tenant, run_id, step, approver, decision, allow_self],
             )
         if not rows:
@@ -307,7 +309,7 @@ class AgentStore:
         async with self._db.transaction():
             await self._scope(tenant, None)
             rows, _ = await self._db._run(
-                "SELECT run, step, tool, digest, requested_by, arguments, decision, decided_by, expires_at, used "
+                "SELECT run, step, tool, digest, requested_by, arguments, decision, decided_by, expires_at, used, (expires_at <= now()) AS expired "
                 "FROM vector2_agent.approvals WHERE tenant = $1 AND decision = 'pending' AND expires_at > now() "
                 "ORDER BY expires_at LIMIT $2",
                 [tenant, limit],
@@ -318,7 +320,7 @@ class AgentStore:
         async with self._db.transaction():
             await self._scope(tenant, None)
             rows, _ = await self._db._run(
-                "SELECT run, step, tool, digest, requested_by, arguments, decision, decided_by, expires_at, used "
+                "SELECT run, step, tool, digest, requested_by, arguments, decision, decided_by, expires_at, used, (expires_at <= now()) AS expired "
                 "FROM vector2_agent.approvals WHERE tenant = $1 AND run = $2 AND step = $3",
                 [tenant, run_id, step],
             )

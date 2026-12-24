@@ -408,6 +408,9 @@ async def continue_run(route: AgentRoute, run_id: str, who: Caller, ai: AI, stor
         approval = await store.approval(who.tenant, run_id, pending.get("step", 0))
         if approval is None or approval.tool != pending.get("tool") or approval.digest != pending.get("digest"):
             raise Conflict("There is no approval for this run.")
+        if approval.expired and approval.decision != "rejected":
+            await store.finish(who.tenant, who.user_id, run_id, row.version, state="refused", answer=None)
+            raise Conflict("This approval expired. The run has stopped; start a new run.")
         if approval.decision == "pending":
             return _answer("waiting", "", run_id, (_waiting(approval, run_id),))
         if approval.decision == "rejected":
