@@ -1,9 +1,10 @@
 -- AI ledger v1 to v2: feature names, cache-write tokens, refusal counts, spend warnings.
 -- Review and apply as the deployment database owner before upgrading the app.
 --
--- Rolling upgrade: v1 workers keep working during this step and after it. The 11-argument reserve
--- and the 5-entry settle keep their signatures and return types, so they are replaced with
--- CREATE OR REPLACE, which keeps their grants. They store feature '' and no written tokens.
+-- Rolling upgrade: v1 workers keep working after this step, also before the grants below. The
+-- 11-argument reserve is not touched. settle keeps its signature and return type, so CREATE OR
+-- REPLACE keeps its grants. Calls of v1 workers get feature '' and no written tokens, and their
+-- refusals are not counted. Run the grants before the first v2 worker starts.
 --
 -- Grants this step needs. The deployer runs them as the owner once the step has run. The test
 -- suite runs the lines that start with "-- GRANT", with <app role> replaced by the role name.
@@ -154,19 +155,6 @@ BEGIN
         DO UPDATE SET refused = r.refused + 1;
     END IF;
     RETURN decision;
-END;
-$$;
-
--- The v1 signature, for workers that have not been restarted yet. It admits without a feature name.
-CREATE OR REPLACE FUNCTION vector2_ai.reserve(
-    p_tenant text, p_subject text, p_digest text, p_fence text, p_provider text,
-    p_model text, p_request text, estimate bigint[], tenant_quota bigint[],
-    user_quota bigint[], lease_seconds bigint
-) RETURNS text LANGUAGE plpgsql VOLATILE
-SET search_path TO pg_catalog AS $$
-BEGIN
-    RETURN vector2_ai.reserve(p_tenant, p_subject, p_digest, p_fence, p_provider, p_model, p_request,
-                              estimate, tenant_quota, user_quota, lease_seconds, '');
 END;
 $$;
 

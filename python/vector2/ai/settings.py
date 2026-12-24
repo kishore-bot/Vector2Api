@@ -133,13 +133,13 @@ def privacy(found: AiSettings, literals: Callable[[], Sequence[str]] | None = No
     if any(kind not in KINDS for kind in kinds) or len(set(kinds)) != len(kinds):
         raise StartupError(f"[ai] redact takes each of {', '.join(KINDS)} at most once")
     try:
-        return Privacy(kinds, literals, key=found.redact_key if kinds else None)
+        return Privacy(kinds, literals, key=found.redact_key if kinds or literals else None)
     except ValueError as error:
         raise StartupError(f"[ai] {error}") from None
 
 
-def _redact_key_required(found: AiSettings, flavor: str | None) -> None:
-    if found.redact and found.redact_key is None:
+def _redact_key_required(found: AiSettings, flavor: str | None, hook: bool = False) -> None:
+    if (found.redact or hook) and found.redact_key is None:
         raise StartupError("[ai] redact needs the secret ai.redact_key (at least 32 characters). "
                            f"Use `vector secrets set ai.redact_key --flavor {flavor}`")
 
@@ -157,6 +157,7 @@ def gateway(found: AiSettings, db: Db, models_: tuple[Llm, Llm], *,
     """The model gateway: chat and embeddings, metered in the PostgreSQL ledger.
 
     `literals` and `on_alert` are the app's typed hooks. See `vector2.ai.redact` and `vector2.ai.usage`."""
+    _redact_key_required(found, "FLAVOR", hook=literals is not None)
     quota = _quota(found)
     model, embed = models_
     return AI(Ledger(db), tenant=quota, user=quota, timeout=found.timeout, retries=found.retries,

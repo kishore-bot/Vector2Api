@@ -292,6 +292,21 @@ async def test_a_v1_worker_and_the_new_code_both_work_after_the_upgrade_with_onl
         await owner._run(f"GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA vector2_ai TO {role}", [])
         await owner._run(f"GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA vector2_ai TO {role}", [])
         await apply(owner, schema_sql(upgrade=True))
+        # A v1 worker, before the new grants: eleven reserve arguments and five settle entries.
+        async with owner.transaction():
+            await owner._run(f"SET LOCAL ROLE {role}", [])
+            decision, _ = await owner._run(
+                "SELECT vector2_ai.reserve($1, $2, $3, $4, $5, $6, $7, $8::bigint[], $9::bigint[], $10::bigint[], "
+                "$11::bigint) AS decision",
+                ["blue", "ann", "v1-digest", "v1-fence", "fake", "m", "req",
+                 [5, 5, 0, 0, 5], list(astuple(Quota())), list(astuple(Quota())), 300],
+            )
+        assert decision[0]["decision"] == "admitted"
+        async with owner.transaction():
+            await owner._run(f"SET LOCAL ROLE {role}", [])
+            await owner._run("SELECT set_config('vector2_ai.tenant', 'blue', true)", [])
+            await owner._run("SELECT vector2_ai.settle('blue', 'ann', 'v1-digest', 'v1-fence', 'succeeded', "
+                              "ARRAY[7, 3, 0, 0, 4]::bigint[])", [])
         # The header of the upgrade lists the grants; the test runs exactly those lines.
         grants = [line[3:].replace("<app role>", role)
                   for line in schema_sql(upgrade=True).splitlines() if line.startswith("-- GRANT ")]
@@ -300,19 +315,6 @@ async def test_a_v1_worker_and_the_new_code_both_work_after_the_upgrade_with_onl
             await owner._run(grant, [])
         await owner._run(f"ALTER DATABASE {database['name']} SET role TO {role}", [])
     async with open_db(settings) as worker:
-        async with worker.transaction():
-            # A v1 worker: eleven reserve arguments and five settle entries.
-            decision, _ = await worker._run(
-                "SELECT vector2_ai.reserve($1, $2, $3, $4, $5, $6, $7, $8::bigint[], $9::bigint[], $10::bigint[], "
-                "$11::bigint) AS decision",
-                ["blue", "ann", "v1-digest", "v1-fence", "fake", "m", "req",
-                 [5, 5, 0, 0, 5], list(astuple(Quota())), list(astuple(Quota())), 300],
-            )
-        assert decision[0]["decision"] == "admitted"
-        async with worker.transaction():
-            await worker._run("SELECT set_config('vector2_ai.tenant', 'blue', true)", [])
-            await worker._run("SELECT vector2_ai.settle('blue', 'ann', 'v1-digest', 'v1-fence', 'succeeded', "
-                              "ARRAY[7, 3, 0, 0, 4]::bigint[])", [])
         # The new code: feature names, warnings, and a refusal.
         ledger = Ledger(worker)
         held = await ledger.reserve("blue", "ann", "v2-digest", "fake", "m", Usage(input=1, output=1, cost=1),

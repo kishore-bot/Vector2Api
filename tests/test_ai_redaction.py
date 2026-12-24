@@ -260,3 +260,9 @@ def test_startup_names_the_secret_to_set_when_redaction_has_no_key():
     with pytest.raises(StartupError, match="vector secrets set ai.redact_key --flavor dev"):
         ai_settings._redact_key_required(found, "dev")
     ai_settings._redact_key_required(SimpleNamespace(redact=None, redact_key=None), "dev")
+
+
+def test_a_hide_list_hook_without_a_key_is_refused_when_the_gateway_is_built():
+    found = SimpleNamespace(redact=None, redact_key=None)
+    with pytest.raises(StartupError, match="ai.redact_key"):
+        ai_settings.gateway(found, None, (None, None), literals=lambda: ["Project X"])

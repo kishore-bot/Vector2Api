@@ -8,25 +8,25 @@ import sys
 import time
 from pathlib import Path
 
-from vector2.api.certificate import dev_certificate, trusted_for
-from vector2.api.docs import docs_path, is_outdated, write_docs
-from vector2.api.explain import app_info, explain, operation_info, render_operation
-from vector2.cli import database, native_build, release
-from vector2.cli.addons import add_addons, remove_addons, write_changes
-from vector2.cli.agent_perm import LEVELS, ROLES, Policy
-from vector2.cli.borders import borders_report, split_plan
+from vector2.config import settings as settings_file
 from vector2.cli.call import call, summarize_durations
+from vector2.api.certificate import dev_certificate, trusted_for
 from vector2.cli.check import Finding, check_unit
+from vector2.cli import database, native_build, release
+from vector2.cli.agent_perm import LEVELS, ROLES, Policy
+from vector2.config.settings import FLAVOR_VARIABLE, FLAVORS
 from vector2.cli.dev import develop
+from vector2.api.docs import docs_path, is_outdated, write_docs
 from vector2.cli.doctor import any_failed, diagnose, report
+from vector2.core.errors import CliError, StartupError
+from vector2.api.explain import app_info, explain, operation_info, render_operation
 from vector2.cli.load import folder_of, load_app
 from vector2.cli.new import DEFAULT_SHAPE, SHAPES, class_name, new_project, new_unit
 from vector2.cli.shapes import FEATURE, services_project
-from vector2.cli.venv import make_venv
-from vector2.config import settings as settings_file
-from vector2.config.settings import FLAVOR_VARIABLE, FLAVORS
+from vector2.cli.addons import add_addons, remove_addons, write_changes
+from vector2.cli.borders import borders_report, split_plan
 from vector2.config.vault import Vault
-from vector2.core.errors import CliError, StartupError
+from vector2.cli.venv import make_venv
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -565,7 +565,6 @@ def _profile(args: argparse.Namespace) -> int:
 
 def _pulse(args: argparse.Namespace) -> int:
     import json
-
     from vector2.runtime.pulse_store import PulseStoreBusy, read_records
 
     if args.follow:
