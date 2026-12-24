@@ -219,7 +219,7 @@ A 0.2.0 database upgrades with `vector ai upgrade` (it prints only the v1 to v2 
 `vector2.ai.usage.usage_report` returns one tenant's rows by day, user, feature, provider and model. The window is at most 366 days and the report has at most 1000 rows. `AiUsage` is a ready unit you add yourself, with its own permission `ai-usage:read`:
 
 ```python
-app = App(AiUsage, ...)          # GET-style query at /ai-usage, needs ai-usage:read
+app = App(AiUsage, ...)          # GET /ai-usage/report, needs the permission ai-usage:read
 ```
 
 ```sh

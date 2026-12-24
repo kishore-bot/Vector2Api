@@ -1,12 +1,10 @@
 """The `[ai]` section of vector.toml, and the objects it builds. Keys come from the vault only."""
 
-from typing import Annotated, Literal
+from collections.abc import Callable, Sequence
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 from vector2.ai.gateway import AI, Llm
-from collections.abc import Callable, Sequence
-from typing import Any
-
 from vector2.ai.ledger import Alert, AlertPolicy, Ledger, Quota
 from vector2.ai.memory import Memory
 from vector2.ai.providers import Anthropic, Gemini, OpenAI

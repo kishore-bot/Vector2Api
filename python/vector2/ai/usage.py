@@ -9,7 +9,7 @@ by the prices in your `[ai]` settings. They are not an invoice.
 
     app = App(AiUsage, ...)
 
-Its path is `/ai-usage`, and it needs the permission `ai-usage:read`. The window is at most 366 days
+Its route is `GET /ai-usage/report`, and it needs the permission `ai-usage:read`. The window is at most 366 days
 and the report has at most 1000 rows; `truncated` says when rows were left out.
 Durations count finished calls only (succeeded, failed and cancelled). Calls that were not settled
 in time are counted as failures and have no duration.

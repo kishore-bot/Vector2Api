@@ -9,7 +9,6 @@ from uuid import uuid4
 from vector2.core.errors import Conflict, Invalid, VectorError
 from vector2.data.db import Db
 
-
 _MAX_AMOUNT = 10**15
 Status = Literal["succeeded", "failed", "cancelled", "uncertain"]
 _FEATURE_BYTES = 128
