@@ -24,6 +24,8 @@ from vector2.testing import (
     expect,
     unit_test,
 )
+from di_review_shared import Orders as SharedOrders
+from di_review_shared import SharedMailTests
 
 
 class Mail(Protocol):
@@ -273,31 +275,73 @@ def test_a_method_without_a_return_type_is_refused_when_the_class_is_read():
             fake: Fake[NoReturn]
 
 
-# 7. Properties and public attributes are refused at import, with the text that says what to write.
+# 7. Properties and public attributes do not stop a fake at import. Reading one that the test did not set fails.
 
 
-def test_a_property_is_refused_at_import():
-    class Gauge(Protocol):
-        @property
-        def level(self) -> int: ...
-
-    with pytest.raises(SetupError, match=r"Gauge\.level is a property"):
-        @app_test(App(Orders, config={}))
-        class TestBad:
-            gauge: Fake[Gauge]
+class Gauge(Protocol):
+    @property
+    def level(self) -> int: ...
 
 
-def test_a_public_attribute_is_refused_at_import():
-    class Tank:
-        size: int = 3
+@provider
+def real_gauge() -> Gauge:
+    raise RuntimeError("the real gauge must not be used in a test")
 
-        def fill(self) -> int:
-            return 1
 
-    with pytest.raises(SetupError, match=r"Tank\.size is an attribute"):
-        @app_test(App(Orders, config={}))
-        class TestBad:
-            tank: Fake[Tank]
+class Tank:
+    size: int = 3
+
+    def fill(self) -> int:
+        return 1
+
+
+@provider
+def real_tank() -> Tank:
+    raise RuntimeError("the real tank must not be used in a test")
+
+
+@unit
+class GaugeUser:
+    gauge: Gauge
+
+    @query(public=True)
+    async def level(self) -> int:
+        return self.gauge.level
+
+
+@unit
+class TankUser:
+    tank: Tank
+
+    @query(public=True)
+    async def size(self) -> int:
+        return self.tank.size
+
+
+def test_a_property_that_is_read_fails_with_clear_text():
+    @unit_test(GaugeUser)
+    class TestGauge:
+        user: GaugeUser
+        gauge: Fake[Gauge]
+
+        async def reads_it(self):
+            await self.user.level()
+
+    with pytest.raises(FakeError, match=r"Gauge\.level is read"):
+        TestGauge().test_reads_it()
+
+
+def test_a_public_attribute_that_is_read_fails_with_clear_text():
+    @unit_test(TankUser)
+    class TestTank:
+        user: TankUser
+        tank: Fake[Tank]
+
+        async def reads_it(self):
+            await self.user.size()
+
+    with pytest.raises(FakeError, match=r"Tank\.size is read"):
+        TestTank().test_reads_it()
 
 
 # 8. A plain def test is refused; a class with no tests is refused.
@@ -366,8 +410,6 @@ class SharedMail:
         expect(await self.api.call("Orders.receipt", {"product": "pen"})).equals("shared")
 
 
-from di_review_shared import Orders as SharedOrders
-from di_review_shared import SharedMailTests
 
 
 @app_test(App(SharedOrders, config={}))

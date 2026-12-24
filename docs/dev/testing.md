@@ -67,7 +67,57 @@ Run it with `vector test` or `python -m pytest`. `@cases` gives each case its ow
 `test_answers_each_product[pen]`, so `-k pen` works. A unit test (`@unit_test`) runs one unit with no server:
 its field `orders: Orders` is the unit, with its fields filled in from the app.
 
-In a unit test, every provider that the unit needs, also indirectly, and that the test does not declare becomes a strict fake, like NestJS `useMocker`. A call to it without an answer fails the test. To use the real provider, declare it as `prices: Real[Prices]`. A unit test never connects to a database: an undeclared `Db` stops the import and says to write `db: Fake[Db]`.
+Most units need a `Db` or another unit. A unit test handles both the same way as any other provider: each one that the test does not declare is a strict fake, so a call to it without an answer fails the test. `db: Fake[Db]` needs no database settings, and `stock: Fake[Stock]` fakes another unit. Only the methods that other units can call are answered on a unit's fake: its `@contract`, `@query` and `@command` methods. `stock: Real[Stock]` uses the real unit, and its own needs are faked the same way. An undeclared `Db` stops the import and says to write `db: Fake[Db]`.
+
+```python
+from vector2 import App, Db, Model, key, query, unit
+from vector2.testing import Fake, Real, unit_test
+
+
+class Volume(Model):
+    id: int = key()
+    title: str
+
+
+@unit
+class Library:
+    db: Db
+
+    @query(path="/{id}", public=True)
+    async def one(self, id: int) -> Volume:
+        return await self.db.get(Volume, id)
+
+
+@unit
+class Shelf:
+    library: Library
+
+    @query(public=True)
+    async def title(self, id: int) -> str:
+        return (await self.library.one(id)).title
+
+
+@unit_test(Library)
+class TestLibrary:
+    library: Library
+    db: Fake[Db]              # no database settings needed; Db.get must return the Volume that it is given
+
+    async def gets_a_volume(self):
+        self.db.answer(Db.get, Volume(id=1, title="Dune"))
+        assert (await self.library.one(1)).title == "Dune"
+
+
+@unit_test(Shelf)
+class TestShelf:
+    shelf: Shelf
+    library: Fake[Library]    # another unit, faked: only its query and contract methods can be answered
+
+    async def title_comes_from_the_library(self):
+        self.library.answer(Library.one, Volume(id=1, title="Dune"))
+        assert await self.shelf.title(1) == "Dune"
+```
+
+A generic method such as `Db.get` is checked when the app calls it: its answer must be the model that the call passed (`Volume` here). A public attribute or property of the fake, such as `Db.long_transaction`, does not stop the import. It fails the test when the app reads it, unless the test sets it first with `self.db.attribute("long_transaction", 2.0)`.
 
 ### Fakes by hand, shared fakes, and fixtures
 
@@ -77,7 +127,21 @@ In a unit test, every provider that the unit needs, also indirectly, and that th
 - **Return types** are checked. `str | None`, `list[str]` and aliases are checked item by item. A method with no return type stops the import. A fake call with arguments that the real method does not take fails the test.
 - **Refused at import**: properties, static and class methods, generators, attributes and nested classes; a plain `def test_...` (it must be `async def`); a test class with no tests.
 - **An error that the unit catches** still fails the test, with the fake's own message.
-- **Database**: an app test that uses `Db` runs only with `vector test --database`, on the test database that it creates. Without it, the test is skipped with `requires vector test --database`. A test class never connects to the database in `vector.toml`.
+- **Database**: an app test that uses `Db` runs only with `vector test --database`, on a fresh PostgreSQL cluster for the run. Without it, the test is skipped with `requires vector test --database`. See the next section.
+- **Known limit**: a fake of an interface needs a provider that the test's modules can see (a real one, or a `@provider` in the same module). Without one, the unit does not build, and the framework's message says so. Write a hand-written fake class in that case.
+
+### The real database, and what it keeps
+
+`vector test --database --app app.py` creates a fresh PostgreSQL cluster for the run. It creates the tables of the models in the folder of the app, and runs the app on that cluster. The example is in `tests/database_run/`: `shelf_app.py` and `test_shelf.py`.
+
+| What | Kept between tests? | Checked by |
+| --- | --- | --- |
+| Rows that a test adds | Yes: the next test of the run sees them | `test_shelf.py`: the second test reads the row that the first one added |
+| Tables created by the run | Yes, for the whole run | the same test |
+| A new run | Starts empty: the first test can add the same id again | running the test twice |
+| Anything else in the cluster (sequences, settings) | Not checked | no test |
+
+Nothing is cleaned between tests. A test that needs a clean table must delete its own rows, or use an id that no other test uses. Only the tests of one run share the cluster.
 
 The class is checked when the module is imported. A wrong field stops the import with the text that says what
 to write:
@@ -157,6 +221,9 @@ class TestBad:
 | `... has no return type` | the answer cannot be checked | add the return type, such as `-> str` |
 | `... cannot check the return type` | a type that is not a plain class, union or container | use a plain type |
 | `... needs Db. Write x: Fake[Db]` | a unit test uses `Db` with no fake | write the fake |
+| `Fake[T] answered M with str, but M returns Volume for this call` | a generic method answered with the wrong model | answer with the model that the call passed |
+| `... is read, but the fake does not have it` | the app reads an attribute or property of a fake that the test did not set | `self.db.attribute("name", value)` in the test |
+| `T.m is not a @contract method` | the test answers a method that another unit cannot call | answer a `@contract`, `@query` or `@command` method |
 | `TestApp needs @app_test` | `TestApp` in a unit test | declare the unit as a field instead |
 | `... must be async def` | a test is a plain `def` | make it `async def` |
 | `... has no tests` | a test class with no `test_` method | add a test |
