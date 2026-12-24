@@ -1,6 +1,6 @@
 """Values in the form each database stores them, and back again.
 
-`style` is "sqlite", "mysql" or "mongo". Times are kept as timezone-aware
+`style` is "sqlite", "mysql", "mongo" or "neo4j". Times are kept as timezone-aware
 datetimes in the program.
 
 - SQLite keeps a time as text in UTC with a fixed width, `2026-12-24T10:00:00.000000Z`,
@@ -14,6 +14,8 @@ datetimes in the program.
   `<`, `>` and ORDER BY on a decimal are refused there, because text order is wrong.
   MongoDB keeps it as Decimal128 (at most 34 digits) and sorts correctly.
   Rows that 0.2.0 wrote as text (`12.50`) read back, but do not match the new form.
+- Neo4j keeps a time as fixed-width UTC text and a decimal as text. `<`, `>` and ORDER BY
+  on a decimal are refused there.
 """
 
 import dataclasses
@@ -81,9 +83,12 @@ def to_sql(sql_type: str, value: Any, style: str) -> Any:
             return utc.replace(tzinfo=None)
         if style == "mongo":
             return utc.replace(microsecond=utc.microsecond // 1000 * 1000)
+        if style == "neo4j":
+            # Fixed UTC text with microseconds: it sorts in time order and reads back exactly.
+            return utc.isoformat(timespec="microseconds")
         return f"{utc:%Y-%m-%dT%H:%M:%S}.{utc.microsecond:06d}Z"
     if sql_type == "date":
-        if style == "sqlite":
+        if style in ("sqlite", "neo4j"):
             return value.isoformat()
         if style == "mongo":
             return datetime.combine(value, time(), tzinfo=UTC)

@@ -33,6 +33,7 @@ otel = ["opentelemetry-proto==1.46.2"]
 # Drivers for `[database] kind`. Versions are ranges: pin them after checking the release pages.
 mysql = ["PyMySQL>=1.1.1,<2"]
 mongodb = ["pymongo>=4.9,<5"]
+neo4j = ["neo4j>=6.0,<7"]
 # Lower bound only: the latest release was not checked against PyPI in P63.
 brokers-redis = ["redis>=5"]
 # x402 and AP2 mandate checks. Matches cryptography in uv.lock. Only ES256 P-256 keys are used.

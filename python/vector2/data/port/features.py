@@ -95,6 +95,11 @@ ADAPTERS: dict[str, Adapter] = {
             "microsecond_times": True,
         },
     ),
+    "neo4j": Adapter(
+        "neo4j", "Neo4j", _TENANT_NOTE + " (a tenant predicate on every node and relationship)",
+        {name: False for name in FEATURES}
+        | {"transactions": True, "foreign_keys": True, "create_tables": True, "json_columns": True},
+    ),
     "mongodb": Adapter(
         "mongodb",
         "MongoDB",

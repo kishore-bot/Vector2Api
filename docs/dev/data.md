@@ -214,6 +214,7 @@ broken_at = await audit.verify(db, "acme")       # None when the chain is intact
 | `sqlite` | `vector2.data.port.sqlite` | `name` is the file, relative to `vector.toml`. |
 | `mysql` | `vector2.data.port.mysql` | Needs the `mysql` extra (`pip install "vector2api[mysql]"`) and `user`. |
 | `mongodb` | `vector2.data.port.mongo` | Needs the `mongodb` extra (`pip install "vector2api[mongodb]"`) and `user`. Transactions need a replica set. |
+| `neo4j` | `vector2.data.port.neo4j` | Needs the `neo4j` extra and `user`. Set `port = 7687` (the default 5432 is PostgreSQL's). Community Edition. |
 
 ### The same everywhere
 
@@ -292,6 +293,37 @@ Old rows still read. They may compare wrongly with new rows:
 - SQLite decimals written by 0.2.0 were text such as `12.50`. Equality with the new form (`12.5`) can miss them.
 - MongoDB times written by 0.2.0 already had milliseconds only, so they match new filters.
 - MongoDB decimals written by 0.2.0 are text. `=` and `In` filters match both the text and the new Decimal128 form. Range filters (`<`, `>`) and ORDER BY match only the new form, so old rows are missed there.
+
+### Neo4j
+
+With `kind = "neo4j"` the same `Model`, `Repo[T]` and queries work. Each table is a label, each column a property, and a `Ref` field is also a relationship from the row to its target.
+
+```toml
+[database]
+name = "neo4j"
+kind = "neo4j"
+user = "app"
+host = "127.0.0.1"
+port = 7687
+tls = "auto"
+```
+
+```python
+class Customer(Model):
+    id: int = key()
+    name: str
+
+class Order(Model):
+    id: int = key()
+    customer_id: Annotated[int, Ref(Customer)]
+    total: int
+
+# db.add(Order(...)) also creates (:orders)-[:CUSTOMER_ID]->(:customers).
+# Rows within 2 hops of a customer, nearest first, each once:
+orders = await db.reach(customer, Order, depth=2, limit=100)
+```
+
+`reach` walks only nodes of the same tenant that are not soft-deleted, and only models this process has used or created. It is a Neo4j feature: other databases raise a clear error. Transactions use read committed only. Decimal columns, `CHECK` rules and `sql` are not available on Neo4j.
 
 ## 🛠️ Migrations and checks
 
