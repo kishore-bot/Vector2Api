@@ -6,12 +6,16 @@ or reads a key or secret file.
 
 import asyncio
 import json
+import socket
 import time
 from contextlib import contextmanager
+from dataclasses import dataclass
 
 import pytest
 from protocol_fixtures import resolver
+from vector2.ai import mcp_client
 from vector2.ai.connect import Connections, pin_of, read_connections
+from vector2.ai.mcp_client import MCPCallError, MCPClient, RemoteEndpoint, RemoteTool, _sse
 from vector2.ai.redact import Redaction
 from vector2.ai.run import _active, _Budget
 from vector2.config.secret import Secret
@@ -460,3 +464,99 @@ def _budget(tools=8):
         yield
     finally:
         _active.reset(marker)
+
+
+# --- one address check for every remote client (MCP) -------------------------
+
+@dataclass
+class _Args:
+    query_number: int
+
+
+@dataclass
+class _Item:
+    number: int
+
+
+@dataclass
+class _Out:
+    value: _Item
+
+
+def _mcp(resolve, **changes):
+    endpoint = RemoteEndpoint(url="https://mcp.example/mcp",
+                              tools={"item": RemoteTool(permission="catalog.read", arguments=_Args, output=_Out)})
+    return MCPClient({"catalog": endpoint}, _resolve=resolve, **changes)
+
+
+def _answers(*answers):
+    """A resolver that gives the next answer each time it is asked: one address or a list of them."""
+    queue = list(answers)
+
+    def resolve(host, port, *args, **kwargs):
+        found = queue.pop(0)
+        found = found if isinstance(found, list) else [found]
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port)) for ip in found]
+    return resolve
+
+
+def _record_connections(monkeypatch):
+    opened = []
+
+    async def fake_open(host, port, **kwargs):
+        opened.append(host)
+        raise OSError("test: no network")
+
+    monkeypatch.setattr(mcp_client.asyncio, "open_connection", fake_open)
+    return opened
+
+
+READER_MCP = Caller("blue", "alice", ("catalog.read",))
+
+
+async def test_mcp_refuses_a_name_that_resolves_to_a_private_address(monkeypatch):
+    opened = _record_connections(monkeypatch)
+    client = _mcp(_answers("10.0.0.7"))
+    with caller_request(READER_MCP), pytest.raises(MCPCallError):
+        await client.call("catalog", "item", {"query_number": 1})
+    assert opened == []
+
+
+async def test_mcp_refuses_a_mixed_answer_with_one_private_address(monkeypatch):
+    opened = _record_connections(monkeypatch)
+    client = _mcp(_answers(["93.184.216.34", "192.168.1.4"]))
+    with caller_request(READER_MCP), pytest.raises(MCPCallError):
+        await client.call("catalog", "item", {"query_number": 1})
+    assert opened == []
+
+
+async def test_mcp_connects_only_to_the_address_it_checked_on_each_call(monkeypatch):
+    # The name answers a public address, then a private one: each call checks its own lookup,
+    # the second lookup is refused, and no connection goes to a private address.
+    opened = _record_connections(monkeypatch)
+    client = _mcp(_answers("93.184.216.34", "10.0.0.7"))
+    with caller_request(READER_MCP):
+        with pytest.raises(MCPCallError):
+            await client.call("catalog", "item", {"query_number": 1})
+        with pytest.raises(MCPCallError):
+            await client.call("catalog", "item", {"query_number": 1})
+    assert opened == ["93.184.216.34"]
+
+
+# --- text/event-stream answers ----------------------------------------------
+
+def test_sse_returns_the_one_answer_and_ignores_notifications():
+    body = (b'event: message\ndata: {"jsonrpc":"2.0","method":"notifications/progress","params":{}}\n\n'
+            b'data: {"jsonrpc":"2.0","id":"r1","result":{"ok":true}}\n\n')
+    assert _sse(body)["id"] == "r1"
+
+
+def test_sse_refuses_a_server_request_and_too_many_events():
+    request = b'data: {"jsonrpc":"2.0","id":"s1","method":"sampling/createMessage","params":{}}\n\n'
+    answer = b'data: {"jsonrpc":"2.0","id":"r1","result":{}}\n\n'
+    with pytest.raises(ValueError):
+        _sse(request + answer)
+    with pytest.raises(ValueError):
+        _sse(answer, limit=0)
+    with pytest.raises(ValueError):
+        _sse(b'data: {"jsonrpc":"2.0","method":"notifications/x"}\n\n')  # no answer at all

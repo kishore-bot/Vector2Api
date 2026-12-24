@@ -203,7 +203,7 @@ async def test_stateless_sdk_and_client(tmp_path, key_provider, auth_material, t
                 }
                 client = MCPClient({"catalog": RemoteEndpoint(url=resource, ca=str(ca), token=Secret(setup), tenant="blue",
                                    tools={"app.Catalog.item": RemoteTool(
-                                       permission="catalog.read", arguments=Arguments, output=Output)})})
+                                       permission="catalog.read", arguments=Arguments, output=Output)})}, _allow_private=True)
                 caller = Caller("blue", "reader", ("catalog.read",))
                 assert await _call_as(client, caller, "catalog", "app.Catalog.item", {"query_number": 7}) == Output(Item("blue", 7))
                 with pytest.raises(MCPCallError) as refused:
