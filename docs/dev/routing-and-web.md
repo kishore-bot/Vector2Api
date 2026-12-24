@@ -111,7 +111,7 @@ class Orders:
     db: Db
 ```
 
-Provide objects to the app with `App(..., provide=[...])`. `@provider(scope="request")` makes a value that lives for one request. Handlers ask for it with `Inject[...]`.
+Mark a class or function with `@provider` and the framework finds it by type, with no listing. `@provider(scope="request")` makes a value that lives for one request. Handlers ask for it with `Inject[...]`. `App(..., provide=[...])` is for ready values. Names, interfaces, lists, replacements in tests and flavors are in [dependency injection](dependency-injection.md).
 
 ### 🧱 Middleware
 
