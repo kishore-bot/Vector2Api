@@ -32,7 +32,6 @@ from hashlib import sha256
 from time import monotonic
 from typing import Any
 
-from vector2.ai.gateway import caller
 from vector2.ai.mcp_client import _META, _VERSION, _sse
 from vector2.ai.run import use
 from vector2.config.secret import Secret
@@ -509,8 +508,7 @@ class Connections:
 
     async def call(self, connection: str, tool: str, arguments: dict) -> Any:
         """Call one allowed tool of one connection. Bounded by the agent run and the connection's limits."""
-        caller()  # remote calls need an authenticated user; the caller is not sent
-        use(tools=1, required=True, in_turn=True)
+        use(tools=1, in_turn=True)  # counted inside an agent run; an ordinary request has no budget to spend
         link = self._links.get(connection) if type(connection) is str else None
         if link is None or tool not in link.spec.tools:
             raise Forbidden("The selected remote tool is not declared for this app.")

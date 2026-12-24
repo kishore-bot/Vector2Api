@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 import pytest
 from protocol_fixtures import resolver
+from vector2 import App, Caller, query, unit
 from vector2.ai import mcp_client
 from vector2.ai.connect import Connections, pin_of, read_connections
 from vector2.ai.mcp_client import (
@@ -666,3 +667,27 @@ def test_utcp_manual_and_templates_validate_with_the_pinned_sdk_models():
 
     listed = asyncio.run(go())
     assert listed[0]["inputSchema"] == SCHEMA
+
+
+async def test_a_connections_field_in_a_unit_serves_one_real_request(tls):
+    """`connect: Connections` is a plain typed field, filled like Db: no Inject, one request through the App."""
+    field = Connections(
+        read_connections({"weather": table()}),
+        tokens={"WEATHER_TOKEN": Secret("svc-token-123")},
+        transport=mcp_service([]),
+        resolve=resolver,
+    )
+
+    @unit
+    class Trips:
+        connect: Connections
+
+        @query
+        async def plan(self, caller: Caller, city: str) -> dict:
+            forecast = await self.connect.call("weather", "forecast", {"city": city})
+            return {"city": city, "forecast": forecast}
+
+    app = App(Trips, provide=[field], tokens={"blue": Caller("blue", "alice", ())})
+    async with app.serve(**tls.files) as server:
+        reply = await tls.get(server.port, "/trips/plan?city=Oslo", token="blue")
+    assert reply.json == {"city": "Oslo", "forecast": {"temp": 21}}
