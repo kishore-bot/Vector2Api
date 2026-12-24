@@ -127,12 +127,16 @@ class Help:
         """Explains the company rules."""
 ```
 
-The body must be empty (a docstring or `...`). `vector2.ai.knowledge` is where `rag`, `cag` and `Answer` live. The top-level `rag` name is not exported, because it would hide the `vector2.rag` module. `Answer` and `cag` are exported from `vector2`.
+The body must be empty (a docstring or `...`). The method must be exactly `(self, question: str) -> Answer` and `async def`; anything else stops the app at startup. Type hints are read with the framework's `hints()`, so string annotations work. The public body is only `question`.
+
+`rag`, `cag` and `Answer` live in `vector2.ai.knowledge`, and that import is the one to use: `from vector2.ai.knowledge import rag, cag, Answer`. The top-level `rag` name is not exported, because it would hide the `vector2.rag` module. `Answer` and `cag` are exported from `vector2`. The decorators are typed: they return the same function type they received.
 
 **RAG or CAG?**
 
 - **RAG** (`@rag`) searches the source for the closest passages (`top_k`, `min_score`) and sends only those. Use it for large sources. Cost grows with the question, not with the size of the source.
 - **CAG** (`@cag`) sends every passage of one small source, in a fixed order, on each call. Use it when the whole source fits the model's context limit. The provider caches the unchanged prefix, so repeat questions cost less. If the source is too large, the call is refused and you should use `@rag`.
+
+**How big a @cag source may be.** `max_input` counts one token per UTF-8 byte, so a byte of text is one unit of the limit. With the default `max_input = 8192`, the passages of a `@cag` source may total about 7,000 bytes, less the instruction, the question and a fixed reserve of 256 bytes. Each passage also counts 64 bytes for its quote. To allow a bigger source, raise `max_input` (up to 262144) and raise `tokens` so it covers `max_input + max_output`; the app refuses to start otherwise. A source over the limit is refused before any passage is read.
 
 **Settings.** `[ai]` in vector.toml holds `provider`, `model`, `max_input`, `max_output`, prices, `embedding_provider`, `embedding_model`, `embedding_dimensions`, `sources`, `timeout`, `retries` and the quotas. Keys are never in the file: `vector secrets set ai.api_key` and, for a separate embeddings key, `ai.embedding_api_key`. `base_url` and `embedding_base_url` point at an OpenAI-compatible server (HTTPS only). Wrong values stop the app when it starts. The settings are read only by apps that use AI.
 
@@ -145,9 +149,12 @@ The body must be empty (a docstring or `...`). `vector2.ai.knowledge` is where `
 - Unknown or failed calls are charged conservatively. A retry with the same key is refused, not charged again. Only safe errors are retried.
 - A question longer than the context limit is refused before any call.
 - A `@rag` answer with no passage above `min_score` makes no model call. It returns `found=False` with a fixed text.
-- Citation numbers the model invents are removed from the text, and only real passages are returned as sources.
+- Citation numbers the model invents are removed from the text, and only real passages are returned as sources. If the model cites nothing, `sources` is empty; it is not filled with every passage.
 - Documents are quoted as JSON data in a user message. Their text is never placed in the system instruction.
-- Answers are not cached. A CAG source is cached in memory per worker, keyed by tenant, source and the version digest, with at most 16 entries and 4 MiB. A changed document is read again on the next call.
+- Answers are not cached. A CAG source is cached in memory per worker, keyed by tenant, source and a digest of every document's name, version, date and size. The cache holds at most 4 MiB in total per worker, and the least recently used entries leave first. A `@cag` call reads only the document names, versions and sizes; it reads the chunk text only on a cache miss, in the same snapshot. Any new version changes the digest, so the next call sees it at once. `Rag` has no delete call, so a removed document is only seen as a changed source when a version is written.
+- Idempotency: `@rag` and `@cag` are `fresh` routes that run outside a transaction, so no database transaction is held during the model call. With an `Idempotency-Key` header, the model call key is a hash of the tenant, the user, the operation, the header and the question; a repeat is refused by the ledger, not charged. Without the header, each call gets a fresh key, so a client retry is charged again. The code is in `core/plan.py` (`untransacted`) and `core/idempotency.py`. The stored-answer path in `data/tx.py` is not used for model calls.
+
+**MCP.** `mcp=True` is the default, so an answer route is an MCP tool with the same `allow=` check. The MCP tool takes `body.question`. The instruction is not sent to MCP clients. Use `mcp=False` to hide a route from MCP.
 
 **Prompt caching on the wire.** Anthropic gets one `cache_control` breakpoint after the documents. OpenAI caches the stable prefix automatically. Gemini uses its implicit cache on the stable prefix. Explicit Gemini caches (`cachedContents`) are not used.
 
