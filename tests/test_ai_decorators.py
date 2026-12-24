@@ -311,6 +311,24 @@ async def test_cag_reads_chunks_only_on_a_miss_and_sees_an_update_at_once(databa
     assert "version one" in brain.calls[1][1].text and "version two" in brain.calls[2][1].text
 
 
+async def test_cag_counts_a_source_once_when_requests_load_it_together(database):
+    brain = Brain()
+    async with open_db(Config({"database": database}).database) as db:
+        ai, store = await stack(db, brain)
+        await put(store, ME, "rules", ["rule one"], source="company-rules")
+        both, real = asyncio.Barrier(2), db._run
+
+        async def meet(sql, *args, **kwargs):
+            if "c.position, c.content" in sql:
+                await both.wait()  # both requests missed the cache before one of them fills it
+            return await real(sql, *args, **kwargs)
+
+        db._run = meet
+        async with asyncio.timeout(5):
+            await asyncio.gather(rules(ME, ai, store), rules(ME, ai, store))
+    assert store._cached == sum(len(kept.quoted_text.encode()) for kept in store._texts.values())
+
+
 async def test_cag_refuses_a_big_source_before_any_chunk_is_read(database):
     brain = Brain()
     async with open_db(Config({"database": database}).database) as db:

@@ -330,7 +330,8 @@ class Rag:
         size = len(text.encode("utf-8"))
         if size > limit:
             raise Invalid("The RAG source is larger than this call allows. Use @rag for it.")
-        if size <= MAX_CACHED_BYTES:
+        # Another request may have stored the same key while this one was reading: count it once.
+        if size <= MAX_CACHED_BYTES and key not in self._texts:
             self._texts[key] = built
             self._cached += size
             while self._cached > MAX_CACHED_BYTES:
