@@ -6,25 +6,26 @@ import inspect
 import json
 import sys
 import tempfile
+import types
 import typing
-from collections.abc import Awaitable, Callable, Coroutine, Mapping
+from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from functools import wraps
 from pathlib import Path
-from typing import Annotated, Any, Self
-
-import pytest
+from typing import Annotated, Any, Literal, Self
 
 from vector2 import _native
 from vector2.api.app import App
 from vector2.api.certificate import dev_certificate
 from vector2.cli.call import find, target
-from vector2.config.settings import FILE
+from vector2.config.settings import FILE, Source, _test_database
 from vector2.core import osfs
 from vector2.core.errors import CliError, StartupError
 from vector2.core.graph import Node
-from vector2.core.unit import Named, provider
+from vector2.core.graph import _provider as _graph_provider
+from vector2.core.unit import PROVIDER_SCOPE, Named, provider
+from vector2.data.db import Db
 
 
 def scenario[**P, T](function: Callable[P, Coroutine[Any, Any, T]]) -> Callable[P, T]:
@@ -36,7 +37,7 @@ def scenario[**P, T](function: Callable[P, Coroutine[Any, Any, T]]) -> Callable[
     def run(*args: P.args, **kwargs: P.kwargs) -> T:
         return asyncio.run(function(*args, **kwargs), loop_factory=osfs.selector_loop_factory())
 
-    run.__vector_scenario__ = True
+    setattr(run, "__vector_scenario__", True)  # noqa: B010 - a dunder name set on a function for pyright
     return run
 
 
@@ -232,7 +233,8 @@ def expect(reply: Reply) -> Expectation:
 # Declarative test classes: `@app_test` and `@unit_test`.
 #
 # A test class says by type what it needs. `api: TestApp` is the running app. `mail: Fake[Mail]` replaces
-# Mail in the app for one test and records calls to it. Each test gets a new app and new fakes.
+# Mail in the app for one test and records calls to it. `mail: FakeMail` takes a hand-written fake class.
+# `real: Real[Prices]` keeps a real provider. Each test gets a new app and new fakes.
 
 
 class SetupError(Exception):
@@ -251,7 +253,6 @@ class Call:
     kwargs: dict[str, object]
 
 
-_ANY = object()  # no return annotation: any answer, and None when not answered
 _NONE = type(None)
 
 
@@ -261,25 +262,21 @@ class Fake[T]:
 
     def __init__(self) -> None:
         self._target: type = object
+        self._shown: type = object  # the type that the field names, for messages
         self._returns: dict[str, object] = {}
+        self._signatures: dict[str, inspect.Signature] = {}
         self._answers: dict[str, object] = {}
         self._calls: dict[str, list[Call]] = {}
         self._errors: list[str] = []
         self._provider: type = object
-        self._shown: type = object  # the type that the field names, for messages
 
     def answer[R](self, method: Callable[..., Awaitable[R] | R], value: R) -> None:
         """Set what `method` returns from now on. The value must have the method's return type."""
         name = self._name_of(method)
         expected = self._returns[name]
-        owner = getattr(method, "__qualname__", name)
-        if expected is _NONE and value is not None:
-            raise FakeError(f"{self._label()}.answer({owner}, ...): {name} returns None. "
-                            "Answer with None, or leave it out.")
-        if isinstance(expected, type) and expected is not _NONE and not _isinstance(value, expected):
-            article = "an" if expected.__name__[:1].lower() in "aeiou" else "a"
-            raise FakeError(f"{self._label()}.answer({owner}, ...): {name} returns "
-                            f"{expected.__name__}, not {type(value).__name__}. Answer with {article} {expected.__name__}.")
+        if not _matches(value, expected):
+            raise FakeError(f"{self._label()}.answer({self._shown.__name__}.{name}, ...): {name} returns "
+                            f"{_describe(expected)}, not {type(value).__name__}. Answer with a value of that type.")
         self._answers[name] = value
 
     def calls(self, method: Callable[..., object]) -> list[Call]:
@@ -296,33 +293,50 @@ class Fake[T]:
             raise FakeError(f"{self._label()} has no method {name or repr(method)}. Its methods are: {methods}.")
         return name
 
-    def _bind(self, target: type, label: str | None, scope: str, shown: type | None = None) -> None:
+    def _bind(self, target: type, label: str | None, scope: Literal["app", "request"],
+              shown: type | None = None) -> None:
         """Make the provider class of this fake: a subclass of `target` whose methods record into this object.
         `shown` is the type the field names, which is `target` itself unless the provider is a subclass."""
         self._target = target
         self._shown = shown or target
+        owner = self._shown.__name__
+        _refuse_members(target, owner)
         namespace: dict[str, object] = {"__init__": _no_init, "__module__": target.__module__,
-                                        "__qualname__": f"Fake{target.__name__}"}
+                                        "__qualname__": f"Fake{owner}"}
         for name, real in inspect.getmembers(target, inspect.isfunction):
             if not name.startswith("_"):
-                self._returns[name] = _return_type(real)
+                self._returns[name] = _return_hint(real, owner, name)
+                self._signatures[name] = inspect.signature(real)
                 namespace[name] = _fake_method(self, name, real)
-        cls = type(f"Fake{target.__name__}", (target,), namespace)
+        cls = type(f"Fake{owner}", (target,), namespace)
         gives = target if getattr(target, "_is_protocol", False) else None
-        self._provider = provider(cls, scope=scope, name=label, gives=gives)
+        provider(cls, scope=scope, name=label, gives=gives)  # marks the class in place
+        self._provider = cls
 
     def _record(self, name: str, args: tuple[object, ...], kwargs: dict[str, object]) -> object:
+        owner = f"{self._shown.__name__}.{name}"
+        try:
+            self._signatures[name].bind(None, *args, **kwargs)
+        except TypeError as error:
+            message = (f"{owner} got arguments the real method does not take: {error}. "
+                       "The app called it with the wrong arguments.")
+            self._errors.append(message)
+            raise FakeError(message) from None
         self._calls.setdefault(name, []).append(Call(args, kwargs))
         if name in self._answers:
             return self._answers[name]
         expected = self._returns[name]
-        if expected is _ANY or expected is _NONE:
+        if expected is _NONE:
             return None
-        message = (f"{self._label()} has no answer for {self._shown.__name__}.{name}, which must return "
-                   f"{getattr(expected, '__name__', expected)}. In the test, call fake.answer("
-                   f"{self._shown.__name__}.{name}, value) before the app calls it.")
+        message = (f"{self._label()} has no answer for {owner}, which must return {_describe(expected)}. "
+                   f"In the test, call fake.answer({owner}, value) before the app calls it.")
         self._errors.append(message)
         raise FakeError(message)
+
+
+# Marks a real provider in a test class: `prices: Real[Prices]`. The field is the real instance, and pyright sees
+# Prices. In a unit test it is the only real part: everything it needs that is not declared becomes a strict fake.
+type Real[T] = T
 
 
 def _no_init(self: object) -> None:
@@ -330,49 +344,173 @@ def _no_init(self: object) -> None:
 
 
 def _fake_method(fake: Fake, name: str, real: Callable[..., object]) -> Callable[..., object]:
+    method: Callable[..., object]
     if inspect.iscoroutinefunction(real):
-        async def method(self: object, *args: object, **kwargs: object) -> object:
+        async def async_method(self: object, *args: object, **kwargs: object) -> object:
             return fake._record(name, args, kwargs)
+        method = async_method
     else:
-        def method(self: object, *args: object, **kwargs: object) -> object:
+        def sync_method(self: object, *args: object, **kwargs: object) -> object:
             return fake._record(name, args, kwargs)
+        method = sync_method
     method.__name__ = name
     return method
 
 
-def _return_type(function: Callable[..., object]) -> object:
+def _check_target(target: type, where: str) -> None:
+    """The checks that a fake needs from its type, without any provider: no property or attribute, and a return
+    type for every method."""
+    owner = target.__name__
+    _refuse_members(target, owner)
+    for name, real in inspect.getmembers(target, inspect.isfunction):
+        if not name.startswith("_"):
+            _return_hint(real, owner, name)
+
+
+def _refuse_members(target: type, owner: str) -> None:
+    """A fake supports plain methods only. Properties, attributes and the rest are refused now, with the text
+    that says what to write, not left to fail later."""
+    for klass in target.__mro__:
+        if klass is object:
+            continue
+        for name in inspect.get_annotations(klass):
+            if not name.startswith("_"):
+                raise SetupError(f"{owner}.{name} is an attribute. A fake supports plain methods only. "
+                                 "Remove the field, or make it a method.")
+    for name in dir(target):
+        if name.startswith("_"):
+            continue
+        attribute = inspect.getattr_static(target, name)
+        if isinstance(attribute, property):
+            kind = "a property"
+        elif isinstance(attribute, staticmethod):
+            kind = "a static method"
+        elif isinstance(attribute, classmethod):
+            kind = "a class method"
+        elif inspect.isfunction(attribute):
+            if not (inspect.isasyncgenfunction(attribute) or inspect.isgeneratorfunction(attribute)):
+                continue
+            kind = "a generator"
+        elif isinstance(attribute, type):
+            kind = "a nested class"
+        else:
+            kind = "an attribute"
+        raise SetupError(f"{owner}.{name} is {kind}. A fake supports plain methods only. "
+                         "Remove the field, or make it a method.")
+
+
+def _return_hint(function: Callable[..., object], owner: str, name: str) -> object:
+    """The return type of a method. It must exist and be one that `_matches` can check."""
     try:
-        hints = typing.get_type_hints(function)
-    except (NameError, TypeError, AttributeError):  # an unresolved annotation: no check
-        return _ANY
+        hints = typing.get_type_hints(function, include_extras=True)
+    except (NameError, TypeError, AttributeError, SyntaxError) as error:
+        raise SetupError(f"{owner}.{name}: cannot read the return type ({error}). Write it as a plain type.") from None
     if "return" not in hints:
-        return _ANY
-    return _NONE if hints["return"] is None else hints["return"]
+        raise SetupError(f"{owner}.{name} has no return type. Add one, such as -> str, so that a fake knows "
+                         "what to answer.")
+    hint = hints["return"]
+    _check_hint(hint, f"{owner}.{name}")
+    return hint
 
 
-def _isinstance(value: object, expected: type) -> bool:
-    try:
-        return isinstance(value, expected)
-    except TypeError:  # a protocol that is not runtime checkable
+def _check_hint(hint: object, where: str) -> None:
+    if hint is None or hint is _NONE or hint is Any:
+        return
+    origin = typing.get_origin(hint)
+    if origin is Annotated:
+        return _check_hint(typing.get_args(hint)[0], where)
+    if isinstance(hint, typing.TypeAliasType):
+        return _check_hint(hint.__value__, where)
+    if origin in (typing.Union, types.UnionType):
+        for arg in typing.get_args(hint):
+            _check_hint(arg, where)
+        return
+    if origin is typing.Literal:
+        return
+    if origin in (list, set, frozenset):
+        (item,) = typing.get_args(hint)
+        return _check_hint(item, where)
+    if origin is dict:
+        key, value = typing.get_args(hint)
+        _check_hint(key, where)
+        return _check_hint(value, where)
+    if origin is tuple:
+        for arg in typing.get_args(hint):
+            if arg is not Ellipsis:
+                _check_hint(arg, where)
+        return
+    if origin is None and isinstance(hint, type):
+        return
+    raise SetupError(f"{where}: cannot check the return type {_describe(hint)}. Use a plain class, a union, "
+                     "list, set, dict, tuple or Literal.")
+
+
+def _matches(value: object, hint: object) -> bool:
+    """True when `value` has the type `hint`. Containers are checked item by item."""
+    if hint is Any:
         return True
+    if hint is None or hint is _NONE:
+        return value is None
+    origin = typing.get_origin(hint)
+    if origin is Annotated:
+        return _matches(value, typing.get_args(hint)[0])
+    if isinstance(hint, typing.TypeAliasType):
+        return _matches(value, hint.__value__)
+    if origin in (typing.Union, types.UnionType):
+        return any(_matches(value, arg) for arg in typing.get_args(hint))
+    if origin is typing.Literal:
+        return value in typing.get_args(hint)
+    if origin in (list, set, frozenset):
+        (item,) = typing.get_args(hint)
+        return isinstance(value, origin) and all(_matches(part, item) for part in value)  # type: ignore[union-attr]
+    if origin is dict:
+        key, item = typing.get_args(hint)
+        return isinstance(value, dict) and all(_matches(k, key) and _matches(v, item) for k, v in value.items())
+    if origin is tuple:
+        args = typing.get_args(hint)
+        if len(args) == 2 and args[1] is Ellipsis:
+            return isinstance(value, tuple) and all(_matches(part, args[0]) for part in value)
+        return isinstance(value, tuple) and len(value) == len(args) and all(
+            _matches(part, arg) for part, arg in zip(value, args))
+    if isinstance(hint, type):
+        try:
+            return isinstance(value, hint)
+        except TypeError:  # a protocol that is not runtime checkable: its members must be there
+            return all(hasattr(value, member) for member in typing.get_protocol_members(hint))
+    return False
+
+
+def _describe(hint: object) -> str:
+    if hint is None or hint is _NONE:
+        return "None"
+    if hint is Any:
+        return "Any"
+    if isinstance(hint, typing.TypeAliasType):
+        return hint.__name__
+    if isinstance(hint, type) and typing.get_origin(hint) is None:
+        return hint.__name__
+    return str(hint).replace("typing.", "")
 
 
 @dataclass(frozen=True, slots=True)
 class _Need:
-    """One field of a test class: a fake, the app client, or the unit under test."""
+    """One field of a test class: a fake, a hand-written fake, a real provider, the app client or the unit."""
 
     name: str
-    kind: str  # "fake", "client" or "unit"
-    target: type | None = None  # the provider's own class, which the fake extends
+    kind: str  # "fake", "hand", "real", "client" or "unit"
+    target: type = object  # the type that the provider gives
     label: str | None = None
-    scope: str = "app"
-    shown: type | None = None  # the type that the field names
+    scope: Literal["app", "request"] = "app"
+    shown: type = object  # the type that the field names
+    source: object = None  # the provider's class or function, for hand and real fields
+    cls: type = object  # the hand-written fake class
 
 
 def app_test(app: App) -> Callable[[type], type]:
     """Turn a test class into tests that run `app` over HTTP/3, one new app per test.
 
-    Fields: `api: TestApp` is the running app. `name: Fake[Type]` replaces a provider of Type for that test.
+    Fields: `api: TestApp` is the running app. `name: Fake[Type]` replaces a provider of Type for that test, and
+    `name: FakeClass` uses a hand-written fake class in its place. `name: Real[Type]` is the real provider.
     Each `async def` method becomes a test named `test_<method>`. Use `@cases` to run it with several inputs.
     """
     template = app
@@ -380,46 +518,65 @@ def app_test(app: App) -> Callable[[type], type]:
     def decorate(cls: type) -> type:
         _check_class(cls)
         needs = _needs(cls, template, unit=None)
-        build = lambda replace: _rebuild(template, replace)
-        _probe(cls, needs, build)
-        return _install(cls, needs, build, unit=None)
+        _probe(cls, needs, template)
+        return _install(cls, needs, template, unit=None)
 
     return decorate
 
 
-def unit_test(unit: type) -> Callable[[type], type]:
-    """Turn a test class into tests of one unit, with no server and no network. Fields: `name: Unit` is the unit
-    under test (its fields are filled from the app), and `name: Fake[Type]` replaces a provider of Type."""
-    file = sys._getframe(1).f_globals.get("__file__")
-    template = App(unit, config=Path(file).with_name(FILE) if file else {})
+def unit_test(unit: type, *, config: Source | None = None) -> Callable[[type], type]:
+    """Turn a test class into tests of one unit, with no server and no network.
+
+    Fields: `name: Unit` is the unit under test. Every provider that the unit needs (also indirectly) becomes a
+    strict fake unless it is declared: `name: Fake[Type]`, or a hand-written class. `name: Real[Type]` is the only
+    way to get a real one. A `Db` that is not declared is an error: a unit test never connects to a database.
+    """
+    if config is None:
+        file = sys._getframe(1).f_globals.get("__file__")
+        config = Path(file).with_name(FILE) if file else {}
+    template = App(unit, config=config)
 
     def decorate(cls: type) -> type:
         _check_class(cls)
         needs = _needs(cls, template, unit=unit)
-        build = lambda replace: _rebuild(template, replace)
-        _probe(cls, needs, build)
-        return _install(cls, needs, build, unit=unit)
+        _probe(cls, needs, template)
+        _unit_app(template, needs)  # refuses an undeclared Db now, before any test runs
+        return _install(cls, needs, template, unit=unit)
 
     return decorate
 
 
 def cases(**named: tuple[object, ...]) -> Callable[[Callable], Callable]:
-    """Run a test once for each named case. The case values match the method's parameters, in order.
+    """Run a test once for each named case. The values fill the first parameters of the method, in order. Any
+    other parameter is a pytest fixture.
 
         @cases(empty=("", 400), good=("pen", 200))
-        async def checks_the_product(self, product: str, status: int): ...
+        async def checks_the_product(self, product: str, status: int, tmp_path): ...
     """
+    import pytest  # only here: the rest of this module works where pytest is not installed
 
     def decorate(function: Callable) -> Callable:
+        name = function.__qualname__
         params = list(inspect.signature(function).parameters)[1:]  # without self
         if not params:
-            raise SetupError(f"{function.__qualname__} has no parameters, so it cannot take @cases. Remove @cases.")
+            raise SetupError(f"{name} has no parameters, so it cannot take @cases. Remove @cases.")
+        if not named:
+            raise SetupError(f"{name}: give at least one case, such as @cases(good=(\"pen\", 200)).")
+        first = next(iter(named))
+        width = len(named[first]) if isinstance(named[first], tuple) else 0
+        if width == 0:
+            raise SetupError(f"{name}: case {first!r} must be a tuple of at least one value.")
         for case, values in named.items():
-            if not isinstance(values, tuple) or len(values) != len(params):
-                raise SetupError(f"{function.__qualname__}: case {case!r} must give {len(params)} values, "
-                                 f"for {', '.join(params)}.")
+            if not isinstance(values, tuple):
+                raise SetupError(f"{name}: case {case!r} must be a tuple of values.")
+            if len(values) != width:
+                raise SetupError(f"{name}: case {case!r} gives {len(values)} values, but the first case gives "
+                                 f"{width}. Every case gives the same number.")
+        if width > len(params):
+            raise SetupError(f"{name}: case {first!r} gives {width} values, but the method has {len(params)} "
+                             "parameters after self. Remove a value.")
         rows = [pytest.param(*values, id=case) for case, values in named.items()]
-        return pytest.mark.parametrize(", ".join(params), rows)(function)
+        return pytest.mark.parametrize(",".join(params[:width]), rows)(function)
 
     return decorate
 
@@ -432,23 +589,40 @@ def _check_class(cls: type) -> None:
         raise SetupError(f"{cls.__name__}: a test class must not have __init__. Declare its fields with types.")
 
 
-def _probe(cls: type, needs: list[_Need], build: Callable[[list[type]], App]) -> None:
-    """Build the app once per fake field, now, so a wrong field fails when the module is imported."""
+def _probe(cls: type, needs: list[_Need], template: App) -> None:
+    """Build the app once per declared fake now, so a wrong field fails when the module is imported."""
     for need in needs:
-        if need.kind != "fake":
+        if need.kind == "fake":
+            handle = Fake()
+            handle._bind(need.target, need.label, need.scope, need.shown)
+            source = handle._provider
+        elif need.kind == "hand":
+            source = need.cls
+        else:
             continue
-        handle = Fake()
-        handle._bind(need.target, need.label, need.scope, need.shown)
+        drop = [(n.target, n.label) for n in needs if n.kind in ("fake", "hand")]
         try:
-            app = build([handle._provider])
+            app = _rebuild(template, [source], drop)
         except StartupError as error:
             raise SetupError(f"{cls.__name__}.{need.name}: {error}") from None
-        _check_used(app, {need.name: handle})
+        node = next(n for n in app._graph.providers if n.source is source)
+        if not node.used_by:
+            shown = (need.shown if need.shown is not object else need.cls).__name__
+            raise SetupError(f"{cls.__name__}.{need.name}: nothing in the app asks for {shown}. "
+                             f"Remove the field {need.name}, or use the unit that needs it.")
 
 
-def _rebuild(template: App, replace: list[type]) -> App:
-    units, options = template._recipe
-    return App(*units, **options, replace=replace)
+def _rebuild(template: App, extra: Sequence[object], drop: Sequence[tuple[object, str | None]]) -> App:
+    """The template's app again, with `extra` replacements. An app-level replace= of the same provider as a field
+    is left out: the field wins."""
+    units, recipe = template._recipe
+    options: dict[str, Any] = dict(recipe)
+    kept = []
+    for item in recipe["replace"]:
+        node = next(n for n in template._graph.providers if n.source is item)
+        if not any(node.provides is target and node.label == label for target, label in drop):
+            kept.append(item)
+    return App(*units, **(options | {"replace": [*kept, *extra]}))  # type: ignore[arg-type]
 
 
 def _needs(cls: type, template: App, unit: type | None) -> list[_Need]:
@@ -458,31 +632,54 @@ def _needs(cls: type, template: App, unit: type | None) -> list[_Need]:
         raise SetupError(f"{cls.__name__}: {error}. Import every name that its field types use.") from None
     needs = []
     for name, hint in hints.items():
-        if typing.get_origin(hint) is Fake:
+        origin = typing.get_origin(hint)
+        if origin is Fake or origin is Real:
             (inner,) = typing.get_args(hint)
-            target, label = inner, None
-            inner_type = typing.get_args(inner)[0] if typing.get_origin(inner) is Annotated else inner
-            if typing.get_origin(inner) is Annotated:
-                target = typing.get_args(inner)[0]
-                label = next((m.name for m in typing.get_args(inner)[1:] if isinstance(m, Named)), None)
+            target, label = _split_label(inner)
+            if origin is Fake:
+                _check_target(target, f"{cls.__name__}.{name}")  # the shape first, then the provider
             node = _provider_of(cls, name, template, target, label)
-            needs.append(_Need(name, "fake", node.provides, label, node.scope, shown=inner_type))
+            if origin is Real:
+                if node.scope == "request":
+                    raise SetupError(f"{cls.__name__}.{name}: {target.__name__} is per request. A test class can "
+                                     "only take an app-wide real provider; use Fake[...] for it.")
+                needs.append(_Need(name, "real", node.provides, label, node.scope, target, node.source))
+            else:
+                needs.append(_Need(name, "fake", node.provides, label, node.scope, target))
+        elif isinstance(hint, type) and PROVIDER_SCOPE in vars(hint):
+            node = _graph_provider(hint)
+            if node.scope == "request":
+                raise SetupError(f"{cls.__name__}.{name}: {hint.__name__} is per request. A hand-written fake "
+                                 "must be app-wide.")
+            if node.takes:
+                raise SetupError(f"{cls.__name__}.{name}: {hint.__name__} takes constructor parameters. A "
+                                 "hand-written fake takes none; write its needs as fields or use Fake[...].")
+            _provider_of(cls, name, template, node.provides, node.label)
+            needs.append(_Need(name, "hand", node.provides, node.label, node.scope, node.provides, None, hint))
         elif hint is TestApp and unit is None:
             needs.append(_Need(name, "client"))
         elif unit is not None and hint is unit:
             needs.append(_Need(name, "unit"))
         elif hint is TestApp:
             raise SetupError(f"{cls.__name__}.{name}: TestApp needs @app_test. A unit test has no server: "
-                             f"declare the unit instead, as {name}: {unit.__name__}.")
+                             f"declare the unit instead, as {name}: {unit.__name__ if unit else 'the unit'}.")
         else:
             shown = getattr(hint, "__name__", repr(hint))
             raise SetupError(f"{cls.__name__}.{name}: {shown} is not a test field. Write {name}: Fake[{shown}] "
-                             "to replace it in the app, or name the thing under test.")
+                             "to replace it in the app, a hand-written fake class, or Real[...] for a real one.")
     return needs
 
 
+def _split_label(inner: object) -> tuple[type, str | None]:
+    if typing.get_origin(inner) is Annotated:
+        base = typing.get_args(inner)[0]
+        label = next((m.name for m in typing.get_args(inner)[1:] if isinstance(m, Named)), None)
+        return base, label
+    return inner, None  # type: ignore[return-value]
+
+
 def _provider_of(cls: type, name: str, template: App, target: type, label: str | None) -> Node:
-    """The provider that the fake replaces. Exactly one provider of this flavor must match, as in replace=."""
+    """The provider that a field stands for. Exactly one provider of this flavor must match, as in replace=."""
     graph = template._graph
     # Every flavor counts, as in replace=: a provider of another flavor can still be replaced.
     found = [node for node in graph._pool(target, None, every=True) if node.label == label and not node.collects
@@ -499,31 +696,48 @@ def _provider_of(cls: type, name: str, template: App, target: type, label: str |
     return (active or found)[0]
 
 
-
-def _install(cls: type, needs: list[_Need], build: Callable[[list[type]], App], *, unit: type | None) -> type:
-    """Replace each `async def` with a sync test that pytest runs without any plugin."""
-    for name, method in list(vars(cls).items()):
-        if name.startswith("_") or not inspect.iscoroutinefunction(method):
+def _install(cls: type, needs: list[_Need], template: App, *, unit: type | None) -> type:
+    """Replace each `async def` with a sync test that pytest runs without any plugin. Methods of base classes
+    become tests of this class too, so a shared base can hold fields and tests."""
+    seen: set[str] = set()
+    for klass in cls.__mro__:
+        if klass is object:
             continue
-        test_name = name if name.startswith("test_") else f"test_{name}"
-        if test_name in vars(cls):
-            raise SetupError(f"{cls.__name__}: {test_name} is already a method. Rename one of them.")
-        delattr(cls, name)
-        setattr(cls, test_name, _test(needs, build, method, unit))
+        for name, value in list(vars(klass).items()):
+            if name.startswith("_") or name in seen:
+                continue
+            seen.add(name)
+            if getattr(value, "__vector_test__", False):
+                continue
+            if not inspect.iscoroutinefunction(value):
+                if name.startswith("test_") and inspect.isfunction(value):
+                    raise SetupError(f"{cls.__name__}.{name} must be async def. Every app test runs in its own "
+                                     "event loop.")
+                continue
+            test_name = name if name.startswith("test_") else f"test_{name}"
+            if test_name in vars(cls) and test_name != name:
+                raise SetupError(f"{cls.__name__}: {test_name} is already a method. Rename one of them.")
+            if klass is cls:
+                delattr(cls, name)
+            setattr(cls, test_name, _test(needs, template, value, unit))
+    if not any(name.startswith("test_") for name in dir(cls)):
+        raise SetupError(f"{cls.__name__} has no tests. Add an async def method, such as "
+                         "async def checks_the_app(self).")
     return cls
 
 
-def _test(needs: list[_Need], build: Callable[[list[type]], App], method: Callable, unit: type | None) -> Callable:
+def _test(needs: list[_Need], template: App, method: Callable, unit: type | None) -> Callable:
     @functools.wraps(method)
     def test(self: object, **kwargs: object) -> None:
         run = _run_app if unit is None else functools.partial(_run_unit, unit)
-        asyncio.run(run(self, needs, build, method, kwargs), loop_factory=osfs.selector_loop_factory())
+        asyncio.run(run(self, needs, template, method, kwargs), loop_factory=osfs.selector_loop_factory())
 
+    test.__vector_test__ = True  # type: ignore[attr-defined]
     return test
 
 
 def _handles(needs: list[_Need]) -> dict[str, Fake]:
-    """One fresh fake per fake field, bound to its target and scope."""
+    """One fresh fake per declared fake field, bound to its target and scope."""
     handles = {}
     for need in needs:
         if need.kind == "fake":
@@ -534,49 +748,105 @@ def _handles(needs: list[_Need]) -> dict[str, Fake]:
     return handles
 
 
-def _problems(handles: dict[str, Fake]) -> list[str]:
-    return [error for handle in handles.values() for error in handle._errors]
+def _problems(handles: list[Fake]) -> list[str]:
+    return [error for handle in handles for error in handle._errors]
 
 
-def _check_used(app: App, handles: dict[str, Fake]) -> None:
-    """A fake that nothing asks for is an error: it would never be used, so the test would prove nothing."""
-    for name, handle in handles.items():
-        node = next(node for node in app._graph.providers if node.source is handle._provider)
-        if not node.used_by:
-            raise SetupError(f"{handle._label()}: nothing in the app asks for {handle._shown.__name__}. "
-                             f"Remove the field {name}, or use the unit that needs it.")
+def _value(app: App, source: object) -> object:
+    node = next(n for n in app._graph.providers if n.source is source)
+    return app._graph.values[node]
 
 
-async def _run_app(instance: object, needs: list[_Need], build: Callable[[list[type]], App],
-                   method: Callable, kwargs: dict[str, object]) -> None:
+def _is_db(node: Node) -> bool:
+    return isinstance(node.provides, type) and issubclass(node.provides, Db)
+
+
+async def _run_app(instance: object, needs: list[_Need], template: App, method: Callable,
+                   kwargs: dict[str, object]) -> None:
+    import pytest
+
     handles = _handles(needs)
-    app = build([handle._provider for handle in handles.values()])
-    _check_used(app, handles)
+    extra: list[object] = [handle._provider for handle in handles.values()]
+    extra += [n.cls for n in needs if n.kind == "hand"]
+    drop: list[tuple[object, str | None]] = [(n.target, n.label) for n in needs if n.kind in ("fake", "hand")]
+    app = _rebuild(template, extra, drop)
+    if any(_is_db(node) and node.used_by and node.found != "replaced" for node in app._graph.providers) \
+            and _test_database.get() is None:
+        pytest.skip("requires vector test --database")  # the same text as the vector_database fixture
     async with TestApp(app) as client:
         for need in needs:
-            setattr(instance, need.name, client if need.kind == "client" else handles.get(need.name))
+            if need.kind == "client":
+                value: object = client
+            elif need.kind == "fake":
+                value = handles[need.name]
+            elif need.kind == "hand":
+                value = _value(app, need.cls)
+            elif need.kind == "real":
+                value = _value(app, need.source)
+            else:
+                continue
+            setattr(instance, need.name, value)
         try:
             await method(instance, **kwargs)
         except BaseException as error:
-            if problems := _problems(handles):
+            if problems := _problems(list(handles.values())):
                 raise FakeError("; ".join(problems)) from error
             raise
-    if problems := _problems(handles):
+    if problems := _problems(list(handles.values())):
         raise FakeError("; ".join(problems))
 
 
-async def _run_unit(unit: type, instance: object, needs: list[_Need], build: Callable[[list[type]], App],
-                    method: Callable, kwargs: dict[str, object]) -> None:
+def _unit_app(template: App, needs: list[_Need]) -> tuple[App, dict[str, Fake], list[Fake]]:
+    """The unit's app, with every undeclared provider that it needs (also indirectly) made a strict fake. A real
+    provider's own needs are checked the same way. Stops with an error for an undeclared Db."""
     handles = _handles(needs)
-    app = build([handle._provider for handle in handles.values()])
-    _check_used(app, handles)
+    extra: list[object] = [*(handle._provider for handle in handles.values()),
+                           *(n.cls for n in needs if n.kind == "hand")]
+    drop: list[tuple[object, str | None]] = [(n.target, n.label) for n in needs if n.kind in ("fake", "hand")]
+    real = {n.source for n in needs if n.kind == "real"}
+    auto: list[Fake] = []
+    while True:
+        app = _rebuild(template, extra, drop)
+        for node in app._graph.providers:
+            if _is_db(node) and node.used_by and node.found != "replaced":
+                place = node.used_by[0]
+                field = place.split(".")[-1]
+                raise SetupError(f"{place} needs Db. Write {field}: Fake[Db] in the test class. A unit test never "
+                                 "connects to a database.")
+        loose = [n for n in app._graph.providers if n.used_by and n.found != "replaced"
+                 and n.kind in ("class", "function") and n.source not in real]
+        if not loose:
+            return app, handles, auto
+        for node in loose:
+            handle: Fake = Fake()
+            handle._bind(node.provides, node.label, node.scope)
+            auto.append(handle)
+            extra.append(handle._provider)
+            drop.append((node.provides, node.label))
+
+
+async def _run_unit(unit: type, instance: object, needs: list[_Need], template: App, method: Callable,
+                    kwargs: dict[str, object]) -> None:
+    app, handles, auto = _unit_app(template, needs)
+    everything = [*handles.values(), *auto]
     async with app._graph.running():
         for need in needs:
             if need.kind == "unit":
-                setattr(instance, need.name, app._graph.values[app._graph.units[unit]])
+                value: object = app._graph.values[app._graph.units[unit]]
             elif need.kind == "fake":
-                setattr(instance, need.name, handles[need.name])
-        await method(instance, **kwargs)
-    if problems := _problems(handles):
+                value = handles[need.name]
+            elif need.kind == "hand":
+                value = _value(app, need.cls)
+            elif need.kind == "real":
+                value = _value(app, need.source)
+            else:
+                continue
+            setattr(instance, need.name, value)
+        try:
+            await method(instance, **kwargs)
+        except BaseException as error:
+            if problems := _problems(everything):
+                raise FakeError("; ".join(problems)) from error
+            raise
+    if problems := _problems(everything):
         raise FakeError("; ".join(problems))
-

@@ -197,9 +197,9 @@ class App:
             config = Path(file).with_name(FILE) if file else {}
         # What `vector2.testing` needs to build this app again with other `replace=` items.
         # Kept as given, before the file routes are added below.
-        provide, middleware = tuple(provide), tuple(middleware)
+        provide, middleware, replace = tuple(provide), tuple(middleware), tuple(replace)
         self._recipe = (units, {"provide": provide, "tokens": tokens, "limits": limits, "boundaries": boundaries,
-                                "config": config, "relay": relay, "middleware": middleware})
+                                "config": config, "relay": relay, "middleware": middleware, "replace": replace})
         self._config = Config(config)
         if tokens and (self._config.flavor != "dev" or self._config.auth is not None):
             raise StartupError("Remove fixed tokens. They require dev without [auth].")

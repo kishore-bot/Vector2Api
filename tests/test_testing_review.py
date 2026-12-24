@@ -10,11 +10,20 @@ import sys
 import threading
 from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Annotated, Protocol
+from typing import Protocol
 
 import pytest
 from vector2 import App, provider, query, unit
-from vector2.testing import Fake, FakeError, SetupError, TestApp, app_test, cases, expect, unit_test
+from vector2.testing import (
+    Fake,
+    FakeError,
+    SetupError,
+    TestApp,
+    app_test,
+    cases,
+    expect,
+    unit_test,
+)
 
 
 class Mail(Protocol):
@@ -40,7 +49,7 @@ class Orders:
     async def safe(self, product: str) -> str:
         try:
             return await self.mail.send(product)
-        except Exception:
+        except Exception:  # noqa: BLE001 - the unit catches the fake's error on purpose (item 9)
             return "failed quietly"
 
 
@@ -336,7 +345,7 @@ def test_a_hand_written_fake_is_a_field():
     @app_test(App(Orders, config={}))
     class TestHand:
         api: TestApp
-        mail: HandMail
+        mail: HandMail  # pyright: ignore[reportInvalidTypeForm]  # a class made per test, as a field
 
         async def uses_the_instance(self):
             assert isinstance(self.mail, HandMail)
@@ -349,11 +358,27 @@ def test_a_hand_written_fake_is_a_field():
 
 
 class SharedMail:
+    api: TestApp
     mail: Fake[Mail]
 
     async def test_shared_answer(self):
         self.mail.answer(Mail.send, "shared")
         expect(await self.api.call("Orders.receipt", {"product": "pen"})).equals("shared")
+
+
+from di_review_shared import Orders as SharedOrders
+from di_review_shared import SharedMailTests
+
+
+@app_test(App(SharedOrders, config={}))
+class TestUsesSharedFields(SharedMailTests):
+    """A decorated class that inherits fields and a test from a shared module."""
+
+
+def test_a_shared_base_from_another_module_gives_its_tests_to_the_subclass():
+    assert hasattr(TestUsesSharedFields, "test_receipt_comes_from_the_shared_fake")
+    assert not inspect.iscoroutinefunction(TestUsesSharedFields.test_receipt_comes_from_the_shared_fake)
+    TestUsesSharedFields().test_receipt_comes_from_the_shared_fake()
 
 
 def test_tests_in_a_base_class_run_with_the_subclass_app():

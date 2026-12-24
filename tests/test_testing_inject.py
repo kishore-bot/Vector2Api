@@ -196,7 +196,7 @@ class Wide:
 class TestEveryProviderKind:
     api: TestApp
     reports: Fake[Annotated[Pool, Named("reports")]]
-    check: Fake[DatabaseCheck]
+    check: Fake[DatabaseCheck]  # pyright: ignore[reportGeneralTypeIssues]
     payments: Fake[Payments]
     ticket: Fake[Ticket]
 
@@ -273,9 +273,9 @@ def test_a_unit_test_cannot_declare_the_api():
             api: TestApp
 
 
-def test_cases_must_give_one_value_per_parameter():
-    with pytest.raises(SetupError, match=r"case 'empty' must give 2 values, for product, status"):
-        @cases(empty=("",))
+def test_cases_cannot_give_more_values_than_parameters():
+    with pytest.raises(SetupError, match=r"case 'empty' gives 3 values, but the method has 2 parameters after self"):
+        @cases(empty=("", 400, 1))
         async def checks(self, product: str, status: int): ...
 
 
@@ -320,11 +320,11 @@ def test_a_method_with_no_answer_fails_the_test_with_a_clear_error():
 
     with pytest.raises(FakeError, match=r"Fake\[Mail\] has no answer for Mail\.send, which must return str\. "
                                         r"In the test, call fake\.answer\(Mail\.send, value\)"):
-        TestForgetsAnAnswer().test_calls_without_an_answer()
+        getattr(TestForgetsAnAnswer(), "test_calls_without_an_answer")()  # noqa: B009 - installed by the class decorator
 
 
 def test_a_typed_answer_is_returned_to_the_app():
-    TestTypedCount().test_counts_come_from_the_fake()
+    getattr(TestTypedCount(), "test_counts_come_from_the_fake")()  # noqa: B009 - installed by the class decorator
 
 
 # Isolation and cleanup
@@ -363,13 +363,13 @@ def test_a_cancelled_test_still_closes_the_app():
 
     opened, closed = len(OPENED), len(CLOSED)
     with pytest.raises(asyncio.CancelledError):
-        TestCancelled().test_cancelled_in_the_middle()
+        getattr(TestCancelled(), "test_cancelled_in_the_middle")()  # noqa: B009 - installed by the class decorator
     assert OPENED[opened:] == ["store"] and CLOSED[closed:] == ["store"]
 
 
 def test_the_next_test_gets_a_new_app_and_closes_it():
     opened, closed = len(OPENED), len(CLOSED)
-    TestAfterCancelled().test_runs_after_a_cancelled_test()
+    getattr(TestAfterCancelled(), "test_runs_after_a_cancelled_test")()  # noqa: B009 - installed by the class decorator
     assert OPENED[opened:] == ["store"] and CLOSED[closed:] == ["store"]
 
 
