@@ -164,3 +164,4 @@ while the P47 gate runs; builds and tests run after it, one branch at a time.
 | P77 | DONE | Answers are classes | A route that returns `dict`, `Any` or no type stops the app at startup. [Record](records/P77.md) |
 | P78 | DONE | Agent routes, approvals, audit log, usage report, redaction, long chats | A person approves a risky call, it runs once, and the audit log shows it. Cost is reported by day, user and feature. [Record](records/P78.md) |
 | P79 | DONE | Automatic dependency injection | `App(Orders)` works with `@provider` alone, also with `yield`, names, interfaces, lists and flavors. [Record](records/P79.md) |
+| P81 | DONE | Test classes with injection | `@app_test` and `@unit_test` fill `api` and `Fake[T]` fields by type. A new app and new fakes for each test, also after a failure or a cancel. [Record](records/P81.md) |
