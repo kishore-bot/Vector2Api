@@ -247,6 +247,38 @@ When Linux refuses the namespaces (some containers turn off unprivileged user na
 
 `vector2.ai.mcp.MCPServer` is an opt-in MCP Streamable HTTP resource server that runs inside your app. Use it only when a remote MCP client must reach the app. For a local coding agent, use `vector mcp`.
 
+## 🛑 Agent routes, approvals and the audit log
+
+`@agent_route` makes an agent a route. The planner may call only the tools you list. Local tools run in process with the same checks as HTTP for the caller. Remote tools go through `Connections`.
+
+```python
+@unit
+class Desk:
+    @agent_route(
+        tools=["orders.recent", "orders.note", "orders.refund"],
+        approve=["orders.refund"],
+        instruct=INSTRUCT,      # private: never in OpenAPI, MCP, explain, logs or errors
+        allow="desk:run",
+        fields=("query_order",),  # the only argument values written to the audit log
+    )
+    async def help(self, task: str) -> AgentAnswer:
+        """Helps staff with orders. Refunds need a reviewer."""
+
+
+AgentRuns = agent_units(Desk.help, approver="agent:approve", audit="agent:audit")
+```
+
+- A tool in `approve=` pauses the run. It is stored in PostgreSQL and the answer status is `waiting`.
+- `AgentRuns` adds these routes: `GET /agent-runs/waiting`, `POST /agent-runs/{run}/approve`, `POST /agent-runs/{run}/reject`, `POST /agent-runs/{run}/continue`, and `GET /agent-runs/audit`.
+- An approval is bound to the run, the step, the tool and the argument digest. It is used once and expires after one hour by default. Nobody approves their own run unless `self_approve=True`.
+- `continue` checks the original user's current permissions again. If the app's declaration changed since the run paused, the run is refused.
+- A call that was in flight when the process died is never repeated. The run ends as `unknown`.
+- Every call writes an intent row before it runs, then an outcome row. If the intent row cannot be written, the tool does not run. The `vector2_agent.audit` table is append-only for the app role.
+
+The tests that cover this are `tests/test_ai_agent_route.py`, `tests/test_ai_approvals.py` and `tests/test_ai_audit.py`.
+
+Not covered yet: the tenant concurrency gate and the HTTP body limit do not apply to in-process tool calls. MCP calls are not audited. The existing `@agent` is not connected to the audit log. A tool that writes but is not in `approve=` runs without a person.
+
 ## ✅ Checklist for an AI feature
 
 - [ ] Every tool is a declared operation with an `allow=` permission.
