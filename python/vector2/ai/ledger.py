@@ -77,7 +77,7 @@ class Usage:
     cached: int = 0
     reasoning: int = 0
     cost: int = 0
-    # Cache writes, priced by Llm. The ledger stores only the five columns above.
+    # Cache writes, priced by Llm. The ledger stores them in written_tokens (v2).
     written: int = 0
 
     def __post_init__(self) -> None:
