@@ -5,7 +5,8 @@ import asyncio
 
 import pytest
 
-from vector2 import FlowClosed, Flow, SharedFlow, StateFlow, TooManyListeners, scope
+from vector2 import Flow, FlowClosed, SharedFlow, StateFlow, TooManyListeners, scope
+from vector2.runtime.flow_shared import _native_fanout
 
 
 async def settle(rounds: int = 20) -> None:
@@ -441,3 +442,40 @@ async def test_one_flow_per_tenant_never_leaks_items_between_tenants():
     await asyncio.wait_for(asyncio.gather(*tasks), 1)
     assert all(item["tenant"] == "a" for item in seen_a)
     assert all(item["tenant"] == "b" for item in seen_b)
+
+
+# Rules for one listener, one limit, and encoding (no network)
+
+
+async def test_a_listener_entering_takes_the_replay_at_that_moment():
+    # Subscribing and entering are separate steps; the replay is taken on entering.
+    bus = SharedFlow(replay=2, buffer=4)
+    await bus.emit("a")
+    await bus.emit("b")
+    sub = bus.subscribe()
+    await bus.emit("c")
+    async with sub:
+        assert [await sub.__anext__(), await sub.__anext__()] == ["b", "c"]
+
+
+async def test_a_listener_holds_at_most_the_larger_of_replay_and_buffer():
+    bus = SharedFlow(replay=3, buffer=1)
+    for n in range(3):
+        await bus.emit(n)
+    assert await take(bus, 3) == [0, 1, 2]
+
+
+async def test_without_a_stream_nothing_is_encoded_on_emit():
+    class Unencodable:
+        pass
+
+    bus = SharedFlow(buffer=4)
+    bus._fan = _native_fanout(0, 4, "drop_oldest", 10)  # a stream was served once; nobody listens now
+    bus.try_emit(Unencodable())  # would raise if the item were encoded
+    assert bus.listeners == 0
+
+
+def test_the_stream_limit_error_is_a_503_overload():
+    from vector2 import Overloaded
+
+    assert Overloaded.status == 503 and Overloaded.code == "E_OVERLOAD"

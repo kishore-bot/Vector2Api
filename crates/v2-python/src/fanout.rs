@@ -1,9 +1,16 @@
 //! Fan-out of one flow of items to many `@stream` listeners.
 //!
-//! An item is encoded to JSON once, framed once for NDJSON and once for SSE, and
-//! every listener queues the same `Bytes` (a reference count, not a copy). Python
-//! does not run per listener. Each listener has its own bounded queue and its
-//! own overflow rule. Nothing here waits on the GIL or on the network.
+//! An item is encoded to JSON once and framed once for NDJSON and once for SSE.
+//! Every listener queues the same `Bytes` (a reference count, not a copy). Python
+//! does not run per listener. Each listener has its own bounded queue and its own
+//! overflow rule. Nothing here waits on the GIL or on the network.
+//!
+//! Two rules that the Python side relies on:
+//! - `frame` encodes and can fail. `deliver` cannot fail. So Python encodes first
+//!   and delivers to all listeners or to none.
+//! - An item over one SSE event (64 KiB) fails `frame` only when an SSE listener
+//!   is attached. Without one it is sent to NDJSON listeners only. An SSE listener
+//!   that is attached later skips such an item from the replay.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -28,39 +35,39 @@ pub(crate) enum Overflow {
     DropNewest,
 }
 
-/// One item, framed for both formats. Built once per emit.
-pub(crate) struct Frame {
+/// One item, encoded once and framed for both formats. `sse` is None when the
+/// item does not fit in one event.
+#[pyclass(module = "vector2._native")]
+#[derive(Clone)]
+pub(crate) struct Encoded {
     ndjson: Bytes,
-    sse: Bytes,
+    sse: Option<Bytes>,
 }
 
-impl Frame {
-    /// `json` is one JSON value. SSE must fit in one event (`EVENT_MAX`).
-    fn new(json: Vec<u8>) -> PyResult<Self> {
-        let sse_len = EVENT_PREFIX.len() + json.len() + EVENT_END.len();
-        if sse_len > EVENT_MAX {
-            return Err(PyValueError::new_err(format!(
-                "an item of {} bytes is too big for one server-sent event ({EVENT_MAX} bytes)",
-                json.len()
-            )));
-        }
-        let mut sse = Vec::with_capacity(sse_len);
-        sse.extend_from_slice(EVENT_PREFIX);
-        sse.extend_from_slice(&json);
-        sse.extend_from_slice(EVENT_END);
+impl Encoded {
+    fn new(json: Vec<u8>) -> Self {
+        let sse = if EVENT_PREFIX.len() + json.len() + EVENT_END.len() <= EVENT_MAX {
+            let mut sse = Vec::with_capacity(EVENT_PREFIX.len() + json.len() + EVENT_END.len());
+            sse.extend_from_slice(EVENT_PREFIX);
+            sse.extend_from_slice(&json);
+            sse.extend_from_slice(EVENT_END);
+            Some(Bytes::from(sse))
+        } else {
+            None
+        };
         let mut ndjson = json;
         ndjson.push(b'\n');
-        Ok(Self {
+        Self {
             ndjson: Bytes::from(ndjson),
-            sse: Bytes::from(sse),
-        })
+            sse,
+        }
     }
 
-    fn for_listener(&self, events: bool) -> Bytes {
+    fn for_listener(&self, events: bool) -> Option<Bytes> {
         if events {
             self.sse.clone()
         } else {
-            self.ndjson.clone()
+            Some(self.ndjson.clone())
         }
     }
 }
@@ -99,12 +106,16 @@ impl Listener {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn offer(&self, frame: &Frame) {
-        let item = frame.for_listener(self.events);
+    fn offer(&self, item: &Encoded) {
         let mut state = self.lock();
         if state.gone || state.end.is_some() {
             return;
         }
+        let Some(bytes) = item.for_listener(self.events) else {
+            // Too big for one SSE event: this listener loses it.
+            state.missed += 1;
+            return;
+        };
         if state.queue.len() >= state.capacity {
             state.missed += 1;
             match state.overflow {
@@ -114,7 +125,7 @@ impl Listener {
                 }
             }
         }
-        state.queue.push_back(item);
+        state.queue.push_back(bytes);
         let reader = state.reader.take();
         drop(state);
         if let Some(reader) = reader {
@@ -189,7 +200,7 @@ impl Drop for Lease {
 struct Hub {
     listeners: Vec<Arc<Listener>>,
     /// The last items, for a listener that comes later (`replay`).
-    replay: VecDeque<Frame>,
+    replay: VecDeque<Encoded>,
     closed: bool,
 }
 
@@ -208,6 +219,29 @@ impl Fanout {
     fn lock(&self) -> MutexGuard<'_, Hub> {
         self.hub.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    fn give(&self, item: &Encoded) -> PyResult<()> {
+        let mut hub = self.lock();
+        if hub.closed {
+            return Err(PyRuntimeError::new_err("the flow is closed"));
+        }
+        prune(&mut hub);
+        for listener in &hub.listeners {
+            listener.offer(item);
+        }
+        if self.replay > 0 {
+            if hub.replay.len() == self.replay {
+                hub.replay.pop_front();
+            }
+            hub.replay.push_back(item.clone());
+        }
+        Ok(())
+    }
+}
+
+/// Drops the listeners that left. Call with the hub locked.
+fn prune(hub: &mut Hub) {
+    hub.listeners.retain(|listener| !listener.lock().gone);
 }
 
 #[pymethods]
@@ -234,53 +268,73 @@ impl Fanout {
             hub: Mutex::default(),
             encoder: Arc::default(),
             replay,
-            // Replayed items count against the buffer, so a StateFlow (buffer 1) holds the newest only.
-            capacity: buffer,
+            // A listener holds at most max(replay, buffer): replayed items always fit.
+            capacity: buffer.max(replay),
             overflow,
             max_listeners,
         })
     }
 
-    /// Encodes `item` once and gives it to every listener.
-    fn emit(&self, item: &Bound<'_, PyAny>) -> PyResult<()> {
+    /// Encodes `item`. Fails before anything is delivered, so nothing is half sent.
+    /// Fails only for an item too big for SSE while an SSE listener is attached.
+    fn frame(&self, item: &Bound<'_, PyAny>) -> PyResult<Encoded> {
         let mut json = Vec::with_capacity(256);
         self.encoder.encode_into(&mut json, item)?;
-        let frame = Frame::new(json)?;
-        let mut hub = self.lock();
-        if hub.closed {
-            return Err(PyRuntimeError::new_err("the flow is closed"));
-        }
-        hub.listeners.retain(|listener| !listener.lock().gone);
-        for listener in &hub.listeners {
-            listener.offer(&frame);
-        }
-        if self.replay > 0 {
-            if hub.replay.len() == self.replay {
-                hub.replay.pop_front();
+        let encoded = Encoded::new(json);
+        if encoded.sse.is_none() {
+            let mut hub = self.lock();
+            prune(&mut hub);
+            if hub.listeners.iter().any(|listener| listener.events) {
+                return Err(PyValueError::new_err(format!(
+                    "an item of {} bytes is too big for one server-sent event ({EVENT_MAX} bytes). \
+                     Detach the SSE listeners or send smaller items",
+                    encoded.ndjson.len() - 1
+                )));
             }
-            hub.replay.push_back(frame);
         }
-        Ok(())
+        Ok(encoded)
+    }
+
+    /// Gives an encoded item to every listener and to the replay. Cannot fail
+    /// for an item that `frame` accepted.
+    fn deliver(&self, item: PyRef<'_, Encoded>) -> PyResult<()> {
+        self.give(&item)
+    }
+
+    /// Encodes and delivers in one call.
+    fn emit(&self, item: &Bound<'_, PyAny>) -> PyResult<()> {
+        let encoded = self.frame(item)?;
+        self.give(&encoded)
     }
 
     /// Makes `sink` answer with this flow, then returns. The response reads the
-    /// queue of the listener until the flow ends or the client leaves.
-    fn attach(&self, sink: PyRef<'_, Sink>, events: bool) -> PyResult<()> {
+    /// queue of the listener until the flow ends or the client leaves. The replay
+    /// is taken here, under the same lock as the listener is added.
+    #[pyo3(signature = (sink, events, first=None))]
+    fn attach(
+        &self,
+        sink: PyRef<'_, Sink>,
+        events: bool,
+        first: Option<PyRef<'_, Encoded>>,
+    ) -> PyResult<()> {
         let listener = Arc::new(Listener::new(events, self.capacity, self.overflow));
         {
             let mut hub = self.lock();
             if hub.closed {
                 return Err(PyRuntimeError::new_err("the flow is closed"));
             }
-            hub.listeners.retain(|old| !old.lock().gone);
+            prune(&mut hub);
             if hub.listeners.len() >= self.max_listeners {
                 return Err(PyRuntimeError::new_err(format!(
                     "the flow has {} listeners already",
                     self.max_listeners
                 )));
             }
-            for frame in &hub.replay {
-                listener.offer(frame);
+            if let Some(item) = first.as_deref() {
+                listener.offer(item);
+            }
+            for item in &hub.replay {
+                listener.offer(item);
             }
             hub.listeners.push(listener.clone());
         }
@@ -292,7 +346,15 @@ impl Fanout {
         Ok(())
     }
 
-    /// Ends every listener after what it holds. Emit after this raises.
+    /// Ends every listener after what it holds. The flow stays open for new listeners.
+    fn stop(&self) {
+        let mut hub = self.lock();
+        for listener in hub.listeners.drain(..) {
+            listener.end(Ok(()));
+        }
+    }
+
+    /// Ends every listener and refuses new items and listeners.
     fn close(&self) {
         let mut hub = self.lock();
         hub.closed = true;
@@ -305,7 +367,7 @@ impl Fanout {
     #[getter]
     fn listeners(&self) -> usize {
         let mut hub = self.lock();
-        hub.listeners.retain(|listener| !listener.lock().gone);
+        prune(&mut hub);
         hub.listeners.len()
     }
 
@@ -341,8 +403,8 @@ pub(crate) fn response(lease: Lease, events: bool, ticket: Ticket) -> Response {
 mod tests {
     use super::*;
 
-    fn frame(text: &str) -> Frame {
-        Frame::new(text.as_bytes().to_vec()).unwrap()
+    fn item(text: &str) -> Encoded {
+        Encoded::new(text.as_bytes().to_vec())
     }
 
     fn listener(events: bool, capacity: usize, overflow: Overflow) -> Listener {
@@ -350,25 +412,26 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_is_built_once_for_both_formats() {
-        let item = frame("{\"n\":1}");
-        assert_eq!(&item.ndjson[..], b"{\"n\":1}\n");
-        assert_eq!(&item.sse[..], b"data: {\"n\":1}\n\n");
+    fn an_item_is_framed_once_for_both_formats() {
+        let encoded = item("{\"n\":1}");
+        assert_eq!(&encoded.ndjson[..], b"{\"n\":1}\n");
+        assert_eq!(encoded.sse.as_deref(), Some(&b"data: {\"n\":1}\n\n"[..]));
     }
 
     #[test]
-    fn an_item_too_big_for_one_event_is_refused() {
-        let big = vec![b'x'; EVENT_MAX];
-        assert!(Frame::new(big).is_err());
+    fn an_item_too_big_for_one_event_has_no_sse_frame() {
+        let encoded = Encoded::new(vec![b'x'; EVENT_MAX]);
+        assert!(encoded.sse.is_none());
+        assert_eq!(encoded.ndjson.len(), EVENT_MAX + 1);
     }
 
     #[test]
     fn every_listener_shares_the_same_bytes() {
-        let item = frame("{\"n\":1}");
+        let encoded = item("{\"n\":1}");
         let first = listener(false, 4, Overflow::DropOldest);
         let second = listener(false, 4, Overflow::DropOldest);
-        first.offer(&item);
-        second.offer(&item);
+        first.offer(&encoded);
+        second.offer(&encoded);
         let a = first.lock().queue.front().unwrap().as_ptr();
         let b = second.lock().queue.front().unwrap().as_ptr();
         assert_eq!(a, b, "the same allocation, not a copy per listener");
@@ -378,7 +441,7 @@ mod tests {
     fn drop_oldest_keeps_the_newest_and_counts_the_loss() {
         let slow = listener(false, 2, Overflow::DropOldest);
         for n in 0..5 {
-            slow.offer(&frame(&format!("{n}")));
+            slow.offer(&item(&format!("{n}")));
         }
         assert_eq!(slow.snapshot(), (2, 3));
         let queue: Vec<_> = slow.lock().queue.iter().cloned().collect();
@@ -389,7 +452,7 @@ mod tests {
     fn drop_newest_keeps_the_oldest_and_counts_the_loss() {
         let slow = listener(false, 2, Overflow::DropNewest);
         for n in 0..5 {
-            slow.offer(&frame(&format!("{n}")));
+            slow.offer(&item(&format!("{n}")));
         }
         assert_eq!(slow.snapshot(), (2, 3));
         let queue: Vec<_> = slow.lock().queue.iter().cloned().collect();
@@ -401,32 +464,43 @@ mod tests {
         let fast = listener(false, 2, Overflow::DropOldest);
         let slow = listener(false, 1, Overflow::DropOldest);
         for n in 0..10 {
-            let item = frame(&format!("{n}"));
-            fast.offer(&item);
-            slow.offer(&item);
+            let encoded = item(&format!("{n}"));
+            fast.offer(&encoded);
+            slow.offer(&encoded);
         }
         assert_eq!(fast.snapshot().0, 2);
         assert_eq!(slow.snapshot(), (1, 9));
     }
 
     #[test]
+    fn an_oversized_item_is_lost_only_by_sse_listeners() {
+        let big = Encoded::new(vec![b'x'; EVENT_MAX]);
+        let sse = listener(true, 4, Overflow::DropOldest);
+        let plain = listener(false, 4, Overflow::DropOldest);
+        sse.offer(&big);
+        plain.offer(&big);
+        assert_eq!(sse.snapshot(), (0, 1));
+        assert_eq!(plain.snapshot(), (1, 0));
+    }
+
+    #[test]
     fn leaving_removes_the_queue_and_later_items_are_ignored() {
         let gone = listener(false, 4, Overflow::DropOldest);
-        gone.offer(&frame("1"));
+        gone.offer(&item("1"));
         gone.leave();
-        gone.offer(&frame("2"));
+        gone.offer(&item("2"));
         assert_eq!(gone.snapshot(), (0, 0));
         assert!(gone.lock().gone);
     }
 
     #[test]
     fn end_after_items_drains_then_stops() {
-        let item = listener(false, 4, Overflow::DropOldest);
-        item.offer(&frame("1"));
-        item.end(Ok(()));
+        let one = listener(false, 4, Overflow::DropOldest);
+        one.offer(&item("1"));
+        one.end(Ok(()));
         let mut cx = Context::from_waker(Waker::noop());
-        assert!(matches!(item.poll(&mut cx), Poll::Ready(Some(Ok(_)))));
-        assert!(matches!(item.poll(&mut cx), Poll::Ready(None)));
+        assert!(matches!(one.poll(&mut cx), Poll::Ready(Some(Ok(_)))));
+        assert!(matches!(one.poll(&mut cx), Poll::Ready(None)));
     }
 
     #[test]
@@ -434,7 +508,7 @@ mod tests {
         let many = listener(false, 1000, Overflow::DropOldest);
         let chunk = vec![b'a'; 30 * 1024];
         for _ in 0..4 {
-            many.offer(&Frame::new(chunk.clone()).unwrap());
+            many.offer(&Encoded::new(chunk.clone()));
         }
         let mut cx = Context::from_waker(Waker::noop());
         match many.poll(&mut cx) {

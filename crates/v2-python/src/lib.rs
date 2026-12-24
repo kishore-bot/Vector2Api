@@ -46,6 +46,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(profile::stop_profile, m)?)?;
     m.add_class::<encode::Json>()?;
     m.add_class::<fanout::Fanout>()?;
+    m.add_class::<fanout::Encoded>()?;
     m.add_class::<extension::NativeExtension>()?;
     m.add_class::<database::Database>()?;
     m.add_class::<database::Reader>()?;

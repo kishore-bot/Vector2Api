@@ -5,6 +5,7 @@ and tenants do not see each other's items."""
 import asyncio
 from dataclasses import dataclass
 
+import pytest
 from conftest import until
 
 from vector2 import App, Caller, Flow, SharedFlow, StateFlow, stream, unit
@@ -144,8 +145,8 @@ async def test_a_listener_over_the_limit_gets_an_error_answer(tls):
     async with App(Feed).serve(**tls.files) as server, asyncio.timeout(20):
         first = start(tls, server.port, "/feed/feed")
         await until(lambda: bus.listeners == 1)
-        _, _, head = await fetch(tls, server.port, "/feed/feed")
-        assert not head.startswith("200 ")
+        _, body, head = await fetch(tls, server.port, "/feed/feed")
+        assert head.startswith("503 ") and "E_OVERLOAD" in body
         bus.close()
         assert (await first)[0] == 0
 
@@ -215,3 +216,131 @@ async def test_a_flow_source_still_works_next_to_a_shared_one(tls):
         await until(lambda: bus.listeners == 1)
         bus.close()
         assert await listener == (0, "", "200 application/x-ndjson")
+
+
+@dataclass
+class Big:
+    text: str
+
+
+async def test_python_and_stream_listeners_share_one_limit(tls):
+    bus = SharedFlow(buffer=4, max_listeners=2)
+
+    @unit
+    class Feed:
+        @stream(public=True)
+        def feed(self) -> SharedFlow[Item]:
+            return bus
+
+    async with App(Feed).serve(**tls.files) as server, asyncio.timeout(20):
+        async with bus.subscribe():  # one Python listener
+            first = start(tls, server.port, "/feed/feed")
+            await until(lambda: bus.listeners == 2)
+            _, body, head = await fetch(tls, server.port, "/feed/feed")
+            assert head.startswith("503 ") and "E_OVERLOAD" in body
+            bus.close()
+            assert (await first)[0] == 0
+
+
+async def test_a_replay_larger_than_the_buffer_is_all_sent_to_a_new_listener(tls):
+    bus = SharedFlow(replay=3, buffer=1)
+    for n in range(3):
+        await bus.emit(Item(n))
+
+    @unit
+    class Feed:
+        @stream(public=True)
+        def feed(self) -> SharedFlow[Item]:
+            return bus
+
+    async with App(Feed).serve(**tls.files) as server, asyncio.timeout(20):
+        listener = start(tls, server.port, "/feed/feed")
+        await until(lambda: bus.listeners == 1)
+        bus.close()
+        assert await listener == (0, ndjson_lines(range(3)), "200 application/x-ndjson")
+
+
+async def test_an_item_too_big_for_sse_is_refused_before_anyone_gets_it(tls):
+    bus = SharedFlow(buffer=8)
+
+    @unit
+    class Feed:
+        @stream(public=True)
+        def ndjson(self) -> SharedFlow[Big]:
+            return bus
+
+        @stream(public=True)
+        def events(self) -> SharedFlow[Big]:
+            return bus
+
+    huge = Big("x" * 70_000)
+    async with App(Feed).serve(**tls.files) as server, asyncio.timeout(20):
+        plain = start(tls, server.port, "/feed/ndjson")
+        await until(lambda: bus.listeners == 1)
+        await bus.emit(huge)  # only NDJSON listeners: the item is sent whole
+        sse = start(tls, server.port, "/feed/events", "-H", "Accept: text/event-stream")
+        await until(lambda: bus.listeners == 2)
+        try:
+            await bus.emit(Big("y" * 70_000))
+        except ValueError as error:
+            assert "too big" in str(error)
+        else:
+            raise AssertionError("an SSE listener must refuse the big item")
+        await bus.emit(Big("small"))  # refused items are not delivered to anyone
+        bus.close()
+        code, body, _ = await plain
+        sse_code, sse_body, _ = await sse
+    assert code == 0 and body.count('"text"') == 2 and '"small"' in body
+    assert "y" * 100 not in body
+    assert sse_code == 0 and sse_body == 'data: {"text":"small"}\n\n'
+
+
+@pytest.mark.parametrize("overflow", ["drop_oldest", "wait"])
+@pytest.mark.parametrize("http1", [False, True], ids=["http3", "http1"])
+async def test_shutdown_ends_listeners_after_what_they_hold(tls, http1, overflow):
+    bus = SharedFlow(buffer=16, overflow=overflow)
+
+    @unit
+    class Feed:
+        @stream(public=True)
+        def feed(self) -> SharedFlow[Item]:
+            return bus
+
+    app = App(Feed, config=TCP) if http1 else App(Feed)
+    async with app.serve(**tls.files) as server:
+        listener = start(tls, server.port, "/feed/feed", http1=http1)
+        await until(lambda: bus.listeners == 1)
+        for n in range(3):
+            await bus.emit(Item(n))
+        started = asyncio.get_running_loop().time()
+    # The server drained: the listener ends without close() and without waiting for the drain time.
+    assert asyncio.get_running_loop().time() - started < 5
+    assert await asyncio.wait_for(listener, 5) == (0, ndjson_lines(range(3)), "200 application/x-ndjson")
+    assert not bus.closed
+    assert bus.listeners == 0
+
+
+async def test_a_slow_client_does_not_hold_back_the_others(tls):
+    bus = SharedFlow(buffer=64)
+
+    @unit
+    class Feed:
+        @stream(public=True)
+        def feed(self) -> SharedFlow[Big]:
+            return bus
+
+    async with App(Feed).serve(**tls.files) as server, asyncio.timeout(60):
+        slow = start(tls, server.port, "/feed/feed", "--limit-rate", "2k", "--max-time", "20")
+        fast = start(tls, server.port, "/feed/feed")
+        await until(lambda: bus.listeners == 2)
+        loop = asyncio.get_running_loop()
+        began = loop.time()
+        for n in range(2000):
+            await bus.emit(Big(f"{n:05d}" + "x" * 1000))
+        emitting = loop.time() - began
+        bus.close()
+        fast_code, fast_body, _ = await fast
+        await slow
+    assert fast_code == 0 and '"text":"01999' in fast_body
+    assert emitting < 5  # the slow client did not slow the sender
+    assert bus.listeners == 0
