@@ -111,6 +111,46 @@ vector ai schema                    # print the ledger SQL to review
 
 The ledger table is created by a migration you review. The SQL is in `python/vector2/ai/ledger_schema.sql`.
 
+## 📚 Answers from documents: `@rag` and `@cag`
+
+Use them when a route should answer from your own documents. Both are `POST` routes. They take the question in the body, check `allow=` like any route, and return `Answer`. The model instruction is `instruct=`. It never appears in OpenAPI, the docs or `vector explain`. The docstring is the public description.
+
+```python
+@unit
+class Help:
+    @rag("manuals", instruct="Answer briefly, only from the manuals.", top_k=5, allow="help:ask")
+    async def ask(self, question: str) -> Answer:
+        """Answers a question about our products."""
+
+    @cag("company-rules", instruct="Explain the company rules.", allow="help:ask")
+    async def rules(self, question: str) -> Answer:
+        """Explains the company rules."""
+```
+
+The body must be empty (a docstring or `...`). `vector2.ai.knowledge` is where `rag`, `cag` and `Answer` live. The top-level `rag` name is not exported, because it would hide the `vector2.rag` module. `Answer` and `cag` are exported from `vector2`.
+
+**RAG or CAG?**
+
+- **RAG** (`@rag`) searches the source for the closest passages (`top_k`, `min_score`) and sends only those. Use it for large sources. Cost grows with the question, not with the size of the source.
+- **CAG** (`@cag`) sends every passage of one small source, in a fixed order, on each call. Use it when the whole source fits the model's context limit. The provider caches the unchanged prefix, so repeat questions cost less. If the source is too large, the call is refused and you should use `@rag`.
+
+**Settings.** `[ai]` in vector.toml holds `provider`, `model`, `max_input`, `max_output`, prices, `embedding_provider`, `embedding_model`, `embedding_dimensions`, `sources`, `timeout`, `retries` and the quotas. Keys are never in the file: `vector secrets set ai.api_key` and, for a separate embeddings key, `ai.embedding_api_key`. `base_url` and `embedding_base_url` point at an OpenAI-compatible server (HTTPS only). Wrong values stop the app when it starts. The settings are read only by apps that use AI.
+
+**Loading documents.** A document is a list of text chunks, up to 128 chunks of 16 KiB and 1 MiB in total. Each document belongs to one configured source and has a version. Load it with `Rag.ingest(document, chunks, source=..., version=..., dated=..., media_type="text/plain")`. A version must be newer than the stored one. Embeddings for the chunks go through the gateway, in batches that fit the embedding limit.
+
+**Costs and limits.**
+
+- Every model and embedding call is metered in the ledger. Quota is reserved before the call and settled after it.
+- Each call reserves `max_input` plus `max_output` tokens, so `tokens` must cover both.
+- Unknown or failed calls are charged conservatively. A retry with the same key is refused, not charged again. Only safe errors are retried.
+- A question longer than the context limit is refused before any call.
+- A `@rag` answer with no passage above `min_score` makes no model call. It returns `found=False` with a fixed text.
+- Citation numbers the model invents are removed from the text, and only real passages are returned as sources.
+- Documents are quoted as JSON data in a user message. Their text is never placed in the system instruction.
+- Answers are not cached. A CAG source is cached in memory per worker, keyed by tenant, source and the version digest, with at most 16 entries and 4 MiB. A changed document is read again on the next call.
+
+**Prompt caching on the wire.** Anthropic gets one `cache_control` breakpoint after the documents. OpenAI caches the stable prefix automatically. Gemini uses its implicit cache on the stable prefix. Explicit Gemini caches (`cachedContents`) are not used.
+
 ## 🧠 Agent memory
 
 `vector2.ai.memory.Memory` has three layers:
