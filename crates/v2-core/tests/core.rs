@@ -46,6 +46,7 @@ fn send(app: &App, method: Method, path: &str, query: &str, auth: &[&str]) -> Re
         path,
         query,
         headers: &headers,
+        peer: None,
     };
     match app.admit(&head) {
         Err(refusal) => refusal,
@@ -90,6 +91,7 @@ fn only_streaming_routes_negotiate_events() {
             path,
             query: "",
             headers: &headers,
+            peer: None,
         })
         .unwrap()
     };

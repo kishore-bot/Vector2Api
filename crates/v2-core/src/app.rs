@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::future::Future;
+use std::net::IpAddr;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
@@ -19,6 +20,9 @@ use crate::limits::{Gate, Permit, Tenants};
 use crate::native::ListQuery;
 use crate::pulse::{Pulse, SpanKind, Trace};
 use crate::query::{Param, QuerySchema};
+use crate::route_limits::{
+    Adaptive, AdaptiveLimit, AdaptivePermit, CallerRate, RateRefusal, RateStore, RouteRate,
+};
 use crate::router::Router;
 use crate::schema::{Data, MAX_PROBLEMS, Place, Problem, Type, parse_json};
 
@@ -28,6 +32,8 @@ pub struct Head<'a> {
     pub path: &'a str,
     pub query: &'a str,
     pub headers: &'a HeaderMap,
+    /// Socket peer. Forwarding headers do not affect caller admission.
+    pub peer: Option<IpAddr>,
 }
 
 /// What a route accepts as a request body.
@@ -60,6 +66,8 @@ pub struct Call {
     /// Places of the tenant and of the unit. The transport takes them out and
     /// keeps them until the response has been sent.
     pub permits: [Option<Permit>; 2],
+    /// Place in an adaptive route's gate, held until the response has been sent.
+    pub adaptive_permit: Option<AdaptivePermit>,
     /// The `Idempotency-Key` of a route that takes one, when it was sent.
     pub key: Option<Keyed>,
     /// Trace context supplied by the transport when Pulse is enabled.
@@ -189,8 +197,17 @@ pub enum Reply {
 
 /// What a transport needs from an application.
 pub trait Service: Send + Sync + 'static {
+    /// Select the configured HTTP representation of a framework error.
+    fn format_error(&self, response: Response) -> Response {
+        response
+    }
+
     /// Checks the head. The refusal in `Err` is sent without reading the body.
     fn admit(&self, head: &Head<'_>) -> Result<Call, Response>;
+    /// Checks a session upgrade before individual messages invoke the route.
+    fn check_session(&self, head: &Head<'_>) -> Result<Call, Response> {
+        self.admit(head)
+    }
     /// Checks a head with a live trace. Services can add their own admission spans.
     fn admit_traced(
         &self,
@@ -229,6 +246,8 @@ pub struct Route {
     body_type: Option<Type>,
     tenants: Option<Arc<Tenants>>,
     gate: Option<Arc<Gate>>,
+    caller_rate: Option<CallerRate>,
+    adaptive: Option<Arc<Adaptive>>,
     essential: bool,
     keyed: bool,
     streams: bool,
@@ -260,6 +279,8 @@ impl Route {
             body_type: None,
             tenants: None,
             gate: None,
+            caller_rate: None,
+            adaptive: None,
             essential: false,
             keyed: false,
             streams: false,
@@ -325,6 +346,23 @@ impl Route {
     /// Requests at the same time, together with all routes of the same gate.
     pub fn gate(mut self, gate: Arc<Gate>) -> Self {
         self.gate = Some(gate);
+        self
+    }
+
+    /// Adds a quota for each caller or anonymous peer on this route.
+    pub fn caller_rate(mut self, rate: RouteRate, store: Arc<dyn RateStore>) -> Self {
+        self.caller_rate = Some(CallerRate::new(
+            self.method.as_str(),
+            &self.path,
+            rate,
+            store,
+        ));
+        self
+    }
+
+    /// Adds a worker-local concurrency cap that responds to the route's latency.
+    pub fn adaptive_limit(mut self, limit: AdaptiveLimit) -> Self {
+        self.adaptive = Some(Adaptive::new(limit));
         self
     }
 
@@ -431,6 +469,7 @@ pub struct App {
     router: Router,
     routes: Vec<Route>,
     pulse: Option<Arc<Pulse>>,
+    problem_details: bool,
 }
 
 impl fmt::Debug for App {
@@ -467,12 +506,19 @@ impl App {
             router,
             routes,
             pulse: None,
+            problem_details: false,
         })
     }
 
     /// Enable Pulse for transports serving this application.
     pub fn with_pulse(mut self, pulse: Arc<Pulse>) -> Self {
         self.pulse = Some(pulse);
+        self
+    }
+
+    /// Use RFC 9457 for framework errors sent by the HTTP transports.
+    pub fn with_problem_details(mut self, enabled: bool) -> Self {
+        self.problem_details = enabled;
         self
     }
 }
@@ -498,11 +544,23 @@ fn valid_path(path: &str) -> bool {
 }
 
 impl Service for App {
+    fn format_error(&self, response: Response) -> Response {
+        if self.problem_details {
+            crate::error::problem_details(response)
+        } else {
+            response
+        }
+    }
+
     /// Order: path (404), method (405), credentials (401), permission (403), limits of the tenant
     /// (429) and the unit (503), path and query values (400), body type (415, or 400 for a
     /// QUERY that names none).
     fn admit(&self, head: &Head<'_>) -> Result<Call, Response> {
-        self.admit_head(head, None, None)
+        self.admit_head(head, None, None, true)
+    }
+
+    fn check_session(&self, head: &Head<'_>) -> Result<Call, Response> {
+        self.admit_head(head, None, None, false)
     }
 
     fn admit_traced(
@@ -511,22 +569,36 @@ impl Service for App {
         trace: &Arc<Trace>,
         admission: Option<u16>,
     ) -> Result<Call, Response> {
-        self.admit_head(head, Some(trace), admission)
+        self.admit_head(head, Some(trace), admission, true)
     }
 
     fn pulse(&self) -> Option<&Arc<Pulse>> {
         self.pulse.as_ref()
     }
 
-    fn run(&self, call: Call, body: Bytes) -> Reply {
+    fn run(&self, mut call: Call, body: Bytes) -> Reply {
         let route = &self.routes[call.route];
+        let permit = call.adaptive_permit.take();
+        let sample = route.adaptive.as_ref().map(Adaptive::sample);
         let reply = run_route(route, call, body);
-        if !route.json_query() {
+        let json_query = route.json_query();
+        if !json_query && sample.is_none() {
             return reply;
         }
+        let finish = move |response: Response| {
+            if let Some(sample) = sample {
+                sample.answered(response.status.is_success());
+            }
+            drop(permit);
+            if json_query {
+                accept_query(response)
+            } else {
+                response
+            }
+        };
         match reply {
-            Reply::Now(response) => Reply::Now(accept_query(response)),
-            Reply::Later(work) => Reply::Later(Box::pin(async move { accept_query(work.await) })),
+            Reply::Now(response) => Reply::Now(finish(response)),
+            Reply::Later(work) => Reply::Later(Box::pin(async move { finish(work.await) })),
         }
     }
 }
@@ -554,6 +626,7 @@ impl App {
         head: &Head<'_>,
         trace: Option<&Arc<Trace>>,
         admission: Option<u16>,
+        invoke: bool,
     ) -> Result<Call, Response> {
         let (methods, path) = self
             .router
@@ -684,6 +757,23 @@ impl App {
                 refusal
             });
         }
+        let mut adaptive_permit = None;
+        if invoke {
+            if let Some(gate) = &route.adaptive {
+                adaptive_permit = Some(gate.enter().ok_or_else(|| Response::from(Error::Busy))?);
+            }
+            if let Some(rate) = &route.caller_rate {
+                let subject = match (&route.auth, caller) {
+                    (Some(Bearer::Fixed(auth)), Some(caller)) => auth.rate_subject(caller),
+                    _ => None,
+                };
+                rate.take(caller, subject, identity.as_ref(), head.peer)
+                    .map_err(|reason| match reason {
+                        RateRefusal::Wait(wait) => too_many(wait),
+                        RateRefusal::Busy => Error::Busy.into(),
+                    })?;
+            }
+        }
         Ok(Call {
             route: index,
             body: route.body,
@@ -695,6 +785,7 @@ impl App {
             events: route.streams && wants_events(head.headers),
             essential: route.essential,
             permits,
+            adaptive_permit,
             key,
             trace: trace.cloned(),
             endpoint: None,
@@ -840,6 +931,7 @@ mod tests {
             path,
             query: "",
             headers,
+            peer: None,
         }
     }
 

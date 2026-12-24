@@ -147,6 +147,7 @@ def main(argv: list[str] | None = None) -> int:
     check_parser.add_argument("--json", action="store_true", help="print the problems as JSON")
     dev_parser = subparsers.add_parser("dev", help="Serve the app, again after each change")
     dev_parser.add_argument("target", nargs="?", default="app.py")
+    dev_parser.add_argument("--sql", action="store_true", help="Show value-free query summaries by route")
     run_parser = subparsers.add_parser("run", help="Serve the app as vector.toml says")
     run_parser.add_argument("target", nargs="?", default="app.py")
     run_parser.add_argument("--flavor", choices=FLAVORS, default="release")
@@ -353,7 +354,7 @@ def _export(args: argparse.Namespace) -> int:
 
 
 def _dev(args: argparse.Namespace) -> int:
-    return develop(args.target, args.host, args.port)
+    return develop(args.target, args.host, args.port, sql=args.sql)
 
 
 def _run(args: argparse.Namespace) -> int:

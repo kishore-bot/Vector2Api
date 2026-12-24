@@ -28,6 +28,20 @@ later_id = await self.send_receipt.later(order_id, after="10m")
 
 Inside a running job, `job_id()` (from `vector2`) gives the same ID, also across retries.
 
+### Recover a job after a worker exits
+
+Run the repository's [worker recovery scenario](../../tests/test_job_processes.py)
+against disposable PostgreSQL.
+
+```sh
+VECTOR_TEST_PG=/usr/bin python -m pytest tests/test_job_processes.py -k interrupted_worker
+```
+
+It queues a job with one retry and stops a worker after it stages a database
+write. The write is absent after the lease expires. A replacement worker
+claims the same job ID and commits exactly one effect. Keep an ID for any
+external effect too, so an upstream service can deduplicate a retried call.
+
 `@job` options (`python/vector2/jobs/api.py`):
 
 | Option | Default | Meaning |

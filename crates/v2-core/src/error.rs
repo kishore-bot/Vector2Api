@@ -9,7 +9,7 @@
 use std::time::Duration;
 
 use http::StatusCode;
-use http::header::{CONTENT_TYPE, RETRY_AFTER, WWW_AUTHENTICATE};
+use http::header::{CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER, WWW_AUTHENTICATE};
 use http::{HeaderName, HeaderValue};
 
 use crate::app::Response;
@@ -169,4 +169,72 @@ pub fn error_response(
     Response::empty(status)
         .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
         .body(out)
+}
+
+/// Format a Vector HTTP error as RFC 9457 problem details at the HTTP boundary.
+pub(crate) fn problem_details(mut response: Response) -> Response {
+    if !(response.status.is_client_error() || response.status.is_server_error())
+        || response.parts.is_some()
+    {
+        return response;
+    }
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&response.body) else {
+        return response;
+    };
+    let Some(error) = value.get("error") else {
+        return response;
+    };
+    let (Some(code), Some(detail)) = (
+        error.get("code").and_then(serde_json::Value::as_str),
+        error.get("message").and_then(serde_json::Value::as_str),
+    ) else {
+        return response;
+    };
+    let status = response.status;
+    let mut problem = serde_json::json!({
+        "type": "about:blank",
+        "title": status.canonical_reason().unwrap_or("HTTP error"),
+        "status": status.as_u16(),
+        "detail": detail,
+        "code": code,
+    });
+    if let Some(fields) = error.get("fields") {
+        problem["fields"] = fields.clone();
+    }
+    if let Ok(body) = serde_json::to_vec(&problem) {
+        response.body = body.into();
+        response
+            .headers
+            .retain(|(name, _)| *name != CONTENT_TYPE && *name != CONTENT_LENGTH);
+        response.headers.push((
+            CONTENT_TYPE,
+            HeaderValue::from_static("application/problem+json"),
+        ));
+    }
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn problem_details_preserve_auth_headers_and_status() {
+        let reply = problem_details(Error::UnknownCaller.into());
+        let problem: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+        assert_eq!(problem["type"], "about:blank");
+        assert_eq!(problem["status"], 401);
+        assert_eq!(problem["title"], "Unauthorized");
+        assert_eq!(problem["code"], "E_UNAUTHORIZED");
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
+        assert!(
+            reply
+                .headers
+                .contains(&(WWW_AUTHENTICATE, HeaderValue::from_static("Bearer")))
+        );
+        assert!(reply.headers.contains(&(
+            CONTENT_TYPE,
+            HeaderValue::from_static("application/problem+json")
+        )));
+    }
 }

@@ -21,7 +21,7 @@ PROGRAM = """
 import asyncio, os, sys, time
 from dataclasses import dataclass
 from pathlib import Path
-from vector2 import App, query, unit
+from vector2 import App, Rate, query, unit
 
 HERE = Path(sys.argv[1])
 
@@ -51,6 +51,12 @@ class Info:
         await asyncio.sleep(60)
         return "never"
 
+@unit
+class Quota:
+    @query(public=True, rate=Rate(100, per="minute"))
+    def burst(self) -> int:
+        return os.getpid()
+
 if (HERE / "broken").exists():
     sys.exit(3)
 if (HERE / "hang").exists():
@@ -58,7 +64,8 @@ if (HERE / "hang").exists():
     time.sleep(60)
 if __name__ == "__main__":
     config = {"server": {"http_tcp": True}} if (HERE / "tcp").exists() else None
-    App(Info, config=config).run(port=int(sys.argv[4]), cert=sys.argv[2], key=sys.argv[3], workers=int(sys.argv[5]))
+    units = (Info, Quota) if (HERE / "rate").exists() else (Info,)
+    App(*units, config=config).run(port=int(sys.argv[4]), cert=sys.argv[2], key=sys.argv[3], workers=int(sys.argv[5]))
 """
 
 
@@ -194,6 +201,49 @@ async def test_workers_share_the_port_over_tcp_too(tmp_path, tls):
         assert await program.process.wait() == 0
         with pytest.raises(ConnectionRefusedError):
             socket.create_connection(("127.0.0.1", port), timeout=5)
+
+
+async def test_two_workers_share_one_rate_across_http_versions_and_restarts(tmp_path, tls):
+    (tmp_path / "tcp").touch()
+    (tmp_path / "rate").touch()
+    path = "/quota/burst"
+    async with started(tmp_path, tls, workers=2) as program, asyncio.timeout(30):
+        port = program.port
+        context = ssl.create_default_context(cafile=tls.cert)
+
+        async def over_tcp(number: int) -> tuple[int, str]:
+            reader, writer = await asyncio.open_connection(
+                "127.0.0.1", port, ssl=context, server_hostname="localhost",
+            )
+            try:
+                writer.write((f"GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n"
+                              f"X-Forwarded-For: 192.0.2.{number}\r\n\r\n").encode())
+                await writer.drain()
+                head, _, body = (await reader.read()).partition(b"\r\n\r\n")
+            finally:
+                writer.close()
+                await writer.wait_closed()
+            status = int(head.split()[1])
+            if status == 429:
+                retry = re.search(rb"retry-after: (\d+)", head.lower())
+                assert retry and 1 <= int(retry[1]) <= 60
+            return status, body.decode()
+
+        async def over_quic() -> tuple[int, str]:
+            answer = await tls.get(port, path)
+            return answer.status, answer.body
+
+        answers = await asyncio.gather(*(over_quic() for _ in range(32)), *(over_tcp(i) for i in range(168)))
+        statuses = sorted(status for status, _ in answers)
+        assert statuses == [200] * 100 + [429] * 100
+        assert {json.loads(body) for status, body in answers if status == 200} == program.children()
+        assert (await over_quic())[0] == 429
+
+        victim = min(program.children())
+        os.kill(victim, signal.SIGKILL)
+        await until(lambda: len(program.children() - {victim}) == 2)
+        assert await pids(program, tls) == program.children()
+        assert (await over_tcp(1))[0] == 429
 
 
 async def test_a_dead_worker_is_replaced(tmp_path, tls):

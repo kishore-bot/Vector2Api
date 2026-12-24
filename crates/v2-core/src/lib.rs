@@ -11,6 +11,7 @@ pub mod native;
 pub mod profile;
 pub mod pulse;
 pub mod query;
+pub mod route_limits;
 mod router;
 pub mod schema;
 

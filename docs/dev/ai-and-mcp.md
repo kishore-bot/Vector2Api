@@ -291,7 +291,7 @@ When Linux refuses the namespaces (some containers turn off unprivileged user na
 `vector2.ai.agent_decl.agent(...)` declares a planner that may call only the operations you list:
 
 - `tools=` lists the operations it may call. Each call goes through the same authentication, permission, Guard and approval checks as HTTP.
-- `approve=` lists operations that need a human `review` first. Without a reviewer, the run stops with `ApprovalRequired`.
+- `approve=` lists operations that need a human `review` first. `rules=` also requires review for calls outside a tool's `Only` constraints. Without a reviewer, the run stops with `ApprovalRequired`.
 - `tools=` lists the operation names it may call. The budgets of `agent(...)` are `steps`, `tool_calls` (default 8), `tokens` and `deadline` (`python/vector2/ai/agent_decl.py`).
 - `vector2.ai.run.run(steps=..., tools=..., tokens=..., deadline=...)` bounds the calls of a run. Its `tools` argument is the tool-call budget.
 
@@ -321,15 +321,24 @@ AgentRuns = agent_units(Desk.help, approver="agent:approve", audit="agent:audit"
 ```
 
 - The agent's name is its unit and method, such as `desk_help`. Two routes with one name are a startup error.
-- A tool in `approve=` pauses the run. It is stored in PostgreSQL and the answer status is `waiting`.
+- A tool in `approve=` or a call that fails an `Only` rule pauses the run. It is stored in PostgreSQL and the answer status is `waiting`.
 - `agent_units(..., name="AgentRuns", path="/agent-runs")` adds these routes: `GET /agent-runs/waiting`, `POST /agent-runs/{run}/approve`, `POST /agent-runs/{run}/reject`, `POST /agent-runs/{run}/continue`, and `GET /agent-runs/audit`. Give a second agent its own `name` and `path`. The reviewer routes are never MCP tools, and an agent cannot list them in `tools=`.
 - An approver sees and decides only the calls of its own agent. Another agent's call is a 409, even for a user who holds both permissions.
 - An approval is bound to the run, the step, the tool and the argument digest. It is used once and expires after one hour by default. Nobody approves their own run unless `self_approve=True`.
-- `continue` checks the original user's current permissions again. If the app's declaration changed since the run paused, the run is refused.
+- `continue` checks the original user's current permissions again. Changes to the app's declaration, argument rules, or accepted connection pins require a new run.
 - A segment has one deadline, and it covers the approved call too. The run's lease is the deadline plus 30 seconds.
 - A call that may have run and has no result ends the run as `unknown`. This covers a crash, a timeout, and a cancel. A run whose lease expired while running ends `unknown` too, and it is never planned again.
 - Every call writes an intent row before it runs, then an outcome row. If the intent row cannot be written, the tool does not run.
 - A tool's own error message goes to the planner, so it can correct its arguments. Other exceptions show only "the tool failed".
+
+Use `Only` from `vector2.ai.agent_route` with one rule per tool. For example, add
+`rules=[Only("orders.refund", query_order=r"o-[0-9]+")]` to require review for other
+order identifiers. Every named field must be present, be a string of at most 4,096
+characters, and match the entire pattern. Use `**{"body.address": r".+@example\.com"}`
+to check a field inside a JSON object. Patterns support literals, dots, character
+classes and one optional quantifier (`*`, `+`, or `?`). Keep `approve=` for tools
+that always require review. A one-use approval still requires the tool's usual
+permissions, schema, and remote pin checks.
 
 Audit and grants: the schema in `python/vector2/ai/agent_schema.sql` lists its exact grants. The application group `vector2_agent_app` can insert into `vector2_agent.audit` but cannot update or delete it. Only the maintenance group `vector2_agent_maintenance` can run `vector2_agent.purge_audit(...)`, which deletes a bounded number of old rows.
 

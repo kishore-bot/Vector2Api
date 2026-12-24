@@ -22,7 +22,11 @@ const GRACE: Duration = Duration::from_secs(1);
 #[derive(Clone)]
 pub struct Pool {
     shared: Arc<Shared>,
+    observe: Option<QueryObserver>,
 }
+
+/// A diagnostic callback for each data statement passed to a connection.
+pub type QueryObserver = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// A worker's snapshot. Connecting and cleaning sessions have permits but no live lease.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -111,7 +115,14 @@ impl Pool {
                 active: Mutex::default(),
                 idle: Mutex::default(),
             }),
+            observe: None,
         })
+    }
+
+    /// Attach an observer to this pool handle, without changing the shared connections.
+    pub fn observing(mut self, observer: Option<QueryObserver>) -> Self {
+        self.observe = observer;
+        self
     }
 
     /// Current live leases, reusable connections and contention across all pool clones.
@@ -150,6 +161,7 @@ impl Pool {
         };
         Ok(Lease {
             shared: self.shared.clone(),
+            observe: self.observe.clone(),
             slot: self.shared.active().enter(),
             held: Some((connection, permit)),
             running: false,
@@ -223,6 +235,7 @@ impl Shared {
 /// One connection of the pool. Dropping it gives the connection back.
 pub struct Lease {
     shared: Arc<Shared>,
+    observe: Option<QueryObserver>,
     slot: usize,
     /// None only while it is dropped.
     held: Option<(Connection, OwnedSemaphorePermit)>,
@@ -301,6 +314,9 @@ impl Lease {
         }
         self.running = true;
         let limit = self.shared.statement + GRACE;
+        if let Some(observe) = &self.observe {
+            observe(sql);
+        }
         let answer = timeout(limit, connection.query(sql, params))
             .await
             .map_err(|_| Error::Timeout)?;

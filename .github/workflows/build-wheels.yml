@@ -214,6 +214,13 @@ jobs:
           cd "$RUNNER_TEMP"
           "$py" -c "import vector2, vector2._native; print('ok', vector2.__file__)"
 
+      - name: Check first HTTPS response in the installed Linux wheel
+        if: matrix.name == 'linux-x86_64'
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/smoke/bin/python" "$GITHUB_WORKSPACE/scripts/perf/first_connection.py"
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: pypi-vector2api-${{ matrix.name }}

@@ -2,7 +2,7 @@
 
 use std::future::pending;
 use std::io;
-use std::net::{SocketAddr, UdpSocket};
+use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, OnceLock, Weak};
@@ -329,7 +329,7 @@ async fn connection(incoming: Incoming, shared: Arc<Shared>, mut phase: watch::R
             accepted = h3.accept() => match accepted {
                 Ok(Some(resolver)) => {
                     let (gone, head) = last.take().unzip();
-                    requests.spawn(request(resolver, gone, head, shared.clone()));
+                    requests.spawn(request(resolver, gone, head, shared.clone(), quic.remote_address().ip()));
                 }
                 // The client said goodbye and has all its answers.
                 Ok(None) => {
@@ -390,6 +390,7 @@ async fn request(
     gone: Option<ClientGone>,
     head_budget: Option<HeadBudget>,
     shared: Arc<Shared>,
+    peer: IpAddr,
 ) {
     if profile::is_sampling() {
         sample_request();
@@ -423,7 +424,7 @@ async fn request(
         record.resources((rss != 0).then_some(rss), shared.in_flight.load(Relaxed));
     }
     let Some(mut place) = place else {
-        let busy = Error::Busy.into();
+        let busy = shared.service.format_error(Error::Busy.into());
         let writing = record.as_mut().map(|record| {
             record.response_status(StatusCode::SERVICE_UNAVAILABLE.as_u16());
             record.trace().span(SpanKind::Response, None)
@@ -445,12 +446,14 @@ async fn request(
         path: uri.path(),
         query: uri.query().unwrap_or(""),
         headers: head.headers(),
+        peer: Some(peer),
     };
     let mut body_read = false;
     let mut shed = false;
     let mut timed_out = false;
     // Held until the response has been sent.
     let mut permits = Default::default();
+    let mut adaptive_permit = None;
     let mut gone = client_gone(gone);
     let trace = record.as_ref().map(|record| record.trace());
     let mut endpoint = None;
@@ -488,6 +491,7 @@ async fn request(
         }
         Ok(Ok(mut call)) => {
             permits = std::mem::take(&mut call.permits);
+            adaptive_permit = call.adaptive_permit.take();
             let read = {
                 let _body = trace.map(|trace| trace.span(SpanKind::Body, None));
                 let read = read_body(
@@ -529,6 +533,9 @@ async fn request(
             }
         }
     };
+    if response.status.is_client_error() || response.status.is_server_error() {
+        response = shared.service.format_error(response);
+    }
     let response_span = trace.map(|trace| trace.span(SpanKind::Response, None));
     let status = response.status;
     if let Some(record) = &mut record {
@@ -567,6 +574,7 @@ async fn request(
         Some(parts) => send_parts(&mut stream, response, parts, gone, limits).await,
     };
     drop(permits);
+    drop(adaptive_permit);
     drop(event_seat);
     place.end = match (shed, written == WriteEnd::Sent) {
         (true, _) => End::Shed,

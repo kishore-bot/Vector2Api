@@ -76,6 +76,9 @@ class Server:
         caller_type: Any = None,
         pulse: Any = None,
         trace_context: Any = None,
+        problem_details: bool = False,
+        rate_fds: tuple[int, ...] | None = None,
+        query_observer: Any = None,
     ) -> None: ...
 
 class Trace: ...
@@ -121,6 +124,9 @@ def open_tcp_group(addr: Any, count: Any) -> Any: ...
 
 def open_group(addr: Any, count: Any) -> Any:
     """Opens one socket per worker on the same port. The caller owns them."""
+
+def open_route_rates() -> list[int]:
+    """Creates empty, inherited caller-rate shards for a Linux worker group."""
 
 def run_dashboard(fetch: Any, view: Any) -> Any:
     """Run the terminal and obtain bounded snapshots from the local Python request."""

@@ -310,10 +310,18 @@ class App:
         *,
         persist_pulse: bool = True,
         manual_jobs: bool = False,
+        query_observer=None,
     ) -> AsyncIterator[Server]:
+        from vector2.data.query_observer import observing
+
         settings = self._config.pulse
         pulse = _native.Pulse(settings.capacity, settings.sample_every, settings.slow_ms) if settings.enabled else None
-        async with self._graph.running(), provider(self._config) as oidc, contextlib.AsyncExitStack() as runtime:
+        async with (
+            observing(query_observer),
+            self._graph.running(),
+            provider(self._config) as oidc,
+            contextlib.AsyncExitStack() as runtime,
+        ):
             await runtime.enter_async_context(running_hooks(self._graph))
             loop = asyncio.get_running_loop()
             osfs.check_selector_loop(loop)
@@ -322,8 +330,14 @@ class App:
             stopped: asyncio.Future[int] = loop.create_future()
             database = self._pages_database()
             pulse_database = self._pulse_database(database) if pulse is not None else None
+            routes = self._routes()
+            if seat and any(route.rate is not None for route in routes) and not seat.rate_fds:
+                raise StartupError("Caller rate limits need shared worker counters. Restart the whole server.")
+            if seat:
+                for fd in seat.rate_fds:
+                    runtime.callback(os.close, fd)
             native = _native.Server(
-                self._routes(),
+                routes,
                 list(self._tokens.items()),
                 self._limits,
                 public_error=VectorError,
@@ -334,6 +348,9 @@ class App:
                 caller_type=Caller,
                 pulse=pulse,
                 trace_context=_trace if pulse is not None else None,
+                problem_details=self._config.server.errors == "problem",
+                query_observer=query_observer.native_postgres if query_observer else None,
+                rate_fds=seat.rate_fds if seat and seat.rate_fds else None,
             )
             place = (seat.fd, seat.index, seat.count) if seat else None
             network = self._config.server
@@ -497,7 +514,8 @@ class App:
 
         Python runs on one CPU core. `workers` starts that many processes, which
         share the port. Each runs this program from the top, has its own objects
-        and counts its own limits. One that dies is replaced."""
+        and tracks its own concurrency. Caller rates are shared across workers.
+        One that dies is replaced."""
         if not 1 <= workers <= 64:
             raise ValueError(f"workers must be 1 to 64, not {workers}")
         if workers > 1 and (self._config.server.websocket_origins is not None
@@ -505,7 +523,8 @@ class App:
             raise StartupError("WebSocket and WebTransport need one worker.")
         seat = own_seat()
         if workers > 1 and not seat:
-            supervise(_address(host, port), host, workers, tcp=self._config.server.http_tcp)
+            supervise(_address(host, port), host, workers, tcp=self._config.server.http_tcp,
+                      caller_rates=any(route.rate is not None for route in self._served))
 
         async def main() -> int:
             async with self._serve(host, port, cert, key, seat) as server:

@@ -36,8 +36,10 @@ from vector2.data.db import UNLIMITED, Db
 from vector2.data.model import Meta, Model, constraint, meta_of
 from vector2.data.port import codec, rules
 from vector2.data.port.known import metas_by_table
+from vector2.data.query_observer import observe
 from vector2.data.select import Both, Change, Compare, Condition, In, Like, Not, Select
 from vector2.data.soft import hides_deleted
+from vector2.data.view import View
 
 _COUNTERS = "vector2_counters"
 _LOCK = "vector2_lock"
@@ -159,6 +161,7 @@ def _runner(open_: _Open) -> _Run:
     async def run(
         cypher: str, params: dict[str, Any] | None = None
     ) -> list[dict[str, Any]]:
+        observe("neo4j", cypher)
         result = await open_.tx.run(cypher, params or {})
         return await result.data()
 
@@ -255,8 +258,6 @@ def _match(meta: Meta, clauses: list[str], var: str = "n") -> str:
 
 class Neo4jPort(Db):
     """`Db`'s methods for Neo4j Community Edition. Only READ COMMITTED is offered."""
-
-    _one_statement = False
 
     def __init__(self, driver: Any, database: str, timeout: float):
         # Db.__init__ builds the native PostgreSQL engine. This adapter has none.
@@ -577,6 +578,19 @@ class Neo4jPort(Db):
         )
 
     # Reading
+
+    async def _load_view(self, view: View, key: object) -> Any:
+        from vector2.data.port.load import answer
+        from vector2.data.port.load_neo4j import statement
+
+        params = _Params()
+        text = statement(self, view, key, params)
+
+        async def work(run: _Run):
+            return await run(text, params.values)
+
+        rows = await self._exec(work, view.root.cls.__name__, "read", read=True)
+        return answer(view, rows[0] if rows else None)
 
     async def get[M: Model](
         self, model: type[M], key: object, *, lock: bool = False, fresh: bool = False

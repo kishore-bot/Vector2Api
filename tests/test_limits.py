@@ -9,11 +9,13 @@ import pytest
 from conftest import until
 
 from vector2 import (
+    AdaptiveLimit,
     App,
     Breaker,
     Caller,
     Limits,
     NotFound,
+    Rate,
     StartupError,
     Unavailable,
     query,
@@ -21,6 +23,64 @@ from vector2 import (
     stream,
     unit,
 )
+
+
+async def test_route_rate_keys_on_the_verified_subject_and_the_declared_path(tls):
+    @unit(path="/quota")
+    class Quota:
+        @query(path="/{item}", allow="read", rate=Rate(2, per="minute"))
+        def item(self, item: int) -> int:
+            return item
+
+        @query(path="/other", allow="read", rate=Rate(2, per="minute"))
+        def other(self) -> int:
+            return 42
+
+    tokens = {
+        "alice1": Caller("tenant", "alice", ("read",)),
+        "alice2": Caller("tenant", "alice", ("read",)),
+        "bob": Caller("tenant", "bob", ("read",)),
+        "another": Caller("another", "alice", ("read",)),
+        "denied": Caller("tenant", "alice"),
+    }
+    async with App(Quota, tokens=tokens).serve(**tls.files) as server:
+        call = lambda path, token: tls.get(server.port, f"/quota/{path}", token=token)
+        assert (await call("1", "denied")).status == 403
+        assert (await call("bad", "alice1")).status == 400
+        assert (await call("1", "alice1")).status == 200
+        assert (await call("2", "alice2")).status == 200
+        refused = await call("3", "alice1")
+        assert (refused.status, refused.error) == (429, "E_RATE_LIMIT")
+        process = await tls.start(server.port, "/quota/3", "-D", "-", "-o", "/dev/null", token="alice2")
+        header = (await process.communicate())[0].decode().lower()
+        assert 50 <= int(header.split("retry-after: ")[1].split()[0]) <= 60
+        for path, token in [("other", "alice1"), ("3", "bob"), ("3", "another")]:
+            assert (await call(path, token)).status == 200
+
+
+async def test_adaptive_refusal_releases_permits_and_does_not_take_caller_quota(tls):
+    gate = Gate()
+
+    @unit(path="/quota")
+    class Quota:
+        @query(public=True, adaptive=AdaptiveLimit(minimum=1, maximum=4, target_ms=100), rate=Rate(2))
+        async def slow(self) -> int:
+            return await gate.wait()
+
+        @query(public=True, essential=True)
+        def health(self) -> str:
+            return "ok"
+
+    async with App(Quota).serve(**tls.files) as server, asyncio.timeout(15):
+        pending = asyncio.create_task(tls.get(server.port, "/quota/slow"))
+        await until(lambda: gate.waiting == 1)
+        busy = await tls.get(server.port, "/quota/slow")
+        assert (busy.status, busy.error) == (503, "E_OVERLOAD")
+        assert (await tls.get(server.port, "/quota/health")).status == 200
+        gate.open.set()
+        assert (await pending).status == 200
+        assert (await tls.get(server.port, "/quota/slow")).status == 200
+        assert (await tls.get(server.port, "/quota/slow")).status == 429
 
 TOKENS = {"a1": Caller("a"), "a2": Caller("a"), "b": Caller("b")}
 

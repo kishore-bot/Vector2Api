@@ -59,11 +59,14 @@ def main():
     if not osfs.WINDOWS and os.getppid() != int(parent):
         return 1
     follow_the_loop_setting(target)
-    import pytest
-
     sys.path.insert(0, os.getcwd())
     fd = int(descriptor)
+    fuzz = bool(options and options[0] == "--vector-fuzz")
     if fd < 0:
+        if fuzz:
+            return 1
+        import pytest
+
         return pytest.main(options)
     try:
         with os.fdopen(fd, "rb") as stream:
@@ -80,6 +83,17 @@ def main():
         print("Cannot prepare the isolated test database. Check the app and migration history.", file=sys.stderr)
         return 1
     try:
+        if fuzz:
+            from vector2.cli.fuzz import check_app
+
+            try:
+                return asyncio.run(check_app(load_app(target), int(options[1])),
+                                   loop_factory=osfs.selector_loop_factory())
+            except CliError as error:
+                print(f"Cannot run OpenAPI tests: {error}", file=sys.stderr)
+                return 1
+        import pytest
+
         return pytest.main(options)
     finally:
         _test_database.reset(token)

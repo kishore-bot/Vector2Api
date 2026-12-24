@@ -15,8 +15,8 @@ The answer is a `Result(data, text)`. `call(..., into=SomeDataclass)` checks `da
 type check and returns it as that class. Remote tools are named `weather.forecast`, so a remote name can
 never shadow a local operation. `Connections.invoke_for(local)` gives an `@agent` one `invoke`.
 
-Nothing is sent at startup. The first use of a connection lists its tools and checks every pin;
-a tool whose description or input schema changed since it was pinned is refused (tool poisoning).
+Nothing is sent at startup. Each schema listing and call fetches the connection's tools and checks
+all its pins. A tool whose description or input schema changed since it was pinned is refused.
 
 Rules: the caller's own token is never sent (only the connection's vault token is); the caller is
 never read from remote data; remote descriptions and results are untrusted and checked against a
@@ -33,7 +33,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from hashlib import sha256
-from time import monotonic
+from types import MappingProxyType
 from typing import Any
 
 from vector2.ai.gateway import _structured
@@ -70,7 +70,6 @@ MAX_LISTED = 256  # tools across all pages of one tools/list
 MAX_PAGES = 8
 MAX_CURSOR = 256
 CHECK_STEPS = 20000  # nodes checked for one argument value
-REFRESH_SECONDS = 300.0
 # The handshake version we offer on the older streamable HTTP path; the server may answer any of these.
 HANDSHAKE_VERSION = "2025-11-25"
 HANDSHAKE_VERSIONS = frozenset({"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"})
@@ -401,7 +400,7 @@ class _Tool:
     remote: str
     description: str  # the whole description, as the pin sees it
     schema: Mapping | None
-    handle: Any = None  # UTCP: the template URL
+    handle: Any = None  # UTCP template URL or MCP session used for discovery
 
 
 class _Link:
@@ -411,8 +410,7 @@ class _Link:
         self.spec = spec
         self.host = _host(spec.url)
         self.active = 0
-        self.checked_at = None
-        self.tools: dict[str, _Tool] = {}
+        self.pins = MappingProxyType(dict(spec.pins))
         self.handshake: tuple[str, str | None] | None = None  # MCP: (version, session id) of the older path
         self.protocol: str | None = None  # the MCP version in use once a request has been answered
         token_text = token.reveal() if token is not None else None
@@ -444,7 +442,7 @@ class _Link:
             picked[name] = entry
             if not check_pins:
                 continue
-            pin = self.spec.pins.get(name)
+            pin = self.pins.get(name)
             if pin is None:
                 raise Forbidden(f"{self.spec.name}.{name} has no pin. Run `vector connect pins {self.spec.name}`.")
             if pin_of(name, entry.description, entry.schema) != pin:
@@ -452,9 +450,6 @@ class _Link:
                     f"{self.spec.name}.{name} changed on the remote service since it was pinned. "
                     f"Review it, then update its pin (`vector connect pins {self.spec.name}`)."
                 )
-        if check_pins:
-            self.tools = picked
-            self.checked_at = monotonic()
         return picked
 
 
@@ -474,54 +469,54 @@ class _Legacy(Exception):
     """The server does not take the 2026-07-28 envelope. The caller falls back to the initialize handshake."""
 
 
-async def _mcp_exchange(link: _Link, method: str, params: dict, headers: dict, *, modern: bool) -> Any:
+async def _mcp_exchange(link: _Link, method: str, params: dict, headers: dict, *, session) -> Any:
     request_id = uuid.uuid4().hex
-    if modern:
+    if session is None:
         body = {"jsonrpc": "2.0", "id": request_id, "method": method, "params": {**params, "_meta": _meta()}}
         extra = {**headers, "mcp-protocol-version": _VERSION}
     else:
         body = {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
-        version, session = link.handshake
+        version, session_id = session
         extra = {**headers, "mcp-protocol-version": version}
-        if session is not None:
-            extra["mcp-session-id"] = session
+        if session_id is not None:
+            extra["mcp-session-id"] = session_id
     reply = await link.remote.post_message(link.spec.url, body, token=link.token, headers=extra)
     message = _message(reply)
     if type(message) is not dict:
         raise RemoteError("The reply does not answer this request.")
     error = message.get("error")
-    if modern and type(error) is dict and error.get("code") in _LEGACY_CODES:
+    if session is None and type(error) is dict and error.get("code") in _LEGACY_CODES:
         raise _Legacy
     if message.get("id") != request_id or "error" in message:
         raise RemoteError("The reply does not answer this request.")
     return message.get("result")
 
 
-async def _mcp_request(link: _Link, method: str, params: dict, headers: dict) -> Any:
-    """One MCP request. The first request uses the 2026-07-28 envelope; a server that refuses it gets
-    the initialize handshake (2025-11-25 or an older revision), then its session id on every request."""
-    if link.handshake is None:
+async def _mcp_listing_page(link: _Link, params: dict) -> tuple[Any, tuple[str, str | None] | None]:
+    """Fetch a discovery page and its session, negotiating or refreshing discovery as needed."""
+    method = "tools/list"
+    headers = {"mcp-method": method}
+    used = link.handshake
+    if used is None:
         try:
-            result = await _mcp_exchange(link, method, params, headers, modern=True)
+            result = await _mcp_exchange(link, method, params, headers, session=None)
             link.protocol = _VERSION
-            return result
+            return result, None
         except _Legacy:
             pass
         except RemoteStatus as refused:
             if refused.status not in (400, 404, 405):
                 raise
+    else:
+        try:
+            return await _mcp_exchange(link, method, params, headers, session=used), used
+        except RemoteStatus as refused:
+            if refused.status != 404 or used[1] is None:
+                raise
+    if link.handshake is used:
         await _handshake(link)
-        return await _mcp_exchange(link, method, params, headers, modern=False)
     used = link.handshake
-    try:
-        return await _mcp_exchange(link, method, params, headers, modern=False)
-    except RemoteStatus as refused:
-        # 404 for a session id means that the server ended the session and did not handle the request.
-        if refused.status != 404 or used[1] is None:
-            raise
-    if link.handshake is used:  # another call may have renewed it already
-        await _handshake(link)
-    return await _mcp_exchange(link, method, params, headers, modern=False)
+    return await _mcp_exchange(link, method, params, headers, session=used), used
 
 
 async def _handshake(link: _Link) -> None:
@@ -549,14 +544,18 @@ async def _handshake(link: _Link) -> None:
     link.protocol = version
 
 
-async def _mcp_tools(link: _Link) -> list:
+async def _mcp_tools(link: _Link) -> tuple[list, tuple[str, str | None] | None]:
     """Every tools/list page, following nextCursor. Bounded in pages, tools and cursor length."""
     entries: list = []
     cursor = None
+    session = None
     seen: set[str] = set()
     for _ in range(MAX_PAGES):
         params = {} if cursor is None else {"cursor": cursor}
-        result = await _mcp_request(link, "tools/list", params, {"mcp-method": "tools/list"})
+        result, used = await _mcp_listing_page(link, params)
+        if cursor is not None and used != session:
+            raise RemoteError("The MCP session changed while listing tools.")
+        session = used
         if type(result) is not dict or type(result.get("tools")) is not list:
             raise RemoteError("no tools")
         entries.extend(result["tools"])
@@ -564,7 +563,7 @@ async def _mcp_tools(link: _Link) -> list:
             raise RemoteError("too many tools")
         cursor = result.get("nextCursor")
         if cursor is None:
-            return entries
+            return entries, session
         if type(cursor) is not str or not 0 < len(cursor) <= MAX_CURSOR or cursor in seen:
             raise RemoteError("a bad cursor")
         seen.add(cursor)
@@ -583,10 +582,11 @@ async def _list(link: _Link) -> dict[str, _Tool]:
     try:
         if link.spec.kind == "mcp":
             found = {}
-            for e in await _mcp_tools(link):
+            entries, session = await _mcp_tools(link)
+            for e in entries:
                 if (type(e) is dict and type(e.get("name")) is str and e["name"] in link.spec.tools
                         and type(e.get("inputSchema")) is dict):
-                    found[e["name"]] = _Tool(e["name"], _described(e.get("description")), e["inputSchema"])
+                    found[e["name"]] = _Tool(e["name"], _described(e.get("description")), e["inputSchema"], session)
             return found
         if link.spec.kind == "a2a":
             from urllib.parse import urlsplit
@@ -695,11 +695,21 @@ class Connections:
         if clash:
             raise StartupError(f"The local operation {clash[0]} has the name of a remote tool. Rename one of them.")
 
-    async def schemas(self) -> tuple[dict, ...]:
-        """The allowed remote tools as {name, description, inputSchema}, the shape of `Tools.schemas()`."""
+    def _pins_for(self, names: frozenset[str]) -> dict[str, str | None]:
+        accepted = {}
+        for name in names:
+            connection, tool = self._remote[name]
+            accepted[name] = self._links[connection].pins.get(tool)
+        return accepted
+
+    async def schemas(self, *, names: frozenset[str] | None = None) -> tuple[dict, ...]:
+        """Refresh the pins and return the allowed remote tools in `Tools.schemas()` shape."""
         listed = []
-        for link in self._links.values():
-            tools = await self._verified(link)
+        selected = None if names is None else {self._remote[name][0] for name in names}
+        for connection, link in self._links.items():
+            if selected is not None and connection not in selected:
+                continue
+            tools = await link.listing()
             listed.extend(
                 {
                     "name": f"{link.spec.name}.{name}",
@@ -707,6 +717,7 @@ class Connections:
                     "inputSchema": tool.schema or {"type": "object"},
                 }
                 for name, tool in tools.items()
+                if names is None or f"{connection}.{name}" in names
             )
         return tuple(listed)
 
@@ -753,7 +764,7 @@ class Connections:
         link.active += 1
         try:
             async with asyncio.timeout(link.spec.timeout):
-                tools = await self._verified(link)
+                tools = await link.listing()
                 schema = tools[tool].schema or {"type": "object", "additionalProperties": True}
                 _check(schema, args, schema)
                 answer = await self._send(link, tool, tools[tool], args)
@@ -771,15 +782,11 @@ class Connections:
             raise Unavailable("The remote answer does not match the declared type.") from None
         return Result(value, answer.text)
 
-    async def _verified(self, link: _Link) -> dict[str, _Tool]:
-        fresh = link.checked_at is not None and monotonic() - link.checked_at < REFRESH_SECONDS
-        return link.tools if fresh else await link.listing()
-
     async def _send(self, link: _Link, tool: str, entry: _Tool, args: dict) -> Result:
         try:
             if link.spec.kind == "mcp":
-                result = await _mcp_request(link, "tools/call", {"name": tool, "arguments": args},
-                                            {"mcp-method": "tools/call", "mcp-name": tool})
+                result = await _mcp_exchange(link, "tools/call", {"name": tool, "arguments": args},
+                                             {"mcp-method": "tools/call", "mcp-name": tool}, session=entry.handle)
                 if type(result) is not dict or result.get("isError") is True:
                     raise RemoteError("bad reply")
                 data = result.get("structuredContent")
@@ -798,5 +805,5 @@ class Connections:
             if type(raw) is not dict:
                 raise RemoteError("bad reply")
             return Result(raw)
-        except (RemoteError, KeyError, IndexError, TypeError, AttributeError):
-                raise Unavailable("The remote service refused or failed the call.") from None
+        except (RemoteError, _Legacy, KeyError, IndexError, TypeError, AttributeError):
+            raise Unavailable("The remote service refused or failed the call.") from None

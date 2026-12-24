@@ -18,6 +18,6 @@ pub use bind::Param;
 pub use connect::{Settings, Tls};
 pub use error::{CONTENDED, Error, Explain, LOCKED, answer};
 pub use page::{Fixed, Page, Prepared};
-pub use pool::{Begin, Isolation, Lease, Pool, PoolStats, Savepoint};
+pub use pool::{Begin, Isolation, Lease, Pool, PoolStats, QueryObserver, Savepoint};
 pub use row::Row;
 pub use rows::{Kind, Rows};

@@ -159,7 +159,13 @@ async fn serve_connection(
             reject(&quic, connect, v2_core::Error::Forbidden.into()).await;
             return None;
         }
-        let route = match SessionRoute::admit(service, &sessions, parts.uri, parts.headers) {
+        let route = match SessionRoute::admit(
+            service,
+            &sessions,
+            parts.uri,
+            parts.headers,
+            quic.remote_address().ip(),
+        ) {
             Ok(route) => Arc::new(route),
             Err(error) => {
                 reject(&quic, connect, error).await;

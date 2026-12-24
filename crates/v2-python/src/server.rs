@@ -21,11 +21,13 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 use v2_core::error::error_response;
 use v2_core::pulse::SpanKind;
+use v2_core::route_limits::{AdaptiveLimit, RouteRate, local_rates};
 use v2_core::{
     App, Authenticator, Caller, Data, Error, Gate, Identity, MAX_PERMISSIONS, Param, QuerySchema,
     RawRequest, Response, Route, StaticTokens, TenantLimits, Tenants, Value, response_header,
     valid_permission,
 };
+use v2_db::QueryObserver;
 use v2_transport::{
     GraphqlPlan, GrpcMethodSpec, GrpcPlan, Http3, Limits, Listen, Listeners, Seat, Sessions, Stats,
     TcpOptions, TcpPort, TcpServer, Tls, WebTransport, serve_both,
@@ -149,6 +151,8 @@ struct OperationSpec<'py> {
     is_async: bool,
     streams: bool,
     essential: bool,
+    rate_spec: Option<(u32, u32)>,
+    adaptive_spec: Option<(u16, u16, u32)>,
     /// Number of the unit, and how many requests it takes at once.
     gate: Option<(usize, usize)>,
     path_params: Vec<ParameterSpec<'py>>,
@@ -177,6 +181,7 @@ struct OperationSpec<'py> {
 struct FixedAuth {
     tokens: StaticTokens,
     permissions: Vec<Vec<String>>,
+    rate_subjects: Vec<Option<(String, String)>>,
 }
 
 impl Authenticator for FixedAuth {
@@ -188,6 +193,13 @@ impl Authenticator for FixedAuth {
         self.permissions
             .get(caller.id as usize)
             .is_some_and(|names| names.iter().any(|name| name == permission))
+    }
+
+    fn rate_subject(&self, caller: Caller) -> Option<(&str, &str)> {
+        self.rate_subjects
+            .get(caller.id as usize)?
+            .as_ref()
+            .map(|(tenant, account)| (tenant.as_str(), account.as_str()))
     }
 }
 
@@ -327,7 +339,8 @@ impl Server {
     #[new]
     #[pyo3(signature = (
         operations, tokens, limits, *, public_error, on_error, on_stopped, database=None,
-        oidc=None, caller_type=None, pulse=None, trace_context=None
+        oidc=None, caller_type=None, pulse=None, trace_context=None, problem_details=false,
+        rate_fds=None, query_observer=None
     ))]
     #[allow(clippy::too_many_arguments)] // as Python calls it, with names
     fn new(
@@ -343,6 +356,9 @@ impl Server {
         caller_type: Option<Py<PyAny>>,
         pulse: Option<PyRef<'_, Pulse>>,
         trace_context: Option<Py<PyAny>>,
+        problem_details: bool,
+        rate_fds: Option<Vec<Fd>>,
+        query_observer: Option<Py<PyAny>>,
     ) -> PyResult<Self> {
         let oidc = oidc.map(|oidc| oidc.0.clone());
         if oidc.is_some() && !tokens.is_empty() {
@@ -352,12 +368,35 @@ impl Server {
             return Err(PyValueError::new_err("OIDC needs the Caller class"));
         }
         let inbox = Inbox::new(limits.max_queue)?;
+        let uses_rates = operations.iter().any(|op| op.rate_spec.is_some());
+        #[cfg(target_os = "linux")]
+        let rates = if !uses_rates {
+            None
+        } else if let Some(fds) = rate_fds {
+            Some(v2_transport::shared_rates::open(&fds)?)
+        } else {
+            Some(local_rates())
+        };
+        #[cfg(not(target_os = "linux"))]
+        let rates = {
+            if rate_fds.is_some() {
+                return Err(PyValueError::new_err("Shared caller rates need Linux"));
+            }
+            uses_rates.then(local_rates)
+        };
         // Several tokens can belong to one tenant.
         let mut numbers = HashMap::new();
         let mut known = Vec::new();
         let mut permissions = Vec::new();
+        let mut rate_subjects = Vec::new();
         for ((token, caller), id) in tokens.iter().zip(0u32..) {
             let name: String = caller.getattr(py, intern!(py, "tenant"))?.extract(py)?;
+            if uses_rates {
+                let subject: Option<String> = caller
+                    .getattr(py, intern!(py, "_rate_subject"))?
+                    .extract(py)?;
+                rate_subjects.push(subject.map(|subject| (name.clone(), subject)));
+            }
             let next = numbers.len() as u32;
             let tenant = *numbers.entry(name).or_insert(next);
             known.push((token.as_str(), Caller { id, tenant }));
@@ -377,6 +416,7 @@ impl Server {
         let auth = Arc::new(FixedAuth {
             tokens: StaticTokens::new(&known),
             permissions,
+            rate_subjects,
         });
         // The name of each tenant number, for pages.
         let mut names: Vec<_> = numbers
@@ -434,15 +474,36 @@ impl Server {
                 });
                 continue;
             }
+            let observe: Option<QueryObserver> = if spec.page.is_some() || spec.row.is_some() {
+                query_observer.as_ref().map(|callback| {
+                    let callback = callback.clone_ref(py);
+                    let name = spec.name.clone();
+                    Arc::new(move |sql: &str| {
+                        // Only TestApp and vector dev --sql opt in to a Python callback.
+                        Python::attach(|py| {
+                            let _ = callback.call1(py, (&name, sql));
+                        });
+                    }) as QueryObserver
+                })
+            } else {
+                None
+            };
             let route = match (spec.page.take(), spec.row.take()) {
                 (None, None) => Route::new(method, &spec.path, operation(inbox.clone(), index)),
                 (Some(plan), None) => {
-                    let run = page::operation(plan, found, names.clone(), inbox.clone(), index)?;
+                    let run =
+                        page::operation(plan, found, names.clone(), inbox.clone(), index, observe)?;
                     Route::new(method, &spec.path, run)
                 }
                 (None, Some(plan)) => {
-                    let run =
-                        page::row_operation(plan, found, names.clone(), inbox.clone(), index)?;
+                    let run = page::row_operation(
+                        plan,
+                        found,
+                        names.clone(),
+                        inbox.clone(),
+                        index,
+                        observe,
+                    )?;
                     Route::new(method, &spec.path, run)
                 }
                 (Some(_), Some(_)) => {
@@ -480,6 +541,19 @@ impl Server {
             if let Some(permission) = spec.allow {
                 route = route.allow(&permission);
             }
+            if let (Some((requests, seconds)), Some(store)) = (spec.rate_spec, &rates) {
+                let rate = RouteRate::new(requests, seconds)
+                    .ok_or_else(|| PyValueError::new_err(format!("{}: invalid rate", spec.name)))?;
+                route = route.caller_rate(rate, store.clone());
+            }
+            if let Some((minimum, maximum, target_ms)) = spec.adaptive_spec {
+                let limit =
+                    AdaptiveLimit::new(minimum, maximum, Duration::from_millis(target_ms.into()))
+                        .ok_or_else(|| {
+                        PyValueError::new_err(format!("{}: invalid adaptive limit", spec.name))
+                    })?;
+                route = route.adaptive_limit(limit);
+            }
             routes.push(route);
             let args = spec
                 .sources
@@ -508,7 +582,9 @@ impl Server {
                 reply_type: spec.reply_type,
             });
         }
-        let app = App::new(routes).map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let app = App::new(routes)
+            .map_err(|e| PyValueError::new_err(e.to_string()))?
+            .with_problem_details(problem_details);
         let app = match pulse {
             Some(pulse) => app.with_pulse(pulse.0.clone()),
             None => app,
@@ -1335,6 +1411,21 @@ pub(crate) fn open_group(addr: &str, count: usize) -> PyResult<Vec<Fd>> {
 pub(crate) fn open_tcp_group(addr: &str, count: usize) -> PyResult<Vec<Fd>> {
     let sockets = v2_transport::open_tcp_group(parse(addr)?, count)?;
     Ok(sockets.into_iter().map(tcp_into_raw).collect())
+}
+
+/// Creates empty, inherited caller-rate shards for a Linux worker group.
+#[pyfunction]
+pub(crate) fn open_route_rates() -> PyResult<Vec<Fd>> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::IntoRawFd;
+        Ok(v2_transport::shared_rates::create()?
+            .into_iter()
+            .map(IntoRawFd::into_raw_fd)
+            .collect())
+    }
+    #[cfg(not(target_os = "linux"))]
+    Err(PyValueError::new_err("Shared caller rates need Linux"))
 }
 
 /// This process gets SIGTERM when its parent ends, however that happens.

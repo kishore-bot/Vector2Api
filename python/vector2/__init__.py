@@ -46,6 +46,8 @@ _LAZY = {
     "MaxLen": "vector2.core.unit",
     "MinLen": "vector2.core.unit",
     "Range": "vector2.core.unit",
+    "Rate": "vector2.core.route_limits",
+    "AdaptiveLimit": "vector2.core.route_limits",
     "command": "vector2.core.unit",
     "contract": "vector2.core.unit",
     "provider": "vector2.core.unit",
@@ -152,6 +154,8 @@ __all__ = [
     "FileRef",
     "Pool",
     "Range",
+    "Rate",
+    "AdaptiveLimit",
     "Repo",
     "Ref",
     "ScopeError",
@@ -232,6 +236,7 @@ if TYPE_CHECKING:
     from vector2.core.middleware import Call, Outcome, after, before
     from vector2.core.reply import Reply, Request
     from vector2.core.rules import rules
+    from vector2.core.route_limits import AdaptiveLimit, Rate
     from vector2.data.db import Db
     from vector2.data.repo import Repo, repo
     from vector2.storage import FileRef, Storage

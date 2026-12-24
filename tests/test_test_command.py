@@ -65,6 +65,38 @@ def test_rejects_invalid_options_before_running_tests(tmp_path, args):
 
 
 @NEED_LINUX_DATABASE
+def test_openapi_cases_replay_against_a_fresh_database(tmp_path):
+    (tmp_path / "app.py").write_text('''
+from dataclasses import dataclass
+from vector2 import App, Db, Model, command, key, unit
+
+class Note(Model):
+    id: int = key()
+    text: str
+
+@dataclass
+class Text:
+    text: str
+
+@unit
+class Notes:
+    db: Db
+
+    @command(public=True)
+    async def add(self, body: Text) -> int:
+        if await self.db.count(Note) >= 2:
+            raise RuntimeError("the test reused its previous database")
+        return (await self.db.add(Note(text=body.text))).id
+
+app = App(Notes)
+''')
+    command = ("--fuzz", "--seed", "7")
+    summary = "OpenAPI seed 7. 3 checked, 0 failed, 0 without a dev caller."
+    assert summary in run(tmp_path, *command)
+    assert summary in run(tmp_path, *command)
+
+
+@NEED_LINUX_DATABASE
 def test_isolated_app_ignores_configured_database_and_cleans_up(tmp_path):
     (tmp_path / "vector.toml").write_text('''
 [database]

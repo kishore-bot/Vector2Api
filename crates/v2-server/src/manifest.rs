@@ -72,6 +72,8 @@ pub struct Server {
     /// files, which means off.
     #[serde(default)]
     pub http_tcp: bool,
+    #[serde(default)]
+    pub problem_details: bool,
 }
 
 fn default_tcp_connections() -> usize {
@@ -127,6 +129,8 @@ pub struct TokenSpec {
     pub sha256: String,
     pub tenant: String,
     pub permissions: Vec<String>,
+    /// Digest identifying tokens that the same caller uses.
+    pub rate_subject: Option<String>,
 }
 
 /// `[auth]`. Durations are in seconds.
@@ -181,6 +185,10 @@ pub struct RouteSpec {
     #[serde(deserialize_with = "present")]
     pub allow: Option<String>,
     pub essential: bool,
+    /// Route caller allowance and window length in seconds.
+    pub rate: Option<(u32, u32)>,
+    /// Per-worker concurrency minimum, maximum and target milliseconds.
+    pub adaptive: Option<(u16, u16, u32)>,
     /// Number of the unit, and how many requests it takes at once.
     #[serde(deserialize_with = "present")]
     pub gate: Option<(usize, usize)>,
