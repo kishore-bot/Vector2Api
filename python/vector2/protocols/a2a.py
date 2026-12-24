@@ -174,31 +174,53 @@ def _view(task: dict) -> dict:
 
 
 class A2AClient:
-    """Fetch an agent card and send messages to an allowlisted HTTPS A2A server."""
+    """Fetch an agent card and send messages to an allowlisted HTTPS A2A server.
+
+    `version` is the protocol version the client speaks. "0.3" (the default) sends `message/send`
+    with `role: user` and no version header. "1.0" sends the `A2A-Version: 1.0` header, `SendMessage`
+    and `ROLE_USER`.
+    """
 
     def __init__(self, endpoint: str, allowed_hosts: Sequence[str], *, token: str | None = None,
-                 timeout: float = 10.0, transport=None, resolve=None):
+                 timeout: float = 10.0, transport=None, resolve=None, version: str = "0.3"):
+        if version not in ("0.3", "1.0"):
+            raise ValueError("A2A version must be 1.0 or 0.3")
         self._remote = RemoteClient(allowed_hosts, timeout=timeout, transport=transport, resolve=resolve)
         self._endpoint = endpoint
         self._token = token
+        self._version = version
+
+    def _headers(self) -> dict[str, str]:
+        return {"a2a-version": "1.0"} if self._version == "1.0" else {}
 
     async def card(self, base_url: str) -> dict:
-        body = await self._remote.get(base_url.rstrip("/") + CARD_PATH, token=self._token)
+        body = await self._remote.get(base_url.rstrip("/") + CARD_PATH, token=self._token,
+                                      headers=self._headers())
         return _json(body)
 
     async def send(self, operation: str, arguments: dict, *, context: str | None = None) -> dict:
         if type(operation) is not str or type(arguments) is not dict:
             raise RemoteError("Send an operation name and an arguments object.")
-        message = {"role": "user", "messageId": uuid.uuid4().hex, "kind": "message",
-                   "parts": [{"kind": "data", "data": {"operation": operation, "arguments": arguments}}]}
+        data = {"operation": operation, "arguments": arguments}
+        if self._version == "1.0":
+            message = {"role": "ROLE_USER", "messageId": uuid.uuid4().hex, "parts": [{"data": data}]}
+            method = "SendMessage"
+        else:
+            message = {"role": "user", "messageId": uuid.uuid4().hex, "kind": "message",
+                       "parts": [{"kind": "data", "data": data}]}
+            method = "message/send"
         if context is not None:
             message["contextId"] = context
-        envelope = {"jsonrpc": "2.0", "id": uuid.uuid4().hex, "method": "message/send",
+        envelope = {"jsonrpc": "2.0", "id": uuid.uuid4().hex, "method": method,
                     "params": {"message": message}}
-        reply = _json(await self._remote.post_json(self._endpoint, envelope, token=self._token))
+        reply = _json(await self._remote.post_json(self._endpoint, envelope, token=self._token,
+                                                   headers=self._headers()))
         if "error" in reply:
             raise RemoteError("The A2A server refused the message.")
-        return reply.get("result", {})
+        result = reply.get("result", {})
+        if self._version == "1.0" and type(result) is dict and type(result.get("task")) is dict:
+            result = result["task"]  # SendMessage answers with a task or a message, wrapped by its kind
+        return result
 
 
 def _json(body: bytes):

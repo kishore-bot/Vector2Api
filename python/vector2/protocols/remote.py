@@ -52,8 +52,9 @@ class RemoteClient:
             kwargs["resolve"] = resolve
         self._client = Client(**kwargs)
 
-    async def get(self, url: str, *, token: str | None = None) -> bytes:
-        return await self._send("GET", url, None, token)
+    async def get(self, url: str, *, token: str | None = None,
+                  headers: Mapping[str, str] | None = None) -> bytes:
+        return await self._send("GET", url, None, token, headers)
 
     async def post_json(self, url: str, body: object, *, token: str | None = None,
                         headers: Mapping[str, str] | None = None) -> bytes:
@@ -86,9 +87,9 @@ class RemoteClient:
         headers = {"accept": "application/json, text/event-stream" if events else "application/json"}
         for key, value in (extra or {}).items():
             # Only plain, short header values: no line breaks, no field that could replace the auth header.
-            if (type(key) is not str or type(value) is not str or not key.startswith("mcp-") or len(value) > 128
+            if (type(key) is not str or type(value) is not str or not key.startswith(("mcp-", "a2a-")) or len(value) > 128
                     or not value.isascii() or not value.isprintable()):
-                raise RemoteError("Send only short MCP header values.")
+                raise RemoteError("Send only short protocol header values.")
             headers[key] = value
         if body is not None:
             headers["content-type"] = "application/json"

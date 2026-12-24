@@ -106,6 +106,7 @@ class Spec:
     timeout: float = 5.0
     parallel: int = 4
     token_name: str | None = None
+    version: str = "1.0"
 
 
 def read_connections(raw: Mapping[str, Any]) -> tuple[Spec, ...]:
@@ -121,7 +122,7 @@ def read_connections(raw: Mapping[str, Any]) -> tuple[Spec, ...]:
             raise StartupError(
                 f"{where}: use a lowercase name such as [connect.weather]"
             )
-        allowed = {"kind", "url", "tools", "pins", "timeout", "parallel", "token"}
+        allowed = {"kind", "url", "tools", "pins", "timeout", "parallel", "token", "version"}
         if set(table) - allowed:
             raise StartupError(f"{where}: unknown key {min(set(table) - allowed)!r}")
         if table.get("kind") not in KINDS:
@@ -175,6 +176,9 @@ def read_connections(raw: Mapping[str, Any]) -> tuple[Spec, ...]:
             raise StartupError(
                 f'{where}: token must be the name of a vault secret, such as "WEATHER_TOKEN"'
             )
+        version = table.get("version", "1.0")
+        if version not in ("1.0", "0.3"):
+            raise StartupError(f'{where}: version must be "1.0" (A2A) or "0.3"')
         specs.append(
             Spec(
                 str(name),
@@ -185,6 +189,7 @@ def read_connections(raw: Mapping[str, Any]) -> tuple[Spec, ...]:
                 float(timeout),
                 parallel,
                 token,
+                version,
             )
         )
     return tuple(specs)
@@ -299,6 +304,7 @@ class _Link:
                 timeout=spec.timeout,
                 transport=transport,
                 resolve=resolve,
+                version=spec.version,
             )
             self.token = None
         else:
@@ -555,7 +561,8 @@ class Connections:
                 return result["structuredContent"]
             if link.spec.kind == "a2a":
                 task = await link.remote.send(tool, args)
-                if task.get("status", {}).get("state") != "completed" or not task.get(
+                state = task.get("status", {}).get("state")
+                if state not in ("completed", "TASK_STATE_COMPLETED") or not task.get(
                     "artifacts"
                 ):
                     raise RemoteError("not completed")
