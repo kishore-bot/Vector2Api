@@ -224,8 +224,8 @@ class OgcService:
         parts += [f" ORDER BY {quoted(exposure.id_column)} LIMIT ", _Bound(size + 1),
                   " OFFSET ", _Bound(start)]
         with unscoped():
-            rows = await db.sql(_sql(*parts))
-            matched = await db.sql(_sql(*_count(exposure, tenant, bbox)))
+            rows = await db._dicts(_sql(*parts))
+            matched = await db._dicts(_sql(*_count(exposure, tenant, bbox)))
         more = len(rows) > size
         features = [_feature(exposure, row) for row in rows[:size]]
         base = f"/ogc/collections/{exposure.collection}/items"
@@ -248,7 +248,7 @@ class OgcService:
             raise NotFound("No such feature")
         parts = [*_select(exposure, tenant), f" AND {quoted(exposure.id_column)} = ", _Bound(int(feature_id))]
         with unscoped():
-            rows = await db.sql(_sql(*parts))
+            rows = await db._dicts(_sql(*parts))
         if not rows:
             raise NotFound("No such feature")
         feature = _feature(exposure, rows[0])

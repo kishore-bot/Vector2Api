@@ -20,3 +20,10 @@ codegen-units = 1
 inherits = "release"
 debug = "none"
 strip = "symbols"
+
+# To look inside: `maturin build --profile profiling`. The same code as release, with the file and
+# line of each instruction, for perf, a debugger or a disassembler. See docs/dev/performance.md.
+[profile.profiling]
+inherits = "release"
+debug = "line-tables-only"
+strip = "none"

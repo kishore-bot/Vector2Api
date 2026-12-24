@@ -26,7 +26,7 @@ class RecordingDb:
         self.rows = rows
         self.statements = []
 
-    async def sql(self, statement):
+    async def _dicts(self, statement):
         self.statements.append(statement)
         text = "".join(statement.strings)
         tenant_at = next(i for i, s in enumerate(statement.strings[:-1]) if s.endswith('"tenant_id" = '))

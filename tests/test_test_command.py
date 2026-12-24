@@ -138,7 +138,7 @@ from vector2.testing import scenario
 @scenario
 async def check_history(vector_database):
     async with open_db(vector_database) as db:
-        rows = await db.sql(t"SELECT version FROM vector2_migrations")
+        rows = await db._dicts(t"SELECT version FROM vector2_migrations")
         assert rows == [{"version": 1}]
 ''')
     assert "1 passed" in run(tmp_path, "--database")

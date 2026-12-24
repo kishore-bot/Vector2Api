@@ -59,10 +59,10 @@ async def test_dev_migrates_before_switching(dev, database, monkeypatch):
             await db.sql(t"INSERT INTO items (label) VALUES ('keep')")
             it.edit("label: str", "extra: int | None = None\n    label: str")
             await it.until("ready  https")
-            assert await db.sql(t"SELECT label, extra FROM items") == [{"label": "keep", "extra": None}]
+            assert await db._dicts(t"SELECT label, extra FROM items") == [{"label": "keep", "extra": None}]
             it.edit("label: str | None = None", "")
             await it.until("The version before this one is still running")
-            assert await db.sql(t"SELECT label FROM items") == [{"label": "keep"}]
+            assert await db._dicts(t"SELECT label FROM items") == [{"label": "keep"}]
             assert await it.get("/shop/word") == (200, b'"one"')
 
     await dev(body, SOURCE)

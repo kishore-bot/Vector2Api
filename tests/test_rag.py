@@ -135,8 +135,8 @@ async def test_v1_upgrade_preserves_old_rows_scope_and_replacement(rag_database)
         assert revision.citations[0].version == 2
         assert revision.citations[0].dated is not None
         with unscoped():
-            assert await db.sql(t"SELECT version FROM vector2_rag.chunks") == []
-            assert await db.sql(t"SELECT source FROM vector2_rag.documents") == []
+            assert await db._dicts(t"SELECT version FROM vector2_rag.chunks") == []
+            assert await db._dicts(t"SELECT source FROM vector2_rag.documents") == []
 
 
 async def test_version_conflicts_preserve_chunks_and_immutable_citation(rag_database):
@@ -281,11 +281,11 @@ async def test_row_policy_applies_to_unscoped_sql_and_clears_on_commit(rag_datab
         await as_tenant("blue", store.put, "recipe", ["blue apple"])
         await as_tenant("green", store.put, "recipe", ["green apple"])
         with unscoped():
-            assert await db.sql(t"SELECT document FROM vector2_rag.chunks") == []
-            assert await db.sql(t"SELECT document FROM vector2_rag.documents") == []
+            assert await db._dicts(t"SELECT document FROM vector2_rag.chunks") == []
+            assert await db._dicts(t"SELECT document FROM vector2_rag.documents") == []
         assert (await as_tenant("blue", store.search, "apple"))[0].text == "blue apple"
         with unscoped():
-            assert await db.sql(t"SELECT document FROM vector2_rag.chunks") == []
+            assert await db._dicts(t"SELECT document FROM vector2_rag.chunks") == []
 
 
 async def test_rag_replace_joins_the_application_transaction(rag_database):

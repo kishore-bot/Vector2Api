@@ -29,7 +29,9 @@ from decimal import Context, Decimal
 from enum import Enum
 from typing import Any
 
-from vector2.core.errors import Invalid
+from vector2.core.errors import DatabaseError, Invalid
+from vector2.core.types import FieldShape, shape_of
+from vector2.data.model import column_type
 
 
 def json_default(value: object) -> Any:
@@ -231,6 +233,45 @@ def from_column(cls: type, name: str, sql_type: str, value: Any) -> Any:
     if sql_type == "jsonb" and found is not None:
         return rebuild(_hints(cls).get(name), found)
     return found
+
+
+def fields_of(cls: type) -> dict[str, FieldShape]:
+    """The fields of a class for `db.sql`. Another class than a dataclass or a Model is refused."""
+    if cls not in _FIELDS:
+        if not isinstance(cls, type) or not dataclasses.is_dataclass(cls):
+            raise TypeError(f"{cls!r} is not a dataclass")
+        _FIELDS[cls] = {field.name: field for field in shape_of(cls, cls.__name__).fields}
+    return _FIELDS[cls]
+
+
+_FIELDS: dict[type, dict[str, FieldShape]] = {}
+
+
+def into_class(cls: type, fields: dict[str, FieldShape], row: dict[str, Any]) -> Any:
+    """An object of `cls` from the columns of a handwritten statement, with the rules of PostgreSQL's reader."""
+    values = {}
+    for name, value in row.items():
+        if name not in fields:
+            raise DatabaseError(f"column {name}: the class has no such field, or the column is there twice")
+        shape = fields[name].shape
+        if value is None and not shape.nullable:
+            raise DatabaseError(f"column {name}: is NULL, but the field has no `| None`")
+        try:
+            found = from_column(cls, name, column_type(shape), value)
+        except (ArithmeticError, TypeError, ValueError):
+            found = _WRONG
+        if shape.kind == "choice" and value is not None:
+            found = shape.build.get(found, _WRONG)
+        if found is _WRONG:
+            raise DatabaseError(f"column {name}: has another type than the field. Use a cast in the SQL")
+        values[name] = found
+    for name, field in fields.items():
+        if field.required and name not in values:
+            raise DatabaseError(f"column {name}: the class needs it, but it was not selected")
+    return cls(**values)
+
+
+_WRONG = object()
 
 
 def rebuild(hint: Any, value: Any) -> Any:

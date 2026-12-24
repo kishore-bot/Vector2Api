@@ -24,7 +24,9 @@ from typing import Annotated, Any, Literal
 
 import pytest
 from vector2 import (
+    Children,
     Conflict,
+    Count,
     Db,
     Deleted,
     Invalid,
@@ -34,6 +36,7 @@ from vector2 import (
     Range,
     Ref,
     Select,
+    Through,
     key,
     now,
     version,
@@ -134,7 +137,69 @@ class OneAmount(Model, table="one_orm_amounts", tenant=True):
     amount: decimal.Decimal
 
 
+class OneShelf(Model, table="one_orm_shelves", tenant=True):
+    id: int = key()
+    tenant_id: str
+    name: str
+    opened: date | None = None
+
+
+class OneBook(Model, table="one_orm_books", tenant=True):
+    id: int = key()
+    tenant_id: str
+    shelf_id: Annotated[int, Ref(OneShelf, on_delete="cascade")]
+    title: Annotated[str, MaxLen(9000)]
+    price: decimal.Decimal
+    ident: uuid.UUID
+    at: datetime
+    day: date | None = None
+    level: Literal["low", "high"] = "low"
+    payload: Detail
+    deleted_at: Deleted = None
+
+
+class OneReader(Model, table="one_orm_readers", tenant=True):
+    id: int = key()
+    tenant_id: str
+    name: str
+    deleted_at: Deleted = None
+
+
+class OneLoan(Model, table="one_orm_loans", tenant=True):
+    id: int = key()
+    tenant_id: str
+    shelf_id: Annotated[int, Ref(OneShelf, on_delete="cascade")]
+    reader_id: Annotated[int, Ref(OneReader, on_delete="cascade")]
+
+
+@dataclass
+class BookView:
+    id: int
+    title: str
+    price: decimal.Decimal
+    ident: uuid.UUID
+    at: datetime
+    day: date | None
+    level: str
+    payload: Detail
+
+
+@dataclass
+class ShelfFull:
+    id: int
+    name: str
+    opened: date | None
+    books: Annotated[list[BookView], Children(OneBook.shelf_id, by=OneBook.title.desc())]
+    prices: Annotated[list[decimal.Decimal], Children(OneBook.shelf_id, only=OneBook.price)]
+    readers: Annotated[list[OneReader], Through(OneLoan.shelf_id, OneLoan.reader_id, by=OneReader.name)]
+    loans: Annotated[int, Count(OneLoan.shelf_id)]
+
+
 MODELS = (
+    OneShelf,
+    OneBook,
+    OneReader,
+    OneLoan,
     OneAmount,
     OneRule,
     OneCustomer,
@@ -918,3 +983,40 @@ async def test_set_many_moves_rows_in_one_update(target: Target) -> None:
                 await db.set_many(
                     OneOrder, OneOrder.amount, {i: 1 for i in range(1001)}, keep_version=True
                 )
+
+
+async def test_load_gives_a_row_with_its_children(target: Target) -> None:
+    async with target.open() as db:
+        await ready(target, db)
+        # MongoDB keeps milliseconds, so the time has no more.
+        at = datetime(2026, 12, 24, 10, 0, 0, 120000, tzinfo=UTC)
+        with tenant_of(tenant_name()):
+            shelf = await db.add(OneShelf(name="a", opened=date(2026, 1, 2)))
+            empty = await db.add(OneShelf(name="empty"))
+            made = []
+            for i, title in enumerate(("b" * 8000, "a \"quoted\" \\ é 日本", "c", "gone")):
+                made.append(await db.add(OneBook(
+                    shelf_id=shelf.id, title=title, price=decimal.Decimal("12.5") + i, ident=uuid.UUID(int=i),
+                    at=at + timedelta(seconds=i), day=date(2026, 1, 1 + i) if i else None,
+                    level="high" if i else "low", payload=Detail(i, "x"),
+                )))
+            await db.delete(made.pop())
+            readers = [await db.add(OneReader(name=name)) for name in ("Zoe", "Ann", "Gone")]
+            for reader in (*readers, readers[1]):  # Ann twice: she is one reader
+                await db.add(OneLoan(shelf_id=shelf.id, reader_id=reader.id))
+            await db.delete(readers[2])
+
+            full = await db.load(ShelfFull, shelf.id)
+            assert (type(full), full.id, full.name, full.opened) == (ShelfFull, shelf.id, "a", date(2026, 1, 2))
+            assert full.books == [
+                BookView(b.id, b.title, b.price, b.ident, b.at, b.day, b.level, b.payload)
+                for b in (made[2], made[0], made[1])
+            ]
+            assert full.prices == [decimal.Decimal(text) for text in ("12.5", "13.5", "14.5")]
+            assert full.readers == [readers[1], readers[0]]
+            assert full.loans == 4
+            assert await db.load(ShelfFull, empty.id) == ShelfFull(empty.id, "empty", None, [], [], [], 0)
+            with pytest.raises(NotFound, match="no such OneShelf"):
+                await db.load(ShelfFull, 10**9)
+        with tenant_of(tenant_name()), pytest.raises(NotFound):
+            await db.load(ShelfFull, shelf.id)

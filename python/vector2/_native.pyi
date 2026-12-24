@@ -114,7 +114,7 @@ def guard_sql(sql: str, allow_all: bool, admin: bool) -> None:
     """Check one SQL statement before it is sent to the database."""
 
 def guarded_columns(sql: str, allow_all: bool, admin: bool) -> Any:
-    """Returns the rewritten statement and any separate proofs for unsupported parts."""
+    """Returns the rewritten statement, any separate proofs for unsupported parts, their names, and whether it gives rows."""
 
 def new_key() -> Any: ...
 def open_tcp_group(addr: Any, count: Any) -> Any: ...

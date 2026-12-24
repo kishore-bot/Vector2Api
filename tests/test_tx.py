@@ -439,7 +439,7 @@ async def test_commands_run_in_one_transaction(database, tls, caplog) -> None:
         assert (await post(tls, port, "/shop/pay", {"product": 1, "quantity": 7}, key="order-1")).body == renewed.body
         assert STATE["paid"] == 6
         # One buy and six runs of pay. The slow one was rolled back.
-        sales = await db.sql(t"SELECT count(*) AS n FROM {Sale}")
+        sales = await db._dicts(t"SELECT count(*) AS n FROM {Sale}")
         assert sales == [{"n": 7}]
         replies = [await post(tls, port, "/shop/pay", {"product": 1, "quantity": 7},
                               token=user, key="order-1") for user in ("alice", "alice", "bob")]
@@ -474,7 +474,7 @@ async def test_a_key_is_never_run_twice_under_a_snapshot(database) -> None:
             key = f"race-{number}"
             with pytest.raises(Contended):
                 async with db.transaction(level):
-                    await db.sql(t"SELECT 1")  # the snapshot
+                    await db._dicts(t"SELECT 1")  # the snapshot
                     await other._run(
                         "INSERT INTO vector2_idempotency (tenant, route, key, digest, answer) "
                         "VALUES ('blue', 'Shop.pay', $1, 'd', '\"done\"')",

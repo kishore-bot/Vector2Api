@@ -2,7 +2,18 @@
 
 All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 
-## 0.3.1 (not released)
+## 0.4.0 (not released)
+
+### Change your code
+- Breaking: `db.sql(...)` needs the class of its rows: `await db.sql(t"SELECT ...", Total)`. Rows are never dicts. The class is a `Model`, or a dataclass whose fields have the names of the columns. Without it the call is a `TypeError`, before the database sees the statement. A write without `RETURNING` needs no class. `db.admin_sql` is as before.
+- SQLite and MySQL: `db.sql(..., SomeClass)` gives dates, times, UUIDs, decimals and bools as such, and refuses a column that does not fit the class, as PostgreSQL does. Before, a time came back as text.
+
+### A row with its children in one query
+- New: `await db.load(TaskFull, id)`. The class says what to load, with `Children`, `Through` and `Count` in `Annotated`. PostgreSQL gets one statement; the other databases get one query for each part.
+- New: `query(Task).get(TaskFull)` is the same as a route that Rust answers without Python. Rust reads the children from PostgreSQL's binary form, so no JSON is made in the database.
+- See "A row with its children" in [docs/dev/data.md](docs/dev/data.md).
+
+### Other
 
 - Fixed: the first answer on every new HTTPS connection (HTTP/1.1 and HTTP/2) waited about 40 ms, because the server did not set `TCP_NODELAY`. HTTP/3 was not affected.
 - New: `[server] workers` above 1 also works with `http_tcp = true`. Before, the app refused to start, so HTTP/1.1 and HTTP/2 were limited to one CPU core for Python code. WebSocket and WebTransport still need one worker.

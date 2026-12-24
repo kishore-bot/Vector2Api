@@ -303,6 +303,7 @@ await db.set_many(Item, Item.position, {first.id: 1, second.id: 2}, keep_version
 ### Raw SQL errors
 
 - `{Caller.tenant}` in `db.sql` is refused with the value to write instead: take `caller: Caller` in the route and write `{caller.tenant}`.
+- `db.sql` needs the class of its rows: `await db.sql(t"SELECT ...", Total)`. Only a write without `RETURNING` needs none.
 - A raw `UPDATE ... SET` on a model's table is refused with the hint to use `db.update`, or `db.change` for numbers.
 
 ### Relations: `linked`
@@ -316,6 +317,45 @@ name = customers[order.customer_id].name
 ```
 
 It makes one `db.all(... In ...)` query per 1000 keys. The tenant and soft-delete filters come from `db.all`, so a deleted or other-tenant customer has no entry.
+
+### A row with its children: `load`
+
+A class says what to load. `db.load` reads it:
+
+```python
+@dataclass
+class TaskFull:
+    id: int                          # columns of Task, by their names
+    title: str
+    items: Annotated[list[ItemView], Children(Item.task_id)]
+    labels: Annotated[list[LabelView], Through(TaskLabel.task_id, TaskLabel.label_id, by=Label.name)]
+    blocked_by: Annotated[list[int], Children(Blocker.task_id, only=Blocker.blocker_id)]
+    comments: Annotated[int, Count(Comment.task_id)]
+
+full = await db.load(TaskFull, id)   # 404 when there is no such task
+```
+
+As a route that Rust answers without Python:
+
+```python
+@unit
+class Tasks:
+    one = query(Task, allow="tasks:read").get(TaskFull)   # GET /tasks/{id}
+```
+
+| Mark | Gives |
+| --- | --- |
+| `Children(Item.task_id)` | The rows whose `Ref` points at this row |
+| `Through(Link.task_id, Link.label_id)` | The rows at the other side of a link table, each once |
+| `Count(Comment.task_id)` | How many there are |
+| `only=Item.id` | A list of one column instead of objects |
+| `by=Item.rank.desc()` | The order. Without it the oldest comes first |
+
+- PostgreSQL gets one statement, and all parts show the same moment. SQLite, MySQL, MongoDB and Neo4j get one query for each part (a `Through` needs two), so a change in between can show.
+- The tenant and the soft delete count in every part: the row, the children, the links and what they point at.
+- A list holds up to 1,000 rows. More is an error, never a short list. Write `Annotated[list[X], MaxLen(5000), Children(...)]` for more, up to 9,999.
+- A wrong class stops the app at startup when a route answers with it.
+- Children of children are refused. Load them with a query of their own.
 
 ### Soft delete on each database
 

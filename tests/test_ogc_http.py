@@ -156,7 +156,7 @@ async def test_an_apps_own_database_reaches_a_query(database, tls):
     class Probe:
         @query(public=True)
         async def one(self, db: Inject[Db]) -> int:
-            rows = await db.sql(t"SELECT 1 AS n")
+            rows = await db._dicts(t"SELECT 1 AS n")
             return rows[0]["n"]
 
     app = App(Probe, config={"database": database}, tokens={})

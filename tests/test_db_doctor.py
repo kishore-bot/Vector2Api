@@ -66,7 +66,7 @@ async def test_primary_migrations_and_long_transaction(database, cli):
     assert "untracked" not in report and "long transaction" not in report
     async with open_db(Config({"database": settings}).database) as db:
         async with db.transaction():
-            await db.sql(t"SELECT 'hidden_session_value' AS value")
+            await db._dicts(t"SELECT 'hidden_session_value' AS value")
             await asyncio.sleep(0.1)
             busy = await cli(settings, "doctor")
             assert "warning" in busy and "long transaction" in busy
@@ -130,7 +130,7 @@ async def test_query_diagnostics_by_route(database):
         assert len(await first("hidden_first")) == 1
         assert len(await first("hidden_second")) == 1
         assert not await second("hidden_absent")
-        await db.sql(t"SELECT 'hidden_literal' AS value")
+        await db._dicts(t"SELECT 'hidden_literal' AS value")
         stats = db.diagnostics()
         assert "hidden_" not in str(stats)
         entries = [q for q in stats["queries"] if q["route"] in ("Shop.first", "Shop.second")]
@@ -154,7 +154,7 @@ async def test_pool_pressure_timeout_and_cancellation(database, caplog):
 
         async def hold():
             async with db.transaction():
-                await db.sql(t"SELECT 'hidden_session_value' AS value")
+                await db._dicts(t"SELECT 'hidden_session_value' AS value")
                 held.set()
                 await release.wait()
 
@@ -165,7 +165,7 @@ async def test_pool_pressure_timeout_and_cancellation(database, caplog):
         holder = asyncio.create_task(hold())
         try:
             await asyncio.wait_for(held.wait(), 3)
-            waiter = asyncio.create_task(db.sql(t"SELECT 1"))
+            waiter = asyncio.create_task(db._dicts(t"SELECT 1"))
             await until(lambda: pool()["waiting"] == 1, seconds=2)
             checked = pool()
             assert checked["in_use"] == 1 and checked["idle"] == 0
@@ -175,7 +175,7 @@ async def test_pool_pressure_timeout_and_cancellation(database, caplog):
             await until(lambda: pool()["waiting"] == 0, seconds=2)
             assert pool()["timeouts"] == 0
             with pytest.raises(PoolTimeout):
-                await db.sql(t"SELECT 2")
+                await db._dicts(t"SELECT 2")
             assert pool()["timeouts"] == 1 and pool()["oldest_ms"] >= 50
             await until(lambda: "possible connection leak" in caplog.text.lower(), seconds=2)
             assert caplog.text.lower().count("pool pressure") == 1
@@ -186,7 +186,7 @@ async def test_pool_pressure_timeout_and_cancellation(database, caplog):
             await holder
         await until(lambda: pool()["idle"] == 1, seconds=2)
         assert pool()["in_use"] == pool()["waiting"] == pool()["oldest_ms"] == 0
-        assert await db.sql(t"SELECT 3 AS value") == [{"value": 3}]
+        assert await db._dicts(t"SELECT 3 AS value") == [{"value": 3}]
 
 
 async def test_bounded_stats_and_failed_reads(database, monkeypatch):
@@ -195,11 +195,11 @@ async def test_bounded_stats_and_failed_reads(database, monkeypatch):
 
     monkeypatch.setattr(monitor, "_LIMIT", 2)
     async with open_db(Config({"database": database}).database) as db:
-        await db.sql(t"SELECT 1 AS n")
-        await db.sql(t"SELECT 2 AS n")
-        await db.sql(t"SELECT 1 AS n")
+        await db._dicts(t"SELECT 1 AS n")
+        await db._dicts(t"SELECT 2 AS n")
+        await db._dicts(t"SELECT 1 AS n")
         with pytest.raises(DatabaseError):
-            await db.sql(t"SELECT 1 / 0 AS n")
+            await db._dicts(t"SELECT 1 / 0 AS n")
         entries = db.diagnostics()["queries"]
         assert [(q["count"], q["failures"], q["rows"]) for q in entries] == [(2, 0, 2), (1, 1, 0)]
 

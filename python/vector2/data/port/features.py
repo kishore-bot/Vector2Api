@@ -25,6 +25,7 @@ FEATURES: dict[str, str] = {
     "json_columns": "list and object fields stored as JSON",
     "soft_delete": "Deleted fields: delete marks the row, reads skip it, restore() brings it back",
     "linked": "Repo.linked(rows, Model.ref_field): the rows that Ref fields point at, in one query per 1000 keys",
+    "load": "db.load(View, key): a row with its children. One statement on PostgreSQL, one for each part elsewhere",
     "decimal_order": "< > and ORDER BY on decimal fields, exact",
     "microsecond_times": "times kept to the microsecond (MongoDB keeps milliseconds)",
 }
@@ -48,6 +49,7 @@ _SQL_COMMON = {
     "json_columns": True,
     "soft_delete": True,
     "linked": True,
+    "load": True,
     "microsecond_times": True,
 }
 
@@ -91,6 +93,7 @@ ADAPTERS: dict[str, Adapter] = {
             "lock_for_update": True,
             "soft_delete": True,
             "linked": True,
+            "load": True,
             "decimal_order": True,
             "microsecond_times": True,
         },
@@ -105,6 +108,7 @@ ADAPTERS: dict[str, Adapter] = {
             "json_columns": True,
             "soft_delete": True,
             "linked": True,
+            "load": True,
             "decimal_order": True,
             "microsecond_times": True,
         },
@@ -121,6 +125,7 @@ ADAPTERS: dict[str, Adapter] = {
             "json_columns": True,
             "soft_delete": True,
             "linked": True,
+            "load": True,
             "decimal_order": True,
             "microsecond_times": False,
         },

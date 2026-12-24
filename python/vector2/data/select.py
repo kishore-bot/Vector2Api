@@ -280,6 +280,8 @@ class Select[M: "Model"]:
     # row, and the fields that a client may send.
     action: str | None = None
     writes: tuple[Column, ...] = ()
+    # Set by `.get(View)`: the class of the row with its children.
+    view: type | None = None
 
     def _changed(self, **changes: Any) -> "Select[M]":
         """A copy with some fields changed. It gives what dataclasses.replace
@@ -335,11 +337,14 @@ class Select[M: "Model"]:
             raise ValueError(f"most={largest} is less than the page size {size}")
         return self._changed(size=size, largest=largest)
 
-    def get(self) -> "Select[M]":
+    def get(self, view: type | None = None) -> "Select[M]":
         """Makes it a route for one row, which the engine answers without
         Python when it stands in a unit: `one = query(Order).get()` serves
-        `GET /orders/{id}` with the row, or 404. Its `.where(...)` must fit too."""
-        return self._row("get", ())
+        `GET /orders/{id}` with the row, or 404. Its `.where(...)` must fit too.
+
+        `query(Order).get(OrderFull)` answers with the row and its children, in
+        one query. See `vector2.data.view` for how the class names them."""
+        return self._row("get", ())._changed(view=view)
 
     def create(self, *columns: Column) -> "Select[M]":
         """A route that stores a new row, without Python: `POST /orders` with

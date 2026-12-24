@@ -88,6 +88,19 @@ The benchmarks are in `tests/`:
 
 Profile a local worker with `vector profile cpu|memory|concurrency|io app.py`. See the Pulse traces with `vector dashboard` and `vector pulse`.
 
+### Look inside the engine
+
+The public wheels have no symbols. This build has the same optimisation as `release`, with the name, file and line of each function, and frame pointers for cheap call stacks (Linux):
+
+```sh
+RUSTFLAGS="-C force-frame-pointers=yes" maturin build --profile profiling --strip false
+perf record -F 999 --call-graph fp -p PID -- sleep 10     # PID: the worker process
+perf report --no-children                                 # where the time goes
+perf annotate -s v2_db::record::write                     # one function, with its source lines
+```
+
+It has no profile-guided optimisation, so it is a little slower than the public Linux wheel. Compare two builds of the same kind only.
+
 ## 🔁 The trend check (`perf.yml`)
 
 `.github/workflows/perf.yml` runs `scripts/perf/bench.py` on `ubuntu-latest` with a PostgreSQL service. It runs on every push to `dev`, and by hand (Actions → perf → Run workflow) with `duration` (seconds per cell, default 10) and `clients` (default `1,8,64`). It never runs for pull requests and uses no secret. It only reads: the repository, and the artifacts of earlier runs for the comparison.

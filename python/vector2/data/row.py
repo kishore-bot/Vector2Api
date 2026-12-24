@@ -134,6 +134,8 @@ def plan_row(select: Select[Any], where: str, public: bool, timeout: float = 10.
         method=_METHODS[action],
         key=shapes[meta.key.name],
     )
+    if select.view is not None:
+        return _view(select, meta, where, public, plan)
     if action == "get":
         params: list[Source] = []
         conditions = _where(select, meta, params)
@@ -197,6 +199,26 @@ def plan_row(select: Select[Any], where: str, public: bool, timeout: float = 10.
         refs=_refs(meta, where, writes),
         **plan,
     )
+
+
+def _view(select: Select[Any], meta: Meta, where: str, public: bool, plan: dict) -> RowPlan:
+    """The row with its children, `query(Order).get(OrderFull)`."""
+    from vector2.data.view import TENANT, view_of
+    assert select.view is not None
+    view = view_of(select.view)
+    if view.root is not meta:
+        raise StartupError(f"{where}: {view.cls.__name__} loads a {view.root.cls.__name__}, not a {meta.cls.__name__}")
+    if select.shown:
+        raise StartupError(f"{where}: {view.cls.__name__} says what to show. Take out .only(...)")
+    if view.tenant_meta is not None and public:
+        raise StartupError(f"{where}: a tenant route needs a caller")
+    marks: list[str] = []
+    columns = view.columns_sql(marks, scoped=True, hidden=True)
+    assert all(mark == TENANT for mark in marks)
+    params: list[Source] = [("tenant",) for _ in marks]
+    conditions = _where(select, meta, params)
+    plan |= dict(shown=list(view.shape.fields), tenant=plan["tenant"] or view.tenant_meta is not None)
+    return RowPlan(statement=f"SELECT {columns} FROM {quoted(meta.table)} r WHERE {conditions}", params=params, **plan)
 
 
 def _create(

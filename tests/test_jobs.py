@@ -195,7 +195,7 @@ async def test_invalid_payload_is_dead_on_first_attempt(database):
         with pytest.raises(JobArguments, match="64 KiB"):
             definition.encode({"payload": Payload("a" * (65 * 1024))})
         with pytest.raises(DatabaseError, match="SQL guard refused"):
-            await runner.db.sql(t"SELECT id FROM vector2_jobs")
+            await runner.db._dicts(t"SELECT id FROM vector2_jobs")
 
 
 def test_declared_job_needs_database_and_valid_schedule():

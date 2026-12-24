@@ -41,6 +41,12 @@ def check(text: str, allow_all: bool) -> None:
         raise DatabaseError(_REFUSED_TEXT + ". Set allow_all=True only for a whole-table change")
 
 
+def gives_rows(text: str) -> bool:
+    """Whether a statement that passed `check` answers with rows: it is no write without RETURNING."""
+    words = [word.upper() for word in _WORD.findall(_QUOTED.sub(" ", text))]
+    return words[0] == "SELECT" or "RETURNING" in words
+
+
 def refuse_tenant_tables(text: str) -> None:
     """Raw SQL that names a table with a tenant column is refused, unless the
     code runs inside `unscoped()`. Such SQL could read rows of every tenant,

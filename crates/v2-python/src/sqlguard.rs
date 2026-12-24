@@ -26,6 +26,8 @@ struct Guarded {
     rewritten: Option<String>,
     checks: Vec<String>,
     references: String,
+    /// The statement answers with rows: it is no write without RETURNING.
+    gives_rows: bool,
 }
 
 static ACCEPTED: Mutex<VecDeque<Accepted>> = Mutex::new(VecDeque::new());
@@ -42,12 +44,13 @@ pub(crate) fn guarded_columns(
     sql: &str,
     allow_all: bool,
     admin: bool,
-) -> PyResult<(Option<String>, Vec<String>, String)> {
+) -> PyResult<(Option<String>, Vec<String>, String, bool)> {
     column_checks(sql, allow_all, admin).map(|plan| {
         (
             plan.rewritten.clone(),
             plan.checks.clone(),
             plan.references.clone(),
+            plan.gives_rows,
         )
     })
 }
@@ -103,7 +106,18 @@ fn check_sql(sql: &str, allow_all: bool, admin: bool) -> Result<Guarded, String>
             .refusal
             .unwrap_or_else(|| REFUSED.into()));
     }
-    policy.columns.into_inner().guard(sql, offset, with_clause)
+    let returning = match statement.stmt.as_ref().and_then(|node| node.node.as_ref()) {
+        Some(Ast::InsertStmt(query)) => query.returning_clause.is_some(),
+        Some(Ast::UpdateStmt(query)) => query.returning_clause.is_some(),
+        Some(Ast::DeleteStmt(query)) => query.returning_clause.is_some(),
+        _ => true,
+    };
+    let mut plan = policy
+        .columns
+        .into_inner()
+        .guard(sql, offset, with_clause)?;
+    plan.gives_rows = returning;
+    Ok(plan)
 }
 
 fn check_tokens(sql: &str) -> Option<(Option<usize>, bool)> {
@@ -346,9 +360,9 @@ impl Columns {
             .collect();
         let Some(offset) = offset.filter(|_| !recursive_conflict) else {
             return Ok(Guarded {
-                rewritten: None,
                 checks,
                 references,
+                ..Guarded::default()
             });
         };
 
@@ -373,8 +387,8 @@ impl Columns {
         };
         Ok(Guarded {
             rewritten: Some(rewritten),
-            checks: Vec::new(),
             references,
+            ..Guarded::default()
         })
     }
 }

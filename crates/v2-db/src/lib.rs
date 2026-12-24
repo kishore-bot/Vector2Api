@@ -9,6 +9,7 @@ mod connection;
 mod error;
 mod page;
 mod pool;
+mod record;
 pub mod row;
 mod rows;
 mod text;

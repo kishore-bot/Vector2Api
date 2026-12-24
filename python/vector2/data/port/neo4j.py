@@ -256,6 +256,8 @@ def _match(meta: Meta, clauses: list[str], var: str = "n") -> str:
 class Neo4jPort(Db):
     """`Db`'s methods for Neo4j Community Edition. Only READ COMMITTED is offered."""
 
+    _one_statement = False
+
     def __init__(self, driver: Any, database: str, timeout: float):
         # Db.__init__ builds the native PostgreSQL engine. This adapter has none.
         self._driver = driver

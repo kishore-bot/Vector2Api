@@ -3,7 +3,9 @@ enforced by the adapter, the SQL guard, and the feature report. Needs only the
 standard library."""
 
 import contextlib
+from dataclasses import dataclass
 from datetime import datetime
+from typing import Literal
 
 import pytest
 
@@ -91,7 +93,7 @@ async def test_raw_sql_on_a_tenant_table_is_refused(tmp_path, settings):
             with pytest.raises(Forbidden):
                 await db.sql(t"UPDATE {PortOrder} SET {PortOrder.state} = 'x' WHERE 1 = 1")
             with unscoped():
-                rows = await db.sql(t"SELECT count(*) AS n FROM {PortOrder}")
+                rows = await db._dicts(t"SELECT count(*) AS n FROM {PortOrder}")
             assert rows[0]["n"] == 1
 
 
@@ -246,3 +248,37 @@ async def test_errors_say_what_to_write_instead(tmp_path, settings):
                 await db.sql(t"SELECT 1 WHERE {CallerClass.tenant} = 'x'")
             with pytest.raises(VectorError, match="Write db.update"):
                 await db.sql(t"UPDATE port_sqlite_orders SET amount = 5 WHERE id = 1")
+
+
+async def test_rows_of_handwritten_sql_are_typed_objects(tmp_path, settings):
+    @dataclass
+    class Line:
+        number: str
+        created: datetime
+        paid: bool
+        state: Literal["open", "done"]
+        note: str | None = None
+
+    async with open_db(settings, tmp_path) as db:
+        await db.create_tables(PortOrder)
+        with as_tenant("acme"):
+            order = await db.add(PortOrder(tenant_id=None, number="A-1"))
+        with unscoped():
+            assert await db.sql(t"SELECT * FROM {PortOrder}", PortOrder) == [order]
+            (line,) = await db.sql(t"SELECT number, created, amount = 0 AS paid, state FROM {PortOrder}", Line)
+            assert line == Line("A-1", order.created, True, "open")
+            for statement in (t"SELECT * FROM {PortOrder} WHERE 1 = 2", t"SELECT count(*) AS n FROM {PortOrder}"):
+                with pytest.raises(TypeError, match="say which class the rows are"):
+                    await db.sql(statement)
+            with pytest.raises(TypeError, match="is not a dataclass"):
+                await db.sql(t"SELECT number FROM {PortOrder}", dict)
+            for statement, message in [
+                (t"SELECT number FROM {PortOrder}", "column created: the class needs it"),
+                (t"SELECT number, 1 AS other FROM {PortOrder}", "column other: the class has no such field"),
+                (t"SELECT NULL AS number FROM {PortOrder}", "column number: is NULL"),
+                (t"SELECT 'x' AS created FROM {PortOrder}", "column created: has another type"),
+                (t"SELECT 'lost' AS state FROM {PortOrder}", "column state: has another type"),
+            ]:
+                with pytest.raises(DatabaseError, match=message):
+                    await db.sql(statement, Line)
+            assert await db.sql(t"UPDATE {PortOrder} SET amount = 5 WHERE number = 'A-1'") == []

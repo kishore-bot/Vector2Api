@@ -44,7 +44,7 @@ async def test_handwritten_sql_latency(database, form):
         await db.sql(t"INSERT INTO sqlguard_bench (id, body) VALUES ({row_id}, {'fixture'})")
         for trial in range(WARMUP + SAMPLES):
             start = perf_counter_ns()
-            rows = await db.sql(statement)
+            rows = await db._dicts(statement)
             elapsed = perf_counter_ns() - start
             assert rows == [{"body": "fixture"}]
             if trial >= WARMUP:
