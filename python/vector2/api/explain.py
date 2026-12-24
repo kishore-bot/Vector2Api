@@ -262,7 +262,7 @@ def operation_info(app: App, name: str) -> dict:
         "native_row": operation.row.kind if operation.row is not None else None,
         "access": access,
         "rules": {name: {"value": value, "from": source} for name, value, source in operation.rules},
-        "transaction": operation.isolation if operation.fresh else None,
+        "transaction": operation.isolation if operation.fresh and operation.transactional else None,
         "idempotent": operation.keyed,
         "middleware": list(operation.middleware),
         "cache": None if cached is None else {"ttl_seconds": cached.ttl, "tags": list(cached.tags)},

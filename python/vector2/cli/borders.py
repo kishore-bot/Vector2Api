@@ -23,7 +23,7 @@ from vector2.core.errors import CliError
 PUBLIC_FILES = frozenset({"unit", "schemas"})
 # Folders that are not part of a feature's code.
 SKIP_PARTS = frozenset({".venv", "__pycache__", "tests", "docs"})
-ROUTE_MARKS = frozenset({"query", "command", "contract"})
+ROUTE_MARKS = frozenset({"query", "command", "contract", "rag", "cag"})
 
 
 @dataclass(frozen=True)
