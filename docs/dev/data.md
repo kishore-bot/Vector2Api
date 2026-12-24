@@ -265,6 +265,7 @@ replicas = ["db-replica-1:5432"]   # host or host:port, up to 32
 | Row locks (`lock=True`) | Yes | No | Yes | No: use a `version()` field and `save()` | Only `get`/`find` with `lock=True`, inside a transaction. `.lock()` is refused |
 | Raw SQL (`db.sql`) | Yes | Yes | Yes | No | No |
 | Migrations, cache, replicas, jobs | Yes | No | No | No | No |
+| Many rows in one update (`set_many`) | Yes | Yes | Yes | No: use `update` or `change` for each row | No, the same |
 | Graph paths (`db.reach`) | No | No | No | No | Yes, up to 5 hops |
 | Search without case (`icontains`) | Yes, `ILIKE`. Letters fold as the database locale does | Only ASCII letters (`Ä` and `ä` differ) | Yes, `LOWER` on both sides. Accents follow the column's collation | Yes, regex with `i`. Unicode case tables, no `ß` as `SS` | Yes, `toLower` on both sides. One letter for one letter, so `ß` stays `ß` |
 

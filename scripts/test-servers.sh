@@ -181,10 +181,19 @@ up_databases() {
     wait_port 127.0.0.1 3306 180
     wait_log vector2-test-mysql "ready for connections" 180
 
-    run vector2-test-mongo "$IMG_MONGO" -p 127.0.0.1:27017:27017 \
+    # A replica set of one member: transactions need it. With a password it also needs a key file.
+    run vector2-test-mongo "$IMG_MONGO" -p 127.0.0.1:27017:27017 --entrypoint bash \
         -e MONGO_INITDB_ROOT_USERNAME=vector -e MONGO_INITDB_ROOT_PASSWORD="$mongo_pw" -- \
-        mongod --bind_ip_all --wiredTigerCacheSizeGB 0.25
-    wait_port 127.0.0.1 27017 120
+        -c 'head -c 48 /dev/urandom | base64 >/tmp/key && chmod 400 /tmp/key && chown mongodb /tmp/key &&
+            exec docker-entrypoint.sh mongod --bind_ip_all --wiredTigerCacheSizeGB 0.25 --replSet test --keyFile /tmp/key'
+    local i=0
+    # The first start makes the user and has no replica set, so this repeats until the real one answers.
+    until $PODMAN exec vector2-test-mongo sh -c 'mongosh --quiet -u vector -p "$MONGO_INITDB_ROOT_PASSWORD" --eval "
+        try { rs.initiate({_id: \"test\", members: [{_id: 0, host: \"127.0.0.1:27017\"}]}) } catch (e) {}
+        quit(db.hello().isWritablePrimary && db.hello().setName ? 0 : 1)"' >/dev/null 2>&1; do
+        i=$((i + 1)); [ "$i" -lt 60 ] || die "MongoDB did not become a replica set"
+        sleep 1
+    done
 
     cat >"$STATE/databases.env" <<EOF
 VECTOR_TEST_MYSQL=mysql://vector:$mysql_pw@127.0.0.1:3306/vector_test

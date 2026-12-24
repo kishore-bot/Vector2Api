@@ -43,6 +43,7 @@ from vector2 import (
 )
 from vector2.config.secret import Secret
 from vector2.config.settings import Config, DatabaseSettings
+from vector2.core.errors import DatabaseError
 from vector2.core.unit import Caller
 from vector2.data import batch
 from vector2.data import repo as repo_module
@@ -947,6 +948,10 @@ def test_mysql_refuses_decimals_it_would_round() -> None:
 async def test_set_many_moves_rows_in_one_update(target: Target) -> None:
     """Many rows get their own typed value in one call. All or none, tenant-safe."""
     async with target.open() as db:
+        if not features.ADAPTERS[target.kind].features.get("set_many", False):
+            with pytest.raises(DatabaseError, match="has no set_many"):
+                await db.set_many(OneOrder, OneOrder.amount, {1: 10}, keep_version=True)
+            return
         await ready(target, db)
         with tenant_of(tenant_name()):
             buyer = await customer(db)

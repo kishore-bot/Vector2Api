@@ -195,6 +195,9 @@ def validate(node: Any, fields: set[str], *, top: bool = True) -> None:
                     f"MongoDB filter refused: {key} has an empty operator document"
                 )
             for operator, operand in value.items():
+                # `icontains` and `istarts_with`: a search without case, no other flag.
+                if operator == "$options" and operand == "i" and "$regex" in value:
+                    continue
                 if operator not in _FIELD_OPERATORS:
                     raise DatabaseError(
                         f"MongoDB filter refused: the operator {operator} is not allowed"
