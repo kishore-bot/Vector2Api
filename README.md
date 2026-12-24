@@ -109,7 +109,7 @@ The Windows wheel is not signed yet. Most daily commands work on Windows, and th
 | Command | On Windows | Notes |
 | --- | --- | --- |
 | `vector new` | Works | Writes the app and its `.venv` |
-| `vector dev` | Works | Reloads when a file changes. Stops with Ctrl+Break; Ctrl+C is not yet checked in a real console |
+| `vector dev` | Works | Reloads when a file changes. Stops cleanly with Ctrl+C |
 | `vector run` | Works with one worker | Several workers need Linux (set `workers = 1`) |
 | `vector test` | Works | `--database` needs Linux |
 | `vector call` | Works | Also with `--load` |
