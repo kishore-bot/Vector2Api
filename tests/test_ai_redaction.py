@@ -65,20 +65,20 @@ def llm(provider, max_input=4096):
 
 def placeholder(kind_value: str, tenant="blue") -> str:
     """The placeholder the gateway makes for a value. Tests compute it, so they can check the output."""
-    return Redaction(tenant, PRIVACY, ("Project Atlas",)).redact(kind_value)
+    return Redaction(tenant=tenant, privacy=PRIVACY, literals=("Project Atlas",)).redact(kind_value)
 
 
 def test_redaction_replaces_emails_phones_and_literals_and_restores_them():
-    redaction = Redaction("blue", PRIVACY, ("Project Atlas",))
+    redaction = Redaction(tenant="blue", privacy=PRIVACY, literals=("Project Atlas",))
     text = redaction.redact(f"Write to {EMAIL} or call {PHONE} about Project Atlas.")
     assert EMAIL not in text and PHONE not in text and "Project Atlas" not in text
     assert redaction.restore(text) == f"Write to {EMAIL} or call {PHONE} about Project Atlas."
 
 
 def test_placeholders_are_deterministic_per_value_and_differ_between_tenants():
-    one = Redaction("blue", PRIVACY).redact(f"{EMAIL} and again {EMAIL}")
-    two = Redaction("blue", PRIVACY).redact(f"{EMAIL} and again {EMAIL}")
-    other = Redaction("green", PRIVACY).redact(EMAIL)
+    one = Redaction(tenant="blue", privacy=PRIVACY).redact(f"{EMAIL} and again {EMAIL}")
+    two = Redaction(tenant="blue", privacy=PRIVACY).redact(f"{EMAIL} and again {EMAIL}")
+    other = Redaction(tenant="green", privacy=PRIVACY).redact(EMAIL)
     assert one == two
     assert one.count("[EMAIL_") == 2 and one.split()[0] == one.split()[-1]
     assert other != one.split()[0]
@@ -87,21 +87,21 @@ def test_placeholders_are_deterministic_per_value_and_differ_between_tenants():
 def test_a_document_redacts_the_same_whatever_comes_before_it():
     # Provider prefix caches need the same bytes for the same document, whatever the question says.
     document = f"Contact {EMAIL}."
-    first = Redaction("blue", PRIVACY)
+    first = Redaction(tenant="blue", privacy=PRIVACY)
     first.redact(f"Question with {PHONE}")
-    assert first.redact(document) == Redaction("blue", PRIVACY).redact(document)
+    assert first.redact(document) == Redaction(tenant="blue", privacy=PRIVACY).redact(document)
 
 
 def test_text_typed_as_a_placeholder_comes_back_as_typed():
     fake = placeholder(EMAIL)
-    redaction = Redaction("blue", PRIVACY)
+    redaction = Redaction(tenant="blue", privacy=PRIVACY)
     sent = redaction.redact(f"My note says {fake} literally")
     assert fake not in sent
     assert redaction.restore(sent) == f"My note says {fake} literally"
 
 
 def test_restore_is_one_pass_and_never_inserts_a_second_placeholder():
-    redaction = Redaction("blue", PRIVACY)
+    redaction = Redaction(tenant="blue", privacy=PRIVACY)
     typed = placeholder(EMAIL)
     redaction.redact(EMAIL)
     sent = redaction.redact(f"{typed} and {EMAIL}")
@@ -111,7 +111,7 @@ def test_restore_is_one_pass_and_never_inserts_a_second_placeholder():
 
 def test_restore_leaves_unknown_placeholders_alone_and_escapes_for_json():
     original = 'quote " and slash \\'
-    redaction = Redaction("blue", PRIVACY, [original])
+    redaction = Redaction(tenant="blue", privacy=PRIVACY, literals=[original])
     token = redaction.redact(original)
     assert redaction.restore(f"invented [EMAIL_{'0' * 16}] stays") == f"invented [EMAIL_{'0' * 16}] stays"
     assert redaction.restore('{"text": "' + token + '"}', json_text=True) == \
@@ -121,7 +121,7 @@ def test_restore_leaves_unknown_placeholders_alone_and_escapes_for_json():
 
 @pytest.mark.parametrize("split", range(1, 41))
 def test_placeholder_split_across_stream_chunks_is_restored(split):
-    redaction = Redaction("blue", PRIVACY)
+    redaction = Redaction(tenant="blue", privacy=PRIVACY)
     token = redaction.redact(EMAIL)
     text = f"A {token} B {token}."
     cut = [text[:split], text[split:]]
@@ -131,7 +131,7 @@ def test_placeholder_split_across_stream_chunks_is_restored(split):
 
 
 def test_stream_holds_back_only_while_a_placeholder_could_still_complete():
-    restorer = Redaction("blue", PRIVACY).stream()
+    restorer = Redaction(tenant="blue", privacy=PRIVACY).stream()
     assert restorer.push("plain [note") == "plain "
     assert restorer.end() == "[note"
 
@@ -140,9 +140,9 @@ def test_privacy_rejects_unknown_kinds_and_bad_literals():
     with pytest.raises(ValueError):
         Privacy(kinds=("name",))
     with pytest.raises(Invalid):
-        Redaction("blue", PRIVACY, ["x" * 201])
+        Redaction(tenant="blue", privacy=PRIVACY, literals=["x" * 201])
     with pytest.raises(Invalid):
-        Redaction("blue", PRIVACY, [""] * 1)
+        Redaction(tenant="blue", privacy=PRIVACY, literals=[""] * 1)
 
 
 async def test_gateway_sends_redacted_text_and_restores_the_reply(database, caplog):

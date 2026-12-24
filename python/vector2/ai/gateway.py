@@ -347,7 +347,7 @@ class AI:
                 literals = tuple(privacy.literals())
             except Exception:  # noqa: BLE001 - fail closed: the text is not sent unredacted
                 raise Unavailable("The AI privacy rules could not be read. The call was not sent.") from None
-        return Redaction(who.tenant, privacy, literals)
+        return Redaction(literals, tenant=who.tenant, privacy=privacy, limit=_MAX_BYTES)
 
     async def propose(self, model: Llm, messages: Sequence[Message], tools: Sequence[ToolDef], *,
                       key: str, fallback: Llm | None = None, feature: str = "") -> Reply[Turn]:

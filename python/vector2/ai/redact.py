@@ -4,11 +4,14 @@
 optional hook that returns literal strings for one request. `Redaction` is one request's state.
 The gateway creates one per call and never shares it.
 
-Placeholders are `[EMAIL_<16 hex>]`, `[PHONE_<16 hex>]` or `[TEXT_<16 hex>]`. The hex is a hash of
-the tenant, the kind and the value, so the same value gives the same placeholder on every call.
-That keeps a cached document prefix byte-identical (provider caches stay valid), and a value gets
-a different placeholder in each tenant. Anyone who knows a value and its tenant can still compute
-its placeholder; that is the limit of this design.
+Two placeholder forms exist:
+
+- With a tenant (the gateway always passes one): `[EMAIL_<16 hex>]`. The hex is a hash of the
+  tenant, the kind and the value. The same value gives the same placeholder on every call, so a
+  cached document prefix stays byte-identical and provider caches stay valid. Two tenants never
+  share a placeholder. Anyone who knows a value and its tenant can compute its placeholder.
+- Without a tenant (`Redaction(literals=...)` directly): numbered, `[EMAIL_1]`, in order of first
+  appearance in the request. This form is for one-off use. It is not stable across calls.
 
 Text that already looks like a placeholder (typed by a user or pasted from an answer) is itself
 redacted as `TEXT`, so restoring gives back exactly what was typed. Restoring is one pass over the
@@ -17,7 +20,7 @@ arguments: those reach app code and other systems, and an email inserted into JS
 
 Not detected: names, street addresses, account numbers, and anything the app does not list.
 Phone numbers are matched by digit count, so some formats are missed and some long numbers that
-are not phones are replaced.
+are not phones are replaced. Literal strings are matched exactly, case-sensitive.
 """
 
 import re
@@ -29,13 +32,14 @@ from json import dumps
 from vector2.core.errors import Invalid
 
 KINDS = ("email", "phone")
+MAX_TEXT = 65536
 MAX_LITERALS = 32
 MAX_LITERAL = 200
 MAX_MAPPED = 4096
 _LABEL = {"email": "EMAIL", "phone": "PHONE"}
 _EMAIL = r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,4}"
 _PHONE = r"\+?[0-9](?:[ .()-]?[0-9]){6,14}"
-_PLACEHOLDER = r"\[(?:EMAIL|PHONE|TEXT)_[0-9a-f]{16}\]"
+_PLACEHOLDER = r"\[(?:EMAIL|PHONE|TEXT)_(?:[0-9]{1,6}|[0-9a-f]{16})\]"
 _PLACEHOLDER_RE = re.compile(_PLACEHOLDER)
 # Longest a placeholder can be. A stream holds back at most this much while a placeholder may still complete.
 _MAX_PLACEHOLDER = 24
@@ -72,22 +76,34 @@ def _pattern(kinds: tuple[str, ...], literals: tuple[str, ...]) -> re.Pattern:
 
 
 class Redaction:
-    """The placeholders of one request. Create one per call."""
+    """The placeholders of one request. Create one per call and do not share it.
 
-    def __init__(self, tenant: str, privacy: Privacy, literals: Sequence[str] = ()):
+    `Redaction(literals=...)` is the numbered form, for one-off use. The gateway passes `tenant=`,
+    `privacy=` and a `limit` in bytes, and gets the stable form."""
+
+    def __init__(self, literals=(), *, tenant: str | None = None, privacy: Privacy | None = None,
+                 limit: int = MAX_TEXT):
         literals = tuple(literals)
         if len(literals) > MAX_LITERALS or any(
             type(value) is not str or not value or len(value) > MAX_LITERAL for value in literals
         ):
             raise Invalid("Give up to 32 literal strings of 1 to 200 characters.")
+        if type(limit) is not int or not 1 <= limit <= 262144:
+            raise Invalid("Redact text of at most 256 KiB.")
+        kinds = (KINDS if privacy is None else privacy.kinds)
         # Longest first, so a literal that contains another one is matched whole.
         self._literals = tuple(sorted(set(literals), key=len, reverse=True))
-        self._tenant = tenant
-        self._pattern = _pattern(privacy.kinds, self._literals)
+        self._tenant, self._limit = tenant, limit
+        self._pattern = _pattern(kinds, self._literals)
         self._original: dict[str, str] = {}
+        self._issued: dict[tuple[str, str], str] = {}
+        self._count: dict[str, int] = {}
 
     def redact(self, text: str) -> str:
         """Replace every match with its placeholder. Matches are found left to right in one pass."""
+        if type(text) is not str or len(text) > self._limit:
+            raise Invalid("Redact text within the configured size.")
+
         def swap(match: re.Match) -> str:
             group = match.lastgroup
             if group in ("placeholder", "text"):
@@ -98,6 +114,9 @@ class Redaction:
 
     def restore(self, text: str, *, json_text: bool = False) -> str:
         """Put the originals back, in one pass. With `json_text`, originals are escaped for a JSON string."""
+        if type(text) is not str or len(text) > self._limit:
+            raise Invalid("Restore text within the configured size.")
+
         def back(match: re.Match) -> str:
             value = self._original.get(match.group(0))
             if value is None:
@@ -106,11 +125,21 @@ class Redaction:
 
         return _PLACEHOLDER_RE.sub(back, text)
 
-    def stream(self) -> StreamRestorer:
+    def stream(self) -> "StreamRestorer":
         return StreamRestorer(self)
 
     def _placeholder(self, label: str, value: str) -> str:
-        digest = sha256(f"{self._tenant}\0{label}\0{value}".encode()).hexdigest()[:16]
+        if self._tenant is None:
+            known = self._issued.get((label, value))
+            if known is None:
+                if len(self._original) >= MAX_MAPPED:
+                    raise Invalid("Too many values to redact in one request.")
+                self._count[label] = self._count.get(label, 0) + 1
+                known = f"[{label}_{self._count[label]}]"
+                self._issued[(label, value)] = known
+                self._original[known] = value
+            return known
+        digest = sha256(f"{self._tenant}\0{label}\0{value}".encode("utf-8")).hexdigest()[:16]
         placeholder = f"[{label}_{digest}]"
         known = self._original.get(placeholder)
         if known is None:
