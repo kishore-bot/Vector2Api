@@ -46,6 +46,8 @@ def main(argv: list[str] | None = None) -> int:
     rag.add_argument("action", choices=("schema", "upgrade"), help="Print the fresh or v1 upgrade SQL")
     from vector2.cli.jobs import register as register_jobs
     register_jobs(subparsers)
+    from vector2.cli import connect as connect_cli
+    connect_cli.register(subparsers)
     from vector2.cli.test_command import register as register_tests
     register_tests(subparsers)
     dashboard = subparsers.add_parser("dashboard", help="View local Pulse metrics and traces")
@@ -404,6 +406,12 @@ def _config(args: argparse.Namespace) -> int:
     return 0
 
 
+def _connect(args: argparse.Namespace) -> int:
+    from vector2.cli.connect import command
+
+    return command(args)
+
+
 def _secrets(args: argparse.Namespace) -> int:
     vault = Vault(folder_of(args.app), args.flavor)
     match args.action:
@@ -663,6 +671,7 @@ _COMMANDS = {
     "run": _run,
     "config": _config,
     "secrets": _secrets,
+    "connect": _connect,
     "doctor": _doctor,
     "explain": _explain,
     "call": _call,

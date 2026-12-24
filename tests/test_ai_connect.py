@@ -15,7 +15,7 @@ import pytest
 from protocol_fixtures import resolver
 from vector2 import App, Caller, query, unit
 from vector2.ai import mcp_client
-from vector2.ai.connect import Connections, Result, pin_of, read_connections
+from vector2.ai.connect import Connections, Result, pin_of, read_connections, safe_text
 from vector2.ai.mcp_client import (
     MCPCallError,
     MCPClient,
@@ -37,6 +37,7 @@ from vector2.core.errors import (
 )
 from vector2.core.graph import Graph
 from vector2.data.batch import caller_request
+from vector2.protocols.remote import MAX_TEXT
 from vector2.web.client import Response
 
 ME = Caller("blue", "alice", ())
@@ -690,3 +691,397 @@ async def test_a_connections_field_in_a_unit_serves_one_real_request(tls):
     async with app.serve(**tls.files) as server:
         reply = await tls.get(server.port, "/trips/plan?city=Oslo", token="blue")
     assert reply.json == {"city": "Oslo", "forecast": {"temp": 21}}
+
+
+# --- typed results and text answers -------------------------------------------
+
+
+@dataclass
+class Forecast:
+    temp: int
+
+
+async def test_text_only_answer_is_read_as_text_and_typed_calls_refuse_it():
+    field = connections(transport=mcp_service([], result={"content": [{"type": "text", "text": "Clear."}],
+                                                          "isError": False}))
+    with caller_request(ME), _budget():
+        answer = await field.call("weather", "forecast", {"city": "Oslo"})
+        assert answer.data is None and answer.text == "Clear."
+        with pytest.raises(Unavailable):
+            await field.call("weather", "forecast", {"city": "Oslo"}, into=Forecast)
+
+
+async def test_typed_call_returns_the_class_and_refuses_a_mismatch():
+    with caller_request(ME), _budget():
+        typed = await connections(transport=mcp_service([])).call(
+            "weather", "forecast", {"city": "Oslo"}, into=Forecast)
+        assert typed.data == Forecast(temp=21)
+        for bad in ({"temp": "warm"}, {"temp": 21, "extra": 1}):
+            field = connections(transport=mcp_service([], result={"structuredContent": bad, "isError": False}))
+            with pytest.raises(Unavailable):
+                await field.call("weather", "forecast", {"city": "Oslo"}, into=Forecast)
+        # protobuf numbers arrive as doubles: 21.0 is read as 21 when the declared type needs an int
+        field = connections(transport=mcp_service([], result={"structuredContent": {"temp": 21.0}, "isError": False}))
+        assert (await field.call("weather", "forecast", {"city": "Oslo"}, into=Forecast)).data == Forecast(temp=21)
+
+
+async def test_text_answers_are_bounded_in_size_and_block_count():
+    huge = {"content": [{"type": "text", "text": "x" * (MAX_TEXT + 1)}], "isError": False}
+    many = {"content": [{"type": "text", "text": "a"}] * 65, "isError": False}
+    for result in (huge, many):
+        field = connections(transport=mcp_service([], result=result))
+        with caller_request(ME), _budget(), pytest.raises(Unavailable):
+            await field.call("weather", "forecast", {"city": "x"})
+
+
+# --- JSON Schema subset --------------------------------------------------------
+
+RICH = {
+    "$defs": {"Place": {"type": "object", "properties": {"name": {"type": "string", "minLength": 1},
+                                                         "lat": {"type": "number", "minimum": -90, "maximum": 90}},
+                        "required": ["name"]}},
+    "type": "object",
+    "properties": {
+        "place": {"$ref": "#/$defs/Place"},
+        "count": {"anyOf": [{"type": "integer", "minimum": 0, "maximum": 10}, {"type": "null"}], "default": None},
+        "day": {"type": "string", "format": "date"},
+        "version": {"const": "v2"},
+        "code": {"type": "string", "pattern": "^[a-z]+$"},
+        "tag": {"type": "string", "format": "email"},
+    },
+    "required": ["place"],
+    "additionalProperties": False,
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+}
+
+
+def rich_service(calls, schema=RICH):
+    tool = {"name": "forecast", "description": "Forecast for a city.", "inputSchema": schema}
+    return mcp_service(calls, tools=(tool,))
+
+
+def rich_connections(calls, schema=RICH, **changes):
+    tool = {"name": "forecast", "description": "Forecast for a city.", "inputSchema": schema}
+    pin = pin_of("forecast", "Forecast for a city.", schema)
+    return connections(transport=rich_service(calls, schema), pins={"forecast": pin}, **changes)
+
+
+async def test_defs_ref_anyof_format_and_bounds_are_checked_before_sending():
+    calls = []
+    field = rich_connections(calls)
+    good = {"place": {"name": "Oslo", "lat": 59.9}, "count": None, "day": "2026-12-24", "version": "v2"}
+    with caller_request(ME), _budget():
+        assert (await field.call("weather", "forecast", good)).data == {"temp": 21}
+        for change in ({"place": {"lat": 1}}, {"place": {"name": "x", "lat": 91}}, {"count": 11},
+                       {"count": "3"}, {"day": "2026-13-01"}, {"version": "v1"}):
+            with pytest.raises(Invalid):
+                await field.call("weather", "forecast", {**good, **change})
+    assert [c["body"].get("method") for c in calls].count("tools/call") == 1
+
+
+async def test_pattern_and_unlisted_formats_are_forwarded_not_run_here():
+    # The rule: `pattern` and `format` other than date, date-time and uuid are not checked by the client.
+    field = rich_connections([])
+    with caller_request(ME), _budget():
+        await field.call("weather", "forecast", {"place": {"name": "x"}, "code": "NOT-LOWER", "tag": "nope"})
+
+
+def _listing_refused(schema):
+    field = rich_connections([], schema=schema)
+    return field
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"type": "object", "properties": {"x": {"$ref": "#/$defs/missing"}}},
+        {"$defs": {"a": {"$ref": "#/$defs/a"}}, "type": "object", "properties": {"x": {"$ref": "#/$defs/a"}}},
+        {"type": "object", "properties": {"x": {"$ref": "https://evil.example/schema.json"}}},
+        {"type": "object", "if": {"properties": {"x": {"const": 1}}}},
+        {"type": "object", "properties": {"x": {"type": "integer", "multipleOf": 2}}},
+        {"type": "object", "properties": {"x": {"type": ["string", "number", "bogus"]}}},
+    ],
+)
+async def test_unknown_or_unresolvable_schemas_are_refused_at_listing(schema):
+    field = _listing_refused(schema)
+    with caller_request(ME), _budget(), pytest.raises(Forbidden, match="cannot check"):
+        await field.call("weather", "forecast", {})
+
+
+async def test_nesting_beyond_the_depth_limit_is_refused_at_listing():
+    schema = {"type": "string"}
+    for _ in range(14):
+        schema = {"type": "object", "properties": {"x": schema}}
+    field = _listing_refused(schema)
+    with caller_request(ME), _budget(), pytest.raises(Forbidden):
+        await field.call("weather", "forecast", {})
+
+
+async def test_recursive_anyof_is_bounded_when_checking_a_value():
+    schema = {"$defs": {"a": {"anyOf": [{"$ref": "#/$defs/a"}, {"type": "string"}]}},
+              "type": "object", "properties": {"x": {"$ref": "#/$defs/a"}}}
+    field = rich_connections([], schema=schema)
+    with caller_request(ME), _budget(), pytest.raises(Invalid):
+        await field.call("weather", "forecast", {"x": 5})
+    with caller_request(ME), _budget():
+        await field.call("weather", "forecast", {"x": "fine"})
+
+
+# --- MCP versions: handshake and pagination -----------------------------------
+
+def legacy_service(calls, *, session="sess-1", version="2025-11-25", pages=None, init_id_wrong=False,
+                   header_session=None):
+    """A server that refuses the 2026-07-28 envelope and speaks the initialize handshake."""
+    pages = pages or [{"tools": [TOOL]}]
+
+    def transport(target, method, headers, body, timeout, limit):
+        payload = json.loads(body) if body else {}
+        calls.append({"headers": dict(headers), "body": payload})
+        method_name = payload.get("method")
+        if method_name == "notifications/initialized":
+            return Response(202, {}, b"")
+        if method_name != "initialize" and "_meta" in payload.get("params", {}):
+            error = {"jsonrpc": "2.0", "id": payload.get("id"), "error": {"code": -32022, "message": "old"}}
+            return Response(200, {"content-type": "application/json"}, json.dumps(error).encode())
+        if method_name == "initialize":
+            reply = {"jsonrpc": "2.0", "id": "wrong" if init_id_wrong else payload["id"],
+                     "result": {"protocolVersion": version}}
+            found = {"content-type": "application/json"}
+            if header_session is not None:
+                found["mcp-session-id"] = header_session
+            elif session is not None:
+                found["mcp-session-id"] = session
+            return Response(200, found, json.dumps(reply).encode())
+        if method_name == "tools/list":
+            index = int(payload["params"].get("cursor", "0"))
+            page = dict(pages[index])
+            if index + 1 < len(pages):
+                page["nextCursor"] = str(index + 1)
+            reply = {"jsonrpc": "2.0", "id": payload["id"], "result": page}
+        else:
+            reply = {"jsonrpc": "2.0", "id": payload["id"],
+                     "result": {"structuredContent": {"temp": 21}, "isError": False}}
+        return Response(200, {"content-type": "application/json"}, json.dumps(reply).encode())
+    return transport
+
+
+async def test_older_server_gets_the_handshake_and_its_session_id_on_every_request():
+    calls = []
+    field = connections(transport=legacy_service(calls))
+    with caller_request(ME), _budget():
+        assert (await field.call("weather", "forecast", {"city": "Oslo"})).data == {"temp": 21}
+    methods = [c["body"].get("method") for c in calls]
+    assert methods == ["tools/list", "initialize", "notifications/initialized", "tools/list", "tools/call"]
+    assert "_meta" not in calls[-2]["body"]["params"]  # the handshake path sends no 2026 envelope
+    for later in calls[3:]:
+        assert later["headers"]["mcp-session-id"] == "sess-1"
+        assert later["headers"]["mcp-protocol-version"] == "2025-11-25"
+    assert field.protocol("weather") == "2025-11-25"
+
+
+async def test_handshake_refuses_a_wrong_id_a_bad_session_id_and_an_unknown_version():
+    for service in (legacy_service([], init_id_wrong=True), legacy_service([], session="x" * 200),
+                    legacy_service([], session="bad\x01id"), legacy_service([], version="2099-01-01")):
+        field = connections(transport=service)
+        with caller_request(ME), _budget(), pytest.raises(Unavailable) as failed:
+            await field.call("weather", "forecast", {"city": "x"})
+        assert "sess" not in str(failed.value) and "bad" not in str(failed.value)
+
+
+async def test_tools_list_follows_the_cursor_across_pages():
+    calls = []
+    field = connections(transport=legacy_service(calls, pages=[{"tools": [TOOL]}, {"tools": [TOOL]}]),
+                        tools=["forecast"])
+    with caller_request(ME), _budget():
+        assert (await field.call("weather", "forecast", {"city": "Oslo"})).data == {"temp": 21}
+    listed = [c for c in calls if c["body"].get("method") == "tools/list"]
+    assert [c["body"]["params"].get("cursor") for c in listed] == [None, None, "1"]  # modern try, then pages
+
+
+async def test_tools_list_pages_are_bounded():
+    looping = legacy_service([], pages=[{"tools": [TOOL], "nextCursor": "0"}])  # cursor 0 again and again
+    many = legacy_service([], pages=[{"tools": []} for _ in range(9)])
+    long_cursor = legacy_service([], pages=[{"tools": [TOOL], "nextCursor": "c" * 300}])
+    for service in (many, long_cursor):
+        field = connections(transport=service)
+        with caller_request(ME), _budget(), pytest.raises(Unavailable):
+            await field.call("weather", "forecast", {"city": "x"})
+    field = connections(transport=looping)
+    with caller_request(ME), _budget(), pytest.raises(Unavailable):
+        await field.call("weather", "forecast", {"city": "x"})
+
+
+# --- A2A: 1.0 and 0.3, text parts, direct messages --------------------------
+
+def a2a_reply(card, result, calls=None, *, state_in_result=True):
+    """A fake A2A server: the card on GET, and `result` for every message."""
+    def transport(target, method, headers, body, timeout, limit):
+        if method == "GET":
+            return Response(200, {}, json.dumps(card).encode())
+        payload = json.loads(body)
+        if calls is not None:
+            calls.append({"headers": dict(headers), "body": payload})
+        return Response(200, {}, json.dumps({"jsonrpc": "2.0", "id": payload["id"], "result": result}).encode())
+    return transport
+
+
+CARD_1 = {"supportedInterfaces": [{"url": "https://weather.example/a2a", "protocolBinding": "JSONRPC",
+                                   "protocolVersion": "1.0"}],
+          "skills": [{"id": "forecast", "description": "Forecast for a city."}]}
+CARD_03 = {"protocolVersion": "0.3.0", "url": "https://weather.example/a2a",
+           "skills": [{"id": "forecast", "description": "Forecast for a city."}]}
+
+
+def a2a_field(card, result, *, version="auto", calls=None):
+    specs = read_connections({"weather": {
+        "kind": "a2a", "url": "https://weather.example/a2a", "version": version, "tools": ["forecast"],
+        "pins": {"forecast": pin_of("forecast", "Forecast for a city.", None)}}})
+    return Connections(specs, transport=a2a_reply(card, result, calls), resolve=resolver)
+
+
+async def test_a2a_version_comes_from_the_card_unless_the_setting_overrides_it():
+    calls = []
+    field = a2a_field(CARD_1, {"message": {"role": "ROLE_AGENT", "parts": [{"text": "Sunny."}]}}, calls=calls)
+    with caller_request(ME), _budget():
+        await field.call("weather", "forecast", {"city": "Oslo"})
+    sent = calls[-1]
+    assert sent["body"]["method"] == "SendMessage"
+    assert sent["headers"]["a2a-version"] == "1.0"
+    assert sent["body"]["params"]["message"]["role"] == "ROLE_USER"
+    assert sent["body"]["params"]["message"]["parts"][0] == {"text": json.dumps(
+        {"operation": "forecast", "arguments": {"city": "Oslo"}}, ensure_ascii=False)}
+
+    calls = []
+    field = a2a_field(CARD_03, {"kind": "message", "parts": [{"kind": "text", "text": "Sunny."}]}, calls=calls)
+    with caller_request(ME), _budget():
+        assert (await field.call("weather", "forecast", {"city": "Oslo"})).text == "Sunny."
+    assert calls[-1]["body"]["method"] == "message/send"
+    assert calls[-1]["body"]["params"]["message"]["parts"][0]["kind"] == "text"
+
+    calls = []  # the setting wins over the card
+    field = a2a_field(CARD_1, {"kind": "message", "parts": [{"kind": "text", "text": "ok"}]}, version="0.3",
+                      calls=calls)
+    with caller_request(ME), _budget():
+        await field.call("weather", "forecast", {"city": "Oslo"})
+    assert calls[-1]["body"]["method"] == "message/send"
+
+
+async def test_a2a_card_without_a_version_is_refused_on_auto():
+    field = a2a_field({"skills": [{"id": "forecast"}]}, {})
+    with caller_request(ME), _budget(), pytest.raises(Unavailable):
+        await field.call("weather", "forecast", {"city": "x"})
+
+
+async def test_a2a_task_with_text_and_data_parts_returns_both():
+    task = {"task": {"status": {"state": "TASK_STATE_COMPLETED"},
+                     "artifacts": [{"parts": [{"text": "Sunny."}, {"data": {"temp": 21}}]}]}}
+    field = a2a_field(CARD_1, task)
+    with caller_request(ME), _budget():
+        answer = await field.call("weather", "forecast", {"city": "Oslo"}, into=Forecast)
+    assert answer.data == Forecast(temp=21) and answer.text == "Sunny."
+
+
+async def test_a2a_direct_message_is_an_answer_and_input_required_is_not():
+    field = a2a_field(CARD_1, {"message": {"role": "ROLE_AGENT", "parts": [{"text": "Hi."}]}})
+    with caller_request(ME), _budget():
+        assert (await field.call("weather", "forecast", {"city": "x"})).text == "Hi."
+    field = a2a_field(CARD_1, {"task": {"status": {"state": "TASK_STATE_INPUT_REQUIRED"}}})
+    with caller_request(ME), _budget(), pytest.raises(Unavailable):
+        await field.call("weather", "forecast", {"city": "x"})
+
+
+async def test_a2a_answers_are_bounded():
+    too_long = {"task": {"status": {"state": "TASK_STATE_COMPLETED"},
+                         "artifacts": [{"parts": [{"text": "x" * (MAX_TEXT + 1)}]}]}}
+    too_many = {"task": {"status": {"state": "TASK_STATE_COMPLETED"},
+                         "artifacts": [{"parts": []} for _ in range(17)]}}
+    for result in (too_long, too_many):
+        field = a2a_field(CARD_1, result)
+        with caller_request(ME), _budget(), pytest.raises(Unavailable):
+            await field.call("weather", "forecast", {"city": "x"})
+
+
+# --- pins: the whole description, missing pins, escapes ------------------------
+
+LONG = "Forecast for a city. " + "Long text. " * 300  # over the 1024 characters shown to the agent
+
+
+def long_service(description):
+    tool = dict(TOOL, description=description)
+    return mcp_service([], tools=(tool,))
+
+
+async def test_the_pin_covers_the_whole_description_not_its_first_kilobyte():
+    pin = pin_of("forecast", LONG, SCHEMA)
+    assert len(LONG) > 1024
+    field = connections(transport=long_service(LONG), pins={"forecast": pin})
+    with caller_request(ME), _budget():
+        assert (await field.call("weather", "forecast", {"city": "Oslo"})).data == {"temp": 21}
+    changed = LONG[:2000] + "!" + LONG[2001:]  # a change past the first kilobyte is still caught
+    field = connections(transport=long_service(changed), pins={"forecast": pin})
+    with caller_request(ME), _budget(), pytest.raises(Forbidden, match="pinned"):
+        await field.call("weather", "forecast", {"city": "Oslo"})
+
+
+async def test_a_description_over_the_size_limit_is_refused():
+    field = connections(transport=long_service("x" * 9000), pins={"forecast": pin_of("forecast", "x", SCHEMA)})
+    with caller_request(ME), _budget(), pytest.raises(Unavailable):
+        await field.call("weather", "forecast", {"city": "Oslo"})
+
+
+def test_missing_pins_name_the_command_at_startup_and_the_command_can_read_them():
+    raw = {"weather": table(pins=None)}
+    with pytest.raises(StartupError, match="vector connect pins weather"):
+        read_connections(raw)
+    assert read_connections(raw, require_pins=False)[0].pins == {}
+
+
+async def test_a_missing_pin_at_call_time_names_the_command():
+    specs = read_connections({"weather": table(pins=None)}, require_pins=False)
+    field = Connections(specs, tokens={"WEATHER_TOKEN": Secret("svc-token-123")},
+                        transport=mcp_service([]), resolve=resolver)
+    with caller_request(ME), _budget(), pytest.raises(Forbidden, match="vector connect pins weather"):
+        await field.call("weather", "forecast", {"city": "Oslo"})
+
+
+def test_safe_text_shows_escape_codes_and_bidi_marks_as_text():
+    shown = safe_text("\x1b[31mred\x1b[0m \u202eevil\n\x07 \U0001f600 é")
+    assert "\x1b" not in shown and "\u202e" not in shown and "\n" not in shown and "\x07" not in shown
+    assert shown.startswith("\\x1b[31mred\\x1b[0m") and "\\u202e" in shown and "\U0001f600" in shown
+
+
+def test_connect_pins_command_prints_pins_and_escapes_descriptions(monkeypatch, capsys):
+    from vector2.cli import connect as connect_cli
+
+    hostile = "Forecast \x1b]0;owned\x07 for a city.\n" + "x" * 400
+    service = long_service(hostile)
+
+    class FakeConfig:
+        def raw(self, section):
+            return {"weather": table(pins=None)}
+
+        def secret(self, name):
+            return Secret("svc-token-123")
+
+    class FakeApp:
+        _config = FakeConfig()
+
+    monkeypatch.setattr("vector2.cli.load.load_app", lambda target: FakeApp())
+    monkeypatch.setattr(connect_cli, "Connections", lambda specs, **kw: Connections(
+        specs, transport=service, resolve=resolver, **kw))
+    args = type("Args", (), {"name": "weather", "app": "app.py"})()
+    assert connect_cli.command(args) == 0  # a missing pin does not stop the command
+    out = capsys.readouterr().out
+    assert "\x1b" not in out and "\x07" not in out and "\\x1b" in out
+    assert "[no pin yet]" in out and "characters in all" in out
+    digest = pin_of("forecast", hostile, SCHEMA)
+    assert f'pins = {{ forecast = "{digest}" }}' in out
+
+
+def test_connect_pins_does_not_write_vector_toml(tmp_path):
+    import inspect
+
+    from vector2.cli import connect as connect_cli
+
+    source = inspect.getsource(connect_cli)
+    assert "open(" not in source and ".write" not in source
