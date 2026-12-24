@@ -284,6 +284,27 @@ A Ref check reads the target row and takes no lock on it. Only PostgreSQL locks 
 
 Tests: `tests/test_one_orm.py::test_search_ignores_case_and_keeps_wildcards_plain` runs on every backend that has a server. Without one, only SQLite and PostgreSQL ran (see the phase record).
 
+### Many rows in one update
+
+`db.set_many(Model, Model.field, {key: value, ...}, keep_version=...)` sets one field of many rows, each to its own value:
+
+```python
+await db.set_many(Item, Item.position, {first.id: 1, second.id: 2}, keep_version=True)
+```
+
+- All or none: one transaction. A key with no row of this tenant (or a deleted row) raises `NotFound`, and nothing changes.
+- Typed: each value goes through the field's own rules, as in `db.update`.
+- Tenant-safe: each statement carries the tenant of the caller, so a row of another tenant never changes, even with its key.
+- Bounded: at most `SET_MANY_LIMIT` (1,000) keys; split a longer dict.
+- A model with `version()` needs `keep_version=True`. It says that these changes do not count as a new version. A reader who read the old version then gets no `Conflict`. Use it only for values such as positions that no other write depends on.
+- It is one statement per key inside the transaction, not one SQL statement for all keys. Plain UPDATE statements stay simple on every database.
+- Available on PostgreSQL, SQLite and MySQL. MongoDB and Neo4j do not have it yet and raise `AttributeError` (see the phase record).
+
+### Raw SQL errors
+
+- `{Caller.tenant}` in `db.sql` is refused with the value to write instead: take `caller: Caller` in the route and write `{caller.tenant}`.
+- A raw `UPDATE ... SET` on a model's table is refused with the hint to use `db.update`, or `db.change` for numbers.
+
 ### Relations: `linked`
 
 `Repo.linked` loads the rows that Ref fields point at, without one query per row:
