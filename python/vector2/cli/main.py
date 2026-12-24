@@ -567,8 +567,6 @@ def _pulse(args: argparse.Namespace) -> int:
     import json
     from vector2.runtime.pulse_store import PulseStoreBusy, read_records
 
-    if sys.platform != "linux":
-        raise CliError("vector pulse needs Linux: its record store uses Linux file handles. Use WSL on Windows.")
     if args.follow:
         if args.route is not None:
             raise CliError("Use --route without --follow.")
@@ -581,6 +579,8 @@ def _pulse(args: argparse.Namespace) -> int:
     except PulseStoreBusy as error:
         raise CliError(str(error)) from None
     except (ValueError, OSError):
+        if sys.platform != "linux":  # the record store refuses Windows: its file checks need Linux
+            raise CliError("vector pulse needs Linux: its record store uses Linux file handles. Use WSL on Windows.") from None
         raise CliError("Cannot read Pulse records. Check the local database and project permissions.") from None
     print(json.dumps(records, separators=(",", ":")))
     return 0
