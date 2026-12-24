@@ -9,7 +9,7 @@ import pytest
 
 from vector2 import Model, NotFound, StartupError
 from vector2.config.settings import DatabaseSettings
-from vector2.core.errors import Conflict, DatabaseError, Forbidden, Invalid
+from vector2.core.errors import Conflict, DatabaseError, Forbidden, Invalid, VectorError
 from vector2.core.unit import Caller
 from vector2.data import batch
 from vector2.data.db import open_db

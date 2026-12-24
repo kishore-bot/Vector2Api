@@ -907,7 +907,7 @@ async def test_set_many_moves_rows_in_one_update(target: Target) -> None:
                 assert (await db.get(OneOrder, stranger.id)).amount == 5
             with pytest.raises(TypeError, match="keep_version"):
                 await db.set_many(OneOrder, OneOrder.amount, {first.id: 1})
-            with pytest.raises(Invalid, match="at most 1000"):
+            with pytest.raises(Invalid, match="up to 1000"):
                 await db.set_many(
                     OneOrder, OneOrder.amount, {i: 1 for i in range(1001)}, keep_version=True
                 )
