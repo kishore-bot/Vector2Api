@@ -112,6 +112,7 @@ class Hello:
 | 🧭 [llms.txt](llms.txt) and [llms-full.txt](llms-full.txt) | Machine-readable index and full text |
 | 🧩 [VS Code extension](editors/vscode/README.md) | Editor support and Vector Studio |
 | 📈 [Performance](docs/dev/performance.md) | Measured numbers, with their limits |
+| 🔁 [Coroutines and Flow](docs/dev/coroutines-and-flow.md) | `StateFlow`, `SharedFlow` and the Flow operators, with a Kotlin table |
 
 <details>
 <summary>📐 Design docs for contributors (01 to 12, status, phases)</summary>

@@ -40,7 +40,7 @@ pub use group::{MAX_SEATS, Seat, open_group};
 pub use grpc::{GrpcMethodSpec, GrpcPlan};
 pub use http3::{Http3, Listen};
 pub use session::Sessions;
-pub use tcp::{TcpOptions, TcpServer};
+pub use tcp::{Listeners, TcpOptions, TcpServer};
 pub use tls::Tls;
 pub use webtransport::WebTransport;
 

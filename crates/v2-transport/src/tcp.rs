@@ -23,7 +23,7 @@ use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{oneshot, watch};
-use tokio::task::JoinSet;
+use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{Instant, MissedTickBehavior, Sleep, interval, sleep, timeout};
 use tokio_rustls::{TlsAcceptor, server::TlsStream};
 use v2_core::Service;
@@ -33,7 +33,7 @@ use crate::grpc::GrpcPlan;
 use crate::h1_head::{read_head, rejection_bytes};
 use crate::session::{SessionRoute, Sessions};
 use crate::tcp_request::{BodyFailure, TcpBody, TcpRequests};
-use crate::{Limits, Stats, Tls, websocket};
+use crate::{Limits, Report, Running, Stats, Tls, websocket};
 
 const CONNECTION_LIFETIME: Duration = Duration::from_secs(15 * 60);
 /// An HTTP/1.1 connection answers this many requests, then says `Connection: close`.
@@ -42,6 +42,8 @@ const MAX_REQUESTS_PER_CONNECTION: u64 = 1_000;
 /// NAT clients share an address, so this must let a benchmark of 64 clients in.
 const MAX_CONNECTIONS_PER_ADDRESS: usize = 128;
 const ACCEPT_PAUSE: Duration = Duration::from_millis(50);
+/// How long a stop waits for the first request of a connection that has sent none.
+const STOP_GRACE: Duration = Duration::from_millis(250);
 const H2_FRAME: u32 = 16 * 1024;
 const H2_STREAMS: u32 = 32;
 const H2_SEND_BUFFER: usize = 64 * 1024;
@@ -54,12 +56,15 @@ const H2_TABLE: u32 = 1024;
 
 /// Owns the optional TCP listener and its connections.
 ///
-/// Dropping it starts a drain: no new connection is accepted, and open ones
-/// finish their current request and close, for at most `Limits::drain`.
+/// `stop`, or dropping it, starts a drain: no new connection is accepted, and
+/// open ones finish their current request and close, for at most `Limits::drain`.
+/// The drain needs the runtime, so wait for `finished` before that ends.
 pub struct TcpServer {
     state: Arc<State>,
     /// Dropping this wakes the accept loop and every connection.
-    _closing: watch::Sender<()>,
+    closing: Option<watch::Sender<()>>,
+    task: JoinHandle<usize>,
+    cut_off: Option<usize>,
 }
 
 /// The protocols permitted on an optional TLS TCP listener.
@@ -116,11 +121,33 @@ impl TcpServer {
             refused: AtomicU64::new(0),
             stop,
         });
-        tokio::spawn(serve(listener, state.clone()));
+        let task = tokio::spawn(serve(listener, state.clone()));
         Ok(Self {
             state,
-            _closing: closing,
+            closing: Some(closing),
+            task,
+            cut_off: None,
         })
+    }
+
+    /// First call: accept nothing new and finish what is running. Second call:
+    /// cut off what is left.
+    pub fn stop(&mut self) {
+        if self.closing.take().is_none() && self.cut_off.is_none() && !self.task.is_finished() {
+            self.cut_off = Some(self.state.in_flight());
+            self.task.abort();
+        }
+    }
+
+    /// Waits until every connection has ended, after `stop`. Returns how many
+    /// requests were cut off. Cancel safe.
+    pub async fn finished(&mut self) -> usize {
+        if let Some(cut_off) = self.cut_off {
+            return cut_off;
+        }
+        let cut_off = (&mut self.task).await.unwrap_or(0);
+        self.cut_off = Some(cut_off);
+        cut_off
     }
 
     /// Reads request and connection counters, including after shutdown.
@@ -143,6 +170,49 @@ impl TcpServer {
     }
 }
 
+/// The HTTP/3 server and the optional TCP listener of one app. They stop
+/// together, and `finished` waits for both.
+pub struct Listeners {
+    http3: Running,
+    tcp: Option<TcpServer>,
+    http3_cut_off: Option<usize>,
+}
+
+impl Listeners {
+    pub fn new(http3: Running, tcp: Option<TcpServer>) -> Self {
+        Self {
+            http3,
+            tcp,
+            http3_cut_off: None,
+        }
+    }
+
+    /// First call: take no new work and finish what is running. Second call:
+    /// cut off what is left.
+    pub fn stop(&mut self) {
+        self.http3.stop();
+        if let Some(tcp) = &mut self.tcp {
+            tcp.stop();
+        }
+    }
+
+    /// Waits until both have ended. Cancel safe.
+    pub async fn finished(&mut self) -> io::Result<Report> {
+        let http3 = match self.http3_cut_off {
+            Some(cut_off) => cut_off,
+            None => self.http3.finished().await?.cut_off,
+        };
+        self.http3_cut_off = Some(http3);
+        let tcp = match &mut self.tcp {
+            Some(tcp) => tcp.finished().await,
+            None => 0,
+        };
+        Ok(Report {
+            cut_off: http3 + tcp,
+        })
+    }
+}
+
 struct State {
     tls: TlsAcceptor,
     limits: Limits,
@@ -155,7 +225,22 @@ struct State {
     stop: watch::Receiver<()>,
 }
 
-async fn serve(listener: TcpListener, state: Arc<State>) {
+impl State {
+    fn in_flight(&self) -> usize {
+        self.requests
+            .as_ref()
+            .map_or(0, |requests| requests.stats().in_flight)
+    }
+
+    /// Ends `STOP_GRACE` after the drain starts.
+    async fn stopped(&self) {
+        let _ = self.stop.clone().changed().await;
+        sleep(STOP_GRACE).await;
+    }
+}
+
+/// Returns how many requests were cut off when the drain time ended.
+async fn serve(listener: TcpListener, state: Arc<State>) -> usize {
     let mut connections = JoinSet::new();
     let mut addresses = HashMap::<IpAddr, usize>::new();
     let measure = state.requests.is_some()
@@ -204,10 +289,11 @@ async fn serve(listener: TcpListener, state: Arc<State>) {
     // Stop accepting at once. Open connections get `drain` to finish their
     // current request; those left over are aborted when `connections` drops.
     drop(listener);
-    let _ = timeout(state.limits.drain, async {
+    let drained = timeout(state.limits.drain, async {
         while connections.join_next().await.is_some() {}
     })
     .await;
+    drained.map_or_else(|_| state.in_flight(), |()| 0)
 }
 
 /// The key of the limit for each address. One IPv6 host usually owns a whole
@@ -230,7 +316,11 @@ fn sample_memory(state: &State) {
 
 async fn connection(socket: TcpStream, state: Arc<State>) {
     let limits = &state.limits;
-    let Ok(Ok(tls)) = timeout(limits.handshake_timeout, state.tls.accept(socket)).await else {
+    let tls = tokio::select! {
+        tls = timeout(limits.handshake_timeout, state.tls.accept(socket)) => tls,
+        () = state.stopped() => return,
+    };
+    let Ok(Ok(tls)) = tls else {
         return;
     };
     let _ = timeout(CONNECTION_LIFETIME, async {
@@ -246,7 +336,11 @@ async fn connection(socket: TcpStream, state: Arc<State>) {
 async fn h1_connection(mut tls: TlsStream<TcpStream>, state: Arc<State>) {
     let limits = &state.limits;
     let max_head = usize::try_from(limits.max_header_bytes).unwrap_or(usize::MAX);
-    let prefix = match timeout(limits.handshake_timeout, read_head(&mut tls, max_head)).await {
+    let head = tokio::select! {
+        head = timeout(limits.handshake_timeout, read_head(&mut tls, max_head)) => head,
+        () = state.stopped() => return,
+    };
+    let prefix = match head {
         Ok(Ok(prefix)) => prefix,
         Ok(Err(refusal)) => {
             if let Some(reply) = rejection_bytes(refusal) {
@@ -333,7 +427,11 @@ async fn h1_connection(mut tls: TlsStream<TcpStream>, state: Arc<State>) {
     let Ok(Ok(io)) = timeout(limits.write_timeout, upgraded).await else {
         return;
     };
-    websocket::run(TokioIo::new(io), limits, |body| route.invoke(body, limits)).await;
+    // A socket has no last message to wait for, so a stop ends it.
+    tokio::select! {
+        _ = websocket::run(TokioIo::new(io), limits, |body| route.invoke(body, limits)) => {}
+        () = state.stopped() => {}
+    }
 }
 
 async fn h2_connection(mut tls: TlsStream<TcpStream>, state: Arc<State>) {
@@ -341,10 +439,11 @@ async fn h2_connection(mut tls: TlsStream<TcpStream>, state: Arc<State>) {
     // Replay the fixed-size HTTP/2 connection preface for Hyper's validation.
     // Before the HTTP/2 keep-alive starts, the peer must send the preface in time.
     let mut prefix = [0; 24];
-    if !matches!(
-        timeout(limits.handshake_timeout, tls.read_exact(&mut prefix)).await,
-        Ok(Ok(_))
-    ) {
+    let preface = tokio::select! {
+        preface = timeout(limits.handshake_timeout, tls.read_exact(&mut prefix)) => preface,
+        () = state.stopped() => return,
+    };
+    if !matches!(preface, Ok(Ok(_))) {
         return;
     }
     let half_idle = (limits.idle_timeout / 2).max(Duration::from_millis(1));

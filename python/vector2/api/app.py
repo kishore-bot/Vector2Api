@@ -379,6 +379,10 @@ class App:
             finally:
                 if runner is not None:
                     runner.stop_claiming()
+                # Flow listeners end after what they hold, so the drain does not wait for them.
+                from vector2.runtime.flow_shared import end_streams
+
+                end_streams()
                 handlers_settled = False
                 try:
                     if reading:

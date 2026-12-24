@@ -42,6 +42,8 @@ pub(crate) enum Answer {
     Full(Response),
     /// The items, and whether to send them as events.
     Stream(Arc<Pipe>, bool),
+    /// A listener of a `Fanout`: its queue, and whether to send events.
+    Fanout(crate::fanout::Lease, bool),
     /// A raw body: the head of the response, then the bytes of the pipe.
     Raw(Arc<Pipe>, Response),
 }
@@ -269,6 +271,9 @@ pub(crate) fn operation(
             let answer = answer.await;
             if let Ok(Answer::Stream(pipe, events)) = answer {
                 return pipe::response(pipe, events, inbox, ticket);
+            }
+            if let Ok(Answer::Fanout(lease, events)) = answer {
+                return crate::fanout::response(lease, events, ticket);
             }
             if let Ok(Answer::Raw(pipe, head)) = answer {
                 return pipe::raw_response(pipe, head, inbox, ticket);
