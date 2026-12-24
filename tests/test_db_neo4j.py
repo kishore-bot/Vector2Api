@@ -947,3 +947,11 @@ async def test_the_counter_constraint_is_made_once_before_the_first_key():
         await port.add(Note(tenant_id=None, body="a"))
         await port.add(Note(tenant_id=None, body="b"))
     assert driver.schema.count(_COUNTER_CONSTRAINT) == 1
+
+
+def test_search_without_case_lowers_both_sides():
+    params = _Params()
+    text = condition(Note.body.icontains("50%_' x"), params)
+    assert text == "toLower(n.`body`) CONTAINS toLower($p0)"
+    assert params.values["p0"] == "50%_' x"
+    assert condition(Note.body.istarts_with("a"), _Params()) == "toLower(n.`body`) STARTS WITH toLower($p0)"

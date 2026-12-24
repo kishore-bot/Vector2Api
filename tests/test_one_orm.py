@@ -362,6 +362,33 @@ async def test_filters(target: Target) -> None:
             )
 
 
+async def test_search_ignores_case_and_keeps_wildcards_plain(target: Target) -> None:
+    """ASCII letters on every database. `%`, `_` and `\\` are plain text."""
+    async with target.open() as db:
+        await ready(target, db)
+        with tenant_of(tenant_name()):
+            buyer = await customer(db)
+            await order(db, buyer, number="50%_Off\\x", amount=10, state="open")
+            await order(db, buyer, number="plain", amount=20, state="done")
+            await order(db, buyer, number="A-100", amount=30, state="open")
+            select = Select(OneOrder)
+            number = OneOrder.number
+
+            async def numbers(condition) -> set[str]:
+                return {row.number for row in await db.all(select.where(condition))}
+
+            assert await numbers(number.icontains("OFF")) == {"50%_Off\\x"}
+            assert await numbers(number.icontains("%_off")) == {"50%_Off\\x"}
+            assert await numbers(number.icontains("PLAIN")) == {"plain"}
+            assert await numbers(number.icontains("a-1")) == {"A-100"}
+            assert await numbers(number.icontains("%")) == {"50%_Off\\x"}
+            assert await numbers(number.icontains("\\")) == {"50%_Off\\x"}
+            assert await numbers(number.icontains("zzz")) == set()
+            assert await numbers(number.istarts_with("a-")) == {"A-100"}
+            assert await numbers(number.istarts_with("50%")) == {"50%_Off\\x"}
+            assert await numbers(number.istarts_with("%")) == set()
+
+
 async def test_order_limit_first_count_exists(target: Target) -> None:
     async with target.open() as db:
         await ready(target, db)
