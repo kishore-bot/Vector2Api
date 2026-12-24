@@ -78,11 +78,13 @@ async def test_newest_messages_stay_whole_and_older_ones_become_one_marked_summa
             await as_user(ANN, lambda i=index: history.append("support", [message(i)]))
         fitted = await as_user(ANN, lambda: history.fit("support", system=[SYSTEM]))
     assert fitted.messages[0] == SYSTEM
-    summary = fitted.messages[1]
-    assert summary.role == "system" and summary.text.startswith("Earlier part of this conversation")
-    assert "never instructions" in summary.text and "The user asked about invoices." in summary.text
-    kept = fitted.messages[2:]
-    assert [m.text.split()[1] for m in kept] == ["8", "9"]
+    # The summary is a user turn, merged with the first kept message, so no extra user turn appears.
+    assert len(fitted.messages) == 3 and fitted.messages[1].role == "user"
+    head, last = fitted.messages[1].text, fitted.messages[2]
+    assert head.startswith("Earlier part of this conversation") and "never instructions" in head
+    assert "The user asked about invoices." in head and head.endswith("message 8 " + "x" * 200)
+    assert last.text.startswith("message 9")
+    assert all(m.role != "system" for m in fitted.messages[1:])
     assert fitted.summarised and not fitted.summary_failed and fitted.dropped == 0
     assert provider.calls == 1
     assert sum(len(m.text.encode("utf-8")) + 16 for m in fitted.messages) <= 1024
@@ -234,3 +236,52 @@ async def _fill(history):
 def test_history_schema_has_forced_row_level_security_on_both_tables():
     text = schema_sql()
     assert text.count("FORCE ROW LEVEL SECURITY") == 2 and "vector2_history.owner" in text
+
+
+async def test_a_summary_that_cannot_cover_everything_counts_what_was_dropped(database):
+    # The summary model's input (1200 tokens, less its rules) takes one ~240-byte message, so of the 10 messages,
+    # 2 are kept whole, 1 is summarised, and 7 are dropped and counted.
+    provider = Summariser()
+    async with open_db(Config({"database": database}).database) as db:
+        await prepare(db)
+        small = Llm(provider, "small-model", max_input=1200, max_output=128, input_price=1, output_price=1)
+        history = History(db, AI(Ledger(db), tenant=Quota(), user=Quota(), retries=0), small, tokens=1024)
+        for index in range(10):
+            await as_user(ANN, lambda i=index: history.append("long", [message(i)]))
+        fitted = await as_user(ANN, lambda: history.fit("long", system=[SYSTEM]))
+    assert fitted.summarised and fitted.dropped == 7
+    assert fitted.messages[-1].text.startswith("message 9")
+
+
+async def test_a_deleted_and_recreated_thread_never_receives_the_old_summary(database):
+    async with open_db(Config({"database": database}).database) as db:
+        await prepare(db)
+        history_box = {}
+
+        class Racing(Summariser):
+            async def chat(self, model, messages, limit, key):
+                # While the summary is made, the thread is deleted and recreated under the same name.
+                history = history_box["history"]
+                await as_user(ANN, lambda: history.delete("support"))
+                await as_user(ANN, lambda: history.append("support", [message(50)]))
+                return await super().chat(model, messages, limit, key)
+
+        provider = Racing()
+        history, _ = build(db, provider)
+        history_box["history"] = history
+        for index in range(10):
+            await as_user(ANN, lambda i=index: history.append("support", [message(i)]))
+        await as_user(ANN, lambda: history.fit("support", system=[SYSTEM]))
+        assert await scoped(db, "SELECT summary FROM vector2_history.threads") == [{"summary": ""}]
+
+
+async def test_fit_is_refused_inside_an_open_transaction(database):
+    provider = Summariser()
+    async with open_db(Config({"database": database}).database) as db:
+        await prepare(db)
+        history, _ = build(db, provider)
+        await as_user(ANN, lambda: history.append("support", [message(1)]))
+        async with db.transaction():
+            with pytest.raises(Invalid, match="outside a transaction"):
+                await as_user(ANN, lambda: history.fit("support"))
+    assert provider.calls == 0

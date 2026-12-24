@@ -23,6 +23,7 @@ from uuid import uuid4
 
 from vector2.ai.gateway import AI, Llm, Message, caller
 from vector2.core.errors import Conflict, Invalid, Unavailable
+from vector2.data import tx as _tx
 from vector2.data.db import Db
 
 MAX_MESSAGES = 10000
@@ -140,7 +141,11 @@ class History:
             self._db._changed("vector2_history.messages")
 
     async def fit(self, thread: str, *, system: Sequence[Message] = ()) -> Fitted:
-        """Return the messages for the next model call, inside the token budget."""
+        """Return the messages for the next model call, inside the token budget.
+
+        Refused inside an open transaction: the summary model call would hold its locks."""
+        if _tx.current() is not None:
+            raise Invalid("Call History.fit outside a transaction. Its model call would hold the locks.")
         name = _thread(thread)
         tenant, owner = _who()
         system = tuple(system)
@@ -158,17 +163,27 @@ class History:
             if not found:
                 return Fitted(system, False, False, 0)
             summary, covers = found[0]["summary"], int(found[0]["covers"])
-            rows, _ = await self._db._run(
-                "SELECT id, role, content FROM vector2_history.messages "
-                "WHERE tenant = $1 AND owner = $2 AND thread = $3 AND id > $4 ORDER BY id",
+            totals, _ = await self._db._run(
+                "SELECT count(*) AS n FROM vector2_history.messages "
+                "WHERE tenant = $1 AND owner = $2 AND thread = $3 AND id > $4",
                 [tenant, owner, name, covers],
             )
+            # Newest first, by bytes: never more than the budget plus the summary model's input is read.
+            rows, _ = await self._db._run(
+                "SELECT id, role, content FROM ("
+                "  SELECT id, role, content, sum(octet_length(content) + 16) OVER (ORDER BY id DESC) AS running"
+                "  FROM vector2_history.messages"
+                "  WHERE tenant = $1 AND owner = $2 AND thread = $3 AND id > $4"
+                ") AS newest WHERE running <= $5 ORDER BY id",
+                [tenant, owner, name, covers, self._tokens + self._model.max_input],
+            )
+        total = int(totals[0]["n"])
         recent = [(int(row["id"]), Message(row["role"], row["content"])) for row in rows]
-        summary_message = (Message("system", _SUMMARY_PREFIX + json.dumps({"summary": summary}, ensure_ascii=False)),) \
+        summary_part = (Message("user", _SUMMARY_PREFIX + json.dumps({"summary": summary}, ensure_ascii=False)),) \
             if summary else ()
-        room = self._tokens - system_size - sum(_size(m.text) for m in summary_message)
-        if sum(_size(message.text) for _, message in recent) <= room:
-            return Fitted(system + summary_message + tuple(m for _, m in recent), False, False, 0)
+        room = self._tokens - system_size - sum(_size(m.text) for m in summary_part)
+        if len(recent) == total and sum(_size(message.text) for _, message in recent) <= room:
+            return Fitted(system + _join(summary_part, tuple(m for _, m in recent)), False, False, 0)
 
         # Too long: summarise the older messages and keep the newest ones whole.
         keep = _newest(recent, self._tokens - system_size - self._reserve)
@@ -176,28 +191,34 @@ class History:
             raise Invalid("The newest message is larger than the history budget.")
         older, window = recent[:len(recent) - keep], [m for _, m in recent[len(recent) - keep:]]
         try:
-            text, dropped = await self._summarise(summary, older)
+            text, used = await self._summarise(summary, older)
         except Exception:  # noqa: BLE001 - any failure of the summary call falls back to the newest messages
             fallback = _newest(recent, self._tokens - system_size)
-            kept = [m for _, m in recent[len(recent) - fallback:]] if fallback else []
-            return Fitted(system + tuple(kept), False, True, len(recent) - len(kept))
+            kept = tuple(m for _, m in recent[len(recent) - fallback:]) if fallback else ()
+            return Fitted(system + kept, False, True, total - len(kept))
 
         async with self._db.transaction():
             await self._scope(tenant, owner)
-            # Only the summary that was read is replaced. A parallel summary that moved on wins.
+            # Only the summary that was read is replaced, and only while its last covered message
+            # still belongs to this thread. A deleted and recreated thread has no such message.
             await self._db._run(
                 "UPDATE vector2_history.threads SET summary = $4, covers = $5 "
-                "WHERE tenant = $1 AND owner = $2 AND thread = $3 AND covers = $6",
+                "WHERE tenant = $1 AND owner = $2 AND thread = $3 AND covers = $6 "
+                "AND EXISTS (SELECT 1 FROM vector2_history.messages "
+                "WHERE tenant = $1 AND owner = $2 AND thread = $3 AND id = $5)",
                 [tenant, owner, name, text, older[-1][0], covers],
             )
-        summary_message = (Message("system", _SUMMARY_PREFIX + json.dumps({"summary": text}, ensure_ascii=False)),)
-        return Fitted(system + summary_message + tuple(window), True, False, dropped)
+        summary_part = (Message("user", _SUMMARY_PREFIX + json.dumps({"summary": text}, ensure_ascii=False)),)
+        dropped = total - len(window) - used
+        return Fitted(system + _join(summary_part, tuple(window)), True, False, dropped)
 
     async def _summarise(self, previous: str, older: list) -> tuple[str, int]:
-        """Summarise the older messages. Returns the summary and how many oldest messages did not fit."""
+        """Summarise as many of the older messages as the summary model takes, newest first.
+
+        Returns the summary and how many messages it covers. The rest are dropped and counted."""
         limit = self._model.max_input - 512 - _size(_SUMMARY_RULES)
         budget = limit - len(previous.encode("utf-8")) - _OVERHEAD
-        chosen, used, total = [], 0, len(older)
+        chosen, used = [], 0
         for _, message in reversed(older):
             entry = len(json.dumps({"role": message.role, "text": message.text}, ensure_ascii=False).encode("utf-8"))
             if used + entry > budget:
@@ -216,7 +237,7 @@ class History:
         if not text:
             raise Unavailable("The summary model returned an empty summary.")
         text = text.encode("utf-8")[:self._cap].decode("utf-8", errors="ignore")
-        return text, total - len(chosen)
+        return text, len(chosen)
 
     async def delete(self, thread: str) -> bool:
         """Delete one of the caller's threads and its messages. Returns False when it does not exist."""
@@ -243,6 +264,14 @@ class History:
             )
             self._db._changed("vector2_history.messages")
         return len(rows)
+
+
+def _join(summary: tuple[Message, ...], rest: tuple[Message, ...]) -> tuple[Message, ...]:
+    """The summary, as a user turn. When the next message is also a user turn, both become one turn,
+    so no provider sees two user turns in a row."""
+    if summary and rest and rest[0].role == "user":
+        return (Message("user", summary[0].text + "\n\n" + rest[0].text),) + rest[1:]
+    return summary + rest
 
 
 def _newest(recent: Sequence[tuple[int, Message]], budget: int) -> int:
