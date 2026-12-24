@@ -1,3 +1,4 @@
+from string.templatelib import Template  # noqa: F401 (t-strings in the tests below)
 """The SQLite adapter: the same `Db` and `Repo[T]` surface, tenant isolation
 enforced by the adapter, the SQL guard, and the feature report. Needs only the
 standard library."""
@@ -234,3 +235,15 @@ async def test_search_without_case_folds_ascii_only(tmp_path, settings):
             assert await db.count(where(PortOrder.number.icontains("RGER"))) == 1
             assert await db.count(where(PortOrder.number.icontains("ärger"))) == 0
             assert await db.count(where(PortOrder.number.istarts_with("ärg"))) == 0
+
+
+async def test_errors_say_what_to_write_instead(tmp_path, settings):
+    from vector2.core.unit import Caller as CallerClass
+
+    async with open_db(settings, tmp_path) as db:
+        await db.create_tables(PortOrder)
+        with as_tenant("acme"):
+            with pytest.raises(TypeError, match="write the tenant as a value"):
+                await db.sql(t"SELECT 1 WHERE {CallerClass.tenant} = 'x'")
+            with pytest.raises(DatabaseError, match="write db.update"):
+                await db.sql(t"UPDATE port_sqlite_orders SET amount = 5 WHERE id = 1")
