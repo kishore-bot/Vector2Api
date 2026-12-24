@@ -264,9 +264,7 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
         hint = found[param.name]
         if typing.get_origin(hint) is Inject:
             (wanted,) = typing.get_args(hint)
-            if not isinstance(wanted, type):
-                raise StartupError(f"{here} must name a class, not {type_name(wanted)}")
-            needs[param.name] = graph.find(wanted, here, "request")
+            needs[param.name] = graph.ask(wanted, here, cls.__module__)
             slots.append(needs[param.name])
             continue
         if provider := graph.provider_of(hint):

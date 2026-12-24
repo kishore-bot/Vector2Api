@@ -204,6 +204,8 @@ def _provider_section(graph: Graph) -> list[str]:
         lines.append(
             f"  gives {node.provides.__name__}, one "
             f"{'for the app' if node.scope == 'app' else 'per request'}"
+            + (f", named {node.label!r}" if node.label else "")
+            + (f", only in {', '.join(node.flavors)}" if node.flavors else "")
         )
         for name, needed in node.needs.items():
             lines.append(f"  {name}: {needed.provides.__name__}  from {_provider_name(needed)}")

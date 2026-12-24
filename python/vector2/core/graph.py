@@ -117,6 +117,8 @@ class Graph:
         self._described: dict[object, Node] = {}
         self._excluded: set[object] = set()
         self.providers = [_provider(source) for source in provide]
+        # A listed class or function may be marked too. It is still one provider.
+        self._excluded.update(node.source for node in self.providers if node.kind in ("class", "function"))
         self._nodes = [*self.providers, *self.units.values()]
         self._replace(list(replace))
         for node in self.providers:
@@ -274,6 +276,15 @@ class Graph:
             node.used_by.append(place)
         return node
 
+    def ask(self, hint: object, place: str, home: str) -> Node:
+        """What a handler parameter `Inject[hint]` gets: a class, a named one, or a list."""
+        want = _want(hint, place)
+        if want.many:
+            node = self._collect(want, place, "request", home)
+            assert node is not None  # only a want with a default may get nothing
+            return node
+        return self.find(want.wanted, place, "request", label=want.label, home=home)
+
     def _choose(self, wanted: type, label: str | None, home: str | None, need: str) -> list[Node]:
         """Providers that match. Listed ones win over the ones found in modules."""
         pool = [node for node in self._pool(wanted, home) if node.label == label and _accepts(node, wanted, need)]
@@ -343,6 +354,9 @@ class Graph:
         if names:
             return (f"{need}, but nothing provides an unnamed {type_name(wanted)}. Names here: {shown}. "
                     f"Ask with Annotated[{type_name(wanted)}, Named(...)].")
+        if unseen := _unseen(wanted, need):
+            return (f"{need}, but nothing it can see provides it. {unseen} does: import it in {home}, or put it in "
+                    f"{wanted.__module__}, next to {type_name(wanted)}.")
         return f"{need}, but nothing provides it. Mark a class or function with @provider, or pass provide=[...]."
 
     def _wire(self, node: Node) -> None:
@@ -400,34 +414,42 @@ class Graph:
             self._fill(node)
 
     def _replace(self, replacements: list[object]) -> None:
-        """Each `replace=` item takes the place of the one provider with its type and name.
+        """Each `replace=` item takes the place of the one provider it stands for: the one with its
+        type, or that its class extends, or that extends the type it gives. Names must be equal.
         Anything else is an error, so a typo is never silent. The replaced provider never opens."""
         units = [cls.__module__ for cls in self.units]
         for source in replacements:
             new = _provider(source)
             new.found = "replaced"
-            modules = [*units, getattr(source, "__module__", None) or "", getattr(new.provides, "__module__", None) or ""]
-            found = [node for node in self._nodes if node.found != "automatic" and not node.collects
-                     and node.provides is new.provides and node.label == new.label]
-            for node in self._scan(modules):
-                if node.source is source:
-                    continue
-                if node.provides is new.provides and node.label == new.label and node not in found:
-                    found.append(node)
-            if len(found) != 1:
+            lineage = new.provides.__mro__[:-1]  # without `object`
+            if new.kind in ("class", "function"):
+                # The replacement is listed once; its own module-level copy must not be found too.
+                self._excluded.add(source)
+            pool = [node for node in self._nodes if node.kind != "unit" and not node.collects]
+            pool += self._scan([*units, *(cls.__module__ for cls in (type(source), *lineage)),
+                                getattr(source, "__module__", None) or ""])
+            pool = [node for node in pool if node.label == new.label]
+            found = ([node for node in pool if node.provides is new.provides]
+                     or [node for node in pool if node.provides in lineage]
+                     or [node for node in pool if new.provides in node.provides.__mro__])
+            active = [node for node in found if node.flavors is None or self._config.flavor in node.flavors]
+            # Providers of other flavors only: none of them is used now, so there is nothing to take out.
+            if len(active) > 1 or not found:
                 named = f" named {new.label!r}" if new.label else ""
-                raise StartupError(f"replace={new.name} matches {len(found)} providers of "
-                                   f"{type_name(new.provides)}{named}. It must match exactly one.")
-            target = found[0]
-            if target in self._nodes:
-                self._nodes.remove(target)
-                self.providers.remove(target)
-            else:
-                self._excluded.add(target.source)
+                which = ": " + ", ".join(_title(node) for node in active) if active else ""
+                raise StartupError(f"replace={new.name} matches {len(active)} providers of "
+                                   f"{type_name(new.provides)}{named}{which}. It must match exactly one. Extend "
+                                   "the class it replaces, or say what it gives with @provider(gives=...).")
+            for target in active:
+                if target in self._nodes:
+                    self._nodes.remove(target)
+                    self.providers.remove(target)
+                else:
+                    self._excluded.add(target.source)
+            if found[0].provides in lineage:
+                new.provides = found[0].provides
             self._nodes.append(new)
             self.providers.append(new)
-            # The replacement is listed once; its own module-level copy must not be found too.
-            self._excluded.add(source)
 
     def _add(self, node: Node) -> None:
         """Registers a provider made on demand.
@@ -605,11 +627,11 @@ class Graph:
 
     def _fill(self, node: Node) -> None:
         """Sets the attributes whose values exist by now."""
-        if node.kind in ("unit", "class") and node in self.values and not (
-            node.kind == "class" and dataclasses.is_dataclass(node.source)
-        ):
+        if node.kind in ("unit", "class") and node in self.values:
+            # A dataclass, which may be frozen, already has its constructor parameters.
+            made_with = node.takes if dataclasses.is_dataclass(node.source) else ()
             for name, needed in node.needs.items():
-                if needed in self._shown:
+                if needed in self._shown and name not in made_with:
                     setattr(self.values[node], name, self._shown[needed])
 
     def _arguments(self, node: Node, made: dict[Node, object]) -> dict[str, object]:
@@ -720,6 +742,19 @@ def _marked(name: str) -> list[object]:
         if marked and not any(value is other for other in found):
             found.append(value)
     return found
+
+
+def _unseen(wanted: type, need: str) -> str | None:
+    """A marked provider of `wanted` in another loaded module. Only for the error message."""
+    for name in list(sys.modules):
+        for source in _marked(name):
+            try:
+                node = _provider(source)
+                if _accepts(node, wanted, need):
+                    return f"{node.name} at {_origin(source)}"
+            except StartupError:
+                continue  # a broken provider of another module is not this error
+    return None
 
 
 def _origin(source: object) -> str:

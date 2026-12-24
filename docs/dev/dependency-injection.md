@@ -54,8 +54,10 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-You do not list `database` in `App(...)`. The framework finds it because it is
-marked with `@provider` and it is in a module that is already loaded.
+You do not list `database` in `App(...)`. The framework looks for `@provider`
+marks in two places: the file that asks, with everything it imports by name, and
+the file where the type is written. So keep a provider next to its type. If it is in a
+third file, import it in the file that asks. The error message names that file.
 
 ## 🧱 Constructor parameters
 
@@ -191,6 +193,9 @@ class Stats:
 App(Stats)
 ```
 
+A handler asks for a named one with `Inject[Annotated[Pool, Named("reports")]]`,
+and for all of a kind with `Inject[list[HealthCheck]]`.
+
 Two unnamed providers of one type are an error. So is an unknown name: the
 error lists the names that exist.
 
@@ -229,8 +234,9 @@ A protocol matches only its exact type. Nothing is matched by its shape.
 ## 🧪 Replace a provider in a test
 
 `App(..., replace=[...])` puts a fake in place of one provider. The replaced
-provider never opens. A replacement must match exactly one provider, by type and
-name. If it matches none or two, the app does not start.
+provider never opens. The fake extends the class it replaces, or says with `gives=`
+what it stands for. It must match exactly one provider of the active flavor. If it
+matches none or two, the app does not start.
 
 ```python
 from collections.abc import AsyncIterator
@@ -584,5 +590,5 @@ is already made, and for the rare case where a class cannot be marked. Prefer
   type stops the app at start. Write `Inject[...]` for it.
 - Everything is resolved once, at start. A request does not search for anything.
 - Only what something asks for is made. An unused provider is never built.
-- A provider is found only in modules that are already loaded. The framework
-  does not scan folders or import modules for you.
+- A provider is found only in the file that asks and in the file of the type. The
+  framework does not scan folders or import modules for you.
