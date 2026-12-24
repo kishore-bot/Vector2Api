@@ -179,14 +179,14 @@ def _view(task: dict) -> dict:
 class A2AClient:
     """Fetch an agent card and send messages to an allowlisted HTTPS A2A server.
 
-    `version` is "auto" (the default), "1.0" or "0.3". On "auto" the version comes from the agent card
+    `version` is "0.3" (the default here), "1.0" or "auto". On "auto" the version comes from the agent card
     (`adopt`): 1.0 lists `protocolVersion` on each `supportedInterfaces` entry, 0.3 has a top-level
     `protocolVersion`. An explicit version overrides the card. Each message carries a plain text part
     (what a text-only agent reads) and one data part `{operation, arguments}` (what our own agents read).
     """
 
     def __init__(self, endpoint: str, allowed_hosts: Sequence[str], *, token: str | None = None,
-                 timeout: float = 10.0, transport=None, resolve=None, version: str = "auto",
+                 timeout: float = 10.0, transport=None, resolve=None, version: str = "0.3",
                  allow_private: bool = False):
         if version not in ("auto", "0.3", "1.0"):
             raise ValueError("A2A version must be auto, 1.0 or 0.3")
@@ -228,7 +228,7 @@ class A2AClient:
         return _json(body)
 
     async def send(self, operation: str, arguments: dict, *, context: str | None = None) -> dict:
-        """Send one message. Returns {"state", "text", "data"} from the task or the direct message."""
+        """Send one message. Returns the JSON-RPC result: a task, or a direct message (see `answer_of`)."""
         if type(operation) is not str or type(arguments) is not dict or self._version is None:
             raise RemoteError("Send an operation name and an arguments object; read the agent card first.")
         data = {"operation": operation, "arguments": arguments}
@@ -249,7 +249,7 @@ class A2AClient:
                                                    headers=self._headers()))
         if type(reply) is not dict or "error" in reply:
             raise RemoteError("The A2A server refused the message.")
-        return answer_of(reply.get("result"))
+        return reply.get("result")
 
 
 def answer_of(result: object) -> dict:

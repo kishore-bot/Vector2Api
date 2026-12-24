@@ -48,7 +48,7 @@ from vector2.core.errors import (
     StartupError,
     Unavailable,
 )
-from vector2.protocols.a2a import A2AClient
+from vector2.protocols.a2a import A2AClient, answer_of
 from vector2.protocols.remote import (
     MAX_TEXT,
     RemoteClient,
@@ -780,7 +780,7 @@ class Connections:
                     raise RemoteError("no answer")
                 return Result(data, text)
             if link.spec.kind == "a2a":
-                answer = await link.remote.send(tool, args)
+                answer = answer_of(await link.remote.send(tool, args))
                 if answer["data"] is None and answer["text"] is None:
                     raise RemoteError("no answer")
                 return Result(answer["data"], answer["text"])
