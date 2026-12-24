@@ -64,6 +64,7 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 - Ctrl+C and Ctrl+Break let running requests finish. The Windows wheel is not signed yet.
 
 ### Fixed
+- `client_key()` gave None in a command that runs in a transaction. It now gives the `Idempotency-Key` there too.
 - A stop cut off running HTTP/1.1 and HTTP/2 requests when no HTTP/3 request was open. The server, `vector2-server` too, now waits for them as for HTTP/3: at most `[limits] drain` seconds. Requests cut off after that are counted, a silent connection does not hold the stop, and a second signal still stops at once.
 - Agent memory (`vector2.ai.memory`) failed on a real PostgreSQL.
 - Soft delete (`Deleted`) removed the row for real on SQLite, MySQL and MongoDB. It now marks the row, as on PostgreSQL.

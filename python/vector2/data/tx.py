@@ -20,6 +20,7 @@ from weakref import ref
 from vector2 import _native
 from vector2.data import batch
 from vector2.core.errors import Conflict, DatabaseError
+from vector2.core.idempotency import route
 from vector2.runtime import pulse
 
 if TYPE_CHECKING:
@@ -469,6 +470,7 @@ async def _keyed(db: "Db", call: Callable[..., Any], again: Any, where: str, key
     stored = await db._claim(tenant, where, key, digest, legacy)
     if stored is not None:
         return stored
-    answer = _native.encode(await call(*again()))
+    with route((key, digest, legacy)):  # so that `client_key()` works here too
+        answer = _native.encode(await call(*again()))
     await db._remember(tenant, where, key, str(answer))
     return answer

@@ -33,6 +33,7 @@ from vector2 import (
     version,
 )
 from vector2.config.settings import Config
+from vector2.core.idempotency import client_key
 from vector2.data.db import open_db
 from vector2.data.page import plan_page
 
@@ -101,6 +102,7 @@ class Shop:
     @command(idempotent=True)
     async def pay(self, buy: Buy, caller: Caller) -> Sale:
         STATE["paid"] += 1
+        STATE["client_key"] = client_key()
         if gate := STATE.get("gate"):
             await gate.wait()
         return await self.db.add(Sale(tenant=caller.tenant, product=buy.product, quantity=buy.quantity))
@@ -390,6 +392,7 @@ async def test_commands_run_in_one_transaction(database, tls, caplog) -> None:
 
         # The same key and request: one run, the same bytes.
         once = await post(tls, port, "/shop/pay", {"product": 1, "quantity": 5}, key="order-1")
+        assert STATE["client_key"] == "order-1"
         again = await post(tls, port, "/shop/pay", {"product": 1, "quantity": 5}, key="order-1")
         assert (once.status, again.status) == (200, 200)
         assert again.body == once.body
@@ -414,6 +417,7 @@ async def test_commands_run_in_one_transaction(database, tls, caplog) -> None:
             assert wrong.status == 400
             assert wrong.json["error"]["fields"][0]["in"] == "header"
         plain = [await post(tls, port, "/shop/pay", {"product": 1, "quantity": 5}) for _ in range(2)]
+        assert STATE["client_key"] is None
         assert [reply.status for reply in plain] == [200, 200]
         assert STATE["paid"] == 4
         # While the first one runs, the second one with the key is refused.
