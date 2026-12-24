@@ -122,8 +122,8 @@ class Memory:
 
     async def _set_scope(self, tenant: str, user: str) -> None:
         await self._db._run(
-            "SELECT pg_catalog.set_config('vector2_memory.tenant', $1, true), "
-            "pg_catalog.set_config('vector2_memory.owner', $2, true)",
+            "SELECT pg_catalog.set_config('vector2_memory.tenant', $1, true) AS tenant_scope, "
+            "pg_catalog.set_config('vector2_memory.owner', $2, true) AS owner_scope",
             [tenant, user],
         )
 
