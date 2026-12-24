@@ -190,7 +190,7 @@ def test_the_sql_of_a_table() -> None:
   "at" timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT "lines_pkey" PRIMARY KEY ("id"),
   CONSTRAINT "lines_place_check" CHECK ("place" >= 0),
-  CONSTRAINT "lines_text_check" CHECK (octet_length("text") <= 9),
+  CONSTRAINT "lines_text_check" CHECK (char_length("text") <= 9),
   CONSTRAINT "lines_color_check" CHECK ("color" IN ('red', 'it''s blue')),
   CONSTRAINT "lines_order_id_place_key" UNIQUE ("order_id", "place")
 )"""
@@ -392,7 +392,7 @@ async def test_the_database_keeps_the_rules(database) -> None:
             (Invalid, "quantity: the value is not", Order(customer_id=1, product="x", quantity=0)),
             (Invalid, "quantity: the value is not", Order(customer_id=1, product="x", quantity=1001)),
             (Invalid, "product: the value is not", Order(customer_id=1, product="")),
-            (Invalid, "product: the value is not", Order(customer_id=1, product="ந" * 7)),
+            (Invalid, "product: the value is not", Order(customer_id=1, product="ந" * 21)),
             (Invalid, "state: the value is not", Order(customer_id=1, product="x", state="odd")),  # type: ignore[arg-type]
             (Invalid, "product: is required", Order(customer_id=1, product=None)),  # type: ignore[arg-type]
         ]:
@@ -447,7 +447,7 @@ async def test_json_must_fit_its_type(database) -> None:
     async with connect(database) as db:
         await db.create_tables(Page)
         for tags, size, message in [
-            (["long"], Size(1), "tags\\[0\\]: must have at most 3 bytes"),
+            (["long"], Size(1), "tags\\[0\\]: must have at most 3 characters"),
             (["a", "b", "c"], Size(1), "tags: must have at most 2"),
             ([], Size("x"), "size.width: must be a whole number"),  # type: ignore[arg-type]
         ]:

@@ -5,7 +5,14 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 ## 0.3.0 (alpha)
 
 ### Change your code
-- A route must say which class it returns. `dict`, `Any` and a missing return type now stop the app at startup. Return a dataclass, a `Model` or a `Reply`.
+- Breaking: `MaxLen` and `MinLen` count characters, not UTF-8 bytes. A text of 3 accented letters now fits `MaxLen(3)`. A text of 1 accented letter now fails `MinLen(2)`. Error messages say "characters".
+- Breaking: a `str` with no `MaxLen` holds at most 4,096 characters, not 1,024 bytes. Every text is also at most 1 MiB of UTF-8. A `MaxLen` above 262,144 characters stops the app at startup.
+- Breaking: a query string may be at most 1,024 bytes (as before), and the error now says so. In a query, `+` means a space, as in HTML forms. Send a real plus sign as `%2B`. `vector call` already does.
+- Breaking: the OpenAPI extensions `x-vector-min-bytes` and `x-vector-max-bytes` are gone. Text uses `minLength` and `maxLength` (characters), and `x-vector-max-bytes` now gives the byte ceiling.
+- Breaking: the ORM checks text lengths with `char_length`, not `octet_length`. A table made before this version keeps its old check until it is migrated.
+- New: a body field may be a union of plain types, such as `int | str | None`. Each JSON value is read by the one member of its kind. A union that JSON cannot tell apart stops the app at startup, with a sentence that says what to write: `int | float` (write `float`), `date | str` (write `str`), `list[int] | list[str]`. A union is not allowed in a path or query value.
+- An `Idempotency-Key` digest now uses the parsed JSON: spaces and member order do not change it. `1` and `1.0` differ. Keys stored before this version still match their request.
+- A route must say which class it returns. `dict`, `Any` and a missing return type now stop the app at startup. Return a dataclass, a `Model` or a `Reply`. `dict`, `Any` and a missing return type now stop the app at startup. Return a dataclass, a `Model` or a `Reply`.
 - The AI ledger has a new schema. Apply `vector ai upgrade` before the new version starts. Workers of 0.2.0 keep working after it.
 
 ### Automatic dependency injection

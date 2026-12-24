@@ -27,8 +27,8 @@ pub(crate) struct Job {
     pub data: Option<Data>,
     /// The request parts, for a handler that asked for them.
     pub request: Option<Box<RawRequest>>,
-    /// The idempotency key and the digest of the request.
-    pub key: Option<(Box<str>, Box<str>)>,
+    /// The idempotency key, the current digest of the request and the legacy digest.
+    pub key: Option<(Box<str>, Box<str>, Box<str>)>,
     /// Server-sent events, when the handler streams.
     pub events: bool,
     pub essential: bool,
@@ -132,7 +132,7 @@ impl Inbox {
         &self,
         handler: usize,
         call: Call,
-        key: Option<(Box<str>, Box<str>)>,
+        key: Option<(Box<str>, Box<str>, Box<str>)>,
     ) -> Option<(u64, oneshot::Receiver<Answer>)> {
         let (reply, answer) = oneshot::channel();
         let mut state = self.lock();
@@ -233,31 +233,16 @@ impl Drop for Ticket {
     }
 }
 
-/// SHA-256 of the request, in hex. A key that comes again must come with the
-/// same request.
-fn digest(request: &str, body: &[u8]) -> Box<str> {
-    let mut context = ring::digest::Context::new(&ring::digest::SHA256);
-    context.update(request.as_bytes());
-    context.update(b"\n");
-    context.update(body);
-    let sum = context.finish();
-    sum.as_ref()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>()
-        .into()
-}
-
 /// The operation behind a Python route.
 pub(crate) fn operation(
     inbox: Arc<Inbox>,
     handler: usize,
 ) -> impl Fn(Call, Bytes) -> Reply + Send + Sync + 'static {
     move |mut call, body| {
-        let key = call
-            .key
-            .take()
-            .map(|keyed| (keyed.key, digest(&keyed.request, &body)));
+        let key = call.key.take().map(|keyed| {
+            let digests = v2_core::digest::request_digests(&keyed.request, &body);
+            (keyed.key, digests.current, digests.legacy)
+        });
         let Some((id, answer)) = inbox.call(handler, call, key) else {
             return Reply::Now(Error::Busy.into());
         };

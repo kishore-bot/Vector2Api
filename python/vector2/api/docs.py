@@ -198,15 +198,17 @@ def _describe(shape: Shape, types: Types, answer: bool = False) -> str:
                 for field in shape.fields:
                     _describe(field.shape, types, answer)
             text = f"[{name}](#{name.lower()})"
+        case "union":
+            text = " or ".join(_describe(member, types, answer) for member in shape.members)
         case "list":
             text = f"list of {_describe(shape.item, types, answer)}"
             text += "" if answer else f", {shape.min} to {shape.max} items"
         case "choice":
             text = "one of " + ", ".join(_code(value) for value in shape.build)
         case "str":
-            text = "text" if answer else f"text, {shape.min} to {shape.max} bytes"
+            text = "text" if answer else f"text, {shape.min} to {shape.max} characters"
         case "secret":
-            text = f"secret text, {shape.min} to {shape.max} bytes"
+            text = f"secret text, {shape.min} to {shape.max} characters"
         case "int" | "float":
             limits = INT64 if shape.kind == "int" else FLOAT
             text = shape.kind

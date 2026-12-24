@@ -16,6 +16,9 @@ pub const MAX_PROBLEMS: usize = 20;
 
 /// Longest part of an unknown field name that is repeated in a message.
 const MAX_NAME: usize = 64;
+/// The most UTF-8 bytes of any text, whatever its character limit. Python
+/// refuses a character limit above 262,144, which is 4 bytes each: this ceiling.
+pub const MAX_TEXT_BYTES: usize = 1 << 20;
 
 #[derive(Debug, Clone)]
 pub enum Type {
@@ -28,7 +31,8 @@ pub enum Type {
         min: f64,
         max: f64,
     },
-    /// UTF-8 text. Lengths are in bytes.
+    /// UTF-8 text. Lengths count characters. Every text is also at most
+    /// `MAX_TEXT_BYTES` bytes.
     Text {
         min_len: usize,
         max_len: usize,
@@ -48,6 +52,10 @@ pub enum Type {
         max_len: usize,
     },
     Object(Vec<Field>),
+    /// Two or more types, one for each kind of JSON value (see `json_kind`).
+    /// Python refuses a union with two members of one kind, so the JSON value
+    /// always names the one member that reads it.
+    Union(Vec<Type>),
     /// The type or `null`.
     Nullable(Box<Type>),
 }
@@ -108,6 +116,24 @@ impl Type {
         max: i64::MAX,
     };
 
+    /// The kind of JSON value this type reads: "bool", "number", "text",
+    /// "list", "object" or "null".
+    pub fn json_kind(&self) -> &'static str {
+        match self.unwrapped() {
+            Self::Bool => "bool",
+            Self::Int { .. } | Self::Float { .. } => "number",
+            Self::Choice(values) if matches!(values.first(), Some(Value::Int(_))) => "number",
+            Self::Choice(_) | Self::Text { .. } | Self::Date | Self::DateTime | Self::Uuid => {
+                "text"
+            }
+            Self::Decimal => "text",
+            Self::List { .. } => "list",
+            Self::Object(_) => "object",
+            Self::Union(_) => "union",
+            Self::Nullable(_) => "null",
+        }
+    }
+
     pub(crate) fn unwrapped(&self) -> &Self {
         match self {
             Self::Nullable(inner) => inner.unwrapped(),
@@ -128,6 +154,7 @@ impl Type {
             Self::Decimal => "must be a decimal number in quotes, like \"12.50\"",
             Self::List { .. } => "must be a list",
             Self::Object(_) => "must be an object",
+            Self::Union(members) => return union_expected(members),
             Self::Nullable(_) => unreachable!("unwrapped"),
         }
         .into()
@@ -180,7 +207,11 @@ impl Type {
     fn check_text(&self, text: &str) -> Checked {
         let fits = match self.unwrapped() {
             Self::Text { min_len, max_len } => {
-                length(text.len(), *min_len, *max_len, "bytes")?;
+                // Length counts characters. The byte limit is a separate ceiling.
+                length(text.chars().count(), *min_len, *max_len, "characters")?;
+                if text.len() > MAX_TEXT_BYTES {
+                    return Err(format!("must have at most {MAX_TEXT_BYTES} bytes in UTF-8"));
+                }
                 true
             }
             Self::Choice(values) => {
@@ -197,6 +228,26 @@ impl Type {
         } else {
             Err(self.expected())
         }
+    }
+}
+
+/// `must be a whole number or text`, from the members of a union.
+fn union_expected(members: &[Type]) -> String {
+    let parts: Vec<String> = members
+        .iter()
+        .map(|member| member.expected().trim_start_matches("must be ").to_string())
+        .collect();
+    format!("must be {}", parts.join(" or "))
+}
+
+pub fn data_kind(data: &Data) -> &'static str {
+    match data {
+        Data::Value(Value::Null) => "null",
+        Data::Value(Value::Bool(_)) => "bool",
+        Data::Value(Value::Int(_) | Value::Float(_)) => "number",
+        Data::Value(Value::Text(_)) => "text",
+        Data::List(_) => "list",
+        Data::Object(_) => "object",
     }
 }
 
@@ -433,6 +484,20 @@ struct Seed<'r, 't> {
 
 const NOTHING: Data = Data::Value(Value::Null);
 
+impl<'r, 't> Seed<'r, 't> {
+    /// The member of a union that reads this kind of JSON value. None for any other type.
+    fn member(&self, kind: &str) -> Option<Seed<'r, 't>> {
+        let Type::Union(members) = self.ty.unwrapped() else {
+            return None;
+        };
+        let ty = members.iter().find(|member| member.json_kind() == kind)?;
+        Some(Seed {
+            ty,
+            report: self.report,
+        })
+    }
+}
+
 impl Seed<'_, '_> {
     fn take(&self, checked: Checked) -> Data {
         match checked {
@@ -469,18 +534,27 @@ impl<'de> Visitor<'de> for Seed<'_, '_> {
         })
     }
 
-    fn visit_bool<E>(self, flag: bool) -> Result<Data, E> {
+    fn visit_bool<E: serde::de::Error>(self, flag: bool) -> Result<Data, E> {
+        if let Some(member) = self.member("bool") {
+            return member.visit_bool(flag);
+        }
         Ok(match self.ty.unwrapped() {
             Type::Bool => Data::Value(Value::Bool(flag)),
             _ => self.refuse(self.ty.expected()),
         })
     }
 
-    fn visit_i64<E>(self, number: i64) -> Result<Data, E> {
+    fn visit_i64<E: serde::de::Error>(self, number: i64) -> Result<Data, E> {
+        if let Some(member) = self.member("number") {
+            return member.visit_i64(number);
+        }
         Ok(self.take(self.ty.check_int(number)))
     }
 
-    fn visit_u64<E>(self, number: u64) -> Result<Data, E> {
+    fn visit_u64<E: serde::de::Error>(self, number: u64) -> Result<Data, E> {
+        if let Some(member) = self.member("number") {
+            return member.visit_u64(number);
+        }
         Ok(match (i64::try_from(number), self.ty.unwrapped()) {
             (Ok(number), _) => self.take(self.ty.check_int(number)),
             (Err(_), Type::Int { max, .. }) => self.refuse(format!("must be at most {max}")),
@@ -488,15 +562,24 @@ impl<'de> Visitor<'de> for Seed<'_, '_> {
         })
     }
 
-    fn visit_f64<E>(self, number: f64) -> Result<Data, E> {
+    fn visit_f64<E: serde::de::Error>(self, number: f64) -> Result<Data, E> {
+        if let Some(member) = self.member("number") {
+            return member.visit_f64(number);
+        }
         Ok(self.take(self.ty.check_float(number)))
     }
 
-    fn visit_str<E>(self, text: &str) -> Result<Data, E> {
+    fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<Data, E> {
+        if let Some(member) = self.member("text") {
+            return member.visit_str(text);
+        }
         Ok(self.take(self.ty.check_text(text)))
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut json: A) -> Result<Data, A::Error> {
+        if let Some(member) = self.member("list") {
+            return member.visit_seq(json);
+        }
         let Type::List {
             item,
             min_len,
@@ -531,6 +614,9 @@ impl<'de> Visitor<'de> for Seed<'_, '_> {
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut json: A) -> Result<Data, A::Error> {
+        if let Some(member) = self.member("object") {
+            return member.visit_map(json);
+        }
         let Type::Object(fields) = self.ty.unwrapped() else {
             while json.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
             return Ok(self.refuse(self.ty.expected()));

@@ -218,7 +218,7 @@ def test_bad_bodies_name_every_field(shop, tls):
     )
     assert fields(bad) == {
         "body customer": "must not be null",
-        "body lines[0].product": "must have at least 1 bytes",
+        "body lines[0].product": "must have at least 1 characters",
         "body lines[0].price": 'must be a decimal number in quotes, like "12.50"',
         "body lines[0].quantity": "must be at least 1",
         "body lines[1].colour": "is not a known field",
@@ -284,6 +284,59 @@ def test_methods_paths_and_queries(shop, tls):
         "query size": "is not a known parameter",
         "query since": "is required",
     }
+
+
+def test_a_plus_in_a_query_is_a_space(shop, tls):
+    replies = talk(
+        shop,
+        tls,
+        ("GET", "/shop/search?since=2026-12-20T10:00:00+01:00"),
+        ("GET", "/shop/search?since=2026-12-20T10:00:00%2B01:00&color=+blue"),
+    )
+    assert "query since" in fields(replies[0])
+    assert "query color" in fields(replies[1])
+    assert seen(shop) == []
+
+
+@dataclass
+class Words:
+    short: Annotated[str, MaxLen(3)]
+    two: Annotated[str, MinLen(2)]
+    free: str
+
+
+@unit
+class Text:
+    @command(path="/", public=True)
+    def put(self, words: Words) -> None:
+        return None
+
+
+def test_text_limits_count_characters_and_the_default_is_stated(tls):
+    replies = talk(
+        App(Text),
+        tls,
+        ("POST", "/text", {"short": "\u00e9\u00e8\u00e0", "two": "\u00e9\u00e0", "free": "x"}),
+        ("POST", "/text", {"short": "\u00e9\u00e8\u00e0x", "two": "\u00e9", "free": "x"}),
+        ("POST", "/text", {"short": "a", "two": "\u00e9\u00e0", "free": "x" * 4097}),
+    )
+    assert replies[0][0] == 200, replies[0]
+    assert fields(replies[1]) == {
+        "body short": "must have at most 3 characters",
+        "body two": "must have at least 2 characters",
+    }
+    assert fields(replies[2]) == {"body free": "must have at most 4096 characters"}
+
+
+def test_a_text_limit_above_the_ceiling_is_refused_at_startup():
+    @unit
+    class Long:
+        @command(public=True)
+        def put(self, text: Annotated[str, MaxLen(262145)]) -> None:
+            return None
+
+    with pytest.raises(StartupError, match="262144 characters"):
+        App(Long)
 
 
 def test_results_that_json_cannot_hold(tls, caplog):
@@ -352,7 +405,7 @@ def test_mistakes_in_types_are_found_at_startup():
     broken(r"Inner.bad: set\[int\] is not supported yet", Outer)
     broken("all str or all int", Mixed)
     broken("all str or all int", Empty)
-    broken(r"int \| str is not supported", int | str)
+    broken(r"is a union", int | str)
     broken("must be a|is not supported", list)
     broken("Range does not apply to str", Annotated[str, Range(1, 2)])
     broken("MaxLen does not apply to int", Annotated[int, MaxLen(2)])

@@ -15,7 +15,7 @@ from vector2.core.errors import StartupError
 from vector2.core import versions
 from vector2.core.plan import Operation
 from vector2.core.reply import answer_hint
-from vector2.core.types import Shape, hints, shape_of
+from vector2.core.types import MAX_TEXT_BYTES, Shape, hints, shape_of
 from vector2.data.db import KeyReused
 from vector2.runtime.flow import Flow
 
@@ -205,6 +205,8 @@ def _shape(shape: Shape, *, request: bool) -> dict:
             schema = {"type": "array", "items": _shape(shape.item, request=request)}
             if request:
                 schema.update(_bounds(shape, "minItems", "maxItems"))
+        case "union":
+            schema = {"anyOf": [_shape(member, request=request) for member in shape.members]}
         case "choice":
             choices = sorted(shape.build)
             schema = {"enum": choices, "type": "integer" if type(choices[0]) is int else "string"}
@@ -217,7 +219,9 @@ def _shape(shape: Shape, *, request: bool) -> dict:
         case "str" | "secret":
             schema = {"type": "string"}
             if request:
-                schema.update(_bounds(shape, "x-vector-min-bytes", "x-vector-max-bytes"))
+                schema.update(_bounds(shape, "minLength", "maxLength"))
+                # Four bytes a character at most, and never above the ceiling.
+                schema["x-vector-max-bytes"] = min(shape.max * 4, MAX_TEXT_BYTES)
             if shape.kind == "secret":
                 schema.update({"writeOnly": True, "format": "password"})
         case "date" | "datetime" | "uuid":

@@ -601,9 +601,10 @@ class Db:
 
     # Idempotency keys
 
-    async def _claim(self, tenant: str, route: str, key: str, digest: str) -> Any:
+    async def _claim(self, tenant: str, route: str, key: str, digest: str, legacy: str) -> Any:
         """The stored answer of a request with this key, or None when this
-        request is the first. Then the transaction holds the key."""
+        request is the first. Then the transaction holds the key. A key stored
+        before the canonical digest has the `legacy` digest, and still matches it."""
         whole = "\x1f".join((tenant, route, key))
         rows, _ = await self._run("SELECT pg_try_advisory_xact_lock(hashtextextended($1, 2020))", [whole])
         if not rows[0]["pg_try_advisory_xact_lock"]:
@@ -625,7 +626,7 @@ class Db:
             [tenant, route, key],
         )
         row = rows[0]
-        if row["digest"] != digest:
+        if row["digest"] not in (digest, legacy):
             raise KeyReused("this Idempotency-Key was used for another request")
         if row["answer"] is None:
             raise Conflict("a request with this Idempotency-Key is still running")

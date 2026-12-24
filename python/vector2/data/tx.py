@@ -458,14 +458,15 @@ def transactional(
     return command
 
 
-async def _keyed(db: "Db", call: Callable[..., Any], again: Any, where: str, key: str, digest: str) -> Any:
+async def _keyed(db: "Db", call: Callable[..., Any], again: Any, where: str, key: str, digest: str,
+                 legacy: str) -> Any:
     caller = again.caller
     tenant = "" if caller is None else caller.tenant
     if caller is not None and caller.user_id:
         # Route names are dotted Python identifiers. A colon keeps this
         # subject's saved replies separate from legacy tenant-only replies.
         where = f"{where}:{caller.user_id}"
-    stored = await db._claim(tenant, where, key, digest)
+    stored = await db._claim(tenant, where, key, digest, legacy)
     if stored is not None:
         return stored
     answer = _native.encode(await call(*again()))

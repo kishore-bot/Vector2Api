@@ -114,7 +114,7 @@ def test_canonical_paths_auth_parameters_and_body():
     assert props["codes"]["maxItems"] == 3
     assert props["codes"]["items"] == {"type": "integer", "minimum": 1, "maximum": 9}
     assert props["password"]["writeOnly"] is True
-    assert props["note"]["x-vector-max-bytes"] == 40
+    assert props["note"]["x-vector-max-bytes"] == 160
 
 
 def test_unary_native_and_stream_responses():

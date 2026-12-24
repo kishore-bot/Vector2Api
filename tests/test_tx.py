@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import contextvars
+import hashlib
 import json
 import logging
 from dataclasses import dataclass, field
@@ -393,6 +394,15 @@ async def test_commands_run_in_one_transaction(database, tls, caplog) -> None:
         assert (once.status, again.status) == (200, 200)
         assert again.body == once.body
         assert STATE["paid"] == 1
+        # Other spaces and another field order are the same request.
+        spaced = await post(tls, port, "/shop/pay", {"quantity": 5, "product": 1}, key="order-1")
+        assert (spaced.status, spaced.body) == (200, once.body)
+        # A key stored before the canonical digest still matches its request.
+        legacy = hashlib.sha256(b"POST /shop/pay?\n" + json.dumps({"product": 1, "quantity": 5}).encode()).hexdigest()
+        async with open_db(Config({"database": database}).database) as keys_db:
+            await keys_db._run("UPDATE vector2_idempotency SET digest = $1 WHERE key = 'order-1' AND tenant = 'blue'", [legacy])
+        old = await post(tls, port, "/shop/pay", {"product": 1, "quantity": 5}, key="order-1")
+        assert (old.status, old.body) == (200, once.body)
         other = await post(tls, port, "/shop/pay", {"product": 1, "quantity": 6}, key="order-1")
         assert (other.status, other.error) == (422, "E_IDEMPOTENCY_KEY")
         # The key belongs to the tenant: another one runs on its own.
@@ -467,9 +477,9 @@ async def test_a_key_is_never_run_twice_under_a_snapshot(database) -> None:
                         [key],
                         alone=True,
                     )
-                    await db._claim("blue", "Shop.pay", key, "d")
+                    await db._claim("blue", "Shop.pay", key, "d", "legacy")
             async with db.transaction(level):
-                assert str(await db._claim("blue", "Shop.pay", key, "d")) == '"done"'
+                assert str(await db._claim("blue", "Shop.pay", key, "d", "legacy")) == '"done"'
 
 
 def test_an_idempotent_command_is_not_public() -> None:

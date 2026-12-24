@@ -55,6 +55,8 @@ Use `async def` when the method waits. A plain `def` must return quickly, becaus
 
 ### 🔎 Reads with a body: QUERY
 
+A query string is read the way HTML forms are: `+` is a space in a name or value, and a real plus sign is `%2B`. A path is not a form, so `+` stays a plus there. A query string may be at most 1,024 bytes before decoding, and each text value in it is at most its own `MaxLen` in characters.
+
 A search can be too large or too private for the URL. Give the `@query` one dataclass (or list) parameter. Then it is served with the QUERY method (RFC 10008) instead of GET. QUERY is safe and idempotent like GET, but the query is in the body.
 
 ```python
