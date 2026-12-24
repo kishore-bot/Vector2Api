@@ -3,7 +3,7 @@
 import dataclasses
 import types
 import typing
-from collections.abc import AsyncIterable, Collection, Iterable, Mapping
+from collections.abc import AsyncIterable, Collection, Mapping
 from typing import Annotated, Any
 
 from vector2.core.errors import StartupError
