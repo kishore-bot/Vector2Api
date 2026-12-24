@@ -15,6 +15,7 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 ### Flow
 - New: `StateFlow` (a value and its changes) and `SharedFlow` (one source, many listeners, bounded, with `overflow` and `max_listeners`). `flow.share(scope, ...)` and `flow.state(scope, ...)` feed them inside a scope. In one process only. See [Coroutines and Flow](docs/dev/coroutines-and-flow.md).
 - New operators on `Flow`: `combine`, `zip`, `merge`, `debounce`, `distinct`, `flat_map_latest`, `on_each`, `catch` and `retry`.
+- A `@stream` route can return a `SharedFlow` or `StateFlow`. Rust encodes each item once and sends the same bytes to every listener (NDJSON and SSE), with a bounded queue per listener. A client that leaves is removed at once. Not built yet: closing these flows at app shutdown.
 
 ### AI
 - New: `@rag` and `@cag` routes that return an `Answer` with its sources.

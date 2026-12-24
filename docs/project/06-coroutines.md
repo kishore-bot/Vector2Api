@@ -96,7 +96,7 @@ A watchdog asks the loop for an answer four times a second. When none comes with
 
 ## Hot flows (P80)
 
-`StateFlow` and `SharedFlow` live in one process, each listener has its own bounded queue, and a source is owned by a scope (`flow.share(s)`, `flow.state(s, initial)`). The source is cancelled when the scope body ends. Operators on `Flow` follow the same rules as the cold ones. Full table and examples: [Coroutines and Flow](../dev/coroutines-and-flow.md).
+`StateFlow` and `SharedFlow` live in one process, each listener has its own bounded queue, and a source is owned by a scope (`flow.share(s)`, `flow.state(s, initial)`). The source is cancelled when the scope body ends. Operators on `Flow` follow the same rules as the cold ones. A `@stream` route may return a `SharedFlow` or `StateFlow`. Rust then fans the items out, encoding each item once. Full table and examples: [Coroutines and Flow](../dev/coroutines-and-flow.md).
 
 ## Tests
 
