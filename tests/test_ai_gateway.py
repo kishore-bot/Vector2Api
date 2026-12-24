@@ -397,3 +397,17 @@ async def test_plain_http_loopback_server_answers_and_remote_is_refused_before_a
     async with await asyncio.start_server(wire, "127.0.0.1", 0) as server:
         provider = OpenAI(None, base=f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1")
         assert await provider.chat("local", (Message("user", "fixture"),), 4, "p") == Reply("plain local", None)
+
+
+async def test_rate_limit_answers_open_the_breaker_but_a_refused_request_does_not(database):
+    limited, refused = Fake(*[Rejected(retryable=True)] * 5), Fake(*[Rejected()] * 6)
+    async with open_db(Config({"database": database}).database) as db:
+        await migrate(db)
+        ai = AI(Ledger(db), tenant=Quota(), user=Quota(), retries=0)
+        message = (Message("user", "fixture prompt"),)
+        for provider, calls in ((limited, 5), (refused, 6)):
+            for index in range(6):
+                with pytest.raises(Unavailable):
+                    await identity(ALICE, lambda index=index, provider=provider: ai.chat(
+                        model(provider), message, key=f"{calls}-{index}"))
+            assert len(provider.keys) == calls

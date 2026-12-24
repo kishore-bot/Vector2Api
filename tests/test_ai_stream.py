@@ -318,3 +318,18 @@ async def test_oversized_sse_stream_is_refused(tls):
         provider = OpenAI(None, base=f"https://localhost:{server.sockets[0].getsockname()[1]}/v1", ca=tls.cert)
         with pytest.raises(Unavailable):
             await drain(provider.stream("demo", msgs(), 8, "huge"))
+
+
+async def test_text_events_never_show_an_internal_error():
+    async def broken():
+        yield "Hi"
+        raise RuntimeError("internal host db-7")
+
+    async def known():
+        raise Unavailable("Try again later.")
+        yield ""
+
+    hidden = await collect(agui.text_events(broken()))
+    shown = await collect(agui.text_events(known()))
+    assert hidden[-1]["type"] == "RUN_ERROR" and hidden[-1]["message"] == "The model stream failed."
+    assert shown[-1]["message"] == "Try again later."

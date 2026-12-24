@@ -261,6 +261,10 @@ class _Breaker:
         if self._failures >= _BREAKER_FAILURES:
             self._opened = self._clock()
 
+    def refused(self, error: Rejected) -> None:
+        """Overload and rate-limit answers count as failures. A bad request or key does not."""
+        self.failure() if error.retryable else self.release()
+
     def release(self) -> None:
         """A trial ended without a verdict, such as a refused quota or a cancelled call."""
         self._trial = False
@@ -350,9 +354,9 @@ class AI:
             source = candidate.provider.stream(candidate.name, messages, candidate.max_output, reservation_key)
             try:
                 part = await _next(source, deadline)
-            except Rejected:
+            except Rejected as error:
                 await _close(source)
-                breaker.release()
+                breaker.refused(error)
                 await shield(self._ledger.settle(reservation, status="failed"))
                 continue
             except BaseException as error:  # noqa: BLE001 - every stop, including cancel, is settled
@@ -450,8 +454,8 @@ class AI:
                 continue
             try:
                 result = await self._attempt(kind, candidate, inputs, reservation_key)
-            except Rejected:
-                breaker.release()
+            except Rejected as error:
+                breaker.refused(error)
                 await shield(self._ledger.settle(reservation, status="failed"))
                 continue
             except asyncio.CancelledError:

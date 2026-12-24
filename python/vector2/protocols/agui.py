@@ -15,6 +15,7 @@ import json
 import uuid
 from collections.abc import Mapping
 
+from vector2.core.errors import VectorError
 from vector2.core.unit import Caller
 from vector2.protocols.policy import Policy, PolicyDenied
 
@@ -116,8 +117,9 @@ async def text_events(chunks, *, thread_id: str | None = None, run_id: str | Non
     except (TypeError, ValueError):
         yield event(RUN_ERROR, message="The model stream could not be shown.", code="E_STREAM", runId=run_key)
         return
-    except Exception as error:  # noqa: BLE001 - the gateway's safe text is shown as is.
-        yield event(RUN_ERROR, message=str(error)[:512] or "The model stream failed.", code="E_STREAM", runId=run_key)
+    except Exception as error:  # noqa: BLE001 - only the framework's own errors have a text for clients
+        message = str(error)[:512] if isinstance(error, VectorError) else ""
+        yield event(RUN_ERROR, message=message or "The model stream failed.", code="E_STREAM", runId=run_key)
         return
     finally:
         close = getattr(source, "aclose", None)
