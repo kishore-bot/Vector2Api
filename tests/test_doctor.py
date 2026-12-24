@@ -34,6 +34,17 @@ def test_check_engine():
     assert "maturin" in check.fix
 
 
+def test_check_engine_blocked_by_windows_does_not_advise_a_new_install():
+    def load():
+        raise ImportError("DLL load failed while importing _native: "
+                          "An Application Control policy has blocked this file.")
+
+    check = check_engine(load)
+    assert not check.ok
+    assert "not signed" in check.fix and "WSL" in check.fix
+    assert "reinstall" not in check.fix
+
+
 def test_check_os():
     assert check_os("Linux").ok
     check = check_os("Darwin")

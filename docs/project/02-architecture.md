@@ -28,8 +28,7 @@ Checked on this machine: GCC 16.2 accepts C++26 reflection, contracts and `inpla
 | --- | --- | --- |
 | `crates/v2-core` | Router, schemas, JSON, error types | nothing internal |
 | `crates/v2-transport` | `Transport` trait, QUIC and HTTP/3 provider | v2-core |
-| `crates/v2-runtime` | Scopes, deadlines, limits, shutdown | v2-core |
-| `crates/v2-python` | PyO3 bridge, async driver | v2-core, v2-runtime, v2-db |
+| `crates/v2-python` | PyO3 bridge, async driver | v2-core, v2-db |
 | `crates/v2-native` | C23 and C++26 build, ABI wrappers | none |
 | `crates/v2-db` (P17) | PostgreSQL driver, pool | v2-core |
 | `python/vector2/cli/main.py` (P13) | `vector` command. No crate of its own, it loads the app in Python | all above |

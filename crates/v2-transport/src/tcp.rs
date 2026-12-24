@@ -269,6 +269,9 @@ async fn serve(listener: TcpListener, state: Arc<State>) -> usize {
                     continue;
                 }
                 *addresses.entry(ip).or_default() += 1;
+                // Send every answer at once. Otherwise the first answer waits about 40 ms
+                // for the client to confirm the TLS session tickets.
+                let _ = socket.set_nodelay(true);
                 let state = state.clone();
                 connections.spawn(async move {
                     let _ = AssertUnwindSafe(connection(socket, state)).catch_unwind().await;

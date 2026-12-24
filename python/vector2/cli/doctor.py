@@ -38,11 +38,15 @@ def check_engine(load: Callable[[], object] | None = None) -> Check:
     try:
         load() if load else importlib.import_module("vector2._native")
     except ImportError as error:
+        # The same file is blocked again after a new install, so that is no help here.
+        blocked = "Application Control" in str(error)
         return Check(
             "engine",
             False,
             f"cannot load: {str(error).rstrip('.')}",
-            "Build the engine with maturin develop --release, or reinstall the wheel",
+            "Windows blocks the engine because the file is not signed. Use WSL, or ask who manages this computer"
+            if blocked
+            else "Build the engine with maturin develop --release, or reinstall the wheel",
         )
     return Check("engine", True, "loaded")
 

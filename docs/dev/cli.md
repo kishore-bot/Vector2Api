@@ -28,7 +28,7 @@ Conventions:
 | Flag | Meaning |
 | --- | --- |
 | `--app app.py` | File or module with the app. |
-| `--url https://localhost:8443` | Base URL. |
+| `--url URL` | Base URL. Default: `https://localhost` with the port of `[server]` in `vector.toml`. Give it when the server was started with `--port`. |
 | `--data JSON` or `--data @file.json` | JSON body. |
 | `--token T` | Bearer token. Or set `VECTOR_TOKEN`. |
 | `--ca FILE` | Certificate to trust. For `localhost`, the dev certificate in `.vector/cert.pem` is trusted automatically. |
