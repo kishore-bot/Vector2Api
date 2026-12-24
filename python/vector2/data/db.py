@@ -5,6 +5,7 @@ import contextlib
 import dataclasses
 import json
 import logging
+import re
 import time
 import uuid
 from collections.abc import AsyncIterator
@@ -45,6 +46,8 @@ log = logging.getLogger("vector2")
 # Without a limit a query may give so many rows. More is an error, because a
 # table grows, and one day the answer would be too large.
 UNLIMITED = 1000
+# Rows that one `set_many` changes. Bigger dicts are split by the caller.
+SET_MANY_LIMIT = 1000
 
 _MAKERS = {
     "date": date.fromisoformat,
@@ -337,6 +340,35 @@ class Db:
         names = " and ".join(change.column.name for change in changes if change.bound is not None)
         raise Conflict(f"{names}: not enough left for this change")
 
+    async def set_many[M: Model](
+        self, model: type[M], column: Column, values: dict[object, Any], *, keep_version: bool = False
+    ) -> list[M]:
+        """Sets one field of many rows, each to its own value, in one transaction:
+
+            await db.set_many(Item, Item.position, {item_id: 1, other_id: 2}, keep_version=True)
+
+        All or none: a key with no row of this tenant (or a deleted one) raises
+        `NotFound` and nothing changes. Keys are the model's keys, at most
+        `SET_MANY_LIMIT` at a time. A model with a `version()` needs
+        `keep_version=True`, which says that these changes do not count as a new
+        version, so a reader who read the old version gets no `Conflict`."""
+        meta = set_many_checks(model, column, values, keep_version)
+        tenant = scope(meta)
+        name = column.name
+        moved = {}
+        async with self.transaction():
+            for key, value in in_lock_order(values):
+                (stored,) = _values(meta, {name: value})
+                sql = f"UPDATE {quoted(meta.table)} SET {quoted(name)} = $2 WHERE {quoted(meta.key.name)} = $1"
+                params: list[Any] = [key, stored]
+                sql += _tenant_and(meta, tenant, params)
+                sql += f" RETURNING {meta.names}"
+                rows = await self._write(meta, sql, params)
+                if not rows:
+                    raise NotFound(f"there is no such {model.__name__} with key {key!r}")
+                moved[key] = rows[0]
+        return [moved[key] for key in values]
+
     async def delete(self, row: Model) -> None:
         """Deletes the row. Raises `NotFound` when it is gone already, and
         `Conflict` when another row still needs it, or when it has a version
@@ -488,16 +520,20 @@ class Db:
             raise TypeError("allow_all must be True or False")
         values: list[Any] = []
         text = _written(statement, _places(values))
+        hint = _raw_update_hint(text)
         try:
             prepared, columns, references = _native.guarded_columns(text, allow_all, admin)
         except ValueError as error:
             if str(error) != "SQL statement rejected by the guard":
-                raise DatabaseError(f"SQL guard refused the statement. {error}") from None
+                raise DatabaseError(f"SQL guard refused the statement. {error}{hint}") from None
             raise DatabaseError(
                 "SQL guard refused the statement. Use only SELECT, INSERT, UPDATE or DELETE "
-                "with permitted functions and a WHERE clause for updates and deletes."
+                "with permitted functions and a WHERE clause for updates and deletes." + hint
             ) from None
-        await check_sql(self, text)
+        try:
+            await check_sql(self, text)
+        except Forbidden as error:
+            raise Forbidden(f"{error}{hint}") from None
         reader = None if into is None else self._reader(into)
         try:
             if columns and current() is None:
@@ -806,10 +842,51 @@ def _tenant_and(meta: Meta, tenant: str | None, values: list[Any]) -> str:
     return sql
 
 
+TENANT_HINT = (
+    "Caller.tenant works only in a page. In db.sql write the tenant as a value: "
+    "take caller: Caller in the route and write {caller.tenant}"
+)
+
+
+def set_many_checks(model: type[Model], column: Column, values: dict, keep_version: bool) -> Meta:
+    """The rules of `set_many`, the same for every database. Returns the model's meta."""
+    meta = meta_of(model)
+    if column.model is not model:
+        raise TypeError(f"{column!r} does not belong to {model.__name__}")
+    if column.name in (meta.key.name, meta.tenant_name, meta.version_name):
+        raise Invalid(f"{column.name}: set_many cannot change the key, the tenant or the version")
+    field = meta.columns[column.name]
+    if field.ref and meta.target(field).tenant_name:
+        raise Invalid(f"{column.name}: use db.update() to set a tenant reference")
+    if meta.version_name and not keep_version:
+        raise TypeError(
+            f"{meta.cls.__name__} has a version. Say keep_version=True to set these rows without "
+            "a new version, which readers that saw the old version will not notice"
+        )
+    if not values:
+        raise TypeError("say what to set: db.set_many(Item, Item.position, {id: 1})")
+    if len(values) > SET_MANY_LIMIT:
+        raise Invalid(f"set_many changes up to {SET_MANY_LIMIT} rows at a time. Split the dict")
+    return meta
+
+
+def in_lock_order(values: dict[object, Any]) -> list[tuple[object, Any]]:
+    """The same order in every call, so two calls on the same rows wait and do not deadlock."""
+    return sorted(values.items(), key=lambda item: str(item[0]))
+
+
+def _raw_update_hint(text: str) -> str:
+    """What to write instead of a raw UPDATE with SET, which the models do not check."""
+    if re.match(r"\s*UPDATE\b", text, re.IGNORECASE) and re.search(r"\bSET\b", text, re.IGNORECASE):
+        return (" A raw UPDATE with SET changes columns the models do not check. "
+                "Write db.update(row, field=value), or db.change(Model, key, Model.field.increment()).")
+    return ""
+
+
 def _places(values: list[Any]) -> Place:
     def place(value: Any) -> str:
         if is_tenant(value):
-            raise TypeError("Caller.tenant works only in a page. Here take caller.tenant")
+            raise TypeError(TENANT_HINT)
         values.append(value)
         return f"${len(values)}"
 

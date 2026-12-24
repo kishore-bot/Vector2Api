@@ -195,6 +195,8 @@ impl Authenticator for FixedAuth {
 #[derive(FromPyObject)]
 struct LimitsSpec {
     max_connections: usize,
+    tcp_connections: usize,
+    tcp_connections_per_address: usize,
     max_streams_per_connection: u32,
     max_inflight: usize,
     max_queue: usize,
@@ -220,6 +222,8 @@ impl LimitsSpec {
         };
         Ok(Limits {
             max_connections: self.max_connections,
+            tcp_connections: self.tcp_connections,
+            tcp_connections_per_address: self.tcp_connections_per_address,
             max_streams_per_connection: self.max_streams_per_connection,
             max_inflight: self.max_inflight,
             max_memory: self.max_memory,

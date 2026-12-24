@@ -93,6 +93,8 @@ pub fn limits(spec: &Limits) -> Result<v2_transport::Limits, String> {
     };
     Ok(v2_transport::Limits {
         max_connections: spec.max_connections,
+        tcp_connections: spec.tcp_connections,
+        tcp_connections_per_address: spec.tcp_connections_per_address,
         max_streams_per_connection: spec.max_streams_per_connection,
         max_inflight: spec.max_inflight,
         max_memory: spec.max_memory,

@@ -5,7 +5,7 @@ Follow the row order. P41 comes before P40 because gRPC uses HTTP/2.
 P49 and P50 come before P44. P51 through P53 come after P48.
 Commands marked *(planned)* do not exist yet and may change when the phase is designed. All commands run in WSL Arch Linux.
 
-**Next action:** P47 WSL gate ran on 22 December 2026 and does not pass every rule (see the P47 row). P51 to P68 code is merged on `dev` and the full suite passes; each phase still needs its record. P71 and P72 are DONE. P73 is ready for review on `perf-server-pgo` for a later 0.3.0. See [Publishing](../dev/publishing.md).
+**Next action:** release 0.3.0: P80 to P84 are merged on `dev`. After it: Windows part 2 (`vector2-server` for Windows, several workers, signing) and the speed comparison of the todo test. See [Publishing](../dev/publishing.md).
 
 ## Stage 0: Reset
 
@@ -166,5 +166,6 @@ while the P47 gate runs; builds and tests run after it, one branch at a time.
 | P79 | DONE | Automatic dependency injection | `App(Orders)` works with `@provider` alone, also with `yield`, names, interfaces, lists and flavors. [Record](records/P79.md) |
 | P80 | DONE | Coroutines and Flow: `StateFlow`, `SharedFlow`, Flow operators | A Rust fan-out for `@stream` encodes each item once. 1,000 HTTP/3 listeners got every item. A stop now waits for HTTP/1.1 and HTTP/2 requests too. [Record](records/P80.md) |
 | P81 | DONE | Test classes with injection | `@app_test` and `@unit_test` fill `api` and `Fake[T]` fields by type. A new app and new fakes for each test, also after a failure or a cancel. [Record](records/P81.md) |
+| P84 | DONE | Framework gaps: search without case, `set_many`, clearer errors, TCP limits | `icontains` and `istarts_with` on every database. `set_many` moves many rows in one transaction, all or none. Clearer errors for `Caller.tenant` and raw UPDATE SET. `tcp_connections` and `tcp_connections_per_address`. [Record](records/P84.md) |
 | P82 | DONE | Windows, part 1 | `vector dev`, `run`, `test`, `call`, `check` and `doctor` run on real Windows; the rest says that it needs Linux. [Record](records/P82.md) |
 | P83 | DONE | Framework gaps, input | `+` in a query is a space. A body field may be a union of plain types, refused at startup when JSON cannot tell its members apart. The idempotency digest uses canonical JSON, old keys still match. `MaxLen` counts characters; a text without `MaxLen` holds 4,096. Points 4, 7, 8 and 9 are in another branch. [Record](records/P83.md) |

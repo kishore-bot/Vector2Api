@@ -31,10 +31,10 @@ from vector2.core.errors import (
     VectorError,
 )
 from vector2.data import tenant
-from vector2.data.db import UNLIMITED, Db
+from vector2.data.db import TENANT_HINT, UNLIMITED, Db, _raw_update_hint, in_lock_order, set_many_checks
 from vector2.data.model import Meta, Model, meta_of, quoted
 from vector2.data.port import codec, ddl, features, guard, query
-from vector2.data.select import Change, Column, Select
+from vector2.data.select import Change, Column, Select, is_tenant
 from vector2.data.soft import hides_deleted
 from vector2.data.tx import ISOLATIONS, Isolation
 
@@ -452,6 +452,29 @@ class SqlPort(Db):
             raise await self._missing(meta, key, scope)
         return await self._fetch(meta, key, scope)
 
+    async def set_many[M: Model](
+        self, model: type[M], column: Column, values: dict[object, Any], *, keep_version: bool = False
+    ) -> list[M]:
+        """As `Db.set_many`: one transaction, all or none, tenant-safe."""
+        meta = set_many_checks(model, column, values, keep_version)
+        scope = tenant.scope(meta)
+        moved = {}
+        async with self.transaction():
+            for key, value in in_lock_order(values):
+                params = Params()
+                sets = f"{quoted(column.name)} = {params(self._value(meta, column.name, value))}"
+                where = f"{quoted(meta.key.name)} = {params(self._value(meta, meta.key.name, key))}"
+                if scope is not None:
+                    where += f" AND {quoted(meta.tenant_name)} = {params(scope)}"
+                where += _hidden(meta)
+                _, changed, _ = await self._statement(
+                    f"UPDATE {quoted(meta.table)} SET {sets} WHERE {where}", params.values, writes=True
+                )
+                if changed == 0:
+                    raise NotFound(f"there is no such {model.__name__} with key {key!r}")
+                moved[key] = await self._fetch(meta, key, scope)
+        return [moved[key] for key in values]
+
     def _sort_column(self, meta: Meta, name: str) -> str:
         """A column in ORDER BY. A decimal on SQLite is ordered by its sort key, not its text."""
         if self._dialect.name == "sqlite" and meta.columns[name].sql_type == "numeric":
@@ -587,8 +610,14 @@ class SqlPort(Db):
         params = Params()
         text = self._written(statement, params)
         neutral = _neutral(text)
-        guard.check(neutral, allow_all)
-        guard.refuse_tenant_tables(neutral)
+        hint = _raw_update_hint(neutral)
+        try:
+            guard.check(neutral, allow_all)
+            guard.refuse_tenant_tables(neutral)
+        except (DatabaseError, VectorError) as error:
+            if not hint:
+                raise
+            raise type(error)(f"{error}{hint}") from None
         rows, _, _ = await self._statement(text, params.values, writes=not neutral.lstrip().upper().startswith("SELECT"))
         if into is None:
             return rows
@@ -614,6 +643,8 @@ class SqlPort(Db):
                 parts.append(f"{quoted(meta_of(value.model).table)}.{quoted(value.name)}")
             elif isinstance(value, type):
                 parts.append(quoted(meta_of(value).table))
+            elif is_tenant(value):
+                raise TypeError(TENANT_HINT)
             else:
                 parts.append(params(codec.plain(value, self._dialect.style)))
         return "".join(parts)

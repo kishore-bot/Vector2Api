@@ -116,7 +116,7 @@ await db.sql(t"SELECT product, sum(quantity)::bigint AS pieces FROM {Order} "
 
 | Topic | Rule |
 | --- | --- |
-| Conditions | `== != < <= > >=`, `.in_()`, `.contains()`, `.starts_with()`, combined with `&`, `\|`, `~`. `and` and `or` are an error, because Python would drop one side |
+| Conditions | `== != < <= > >=`, `.in_()`, `.contains()`, `.starts_with()`, `.icontains()`, `.istarts_with()` (no case), combined with `&`, `\|`, `~`. `and` and `or` are an error, because Python would drop one side |
 | `None` | As in Python: `!= 5` and `~(...)` include rows without a value |
 | No limit | Up to 1,000 rows. More is an error, never a list that is cut off |
 | Broken rules | A duplicate is `E_CONFLICT`, a wrong value or reference is `E_VALIDATION`, each with the name of the field |

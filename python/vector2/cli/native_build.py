@@ -38,7 +38,8 @@ VERSION = 3
 MANIFEST = Path(".vector") / "native" / "app.manifest"
 
 _LIMITS = (
-    "max_connections", "max_streams_per_connection", "max_inflight", "max_memory", "tenant_inflight",
+    "max_connections", "tcp_connections", "tcp_connections_per_address", "max_streams_per_connection",
+    "max_inflight", "max_memory", "tenant_inflight",
     "tenant_rate", "tenant_burst", "max_header_bytes", "max_body_bytes", "handshake_timeout",
     "idle_timeout", "request_deadline", "write_timeout", "drain",
 )

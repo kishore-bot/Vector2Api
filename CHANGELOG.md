@@ -40,6 +40,14 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 - `Repo.linked(rows, Model.ref_field)` loads the rows that a Ref points at, without one query per row.
 - Decimals sort and compare exactly on SQLite, MongoDB and Neo4j. SQLite now refuses more than 34 significant digits.
 
+### Search and writes (P84)
+- New: `Model.field.icontains(text)` and `istarts_with(text)` search without case on every database. `%`, `_` and `\` are plain text. SQLite folds ASCII letters only; each database's letter rules are in [Search without case](docs/dev/data.md#search-without-case).
+
+- New: `Limits.tcp_connections` (default 1,024) and `Limits.tcp_connections_per_address` (default 256) set the TCP limits, in `vector.toml` `[limits]` and in `vector2-server`. They were fixed in code: 256 in all and 128 per address. `max_connections` still caps TCP too. Refused connections are in the metrics and logged once a minute.
+
+- New: `db.set_many(Model, Model.field, {key: value}, keep_version=...)` sets one field of many rows, all or none, tenant-safe, at most 1,000 keys. A model with `version()` needs `keep_version=True` (an explicit choice: readers of the old version get no `Conflict`). See [Many rows in one update](docs/dev/data.md#many-rows-in-one-update).
+- Errors name the fix: `{Caller.tenant}` in `db.sql` and a raw `UPDATE ... SET` now say what to write instead.
+
 ### Test classes with injection
 - `@app_test(App(...))` runs a class of tests over HTTP/3. `api: TestApp` and `mail: Fake[Mail]` are filled by type, with a new app for each test.
 - `@unit_test(Unit)` runs one unit with no server. `Fake[T]` records calls, and an answer must have the method's return type.
