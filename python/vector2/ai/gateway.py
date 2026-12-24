@@ -1,23 +1,28 @@
 """Caller-scoped model calls with durable metering and typed results."""
 
 import asyncio
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
-from hashlib import sha256
 import json
 import math
 import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
+from hashlib import sha256
 from typing import Literal, Protocol
 from uuid import uuid4
 
 from vector2 import _native
 from vector2.ai.ledger import Ledger, Quota, Usage
 from vector2.ai.run import use
-from vector2.core.errors import DeadlineExceeded, Forbidden, Invalid, Unavailable, VectorError
+from vector2.core.errors import (
+    DeadlineExceeded,
+    Forbidden,
+    Invalid,
+    Unavailable,
+    VectorError,
+)
 from vector2.core.types import shape_of
 from vector2.data import batch
 from vector2.runtime.scope import seconds, shield
-
 
 _IDENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,119}")
 _MAX_BYTES = 262144
@@ -30,6 +35,8 @@ class Message:
 
     role: Literal["system", "user", "assistant"]
     text: str
+    # Ask the provider to cache this message and everything before it, where its API supports it.
+    cache: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,16 +127,25 @@ class AI:
     """An opt-in model gateway backed by PostgreSQL quotas and a usage ledger."""
 
     def __init__(self, ledger: Ledger, *, tenant: Quota, user: Quota,
-                 timeout: str | float = "20s", retries: int = 1):
+                 timeout: str | float = "20s", retries: int = 1,
+                 model: Llm | None = None, embedding: Llm | None = None):
         duration = seconds(timeout)
         if not 0 < duration <= 60 or type(retries) is not int or not 0 <= retries <= 3:
             raise ValueError("Set a model deadline up to 60 seconds and up to three retries.")
         self._ledger, self._tenant, self._user = ledger, tenant, user
         self._timeout, self._retries = duration, retries
+        # The configured defaults, used by operations such as @rag and @cag.
+        self.model, self.embedding = model, embedding
 
     async def chat[T](self, model: Llm, messages: Sequence[Message], *, key: str,
                       output: type[T] | None = None, fallback: Llm | None = None) -> T | str:
         """Run one metered chat call, optionally decoding a P06 response type."""
+        reply = await self.complete(model, messages, key=key, fallback=fallback)
+        return reply.value if output is None else _structured(output, reply.value)
+
+    async def complete(self, model: Llm, messages: Sequence[Message], *, key: str,
+                       fallback: Llm | None = None) -> Reply[str]:
+        """Run one metered chat call and return its text with the usage the provider reported."""
         if not isinstance(messages, Sequence) or not 1 <= len(messages) <= _MAX_TEXTS:
             raise Invalid("Supply from 1 to 128 model messages.")
         messages = tuple(messages)
@@ -137,17 +153,17 @@ class AI:
                for message in messages):
             raise Invalid("Use declared model message roles and text.")
         estimate = _estimate(tuple(message.text for message in messages))
-        text = await self._call("chat", model, messages, estimate, key, fallback)
-        if type(text) is not str or _bytes(text) > _MAX_BYTES:
+        reply = await self._call("chat", model, messages, estimate, key, fallback)
+        if type(reply.value) is not str or _bytes(reply.value) > _MAX_BYTES:
             raise Invalid("The model returned unsupported or oversized chat content.")
-        return text if output is None else _structured(output, text)
+        return reply
 
     async def embed(self, model: Llm, texts: Sequence[str], *, key: str) -> list[list[float]]:
         """Run one metered embedding batch with finite bounded vectors."""
         if not isinstance(texts, Sequence) or isinstance(texts, str) or not 1 <= len(texts) <= _MAX_TEXTS:
             raise Invalid("Supply from 1 to 128 model inputs.")
         texts = tuple(texts)
-        result = await self._call("embed", model, texts, _estimate(texts), key, None)
+        result = (await self._call("embed", model, texts, _estimate(texts), key, None)).value
         if (type(result) is not list or len(result) != len(texts) or any(
             type(vector) is not list or not 1 <= len(vector) <= 4096 or any(
                 type(n) not in (int, float) or not -1e18 <= n <= 1e18 or not math.isfinite(n) for n in vector
@@ -176,7 +192,7 @@ class AI:
         for index, candidate in enumerate((model, fallback)):
             if candidate is None:
                 break
-            reservation_key = sha256(f"vector:model:{index}:{key}".encode()).hexdigest()
+            reservation_key = sha256(f"vector:model:{kind}:{index}:{key}".encode()).hexdigest()
             budget = candidate.price(Usage(input=candidate.max_input,
                                            output=candidate.max_output if kind == "chat" else 0))
             use(tokens=budget.input + budget.output, in_turn=True)
@@ -210,7 +226,7 @@ class AI:
             await shield(self._ledger.settle(reservation, actual))
             if actual is not None and (actual.input > budget.input or actual.output > budget.output):
                 raise Invalid("The model provider exceeded a configured token limit.")
-            return result.value
+            return Reply(result.value, actual)
         raise Unavailable("The configured model provider refused the call. Check its settings and retry later.")
 
     async def _attempt(self, kind, model, inputs, key):

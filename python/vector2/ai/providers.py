@@ -10,10 +10,16 @@ from vector2.ai.ledger import Usage
 from vector2.config.secret import Secret
 from vector2.core.errors import Overloaded, Unavailable
 
-
 _RESPONSE_BYTES = 1024 * 1024
 _REQUEST_BYTES = 512 * 1024
 _PARALLEL = 16
+
+
+def _anthropic_content(message: Message):
+    """Plain text, or one text block with an ephemeral cache breakpoint after it."""
+    if not message.cache:
+        return message.text
+    return [{"type": "text", "text": message.text, "cache_control": {"type": "ephemeral"}}]
 
 
 def _int(values, name, default=None) -> int:
@@ -125,7 +131,8 @@ class Anthropic(_HttpProvider):
         """Read one Anthropic text response with cache-aware input counts."""
         system = [item.text for item in messages if item.role == "system"]
         body = {"model": model, "max_tokens": limit,
-                "messages": [{"role": item.role, "content": item.text} for item in messages if item.role != "system"]}
+                "messages": [{"role": item.role, "content": _anthropic_content(item)}
+                             for item in messages if item.role != "system"]}
         if system:
             body["system"] = "\n".join(system)
         result = await self._post("/messages", body, {"x-api-key": self._key.reveal(), "anthropic-version": "2023-06-01"})

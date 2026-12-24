@@ -70,6 +70,8 @@ class OperationMark:
     mcp: bool = True
     # A raw route: any method, the body as bytes, and the handler gets a Request.
     raw: bool = False
+    # False runs a POST without a transaction, so a model call holds no connection.
+    transactional: bool = True
 
 
 class _Injected:

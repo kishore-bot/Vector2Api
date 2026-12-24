@@ -10,16 +10,8 @@ from typing import Any
 
 from vector2.core.contract import _event_context
 from vector2.core.errors import StartupError
-from vector2.core.reply import Reply, Request, as_reply
 from vector2.core.graph import CALLER, Graph, Node
-from vector2.data import batch
-from vector2.data.db import Db
-from vector2.data.model import Model
-from vector2.data.page import PagePlan, filter_shape, pages_of, plan_page
-from vector2.data.row import WRITES, RowPlan, plan_row
-from vector2.data.select import Select
-from vector2.runtime.stream import streaming
-from vector2.data.tx import transactional
+from vector2.core.reply import Reply, Request, as_reply
 from vector2.core.types import Shape, accepts, hints, shape_of, type_name
 from vector2.core.unit import (
     OPERATION_MARK,
@@ -31,6 +23,14 @@ from vector2.core.unit import (
     OperationMark,
     kebab,
 )
+from vector2.data import batch
+from vector2.data.db import Db
+from vector2.data.model import Model
+from vector2.data.page import PagePlan, filter_shape, pages_of, plan_page
+from vector2.data.row import WRITES, RowPlan, plan_row
+from vector2.data.select import Select
+from vector2.data.tx import transactional
+from vector2.runtime.stream import streaming
 
 
 @dataclass(frozen=True, slots=True)
@@ -301,7 +301,7 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
         call, is_async = graph.bind(where, call, is_async, slots, caller_at)
     # A read with a body is served with QUERY (RFC 10008). It stays a read.
     method = "QUERY" if mark.method == "GET" and body is not None else mark.method
-    fresh = method not in READ_METHODS and is_async and not mark.streams
+    fresh = method not in READ_METHODS and is_async and not mark.streams and mark.transactional
     if mark.idempotent and not fresh:
         raise StartupError(f"{where}: an idempotent command is an async def")
     if mark.idempotent and getattr(function, "__vector_paid__", False):
