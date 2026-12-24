@@ -44,6 +44,9 @@ def own_seat() -> Seat | None:
 
 def supervise(address: str, host: str, count: int) -> NoReturn:
     """Opens the port and turns this process into the supervisor."""
+    if osfs.WINDOWS:
+        raise StartupError("Several workers need Linux, because they share one UDP port. "
+                           "Set workers = 1 for Windows, or run on Linux with WSL.")
     if not sys.orig_argv[1:]:
         raise StartupError("run(workers=...) needs a program file, not an interactive session")
     fds = _native.open_group(address, count)

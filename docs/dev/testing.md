@@ -326,3 +326,9 @@ The `tests/` folder has the framework's own tests: unit tests, PostgreSQL tests 
 
 > [!TIP]
 > A test that needs a feature only runs when its extra is installed. Use `uv sync --extra <name>` first.
+
+## 🪟 Windows
+
+The Windows CI job (`wheels.yml`, job `tests`) installs the built wheel in a clean venv and runs `tests/` on it, with `-W error`. Only anyio, pytest and pytest-timeout are added. The `vector dev`, `vector test`, `vector run`, `vector call`, `vector doctor` and `vector profile` refusals run there. Tests that need Linux are skipped with a stated reason: PostgreSQL (`VECTOR_TEST_POSTGRES=skip`), curl with HTTP/3, symbolic links when the user cannot create them, gcc, and the Linux namespaces of `vector test --database`.
+
+On Windows, use `Ctrl+Break` (`CTRL_BREAK_EVENT`) to stop a test process started in its own process group. Windows cannot send SIGTERM to a process, and `taskkill /T` ends a whole tree.

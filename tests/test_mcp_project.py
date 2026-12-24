@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
+from conftest import SYMLINKS
 
 from vector2.cli import mcp_project
 from vector2.cli.new import new_project
@@ -89,6 +90,7 @@ class Orders:
         assert secret not in result
 
 
+@SYMLINKS
 def test_bounds_and_scan_redaction(tmp_path, monkeypatch):
     root = tmp_path / "project"
     root.mkdir()

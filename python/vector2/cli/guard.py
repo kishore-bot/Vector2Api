@@ -199,6 +199,10 @@ class Guard:
 
 def command(root: Path, args) -> int:
     """Run one local operator request and print machine-readable, value-free results."""
+    if sys.platform != "linux":
+        print("vector guard needs Linux, because Guard checks file owners and permissions. Use WSL on Windows.",
+              file=sys.stderr)
+        return 1
     try:
         if args.stage == "activity":
             result = {"events": guard_store.activity(root)}

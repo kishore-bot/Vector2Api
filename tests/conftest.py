@@ -15,6 +15,24 @@ import pytest
 from vector2.core.osfs import selector_loop_factory
 
 
+def _symlinks_allowed() -> bool:
+    """Windows lets only some users create symbolic links (Developer Mode or the privilege)."""
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as folder:
+        try:
+            os.symlink(folder, os.path.join(folder, "probe"), target_is_directory=True)
+        except OSError:
+            return False
+    return True
+
+
+SYMLINKS = pytest.mark.skipif(
+    not _symlinks_allowed(),
+    reason="this user cannot create symbolic links (on Windows: Developer Mode or the symlink privilege)",
+)
+
+
 @dataclass(frozen=True)
 class Reply:
     status: int
@@ -124,13 +142,24 @@ def database(postgres):
     return postgres | {"name": name}
 
 
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers",
+        "subprocess_loop: on Windows, run the test in a Proactor loop, which can start subprocesses",
+    )
+
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_pyfunc_call(pyfuncitem):
     """Runs `async def` tests, each in its own event loop."""
     if not inspect.iscoroutinefunction(pyfuncitem.obj):
         return None
     names = pyfuncitem._fixtureinfo.argnames
-    asyncio.run(pyfuncitem.obj(**{name: pyfuncitem.funcargs[name] for name in names}), loop_factory=selector_loop_factory())
+    # Windows' Selector loop cannot start subprocesses, so such tests get the Proactor loop.
+    # Everything else keeps the loop the engine uses.
+    proactor = sys.platform == "win32" and pyfuncitem.get_closest_marker("subprocess_loop") is not None
+    factory = asyncio.ProactorEventLoop if proactor else selector_loop_factory()
+    asyncio.run(pyfuncitem.obj(**{name: pyfuncitem.funcargs[name] for name in names}), loop_factory=factory)
     return True
 
 

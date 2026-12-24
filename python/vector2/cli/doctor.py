@@ -41,19 +41,31 @@ def check_engine(load: Callable[[], object] | None = None) -> Check:
         return Check(
             "engine",
             False,
-            f"cannot load: {error}",
-            "Build the engine: maturin develop --release",
+            f"cannot load: {str(error).rstrip('.')}",
+            "Build the engine with maturin develop --release, or reinstall the wheel",
         )
     return Check("engine", True, "loaded")
 
 
+# Windows is not a Linux system, but these commands work there. The rest needs Linux (WSL).
+WINDOWS_WORKS = "new, dev, run, test, call, check, explain, config, doctor, and db or jobs with a PostgreSQL server"
+WINDOWS_NEEDS_LINUX = "profile, mcp, guard, build --native (vector2-server), test --database, the AI sandbox"
+
+
 def check_os(system: str | None = None) -> Check:
-    """Ok on Linux."""
+    """Ok on Linux. Windows is a warning: some commands work there, others need Linux."""
     if system is None:
         system = platform.system()
-    ok = system == "Linux"
-    fix = "" if ok else "Use Linux. On Windows use WSL."
-    return Check("os", ok, system, fix)
+    if system == "Linux":
+        return Check("os", True, system)
+    if system == "Windows":
+        return Check(
+            "os",
+            False,
+            f"Windows, unsigned build. Works: {WINDOWS_WORKS}. Needs Linux (use WSL): {WINDOWS_NEEDS_LINUX}",
+            needed=False,
+        )
+    return Check("os", False, system, "Use Linux. On Windows use WSL.")
 
 
 def check_buffer(path: Path = Path("/proc/sys/net/core/rmem_max")) -> Check:
@@ -97,7 +109,8 @@ def diagnose() -> list[Check]:
         check_python(),
         check_engine(),
         check_os(),
-        check_buffer(),
+        # Windows has no /proc and no UDP buffer setting to read.
+        check_buffer() if platform.system() != "Windows" else Check("udp buffer", True, "not checked on Windows"),
         check_http3(),
     ]
 

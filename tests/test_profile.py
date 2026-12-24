@@ -14,7 +14,7 @@ from test_dev import VECTOR
 from vector2.cli.profile_report import write_report
 from vector2.cli.profile import _stop, _wait_exit
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="uses select on process pipes and POSIX process groups")
+LINUX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="vector profile needs Linux")
 PROJECT = '''\
 import asyncio
 import time
@@ -62,6 +62,7 @@ def _line(pipe):
     return pipe.readline()
 
 
+@LINUX_ONLY
 @pytest.mark.parametrize("mode", ["cpu", "memory", "concurrency", "io"])
 def test_real_worker_reports_the_slow_workload(tmp_path, mode):
     (tmp_path / "app.py").write_text(PROJECT)
@@ -114,6 +115,7 @@ def test_real_worker_reports_the_slow_workload(tmp_path, mode):
     print(summary)
 
 
+@LINUX_ONLY
 def test_profile_output_does_not_replace_existing_file(tmp_path):
     output = tmp_path / "profile.html"
     output.write_text("keep")
@@ -146,6 +148,7 @@ def test_empty_profile_cannot_publish_a_report(tmp_path):
     assert not output.exists()
 
 
+@LINUX_ONLY
 def test_worker_group_cleanup_after_leader_exits(tmp_path):
     command = ("import subprocess, sys; from pathlib import Path; "
                "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); "
@@ -167,3 +170,11 @@ def test_worker_group_cleanup_after_leader_exits(tmp_path):
             return
         time.sleep(0.02)
     pytest.fail("profiling worker left a running child")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the Windows answer of vector profile")
+def test_profile_says_it_needs_linux_on_windows(tmp_path):
+    result = subprocess.run([VECTOR, "profile", "cpu", "--seconds", "1"], cwd=tmp_path,
+                            capture_output=True, text=True, timeout=60)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "vector profile needs Linux" in result.stderr and "Traceback" not in result.stderr
