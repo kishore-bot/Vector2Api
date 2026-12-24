@@ -21,18 +21,21 @@ from typing import Any, Literal
 from vector2.config.settings import FILE, Config, section_of
 from vector2.core.caching import bind_cached, cached_methods
 from vector2.core.contract import contract_of, view_of
-lazy from vector2.data.cache import QueryCache
-from vector2.data.db import Db, open_db
-from vector2.data.repo import is_repo
-from vector2.storage import Storage, StorageSettings, open_storage
-# The mailer loads only when something asks for it (PEP 810): it needs the email package.
-lazy from vector2.mail.send import JOB_NAME as MAIL_JOB, Mailer
-from vector2.mail.settings import MailSettings, check as check_mail
 from vector2.core.errors import StartupError, Unavailable
-from vector2.data.page import pages_of
 from vector2.core.types import hints, type_name
 from vector2.core.unit import OPERATION_MARK, PROVIDER_SCOPE, UNIT_PATH, Caller
+from vector2.data.db import Db, open_db
+from vector2.data.page import pages_of
+from vector2.data.repo import is_repo
 from vector2.jobs.api import BoundJob, Job, jobs_of
+from vector2.mail.settings import MailSettings
+from vector2.mail.settings import check as check_mail
+from vector2.storage import Storage, StorageSettings, open_storage
+lazy from vector2.data.cache import QueryCache
+
+# The mailer loads only when something asks for it (PEP 810): it needs the email package.
+lazy from vector2.mail.send import JOB_NAME as MAIL_JOB
+lazy from vector2.mail.send import Mailer
 
 
 @dataclass(eq=False, slots=True)
@@ -45,7 +48,7 @@ class Node:
     scope: Literal["app", "request"]
     # The class, the function or the object itself.
     source: Any
-    needs: dict[str, "Node"] = field(default_factory=dict)
+    needs: dict[str, Node] = field(default_factory=dict)
     # Places that asked for it, such as `Orders.store`.
     used_by: list[str] = field(default_factory=list)
 
@@ -186,6 +189,9 @@ class Graph:
         if not found and wanted is Storage:
             found = [self._storage(need)]
             self._add(found[0])
+        if not found and _is_class(wanted, "vector2.ai.connect", "Connections"):
+            found = [self._connections(need)]
+            self._add(found[0])
         if not found and _is_class(wanted, "vector2.mail.send", "Mailer") and wanted is Mailer:
             found = [self._mailer(need)]
             self._add(found[0])
@@ -237,6 +243,19 @@ class Graph:
             "Storage", "object", Storage, "app",
             open_storage(settings, self._config.folder, flavor=self._config.flavor),
         )
+
+    def _connections(self, need: str) -> Node:
+        """The `[connect]` remote services. Checked here, at startup; nothing is sent until a call."""
+        from vector2.ai.connect import Connections, read_connections
+
+        specs = read_connections(self._config.raw("connect"))
+        tokens = {}
+        for spec in specs:
+            if spec.token_name is not None and spec.token_name not in tokens:
+                found = self._config.secret(spec.token_name)
+                if found is not None:
+                    tokens[spec.token_name] = found
+        return Node("Connections", "object", Connections, "app", Connections(specs, tokens=tokens))
 
     def _mailer(self, need: str) -> Node:
         """The `[mail]` relay. Sending stores a job for `MailOutbox`, which the app must list in its units."""

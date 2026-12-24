@@ -16,13 +16,13 @@ from pathlib import Path
 from typing import Annotated, Any, Literal, dataclass_transform
 
 from vector2 import _native
-from vector2.core.errors import Invalid, StartupError
 from vector2.config.levels import refused
 from vector2.config.secret import REDACTED, Secret, hide
+from vector2.config.vault import FILE as SECRETS_FILE
+from vector2.config.vault import Vault
+from vector2.core.errors import Invalid, StartupError
 from vector2.core.types import Shape, shape_of
 from vector2.core.unit import MaxLen, Range
-from vector2.config.vault import Vault
-from vector2.config.vault import FILE as SECRETS_FILE
 
 FILE = "vector.toml"
 FLAVORS = ("dev", "uat", "release")
@@ -128,7 +128,7 @@ class ServerSettings:
             raise StartupError("vector.toml [server].websocket_origins needs exact HTTP or HTTPS origins.")
 
 
-def openapi_on(config: "Config") -> bool:
+def openapi_on(config: Config) -> bool:
     """`[server] openapi`, or on in dev when it is not set."""
     setting = config.server.openapi
     return config.flavor == "dev" if setting is None else setting
@@ -400,6 +400,12 @@ class Config:
         self._raw.add(section)
         return dict(self.sections.get(section, {}))
 
+    def secret(self, name: str) -> Secret | None:
+        """A vault secret by name, such as a `[connect]` token. None when the vault has no such name."""
+        if self._vault is None or name not in self._vault.names():
+            return None
+        return Secret("x" if self._sealed else self._vault.get(name))
+
     def refuse_unused(self) -> None:
         for section in self.sections:
             if (section not in self._used and section not in self._raw and section != "limits"
@@ -416,7 +422,7 @@ class Config:
         checked = self.read("limits", type(limits))
         return dataclasses.replace(limits, **{name: getattr(checked, name) for name in given})
 
-    def for_flavor(self, flavor: str) -> "Config":
+    def for_flavor(self, flavor: str) -> Config:
         """The same file for another flavor, with the same classes checked."""
         other = Config(self.source, flavor, sealed=True)
         other._limits = self._limits
