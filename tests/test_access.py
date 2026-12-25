@@ -5,6 +5,7 @@ import asyncio
 import contextlib
 import sys
 import types
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
@@ -192,7 +193,7 @@ class Mine:
         return "done"
 
     @stream(allow=BillCan.MINE)
-    async def flow(self):
+    async def flow(self) -> AsyncIterator[int]:
         for bill in await self.db.all(Bill):
             yield bill.id
 

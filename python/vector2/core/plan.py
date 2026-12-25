@@ -493,7 +493,8 @@ def _raw_operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> O
 
 
 def _uses_db(nodes):
-    return any(node.provides is Db or _uses_db(node.needs.values()) for node in nodes)
+    return any(node.provides is Db or getattr(node.source, "_stored", None) is not None
+               or _uses_db(node.needs.values()) for node in nodes)
 
 
 def _reaches_caller(nodes: Iterable[Node]) -> bool:
