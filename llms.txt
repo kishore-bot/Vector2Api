@@ -7,6 +7,7 @@
 - [AI tool guide](docs/ai/README.md): rules, generated layout, copy-ready recipes, MCP and Guard flow, what not to do
 - [Getting started](docs/dev/getting-started.md): the 60-second path: install the release wheel, `vector new`, `vector dev`, first call, first route, tests
 - [Tutorial](docs/dev/tutorial.md): a complete task app with login, roles, a row rule, search, totals and a test; every file is tested
+- [All features](docs/dev/features.md): every part of the framework with a short tested sample
 - [Version 0.4.0](docs/dev/upgrade-to-0-4.md): install the pre-release, what is new, upgrade from 0.3.0
 - [Shop example](examples/shop/README.md): tenants, PostgreSQL, migrations, native routes, a contract call, tests
 - [Full text for AI tools](llms-full.txt): the AI guide and the key API reference in one file

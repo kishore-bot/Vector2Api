@@ -133,6 +133,7 @@ Run `vector doctor` to see what this computer can do.
 | --- | --- |
 | 🌐 [Documentation website](https://vector2api-docs.kishoreabhi222.workers.dev/) | The same guides in the browser, with search |
 | 📘 [Developer docs](docs/dev/README.md) | Building apps: config, routes, data, storage, jobs, AI, protocols, CLI, testing |
+| 🧩 [All features](docs/dev/features.md) | Every part on one page, with a tested sample |
 | 🤖 [AI tool guide](docs/ai/README.md) | AI coding tools: rules, recipes, MCP and Guard flow |
 | 🧭 [llms.txt](llms.txt) and [llms-full.txt](llms-full.txt) | Machine-readable index and full text |
 | 🧩 [VS Code extension](editors/vscode/README.md) | Editor support and Vector Studio |
