@@ -188,9 +188,8 @@ def _auth(app: Any) -> dict | None:
 def _database(app: Any, warnings: list[str]) -> dict:
     config, graph = app._config, app._graph
     node = graph.pages_db
-    built_in = getattr(getattr(node, "source", None), "__qualname__", "").startswith("Graph._database.")
     settings = config.database
-    if node is None or not built_in or settings is None:
+    if node is None or node.found != "built" or settings is None:
         name = node.name if node is not None else "nothing"
         raise CliError(f"Pages run in the engine with the database of [database], but {name} provides Db here.")
     if settings.kind != "postgres":

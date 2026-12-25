@@ -24,7 +24,8 @@ class Node:
     used_by: list[str] = field(default_factory=list)
     # The @provider(name=...) text, or None for an unnamed provider.
     label: str | None = None
-    # "listed" (App provide/replace), "automatic" (a @provider found in a module) or "built".
+    # "listed" (App provide/replace), "automatic" (a @provider found in a module), "replaced"
+    # (in a test), or "built": the framework opens it from vector.toml.
     found: str = "listed"
     # Where an automatic provider is: "module:line".
     origin: str | None = None

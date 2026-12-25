@@ -127,7 +127,7 @@ def _database(wanted: type, graph: Graph, need: str) -> Node:
         async with open_db(settings, folder) as db:
             yield db
 
-    return Node("Db", "function", wanted, "app", database)
+    return Node("Db", "function", wanted, "app", database, found="built")
 
 
 def _repo(wanted: type, graph: Graph, need: str) -> Node:
