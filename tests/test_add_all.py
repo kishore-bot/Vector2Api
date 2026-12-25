@@ -1,5 +1,7 @@
 """`add_all` stores rows of one model together. The result must be that of single ones."""
 
+import asyncio
+import contextvars
 from typing import Annotated
 from uuid import UUID
 
@@ -136,12 +138,20 @@ async def test_the_rows_it_points_at_are_held(database) -> None:
     settings = Config({"database": database}).database
     async with open_db(settings) as db, open_db(settings) as other:
         await ready(db)
-        locks = [f"SELECT 1 FROM many_shops WHERE id = 1 FOR {mode} SKIP LOCKED" for mode in ("UPDATE", "NO KEY UPDATE")]
+
+        async def free() -> list[int]:
+            """How many of the two locks somebody else could take on the shop."""
+            asks = [f"SELECT 1 FROM many_shops WHERE id = 1 FOR {mode} SKIP LOCKED" for mode in ("UPDATE", "NO KEY UPDATE")]
+            return [len((await other._run(ask, []))[0]) for ask in asks]
+
+        def elsewhere() -> asyncio.Task[list[int]]:  # outside the transaction of this test
+            return asyncio.create_task(free(), context=contextvars.Context())
+
         with tenant_of("blue"):
             async with db.transaction():
                 await db.add_all([thing(1), thing(2)])
-                assert [(await other._run(lock, []))[0] for lock in locks] == [[], []]
-            assert [len((await other._run(lock, []))[0]) for lock in locks] == [1, 1]
+                assert await elsewhere() == [0, 0]
+            assert await elsewhere() == [1, 1]
 
 
 async def test_counts_of_a_row_need_that_row(database, statements) -> None:
