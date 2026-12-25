@@ -19,11 +19,10 @@ from vector2 import _native
 from vector2.config.secret import Secret
 from vector2.core.errors import Forbidden, Invalid, StartupError
 from vector2.core.types import FieldShape, Shape, hints, shape_of
-from vector2.core.unit import OPERATION_MARK, _validate_allow
+from vector2.core.unit import JOB_MARK, OPERATION_MARK, _validate_allow
 from vector2.data import batch
 from vector2.runtime.scope import seconds
 
-JOB_MARK = "__vector_job__"
 _MAX_BYTES = 64 * 1024
 _MAX_DELAY = 365 * 86400
 _job_id: ContextVar[str | None] = ContextVar("vector2_job_id", default=None)

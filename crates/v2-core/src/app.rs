@@ -693,10 +693,14 @@ impl App {
                                 Some(table.of(tenant, user, claimed)?)
                             }
                         };
-                        if route.permission.as_deref().is_some_and(|name| match &access {
-                            Some(access) => !access.permits(name),
-                            None => !auth.permits(caller, name),
-                        }) {
+                        if route
+                            .permission
+                            .as_deref()
+                            .is_some_and(|name| match &access {
+                                Some(access) => !access.permits(name),
+                                None => !auth.permits(caller, name),
+                            })
+                        {
                             return Err(Error::Forbidden.into());
                         }
                         (Some(caller), None, access)

@@ -42,11 +42,23 @@ def test_a_plain_app_leaves_optional_parts_unloaded():
     assert found == []
 
 
+PARTS = ("accounts", "ai", "authz", "background", "data", "events", "files", "geo", "jobs", "mail", "mqtt", "observe",
+         "ogc", "payments", "protocols", "rag", "storage")
+
+
+def test_the_core_loads_no_other_part():
+    """The rule of core/parts.py: a part loads only when the app imports something of it."""
+    code = APP.replace("if name in set(sys.argv[1:])", "if name.startswith(tuple(sys.argv[1:]))")
+    found = subprocess.run([sys.executable, "-c", code, *(f"vector2.{part}" for part in PARTS)],
+                           capture_output=True, text=True, check=True).stdout.split()
+    assert found == []
+
+
 def test_the_mailer_and_cache_still_load_on_use():
-    from vector2.core.graph import _is_class
+    from vector2.core.parts import is_class
     from vector2.data.db import QueryCache  # noqa: F401, reifies the lazy import
     from vector2.mail import Mailer
 
-    assert _is_class(Mailer, "vector2.mail.send", "Mailer")
-    assert not _is_class(int, "vector2.mail.send", "Mailer")
+    assert is_class(Mailer, "vector2.mail.send", "Mailer")
+    assert not is_class(int, "vector2.mail.send", "Mailer")
     assert "vector2.data.cache" in sys.modules

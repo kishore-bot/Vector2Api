@@ -289,6 +289,7 @@ def _generate(args: argparse.Namespace) -> int:
 
 def _check(args: argparse.Namespace) -> int:
     from vector2.cli.security import check_access, scan_project
+    from vector2.cli.structure import warnings_of
 
     found: list[Finding] = list(scan_project(args.target))
     if not found:
@@ -305,22 +306,24 @@ def _check(args: argparse.Namespace) -> int:
         path = docs_path(args.target)
         if is_outdated(app, path):
             found.append(Finding("", 0, f"{path} does not match the code. Run: vector docs {args.target}"))
+        found.extend(warnings_of(folder_of(args.target)))
+    problems = sum(finding.level == "error" for finding in found)
     if args.json:
         payload = {
             "version": 1,
-            "ok": not found,
+            "ok": not problems,
             "findings": [
                 {"file": finding.file or None, "line": finding.line or None,
-                 "message": finding.message, "level": "error"}
+                 "message": finding.message, "level": finding.level}
                 for finding in found
             ],
         }
         print(json.dumps(payload, indent=2, ensure_ascii=False))
-        return 1 if found else 0
+        return 1 if problems else 0
     for finding in found:
-        print(str(finding) if finding.file else finding.message)
-    print(f"{len(found)} problem{'s' if len(found) != 1 else ''}" if found else "ok")
-    return 1 if found else 0
+        print(finding)
+    print(f"{problems} problem{'s' if problems != 1 else ''}" if problems else "ok")
+    return 1 if problems else 0
 
 
 def _docs(args: argparse.Namespace) -> int:

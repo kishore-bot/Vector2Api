@@ -17,9 +17,9 @@ from vector2 import _native
 from vector2.config.flags import Flags
 from vector2.config.flags import use as flags_use
 from vector2.config.settings import FILE, Config, Source, openapi_on
-from vector2.mail.settings import read_mail
-from vector2.files.routes import file_units
-from vector2.events.mail import InboundMail
+lazy from vector2.mail.settings import read_mail
+lazy from vector2.files.routes import file_units
+lazy from vector2.events.mail import InboundMail
 from vector2.web.routes import extra_routes, openapi_clash, openapi_route
 from vector2.web.settings import read_web, with_cors
 from vector2.web.wiring import wire
@@ -211,7 +211,7 @@ class App:
         if tokens and (self._config.flavor != "dev" or self._config.auth is not None):
             raise StartupError("Remove fixed tokens. They require dev without [auth].")
         # File routes (WebDAV, uploads, links) come from [files]. None is added unless it is on.
-        units = (*units, *file_units(self._config))
+        units = (*units, *(file_units(self._config) if "files" in self._config.sections else ()))
         self._graph = Graph(units, provide, boundaries, self._config, relay=relay, replace=replace)
         self._compiled = apply_middleware(compile_units(self._graph), self._graph, middleware)
         # The ready login, when something asks for `Accounts`. It signs its own tokens.
@@ -254,12 +254,12 @@ class App:
         classes = {cls.__name__: cls for cls in self._graph.units}
         self._served = wire(self._compiled, self.web, classes=classes, sections=self._config.sections)
         # [mail]: checked at startup, so release refuses an unsafe relay before serving. See vector2.mail.
-        mail = read_mail(self._config)
+        mail = read_mail(self._config) if "mail" in self._config.sections else None
         # `/metrics` and the inbound mail route, when their sections are on. See vector2.web.routes.
         # A method named `publishes` is not a declaration, as in vector2.events.bus.
-        publisher = next((cls for cls in self._graph.units
-                          if isinstance(published := getattr(cls, "publishes", ()), tuple) and InboundMail in published),
-                         None)
+        publisher = None if mail is None else next(
+            (cls for cls in self._graph.units
+             if isinstance(published := getattr(cls, "publishes", ()), tuple) and InboundMail in published), None)
         self._served = [*self._served, *extra_routes(
             self.web, mail, stats=self._runtime_stats, events=self._graph.events,
             publisher=publisher, served=self._served)]

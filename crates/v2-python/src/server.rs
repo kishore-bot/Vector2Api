@@ -381,7 +381,9 @@ impl Server {
             return Err(PyValueError::new_err("choose OIDC or fixed tokens"));
         }
         if (oidc.is_some() || roles.is_some()) && caller_type.is_none() {
-            return Err(PyValueError::new_err("OIDC and roles need the Caller class"));
+            return Err(PyValueError::new_err(
+                "OIDC and roles need the Caller class",
+            ));
         }
         let identities: Option<Arc<dyn IdentityAuthenticator>> = match (&oidc, api_keys) {
             (None, Some(_)) => {
@@ -903,7 +905,10 @@ impl Server {
                 (None, Some((tenant, user))) => (tenant, user),
                 (None, None) => return Err(PyRuntimeError::new_err("roles without a caller")),
             };
-            let caller_type = self.caller_type.as_ref().expect("roles need the Caller class");
+            let caller_type = self
+                .caller_type
+                .as_ref()
+                .expect("roles need the Caller class");
             let names = access.permissions.iter().map(|name| &**name);
             let all = PyTuple::new(py, names)?;
             // A capped caller keeps the names of its token, to look up roles again.

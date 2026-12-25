@@ -62,7 +62,10 @@ impl Roles {
 }
 
 pub fn names(permissions: &[String]) -> Names {
-    permissions.iter().map(|name| name.as_str().into()).collect()
+    permissions
+        .iter()
+        .map(|name| name.as_str().into())
+        .collect()
 }
 
 struct State {
@@ -116,8 +119,14 @@ impl AccessTable {
             permissions: claimed.iter().map(|name| name.as_str().into()).collect(),
             claimed: claimed.len(),
         };
-        let member = state.roles.members.get(tenant).and_then(|users| users.get(user));
-        let named = claimed.iter().filter_map(|name| state.roles.named.get(name.as_str()));
+        let member = state
+            .roles
+            .members
+            .get(tenant)
+            .and_then(|users| users.get(user));
+        let named = claimed
+            .iter()
+            .filter_map(|name| state.roles.named.get(name.as_str()));
         for name in named.chain(member).flat_map(|names| names.iter()) {
             if !access.permits(name) {
                 access.permissions.push(name.clone());
@@ -142,7 +151,11 @@ mod tests {
     fn table(fresh: Option<Duration>) -> AccessTable {
         let mut roles = Roles::default();
         roles.name("staff", &text(&["orders:read", "orders:write"]));
-        roles.member("acme", "ann", names(&text(&["orders:read", "orders:refund"])));
+        roles.member(
+            "acme",
+            "ann",
+            names(&text(&["orders:read", "orders:refund"])),
+        );
         let table = AccessTable::default();
         table.replace(roles, fresh);
         table
@@ -154,7 +167,16 @@ mod tests {
         let access = table.of("acme", "ann", &text(&["staff", "own"])).unwrap();
         assert_eq!(access.claimed, 2);
         let found: Vec<&str> = access.permissions.iter().map(|name| &**name).collect();
-        assert_eq!(found, ["staff", "own", "orders:read", "orders:write", "orders:refund"]);
+        assert_eq!(
+            found,
+            [
+                "staff",
+                "own",
+                "orders:read",
+                "orders:write",
+                "orders:refund"
+            ]
+        );
         assert!(access.permits("orders:refund") && !access.permits("orders"));
     }
 
@@ -169,7 +191,10 @@ mod tests {
     #[test]
     fn roles_that_are_too_old_or_missing_refuse_everybody() {
         let refused = Err(Error::RolesUnknown);
-        assert_eq!(AccessTable::default().of("acme", "ann", &text(&["own"])), refused);
+        assert_eq!(
+            AccessTable::default().of("acme", "ann", &text(&["own"])),
+            refused
+        );
         let table = table(Some(Duration::ZERO));
         assert_eq!(table.of("acme", "ann", &text(&["own"])), refused);
         table.keep(Duration::from_secs(60));
