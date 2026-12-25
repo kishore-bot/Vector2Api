@@ -97,7 +97,7 @@ The gates were written down before the first round. Requests per second, 3 round
 | Rows made without the detour over `__new__` and `__dict__` (gate: 1.05x) | 16,094 [16,051-16,862] | 8,609 [8,283-8,794] | 1,735 [1,712-1,748] | **Missed**, inside the spread |
 | Garbage collector off (only a ceiling) | 15,747 [15,122-16,634] | 8,248 [7,222-8,696] | 1,759 [1,562-1,816] | No gain, so it is not a cause |
 
-**Fewer statements and fewer trips, and the same on the branch of `speed-binary`** (`c9e718d`, unfinished; its numbers here are ours). A second run, 3 rounds in turns:
+**Fewer statements and fewer trips, and the same on the branch of `speed-binary`** (`c9e718d`, unfinished; its numbers here are ours). That commit still had a scheduling policy that is not in the final version, so its rows below are too high for the code of today. A second run, 3 rounds in turns:
 
 | | Python thread, statistics | One row | List | Statistics |
 | --- | --- | --- | --- | --- |
@@ -127,7 +127,7 @@ Do not add the gains together: they overlap.
 | --- | --- | --- | --- | --- |
 | **1** | Several counts in one statement (branch `speed-go` has code for it, we did not test that code) | Statistics: 5.4x in our test route, with SQL written by hand | Exists on that branch | Low: a new call, old code stays the same |
 | **2** | Keep the SQL text of each kind of query | List 1.22x, statistics 1.31x; after 3: 1.11x and 1.18x | 100 to 250 lines with tests | Medium: the key must hold everything that changes the text: tenant, soft delete, `None`, order, locks. A wrong key gives wrong SQL. When unsure, build the text as today. The store needs a limit |
-| **3** | Finish branch `speed-binary`: one signal for requests that arrive together, other threads wake up without interrupting Python, rows remembered only when asked | List 1.25x, statistics 1.26x here | Exists on that branch | Its own record must show it |
+| **3** | Finish branch `speed-binary`: one signal for requests that arrive together, other threads wake up without interrupting Python, rows remembered only when asked | **Out of date:** 1.25x and 1.26x here came mostly from a scheduling policy that was removed later, because it was up to 17 times slower next to a busy program. The final branch gives the list 1.06x and statistics nothing ([P91](../records/P91.md)) | Done | See P91 |
 | **4** | More declared routes, which run without Python | List 2.57x, one row 1.48x ([13](13-python-compiler.md)) | Small steps | Low |
 | **5** | One trip for several different statements that do not depend on each other | About 1.25x for 9 counts when the SQL text is kept already | 200 to 400 lines | Medium: a new call, errors and transactions need rules. Only when real apps need it |
 
