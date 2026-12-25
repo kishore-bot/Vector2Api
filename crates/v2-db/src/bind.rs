@@ -64,12 +64,30 @@ pub(crate) fn bind<'a>(params: &'a [Param], types: &[Type]) -> Result<Vec<Wire<'
                 Param::One(value) => one(value, ty),
                 Param::List(values) => list(values, ty),
             };
-            wire.map_err(|message| Error::Param {
-                place: i + 1,
-                message,
+            wire.map_err(|message| {
+                if has_zero_byte(param) {
+                    Error::Unstorable {
+                        place: i + 1,
+                        message,
+                    }
+                } else {
+                    Error::Param {
+                        place: i + 1,
+                        message,
+                    }
+                }
             })
         })
         .collect()
+}
+
+/// Whether a value holds a text with a zero byte, which PostgreSQL cannot store.
+fn has_zero_byte(param: &Param) -> bool {
+    let holds = |value: &Value| matches!(value, Value::Text(text) if text.contains('\0'));
+    match param {
+        Param::One(value) => holds(value),
+        Param::List(values) => values.iter().any(holds),
+    }
 }
 
 fn one<'a>(value: &'a Value, ty: &Type) -> Result<Wire<'a>, String> {
@@ -200,4 +218,23 @@ impl ToSql for Wire<'_> {
     }
 
     to_sql_checked!();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_zero_byte_in_a_text_is_the_clients_bad_request() {
+        let one = [Param::One(Value::Text("a\0b".into()))];
+        let list = [Param::List(vec![Value::Text("a\0b".into())])];
+        let results = [bind(&one, &[Type::TEXT]), bind(&list, &[Type::TEXT_ARRAY])];
+        for result in results {
+            let error = result.unwrap_err();
+            assert!(
+                matches!(v2_core::Error::from(&error), v2_core::Error::BadRequest),
+                "{error:?}"
+            );
+        }
+    }
 }

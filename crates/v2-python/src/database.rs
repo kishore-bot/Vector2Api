@@ -601,6 +601,14 @@ fn to_python(py: Python<'_>, failure: &Py<PyAny>, error: &Error) -> PyErr {
         Error::Refused {
             code, constraint, ..
         } => ("refused", Some(code), constraint.as_ref()),
+        // The client sent text PostgreSQL cannot store: a 400, like any bad value.
+        Error::Unstorable { .. } => {
+            return py
+                .import("vector2.core.errors")
+                .and_then(|module| module.getattr("Invalid"))
+                .and_then(|class| class.call1((message,)))
+                .map_or_else(|e| e, PyErr::from_value);
+        }
         Error::Param { .. } | Error::Statement | Error::Column { .. } => ("wrong", None, None),
         Error::Ended => ("ended", None, None),
     };

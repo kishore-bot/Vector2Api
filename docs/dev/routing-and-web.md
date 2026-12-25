@@ -174,7 +174,9 @@ Requests over a limit get **503**. A `tenant_` limit gives **429**. A request th
 | Setting | Default | Why this value |
 | --- | --- | --- |
 | `tcp_connections` | 1,024 | Open TCP connections in all. Server-sent events keep a connection open for as long as the client listens, so a page with many listeners needs room. |
-| `tcp_connections_per_address` | 256 | Open connections from one address. A reverse proxy sends all its users from its own address, so the limit must allow a proxy's pool. 256 still stops one client from taking the whole 1,024. |
+| `tcp_connections_per_address` | 256 | Open connections from one address. TCP and HTTP/3 each count their own, so one address may hold this many of each. An IPv6 /64 counts as one address. A reverse proxy sends all its users from its own address, so the limit must allow a proxy's pool. 256 still stops one client from taking the whole 1,024. A trusted proxy (`[proxy]`) is not limited here: its users are counted one by one, as below. |
+
+Streams and sockets without credentials (server-sent events, WebSocket and WebTransport) also take seats. A client address gets 4 seats, and each kind has 64 in all. An IPv6 /64 counts as one client. Behind a trusted proxy the client is the address that the proxy forwarded, so each of its users gets 4 seats of its own.
 
 With `[server] workers` above 1, every worker listens for HTTP/3, HTTP/2 and HTTP/1.1 on the same port, and the system spreads new connections over them. Each worker counts its own limits. WebSocket (`websocket_origins`) and WebTransport still need one worker.
 
@@ -436,6 +438,8 @@ http_tcp = true                                    # needed for grpc and graphql
 grpc = true
 graphql = true
 ```
+
+A gRPC call is admitted before its message is read: its route, its credentials, the permission of the route and the limits are checked first. A refused call gets its answer without its message being read or decoded. The values of the message are checked after that, once it is read.
 
 ## Route admission
 

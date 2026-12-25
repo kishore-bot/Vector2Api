@@ -997,3 +997,20 @@ async fn http3_and_tcp_share_one_port() {
         Some(std::io::ErrorKind::AddrInUse)
     );
 }
+
+#[tokio::test]
+async fn connections_are_limited_per_address() {
+    let server = serve(vec![ping()], short(|l| l.tcp_connections_per_address = 2));
+    // The test clients all come from one address.
+    let first = Client::connect(&server).await;
+    let second = Client::connect(&server).await;
+    assert!(
+        Client::connect_to(server.running.addr(), &server.cert)
+            .await
+            .is_err()
+    );
+    assert_eq!(server.running.stats().refused_connections, 1);
+    for client in [&first, &second] {
+        assert_eq!(client.get("/ping").await.unwrap().status, 200);
+    }
+}
