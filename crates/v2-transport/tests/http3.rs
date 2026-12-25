@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use bytes::{Buf, Bytes};
 use h3::error::Code;
-use http::{Method, StatusCode};
+use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use support::{Client, Identity, LOOPBACK, Relay, answer, request, serve, soon, until};
 use tokio::sync::{Semaphore, mpsc};
 use v2_core::pulse::{EventKind, Outcome, Pulse, SpanKind};
@@ -341,8 +341,8 @@ async fn a_body_in_many_parts_keeps_its_order() {
             .await
             .unwrap();
         let mut sent = Vec::new();
-        for n in 1..=parts {
-            // No empty part: h3 0.0.9 takes it for the end of the body.
+        for n in 0..parts {
+            // Parts of other lengths, the first one empty.
             let part: Vec<u8> = (0..n * 97).map(|i| (i + n) as u8).collect();
             sent.extend_from_slice(&part);
             stream.send_data(Bytes::from(part)).await.unwrap();
@@ -351,6 +351,48 @@ async fn a_body_in_many_parts_keeps_its_order() {
         let got = soon(answer(&mut stream)).await.unwrap();
         assert_eq!(got.status, 200);
         assert!(got.body[..] == sent[..], "{parts} parts");
+    }
+}
+
+#[tokio::test]
+async fn empty_parts_and_trailers_do_not_change_a_body() {
+    let echo = Route::new(Method::POST, "/echo", |_, body: Bytes| {
+        Reply::Now(Response::json(body.to_vec()))
+    });
+    let server = serve(vec![echo], Limits::default());
+    let client = Client::connect(&server).await;
+    let trailers = || {
+        HeaderMap::from_iter([(
+            HeaderName::from_static("x-sum"),
+            HeaderValue::from_static("1"),
+        )])
+    };
+    for (parts, with_trailers, status, body) in [
+        (vec!["", "", "a", "", "b", "", ""], false, 200, "ab"),
+        (vec!["", ""], false, 200, ""),
+        (vec!["a", "b"], true, 200, "ab"),
+        // Nobody can tell this from data after the trailers.
+        (vec!["a", "", "b"], true, 400, ""),
+        (vec![""; 1000], false, 200, ""),
+        (vec![""; 1001], false, 400, ""),
+    ] {
+        let mut stream = client
+            .open(request("POST", "/echo").body(()).unwrap())
+            .await
+            .unwrap();
+        for part in &parts {
+            // A refusal may come before the last part is sent.
+            let _ = stream.send_data(Bytes::from_static(part.as_bytes())).await;
+        }
+        if with_trailers {
+            let _ = stream.send_trailers(trailers()).await;
+        }
+        let _ = stream.finish().await;
+        let got = soon(answer(&mut stream)).await.unwrap();
+        assert_eq!(got.status, status, "{} parts", parts.len());
+        if status == 200 {
+            assert_eq!(&got.body[..], body.as_bytes());
+        }
     }
 }
 

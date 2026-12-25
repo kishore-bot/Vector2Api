@@ -25,10 +25,12 @@ pub(crate) type ClientGone = Pin<Box<dyn Future<Output = ()> + Send>>;
 /// The bytes a request stream may deliver before its head is read. h3 takes a
 /// HEADERS frame of up to 1 MiB into memory before it checks the field size,
 /// so the budget stops a client that declares a huge head and keeps sending.
-/// The request stores `HEAD_READ` once it has the head.
+/// The request stores `HEAD_READ` once it has the head. The stream stores
+/// `STREAM_ENDED` when the client has ended it and everything is read.
 pub(crate) type HeadBudget = Arc<AtomicUsize>;
 
 pub(crate) const HEAD_READ: usize = usize::MAX;
+pub(crate) const STREAM_ENDED: usize = usize::MAX - 1;
 
 /// Holds the `ClientGone` and the `HeadBudget` of the stream that was accepted
 /// last. h3 does not expose the QUIC stream, so the accept loop collects them here.
@@ -264,10 +266,12 @@ impl quic::RecvStream for RecvStream {
                 if let (Some(head), Some(chunk)) = (&self.head, &chunk) {
                     // Only this reader lowers the budget. If the head was
                     // read meanwhile, the swap fails and the budget stays off.
-                    if left != HEAD_READ {
+                    if left < STREAM_ENDED {
                         let rest = left.saturating_sub(chunk.bytes.len());
                         let _ = head.compare_exchange(left, rest, Relaxed, Relaxed);
                     }
+                } else if let Some(head) = &self.head {
+                    head.store(STREAM_ENDED, Relaxed);
                 }
                 Ok(chunk.map(|c| c.bytes))
             }

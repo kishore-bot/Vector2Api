@@ -153,7 +153,17 @@ async fn exchange(
             .map_err(io::Error::other)?
             .into_parts();
         let mut body = BytesMut::new();
-        while let Some(mut chunk) = stream.recv_data().await.map_err(io::Error::other)? {
+        let mut empty = 0;
+        loop {
+            let Some(mut chunk) = stream.recv_data().await.map_err(io::Error::other)? else {
+                // h3 0.0.9 also says None for an empty DATA frame, so ask again.
+                empty += 1;
+                if empty == 16 {
+                    break;
+                }
+                continue;
+            };
+            empty = 0;
             let size = chunk.remaining();
             if size > max_body.saturating_sub(body.len()) {
                 return Err(io::Error::other(

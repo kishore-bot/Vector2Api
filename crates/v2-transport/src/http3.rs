@@ -24,7 +24,9 @@ use v2_core::pulse::{Outcome, Pulse, SpanKind};
 use v2_core::{BodyRule, Error, Head, Parts, Reply, Response, Service};
 
 use crate::group::{Seat, SeatIds};
-use crate::quic::{BidiStream, ClientGone, Connection, HEAD_READ, HeadBudget, LastAccepted};
+use crate::quic::{
+    BidiStream, ClientGone, Connection, HEAD_READ, HeadBudget, LastAccepted, STREAM_ENDED,
+};
 use crate::session::Sessions;
 use crate::{Limits, Phase, Report, Running, Stats, Tls, Transport};
 
@@ -401,7 +403,9 @@ async fn request(
     // On bad or oversized headers h3 has already answered or reset the stream.
     let (head, mut stream) = match timeout_at(deadline, resolver.resolve_request()).await {
         Ok(Ok(resolved)) => {
-            if let Some(budget) = head_budget {
+            if let Some(budget) = &head_budget
+                && budget.load(Relaxed) != STREAM_ENDED
+            {
                 budget.store(HEAD_READ, Relaxed);
             }
             resolved
@@ -496,6 +500,7 @@ async fn request(
                 let _body = trace.map(|trace| trace.span(SpanKind::Body, None));
                 let read = read_body(
                     &mut stream,
+                    head_budget.as_ref(),
                     head.headers(),
                     call.body,
                     limits.max_body_bytes,
@@ -616,8 +621,12 @@ enum BodyError {
     Refuse(Error),
 }
 
+/// The most empty DATA frames, and trailers, in one body.
+const MOST_EMPTY_PARTS: u32 = 1000;
+
 async fn read_body(
     stream: &mut Stream,
+    state: Option<&HeadBudget>,
     headers: &HeaderMap,
     rule: BodyRule,
     max: usize,
@@ -639,10 +648,22 @@ async fn read_body(
     }
     let mut first = Bytes::new();
     let mut many = BytesMut::new();
+    let mut empty = 0;
+    let mut went_on = false;
     loop {
         let Some(mut chunk) = stream.recv_data().await.map_err(|_| BodyError::Gone)? else {
-            break;
+            // h3 0.0.9 also says None for an empty DATA frame and for trailers.
+            // Only the end of the stream ends the body.
+            if state.is_none_or(|state| state.load(Relaxed) == STREAM_ENDED) {
+                break;
+            }
+            empty += 1;
+            if empty > MOST_EMPTY_PARTS {
+                return Err(bad);
+            }
+            continue;
         };
+        went_on |= empty > 0;
         let size = chunk.remaining();
         if first.len() + many.len() + size > max {
             return Err(too_large());
@@ -657,6 +678,11 @@ async fn read_body(
             many.extend_from_slice(&chunk.copy_to_bytes(size));
             first.clear();
         }
+    }
+    // Data after trailers is not allowed. h3 does not say which None was the
+    // trailers, so a body with an empty part before them is refused too.
+    if went_on && !matches!(stream.recv_trailers().await, Ok(None)) {
+        return Err(bad);
     }
     let body = if many.is_empty() {
         first
@@ -759,6 +785,8 @@ async fn send_parts(
             () = sleep(quiet), if !parts.quiet.is_empty() => Ok(Some(Ok(parts.quiet.clone()))),
         };
         match part {
+            // An empty DATA frame looks like the end to clients built on h3.
+            Ok(Some(Ok(part))) if part.is_empty() => {}
             Ok(Some(Ok(part))) => sent = timeout(limit, stream.send_data(part)).await,
             Ok(None) => {
                 return WriteEnd::sent(matches!(timeout(limit, stream.finish()).await, Ok(Ok(()))));
