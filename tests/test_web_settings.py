@@ -31,7 +31,9 @@ def test_nothing_is_on_without_sections():
     assert web.compression.enabled and web.compression.threshold == 1024
     assert web.metrics.enabled is False and web.metrics.public is False
     assert web.http_client.allow_private is False
-    assert SECTIONS == ("cors", "session", "compression", "uploads", "http_client", "metrics")
+    assert SECTIONS == ("cors", "session", "compression", "uploads", "http_client", "metrics", "security", "proxy",
+                        "etag")
+    assert web.security.headers and not web.proxy.trusted and not web.etag.enabled
 
 
 def test_cors_comes_from_vector_toml():

@@ -1,5 +1,5 @@
 """The web sections of vector.toml: `[cors]`, `[session]`, `[compression]`,
-`[uploads]`, `[http_client]` and `[metrics]`.
+`[uploads]`, `[http_client]`, `[metrics]`, `[security]`, `[proxy]` and `[etag]`.
 
 A section is read only when the file has it. Each one is checked here, and the
 release flavor refuses the unsafe choices.
@@ -82,9 +82,8 @@ class HttpClientSettings:
 @dataclasses.dataclass(frozen=True)
 class MetricsSettings:
     """`/metrics`. Off by default. When on, it needs `token`: a scraper sends it as
-    `Authorization: Bearer <token>`. `allow` lists the networks that may read it, but
-    the engine does not pass the client address to Python yet, so `allow` is not
-    enforced on the route (see `vector2.web.metrics.allowed`)."""
+    `Authorization: Bearer <token>`. `allow` lists the networks that may read it,
+    by the client's address (see `[proxy]`). `public` skips that list."""
 
     enabled: bool = False
     path: Annotated[str, MaxLen(128)] = "/metrics"
@@ -131,9 +130,9 @@ class WebSettings:
     uploads: UploadSettings
     http_client: HttpClientSettings
     metrics: MetricsSettings
-    security: SecuritySettings
-    proxy: ProxySettings
-    etag: EtagSettings
+    security: SecuritySettings = dataclasses.field(default_factory=SecuritySettings)
+    proxy: ProxySettings = dataclasses.field(default_factory=ProxySettings)
+    etag: EtagSettings = dataclasses.field(default_factory=EtagSettings)
 
 
 _CLASSES = {
@@ -190,7 +189,7 @@ def _check_proxy(found: ProxySettings) -> None:
                 raise ValueError(net)
         except ValueError as error:
             raise StartupError(f"vector.toml [proxy].trusted has {net!r}. Use CIDR, such as 10.0.0.0/8") from error
-        if bits == "0":
+        if ipaddress.ip_network(net, strict=False).prefixlen == 0:
             raise StartupError(f"vector.toml [proxy].trusted has {net!r}, so any client could name its address")
 
 

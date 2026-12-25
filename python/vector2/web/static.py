@@ -70,7 +70,9 @@ def _find(root: Path, name: str) -> _File | None:
         return None
     if not stat.S_ISREG(found.st_mode) or any(part.startswith(".") for part in inside.parts):
         return None
-    kind = mimetypes.guess_type(name)[0] or "application/octet-stream"
+    kind, packed = mimetypes.guess_type(name)
+    # `x.css.gz` is the packed bytes, not a style sheet.
+    kind = "application/octet-stream" if packed or kind is None else kind
     if kind.startswith("text/") or kind == "application/javascript":
         kind += "; charset=utf-8"
     return _File(target, found.st_size, f'"{found.st_mtime_ns:x}-{found.st_size:x}"', kind)

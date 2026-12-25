@@ -80,6 +80,8 @@ class Server:
         rate_fds: tuple[int, ...] | None = None,
         query_observer: Any = None,
         roles: Roles | None = None,
+        headers: list[tuple[str, str]] = ...,
+        proxies: tuple[list[str], str] | None = None,
     ) -> None: ...
 
 class Roles:

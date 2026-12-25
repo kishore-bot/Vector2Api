@@ -393,7 +393,11 @@ async fn h1_connection(mut tls: TlsStream<TcpStream>, state: Arc<State>, peer: I
                         let upgrade = sender.lock().unwrap().take();
                         match upgrade {
                             Some(upgrade) => upgrade_answer(request, &state, upgrade, peer),
-                            None => refused(v2_core::Error::BadRequest.into()),
+                            None => {
+                                let mut reply = refused(v2_core::Error::BadRequest.into());
+                                add_missing(reply.headers_mut(), state.service.default_headers());
+                                reply
+                            }
                         }
                     }
                 };

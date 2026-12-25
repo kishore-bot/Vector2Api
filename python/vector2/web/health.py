@@ -64,7 +64,8 @@ async def _ask(check: HealthCheck, limit: float) -> bool:
 
 @unit(path="/")
 class HealthRoutes:
-    checks: list[HealthCheck]
+    # None is fine: then `/ready` says ok once the app has started.
+    checks: list[HealthCheck] = []
     limits: HealthSettings
 
     @query(path="/live", public=True, essential=True)

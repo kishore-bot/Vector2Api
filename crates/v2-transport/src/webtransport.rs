@@ -21,7 +21,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::timeout;
 use v2_core::Service;
-use v2_core::edge::{add_missing, push_missing};
+use v2_core::edge::{Extra, add_missing};
 
 use crate::http3::{bind, quic_settings};
 use crate::session::{SessionRoute, Sessions, frame};
@@ -150,14 +150,26 @@ async fn serve_connection(
             || !settings.enable_webtransport()
             || !settings.enable_datagram()
         {
-            reject(&quic, connect, v2_core::Error::BadRequest.into()).await;
+            reject(
+                &quic,
+                connect,
+                v2_core::Error::BadRequest.into(),
+                service.default_headers(),
+            )
+            .await;
             return None;
         }
         let (parts, _) = request.into_parts();
         // Browsers send no credentials on WebTransport, but any page could
         // read a public answer. The Origin check stops that, as for WebSocket.
         if !origin_allowed(&parts.headers, &origins) {
-            reject(&quic, connect, v2_core::Error::Forbidden.into()).await;
+            reject(
+                &quic,
+                connect,
+                v2_core::Error::Forbidden.into(),
+                service.default_headers(),
+            )
+            .await;
             return None;
         }
         let route = match SessionRoute::admit(
@@ -168,9 +180,8 @@ async fn serve_connection(
             quic.remote_address().ip(),
         ) {
             Ok(route) => Arc::new(route),
-            Err(mut error) => {
-                push_missing(&mut error.headers, service.default_headers());
-                reject(&quic, connect, error).await;
+            Err(error) => {
+                reject(&quic, connect, error, service.default_headers()).await;
                 return None;
             }
         };
@@ -195,10 +206,12 @@ async fn reject(
     quic: &quinn::Connection,
     mut connect: RequestStream<Bidi, Bytes>,
     error: v2_core::Response,
+    extra: &Extra,
 ) {
     let mut response = Response::new(());
     *response.status_mut() = error.status;
     response.headers_mut().extend(error.headers);
+    add_missing(response.headers_mut(), extra);
     let _ = connect.send_response(response).await;
     if !error.body.is_empty() {
         let _ = connect.send_data(error.body).await;

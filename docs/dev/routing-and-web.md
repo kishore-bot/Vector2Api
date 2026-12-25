@@ -363,12 +363,14 @@ class Database(HealthCheck):
     db: Db
 
     async def check(self) -> bool:
-        await self.db.count(Order)
+        await self.db.count(Setting)      # a Model without tenant=True
         return True
 
 
 app = App(HealthRoutes, Orders)
 ```
+
+A check has no caller, so it cannot read a table with `tenant=True`: count a table without tenants. `/ready` has the rate of `Access(rate=...)`, if there is one.
 
 `/live` asks nothing. `/ready` asks every check at once, each for at most `[health] timeout` seconds (2), and answers 503 when one fails. Both answer only `{"ok": true}` or `{"ok": false}`. The log names the check.
 

@@ -7,8 +7,10 @@ from dataclasses import dataclass
 
 import pytest
 
-from vector2 import App, Caller, Rate, StartupError, command, provider, query, unit
+from vector2 import App, Caller, Db, Model, Rate, StartupError, command, key, provider, query, unit
+from vector2.config.settings import Config
 from vector2.core.unit import ClientAddress
+from vector2.data.db import open_db
 from vector2.testing import TestApp
 from vector2.web.health import HealthCheck, HealthRoutes
 from vector2.web.static import Static
@@ -86,18 +88,33 @@ async def test_the_section_sets_the_headers():
         assert "x-frame-options" not in headers(await get(test, "/nothing"))
 
 
-async def test_tcp_and_quic_answer_alike(tls):
-    app = App(Notes, tokens=TOKENS, config={"server": {"http_tcp": True}})
+async def test_tcp_and_quic_answer_alike(tls, folder):
+    config = {"server": {"http_tcp": True}, **TRUSTED}
+    app = App(Notes, Static(str(folder), path="/assets"), tokens=TOKENS, config=config)
     async with app.serve(**tls.files) as server:
+        async def curl(protocol, path, *extra):
+            command_ = tls.curl(server.port, path, "-i", *extra)
+            command_[command_.index("--http3-only")] = protocol
+            process = await asyncio.create_subprocess_exec(*command_, stdout=asyncio.subprocess.PIPE)
+            out = (await process.communicate())[0].decode().lower()
+            head, _, body = out.partition("\r\n\r\n")
+            return head, body
+
+        auth = ("-H", "authorization: Bearer ann")
         for protocol, version in (("--http1.1", "1.1"), ("--http2", "2"), ("--http3-only", "3")):
             for path in ("/notes/ip", "/notes/mine", "/nothing"):
-                command_ = tls.curl(server.port, path, "-i")
-                command_[command_.index("--http3-only")] = protocol
-                process = await asyncio.create_subprocess_exec(*command_, stdout=asyncio.subprocess.PIPE)
-                out = (await process.communicate())[0].decode().lower()
-                assert out.startswith(f"http/{version}"), (protocol, out)
-                assert "x-content-type-options: nosniff" in out, (protocol, path)
-                assert out.count("x-frame-options: deny") == 1
+                head, _ = await curl(protocol, path)
+                assert head.startswith(f"http/{version}"), (protocol, head)
+                assert "x-content-type-options: nosniff" in head, (protocol, path)
+                assert head.count("x-frame-options: deny") == 1
+            head, body = await curl(protocol, "/notes/ip", "-H", "x-forwarded-for: 203.0.113.7")
+            assert body.strip() == '"203.0.113.7"', (protocol, body)
+            head, _ = await curl(protocol, "/notes/mine", *auth)
+            tag = next(line.split(": ", 1)[1].strip() for line in head.splitlines() if line.startswith("etag:"))
+            head, body = await curl(protocol, "/notes/mine", *auth, "-H", f"if-none-match: {tag}")
+            assert (head.split()[1], body) == ("304", ""), (protocol, head)
+            head, body = await curl(protocol, "/assets/a.txt", "-H", "range: bytes=2-4")
+            assert (head.split()[1], body) == ("206", "234"), (protocol, head)
 
 
 # The client behind a proxy
@@ -132,7 +149,7 @@ async def test_a_caller_cannot_get_a_new_rate_by_naming_another_address():
         assert [reply.status for reply in calls] == [200, 200, 429]
 
 
-@pytest.mark.parametrize("net", ["0.0.0.0/0", "::/0", "nonsense", "10.0.0.0/255.0.0.0"])
+@pytest.mark.parametrize("net", ["0.0.0.0/0", "0.0.0.0/00", "::/0", "nonsense", "10.0.0.0/255.0.0.0"])
 def test_a_bad_trusted_network_stops_the_start(net):
     with pytest.raises(StartupError, match="proxy"):
         App(Notes, tokens=TOKENS, config={"proxy": {"trusted": [net]}})
@@ -219,6 +236,34 @@ async def test_ready_says_only_ok():
         for path in ("/live", "/ready"):
             reply = await get(test, path)
             assert (reply.status, reply.json) == (200, {"ok": True})
+
+
+async def test_live_and_ready_work_without_any_check():
+    async with served(HealthRoutes) as test:
+        for path in ("/live", "/ready"):
+            assert (await get(test, path)).status == 200
+
+
+class Row(Model, table="edge_health_rows"):
+    id: int = key()
+
+
+@provider
+class DatabaseCheck(HealthCheck):
+    name = "database"
+    db: Db
+
+    async def check(self) -> bool:
+        await self.db.count(Row)
+        return True
+
+
+async def test_a_check_can_ask_the_database(database):
+    async with open_db(Config({"database": database}).database) as db:
+        await db.create_tables(Row)
+    async with served(HealthRoutes, config={"database": database}, provide=[DatabaseCheck]) as test:
+        reply = await get(test, "/ready")
+        assert (reply.status, reply.json) == (200, {"ok": True})
 
 
 async def raises():

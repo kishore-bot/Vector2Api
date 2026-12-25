@@ -190,7 +190,13 @@ impl TcpRequests {
                         .headers_mut()
                         .insert(http::header::HOST, value.clone());
                 }
-                for field in ["authorization", "idempotency-key"] {
+                // The forwarding headers too: a trusted proxy names the client there.
+                for field in [
+                    "authorization",
+                    "idempotency-key",
+                    "x-forwarded-for",
+                    "forwarded",
+                ] {
                     for value in head.headers.get_all(field) {
                         target.headers_mut().append(field, value.clone());
                     }
