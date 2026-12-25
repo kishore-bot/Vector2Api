@@ -10,13 +10,14 @@ from dataclasses import replace
 from typing import Any
 
 from vector2 import _native
-from vector2.core.errors import Conflict, Contended, StartupError
+from vector2.core.errors import Conflict, StartupError
 from vector2.core.graph import Graph
 from vector2.core.reply import Reply, Request
 from vector2.core.types import Shape, hints, shape_of
 from vector2.core.unit import UNIT_LIMIT, UNIT_PATH, OperationMark
 from vector2.data import batch
 from vector2.data.db import Db
+from vector2.data.tx import Contended
 from vector2.web.routes import raw_route
 from vector2.webhooks.senders import Delivery, Sender
 from vector2.webhooks.stored import WebhookReceipt
@@ -78,10 +79,10 @@ async def _once(db: Db, keys: list[str], handler: Callable, args: list[Any]) -> 
             try:
                 for one in keys:
                     await db.add(WebhookReceipt(id=one))
-            except (Conflict, Contended) as error:  # MongoDB says Contended when both write at once
+            except Conflict as error:
                 raise _Seen from error
             await handler(*args)
-    except _Seen:
+    except (_Seen, Contended):  # MongoDB says Contended at the end, when two write at once
         # Only a receipt that is committed says that the event was handled.
         for one in keys:
             if await db.find(WebhookReceipt, one, fresh=True) is not None:
