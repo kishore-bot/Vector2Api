@@ -5,7 +5,7 @@ decides the text: the model, the conditions with their order, whether a value is
 the tenant and soft-delete conditions, the sorts and the lock.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Hashable
 from typing import Any
 
 from vector2.data.select import Condition, Place, Select
@@ -19,7 +19,7 @@ _texts: dict[tuple[Any, ...], str] = {}
 
 
 def sql_of(
-    places: Callable[[list[Any]], Place], kind: str, select: Select[Any], render: Callable[[Place], str],
+    places: Callable[[list[Any]], Place], kind: Hashable, select: Select[Any], render: Callable[[Place], str],
     *, parts: tuple[Condition, ...] = (), last: tuple[Any, ...] = (),
 ) -> tuple[str, list[Any]]:
     """The text that `render` writes, and its values. `parts` are conditions that

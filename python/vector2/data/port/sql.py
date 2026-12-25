@@ -32,7 +32,7 @@ from vector2.core.errors import (
 )
 from vector2.data import tenant
 from vector2.data.db import (
-    NO_CLASS, TENANT_HINT, UNLIMITED, Db, _raw_update_hint, counted, in_lock_order, set_many_checks,
+    NO_CLASS, TENANT_HINT, UNLIMITED, Db, _raw_update_hint, counted, counts_apart, in_lock_order, set_many_checks,
 )
 from vector2.data.model import Meta, Model, meta_of, quoted
 from vector2.data.port import codec, ddl, features, guard, query
@@ -363,6 +363,12 @@ class SqlPort(Db):
         sql = self._select_sql(select, tenant.scope(meta), params, count=True, parts=parts)
         rows, _, _ = await self._statement(sql, params.values)
         return list(rows[0].values())
+
+    async def counts_of(self, ref: Column, key: object, *conditions: Condition | bool) -> list[int]:
+        return await counts_apart(self, ref, key, conditions)
+
+    async def _add_rows(self, rows: list[Any]) -> list[Any]:
+        return [await self.add(row) for row in rows]
 
     # Writing
 

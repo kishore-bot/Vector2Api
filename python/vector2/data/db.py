@@ -3,12 +3,13 @@
 import asyncio
 import contextlib
 import dataclasses
+import functools
 import json
 import logging
 import re
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -39,7 +40,7 @@ from vector2.data.select import Change, Column, Condition, Given, Place, Select,
 from vector2.data.soft import hides_deleted
 from vector2.data.tenant import check_sql, is_unscoped, scope
 from vector2.data.texts import sql_of
-from vector2.data.view import View, view_of
+from vector2.data.view import View, root_of, view_of
 from vector2.data.tx import Contended, Isolation, current, transaction
 from vector2.core.types import shape_of
 from vector2.runtime import pulse
@@ -51,6 +52,10 @@ log = logging.getLogger("vector2")
 UNLIMITED = 1000
 # Rows that one `set_many` changes. Bigger dicts are split by the caller.
 SET_MANY_LIMIT = 1000
+# Rows that one `add_all` may store. Bigger lists are split by the caller.
+ADD_ALL_LIMIT = 1000
+# Rows of one INSERT. Few sizes, so that few statements are prepared.
+ROWS_TOGETHER = (128, 64, 32, 16, 8, 7, 6, 5, 4, 3, 2, 1)
 # Conditions of one `counts`.
 MOST_COUNTS = 100
 
@@ -220,6 +225,38 @@ class Db:
         rows, _ = await self._read(sql, values)
         return list(rows[0].values())
 
+    async def counts_of(self, ref: Column, key: object, *conditions: Condition | bool) -> list[int]:
+        """Several counts of the rows that point at one row, as `counts` gives
+        them. Raises `NotFound` when that row does not exist for the caller:
+
+            total, open_ = await db.counts_of(Task.project_id, id, Task.state == "open")
+
+        On PostgreSQL the check and the counts are one statement."""
+        root = root_of(ref, "counts_of")
+        meta = meta_of(ref.model)
+        select, parts = counted(Select(ref.model).where(ref == key), conditions)
+        select = _scoped_select(select, meta, scope(meta))
+        tenant = scope(root)
+        hidden = bool(root.soft_name) and hides_deleted()
+
+        def render(place: Place) -> str:
+            sql = (
+                f"{select.counts_sql(place, parts)} HAVING EXISTS (SELECT 1 FROM {quoted(root.table)} "
+                f"WHERE {quoted(root.key.name)} = {place(key)}"
+            )
+            if tenant is not None:
+                sql += f" AND {quoted(root.tenant_name)} = {place(tenant)}"
+            return sql + (f" AND {quoted(root.soft_name)} IS NULL)" if hidden else ")")
+
+        sql, values = sql_of(
+            _places, ("counts of", ref.name, tenant is None, hidden), select, render,
+            parts=parts, last=(key,) if tenant is None else (key, tenant),
+        )
+        rows, _ = await self._read(sql, values)
+        if not rows:
+            raise NotFound(f"there is no such {root.cls.__name__}")
+        return list(rows[0].values())
+
     async def _rows(self, select: Select[Any], most: int, cache=None) -> list[Any]:
         meta = meta_of(select.model)
         tenant = scope(meta)
@@ -280,20 +317,7 @@ class Db:
         key. For a scoped model, leave the tenant field empty to use the caller's
         tenant. The object that was passed stays as it was."""
         meta = meta_of(type(row))
-        tenant = scope(meta)
-        given = {}
-        for column in meta.columns.values():
-            value = getattr(row, column.name)
-            if column.name == meta.tenant_name and tenant is not None:
-                if value is not None:
-                    raise Invalid(f"{column.name}: leave the tenant field empty to use the caller's tenant")
-                value = tenant
-            if value is None and column.made:
-                if column.sql_type == "uuid":
-                    value = uuid.uuid7()
-                elif column.sql_type != "text":
-                    continue  # the database knows it
-            given[column.name] = value
+        given = _new_row(meta, row, scope(meta))
         names = ", ".join(map(quoted, given))
         places = ", ".join(f"${i + 1}" for i in range(len(given)))
         into = f"({names}) VALUES ({places})" if given else "DEFAULT VALUES"
@@ -308,6 +332,67 @@ class Db:
             # A reference is missing. The steps below find out which one.
         rows = await self._write_refs(meta, sql, values, refs, tenant)
         return rows[0]
+
+    async def add_all[M: Model](self, rows: Iterable[M]) -> list[M]:
+        """Stores up to 1,000 new rows, all or none, and returns them in the same
+        order. PostgreSQL stores rows of one model together in a few statements.
+        In a transaction a duplicate ends it, as for `add`."""
+        rows = list(rows)
+        if len(rows) > ADD_ALL_LIMIT:
+            raise Invalid(f"add_all stores up to {ADD_ALL_LIMIT} rows at a time. Split the list")
+        if not rows:
+            return []
+        if current() is not None:
+            return await self._add_rows(rows)
+        async with self.transaction():
+            return await self._add_rows(rows)
+
+    async def _add_rows(self, rows: list[Any]) -> list[Any]:
+        meta = meta_of(type(rows[0]))
+        tenant = scope(meta)
+        if len(rows) == 1 or any(type(row) is not meta.cls for row in rows):
+            return [await self.add(row) for row in rows]
+        found = [_new_row(meta, row, tenant) for row in rows]
+        refs: dict[str, tuple[Meta, dict[Any, None]]] = {}
+        for given in found:
+            for target, value in _tenant_refs(meta, given):
+                refs.setdefault(target.table, (target, {}))[1][value] = None
+        if not _together(meta, found, refs, tenant):
+            return [await self.add(row) for row in rows]
+        values = [_values(meta, given) for given in found]
+        if refs:
+            await self._hold(refs, tenant)
+        stored: list[Any] = []
+        while len(stored) < len(rows):
+            n = next(size for size in ROWS_TOGETHER if size <= len(rows) - len(stored))
+            part = values[len(stored):len(stored) + n]
+            sql = _insert_sql(meta.table, tuple(found[0]), meta.names, n)
+            made = await self._write(meta, sql, [value for row in part for value in row])
+            key = meta.key.name
+            if key in found[0]:
+                by_key = {getattr(row, key): row for row in made}
+                stored += [by_key[given[key]] for given in found[len(stored):len(stored) + n]]
+            else:
+                # The numbers are given in the order of VALUES. The order of RETURNING is not promised.
+                stored += sorted(made, key=lambda row: getattr(row, key))
+        return stored
+
+    async def _hold(self, refs: dict[str, tuple[Meta, dict[Any, None]]], tenant: str) -> None:
+        """Checks that these rows are in the tenant, and holds them until the
+        transaction ends, as `add` does. One statement for all of them."""
+        values: list[Any] = [tenant]
+        checks = []
+        for target, keys in refs.values():
+            values.append(list(keys))
+            checks.append(
+                f"(SELECT count(*) FROM (SELECT 1 FROM {quoted(target.table)} WHERE {quoted(target.key.name)} = "
+                f"ANY(${len(values)}) AND {quoted(target.tenant_name)} = $1 ORDER BY {quoted(target.key.name)} "
+                f'FOR SHARE) AS "held") AS "n{len(values)}"'
+            )
+        rows, _ = await self._run(f"SELECT {', '.join(checks)}", values)
+        for (target, keys), n in zip(refs.values(), rows[0].values(), strict=True):
+            if n != len(keys):
+                raise NotFound(f"there is no such {target.cls.__name__}")
 
     async def update[M: Model](self, row: M, **changes: Any) -> M:
         """Changes these fields of the row and returns it as it is now. Raises
@@ -945,6 +1030,53 @@ def _raw_update_hint(text: str) -> str:
         return (" A raw UPDATE with SET changes columns the models do not check. "
                 "Write db.update(row, field=value), or db.change(Model, key, Model.field.increment()).")
     return ""
+
+
+async def counts_apart(db: Db, ref: Column, key: object, conditions: tuple[Any, ...]) -> list[int]:
+    """`counts_of` in two steps, for the other databases."""
+    await db.get(root_of(ref, "counts_of").cls, key)
+    return await db.counts(Select(ref.model).where(ref == key), *conditions)
+
+
+def _new_row(meta: Meta, row: Model, tenant: str | None) -> dict[str, Any]:
+    """The values of a new row. What the database fills in is left out."""
+    given = {}
+    for column in meta.columns.values():
+        value = getattr(row, column.name)
+        if column.name == meta.tenant_name and tenant is not None:
+            if value is not None:
+                raise Invalid(f"{column.name}: leave the tenant field empty to use the caller's tenant")
+            value = tenant
+        if value is None and column.made:
+            if column.sql_type == "uuid":
+                value = uuid.uuid7()
+            elif column.sql_type != "text":
+                continue  # the database knows it
+        given[column.name] = value
+    return given
+
+
+def _together(
+    meta: Meta, found: list[dict[str, Any]], refs: dict[str, tuple[Meta, dict[Any, None]]], tenant: str | None,
+) -> bool:
+    """Whether one INSERT can store these rows as single ones would be stored."""
+    first, key = found[0], meta.key.name
+    if not first or any(given.keys() != first.keys() for given in found):
+        return False
+    # Without one tenant for all, or when rows may point at each other, each row has its own check.
+    if refs and (tenant is None or meta.table in refs):
+        return False
+    if key in first:
+        # The answer is matched by key.
+        return all(batch.eligible(meta, given[key]) for given in found)
+    return batch.numbered(meta)
+
+
+@functools.lru_cache(maxsize=256)
+def _insert_sql(table: str, names: tuple[str, ...], returned: str, rows: int) -> str:
+    n = len(names)
+    places = ", ".join(f"({', '.join(f'${row * n + i + 1}' for i in range(n))})" for row in range(rows))
+    return f"INSERT INTO {quoted(table)} ({', '.join(map(quoted, names))}) VALUES {places} RETURNING {returned}"
 
 
 def _tenant_refs(meta: Meta, given: dict[str, Any]) -> list[tuple[Meta, Any]]:

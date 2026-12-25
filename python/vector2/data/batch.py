@@ -194,6 +194,11 @@ def eligible(meta, key):
     return type(key) is _TYPES[meta.key.sql_type]
 
 
+def numbered(meta):
+    """Whether the database counts the keys, so that a later row has a higher one."""
+    return meta.key.sql_type == "bigint"
+
+
 class _Load:
     def __init__(self, state, group, meta):
         self.state = state

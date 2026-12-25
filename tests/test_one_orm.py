@@ -526,6 +526,17 @@ async def test_order_limit_first_count_exists(target: Target) -> None:
             for wrong in ((), (True,), (OneCustomer.id == 1,)):
                 with pytest.raises(TypeError):
                     await db.counts(OneOrder, *wrong)
+            assert await db.counts_of(OneOrder.customer_id, buyer.id, OneOrder.amount > 1) == [3, 2]
+            with pytest.raises(NotFound):
+                await db.counts_of(OneOrder.customer_id, 987_654, OneOrder.amount > 1)
+            more = await db.add_all(OneOrder(number=f"m{n}", customer_id=buyer.id, amount=50 + n) for n in range(3))
+            assert [row.amount for row in more] == [50, 51, 52]
+            assert await db.count(Select(OneOrder)) == 6
+            with pytest.raises(NotFound):
+                await db.add_all([OneOrder(number="n1", customer_id=buyer.id), OneOrder(number="n2", customer_id=987_654)])
+            assert await db.count(Select(OneOrder)) == 6
+            for row in more:
+                await db.delete(row)
             orders = repo_of(db, OneOrder)
             assert await orders.exists(number="a")
             assert not await orders.exists(number="zz")
