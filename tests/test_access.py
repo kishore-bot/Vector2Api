@@ -2,6 +2,7 @@
 every way around a rule must be closed."""
 
 import asyncio
+import contextlib
 import sys
 import types
 from dataclasses import dataclass
@@ -211,8 +212,8 @@ TOKENS = {
 }
 
 
-@pytest.fixture
-async def shop(database):
+@contextlib.asynccontextmanager
+async def shop_on(database):
     async with open_db(Config({"database": database}).database) as db:
         await db.create_tables(Bill, Line)
     async with TestApp(App(Bills, Mine, tokens=TOKENS, config={"database": database})) as test:
@@ -225,71 +226,76 @@ async def made(shop, token: str, owner: str, total: int) -> int:
     return reply.json["id"]
 
 
-async def test_a_role_has_everything_of_its_bases(shop):
-    names = {token: (await shop.call("Bills.me", token=token)).json for token in ("viewer", "staff", "boss", "plain")}
-    assert names["viewer"] == ["bills:mine", "bills:read", "viewer"]
-    assert names["staff"] == ["bills:mine", "bills:read", "bills:write", "staff"]
-    assert names["boss"] == ["bills:broken", "bills:mine", "bills:read", "bills:refund", "bills:write", "boss"]
-    assert names["plain"] == ["bills:read"]
+async def test_a_role_has_everything_of_its_bases(database):
+    async with shop_on(database) as shop:
+        names = {token: (await shop.call("Bills.me", token=token)).json for token in ("viewer", "staff", "boss", "plain")}
+        assert names["viewer"] == ["bills:mine", "bills:read", "viewer"]
+        assert names["staff"] == ["bills:mine", "bills:read", "bills:write", "staff"]
+        assert names["boss"] == ["bills:broken", "bills:mine", "bills:read", "bills:refund", "bills:write", "boss"]
+        assert names["plain"] == ["bills:read"]
 
 
-async def test_the_role_the_row_and_the_rule_decide_in_this_order(shop):
-    id = await made(shop, "staff", "ann", 100)
+async def test_the_role_the_row_and_the_rule_decide_in_this_order(database):
+    async with shop_on(database) as shop:
+        id = await made(shop, "staff", "ann", 100)
 
-    async def refund(token, amount, bill=id):
-        return (await shop.call("Bills.refund", {"bill": bill}, data={"amount": amount}, token=token)).status
+        async def refund(token, amount, bill=id):
+            return (await shop.call("Bills.refund", {"bill": bill}, data={"amount": amount}, token=token)).status
 
-    assert await refund("staff", 10) == 403
-    assert await refund("staff", 10, id + 999) == 403  # the role comes before the row
-    assert await refund("boss", 10, id + 999) == 404
-    assert await refund("beta", 10) == 404  # another tenant
-    assert await refund("boss", 101) == 403
-    assert await refund("boss", 100) == 200
-    assert await refund("boss", 1) == 403  # the rule saw the row as it is now
-    assert (await shop.call("Bills.one", {"id": id}, token="viewer")).json["total"] == 0
-    assert (await shop.call("Bills.one", {"id": id}, token="nope")).status == 401
-
-
-async def test_a_rule_that_fails_says_no(shop):
-    reply = await shop.call("Bills.broken", token="boss")
-    assert reply.status == 403
-    assert b"mistake" not in reply.body
+        assert await refund("staff", 10) == 403
+        assert await refund("staff", 10, id + 999) == 403  # the role comes before the row
+        assert await refund("boss", 10, id + 999) == 404
+        assert await refund("beta", 10) == 404  # another tenant
+        assert await refund("boss", 101) == 403
+        assert await refund("boss", 100) == 200
+        assert await refund("boss", 1) == 403  # the rule saw the row as it is now
+        assert (await shop.call("Bills.one", {"id": id}, token="viewer")).json["total"] == 0
+        assert (await shop.call("Bills.one", {"id": id}, token="nope")).status == 401
 
 
-async def test_only_filters_every_read_and_write(shop):
-    own, other = await made(shop, "staff", "ann", 5), await made(shop, "staff", "bob", 7)
-
-    async def get(name, token, **values):
-        reply = await shop.call(f"Mine.{name}", values, token=token)
-        return reply.json if reply.status == 200 else reply.status
-
-    assert await get("all", "viewer") == [own]
-    assert sorted(await get("all", "boss")) == [own, other]
-    assert await get("numbers", "viewer") == [1, 1, 1, own]
-    assert await get("numbers", "beta") == [0, 0, 0, 0]
-    assert (await get("one", "viewer", id=own), await get("one", "viewer", id=other)) == (own, 404)
-    assert await get("all", "nobody") == 403  # `only` said False
-    assert await get("flow", "viewer") == own
-
-    async def touch(what, id, token="viewer"):
-        return (await shop.call("Mine.touch", {"what": what, "id": id}, token=token)).status
-
-    for what in ("get", "lock", "update", "change", "set", "lines", "delete"):
-        assert await touch(what, other) == 404, what
-    assert sorted(await get("all", "boss")) == [own, other]
-    for what in ("get", "lock", "update", "change", "set", "lines", "delete"):
-        assert await touch(what, own) == 200, what
-    assert await get("all", "boss") == [other]
-    assert await touch("sql", other) == 500  # refused: SQL by hand cannot be filtered
-    assert await touch("sql", other, "boss") != 200  # a tenant database refuses it too
+async def test_a_rule_that_fails_says_no(database):
+    async with shop_on(database) as shop:
+        reply = await shop.call("Bills.broken", token="boss")
+        assert reply.status == 403
+        assert b"mistake" not in reply.body
 
 
-async def test_two_refunds_at_once_do_not_pass_the_same_check(shop):
-    id = await made(shop, "staff", "ann", 100)
-    replies = await asyncio.gather(*(
-        shop.call("Bills.refund", {"bill": id}, data={"amount": 60}, token="boss") for _ in range(8)))
-    assert sorted(reply.status for reply in replies) == [200] + [403] * 7
-    assert (await shop.call("Bills.one", {"id": id}, token="viewer")).json["total"] == 40
+async def test_only_filters_every_read_and_write(database):
+    async with shop_on(database) as shop:
+        own, other = await made(shop, "staff", "ann", 5), await made(shop, "staff", "bob", 7)
+
+        async def get(name, token, **values):
+            reply = await shop.call(f"Mine.{name}", values, token=token)
+            return reply.json if reply.status == 200 else reply.status
+
+        assert await get("all", "viewer") == [own]
+        assert sorted(await get("all", "boss")) == [own, other]
+        assert await get("numbers", "viewer") == [1, 1, 1, own]
+        assert await get("numbers", "beta") == [0, 0, 0, 0]
+        assert (await get("one", "viewer", id=own), await get("one", "viewer", id=other)) == (own, 404)
+        assert await get("all", "nobody") == 403  # `only` said False
+        assert await get("flow", "viewer") == own
+
+        async def touch(what, id, token="viewer"):
+            return (await shop.call("Mine.touch", {"what": what, "id": id}, token=token)).status
+
+        for what in ("get", "lock", "update", "change", "set", "lines", "delete"):
+            assert await touch(what, other) == 404, what
+        assert sorted(await get("all", "boss")) == [own, other]
+        for what in ("get", "lock", "update", "change", "set", "lines", "delete"):
+            assert await touch(what, own) == 200, what
+        assert await get("all", "boss") == [other]
+        assert await touch("sql", other) == 500  # refused: SQL by hand cannot be filtered
+        assert await touch("sql", other, "boss") != 200  # a tenant database refuses it too
+
+
+async def test_two_refunds_at_once_do_not_pass_the_same_check(database):
+    async with shop_on(database) as shop:
+        id = await made(shop, "staff", "ann", 100)
+        replies = await asyncio.gather(*(
+            shop.call("Bills.refund", {"bill": id}, data={"amount": 60}, token="boss") for _ in range(8)))
+        assert sorted(reply.status for reply in replies) == [200] + [403] * 7
+        assert (await shop.call("Bills.one", {"id": id}, token="viewer")).json["total"] == 40
 
 
 async def test_a_cached_method_does_not_share_filtered_rows(database):
@@ -343,7 +349,7 @@ async def test_routes_without_python_check_roles_too(database):
 def refused(*units, access=None, text, **options):
     provide = [] if access is None else [access]
     with pytest.raises(StartupError, match=text):
-        App(*units, tokens=TOKENS, provide=provide, config={"database": {"name": "x"}}, **options)
+        App(*units, tokens=TOKENS, provide=provide, config={"database": {"name": "x", "user": "x"}}, **options)
 
 
 def one(mark):
@@ -483,6 +489,7 @@ def test_a_row_in_the_path_needs_no_access(database):
         async def one(self, bill: Bill) -> Bill:
             return bill
 
+    Plain.__module__ = "test_access_nowhere"
     App(Plain, tokens=TOKENS, config={"database": database})
 
 
