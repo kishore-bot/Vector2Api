@@ -1,10 +1,11 @@
-//! Which servers the client for tools trusts.
+//! Which servers and which answers the client for tools trusts.
 
 mod support;
 
 use std::io::Write;
 use std::net::{SocketAddr, UdpSocket};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -111,4 +112,58 @@ async fn silence_ends_with_a_helpful_message() {
     let error = call(request, Some(&file(&ca)), limit).await.unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
     assert!(error.to_string().contains("UDP"), "{error}");
+}
+
+/// A server that gives these bytes as the answer to its first request.
+async fn answers(identity: &Identity, answer: Vec<u8>) -> SocketAddr {
+    let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_protocol_versions(&[&rustls::version::TLS13])
+    .unwrap()
+    .with_no_client_auth()
+    .with_single_cert(vec![identity.cert.clone()], identity.key.clone_key())
+    .unwrap();
+    tls.alpn_protocols = vec![b"h3".to_vec()];
+    let tls = quinn::crypto::rustls::QuicServerConfig::try_from(tls).unwrap();
+    let config = quinn::ServerConfig::with_crypto(Arc::new(tls));
+    let endpoint = quinn::Endpoint::server(config, LOOPBACK.parse().unwrap()).unwrap();
+    let addr = endpoint.local_addr().unwrap();
+    tokio::spawn(async move {
+        let client = endpoint.accept().await.unwrap().await.unwrap();
+        let (mut send, mut recv) = client.accept_bi().await.unwrap();
+        recv.read_to_end(4096).await.unwrap();
+        send.write_all(&answer).await.unwrap();
+        send.finish().unwrap();
+        client.closed().await;
+    });
+    addr
+}
+
+#[tokio::test]
+async fn a_cut_answer_is_an_error_and_never_a_short_one() {
+    let head = [1, 3, 0, 0, 0xd9]; // 200, from the fixed table of QPACK
+    let empty = |n: usize| [0, 0].repeat(n);
+    let hello = [&[0, 5][..], b"hello"].concat();
+    for (parts, wanted) in [
+        (vec![hello.clone()], Some("hello")),
+        (vec![], Some("")),
+        (vec![empty(3), hello.clone(), empty(3)], Some("hello")),
+        (vec![empty(15), hello.clone()], Some("hello")),
+        // More than the client reads. It must not say that the answer is empty.
+        (vec![empty(16), hello.clone()], None),
+        (vec![hello.clone(), empty(40), hello.clone()], None),
+        (vec![hello[..4].to_vec()], None),
+        (vec![hello.clone(), vec![0]], None),
+    ] {
+        let (ca, identity) = signed("localhost");
+        let sent = [&head[..], &parts.concat()].concat();
+        let addr = answers(&identity, sent.clone()).await;
+        let got = ask(addr, &ca).await;
+        assert_eq!(
+            got.as_deref().ok(),
+            wanted.map(str::as_bytes),
+            "{sent:?}: {got:?}"
+        );
+    }
 }

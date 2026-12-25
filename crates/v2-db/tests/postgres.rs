@@ -713,6 +713,93 @@ async fn a_query_that_is_given_up_stops_on_the_server() {
     );
 }
 
+/// Clients that always leave early must not keep the pool without connections.
+#[tokio::test]
+async fn a_connection_that_nobody_waited_for_is_kept() {
+    let mut settings = settings("postgres");
+    settings.size = 2;
+    let pool = pool(&settings);
+    for _ in 0..2 {
+        let one = pool.lease();
+        assert!(futures_util::FutureExt::now_or_never(one).is_none());
+    }
+    let start = Instant::now();
+    while pool.stats().idle < 2 {
+        assert!(start.elapsed() < Duration::from_secs(5), "thrown away");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(ask(&pool, "SELECT 1", &[]).await, Value::Int(1));
+    assert_eq!(pool.stats().idle, 2);
+}
+
+/// Starts this and leaves when it has to wait `after` times.
+async fn give_up<T>(after: usize, work: impl Future<Output = T>) {
+    let mut work = std::pin::pin!(work);
+    for _ in 0..=after {
+        if futures_util::FutureExt::now_or_never(work.as_mut()).is_some() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_micros(200)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_short_query_that_is_given_up_leaves_a_good_connection() {
+    let (mut settings, _admin) = database("given_up_short").await;
+    settings.size = 1;
+    let pool = pool(&settings);
+    let who = "SELECT pg_backend_pid()";
+    let made = pool.query("CREATE TABLE marks (n int4)", &[]).await;
+    made.unwrap();
+    let first = ask(&pool, who, &[]).await;
+    for n in 0..200 {
+        // Left at different moments: while it is prepared, sent or answered.
+        let sql = "SELECT $1::int4, 'old answer' FROM pg_sleep(0.001)";
+        give_up(n % 9, pool.query(sql, &[Value::Int(n as i64).into()])).await;
+        let sql = "SELECT $1::int4 + 1";
+        let next = ask(&pool, sql, &[Value::Int(n as i64).into()]).await;
+        assert_eq!(
+            next,
+            Value::Int(n as i64 + 1),
+            "the answer of another query"
+        );
+        // In a transaction nothing may stay, and the next one is outside of it.
+        let mut lease = pool.lease().await.unwrap();
+        give_up(n % 7, async {
+            lease.begin(begin(Isolation::ReadCommitted, 5000)).await?;
+            let made = lease.query("INSERT INTO marks VALUES (1)", &[]).await;
+            made.map(|_| std::future::pending::<()>())?.await;
+            Ok::<_, Error>(())
+        })
+        .await;
+        drop(lease);
+        let open = "SELECT count(*) FROM pg_locks WHERE pid = pg_backend_pid() \
+                    AND relation = 'marks'::regclass";
+        assert_eq!(ask(&pool, open, &[]).await, Value::Int(0));
+    }
+    assert_eq!(
+        ask(&pool, "SELECT count(*) FROM marks", &[]).await,
+        Value::Int(0)
+    );
+    assert_eq!(ask(&pool, who, &[]).await, first, "it was thrown away");
+}
+
+#[tokio::test]
+async fn half_prepared_statements_do_not_pile_up() {
+    let mut settings = settings("postgres");
+    settings.size = 1;
+    let pool = pool(&settings);
+    ask(&pool, "SELECT 1", &[]).await;
+    for n in 0..100 {
+        give_up(0, pool.query(&format!("SELECT {n} AS half"), &[])).await;
+    }
+    let kept = "SELECT count(*) FROM pg_prepared_statements WHERE statement LIKE '%AS half'";
+    let Value::Int(kept) = ask(&pool, kept, &[]).await else {
+        panic!("not a number");
+    };
+    assert!(kept <= 17, "{kept} statements that nobody can use");
+}
+
 #[tokio::test]
 async fn a_slow_statement_is_stopped() {
     let mut settings = settings("postgres");

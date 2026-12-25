@@ -172,6 +172,8 @@ async fn exchange(
             }
             body.extend_from_slice(&chunk.copy_to_bytes(size));
         }
+        // An error when there is still data, so a cut answer never looks whole.
+        stream.recv_trailers().await.map_err(io::Error::other)?;
         Ok(Response::from_parts(parts, body.freeze()))
     };
     tokio::pin!(work);

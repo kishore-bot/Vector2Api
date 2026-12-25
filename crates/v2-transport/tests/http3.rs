@@ -271,7 +271,9 @@ async fn a_huge_declared_head_is_stopped_early() {
 #[tokio::test]
 async fn overload_is_shed_and_recovers() {
     let gate = Gate::new();
-    let server = serve(vec![ping(), gate.route()], short(|l| l.max_inflight = 2));
+    let live = Route::new(Method::GET, "/live", |_, _| Reply::Now(text("1"))).essential(true);
+    let routes = vec![ping(), gate.route(), live];
+    let server = serve(routes, short(|l| l.max_inflight = 2));
     let client = Arc::new(Client::connect(&server).await);
     let waiting: Vec<_> = (0..2)
         .map(|_| {
@@ -286,6 +288,8 @@ async fn overload_is_shed_and_recovers() {
         assert_eq!(shed.headers["retry-after"], "1");
         assert!(has_code(&shed.body, "E_OVERLOAD"));
     }
+    // An essential route has a few places more, but no unlimited number.
+    assert_eq!(client.get("/live").await.unwrap().status, 503);
     gate.open.add_permits(2);
     for task in waiting {
         assert_eq!(&soon(task).await.unwrap().body[..], b"\"done\"");
@@ -297,7 +301,7 @@ async fn overload_is_shed_and_recovers() {
         Stats {
             in_flight: 0,
             served: 3,
-            shed: 20,
+            shed: 21,
             cancelled: 0,
             refused_connections: 0
         }
@@ -394,6 +398,117 @@ async fn empty_parts_and_trailers_do_not_change_a_body() {
             assert_eq!(&got.body[..], body.as_bytes());
         }
     }
+}
+
+/// One HTTP/3 frame. Every length here fits in one byte.
+fn frame(kind: u8, payload: &[u8]) -> Vec<u8> {
+    assert!(payload.len() < 64);
+    [&[kind, payload.len() as u8], payload].concat()
+}
+
+/// The head of `POST /echo`, with the fixed table of QPACK only.
+fn echo_head() -> Vec<u8> {
+    let mut fields = vec![0, 0, 0xd4, 0xd7]; // POST, https
+    for (name, value) in [(0x51, "/echo"), (0x50, "localhost")] {
+        fields.extend([name, value.len() as u8]);
+        fields.extend(value.as_bytes());
+    }
+    frame(1, &fields)
+}
+
+/// Sends these bytes as one request and returns the body of a 200.
+async fn raw(client: &Client, writes: &[&[u8]], reset: bool) -> Option<Vec<u8>> {
+    let (mut send, mut recv) = client.conn.open_bi().await.ok()?;
+    for (n, part) in writes.iter().enumerate() {
+        if n > 0 {
+            // So that the server gets the parts apart.
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        send.write_all(part).await.ok()?;
+    }
+    if reset {
+        send.reset(0x10cu32.into()).ok()?;
+    } else {
+        send.finish().ok()?;
+    }
+    let got = soon(recv.read_to_end(4096)).await.ok()?;
+    let mut rest = &got[..];
+    let (mut good, mut body) = (false, Vec::new());
+    while let [kind, size, more @ ..] = rest {
+        let (payload, next) = more.split_at(usize::from(*size));
+        match kind {
+            1 => good = payload[2] == 0xd9, // 200 in the fixed table
+            0 => body.extend(payload),
+            _ => {}
+        }
+        rest = next;
+    }
+    good.then_some(body)
+}
+
+#[tokio::test]
+async fn a_body_is_whole_or_refused_wherever_the_bytes_are_cut() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let echo = Route::new(Method::POST, "/echo", move |_, body: Bytes| {
+        count.fetch_add(1, SeqCst);
+        Reply::Now(Response::json(body.to_vec()))
+    });
+    let server = serve(vec![echo], Limits::default());
+    // Frame 0x21 is unknown on purpose and must be skipped.
+    let frames = [
+        (echo_head(), ""),
+        (frame(0, b""), ""),
+        (frame(0, b"abc"), "abc"),
+        (frame(0, b""), ""),
+        (frame(0x21, b"??"), ""),
+        (frame(0, b"defg"), "defg"),
+        (frame(0, b""), ""),
+    ];
+    let all: Vec<u8> = frames.iter().flat_map(|(bytes, _)| bytes.clone()).collect();
+    // The body when the client ends the stream after this many bytes.
+    let mut whole = std::collections::HashMap::new();
+    let (mut at, mut body) = (0, String::new());
+    for (bytes, text) in &frames {
+        at += bytes.len();
+        body += text;
+        whole.insert(at, body.clone().into_bytes());
+    }
+    let mut good = 0;
+    for cut in 0..=all.len() {
+        let wanted = whole.get(&cut);
+        // A cut inside a frame may close the connection, so each has its own.
+        let client = Client::connect(&server).await;
+        assert_eq!(
+            raw(&client, &[&all[..cut]], false).await.as_ref(),
+            wanted,
+            "ends at {cut}"
+        );
+        good += usize::from(wanted.is_some());
+        assert_eq!(
+            raw(&client, &[&all[..cut]], true).await,
+            None,
+            "reset at {cut}"
+        );
+        // The same bytes in two parts.
+        let client = Client::connect(&server).await;
+        let parts = [&all[..cut], &all[cut..]];
+        assert_eq!(
+            raw(&client, &parts, false).await.unwrap(),
+            b"abcdefg",
+            "split at {cut}"
+        );
+        good += 1;
+    }
+    let client = Client::connect(&server).await;
+    let bytes: Vec<&[u8]> = all.chunks(1).collect();
+    assert_eq!(raw(&client, &bytes, false).await.unwrap(), b"abcdefg");
+    assert_eq!(
+        calls.load(SeqCst),
+        good + 1,
+        "a cut body reached the handler"
+    );
+    until(|| server.running.stats().in_flight == 0).await;
 }
 
 #[tokio::test]
@@ -832,7 +947,10 @@ async fn overload_costs_the_refused_requests_and_nobody_else() {
         let (normal, _, refused, _) = overload(limits(), 24).await;
         assert_eq!(refused, 0);
         // More than three times as many clients as the server has places for.
-        let (good, slowest, refused, health) = overload(limits(), 400).await;
+        // Not many more: this build is not optimised and has one thread, and
+        // 400 clients fill it with refusals alone. Then this measures the
+        // processor and not the limits.
+        let (good, slowest, refused, health) = overload(limits(), 120).await;
         assert!(refused > 0);
         // At most 30 requests are inside, and 8 of them finish every 10 ms.
         let in_time = slowest < Duration::from_millis(200) && health < Duration::from_millis(500);

@@ -17,6 +17,10 @@ const STATEMENTS: NonZeroUsize = NonZeroUsize::new(256).unwrap();
 /// How long a cancel request may take, and then the end of the connection.
 pub(crate) const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// A connection that lost this many half prepared statements is closed. The
+/// server keeps each of them, and nobody knows their names.
+const MOST_HALF_PREPARED: u32 = 16;
+
 /// One connection, used by one query at a time.
 pub(crate) struct Connection {
     client: Client,
@@ -24,6 +28,8 @@ pub(crate) struct Connection {
     tls: MakeRustlsConnect,
     driver: JoinHandle<()>,
     statements: LruCache<Box<str>, Statement>,
+    /// Statements whose preparation was given up halfway.
+    half_prepared: u32,
     /// When it was given back.
     pub(crate) used: Instant,
 }
@@ -36,6 +42,7 @@ impl Connection {
             tls,
             driver,
             statements: LruCache::new(STATEMENTS),
+            half_prepared: 0,
             used: Instant::now(),
         }
     }
@@ -46,7 +53,8 @@ impl Connection {
 
     pub(crate) async fn query(&mut self, sql: &str, params: &[Param]) -> Result<Rows, Error> {
         let known = self.statements.contains(sql);
-        let answer = run(&self.client, &mut self.statements, sql, params).await;
+        let half = &mut self.half_prepared;
+        let answer = run(&self.client, &mut self.statements, half, sql, params).await;
         match &answer {
             // A table changed since the statement was prepared. PostgreSQL says
             // so before it runs anything, so a second try is safe.
@@ -56,7 +64,8 @@ impl Connection {
                         || (code == "0A000" && message.contains("cached plan"))) =>
             {
                 self.statements.pop(sql);
-                run(&self.client, &mut self.statements, sql, params).await
+                let half = &mut self.half_prepared;
+                run(&self.client, &mut self.statements, half, sql, params).await
             }
             _ => answer,
         }
@@ -72,11 +81,14 @@ impl Connection {
         params: &[Param],
     ) -> (Result<(), Error>, Result<Rows, Error>) {
         let Self {
-            client, statements, ..
+            client,
+            statements,
+            half_prepared,
+            ..
         } = self;
         let first = async { Ok(client.batch_execute(control).await?) };
         // `join` starts the first one first, and that puts it on the way.
-        let (done, answer) = join(first, run(client, statements, sql, params)).await;
+        let (done, answer) = join(first, run(client, statements, half_prepared, sql, params)).await;
         if answer.is_err() {
             statements.pop(sql);
         }
@@ -103,6 +115,16 @@ impl Connection {
         Ok(self.client.batch_execute(all).await?)
     }
 
+    /// Waits until a statement that somebody gave up has ended, and then until
+    /// `sql` has ended too. The server runs them in this order. After that the
+    /// connection is as good as before.
+    pub(crate) async fn settle(&self, sql: &str) -> Result<(), Error> {
+        if self.half_prepared >= MOST_HALF_PREPARED {
+            return Err(Error::Lost);
+        }
+        self.batch(sql).await
+    }
+
     /// Stops what still runs and closes the connection. It is never used again,
     /// so a late cancel request cannot hit the query of somebody else.
     pub(crate) async fn stop(self) {
@@ -125,10 +147,11 @@ impl Connection {
 async fn run(
     client: &Client,
     statements: &mut LruCache<Box<str>, Statement>,
+    half_prepared: &mut u32,
     sql: &str,
     params: &[Param],
 ) -> Result<Rows, Error> {
-    let statement = prepare(client, statements, sql).await?;
+    let statement = prepare(client, statements, half_prepared, sql).await?;
     let wires = bind(params, statement.params())?;
     let stream = client.query_raw(&statement, wires).await?;
     let mut stream = std::pin::pin!(stream);
@@ -144,12 +167,16 @@ async fn run(
 async fn prepare(
     client: &Client,
     statements: &mut LruCache<Box<str>, Statement>,
+    half_prepared: &mut u32,
     sql: &str,
 ) -> Result<Statement, Error> {
     if let Some(statement) = statements.get(sql) {
         return Ok(statement.clone());
     }
-    let statement = client.prepare(sql).await?;
+    *half_prepared += 1;
+    let statement = client.prepare(sql).await;
+    *half_prepared -= 1; // not reached when the caller leaves meanwhile
+    let statement = statement?;
     statements.put(sql.into(), statement.clone());
     Ok(statement)
 }

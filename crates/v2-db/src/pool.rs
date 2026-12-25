@@ -17,6 +17,9 @@ const IDLE: Duration = Duration::from_secs(300);
 /// The server stops a slow statement itself. This much later we stop waiting,
 /// for the case that the server cannot be reached any more.
 const GRACE: Duration = Duration::from_secs(1);
+/// A statement that somebody gave up may take this much longer. Most end in
+/// this time, and a new connection costs more than that.
+const LAST_CHANCE: Duration = Duration::from_millis(20);
 
 /// Connections that are shared by all requests. Cheap to clone.
 #[derive(Clone)]
@@ -155,9 +158,9 @@ impl Pool {
                 })?
                 .expect("the semaphore is never closed")
         };
-        let connection = match self.shared.take() {
-            Some(connection) => connection,
-            None => self.shared.connector.connect().await?,
+        let (connection, permit) = match self.shared.take() {
+            Some(connection) => (connection, permit),
+            None => Shared::connect(&self.shared, permit).await?,
         };
         Ok(Lease {
             shared: self.shared.clone(),
@@ -165,6 +168,7 @@ impl Pool {
             slot: self.shared.active().enter(),
             held: Some((connection, permit)),
             running: false,
+            lost: false,
             used_freely: false,
             open: false,
         })
@@ -224,11 +228,47 @@ impl Shared {
         None
     }
 
+    /// Makes a connection in a task of its own. When the caller leaves
+    /// meanwhile, it is finished and kept. Otherwise callers that never wait
+    /// long enough could keep the pool without any connection.
+    async fn connect(
+        shared: &Arc<Self>,
+        permit: OwnedSemaphorePermit,
+    ) -> Result<(Connection, OwnedSemaphorePermit), Error> {
+        let mut made = Made {
+            shared: shared.clone(),
+            held: None,
+        };
+        let work = tokio::spawn(async move {
+            let connection = made.shared.connector.connect().await?;
+            made.held = Some((connection, permit));
+            Ok::<_, Error>(made)
+        });
+        // It is never aborted, so the only other error is a runtime that ends.
+        let mut made = work.await.map_err(|_| Error::Lost)??;
+        Ok(made.held.take().expect("it was just made"))
+    }
+
     fn put(&self, mut connection: Connection) {
         connection.used = Instant::now();
         let mut idle = self.idle();
         idle.push_back(connection);
         close_unused(&mut idle);
+    }
+}
+
+/// A new connection on its way to the caller. If nobody takes it, the pool does.
+struct Made {
+    shared: Arc<Shared>,
+    held: Option<(Connection, OwnedSemaphorePermit)>,
+}
+
+impl Drop for Made {
+    fn drop(&mut self) {
+        if let Some((connection, permit)) = self.held.take() {
+            self.shared.put(connection);
+            drop(permit);
+        }
     }
 }
 
@@ -239,9 +279,12 @@ pub struct Lease {
     slot: usize,
     /// None only while it is dropped.
     held: Option<(Connection, OwnedSemaphorePermit)>,
-    /// True while an answer is awaited. If the lease is dropped then, nobody
-    /// knows what the connection does, so it is not used again.
+    /// True while an answer is awaited. If the lease is dropped then, the
+    /// connection is used again only when the statement ends at once.
     running: bool,
+    /// An answer said that the connection is lost. It is never used again,
+    /// even if it still looks open.
+    lost: bool,
     /// The connection may have other settings now.
     used_freely: bool,
     /// Inside a transaction. Dropped like this, it is rolled back before the
@@ -314,7 +357,8 @@ impl Lease {
         })
         .await
         .map_err(|_| Error::Timeout)?;
-        self.running = matches!(result, Err(Error::Lost));
+        self.lost = matches!(result, Err(Error::Lost));
+        self.running = self.lost;
         result
     }
 
@@ -343,8 +387,8 @@ impl Lease {
         let answer = timeout(limit, connection.query(sql, params))
             .await
             .map_err(|_| Error::Timeout)?;
-        // A lost connection is not given back, even if it still looks open.
-        self.running = matches!(answer, Err(Error::Lost));
+        self.lost = matches!(answer, Err(Error::Lost));
+        self.running = self.lost;
         answer
     }
 
@@ -386,7 +430,8 @@ impl Lease {
         else {
             return both(Error::Timeout);
         };
-        self.running = matches!(begun, Err(Error::Lost)) || matches!(answer, Err(Error::Lost));
+        self.lost = matches!(begun, Err(Error::Lost)) || matches!(answer, Err(Error::Lost));
+        self.running = self.lost;
         match begun {
             Ok(()) => (Ok(()), answer),
             Err(error) => both(error),
@@ -435,7 +480,8 @@ impl Lease {
         let answer = timeout(limit, connection.batch(sql))
             .await
             .map_err(|_| Error::Timeout)?;
-        self.running = matches!(answer, Err(Error::Lost));
+        self.lost = matches!(answer, Err(Error::Lost));
+        self.running = self.lost;
         answer
     }
 }
@@ -454,15 +500,30 @@ impl Drop for Lease {
         };
         if !self.running && !self.used_freely && !self.open {
             self.shared.put(connection);
-        } else if !self.running {
+        } else {
             // The answer is on its way already, nobody waits for this.
             let (shared, open, used_freely) = (self.shared.clone(), self.open, self.used_freely);
+            let (running, lost) = (self.running, self.lost);
             runtime.spawn(async move {
                 // First the rollback: inside a failed transaction even a reset
                 // is refused.
+                let end = if open { "ROLLBACK" } else { "" };
+                let still_runs = running
+                    && (lost
+                        || !matches!(
+                            timeout(LAST_CHANCE, connection.settle(end)).await,
+                            Ok(Ok(()))
+                        ));
+                if still_runs {
+                    // The permit stays until the connection is gone, so that the
+                    // server never sees more connections than the pool may have.
+                    connection.stop().await;
+                    drop(permit);
+                    return;
+                }
                 let clean = async {
-                    if open {
-                        connection.batch("ROLLBACK").await?;
+                    if open && !running {
+                        connection.batch(end).await?;
                     }
                     if used_freely {
                         connection.reset().await?;
@@ -472,13 +533,6 @@ impl Drop for Lease {
                 if let Ok(Ok(())) = timeout(STOP_TIMEOUT, clean).await {
                     shared.put(connection);
                 }
-                drop(permit);
-            });
-        } else {
-            // The permit stays until the connection is gone, so that the server
-            // never sees more connections than the pool may have.
-            runtime.spawn(async move {
-                connection.stop().await;
                 drop(permit);
             });
         }

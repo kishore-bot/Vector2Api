@@ -118,6 +118,10 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 - MongoDB skipped field rules (`Range`, `MinLen`, `MaxLen`, choices).
 - MySQL could round a decimal without a message. It now refuses it.
 - Install hints named the package `vector2`. They now say `vector2api`.
+- PostgreSQL: a client that left while its request opened a database connection made the pool throw that connection away. Many such clients could keep the pool empty for all others. The connection is now finished and kept.
+- PostgreSQL: a query that was given up cost its connection. Now the connection stays if the query ends within 20 ms. A longer one is stopped as before.
+- HTTP/2: a client that started more than 64 requests before it knew the limit (32 at a time) lost its connection. Now the requests above the limit are refused one by one, up to 128 in the life of a connection.
+- `v2_transport::call`, the HTTP/3 client for tools, could give a short answer without an error after 16 empty parts.
 
 ### Performance and build
 - The Linux x86_64 wheel of `vector2-server` is built with PGO ([P73](docs/project/records/P73.md)).
