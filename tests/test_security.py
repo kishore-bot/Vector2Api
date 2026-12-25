@@ -7,7 +7,7 @@ from textwrap import dedent
 import pytest
 
 from vector2.cli.main import main
-from vector2.cli.security import scan_project
+from vector2.devtools.checks.security import scan_project
 
 
 def test_finds_source_risks_without_import(tmp_path, capsys):

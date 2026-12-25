@@ -12,7 +12,7 @@ import pytest
 from vector2 import App, Reply, Request, query, raw, unit
 from vector2.api import openapi as openapi_module
 from vector2.api.openapi import openapi
-from vector2.cli.export import json_bytes
+from vector2.api.export import json_bytes
 from vector2.cli.native_build import build_manifest, not_native
 from vector2.config.rules import check
 from vector2.config.settings import Config, openapi_on

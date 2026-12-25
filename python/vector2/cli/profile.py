@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from vector2 import _native
 from vector2.core import osfs
-from vector2.cli.load import folder_of
+from vector2.api.load import folder_of
 from vector2.cli.profile_report import write_report
 from vector2.core.errors import CliError
 

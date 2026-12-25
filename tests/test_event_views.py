@@ -5,11 +5,11 @@ import sys
 
 import pytest
 
-from vector2.cli import mcp_project
-from vector2.cli.agent_perm import Policy
+from vector2.devtools.mcp import project as mcp_project
+from vector2.devtools.guard.policy import Policy
 from vector2.cli.dashboard_data import Dashboard, graph
-from vector2.cli.guard import Guard
-from vector2.cli.guard_task import check_task
+from vector2.devtools.guard.guard import Guard
+from vector2.devtools.guard.task import check_task
 
 
 _SOURCE = '''\
@@ -106,6 +106,6 @@ def test_explain_and_docs_expose_listener_without_http_route(database):
     assert "`Receipts.send`" in markdown
     assert ".later(" not in markdown
 
-    from vector2.cli.check import check_unit
+    from vector2.devtools.checks.check import check_unit
 
     assert any("Receipts.send stores request data" in str(finding) for finding in check_unit(Receipts))

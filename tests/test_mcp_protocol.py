@@ -5,7 +5,7 @@ from io import BytesIO
 
 import pytest
 
-from vector2.cli.mcp_protocol import serve
+from vector2.devtools.mcp.protocol import serve
 
 
 TOOLS = [{"name": "project_map", "inputSchema": {"type": "object"}}]

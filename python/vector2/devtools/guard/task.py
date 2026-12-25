@@ -10,7 +10,8 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from vector2 import _native
-from vector2.cli import mcp_project, security
+from vector2.devtools.mcp import project as mcp_project
+from vector2.devtools.checks import security
 from vector2.core.errors import CliError, StartupError
 from vector2.core.plan import _join
 from vector2.core.unit import COMMAND_METHODS, kebab

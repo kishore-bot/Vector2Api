@@ -7,7 +7,8 @@ import re
 import stat
 from pathlib import Path
 
-from vector2.cli import guard_task, mcp_project
+from vector2.devtools.guard import task as guard_task
+from vector2.devtools.mcp import project as mcp_project
 from vector2.core.errors import CliError
 
 _MAX_BYTES = 8 * 1024 * 1024

@@ -180,7 +180,7 @@ def test_every_place_that_names_the_version_has_the_current_one():
         "python/vector2/ai/connect.py": r'"name": "Vector2API", "version": "([^"]+)"',
         "python/vector2/ai/mcp.py": r'"name": "Vector2API", "version": "([^"]+)"',
         "python/vector2/ai/mcp_client.py": r'"name": "Vector2API", "version": "([^"]+)"',
-        "python/vector2/cli/mcp_protocol.py": r'server_version = "([^"]+)"',
+        "python/vector2/devtools/mcp/protocol.py": r'server_version = "([^"]+)"',
     }
     for name, pattern in places.items():
         found = re.findall(pattern, (ROOT / name).read_text(encoding="utf-8"))

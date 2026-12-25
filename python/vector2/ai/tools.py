@@ -10,9 +10,9 @@ from typing import Protocol
 
 from vector2.ai.gateway import caller
 from vector2.ai.run import use
-from vector2.cli.agent_perm import Policy
-from vector2.cli.guard import Guard
-from vector2.cli.mcp_operations import AppTools
+from vector2.devtools.guard.policy import Policy
+from vector2.devtools.guard.guard import Guard
+from vector2.devtools.mcp.operations import AppTools
 from vector2.config.secret import Secret
 from vector2.core.errors import CliError, Forbidden, Invalid
 from vector2.core.unit import READ_METHODS

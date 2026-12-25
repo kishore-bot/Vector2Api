@@ -9,7 +9,7 @@ from vector2.api.app import App
 from vector2.api.explain import _agent_capabilities, _model_gateway, _native_extensions, _retrieval, _transports
 from vector2.core.errors import CliError, StartupError
 from vector2.runtime.flow import Flow
-from vector2.cli.load import folder_of
+from vector2.api.load import folder_of
 from vector2.core.plan import Operation, Parameter
 from vector2.core.reply import answer_hint
 from vector2.core.types import FLOAT, INT64, Shape, hints, shape_of, type_name

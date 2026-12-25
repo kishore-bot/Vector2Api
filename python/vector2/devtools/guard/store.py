@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from vector2.cli.mcp_write import _open_directory, _project_directory
+from vector2.devtools.mcp.write import _open_directory, _project_directory
 
 _REVIEW_TOOLS = {"create_unit", "run_tests", "check_database"}
 _TOOLS = _REVIEW_TOOLS | {

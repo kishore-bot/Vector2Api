@@ -5,7 +5,7 @@ from datetime import datetime
 import pytest
 
 from vector2 import App, command, query, unit
-from vector2.cli.call import find, target
+from vector2.api.address import find, target
 
 
 @unit

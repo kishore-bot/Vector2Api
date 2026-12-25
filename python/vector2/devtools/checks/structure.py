@@ -15,10 +15,10 @@ from functools import cached_property
 from importlib import metadata
 from pathlib import Path
 
-from vector2.cli.addons import ADDONS, SKIP_PARTS, _users_of
-from vector2.cli.borders import cycles_of, edges_of
-from vector2.cli.borders import Edge as Border
-from vector2.cli.check import Finding
+from vector2.devtools.scaffold.addons import ADDONS, SKIP_PARTS, _users_of
+from vector2.devtools.checks.borders import cycles_of, edges_of
+from vector2.devtools.checks.borders import Edge as Border
+from vector2.devtools.checks.check import Finding
 
 SHARED, FEATURES, SERVICES = "shared", "features", "services"
 # `httpx>=0.28  # keep`: a package that is needed although no file imports it.

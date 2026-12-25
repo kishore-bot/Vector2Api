@@ -6,7 +6,7 @@ from collections.abc import Callable
 from importlib.metadata import PackageNotFoundError, version
 from typing import BinaryIO
 
-from vector2.cli.agent_perm import Policy
+from vector2.devtools.guard.policy import Policy
 
 
 _VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")

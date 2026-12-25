@@ -7,8 +7,8 @@ import sys
 from contextlib import contextmanager
 from pathlib import Path
 
-from vector2.cli.new import MODELS_PY, SCHEMAS_PY, UNIT_PY, class_name
-from vector2.cli.mcp_project import _SKIP, _private_name
+from vector2.devtools.scaffold.new import MODELS_PY, SCHEMAS_PY, UNIT_PY, class_name
+from vector2.devtools.mcp.project import _SKIP, _private_name
 
 _SENSITIVE_NAME = re.compile(
     r"(?:^|_)(?:secrets?|credentials?|passwords?|passwd|tokens?|vault|"

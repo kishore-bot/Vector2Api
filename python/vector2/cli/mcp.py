@@ -4,10 +4,12 @@ import os
 import sys
 from pathlib import Path
 
-from vector2.cli import mcp_project, mcp_protocol, mcp_runner, mcp_write
-from vector2.cli.agent_perm import Policy
-from vector2.cli.context import tools as context
-from vector2.cli.guard import Guard
+from vector2.devtools.mcp import (
+    project as mcp_project, protocol as mcp_protocol, runner as mcp_runner, write as mcp_write,
+)
+from vector2.devtools.guard.policy import Policy
+from vector2.devtools.context import tools as context
+from vector2.devtools.guard.guard import Guard
 
 
 def _tool(name, description, field=None, *, optional=False):
@@ -82,7 +84,7 @@ def start(root: Path, policy: Policy, approval: str | None = None, *, app_tools=
         if name == "inspect_config":
             return mcp_project.config_summary(root)
         if name == "propose_change":
-            from vector2.cli import agent_change
+            from vector2.devtools.guard import change as agent_change
             try:
                 return agent_change.propose(root, arguments, policy)
             except agent_change.Refused as error:

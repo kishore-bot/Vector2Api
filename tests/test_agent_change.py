@@ -10,10 +10,10 @@ from pathlib import Path
 import pytest
 from test_dev import VECTOR
 
-from vector2.cli import agent_change, guard_store
-from vector2.cli.agent_perm import Policy
-from vector2.cli.guard import Guard
-from vector2.cli.new import new_project
+from vector2.devtools.guard import change as agent_change, store as guard_store
+from vector2.devtools.guard.policy import Policy
+from vector2.devtools.guard.guard import Guard
+from vector2.devtools.scaffold.new import new_project
 
 PASSING = "def test_new_rule():\n    assert 1 + 1 == 2\n"
 FAILING = "def test_new_rule():\n    assert False\n"

@@ -229,7 +229,7 @@ def test_release_refuses_existing_sbom_destination(gate, capsys):
 
 
 def test_release_forwards_exact_migration_approval(gate, capsys):
-    from vector2.cli.guard_task import _KEYS_SCHEMA
+    from vector2.devtools.guard.task import _KEYS_SCHEMA
     from vector2.data.migrate import history
 
     keys = {history.KEYS: _KEYS_SCHEMA}

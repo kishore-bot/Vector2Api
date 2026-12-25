@@ -26,7 +26,7 @@ from vector2.api.certificate import dev_certificate
 from vector2.config.settings import FLAVOR_VARIABLE
 from vector2.api.docs import docs_path, is_outdated, write_docs
 from vector2.core.errors import CliError
-from vector2.cli.load import folder_of, load_app
+from vector2.api.load import folder_of, load_app
 from vector2.cli.database import migrate
 from vector2.config.secret import print_exception
 

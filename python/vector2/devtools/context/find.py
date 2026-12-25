@@ -4,9 +4,9 @@ import math
 from collections import Counter
 from dataclasses import dataclass, field
 
-from vector2.cli.context.decisions import Decision
-from vector2.cli.context.index import CodeIndex, Symbol
-from vector2.cli.mcp_project import _credential_marker, _words
+from vector2.devtools.context.decisions import Decision
+from vector2.devtools.context.index import CodeIndex, Symbol
+from vector2.devtools.mcp.project import _credential_marker, _words
 
 MOST_FOUND = 20
 MOST_FEATURES = 3

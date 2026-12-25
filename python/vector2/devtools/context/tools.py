@@ -4,11 +4,11 @@
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from vector2.cli.context.decisions import Decision, read_decisions
-from vector2.cli.context.find import find
-from vector2.cli.context.index import Reader
-from vector2.cli.context.review import review
-from vector2.cli.context.uses import who_uses
+from vector2.devtools.context.decisions import Decision, read_decisions
+from vector2.devtools.context.find import find
+from vector2.devtools.context.index import Reader
+from vector2.devtools.context.review import review
+from vector2.devtools.context.uses import who_uses
 
 NAMES = ("find_code", "who_uses", "decisions", "check_code")
 

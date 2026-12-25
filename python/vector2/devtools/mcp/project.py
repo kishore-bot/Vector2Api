@@ -15,7 +15,7 @@ from itertools import islice
 from pathlib import Path
 
 from vector2.core import osfs
-from vector2.cli import security
+from vector2.devtools.checks import security
 
 _SKIP = {"__pycache__", "build", "dist", "node_modules", "site-packages", "target", "vendor", "venv"}
 _CONFIG = {"vector.toml", "pyproject.toml"}

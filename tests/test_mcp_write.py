@@ -5,8 +5,8 @@ from threading import Barrier
 
 import pytest
 
-from vector2.cli import mcp_write
-from vector2.cli.new import new_unit
+from vector2.devtools.mcp import write as mcp_write
+from vector2.devtools.scaffold.new import new_unit
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Linux directory descriptor writes")
 

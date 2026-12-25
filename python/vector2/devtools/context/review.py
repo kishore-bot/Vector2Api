@@ -4,8 +4,9 @@ import warnings
 from dataclasses import dataclass
 from pathlib import Path
 
-from vector2.cli import guard_live, guard_store, guard_task, mcp_project
-from vector2.cli.context import scope
+from vector2.devtools.guard import live as guard_live, store as guard_store, task as guard_task
+from vector2.devtools.mcp import project as mcp_project
+from vector2.devtools.context import scope
 from vector2.core.errors import CliError
 
 MOST = 100
@@ -66,7 +67,7 @@ def _scan(root: Path) -> list[Violation]:
 
 
 def _warnings(root: Path) -> list[Violation]:
-    from vector2.cli.structure import warnings_of
+    from vector2.devtools.checks.structure import warnings_of
 
     try:
         return [Violation("structure", one.file, one.line, one.message) for one in warnings_of(root)][:MOST]

@@ -5,7 +5,7 @@ import json
 import pytest
 from conftest import SYMLINKS
 
-from vector2.cli import mcp_project
+from vector2.devtools.mcp import project as mcp_project
 
 
 def test_sensitive_files_and_subtrees_are_never_opened(tmp_path, monkeypatch):

@@ -54,7 +54,7 @@ async def test_catalog(database):
 
 
 def _project(folder, database, body=""):
-    from vector2.cli.load import load_app
+    from vector2.api.load import load_app
 
     path = folder / "store_app.py"
     path.write_text(

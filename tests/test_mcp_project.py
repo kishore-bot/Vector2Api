@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 from conftest import SYMLINKS
 
-from vector2.cli import mcp_project
-from vector2.cli.new import new_project
+from vector2.devtools.mcp import project as mcp_project
+from vector2.devtools.scaffold.new import new_project
 
 
 def test_generated_project(tmp_path):

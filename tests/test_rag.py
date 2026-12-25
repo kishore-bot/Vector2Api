@@ -17,11 +17,11 @@ import pytest
 from vector2 import App, Caller, Conflict, DatabaseError, Db, Forbidden, Invalid, query, unit, unscoped
 from vector2.api.docs import render
 from vector2.api.explain import explain
-from vector2.cli.agent_perm import Policy
+from vector2.devtools.guard.policy import Policy
 from vector2.cli.dashboard_data import graph
-from vector2.cli.guard import Guard
+from vector2.devtools.guard.guard import Guard
 from vector2.cli.main import main
-from vector2.cli.mcp_project import inspect_project
+from vector2.devtools.mcp.project import inspect_project
 from vector2.config.settings import Config
 from vector2.data import batch
 from vector2.data.db import open_db

@@ -4,7 +4,8 @@ import sys
 
 import pytest
 
-from vector2.cli import agent_probe, guard_store
+from vector2.cli import agent_probe
+from vector2.devtools.guard import store as guard_store
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Guard runs only on Linux")

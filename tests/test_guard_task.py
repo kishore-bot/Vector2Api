@@ -4,8 +4,8 @@ import json
 
 import pytest
 
-from vector2.cli.guard_task import MESSAGES, check_task
-from vector2.cli.new import new_project
+from vector2.devtools.guard.task import MESSAGES, check_task
+from vector2.devtools.scaffold.new import new_project
 from vector2.data.migrate import history
 
 

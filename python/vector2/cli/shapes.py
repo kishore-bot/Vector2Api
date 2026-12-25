@@ -8,18 +8,8 @@ Design: docs/project/design/02-project-shapes.md.
 
 from pathlib import Path
 
-from vector2.cli.new import (
-    APP_PY,
-    FEATURES_INIT,
-    GITIGNORE,
-    HELLO_PY,
-    HELLO_SCHEMAS_PY,
-    MODELS_PY,
-    TEST_HELLO_PY,
-    VECTOR_TOML,
-    _check_name,
-    _write,
-    shape_block,
+from vector2.devtools.scaffold.new import (
+    APP_PY, FEATURES_INIT, GITIGNORE, HELLO_PY, HELLO_SCHEMAS_PY, MODELS_PY, TEST_HELLO_PY, VECTOR_TOML, _check_name, _write, shape_block,
 )
 from vector2.core.errors import CliError
 from vector2.web.docker import DOCKERFILE, DOCKERIGNORE

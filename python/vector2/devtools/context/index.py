@@ -12,10 +12,9 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path, PurePosixPath
 
-from vector2.cli import security
-from vector2.cli.mcp_project import (
-    _EVENT, _FUNCTIONS, _JOB, _LISTEN, _OPERATIONS, _aliases, _credential_marker, _identifier, _marks, _ProjectFiles,
-    _type,
+from vector2.devtools.checks import security
+from vector2.devtools.mcp.project import (
+    _EVENT, _FUNCTIONS, _JOB, _LISTEN, _OPERATIONS, _aliases, _credential_marker, _identifier, _marks, _ProjectFiles, _type,
 )
 
 _KINDS = {"vector2.unit": "unit", "vector2.provider": "provider", "vector2.rule": "rule",

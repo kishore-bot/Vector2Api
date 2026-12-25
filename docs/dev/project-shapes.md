@@ -7,7 +7,7 @@ A project has a **shape**. The shape tells the tools which borders between featu
 kind = "modular"
 ```
 
-`vector new --shape` accepts `monolith`, `modular` or `services` (`SHAPES` in `python/vector2/cli/new.py`). The default is `modular`.
+`vector new --shape` accepts `monolith`, `modular` or `services` (`SHAPES` in `python/vector2/devtools/scaffold/new.py`). The default is `modular`.
 
 | Shape | What it means |
 | --- | --- |
@@ -17,7 +17,7 @@ kind = "modular"
 
 ## 🔒 The borders
 
-The check reads the imports of each feature without loading the app (`python/vector2/cli/borders.py`):
+The check reads the imports of each feature without loading the app (`python/vector2/devtools/checks/borders.py`):
 
 - In `modular` and `services`, another feature may import only `unit` and `schemas` of a feature. Its models, repo, events, jobs and helpers are private.
 - In `services`, a feature may not import a feature of another service. It calls it through the generated client.
