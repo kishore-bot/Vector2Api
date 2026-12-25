@@ -2,6 +2,7 @@
 
 import contextlib
 import gc
+import sys
 import uuid
 from typing import Annotated
 
@@ -16,10 +17,16 @@ from vector2.data.select import Select
 from vector2.data.soft import with_deleted
 from vector2.data.tenant import unscoped
 from vector2.testing import TestApp
-from vector2.userdata import ErasedReport, Personal, PersonalKey, UserData, UserDataCan
+from vector2.userdata import ErasedReport, Personal, PersonalKey, UserData, UserDataCan, plan
 from vector2.userdata.plan import plan_of
 
 __all__ = ["target"]
+
+
+@pytest.fixture(autouse=True)
+def only_loaded_models(monkeypatch):
+    """Other test files leave models of projects that they have removed. An app has none of those."""
+    monkeypatch.setattr(plan, "plan_of", lambda models: plan_of([one for one in models if one.__module__ in sys.modules]))
 
 
 class UdProfile(Model, table="ud_profiles", tenant=True):
