@@ -182,19 +182,34 @@ class _Session:
         raise _ProtocolError(-32601, "Use a supported MCP method.")
 
     def _call_app(self, name, arguments):
-        allowed = self.app_tools.visible(name) and isinstance(arguments, dict)
-        audit = self.guard.operation_access(allowed) if self.guard is not None else None
-        if audit is None or audit["decision"] != "ALLOW":
-            payload = {"isError": True, "code": "E_FORBIDDEN"}
+        declared = self.app_tools.visible(name) and isinstance(arguments, dict)
+        forbidden = {"isError": True, "code": "E_FORBIDDEN"}
+        if self.guard is None:
+            payload = forbidden
+        elif self.app_tools.reads(name):
+            # Reads only need the policy and the audit, as before.
+            audit = self.guard.operation_access(declared)
+            payload = self._run_app(name, arguments) if audit["decision"] == "ALLOW" else forbidden
         else:
-            payload = self.app_tools.call(name, arguments)
-            self.guard.finish("call_operation", payload)
+            # A write goes through the same review, live checks and audit as the other effectful tools.
+            report = self.guard.operation_pre(name, arguments, declared)
+            if report["decision"] == "ASK":
+                payload = {"isError": True, "code": "E_APPROVAL", **report}
+            elif report["decision"] == "ALLOW":
+                payload = self._run_app(name, arguments)
+            else:
+                payload = forbidden | report
         result = {"content": [{"type": "text", "text": _json_bytes(payload).decode("ascii")}]}
         if payload.get("isError"):
             result["isError"] = True
         elif self.protocol_version in _VERSIONS[:2]:
             result["structuredContent"] = payload
         return result
+
+    def _run_app(self, name, arguments):
+        payload = self.app_tools.call(name, arguments)
+        self.guard.finish("call_operation", payload)
+        return payload
 
     def initialize(self, params: dict) -> dict:
         if self.protocol_version is not None:

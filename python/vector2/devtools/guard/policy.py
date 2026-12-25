@@ -43,6 +43,8 @@ class Policy:
             return True
         if self.level == "read":
             return False
+        if name == "call_operation":
+            return True
         if name == "run_tests":
             return self.allow_tests
         if name == "check_database":

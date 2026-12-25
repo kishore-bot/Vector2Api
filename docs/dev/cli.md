@@ -173,8 +173,9 @@ vector test --integration --coverage
 | `vector guard live` | Bounded source checks of the project. |
 | `vector guard preview` | Print the digest of the current Guard rules, to review. |
 | `vector guard activity` | Print the recorded Guard events. |
-| `vector guard task [--approve-action ...]` | Check the project, then run its tests on a copy in a sandbox. |
+| `vector guard task` | Check the project, then run its tests on a copy in a sandbox. An ASK waits for `vector guard grant`. |
 | `vector guard approve DIGEST` | Accept the reviewed rules. Needs an interactive terminal; type `APPROVE`. |
+| `vector guard grant [DIGEST]` | List the actions that wait for approval, or grant one for 10 minutes, once. Needs an interactive terminal; type `APPROVE`. |
 | `vector guard pre TOOL [--unit U] [--contract C] [--name N]` | Check one tool request. |
 | `vector ai schema` | Print the AI ledger SQL. |
 | `vector ai eval CASES.json [--baseline FILE] [--threshold 0.9] [--tolerance 0]` | Score recorded AI cases. |

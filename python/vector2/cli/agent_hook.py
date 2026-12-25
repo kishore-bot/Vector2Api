@@ -16,9 +16,11 @@ _PATH = re.compile(
     r"\.github/+(?:hooks|copilot/+settings(?:\.local)?\.json))(?![\w.-])",
     re.IGNORECASE,
 )
+# The Guard state holds the grants. Any tool that reads it could take an approval, so no tool may name it.
+_STATE = re.compile(r"(?<![\w.-])\.vector/+guard(?![\w.-])", re.IGNORECASE)
 # Operator commands, however Vector is started (vector, python -I -m vector2.cli.main, uv run ...).
 _APPROVAL = re.compile(
-    r"(?<![\w.-])(?:guard\s+approve|agent\s+(?:apply|reject|task\s+(?:start|end))|decision\s+(?:add|confirm)|--approve-action)(?![\w.-])",
+    r"(?<![\w.-])(?:guard\s+(?:approve|grant)|agent\s+(?:apply|reject|task\s+(?:start|end))|decision\s+(?:add|confirm)|--approve-action)(?![\w.-])",
     re.IGNORECASE,
 )
 _LINE_CONTINUATION = re.compile(r"[\\`]\r?\n")
@@ -126,6 +128,8 @@ def _denied(client, event):
     try:
         tool, arguments = _request(client, event)
     except ValueError:
+        return True
+    if any(_STATE.search(posixpath.normpath(path.replace("\\", "/"))) for path in _paths(arguments)):
         return True
     if tool == "applypatch":
         patch = _patch(arguments)

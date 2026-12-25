@@ -51,7 +51,8 @@ vector mcp --app app.py --expose Orders.recent --expose Orders.one --role coding
 - `--expose UNIT.METHOD` (repeatable) adds one operation. Only exposed operations are visible.
 - `--app` is the trusted local app that declares the operations.
 - `--app-origin` and `--app-ca` point to a running app over HTTPS on loopback, if the tools must call it.
-- `--approve-action` allows one matching action that `vector guard pre` asked about.
+- `--approve-action` is refused. An action that needs review is approved only at a terminal, with `vector guard grant` (see [How an approval works](#how-an-approval-works)).
+- App operations (`app.*`) that write go through the same Guard steps as `create_unit`: the policy, `review_tools`, the live checks and the audit. Read-only operations are checked by the policy and the audit only.
 
 Tools the Guard knows (`_TOOLS` in `python/vector2/devtools/guard/guard.py`):
 
@@ -116,12 +117,30 @@ While a task runs, the hook refuses an edit of another file, a proposal for anot
 vector guard live        # bounded source checks of the project (for example, unit wiring)
 vector guard preview     # print the digest of the current Guard rules, to review
 vector guard activity    # print the recorded Guard events
-vector guard task        # check and run trusted snapshot tests (--approve-action to approve once)
+vector guard task        # check and run trusted snapshot tests (an ASK waits for `vector guard grant`)
 vector guard approve DIGEST   # accept the reviewed rules; needs an interactive terminal and APPROVE
+vector guard grant       # list the actions that wait for approval; needs an interactive terminal
+vector guard grant DIGEST     # grant one of them once, for 10 minutes; needs an interactive terminal and APPROVE
 vector guard pre TOOL --unit Orders --name recent   # check one tool request, print the decision
 ```
 
 Each command prints machine-readable, value-free JSON results (`python/vector2/cli/guard.py`). Guard decisions are stored locally. The project's Guard settings are in `vector.guard.toml`.
+
+### How an approval works
+
+1. An action that `vector.guard.toml` puts in `review_tools` answers `ASK`. The answer has `action`, a name of this exact action: the tool, its arguments, the role and level, the rules and the project snapshot. Naming the action grants nothing.
+2. You run `vector guard grant` at a terminal. It lists the waiting actions. `vector guard grant DIGEST` shows the one you choose and asks you to type `APPROVE`.
+3. The grant lasts 10 minutes and is used once. The agent retries, and the action runs. Any change to the action or to the project gives a new name, so an old grant does not match it.
+
+Approvals are stored in `.vector/guard/state.json` (private, owned by you, mode 0600), with the pending actions and the grants. The approvals and the applied changes have their own quota of 256 events. Refused calls are kept apart, in 128 events, so a flood of them cannot push out an approval.
+
+What holds:
+
+- No flag, hook or MCP call grants an action. `vector mcp` and `vector guard task` refuse `--approve-action`. `vector guard grant` refuses to run unless both stdin and stderr are a terminal, so a CI job or a pipe is refused.
+- The hooks refuse the shell and file tools that name `guard grant`, `guard approve`, `--approve-action` or `.vector/guard`, including reads of that folder.
+- The ASK answer, the hook messages, the MCP answers and `vector guard activity` never show a grant. Activity lists only the digest of an action that was granted and used.
+
+What the guard cannot stop: an agent that runs as you with a free shell can do what you can do. It can read or write `.vector/guard/state.json`, run a script that does not name the blocked text, or open its own pseudo terminal. The hooks check the known tools and their command text only. Read the list that `vector guard grant` shows, and approve only an action that you asked for.
 
 ## 📝 Proposed changes
 
