@@ -22,6 +22,8 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 
 ### Other
 
+- Faster on one CPU with many clients: the network thread wakes Python once for all requests that are ready together. Small routes did 1.6 to 3.9 times as many requests a second. One client and most routes with a database see no real change. See [P91](docs/project/records/P91.md).
+- Rows are indexed for `scope()` only when a request uses it. A list of 20 rows is about 6 % faster.
 - HTTP/2 uses 128 KiB of receive credit per stream, within the existing
   256 KiB connection window. Large uploads completed within the existing
   deadline in the delayed, lossy P88 test. The local benchmark drivers
