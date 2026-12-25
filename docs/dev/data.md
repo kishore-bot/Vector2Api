@@ -495,7 +495,7 @@ page = await db.page(Select(Order).newest(), size=20, after=cursor)   # page.ite
 stored = await db.save_by(Order(number="A-1", total=total), Order.number)
 ```
 
-The columns are those of one `Unique()` or `unique=[...]`. Two calls at the same moment give one row. A row of another tenant is never touched and a deleted row stays deleted: both raise `Conflict`. With `version()`, a row that carries a version must still be the stored one. It is one statement on PostgreSQL, SQLite and MongoDB; MySQL, Neo4j and encrypted models read and then write. A route with an `only` rule for the model refuses it.
+The columns are those of one `Unique()` or `unique=[...]`. An existing row gets every field of the one you pass, so a field that you leave out becomes its default. Two calls at the same moment give one row. A row of another tenant is never touched and a deleted row stays deleted: both raise `Conflict`. With `version()`, a row that carries a version must still be the stored one. It is one statement on PostgreSQL, SQLite and MongoDB; MySQL, Neo4j and encrypted models read and then write. A route with an `only` rule for the model refuses it.
 
 ### Text search
 
@@ -514,9 +514,9 @@ Every word must be there; case does not matter and signs are not syntax. `ranked
 | --- | --- | --- |
 | PostgreSQL | full text, GIN index from the migrations | no stemming |
 | SQLite | a function over every row | no index, for small tables |
-| MySQL | `FULLTEXT` index | words of 1 or 2 letters are left out; rows of an open transaction are not found |
+| MySQL | `FULLTEXT` index | words of 1 or 2 letters are left out, `foo_bar` is one word; rows of an open transaction are not found |
 | MongoDB | text index | one `Searchable()` per model; not inside `\|` or `~` |
-| Neo4j | full text index | a word joined by a dot, such as `a.b`, is one word |
+| Neo4j | full text index | |
 
 ### Encrypted fields
 
@@ -534,7 +534,7 @@ python -c "import base64,os; print(base64.b64encode(os.urandom(32)).decode())"
 vector secrets set database.encryption_key
 ```
 
-AES-256-GCM with a new nonce each time, bound to the table, field, tenant and row key: a value copied elsewhere does not open. To change the key, put the old one in `database.old_encryption_keys` (commas between several) and the new one in `encryption_key`; a value gets the new key when it is written again. Renaming the table or field makes old values unreadable.
+AES-256-GCM with a new nonce each time, bound to the table, field, tenant and row key: a value copied elsewhere does not open. To change the key, put the old one in `database.old_encryption_keys` (commas between several) and the new one in `encryption_key`; a value gets the new key when it is written again. Renaming the table or field makes old values unreadable. A missing key shows at the first read or write of such a model, not at the start.
 
 Refused: searching, sorting, filtering, grouping, `Unique`, `Index`, `Ref`, `db.load`, `db.sql` into the model, and routes without Python. A SQL query into another class gives the sealed text. Jobs and events that carry a row carry the plain text.
 

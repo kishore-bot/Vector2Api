@@ -521,7 +521,8 @@ class Db:
                 return await self.update(found, **changes) if changes else found
             except Conflict as error:
                 # Inside a transaction a lost race may have ended it, so nothing more is written there.
-                if getattr(error, "busy", False) and inside:
+                # Also a refused add has ended the transaction, except on MySQL, which adds first.
+                if inside and (not add_first or getattr(error, "busy", False)):
                     raise
                 failed = error
         raise failed if failed else Conflict(_NOT_SAVED.format(meta.cls.__name__))

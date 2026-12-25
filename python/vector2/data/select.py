@@ -314,6 +314,12 @@ def words_of(text: str) -> list[str]:
     return _WORD.findall(text.lower())
 
 
+def search_vector(column: str) -> str:
+    """PostgreSQL's words of a column, for the query and its index alike. Without the
+    signs first, or it keeps addresses, numbers and dates as one word."""
+    return f"to_tsvector('simple', regexp_replace({column}, '[[:punct:]]+', ' ', 'g'))"
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class Search(Condition):
     column: Column
@@ -329,8 +335,7 @@ class Search(Condition):
         return f"ts_rank({self._vector()}, {self._query(place)}) DESC"
 
     def _vector(self) -> str:
-        # The same text as the index, or PostgreSQL does not use it.
-        return f"""to_tsvector('simple', "{self.column.name}")"""
+        return search_vector(f'"{self.column.name}"')
 
     def _query(self, place: Place) -> str:
         return f"plainto_tsquery('simple', {place(' '.join(self.words))})"

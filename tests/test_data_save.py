@@ -117,6 +117,17 @@ async def test_a_deleted_row_is_not_touched_or_revived(target) -> None:
             assert kept.amount == 1 and kept.gone is not None
 
 
+async def test_a_deleted_row_is_a_conflict_inside_a_transaction_too(target) -> None:
+    async with tables(target, *MODELS) as db:
+        with tenant_of(tenant_name()):
+            shop = await shop_of(db)
+            row = await db.save_by(Stock(shop_id=shop.id, code="a"), Stock.shop_id, Stock.code)
+            await db.delete(row)
+            with pytest.raises(Conflict):
+                async with db.transaction():
+                    await db.save_by(Stock(shop_id=shop.id, code="a"), Stock.shop_id, Stock.code)
+
+
 async def test_two_at_the_same_moment_give_one_row(target) -> None:
     async with tables(target, *MODELS):
         pass
@@ -139,8 +150,6 @@ async def test_in_a_transaction(target) -> None:
     async with tables(target, *MODELS) as db:
         with tenant_of(tenant_name()):
             await db.save_by(Word(text="t", seen=1), Word.text)
-            if target.kind == "mongodb":
-                pytest.skip("a transaction needs a replica set, covered by the route test")
             async with db.transaction():
                 await db.save_by(Word(text="t", seen=2), Word.text)
                 await db.save_by(Word(text="u", seen=3), Word.text)

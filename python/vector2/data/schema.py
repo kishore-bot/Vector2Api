@@ -3,6 +3,7 @@
 from collections.abc import Iterable, Iterator
 
 from vector2.data.model import ColumnMeta, Meta, Model, constraint, meta_of, quoted
+from vector2.data.select import search_vector
 
 _ON_DELETE = {"restrict": "RESTRICT", "cascade": "CASCADE", "set_null": "SET NULL"}
 
@@ -55,7 +56,7 @@ def _indexes(meta: Meta) -> Iterator[str]:
     for column in meta.columns.values():
         if column.searchable:
             name = constraint(meta.table, (column.name,), "search")
-            words = f"to_tsvector('simple', {quoted(column.name)})"
+            words = search_vector(quoted(column.name))
             yield f"CREATE INDEX {quoted(name)} ON {quoted(meta.table)} USING gin ({words})"
 
 

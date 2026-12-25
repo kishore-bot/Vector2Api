@@ -8,7 +8,7 @@ from typing import Annotated
 import pytest
 from test_one_orm import Target, target, tenant_name, tenant_of  # noqa: F401 (the fixture)
 from vector2 import (
-    Access, App, Caller, Can, Children, DatabaseError, Db, MaxLen, Model, Ref, Role, Select, StartupError, Unique,
+    Access, App, Caller, Can, Children, Conflict, DatabaseError, Db, Deleted, MaxLen, Model, Ref, Role, Select, StartupError, Unique,
     key, provider, query, rule, unit,
 )
 from vector2.config.secret import Secret
@@ -37,6 +37,32 @@ class Tag(Model, table="data_secret_tags", tenant=True):
     tenant_id: str
     name: Annotated[str, Unique()]
     value: Annotated[str, Encrypted()]
+
+
+class Diary(Model, table="data_secret_diaries", tenant=True):
+    id: uuid.UUID = key()
+    tenant_id: str
+    day: Annotated[str, Unique()]
+    text: Annotated[str, Encrypted()]
+    gone: Deleted = None
+
+
+class Folder(Model, table="data_secret_folders", tenant=True):
+    id: int = key()
+    tenant_id: str
+
+
+class Paper(Model, table="data_secret_papers", tenant=True):
+    id: uuid.UUID = key()
+    tenant_id: str
+    folder_id: Annotated[int, Ref(Folder)]
+    text: Annotated[str, Encrypted()]
+
+
+@dataclasses.dataclass
+class FolderFull:
+    id: int
+    papers: Annotated[list[uuid.UUID], Children(Paper.folder_id, only=Paper.id)]
 
 
 @pytest.fixture
@@ -97,6 +123,16 @@ async def test_it_is_sealed_in_the_database_and_open_to_the_app(sealed) -> None:
             tag = await db.save_by(Tag(id="t1", name="n", value="one"), Tag.name)
             again = await db.save_by(Tag(id="t2", name="n", value="two"), Tag.name)
             assert (again.id, again.value, (await db.get(Tag, tag.id)).value) == ("t1", "two", "two")
+
+
+async def test_a_deleted_row_is_a_conflict_inside_a_transaction(sealed) -> None:
+    async with tables(sealed, Diary) as db:
+        with tenant_of(tenant_name()):
+            row = await db.save_by(Diary(day="1", text="a"), Diary.day)
+            await db.delete(row)
+            with pytest.raises(Conflict):
+                async with db.transaction():
+                    await db.save_by(Diary(day="1", text="b"), Diary.day)
 
 
 async def test_a_moved_or_changed_value_does_not_open(sealed) -> None:
@@ -220,8 +256,9 @@ class CardFull:
 
 
 def test_a_view_is_refused() -> None:
-    with pytest.raises(StartupError, match="Encrypted"):
-        view_of(CardFull).metas  # noqa: B018
+    for view in (CardFull, FolderFull):
+        with pytest.raises(StartupError, match="Encrypted"):
+            view_of(view)
 
 
 class CardCan(Can):

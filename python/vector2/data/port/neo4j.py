@@ -39,7 +39,7 @@ from vector2.data.port import codec, features, rules
 from vector2.data.port.known import metas_by_table
 from vector2.data.only import filtered
 from vector2.data.query_observer import observe
-from vector2.data.select import Both, Change, Column, Compare, Condition, In, Like, Not, Search, Select
+from vector2.data.select import Both, Change, Column, Compare, Condition, In, Like, Not, Search, Select, words_of
 from vector2.data.soft import hides_deleted
 from vector2.data.view import View
 
@@ -52,6 +52,11 @@ def sort_name(column: str) -> str:
     return f"vector2_sort_{column}"
 
 
+def words_name(column: str) -> str:
+    """The hidden property with the words of a Searchable() field."""
+    return f"vector2_words_{column}"
+
+
 def _stored(meta: Any, values: dict[str, Any]) -> dict[str, Any]:
     """Stored properties for `values`. A decimal also gets its sort key, written in the same write."""
     out: dict[str, Any] = {}
@@ -60,6 +65,9 @@ def _stored(meta: Any, values: dict[str, Any]) -> dict[str, Any]:
         out[name] = codec.to_sql(column.sql_type, value, "neo4j")
         if column.sql_type == "numeric":
             out[sort_name(name)] = None if value is None else codec.sort_key(value)
+        if column.searchable:
+            # The index splits its own way, so it gets the words that a search compares.
+            out[words_name(name)] = None if value is None else " ".join(words_of(value))
     return out
 
 
@@ -1246,7 +1254,7 @@ class Neo4jPort(Db):
                     name = constraint(meta.table, (column.name,), "search")
                     statements.append(
                         f"CREATE FULLTEXT INDEX {q(name)} IF NOT EXISTS FOR (n:{q(meta.table)}) "
-                        f"ON EACH [n.{q(column.name)}]"
+                        f"ON EACH [n.{q(words_name(column.name))}]"
                     )
         statements.append("CALL db.awaitIndexes()")
         for statement in statements:

@@ -101,7 +101,10 @@ def _renamed(before: Snapshot, after: Snapshot, renames: dict[str, str]):
 
 
 # The one other index that a model makes: Searchable().
-_SEARCH_INDEX = re.compile(r""" USING gin \(to_tsvector\('simple'::regconfig, ("(?:[^"]|"")+"|\w+)\)\)""")
+_SEARCH_INDEX = re.compile(
+    r""" USING gin \(to_tsvector\('simple'::regconfig, regexp_replace\(("(?:[^"]|"")+"|\w+), """
+    r"""'\[\[:punct:\]\]\+'::text, ' '::text, 'g'::text\)\)\)"""
+)
 
 
 def plan(before: Snapshot, after: Snapshot, renames: dict[str, str]) -> list[Step]:
