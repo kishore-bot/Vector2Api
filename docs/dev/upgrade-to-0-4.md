@@ -1,0 +1,63 @@
+# ⬆️ Version 0.4.0: what is new, and how to upgrade
+
+> [!NOTE]
+> 0.4.0 is a **pre-release**. `pip install vector2api` still gives 0.3.0.
+
+## Install
+
+Take the file for your computer from the [v0.4.0 release page](https://github.com/kishore-bot/Vector2Api/releases/tag/v0.4.0). On Linux with an x86_64 processor:
+
+```sh
+python3.15 -m venv venv
+source venv/bin/activate
+pip install https://github.com/kishore-bot/Vector2Api/releases/download/v0.4.0/vector2api-0.4.0-cp315-cp315-manylinux_2_28_x86_64.whl
+vector doctor
+```
+
+| Computer | File |
+| --- | --- |
+| Linux, x86_64 | `vector2api-0.4.0-cp315-cp315-manylinux_2_28_x86_64.whl` |
+| Linux, ARM | `vector2api-0.4.0-cp315-cp315-manylinux_2_28_aarch64.whl` |
+| Windows, x86_64 | `vector2api-0.4.0-cp315-cp315-win_amd64.whl` (not signed) |
+| macOS, Apple chip | `vector2api-0.4.0-cp315-cp315-macosx_11_0_arm64.whl` (the tests do not run there) |
+| macOS, Intel | `vector2api-0.4.0-cp315-cp315-macosx_10_12_x86_64.whl` (the tests do not run there) |
+
+For `vector2-server`, add the `vector2_server-0.4.0-...` file of the same page to the command. Both must have the same version.
+
+## What is new
+
+| You want | Read |
+| --- | --- |
+| All of it in one small app | [Tutorial](tutorial.md) |
+| Sign-up, login, API keys, two-step login, passkeys, forgot password | [Login](login.md) |
+| Roles, rules on rows, roles that admins add while the app runs | [Roles and rules](access.md) |
+| Sums and groups, pages with a total, insert or update, text search, encrypted fields | [Data](data.md#-sums-pages-saves-search-secrets) |
+| A row with its children in one query | [Data](data.md#a-row-with-its-children-load) |
+| CSV files, signed webhooks of Stripe and GitHub, export and erase of a person, SMS and push | [Integrations](integrations.md) |
+| Security headers, the client's address behind a proxy, `Email` and `Url` fields, ETag, health, static files | [Routing and web](routing-and-web.md#-security-headers) |
+| Limits for each caller | [Routing and web](routing-and-web.md#-limits) |
+| A coding agent that knows your code | [AI and MCP](ai-and-mcp.md) |
+
+An app loads only the parts that it uses. The full list is in the [changelog](https://github.com/kishore-bot/Vector2Api/blob/prod/CHANGELOG.md).
+
+## Upgrade from 0.3.0
+
+Do it in this order, on a copy of the database first.
+
+1. **Change the code** where the table below asks for it.
+2. Run `vector check`. It finds most of the mistakes. New warnings, for example about unused packages, do not stop it.
+3. Run `vector db generate`, read the migration with `vector db inspect`, then `vector db apply`. New tables appear only for the parts that you use.
+4. Stop the old job workers before the new version serves requests. An old worker cannot read a job that an API key started. Jobs that wait from 0.3.0 run in the new version.
+5. Run your tests, then deploy.
+
+| What changed | What you see | What to do |
+| --- | --- | --- |
+| `db.sql(...)` needs the class of its rows | `TypeError` | `await db.sql(t"SELECT ...", Total)`. A write without `RETURNING` needs none |
+| A failed `db.add` of a row with a reference to a tenant model ends its transaction | The next statement fails after a `Conflict` | Put a write that may fail in `async with db.transaction():` |
+| Every answer has security headers | Your page does not open in a frame | `[security] frame_options = "SAMEORIGIN"` |
+| Outside dev, `Strict-Transport-Security` for one year | Browsers use only HTTPS for this host, also later | If you are not sure yet, `[security] hsts_seconds = 0` |
+| `[metrics] allow` counts now, by default only this machine | A scraper elsewhere is refused | Add its network to `allow`, and your proxy to `[proxy]` |
+| `Repo.save_by` exists | A `@repo` class with its own `save_by` hides it | Rename yours |
+| The description of a remote MCP tool is checked before each call | A changed one is refused | Review it and pin it again |
+
+To go back, install 0.3.0 again. Its code does not know the new tables and columns, and does not touch them.

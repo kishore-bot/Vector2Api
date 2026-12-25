@@ -82,6 +82,56 @@ Parameters that are not a dataclass come from the path and query string. One dat
 
 Check the names with `vector explain app.py` before you rely on them.
 
+### Roles, rules and login (0.4.0)
+
+```python
+class OrderCan(Can):
+    READ = "orders:read"
+    REFUND = "orders:refund"
+
+
+class Staff(Role):
+    can = OrderCan.READ
+
+
+class Admin(Staff):                       # everything of Staff, and more
+    can = OrderCan.REFUND
+
+
+@rule(OrderCan.READ)
+class OwnOrders:
+    def only(self, user: Caller):         # which rows does the user see?
+        return user.can(OrderCan.REFUND) or Order.owner == user.user_id
+
+
+@provider
+def access() -> Access:
+    return Access(roles=[Staff, Admin], rules=[OwnOrders])
+
+
+@provider
+def login() -> Login:                     # from vector2.login import Login, SignIn
+    return Login(sign_up=True, tenant="acme")
+
+
+app = App(Orders, SignIn, provide=[access, login])
+```
+
+- A route names a permission (`allow=OrderCan.READ`), never a role. `allow=SIGNED_IN` is everybody with a token.
+- `order: Order` with `{id}` in the path loads the row, in the caller's tenant. Do not load it by hand.
+- Do not write your own password, token or role code. A complete app: [tutorial](../dev/tutorial.md).
+
+### Data helpers (0.4.0)
+
+```python
+rows = await db.group(ByState, Select(Order))                        # a dataclass with CountRows(), Sum(...), Avg(...)
+page = await db.page(Select(Order).newest(), size=20, after=cursor)  # page.items, page.next, page.total
+row = await db.save_by(Order(number="A-1", total=5), Order.number)   # insert or update
+found = await db.sql(t"SELECT id, total FROM orders WHERE total > {least}", Total)   # always with a class
+```
+
+`Annotated[str, Searchable()]` with `Order.note.search("red bike")`, and `Annotated[str, Encrypted()]` for secrets in a row.
+
 ### New table
 
 ```python

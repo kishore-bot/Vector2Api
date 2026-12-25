@@ -32,7 +32,14 @@ workers = 2              # what is different in release
 | `[pulse]` | `enabled` (`false`), `sample_every`, `slow_ms` (`100`), `capacity` (`256`), `persist` (`true`), `retention` (`2048`) |
 | `[shape]` | `kind`: `monolith`, `modular` or `services` ([project shapes](project-shapes.md)) |
 | `[flags]` | Feature flags, see below |
-| `[cors]`, `[session]`, `[compression]`, `[uploads]`, `[http_client]`, `[metrics]` | Web features, see [routing and web](routing-and-web.md) |
+| `[cors]`, `[session]`, `[compression]`, `[uploads]`, `[http_client]` | Web features, see [routing and web](routing-and-web.md) |
+| `[security]` | `headers` (`true`), `hsts_seconds` (one year, none in dev; `0` is off), `hsts_subdomains` (`false`), `referrer_policy` (`"no-referrer"`), `frame_options` (`"DENY"`), `content_security_policy` (none) |
+| `[proxy]` | `trusted`: the networks of your proxies (none), `header`: `"x-forwarded-for"` or `"forwarded"` |
+| `[etag]` | `enabled` (`false`): an ETag for every GET query |
+| `[health]` | `timeout` (`2`): seconds for each check of `/ready` |
+| `[metrics]` | `enabled` (`false`), `path` (`"/metrics"`), `token` (secret), `allow` (this machine), `public` (`false`) |
+| `[login]` | Only secrets: `key`, `previous`, `data`, `previous_data`. The options stand in the code: [login](login.md#all-options-of-login) |
+| `[password_reset]` | `url`: your page for a new password |
 | `[storage]`, `[mail]`, `[mqtt]`, `[otel]`, `[ftp]`, `[files]`, `[geo]`, `[brokers]` | Add-on sections, see their pages |
 
 > [!NOTE]

@@ -24,7 +24,9 @@ pip install vector2api
 ```
 
 > [!NOTE]
-> `pip install "vector2api[native]"` also installs `vector2-server`, the Rust server for apps that need no Python (Linux only). pip picks the right wheel for x86_64 or ARM. The same files are on the [v0.2.0 release page](https://github.com/kishore-bot/Vector2Api/releases/tag/v0.2.0).
+> `pip install "vector2api[native]"` also installs `vector2-server`, the Rust server for apps that need no Python (Linux only). pip picks the right wheel for x86_64 or ARM. The files are also on the [release page](https://github.com/kishore-bot/Vector2Api/releases).
+>
+> This installs 0.3.0. Login, roles and other newer parts are in the pre-release 0.4.0: see [how to install it](upgrade-to-0-4.md#install).
 
 Check the install:
 
@@ -237,6 +239,7 @@ Run `vector check` to find mistakes without starting the app. `vector docs` (als
 
 ## 6. Next steps
 
+- [Tutorial](tutorial.md): a task app with login, roles, search and totals, step by step (0.4.0).
 - [Example: a shop](../../examples/shop/README.md): two tenants, a database, migrations, a call between units, and tests.
 - [Config](config.md): `vector.toml`, flavors, and secrets.
 - [Routing and web](routing-and-web.md): all route options.

@@ -27,7 +27,9 @@
 | 🐍 **Plain Python** | Units are `@unit` classes. Types drive validation and docs. |
 | 🚀 **HTTP/3 first** | QUIC transport, parsing, routing and validation run in the Rust engine. Python runs only your unit code. |
 | 🗄️ **Data built in** | `Model`, `Db`, `Repo`, PostgreSQL, SQLite, MySQL, MongoDB, audit log, soft delete |
-| 🔐 **Permissions by default** | Every route states its `allow=` permission. Tenants are scoped. |
+| 🔐 **Permissions by default** | Every route states its `allow=` permission. Tenants are scoped. [Roles and rules](docs/dev/access.md) are classes, and admins can add roles while the app runs |
+| 🔑 **Login included** | Sign-up, sessions, cookies, API keys, two-step login and passkeys: [Login](docs/dev/login.md) (0.4.0) |
+| 🔁 **Files and other services** | CSV, signed webhooks of Stripe and GitHub, export and erase of a person, SMS and push: [Integrations](docs/dev/integrations.md) (0.4.0) |
 | ⏱️ **Background work** | Durable jobs, cron schedules, sagas with undo, signed webhooks |
 | 📦 **Storage** | Local disk, S3, GCS and Azure behind one `Storage` API |
 | 🤖 **AI-ready** | MCP server, Guard for agents, reviewed change proposals, evals, sandbox |
@@ -65,7 +67,7 @@ sequenceDiagram
 
 ## 🚀 Quick start
 
-New here? Follow the [60-second getting-started guide](docs/dev/getting-started.md). Coming from FastAPI, use the [migration guide](docs/dev/from-fastapi.md). The [shop example](examples/shop/README.md) uses the same typed `Model` for persisted rows and API responses.
+New here? Follow the [60-second getting-started guide](docs/dev/getting-started.md), then the [tutorial](docs/dev/tutorial.md): a small app with login and roles. What is new and how to upgrade: [version 0.4.0](docs/dev/upgrade-to-0-4.md). Coming from FastAPI, use the [migration guide](docs/dev/from-fastapi.md). The [shop example](examples/shop/README.md) uses the same typed `Model` for persisted rows and API responses.
 
 To build from this repository instead, on Linux or WSL:
 

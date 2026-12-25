@@ -82,6 +82,8 @@ class Server:
         roles: Roles | None = None,
         headers: list[tuple[str, str]] = ...,
         proxies: tuple[list[str], str] | None = None,
+        api_keys: ApiKeys | None = None,
+        cookie: str | None = None,
     ) -> None: ...
 
 class Roles:

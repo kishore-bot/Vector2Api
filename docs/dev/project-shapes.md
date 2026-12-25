@@ -56,7 +56,7 @@ A small app stays small. The database, jobs, events, files, storage, mail and ev
 - `vector add NAME` adds a part with its package and its settings, `vector remove NAME` takes it out again.
 - Import a part where you use it: `from vector2 import Db` loads the database, and an app without it does not.
 
-## ⚠️ Warnings
+## Warnings
 
 `vector check` and `vector build --native` read your code and warn, with file and line. A warning does not stop anything.
 

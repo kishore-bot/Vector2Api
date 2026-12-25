@@ -37,6 +37,46 @@ In dev without a key, the app makes one for this run and warns. Other flavors st
 To change keys, store the old one as `login.previous` and the new one as `login.key`.
 The migrations are for PostgreSQL; elsewhere use `db.create_tables(*vector2.login.stored.MODELS)`.
 
+### All options of `Login`
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `sign_up` | `False` | Anybody may make an account |
+| `tenant` | `None` | The tenant of every new user. Without it, write a [`Membership`](#who-gets-which-tenant) |
+| `cookie` | `False` | Tokens in cookies, for a website. Needs `origins` |
+| `origins` | `()` | The websites that may use the cookies and passkeys, such as `https://shop.example.com`. Always `https`, no path |
+| `access` | `"15m"` | How long an access token works: 30 seconds to 1 day. `s`, `m`, `h` or `d` |
+| `refresh` | `"30d"` | How long a session lasts: 1 minute to 366 days |
+| `api_keys` | `False` | Turns on `/auth/keys` |
+| `totp` | `False` | Allows two-step login. Needs `TwoStepSignIn` and `login.data` |
+| `passkeys` | `""` | The host name that passkeys belong to. Needs `PasskeySignIn` and `origins` |
+
+A wrong value stops the app at its start, with a text that says what is wrong.
+
+### All keys in the vault
+
+| Key | For | Make it with |
+| --- | --- | --- |
+| `login.key` | Signs the access tokens | `python -m vector2.login.new_key` |
+| `login.previous` | Still accepted after a key change. Remove it after the `access` time | the old `login.key` |
+| `login.data` | Encrypts the two-step secrets | `python -m vector2.login.new_key data` |
+| `login.previous_data` | Still opens what the older key encrypted | the old `login.data` |
+
+### The calls
+
+```sh
+export CURL_CA_BUNDLE=.vector/cert.pem                   # in dev. Set [server] http_tcp = true for a curl without HTTP/3
+U=https://localhost:8443/auth
+J="content-type: application/json"
+
+curl $U/login -H "$J" -d '{"username":"ann","password":"correct horse battery"}'
+# {"expires_in":900,"access_token":"eyJ...","refresh_token":"23fe..."}
+
+curl $U/me -H "authorization: Bearer $ACCESS"
+curl $U/refresh -H "$J" -d "{\"refresh_token\":\"$REFRESH\"}"   # keep the new pair, the old one is used up
+curl $U/logout  -H "$J" -d "{\"refresh_token\":\"$REFRESH\"}"
+```
+
 ## Routes of `SignIn`
 
 | Route | Body | Does |
@@ -89,6 +129,35 @@ The body never names the tenant. Stored roles of [access](access.md) work for th
 Every method but GET and HEAD with a cookie needs an `Origin` that is in `origins`, also behind a proxy.
 A request with an `Authorization` header never uses the cookie. A `GET` or a WebSocket that names another
 `Origin` is refused too.
+
+In the page, no code ever sees a token:
+
+```js
+const post = (path, body = {}) => fetch("https://api.example.com" + path, {
+  method: "POST",
+  credentials: "include",                                  // send and keep the cookies
+  headers: {"content-type": "application/json"},
+  body: JSON.stringify(body),
+});
+
+await post("/auth/login", {username, password});
+let answer = await post("/orders", {product: "pen"});
+if (answer.status === 401 && (await post("/auth/refresh")).ok) {
+  answer = await post("/orders", {product: "pen"});        // the access token was over
+}
+```
+
+If the page and the API have different host names, both must belong to the same site, such as
+`shop.example.com` and `api.example.com`, and CORS must allow the page:
+
+```toml
+[cors]
+origins = ["https://shop.example.com"]
+credentials = true
+```
+
+Refresh once at a time: two tabs that send the same refresh cookie at once end the session. Let one tab do it,
+for example with `navigator.locks.request("refresh", ...)`, and look first whether another tab was faster.
 
 ## API keys
 
