@@ -4,6 +4,10 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 
 ## 1.0.0 (not released yet)
 
+### Change your code
+- Breaking: `--approve-action` of `vector mcp` and `vector guard task` is gone. A person approves a reviewed action at a terminal with `vector guard grant`. It holds for 10 minutes and one call. An `ASK` answer has `action`, the name of the action, in place of `approval`. Run `vector agent setup` again if your MCP settings have the old flag.
+- App operations that write, called through `vector mcp`, pass the same Guard steps as other tools that change something: the policy, `review_tools` (new name: `call_operation`), the live checks and the audit. A write is refused, with the reason, while the checks of the project fail.
+
 ### Fixed
 - A route that uses `Storage` works without a database. It answered 403.
 - `vector db migrate` makes the tables of the audit log (`audit_rows`) and of payments (`payment_receipts`) for an app that imports them.
