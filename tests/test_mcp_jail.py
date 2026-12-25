@@ -74,8 +74,9 @@ def test_a_process_that_leaves_the_group_ends_too(run, monkeypatch):
     mark = f"left-{time.monotonic_ns()}"
     began = time.monotonic()
     result = run(f"""\
-import subprocess, sys, time
-subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", {mark!r}], start_new_session=True)
+import os, subprocess, sys, time
+os.setsid()
+subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", {mark!r}])
 time.sleep(60)""")
     assert result["status"] == "timeout"
     assert time.monotonic() - began < 8
@@ -102,8 +103,8 @@ def test_code_never_runs_outside_when_the_sandbox_itself_fails(run, tmp_path, mo
     outside = tmp_path / "outside.txt"
     folder = tmp_path / "app"
     folder.mkdir()
-    for number in range(8):
-        (folder / f"large{number}.py").write_text("#" * 200_000, encoding="utf-8")
+    for number in range(30):
+        (folder / f"large{number}.py").write_text("#" * 50_000, encoding="utf-8")
     result = run(f"open({str(outside)!r}, 'w').close()" if "_JAIL_MB" in broken else "pass")
     assert result["status"] == "unavailable"
     assert not outside.exists()
