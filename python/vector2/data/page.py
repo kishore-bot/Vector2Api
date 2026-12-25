@@ -48,6 +48,8 @@ class PagePlan:
 def plan_page(select: Select[Any], where: str, public: bool) -> PagePlan:
     from vector2.data.tenant import check_mapping
     meta = meta_of(select.model)
+    if meta.encrypted:
+        raise StartupError(f"{where}: {meta.cls.__name__} has Encrypted() fields, which a route without Python cannot open")
     check_mapping(meta)
     if meta.tenant_name:
         from vector2.core.unit import Caller
@@ -61,6 +63,8 @@ def plan_page(select: Select[Any], where: str, public: bool) -> PagePlan:
     shapes = {field.name: field for field in meta._read[0]}
     if select.locking:
         raise StartupError(f"{where}: a page cannot lock rows")
+    if select.ranked():
+        raise StartupError(f"{where}: a route page cannot sort by a search. Write a @query that uses db.all")
     if len(select.filters) > MOST_FILTERS:
         raise StartupError(f"{where} has more than {MOST_FILTERS} filters")
     for filter in select.filters:

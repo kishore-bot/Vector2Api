@@ -222,6 +222,9 @@ class DatabaseSettings:
     replicas: list[str] = dataclasses.field(default_factory=list)
     replica_max_lag: Annotated[float, Range(0, 3600)] = 1
     allow_admin_sql: bool = False
+    # For `Encrypted()` fields: 32 random bytes in base64, and older keys with commas.
+    encryption_key: Secret | None = None
+    old_encryption_keys: Secret | None = None
     # How long a query may wait for a free connection, and how long it may run.
     wait: Annotated[float, Range(0.001, 60)] = 2
     statement_timeout: Annotated[float, Range(0.001, 3600)] = 5

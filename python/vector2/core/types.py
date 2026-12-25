@@ -243,6 +243,11 @@ def _base(hint: Any, here: str, rules: _Rules, inside: tuple[type, ...]) -> Shap
         return Shape("list", low, high, item=shape_of(item, f"{here}, in the list", inside))
     if isinstance(hint, type) and dataclasses.is_dataclass(hint):
         return Shape("object", build=hint, fields=_fields(hint, here, inside))
+    origin = typing.get_origin(hint)
+    if isinstance(origin, type) and dataclasses.is_dataclass(origin):
+        # A generic dataclass such as Page[Order].
+        bound = dict(zip(origin.__type_params__, typing.get_args(hint), strict=True))
+        return Shape("object", build=origin, fields=_fields(origin, here, inside, bound))
     raise _unsupported(hint, here)
 
 
@@ -257,7 +262,16 @@ def _choice(members: dict[Any, Any], hint: Any, here: str) -> Shape:
     return Shape("choice", build=members)
 
 
-def _fields(cls: type, here: str, inside: tuple[type, ...]) -> tuple[FieldShape, ...]:
+def _bound(hint: Any, bound: dict[Any, Any]) -> Any:
+    """The hint with the type parameters of its class filled in."""
+    if hint in bound:
+        return bound[hint]
+    if parameters := getattr(hint, "__parameters__", ()):
+        return hint[tuple(bound.get(parameter, parameter) for parameter in parameters)]
+    return hint
+
+
+def _fields(cls: type, here: str, inside: tuple[type, ...], bound: dict | None = None) -> tuple[FieldShape, ...]:
     if cls in inside:
         raise StartupError(f"{here}: {cls.__name__} contains itself, which is not supported yet")
     types_ = hints(cls, cls.__name__)
@@ -275,7 +289,7 @@ def _fields(cls: type, here: str, inside: tuple[type, ...]) -> tuple[FieldShape,
     return tuple(
         FieldShape(
             name=f.name,
-            shape=shape_of(types_[f.name], f"{cls.__name__}.{f.name}", (*inside, cls)),
+            shape=shape_of(_bound(types_[f.name], bound or {}), f"{cls.__name__}.{f.name}", (*inside, cls)),
             required=f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING,
         )
         for f in fields

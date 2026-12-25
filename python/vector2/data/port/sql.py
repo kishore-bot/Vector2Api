@@ -32,8 +32,9 @@ from vector2.core.errors import (
 )
 from vector2.data import tenant
 from vector2.data.db import (
-    NO_CLASS, TENANT_HINT, UNLIMITED, Db, _raw_update_hint, counted, counts_apart, in_lock_order, set_many_checks,
+    NO_CLASS, TENANT_HINT, UNLIMITED, Db, _plain_class, _raw_update_hint, counted, counts_apart, in_lock_order, set_many_checks,
 )
+lazy from vector2.data.group import Grouping, order_of
 from vector2.data.model import Meta, Model, meta_of, quoted
 from vector2.data.port import codec, ddl, features, guard, query
 from vector2.data.only import filtered
@@ -195,7 +196,9 @@ class SqlPort(Db):
             case "rule":
                 return Invalid("a value breaks a rule of the table")
             case "busy":
-                return Conflict("another request changed the same data at the same time, try again")
+                busy = Conflict("another request changed the same data at the same time, try again")
+                busy.busy = True
+                return busy
             case "connection":
                 return Unavailable("the database cannot be reached, try again")
         return DatabaseError("the database refused the statement. The reason is in the log")
@@ -259,10 +262,10 @@ class SqlPort(Db):
         return meta.names
 
     def _model(self, meta: Meta, row: dict[str, Any]) -> Any:
-        return meta.cls(**{
+        return self._opened(meta, meta.cls(**{
             name: codec.from_column(meta.cls, name, column.sql_type, row[name])
             for name, column in meta.columns.items()
-        })
+        }))
 
     def _value(self, meta: Meta, name: str, value: Any) -> Any:
         return codec.to_sql(meta.columns[name].sql_type, value, self._dialect.style)
@@ -301,11 +304,7 @@ class SqlPort(Db):
     def _select_sql(self, select: Select[Any], scope: str | None, params: Params, *, count: bool = False,
                     parts: tuple[Condition, ...] = (), most: int | None = None) -> str:
         meta = meta_of(select.model)
-        clauses = [query.render(c, params, self._dialect.style, self._dialect.not_equal) for c in select.conditions]
-        if scope is not None:
-            clauses.append(f"{quoted(meta.tenant_name)} = {params(scope)}")
-        _hide(meta, clauses)
-        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        where = self._where_sql(select, scope, params)
         table = quoted(meta.table)
         if count:
             # MySQL has no FILTER. A CASE without ELSE is NULL, which count() leaves out.
@@ -314,16 +313,53 @@ class SqlPort(Db):
                 for i, part in enumerate(parts, 1)
             ]
             return f'SELECT {", ".join(['count(*) AS "count"', *counts])} FROM {table}{where}'
-        order = ", ".join(
+        ranks = [query.rank(search, params, self._dialect.style) for search in select.ranked()]
+        order = ", ".join(ranks + [
             f"{self._sort_column(meta, sort.column.name)}{' DESC' if sort.down else ''}"
             for sort in select.all_sorts()
-        )
+        ])
         sql = f"SELECT {self._names(meta)} FROM {table}{where} ORDER BY {order} LIMIT {params(most)}"
         if select.locking:
             features.require(self.kind, "lock_for_update")
             self._need_transaction(".lock()")
             sql += f" {select.locking}"
         return sql
+
+    def _where_sql(self, select: Select[Any], scope: str | None, params: Params) -> str:
+        meta = meta_of(select.model)
+        clauses = [query.render(c, params, self._dialect.style, self._dialect.not_equal) for c in select.conditions]
+        if scope is not None:
+            clauses.append(f"{quoted(meta.tenant_name)} = {params(scope)}")
+        _hide(meta, clauses)
+        return f" WHERE {' AND '.join(clauses)}" if clauses else ""
+
+    async def _grouped(self, select: Select[Any], grouping: Grouping) -> list[dict[str, Any]]:
+        meta = meta_of(select.model)
+        params = Params()
+        # On SQLite a decimal is text: it is grouped, sorted and added up through our own functions.
+        texts = {
+            name for name, column in meta.columns.items()
+            if self._dialect.name == "sqlite" and column.sql_type == "numeric"
+        }
+
+        def key(name: str) -> str:
+            return f"vector2_sort({quoted(name)})" if name in texts else quoted(name)
+
+        names = [
+            f'{f"min({quoted(name)})" if name in texts else quoted(name)} AS "g{i}"'
+            for i, name in enumerate(grouping.by)
+        ]
+        for i, (function, column) in enumerate(grouping.parts):
+            if column in texts and function != "count":
+                function = f"vector2_{function}"
+            names.append(f'{function}({"*" if column is None else quoted(column)}) AS "a{i}"')
+        where = self._where_sql(select, tenant.scope(meta), params)
+        sql = f"SELECT {', '.join(names)} FROM {quoted(meta.table)}{where}"
+        if grouping.by:
+            order = (f"{key(name)}{' DESC' if down else ''}" for name, down in order_of(select, grouping))
+            sql += f" GROUP BY {', '.join(map(key, grouping.by))} ORDER BY {', '.join(order)}"
+        rows, _, _ = await self._statement(f"{sql} LIMIT {params(grouping.rows)}", params.values)
+        return rows
 
     async def all[M: Model](self, select: Select[M] | type[M], *, cache: str | float | None = None) -> list[M]:
         select = _select(select)
@@ -425,9 +461,8 @@ class SqlPort(Db):
             )
         return NotFound(f"there is no such {meta.cls.__name__}")
 
-    async def add[M: Model](self, row: M) -> M:
-        meta = meta_of(type(row))
-        scope = tenant.scope(meta)
+    def _given(self, meta: Meta, row: Any, scope: str | None) -> dict[str, Any]:
+        """The values of a new row. What the database fills in is left out."""
         given: dict[str, Any] = {}
         for column in meta.columns.values():
             value = getattr(row, column.name)
@@ -435,6 +470,9 @@ class SqlPort(Db):
                 if value is not None:
                     raise Invalid(f"{column.name}: leave the tenant field empty to use the caller's tenant")
                 value = scope
+            if value is None and column.made == "now" and self._dialect.name == "sqlite":
+                # SQLite's own default has milliseconds, which would not sort with the other times.
+                value = datetime.now(UTC)
             if value is None and column.made:
                 if column.sql_type == "uuid":
                     value = uuid.uuid7()
@@ -443,8 +481,14 @@ class SqlPort(Db):
             if value is None and not column.nullable:
                 raise Invalid(f"{column.name}: is required")
             given[column.name] = value
+        return given
+
+    async def add[M: Model](self, row: M) -> M:
+        meta = meta_of(type(row))
+        given = self._given(meta, row, tenant.scope(meta))
         row_tenant = given.get(meta.tenant_name) if meta.tenant_name else None
         await self._check_references(meta, given, row_tenant)
+        given = self._sealed(meta, given, row_tenant, given.get(meta.key.name))
         names = ", ".join(map(quoted, given))
         params = Params()
         places = ", ".join(params(self._value(meta, name, value)) for name, value in given.items())
@@ -455,6 +499,45 @@ class SqlPort(Db):
         if key is None:
             key = last
         return await self._fetch(meta, key, row_tenant)
+
+    def _in_transaction(self) -> bool:
+        return self._holder is asyncio.current_task()
+
+    async def _save_by(self, meta: Meta, row: Any, fields: tuple[str, ...], changes: dict[str, Any]) -> Any:
+        if meta.encrypted:
+            return await self._save_in_steps(meta, row, fields, changes, add_first=False)
+        if self._dialect.name == "mysql":
+            # MySQL's ON DUPLICATE KEY fires on any unique key and takes no WHERE.
+            return await self._save_in_steps(meta, row, fields, changes, add_first=True)
+        scope = tenant.scope(meta)
+        given = self._given(meta, row, scope)
+        read = None
+        if version := meta.version_name:
+            read = given.pop(version, None)
+        row_tenant = given.get(meta.tenant_name) if meta.tenant_name else None
+        await self._check_references(meta, given, row_tenant)
+        table = quoted(meta.table)
+        params = Params()
+        places = ", ".join(params(self._value(meta, name, value)) for name, value in given.items())
+        sets = [f"{quoted(name)} = EXCLUDED.{quoted(name)}" for name in (changes or meta.unique_keys[fields][:1])]
+        where = []
+        if scope is not None:
+            where.append(f"{table}.{quoted(meta.tenant_name)} = {params(scope)}")
+        if meta.soft_name and hides_deleted():
+            where.append(f"{table}.{quoted(meta.soft_name)} IS NULL")
+        if version:
+            sets.append(f"{quoted(version)} = {table}.{quoted(version)} + 1")
+            if read is not None:
+                where.append(f"{table}.{quoted(version)} = {params(read)}")
+        sql = (
+            f"INSERT INTO {table} ({', '.join(map(quoted, given))}) VALUES ({places}) "
+            f"ON CONFLICT ({', '.join(map(quoted, fields))}) DO UPDATE SET {', '.join(sets)}"
+            f"{' WHERE ' + ' AND '.join(where) if where else ''} RETURNING {self._names(meta)}"
+        )
+        rows, _, _ = await self._statement(sql, params.values, writes=True)
+        if not rows:
+            raise Conflict(f"this {meta.cls.__name__} could not be saved: it was changed or deleted meanwhile")
+        return self._model(meta, rows[0])
 
     async def update[M: Model](self, row: M, **changes: Any) -> M:
         meta = meta_of(type(row))
@@ -475,8 +558,9 @@ class SqlPort(Db):
             raise TypeError(f"this {meta.cls.__name__} is not stored yet. Use what db.add returns")
         row_tenant = scope if scope is not None else (getattr(row, meta.tenant_name) if meta.tenant_name else None)
         await self._check_references(meta, changes, row_tenant)
+        stored = self._sealed(meta, changes, row_tenant, key)
         params = Params()
-        sets = [f"{quoted(name)} = {params(self._value(meta, name, value))}" for name, value in changes.items()]
+        sets = [f"{quoted(name)} = {params(self._value(meta, name, value))}" for name, value in stored.items()]
         if version := meta.version_name:
             sets.append(f"{quoted(version)} = {quoted(version)} + 1")
         where = f"{quoted(meta.key.name)} = {params(self._value(meta, meta.key.name, key))}"
@@ -501,6 +585,7 @@ class SqlPort(Db):
         async with self.transaction():
             for key, value in in_lock_order(values):
                 params = Params()
+                value = self._sealed(meta, {column.name: value}, scope, key)[column.name]
                 sets = f"{quoted(column.name)} = {params(self._value(meta, column.name, value))}"
                 where = f"{quoted(meta.key.name)} = {params(self._value(meta, meta.key.name, key))}"
                 if scope is not None:
@@ -661,6 +746,7 @@ class SqlPort(Db):
             raise type(error)(f"{error}{hint}") from None
         if into is None and not dicts and guard.gives_rows(neutral):
             raise TypeError(NO_CLASS)
+        _plain_class(into)
         fields = None if into is None else codec.fields_of(into)
         rows, _, _ = await self._statement(
             text, params.values, writes=not neutral.lstrip().upper().startswith("SELECT"), raw=True,

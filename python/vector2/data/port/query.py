@@ -10,7 +10,7 @@ from typing import Any
 
 from vector2.data.model import quoted
 from vector2.data.port import codec
-from vector2.data.select import Both, Compare, Condition, In, Like, Not
+from vector2.data.select import Both, Compare, Condition, In, Like, Not, Search
 
 # Takes a value, adds it to the statement, and returns its place.
 type Place = Callable[[Any], str]
@@ -40,6 +40,12 @@ def render(condition: Condition, place: Place, style: str, null_safe_not_equal: 
             # LOWER on both sides: SQLite folds ASCII only, MySQL follows the column's collation.
             return f"LOWER({quoted(condition.column.name)}) LIKE LOWER({value}) {_ESCAPE}"
         return f"{quoted(condition.column.name)} LIKE {value} {_ESCAPE}"
+    if isinstance(condition, Search):
+        if not condition.words:
+            return "1 = 0"
+        if style == "sqlite":
+            return f"vector2_search({quoted(condition.column.name)}, {place(' '.join(condition.words))})"
+        return _match(condition, place)
     if isinstance(condition, Both):
         left = render(condition.left, place, style, null_safe_not_equal)
         right = render(condition.right, place, style, null_safe_not_equal)
@@ -48,6 +54,19 @@ def render(condition: Condition, place: Place, style: str, null_safe_not_equal: 
         # NULL means unknown, and "not unknown" is unknown again, as in PostgreSQL.
         return f"({render(condition.inner, place, style, null_safe_not_equal)}) IS NOT TRUE"
     raise TypeError(f"{type(condition).__name__} is not a condition this database supports")
+
+
+def rank(search: Search, place: Place, style: str) -> str:
+    """The ORDER BY part of a ranked search: the best first."""
+    if style == "sqlite":
+        return f"vector2_rank({quoted(search.column.name)}, {place(' '.join(search.words))}) DESC"
+    return f"{_match(search, place)} DESC"
+
+
+def _match(search: Search, place: Place) -> str:
+    """MySQL. It does not index words of one or two letters, so they are left out."""
+    words = " ".join(f"+{word}" for word in search.words if len(word) >= 3)
+    return f"MATCH({quoted(search.column.name)}) AGAINST ({place(words)} IN BOOLEAN MODE)"
 
 
 def _sorted_as_text(about: Any, style: str) -> bool:

@@ -94,6 +94,8 @@ def plan_row(select: Select[Any], where: str, public: bool, timeout: float = 10.
     from vector2.data.db import explanations
     from vector2.data.tenant import check_mapping
     meta = meta_of(select.model)
+    if meta.encrypted:
+        raise StartupError(f"{where}: {meta.cls.__name__} has Encrypted() fields, which a route without Python cannot open")
     check_mapping(meta)
     action = select.action or "get"
     name = meta.cls.__name__

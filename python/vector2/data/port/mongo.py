@@ -34,12 +34,13 @@ from vector2.core.errors import (
 )
 from vector2.data import tenant
 from vector2.data.db import UNLIMITED, Db, counted, counts_apart
+lazy from vector2.data.group import Grouping, order_of
 from vector2.data.model import ColumnMeta, Meta, Model, meta_of
 from vector2.data.port import codec, rules
 from vector2.data.port.known import every_model as _every_model
 from vector2.data.only import filtered
 from vector2.data.query_observer import active, observe_mongo
-from vector2.data.select import Both, Column, Compare, Condition, In, Like, Not, Select
+from vector2.data.select import Both, Column, Compare, Condition, In, Like, Not, Select, Search, searches, words_of
 from vector2.data.soft import hides_deleted, marks_only
 from vector2.data.tx import ISOLATIONS
 from vector2.data.view import View
@@ -146,12 +147,47 @@ def condition(node: Condition) -> dict[str, Any]:
             # PCRE with UTF-8: letters fold as the regex engine folds them.
             found["$options"] = "i"
         return {node.column.name: found}
+    if isinstance(node, Search):
+        _one_searchable(node.column.model.__vector_model__)
+        if not node.words:
+            return {node.column.name: {"$in": []}}
+        # Each word in quotes must be there; without quotes one of them would do.
+        text = {"$text": {"$search": " ".join(f'"{word}"' for word in node.words), "$language": "none"}}
+        # A phrase also matches inside a longer word, such as "car" in "scared", so the whole word is asked for.
+        whole = [
+            {node.column.name: {"$regex": rf"(?<![\p{{L}}\p{{N}}]){re.escape(word)}(?![\p{{L}}\p{{N}}])", "$options": "i"}}
+            for word in node.words
+        ]
+        return {"$and": [text, *whole]}
     if isinstance(node, Both):
+        if node.word.upper() != "AND" and any(searches(node)):
+            raise DatabaseError("MongoDB cannot search inside |. Put .search(...) next to the other conditions")
         word = "$and" if node.word.upper() == "AND" else "$or"
         return {word: [condition(node.left), condition(node.right)]}
     if isinstance(node, Not):
+        if any(searches(node)):
+            raise DatabaseError("MongoDB cannot search inside ~. Put .search(...) next to the other conditions")
         return {"$nor": [condition(node.inner)]}
     raise TypeError(f"{type(node).__name__} is not a condition MongoDB supports")
+
+
+def _one_searchable(meta: Meta) -> None:
+    if sum(column.searchable for column in meta.columns.values()) > 1:
+        raise StartupError(f"{meta.cls.__name__}: MongoDB has one text index per collection, so one Searchable()")
+
+
+def _words_name(column: str) -> str:
+    """The hidden field with the words of a Searchable() field."""
+    return f"vector2_words_{column}"
+
+
+def _worded(meta: Meta, values: dict[str, Any]) -> dict[str, Any]:
+    """The values to store. The text index splits its own way, so it gets the words that a search compares."""
+    words = {
+        _words_name(name): None if values[name] is None else " ".join(words_of(values[name]))
+        for name, column in meta.columns.items() if column.searchable and name in values
+    }
+    return {**values, **words} if words else values
 
 
 def hidden(meta: Meta) -> list[dict[str, Any]]:
@@ -186,6 +222,9 @@ def validate(node: Any, fields: set[str], *, top: bool = True) -> None:
                 raise DatabaseError(f"MongoDB filter refused: {key} takes a list")
             for item in value:
                 validate(item, fields, top=False)
+        elif key == "$text":
+            if set(value) != {"$search", "$language"} or not all(isinstance(part, str) for part in value.values()):
+                raise DatabaseError("MongoDB filter refused: $text takes words")
         elif key.startswith("$"):
             raise DatabaseError(
                 f"MongoDB filter refused: the operator {key} is not allowed"
@@ -215,8 +254,16 @@ def validate(node: Any, fields: set[str], *, top: bool = True) -> None:
             raise DatabaseError(f"MongoDB filter refused: {key} takes one value")
 
 
-def sort_for(select: Select[Any]) -> list[tuple[str, int]]:
-    return [(sort.column.name, -1 if sort.down else 1) for sort in select.all_sorts()]
+def projection_of(select: Select[Any]) -> dict[str, Any]:
+    return {"_id": 0, _RANK: {"$meta": "textScore"}} if select.ranked() else {"_id": 0}
+
+
+def sort_for(select: Select[Any]) -> list[tuple[str, Any]]:
+    ranks = [(_RANK, {"$meta": "textScore"})] if select.ranked() else []
+    return ranks + [(sort.column.name, -1 if sort.down else 1) for sort in select.all_sorts()]
+
+
+_RANK = "vector2_rank"
 
 
 @filtered
@@ -413,14 +460,14 @@ class MongoPort(Db):
     # Reading
 
     def _model(self, meta: Meta, document: dict[str, Any]) -> Any:
-        return meta.cls(
+        return self._opened(meta, meta.cls(
             **{
                 name: codec.from_column(
                     meta.cls, name, column.sql_type, document.get(name)
                 )
                 for name, column in meta.columns.items()
             }
-        )
+        ))
 
     async def _load_view(self, view: View, key: object) -> Any:
         from vector2.data.port.load import answer
@@ -486,7 +533,7 @@ class MongoPort(Db):
         limit = select.most or UNLIMITED + 1
         cursor = self._collection(meta).find(
             query,
-            {"_id": 0},
+            projection_of(select),
             sort=sort_for(select),
             limit=limit,
             session=self._session(),
@@ -504,7 +551,7 @@ class MongoPort(Db):
         query = build_filter(meta, tenant.scope(meta), select.conditions)
         document = await self._collection(meta).find_one(
             query,
-            {"_id": 0},
+            projection_of(select),
             sort=sort_for(select),
             session=self._session(),
         )
@@ -524,6 +571,38 @@ class MongoPort(Db):
 
     async def counts_of(self, ref: Column, key: object, *conditions: Condition | bool) -> list[int]:
         return await counts_apart(self, ref, key, conditions)
+
+    async def _grouped(self, select: Select[Any], grouping: Grouping) -> list[dict[str, Any]]:
+        select = self._select(select)
+        meta = meta_of(select.model)
+
+        def value(name: str) -> Any:
+            # Old rows hold a decimal as text, which $sum would skip and $min would sort apart.
+            return {"$toDecimal": f"${name}"} if meta.columns[name].sql_type == "numeric" else f"${name}"
+
+        parts: dict[str, Any] = {}
+        for i, (function, column) in enumerate(grouping.parts):
+            if column is None:
+                parts[f"a{i}"] = {"$sum": 1}
+            elif function == "count":
+                parts[f"a{i}"] = {"$sum": {"$cond": [{"$ne": [{"$ifNull": [f"${column}", None]}, None]}, 1, 0]}}
+            else:
+                parts[f"a{i}"] = {f"${function}": value(column)}
+        by = {f"g{i}": {"$ifNull": [value(name), None]} for i, name in enumerate(grouping.by)}
+        stages: list[dict[str, Any]] = [
+            {"$match": build_filter(meta, tenant.scope(meta), select.conditions)},
+            {"$group": {"_id": by or None, **parts}},
+        ]
+        if grouping.by:
+            sort = {f"_id.g{grouping.by.index(name)}": -1 if down else 1 for name, down in order_of(select, grouping)}
+            stages.append({"$sort": sort})
+        stages.append({"$limit": grouping.rows})
+        cursor = await self._collection(meta).aggregate(stages, session=self._session())
+        rows = [{**(row.pop("_id") or {}), **row} for row in await cursor.to_list(grouping.rows)]
+        if rows or grouping.by:
+            return rows
+        # SQL gives one row for no rows at all; MongoDB gives none.
+        return [{f"a{i}": 0 if function == "count" else None for i, (function, _) in enumerate(grouping.parts)}]
 
     async def _add_rows(self, rows: list[Any]) -> list[Any]:
         return [await self.add(row) for row in rows]
@@ -573,10 +652,9 @@ class MongoPort(Db):
                     raise NotFound(f"there is no such {target.cls.__name__}")
                 raise Invalid("a referenced row does not exist")
 
-    async def add[M: Model](self, row: M) -> M:
-        meta = meta_of(type(row))
+    async def _document(self, meta: Meta, row: Any) -> dict[str, Any]:
+        """A new row as it is stored, checked."""
         scope = tenant.scope(meta)
-        self._writable()
         document: dict[str, Any] = {}
         checked: dict[str, Any] = {}
         for column in meta.columns.values():
@@ -606,6 +684,12 @@ class MongoPort(Db):
         row_tenant = document.get(meta.tenant_name) if meta.tenant_name else None
         given = {name: getattr(row, name) for name in document}
         await self._check_references(meta, given, row_tenant)
+        return _worded(meta, self._sealed(meta, document, row_tenant, document.get(meta.key.name)))
+
+    async def add[M: Model](self, row: M) -> M:
+        meta = meta_of(type(row))
+        self._writable()
+        document = await self._document(meta, row)
         try:
             await self._collection(meta).insert_one(document, session=self._session())
         except Exception as error:
@@ -613,6 +697,46 @@ class MongoPort(Db):
                 raise Conflict(f"this {meta.cls.__name__} exists already") from None
             raise
         return self._model(meta, document)
+
+    def _in_transaction(self) -> bool:
+        return self._session() is not None
+
+    async def _save_by(self, meta: Meta, row: Any, fields: tuple[str, ...], changes: dict[str, Any]) -> Any:
+        from pymongo import ReturnDocument
+
+        version = meta.version_name
+        if meta.encrypted or version and getattr(row, version) is not None:
+            # The version must be compared with the stored one, so the row is read first.
+            return await self._save_in_steps(meta, row, fields, changes, add_first=False)
+        self._writable()
+        document = await self._document(meta, row)
+        # A key that holds across tenants still finds only the caller's row.
+        owned = (meta.tenant_name,) if tenant.scope(meta) is not None else ()
+        same = {name: document[name] for name in (*fields, *owned)}
+        written = [*changes, *(_words_name(name) for name in changes)]
+        sets = {name: document[name] for name in written if name in document}
+        clauses = [{name: {"$eq": value}} for name, value in same.items()] + hidden(meta)
+        fixed = {*same, *sets, version, meta.soft_name if hidden(meta) else None}
+        update: dict[str, Any] = {"$setOnInsert": {k: v for k, v in document.items() if k not in fixed}}
+        if sets:
+            update["$set"] = sets
+        if version:
+            update["$inc"] = {version: 1}
+        for attempt in range(2):
+            try:
+                stored = await self._collection(meta).find_one_and_update(
+                    {"$and": clauses}, update, upsert=True, projection={"_id": 0},
+                    return_document=ReturnDocument.AFTER, session=self._session(),
+                )
+                return self._model(meta, stored)
+            except Exception as error:
+                if type(error).__name__ != "DuplicateKeyError":
+                    raise
+                # Two inserted at once: the second try finds the winner. Not in a transaction,
+                # which the error has ended.
+                if attempt or self._in_transaction():
+                    break
+        raise Conflict(f"this {meta.cls.__name__} could not be saved: it was changed or deleted meanwhile")
 
     async def update[M: Model](self, row: M, **changes: Any) -> M:
         meta = meta_of(type(row))
@@ -644,10 +768,10 @@ class MongoPort(Db):
             clauses.append({meta.tenant_name: {"$eq": scope}})
         clauses += hidden(meta)
         update: dict[str, Any] = {
-            "$set": {
+            "$set": _worded(meta, {
                 name: codec.to_sql(meta.columns[name].sql_type, value, "mongo")
-                for name, value in changes.items()
-            }
+                for name, value in self._sealed(meta, changes, row_tenant, key).items()
+            })
         }
         if version := meta.version_name:
             clauses.append({version: {"$eq": getattr(row, version)}})
@@ -852,6 +976,13 @@ class MongoPort(Db):
             for column in meta.columns.values():
                 if column.index and (column.name,) not in meta.unique_keys:
                     await collection.create_index([(column.name, 1)])
+            _one_searchable(meta)
+            for column in meta.columns.values():
+                if column.searchable:
+                    # No stemming or stop words. A field called "language" means nothing to it.
+                    await collection.create_index(
+                        [(_words_name(column.name), "text")], default_language="none", language_override="vector2_language"
+                    )
             for group in meta.index:
                 await collection.create_index([(name, 1) for name in group])
 

@@ -32,6 +32,7 @@ from typing import Any
 from vector2.core.errors import DatabaseError, Invalid
 from vector2.core.types import FieldShape, shape_of
 from vector2.data.model import column_type
+from vector2.data.select import words_of
 
 
 def json_default(value: object) -> Any:
@@ -111,6 +112,56 @@ def exact_move(current: Any, by: Any, up: bool) -> Any:
 def sort_text(text: str | None) -> str | None:
     """The SQLite function `vector2_sort`: the sort key of a stored decimal text."""
     return None if text is None else sort_key(Decimal(text))
+
+
+class _Sum:
+    """The SQLite aggregate `vector2_sum`: exact, over decimal texts."""
+
+    def __init__(self) -> None:
+        self.total: Decimal | None = None
+
+    def step(self, text: str | None) -> None:
+        if text is not None:
+            self.total = _EXACT.add(self.total or Decimal(0), Decimal(text))
+
+    def finalize(self) -> str | None:
+        return None if self.total is None else _canonical(self.total)
+
+
+class _Pick:
+    def __init__(self) -> None:
+        self.best: Decimal | None = None
+
+    def step(self, text: str | None) -> None:
+        if text is not None and (self.best is None or self.better(Decimal(text))):
+            self.best = Decimal(text)
+
+    def finalize(self) -> str | None:
+        return None if self.best is None else _canonical(self.best)
+
+
+class _Min(_Pick):
+    def better(self, value: Decimal) -> bool:
+        return value < self.best
+
+
+class _Max(_Pick):
+    def better(self, value: Decimal) -> bool:
+        return value > self.best
+
+
+def search_text(text: str | None, words: str) -> bool:
+    """The SQLite function `vector2_search`: every word is in the text. It reads each row."""
+    return text is not None and set(words.split()) <= set(words_of(text))
+
+
+def rank_text(text: str | None, words: str) -> int:
+    """The SQLite function `vector2_rank`: how often the words are in the text."""
+    wanted = set(words.split())
+    return 0 if text is None else sum(word in wanted for word in words_of(text))
+
+
+SQLITE_AGGREGATES = {"vector2_sum": _Sum, "vector2_min": _Min, "vector2_max": _Max}
 
 
 def _decimal128(value: Decimal) -> Any:

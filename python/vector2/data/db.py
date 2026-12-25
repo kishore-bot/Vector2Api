@@ -19,6 +19,7 @@ from typing import Any, Never, overload
 from vector2.core import osfs
 from vector2 import _native
 from vector2.data import batch
+lazy from vector2.data import group, paging  # only an app that groups or pages loads them
 lazy from vector2.data.cache import QueryCache  # pickle and copy load only with a database
 from vector2.data.monitor import Monitor
 from vector2.data.only import filtered
@@ -55,6 +56,9 @@ UNLIMITED = 1000
 SET_MANY_LIMIT = 1000
 # Rows that one `add_all` may store. Bigger lists are split by the caller.
 ADD_ALL_LIMIT = 1000
+# A save that keeps losing against others gives up.
+_SAVE_TRIES = 5
+_NOT_SAVED = "this {} could not be saved: it was changed or deleted meanwhile. Read it again"
 # Rows of one INSERT. Few sizes, so that few statements are prepared.
 ROWS_TOGETHER = (128, 64, 32, 16, 8, 7, 6, 5, 4, 3, 2, 1)
 # Conditions of one `counts`.
@@ -108,6 +112,8 @@ class Db:
     `async with db.transaction():`.
     """
 
+    # The keys of `Encrypted()` fields. `open_db` sets them.
+    _keys = None
     # Seconds. `[database]` in vector.toml sets them.
     transaction_timeout = 10.0
     long_transaction = 1.0
@@ -144,6 +150,25 @@ class Db:
         """
         return transaction(self, isolation, read_only)
 
+    # Encrypted fields
+
+    def _sealed(self, meta: Meta, values: dict[str, Any], tenant: str | None, key: object) -> dict[str, Any]:
+        if not meta.encrypted:
+            return values
+        from vector2.data.crypt import seal_values
+
+        return seal_values(self._keys, meta, values, tenant, key)
+
+    def _opened(self, meta: Meta, row: Any) -> Any:
+        if not meta.encrypted:
+            return row
+        from vector2.data.crypt import open_row
+
+        return open_row(self._keys, meta, row)
+
+    def _all_opened(self, meta: Meta, rows: list[Any]) -> list[Any]:
+        return [self._opened(meta, row) for row in rows] if meta.encrypted else rows
+
     # Reading
 
     async def get[M: Model](self, model: type[M], key: object, *, lock: bool = False, fresh: bool = False) -> M:
@@ -166,7 +191,7 @@ class Db:
         if handle is not None and state is not None and not lock and not fresh and handle.tx._begun is not None:
             await handle.tx.enter(handle, self)
         # A batched read would skip the soft-delete filter, so soft models always go to SQL.
-        if state and not lock and not fresh and state.waiters < 4096 and not meta.soft_name and batch.eligible(meta, key):
+        if state and not lock and not fresh and state.waiters < 4096 and not meta.soft_name and not meta.encrypted and batch.eligible(meta, key):
             return await state.find(self, handle, meta, key, tenant)
         generation = state.generation if state else 0
         sql = f"SELECT {meta.names} FROM {quoted(meta.table)} WHERE {quoted(meta.key.name)} = $1"
@@ -178,7 +203,7 @@ class Db:
         rows, _ = await self._read(sql, values, meta.reader)
         if state:
             state.remember(self, handle, meta, rows, generation, tenant)
-        return rows[0] if rows else None
+        return self._opened(meta, rows[0]) if rows else None
 
     async def all[M: Model](self, select: Select[M] | type[M], *, cache: str | float | None = None) -> list[M]:
         """All rows of a query. One without `.limit()` may give 1,000 rows. More
@@ -197,6 +222,19 @@ class Db:
         """The first row of a query, or None."""
         rows = await self._rows(_select(select), 1)
         return rows[0] if rows else None
+
+    async def page[M: Model](
+        self, select: Select[M] | type[M], *, size: int = 20, after: str | None = None,
+    ) -> paging.Page[M]:
+        """One page of the rows, with the total. See `vector2.data.paging`:
+
+            page = await db.page(Select(Order).newest(), size=20, after=cursor)
+
+        `page.next` goes back in as `after`. `size` is at most 1,000."""
+        select = _select(select)
+        wanted, sorts = paging.prepare(select, size, after)
+        rows = await self.all(wanted)
+        return paging.page_of(rows, size, sorts, await self.count(select))
 
     async def count(self, select: Select[Any] | type[Model]) -> int:
         """How many rows fit. A limit does not matter here."""
@@ -259,6 +297,66 @@ class Db:
             raise NotFound(f"there is no such {root.cls.__name__}")
         return list(rows[0].values())
 
+    async def group[V](self, result: type[V], select: Select[Any] | type[Model]) -> list[V]:
+        """Rows in groups, as the dataclass `result` says. See `vector2.data.group`:
+
+            @dataclass
+            class ByState:
+                state: str
+                orders: Annotated[int, CountRows()]
+                total: Annotated[Decimal, Sum(Order.total)]
+
+            rows = await db.group(ByState, Select(Order).where(Order.paid == True))
+
+        More than 1,000 groups need a `.limit()`."""
+        select = _select(select)
+        view = group.view_of(result, select.model)
+        grouping = group.grouped_select(select, view)
+        rows = await self._grouped(select, grouping)
+        return group.rows_of(view, grouping, rows, select.most is not None)
+
+    async def sum(self, column: Column, select: Select[Any] | None = None) -> Any:
+        """The sum of a column over the rows of the query, 0 when there is none:
+        `await db.sum(Order.total, Select(Order).where(Order.paid == True))`."""
+        found = await self._one_number(group.Sum, column, select)
+        return group.zero(_kind(column)) if found is None else found
+
+    async def avg(self, column: Column, select: Select[Any] | None = None) -> Any:
+        """The average of a column, or None when there is nothing to average."""
+        return await self._one_number(group.Avg, column, select)
+
+    async def min(self, column: Column, select: Select[Any] | None = None) -> Any:
+        """The smallest value of a column, or None."""
+        return await self._one_number(group.Min, column, select)
+
+    async def max(self, column: Column, select: Select[Any] | None = None) -> Any:
+        """The largest value of a column, or None."""
+        return await self._one_number(group.Max, column, select)
+
+    async def _one_number(self, function: type, column: Column, select: Select[Any] | None) -> Any:
+        if not isinstance(column, Column):
+            raise TypeError("say which column, such as db.sum(Order.total)")
+        select = _select(column.model if select is None else select)
+        if select.model is not column.model:
+            raise TypeError(f"{column!r} does not belong to {select.model.__name__}")
+        (row,) = await self.group(group.one(function, column), select)
+        return row.value
+
+    async def _grouped(self, select: Select[Any], grouping: group.Grouping) -> list[dict[str, Any]]:
+        meta = meta_of(select.model)
+        select = _scoped_select(select, meta, scope(meta))
+        values: list[Any] = []
+        place = _places(values)
+        names = [f'{quoted(name)} AS "g{i}"' for i, name in enumerate(grouping.by)]
+        for i, (function, column) in enumerate(grouping.parts):
+            names.append(f'{function}({"*" if column is None else quoted(column)}) AS "a{i}"')
+        sql = f"SELECT {', '.join(names)} FROM {quoted(meta.table)}{select._where(place)}"
+        if grouping.by:
+            order = (f"{quoted(name)}{' DESC' if down else ''}" for name, down in group.order_of(select, grouping))
+            sql += f" GROUP BY {', '.join(map(quoted, grouping.by))} ORDER BY {', '.join(order)}"
+        rows, _ = await self._read(f"{sql} LIMIT {place(grouping.rows)}", values)
+        return rows
+
     async def _rows(self, select: Select[Any], most: int, cache=None) -> list[Any]:
         meta = meta_of(select.model)
         tenant = scope(meta)
@@ -281,7 +379,7 @@ class Db:
             rows, _ = await self._read(sql, values, meta.reader)
         if state:
             state.remember(self, current(), meta, rows, generation, tenant)
-        return rows
+        return self._all_opened(meta, rows)
 
     async def load[V](self, view: type[V], key: object) -> V:
         """A row and its children, as the class `view` says, in one query:
@@ -320,6 +418,9 @@ class Db:
         tenant. The object that was passed stays as it was."""
         meta = meta_of(type(row))
         given = _new_row(meta, row, scope(meta))
+        if meta.encrypted:
+            owner = given.get(meta.tenant_name) if meta.tenant_name else None
+            given = self._sealed(meta, given, owner, given.get(meta.key.name))
         names = ", ".join(map(quoted, given))
         places = ", ".join(f"${i + 1}" for i in range(len(given)))
         into = f"({names}) VALUES ({places})" if given else "DEFAULT VALUES"
@@ -334,6 +435,100 @@ class Db:
             # A reference is missing. The steps below find out which one.
         rows = await self._write_refs(meta, sql, values, refs, tenant)
         return rows[0]
+
+    async def save_by[M: Model](self, row: M, *columns: Column) -> M:
+        """Adds the row, or changes the one that has the same values in these
+        columns, and returns what is stored:
+
+            await db.save_by(Order(number="A-1", total=5), Order.number)
+
+        The columns are those of one `Unique()` or `unique=[...]`. Two calls at
+        the same moment give one row. A row of another tenant is never touched,
+        and a deleted row stays deleted: both are a `Conflict`. With a
+        `version()`, a row that carries one must still be the stored one."""
+        meta = meta_of(type(row))
+        fields = _unique_key(meta, columns)
+        changes = {
+            name: getattr(row, name) for name, column in meta.columns.items()
+            if column.made is None and not column.soft and name != meta.tenant_name
+            and name not in meta.unique_keys[fields]
+        }
+        for name in meta.unique_keys[fields]:
+            if getattr(row, name) is None:
+                raise Invalid(f"{name}: is required")
+        return await self._save_by(meta, row, fields, changes)
+
+    async def _save_by(self, meta: Meta, row: Any, fields: tuple[str, ...], changes: dict[str, Any]) -> Any:
+        """One INSERT ... ON CONFLICT: the database decides which of the two it is."""
+        if meta.encrypted:
+            # A value is sealed for the key of its row, which is only known after the row is found.
+            return await self._save_in_steps(meta, row, fields, changes, add_first=False)
+        tenant = scope(meta)
+        given = _new_row(meta, row, tenant)
+        read = None
+        if version := meta.version_name:
+            read = given.pop(version, None)
+        values = _values(meta, given)
+        table = quoted(meta.table)
+        # Something must be set, or the row would not be returned.
+        sets = [f"{quoted(name)} = EXCLUDED.{quoted(name)}" for name in (changes or meta.unique_keys[fields][:1])]
+        where = []
+        if tenant is not None:
+            values.append(tenant)
+            where.append(f"{table}.{quoted(meta.tenant_name)} = ${len(values)}")
+        if meta.soft_name and hides_deleted():
+            where.append(f"{table}.{quoted(meta.soft_name)} IS NULL")
+        if version:
+            sets.append(f"{quoted(version)} = {table}.{quoted(version)} + 1")
+            if read is not None:
+                values.append(read)
+                where.append(f"{table}.{quoted(version)} = ${len(values)}")
+        places = ", ".join(f"${i + 1}" for i in range(len(given)))
+        sql = (
+            f"INSERT INTO {table} ({', '.join(map(quoted, given))}) VALUES ({places}) "
+            f"ON CONFLICT ({', '.join(map(quoted, fields))}) DO UPDATE SET {', '.join(sets)}"
+            f"{' WHERE ' + ' AND '.join(where) if where else ''} RETURNING {meta.names}"
+        )
+        row_tenant = given[meta.tenant_name] if meta.tenant_name else None
+        rows = await self._write_refs(meta, sql, values, _tenant_refs(meta, given), row_tenant)
+        if not rows:
+            raise Conflict(_NOT_SAVED.format(meta.cls.__name__))
+        return rows[0]
+
+    async def _save_in_steps(
+        self, meta: Meta, row: Any, fields: tuple[str, ...], changes: dict[str, Any], *, add_first: bool,
+    ) -> Any:
+        """For databases without a safe single statement: add, or else read and
+        change. The unique key of the database keeps it at one row."""
+        wanted = Select(meta.cls).where(
+            *(getattr(meta.cls, name) == getattr(row, name) for name in meta.unique_keys[fields])
+        )
+        version = meta.version_name
+        inside = self._in_transaction()
+        failed: Conflict | None = None
+        for attempt in range(_SAVE_TRIES):
+            found = None
+            if attempt or not add_first:
+                # A locking read sees what another transaction has stored meanwhile.
+                found = await self.first(wanted.lock() if inside and add_first else wanted)
+                if found is None and failed is not None and inside:
+                    break
+            try:
+                if found is None:
+                    return await self.add(dataclasses.replace(row, **{version: None}) if version else row)
+                if version and getattr(row, version) not in (None, getattr(found, version)):
+                    raise Conflict(_NOT_SAVED.format(meta.cls.__name__))
+                return await self.update(found, **changes) if changes else found
+            except Conflict as error:
+                # Inside a transaction a lost race may have ended it, so nothing more is written there.
+                # Also a refused add has ended the transaction, except on MySQL, which adds first.
+                if inside and (not add_first or getattr(error, "busy", False)):
+                    raise
+                failed = error
+        raise failed if failed else Conflict(_NOT_SAVED.format(meta.cls.__name__))
+
+    def _in_transaction(self) -> bool:
+        return current() is not None
 
     async def add_all[M: Model](self, rows: Iterable[M]) -> list[M]:
         """Stores up to 1,000 new rows, all or none, and returns them in the same
@@ -352,7 +547,7 @@ class Db:
     async def _add_rows(self, rows: list[Any]) -> list[Any]:
         meta = meta_of(type(rows[0]))
         tenant = scope(meta)
-        if len(rows) == 1 or any(type(row) is not meta.cls for row in rows):
+        if len(rows) == 1 or meta.encrypted or any(type(row) is not meta.cls for row in rows):
             return [await self.add(row) for row in rows]
         found = [_new_row(meta, row, tenant) for row in rows]
         refs: dict[str, tuple[Meta, dict[Any, None]]] = {}
@@ -412,7 +607,11 @@ class Db:
                 raise TypeError(f"the version of {meta.cls.__name__} counts by itself")
             if name == meta.tenant_name:
                 raise Invalid(f"{name}: the tenant of {meta.cls.__name__} cannot change")
-        values = [_key(row, meta), *_values(meta, changes)]
+        stored = changes
+        if meta.encrypted:
+            owner = tenant if tenant is not None or not meta.tenant_name else getattr(row, meta.tenant_name)
+            stored = self._sealed(meta, changes, owner, _key(row, meta))
+        values = [_key(row, meta), *_values(meta, stored)]
         sets = [f"{quoted(name)} = ${i + 2}" for i, name in enumerate(changes)]
         where = f"{quoted(meta.key.name)} = $1"
         where += _tenant_and(meta, tenant, values)
@@ -496,7 +695,7 @@ class Db:
         moved = {}
         async with self.transaction():
             for key, value in in_lock_order(values):
-                (stored,) = _values(meta, {name: value})
+                (stored,) = _values(meta, self._sealed(meta, {name: value}, tenant, key))
                 sql = f"UPDATE {quoted(meta.table)} SET {quoted(name)} = $2 WHERE {quoted(meta.key.name)} = $1"
                 params: list[Any] = [key, stored]
                 sql += _tenant_and(meta, tenant, params)
@@ -588,7 +787,7 @@ class Db:
             if explained := _explained(e, meta):
                 raise explained from e
             raise
-        return rows
+        return self._all_opened(meta, rows)
 
     def _changed(self, table):
         batch.clear()
@@ -665,6 +864,7 @@ class Db:
             await check_sql(self, text)
         except Forbidden as error:
             raise Forbidden(f"{error}{hint}") from None
+        _plain_class(into)
         reader = None if into is None else self._reader(into)
         try:
             if columns and current() is None:
@@ -819,9 +1019,11 @@ async def open_db(settings: DatabaseSettings, folder: Path = Path()) -> AsyncIte
     if settings.kind != "postgres":
         from vector2.data.port import open_port
         async with open_port(settings, folder) as port:
+            _take_keys(port, settings)
             yield port
         return
     async with _connect(settings, folder) as db:
+        _take_keys(db, settings)
         if settings.replicas:
             from vector2.data.replica import routing
             async with routing(db, settings, folder, _connect):
@@ -834,7 +1036,7 @@ async def open_db(settings: DatabaseSettings, folder: Path = Path()) -> AsyncIte
 async def _connect(settings, folder, read_only=False):
     given = {field.name: getattr(settings, field.name) for field in dataclasses.fields(settings)}
     for name in ("transaction_timeout", "long_transaction", "cache_entries", "cache_bytes", "cache_max_ttl",
-                 "replicas", "replica_max_lag", "allow_admin_sql"):
+                 "replicas", "replica_max_lag", "allow_admin_sql", "encryption_key", "old_encryption_keys"):
         del given[name]
     given["read_only"] = read_only
     given["password"] = settings.password.reveal() if settings.password else None
@@ -910,6 +1112,37 @@ def _failure(kind: str, code: str | None, message: str, constraint: str | None) 
             return Conflict("another request holds a lock on this data, try again")
         case _:
             return DatabaseError(message, code, constraint)
+
+
+def _unique_key(meta: Meta, columns: tuple[Column, ...]) -> tuple[str, ...]:
+    """The database columns of the unique key that stands on exactly these fields."""
+    if columns and all(isinstance(column, Column) and column.model is meta.cls for column in columns):
+        wanted = {column.name for column in columns}
+        for fields, declared in meta.unique_keys.items():
+            if set(declared) == wanted:
+                return fields
+    raise TypeError(
+        f"save_by needs the columns of one unique key of {meta.cls.__name__}, not {list(columns)!r}. "
+        "Declare Unique() on the field or unique=[(...)] on the model"
+    )
+
+
+def _kind(column: Column) -> str:
+    return next(field.shape.kind for field in meta_of(column.model)._read[0] if field.name == column.name)
+
+
+def _take_keys(db: "Db", settings: DatabaseSettings) -> None:
+    if settings.encryption_key is not None or settings.old_encryption_keys is not None:
+        from vector2.data.crypt import keys_of
+
+        db._keys = keys_of(settings)
+
+
+def _plain_class(into: type | None) -> None:
+    """A row read by hand is not opened, so it must not look like an opened one."""
+    meta = vars(into).get("__vector_model__") if isinstance(into, type) else None
+    if meta is not None and meta.encrypted:
+        raise TypeError(f"db.sql cannot open the Encrypted() fields of {into.__name__}. Read them with db.all")
 
 
 def _need_transaction(what: str) -> None:

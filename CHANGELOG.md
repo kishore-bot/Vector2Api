@@ -8,6 +8,15 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 - Breaking: `db.sql(...)` needs the class of its rows: `await db.sql(t"SELECT ...", Total)`. Rows are never dicts. The class is a `Model`, or a dataclass whose fields have the names of the columns. Without it the call is a `TypeError`, before the database sees the statement. A write without `RETURNING` needs no class. `db.admin_sql` is as before.
 - SQLite and MySQL: `db.sql(..., SomeClass)` gives dates, times, UUIDs, decimals and bools as such, and refuses a column that does not fit the class, as PostgreSQL does. Before, a time came back as text.
 
+### Data: sums, pages, saves, search, secrets
+- New: `db.group(ResultClass, select)`, `db.sum`, `db.avg`, `db.min`, `db.max`.
+- New: `db.page(select, size=, after=)` gives `items`, `next` and `total`. `Query.paged`, and generic dataclasses such as `Page[Order]` as answers.
+- New: `db.save_by(row, *unique_columns)` adds or changes. `Repo.save_by`. Change your code: a `@repo` class with its own method `save_by` must rename it.
+- New: `Annotated[str, Searchable()]` and `Model.field.search(words, ranked=)`.
+- New: `Annotated[str, Encrypted()]`, with `database.encryption_key` in the vault and `old_encryption_keys` for a key change.
+- SQLite: `now()` times are stored with microseconds, as other times, so that they sort together.
+- See [docs/dev/data.md](docs/dev/data.md).
+
 ### A row with its children in one query
 - New: `await db.load(TaskFull, id)`. The class says what to load, with `Children`, `Through` and `Count` in `Annotated`. Every database gets one statement.
 - New: `query(Task).get(TaskFull)` is the same as a route that Rust answers without Python. Rust reads the children from PostgreSQL's binary form, so no JSON is made in the database.
