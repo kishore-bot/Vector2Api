@@ -113,6 +113,45 @@ def sort_text(text: str | None) -> str | None:
     return None if text is None else sort_key(Decimal(text))
 
 
+class _Sum:
+    """The SQLite aggregate `vector2_sum`: exact, over decimal texts."""
+
+    def __init__(self) -> None:
+        self.total: Decimal | None = None
+
+    def step(self, text: str | None) -> None:
+        if text is not None:
+            self.total = _EXACT.add(self.total or Decimal(0), Decimal(text))
+
+    def finalize(self) -> str | None:
+        return None if self.total is None else _canonical(self.total)
+
+
+class _Pick:
+    def __init__(self) -> None:
+        self.best: Decimal | None = None
+
+    def step(self, text: str | None) -> None:
+        if text is not None and (self.best is None or self.better(Decimal(text))):
+            self.best = Decimal(text)
+
+    def finalize(self) -> str | None:
+        return None if self.best is None else _canonical(self.best)
+
+
+class _Min(_Pick):
+    def better(self, value: Decimal) -> bool:
+        return value < self.best
+
+
+class _Max(_Pick):
+    def better(self, value: Decimal) -> bool:
+        return value > self.best
+
+
+SQLITE_AGGREGATES = {"vector2_sum": _Sum, "vector2_min": _Min, "vector2_max": _Max}
+
+
 def _decimal128(value: Decimal) -> Any:
     """A Decimal128, which MongoDB sorts and compares as a number. Refuses more than 34 digits."""
     from bson.decimal128 import Decimal128

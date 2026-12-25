@@ -166,7 +166,7 @@ def _refusing(what: str):
 
 
 _WRAPPERS = {
-    "all": _reading, "first": _reading, "count": _reading, "counts": _reading,
+    "all": _reading, "first": _reading, "count": _reading, "counts": _reading, "_grouped": _reading,
     "find": _finding, "update": _writing, "delete": _writing, "change": _changing, "set_many": _setting,
     "counts_of": _counting, "_load_view": _viewing,
     "reach": _refusing("db.reach"), "_handwritten": _refusing("db.sql"),

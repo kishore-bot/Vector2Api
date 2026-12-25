@@ -34,6 +34,7 @@ from vector2.data import tenant
 from vector2.data.db import (
     NO_CLASS, TENANT_HINT, UNLIMITED, Db, _raw_update_hint, counted, counts_apart, in_lock_order, set_many_checks,
 )
+from vector2.data.group import Grouping, order_of
 from vector2.data.model import Meta, Model, meta_of, quoted
 from vector2.data.port import codec, ddl, features, guard, query
 from vector2.data.only import filtered
@@ -301,11 +302,7 @@ class SqlPort(Db):
     def _select_sql(self, select: Select[Any], scope: str | None, params: Params, *, count: bool = False,
                     parts: tuple[Condition, ...] = (), most: int | None = None) -> str:
         meta = meta_of(select.model)
-        clauses = [query.render(c, params, self._dialect.style, self._dialect.not_equal) for c in select.conditions]
-        if scope is not None:
-            clauses.append(f"{quoted(meta.tenant_name)} = {params(scope)}")
-        _hide(meta, clauses)
-        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        where = self._where_sql(select, scope, params)
         table = quoted(meta.table)
         if count:
             # MySQL has no FILTER. A CASE without ELSE is NULL, which count() leaves out.
@@ -324,6 +321,42 @@ class SqlPort(Db):
             self._need_transaction(".lock()")
             sql += f" {select.locking}"
         return sql
+
+    def _where_sql(self, select: Select[Any], scope: str | None, params: Params) -> str:
+        meta = meta_of(select.model)
+        clauses = [query.render(c, params, self._dialect.style, self._dialect.not_equal) for c in select.conditions]
+        if scope is not None:
+            clauses.append(f"{quoted(meta.tenant_name)} = {params(scope)}")
+        _hide(meta, clauses)
+        return f" WHERE {' AND '.join(clauses)}" if clauses else ""
+
+    async def _grouped(self, select: Select[Any], grouping: Grouping) -> list[dict[str, Any]]:
+        meta = meta_of(select.model)
+        params = Params()
+        # On SQLite a decimal is text: it is grouped, sorted and added up through our own functions.
+        texts = {
+            name for name, column in meta.columns.items()
+            if self._dialect.name == "sqlite" and column.sql_type == "numeric"
+        }
+
+        def key(name: str) -> str:
+            return f"vector2_sort({quoted(name)})" if name in texts else quoted(name)
+
+        names = [
+            f'{f"min({quoted(name)})" if name in texts else quoted(name)} AS "g{i}"'
+            for i, name in enumerate(grouping.by)
+        ]
+        for i, (function, column) in enumerate(grouping.parts):
+            if column in texts and function != "count":
+                function = f"vector2_{function}"
+            names.append(f'{function}({"*" if column is None else quoted(column)}) AS "a{i}"')
+        where = self._where_sql(select, tenant.scope(meta), params)
+        sql = f"SELECT {', '.join(names)} FROM {quoted(meta.table)}{where}"
+        if grouping.by:
+            order = (f"{key(name)}{' DESC' if down else ''}" for name, down in order_of(select, grouping))
+            sql += f" GROUP BY {', '.join(map(key, grouping.by))} ORDER BY {', '.join(order)}"
+        rows, _, _ = await self._statement(f"{sql} LIMIT {params(grouping.rows)}", params.values)
+        return rows
 
     async def all[M: Model](self, select: Select[M] | type[M], *, cache: str | float | None = None) -> list[M]:
         select = _select(select)

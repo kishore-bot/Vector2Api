@@ -34,6 +34,7 @@ from vector2.core.errors import (
 )
 from vector2.data import tenant
 from vector2.data.db import UNLIMITED, Db, counted, counts_apart
+from vector2.data.group import Grouping, order_of
 from vector2.data.model import ColumnMeta, Meta, Model, meta_of
 from vector2.data.port import codec, rules
 from vector2.data.port.known import every_model as _every_model
@@ -524,6 +525,38 @@ class MongoPort(Db):
 
     async def counts_of(self, ref: Column, key: object, *conditions: Condition | bool) -> list[int]:
         return await counts_apart(self, ref, key, conditions)
+
+    async def _grouped(self, select: Select[Any], grouping: Grouping) -> list[dict[str, Any]]:
+        select = self._select(select)
+        meta = meta_of(select.model)
+
+        def value(name: str) -> Any:
+            # Old rows hold a decimal as text, which $sum would skip and $min would sort apart.
+            return {"$toDecimal": f"${name}"} if meta.columns[name].sql_type == "numeric" else f"${name}"
+
+        parts: dict[str, Any] = {}
+        for i, (function, column) in enumerate(grouping.parts):
+            if column is None:
+                parts[f"a{i}"] = {"$sum": 1}
+            elif function == "count":
+                parts[f"a{i}"] = {"$sum": {"$cond": [{"$ne": [{"$ifNull": [f"${column}", None]}, None]}, 1, 0]}}
+            else:
+                parts[f"a{i}"] = {f"${function}": value(column)}
+        by = {f"g{i}": {"$ifNull": [value(name), None]} for i, name in enumerate(grouping.by)}
+        stages: list[dict[str, Any]] = [
+            {"$match": build_filter(meta, tenant.scope(meta), select.conditions)},
+            {"$group": {"_id": by or None, **parts}},
+        ]
+        if grouping.by:
+            sort = {f"_id.g{grouping.by.index(name)}": -1 if down else 1 for name, down in order_of(select, grouping)}
+            stages.append({"$sort": sort})
+        stages.append({"$limit": grouping.rows})
+        cursor = await self._collection(meta).aggregate(stages, session=self._session())
+        rows = [{**(row.pop("_id") or {}), **row} for row in await cursor.to_list(grouping.rows)]
+        if rows or grouping.by:
+            return rows
+        # SQL gives one row for no rows at all; MongoDB gives none.
+        return [{f"a{i}": 0 if function == "count" else None for i, (function, _) in enumerate(grouping.parts)}]
 
     async def _add_rows(self, rows: list[Any]) -> list[Any]:
         return [await self.add(row) for row in rows]

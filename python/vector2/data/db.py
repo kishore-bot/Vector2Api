@@ -18,7 +18,7 @@ from typing import Any, Never, overload
 
 from vector2.core import osfs
 from vector2 import _native
-from vector2.data import batch
+from vector2.data import batch, group
 lazy from vector2.data.cache import QueryCache  # pickle and copy load only with a database
 from vector2.data.monitor import Monitor
 from vector2.data.only import filtered
@@ -258,6 +258,66 @@ class Db:
         if not rows:
             raise NotFound(f"there is no such {root.cls.__name__}")
         return list(rows[0].values())
+
+    async def group[V](self, result: type[V], select: Select[Any] | type[Model]) -> list[V]:
+        """Rows in groups, as the dataclass `result` says. See `vector2.data.group`:
+
+            @dataclass
+            class ByState:
+                state: str
+                orders: Annotated[int, CountRows()]
+                total: Annotated[Decimal, Sum(Order.total)]
+
+            rows = await db.group(ByState, Select(Order).where(Order.paid == True))
+
+        More than 1,000 groups need a `.limit()`."""
+        select = _select(select)
+        view = group.view_of(result, select.model)
+        grouping = group.grouped_select(select, view)
+        rows = await self._grouped(select, grouping)
+        return group.rows_of(view, grouping, rows, select.most is not None)
+
+    async def sum(self, column: Column, select: Select[Any] | None = None) -> Any:
+        """The sum of a column over the rows of the query, 0 when there is none:
+        `await db.sum(Order.total, Select(Order).where(Order.paid == True))`."""
+        found = await self._one_number(group.Sum, column, select)
+        return group.zero(_kind(column)) if found is None else found
+
+    async def avg(self, column: Column, select: Select[Any] | None = None) -> Any:
+        """The average of a column, or None when there is nothing to average."""
+        return await self._one_number(group.Avg, column, select)
+
+    async def min(self, column: Column, select: Select[Any] | None = None) -> Any:
+        """The smallest value of a column, or None."""
+        return await self._one_number(group.Min, column, select)
+
+    async def max(self, column: Column, select: Select[Any] | None = None) -> Any:
+        """The largest value of a column, or None."""
+        return await self._one_number(group.Max, column, select)
+
+    async def _one_number(self, function: type, column: Column, select: Select[Any] | None) -> Any:
+        if not isinstance(column, Column):
+            raise TypeError("say which column, such as db.sum(Order.total)")
+        select = _select(column.model if select is None else select)
+        if select.model is not column.model:
+            raise TypeError(f"{column!r} does not belong to {select.model.__name__}")
+        (row,) = await self.group(group.one(function, column), select)
+        return row.value
+
+    async def _grouped(self, select: Select[Any], grouping: group.Grouping) -> list[dict[str, Any]]:
+        meta = meta_of(select.model)
+        select = _scoped_select(select, meta, scope(meta))
+        values: list[Any] = []
+        place = _places(values)
+        names = [f'{quoted(name)} AS "g{i}"' for i, name in enumerate(grouping.by)]
+        for i, (function, column) in enumerate(grouping.parts):
+            names.append(f'{function}({"*" if column is None else quoted(column)}) AS "a{i}"')
+        sql = f"SELECT {', '.join(names)} FROM {quoted(meta.table)}{select._where(place)}"
+        if grouping.by:
+            order = (f"{quoted(name)}{' DESC' if down else ''}" for name, down in group.order_of(select, grouping))
+            sql += f" GROUP BY {', '.join(map(quoted, grouping.by))} ORDER BY {', '.join(order)}"
+        rows, _ = await self._read(f"{sql} LIMIT {place(grouping.rows)}", values)
+        return rows
 
     async def _rows(self, select: Select[Any], most: int, cache=None) -> list[Any]:
         meta = meta_of(select.model)
@@ -910,6 +970,10 @@ def _failure(kind: str, code: str | None, message: str, constraint: str | None) 
             return Conflict("another request holds a lock on this data, try again")
         case _:
             return DatabaseError(message, code, constraint)
+
+
+def _kind(column: Column) -> str:
+    return next(field.shape.kind for field in meta_of(column.model)._read[0] if field.name == column.name)
 
 
 def _need_transaction(what: str) -> None:

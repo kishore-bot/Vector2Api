@@ -33,8 +33,9 @@ from vector2.core.errors import (
 )
 from vector2.data import tenant
 from vector2.data.db import UNLIMITED, Db, counted, counts_apart
+from vector2.data.group import Grouping, order_of
 from vector2.data.model import Meta, Model, constraint, meta_of
-from vector2.data.port import codec, rules
+from vector2.data.port import codec, features, rules
 from vector2.data.port.known import metas_by_table
 from vector2.data.only import filtered
 from vector2.data.query_observer import observe
@@ -695,6 +696,42 @@ class Neo4jPort(Db):
 
     async def counts_of(self, ref: Column, key: object, *conditions: Condition | bool) -> list[int]:
         return await counts_apart(self, ref, key, conditions)
+
+    async def _grouped(self, select: Select[Any], grouping: Grouping) -> list[dict[str, Any]]:
+        select = _select(select)
+        meta = self._meta(select.model)
+        params = _Params()
+        clauses = self._where(meta, "n", tenant.scope(meta), params)
+        clauses += [condition(node, params) for node in select.conditions]
+        decimals = {name for name, column in meta.columns.items() if column.sql_type == "numeric"}
+        # A decimal is text here. Its sort key groups and orders it as the number.
+        key = lambda name: f"n.{q(sort_name(name) if name in decimals else name)}"  # noqa: E731
+        if any(function == "sum" and column in decimals for function, column in grouping.parts):
+            features.require(self.kind, "decimal_sum")
+        returned = []
+        for i, name in enumerate(grouping.by):
+            returned.append(f"{key(name)} AS k{i}")
+            returned.append(f"head(collect(n.{q(name)})) AS g{i}")
+        for i, (function, column) in enumerate(grouping.parts):
+            prop = "" if column is None else f"n.{q(column)}"
+            if column is None:
+                found = "count(*)"
+            elif column in decimals and function in ("min", "max"):
+                pair = f"CASE WHEN {prop} IS NULL THEN null ELSE [{key(column)}, {prop}] END"
+                found = f"{function}({pair})[1]"
+            else:
+                found = f"{function}({prop})"
+            returned.append(f"{found} AS a{i}")
+        cypher = f"{_match(meta, clauses)} RETURN {', '.join(returned)}"
+        if grouping.by:
+            order = (f"k{grouping.by.index(name)}{' DESC' if down else ''}" for name, down in order_of(select, grouping))
+            cypher += f" ORDER BY {', '.join(order)}"
+        cypher += f" LIMIT {params(grouping.rows)}"
+
+        async def work(run: _Run) -> list[dict[str, Any]]:
+            return await run(cypher, params.values)
+
+        return await self._exec(work, meta.cls.__name__, "read", read=True)
 
     async def _add_rows(self, rows: list[Any]) -> list[Any]:
         return [await self.add(row) for row in rows]

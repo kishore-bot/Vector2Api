@@ -67,6 +67,8 @@ def connect(settings: DatabaseSettings, folder: Path) -> sqlite3.Connection:
     # Autocommit: transactions are started with BEGIN by the adapter.
     connection = sqlite3.connect(target, isolation_level=None, check_same_thread=False, timeout=settings.wait)
     connection.create_function("vector2_sort", 1, codec.sort_text, deterministic=True)
+    for name, aggregate in codec.SQLITE_AGGREGATES.items():
+        connection.create_aggregate(name, 1, aggregate)
     connection.execute("PRAGMA foreign_keys = ON")
     if target != ":memory:":
         connection.execute("PRAGMA journal_mode = WAL")

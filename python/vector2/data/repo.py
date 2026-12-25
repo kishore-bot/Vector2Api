@@ -189,6 +189,23 @@ class Query:
         """How many rows match. A page size does not matter here."""
         return await self._repo.db.count(self._select)
 
+    async def group[V](self, result: type[V]) -> list[V]:
+        """The matching rows in groups, as `Db.group`."""
+        return await self._repo.db.group(result, self._select)
+
+    async def sum(self, column: Column) -> Any:
+        """The sum of a column over the matching rows. `avg`, `min`, `max` alike."""
+        return await self._repo.db.sum(column, self._select)
+
+    async def avg(self, column: Column) -> Any:
+        return await self._repo.db.avg(column, self._select)
+
+    async def min(self, column: Column) -> Any:
+        return await self._repo.db.min(column, self._select)
+
+    async def max(self, column: Column) -> Any:
+        return await self._repo.db.max(column, self._select)
+
     async def page(self, size: int) -> list[Any]:
         """The first `size` matching rows. For the next page, filter on the
         last row's sort key instead of using an offset."""
