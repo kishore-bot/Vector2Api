@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator
 from typing import Annotated, Protocol
 
 import pytest
-from di_shared import LOG, Pool, Session
+from di_shared import LOG, Policy, Pool, Session
 from di_shared_two import Mixed
 from vector2 import App, Inject, Named, StartupError, provider, query, unit
 
@@ -42,6 +42,17 @@ class NeedsPlain:
 def test_a_marked_class_is_found_without_being_listed():
     app = App(Stamp, config={})
     assert app._graph.values[app._graph.units[Stamp]].clock.now() == "now"
+
+
+@unit
+class Refunds:
+    policy: Policy
+
+
+def test_a_marked_class_of_another_module_is_found_once():
+    """It is seen twice: in the module that imports it and in the one that defines it."""
+    app = App(Refunds, config={})
+    assert app._graph.values[app._graph.units[Refunds]].policy.allows(500)
 
 
 def test_an_unmarked_class_is_refused_with_both_ways_to_fix_it():

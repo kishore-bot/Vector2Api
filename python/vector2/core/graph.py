@@ -330,7 +330,8 @@ class Graph:
                     node.found = "automatic"
                     node.origin = _origin(source)
                     self._described[source] = node
-                found.append(node)
+                if node not in found:  # imported in one of these modules and defined in another
+                    found.append(node)
         return found
 
     def _home_of(self, place: str) -> str | None:

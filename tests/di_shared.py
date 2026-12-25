@@ -35,3 +35,11 @@ async def session(pool: Pool) -> AsyncIterator[Session]:
     LOG.append("open session")
     yield Session(pool)
     LOG.append("close session")
+
+
+@provider
+class Policy:
+    """A marked class that other modules import by name."""
+
+    def allows(self, amount: int) -> bool:
+        return amount <= 500
