@@ -2,6 +2,7 @@
 
 import ast
 import warnings
+from dataclasses import dataclass
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
@@ -19,6 +20,16 @@ MESSAGES = {
     "G107": "Replace the import forbidden by the protected rules with an allowed dependency",
     "G108": "Review files outside the inspection limits or excluded from safe inspection",
 }
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class Broken:
+    """A rule that a file breaks. `file` is empty and `line` 0 for the project as a whole."""
+
+    code: str
+    file: str = ""
+    line: int = 0
+
 
 _HANDLERS = _OPERATIONS | {"vector2.contract"}
 _PUBLIC_MODULES = {"schemas", "contract", "contracts"}
@@ -41,11 +52,11 @@ def _parse(files: _ProjectFiles, data: bytes) -> tuple[str, ast.Module]:
 
 
 def _imports(tree: ast.Module, package: tuple[str, ...]):
-    """Yield the module and optional imported member, resolving relative imports."""
+    """Yield the module, the optional imported member and the line, resolving relative imports."""
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                yield alias.name, ""
+                yield alias.name, "", node.lineno
         elif isinstance(node, ast.ImportFrom):
             if node.level > len(package):
                 continue
@@ -53,7 +64,7 @@ def _imports(tree: ast.Module, package: tuple[str, ...]):
             if node.level:
                 parts = [*package[:len(package) - node.level + 1], *parts]
             for alias in node.names:
-                yield ".".join(parts), alias.name
+                yield ".".join(parts), alias.name, node.lineno
 
 
 def _crosses_boundary(source: str, module: str, member: str, units: dict[str, set[str]]) -> bool:
@@ -74,7 +85,7 @@ def _crosses_boundary(source: str, module: str, member: str, units: dict[str, se
     return True
 
 
-def _check_handlers(tree: ast.Module, aliases: dict[str, str], findings: set[str]) -> set[str]:
+def _check_handlers(tree: ast.Module, aliases: dict[str, str], file: str, findings: set[Broken]) -> set[str]:
     names = set()
     for node in ast.walk(tree):
         if not isinstance(node, ast.ClassDef) or "vector2.unit" not in _marks(node.decorator_list, aliases):
@@ -87,53 +98,59 @@ def _check_handlers(tree: ast.Module, aliases: dict[str, str], findings: set[str
             parameters = (args.posonlyargs + args.args)[1:] + args.kwonlyargs
             parameters.extend(arg for arg in (args.vararg, args.kwarg) if arg is not None)
             if method.returns is None or any(param.annotation is None for param in parameters):
-                findings.add("G103")
-            if any(_writes_to_self(method)):
-                findings.add("G104")
+                findings.add(Broken("G103", file, method.lineno))
+            findings.update(Broken("G104", file, node.lineno) for node in _writes_to_self(method))
     return names
 
 
 def check_live(root: Path, rules: dict) -> list[str]:
     """Return fixed violation codes from static inspection without importing the project."""
-    findings: set[str] = set()
+    return sorted({broken.code for broken in find_live(root, rules)})
+
+
+def find_live(root: Path, rules: dict) -> list[Broken]:
+    """The same with the file and line of each violation."""
+    findings: set[Broken] = set()
     forbidden = set(rules.get("forbidden_imports", ()))
     files = _ProjectFiles(root)
     units: dict[str, set[str]] = {}
-    imports: dict[str, list[tuple[str, str]]] = {}
+    imports: dict[str, list[tuple[str, str, int]]] = {}
+    paths: dict[str, str] = {}
     try:
         for path, data in files:
-            parts = path.with_suffix("").parts
+            parts, file = path.with_suffix("").parts, path.as_posix()
             package = parts[:-1]
             module = ".".join(package if parts[-1] == "__init__" else parts)
             if module in imports:
-                findings.add("G108")
+                findings.add(Broken("G108", file))
                 continue
             try:
                 source, tree = _parse(files, data)
-            except (SyntaxError, LookupError, UnicodeError):
-                findings.add("G102")
+            except (SyntaxError, LookupError, UnicodeError) as error:
+                findings.add(Broken("G102", file, getattr(error, "lineno", None) or 0))
                 files.skipped += 1
                 continue
             except (ValueError, RecursionError):
                 files.skipped += 1
                 continue
             if not _formatted(source):
-                findings.add("G101")
-            if any(isinstance(node, ast.ExceptHandler) and node.type is None for node in ast.walk(tree)):
-                findings.add("G104")
-            units[module] = _check_handlers(tree, _aliases(tree.body), findings)
+                findings.add(Broken("G101", file))
+            findings.update(Broken("G104", file, node.lineno) for node in ast.walk(tree)
+                            if isinstance(node, ast.ExceptHandler) and node.type is None)
+            units[module] = _check_handlers(tree, _aliases(tree.body), file, findings)
+            paths[module] = file
             imports[module] = list(_imports(tree, package))
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", SyntaxWarning)
             architecture = inspect_project(root)["architecture"]
     except ValueError:
-        return sorted(findings | {"G108"})
+        return sorted(findings | {Broken("G108")})
 
     graph = TopologicalSorter()
     candidates = set(imports) | forbidden
     max_length = max(map(len, candidates), default=0)
     for source, references in imports.items():
-        for module, member in references:
+        for module, member, line in references:
             target = f"{module}.{member}" if member else module
             prefixes = []
             prefix = ""
@@ -144,20 +161,20 @@ def check_live(root: Path, rules: dict) -> list[str]:
                 if prefix in candidates:
                     prefixes.append(prefix)
             if forbidden.intersection(prefixes):
-                findings.add("G107")
+                findings.add(Broken("G107", paths[source], line))
             if member == "*":
-                findings.add("G104")
+                findings.add(Broken("G104", paths[source], line))
             if _crosses_boundary(source, module, member, units):
-                findings.add("G106")
+                findings.add(Broken("G106", paths[source], line))
             dependency = next((name for name in reversed(prefixes) if name in imports), source)
             if dependency != source:
                 graph.add(source, dependency)
     try:
         graph.prepare()
-    except CycleError:
-        findings.add("G105")
+    except CycleError as error:
+        findings.update(Broken("G105", paths[module]) for module in error.args[1] if module in paths)
     if architecture["issues"]:
-        findings.add("G105")
+        findings.add(Broken("G105"))
     if files.skipped or files.filtered or not architecture["complete"]:
-        findings.add("G108")
+        findings.add(Broken("G108"))
     return sorted(findings)

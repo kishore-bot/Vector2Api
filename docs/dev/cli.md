@@ -166,11 +166,14 @@ vector test --integration --coverage
 | `vector agent list` | Proposed changes and their checks. |
 | `vector agent apply ID` | Apply one proposal, after you type `APPROVE`. |
 | `vector agent reject ID` | Reject one pending proposal. |
+| `vector agent task start NAME --allow PATH` / `show` / `end` | Limit the files an agent may change. `start` and `end` ask you to type `APPROVE`. |
+| `vector decision add TITLE --why TEXT [--kind lesson] [--about NAME] [--replaces ID]` | Write down why the code is as it is, in `docs/decisions/`. |
+| `vector decision list` / `confirm ID` | Decisions and the code that changed since. Confirm one that is still right. |
 | `vector mcp [--app app.py] [--expose UNIT.METHOD] [--role R] [--level L]` | Serve the project to a local MCP client over stdio. |
 | `vector guard live` | Bounded source checks of the project. |
 | `vector guard preview` | Print the digest of the current Guard rules, to review. |
 | `vector guard activity` | Print the recorded Guard events. |
-| `vector guard task [--approve-action ...]` | Check and run trusted snapshot tests. |
+| `vector guard task [--approve-action ...]` | Check the project, then run its tests on a copy in a sandbox. |
 | `vector guard approve DIGEST` | Accept the reviewed rules. Needs an interactive terminal; type `APPROVE`. |
 | `vector guard pre TOOL [--unit U] [--contract C] [--name N]` | Check one tool request. |
 | `vector ai schema` | Print the AI ledger SQL. |

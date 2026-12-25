@@ -273,11 +273,12 @@ Agents use the app through MCP. The operator controls the access.
 1. Operator: `vector agent setup claude --role coding --level read` (add `--dry-run` first). Writes project MCP config, instructions and hooks.
 2. The agent talks to `vector mcp` over stdio. It sees only the operations the operator exposed (`--expose Unit.method`).
 3. Each request is checked by Guard (`vector guard pre TOOL ...`). Hooks run `vector agent hook <client> --pre`.
-4. To change code, the agent calls `propose_change`. It does not write files directly.
-5. The operator reviews: `vector agent list`, then `vector agent apply ID` and types `APPROVE`. Or `vector agent reject ID`.
-6. Check the activity: `vector guard activity`.
+4. Before you write code: `find_code` with the task, and `decisions`. Before you change something: `who_uses`. After: `check_code` until it says `accepted`.
+5. To change code without direct file access, call `propose_change`. A task (`vector agent task`) can limit the files. `G109` means: outside the task.
+6. The operator reviews: `vector agent list`, then `vector agent apply ID` and types `APPROVE`. Or `vector agent reject ID`.
+7. Check the activity: `vector guard activity`.
 
-Tools Guard knows: `project_map`, `explain`, `inspect_unit`, `explain_contract`, `check_architecture`, `security_scan`, `inspect_config`, `create_unit`, `run_tests`, `check_database`, `propose_change`.
+Tools Guard knows: `find_code`, `who_uses`, `decisions`, `check_code`, `project_map`, `explain`, `inspect_unit`, `explain_contract`, `check_architecture`, `security_scan`, `inspect_config`, `create_unit`, `run_tests`, `check_database`, `propose_change`.
 
 ## What NOT to do
 

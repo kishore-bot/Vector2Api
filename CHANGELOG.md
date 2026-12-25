@@ -24,6 +24,13 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 - New: a page filter can be any condition: `.filter(due_before=Task.due < Given, q=Task.title.icontains(Given), label=Through(...))`. `Given` is the value of the client. A page has up to 8 filters (it was 6).
 - See [docs/dev/data.md](docs/dev/data.md) and [P90](docs/project/records/P90.md).
 
+### Coding agents know your code
+- New MCP tools: `find_code` (what exists for a task and where new code belongs), `who_uses` (callers, routes, jobs and tests), `decisions` (why the code is so) and `check_code` (accepted, or each broken rule with file, line and fix). Run `vector agent setup` again to give your agent the new steps.
+- New: `vector decision add`, `list` and `confirm` keep reasons and lessons in `docs/decisions/` and say when their code changed.
+- New: `vector agent task start NAME --allow PATH` limits the files an agent may change.
+- `run_tests`, `vector guard task` and proposed tests run in a sandbox on Linux: no network, none of your files. A test that needs the internet or a file outside the project fails there. Without user namespaces the tests run as before, and the message says so.
+- See [docs/dev/ai-and-mcp.md](docs/dev/ai-and-mcp.md).
+
 ### Only what you use
 - An app loads only the parts that it uses. A small app without a database loads 48 modules of the framework, not 91.
 - New: `vector check` and `vector build --native` warn about files that import each other, `shared/` that uses a feature, features that reach into each other, packages that are unused or not declared, and add-ons that nothing uses. `vector check --json` gives them the level `warning`. The check still passes.
