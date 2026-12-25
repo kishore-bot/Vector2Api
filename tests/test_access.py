@@ -41,6 +41,7 @@ from vector2 import (
     unit,
 )
 from vector2.config.settings import Config
+from vector2.data import tenant
 from vector2.data.db import open_db
 from vector2.testing import TestApp
 
@@ -517,8 +518,10 @@ def test_a_row_in_the_path_needs_no_access(database):
     App(Plain, tokens=TOKENS, config={"database": database})
 
 
-async def test_the_guide_works(database):
+async def test_the_guide_works(database, monkeypatch):
     """The first two samples of docs/dev/access.md, as they stand there."""
+    # Its table `orders` has a tenant. Other test files have an `orders` without one, in the same process.
+    monkeypatch.setattr(tenant, "_tables", dict(tenant._tables))
     text = (Path(__file__).parent.parent / "docs/dev/access.md").read_text(encoding="utf-8")
     first, second = (part.split("```", 1)[0] for part in text.split("```python\n")[1:3])
     module = types.ModuleType("access_guide")

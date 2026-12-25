@@ -215,7 +215,8 @@ async def test_a_stop_cuts_off_and_counts_a_tcp_request_after_the_drain_time(tls
         began = loop.time()
         server.stop()
         assert await asyncio.wait_for(server.finished(), 5) == 1
-        assert loop.time() - began >= 0.3
+        # The clock of uvloop counts whole milliseconds.
+        assert round(loop.time() - began, 3) >= 0.299
     assert await asyncio.wait_for(process.wait(), 5) != 0
 
 
