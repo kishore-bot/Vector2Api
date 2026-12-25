@@ -328,7 +328,7 @@ async def test_only_the_owner_manages_passkeys(target, monkeypatch):
         assert (await add(go, bob, device)).status == 409
         assert await go.status("PasskeySignIn.remove", token=bob, id=info["id"]) == 404
         assert await go.ok("PasskeySignIn.all", token=bob) == []
-        key = (await go.ok("SignIn.create_key", {"name": "k"}, ann))["key"]
+        key = (await go.ok("SignIn.create_key", {"password": PASSWORD, "name": "k"}, ann))["key"]
         assert await go.status("PasskeySignIn.all", token=key) == 403
         await go.ok("PasskeySignIn.remove", token=ann, id=info["id"])
         assert (await enter(go, device)).status == 403

@@ -202,7 +202,8 @@ def bind_cached(where, method, mark, unit, get_cache, events):
         if public and request.public:
             identity = ("public",)
         elif not public and caller is not None and (mark.share == "tenant" or caller.user_id):
-            identity = ("tenant", caller.tenant, None if mark.share == "tenant" else caller.user_id, caller.permissions)
+            identity = ("tenant", caller.tenant, None if mark.share == "tenant" else caller.user_id, caller.permissions,
+                        caller._limited)  # a key and its owner never share an entry
         else:
             return await call(*args, **kwargs)
 
@@ -218,6 +219,7 @@ def bind_cached(where, method, mark, unit, get_cache, events):
         async def detached():
             load_caller = None if caller is None else Caller._with_roles(
                 caller.tenant, "" if mark.share == "tenant" else caller.user_id, caller.permissions, caller._claims,
+                caller._limited,
             )
             return await load(load_caller, payload)
 

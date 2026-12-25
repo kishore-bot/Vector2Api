@@ -652,12 +652,14 @@ class MongoPort(Db):
         if version := meta.version_name:
             clauses.append({version: {"$eq": getattr(row, version)}})
             update["$inc"] = {version: 1}
-        result = await self._collection(meta).update_one(
-            {"$and": clauses}, update, session=self._session()
+        # One step: a row deleted right after the write must not read back as None.
+        document = await self._collection(meta).find_one_and_update(
+            {"$and": clauses}, update, {"_id": 0}, return_document=True,
+            session=self._session(),
         )
-        if result.matched_count == 0:
+        if document is None:
             raise await self._missing(meta, key, scope)
-        return await self.find(meta.cls, key)
+        return self._model(meta, document)
 
     async def change[M: Model](self, model: type[M], key: object, *changes: Any) -> M:
         meta = meta_of(model)
@@ -722,11 +724,12 @@ class MongoPort(Db):
         update: dict[str, Any] = {"$inc": increments}
         if version := meta.version_name:
             update["$inc"][version] = 1
-        result = await self._collection(meta).update_one(
-            {"$and": clauses}, update, session=self._session()
+        document = await self._collection(meta).find_one_and_update(
+            {"$and": clauses}, update, {"_id": 0}, return_document=True,
+            session=self._session(),
         )
-        if result.matched_count:
-            return await self.find(model, key)
+        if document is not None:
+            return self._model(meta, document)
         row = await self.find(model, key)
         if row is None:
             raise NotFound(f"there is no such {model.__name__}")

@@ -8,6 +8,7 @@ from vector2.core.reply import Reply, Request
 from vector2.core.route_limits import Rate
 from vector2.core.unit import Caller, command, query, unit
 from vector2.login import cookies
+from vector2.login.bodies import KeyRequest
 from vector2.login.accounts import Accounts
 from vector2.login.answers import answer, check_origin
 from vector2.login.keys import CreatedKey, KeyInfo, NewKey
@@ -91,10 +92,11 @@ class SignIn:
         user = await self.accounts.user(caller)
         return Me(user.id, user.tenant, user.username, list(caller.permissions))
 
-    @command(path="/keys", mcp=False)
-    async def create_key(self, caller: Caller, body: NewKey) -> CreatedKey:
+    @command(path="/keys", rate=GUESSES, mcp=False)
+    async def create_key(self, caller: Caller, body: KeyRequest) -> CreatedKey:
         await self._keys_of(caller)
-        return await self.accounts.api_keys.create(caller, body)
+        new = NewKey(body.name, body.permissions, body.expires_in)
+        return await self.accounts.create_key(caller, body.password.reveal(), new)
 
     @query(path="/keys", mcp=False)
     async def keys(self, caller: Caller) -> list[KeyInfo]:

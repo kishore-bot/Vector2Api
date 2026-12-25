@@ -29,7 +29,7 @@ from vector2.data import batch
 from vector2.data.db import Db
 from vector2.data.select import Select
 from vector2.data.tx import apart
-from vector2.login.keys import ApiKeys
+from vector2.login.keys import ApiKeys, CreatedKey, NewKey
 from vector2.login.membership import Membership, SignUp, User
 from vector2.login.sessions import RefreshTokens
 from vector2.login.settings import Login, LoginKeys, seconds
@@ -227,6 +227,14 @@ class Accounts:
             if await two_step.on(row.id):
                 await self._check_code(row.username, row, code)
             await two_step.stop(row.id)
+
+    # API keys
+
+    async def create_key(self, caller: Caller, password: str, new: NewKey) -> CreatedKey:
+        """A key for the caller, who gives the password again."""
+        with apart():
+            await self._proven(caller, password)
+        return await self.api_keys.create(caller, new)
 
     # Passkeys
 

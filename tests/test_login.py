@@ -9,14 +9,16 @@ import uuid
 import pytest
 
 from test_one_orm import target
-from vector2 import SIGNED_IN, Access, AccessCan, App, Caller, Can, Role, StartupError, StoredRoles, _native, before, command, query, unit
+from vector2 import SIGNED_IN, Access, AccessCan, App, Caller, Can, Role, StartupError, StoredRoles, _native, before, cached, command, query, unit
 from vector2.config.secret import Secret
 from vector2.config.settings import _test_database
 from vector2.core.errors import Conflict, DatabaseError, Forbidden
+from vector2.data import batch
 from vector2.data.db import DatabaseDown
 from vector2.login import ApiKeys, Login, LoginKeys, Membership, SignIn, SignUp, User
 from vector2.login.signer import Signer
-from vector2.login.stored import MODELS
+from vector2.data.select import Select
+from vector2.login.stored import MODELS, LoginSession
 from vector2.testing import TestApp
 
 __all__ = ["target"]
@@ -299,6 +301,14 @@ async def test_sign_up_needs_a_tenant_decision(tmp_path, monkeypatch):
             pass
 
 
+@unit
+class Who:
+    @query(path="/", allow=SIGNED_IN)
+    @cached(ttl="1m")
+    async def kind(self) -> str:
+        return "key" if batch.request().caller._limited else "user"
+
+
 def cookies_of(reply) -> dict[str, str]:
     lines = [value for name, value in reply.headers if name == "set-cookie"]
     return {line.partition("=")[0]: line for line in lines}
@@ -356,7 +366,7 @@ async def test_an_api_key_does_no_more_than_it_was_given(target, monkeypatch):
     async with world(target, monkeypatch) as go:
         ann = (await go.sign_up("ann"))["access_token"]
         me = await go.ok("SignIn.me", token=ann)
-        made = await go.ok("SignIn.create_key", {"name": "reports", "permissions": ["docs:read"]}, ann)
+        made = await go.ok("SignIn.create_key", {"password": PASSWORD, "name": "reports", "permissions": ["docs:read"]}, ann)
         key, info = made["key"], made["info"]
         assert key.startswith("vk_") and info["permissions"] == ["docs:read"]
         assert await go.ok("Docs.read", token=key) == go.tenant
@@ -364,7 +374,7 @@ async def test_an_api_key_does_no_more_than_it_was_given(target, monkeypatch):
         assert (await go.ok("SignIn.me", token=key))["permissions"] == ["docs:read"]
         assert await go.status("Team.give", token=key, user=me["id"], role="reader") == 403
         for name, data in (("SignIn.log_out_all", None), ("SignIn.keys", None),
-                           ("SignIn.create_key", {"name": "more"}),
+                           ("SignIn.create_key", {"name": "more", "password": PASSWORD}),
                            ("SignIn.change_password", {"old": PASSWORD, "new": "another long password"})):
             assert await go.status(name, data, key) == 403, name
         assert await go.status("SignIn.remove_key", token=key, id=info["id"]) == 403
@@ -372,7 +382,7 @@ async def test_an_api_key_does_no_more_than_it_was_given(target, monkeypatch):
         assert await go.status("Docs.read", token=key + "x") == 401
         assert await go.status("Docs.read", token="vk_" + "a" * 43) == 401
         bob = (await go.sign_up("bob"))["access_token"]
-        assert await go.status("SignIn.create_key", {"name": "no", "permissions": ["docs:read"]}, bob) == 400
+        assert await go.status("SignIn.create_key", {"password": PASSWORD, "name": "no", "permissions": ["docs:read"]}, bob) == 400
         assert await go.status("SignIn.remove_key", token=bob, id=info["id"]) == 404
         assert await go.ok("SignIn.keys", token=bob) == []
         await go.ok("SignIn.remove_key", token=ann, id=info["id"])
@@ -386,7 +396,7 @@ async def test_a_key_loses_what_its_owner_loses(target, monkeypatch):
         user = (await go.ok("SignIn.me", token=bob))["id"]
         await go.ok("Team.give", token=ann, user=user, role="reader")
         await go.until("Docs.read", bob, 200)
-        key = (await go.ok("SignIn.create_key", {"name": "k", "permissions": ["docs:read"]}, bob))["key"]
+        key = (await go.ok("SignIn.create_key", {"password": PASSWORD, "name": "k", "permissions": ["docs:read"]}, bob))["key"]
         await go.ok("Docs.read", token=key)
         await go.ok("Team.take", token=ann, user=user, role="reader")
         await go.until("Docs.read", key, 403)
@@ -397,7 +407,7 @@ async def test_an_expired_key_and_a_database_that_is_down(target, monkeypatch):
     async with world(target, monkeypatch, roles=False) as go:
         await go.sign_up("ann")
         ann = (await go.log_in("ann")).json["access_token"]
-        made = await go.ok("SignIn.create_key", {"name": "k", "permissions": ["docs:read"], "expires_in": "1d"}, ann)
+        made = await go.ok("SignIn.create_key", {"password": PASSWORD, "name": "k", "permissions": ["docs:read"], "expires_in": "1d"}, ann)
         key = made["key"]
         await go.ok("Docs.read", token=key)
         keys = go.accounts.api_keys
@@ -405,7 +415,7 @@ async def test_an_expired_key_and_a_database_that_is_down(target, monkeypatch):
         await keys.db.update(row, expires=1)
         await keys._changed()
         assert await go.status("Docs.read", token=key) == 401
-        key = (await go.ok("SignIn.create_key", {"name": "two", "permissions": ["docs:read"]}, ann))["key"]
+        key = (await go.ok("SignIn.create_key", {"password": PASSWORD, "name": "two", "permissions": ["docs:read"]}, ann))["key"]
         find = type(keys.db).find
 
         async def down(self, *args, **options):
@@ -422,7 +432,7 @@ async def test_a_key_loses_what_the_app_takes_from_its_owner(target, monkeypatch
     async with world(target, monkeypatch, roles=False) as go:
         await go.sign_up("ann")
         ann = (await go.log_in("ann")).json["access_token"]
-        key = (await go.ok("SignIn.create_key", {"name": "k", "permissions": ["docs:read"]}, ann))["key"]
+        key = (await go.ok("SignIn.create_key", {"password": PASSWORD, "name": "k", "permissions": ["docs:read"]}, ann))["key"]
         await go.ok("Docs.read", token=key)
         Claims.demoted.add((await go.ok("SignIn.me", token=ann))["id"])
         await go.until("Docs.read", key, 403)
@@ -483,7 +493,7 @@ async def test_one_broken_owner_does_not_stop_the_other_keys(target, monkeypatch
         for who in ("ann", "bob"):
             await go.sign_up(who)
             token = (await go.log_in(who)).json["access_token"]
-            keys[who] = (await go.ok("SignIn.create_key", {"name": "k", "permissions": ["docs:read"]}, token))["key"]
+            keys[who] = (await go.ok("SignIn.create_key", {"password": PASSWORD, "name": "k", "permissions": ["docs:read"]}, token))["key"]
             users[who] = (await go.ok("SignIn.me", token=token))["id"]
         real = Claims.permissions
 
@@ -500,7 +510,7 @@ async def test_one_broken_owner_does_not_stop_the_other_keys(target, monkeypatch
 async def test_an_older_read_of_the_keys_cannot_bring_a_removed_one_back(target, monkeypatch):
     async with world(target, monkeypatch) as go:
         token = (await go.sign_up("ann"))["access_token"]
-        made = await go.ok("SignIn.create_key", {"name": "k"}, token)
+        made = await go.ok("SignIn.create_key", {"password": PASSWORD, "name": "k"}, token)
         keys = go.accounts.api_keys
         real, started, hold = keys._all, asyncio.Event(), asyncio.Event()
 
@@ -519,3 +529,42 @@ async def test_an_older_read_of_the_keys_cannot_bring_a_removed_one_back(target,
         hold.set()
         await asyncio.gather(older, removing)
         assert await go.status("SignIn.me", token=made["key"]) == 401
+
+
+async def test_a_key_stays_a_key_in_a_cached_method_and_in_roles(target, monkeypatch):
+    async with world(target, monkeypatch, units=(Who,)) as go:
+        ann = (await go.sign_up("ann"))["access_token"]
+        key = (await go.ok("SignIn.create_key", {"name": "k", "password": PASSWORD}, ann))["key"]
+        assert await go.ok("Who.kind", token=ann) == "user"
+        assert await go.ok("Who.kind", token=key) == "key"
+    # What the roles add must not widen a caller that was already cut to its key.
+    access = Access(roles=[Reader, Root])
+    limited = Caller._with_roles("acme", "ann", (), ("reader",), True)
+    assert access._caller(limited) is limited
+
+
+async def test_a_new_key_asks_for_the_password(target, monkeypatch):
+    async with world(target, monkeypatch) as go:
+        ann = (await go.sign_up("ann"))["access_token"]
+        wrong = {"name": "k", "password": "not the password"}
+        assert await go.status("SignIn.create_key", {"name": "k"}, ann) == 400
+        assert await go.status("SignIn.create_key", wrong, ann) == 403
+        assert await go.ok("SignIn.keys", token=ann) == []
+        for _ in range(10):
+            assert await go.status("SignIn.create_key", wrong, ann) == 403
+        assert await go.status("SignIn.create_key", {"name": "k", "password": PASSWORD}, ann) == 403  # locked
+        assert await go.ok("SignIn.keys", token=ann) == []
+
+
+async def test_an_update_reads_nothing_back(target, monkeypatch):
+    """A row deleted between a write and a second read came back as None."""
+    async with world(target, monkeypatch) as go:
+        await go.sign_up("ann")
+        db = go.accounts.db
+        row = (await db.all(Select(LoginSession).limit(1)))[0]
+
+        async def gone(self, *args, **kwargs):
+            return None
+
+        monkeypatch.setattr(type(db), "find", gone)
+        assert (await db.update(row, digest="0" * 64)).digest == "0" * 64

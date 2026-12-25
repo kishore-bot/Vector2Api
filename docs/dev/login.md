@@ -48,7 +48,7 @@ The migrations are for PostgreSQL; elsewhere use `db.create_tables(*vector2.logi
 | `POST /auth/logout-all` | | Ends all sessions |
 | `POST /auth/password` | `old`, `new` | New password, ends the other sessions |
 | `GET /auth/me` | | The account and its permissions |
-| `POST /auth/keys`, `GET /auth/keys`, `DELETE /auth/keys/{id}` | `name`, `permissions`, `expires_in` | API keys, with `Login(api_keys=True)` |
+| `POST /auth/keys`, `GET /auth/keys`, `DELETE /auth/keys/{id}` | `name`, `password`, `permissions`, `expires_in` | API keys, with `Login(api_keys=True)`. A new key asks for the password again |
 
 With `cookie=True` the body of refresh and logout is `{}`.
 
