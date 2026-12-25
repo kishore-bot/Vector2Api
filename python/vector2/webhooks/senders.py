@@ -30,6 +30,9 @@ class Sender:
 
     secret: Secret
     old_secret: Secret | None = None
+    # Days that the receipt of an event is kept. A sender sends an event again for some
+    # days only. Where the signature has no time, a copy of a call passes again after this.
+    keep_days: Annotated[int, Range(4, 3650)] = dataclasses.field(default=30, kw_only=True)
     # A larger body is refused before anything is computed.
     max_bytes: Annotated[int, Range(1024, 25 * 1024 * 1024)] = 1024 * 1024
     # False: the sender does not sign its event id, so the body is remembered too.

@@ -129,6 +129,14 @@ vector db migrate                        # the table webhook_receipts
   use `with unscoped():` from `vector2.data.tenant`, with the reason next to it.
 - GitHub has no timestamp and does not sign its delivery id, so the body is remembered too: two events with the
   very same bytes are handled once.
+- Receipts are kept for `keep_days` days, 30 by default, 4 to 3650 (`[stripe] keep_days = 30`). Each worker removes
+  older ones once an hour. The senders of an app share the table, so the longest value counts. A sender sends an
+  event again for some days only, so keep more days than that. Where the signature has no time (GitHub, and `Hmac`
+  with an empty `timestamp_header`), somebody who has a copy of an old signed call can send it again after
+  `keep_days`, and it is handled again. Set more days when that matters.
+- One address may call a webhook 100 times a second, then it gets 429. `@webhook(..., rate=Rate(20, per="second"))`
+  sets another rate, and `Access(rate=...)` counts when the mark has none. Behind a proxy, set `[proxy]`, or all
+  calls count as one address.
 
 Another sender that signs with HMAC-SHA256:
 
@@ -241,8 +249,8 @@ pip install cryptography                # only for push
 
 - CSV: other encodings, a header other than the field names, nested or list cells, import of very large files in
   parts (the file is held in memory), removing the `'` of an export on import.
-- Webhooks: form-encoded GitHub bodies, Stripe thin events have no own class, cleaning up old receipts, signatures
-  other than HMAC-SHA256.
+- Webhooks: form-encoded GitHub bodies, Stripe thin events have no own class, signatures other than
+  HMAC-SHA256.
 - Personal data: global tables without a tenant, files in storage, copies in logs, caches and the audit log, two
   `PersonalKey` fields with different `erase`, references in a circle. Rows added while an erase runs can make it
   fail with 409; run it again.

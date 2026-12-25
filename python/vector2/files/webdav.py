@@ -338,9 +338,14 @@ async def _put(storage, quotas: Quotas, tenant: str, key: str, request: DavReque
     if length < 0 or request.body is None:
         raise Invalid("PUT needs a body with a Content-Length")
     ref = FileRef(key)
-    existed = await storage.exists(ref)
-    old = await storage.size(ref) if existed else 0
-    async with quotas.guard(storage, tenant, length - old):
+    existed = False
+
+    async def growth() -> int:
+        nonlocal existed
+        existed = await storage.exists(ref)
+        return length - (await storage.size(ref) if existed else 0)
+
+    async with quotas.guard(storage, tenant, growth):
         await storage.put(key, _exact(request.body, length))
     return Reply(204 if existed else 201)
 
@@ -411,12 +416,24 @@ async def _copy_or_move(storage, quotas: Quotas, tenant: str, prefix: str, key: 
         raise NotFound("there is no such file or folder")
     dest_kind = await _kind(storage, dest)
     if dest_kind is not None and overwrite == "F":
-        return Reply(412, _TEXT, b"E_EXISTS: the destination exists and Overwrite is F\n")
-    plan = await _plan(storage, key, src_kind, dest)
-    total = sum(size for _, _, size in plan)
-    dest_bytes = await _tree_bytes(storage, dest, dest_kind) if dest_kind is not None else 0
+        return _destination_exists()
+    plan: list[tuple[str, str, int]] = []
+
+    async def growth() -> int:
+        # Checked and measured again: another write may have finished while this one waited.
+        nonlocal dest_kind, plan
+        src_kind = await _kind(storage, key)
+        if src_kind is None:
+            raise NotFound("there is no such file or folder")
+        dest_kind = await _kind(storage, dest)
+        plan = await _plan(storage, key, src_kind, dest)
+        dest_bytes = await _tree_bytes(storage, dest, dest_kind) if dest_kind is not None else 0
+        return sum(size for _, _, size in plan) - dest_bytes
+
     # Conservative: the copy exists beside the source for a moment, so a move is checked as a copy.
-    async with quotas.guard(storage, tenant, total - dest_bytes):
+    async with quotas.guard(storage, tenant, growth):
+        if dest_kind is not None and overwrite == "F":
+            return _destination_exists()
         if dest_kind is not None:
             await _remove(storage, dest, dest_kind)
         for src, dst, _ in plan:
@@ -425,6 +442,10 @@ async def _copy_or_move(storage, quotas: Quotas, tenant: str, prefix: str, key: 
             for src, _, _ in plan:
                 await storage.delete(FileRef(src))
     return Reply(204 if dest_kind is not None else 201)
+
+
+def _destination_exists() -> Reply:
+    return Reply(412, _TEXT, b"E_EXISTS: the destination exists and Overwrite is F\n")
 
 
 async def _plan(storage, key: str, kind: str, dest: str) -> list[tuple[str, str, int]]:

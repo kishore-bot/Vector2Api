@@ -347,6 +347,10 @@ class App:
             if self._login is not None:
                 login = await runtime.enter_async_context(self._graph.values[self._login]._running(self._config))
             await runtime.enter_async_context(running_hooks(self._graph))
+            if self._graph.webhooks:
+                from vector2.webhooks.pruning import running_pruners
+
+                await runtime.enter_async_context(running_pruners(self._graph))
             loop = asyncio.get_running_loop()
             osfs.check_selector_loop(loop)
             if osfs.WINDOWS and pulse is not None and settings.persist:

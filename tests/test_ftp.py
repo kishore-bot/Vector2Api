@@ -112,7 +112,7 @@ async def test_bridges_check_permission_before_connecting() -> None:
 def test_live_ftps_logs_in_and_lists_the_root() -> None:
     settings = FtpSettings(enabled=True, root="/")
     client = ftp.connect(settings, os.environ["VECTOR_TEST_FTPS_HOST"], os.environ["VECTOR_TEST_FTPS_USER"],
-                         os.environ["VECTOR_TEST_FTPS_PASSWORD"], flavor="dev")
+                         os.environ["VECTOR_TEST_FTPS_PASSWORD"], flavor="dev", allow_private=True)
     try:
         assert client.pwd().startswith("/")
         assert isinstance(ftp.listing(client, "/", "x"), list)

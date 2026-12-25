@@ -152,10 +152,12 @@ class Uploads:
 
     async def _finish(self, storage, caller, upload_id: str, session: _Session) -> None:
         ref = FileRef(session.path)
-        existed = await storage.exists(ref)
-        old = await storage.size(ref) if existed else 0
+
+        async def growth() -> int:
+            return session.length - (await storage.size(ref) if await storage.exists(ref) else 0)
+
         try:
-            async with self._quotas.guard(storage, caller.tenant, session.length - old):
+            async with self._quotas.guard(storage, caller.tenant, growth):
                 await storage.put(session.path, _read_chunks(session.staged))
         finally:
             self._drop(upload_id)

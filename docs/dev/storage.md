@@ -117,6 +117,16 @@ upload_ttl_seconds = 86400
 - **FTP and FTPS** (`[ftp]`, `vector2.files.ftp`) is a **client** only, built on `ftplib`. It is off unless `enabled = true`. Plain FTP needs `allow_plain = true`. There is no FTP server.
 - **SFTP and SMB** bridges (`vector2.files.bridges`) pull a remote file into `Storage`, or push a stored file out: `sftp_pull`, `sftp_push`, `smb_pull`, `smb_push`. They need a `known_hosts` file for SFTP; `asyncssh` and `smbprotocol` are imported only when used.
 
+A host that has a private, loopback or link-local address is refused (`E_OUTBOUND`). For a server of your own network, say so in the call:
+
+```python
+await sftp_pull(storage, quotas, caller, host="sftp.internal", username="app", password=password,
+                known_hosts="known_hosts", remote_root="/out", remote="report.csv", path="in/report.csv",
+                allow_private=True)
+```
+
+The same argument is on `sftp_push`, `smb_pull`, `smb_push` and `ftp.connect`, `ftp.pull`, `ftp.push`. With it, the name is used as given. Without it, the connection goes to the address that was checked. TLS (FTPS) and the SFTP host key are still checked against the name, so SFTP needs `asyncssh` with `host_key_alias`, and a host alias of `~/.ssh/config` needs `allow_private=True`. For SMB, `share_root` starts with `\\` and the same name as `server`, and the sign-in uses NTLM, not Kerberos. SMB DFS referrals to other servers are not checked.
+
 ```toml
 [ftp]
 enabled = true

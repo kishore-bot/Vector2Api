@@ -237,6 +237,8 @@ vector secrets set session.key   # at least 32 characters
 
 `previous_key` still opens cookies made with the old key, so you can rotate it. Code: `vector2.web.sessions.Sessions`.
 
+A browser sends a cookie by itself, so a request that has the session cookie and may write (every method but `GET` and `HEAD`) needs one `Origin` header of your own website, or one of `[cors] origins`. Otherwise the answer is **403** and the handler does not run. `*` in `[cors]` names no website. A browser sends both headers by itself. A script or another client that sends the cookie sets `Origin` to a listed origin. Over HTTP/2 and HTTP/3 there is no `Host` header, so your own website is known by `Sec-Fetch-Site: same-origin`, which current browsers send. For older browsers, list your own origin in `[cors] origins`. A `GET` must not change anything.
+
 ## 📦 Compression
 
 On by default. Bodies smaller than `threshold` (1024 bytes) are sent as they are.

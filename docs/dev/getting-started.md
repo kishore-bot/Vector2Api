@@ -78,7 +78,7 @@ Real output:
 ready  https://localhost:8443 in 0.15 s
 ```
 
-`vector dev` makes a development certificate in `.vector/cert.pem`. It serves the app on port 8443 and reloads after each change. Leave it running.
+`vector dev` makes a development certificate in `.vector/cert.pem`. On Linux and macOS, a `.vector` that is a link, or that belongs to somebody else than you, root or the owner of the project, is refused, and a key that others can read is made new. It serves the app on port 8443 and reloads after each change. Leave it running.
 
 Use `vector dev --sql` to print the handler, database, and a redacted query template for each statement. The template shows structure with identifiers and values masked. Handwritten SQL shows its query verb.
 
