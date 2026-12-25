@@ -147,3 +147,10 @@ async def test_filters_over_http3(database, tls) -> None:
         for asked in ("before=soon", "q=", f"q={'a' * 101}", "label=x", "priority=5"):
             reply = await tls.get(server.port, f"/tasks?{asked}", token="blue")
             assert (reply.status, reply.json["error"]["fields"][0]["field"]) == (400, asked.split("=")[0]), asked
+
+
+async def test_only_postgresql_answers_a_page_in_the_engine(tls, tmp_path) -> None:
+    config = {"database": {"kind": "sqlite", "name": str(tmp_path / "x.db")}}
+    with pytest.raises(StartupError, match="run in the engine, so they need"):
+        async with App(Tasks, config=config, tokens=TOKENS).serve(**tls.files):
+            pass

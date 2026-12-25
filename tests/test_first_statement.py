@@ -4,9 +4,10 @@ import asyncio
 
 import pytest
 
-from vector2 import Db, Model, Select, key
+from vector2 import Db, Model, Select, key, unscoped
 from vector2.config.settings import Config
 from vector2.core.errors import DatabaseError, DeadlineExceeded
+from vector2.data import tenant
 from vector2.data.db import PoolTimeout, open_db
 from vector2.data.tx import Transaction, _current, transactional
 
@@ -37,7 +38,7 @@ def starts(monkeypatch) -> list[str]:
     together, alone = Transaction.start_with, Transaction.enter
 
     def start_with(self, sql, *args):
-        found.append("with " + sql.split()[0])
+        found.append("with " + " ".join(sql.split()[:2]))
         return together(self, sql, *args)
 
     async def enter(self, handle, db):
@@ -50,7 +51,7 @@ def starts(monkeypatch) -> list[str]:
     return found
 
 
-async def test_only_a_read_of_the_orm_starts_it(database, starts) -> None:
+async def test_only_a_read_of_the_orm_starts_it(database, starts, monkeypatch) -> None:
     async with open_db(Config({"database": database}).database) as db:
         await ready(db)
         async with db.transaction("repeatable read"):
@@ -58,15 +59,22 @@ async def test_only_a_read_of_the_orm_starts_it(database, starts) -> None:
             rows, _ = await db._run("SELECT current_setting('transaction_isolation') AS level", [])
             assert rows[0]["level"] == "repeatable read"
             await db.update(row, n=2)
-        assert starts == ["with SELECT"]
+        assert starts == ['with SELECT "id",']
         async with db.transaction():
             await db.add(FirstRow(n=5))
+        # SQL by hand can hide a write, so it waits for the start.
         async with db.transaction():
-            await db.sql(t"SELECT * FROM {FirstRow}", FirstRow)
+            with unscoped():
+                await db.sql(t"SELECT * FROM {FirstRow}", FirstRow)
         async with db.transaction():
             async with db.transaction():
                 assert await db.count(FirstRow) == 2
-        assert starts == ["with SELECT", "alone", "alone", "alone"]
+        assert starts == ['with SELECT "id",', "alone", "alone", "alone"]
+        # With a tenant model in the app, the engine looks for its table first. That look is the start.
+        monkeypatch.setattr(tenant, "_tables", {"a_table_that_is_not_here": "tenant"})
+        async with db.transaction():
+            await db.sql(t"SELECT * FROM {FirstRow}", FirstRow)
+        assert starts[4:] == ["with SELECT EXISTS"]
         # Several tasks at once: one of them starts it, all see the same transaction.
         async with db.transaction():
             await db.add(FirstRow(n=6))

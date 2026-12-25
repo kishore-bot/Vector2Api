@@ -212,6 +212,7 @@ The rules are the same as in a `@command` with `db.add`, `db.update` and `db.del
 
 Startup refuses what Rust cannot do, so nothing is left out in silence:
 
+- a database that is not PostgreSQL. On the others, write a `@query` with `db.all` and `db.counts`;
 - fields stored as JSON, defaults made by a `default_factory`, the tenant, the key (except a `str` key on `create`), `version()`, `now()` and `Deleted` as fields a client sends;
 - middleware (such as `audit.audited`), `[cors]`, `[session]` and dated versions;
 - writes in an app with `@cached` methods, whose results a write in Rust would not clear.

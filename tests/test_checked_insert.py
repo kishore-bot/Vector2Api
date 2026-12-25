@@ -9,6 +9,7 @@ from test_batch import statements
 from test_one_orm import tenant_of
 from vector2 import Conflict, Db, Model, NotFound, Ref, key, unscoped
 from vector2.config.settings import Config
+from vector2.core.errors import DatabaseError
 from vector2.data.db import open_db
 
 
@@ -32,6 +33,10 @@ class CheckedSale(Model, tenant=True, unique=[("number",)]):
     number: str
     tags: list[str]
     before: Annotated[int, Ref("CheckedSale")] | None = None
+
+
+class CheckedPlain(Model):
+    number: str = key()
 
 
 def sale(shop: int, buyer: int | None = None, number: str = "1", **more) -> CheckedSale:
@@ -160,3 +165,24 @@ async def test_a_reference_that_changes_meanwhile(database, change, kept, error)
             assert error is None and selling.result().shop_id == 1
         with tenant_of("blue"):
             assert await db.count(CheckedSale) == (0 if error else 1)
+
+
+async def test_a_duplicate_ends_the_transaction_as_for_every_row(database) -> None:
+    """With and without references. A nested transaction keeps the outer one alive."""
+    async with open_db(Config({"database": database}).database) as db:
+        await ready(db)
+        await db.create_tables(CheckedPlain)
+        with tenant_of("blue"):
+            for make in (lambda: CheckedPlain(number="1"), lambda: sale(1, number="1")):
+                await db.add(make())
+                with pytest.raises(DatabaseError, match="an earlier statement"):
+                    async with db.transaction():
+                        with pytest.raises(Conflict):
+                            await db.add(make())
+                        await db.count(CheckedPlain)
+                async with db.transaction():
+                    with pytest.raises(Conflict):
+                        async with db.transaction():
+                            await db.add(make())
+                    await db.add(CheckedPlain(number=type(make()).__name__))
+            assert await db.count(CheckedPlain) == 3 and await db.count(CheckedSale) == 1
