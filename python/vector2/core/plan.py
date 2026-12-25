@@ -16,15 +16,16 @@ from vector2.core.errors import StartupError
 from vector2.core.reply import Reply, Request, as_reply
 from vector2.core.route_limits import AdaptiveLimit, Rate
 from vector2.core.graph import CALLER, Graph, Node
-from vector2.data import batch
-from vector2.data.db import Db
-from vector2.data.model import Model, meta_of
-from vector2.data.page import PagePlan, filter_shape, pages_of, plan_page
-from vector2.data.row import WRITES, RowPlan, plan_row
-from vector2.data.select import Select
+from vector2.core.parts import is_class, loaded
+lazy from vector2.data import batch
+lazy from vector2.data.db import Db
+lazy from vector2.data.model import Model, meta_of
+lazy from vector2.data.page import filter_shape, pages_of, plan_page
+lazy from vector2.data.row import WRITES, plan_row
+lazy from vector2.data.select import Select
 from vector2.runtime.stream import streaming
 from vector2.core.idempotency import route
-from vector2.data.tx import transactional
+lazy from vector2.data.tx import transactional
 from vector2.core.types import Shape, accepts, hints, shape_of, type_name
 from vector2.core.unit import (
     COMMAND_METHODS,
@@ -37,6 +38,10 @@ from vector2.core.unit import (
     OperationMark,
     kebab,
 )
+
+if typing.TYPE_CHECKING:
+    from vector2.data.page import PagePlan
+    from vector2.data.row import RowPlan
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,9 +75,9 @@ class Operation:
     # Not read by Rust: what `Inject[...]` parameters get.
     needs: dict[str, Node]
     # A page that the engine serves without Python. Then `call` is None.
-    page: PagePlan | None = None
+    page: "PagePlan | None" = None
     # One row by its key, which the engine serves without Python. See `native`.
-    row: RowPlan | None = None
+    row: "RowPlan | None" = None
     # `call` gets one `Again`, which makes the arguments, as often as needed.
     fresh: bool = False
     # Reads an `Idempotency-Key`.
@@ -134,7 +139,8 @@ def compile_units(graph: Graph) -> list[Operation]:
         policy = graph.policy = policy_of(graph)
     for cls in graph.units:
         found = [(name, _maker(mark), mark) for name, mark in _marked(cls)]
-        found += [(name, _page if select.action is None else _row, select) for name, select in pages_of(cls)]
+        if loaded("data.select"):
+            found += [(name, _page if select.action is None else _row, select) for name, select in pages_of(cls)]
         for name, make, mark in found:
             operation = make(graph, cls, name, mark)
             # `{id}` and `{name}` match the same requests.
@@ -507,7 +513,8 @@ def _raw_operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> O
 
 
 def _uses_db(nodes):
-    return any(node.provides is Db or _uses_db(node.needs.values()) for node in nodes)
+    return any(is_class(node.provides, "vector2.data.db", "Db") or getattr(node.source, "_stored", None) is not None
+               or _uses_db(node.needs.values()) for node in nodes)
 
 
 def _reaches_caller(nodes: Iterable[Node]) -> bool:
@@ -540,7 +547,7 @@ def _check_body(
 
 def _row_place(param: inspect.Parameter, hint: object, placeholders: list[str]) -> str | None:
     """The part of the path with the key of a row: for `order: Order` it is `{id}`, `{order_id}` or `{order}`."""
-    if not isinstance(hint, type) or not issubclass(hint, Model) or hint is Model:
+    if not loaded("data.model") or not isinstance(hint, type) or not issubclass(hint, Model) or hint is Model:
         return None
     key = meta_of(hint).key.name
     names = (f"{param.name}_{key}", param.name, key)
@@ -548,6 +555,8 @@ def _row_place(param: inspect.Parameter, hint: object, placeholders: list[str]) 
 
 
 def _model_in(shape: Shape) -> type[Model] | None:
+    if not loaded("data.model"):
+        return None
     if isinstance(shape.build, type) and issubclass(shape.build, Model):
         return shape.build
     inner = [shape.item] if shape.item else [field.shape for field in shape.fields]

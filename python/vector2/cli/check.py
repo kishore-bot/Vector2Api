@@ -19,9 +19,12 @@ class Finding:
     file: str
     line: int
     message: str
+    # A "warning" is shown, and the check still passes.
+    level: str = "error"
 
     def __str__(self) -> str:
-        return f"{self.file}:{self.line}: {self.message}"
+        note = "warning: " if self.level == "warning" else ""
+        return f"{self.file}:{self.line}: {note}{self.message}" if self.file else f"{note}{self.message}"
 
 
 def check_unit(unit: type) -> list[Finding]:

@@ -24,6 +24,10 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 - New: a page filter can be any condition: `.filter(due_before=Task.due < Given, q=Task.title.icontains(Given), label=Through(...))`. `Given` is the value of the client. A page has up to 8 filters (it was 6).
 - See [docs/dev/data.md](docs/dev/data.md) and [P90](docs/project/records/P90.md).
 
+### Only what you use
+- An app loads only the parts that it uses. A small app without a database loads 48 modules of the framework, not 91.
+- New: `vector check` and `vector build --native` warn about files that import each other, `shared/` that uses a feature, features that reach into each other, packages that are unused or not declared, and add-ons that nothing uses. `vector check --json` gives them the level `warning`. The check still passes.
+
 ### Roles and rules
 - New: roles (RBAC) and rules (ABAC) as classes. `class Admin(Staff): can = OrderCan.REFUND`, `@rule(OrderCan.REFUND)` with a method `allow` (may this happen?) or `only` (which rows are visible?), and one `Access(...)` that also holds the CORS rules and a rate for all routes. Mistakes stop the app before it serves.
 - New: `StoredRoles()` keeps roles in the database. Admins add them and give them to users while the app runs. Nobody can give more than they have.

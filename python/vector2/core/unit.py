@@ -10,8 +10,8 @@ from typing import Annotated, Any, Literal, Self, overload
 from vector2.core.errors import StartupError
 from vector2.core.route_limits import AdaptiveLimit, Rate
 from vector2.core.rules import RuleSet
-from vector2.data.select import RouteMark, Select
-from vector2.data.tx import ISOLATIONS, Isolation
+lazy from vector2.data.select import RouteMark, Select
+lazy from vector2.data.tx import ISOLATIONS, Isolation
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,6 +122,7 @@ PROVIDER_NAME = "__vector_name__"
 PROVIDER_GIVES = "__vector_gives__"
 PROVIDER_FLAVORS = "__vector_flavors__"
 OPERATION_MARK = "__vector_operation__"
+JOB_MARK = "__vector_job__"
 AGENT_ROUTE_MARK = "__vector_agent_route__"
 COMMAND_METHODS = ("POST", "PUT", "PATCH", "DELETE")
 # Methods of a read. A `@query` with a body is served with QUERY (RFC 10008), the others with GET.
