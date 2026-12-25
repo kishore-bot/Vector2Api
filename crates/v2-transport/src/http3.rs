@@ -498,7 +498,7 @@ async fn request(
             if call.events {
                 let sessions = shared
                     .event_sessions
-                    .get_or_init(|| Arc::new(Sessions::default()));
+                    .get_or_init(|| Arc::new(Sessions::of(&shared.limits)));
                 event_seat = Some(sessions.enter(&call)?);
             }
             Ok(call)

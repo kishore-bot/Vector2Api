@@ -176,7 +176,15 @@ Requests over a limit get **503**. A `tenant_` limit gives **429**. A request th
 | `tcp_connections` | 1,024 | Open TCP connections in all. Server-sent events keep a connection open for as long as the client listens, so a page with many listeners needs room. |
 | `tcp_connections_per_address` | 256 | Open connections from one address. TCP and HTTP/3 each count their own, so one address may hold this many of each. An IPv6 /64 counts as one address. A reverse proxy sends all its users from its own address, so the limit must allow a proxy's pool. 256 still stops one client from taking the whole 1,024. A trusted proxy (`[proxy]`) is not limited here: its users are counted one by one, as below. |
 
-Streams and sockets without credentials (server-sent events, WebSocket and WebTransport) also take seats. A client address gets 4 seats, and each kind has 64 in all. An IPv6 /64 counts as one client. Behind a trusted proxy the client is the address that the proxy forwarded, so each of its users gets 4 seats of its own.
+### Live connections
+
+Server-sent events, WebSocket and WebTransport also take seats. `max_live` (64) is how many each kind may have at once, in one worker. One tenant gets a quarter of them (16), and one caller a sixteenth (4). Without credentials, a client address is both: 4 seats. An IPv6 /64 counts as one address, and behind a trusted proxy it is the address that the proxy forwarded. Raise it for a page with many listeners:
+
+```python
+app = App(Shop, limits=Limits(max_live=800))      # 200 for a tenant, 50 for a caller
+```
+
+Over HTTP they are open requests too, so `max_inflight` must be higher. A stream of JSON lines takes no seat.
 
 With `[server] workers` above 1, every worker listens for HTTP/3, HTTP/2 and HTTP/1.1 on the same port, and the system spreads new connections over them. Each worker counts its own limits. WebSocket (`websocket_origins`) and WebTransport still need one worker.
 

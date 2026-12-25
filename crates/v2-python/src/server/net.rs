@@ -85,7 +85,7 @@ pub(super) fn net_thread(
         let mut sockets = None;
         let mut webtransport = None;
         if let Some((tls, limits)) = extra {
-            let sessions = Arc::new(Sessions::default());
+            let sessions = Arc::new(Sessions::of(&limits));
             let origins = upgrades.websocket_origins.clone().unwrap_or_default();
             if let Some(listener) = listener {
                 match TcpServer::serve_on(

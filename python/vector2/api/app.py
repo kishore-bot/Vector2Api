@@ -63,6 +63,9 @@ class Limits:
     tcp_connections_per_address: int = 256
     max_streams_per_connection: int = 100
     max_inflight: int = 1_024
+    # Live connections at once: server-sent events, WebSocket and WebTransport. Each kind counts
+    # its own. One tenant gets a quarter of them, one caller or anonymous address a sixteenth.
+    max_live: int = 64
     max_queue: int = 4_096
     # A request that waited longer than this for Python is not started any more.
     max_wait: float = 5

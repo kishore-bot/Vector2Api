@@ -44,11 +44,19 @@ pub struct Sessions {
 
 impl Default for Sessions {
     fn default() -> Self {
-        Self::with_limits(64, 16, 4)
+        Self::of(&Limits::default())
     }
 }
 
 impl Sessions {
+    /// Seats for live connections: `max_live` in all, a quarter of them for one
+    /// tenant, and a sixteenth for one caller.
+    #[must_use]
+    pub fn of(limits: &Limits) -> Self {
+        let total = limits.max_live;
+        Self::with_limits(total, total.div_ceil(4), total.div_ceil(16))
+    }
+
     pub(crate) fn with_limits(total: usize, tenant: usize, caller: usize) -> Self {
         Self {
             counts: Mutex::default(),

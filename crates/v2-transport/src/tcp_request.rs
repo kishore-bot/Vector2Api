@@ -529,7 +529,9 @@ impl TcpRequests {
             return Err(Error::Busy.into());
         }
         if call.events {
-            let sessions = self.events.get_or_init(Arc::default);
+            let sessions = self
+                .events
+                .get_or_init(|| Arc::new(Sessions::of(&self.limits)));
             match sessions.enter(&call) {
                 Ok(seat) => finish.session = Some(seat),
                 Err(refusal) => {

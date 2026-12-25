@@ -31,6 +31,7 @@ Try them on a copy of the database first.
 | SFTP, SMB and FTP refuse a server with a private address | `E_OUTBOUND` | `allow_private=True` for a server of your own network |
 | One address may call a `@webhook` route 100 times a second | 429 | Set `rate=` on the mark, and `[proxy]` when you are behind one |
 | Receipts of webhooks are removed after 30 days | Fewer rows in `webhook_receipts` | `keep_days` of the sender sets another time |
+| HTTP/3 takes at most 256 connections from one address, as TCP does | A proxy or a load test is refused | Name the proxy in `[proxy] trusted`, or set `Limits(tcp_connections_per_address=...)` |
 | `--approve-action` of `vector mcp` and `vector guard task` is gone | An error with the new command | [Approve at a terminal](ai-and-mcp.md#how-an-approval-works) with `vector guard grant`. Run `vector agent setup` again if your MCP settings have the flag |
 | App operations that write, called by a coding agent, pass the Guard | A write is refused while a check of the project fails | The answer names the rule. Fix it, then try again |
 | `.vector/` must be a real folder of yours | An error that says it is a link | Make it a folder of the project |

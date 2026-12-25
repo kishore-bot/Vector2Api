@@ -15,7 +15,12 @@ How to upgrade: [the steps](docs/dev/upgrade-to-1-0.md).
 - One address may call a `@webhook` route 100 times a second. Set another `rate=` if you need more, and `[proxy]` when you are behind one.
 - `.vector/` must be a real folder of yours, not a link.
 
+- HTTP/3 takes at most 256 connections from one address, as TCP does (`Limits.tcp_connections_per_address`). A proxy that `[proxy]` names is not limited.
+- Text with a zero byte for PostgreSQL answers 400, not 500. A gRPC call without permission is refused before its message is read, so its answer no longer depends on the message.
+- `vector2-server` refuses a limit of 0 in its manifest, as Python does.
+
 ### New
+- `Limits(max_live=...)`: how many server-sent event, WebSocket and WebTransport clients one worker serves. It was always 64. Clients without credentials have 4 seats per address; they shared 4 in all.
 - `keep_days` of a webhook sender: receipts of handled events are removed after 30 days.
 
 ### Fixed
