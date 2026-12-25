@@ -5,7 +5,7 @@ Follow the row order. P41 comes before P40 because gRPC uses HTTP/2.
 P49 and P50 come before P44. P51 through P53 come after P48.
 Commands marked *(planned)* do not exist yet and may change when the phase is designed. All commands run in WSL Arch Linux.
 
-**Next action:** login, data, web and extras as parts that an app adds. After that: release 0.4.0 and Windows part 2 (`vector2-server` for Windows, several workers, signing). See [Publishing](../dev/publishing.md).
+**Next action:** Windows part 2 (`vector2-server` for Windows, several workers, signing). See [Publishing](../dev/publishing.md).
 
 P86 to P89 are reviewed and merged into `dev`.
 
