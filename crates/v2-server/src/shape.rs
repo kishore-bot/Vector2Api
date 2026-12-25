@@ -2,8 +2,10 @@
 //! types that the engine checks with. The same rules as `compile` in
 //! `v2-python/src/schema.rs`, which reads the Python objects instead.
 
+use std::sync::Arc;
+
 use serde_json::Value as Json;
-use v2_core::{Field, Type, Value};
+use v2_core::{Field, TextRule, Type, Value};
 use v2_db::{Fixed, Param};
 
 /// `{"kind": "int", "min": 1, "max": 9, "nullable": false, ...}`
@@ -16,7 +18,8 @@ pub fn shape(json: &Json) -> Result<Type, String> {
     // As `deny_unknown_fields` for the rest of the manifest: a part that is
     // not understood is refused, not left out.
     let known: &[&str] = match kind {
-        "int" | "str" | "secret" | "float" => &["min", "max"],
+        "int" | "float" => &["min", "max"],
+        "str" | "secret" => &["min", "max", "format", "schemes", "pattern"],
         "list" => &["min", "max", "item"],
         "choice" => &["members"],
         "object" => &["fields"],
@@ -59,6 +62,7 @@ pub fn shape(json: &Json) -> Result<Type, String> {
         "str" | "secret" => Type::Text {
             min_len: size("min")?,
             max_len: size("max")?,
+            rule: text_rule(json)?,
         },
         "date" => Type::Date,
         "datetime" => Type::DateTime,
@@ -197,6 +201,17 @@ fn single(json: &Json) -> Result<Value, String> {
 }
 
 /// A finite float written as text, such as `0.1` or `1e-07`.
+/// The format and pattern of a text. A manifest leaves them out for plain text.
+fn text_rule(json: &Json) -> Result<Option<Arc<TextRule>>, String> {
+    let text = |name: &str| json.get(name).and_then(Json::as_str).unwrap_or_default();
+    let schemes = match json.get("schemes") {
+        None => Vec::new(),
+        Some(found) => serde_json::from_value(found.clone())
+            .map_err(|_| "schemes are a list of text".to_owned())?,
+    };
+    TextRule::new(text("format"), schemes, text("pattern"))
+}
+
 fn float_text(text: &str) -> Option<f64> {
     text.parse::<f64>().ok().filter(|x| x.is_finite())
 }
@@ -212,7 +227,7 @@ mod tests {
         let text = shape(&json!({"kind": "str", "min": 0, "max": 40, "nullable": true})).unwrap();
         assert!(matches!(
             text,
-            Type::Nullable(inner) if matches!(*inner, Type::Text { min_len: 0, max_len: 40 })
+            Type::Nullable(inner) if matches!(*inner, Type::Text { min_len: 0, max_len: 40, .. })
         ));
         let open = shape(&json!({"kind": "float", "min": null, "max": "5.5"})).unwrap();
         assert!(matches!(open, Type::Float { min, max } if min == f64::NEG_INFINITY && max == 5.5));

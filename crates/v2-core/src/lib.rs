@@ -15,6 +15,7 @@ pub mod query;
 pub mod route_limits;
 mod router;
 pub mod schema;
+mod text_rule;
 
 pub use access::{Access, AccessTable, Roles};
 pub use app::{
@@ -29,6 +30,7 @@ pub use error::Error;
 pub use limits::{Gate, TenantLimits, Tenants};
 pub use query::{Param, QuerySchema};
 pub use schema::{Data, Field, Problem, Type, parse_json};
+pub use text_rule::TextRule;
 
 /// A single value: a query argument, a table cell or a JSON value.
 #[derive(Debug, Clone, PartialEq)]

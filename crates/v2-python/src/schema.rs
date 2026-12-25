@@ -1,12 +1,14 @@
 //! Compiles `vector2.core.types.Shape` into a validator for the network thread and
 //! a builder that makes Python objects from what the validator let through.
 
+use std::sync::Arc;
+
 use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyString};
 use v2_core::schema::data_kind;
-use v2_core::{Data, Field, Type, Value, parse_json};
+use v2_core::{Data, Field, TextRule, Type, Value, parse_json};
 
 use crate::encode::Encoder;
 
@@ -46,7 +48,19 @@ pub(crate) fn compile(shape: &Bound<'_, PyAny>) -> PyResult<(Type, Builder)> {
             } else {
                 Builder::Plain
             };
-            (Type::Text { min_len, max_len }, build)
+            let rule = text_rule(
+                &get("format")?.extract::<String>()?,
+                get("schemes")?.extract()?,
+                &get("pattern")?.extract::<String>()?,
+            )?;
+            (
+                Type::Text {
+                    min_len,
+                    max_len,
+                    rule,
+                },
+                build,
+            )
         }
         "date" => (Type::Date, from_text()?),
         "datetime" => (Type::DateTime, from_text()?),
@@ -149,6 +163,26 @@ fn default_json(
             .map(Vec::into_boxed_slice));
     }
     Ok(None)
+}
+
+fn text_rule(
+    format: &str,
+    schemes: Vec<String>,
+    pattern: &str,
+) -> PyResult<Option<Arc<TextRule>>> {
+    TextRule::new(format, schemes, pattern).map_err(PyValueError::new_err)
+}
+
+/// Whether `text` keeps the format and pattern of a `str`. A rule that cannot
+/// be used raises ValueError, so Python can stop the start.
+#[pyfunction]
+pub(crate) fn text_fits(
+    format: &str,
+    schemes: Vec<String>,
+    pattern: &str,
+    text: &str,
+) -> PyResult<bool> {
+    Ok(text_rule(format, schemes, pattern)?.is_none_or(|rule| rule.fits(text)))
 }
 
 type Checked<'py> = (Option<Bound<'py, PyAny>>, Vec<(String, String)>);

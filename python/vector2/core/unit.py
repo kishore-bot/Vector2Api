@@ -80,6 +80,37 @@ class MaxLen:
 
 
 @dataclass(frozen=True, slots=True)
+class Pattern:
+    """A `str` must match this regular expression as a whole:
+    `Annotated[str, Pattern(r"[A-Z]{3}-[0-9]+")]`. The engine checks it with
+    Rust's `regex`, which never backtracks. It has no look-around."""
+
+    regex: str
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class Schemes:
+    """A `str` must be a URL with one of these schemes:
+    `Annotated[str, Schemes("https")]`."""
+
+    names: tuple[str, ...]
+
+    def __init__(self, *names: str):
+        object.__setattr__(self, "names", names)
+
+
+@dataclass(frozen=True, slots=True)
+class _EmailText:
+    pass
+
+
+Email = Annotated[str, _EmailText()]
+"""An e-mail address in ASCII, at most 254 characters: `email: Email`."""
+Url = Annotated[str, Schemes("http", "https")]
+"""An `http` or `https` URL, at most 2048 characters: `website: Url`."""
+
+
+@dataclass(frozen=True, slots=True)
 class OperationMark:
     method: str
     path: str

@@ -206,7 +206,10 @@ def _describe(shape: Shape, types: Types, answer: bool = False) -> str:
         case "choice":
             text = "one of " + ", ".join(_code(value) for value in shape.build)
         case "str":
-            text = "text" if answer else f"text, {shape.min} to {shape.max} characters"
+            text = {"email": "e-mail address", "url": "URL"}.get(shape.format, "text")
+            text += "" if answer else f", {shape.min} to {shape.max} characters"
+            if shape.pattern and not answer:
+                text += f", matching {_code(shape.pattern)}"
         case "secret":
             text = f"secret text, {shape.min} to {shape.max} characters"
         case "int" | "float":

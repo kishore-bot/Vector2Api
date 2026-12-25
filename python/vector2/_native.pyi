@@ -152,3 +152,6 @@ def stored_json(text: str) -> Json:
 
 def unseal(key: Any, sealed: Any, context: Any) -> Any:
     """`ValueError` for another key, another context or changed data."""
+def text_fits(format: Any, schemes: Any, pattern: Any, text: Any) -> Any:
+    """Whether a text keeps the format and pattern of a `str`."""
+

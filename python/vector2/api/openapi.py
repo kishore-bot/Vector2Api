@@ -246,6 +246,11 @@ def _shape(shape: Shape, *, request: bool) -> dict:
                 schema.update(_bounds(shape, "minLength", "maxLength"))
                 # Four bytes a character at most, and never above the ceiling.
                 schema["x-vector-max-bytes"] = min(shape.max * 4, MAX_TEXT_BYTES)
+                if shape.pattern:
+                    # The engine matches the whole text, a JSON Schema pattern any part of it.
+                    schema["pattern"] = f"^(?:{shape.pattern})$"
+            if shape.format:
+                schema["format"] = "uri" if shape.format == "url" else shape.format
             if shape.kind == "secret":
                 schema.update({"writeOnly": True, "format": "password"})
         case "date" | "datetime" | "uuid":

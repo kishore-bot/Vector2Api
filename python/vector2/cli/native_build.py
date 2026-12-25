@@ -278,6 +278,10 @@ def shape_json(shape: Shape) -> dict:
     out: dict[str, Any] = {"kind": kind, "nullable": bool(shape.nullable)}
     if kind in ("int", "str", "secret", "list"):
         out["min"], out["max"] = int(shape.min), int(shape.max)
+        if shape.format:
+            out["format"], out["schemes"] = shape.format, list(shape.schemes)
+        if shape.pattern:
+            out["pattern"] = shape.pattern
     elif kind == "float":
         # JSON has no infinity: an open end is null.
         out["min"], out["max"] = (None if math.isinf(v) else repr(float(v)) for v in (shape.min, shape.max))
