@@ -1,7 +1,5 @@
 """`add_all` stores rows of one model together. The result must be that of single ones."""
 
-import asyncio
-import contextvars
 from typing import Annotated
 from uuid import UUID
 
@@ -134,21 +132,16 @@ async def test_all_or_none_and_the_same_errors(database) -> None:
 
 
 async def test_the_rows_it_points_at_are_held(database) -> None:
-    async with open_db(Config({"database": database}).database) as db:
+    """Nobody can move or lock the shop while the rows are not committed yet."""
+    settings = Config({"database": database}).database
+    async with open_db(settings) as db, open_db(settings) as other:
         await ready(db)
+        locks = [f"SELECT 1 FROM many_shops WHERE id = 1 FOR {mode} SKIP LOCKED" for mode in ("UPDATE", "NO KEY UPDATE")]
         with tenant_of("blue"):
             async with db.transaction():
                 await db.add_all([thing(1), thing(2)])
-
-                async def move() -> None:
-                    with unscoped():
-                        await db.sql(t"UPDATE many_shops SET tenant_id = 'green' WHERE id = 1")
-
-                other = asyncio.create_task(move(), context=contextvars.Context())
-                done, _ = await asyncio.wait([other], timeout=0.3)
-                assert not done
-            with pytest.raises(DatabaseError):
-                await other
+                assert [(await other._run(lock, []))[0] for lock in locks] == [[], []]
+            assert [len((await other._run(lock, []))[0]) for lock in locks] == [1, 1]
 
 
 async def test_counts_of_a_row_need_that_row(database, statements) -> None:
