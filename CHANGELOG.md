@@ -28,6 +28,14 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 - An app loads only the parts that it uses. A small app without a database loads 48 modules of the framework, not 91.
 - New: `vector check` and `vector build --native` warn about files that import each other, `shared/` that uses a feature, features that reach into each other, packages that are unused or not declared, and add-ons that nothing uses. `vector check --json` gives them the level `warning`. The check still passes.
 
+### CSV, incoming webhooks, personal data, SMS and push
+- New: `csv_reply(self.orders.find(), OrderLine)` streams a CSV download, and `read_csv(request.body, NewOrder)` gives typed rows or the bad lines. Cells that a spreadsheet would run as a formula are made harmless.
+- New: `@webhook(path="/stripe", sender=Stripe)` checks the signature of a call and handles each event once, in one transaction with your writes. `Stripe`, `GitHub` and your own `Hmac` senders. It needs the table `webhook_receipts`: run `vector db migrate`.
+- New: `PersonalKey` and `Personal` mark what belongs to a person. `UserData` exports it as JSON, and erases it completely or not at all.
+- New: `sms: Sms` (Twilio) and `push: Push` (Firebase), sent at once or through the job queue.
+- A `@raw` method that is an `async def` can use the database now, in the caller's tenant.
+- Add them with `vector add csv webhooks userdata notify`. See [docs/dev/integrations.md](docs/dev/integrations.md).
+
 ### Roles and rules
 - New: roles (RBAC) and rules (ABAC) as classes. `class Admin(Staff): can = OrderCan.REFUND`, `@rule(OrderCan.REFUND)` with a method `allow` (may this happen?) or `only` (which rows are visible?), and one `Access(...)` that also holds the CORS rules and a rate for all routes. Mistakes stop the app before it serves.
 - New: `StoredRoles()` keeps roles in the database. Admins add them and give them to users while the app runs. Nobody can give more than they have.

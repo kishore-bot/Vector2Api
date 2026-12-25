@@ -42,8 +42,8 @@ def test_a_plain_app_leaves_optional_parts_unloaded():
     assert found == []
 
 
-PARTS = ("accounts", "ai", "authz", "background", "data", "events", "files", "geo", "jobs", "mail", "mqtt", "observe",
-         "ogc", "payments", "protocols", "rag", "storage")
+PARTS = ("accounts", "ai", "authz", "background", "csvfile", "data", "events", "files", "geo", "jobs", "mail", "mqtt",
+         "notify", "observe", "ogc", "payments", "protocols", "rag", "storage", "userdata", "webhooks")
 
 
 def test_the_core_loads_no_other_part():

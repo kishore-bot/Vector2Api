@@ -100,6 +100,8 @@ class OperationMark:
     transactional: bool = True
     # A POST that changes no application data: MCP may call it as a read (see `@rag`).
     mcp_read: bool = False
+    # The sender class of a `@webhook` route.
+    webhook: type | None = None
     rate: Rate | None = None
     adaptive: AdaptiveLimit | None = None
 

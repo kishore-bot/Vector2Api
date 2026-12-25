@@ -40,7 +40,7 @@ from vector2.data.port.known import every_model as _every_model
 from vector2.data.only import filtered
 from vector2.data.query_observer import active, observe_mongo
 from vector2.data.select import Both, Column, Compare, Condition, In, Like, Not, Select
-from vector2.data.soft import hides_deleted
+from vector2.data.soft import hides_deleted, marks_only
 from vector2.data.tx import ISOLATIONS
 from vector2.data.view import View
 
@@ -747,7 +747,7 @@ class MongoPort(Db):
         version = meta.version_name
         if version:
             clauses.append({version: {"$eq": getattr(row, version)}})
-        if meta.soft_name:
+        if marks_only(meta):
             # A soft delete marks the row. Rows that reference it are not touched, as in PostgreSQL.
             stamp = codec.to_sql("timestamptz", _now(), "mongo")
             update: dict[str, Any] = {"$set": {meta.soft_name: stamp}}

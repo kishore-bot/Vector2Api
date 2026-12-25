@@ -4,6 +4,7 @@ order in which it starts. Built once, at startup."""
 import contextlib
 import dataclasses
 import functools
+import importlib
 import inspect
 import sys
 import types
@@ -255,6 +256,15 @@ class Graph:
             self._add(found[0])
         if label is None and not found and is_class(wanted, "vector2.mail.send", "Mailer") and wanted is Mailer:
             found = [self._mailer(need)]
+            self._add(found[0])
+        if label is None and not found and is_class(wanted, "vector2.notify.sms", "Sms"):
+            found = [self._notifier(wanted, "TwilioSms", "SmsOutbox.deliver", need)]
+            self._add(found[0])
+        if label is None and not found and is_class(wanted, "vector2.notify.push", "Push"):
+            found = [self._notifier(wanted, "FcmPush", "PushOutbox.deliver", need)]
+            self._add(found[0])
+        if label is None and not found and is_class(wanted, "vector2.userdata.service", "UserData"):
+            found = [self._user_data(wanted, need)]
             self._add(found[0])
         if label is None and not found and any(is_class(wanted, module, name) for module, name in _AI_CLASSES):
             found = [self._ai_part(wanted, need)]
@@ -519,6 +529,27 @@ class Graph:
             return await job.enqueue((payload,), {}, after)
 
         return Node("Mailer", "object", Mailer, "app", Mailer(settings, enqueue))
+
+    def _user_data(self, cls: type, need: str) -> Node:
+        """`UserData` with the personal tables of all models that are imported."""
+        from vector2.data.model import Model
+        from vector2.userdata.plan import plan_of
+
+        for file in sorted(self._config.folder.glob("features/*/models.py")):
+            if file.parent.name.isidentifier():
+                importlib.import_module(f"features.{file.parent.name}.models")
+        tables = plan_of(Model.__subclasses__())
+        db = self.find(Db, need, "app")
+        data = cls(lambda: self.values[db], tables, lambda: self.policy and self.policy.access)
+        return Node("UserData", "object", cls, "app", data, {"db": db})
+
+    def _notifier(self, wanted: type, real: str, job: str, need: str) -> Node:
+        """The sender of `[sms]` or `[push]`. With its outbox in the units, `send` queues a job."""
+        module = sys.modules[wanted.__module__]
+        section = getattr(module, f"{wanted.__name__}Settings")
+        sender = getattr(module, real)(self._read(section_of(section), section, need))
+        sender._job = lambda: self.jobs.get(job)
+        return Node(wanted.__name__, "object", wanted, "app", sender)
 
     def _database(self, need: str) -> Node:
         settings, folder = self._config.database, self._config.folder
