@@ -264,3 +264,4 @@ app, over all tenants. If that matters, turn sign-up off and invite by mail.
 - A way for an admin to remove the two-step login or the passkeys of a user.
 - Deleting or disabling an account through a route.
 - MCP and `vector2-server` do not accept API keys or cookies.
+- The API document names no 403 and 204 for the login routes, only `default`. So `vector test --fuzz` reports them.
