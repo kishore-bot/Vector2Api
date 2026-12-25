@@ -29,6 +29,7 @@ Read these pages with search on the [documentation website](https://vector2api-d
 | [🔁 Coroutines and Flow](coroutines-and-flow.md) | `StateFlow`, `SharedFlow`, `combine`, `zip`, `debounce`, `retry`, with a Kotlin table |
 | [🗄️ Data](data.md) | `Model`, `Db`, `Repo`, PostgreSQL, SQLite, MySQL, MongoDB, audit, soft delete |
 | [Relation loading](data.md#a-row-with-its-children-load) | Fetch a typed row and its child rows together |
+| [Sums, pages, search, encryption](data.md#-sums-pages-saves-search-secrets) | `db.group`, `db.page`, `db.save_by`, `Searchable()`, `Encrypted()` |
 | [📦 Storage](storage.md) | Local, S3, GCS, Azure, share links, WebDAV, tus, FTP and SFTP |
 | [⏱️ Background](background.md) | Jobs, schedules, sagas, outgoing webhooks, brokers |
 | [🤖 AI and MCP](ai-and-mcp.md) | MCP server, guard, agent memory, evals, sandbox, `vector agent` |

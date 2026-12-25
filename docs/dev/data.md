@@ -518,6 +518,8 @@ Every word must be there; case does not matter and signs are not syntax. `ranked
 | MongoDB | text index | one `Searchable()` per model; not inside `\|` or `~` |
 | Neo4j | full text index | |
 
+MongoDB finds only rows that were written after the field became `Searchable()`, because a search uses a hidden field next to it. Write the older ones once more: `await db.update(row, note=row.note)`.
+
 ### Encrypted fields
 
 ```python
@@ -535,6 +537,8 @@ vector secrets set database.encryption_key
 ```
 
 AES-256-GCM with a new nonce each time, bound to the table, field, tenant and row key: a value copied elsewhere does not open. To change the key, put the old one in `database.old_encryption_keys` (commas between several) and the new one in `encryption_key`; a value gets the new key when it is written again. Renaming the table or field makes old values unreadable. A missing key shows at the first read or write of such a model, not at the start.
+
+Rows that were stored before you added `Encrypted()` hold plain text, and reading them is an error. Encrypt them in the same release: read them with `db.sql` into a class of your own, and write each value back with `db.update` or `db.set_many`.
 
 Refused: searching, sorting, filtering, grouping, `Unique`, `Index`, `Ref`, `db.load`, `db.sql` into the model, and routes without Python. A SQL query into another class gives the sealed text. Jobs and events that carry a row carry the plain text.
 
