@@ -322,7 +322,7 @@ A case file is JSON: `{"cases": [{"id", "prompt", "expect_tools", "forbid_tools"
 - output caps in bytes, a wall-clock timeout, and CPU and memory limits,
 - on Linux, its own user, mount, network, PID, IPC and UTS namespaces: no network, a private 64 MiB root that holds the scratch folder and shows only the system and Python folders (read-only), no host processes and no capabilities.
 
-When Linux refuses the namespaces (some containers turn off unprivileged user namespaces), or on other systems, a run is refused with `Unavailable`. Pass `allow_weak=True` to run with the limits only; `Outcome.isolated` then is `False`.
+When Linux refuses the namespaces (Ubuntu 24.04 and some containers refuse them to a normal user), or on other systems, a run is refused with `Unavailable`. Pass `allow_weak=True` to run with the limits only; `Outcome.isolated` then is `False`.
 
 > [!WARNING]
 > The kernel is shared and there is no syscall filter. On a VM, including WSL, the code can still open vsock sockets to the host. For hostile code that may carry kernel exploits, add a VM.

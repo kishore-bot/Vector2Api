@@ -172,6 +172,7 @@ async def test_a_caller_cannot_get_a_new_rate_by_naming_another_address():
 
 @pytest.mark.parametrize("config, seen", [(TRUSTED, "203.0.113.7"), ({}, "127.0.0.1")])
 async def test_a_graphql_call_has_the_same_client(tls, config, seen):
+    pytest.importorskip("graphql")
     app = App(Notes, tokens=TOKENS, config={"server": {"http_tcp": True, "graphql": True}, **config})
     async with app.serve(**tls.files) as server:
         line = tls.curl(server.port, "/graphql", "--json", '{"query": "{ Notes_ip }"}',
