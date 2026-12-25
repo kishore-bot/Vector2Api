@@ -12,6 +12,8 @@ from importlib.resources import files
 from typing import Protocol
 
 from vector2.core.errors import Conflict, Forbidden, Invalid
+from vector2.core.graph.nodes import Node
+from vector2.core.parts import Part, is_class, register
 from vector2.data import batch
 from vector2.data.db import Db
 
@@ -338,3 +340,23 @@ class Rag:
                 _, old = self._texts.popitem(last=False)
                 self._cached -= len(old.quoted_text.encode("utf-8"))
         return built
+
+
+class RagPart(Part):
+    """What the core asks about `Rag`, which `[ai]` configures. Read and checked when a unit first asks."""
+
+    def provide(self, wanted, graph, need):
+        if not is_class(wanted, "vector2.rag", "Rag"):
+            return None
+        from vector2.ai import settings as ai_settings
+        from vector2.ai.gateway import AI
+
+        found = graph.read("ai", ai_settings.AiSettings, need)
+        db = graph.find(Db, need, "app")
+        gateway = graph.find(AI, need, "app")
+        node = Node("Rag", "function", wanted, "app", lambda db, ai: ai_settings.rag(found, db, ai))
+        node.needs.update(db=db, ai=gateway)
+        return node
+
+
+register(RagPart())

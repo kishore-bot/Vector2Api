@@ -5,13 +5,14 @@ import re
 import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from typing import Annotated, Any, Literal, Self, overload
+from typing import Annotated, Any, Literal, Self, get_args, overload
 
 from vector2.core.errors import StartupError
 from vector2.core.route_limits import AdaptiveLimit, Rate
 from vector2.core.rules import RuleSet
 lazy from vector2.data.select import RouteMark, Select
-lazy from vector2.data.tx import ISOLATIONS, Isolation
+Isolation = Literal["read committed", "repeatable read", "serializable"]
+ISOLATIONS: tuple[str, ...] = get_args(Isolation)
 
 
 @dataclass(frozen=True, slots=True)

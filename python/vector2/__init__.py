@@ -26,7 +26,7 @@ _LAZY = {
     "Secret": "vector2.config.secret",
     "settings": "vector2.config.settings",
     "cached": "vector2.core.caching",
-    "invalidate": "vector2.core.caching",
+    "invalidate": "vector2.data.cached",
     "BoundaryError": "vector2.core.errors",
     "Conflict": "vector2.core.errors",
     "DatabaseError": "vector2.core.errors",
@@ -251,7 +251,8 @@ if TYPE_CHECKING:
     from vector2.runtime import pulse
     from vector2.runtime.breaker import Breaker
     from vector2.config.settings import settings
-    from vector2.core.caching import cached, invalidate
+    from vector2.core.caching import cached
+    from vector2.data.cached import invalidate
     from vector2.core.lifecycle import on_start, on_stop
     from vector2.core.middleware import Call, Outcome, after, before
     from vector2.core.reply import Reply, Request

@@ -14,7 +14,7 @@ import random
 import time
 from collections.abc import AsyncIterator, Callable
 from functools import partial
-from typing import TYPE_CHECKING, Any, Literal, get_args
+from typing import TYPE_CHECKING, Any
 from weakref import ref
 
 from vector2 import _native
@@ -28,8 +28,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("vector2")
 
-Isolation = Literal["read committed", "repeatable read", "serializable"]
-ISOLATIONS: tuple[str, ...] = get_args(Isolation)
+from vector2.core.unit import ISOLATIONS, Isolation  # noqa: F401, ISOLATIONS is read from here too
 # How often a command runs again after a deadlock or a serialization failure.
 RETRIES = 3
 _MAX_CACHE_INVALIDATIONS = 1024
