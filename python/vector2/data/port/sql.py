@@ -32,7 +32,7 @@ from vector2.core.errors import (
 )
 from vector2.data import tenant
 from vector2.data.db import (
-    NO_CLASS, TENANT_HINT, UNLIMITED, Db, _raw_update_hint, counted, counts_apart, in_lock_order, set_many_checks,
+    NO_CLASS, TENANT_HINT, UNLIMITED, Db, _plain_class, _raw_update_hint, counted, counts_apart, in_lock_order, set_many_checks,
 )
 lazy from vector2.data.group import Grouping, order_of
 from vector2.data.model import Meta, Model, meta_of, quoted
@@ -262,10 +262,10 @@ class SqlPort(Db):
         return meta.names
 
     def _model(self, meta: Meta, row: dict[str, Any]) -> Any:
-        return meta.cls(**{
+        return self._opened(meta, meta.cls(**{
             name: codec.from_column(meta.cls, name, column.sql_type, row[name])
             for name, column in meta.columns.items()
-        })
+        }))
 
     def _value(self, meta: Meta, name: str, value: Any) -> Any:
         return codec.to_sql(meta.columns[name].sql_type, value, self._dialect.style)
@@ -313,10 +313,11 @@ class SqlPort(Db):
                 for i, part in enumerate(parts, 1)
             ]
             return f'SELECT {", ".join(['count(*) AS "count"', *counts])} FROM {table}{where}'
-        order = ", ".join(
+        ranks = [query.rank(search, params, self._dialect.style) for search in select.ranked()]
+        order = ", ".join(ranks + [
             f"{self._sort_column(meta, sort.column.name)}{' DESC' if sort.down else ''}"
             for sort in select.all_sorts()
-        )
+        ])
         sql = f"SELECT {self._names(meta)} FROM {table}{where} ORDER BY {order} LIMIT {params(most)}"
         if select.locking:
             features.require(self.kind, "lock_for_update")
@@ -487,6 +488,7 @@ class SqlPort(Db):
         given = self._given(meta, row, tenant.scope(meta))
         row_tenant = given.get(meta.tenant_name) if meta.tenant_name else None
         await self._check_references(meta, given, row_tenant)
+        given = self._sealed(meta, given, row_tenant, given.get(meta.key.name))
         names = ", ".join(map(quoted, given))
         params = Params()
         places = ", ".join(params(self._value(meta, name, value)) for name, value in given.items())
@@ -502,6 +504,8 @@ class SqlPort(Db):
         return self._holder is asyncio.current_task()
 
     async def _save_by(self, meta: Meta, row: Any, fields: tuple[str, ...], changes: dict[str, Any]) -> Any:
+        if meta.encrypted:
+            return await self._save_in_steps(meta, row, fields, changes, add_first=False)
         if self._dialect.name == "mysql":
             # MySQL's ON DUPLICATE KEY fires on any unique key and takes no WHERE.
             return await self._save_in_steps(meta, row, fields, changes, add_first=True)
@@ -554,8 +558,9 @@ class SqlPort(Db):
             raise TypeError(f"this {meta.cls.__name__} is not stored yet. Use what db.add returns")
         row_tenant = scope if scope is not None else (getattr(row, meta.tenant_name) if meta.tenant_name else None)
         await self._check_references(meta, changes, row_tenant)
+        stored = self._sealed(meta, changes, row_tenant, key)
         params = Params()
-        sets = [f"{quoted(name)} = {params(self._value(meta, name, value))}" for name, value in changes.items()]
+        sets = [f"{quoted(name)} = {params(self._value(meta, name, value))}" for name, value in stored.items()]
         if version := meta.version_name:
             sets.append(f"{quoted(version)} = {quoted(version)} + 1")
         where = f"{quoted(meta.key.name)} = {params(self._value(meta, meta.key.name, key))}"
@@ -580,6 +585,7 @@ class SqlPort(Db):
         async with self.transaction():
             for key, value in in_lock_order(values):
                 params = Params()
+                value = self._sealed(meta, {column.name: value}, scope, key)[column.name]
                 sets = f"{quoted(column.name)} = {params(self._value(meta, column.name, value))}"
                 where = f"{quoted(meta.key.name)} = {params(self._value(meta, meta.key.name, key))}"
                 if scope is not None:
@@ -740,6 +746,7 @@ class SqlPort(Db):
             raise type(error)(f"{error}{hint}") from None
         if into is None and not dicts and guard.gives_rows(neutral):
             raise TypeError(NO_CLASS)
+        _plain_class(into)
         fields = None if into is None else codec.fields_of(into)
         rows, _, _ = await self._statement(
             text, params.values, writes=not neutral.lstrip().upper().startswith("SELECT"), raw=True,

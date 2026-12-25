@@ -32,6 +32,7 @@ from typing import Any
 from vector2.core.errors import DatabaseError, Invalid
 from vector2.core.types import FieldShape, shape_of
 from vector2.data.model import column_type
+from vector2.data.select import words_of
 
 
 def json_default(value: object) -> Any:
@@ -147,6 +148,17 @@ class _Min(_Pick):
 class _Max(_Pick):
     def better(self, value: Decimal) -> bool:
         return value > self.best
+
+
+def search_text(text: str | None, words: str) -> bool:
+    """The SQLite function `vector2_search`: every word is in the text. It reads each row."""
+    return text is not None and set(words.split()) <= set(words_of(text))
+
+
+def rank_text(text: str | None, words: str) -> int:
+    """The SQLite function `vector2_rank`: how often the words are in the text."""
+    wanted = set(words.split())
+    return 0 if text is None else sum(word in wanted for word in words_of(text))
 
 
 SQLITE_AGGREGATES = {"vector2_sum": _Sum, "vector2_min": _Min, "vector2_max": _Max}

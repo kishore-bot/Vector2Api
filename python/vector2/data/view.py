@@ -134,6 +134,8 @@ class View:
             found += [meta for meta in (part.rows, part.link) if meta is not None]
         for meta in found:
             check_mapping(meta)
+            if meta.encrypted:
+                raise StartupError(f"{self.cls.__name__}: db.load cannot open the Encrypted() fields of {meta.cls.__name__}")
         return found
 
     @cached_property

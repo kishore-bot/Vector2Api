@@ -112,6 +112,8 @@ class Db:
     `async with db.transaction():`.
     """
 
+    # The keys of `Encrypted()` fields. `open_db` sets them.
+    _keys = None
     # Seconds. `[database]` in vector.toml sets them.
     transaction_timeout = 10.0
     long_transaction = 1.0
@@ -148,6 +150,25 @@ class Db:
         """
         return transaction(self, isolation, read_only)
 
+    # Encrypted fields
+
+    def _sealed(self, meta: Meta, values: dict[str, Any], tenant: str | None, key: object) -> dict[str, Any]:
+        if not meta.encrypted:
+            return values
+        from vector2.data.crypt import seal_values
+
+        return seal_values(self._keys, meta, values, tenant, key)
+
+    def _opened(self, meta: Meta, row: Any) -> Any:
+        if not meta.encrypted:
+            return row
+        from vector2.data.crypt import open_row
+
+        return open_row(self._keys, meta, row)
+
+    def _all_opened(self, meta: Meta, rows: list[Any]) -> list[Any]:
+        return [self._opened(meta, row) for row in rows] if meta.encrypted else rows
+
     # Reading
 
     async def get[M: Model](self, model: type[M], key: object, *, lock: bool = False, fresh: bool = False) -> M:
@@ -170,7 +191,7 @@ class Db:
         if handle is not None and state is not None and not lock and not fresh and handle.tx._begun is not None:
             await handle.tx.enter(handle, self)
         # A batched read would skip the soft-delete filter, so soft models always go to SQL.
-        if state and not lock and not fresh and state.waiters < 4096 and not meta.soft_name and batch.eligible(meta, key):
+        if state and not lock and not fresh and state.waiters < 4096 and not meta.soft_name and not meta.encrypted and batch.eligible(meta, key):
             return await state.find(self, handle, meta, key, tenant)
         generation = state.generation if state else 0
         sql = f"SELECT {meta.names} FROM {quoted(meta.table)} WHERE {quoted(meta.key.name)} = $1"
@@ -182,7 +203,7 @@ class Db:
         rows, _ = await self._read(sql, values, meta.reader)
         if state:
             state.remember(self, handle, meta, rows, generation, tenant)
-        return rows[0] if rows else None
+        return self._opened(meta, rows[0]) if rows else None
 
     async def all[M: Model](self, select: Select[M] | type[M], *, cache: str | float | None = None) -> list[M]:
         """All rows of a query. One without `.limit()` may give 1,000 rows. More
@@ -358,7 +379,7 @@ class Db:
             rows, _ = await self._read(sql, values, meta.reader)
         if state:
             state.remember(self, current(), meta, rows, generation, tenant)
-        return rows
+        return self._all_opened(meta, rows)
 
     async def load[V](self, view: type[V], key: object) -> V:
         """A row and its children, as the class `view` says, in one query:
@@ -397,6 +418,9 @@ class Db:
         tenant. The object that was passed stays as it was."""
         meta = meta_of(type(row))
         given = _new_row(meta, row, scope(meta))
+        if meta.encrypted:
+            owner = given.get(meta.tenant_name) if meta.tenant_name else None
+            given = self._sealed(meta, given, owner, given.get(meta.key.name))
         names = ", ".join(map(quoted, given))
         places = ", ".join(f"${i + 1}" for i in range(len(given)))
         into = f"({names}) VALUES ({places})" if given else "DEFAULT VALUES"
@@ -436,6 +460,9 @@ class Db:
 
     async def _save_by(self, meta: Meta, row: Any, fields: tuple[str, ...], changes: dict[str, Any]) -> Any:
         """One INSERT ... ON CONFLICT: the database decides which of the two it is."""
+        if meta.encrypted:
+            # A value is sealed for the key of its row, which is only known after the row is found.
+            return await self._save_in_steps(meta, row, fields, changes, add_first=False)
         tenant = scope(meta)
         given = _new_row(meta, row, tenant)
         read = None
@@ -519,7 +546,7 @@ class Db:
     async def _add_rows(self, rows: list[Any]) -> list[Any]:
         meta = meta_of(type(rows[0]))
         tenant = scope(meta)
-        if len(rows) == 1 or any(type(row) is not meta.cls for row in rows):
+        if len(rows) == 1 or meta.encrypted or any(type(row) is not meta.cls for row in rows):
             return [await self.add(row) for row in rows]
         found = [_new_row(meta, row, tenant) for row in rows]
         refs: dict[str, tuple[Meta, dict[Any, None]]] = {}
@@ -579,7 +606,11 @@ class Db:
                 raise TypeError(f"the version of {meta.cls.__name__} counts by itself")
             if name == meta.tenant_name:
                 raise Invalid(f"{name}: the tenant of {meta.cls.__name__} cannot change")
-        values = [_key(row, meta), *_values(meta, changes)]
+        stored = changes
+        if meta.encrypted:
+            owner = tenant if tenant is not None or not meta.tenant_name else getattr(row, meta.tenant_name)
+            stored = self._sealed(meta, changes, owner, _key(row, meta))
+        values = [_key(row, meta), *_values(meta, stored)]
         sets = [f"{quoted(name)} = ${i + 2}" for i, name in enumerate(changes)]
         where = f"{quoted(meta.key.name)} = $1"
         where += _tenant_and(meta, tenant, values)
@@ -663,7 +694,7 @@ class Db:
         moved = {}
         async with self.transaction():
             for key, value in in_lock_order(values):
-                (stored,) = _values(meta, {name: value})
+                (stored,) = _values(meta, self._sealed(meta, {name: value}, tenant, key))
                 sql = f"UPDATE {quoted(meta.table)} SET {quoted(name)} = $2 WHERE {quoted(meta.key.name)} = $1"
                 params: list[Any] = [key, stored]
                 sql += _tenant_and(meta, tenant, params)
@@ -755,7 +786,7 @@ class Db:
             if explained := _explained(e, meta):
                 raise explained from e
             raise
-        return rows
+        return self._all_opened(meta, rows)
 
     def _changed(self, table):
         batch.clear()
@@ -832,6 +863,7 @@ class Db:
             await check_sql(self, text)
         except Forbidden as error:
             raise Forbidden(f"{error}{hint}") from None
+        _plain_class(into)
         reader = None if into is None else self._reader(into)
         try:
             if columns and current() is None:
@@ -986,9 +1018,11 @@ async def open_db(settings: DatabaseSettings, folder: Path = Path()) -> AsyncIte
     if settings.kind != "postgres":
         from vector2.data.port import open_port
         async with open_port(settings, folder) as port:
+            _take_keys(port, settings)
             yield port
         return
     async with _connect(settings, folder) as db:
+        _take_keys(db, settings)
         if settings.replicas:
             from vector2.data.replica import routing
             async with routing(db, settings, folder, _connect):
@@ -1001,7 +1035,7 @@ async def open_db(settings: DatabaseSettings, folder: Path = Path()) -> AsyncIte
 async def _connect(settings, folder, read_only=False):
     given = {field.name: getattr(settings, field.name) for field in dataclasses.fields(settings)}
     for name in ("transaction_timeout", "long_transaction", "cache_entries", "cache_bytes", "cache_max_ttl",
-                 "replicas", "replica_max_lag", "allow_admin_sql"):
+                 "replicas", "replica_max_lag", "allow_admin_sql", "encryption_key", "old_encryption_keys"):
         del given[name]
     given["read_only"] = read_only
     given["password"] = settings.password.reveal() if settings.password else None
@@ -1094,6 +1128,20 @@ def _unique_key(meta: Meta, columns: tuple[Column, ...]) -> tuple[str, ...]:
 
 def _kind(column: Column) -> str:
     return next(field.shape.kind for field in meta_of(column.model)._read[0] if field.name == column.name)
+
+
+def _take_keys(db: "Db", settings: DatabaseSettings) -> None:
+    if settings.encryption_key is not None or settings.old_encryption_keys is not None:
+        from vector2.data.crypt import keys_of
+
+        db._keys = keys_of(settings)
+
+
+def _plain_class(into: type | None) -> None:
+    """A row read by hand is not opened, so it must not look like an opened one."""
+    meta = vars(into).get("__vector_model__") if isinstance(into, type) else None
+    if meta is not None and meta.encrypted:
+        raise TypeError(f"db.sql cannot open the Encrypted() fields of {into.__name__}. Read them with db.all")
 
 
 def _need_transaction(what: str) -> None:

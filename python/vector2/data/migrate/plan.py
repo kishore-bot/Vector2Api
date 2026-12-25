@@ -100,6 +100,10 @@ def _renamed(before: Snapshot, after: Snapshot, renames: dict[str, str]):
     return result, rename
 
 
+# The one other index that a model makes: Searchable().
+_SEARCH_INDEX = re.compile(r""" USING gin \(to_tsvector\('simple'::regconfig, ("(?:[^"]|"")+"|\w+)\)\)""")
+
+
 def plan(before: Snapshot, after: Snapshot, renames: dict[str, str]) -> list[Step]:
     """Compare snapshots without mutating them or inferring renames from similar names."""
     old, rename = _renamed(before, after, renames)
@@ -165,7 +169,7 @@ def plan(before: Snapshot, after: Snapshot, renames: dict[str, str]) -> list[Ste
                 dest.append(Step(sql, "review" if t in old else "safe", "add constraint"))
         for name, value in sorted(target["indexes"].items()):
             if value != previous["indexes"].get(name):
-                if not value.startswith(" USING btree "):
+                if not (value.startswith(" USING btree ") or _SEARCH_INDEX.fullmatch(value)):
                     raise CliError(f"unsupported index {name}, use a model index")
                 sql = f"CREATE INDEX {_quote(name)} ON {table}{value}"
                 indexes.append(Step(sql, "safe" if t not in old else "review", "build index, may block writes"))

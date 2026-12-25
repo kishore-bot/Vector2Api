@@ -190,6 +190,8 @@ def _kind_of(meta: Meta, column: object, place: str) -> str:
 
 def _usable(meta: Meta, name: str, place: str) -> None:
     about = meta.columns[name]
+    if about.encrypted:
+        raise StartupError(f"{place}: {meta.cls.__name__}.{name} is Encrypted(), so it cannot be grouped or counted up")
     if about.is_json:
         raise StartupError(f"{place}: {meta.cls.__name__}.{name} is stored as JSON, so it cannot be grouped or counted up")
 

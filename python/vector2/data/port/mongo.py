@@ -40,7 +40,7 @@ from vector2.data.port import codec, rules
 from vector2.data.port.known import every_model as _every_model
 from vector2.data.only import filtered
 from vector2.data.query_observer import active, observe_mongo
-from vector2.data.select import Both, Column, Compare, Condition, In, Like, Not, Select
+from vector2.data.select import Both, Column, Compare, Condition, In, Like, Not, Select, Search, searches
 from vector2.data.soft import hides_deleted
 from vector2.data.tx import ISOLATIONS
 from vector2.data.view import View
@@ -147,12 +147,27 @@ def condition(node: Condition) -> dict[str, Any]:
             # PCRE with UTF-8: letters fold as the regex engine folds them.
             found["$options"] = "i"
         return {node.column.name: found}
+    if isinstance(node, Search):
+        _one_searchable(node.column.model.__vector_model__)
+        if not node.words:
+            return {node.column.name: {"$in": []}}
+        # Each word in quotes must be there; without quotes one of them would do.
+        return {"$text": {"$search": " ".join(f'"{word}"' for word in node.words), "$language": "none"}}
     if isinstance(node, Both):
+        if node.word.upper() != "AND" and any(searches(node)):
+            raise DatabaseError("MongoDB cannot search inside |. Put .search(...) next to the other conditions")
         word = "$and" if node.word.upper() == "AND" else "$or"
         return {word: [condition(node.left), condition(node.right)]}
     if isinstance(node, Not):
+        if any(searches(node)):
+            raise DatabaseError("MongoDB cannot search inside ~. Put .search(...) next to the other conditions")
         return {"$nor": [condition(node.inner)]}
     raise TypeError(f"{type(node).__name__} is not a condition MongoDB supports")
+
+
+def _one_searchable(meta: Meta) -> None:
+    if sum(column.searchable for column in meta.columns.values()) > 1:
+        raise StartupError(f"{meta.cls.__name__}: MongoDB has one text index per collection, so one Searchable()")
 
 
 def hidden(meta: Meta) -> list[dict[str, Any]]:
@@ -187,6 +202,9 @@ def validate(node: Any, fields: set[str], *, top: bool = True) -> None:
                 raise DatabaseError(f"MongoDB filter refused: {key} takes a list")
             for item in value:
                 validate(item, fields, top=False)
+        elif key == "$text":
+            if set(value) != {"$search", "$language"} or not all(isinstance(part, str) for part in value.values()):
+                raise DatabaseError("MongoDB filter refused: $text takes words")
         elif key.startswith("$"):
             raise DatabaseError(
                 f"MongoDB filter refused: the operator {key} is not allowed"
@@ -216,8 +234,16 @@ def validate(node: Any, fields: set[str], *, top: bool = True) -> None:
             raise DatabaseError(f"MongoDB filter refused: {key} takes one value")
 
 
-def sort_for(select: Select[Any]) -> list[tuple[str, int]]:
-    return [(sort.column.name, -1 if sort.down else 1) for sort in select.all_sorts()]
+def projection_of(select: Select[Any]) -> dict[str, Any]:
+    return {"_id": 0, _RANK: {"$meta": "textScore"}} if select.ranked() else {"_id": 0}
+
+
+def sort_for(select: Select[Any]) -> list[tuple[str, Any]]:
+    ranks = [(_RANK, {"$meta": "textScore"})] if select.ranked() else []
+    return ranks + [(sort.column.name, -1 if sort.down else 1) for sort in select.all_sorts()]
+
+
+_RANK = "vector2_rank"
 
 
 @filtered
@@ -414,14 +440,14 @@ class MongoPort(Db):
     # Reading
 
     def _model(self, meta: Meta, document: dict[str, Any]) -> Any:
-        return meta.cls(
+        return self._opened(meta, meta.cls(
             **{
                 name: codec.from_column(
                     meta.cls, name, column.sql_type, document.get(name)
                 )
                 for name, column in meta.columns.items()
             }
-        )
+        ))
 
     async def _load_view(self, view: View, key: object) -> Any:
         from vector2.data.port.load import answer
@@ -487,7 +513,7 @@ class MongoPort(Db):
         limit = select.most or UNLIMITED + 1
         cursor = self._collection(meta).find(
             query,
-            {"_id": 0},
+            projection_of(select),
             sort=sort_for(select),
             limit=limit,
             session=self._session(),
@@ -505,7 +531,7 @@ class MongoPort(Db):
         query = build_filter(meta, tenant.scope(meta), select.conditions)
         document = await self._collection(meta).find_one(
             query,
-            {"_id": 0},
+            projection_of(select),
             sort=sort_for(select),
             session=self._session(),
         )
@@ -638,7 +664,7 @@ class MongoPort(Db):
         row_tenant = document.get(meta.tenant_name) if meta.tenant_name else None
         given = {name: getattr(row, name) for name in document}
         await self._check_references(meta, given, row_tenant)
-        return document
+        return self._sealed(meta, document, row_tenant, document.get(meta.key.name))
 
     async def add[M: Model](self, row: M) -> M:
         meta = meta_of(type(row))
@@ -659,7 +685,7 @@ class MongoPort(Db):
         from pymongo import ReturnDocument
 
         version = meta.version_name
-        if version and getattr(row, version) is not None:
+        if meta.encrypted or version and getattr(row, version) is not None:
             # The version must be compared with the stored one, so the row is read first.
             return await self._save_in_steps(meta, row, fields, changes, add_first=False)
         self._writable()
@@ -721,7 +747,7 @@ class MongoPort(Db):
         update: dict[str, Any] = {
             "$set": {
                 name: codec.to_sql(meta.columns[name].sql_type, value, "mongo")
-                for name, value in changes.items()
+                for name, value in self._sealed(meta, changes, row_tenant, key).items()
             }
         }
         if version := meta.version_name:
@@ -927,6 +953,13 @@ class MongoPort(Db):
             for column in meta.columns.values():
                 if column.index and (column.name,) not in meta.unique_keys:
                     await collection.create_index([(column.name, 1)])
+            _one_searchable(meta)
+            for column in meta.columns.values():
+                if column.searchable:
+                    # No stemming or stop words. A field called "language" means nothing to it.
+                    await collection.create_index(
+                        [(column.name, "text")], default_language="none", language_override="vector2_language"
+                    )
             for group in meta.index:
                 await collection.create_index([(name, 1) for name in group])
 

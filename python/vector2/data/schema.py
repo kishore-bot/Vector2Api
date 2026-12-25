@@ -52,6 +52,11 @@ def _indexes(meta: Meta) -> Iterator[str]:
         name = constraint(meta.table, columns, "idx")
         names = ", ".join(map(quoted, columns))
         yield f"CREATE INDEX {quoted(name)} ON {quoted(meta.table)} ({names})"
+    for column in meta.columns.values():
+        if column.searchable:
+            name = constraint(meta.table, (column.name,), "search")
+            words = f"to_tsvector('simple', {quoted(column.name)})"
+            yield f"CREATE INDEX {quoted(name)} ON {quoted(meta.table)} USING gin ({words})"
 
 
 def _references(meta: Meta) -> Iterator[str]:

@@ -43,6 +43,8 @@ def prepare(select: Select[Any], size: int, after: str | None) -> tuple[Select[A
         raise Invalid(f"size is from 1 to {MOST_ROWS}")
     if select.locking or select.most is not None:
         raise TypeError("db.page takes no .lock() and no .limit(). Say size=")
+    if select.ranked():
+        raise TypeError("db.page goes on behind a row, which a ranked search has no place for. Leave ranked= out")
     meta = meta_of(select.model)
     sorts = select.all_sorts()
     for sort in sorts:

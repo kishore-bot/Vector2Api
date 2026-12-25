@@ -22,6 +22,7 @@ def create_statements(models: Iterable[type[Model]], dialect: "object") -> list[
     indexes = [sql for meta in metas for sql in _indexes(meta)]
     if dialect.name == "sqlite":
         return tables + indexes
+    indexes += [sql for meta in metas for sql in _searches(meta)]
     references = [sql for meta in metas for sql in _references(meta)]
     return tables + indexes + references
 
@@ -87,6 +88,13 @@ def _indexes(meta: Meta) -> Iterator[str]:
     for columns in dict.fromkeys([*single, *meta.index]):
         name = constraint(meta.table, columns, "idx")
         yield f"CREATE INDEX {quoted(name)} ON {quoted(meta.table)} ({', '.join(map(quoted, columns))})"
+
+
+def _searches(meta: Meta) -> Iterator[str]:
+    for column in meta.columns.values():
+        if column.searchable:
+            name = constraint(meta.table, (column.name,), "search")
+            yield f"CREATE FULLTEXT INDEX {quoted(name)} ON {quoted(meta.table)} ({quoted(column.name)})"
 
 
 def _sqlite_references(meta: Meta) -> Iterator[str]:
