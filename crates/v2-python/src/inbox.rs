@@ -31,6 +31,8 @@ pub(crate) struct Job {
     pub data: Option<Data>,
     /// The request parts, for a handler that asked for them.
     pub request: Option<Box<RawRequest>>,
+    /// The address the request came from.
+    pub client: Option<Box<std::net::IpAddr>>,
     /// The idempotency key, the current digest of the request and the legacy digest.
     pub key: Option<(Box<str>, Box<str>, Box<str>)>,
     /// Server-sent events, when the handler streams.
@@ -52,6 +54,8 @@ pub(crate) enum Answer {
     Raw(Arc<Pipe>, Response),
 }
 
+// A `Job` stays in place: a box would be one more allocation for each request.
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum Message {
     Call(Job),
     /// The client left or the deadline passed.
@@ -185,6 +189,7 @@ impl Inbox {
             args: call.args,
             data: call.data,
             request: call.request,
+            client: call.client,
             key,
             events: call.events,
             essential: call.essential,

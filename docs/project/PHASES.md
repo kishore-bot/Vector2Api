@@ -5,7 +5,7 @@ Follow the row order. P41 comes before P40 because gRPC uses HTTP/2.
 P49 and P50 come before P44. P51 through P53 come after P48.
 Commands marked *(planned)* do not exist yet and may change when the phase is designed. All commands run in WSL Arch Linux.
 
-**Next action:** the small core (P94), then login, data, web and extras as parts that an app adds. After that: release 0.4.0 and Windows part 2 (`vector2-server` for Windows, several workers, signing). See [Publishing](../dev/publishing.md).
+**Next action:** Windows part 2 (`vector2-server` for Windows, several workers, signing). See [Publishing](../dev/publishing.md).
 
 P86 to P89 are reviewed and merged into `dev`.
 
@@ -180,3 +180,9 @@ while the P47 gate runs; builds and tests run after it, one branch at a time.
 | P91 | DONE | The release build taken apart | One signal to Python for each turn of the network thread: `/health` on one CPU with 32 clients went from 17,037 to 66,480 requests a second, with one client no change and on two CPUs no loss. With a database the list gains 6 %, the rest nothing. A scheduling policy was tried and removed: up to 17 times slower next to a busy program. [Record](records/P91.md) |
 | P92 | DONE | One text per query, rows together, limits under attack | The SQL text is kept for each shape: statistics gain 8 %. `db.counts_of`, `db.add_all`. Fixed: HTTP/3 bodies with empty parts, a pool that cancelled requests could keep empty, HTTP/2 clients that start fast. Compared with Go, FastAPI and Spring Boot: first for reads of one task and lists, second for statistics, slower for writes with equal locks. [Record](records/P92.md) |
 | P93 | DONE | Roles and rules as classes, and roles that admins add | `Role`, `Can`, `@rule` and `Access` in one provider. Roles are checked in Rust, `only` filters hold on all five databases, `StoredRoles` keeps roles and members per tenant. 21 planted bugs caught. [Record](records/P93.md) |
+| P94 | DONE | Small core: an app loads only what it uses | A small app loads 48 modules of the framework, not 91. `vector check` warns about circular imports, features that reach into each other, unused or undeclared packages and unused add-ons. [Record](records/P94.md) |
+| P95 | DONE | CSV, incoming webhooks, personal data, SMS and push | Four add-ons that load only when used: typed CSV in and out, signed webhooks that are handled once, export and erasing of a person's data, Twilio and Firebase. [Record](records/P95.md) |
+| P96 | DONE | Coding agents know the code | New MCP tools: what exists, who uses it, why it is so, and a check with file, line and fix. The operator can limit the files of a task. Proposed tests run in a sandbox. [Record](records/P96.md) |
+| P97 | DONE | Ready-made login | `vector2.login`: accounts, tokens, cookies, API keys, two-step login, passkeys and password reset on all five databases. 143 live login tests, 0 skipped. [Record](records/P97.md) |
+| P98 | DONE | Sums, pages, save_by, text search and encrypted fields | `db.group`, `db.page`, `db.save_by`, `Searchable()` and `Encrypted()` on all five databases, with the tenant and the `only` rules kept. 16 planted bugs caught. [Record](records/P98.md) |
+| P99 | DONE | Field rules, health, static files, ETag, security headers, proxies | `Email`, `Url`, `Pattern`, `HealthRoutes`, `Static`, `etag=True`, `[proxy]` with `ClientAddress`. Security headers on every answer. 35 planted bugs caught. [Record](records/P99.md) |

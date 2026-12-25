@@ -342,7 +342,9 @@ responses that fail the documented schema. It prints the seed and case
 index without printing request values. Run with the same seed and app to
 reproduce a failure.
 
-Use a dev test app with fixed caller tokens and fake external services.
+Use a dev test app with fixed caller tokens and fake external services. The
+roles in a token count. A status that only `default` covers in the document,
+such as the 404 of a missing row, is reported as undocumented.
 The generator covers JSON routes and the schema forms that the Vector
 exporter emits. Stream and custom protocol cases belong in explicit tests.
 

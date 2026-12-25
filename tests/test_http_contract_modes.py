@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from vector2 import App, Reply as HttpReply, Request, query, raw, unit
+from vector2 import Access, App, Caller, Can, Reply as HttpReply, Request, Role, query, raw, unit
 from vector2.api.openapi import openapi
 from vector2.cli.fuzz import _failure, cases, check_app
 from vector2.testing import Reply, TestApp, expect, scenario
@@ -104,3 +104,22 @@ async def test_one_multipart_request_carries_file_and_json_metadata():
         )
     assert reply.status == 200
     assert reply.json == {"title": "Attachment", "bytes": 5}
+
+
+async def test_a_role_in_the_token_opens_its_routes(capsys):
+    class FuzzCan(Can):
+        READ = "fuzz:read"
+
+    class FuzzReader(Role):
+        can = FuzzCan.READ
+
+    @unit
+    class Reports:
+        @query(path="/", allow=FuzzCan.READ)
+        def all(self) -> list[int]:
+            return [1]
+
+    for role, code, line in (("fuzz-reader", 0, "0 without a dev caller"), ("nobody", 1, "0 checked")):
+        app = App(Reports, provide=[Access(roles=[FuzzReader])], tokens={"t": Caller("acme", "ann", (role,))})
+        assert await check_app(app, 7) == code
+        assert line in capsys.readouterr().out

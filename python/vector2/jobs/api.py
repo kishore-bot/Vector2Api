@@ -19,11 +19,10 @@ from vector2 import _native
 from vector2.config.secret import Secret
 from vector2.core.errors import Forbidden, Invalid, StartupError
 from vector2.core.types import FieldShape, Shape, hints, shape_of
-from vector2.core.unit import OPERATION_MARK, _validate_allow
+from vector2.core.unit import JOB_MARK, OPERATION_MARK, _validate_allow
 from vector2.data import batch
 from vector2.runtime.scope import seconds
 
-JOB_MARK = "__vector_job__"
 _MAX_BYTES = 64 * 1024
 _MAX_DELAY = 365 * 86400
 _job_id: ContextVar[str | None] = ContextVar("vector2_job_id", default=None)
@@ -247,6 +246,7 @@ class BoundJob:
         return await JobStore(db).enqueue(
             self.name, self.schema, payload,
             tenant=caller.tenant if caller else None, user_id=caller.user_id if caller else None,
+            limited=caller is not None and caller._limited,
             retries=self.retries, priority=self.priority, after=delay, offset=offset,
         )
 
@@ -266,7 +266,10 @@ def _fingerprint(shape: Shape, job_name: str) -> tuple:
         for field in shape.fields
     )
     item = _fingerprint(shape.item, job_name) if shape.item else None
-    return shape.kind, shape.min, shape.max, shape.nullable, identity, fields, item
+    print_ = shape.kind, shape.min, shape.max, shape.nullable, identity, fields, item
+    # Only when set, so jobs that are queued already keep their fingerprint.
+    rules = (shape.format, shape.schemes, shape.pattern)
+    return (*print_, rules) if any(rules) else print_
 
 
 def _type_key(cls: type) -> tuple[str, str]:

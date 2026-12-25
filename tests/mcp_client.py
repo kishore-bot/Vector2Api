@@ -37,7 +37,8 @@ async def check():
         async with Client(server, read_timeout_seconds=40) as client:
             tools = {tool.name for tool in (await client.list_tools()).tools}
             assert tools == {"project_map", "explain", "inspect_unit", "explain_contract",
-                             "security_scan", "check_architecture", "inspect_config"}
+                             "security_scan", "check_architecture", "inspect_config",
+                             "find_code", "who_uses", "decisions", "check_code"}
             assert (await client.call_tool("inspect_config", {})).structured_content["present"]
             project = (await client.call_tool("project_map", {})).structured_content
             assert project["units"][0]["name"] == "Hello"

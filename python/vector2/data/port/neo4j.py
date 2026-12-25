@@ -33,13 +33,14 @@ from vector2.core.errors import (
 )
 from vector2.data import tenant
 from vector2.data.db import UNLIMITED, Db, counted, counts_apart
+lazy from vector2.data.group import Grouping, order_of
 from vector2.data.model import Meta, Model, constraint, meta_of
-from vector2.data.port import codec, rules
+from vector2.data.port import codec, features, rules
 from vector2.data.port.known import metas_by_table
 from vector2.data.only import filtered
 from vector2.data.query_observer import observe
-from vector2.data.select import Both, Change, Column, Compare, Condition, In, Like, Not, Select
-from vector2.data.soft import hides_deleted
+from vector2.data.select import Both, Change, Column, Compare, Condition, In, Like, Not, Search, Select, words_of
+from vector2.data.soft import hides_deleted, marks_only
 from vector2.data.view import View
 
 _COUNTERS = "vector2_counters"
@@ -51,6 +52,11 @@ def sort_name(column: str) -> str:
     return f"vector2_sort_{column}"
 
 
+def words_name(column: str) -> str:
+    """The hidden property with the words of a Searchable() field."""
+    return f"vector2_words_{column}"
+
+
 def _stored(meta: Any, values: dict[str, Any]) -> dict[str, Any]:
     """Stored properties for `values`. A decimal also gets its sort key, written in the same write."""
     out: dict[str, Any] = {}
@@ -59,6 +65,9 @@ def _stored(meta: Any, values: dict[str, Any]) -> dict[str, Any]:
         out[name] = codec.to_sql(column.sql_type, value, "neo4j")
         if column.sql_type == "numeric":
             out[sort_name(name)] = None if value is None else codec.sort_key(value)
+        if column.searchable:
+            # The index splits its own way, so it gets the words that a search compares.
+            out[words_name(name)] = None if value is None else " ".join(words_of(value))
     return out
 
 
@@ -222,6 +231,14 @@ def condition(node: Condition, params: _Params) -> str:
             # toLower folds each letter alone (no ß as SS). Both sides are lowered.
             return f"toLower(n.{q(node.column.name)}) {operator} toLower({params(node.text)})"
         return f"n.{q(node.column.name)} {operator} {params(node.text)}"
+    if isinstance(node, Search):
+        if not node.words:
+            return "false"
+        # A subquery, so that it stands anywhere a condition may.
+        return (
+            f"elementId(n) IN COLLECT {{ CALL db.index.fulltext.queryNodes({_search_of(node, params)}) "
+            "YIELD node RETURN elementId(node) }"
+        )
     if isinstance(node, Both):
         word = "AND" if node.word.upper() == "AND" else "OR"
         return (
@@ -231,6 +248,15 @@ def condition(node: Condition, params: _Params) -> str:
         # Like PostgreSQL's IS NOT TRUE: an unknown result (null) counts as not matching.
         return f"(NOT coalesce({condition(node.inner, params)}, false))"
     raise TypeError(f"{type(node).__name__} is not a condition Neo4j supports")
+
+
+def _search_index(node: Search) -> str:
+    return constraint(node.column.model.__vector_model__.table, (node.column.name,), "search")
+
+
+def _search_of(node: Search, params: _Params) -> str:
+    """The index and the Lucene query. The words are lower case, so none is an operator."""
+    return f"{params(_search_index(node))}, {params(' AND '.join(node.words))}"
 
 
 def _select(select: Select[Any] | type[Model]) -> Select[Any]:
@@ -364,14 +390,14 @@ class Neo4jPort(Db):
         return f"{var}.{q(meta.key.name)} = {params(codec.to_sql(meta.key.sql_type, key, 'neo4j'))}"
 
     def _model(self, meta: Meta, props: dict[str, Any]) -> Any:
-        return meta.cls(
+        return self._opened(meta, meta.cls(
             **{
                 name: codec.from_column(
                     meta.cls, name, column.sql_type, props.get(name)
                 )
                 for name, column in meta.columns.items()
             }
-        )
+        ))
 
     def _props(self, meta: Meta, values: dict[str, Any]) -> dict[str, Any]:
         """Stored values. A null is not stored at all: a Neo4j property with a null value does not exist."""
@@ -656,7 +682,13 @@ class Neo4jPort(Db):
         clauses = self._where(meta, "n", scope, params)
         clauses += [condition(node, params) for node in select.conditions]
         order = ", ".join(self._sort(sort) for sort in select.all_sorts())
-        cypher = f"{_match(meta, clauses)} RETURN properties(n) AS props ORDER BY {order} LIMIT {params(most)}"
+        match = _match(meta, clauses)
+        if ranked := select.ranked():
+            # The score comes from the call, so it finds the rows of the first search.
+            where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+            match = f"CALL db.index.fulltext.queryNodes({_search_of(ranked[0], params)}) YIELD node AS n, score{where}"
+            order = f"score DESC, {order}"
+        cypher = f"{match} RETURN properties(n) AS props ORDER BY {order} LIMIT {params(most)}"
 
         async def work(run: _Run) -> list[dict[str, Any]]:
             return [row["props"] for row in await run(cypher, params.values)]
@@ -695,6 +727,42 @@ class Neo4jPort(Db):
 
     async def counts_of(self, ref: Column, key: object, *conditions: Condition | bool) -> list[int]:
         return await counts_apart(self, ref, key, conditions)
+
+    async def _grouped(self, select: Select[Any], grouping: Grouping) -> list[dict[str, Any]]:
+        select = _select(select)
+        meta = self._meta(select.model)
+        params = _Params()
+        clauses = self._where(meta, "n", tenant.scope(meta), params)
+        clauses += [condition(node, params) for node in select.conditions]
+        decimals = {name for name, column in meta.columns.items() if column.sql_type == "numeric"}
+        # A decimal is text here. Its sort key groups and orders it as the number.
+        key = lambda name: f"n.{q(sort_name(name) if name in decimals else name)}"  # noqa: E731
+        if any(function == "sum" and column in decimals for function, column in grouping.parts):
+            features.require(self.kind, "decimal_sum")
+        returned = []
+        for i, name in enumerate(grouping.by):
+            returned.append(f"{key(name)} AS k{i}")
+            returned.append(f"head(collect(n.{q(name)})) AS g{i}")
+        for i, (function, column) in enumerate(grouping.parts):
+            prop = "" if column is None else f"n.{q(column)}"
+            if column is None:
+                found = "count(*)"
+            elif column in decimals and function in ("min", "max"):
+                pair = f"CASE WHEN {prop} IS NULL THEN null ELSE [{key(column)}, {prop}] END"
+                found = f"{function}({pair})[1]"
+            else:
+                found = f"{function}({prop})"
+            returned.append(f"{found} AS a{i}")
+        cypher = f"{_match(meta, clauses)} RETURN {', '.join(returned)}"
+        if grouping.by:
+            order = (f"k{grouping.by.index(name)}{' DESC' if down else ''}" for name, down in order_of(select, grouping))
+            cypher += f" ORDER BY {', '.join(order)}"
+        cypher += f" LIMIT {params(grouping.rows)}"
+
+        async def work(run: _Run) -> list[dict[str, Any]]:
+            return await run(cypher, params.values)
+
+        return await self._exec(work, meta.cls.__name__, "read", read=True)
 
     async def _add_rows(self, rows: list[Any]) -> list[Any]:
         return [await self.add(row) for row in rows]
@@ -808,6 +876,13 @@ class Neo4jPort(Db):
                     raise
         raise AssertionError("unreachable")
 
+    def _in_transaction(self) -> bool:
+        return _OPEN.get() is not None
+
+    async def _save_by(self, meta: Meta, row: Any, fields: tuple[str, ...], changes: dict[str, Any]) -> Any:
+        # Read first: in Neo4j a refused add would end the transaction around it.
+        return await self._save_in_steps(meta, row, fields, changes, add_first=False)
+
     async def add[M: Model](self, row: M) -> M:
         meta = self._meta(type(row))
         scope = tenant.scope(meta)
@@ -839,7 +914,7 @@ class Neo4jPort(Db):
             for name, value in given.items()
             if meta.columns[name].ref and value is not None
         ]
-        props = self._props(meta, given)
+        props = self._props(meta, self._sealed(meta, given, tenant_value, given.get(meta.key.name)))
 
         async def work(run: _Run) -> list[dict[str, Any]]:
             # Checks first, so a refused add leaves nothing behind.
@@ -893,7 +968,7 @@ class Neo4jPort(Db):
             for name, value in changes.items()
             if meta.columns[name].ref
         ]
-        sets_values = _stored(meta, changes)
+        sets_values = _stored(meta, self._sealed(meta, changes, row_tenant, key))
         version = meta.version_name
 
         async def work(run: _Run) -> list[dict[str, Any]] | None:
@@ -1116,7 +1191,7 @@ class Neo4jPort(Db):
             ]
             if version:
                 clauses.append(f"n.{q(version)} = {params(getattr(row, version))}")
-            if meta.soft_name:
+            if marks_only(meta):
                 # A soft delete marks the row. It does not touch the rows that refer to it, as in PostgreSQL.
                 stamp = codec.to_sql("timestamptz", datetime.now(UTC), "neo4j")
                 sets = [f"n.{q(meta.soft_name)} = {params(stamp)}"]
@@ -1172,6 +1247,16 @@ class Neo4jPort(Db):
                 statements.append(
                     f"CREATE INDEX {q(name)} IF NOT EXISTS FOR (n:{q(meta.table)}) ON ({props})"
                 )
+        for model in models:
+            meta = self._meta(model)
+            for column in meta.columns.values():
+                if column.searchable:
+                    name = constraint(meta.table, (column.name,), "search")
+                    statements.append(
+                        f"CREATE FULLTEXT INDEX {q(name)} IF NOT EXISTS FOR (n:{q(meta.table)}) "
+                        f"ON EACH [n.{q(words_name(column.name))}]"
+                    )
+        statements.append("CALL db.awaitIndexes()")
         for statement in statements:
             async with self._driver.session(database=self._database) as session:
                 result = await session.run(statement)

@@ -91,6 +91,23 @@ def main(argv: list[str] | None = None) -> int:
                             ("reject", "Reject one pending proposal")):
         change = agent_commands.add_parser(name, allow_abbrev=False, help=help_text)
         change.add_argument("id", metavar="ID")
+    task = agent_commands.add_parser("task", allow_abbrev=False, help="Limit the files that the agent may change")
+    steps = task.add_subparsers(dest="step", required=True)
+    begin = steps.add_parser("start", allow_abbrev=False, help="Begin a task after you type APPROVE")
+    begin.add_argument("name")
+    begin.add_argument("--allow", action="append", required=True, metavar="PATH", help="A file or folder it may change")
+    steps.add_parser("show", allow_abbrev=False, help="The task, and files that were changed outside of it")
+    steps.add_parser("end", allow_abbrev=False, help="End the task after you type APPROVE")
+    decision = subparsers.add_parser("decision", help="Why the code is as it is, for people and coding agents")
+    steps = decision.add_subparsers(dest="step", required=True)
+    add = steps.add_parser("add", allow_abbrev=False, help="Write a decision or a lesson to docs/decisions")
+    add.add_argument("title")
+    add.add_argument("--why", required=True)
+    add.add_argument("--kind", choices=("decision", "lesson"), default="decision")
+    add.add_argument("--about", action="append", default=[], metavar="NAME", help="For example features.orders.unit.Orders")
+    add.add_argument("--replaces", default="", metavar="ID")
+    steps.add_parser("list", allow_abbrev=False, help="All decisions, and the code that changed since")
+    steps.add_parser("confirm", allow_abbrev=False, help="A stale decision is still right").add_argument("id", metavar="ID")
     mcp = subparsers.add_parser("mcp", allow_abbrev=False,
                                 help="Serve the current project to a local MCP client over stdio")
     guard = subparsers.add_parser("guard", help="Review agent permissions, project checks and activity")
@@ -289,6 +306,7 @@ def _generate(args: argparse.Namespace) -> int:
 
 def _check(args: argparse.Namespace) -> int:
     from vector2.cli.security import check_access, scan_project
+    from vector2.cli.structure import warnings_of
 
     found: list[Finding] = list(scan_project(args.target))
     if not found:
@@ -305,22 +323,24 @@ def _check(args: argparse.Namespace) -> int:
         path = docs_path(args.target)
         if is_outdated(app, path):
             found.append(Finding("", 0, f"{path} does not match the code. Run: vector docs {args.target}"))
+        found.extend(warnings_of(folder_of(args.target)))
+    problems = sum(finding.level == "error" for finding in found)
     if args.json:
         payload = {
             "version": 1,
-            "ok": not found,
+            "ok": not problems,
             "findings": [
                 {"file": finding.file or None, "line": finding.line or None,
-                 "message": finding.message, "level": "error"}
+                 "message": finding.message, "level": finding.level}
                 for finding in found
             ],
         }
         print(json.dumps(payload, indent=2, ensure_ascii=False))
-        return 1 if found else 0
+        return 1 if problems else 0
     for finding in found:
-        print(str(finding) if finding.file else finding.message)
-    print(f"{len(found)} problem{'s' if len(found) != 1 else ''}" if found else "ok")
-    return 1 if found else 0
+        print(finding)
+    print(f"{problems} problem{'s' if problems != 1 else ''}" if problems else "ok")
+    return 1 if problems else 0
 
 
 def _docs(args: argparse.Namespace) -> int:
@@ -594,7 +614,15 @@ def _agent(args: argparse.Namespace) -> int:
     if args.action in {"propose", "list", "apply", "reject"}:
         from vector2.cli.agent_change import command as change_command
         return change_command(Path.cwd(), args)
+    if args.action == "task":
+        from vector2.cli.context.scope import command as task_command
+        return task_command(Path.cwd(), args)
     from vector2.cli.agent_setup import command
+    return command(Path.cwd(), args)
+
+
+def _decision(args: argparse.Namespace) -> int:
+    from vector2.cli.context.decide import command
     return command(Path.cwd(), args)
 
 
@@ -665,6 +693,7 @@ _COMMANDS = {
     "profile": _profile,
     "pulse": _pulse,
     "agent": _agent,
+    "decision": _decision,
     "guard": _guard,
     "mcp": _mcp,
     "audit": _audit,

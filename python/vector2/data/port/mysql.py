@@ -98,7 +98,9 @@ def connect(settings: DatabaseSettings, folder: Path) -> Any:
             # Rows matched by an UPDATE count, even when nothing changed. Versions need it.
             client_flag=pymysql.constants.CLIENT.FOUND_ROWS,
             # Double quotes name tables and columns, as in PostgreSQL. No backslash escapes.
-            init_command="SET SESSION sql_mode = 'ANSI_QUOTES,STRICT_ALL_TABLES,NO_BACKSLASH_ESCAPES'",
+            init_command="SET SESSION sql_mode = 'ANSI_QUOTES,STRICT_ALL_TABLES,NO_BACKSLASH_ESCAPES', "
+            # A searched word such as "the" must be found, so no word is left out of the index.
+            "SESSION innodb_ft_enable_stopword = 0",
         )
     except Exception:
         # The reason may name the host or the user, so it stays out of the message.

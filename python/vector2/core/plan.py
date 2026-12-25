@@ -2,6 +2,7 @@
 reported here, with the place and the fix."""
 
 import dataclasses
+import functools
 import inspect
 import re
 import sys
@@ -16,15 +17,16 @@ from vector2.core.errors import StartupError
 from vector2.core.reply import Reply, Request, as_reply
 from vector2.core.route_limits import AdaptiveLimit, Rate
 from vector2.core.graph import CALLER, Graph, Node
-from vector2.data import batch
-from vector2.data.db import Db
-from vector2.data.model import Model, meta_of
-from vector2.data.page import PagePlan, filter_shape, pages_of, plan_page
-from vector2.data.row import WRITES, RowPlan, plan_row
-from vector2.data.select import Select
+from vector2.core.parts import is_class, loaded
+lazy from vector2.data import batch
+lazy from vector2.data.db import Db
+lazy from vector2.data.model import Model, meta_of
+lazy from vector2.data.page import filter_shape, pages_of, plan_page
+lazy from vector2.data.row import WRITES, plan_row
+lazy from vector2.data.select import Select
 from vector2.runtime.stream import streaming
 from vector2.core.idempotency import route
-from vector2.data.tx import transactional
+lazy from vector2.data.tx import transactional
 from vector2.core.types import Shape, accepts, hints, shape_of, type_name
 from vector2.core.unit import (
     COMMAND_METHODS,
@@ -33,10 +35,15 @@ from vector2.core.unit import (
     UNIT_LIMIT,
     UNIT_PATH,
     Caller,
+    ClientAddress,
     Inject,
     OperationMark,
     kebab,
 )
+
+if typing.TYPE_CHECKING:
+    from vector2.data.page import PagePlan
+    from vector2.data.row import RowPlan
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,9 +77,13 @@ class Operation:
     # Not read by Rust: what `Inject[...]` parameters get.
     needs: dict[str, Node]
     # A page that the engine serves without Python. Then `call` is None.
-    page: PagePlan | None = None
+    page: "PagePlan | None" = None
     # One row by its key, which the engine serves without Python. See `native`.
-    row: RowPlan | None = None
+    row: "RowPlan | None" = None
+    # A GET answer carries an ETag, and a request that has it gets 304.
+    etag: bool = False
+    # Set for a `client: ClientAddress` parameter. The engine calls it with the address.
+    client_type: object = None
     # `call` gets one `Again`, which makes the arguments, as often as needed.
     fresh: bool = False
     # Reads an `Idempotency-Key`.
@@ -133,8 +144,9 @@ def compile_units(graph: Graph) -> list[Operation]:
 
         policy = graph.policy = policy_of(graph)
     for cls in graph.units:
-        found = [(name, _raw_operation if mark.raw else _operation, mark) for name, mark in _marked(cls)]
-        found += [(name, _page if select.action is None else _row, select) for name, select in pages_of(cls)]
+        found = [(name, _maker(mark), mark) for name, mark in _marked(cls)]
+        if loaded("data.select"):
+            found += [(name, _page if select.action is None else _row, select) for name, select in pages_of(cls)]
         for name, make, mark in found:
             operation = make(graph, cls, name, mark)
             # `{id}` and `{name}` match the same requests.
@@ -162,6 +174,18 @@ def _default_rate(operation: Operation, rate: Rate | None) -> Operation:
     if rate is None or operation.rate is not None or operation.essential:
         return operation
     return dataclasses.replace(operation, rate=rate)
+
+
+def _maker(mark: OperationMark) -> Callable:
+    if mark.webhook is not None:
+        return _webhook_operation
+    return _raw_operation if mark.raw else _operation
+
+
+def _webhook_operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Operation:
+    from vector2.webhooks.route import operation
+
+    return operation(graph, cls, name, mark, _join(getattr(cls, UNIT_PATH), mark.path, f"{cls.__name__}.{name}"))
 
 
 def _marked(cls: type) -> list[tuple[str, OperationMark]]:
@@ -273,6 +297,12 @@ def _clearing(graph: Graph, table: str) -> Callable[[], None]:
 # Handlers
 
 
+def _etag(mark: OperationMark, method: str, where: str) -> bool:
+    if mark.etag and method != "GET":
+        raise StartupError(f"{where}: etag=True needs a GET route, and this one is {method}")
+    return mark.etag
+
+
 def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Operation:
     function = inspect.getattr_static(cls, name)
     where = f"{cls.__name__}.{name}"
@@ -290,9 +320,11 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
     query_params: list[Parameter] = []
     body: Shape | None = None
     sources: list[tuple[str, int]] = []
+    client_type = None
     needs: dict[str, Node] = {}
     # What the handler gets, in its own order: a source, or an injected node.
     slots: list[int | Node] = []
+    takes_request = False
     # Rows to load before the handler, and the class of the body. See `vector2.authz.guard`.
     rows: list[tuple[int, type[Model]]] = []
     body_class: tuple[int, type] | None = None
@@ -303,6 +335,13 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
         if param.name not in found:
             raise StartupError(f"{here} needs a type, such as {param.name}: int")
         hint = found[param.name]
+        if hint is Request:
+            if slots or mark.streams:
+                raise StartupError(f"{here}: request: Request is the first parameter, and not of a stream")
+            takes_request = True
+            slots.append(len(sources))
+            sources.append(("request", 0))
+            continue
         if typing.get_origin(hint) is Inject:
             (wanted,) = typing.get_args(hint)
             needs[param.name] = graph.ask(wanted, here, cls.__module__)
@@ -319,6 +358,10 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
             if mark.public:
                 raise StartupError(f"{here}: a public handler has no caller")
             sources.append(("caller", 0))
+            continue
+        if hint is ClientAddress:
+            client_type = ClientAddress
+            sources.append(("client", 0))
             continue
         if place := _row_place(param, hint, placeholders):
             about = meta_of(hint)
@@ -349,6 +392,8 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
         if placeholder not in path_params:
             raise StartupError(f"{where}: {path} has {{{placeholder}}}, but no such parameter")
     call, is_async = getattr(graph.values[graph.units[cls]], name), inspect.iscoroutinefunction(function)
+    if takes_request:
+        call = _with_request(call, is_async)
     if mark.streams:
         call, is_async = streaming(call, where), True
     if needs:
@@ -423,6 +468,7 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
         body=body,
         sources=sources,
         needs=needs,
+        request=takes_request,
         fresh=fresh,
         keyed=mark.idempotent or (fresh and not mark.transactional),
         isolation=mark.isolation,
@@ -432,9 +478,22 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
         mcp=mark.mcp,
         rate=mark.rate,
         adaptive=mark.adaptive,
+        etag=_etag(mark, method, where),
+        client_type=client_type,
         # A handler that returns a Reply sets its own status and headers.
         reply_type=Reply if found.get("return") is Reply else None,
     )
+
+
+def _with_request(call: Callable, is_async: bool) -> Callable:
+    """Makes the `Request` of a handler from the parts that the engine passes first."""
+    if is_async:
+        async def run(parts: tuple, *args):
+            return await call(Request.from_parts(parts), *args)
+    else:
+        def run(parts: tuple, *args):
+            return call(Request.from_parts(parts), *args)
+    return functools.wraps(call)(run)
 
 
 def _raw_operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Operation:
@@ -449,9 +508,6 @@ def _raw_operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> O
     if len(params) != 1 or params[0].kind is not params[0].POSITIONAL_OR_KEYWORD:
         raise StartupError(f"{where} takes one parameter, request: Request, and nothing else")
     path = _join(getattr(cls, UNIT_PATH), mark.path, where)
-    if _uses_db([graph.units[cls]]):
-        # A raw route runs outside the database's tenant and transaction wrappers.
-        raise StartupError(f"{where}: a raw route cannot use the database yet. Use @query or @command")
     bound = getattr(graph.values[graph.units[cls]], name)
     is_async = inspect.iscoroutinefunction(function)
     sources = [("request", 0)] if mark.public else [("request", 0), ("caller", 0)]
@@ -467,6 +523,11 @@ def _raw_operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> O
         def call(parts, *args):
             return as_reply(bound(build(parts, args)))
 
+    if is_async and _uses_db([graph.units[cls]]):
+        # The caller's tenant, as in other routes. No transaction: open one for several writes.
+        call = batch.handler(call, where, None if mark.public else 1, mark.public, False)
+    elif _uses_db([graph.units[cls]]):
+        raise StartupError(f"{where}: a raw route that uses the database is an async def")
     limit = vars(cls).get(UNIT_LIMIT)
     return Operation(
         name=where,
@@ -493,7 +554,7 @@ def _raw_operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> O
 
 
 def _uses_db(nodes):
-    return any(node.provides is Db or getattr(node.source, "_stored", None) is not None
+    return any(is_class(node.provides, "vector2.data.db", "Db") or getattr(node.source, "_stored", None) is not None
                or _uses_db(node.needs.values()) for node in nodes)
 
 
@@ -527,7 +588,7 @@ def _check_body(
 
 def _row_place(param: inspect.Parameter, hint: object, placeholders: list[str]) -> str | None:
     """The part of the path with the key of a row: for `order: Order` it is `{id}`, `{order_id}` or `{order}`."""
-    if not isinstance(hint, type) or not issubclass(hint, Model) or hint is Model:
+    if not loaded("data.model") or not isinstance(hint, type) or not issubclass(hint, Model) or hint is Model:
         return None
     key = meta_of(hint).key.name
     names = (f"{param.name}_{key}", param.name, key)
@@ -535,6 +596,8 @@ def _row_place(param: inspect.Parameter, hint: object, placeholders: list[str]) 
 
 
 def _model_in(shape: Shape) -> type[Model] | None:
+    if not loaded("data.model"):
+        return None
     if isinstance(shape.build, type) and issubclass(shape.build, Model):
         return shape.build
     inner = [shape.item] if shape.item else [field.shape for field in shape.fields]

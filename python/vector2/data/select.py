@@ -11,10 +11,13 @@ row by its key (see `vector2.data.row`).
 """
 
 import dataclasses
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
+
+from vector2.core.errors import Invalid
 
 if TYPE_CHECKING:
     from vector2.core.route_limits import AdaptiveLimit, Rate
@@ -23,6 +26,10 @@ if TYPE_CHECKING:
 
 # The highest limit of one query.
 MAX_ROWS = 10_000
+# What a client may search for.
+MOST_SEARCH_TEXT = 200
+MOST_WORDS = 16
+_WORD = re.compile(r"[^\W_]+")
 
 # Adds a value to the statement and returns its place, such as `$1`.
 type Place = Callable[[Any], str]
@@ -120,6 +127,23 @@ class Column:
         """As `starts_with`, ignoring the case of letters, as `icontains` does."""
         return Like(self, text, "", "%", fold=True)
 
+    def search(self, text: str, *, ranked: bool = False) -> "Condition":
+        """Every word of the text is in this `Searchable()` field. Signs are not
+        syntax. With `ranked=True` the best matches come first."""
+        if not self.model.__vector_model__.columns[self.name].searchable:
+            raise TypeError(f"{self!r} is not Searchable(). Declare it: Annotated[str, Searchable()]")
+        if not isinstance(text, str):
+            raise TypeError(f"{self!r}.search takes a text")
+        if len(text) > MOST_SEARCH_TEXT or len(found := words_of(text)) > MOST_WORDS:
+            raise Invalid(f"search for up to {MOST_WORDS} words and {MOST_SEARCH_TEXT} characters")
+        return Search(self, tuple(found), ranked)
+
+    def _plain(self) -> "Column":
+        """Arithmetic on a sealed text would destroy it."""
+        if self.model.__vector_model__.columns[self.name].encrypted:
+            raise TypeError(f"{self!r} is Encrypted(), so it cannot be counted up or down")
+        return self
+
     def asc(self) -> "Sort":
         """Smallest first."""
         return Sort(self, False)
@@ -130,11 +154,11 @@ class Column:
 
     def increment(self, by: int | float = 1, *, most: int | float | None = None) -> "Change":
         """For `db.change`: adds `by` in the database. With `most`, never above it."""
-        return Change(self, _amount(by), True, most)
+        return Change(self._plain(), _amount(by), True, most)
 
     def decrement(self, by: int | float = 1, *, least: int | float | None = 0) -> "Change":
         """For `db.change`: takes `by` away in the database, never below `least`."""
-        return Change(self, _amount(by), False, least)
+        return Change(self._plain(), _amount(by), False, least)
 
 
 @dataclass(frozen=True, slots=True)
@@ -285,6 +309,63 @@ class Like(Condition):
         return (self.column,)
 
 
+def words_of(text: str) -> list[str]:
+    """The words that a search compares: letters and digits, without case."""
+    return _WORD.findall(text.lower())
+
+
+def search_vector(column: str) -> str:
+    """PostgreSQL's words of a column, for the query and its index alike. Without the
+    signs first, or it keeps addresses, numbers and dates as one word."""
+    return f"to_tsvector('simple', regexp_replace({column}, '[[:punct:]]+', ' ', 'g'))"
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Search(Condition):
+    column: Column
+    words: tuple[str, ...]
+    ranked: bool = False
+
+    def render(self, place: Place) -> str:
+        if not self.words:
+            return "FALSE"
+        return f"{self._vector()} @@ {self._query(place)}"
+
+    def rank(self, place: Place) -> str:
+        return f"ts_rank({self._vector()}, {self._query(place)}) DESC"
+
+    def _vector(self) -> str:
+        return search_vector(f'"{self.column.name}"')
+
+    def _query(self, place: Place) -> str:
+        return f"plainto_tsquery('simple', {place(' '.join(self.words))})"
+
+    def columns(self) -> Iterable[Column]:
+        return (self.column,)
+
+
+def searches(condition: Condition) -> Iterable[Search]:
+    """Every search inside a condition."""
+    match condition:
+        case Search():
+            yield condition
+        case Both(left=left, right=right):
+            yield from searches(left)
+            yield from searches(right)
+        case Not(inner=inner):
+            yield from searches(inner)
+
+
+def _ranked(conditions: Iterable[Condition]) -> Iterable[Search]:
+    """The ranked searches that every row must fit."""
+    for condition in conditions:
+        match condition:
+            case Search(ranked=True, words=words) if words:
+                yield condition
+            case Both(left=left, word="AND", right=right):
+                yield from _ranked((left, right))
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class Both(Condition):
     left: Condition
@@ -364,6 +445,8 @@ class Select[M: "Model"]:
         found = tuple(map(_condition, conditions))
         for condition in found:
             self._own(condition.columns())
+            if sum(search.ranked and bool(search.words) for search in searches(condition)) > len([*_ranked((condition,))]):
+                raise TypeError("a ranked search cannot stand inside | or ~, only next to other conditions")
         return self._changed(conditions=self.conditions + found)
 
     def order(self, *columns: "Sort | Column") -> "Select[M]":
@@ -488,15 +571,23 @@ class Select[M: "Model"]:
         for column in columns:
             if column.model is not self.model:
                 raise TypeError(f"{column!r} does not belong to {self.model.__name__}. Use db.sql")
+            if self.model.__vector_model__.columns[column.name].encrypted:
+                raise TypeError(f"{column!r} is Encrypted(), so no query can compare, sort, filter or pick it")
 
     def rows_sql(self, place: Place, most: int) -> str:
         meta = self.model.__vector_model__
         names = [f'"{sort.column.name}"{" DESC" if sort.down else ""}' for sort in self.all_sorts()]
         lock = f" {self.locking}" if self.locking else ""
+        where = self._where(place)
+        names = [search.rank(place) for search in self.ranked()] + names
         return (
-            f'SELECT {meta.names} FROM "{meta.table}"{self._where(place)} '
+            f'SELECT {meta.names} FROM "{meta.table}"{where} '
             f"ORDER BY {', '.join(names)} LIMIT {place(most)}{lock}"
         )
+
+    def ranked(self) -> "list[Search]":
+        """The searches that sort the rows by how well they fit."""
+        return list(_ranked(self.conditions))
 
     def all_sorts(self) -> list[Sort]:
         """The sorts, and the key at the end, so that rows that are equal

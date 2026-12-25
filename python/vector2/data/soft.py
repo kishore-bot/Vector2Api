@@ -25,6 +25,7 @@ from vector2.data import batch
 from vector2.data.model import Model, meta_of
 
 _include = contextvars.ContextVar("vector2_with_deleted", default=False)
+_purging = contextvars.ContextVar("vector2_purging", default=False)
 M = TypeVar("M", bound=Model)
 
 
@@ -44,6 +45,22 @@ def with_deleted():
     finally:
         _include.reset(token)
         batch.clear()
+
+
+def marks_only(meta: Any) -> bool:
+    """Whether a delete of this model keeps the row."""
+    return meta.soft_name is not None and not _purging.get()
+
+
+async def purge(db: Any, row: Model) -> None:
+    """Removes the row for good, also one with a `Deleted` field. For a person's
+    data that must be erased."""
+    with with_deleted():
+        token = _purging.set(True)
+        try:
+            await db.delete(row)
+        finally:
+            _purging.reset(token)
 
 
 async def restore(db: Any, row: M) -> M:

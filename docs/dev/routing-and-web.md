@@ -288,7 +288,110 @@ allow = ["127.0.0.1/32", "::1/128"]
 public = false                 # refused in release
 ```
 
-`/metrics` is off by default. It is served only to the networks in `allow`. The text is Prometheus format (`vector2.web.metrics.render`).
+`/metrics` is off by default. It is served only to the networks in `allow`, with the token of `[metrics]`. Behind a proxy, name the proxy in `[proxy]`. The text is Prometheus format (`vector2.web.metrics.render`).
+
+## 🛡️ Security headers
+
+Every answer has `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`, over HTTP/1.1, HTTP/2 and HTTP/3, errors too. Outside dev it also has `Strict-Transport-Security` for one year. A header that a handler sets is left as it is.
+
+```toml
+[security]
+hsts_seconds = 31536000
+hsts_subdomains = true
+content_security_policy = "default-src 'none'"
+# frame_options = "SAMEORIGIN"
+# headers = false            # send none of them
+```
+
+## 🧭 The client's address
+
+```python
+from vector2 import query, unit
+from vector2.core.unit import ClientAddress
+
+
+@unit
+class Visits:
+    @query(public=True)
+    def where(self, client: ClientAddress) -> str:
+        return client.ip
+```
+
+Behind a proxy, name its networks. Only then is its header read, from the right, up to the first address that is not a trusted proxy. The rate of public routes and `[metrics].allow` use the same address.
+
+```toml
+[proxy]
+trusted = ["10.0.0.0/8"]
+header = "x-forwarded-for"   # or "forwarded": the one that your proxy writes
+```
+
+## ✅ Field rules
+
+`Email`, `Url` and `Pattern` are checked by the engine for bodies, path and query values, and models, before any Python runs. The OpenAPI document shows them.
+
+```python
+from dataclasses import dataclass
+from typing import Annotated
+
+from vector2.core.unit import Email, Pattern, Schemes, Url
+
+
+@dataclass
+class Signup:
+    email: Email                                    # at most 254 characters
+    site: Url | None = None                         # http or https
+    hook: Annotated[str, Schemes("https")] = "https://example.com/in"
+    code: Annotated[str, Pattern(r"[A-Z]{3}-[0-9]+")] = "ABC-1"
+```
+
+A pattern must match the whole text. It is Rust's `regex`: no look-around, no back-references, and its time grows only with the length of the text. `\d` also matches digits of other scripts, so write `[0-9]` for ASCII. A URL does not protect from calls to private addresses; the outgoing HTTP client does that.
+
+## 🏷️ ETag
+
+`@query(path="/mine", allow="notes:read", etag=True)` tags the answer with a hash of its bytes. A request with that tag in `If-None-Match` gets 304, after sign-in and permissions were checked. The answer says `Cache-Control: private, no-cache` and `Vary: authorization, cookie`, so no shared cache gives it to another user. The handler still runs: this saves traffic, not work. `[etag] enabled = true` does it for every GET query, also those without Python.
+
+## ❤️ Health
+
+```python
+from vector2 import App, Db, provider
+from vector2.web.health import HealthCheck, HealthRoutes
+
+
+@provider
+class Database(HealthCheck):
+    name = "database"
+    db: Db
+
+    async def check(self) -> bool:
+        await self.db.count(Setting)      # a Model without tenant=True
+        return True
+
+
+app = App(HealthRoutes, Orders)
+```
+
+A check has no caller, so it cannot read a table with `tenant=True`: count a table without tenants. `/ready` has the rate of `Access(rate=...)`, if there is one.
+
+`/live` asks nothing. `/ready` asks every check at once, each for at most `[health] timeout` seconds (2), and answers 503 when one fails. Both answer only `{"ok": true}` or `{"ok": false}`. The log names the check.
+
+## 📁 Static files
+
+```python
+from vector2 import App
+from vector2.web.static import Static
+
+app = App(Static("public", path="/assets"), Orders)
+```
+
+Files of `public/`, next to this file, without a token. No `..`, no names that start with a dot, no links that lead out of the folder, no folder listing. Ranges and ETag work. A name with a hash, such as `app.3f9a2b1c.js`, is cached for a year; others are checked each time.
+
+## Not built
+
+- `If-Match` with 412. A `version()` field already answers 409 to an old version.
+- `ETag` for `QUERY`, streams and raw routes.
+- `Deprecation` and `Sunset` on streams, on routes without Python and on answers the engine makes itself, such as 401.
+- Limits of `Email`, `Url` and `Pattern` for values that your own code writes to the database.
+- The headers on the answer to a request whose head cannot be read.
 
 ## Error responses
 

@@ -24,6 +24,26 @@ _BLOCK = "\n".join((
     "Run `vector guard live` after edits and `vector guard task` before completing changes in a trusted project.",
     _END,
 ))
+# The text of releases up to 0.3. Setup replaces it, as nobody changed it by hand.
+_OLD_BLOCKS = (_BLOCK,)
+_BLOCK = "\n".join((
+    _BEGIN,
+    "## Vector2API",
+    "",
+    "Use the Vector MCP server to learn about this project. Do not guess what exists.",
+    "",
+    "1. Before you write code, call `find_code` with the task. Reuse what it finds, and put new code where it says.",
+    "2. Before you change or remove something, call `who_uses`. Change every caller, and run the tests it lists.",
+    "3. Follow `decisions`. When one is stale or in your way, ask the operator.",
+    "4. Change only what the task needs. The operator may limit the files with `vector agent task`.",
+    "5. After your change, call `check_code` until the answer is `accepted`.",
+    "6. When you learn why something is so, or make a mistake that must not come back, send it as a `decision` with",
+    "   `propose_change`. The operator applies it.",
+    "",
+    "Follow the configured MCP permissions and Guard decisions. Ask the operator when an operation requires approval.",
+    "Run `vector guard live` after edits and `vector guard task` before completing changes in a trusted project.",
+    _END,
+))
 _HOOK_COMMAND = re.compile(r"\bvector\s+agent\s+hook\b")
 
 
@@ -239,4 +259,8 @@ def _instructions(source: str | None) -> str:
         and "\n" + _BLOCK + "\n" in "\n" + normalized + "\n"
     ):
         return source
+    for old in _OLD_BLOCKS:
+        if normalized.count(_BEGIN) == normalized.count(_END) == 1 and old in normalized:
+            changed = normalized.replace(old, _BLOCK)
+            return changed.replace("\n", "\r\n") if "\r\n" in source else changed
     raise ValueError("Resolve the existing Vector instruction block before agent setup.")

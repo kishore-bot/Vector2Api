@@ -17,11 +17,11 @@ from vector2 import _native
 from vector2.config.flags import Flags
 from vector2.config.flags import use as flags_use
 from vector2.config.settings import FILE, Config, Source, openapi_on
-from vector2.mail.settings import read_mail
-from vector2.files.routes import file_units
-from vector2.events.mail import InboundMail
+lazy from vector2.mail.settings import read_mail
+lazy from vector2.files.routes import file_units
+lazy from vector2.events.mail import InboundMail
 from vector2.web.routes import extra_routes, openapi_clash, openapi_route
-from vector2.web.settings import read_web, with_cors
+from vector2.web.settings import read_web, security_headers, with_cors
 from vector2.web.wiring import wire
 from vector2.core.errors import StartupError, VectorError
 from vector2.core.graph import Graph
@@ -211,9 +211,17 @@ class App:
         if tokens and (self._config.flavor != "dev" or self._config.auth is not None):
             raise StartupError("Remove fixed tokens. They require dev without [auth].")
         # File routes (WebDAV, uploads, links) come from [files]. None is added unless it is on.
-        units = (*units, *file_units(self._config))
+        units = (*units, *(file_units(self._config) if "files" in self._config.sections else ()))
         self._graph = Graph(units, provide, boundaries, self._config, relay=relay, replace=replace)
         self._compiled = apply_middleware(compile_units(self._graph), self._graph, middleware)
+        # The ready login, when something asks for `Accounts`. It signs its own tokens.
+        self._login = None
+        if "vector2.login.accounts" in sys.modules:
+            from vector2.login.accounts import Accounts
+
+            self._login = next((node for node in self._graph.providers if node.provides is Accounts), None)
+        if self._login is not None and (tokens or self._config.auth is not None):
+            raise StartupError("The app has its own login. Remove [auth] and the fixed tokens")
         # `@agent_route` methods: their tools are checked against these operations now, so a wrong name fails here.
         if any(hasattr(value, AGENT_ROUTE_MARK) for cls in self._graph.units for value in vars(cls).values()):
             from vector2.ai.agent_route import bind_agent_routes
@@ -246,12 +254,12 @@ class App:
         classes = {cls.__name__: cls for cls in self._graph.units}
         self._served = wire(self._compiled, self.web, classes=classes, sections=self._config.sections)
         # [mail]: checked at startup, so release refuses an unsafe relay before serving. See vector2.mail.
-        mail = read_mail(self._config)
+        mail = read_mail(self._config) if "mail" in self._config.sections else None
         # `/metrics` and the inbound mail route, when their sections are on. See vector2.web.routes.
         # A method named `publishes` is not a declaration, as in vector2.events.bus.
-        publisher = next((cls for cls in self._graph.units
-                          if isinstance(published := getattr(cls, "publishes", ()), tuple) and InboundMail in published),
-                         None)
+        publisher = None if mail is None else next(
+            (cls for cls in self._graph.units
+             if isinstance(published := getattr(cls, "publishes", ()), tuple) and InboundMail in published), None)
         self._served = [*self._served, *extra_routes(
             self.web, mail, stats=self._runtime_stats, events=self._graph.events,
             publisher=publisher, served=self._served)]
@@ -261,7 +269,7 @@ class App:
             openapi_clash(self._served)
         self._config.refuse_unused()
         closed = next((o for o in self._compiled if not o.public), None)
-        if closed and not self._tokens and self._config.auth is None:
+        if closed and not self._tokens and self._config.auth is None and self._login is None:
             raise StartupError(
                 f"{closed.name} needs a known caller, but the app has no tokens. "
                 "Configure [auth], pass tokens in dev or set public=True on it."
@@ -269,8 +277,11 @@ class App:
 
     def _routes(self) -> list[Operation]:
         """What the engine serves: `_served`, and `/openapi.json` when it is on."""
+        served = list(self._served)
+        if self.web.etag.enabled:
+            served = [_tagged(operation) for operation in served]
         if not self._openapi:
-            return list(self._served)
+            return served
         from vector2.api.openapi import openapi
         from vector2.cli.export import json_bytes
 
@@ -282,8 +293,8 @@ class App:
                 raise
             log.warning("GET /openapi.json is off: the document cannot be made (%s: %s). "
                         "`vector export openapi` shows the same error", type(error).__name__, error)
-            return list(self._served)
-        return [*self._served, openapi_route(document)]
+            return served
+        return [*served, openapi_route(document)]
 
     def _runtime_stats(self) -> dict[str, int]:
         """The runtime counters of the last server, for `/metrics`. Empty before the first `serve`."""
@@ -332,6 +343,9 @@ class App:
             if policy is not None and policy.strict:
                 roles = await runtime.enter_async_context(
                     policy.access._running(None if policy.db is None else self._graph.values[policy.db]))
+            login = None
+            if self._login is not None:
+                login = await runtime.enter_async_context(self._graph.values[self._login]._running(self._config))
             await runtime.enter_async_context(running_hooks(self._graph))
             loop = asyncio.get_running_loop()
             osfs.check_selector_loop(loop)
@@ -354,7 +368,9 @@ class App:
                 on_error=_log_failure,
                 on_stopped=stopped.set_result,
                 database=database,
-                oidc=oidc,
+                oidc=oidc if login is None else login.verifier,
+                api_keys=None if login is None else login.api_keys,
+                cookie=None if login is None else login.cookie,
                 caller_type=Caller,
                 pulse=pulse,
                 trace_context=_trace if pulse is not None else None,
@@ -362,6 +378,8 @@ class App:
                 query_observer=query_observer.native_postgres if query_observer else None,
                 rate_fds=seat.rate_fds if seat and seat.rate_fds else None,
                 roles=roles,
+                headers=security_headers(self.web.security, self._config.flavor),
+                proxies=(self.web.proxy.trusted, self.web.proxy.header) if self.web.proxy.trusted else None,
             )
             place = (seat.fd, seat.index, seat.count) if seat else None
             network = self._config.server
@@ -572,6 +590,13 @@ class App:
         print(f"{name}stopped, {cut_off} requests cut off", flush=True)
         if cut_off:
             sys.exit(1)
+
+
+def _tagged(operation: Operation) -> Operation:
+    """`[etag] enabled`: an ETag for each GET query. A stream and a raw route set their own."""
+    if operation.method != "GET" or operation.streams or operation.raw:
+        return operation
+    return dataclasses.replace(operation, etag=True)
 
 
 def _address(host: str, port: int) -> str:

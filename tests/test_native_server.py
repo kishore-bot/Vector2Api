@@ -171,11 +171,11 @@ async def answer(tls, port, path, token=None, version="--http3-only"):
 
 
 async def ask(tls, port, method, path, body=None, token=None, version="--http3-only",
-              content_type="application/json"):
+              content_type="application/json", extra=()):
     """The protocol, such as HTTP/2, the status, every header but the date, and the body.
     A body that is a str is sent as it is."""
     # Without `Expect: 100-continue`, which HTTP/1.1 would answer with a head of its own.
-    options = ["-i", "-H", "Expect:"] + ([] if method == "GET" else ["-X", method])
+    options = ["-i", "-H", "Expect:", *(part for line in extra for part in ("-H", line))] + ([] if method == "GET" else ["-X", method])
     if body is not None:
         text = body if isinstance(body, str) else json.dumps(body)
         options += ["-H", f"content-type: {content_type}", "--data-binary", text]
@@ -833,6 +833,126 @@ async def test_the_same_answers_in_both_hosts_and_every_protocol(
     assert len(shown) == 3 and 3 not in shown
     done = len(SCRIPT) - 1 - SCRIPT[::-1].index(("GET", "/notes?state=done", None, "blue"))
     assert [row["id"] for row in json.loads(answers[done][2])["rows"]] == [5]
+
+
+WEB_APP = """
+from typing import Annotated
+
+from vector2 import App, Caller, Model, Rate, key, query, unit
+from vector2.core.unit import Email, Pattern, Schemes, Url
+
+
+class WebContact(Model):
+    id: int = key()
+    email: Email
+    site: Url | None = None
+    hook: Annotated[str, Schemes("https")] = "https://example.com/in"
+    code: Annotated[str, Pattern("[A-Z]{3}-[0-9]+")] = "ABC-1"
+
+
+class WebNote(Model, tenant=True):
+    id: int = key()
+    tenant_id: str
+    title: str
+
+
+class WebNews(Model):
+    id: int = key()
+    title: str
+
+
+@unit
+class Web:
+    one = query(WebNote, path="/notes/{id}").get()
+    contact = query(WebContact, path="/contacts", allow="web.write").create(
+        WebContact.email, WebContact.site, WebContact.hook, WebContact.code)
+    news = query(WebNews, path="/news", public=True, rate=Rate(2, per="minute")).newest().page(5)
+
+
+app = App(Web, tokens={"blue": Caller("blue", permissions=("web.write",)), "green": Caller("green")})
+"""
+
+
+async def test_headers_etag_and_proxy_are_the_same_in_both_hosts(
+    server_binary, database, tls, monkeypatch, tmp_path,
+) -> None:
+    """`[security]`, `[etag]` and `[proxy]` without Python: the same answers as with it."""
+    app_py = project(tmp_path, database, settings=(
+        "[server]\nhttp_tcp = true\n[etag]\nenabled = true\n[proxy]\ntrusted = [\"127.0.0.0/8\", \"::1/128\"]\n"
+        "[security]\nhsts_seconds = 60\ncontent_security_policy = \"default-src 'none'\"\n"))
+    app_py.write_text(WEB_APP, encoding="utf-8")
+    hosted_app = load_app(str(app_py))
+    module = sys.modules["app"]
+    manifest = build(app_py, monkeypatch)
+    async with (open_db(Config({"database": database}).database) as db,
+                native(server_binary, manifest, tls) as (_, port), hosted_app.serve(**tls.files) as hosted):
+        await db.create_tables(module.WebNote, module.WebNews, module.WebContact)
+        await db._run("INSERT INTO web_notes (tenant_id, title) VALUES ('blue', 'a')", [])
+        for n, version in enumerate(PROTOCOLS):
+            runs = []
+            for at in (port, hosted.port):
+                async def get(path, token=None, *extra, at=at, version=version):
+                    _, status, headers, text = await ask(tls, at, "GET", path, token=token, version=version, extra=extra)
+                    # The seconds until the next try may differ by one.
+                    headers.pop("retry-after", None)
+                    return status, {name: value.replace(str(at), "PORT") for name, value in headers.items()}, text
+
+                first = await get("/web/notes/1", "blue")
+                tag = f"If-None-Match: {first[1]['etag']}"
+                me, you = f"X-Forwarded-For: 203.0.113.{n}", f"X-Forwarded-For: 198.51.100.{n}"
+                runs.append([
+                    first, await get("/web/notes/1", "blue", tag),
+                    # A tag never answers before the sign-in and the tenant were checked.
+                    await get("/web/notes/1", None, tag), await get("/web/notes/1", "green", tag),
+                    await get("/web/news", None, me), await get("/web/news", None, me), await get("/web/news", None, me),
+                    await get("/web/news", None, you),
+                    # What the client itself wrote in front does not count.
+                    await get("/web/news", None, me.replace(": ", ": 192.0.2.7, ")),
+                ])
+            assert runs[0] == runs[1], version
+            assert [status for status, _, _ in runs[0]] == [200, 304, 401, 404, 200, 200, 429, 200, 429], version
+            assert runs[0][1][2] == ""
+            for status, headers, _ in runs[0]:
+                assert headers["content-security-policy"] == "default-src 'none'", (version, status)
+                assert headers["strict-transport-security"] == "max-age=60", (version, status)
+
+
+# Each body and whether it is good. The checks of a field are the same without Python.
+CONTACTS = [
+    ({"email": "ann@example.com"}, True),
+    ({"email": "ann@example.com", "site": "http://example.com/a?b=c", "code": "XYZ-42"}, True),
+    ({"email": "ann@example.com", "site": None}, True),
+    ({"email": "ann"}, False),
+    ({"email": "a@b@example.com"}, False),
+    ({"email": "ann@example.com\nbcc: eve@example.com"}, False),
+    ({"email": "a" * 250 + "@example.com"}, False),
+    ({"email": "ann@example.com", "site": "javascript:alert(1)"}, False),
+    ({"email": "ann@example.com", "site": "https://"}, False),
+    ({"email": "ann@example.com", "hook": "http://example.com"}, False),
+    ({"email": "ann@example.com", "code": "xABC-1"}, False),
+    ({"email": "ann@example.com", "code": "ABC-1\n"}, False),
+    ({"email": "ann@example.com", "code": "ABC-\u0661"}, False),
+]
+
+
+async def test_field_rules_are_the_same_in_both_hosts(server_binary, database, tls, monkeypatch, tmp_path) -> None:
+    app_py = project(tmp_path, database)
+    app_py.write_text(WEB_APP, encoding="utf-8")
+    hosted_app = load_app(str(app_py))
+    module = sys.modules["app"]
+    manifest = build(app_py, monkeypatch)
+    async with (open_db(Config({"database": database}).database) as db,
+                native(server_binary, manifest, tls) as (_, port), hosted_app.serve(**tls.files) as hosted):
+        await db.create_tables(module.WebContact)
+        for body, good in CONTACTS:
+            answers = []
+            for at in (port, hosted.port):
+                _, status, _, text = await ask(tls, at, "POST", "/web/contacts", body, "blue")
+                found = json.loads(text)
+                found.pop("id", None)
+                answers.append((status, found))
+            assert answers[0] == answers[1], body
+            assert answers[0][0] == (200 if good else 400), (body, answers[0])
 
 
 async def test_a_stop_lets_a_waiting_write_finish(server_binary, database, tls, monkeypatch, tmp_path) -> None:

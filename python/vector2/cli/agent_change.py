@@ -1,6 +1,6 @@
 """Reviewed changes from an external coding agent: propose through MCP, apply after operator approval.
 
-A proposal is full file contents plus an optional unit to generate. It is staged in a
+A proposal is full file contents, plus an optional unit to generate and an optional decision to remember. It is staged in a
 private copy of the project, checked by Guard, and stored with a digest and a history.
 Only the local operator can apply it, from an interactive terminal, after the project
 snapshot still matches the one the proposal was made against.
@@ -14,12 +14,16 @@ import re
 import shutil
 import sys
 import tempfile
+from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
 from vector2.cli import guard_live, guard_store, guard_task, mcp_project, mcp_runner, mcp_write
 from vector2.cli.agent_perm import Policy
+from vector2.cli.context import decisions, scope
+from vector2.cli.context.index import Reader
+from vector2.cli.context.review import outside_task
 
 _ROOTS = ("features", "tests")
 _FILE_LIMIT = 64 * 1024
@@ -34,6 +38,10 @@ _MODULE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}\.py")
 _UNSAFE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
 _ID = re.compile(r"[0-9a-f]{16}")
 _OPEN_STATUSES = {"pending", "failed_checks"}
+
+
+class Refused(ValueError):
+    """A reason that the agent may read. It holds only names that the agent sent."""
 
 
 def _safe(text: str) -> str:
@@ -76,9 +84,9 @@ def _text(value, limit: int) -> str:
 
 def normalize(arguments) -> dict:
     """Validate one proposal and return its canonical form. Raise ValueError with no client text."""
-    allowed = {"reason", "files", "generate"}
+    allowed = {"reason", "files", "generate", "decision"}
     if not isinstance(arguments, dict) or not set(arguments) <= allowed:
-        raise ValueError("Use the fields reason, files and generate.")
+        raise ValueError("Use the fields reason, files, generate and decision.")
     reason = _text(arguments.get("reason"), _MAX_REASON)
     if not reason.strip():
         raise ValueError("Give a reason for the change.")
@@ -104,9 +112,32 @@ def normalize(arguments) -> dict:
         prefix = f"features/{generate['name']}/"
         if any(change["path"].startswith(prefix) for change in changes):
             raise ValueError("Do not write files in a unit that the proposal generates.")
-    if not changes and generate is None:
-        raise ValueError("Send at least one file or one unit to generate.")
-    return {"reason": reason, "changes": sorted(changes, key=lambda c: c["path"]), "generate": generate}
+    decision = arguments.get("decision")
+    if decision is not None:
+        decision = _decision(decision)
+    if not changes and generate is None and decision is None:
+        raise ValueError("Send at least one file, one unit to generate or one decision.")
+    return {"reason": reason, "changes": sorted(changes, key=lambda c: c["path"]), "generate": generate,
+            "decision": decision}
+
+
+def _decision(value) -> dict:
+    if not isinstance(value, dict) or not {"title", "why"} <= set(value) <= {"title", "why", "kind", "about", "replaces"}:
+        raise ValueError("A decision has a title, why, and maybe kind, about and replaces.")
+    if not isinstance(about := value.get("about", []), list):
+        raise ValueError("`about` is a list of names.")
+    return {**asdict(decisions.Draft(**{**value, "about": tuple(about)})), "about": about}
+
+
+def _remembered(root: Path, change: dict) -> dict:
+    """The file of the decision. It is about the code as it will be with this change."""
+    draft = decisions.Draft(**{**change["decision"], "about": tuple(change["decision"]["about"])})
+    index = Reader(root).read({item["path"]: item["content"] for item in change["changes"]})
+    try:
+        path, content = decisions.write_text(root, index, draft, datetime.now(UTC).date())
+    except ValueError as error:
+        raise Refused(str(error)) from None
+    return {"path": path, "content": content}
 
 
 def valid_arguments(arguments) -> bool:
@@ -166,12 +197,25 @@ def _gate(stage: Path, rules: dict, *, tests: bool) -> dict:
     return {"decision": "DENY" if codes else "ALLOW", "codes": sorted(codes), "tests": status}
 
 
-def _stage_gate(root: Path, change: dict, rules: dict, *, tests: bool) -> dict:
+def _stage_gate(root: Path, change: dict, rules: dict, task: scope.Task | None, *, tests: bool) -> dict:
+    if change.get("decision"):
+        _remembered(root, change)  # refuses a name that does not exist
+    # Files outside the task are refused before any proposed code can run.
+    if _outside(task, change):
+        return {"decision": "DENY", "codes": [scope.CODE], "tests": "deferred"}
     stage = _candidate(root, change)
     try:
         return _gate(stage, rules, tests=tests)
     finally:
         shutil.rmtree(stage, ignore_errors=True)
+
+
+def _outside(task: scope.Task | None, change: dict) -> list[str]:
+    """What the running task does not allow. The operator decides about decisions."""
+    paths = [item["path"] for item in change["changes"]]
+    if change["generate"]:
+        paths.append(f"features/{change['generate']['name']}")
+    return scope.outside(task, paths)
 
 
 def _load(proposals: int, name: str) -> dict:
@@ -240,10 +284,11 @@ def propose(root: Path, arguments, policy: Policy) -> dict:
     # agent run tests and the approved rules neither deny nor review that tool.
     tests = (policy.allows("run_tests") and "run_tests" not in rules["deny_tools"]
              and "run_tests" not in rules["review_tools"])
-    gate = _stage_gate(root, change, rules, tests=tests)
+    task = scope.current(root)
+    gate = _stage_gate(root, change, rules, task, tests=tests)
     created = datetime.now(UTC).isoformat(timespec="seconds")
     record = {"id": "", "created": created, "reason": change["reason"], "changes": change["changes"],
-              "generate": change["generate"], "base": base,
+              "generate": change["generate"], "decision": change["decision"], "base": base,
               "status": "pending" if gate["decision"] == "ALLOW" else "failed_checks",
               "checks": gate, "history": []}
     record["id"] = hashlib.sha256(_canonical({k: v for k, v in record.items() if k not in {"history", "status"}})
@@ -259,6 +304,7 @@ def propose(root: Path, arguments, policy: Policy) -> dict:
     _audit(root, "propose_change", gate["decision"], gate["codes"])
     return {"status": record["status"], "id": record["id"], "decision": gate["decision"],
             "codes": gate["codes"], "tests": gate["tests"],
+            "violations": [asdict(one) for one in outside_task(_outside(task, change))],
             "message": "Review with vector agent list. Only the operator can apply it."}
 
 
@@ -271,13 +317,16 @@ def summaries(root: Path) -> list[dict]:
         return [{"id": record["id"], "status": record["status"], "created": record["created"],
                  "reason": record["reason"], "paths": [c["path"] for c in record["changes"]],
                  "generate": record["generate"] and record["generate"]["name"],
+                 "decision": record.get("decision") and record["decision"]["title"],
                  "checks": record["checks"]["codes"], "tests": record["checks"]["tests"]}
                 for record in (_load(proposals, name) for name in _records(proposals))]
 
 
-def _expand(record: dict) -> list[dict]:
-    """Every file the proposal writes: explicit files plus the unit templates, as exact bytes."""
+def _expand(record: dict, root: Path) -> list[dict]:
+    """Every file the proposal writes: explicit files, the unit templates and the decision, as exact bytes."""
     items = list(record["changes"])
+    if record.get("decision"):
+        items.append(_remembered(root, record))
     if record["generate"]:
         from vector2.core.errors import CliError
         from vector2.cli.new import new_unit
@@ -297,7 +346,7 @@ def _expand(record: dict) -> list[dict]:
 
 def _diff(record: dict, root: Path) -> list[str]:
     lines = []
-    for change in _expand(record):
+    for change in _expand(record, root):
         target = root / change["path"]
         old = target.read_text(encoding="utf-8").splitlines() if target.is_file() and not target.is_symlink() else []
         new = change["content"].splitlines()
@@ -332,11 +381,11 @@ def _write(target: Path, data: bytes) -> None:
     os.replace(temporary, target)
 
 
-def _commit(root: Path, record: dict) -> None:
+def _commit(root: Path, record: dict):
     """Write the reviewed bytes. On any failure, restore the earlier files and remove new ones."""
     done, created = [], []
     try:
-        for change in _expand(record):
+        for change in _expand(record, root):
             folder = _parent(root, change["path"], created)
             target = folder / Path(change["path"]).name
             original = None
@@ -373,7 +422,8 @@ def apply(root: Path, proposal_id: str, confirm, *, show=print) -> dict:
     if not isinstance(proposal_id, str) or not _ID.fullmatch(proposal_id):
         raise ValueError("Choose a proposal from agent list.")
     name = f"{proposal_id}.json"
-    rules = guard_store.rules(root)
+    # Both are behind the lock that the proposals hold below.
+    rules, task = guard_store.rules(root), scope.current(root)
     stack, proposals = _proposals(root, write=True)
     with stack:
         record = _load(proposals, name)
@@ -381,9 +431,9 @@ def apply(root: Path, proposal_id: str, confirm, *, show=print) -> dict:
             raise ValueError("Only pending proposals can be applied.")
         # The digest only detects accidents. Anyone who can write the record can also
         # recompute it, so check the stored change by the same rules as a new proposal.
-        stored = {"reason": record.get("reason"), "files": record.get("changes"), "generate": record.get("generate")}
+        stored = {"reason": record.get("reason"), "files": record.get("changes"), "generate": record.get("generate"), "decision": record.get("decision")}
         if normalize(stored) != {"reason": record["reason"], "changes": record["changes"],
-                                 "generate": record["generate"]}:
+                                 "generate": record["generate"], "decision": record.get("decision")}:
             raise ValueError("The proposal record breaks the proposal rules. Reject it and propose again.")
         if _snapshot(root) != record["base"]:
             return {"decision": "DENY", "codes": ["G008"], "message": "The project changed. Propose again."}
@@ -391,8 +441,7 @@ def apply(root: Path, proposal_id: str, confirm, *, show=print) -> dict:
             show(line)
         if not confirm():
             return {"decision": "DENY", "codes": ["G003"], "message": "Apply was not confirmed. Nothing changed."}
-        gate = _stage_gate(root, {"generate": record["generate"], "changes": record["changes"]},
-                           rules, tests=True)
+        gate = _stage_gate(root, record, rules, task, tests=True)
         if gate["decision"] != "ALLOW":
             record["status"] = "failed_checks"
             _history(record, "apply", "DENY", gate["codes"], tests=gate["tests"])
@@ -415,6 +464,8 @@ def apply(root: Path, proposal_id: str, confirm, *, show=print) -> dict:
         record["status"] = "applied"
         _history(record, "apply", "ALLOW", [], approved_by="local terminal operator")
         _store(proposals, record)
+    # The operator approved these files, so a running task does not count them as a stray change.
+    scope.accept(root, [target.relative_to(root).as_posix() for target, _ in done])
     _audit(root, "apply", "ALLOW", [])
     return {"decision": "ALLOW", "codes": [], "paths": [c["path"] for c in record["changes"]],
             "message": "Applied. Review the files and run vector check."}

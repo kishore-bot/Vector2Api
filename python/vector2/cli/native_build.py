@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from vector2 import _native
+from vector2.web.settings import security_headers
 from vector2.config.private import private_folder
 from vector2.config.settings import FLAVOR_VARIABLE, FLAVORS
 from vector2.core.errors import CliError
@@ -59,7 +60,8 @@ def register(subparsers: Any) -> None:
 
 
 def command(args: argparse.Namespace) -> int:
-    from vector2.cli.load import load_app
+    from vector2.cli.load import folder_of, load_app
+    from vector2.cli.structure import warnings_of
     from vector2.config.rules import enforce
 
     os.environ[FLAVOR_VARIABLE] = args.flavor
@@ -67,6 +69,8 @@ def command(args: argparse.Namespace) -> int:
     # The rules of the flavor, as `vector run` checks them: what it refuses is not exported either.
     for warning in enforce(app._config):
         print(warning, file=sys.stderr)
+    for finding in warnings_of(folder_of(args.target)):
+        print(finding, file=sys.stderr)
     manifest = build_manifest(app, args.target)
     # Paths in the manifest are relative to the folder of vector.toml, so it goes there.
     destination = args.output if args.output is not None else app._config.folder / MANIFEST
@@ -154,7 +158,8 @@ def build_manifest(app: Any, target: str) -> dict:
         "flavor": config.flavor,
         "server": {"host": server.host, "port": server.port, "cert": server.cert, "key": server.key,
                    "http_tcp": server.http_tcp,
-                   **({"problem_details": True} if server.errors == "problem" else {})},
+                   **({"problem_details": True} if server.errors == "problem" else {}),
+                   **_edge(app, config.flavor)},
         "limits": {name: getattr(app._limits, name) for name in _LIMITS},
         "auth": _auth(app),
         "database": database,
@@ -207,6 +212,16 @@ def _database(app: Any, warnings: list[str]) -> dict:
     }
 
 
+def _edge(app: Any, flavor: str) -> dict:
+    """The headers of every answer and the trusted proxies, when there are any."""
+    out: dict[str, Any] = {}
+    if headers := security_headers(app.web.security, flavor):
+        out["headers"] = [list(pair) for pair in headers]
+    if app.web.proxy.trusted:
+        out["proxies"] = [app.web.proxy.trusted, app.web.proxy.header]
+    return out
+
+
 def _route(operation: Any) -> dict:
     route = {
         "name": operation.name, "method": operation.method, "path": operation.path, "public": operation.public,
@@ -218,6 +233,8 @@ def _route(operation: Any) -> dict:
         route["rate"] = operation.rate_spec
     if operation.adaptive_spec is not None:
         route["adaptive"] = operation.adaptive_spec
+    if operation.etag:
+        route["etag"] = True
     if (fixed := operation.fixed) is not None:
         headers, body = fixed
         route["fixed"] = {"headers": [list(header) for header in headers], "body": body.decode("utf-8")}
@@ -278,6 +295,10 @@ def shape_json(shape: Shape) -> dict:
     out: dict[str, Any] = {"kind": kind, "nullable": bool(shape.nullable)}
     if kind in ("int", "str", "secret", "list"):
         out["min"], out["max"] = int(shape.min), int(shape.max)
+        if shape.format:
+            out["format"], out["schemes"] = shape.format, list(shape.schemes)
+        if shape.pattern:
+            out["pattern"] = shape.pattern
     elif kind == "float":
         # JSON has no infinity: an open end is null.
         out["min"], out["max"] = (None if math.isinf(v) else repr(float(v)) for v in (shape.min, shape.max))

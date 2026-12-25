@@ -231,11 +231,14 @@ async def check_app(app, seed: int) -> int:
         raise CliError("The app has no supported JSON operations to test.")
     failures = checked = skipped = 0
     async with TestApp(app) as client:
+        callers = app._tokens
+        if (policy := app._graph.policy) is not None:   # with what their roles allow, as the server adds it
+            callers = {key: policy.access._caller(caller) or caller for key, caller in callers.items()}
         for case in made:
             headers = [("content-type", _JSON)] if case.json_body else []
             if case.spec.get("security"):
                 permission = case.spec.get("x-vector-permission")
-                token = next((key for key, caller in app._tokens.items()
+                token = next((key for key, caller in callers.items()
                               if not permission or permission in caller.permissions), None)
                 if token is None:
                     skipped += 1

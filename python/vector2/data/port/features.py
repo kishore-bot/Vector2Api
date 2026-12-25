@@ -28,6 +28,7 @@ FEATURES: dict[str, str] = {
     "load": "db.load(View, key): a row with its children in one statement",
     "set_many": "db.set_many(Model, field, {key: value}): one field of many rows, all or none",
     "decimal_order": "< > and ORDER BY on decimal fields, exact",
+    "decimal_sum": "db.sum and db.avg of decimal fields, exact",
     "microsecond_times": "times kept to the microsecond (MongoDB keeps milliseconds)",
 }
 
@@ -83,7 +84,7 @@ ADAPTERS: dict[str, Adapter] = {
         "sqlite",
         "SQLite",
         _TENANT_NOTE,
-        dict(_SQL_COMMON) | {"decimal_order": True},
+        dict(_SQL_COMMON) | {"decimal_order": True, "decimal_sum": True},
     ),
     "mysql": Adapter(
         "mysql",
@@ -97,6 +98,7 @@ ADAPTERS: dict[str, Adapter] = {
             "linked": True,
             "load": True,
             "decimal_order": True,
+            "decimal_sum": True,
             "microsecond_times": True,
         },
     ),
@@ -129,6 +131,7 @@ ADAPTERS: dict[str, Adapter] = {
             "linked": True,
             "load": True,
             "decimal_order": True,
+            "decimal_sum": True,
             "microsecond_times": False,
         },
     ),

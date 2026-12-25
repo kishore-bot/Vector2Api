@@ -252,6 +252,8 @@ class Access:
     def _caller(self, caller: Caller) -> Caller | None:
         """A caller read from a token, with what the roles add. None when the roles cannot be read
         now. Where the app itself does not run, only the roles of the code count."""
+        if caller._limited:  # the engine already added the roles and then cut to the key
+            return caller
         claims = caller.permissions
         if self._table is not None:
             names = self._table.permissions(caller.tenant, caller.user_id, list(claims))

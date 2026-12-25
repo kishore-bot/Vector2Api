@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 from vector2.cli.check import Finding
 from vector2.cli.load import folder_of
+from vector2.core.unit import OPERATION_MARK
 
 if TYPE_CHECKING:
     from vector2.api.app import App
@@ -68,10 +69,16 @@ def check_access(app: "App", target: str) -> Iterator[Finding]:
         if unit not in units:
             continue
         cls = units[unit]
+        if cls.__module__.startswith("vector2.login."):
+            continue    # The ready routes: each is public or needs a token, and nobody can edit them.
+        found = None
         for owner in cls.__mro__:
             if member in vars(owner):
-                cls = owner
+                cls, found = owner, vars(owner)[member]
                 break
+        mark = getattr(found, OPERATION_MARK, found)
+        if getattr(getattr(mark, "route", mark), "allow", None) == "signed-in":
+            continue    # `allow=SIGNED_IN` says it, although the compiled route has no permission.
         try:
             lines, first = inspect.getsourcelines(cls)
             file = inspect.getsourcefile(cls) or target

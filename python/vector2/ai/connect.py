@@ -523,7 +523,7 @@ async def _handshake(link: _Link) -> None:
     request_id = uuid.uuid4().hex
     body = {"jsonrpc": "2.0", "id": request_id, "method": "initialize", "params": {
         "protocolVersion": HANDSHAKE_VERSION, "capabilities": {},
-        "clientInfo": {"name": "Vector2API", "version": "0.3.0"}}}
+        "clientInfo": {"name": "Vector2API", "version": "0.4.0"}}}
     reply = await link.remote.post_message(link.spec.url, body, token=link.token, headers={})
     message = _message(reply)
     result = message.get("result") if type(message) is dict else None
@@ -617,7 +617,7 @@ async def _list(link: _Link) -> dict[str, _Tool]:
 def _meta() -> dict:
     return {
         _META + "protocolVersion": _VERSION,
-        _META + "clientInfo": {"name": "Vector2API", "version": "0.3.0"},
+        _META + "clientInfo": {"name": "Vector2API", "version": "0.4.0"},
         _META + "clientCapabilities": {},
     }
 

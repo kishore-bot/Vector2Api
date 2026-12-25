@@ -68,7 +68,7 @@ After the switch no Python runs: what the app module does when it is imported (l
 
 | Command | What it does |
 | --- | --- |
-| `vector check [app.py] [--json]` | Find mistakes without starting the server. After a clean static scan it imports `app.py`, so run it only on code you trust. |
+| `vector check [app.py] [--json]` | Find mistakes without starting the server. After a clean static scan it imports `app.py`, so run it only on code you trust. It also [warns about the structure](project-shapes.md#warnings), and still passes. |
 | `vector explain [app.py] [OPERATION] [--json] [--borders]` | Print how the app is wired. `OPERATION` shows one, for example `Orders.place`. `--borders` checks the borders between features. |
 | `vector graph deps\|routes` | Static dependency or operation declarations. |
 | `vector docs [app.py]` | Write `docs/api.md` from the code. |
@@ -166,11 +166,14 @@ vector test --integration --coverage
 | `vector agent list` | Proposed changes and their checks. |
 | `vector agent apply ID` | Apply one proposal, after you type `APPROVE`. |
 | `vector agent reject ID` | Reject one pending proposal. |
+| `vector agent task start NAME --allow PATH` / `show` / `end` | Limit the files an agent may change. `start` and `end` ask you to type `APPROVE`. |
+| `vector decision add TITLE --why TEXT [--kind lesson] [--about NAME] [--replaces ID]` | Write down why the code is as it is, in `docs/decisions/`. |
+| `vector decision list` / `confirm ID` | Decisions and the code that changed since. Confirm one that is still right. |
 | `vector mcp [--app app.py] [--expose UNIT.METHOD] [--role R] [--level L]` | Serve the project to a local MCP client over stdio. |
 | `vector guard live` | Bounded source checks of the project. |
 | `vector guard preview` | Print the digest of the current Guard rules, to review. |
 | `vector guard activity` | Print the recorded Guard events. |
-| `vector guard task [--approve-action ...]` | Check and run trusted snapshot tests. |
+| `vector guard task [--approve-action ...]` | Check the project, then run its tests on a copy in a sandbox. |
 | `vector guard approve DIGEST` | Accept the reviewed rules. Needs an interactive terminal; type `APPROVE`. |
 | `vector guard pre TOOL [--unit U] [--contract C] [--name N]` | Check one tool request. |
 | `vector ai schema` | Print the AI ledger SQL. |

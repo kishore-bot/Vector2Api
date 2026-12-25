@@ -2,11 +2,20 @@
 
 All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 
-## 0.4.0 (not released)
+## 0.4.0 (alpha, pre-release)
 
 ### Change your code
 - Breaking: `db.sql(...)` needs the class of its rows: `await db.sql(t"SELECT ...", Total)`. Rows are never dicts. The class is a `Model`, or a dataclass whose fields have the names of the columns. Without it the call is a `TypeError`, before the database sees the statement. A write without `RETURNING` needs no class. `db.admin_sql` is as before.
 - SQLite and MySQL: `db.sql(..., SomeClass)` gives dates, times, UUIDs, decimals and bools as such, and refuses a column that does not fit the class, as PostgreSQL does. Before, a time came back as text.
+
+### Data: sums, pages, saves, search, secrets
+- New: `db.group(ResultClass, select)`, `db.sum`, `db.avg`, `db.min`, `db.max`.
+- New: `db.page(select, size=, after=)` gives `items`, `next` and `total`. `Query.paged`, and generic dataclasses such as `Page[Order]` as answers.
+- New: `db.save_by(row, *unique_columns)` adds or changes. `Repo.save_by`. Change your code: a `@repo` class with its own method `save_by` must rename it.
+- New: `Annotated[str, Searchable()]` and `Model.field.search(words, ranked=)`.
+- New: `Annotated[str, Encrypted()]`, with `database.encryption_key` in the vault and `old_encryption_keys` for a key change.
+- SQLite: `now()` times are stored with microseconds, as other times, so that they sort together. Repair the rows of older versions once: see [the upgrade page](docs/dev/upgrade-to-0-4.md).
+- See [docs/dev/data.md](docs/dev/data.md).
 
 ### A row with its children in one query
 - New: `await db.load(TaskFull, id)`. The class says what to load, with `Children`, `Through` and `Count` in `Annotated`. Every database gets one statement.
@@ -24,6 +33,41 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 - New: a page filter can be any condition: `.filter(due_before=Task.due < Given, q=Task.title.icontains(Given), label=Through(...))`. `Given` is the value of the client. A page has up to 8 filters (it was 6).
 - See [docs/dev/data.md](docs/dev/data.md) and [P90](docs/project/records/P90.md).
 
+### Coding agents know your code
+- New MCP tools: `find_code` (what exists for a task and where new code belongs), `who_uses` (callers, routes, jobs and tests), `decisions` (why the code is so) and `check_code` (accepted, or each broken rule with file, line and fix). Run `vector agent setup` again to give your agent the new steps.
+- New: `vector decision add`, `list` and `confirm` keep reasons and lessons in `docs/decisions/` and say when their code changed.
+- New: `vector agent task start NAME --allow PATH` limits the files an agent may change.
+- `run_tests`, `vector guard task` and proposed tests run in a sandbox on Linux: no network, none of your files. A test that needs the internet or a file outside the project fails there. Without user namespaces the tests run as before, and the message says so.
+- See [docs/dev/ai-and-mcp.md](docs/dev/ai-and-mcp.md).
+
+### Web
+- Change your code: every answer now has `X-Content-Type-Options`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`, and outside dev `Strict-Transport-Security`. A page that you frame needs `[security] frame_options = "SAMEORIGIN"`.
+- Change your code: `[metrics].allow` is now enforced, by default only this machine. A scraper elsewhere needs its network there.
+- New: `Email`, `Url`, `Schemes` and `Pattern` for fields, checked by the engine.
+- New: `[proxy] trusted` and `client: ClientAddress`. The rate of public routes uses the client's address behind a proxy.
+- New: `@query(etag=True)` and `[etag] enabled`, with 304.
+- New: `HealthRoutes` with `/live` and `/ready`, and `Static(folder, path=...)`.
+- See [docs/dev/routing-and-web.md](docs/dev/routing-and-web.md).
+
+### Ready-made login
+- New: `vector2.login`. `Login(...)` with `App(SignIn)` gives sign-up, log-in, refresh and logout with tokens in the body or in cookies, API keys, and accounts per tenant on all five databases. `TwoStepSignIn` adds TOTP with recovery codes, `PasskeySignIn` passkeys and `PasswordReset` "forgot password". An app that does not use it loads none of it.
+- New: a handler can take `request: Request` as its first parameter, for its headers.
+- Fixed: on MongoDB `db.update` and `db.change` could return `None` when the row was deleted at the same time. They write and read in one step now.
+- Fixed: `vector check` said SEC003 (no access rule) for routes with `allow=SIGNED_IN` and for the routes of the ready login.
+- Add it with `vector add login`. See [docs/dev/login.md](docs/dev/login.md).
+
+### Only what you use
+- An app loads only the parts that it uses. A small app without a database loads 48 modules of the framework, not 91.
+- New: `vector check` and `vector build --native` warn about files that import each other, `shared/` that uses a feature, features that reach into each other, packages that are unused or not declared, and add-ons that nothing uses. `vector check --json` gives them the level `warning`. The check still passes.
+
+### CSV, incoming webhooks, personal data, SMS and push
+- New: `csv_reply(self.orders.find(), OrderLine)` streams a CSV download, and `read_csv(request.body, NewOrder)` gives typed rows or the bad lines. Cells that a spreadsheet would run as a formula are made harmless.
+- New: `@webhook(path="/stripe", sender=Stripe)` checks the signature of a call and handles each event once, in one transaction with your writes. `Stripe`, `GitHub` and your own `Hmac` senders. It needs the table `webhook_receipts`: run `vector db migrate`.
+- New: `PersonalKey` and `Personal` mark what belongs to a person. `UserData` exports it as JSON, and erases it completely or not at all.
+- New: `sms: Sms` (Twilio) and `push: Push` (Firebase), sent at once or through the job queue.
+- A `@raw` method that is an `async def` can use the database now, in the caller's tenant.
+- Add them with `vector add csv webhooks userdata notify`. See [docs/dev/integrations.md](docs/dev/integrations.md).
+
 ### Roles and rules
 - New: roles (RBAC) and rules (ABAC) as classes. `class Admin(Staff): can = OrderCan.REFUND`, `@rule(OrderCan.REFUND)` with a method `allow` (may this happen?) or `only` (which rows are visible?), and one `Access(...)` that also holds the CORS rules and a rate for all routes. Mistakes stop the app before it serves.
 - New: `StoredRoles()` keeps roles in the database. Admins add them and give them to users while the app runs. Nobody can give more than they have.
@@ -34,7 +78,7 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 ### Limits, tests and errors
 - New: `Rate(100, per="minute")` limits each caller of a route, and `AdaptiveLimit(...)` changes the number of requests a route works on by its answer time. Workers of one server on Linux share the caller limits. See [docs/dev/routing-and-web.md](docs/dev/routing-and-web.md).
 - New: `vector dev --sql` prints the statements behind each request, and `TestApp.queries(at_most=...)` fails a test that sends too many.
-- New: `vector test --fuzz` sends generated requests from the OpenAPI document to a throwaway app.
+- New: `vector test --fuzz` (it also knows the roles of its callers) sends generated requests from the OpenAPI document to a throwaway app.
 - New: `[server] errors = "problem"` gives errors in the RFC 9457 form.
 - New: `Only(...)` rules say which tool arguments may pass without a human. The description of a remote tool is checked before each call, so each call sends one more request. A shortened UTCP pin of a long description must be reviewed and pinned again.
 

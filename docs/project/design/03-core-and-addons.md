@@ -40,6 +40,8 @@ vector add grpc graphql   # more transports
 | `mail` | SMTP | Planned (P52) |
 | `files` | HTTPS and WebDAV file sharing | Planned (P51) |
 | `mqtt`, `geo` | MQTT 5, PostGIS, OGC API | After Linux (P56) |
+| `csv`, `webhooks`, `userdata`, `notify` | CSV files, signed calls, a person's data, SMS and push | Built (P95) |
+| `login` | Accounts, tokens, API keys, two-step login, passkeys, password reset | Built (P97) |
 | `otel` | OpenTelemetry export | After Linux (P55) |
 | `broker` | Kafka, RabbitMQ, NATS, Redis for the event relay | New |
 

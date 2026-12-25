@@ -12,6 +12,7 @@ mod graphql;
 mod inbox;
 mod jwt;
 mod kernels;
+mod login;
 mod oidc;
 mod page;
 mod pipe;
@@ -34,6 +35,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(certificate::dev_certificate, m)?)?;
     m.add_function(wrap_pyfunction!(client::call, m)?)?;
     m.add_function(wrap_pyfunction!(schema::check, m)?)?;
+    m.add_function(wrap_pyfunction!(schema::text_fits, m)?)?;
     m.add_function(wrap_pyfunction!(vault::new_key, m)?)?;
     m.add_function(wrap_pyfunction!(vault::seal, m)?)?;
     m.add_function(wrap_pyfunction!(vault::unseal, m)?)?;
@@ -55,6 +57,9 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<database::Reader>()?;
     m.add_class::<oidc::Oidc>()?;
     m.add_class::<access::RoleTable>()?;
+    m.add_class::<login::SigningKey>()?;
+    m.add_class::<login::ApiKeys>()?;
+    m.add_function(wrap_pyfunction!(login::verify_signature, m)?)?;
     m.add_class::<pulse::Pulse>()?;
     m.add_class::<pulse::Trace>()?;
     m.add_class::<server::Server>()

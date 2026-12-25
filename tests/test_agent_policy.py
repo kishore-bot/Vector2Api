@@ -10,6 +10,7 @@ from vector2.cli.agent_perm import LEVELS, ROLES, Policy
 READ_CAPABILITIES = {
     "project_map", "explain", "inspect_unit", "explain_contract",
     "check_architecture", "security_scan", "inspect_config",
+    "find_code", "who_uses", "decisions", "check_code",
     "architecture", "contracts", "schemas", "docs",
     "explain_project", "review_change",
 }

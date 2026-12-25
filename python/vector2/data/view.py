@@ -125,6 +125,9 @@ class View:
                     "One class loads the children of one row"
                 )
         self.parts = [_part(self.root, field, relations[field.name], here) for field in self.shape.fields]
+        for meta in self.metas:
+            if meta.encrypted:
+                raise StartupError(f"{here}: db.load cannot open the Encrypted() fields of {meta.cls.__name__}")
 
     @cached_property
     def metas(self) -> list[Meta]:

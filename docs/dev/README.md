@@ -19,20 +19,25 @@ Read these pages with search on the [documentation website](https://vector2api-d
 | Page | What you learn |
 | --- | --- |
 | [🚀 Getting started](getting-started.md) | The 60-second path: install, `vector new`, `vector dev`, first call, first route, tests |
+| [🧑‍🏫 Tutorial](tutorial.md) | A task app with login, roles, search and totals, step by step |
+| [⬆️ Version 0.4.0](upgrade-to-0-4.md) | What is new, how to install the pre-release, how to upgrade from 0.3.0 |
 | [🛒 Shop example](../../examples/shop/README.md) | One app with tenants, a database, migrations, a contract call and tests |
 | [From FastAPI](from-fastapi.md) | Migrate an order service one route at a time |
 | [🧱 Project shapes](project-shapes.md) | `monolith`, `modular` and `services` layouts |
 | [⚙️ Config](config.md) | `vector.toml`, flavors `dev`, `uat`, `release`, secrets and the vault |
-| [🌐 Routing and web](routing-and-web.md) | Units, routes, CORS, uploads, sessions, compression, outgoing client, metrics |
+| [🌐 Routing and web](routing-and-web.md) | Units, routes, CORS, uploads, sessions, compression, outgoing client, metrics, security headers, proxies, field rules, ETag, health, static files |
 | [🔐 Roles and rules](access.md) | Roles, rules on rows, roles that admins add while the app runs |
 | [💉 Dependency injection](dependency-injection.md) | Providers found by type, constructors, names, interfaces, replace in tests, lists, flavors |
 | [🔁 Coroutines and Flow](coroutines-and-flow.md) | `StateFlow`, `SharedFlow`, `combine`, `zip`, `debounce`, `retry`, with a Kotlin table |
 | [🗄️ Data](data.md) | `Model`, `Db`, `Repo`, PostgreSQL, SQLite, MySQL, MongoDB, audit, soft delete |
 | [Relation loading](data.md#a-row-with-its-children-load) | Fetch a typed row and its child rows together |
+| [Sums, pages, search, encryption](data.md#-sums-pages-saves-search-secrets) | `db.group`, `db.page`, `db.save_by`, `Searchable()`, `Encrypted()` |
 | [📦 Storage](storage.md) | Local, S3, GCS, Azure, share links, WebDAV, tus, FTP and SFTP |
 | [⏱️ Background](background.md) | Jobs, schedules, sagas, outgoing webhooks, brokers |
 | [🤖 AI and MCP](ai-and-mcp.md) | MCP server, guard, agent memory, evals, sandbox, `vector agent` |
 | [🔌 Protocols](protocols.md) | A2A, AG-UI, JSON-RPC, AuthZEN, OpenTelemetry, CloudEvents, AsyncAPI, MQTT, OGC |
+| [🔌 CSV, webhooks, personal data, SMS and push](integrations.md) | Files in and out, signed calls of Stripe and GitHub, export and erase of a person, messages |
+| [🔑 Login](login.md) | Sign-up, tokens, cookies, API keys, two-step login, passkeys, forgot password |
 | [💸 Payments](payments.md) | x402 paid calls (HTTP 402), AP2 mandates, the fake facilitator tests |
 | [🖥️ CLI](cli.md) | Every `vector` command and its flags |
 | [🧩 VS Code](vscode.md) | The editor extension and Vector Studio |

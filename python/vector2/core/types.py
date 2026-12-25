@@ -14,7 +14,7 @@ from uuid import UUID
 
 from vector2.core.errors import StartupError
 from vector2.config.secret import Secret
-from vector2.core.unit import MaxLen, MinLen, Range
+from vector2.core.unit import MaxLen, MinLen, Pattern, Range, Schemes, _EmailText
 
 INT64 = Range(-(2**63), 2**63 - 1)
 FLOAT = Range(-math.inf, math.inf)
@@ -25,6 +25,8 @@ MAX_TEXT = 4096
 MAX_TEXT_CHARS = 262144
 MAX_TEXT_BYTES = 1 << 20
 MAX_ITEMS = 1000
+# A str with a format and no MaxLen.
+MAX_EMAIL, MAX_URL = 254, 2048
 
 # Kinds written as text in JSON, and what turns the text into an object.
 _FROM_TEXT: dict[type, tuple[str, Any]] = {
@@ -59,6 +61,10 @@ class Shape:
     fields: "tuple[FieldShape, ...]" = ()
     # The members of a union, each for its own kind of JSON value.
     members: "tuple[Shape, ...]" = ()
+    # What a str must look like: "email" or "url" with its schemes, and a regex.
+    format: str = ""
+    schemes: tuple[str, ...] = ()
+    pattern: str = ""
 
     @property
     def is_body(self) -> bool:
@@ -164,7 +170,8 @@ def accepts(shape: Shape, value: Any) -> bool:
         case "union":
             return any(accepts(member, value) for member in shape.members)
         case "str":
-            return type(value) is str and shape.min <= len(value) <= shape.max and len(value.encode()) <= MAX_TEXT_BYTES
+            return (type(value) is str and shape.min <= len(value) <= shape.max and len(value.encode()) <= MAX_TEXT_BYTES
+                    and (not (shape.format or shape.pattern) or _fits(shape, value)))
         case "choice":
             return any(type(c) is type(value) and c == value for c in shape.build.values())
         case "datetime":
@@ -173,11 +180,17 @@ def accepts(shape: Shape, value: Any) -> bool:
             return any(type(value) is t for t, (name, _) in _FROM_TEXT.items() if name == kind)
 
 
+def _fits(shape: Shape, value: str) -> bool:
+    from vector2 import _native
+
+    return _native.text_fits(shape.format, list(shape.schemes), shape.pattern, value)
+
+
 class _Rules:
     """The rules of one `Annotated`. Each must fit the type it stands on."""
 
     def __init__(self, rules: list[Any], here: str):
-        self._rules = [r for r in rules if isinstance(r, Range | MinLen | MaxLen)]
+        self._rules = [r for r in rules if isinstance(r, Range | MinLen | MaxLen | Pattern | Schemes | _EmailText)]
         self._here = here
 
     def _take(self, kind: type) -> Any:
@@ -205,6 +218,18 @@ class _Rules:
             raise StartupError(f"{self._here}: no value can be between {low} and {high}")
         return low, high
 
+    def text(self) -> tuple[str, tuple[str, ...], str]:
+        """The format, its schemes and the pattern."""
+        email, url, pattern = self._take(_EmailText), self._take(Schemes), self._take(Pattern)
+        if email and url:
+            raise StartupError(f"{self._here}: a str is an e-mail address or a URL, not both")
+        if pattern and not pattern.regex:
+            raise StartupError(f"{self._here}: Pattern needs a regular expression")
+        if url and not url.names:
+            raise StartupError(f'{self._here}: Schemes needs a scheme, such as Schemes("https")')
+        kind = "email" if email else "url" if url else ""
+        return kind, url.names if url else (), pattern.regex if pattern else ""
+
     def refuse_unused(self, hint: Any) -> None:
         if self._rules:
             raise StartupError(
@@ -212,11 +237,20 @@ class _Rules:
             )
 
 
-def _text_length(rules: _Rules, here: str) -> tuple[int, int]:
-    low, high = rules.length(MAX_TEXT)
+def _text(kind: str, rules: _Rules, here: str, build: Any = None) -> Shape:
+    """A `str` or `Secret`. A pattern is compiled here, so a bad one stops the start."""
+    form, schemes, pattern = rules.text()
+    longest = {"email": MAX_EMAIL, "url": MAX_URL}.get(form, MAX_TEXT)
+    low, high = rules.length(longest)
     if high > MAX_TEXT_CHARS:
         raise StartupError(f"{here}: MaxLen is at most {MAX_TEXT_CHARS} characters, which is 1 MiB of UTF-8")
-    return low, high
+    shape = Shape(kind, low, high, build=build, format=form, schemes=schemes, pattern=pattern)
+    if form or pattern:
+        try:
+            _fits(shape, "")
+        except ValueError as e:
+            raise StartupError(f"{here}: {e}") from None
+    return shape
 
 
 def _base(hint: Any, here: str, rules: _Rules, inside: tuple[type, ...]) -> Shape:
@@ -227,9 +261,9 @@ def _base(hint: Any, here: str, rules: _Rules, inside: tuple[type, ...]) -> Shap
     if hint is float:
         return Shape("float", *map(float, rules.range(FLOAT)))
     if hint is str:
-        return Shape("str", *_text_length(rules, here))
+        return _text("str", rules, here)
     if hint is Secret:
-        return Shape("secret", *_text_length(rules, here), build=Secret)
+        return _text("secret", rules, here, Secret)
     if hint in _FROM_TEXT:
         kind, build = _FROM_TEXT[hint]
         return Shape(kind, build=build)
@@ -243,6 +277,11 @@ def _base(hint: Any, here: str, rules: _Rules, inside: tuple[type, ...]) -> Shap
         return Shape("list", low, high, item=shape_of(item, f"{here}, in the list", inside))
     if isinstance(hint, type) and dataclasses.is_dataclass(hint):
         return Shape("object", build=hint, fields=_fields(hint, here, inside))
+    origin = typing.get_origin(hint)
+    if isinstance(origin, type) and dataclasses.is_dataclass(origin):
+        # A generic dataclass such as Page[Order].
+        bound = dict(zip(origin.__type_params__, typing.get_args(hint), strict=True))
+        return Shape("object", build=origin, fields=_fields(origin, here, inside, bound))
     raise _unsupported(hint, here)
 
 
@@ -257,7 +296,16 @@ def _choice(members: dict[Any, Any], hint: Any, here: str) -> Shape:
     return Shape("choice", build=members)
 
 
-def _fields(cls: type, here: str, inside: tuple[type, ...]) -> tuple[FieldShape, ...]:
+def _bound(hint: Any, bound: dict[Any, Any]) -> Any:
+    """The hint with the type parameters of its class filled in."""
+    if hint in bound:
+        return bound[hint]
+    if parameters := getattr(hint, "__parameters__", ()):
+        return hint[tuple(bound.get(parameter, parameter) for parameter in parameters)]
+    return hint
+
+
+def _fields(cls: type, here: str, inside: tuple[type, ...], bound: dict | None = None) -> tuple[FieldShape, ...]:
     if cls in inside:
         raise StartupError(f"{here}: {cls.__name__} contains itself, which is not supported yet")
     types_ = hints(cls, cls.__name__)
@@ -275,7 +323,7 @@ def _fields(cls: type, here: str, inside: tuple[type, ...]) -> tuple[FieldShape,
     return tuple(
         FieldShape(
             name=f.name,
-            shape=shape_of(types_[f.name], f"{cls.__name__}.{f.name}", (*inside, cls)),
+            shape=shape_of(_bound(types_[f.name], bound or {}), f"{cls.__name__}.{f.name}", (*inside, cls)),
             required=f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING,
         )
         for f in fields

@@ -160,3 +160,38 @@ def test_inspects_compiled_route_for_dynamic_options(tmp_path, monkeypatch, caps
         '''))
     assert main(["check"]) == 1
     assert "app.py:7: SEC003" in capsys.readouterr().out
+
+
+def test_a_route_for_everybody_with_a_token_has_a_rule(tmp_path, monkeypatch, capsys):
+    """`allow=SIGNED_IN` and the ready login are explicit. A route that says nothing is still found."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setattr(sys, "modules", dict(sys.modules))
+    (tmp_path / "vector.toml").write_text('[database]\nkind = "sqlite"\nname = "app.db"\n')
+    source = dedent('''\
+        from vector2 import SIGNED_IN, App, Model, key, query, unit
+        from vector2.login import Login, SignIn
+
+        class CheckedNote(Model):
+            id: int = key()
+
+        @unit
+        class Notes:
+            @query(allow=SIGNED_IN)
+            def mine(self) -> int:
+                return 1
+
+            @query(OPTIONS)
+            def other(self) -> int:
+                return 2
+
+        app = App(Notes, SignIn, provide=[Login(tenant="acme")])
+        ''')
+    (tmp_path / "app.py").write_text(source.replace("OPTIONS", "allow=SIGNED_IN"))
+    assert main(["check"]) == 0, capsys.readouterr().out
+    (tmp_path / "app.py").write_text(source.replace("OPTIONS", "path=\"/other\""))
+    sys.modules.pop("app", None)
+    capsys.readouterr()
+    assert main(["check"]) == 1
+    out = capsys.readouterr().out
+    assert out.count("SEC003") == 1 and "app.py:13: SEC003" in out

@@ -152,6 +152,7 @@ fn live_identity_is_owned_by_the_call_and_bearer_size_is_bounded() {
                 tenant: "blue".into(),
                 user_id: token.len().to_string(),
                 permissions: Vec::new(),
+                cap: None,
             })
         }
     }
@@ -182,6 +183,7 @@ fn permission_is_required_before_dispatch_in_both_authentication_modes() {
                 tenant: "blue".into(),
                 user_id: "user".into(),
                 permissions: vec![std::str::from_utf8(token).ok()?.into()],
+                cap: None,
             })
         }
     }

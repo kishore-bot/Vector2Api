@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Annotated
 
 from vector2.core.errors import StartupError, VectorError
-from vector2.core.unit import Caller, Range
+from vector2.core.unit import Range
 from vector2.data import batch
 from vector2.data.tx import current
 from vector2.jobs.api import JobArguments, _job_id
@@ -320,14 +320,14 @@ class Runner:
         try:
             with job_trace(self.pulse, item.name):
                 try:
-                    arguments = item.decode(claim.payload)
+                    arguments = item.decode(claim.arguments)
                 except JobArguments:
                     if claim.schema == item.schema:
                         raise
                     async with self._control:
                         await self.store.defer_mismatch(claim, offset=self.offset)
                     return
-                caller = Caller(claim.tenant, claim.user_id or "") if claim.tenant else None
+                caller = claim.caller
 
                 async def invoke(_caller):
                     async with self.db.transaction():

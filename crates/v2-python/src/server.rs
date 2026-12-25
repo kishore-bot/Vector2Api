@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread::{self, JoinHandle, ThreadId};
 use std::time::Duration;
 
-use http::StatusCode;
+use http::{HeaderName, HeaderValue, StatusCode};
 use pyo3::exceptions::{PyKeyboardInterrupt, PyRuntimeError, PySystemExit, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
@@ -23,9 +23,9 @@ use v2_core::error::error_response;
 use v2_core::pulse::SpanKind;
 use v2_core::route_limits::{AdaptiveLimit, RouteRate, local_rates};
 use v2_core::{
-    Access, App, Authenticator, Caller, Data, Error, Gate, Identity, MAX_PERMISSIONS, Param,
-    QuerySchema, RawRequest, Response, Route, StaticTokens, TenantLimits, Tenants, Value,
-    response_header, valid_permission,
+    Access, App, Authenticator, Caller, CookieLogin, Data, Error, Gate, Identity,
+    IdentityAuthenticator, MAX_PERMISSIONS, Network, Param, Proxies, QuerySchema, RawRequest,
+    Response, Route, StaticTokens, TenantLimits, Tenants, Value, response_header, valid_permission,
 };
 use v2_db::QueryObserver;
 use v2_transport::{
@@ -37,6 +37,7 @@ use crate::access::RoleTable;
 use crate::database::Database;
 use crate::encode::Encoder;
 use crate::inbox::{Answer, Inbox, Job, Message, operation};
+use crate::login::ApiKeys;
 use crate::oidc::Oidc;
 use crate::page::{self, PageSpec, RowSpec};
 use crate::pipe::Sink;
@@ -55,6 +56,8 @@ enum Source {
     Body(Builder),
     /// The request parts, as `reply::request_parts` builds them.
     Request,
+    /// The client's address, made into the class that the handler names.
+    Client(Py<PyAny>),
 }
 
 /// A path or query parameter on its way to Python.
@@ -158,6 +161,10 @@ struct OperationSpec<'py> {
     gate: Option<(usize, usize)>,
     path_params: Vec<ParameterSpec<'py>>,
     query_params: Vec<ParameterSpec<'py>>,
+    /// Answers carry an `ETag`, and a matching request gets 304.
+    etag: bool,
+    /// `ClientAddress`, for a handler that asks for it.
+    client_type: Option<Py<PyAny>>,
     body: Option<Bound<'py, PyAny>>,
     sources: Vec<(String, usize)>,
     /// A page that the engine answers without Python.
@@ -351,7 +358,8 @@ impl Server {
     #[pyo3(signature = (
         operations, tokens, limits, *, public_error, on_error, on_stopped, database=None,
         oidc=None, caller_type=None, pulse=None, trace_context=None, problem_details=false,
-        rate_fds=None, query_observer=None, roles=None
+        rate_fds=None, query_observer=None, roles=None, headers=Vec::new(), proxies=None,
+        api_keys=None, cookie=None
     ))]
     #[allow(clippy::too_many_arguments)] // as Python calls it, with names
     fn new(
@@ -371,6 +379,10 @@ impl Server {
         rate_fds: Option<Vec<Fd>>,
         query_observer: Option<Py<PyAny>>,
         roles: Option<PyRef<'_, RoleTable>>,
+        headers: Vec<(String, String)>,
+        proxies: Option<(Vec<String>, String)>,
+        api_keys: Option<PyRef<'_, ApiKeys>>,
+        cookie: Option<(String, Vec<String>)>,
     ) -> PyResult<Self> {
         let roles = roles.map(|roles| roles.0.clone());
         let oidc = oidc.map(|oidc| oidc.0.clone());
@@ -382,6 +394,20 @@ impl Server {
                 "OIDC and roles need the Caller class",
             ));
         }
+        let identities: Option<Arc<dyn IdentityAuthenticator>> = match (&oidc, api_keys) {
+            (None, Some(_)) => {
+                return Err(PyValueError::new_err("API keys need the token verifier"));
+            }
+            (None, None) => None,
+            (Some(jwt), None) => Some(jwt.clone()),
+            (Some(jwt), Some(keys)) => Some(keys.with(jwt.clone())),
+        };
+        let cookie = cookie.map(|(name, origins)| {
+            Arc::new(CookieLogin {
+                name: name.into(),
+                origins: origins.into_iter().map(Into::into).collect(),
+            })
+        });
         let inbox = Inbox::new(limits.max_queue)?;
         let uses_rates = operations.iter().any(|op| op.rate_spec.is_some());
         #[cfg(target_os = "linux")]
@@ -547,15 +573,20 @@ impl Server {
                 .essential(spec.essential)
                 .keyed(spec.keyed)
                 .streams(spec.streams)
+                .etag(spec.etag)
+                .client(spec.client_type.is_some())
                 .tenants(tenants.clone());
             if let Some((unit, max)) = spec.gate {
                 route = route.gate(gates.entry(unit).or_insert_with(|| Gate::new(max)).clone());
             }
             if !spec.public {
-                route = match &oidc {
-                    Some(verifier) => route.identity_bearer(verifier.clone()),
+                route = match &identities {
+                    Some(identities) => route.identity_bearer(identities.clone()),
                     None => route.bearer(auth.clone()),
                 };
+                if let Some(cookie) = &cookie {
+                    route = route.cookie(cookie.clone());
+                }
                 if let Some(roles) = &roles {
                     route = route.roles(roles.clone());
                 }
@@ -587,6 +618,7 @@ impl Server {
                         "query" => query_args[at].take().map(|arg| Source::Query(at, arg)),
                         "body" => body.take().map(Source::Body),
                         "request" => Some(Source::Request),
+                        "client" => spec.client_type.take().map(Source::Client),
                         _ => None,
                     };
                     source.ok_or_else(|| {
@@ -606,7 +638,12 @@ impl Server {
         }
         let app = App::new(routes)
             .map_err(|e| PyValueError::new_err(e.to_string()))?
-            .with_problem_details(problem_details);
+            .with_problem_details(problem_details)
+            .with_headers(edge_headers(&headers)?);
+        let app = match proxies {
+            Some((trusted, header)) => app.with_proxies(edge_proxies(&trusted, &header)?),
+            None => app,
+        };
         let app = match pulse {
             Some(pulse) => app.with_pulse(pulse.0.clone()),
             None => app,
@@ -891,10 +928,16 @@ impl Server {
                 .expect("roles need the Caller class");
             let names = access.permissions.iter().map(|name| &**name);
             let all = PyTuple::new(py, names)?;
-            let claimed = all.get_slice(0, access.claimed);
+            // A capped caller keeps the names of its token, to look up roles again.
+            let capped = input.identity.as_ref().filter(|id| id.cap.is_some());
+            let claimed = match capped {
+                Some(identity) => PyTuple::new(py, &identity.permissions)?,
+                None => all.get_slice(0, access.claimed),
+            };
+            let values = (tenant, user, all, claimed, capped.is_some());
             return caller_type
                 .bind(py)
-                .call_method1(intern!(py, "_with_roles"), (tenant, user, all, claimed))
+                .call_method1(intern!(py, "_with_roles"), values)
                 .map(Some);
         }
         if let Some(identity) = &input.identity {
@@ -954,6 +997,7 @@ impl Server {
             data: job.data,
             sink: output.clone_sink(py),
             request: job.request,
+            client: job.client,
             key: job.key,
         };
         let started = this.with_trace(py, trace.as_ref(), || {
@@ -1057,6 +1101,10 @@ impl Server {
                     Some(data) => builder.data(py, data),
                     None => Err(PyRuntimeError::new_err("this route has no body")),
                 },
+                Source::Client(class) => {
+                    let ip = job.client.as_ref().map(|ip| ip.to_string());
+                    class.bind(py).call1((ip,))
+                }
                 Source::Request => match &job.request {
                     Some(raw) => reply::request_parts(py, raw),
                     None => Err(PyRuntimeError::new_err("this route has no request")),
@@ -1352,6 +1400,7 @@ struct Input {
     data: Option<Data>,
     sink: Option<Py<Sink>>,
     request: Option<Box<RawRequest>>,
+    client: Option<Box<std::net::IpAddr>>,
     /// The idempotency key, the current digest and the legacy digest of the request.
     key: Option<(Box<str>, Box<str>, Box<str>)>,
 }
@@ -1441,6 +1490,26 @@ impl Done {
 
 /// The parameters for the engine, and how to build each argument.
 type Compiled = (Vec<Param>, Vec<Option<Argument>>);
+
+fn edge_headers(pairs: &[(String, String)]) -> PyResult<Vec<(HeaderName, HeaderValue)>> {
+    pairs
+        .iter()
+        .map(|(name, value)| {
+            response_header(name, value)
+                .map_err(|problem| PyValueError::new_err(format!("header {name} {problem}")))
+        })
+        .collect()
+}
+
+fn edge_proxies(trusted: &[String], header: &str) -> PyResult<Proxies> {
+    let networks = trusted
+        .iter()
+        .map(|text| Network::parse(text))
+        .collect::<Option<_>>();
+    networks
+        .and_then(|networks| Proxies::new(networks, header))
+        .ok_or_else(|| PyValueError::new_err("check the networks and header of [proxy]"))
+}
 
 fn build(params: Vec<ParameterSpec<'_>>) -> PyResult<Compiled> {
     let built = params.into_iter().map(ParameterSpec::build);

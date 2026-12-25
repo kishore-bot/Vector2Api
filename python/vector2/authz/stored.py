@@ -232,7 +232,9 @@ class StoredRoles:
         claims = caller.permissions if caller._claims is None else caller._claims
         roles = [row.role for row in await _every(self._open(), AccessMember, AccessMember.user_id == caller.user_id)]
         given = await self._grants_of([*roles, *(name for name in claims if name in self._access._named)])
-        return set(claims).union(*given.values())
+        found = set(claims).union(*given.values())
+        # An API key never does more than what it was made with.
+        return found & set(caller.permissions) if caller._limited else found
 
     def _open(self) -> "Db":
         if self._db is None:

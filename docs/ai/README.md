@@ -82,6 +82,56 @@ Parameters that are not a dataclass come from the path and query string. One dat
 
 Check the names with `vector explain app.py` before you rely on them.
 
+### Roles, rules and login (0.4.0)
+
+```python
+class OrderCan(Can):
+    READ = "orders:read"
+    REFUND = "orders:refund"
+
+
+class Staff(Role):
+    can = OrderCan.READ
+
+
+class Admin(Staff):                       # everything of Staff, and more
+    can = OrderCan.REFUND
+
+
+@rule(OrderCan.READ)
+class OwnOrders:
+    def only(self, user: Caller):         # which rows does the user see?
+        return user.can(OrderCan.REFUND) or Order.owner == user.user_id
+
+
+@provider
+def access() -> Access:
+    return Access(roles=[Staff, Admin], rules=[OwnOrders])
+
+
+@provider
+def login() -> Login:                     # from vector2.login import Login, SignIn
+    return Login(sign_up=True, tenant="acme")
+
+
+app = App(Orders, SignIn, provide=[access, login])
+```
+
+- A route names a permission (`allow=OrderCan.READ`), never a role. `allow=SIGNED_IN` is everybody with a token.
+- `order: Order` with `{id}` in the path loads the row, in the caller's tenant. Do not load it by hand.
+- Do not write your own password, token or role code. A complete app: [tutorial](../dev/tutorial.md).
+
+### Data helpers (0.4.0)
+
+```python
+rows = await db.group(ByState, Select(Order))                        # a dataclass with CountRows(), Sum(...), Avg(...)
+page = await db.page(Select(Order).newest(), size=20, after=cursor)  # page.items, page.next, page.total
+row = await db.save_by(Order(number="A-1", total=5), Order.number)   # insert or update
+found = await db.sql(t"SELECT id, total FROM orders WHERE total > {least}", Total)   # always with a class
+```
+
+`Annotated[str, Searchable()]` with `Order.note.search("red bike")`, and `Annotated[str, Encrypted()]` for secrets in a row.
+
 ### New table
 
 ```python
@@ -213,6 +263,10 @@ async def refund(self, order: Order, body: Refund) -> Order: ...
 
 `order: Order` with `{id}` in the path loads the row. A route names a permission, never a role. With an `Access`, every route needs `allow=...`, `allow=SIGNED_IN` or `public=True`. A rule with `only(self, user) -> Condition` filters lists. Roles that admins add at run time: `Access(stored=StoredRoles())`. See `docs/dev/access.md`.
 
+### Ready-made login
+
+`App(Orders, SignIn, provide=[login])` with a `@provider` that returns `Login(sign_up=True, tenant="acme")` from `vector2.login`. Do not write your own accounts, password or token code. See [docs/dev/login.md](../dev/login.md).
+
 ### File storage
 
 ```python
@@ -273,11 +327,12 @@ Agents use the app through MCP. The operator controls the access.
 1. Operator: `vector agent setup claude --role coding --level read` (add `--dry-run` first). Writes project MCP config, instructions and hooks.
 2. The agent talks to `vector mcp` over stdio. It sees only the operations the operator exposed (`--expose Unit.method`).
 3. Each request is checked by Guard (`vector guard pre TOOL ...`). Hooks run `vector agent hook <client> --pre`.
-4. To change code, the agent calls `propose_change`. It does not write files directly.
-5. The operator reviews: `vector agent list`, then `vector agent apply ID` and types `APPROVE`. Or `vector agent reject ID`.
-6. Check the activity: `vector guard activity`.
+4. Before you write code: `find_code` with the task, and `decisions`. Before you change something: `who_uses`. After: `check_code` until it says `accepted`.
+5. To change code without direct file access, call `propose_change`. A task (`vector agent task`) can limit the files. `G109` means: outside the task.
+6. The operator reviews: `vector agent list`, then `vector agent apply ID` and types `APPROVE`. Or `vector agent reject ID`.
+7. Check the activity: `vector guard activity`.
 
-Tools Guard knows: `project_map`, `explain`, `inspect_unit`, `explain_contract`, `check_architecture`, `security_scan`, `inspect_config`, `create_unit`, `run_tests`, `check_database`, `propose_change`.
+Tools Guard knows: `find_code`, `who_uses`, `decisions`, `check_code`, `project_map`, `explain`, `inspect_unit`, `explain_contract`, `check_architecture`, `security_scan`, `inspect_config`, `create_unit`, `run_tests`, `check_database`, `propose_change`.
 
 ## What NOT to do
 

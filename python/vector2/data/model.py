@@ -106,6 +106,18 @@ class Unique:
 
 
 @dataclass(frozen=True, slots=True)
+class Searchable:
+    """Makes a text findable by its words: `note: Annotated[str, Searchable()]`,
+    then `Select(Order).where(Order.note.search("red bike"))`."""
+
+
+@dataclass(frozen=True, slots=True)
+class Encrypted:
+    """Stores a text encrypted: `number: Annotated[str, Encrypted()]`. It cannot be
+    searched, sorted or unique. See `vector2.data.crypt`."""
+
+
+@dataclass(frozen=True, slots=True)
 class Index:
     """Makes searching and sorting by this column fast. For several columns
     together use `class Order(Model, index=[("state", "created")])`."""
@@ -182,6 +194,8 @@ class ColumnMeta:
     # The same limits as `checks`, as Python values: ("min", 0), ("max_chars", 10),
     # ("choice", ("a", "b")). The ports that check in Python read these.
     limits: tuple[tuple[str, Any], ...] = ()
+    searchable: bool = False
+    encrypted: bool = False
 
     @property
     def is_json(self) -> bool:
@@ -223,6 +237,7 @@ class Meta:
             for name in group:
                 if name not in columns:
                     raise StartupError(f"{cls.__name__} has no field {name!r} for unique= or index=")
+        _check_encrypted(cls, self.tenant_name, columns)
         return shapes, columns
 
     @property
@@ -247,6 +262,11 @@ class Meta:
         if len(keys) != 1:
             raise StartupError(f"{self.cls.__name__} needs exactly one key, such as `id: int = key()`")
         return keys[0]
+
+    @cached_property
+    def encrypted(self) -> tuple[str, ...]:
+        """The fields that are stored encrypted."""
+        return tuple(column.name for column in self.columns.values() if column.encrypted)
 
     @cached_property
     def soft_name(self) -> str | None:
@@ -354,6 +374,17 @@ def _rules(hint: Any) -> list[Any]:
     return []
 
 
+def _check_encrypted(cls: type, tenant_name: str | None, columns: dict[str, ColumnMeta]) -> None:
+    """A sealed value is bound to its row, so the key must be known before the insert."""
+    found = [column.name for column in columns.values() if column.encrypted]
+    if not found:
+        return
+    if tenant_name in found:
+        raise StartupError(f"{cls.__name__}.{tenant_name}: the tenant cannot be Encrypted()")
+    if any(column.made == "key" and column.sql_type == "bigint" for column in columns.values()):
+        raise StartupError(f"{cls.__name__}: a model with Encrypted() fields needs a UUID or str key, not an int")
+
+
 def column_type(shape: Shape) -> str:
     """The SQL type that holds a value of this shape."""
     if shape.kind == "choice":
@@ -377,7 +408,7 @@ def _column(name: str, shape: Shape, rules: list[Any], made: Any, here: str) -> 
     if made == "version" and (shape.nullable or shape.kind != "int"):
         raise StartupError(f"{here}: version() suits an int")
     for rule in rules:
-        if rule in (Ref, Unique, Index):
+        if rule in (Ref, Unique, Index, Searchable, Encrypted):
             raise StartupError(f"{here}: write {rule.__name__}(...) with brackets")
     refs = [rule for rule in rules if isinstance(rule, Ref)]
     if len(refs) > 1:
@@ -390,13 +421,22 @@ def _column(name: str, shape: Shape, rules: list[Any], made: Any, here: str) -> 
     soft = any(isinstance(rule, SoftDelete) for rule in rules)
     if soft and (shape.kind != "datetime" or not shape.nullable or made is not None):
         raise StartupError(f"{here}: Deleted is a datetime with `| None`, and nothing else")
+    searchable = any(isinstance(rule, Searchable) for rule in rules)
+    if searchable and (shape.kind != "str" or made is not None):
+        raise StartupError(f"{here}: Searchable() suits a str that is not the key")
+    encrypted = any(isinstance(rule, Encrypted) for rule in rules)
+    if encrypted and (shape.kind != "str" or made is not None or refs or unique or searchable
+                      or any(isinstance(rule, Index) for rule in rules)):
+        raise StartupError(f"{here}: Encrypted() suits a plain str: no key, Ref, Unique, Index or Searchable")
     return ColumnMeta(
+        encrypted=encrypted,
+        searchable=searchable,
         soft=soft,
         name=name,
         sql_type=sql_type,
         nullable=shape.nullable,
         made=made,
-        checks=tuple(_checks(quoted(name), shape, rules)),
+        checks=() if encrypted else tuple(_checks(quoted(name), shape, rules)),
         limits=_limits(shape, rules),
         unique=max(unique, key=lambda rule: rule.across_tenants, default=None),
         index=bool(refs) or any(isinstance(rule, Index) for rule in rules),

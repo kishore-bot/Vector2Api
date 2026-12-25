@@ -74,6 +74,12 @@ pub struct Server {
     pub http_tcp: bool,
     #[serde(default)]
     pub problem_details: bool,
+    /// Name and value of each header that every answer gets.
+    #[serde(default)]
+    pub headers: Vec<(String, String)>,
+    /// The trusted networks and the header they write.
+    #[serde(default)]
+    pub proxies: Option<(Vec<String>, String)>,
 }
 
 fn default_tcp_connections() -> usize {
@@ -189,6 +195,9 @@ pub struct RouteSpec {
     pub rate: Option<(u32, u32)>,
     /// Per-worker concurrency minimum, maximum and target milliseconds.
     pub adaptive: Option<(u16, u16, u32)>,
+    /// Answers carry an `ETag`, and a matching request gets 304.
+    #[serde(default)]
+    pub etag: bool,
     /// Number of the unit, and how many requests it takes at once.
     #[serde(deserialize_with = "present")]
     pub gate: Option<(usize, usize)>,

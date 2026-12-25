@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import pytest
 
 from vector2 import App, Caller, command, stream, unit
+from vector2.core.unit import ClientAddress
 
 
 ORIGIN = "https://client.test"
@@ -27,8 +28,8 @@ def websocket(tls):
     errors = pytest.importorskip("websockets.exceptions")
     context = ssl.create_default_context(cafile=tls.cert)
 
-    def connect(port, path, *, token=None, origin=ORIGIN, method=None):
-        headers = {}
+    def connect(port, path, *, token=None, origin=ORIGIN, method=None, forwarded=None):
+        headers = {} if forwarded is None else {"X-Forwarded-For": forwarded}
         if token is not None:
             headers["Authorization"] = f"Bearer {token}"
         if method is not None:
@@ -97,6 +98,26 @@ async def test_websocket_admits_before_upgrade_and_dispatches_typed_command(tls,
             status, body = await record(wire)
             assert (status, json.loads(body)) == (200, ["blue", 8])
         assert dispatched == ["blue", "blue"]
+
+
+@pytest.mark.parametrize("trusted, seen", [(["127.0.0.0/8"], "203.0.113.9"), ([], "127.0.0.1")])
+async def test_websocket_behind_a_proxy_knows_the_client(tls, websocket, trusted, seen):
+    connect, _ = websocket
+
+    @unit
+    class Socket:
+        @command(allow=WRITE)
+        def where(self, request: Echo, client: ClientAddress) -> str:
+            return client.ip
+
+    app = App(Socket, tokens={"writer": Caller("blue", permissions=(WRITE,))},
+              config={"server": {"websocket_origins": [ORIGIN]}, "proxy": {"trusted": trusted}})
+    async with app.serve(**tls.files) as server, asyncio.timeout(20):
+        async with connect(server.port, "/socket/where", token="writer", method="POST",
+                           forwarded="192.0.2.7, 203.0.113.9") as wire:
+            await wire.send(b'{"count":1}')
+            status, body = await record(wire)
+            assert (status, json.loads(body)) == (200, seen)
 
 
 async def test_websocket_delivers_10000_stream_items_and_cancels_on_disconnect(tls, websocket):

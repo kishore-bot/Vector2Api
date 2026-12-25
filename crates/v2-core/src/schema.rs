@@ -6,10 +6,11 @@
 
 use std::cell::RefCell;
 use std::fmt::{self, Display, Write};
+use std::sync::Arc;
 
 use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
-use crate::Value;
+use crate::{TextRule, Value};
 
 /// Problems reported for one request.
 pub const MAX_PROBLEMS: usize = 20;
@@ -36,6 +37,8 @@ pub enum Type {
     Text {
         min_len: usize,
         max_len: usize,
+        /// An e-mail address, a URL or a pattern.
+        rule: Option<Arc<TextRule>>,
     },
     /// One of these values, all `Text` or all `Int`.
     Choice(Vec<Value>),
@@ -206,11 +209,18 @@ impl Type {
 
     fn check_text(&self, text: &str) -> Checked {
         let fits = match self.unwrapped() {
-            Self::Text { min_len, max_len } => {
+            Self::Text {
+                min_len,
+                max_len,
+                rule,
+            } => {
                 // Length counts characters. The byte limit is a separate ceiling.
                 length(text.chars().count(), *min_len, *max_len, "characters")?;
                 if text.len() > MAX_TEXT_BYTES {
                     return Err(format!("must have at most {MAX_TEXT_BYTES} bytes in UTF-8"));
+                }
+                if let Some(rule) = rule {
+                    rule.check(text)?;
                 }
                 true
             }

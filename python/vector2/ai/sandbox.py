@@ -52,7 +52,7 @@ _FILES = ("/etc/ld.so.cache", "/dev/null", "/dev/zero", "/dev/random", "/dev/ura
 # Runs as a trusted program in its own interpreter, before the untrusted code. It sets up the
 # namespaces, forks PID 1 of the new PID namespace, and that child execs the untrusted code.
 _LAUNCHER = r"""
-import ctypes, json, os, signal, sys
+import ctypes, json, os, resource, shutil, signal, socket, struct, sys
 
 plan, code = json.loads(sys.argv[1]), sys.argv[2]
 status = plan["status"]
@@ -95,6 +95,7 @@ write("/proc/self/gid_map", f"1000 {gid} 1")
 mount(None, "/", None, REC | PRIVATE)
 scratch = plan["scratch"]
 mount("tmpfs", scratch, "tmpfs", NOSUID | NODEV, f"size={plan['size']}m,mode=0755")
+os.write(status, b"N")  # the namespaces are there: what fails from here on is not the system's refusal
 root = scratch + "/root"
 os.mkdir(root, 0o755)
 for path, target in plan["links"]:
@@ -110,6 +111,17 @@ for path in plan["files"]:
     mount(path, root + path, None, BIND)
     read_only(root + path)  # devices still read and write; their inodes cannot change
 os.makedirs(root + scratch, mode=0o700)
+if plan["loopback"]:
+    import fcntl
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as link:
+        fcntl.ioctl(link, 0x8914, struct.pack("16sh22x", b"lo", 1))  # SIOCSIFFLAGS, IFF_UP
+    os.makedirs(root + "/etc", exist_ok=True)
+    write(root + "/etc/hosts", "127.0.0.1 localhost\n::1 localhost\n")
+    write(root + "/etc/nsswitch.conf", "hosts: files\n")
+if plan["copy"]:
+    shutil.copytree(plan["copy"], root + scratch, dirs_exist_ok=True)
+for name, most in plan["limits"]:
+    resource.setrlimit(getattr(resource, name), (most, most))
 
 child = os.fork()
 if child == 0:
@@ -119,7 +131,7 @@ if child == 0:
         if libc.prctl(38, 1, 0, 0, 0) != 0:  # PR_SET_NO_NEW_PRIVS
             raise OSError(ctypes.get_errno(), "no_new_privs")
         os.write(status, b"R")
-        os.execve(plan["python"], [plan["python"], "-I", "-S", "-B", "-c", code], plan["env"])
+        os.execve(plan["python"], [plan["python"], *plan["options"], "-c", code, *sys.argv[3:]], plan["env"])
     finally:
         os._exit(127)
 # The runner kills the code through this host PID: the code may leave the process group.
@@ -151,8 +163,35 @@ class Outcome:
         return self.returncode == 0 and not self.timed_out and not self.truncated
 
 
-def _plan(scratch: str, status: int, env: dict) -> str:
-    """What the launcher shows inside the private root: the system and this interpreter, read-only."""
+@dataclass(frozen=True, slots=True)
+class Project:
+    """More than one snippet: a project copied into the scratch folder, with the packages it needs."""
+
+    copy: str
+    packages: tuple[str, ...]
+    size_mb: int
+    limits: tuple[tuple[str, int], ...]
+
+
+def _links_on(path: str) -> list[tuple[str, str]]:
+    """Every symbolic link the system follows from `path` to the real file, with its target."""
+    links, done, left = [], "/", [part for part in path.split("/") if part]
+    while left and len(links) < 40:
+        here = os.path.join(done, left.pop(0))
+        if os.path.islink(here):
+            target = os.readlink(here)
+            links.append((here, target))
+            whole = os.path.normpath(os.path.join(done, target))
+            done, left = "/", [part for part in whole.split("/") if part] + left
+        else:
+            done = here
+    return links
+
+
+def _plan(scratch: str, status: int, env: dict, project: Project | None = None) -> str:
+    """What the launcher shows inside the private root: the system and this interpreter, read-only.
+
+    A project also gets its packages, its own loopback device and a copy of its files."""
     python = os.path.realpath(sys.executable)
     folders, links = [], []
     for path in _SYSTEM:
@@ -160,13 +199,29 @@ def _plan(scratch: str, status: int, env: dict) -> str:
             links.append((path, os.readlink(path)))
         elif os.path.isdir(path):
             folders.append(path)
-    for path in (os.path.realpath(sys.base_prefix), os.path.dirname(python)):
+    needed = (os.path.realpath(sys.base_prefix), os.path.dirname(python), *(project.packages if project else ()))
+    for path in sorted(needed, key=len):  # a folder inside another one is there already
         covered = any(path == folder or path.startswith(folder + "/") for folder in folders)
         if not covered and os.path.isdir(path):
             folders.append(path)
+    if project:  # python of a virtual environment is found through links, some of them folders
+        links += [link for link in _links_on(sys.executable)
+                  if not any(link[0].startswith(folder + "/") for folder in folders)
+                  and link[0] not in [path for path, _ in links]]
     files = [path for path in _FILES if os.path.exists(path)]
-    return json.dumps({"scratch": scratch, "size": _SCRATCH_MB, "status": status, "python": python,
-                       "env": env, "folders": folders, "links": links, "files": files})
+    return json.dumps({
+        "scratch": scratch, "size": project.size_mb if project else _SCRATCH_MB, "status": status,
+        "python": sys.executable if project else python,  # a virtual environment is found by its own path
+        "options": ["-I", "-B"] if project else ["-I", "-S", "-B"],
+        "env": env, "folders": folders, "links": links, "files": files, "loopback": project is not None,
+        "copy": project.copy if project else None, "limits": project.limits if project else [],
+    })
+
+
+def launch(scratch: str, status: int, env: dict, code: str, *, project: Project | None = None,
+           arguments: tuple[str, ...] = ()) -> tuple[str, ...]:
+    """The command that isolates itself and then runs `code`. It reports on the pipe `status`."""
+    return (sys.executable, "-I", "-S", "-B", "-c", _LAUNCHER, _plan(scratch, status, env, project), code, *arguments)
 
 
 async def _started(read_end: int, launcher: int) -> tuple[bool, int | None]:
@@ -176,9 +231,14 @@ async def _started(read_end: int, launcher: int) -> tuple[bool, int | None]:
     transport, _ = await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader),
                                                 os.fdopen(read_end, "rb", buffering=0))
     try:
-        status = await reader.read()  # the child's R and the launcher's P<pid>, in any order, until EOF
+        status = await reader.read()  # N, the child's R and the launcher's P<pid>, until EOF
     finally:
         transport.close()
+    return isolated_child(status, launcher)
+
+
+def isolated_child(status: bytes, launcher: int) -> tuple[bool, int | None]:
+    """Reads the launcher's report: whether the code runs isolated, and a pidfd that can kill it."""
     found = re.search(rb"P([0-9]{1,10})\n", status)
     if len(status) > 64 or b"R" not in status or found is None:
         return False, None
@@ -273,7 +333,7 @@ async def run_python(code: str, *, timeout: float = 5.0, memory_mb: int = 256, c
             read_end, write_end = os.pipe()
             try:
                 process = await asyncio.create_subprocess_exec(
-                    sys.executable, "-I", "-S", "-B", "-c", _LAUNCHER, _plan(scratch, write_end, env), code,
+                    *launch(scratch, write_end, env, code),
                     cwd=scratch, env=env, stdin=asyncio.subprocess.DEVNULL, pass_fds=(write_end,),
                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, **kwargs,
                 )

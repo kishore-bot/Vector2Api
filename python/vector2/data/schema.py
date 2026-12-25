@@ -3,6 +3,7 @@
 from collections.abc import Iterable, Iterator
 
 from vector2.data.model import ColumnMeta, Meta, Model, constraint, meta_of, quoted
+from vector2.data.select import search_vector
 
 _ON_DELETE = {"restrict": "RESTRICT", "cascade": "CASCADE", "set_null": "SET NULL"}
 
@@ -52,6 +53,11 @@ def _indexes(meta: Meta) -> Iterator[str]:
         name = constraint(meta.table, columns, "idx")
         names = ", ".join(map(quoted, columns))
         yield f"CREATE INDEX {quoted(name)} ON {quoted(meta.table)} ({names})"
+    for column in meta.columns.values():
+        if column.searchable:
+            name = constraint(meta.table, (column.name,), "search")
+            words = search_vector(quoted(column.name))
+            yield f"CREATE INDEX {quoted(name)} ON {quoted(meta.table)} USING gin ({words})"
 
 
 def _references(meta: Meta) -> Iterator[str]:

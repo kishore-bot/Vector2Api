@@ -4,22 +4,27 @@ import json
 import posixpath
 import re
 import sys
+from collections.abc import Iterator
+from pathlib import Path
+
+from vector2.cli.context.scope import refusal
 
 _MAX_EVENT_BYTES = 1024 * 1024
 _PATH = re.compile(
-    r"(?<![\w.-])(?:vector\.guard\.toml|\.vector/+guard|\.mcp\.json|"
+    r"(?<![\w.-])(?:vector\.guard\.toml|\.vector/+guard|docs/+decisions|\.mcp\.json|"
     r"\.codex|\.claude/+settings(?:\.local)?\.json|"
     r"\.github/+(?:hooks|copilot/+settings(?:\.local)?\.json))(?![\w.-])",
     re.IGNORECASE,
 )
 # Operator commands, however Vector is started (vector, python -I -m vector2.cli.main, uv run ...).
 _APPROVAL = re.compile(
-    r"(?<![\w.-])(?:guard\s+approve|agent\s+(?:apply|reject)|--approve-action)(?![\w.-])",
+    r"(?<![\w.-])(?:guard\s+approve|agent\s+(?:apply|reject|task\s+(?:start|end))|decision\s+(?:add|confirm)|--approve-action)(?![\w.-])",
     re.IGNORECASE,
 )
 _LINE_CONTINUATION = re.compile(r"[\\`]\r?\n")
 _DOT_SEGMENT = re.compile(r"/\.(?=/)|/(?!\.\.(?:/|$))[^/\s]+/\.\.(?=/|\s|$)")
 _PATCH_FILE = re.compile(r"(?m)^[ \t]*\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$")
+_PROTECTED = "Vector Guard protects operator settings and approval commands."
 _FILE_KEYS = {"file", "filename", "path", "paths", "uri", "filepath", "notebookpath", "targetpath"}
 _EDIT_TOOLS = {"edit", "write", "multiedit", "notebookedit", "create", "createfile",
                "strreplaceeditor", "replaceinfile", "replacestringinfile", "multireplacestringinfile",
@@ -77,9 +82,10 @@ def _protected_input(value, *, command=False, path=False):
     return False
 
 
-def _denied(client, event):
+def _request(client, event):
+    """The name and arguments of the tool, however the client spells them."""
     if not isinstance(event, dict):
-        return True
+        raise ValueError
     if client == "copilot" and "toolName" in event:
         tool, arguments = event.get("toolName"), event.get("toolArgs")
         if isinstance(arguments, str):
@@ -87,12 +93,42 @@ def _denied(client, event):
     else:
         tool, arguments = event.get("tool_name"), event.get("tool_input")
     if not isinstance(tool, str) or not tool:
-        return True
-    tool = tool.lower().replace("_", "").replace("-", "")
+        raise ValueError
+    return tool.lower().replace("_", "").replace("-", ""), arguments
+
+
+def _patch(arguments):
+    if isinstance(arguments, dict):
+        return arguments.get("command", arguments.get("patch", arguments.get("input")))
+    return arguments
+
+
+def _paths(value, key="") -> Iterator[str]:
+    """Every value under a key that names a file."""
+    if isinstance(value, dict):
+        for name, item in value.items():
+            yield from _paths(item, name.lower().replace("_", ""))
+    elif isinstance(value, list):
+        for item in value:
+            yield from _paths(item, key)
+    elif isinstance(value, str) and key in _FILE_KEYS:
+        yield value
+
+
+def _edited(tool, arguments) -> list[str] | None:
+    """The files that this tool writes, or None when it is no editor."""
     if tool == "applypatch":
-        patch = arguments
-        if isinstance(arguments, dict):
-            patch = arguments.get("command", arguments.get("patch", arguments.get("input")))
+        return [path.rstrip("\r") for path in _PATCH_FILE.findall(_patch(arguments))]
+    return list(_paths(arguments)) if tool in _EDIT_TOOLS else None
+
+
+def _denied(client, event):
+    try:
+        tool, arguments = _request(client, event)
+    except ValueError:
+        return True
+    if tool == "applypatch":
+        patch = _patch(arguments)
         return not isinstance(patch, str) or any(
             _protected_input(path.rstrip("\r"), path=True) for path in _PATCH_FILE.findall(patch)
         )
@@ -103,19 +139,29 @@ def _denied(client, event):
     return False
 
 
+def _reason(client, event):
+    """Why this request is refused, or None."""
+    if _denied(client, event):
+        return _PROTECTED
+    tool, arguments = _request(client, event)
+    if (paths := _edited(tool, arguments)) is None:
+        return None
+    here = Path.cwd()
+    # A relative path belongs to the folder that the client is in.
+    base = event.get("cwd")
+    return refusal(here, Path(base) if isinstance(base, str) and base else here, paths)
+
+
 def pre_tool(client):
     """Return the client's pre-tool decision on a bounded stdin JSON object."""
     try:
         payload = sys.stdin.buffer.read(_MAX_EVENT_BYTES + 1)
-        denied = len(payload) > _MAX_EVENT_BYTES or _denied(client, json.loads(payload))
-    except (OSError, ValueError, RecursionError):
-        denied = True
+        reason = _PROTECTED if len(payload) > _MAX_EVENT_BYTES else _reason(client, json.loads(payload))
+    except (OSError, ValueError, RecursionError, AttributeError):
+        reason = _PROTECTED
     result = {}
-    if denied:
-        result = {
-            "permissionDecision": "deny",
-            "permissionDecisionReason": "Vector Guard protects operator settings and approval commands.",
-        }
+    if reason:
+        result = {"permissionDecision": "deny", "permissionDecisionReason": reason}
         if client != "copilot":
             result = {"hookSpecificOutput": {"hookEventName": "PreToolUse", **result}}
     print(json.dumps(result))

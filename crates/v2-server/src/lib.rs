@@ -29,12 +29,13 @@ use tokio::runtime::Handle;
 use v2_core::error::error_response;
 use v2_core::route_limits::{AdaptiveLimit, RateStore, RouteRate, local_rates};
 use v2_core::{
-    App, Gate, Param, QuerySchema, Reply, Route, TenantLimits, Tenants, Value, response_header,
+    App, Gate, Network, Param, Proxies, QuerySchema, Reply, Route, TenantLimits, Tenants, Value,
+    response_header,
 };
 use v2_db::row::Failed;
 use v2_db::{Pool, Settings, Tls};
 
-use crate::manifest::{Database, Limits, Manifest, RouteSpec};
+use crate::manifest::{Database, Limits, Manifest, RouteSpec, Server};
 use crate::oidc::Oidc;
 use crate::tokens::DigestTokens;
 
@@ -260,14 +261,37 @@ pub fn app(
         if let Some(permission) = &spec.allow {
             route = route.allow(permission);
         }
+        route = route.etag(spec.etag);
         if spec.is_native() {
             route = with_route_limits(route, spec, rates.as_ref())?;
         }
         routes.push(route);
     }
-    App::new(routes)
-        .map(|app| app.with_problem_details(manifest.server.problem_details))
-        .map_err(|e| e.to_string())
+    let app = App::new(routes).map_err(|e| e.to_string())?;
+    with_edge(
+        app.with_problem_details(manifest.server.problem_details),
+        &manifest.server,
+    )
+}
+
+/// The headers of every answer and the trusted proxies.
+fn with_edge(app: App, server: &Server) -> Result<App, String> {
+    let headers = server
+        .headers
+        .iter()
+        .map(|(name, value)| {
+            response_header(name, value).map_err(|problem| format!("header {name} {problem}"))
+        })
+        .collect::<Result<_, _>>()?;
+    let app = app.with_headers(headers);
+    let Some((trusted, header)) = &server.proxies else {
+        return Ok(app);
+    };
+    let networks: Option<Vec<_>> = trusted.iter().map(|text| Network::parse(text)).collect();
+    networks
+        .and_then(|networks| Proxies::new(networks, header))
+        .map(|proxies| app.with_proxies(proxies))
+        .ok_or_else(|| "check the networks and header of the proxies".to_owned())
 }
 
 fn with_route_limits(
