@@ -9,7 +9,7 @@ import pytest
 from test_one_orm import Target, target, tenant_name, tenant_of  # noqa: F401 (the fixture)
 from vector2 import (
     Access, App, Caller, Can, Children, Conflict, DatabaseError, Db, Deleted, MaxLen, Model, Ref, Role, Select, StartupError, Unique,
-    key, provider, query, rule, unit,
+    key, provider, query, rule, unit, unscoped,
 )
 from vector2.config.secret import Secret
 from vector2.data.group import CountRows, view_of as group_of
@@ -163,6 +163,28 @@ async def test_the_tenant_is_bound_to_the_value(sealed) -> None:
     assert open_row(keys, meta, card).number == "5"
     with pytest.raises(DatabaseError):
         open_row(keys, meta, dataclasses.replace(card, tenant_id="two"))
+
+
+async def test_the_table_is_bound_to_the_value(sealed) -> None:
+    from vector2.data.crypt import keys_of, open_row, seal_values
+
+    keys = keys_of(sealed.settings)
+    row_id = uuid.uuid4()
+    diary, paper = Diary(day="1", text="x"), Paper(folder_id=1, text="x")
+    value = seal_values(keys, meta_of(Diary), {"text": "x"}, "one", row_id)["text"]
+    same = {"id": row_id, "tenant_id": "one", "text": value}
+    assert open_row(keys, meta_of(Diary), dataclasses.replace(diary, **same)).text == "x"
+    # The same field name, tenant and row id in another table.
+    with pytest.raises(DatabaseError, match="does not open"):
+        open_row(keys, meta_of(Paper), dataclasses.replace(paper, **same))
+
+
+async def test_sql_by_hand_does_not_give_an_encrypted_model(sealed) -> None:
+    if sealed.kind in ("mongodb", "neo4j"):
+        pytest.skip("it has no SQL")
+    async with tables(sealed, Card) as db:
+        with unscoped(), pytest.raises(TypeError, match="cannot open the Encrypted"):
+            await db.sql(t"select id, tenant_id, owner, number, pin from data_secret_cards", into=Card)
 
 
 async def test_the_key_can_change(sealed) -> None:
