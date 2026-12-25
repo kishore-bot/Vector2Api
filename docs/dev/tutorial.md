@@ -275,6 +275,7 @@ On PostgreSQL you do not need `tables.py`: use `vector db generate` and `vector 
 
 ```sh
 python tables.py        # once
+vector docs app.py      # writes docs/api.md again, for the new routes
 vector check            # finds mistakes without a start
 vector dev
 ```

@@ -11,6 +11,7 @@ from pathlib import Path
 
 import vector2
 from vector2 import Model, Select, key, now
+from vector2.api.docs import FIRST_LINE
 from vector2.config.settings import Config
 from vector2.data.db import open_db
 
@@ -27,9 +28,12 @@ def test_the_tutorial_works(tmp_path):
         path.write_text(text, encoding="utf-8")
         if path.parent not in (tmp_path, tmp_path / "tests"):
             (path.parent / "__init__.py").touch()
+    (tmp_path / "docs").mkdir()             # `vector new` wrote this one for its own routes
+    (tmp_path / "docs/api.md").write_text(FIRST_LINE, encoding="utf-8")
 
     env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(Path(vector2.__file__).parent.parent), str(tmp_path)]), "PYTHONUTF8": "1"}
-    for command in (["tables.py"], ["-m", "vector2.cli.main", "check"],
+    vector = ["-m", "vector2.cli.main"]
+    for command in (["tables.py"], [*vector, "docs", "app.py"], [*vector, "check"],
                     ["-m", "pytest", "-q", "-p", "no:cacheprovider", "tests"]):
         done = subprocess.run([sys.executable, *command], cwd=tmp_path, env=env, capture_output=True, text=True,
                               encoding="utf-8", timeout=120, check=False)
