@@ -52,7 +52,6 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 ### Ready-made login
 - New: `vector2.login`. `Login(...)` with `App(SignIn)` gives sign-up, log-in, refresh and logout with tokens in the body or in cookies, API keys, and accounts per tenant on all five databases. `TwoStepSignIn` adds TOTP with recovery codes, `PasskeySignIn` passkeys and `PasswordReset` "forgot password". An app that does not use it loads none of it.
 - New: a handler can take `request: Request` as its first parameter, for its headers.
-- Fixed: a cached method saw an API key as an unlimited caller.
 - Fixed: on MongoDB `db.update` and `db.change` could return `None` when the row was deleted at the same time. They write and read in one step now.
 - Add it with `vector add login`. See [docs/dev/login.md](docs/dev/login.md).
 
