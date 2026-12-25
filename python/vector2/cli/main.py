@@ -115,13 +115,16 @@ def main(argv: list[str] | None = None) -> int:
     for stage in ("live", "preview", "activity"):
         actions.add_parser(stage, allow_abbrev=False)
     task = actions.add_parser("task", allow_abbrev=False, help="Check and run trusted snapshot tests")
-    task.add_argument("--approve-action", help="Approve the exact reviewed test snapshot once")
+    task.add_argument("--approve-action", help=argparse.SUPPRESS)  # refused: approvals come from `guard grant`
     actions.add_parser("approve", allow_abbrev=False).add_argument("digest")
+    grant = actions.add_parser("grant", allow_abbrev=False,
+                               help="List pending actions, or grant one after you type APPROVE at the terminal")
+    grant.add_argument("digest", nargs="?", metavar="DIGEST")
     pre = actions.add_parser("pre", allow_abbrev=False)
     pre.add_argument("tool")
     for field in ("unit", "contract", "name"):
         pre.add_argument("--" + field)
-    mcp.add_argument("--approve-action", help="Allow one matching ASK from vector guard pre")
+    mcp.add_argument("--approve-action", help=argparse.SUPPRESS)  # refused: approvals come from `guard grant`
     mcp.add_argument("--app", default="app.py", help="Trusted local app with the selected operation declarations")
     mcp.add_argument("--expose", action="append", default=[], metavar="UNIT.METHOD")
     mcp.add_argument("--app-origin", help="HTTPS loopback origin of the running app")
@@ -631,6 +634,9 @@ def _mcp(args: argparse.Namespace) -> int:
     # the server would start and then fail each Guard tool call with an unclear error.
     if sys.platform != "linux":
         raise CliError("vector mcp needs Linux, because Guard runs only on Linux. Use WSL on Windows.")
+    if args.approve_action is not None:
+        raise CliError("--approve-action was removed. Approve the action at a terminal with vector guard grant, "
+                       "then retry it.")
     from vector2.cli.mcp import start
     policy = Policy(role=args.role, level=args.level, allow_tests=args.allow_tests,
                     allow_db_doctor=args.allow_db_doctor)
@@ -646,7 +652,7 @@ def _mcp(args: argparse.Namespace) -> int:
             raise CliError("Choose a trusted app file inside the project.")
         app_tools = AppTools(load_app(str(path)), args.expose, url=args.app_origin, ca=args.app_ca,
                              token=os.environ.get("VECTOR_MCP_TOKEN"), level=policy.level)
-    return start(Path.cwd(), policy, args.approve_action, app_tools=app_tools)
+    return start(Path.cwd(), policy, app_tools=app_tools)
 
 
 def _guard(args: argparse.Namespace) -> int:

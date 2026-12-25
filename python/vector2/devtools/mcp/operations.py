@@ -71,6 +71,11 @@ class AppTools:
     def visible(self, name):
         return isinstance(name, str) and name in self._operations
 
+    def reads(self, name):
+        """Whether the operation only reads. A name that is not declared counts as a read, so it is refused as before."""
+        operation = self._operations.get(name)
+        return operation is None or operation.method in READ_METHODS or bool(operation.mcp_read)
+
     def call(self, name, fields):
         operation = self._operations[name]
         arguments, provided = [], dict(fields)

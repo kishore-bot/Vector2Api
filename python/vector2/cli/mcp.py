@@ -22,10 +22,10 @@ def _tool(name, description, field=None, *, optional=False):
     return {"name": name, "description": description, "inputSchema": schema}
 
 
-def start(root: Path, policy: Policy, approval: str | None = None, *, app_tools=None) -> int:
+def start(root: Path, policy: Policy, *, app_tools=None) -> int:
     """Serve one stdio session. Only the local operator can enable subprocess tools."""
     original = root.lstat()
-    guard = Guard(root, policy, approval)
+    guard = Guard(root, policy)
     tools = [
         _tool("find_code", "Call this before you write code. Give the task in a few words, or a name. Returns the code that "
               "exists for it, the feature where new code belongs, and the decisions about it.", "task"),

@@ -325,7 +325,7 @@ Agents use the app through MCP. The operator controls the access.
 
 1. Operator: `vector agent setup claude --role coding --level read` (add `--dry-run` first). Writes project MCP config, instructions and hooks.
 2. The agent talks to `vector mcp` over stdio. It sees only the operations the operator exposed (`--expose Unit.method`).
-3. Each request is checked by Guard (`vector guard pre TOOL ...`). Hooks run `vector agent hook <client> --pre`.
+3. Each request is checked by Guard (`vector guard pre TOOL ...`). Hooks run `vector agent hook <client> --pre`. An action that needs review answers `ASK` with an `action` name. Only the operator can approve it: `vector guard grant` at a terminal, then retry once. Naming the action grants nothing, and no flag or tool accepts an approval.
 4. Before you write code: `find_code` with the task, and `decisions`. Before you change something: `who_uses`. After: `check_code` until it says `accepted`.
 5. To change code without direct file access, call `propose_change`. A task (`vector agent task`) can limit the files. `G109` means: outside the task.
 6. The operator reviews: `vector agent list`, then `vector agent apply ID` and types `APPROVE`. Or `vector agent reject ID`.

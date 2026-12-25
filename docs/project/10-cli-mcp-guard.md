@@ -277,19 +277,20 @@ The default P28 restrictions always remain in effect.
 Only `run_tests`, `check_database` and `create_unit` can be placed in
 `review_tools`. Denials take precedence. Use the same role, level and
 runner flags for the preview and server. For example, review the new name
-and project sources before supplying the returned approval digest.
+and project sources before granting the returned `action`.
 
 ```sh
 vector guard pre create_unit --level write --name shipping
-vector mcp --level write --approve-action DIGEST
+vector guard grant          # at a terminal: the actions that wait
+vector guard grant DIGEST   # shows the action, asks for APPROVE
 ```
 
-The grant matches one call per server session, bound to the checkout path,
+The grant matches one call within 10 minutes, bound to the checkout path,
 role, level, tool, arguments, approved rules and inspected Python/config
-snapshot. The client cannot supply the grant. If a task check asks for
-review of test execution, rerun `vector guard task --approve-action DIGEST`
-after reviewing the test sources. A grant is a local operator flag. Anyone
-who controls the launch command can authorize another session.
+snapshot. The client cannot supply the grant, and no flag takes one. If a task
+check asks for review of test execution, review the test sources, grant the
+action and rerun `vector guard task`. A program that runs as the operator with
+a free shell can do what the operator can.
 
 ### Check coverage
 
@@ -371,7 +372,7 @@ It refuses edits that name `vector.guard.toml`, `.vector/guard`, `.mcp.json`,
 `.codex`, `.claude/settings.json`, `.claude/settings.local.json`, `.github/hooks`,
 `.github/copilot/settings.json` or `.github/copilot/settings.local.json`. It also
 refuses shell commands that explicitly name these paths, `--approve-action`,
-`guard approve`, `agent apply` or `agent reject`, however Vector is started.
+`guard approve`, `guard grant`, `agent apply` or `agent reject`, however Vector is started.
 The check removes quotes, shell line continuations, backslash and backtick
 escapes and `.` or `name/..` path segments in visible commands, and reads an
 argument list as one command. It does not expand variables, globs or `cd`, so

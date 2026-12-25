@@ -15,14 +15,17 @@ _TOOLS = {
     "security_scan", "inspect_config", "create_unit", "run_tests", "check_database", "propose_change",
     "find_code", "who_uses", "decisions", "check_code",
 }
-_EFFECTS = {"run_tests", "check_database", "create_unit"}
+# The app's write operations, reviewed like the tools above. Reads are checked by operation_access.
+_OPERATION = "call_operation"
+_EFFECTS = {"run_tests", "check_database", "create_unit", _OPERATION}
+_OPERATION_BYTES = 128 * 1024
 _FIELDS = {"create_unit": "name", "explain_contract": "contract", "inspect_unit": "unit", "explain": "unit",
            "find_code": "task", "who_uses": "name"}
 _MESSAGES = {
     "G001": "Choose an available tool with the required operator permissions.",
     "G002": "Use only the fields and declaration names shown in tools/list.",
     "G003": "Review vector.guard.toml and the local Guard state before retrying.",
-    "G004": "Review the action locally with vector guard pre before restarting MCP.",
+    "G004": "Ask the operator to approve this action at a terminal with vector guard grant, then retry.",
     "G005": "Resolve incomplete coverage or security findings with vector check.",
     "G006": "Run the project tests locally and resolve failures or incomplete coverage.",
     "G007": "Check the tool result and retry locally.",
@@ -42,6 +45,10 @@ def _valid(tool, arguments):
     if tool == "propose_change":
         from vector2.devtools.guard.change import valid_arguments
         return valid_arguments(arguments)
+    if tool == _OPERATION:
+        return set(arguments) == {"operation", "fields"} and isinstance(arguments["operation"], str) and (
+            0 < len(arguments["operation"]) <= 120 and isinstance(arguments["fields"], dict)
+            and len(json.dumps(arguments["fields"], separators=(",", ":"))) <= _OPERATION_BYTES)
     field = _FIELDS.get(tool)
     if not arguments:
         return field is None or tool == "explain"
@@ -77,13 +84,12 @@ def _snapshot(root, *, migrations=False):
 
 
 class Guard:
-    """Bind decisions and a single optional review grant to one project session."""
+    """Bind decisions to one project session. Only an operator's terminal grant lets a reviewed action run."""
 
-    def __init__(self, root: Path, policy: Policy, approval: str | None = None):
+    def __init__(self, root: Path, policy: Policy):
         self.root = root
         self.policy = policy
         self.original = root.lstat()
-        self.approval = approval
 
     def _rules(self):
         if not os.path.samestat(self.original, self.root.lstat()):
@@ -110,20 +116,32 @@ class Guard:
             return False
 
     def operation_access(self, selected):
-        """Audit an app tool decision without storing any of its inputs."""
-        return self._record("pre", "call_operation", [] if selected and self.operation_visible() else ["G001"])
+        """Audit a read-only app tool decision without storing any of its inputs."""
+        return self._record("pre", _OPERATION, [] if selected and self.operation_visible() else ["G001"])
 
-    def _record(self, stage, tool, codes, approval=None):
+    def operation_pre(self, name, fields, declared):
+        """Review a write of an app tool like any other effectful tool, with the same checks and audit."""
+        if not os.path.samestat(self.original, self.root.lstat()):
+            return _report("DENY", ["G008"])
+        if not declared:
+            return self._record("pre", _OPERATION, ["G001"])
+        return self._decide(_OPERATION, {"operation": name, "fields": fields})
+
+    def _record(self, stage, tool, codes, action=None):
         decision = "ASK" if codes == ["G004"] else "DENY" if codes else "ALLOW"
         guard_store.audit(self.root, stage, tool, decision, codes[:16])
-        return _report(decision, codes, **({"approval": approval} if approval else {}))
+        return _report(decision, codes, **({"action": action} if action else {}))
 
     def pre(self, tool, arguments):
         """Record a decision before dispatch, with no user strings in the activity log."""
         if not os.path.samestat(self.original, self.root.lstat()):
             return _report("DENY", ["G008"])
+        # A client may send the app's name for its own write, so it is unknown here.
         if not isinstance(tool, str) or tool not in _TOOLS:
             return self._record("pre", "unknown", ["G001"])
+        return self._decide(tool, arguments)
+
+    def _decide(self, tool, arguments):
         try:
             rules = self._rules()
         except (OSError, ValueError):
@@ -146,9 +164,9 @@ class Guard:
                 request = [str(self.root), rules["digest"], self.policy.role, self.policy.level,
                            tool, arguments, _snapshot(self.root)]
                 digest = hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
-                if self.approval != digest:
+                # The digest names the action. Only a terminal grant of it lets it run, once.
+                if not guard_store.review(self.root, digest, tool, arguments):
                     return self._record("pre", tool, ["G004"], digest)
-                self.approval = None
         return self._record("pre", tool, [])
 
     def _outside(self, path):
@@ -195,7 +213,7 @@ class Guard:
                     return self._record(stage, "check", ["G008"])
                 review = self.pre("run_tests", {})
                 if review["decision"] != "ALLOW":
-                    return self._record(stage, "check", review["codes"], review.get("approval"))
+                    return self._record(stage, "check", review["codes"], review.get("action"))
                 if mcp_runner.run_isolated_tests(self.root)["status"] != "passed":
                     codes.append("G006")
                 if before != _snapshot(self.root, migrations=True) or rules != self._rules():
