@@ -57,15 +57,56 @@ Tools the Guard knows (`_TOOLS` in `python/vector2/cli/guard.py`):
 
 | Tool | What it does |
 | --- | --- |
+| `find_code` | What exists for a task, where new code belongs, and the decisions about it |
+| `who_uses` | Who calls a class, method or function, and the routes, jobs and tests that depend on it |
+| `decisions` | Why the code is as it is, and which decisions are out of date |
+| `check_code` | `accepted` or `rejected`, with file, line and fix for each broken rule |
 | `project_map` | Overview of the project |
 | `explain`, `inspect_unit`, `explain_contract` | Wiring of a unit or contract |
 | `check_architecture` | Border checks |
 | `security_scan` | Static security scan |
 | `inspect_config` | Config, with secrets hidden |
 | `create_unit` | Make a unit. A change, so it is one of the effectful tools |
-| `run_tests` | Run the project's tests. Effectful. Enable with `--allow-tests` |
+| `run_tests` | Run the project's tests in a sandbox. Effectful. Enable with `--allow-tests` |
 | `check_database` | Database diagnostics. Effectful. Enable with `--allow-db-doctor` |
 | `propose_change` | Stage a change for review. It is not applied. |
+
+## 🧭 What the agent knows about your code
+
+A coding agent often writes what is there already, or breaks a caller that it did not see. Four tools prevent that. They need no model and no index file: Vector reads the source again when it changed, and never imports it.
+
+| When | Tool | The answer |
+| --- | --- | --- |
+| Before new code | `find_code("refund an order")` | Existing code with file and line, the feature it belongs to, the words nobody uses yet |
+| Before a change | `who_uses("Orders.refund")` | Each caller with its lines, then routes, jobs and tests |
+| Before both | `decisions()` | Reasons and lessons |
+| After the change | `check_code()` | The rules that are broken, with file, line and fix |
+
+`vector agent setup` writes these steps into the instructions of the agent. `possible` in an answer of `who_uses` means: a call of that name on a value whose class is not known. `complete: false` means that a file could not be read, so "nobody uses it" is not proven. Values, defaults and tokens are never in an answer.
+
+### Decisions and lessons
+
+```sh
+vector decision add "Refunds are never deleted" --why "The accountant needs them." --about Orders.refund
+vector decision add "Do not round before the sum" --kind lesson --why "Invoices were 1 cent off." --about Invoices.total
+vector decision list           # `stale` names code that changed since; exit code 1 then
+vector decision confirm 0001   # you read the new code and the decision is still right
+```
+
+A decision is a file in `docs/decisions/`, so it is reviewed and versioned with the code. An agent can only propose one, with `propose_change`. You apply it.
+
+### Limit the files of a task
+
+```sh
+vector agent task start refunds --allow features/orders --allow tests   # type APPROVE
+vector agent task show         # the task, and files that were changed outside of it
+vector agent task end
+```
+
+While a task runs, the hook refuses an edit of another file, a proposal for another file is refused, and `check_code` and `vector guard live` report every other file that changed (`G109`), also when a shell command changed it.
+
+> [!NOTE]
+> The limit stops mistakes. It is no wall against a hostile program that runs as you: such a program can do what you can do.
 
 ## 🛡️ Guard
 
@@ -93,7 +134,7 @@ vector agent apply <ID>             # type APPROVE at the terminal to apply
 vector agent reject <ID>            # reject one pending proposal
 ```
 
-A proposal is the full file contents, plus an optional unit to generate. It is staged in a private copy, checked by Guard, and stored with a digest. Apply works only from an interactive terminal, and only if the project still matches the snapshot the proposal was made against (`python/vector2/cli/agent_change.py`). Proposed tests are the agent's own code: they run at propose time only with `--allow-tests`, only when `vector.guard.toml` neither denies nor reviews `run_tests`, and only after the static checks pass. Paths in folders that the static checks skip (`build`, `dist`, `vendor`, `target`, `venv`, `node_modules`) are refused.
+A proposal is the full file contents, plus an optional unit to generate. It is staged in a private copy, checked by Guard, and stored with a digest. Apply works only from an interactive terminal, and only if the project still matches the snapshot the proposal was made against (`python/vector2/cli/agent_change.py`). Proposed tests are the agent's own code: they run at propose time only with `--allow-tests`, only when `vector.guard.toml` neither denies nor reviews `run_tests`, and only after the static checks pass. They run on a copy, in the same Linux namespaces as [the sandbox](#-the-sandbox): no network except an own `localhost`, no files of your computer, and every process ends with the run. Python's packages are there, read-only. When Linux refuses user namespaces (some containers, and Ubuntu with its default AppArmor rule), the tests run without isolation and the message says so. Paths in folders that the static checks skip (`build`, `dist`, `vendor`, `target`, `venv`, `node_modules`) are refused.
 
 ## 💬 Model calls: the AI gateway
 
