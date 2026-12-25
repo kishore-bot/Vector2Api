@@ -329,6 +329,32 @@ async fn a_cancelled_request_stops_its_handler() {
 }
 
 #[tokio::test]
+async fn a_body_in_many_parts_keeps_its_order() {
+    let echo = Route::new(Method::POST, "/echo", |_, body: Bytes| {
+        Reply::Now(Response::json(body.to_vec()))
+    });
+    let server = serve(vec![echo], Limits::default());
+    let client = Client::connect(&server).await;
+    for parts in [1usize, 2, 3, 40] {
+        let mut stream = client
+            .open(request("POST", "/echo").body(()).unwrap())
+            .await
+            .unwrap();
+        let mut sent = Vec::new();
+        for n in 0..parts {
+            // Parts of other lengths, and an empty one.
+            let part: Vec<u8> = (0..n * 97).map(|i| (i + n) as u8).collect();
+            sent.extend_from_slice(&part);
+            stream.send_data(Bytes::from(part)).await.unwrap();
+        }
+        stream.finish().await.unwrap();
+        let got = soon(answer(&mut stream)).await.unwrap();
+        assert_eq!(got.status, 200);
+        assert!(got.body[..] == sent[..], "{parts} parts");
+    }
+}
+
+#[tokio::test]
 async fn deadlines_end_slow_handlers_and_slow_clients() {
     let gate = Gate::new();
     let server = serve(
