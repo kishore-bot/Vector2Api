@@ -80,7 +80,7 @@ class RowPlan:
     exists_params: tuple[Source, ...] = ()
     # (body field, statement with $1 the value and $2 the tenant, 404 message).
     refs: tuple[tuple[int, str, str], ...] = ()
-    # See `vector2.data.db.explanations`.
+    # See `vector2.data.database.errors.explanations`.
     rules: tuple[tuple[str, int, str], ...] = ()
     taken: str = ""
     stale: str = ""
@@ -91,7 +91,7 @@ class RowPlan:
 
 
 def plan_row(select: Select[Any], where: str, public: bool, timeout: float = 10.0) -> RowPlan:
-    from vector2.data.db import explanations
+    from vector2.data.database.errors import explanations
     from vector2.data.tenant import check_mapping
     meta = meta_of(select.model)
     if meta.encrypted:

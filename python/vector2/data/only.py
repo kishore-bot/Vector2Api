@@ -137,7 +137,7 @@ def _counting(plain):
     @functools.wraps(plain)
     def counts_of(self, ref, key, *conditions):
         if active() is not None:
-            from vector2.data.db import counts_apart
+            from vector2.data.database.checks import counts_apart
 
             # Two filtered reads instead of one statement.
             return counts_apart(self, ref, key, conditions)
