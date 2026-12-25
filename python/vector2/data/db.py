@@ -18,7 +18,8 @@ from typing import Any, Never, overload
 
 from vector2.core import osfs
 from vector2 import _native
-from vector2.data import batch, group
+from vector2.data import batch
+lazy from vector2.data import group, paging  # only an app that groups or pages loads them
 lazy from vector2.data.cache import QueryCache  # pickle and copy load only with a database
 from vector2.data.monitor import Monitor
 from vector2.data.only import filtered
@@ -55,6 +56,9 @@ UNLIMITED = 1000
 SET_MANY_LIMIT = 1000
 # Rows that one `add_all` may store. Bigger lists are split by the caller.
 ADD_ALL_LIMIT = 1000
+# A save that keeps losing against others gives up.
+_SAVE_TRIES = 5
+_NOT_SAVED = "this {} could not be saved: it was changed or deleted meanwhile. Read it again"
 # Rows of one INSERT. Few sizes, so that few statements are prepared.
 ROWS_TOGETHER = (128, 64, 32, 16, 8, 7, 6, 5, 4, 3, 2, 1)
 # Conditions of one `counts`.
@@ -197,6 +201,19 @@ class Db:
         """The first row of a query, or None."""
         rows = await self._rows(_select(select), 1)
         return rows[0] if rows else None
+
+    async def page[M: Model](
+        self, select: Select[M] | type[M], *, size: int = 20, after: str | None = None,
+    ) -> paging.Page[M]:
+        """One page of the rows, with the total. See `vector2.data.paging`:
+
+            page = await db.page(Select(Order).newest(), size=20, after=cursor)
+
+        `page.next` goes back in as `after`. `size` is at most 1,000."""
+        select = _select(select)
+        wanted, sorts = paging.prepare(select, size, after)
+        rows = await self.all(wanted)
+        return paging.page_of(rows, size, sorts, await self.count(select))
 
     async def count(self, select: Select[Any] | type[Model]) -> int:
         """How many rows fit. A limit does not matter here."""
@@ -394,6 +411,96 @@ class Db:
             # A reference is missing. The steps below find out which one.
         rows = await self._write_refs(meta, sql, values, refs, tenant)
         return rows[0]
+
+    async def save_by[M: Model](self, row: M, *columns: Column) -> M:
+        """Adds the row, or changes the one that has the same values in these
+        columns, and returns what is stored:
+
+            await db.save_by(Order(number="A-1", total=5), Order.number)
+
+        The columns are those of one `Unique()` or `unique=[...]`. Two calls at
+        the same moment give one row. A row of another tenant is never touched,
+        and a deleted row stays deleted: both are a `Conflict`. With a
+        `version()`, a row that carries one must still be the stored one."""
+        meta = meta_of(type(row))
+        fields = _unique_key(meta, columns)
+        changes = {
+            name: getattr(row, name) for name, column in meta.columns.items()
+            if column.made is None and not column.soft and name != meta.tenant_name
+            and name not in meta.unique_keys[fields]
+        }
+        for name in meta.unique_keys[fields]:
+            if getattr(row, name) is None:
+                raise Invalid(f"{name}: is required")
+        return await self._save_by(meta, row, fields, changes)
+
+    async def _save_by(self, meta: Meta, row: Any, fields: tuple[str, ...], changes: dict[str, Any]) -> Any:
+        """One INSERT ... ON CONFLICT: the database decides which of the two it is."""
+        tenant = scope(meta)
+        given = _new_row(meta, row, tenant)
+        read = None
+        if version := meta.version_name:
+            read = given.pop(version, None)
+        values = _values(meta, given)
+        table = quoted(meta.table)
+        # Something must be set, or the row would not be returned.
+        sets = [f"{quoted(name)} = EXCLUDED.{quoted(name)}" for name in (changes or meta.unique_keys[fields][:1])]
+        where = []
+        if tenant is not None:
+            values.append(tenant)
+            where.append(f"{table}.{quoted(meta.tenant_name)} = ${len(values)}")
+        if meta.soft_name and hides_deleted():
+            where.append(f"{table}.{quoted(meta.soft_name)} IS NULL")
+        if version:
+            sets.append(f"{quoted(version)} = {table}.{quoted(version)} + 1")
+            if read is not None:
+                values.append(read)
+                where.append(f"{table}.{quoted(version)} = ${len(values)}")
+        places = ", ".join(f"${i + 1}" for i in range(len(given)))
+        sql = (
+            f"INSERT INTO {table} ({', '.join(map(quoted, given))}) VALUES ({places}) "
+            f"ON CONFLICT ({', '.join(map(quoted, fields))}) DO UPDATE SET {', '.join(sets)}"
+            f"{' WHERE ' + ' AND '.join(where) if where else ''} RETURNING {meta.names}"
+        )
+        row_tenant = given[meta.tenant_name] if meta.tenant_name else None
+        rows = await self._write_refs(meta, sql, values, _tenant_refs(meta, given), row_tenant)
+        if not rows:
+            raise Conflict(_NOT_SAVED.format(meta.cls.__name__))
+        return rows[0]
+
+    async def _save_in_steps(
+        self, meta: Meta, row: Any, fields: tuple[str, ...], changes: dict[str, Any], *, add_first: bool,
+    ) -> Any:
+        """For databases without a safe single statement: add, or else read and
+        change. The unique key of the database keeps it at one row."""
+        wanted = Select(meta.cls).where(
+            *(getattr(meta.cls, name) == getattr(row, name) for name in meta.unique_keys[fields])
+        )
+        version = meta.version_name
+        inside = self._in_transaction()
+        failed: Conflict | None = None
+        for attempt in range(_SAVE_TRIES):
+            found = None
+            if attempt or not add_first:
+                # A locking read sees what another transaction has stored meanwhile.
+                found = await self.first(wanted.lock() if inside and add_first else wanted)
+                if found is None and failed is not None and inside:
+                    break
+            try:
+                if found is None:
+                    return await self.add(dataclasses.replace(row, **{version: None}) if version else row)
+                if version and getattr(row, version) not in (None, getattr(found, version)):
+                    raise Conflict(_NOT_SAVED.format(meta.cls.__name__))
+                return await self.update(found, **changes) if changes else found
+            except Conflict as error:
+                # Inside a transaction a lost race may have ended it, so nothing more is written there.
+                if getattr(error, "busy", False) and inside:
+                    raise
+                failed = error
+        raise failed if failed else Conflict(_NOT_SAVED.format(meta.cls.__name__))
+
+    def _in_transaction(self) -> bool:
+        return current() is not None
 
     async def add_all[M: Model](self, rows: Iterable[M]) -> list[M]:
         """Stores up to 1,000 new rows, all or none, and returns them in the same
@@ -970,6 +1077,19 @@ def _failure(kind: str, code: str | None, message: str, constraint: str | None) 
             return Conflict("another request holds a lock on this data, try again")
         case _:
             return DatabaseError(message, code, constraint)
+
+
+def _unique_key(meta: Meta, columns: tuple[Column, ...]) -> tuple[str, ...]:
+    """The database columns of the unique key that stands on exactly these fields."""
+    if columns and all(isinstance(column, Column) and column.model is meta.cls for column in columns):
+        wanted = {column.name for column in columns}
+        for fields, declared in meta.unique_keys.items():
+            if set(declared) == wanted:
+                return fields
+    raise TypeError(
+        f"save_by needs the columns of one unique key of {meta.cls.__name__}, not {list(columns)!r}. "
+        "Declare Unique() on the field or unique=[(...)] on the model"
+    )
 
 
 def _kind(column: Column) -> str:

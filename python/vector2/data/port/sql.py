@@ -34,7 +34,7 @@ from vector2.data import tenant
 from vector2.data.db import (
     NO_CLASS, TENANT_HINT, UNLIMITED, Db, _raw_update_hint, counted, counts_apart, in_lock_order, set_many_checks,
 )
-from vector2.data.group import Grouping, order_of
+lazy from vector2.data.group import Grouping, order_of
 from vector2.data.model import Meta, Model, meta_of, quoted
 from vector2.data.port import codec, ddl, features, guard, query
 from vector2.data.only import filtered
@@ -196,7 +196,9 @@ class SqlPort(Db):
             case "rule":
                 return Invalid("a value breaks a rule of the table")
             case "busy":
-                return Conflict("another request changed the same data at the same time, try again")
+                busy = Conflict("another request changed the same data at the same time, try again")
+                busy.busy = True
+                return busy
             case "connection":
                 return Unavailable("the database cannot be reached, try again")
         return DatabaseError("the database refused the statement. The reason is in the log")
@@ -458,9 +460,8 @@ class SqlPort(Db):
             )
         return NotFound(f"there is no such {meta.cls.__name__}")
 
-    async def add[M: Model](self, row: M) -> M:
-        meta = meta_of(type(row))
-        scope = tenant.scope(meta)
+    def _given(self, meta: Meta, row: Any, scope: str | None) -> dict[str, Any]:
+        """The values of a new row. What the database fills in is left out."""
         given: dict[str, Any] = {}
         for column in meta.columns.values():
             value = getattr(row, column.name)
@@ -468,6 +469,9 @@ class SqlPort(Db):
                 if value is not None:
                     raise Invalid(f"{column.name}: leave the tenant field empty to use the caller's tenant")
                 value = scope
+            if value is None and column.made == "now" and self._dialect.name == "sqlite":
+                # SQLite's own default has milliseconds, which would not sort with the other times.
+                value = datetime.now(UTC)
             if value is None and column.made:
                 if column.sql_type == "uuid":
                     value = uuid.uuid7()
@@ -476,6 +480,11 @@ class SqlPort(Db):
             if value is None and not column.nullable:
                 raise Invalid(f"{column.name}: is required")
             given[column.name] = value
+        return given
+
+    async def add[M: Model](self, row: M) -> M:
+        meta = meta_of(type(row))
+        given = self._given(meta, row, tenant.scope(meta))
         row_tenant = given.get(meta.tenant_name) if meta.tenant_name else None
         await self._check_references(meta, given, row_tenant)
         names = ", ".join(map(quoted, given))
@@ -488,6 +497,43 @@ class SqlPort(Db):
         if key is None:
             key = last
         return await self._fetch(meta, key, row_tenant)
+
+    def _in_transaction(self) -> bool:
+        return self._holder is asyncio.current_task()
+
+    async def _save_by(self, meta: Meta, row: Any, fields: tuple[str, ...], changes: dict[str, Any]) -> Any:
+        if self._dialect.name == "mysql":
+            # MySQL's ON DUPLICATE KEY fires on any unique key and takes no WHERE.
+            return await self._save_in_steps(meta, row, fields, changes, add_first=True)
+        scope = tenant.scope(meta)
+        given = self._given(meta, row, scope)
+        read = None
+        if version := meta.version_name:
+            read = given.pop(version, None)
+        row_tenant = given.get(meta.tenant_name) if meta.tenant_name else None
+        await self._check_references(meta, given, row_tenant)
+        table = quoted(meta.table)
+        params = Params()
+        places = ", ".join(params(self._value(meta, name, value)) for name, value in given.items())
+        sets = [f"{quoted(name)} = EXCLUDED.{quoted(name)}" for name in (changes or meta.unique_keys[fields][:1])]
+        where = []
+        if scope is not None:
+            where.append(f"{table}.{quoted(meta.tenant_name)} = {params(scope)}")
+        if meta.soft_name and hides_deleted():
+            where.append(f"{table}.{quoted(meta.soft_name)} IS NULL")
+        if version:
+            sets.append(f"{quoted(version)} = {table}.{quoted(version)} + 1")
+            if read is not None:
+                where.append(f"{table}.{quoted(version)} = {params(read)}")
+        sql = (
+            f"INSERT INTO {table} ({', '.join(map(quoted, given))}) VALUES ({places}) "
+            f"ON CONFLICT ({', '.join(map(quoted, fields))}) DO UPDATE SET {', '.join(sets)}"
+            f"{' WHERE ' + ' AND '.join(where) if where else ''} RETURNING {self._names(meta)}"
+        )
+        rows, _, _ = await self._statement(sql, params.values, writes=True)
+        if not rows:
+            raise Conflict(f"this {meta.cls.__name__} could not be saved: it was changed or deleted meanwhile")
+        return self._model(meta, rows[0])
 
     async def update[M: Model](self, row: M, **changes: Any) -> M:
         meta = meta_of(type(row))

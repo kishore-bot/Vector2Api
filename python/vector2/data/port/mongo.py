@@ -34,7 +34,7 @@ from vector2.core.errors import (
 )
 from vector2.data import tenant
 from vector2.data.db import UNLIMITED, Db, counted, counts_apart
-from vector2.data.group import Grouping, order_of
+lazy from vector2.data.group import Grouping, order_of
 from vector2.data.model import ColumnMeta, Meta, Model, meta_of
 from vector2.data.port import codec, rules
 from vector2.data.port.known import every_model as _every_model
@@ -606,10 +606,9 @@ class MongoPort(Db):
                     raise NotFound(f"there is no such {target.cls.__name__}")
                 raise Invalid("a referenced row does not exist")
 
-    async def add[M: Model](self, row: M) -> M:
-        meta = meta_of(type(row))
+    async def _document(self, meta: Meta, row: Any) -> dict[str, Any]:
+        """A new row as it is stored, checked."""
         scope = tenant.scope(meta)
-        self._writable()
         document: dict[str, Any] = {}
         checked: dict[str, Any] = {}
         for column in meta.columns.values():
@@ -639,6 +638,12 @@ class MongoPort(Db):
         row_tenant = document.get(meta.tenant_name) if meta.tenant_name else None
         given = {name: getattr(row, name) for name in document}
         await self._check_references(meta, given, row_tenant)
+        return document
+
+    async def add[M: Model](self, row: M) -> M:
+        meta = meta_of(type(row))
+        self._writable()
+        document = await self._document(meta, row)
         try:
             await self._collection(meta).insert_one(document, session=self._session())
         except Exception as error:
@@ -646,6 +651,43 @@ class MongoPort(Db):
                 raise Conflict(f"this {meta.cls.__name__} exists already") from None
             raise
         return self._model(meta, document)
+
+    def _in_transaction(self) -> bool:
+        return self._session() is not None
+
+    async def _save_by(self, meta: Meta, row: Any, fields: tuple[str, ...], changes: dict[str, Any]) -> Any:
+        from pymongo import ReturnDocument
+
+        version = meta.version_name
+        if version and getattr(row, version) is not None:
+            # The version must be compared with the stored one, so the row is read first.
+            return await self._save_in_steps(meta, row, fields, changes, add_first=False)
+        self._writable()
+        document = await self._document(meta, row)
+        same = {name: document[name] for name in fields}
+        sets = {name: document[name] for name in changes}
+        clauses = [{name: {"$eq": value}} for name, value in same.items()] + hidden(meta)
+        fixed = {*same, *sets, version, meta.soft_name if hidden(meta) else None}
+        update: dict[str, Any] = {"$setOnInsert": {k: v for k, v in document.items() if k not in fixed}}
+        if sets:
+            update["$set"] = sets
+        if version:
+            update["$inc"] = {version: 1}
+        for attempt in range(2):
+            try:
+                stored = await self._collection(meta).find_one_and_update(
+                    {"$and": clauses}, update, upsert=True, projection={"_id": 0},
+                    return_document=ReturnDocument.AFTER, session=self._session(),
+                )
+                return self._model(meta, stored)
+            except Exception as error:
+                if type(error).__name__ != "DuplicateKeyError":
+                    raise
+                # Two inserted at once: the second try finds the winner. Not in a transaction,
+                # which the error has ended.
+                if attempt or self._in_transaction():
+                    break
+        raise Conflict(f"this {meta.cls.__name__} could not be saved: it was changed or deleted meanwhile")
 
     async def update[M: Model](self, row: M, **changes: Any) -> M:
         meta = meta_of(type(row))

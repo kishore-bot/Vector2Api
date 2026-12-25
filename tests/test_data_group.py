@@ -213,6 +213,6 @@ async def test_a_rule_with_only_filters_every_group(target) -> None:
         with tenant_of(tenant):
             await filled(db)
     tokens = {"ann": Caller(tenant, "ann", ("seller",)), "bob": Caller(tenant, "bob", ("seller",))}
-    async with app_on(target, App(Report, tokens=tokens)) as api:
+    async with app_on(target, Report, tokens=tokens) as api:
         assert (await api.call("Report.total", token="ann")).json == [2, 3, 2]
         assert (await api.call("Report.total", token="bob")).json == [1, 4, 4]

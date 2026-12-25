@@ -200,7 +200,7 @@ async def test_a_rule_with_only_refuses_it(target) -> None:
     async with tables(target, *MODELS) as db:
         with tenant_of(tenant):
             await db.add(Word(text="only", seen=2))
-    async with app_on(target, App(Words, tokens={"ann": Caller(tenant, "ann", ("writer",))})) as api:
+    async with app_on(target, Words, tokens={"ann": Caller(tenant, "ann", ("writer",))}) as api:
         reply = await api.call("Words.save", token="ann")
         assert reply.status == 500
     async with target.open() as db:

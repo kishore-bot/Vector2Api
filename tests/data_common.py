@@ -1,10 +1,12 @@
 """What the tests of the data features share: tables once per database, and an app on the target."""
 
 import contextlib
+import dataclasses
 from collections.abc import AsyncIterator
 from typing import Any
 
 from test_one_orm import Target
+from vector2 import App
 from vector2.config.settings import _test_database
 from vector2.data.model import meta_of
 from vector2.testing import TestApp
@@ -44,11 +46,15 @@ async def tables(target: Target, *models: type) -> AsyncIterator[Any]:
 
 
 @contextlib.asynccontextmanager
-async def app_on(target: Target, app: Any) -> AsyncIterator[TestApp]:
-    """A running app whose database is the target."""
-    token = _test_database.set(target.settings)
+async def app_on(target: Target, unit: type, **options: Any) -> AsyncIterator[TestApp]:
+    """A running app of this unit whose database is the target."""
+    settings = target.settings
+    if target.kind == "sqlite":
+        # The app looks for a relative file next to its own vector.toml.
+        settings = dataclasses.replace(settings, name=str(target.folder / settings.name))
+    token = _test_database.set(settings)
     try:
-        async with TestApp(app) as test:
+        async with TestApp(App(unit, **options)) as test:
             yield test
     finally:
         _test_database.reset(token)

@@ -105,6 +105,18 @@ def _changing(plain):
     return change
 
 
+def _saving(plain):
+    @functools.wraps(plain)
+    def save_by(self, row, *columns):
+        found = active()
+        if found is not None and type(row) in found:
+            # Insert or update cannot both be checked and atomic.
+            raise _refused("db.save_by")
+        return plain(self, row, *columns)
+
+    return save_by
+
+
 def _setting(plain):
     async def filtered(self, model, column, values, options):
         for key in values:
@@ -167,7 +179,7 @@ def _refusing(what: str):
 
 _WRAPPERS = {
     "all": _reading, "first": _reading, "count": _reading, "counts": _reading, "_grouped": _reading,
-    "find": _finding, "update": _writing, "delete": _writing, "change": _changing, "set_many": _setting,
+    "find": _finding, "save_by": _saving, "update": _writing, "delete": _writing, "change": _changing, "set_many": _setting,
     "counts_of": _counting, "_load_view": _viewing,
     "reach": _refusing("db.reach"), "_handwritten": _refusing("db.sql"),
 }

@@ -152,7 +152,7 @@ def _check(meta: Meta, place: str, name: str, mark: Any, shape: Shape) -> None:
             )
         column = _column_shape(meta, name)
         _usable(meta, name, place)
-        if shape.kind != column.kind or (column.kind == "choice" and shape.build.keys() != column.build.keys()):
+        if not _reads(shape, column):
             raise StartupError(f"{place}: has another type than {meta.cls.__name__}.{name}")
         if column.nullable and not shape.nullable:
             raise StartupError(f"{place}: the column may be NULL, so write `| None`")
@@ -170,6 +170,15 @@ def _check(meta: Meta, place: str, name: str, mark: Any, shape: Shape) -> None:
     wanted = "float" if function is Avg and kind == "int" else kind
     if shape.kind != wanted:
         raise StartupError(f"{place}: {function.__name__} of this column is a {_name(wanted)}")
+
+
+def _reads(shape: Shape, column: Shape) -> bool:
+    """Whether a field of this type holds what the column holds. A choice may be read as its str or int."""
+    if column.kind != "choice":
+        return shape.kind == column.kind
+    if shape.kind == "choice":
+        return shape.build.keys() == column.build.keys()
+    return shape.kind in ("str", "int") and all(type(value).__name__ == shape.kind for value in column.build)
 
 
 def _kind_of(meta: Meta, column: object, place: str) -> str:

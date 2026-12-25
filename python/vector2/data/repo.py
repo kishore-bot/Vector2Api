@@ -86,6 +86,11 @@ class Repo:
         async with self.db.transaction():
             return await self.db.add_all(rows)
 
+    async def save_by(self, row: Any, *columns: Column) -> Any:
+        """Adds the row, or changes the one with the same unique key, as `Db.save_by`."""
+        self._row(row)
+        return await self.db.save_by(row, *columns)
+
     async def linked(self, rows: Iterable[Any], ref: Column) -> dict[Any, Any]:
         """The rows that a Ref field points at, keyed by their key:
 
@@ -205,6 +210,10 @@ class Query:
 
     async def max(self, column: Column) -> Any:
         return await self._repo.db.max(column, self._select)
+
+    async def paged(self, size: int = 20, after: str | None = None) -> Any:
+        """A `Page` with the total and the next cursor, as `Db.page`."""
+        return await self._repo.db.page(self._select, size=size, after=after)
 
     async def page(self, size: int) -> list[Any]:
         """The first `size` matching rows. For the next page, filter on the

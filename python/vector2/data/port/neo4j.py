@@ -33,7 +33,7 @@ from vector2.core.errors import (
 )
 from vector2.data import tenant
 from vector2.data.db import UNLIMITED, Db, counted, counts_apart
-from vector2.data.group import Grouping, order_of
+lazy from vector2.data.group import Grouping, order_of
 from vector2.data.model import Meta, Model, constraint, meta_of
 from vector2.data.port import codec, features, rules
 from vector2.data.port.known import metas_by_table
@@ -844,6 +844,13 @@ class Neo4jPort(Db):
                 if attempt == 2:
                     raise
         raise AssertionError("unreachable")
+
+    def _in_transaction(self) -> bool:
+        return _OPEN.get() is not None
+
+    async def _save_by(self, meta: Meta, row: Any, fields: tuple[str, ...], changes: dict[str, Any]) -> Any:
+        # Read first: in Neo4j a refused add would end the transaction around it.
+        return await self._save_in_steps(meta, row, fields, changes, add_first=False)
 
     async def add[M: Model](self, row: M) -> M:
         meta = self._meta(type(row))

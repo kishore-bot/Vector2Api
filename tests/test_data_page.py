@@ -159,13 +159,13 @@ async def test_a_route_returns_a_typed_page_of_the_callers_rows_only(target) -> 
         with tenant_of(tenant):
             await filled(db)
     tokens = {name: Caller(tenant, name, ("holder",)) for name in ("ann", "bob")}
-    async with app_on(target, App(Items, tokens=tokens)) as api:
+    async with app_on(target, Items, tokens=tokens) as api:
         first = (await api.call("Items.list", token="ann")).json
         assert first["total"] == 5 and len(first["items"]) == 2
-        second = (await api.call("Items.list", data={"after": first["next"]}, token="ann")).json
+        second = (await api.call("Items.list", {"after": first["next"]}, token="ann")).json
         assert {row["owner"] for row in second["items"]} == {"ann"} and second["total"] == 5
         bob = (await api.call("Items.list", token="bob")).json
         assert (bob["total"], len(bob["items"]), bob["next"]) == (1, 1, None)
         # A cursor of one caller gives the other nothing that is not theirs.
-        stolen = (await api.call("Items.list", data={"after": first["next"]}, token="bob")).json
+        stolen = (await api.call("Items.list", {"after": first["next"]}, token="bob")).json
         assert {row["owner"] for row in stolen["items"]} <= {"bob"}
