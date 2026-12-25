@@ -76,7 +76,9 @@ class Orders:
 | `all(select)` | List of rows. |
 | `first(select)`, `count(select)` | First row, or a count. |
 | `counts(select, *conditions)` | Several counts in one query. See below. |
+| `counts_of(ref, key, *conditions)` | The same for the rows of one parent, with `NotFound` for a missing parent. |
 | `add(row)` | Insert. |
+| `add_all(rows)` | Insert up to 1,000 rows, all or none, in the same order. |
 | `update(row, **changes)` | Update a row. |
 | `change(model, key, *changes)` | Update by key. |
 | `delete(row)` | Delete. For a soft-delete model, sets the time instead. |
@@ -106,9 +108,17 @@ total, open_, late = await db.counts(
 )
 ```
 
+`db.counts_of` counts the rows that point at one row, and raises `NotFound` when that row does not exist for the caller. On PostgreSQL the check and the counts are one statement. The other databases send the check first.
+
+```python
+total, open_ = await db.counts_of(Task.project_id, project_id, Task.status == "open")
+```
+
 ### What a command costs
 
 Each statement is one trip to the database. A `@command` whose first statement is a read, such as `db.get(..., lock=True)`, starts its transaction in the same trip. `db.add` checks the tenant references of the row (`Ref`) in the same statement that stores it, and holds those rows until the transaction ends.
+
+`db.add_all` on PostgreSQL stores rows of one model together: one statement checks and holds the tenant references, then one `INSERT` stores up to 128 rows. So 300 rows with references take 6 statements in place of 300, and 2 rows take as many as two `db.add`. Rows of different models, rows where other fields are given, and the other databases go one by one.
 
 ## 📚 Repo
 

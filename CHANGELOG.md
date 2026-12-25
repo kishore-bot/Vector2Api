@@ -18,6 +18,9 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 - Change your code: a failed `db.add` of such a row, for example a duplicate, now ends the transaction, as it always did for rows without such references. Put it in `async with db.transaction():` to go on after a `Conflict`. A missing reference (`NotFound`) still does not end it.
 - A `@command` whose first statement is a read starts its transaction in the same trip.
 - New: `total, open_, late = await db.counts(select, condition, ...)` gives several counts in one query.
+- New: `total, open_ = await db.counts_of(Task.project_id, id, condition, ...)` also raises `NotFound` when the project does not exist. On PostgreSQL that is one statement.
+- New: `await db.add_all(rows)`. PostgreSQL stores rows of one model together, up to 128 in one statement. `Repo.add_all` uses it.
+- The SQL text of a query is written once for each shape and used again with other values.
 - New: a page filter can be any condition: `.filter(due_before=Task.due < Given, q=Task.title.icontains(Given), label=Through(...))`. `Given` is the value of the client. A page has up to 8 filters (it was 6).
 - See [docs/dev/data.md](docs/dev/data.md) and [P90](docs/project/records/P90.md).
 
@@ -32,6 +35,7 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 
 - Faster on one CPU with many clients: the network thread wakes Python once for all requests that are ready together. Small routes did 1.6 to 3.9 times as many requests a second. One client and most routes with a database see no real change. See [P91](docs/project/records/P91.md).
 - Rows are indexed for `scope()` only when a request uses it. A list of 20 rows is about 6 % faster.
+- Web commands with sessions, CORS or compression make their arguments once, JSON is compressed without a Python text in between, and an HTTP/3 upload in many parts is copied once less.
 - HTTP/2 uses 128 KiB of receive credit per stream, within the existing
   256 KiB connection window. Large uploads completed within the existing
   deadline in the delayed, lossy P88 test. The local benchmark drivers
