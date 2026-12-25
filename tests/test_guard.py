@@ -185,7 +185,7 @@ def test_app_writes_pass_the_same_guard_steps(project):
     assert app_calls(project, policy, app, [("app.orders_list", {})]) == [{"value": 1}]
     (project / "bad.py").write_text("x = 1   \n")
     (refused,) = app_calls(project, policy, app, [("app.orders_refund", {})])
-    assert refused["isError"] and refused["code"] == "E_FORBIDDEN" and refused["codes"] == ["G005"]
+    assert refused["isError"] and refused["code"] == "E_FORBIDDEN" and refused["codes"] == ["G101"]
     assert app.calls == ["app.orders_list"]
     (project / "bad.py").unlink()
     assert app_calls(project, policy, app, [("app.orders_refund", {})]) == [{"value": 1}]
