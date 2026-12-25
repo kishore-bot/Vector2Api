@@ -8,13 +8,16 @@ from pathlib import Path
 
 from vector2.cli import guard_live, guard_store, guard_task, mcp_project, mcp_runner, mcp_write
 from vector2.cli.agent_perm import Policy
+from vector2.cli.context import scope
 
 _TOOLS = {
     "project_map", "explain", "inspect_unit", "explain_contract", "check_architecture",
     "security_scan", "inspect_config", "create_unit", "run_tests", "check_database", "propose_change",
+    "find_code", "who_uses", "decisions", "check_code",
 }
 _EFFECTS = {"run_tests", "check_database", "create_unit"}
-_FIELDS = {"create_unit": "name", "explain_contract": "contract", "inspect_unit": "unit", "explain": "unit"}
+_FIELDS = {"create_unit": "name", "explain_contract": "contract", "inspect_unit": "unit", "explain": "unit",
+           "find_code": "task", "who_uses": "name"}
 _MESSAGES = {
     "G001": "Choose an available tool with the required operator permissions.",
     "G002": "Use only the fields and declaration names shown in tools/list.",
@@ -24,6 +27,7 @@ _MESSAGES = {
     "G006": "Run the project tests locally and resolve failures or incomplete coverage.",
     "G007": "Check the tool result and retry locally.",
     "G008": "The project changed. Repeat the review on a stable checkout.",
+    scope.CODE: "Undo changes outside the allowed files of this task, or ask the operator to widen the task",
     **guard_live.MESSAGES, **guard_task.MESSAGES,
 }
 
@@ -44,8 +48,12 @@ def _valid(tool, arguments):
     if not field or set(arguments) != {field}:
         return False
     value = arguments[field]
-    if not isinstance(value, str) or len(value) > 161:
+    if not isinstance(value, str) or len(value) > (400 if tool in ("find_code", "who_uses") else 161):
         return False
+    if tool == "find_code":
+        return 0 < len(value.strip()) <= 300 and value.isprintable()
+    if tool == "who_uses":
+        return all(part.isidentifier() for part in value.split("."))
     if tool == "create_unit":
         try:
             mcp_write.validate_name(value)
@@ -126,6 +134,8 @@ class Guard:
             return self._record("pre", tool, ["G002"])
         if tool in _EFFECTS:
             codes = guard_live.check_live(self.root, rules)
+            if tool == "create_unit" and self._outside(f"features/{arguments['name']}"):
+                codes.append(scope.CODE)
             if tool == "create_unit" and {"vector2", "vector2.unit"}.intersection(rules["forbidden_imports"]):
                 codes = sorted(set(codes) | {"G107"})
             if not mcp_project.invoke(self.root, "security_scan", {})["ok"]:
@@ -140,6 +150,20 @@ class Guard:
                     return self._record("pre", tool, ["G004"], digest)
                 self.approval = None
         return self._record("pre", tool, [])
+
+    def _outside(self, path):
+        """Whether the running task forbids a change of `path`. One that cannot be read forbids all."""
+        try:
+            return bool(scope.outside(scope.current(self.root), [path]))
+        except (OSError, ValueError):
+            return True
+
+    def _scope(self):
+        """The code of the task scope, when files outside of it were changed."""
+        try:
+            return [scope.CODE] if scope.changed_outside(self.root) else []
+        except (OSError, ValueError):
+            return [scope.CODE]
 
     def finish(self, tool, result):
         """Record outcomes and run live checks immediately after a generated change."""
@@ -161,7 +185,7 @@ class Guard:
                 before = _snapshot(self.root, migrations=True)
             except (OSError, ValueError):
                 before = None
-        codes = guard_live.check_live(self.root, rules)
+        codes = guard_live.check_live(self.root, rules) + self._scope()
         if stage == "task":
             codes.extend(guard_task.check_task(self.root))
             if before is None and not codes:

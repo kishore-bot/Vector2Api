@@ -9,8 +9,9 @@ import stat
 import tokenize
 import tomllib
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from graphlib import CycleError, TopologicalSorter
+from itertools import islice
 from pathlib import Path
 
 from vector2.core import osfs
@@ -107,6 +108,9 @@ def _read(path: Path, parent: int | None, expected: os.stat_result) -> bytes:
 
 
 class _ProjectFiles:
+    # A subclass that needs the whole project raises these.
+    most_entries, most_files, most_nodes = _MAX_ENTRIES, _MAX_FILES, _MAX_NODES
+
     def __init__(self, root: Path, config: bool = False):
         self.root = root
         self.config = config
@@ -128,7 +132,7 @@ class _ProjectFiles:
             with os.scandir(path if fd is None else fd) as entries:
                 names = []
                 for entry in entries:
-                    if self.entries >= _MAX_ENTRIES:
+                    if self.entries >= self.most_entries:
                         self.skipped += 1
                         break
                     self.entries += 1
@@ -153,14 +157,14 @@ class _ProjectFiles:
                         self.skipped += 1
                         continue
                     if stat.S_ISDIR(info.st_mode):
-                        if depth >= _MAX_DEPTH or self.entries >= _MAX_ENTRIES or self.files >= _MAX_FILES:
+                        if depth >= _MAX_DEPTH or self.entries >= self.most_entries or self.files >= self.most_files:
                             self.skipped += 1
                         else:
                             yield from self._walk(child, info, fd, depth + 1, in_tests or (depth == 0 and name == "tests"))
                     elif stat.S_ISREG(info.st_mode) and (
                         child.suffix == ".py" or self.config and depth == 0 and name in _CONFIG
                     ):
-                        if self.files >= _MAX_FILES or info.st_size > _MAX_FILE_BYTES or info.st_nlink != 1:
+                        if self.files >= self.most_files or info.st_size > _MAX_FILE_BYTES or info.st_nlink != 1:
                             self.skipped += 1
                             continue
                         self.files += 1
@@ -185,7 +189,7 @@ class _ProjectFiles:
         while pending:
             node, depth = pending.pop()
             self.nodes += 1
-            if self.nodes > _MAX_NODES or depth > 64:
+            if self.nodes > self.most_nodes or depth > 64:
                 raise ValueError("Project syntax exceeds inspection limits")
             pending.extend((child, depth + 1) for child in ast.iter_child_nodes(node))
         return source, tree
@@ -596,6 +600,20 @@ def config_summary(root: Path) -> dict:
 def _scan(root: Path) -> dict:
     files = _ProjectFiles(root, config=True)
     findings = []
+    for _, line, code in _scanned(files):
+        if len(findings) >= _MAX_FINDINGS:
+            return {"ok": False, "complete": False, "findings": findings}
+        findings.append({"code": code, "line": line, "message": security._MESSAGES[code]})
+    complete = not (files.skipped or files.filtered)
+    return {"ok": not findings and complete, "complete": complete, "findings": findings}
+
+
+def scan_places(root: Path) -> list[tuple[str, int, str]]:
+    """The findings of the security scan as file, line and code."""
+    return list(islice(_scanned(_ProjectFiles(root, config=True)), _MAX_FINDINGS))
+
+
+def _scanned(files: _ProjectFiles) -> Iterator[tuple[str, int, str]]:
     for path, data in files:
         try:
             if path.suffix == ".py":
@@ -605,13 +623,9 @@ def _scan(root: Path) -> dict:
                 results, comments = security._config(data.decode("utf-8"))
             ignores = security._ignored(comments)
             for line, code in sorted(set(results) - ignores):
-                if len(findings) >= _MAX_FINDINGS:
-                    return {"ok": False, "complete": False, "findings": findings}
-                findings.append({"code": code, "line": line, "message": security._MESSAGES[code]})
+                yield path.as_posix(), line, code
         except (SyntaxError, LookupError, ValueError, RecursionError, tokenize.TokenError):
             files.skipped += 1
-    complete = not (files.skipped or files.filtered)
-    return {"ok": not findings and complete, "complete": complete, "findings": findings}
 
 
 def invoke(root: Path, name: str, arguments: dict) -> dict:

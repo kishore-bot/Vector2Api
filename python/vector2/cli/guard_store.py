@@ -21,9 +21,10 @@ _REVIEW_TOOLS = {"create_unit", "run_tests", "check_database"}
 _TOOLS = _REVIEW_TOOLS | {
     "project_map", "explain", "inspect_unit", "explain_contract",
     "check_architecture", "security_scan", "inspect_config", "propose_change",
+    "find_code", "who_uses", "decisions", "check_code",
 }
 _DENY_TOOLS = _TOOLS | {"call_operation"}
-_ACTIONS = _DENY_TOOLS | {"resource", "prompt", "unknown", "check", "approve", "apply", "reject"}
+_ACTIONS = _DENY_TOOLS | {"resource", "prompt", "unknown", "check", "approve", "apply", "reject", "task_start", "task_end", "decision"}
 _STAGES = {"pre", "live", "task", "rules", "result", "proposal"}
 _DECISIONS = {"ALLOW", "ASK", "DENY"}
 _RULE_FIELDS = {"forbidden_imports", "deny_tools", "review_tools"}
@@ -194,7 +195,11 @@ def _state(store: int | None) -> dict:
 
 def _append(store: int, state: dict, event: dict) -> None:
     state["events"] = [*state["events"], event][-_EVENT_LIMIT:]
-    contents = json.dumps(state, separators=(",", ":")).encode("ascii")
+    _replace(store, _STATE_FILE, json.dumps(state, separators=(",", ":")).encode("ascii"))
+
+
+def _replace(store: int, name: str, contents: bytes) -> None:
+    """Write a private file of the Guard, whole or not at all."""
     temporary = f".state-{uuid4().hex}.tmp"
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
     fd = os.open(temporary, flags, 0o600, dir_fd=store)
@@ -203,7 +208,7 @@ def _append(store: int, state: dict, event: dict) -> None:
             stream.write(contents)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, _STATE_FILE, src_dir_fd=store, dst_dir_fd=store)
+        os.replace(temporary, name, src_dir_fd=store, dst_dir_fd=store)
         os.fsync(store)
     finally:
         try:
