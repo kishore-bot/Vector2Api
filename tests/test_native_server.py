@@ -836,7 +836,18 @@ async def test_the_same_answers_in_both_hosts_and_every_protocol(
 
 
 WEB_APP = """
+from typing import Annotated
+
 from vector2 import App, Caller, Model, Rate, key, query, unit
+from vector2.core.unit import Email, Pattern, Schemes, Url
+
+
+class WebContact(Model):
+    id: int = key()
+    email: Email
+    site: Url | None = None
+    hook: Annotated[str, Schemes("https")] = "https://example.com/in"
+    code: Annotated[str, Pattern("[A-Z]{3}-[0-9]+")] = "ABC-1"
 
 
 class WebNote(Model, tenant=True):
@@ -853,10 +864,12 @@ class WebNews(Model):
 @unit
 class Web:
     one = query(WebNote, path="/notes/{id}").get()
+    contact = query(WebContact, path="/contacts", allow="web.write").create(
+        WebContact.email, WebContact.site, WebContact.hook, WebContact.code)
     news = query(WebNews, path="/news", public=True, rate=Rate(2, per="minute")).newest().page(5)
 
 
-app = App(Web, tokens={"blue": Caller("blue"), "green": Caller("green")})
+app = App(Web, tokens={"blue": Caller("blue", permissions=("web.write",)), "green": Caller("green")})
 """
 
 
@@ -873,7 +886,7 @@ async def test_headers_etag_and_proxy_are_the_same_in_both_hosts(
     manifest = build(app_py, monkeypatch)
     async with (open_db(Config({"database": database}).database) as db,
                 native(server_binary, manifest, tls) as (_, port), hosted_app.serve(**tls.files) as hosted):
-        await db.create_tables(module.WebNote, module.WebNews)
+        await db.create_tables(module.WebNote, module.WebNews, module.WebContact)
         await db._run("INSERT INTO web_notes (tenant_id, title) VALUES ('blue', 'a')", [])
         for n, version in enumerate(PROTOCOLS):
             runs = []
@@ -902,6 +915,44 @@ async def test_headers_etag_and_proxy_are_the_same_in_both_hosts(
             for status, headers, _ in runs[0]:
                 assert headers["content-security-policy"] == "default-src 'none'", (version, status)
                 assert headers["strict-transport-security"] == "max-age=60", (version, status)
+
+
+# Each body and whether it is good. The checks of a field are the same without Python.
+CONTACTS = [
+    ({"email": "ann@example.com"}, True),
+    ({"email": "ann@example.com", "site": "http://example.com/a?b=c", "code": "XYZ-42"}, True),
+    ({"email": "ann@example.com", "site": None}, True),
+    ({"email": "ann"}, False),
+    ({"email": "a@b@example.com"}, False),
+    ({"email": "ann@example.com\nbcc: eve@example.com"}, False),
+    ({"email": "a" * 250 + "@example.com"}, False),
+    ({"email": "ann@example.com", "site": "javascript:alert(1)"}, False),
+    ({"email": "ann@example.com", "site": "https://"}, False),
+    ({"email": "ann@example.com", "hook": "http://example.com"}, False),
+    ({"email": "ann@example.com", "code": "xABC-1"}, False),
+    ({"email": "ann@example.com", "code": "ABC-1\n"}, False),
+    ({"email": "ann@example.com", "code": "ABC-\u0661"}, False),
+]
+
+
+async def test_field_rules_are_the_same_in_both_hosts(server_binary, database, tls, monkeypatch, tmp_path) -> None:
+    app_py = project(tmp_path, database)
+    app_py.write_text(WEB_APP, encoding="utf-8")
+    hosted_app = load_app(str(app_py))
+    module = sys.modules["app"]
+    manifest = build(app_py, monkeypatch)
+    async with (open_db(Config({"database": database}).database) as db,
+                native(server_binary, manifest, tls) as (_, port), hosted_app.serve(**tls.files) as hosted):
+        await db.create_tables(module.WebContact)
+        for body, good in CONTACTS:
+            answers = []
+            for at in (port, hosted.port):
+                _, status, _, text = await ask(tls, at, "POST", "/web/contacts", body, "blue")
+                found = json.loads(text)
+                found.pop("id", None)
+                answers.append((status, found))
+            assert answers[0] == answers[1], body
+            assert answers[0][0] == (200 if good else 400), (body, answers[0])
 
 
 async def test_a_stop_lets_a_waiting_write_finish(server_binary, database, tls, monkeypatch, tmp_path) -> None:

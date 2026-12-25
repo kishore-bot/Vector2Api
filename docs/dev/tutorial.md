@@ -352,7 +352,8 @@ async def everybody_sees_their_own_tasks(config) -> None:
 
 def test_everybody_sees_their_own_tasks(tmp_path):
     config = {"database": {"kind": "sqlite", "name": str(tmp_path / "test.db")}}
-    asyncio.run(everybody_sees_their_own_tasks(config))
+    # Windows needs this loop. Elsewhere it is the usual one.
+    asyncio.run(everybody_sees_their_own_tasks(config), loop_factory=asyncio.SelectorEventLoop)
 ```
 
 ```sh

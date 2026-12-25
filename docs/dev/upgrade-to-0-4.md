@@ -46,7 +46,7 @@ Do it in this order, on a copy of the database first.
 
 1. **Change the code** where the table below asks for it.
 2. Run `vector check`. It finds most of the mistakes. New warnings, for example about unused packages, do not stop it.
-3. Run `vector db generate`, read the migration with `vector db inspect`, then `vector db apply`. New tables appear only for the parts that you use: an app that uses none of them has nothing to migrate.
+3. Run `vector db generate`, read the migration with `vector db inspect`, then `vector db apply`. New tables appear only for the parts that you use: an app on PostgreSQL that uses none of them has nothing to migrate. On SQLite, repair the old times: [see below](#sqlite-times-of-0-3-0).
 4. Stop the old job workers before the new version serves requests. An old worker cannot read a job that an API key started. Jobs that wait from 0.3.0 run in the new version.
 5. Run your tests, then deploy.
 
@@ -60,8 +60,18 @@ Do it in this order, on a copy of the database first.
 | `Repo.save_by` exists | A `@repo` class with its own `save_by` hides it | Rename yours |
 | The description of a remote MCP tool is checked before each call | A changed one is refused | Review it and pin it again |
 
+### SQLite: times of 0.3.0
+
+0.3.0 stored the times of `now()` fields with milliseconds, 0.4.0 stores microseconds. Old rows can still be read and sorted, but an `==` filter misses them, and `db.page` sorted by such a time, oldest first, shows them twice. Stop the app and run this once for each `now()` field, here `created` in the table `notes`:
+
+```sql
+UPDATE notes SET created = substr(created, 1, 23) || '000Z' WHERE length(created) = 24;
+```
+
 ### Going back
 
 Install 0.3.0 again and put your old code back. `vector run` works with the upgraded database and leaves the new tables alone. `vector dev` and `vector db generate` of 0.3.0 stop when they see tables that your old code does not have, such as those of the login: they would delete them. Drop such tables by hand first, or stay with `vector run`.
 
-We tried this with an app of 0.3.0 from PyPI on PostgreSQL: rows, and jobs that were still waiting, went to 0.4.0 and back.
+Let the 0.4.0 job workers finish first: 0.3.0 cannot read a job that an API key started.
+
+We tried this with an app of 0.3.0 from PyPI on PostgreSQL, in the dev flavor. Jobs that were waiting ran in 0.4.0, and 0.3.0 could read and write the rows again afterwards.

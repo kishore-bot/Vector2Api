@@ -418,6 +418,10 @@ class Tasks:
 - A soft delete does not cascade to rows that point at it, on any database. A new row may point at a soft-deleted row, as on PostgreSQL. Neo4j follows the same rule.
 - Before this change, SQLite and MongoDB removed rows for real when `delete` ran. Rows already removed are gone.
 
+### Rows written by 0.3.0
+
+On SQLite, the times of `now()` fields need [one repair](upgrade-to-0-4.md#sqlite-times-of-0-3-0).
+
 ### Rows written by 0.2.0
 
 Old rows still read. They may compare wrongly with new rows:
