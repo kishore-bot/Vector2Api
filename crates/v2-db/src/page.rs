@@ -360,6 +360,7 @@ mod tests {
                     Type::Text {
                         min_len: 0,
                         max_len: 10,
+                        rule: None,
                     },
                 ),
                 (0, Type::INT),

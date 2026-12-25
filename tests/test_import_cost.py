@@ -20,6 +20,8 @@ UNUSED = (
     "vector2.storage.azure",
     "vector2.storage.gcs",
     "vector2.storage.s3",
+    "vector2.web.health",
+    "vector2.web.static",
 )
 
 APP = """

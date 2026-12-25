@@ -21,6 +21,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::timeout;
 use v2_core::Service;
+use v2_core::edge::{Extra, add_missing};
 
 use crate::http3::{bind, quic_settings};
 use crate::session::{SessionRoute, Sessions, frame};
@@ -149,18 +150,30 @@ async fn serve_connection(
             || !settings.enable_webtransport()
             || !settings.enable_datagram()
         {
-            reject(&quic, connect, v2_core::Error::BadRequest.into()).await;
+            reject(
+                &quic,
+                connect,
+                v2_core::Error::BadRequest.into(),
+                service.default_headers(),
+            )
+            .await;
             return None;
         }
         let (parts, _) = request.into_parts();
         // Browsers send no credentials on WebTransport, but any page could
         // read a public answer. The Origin check stops that, as for WebSocket.
         if !origin_allowed(&parts.headers, &origins) {
-            reject(&quic, connect, v2_core::Error::Forbidden.into()).await;
+            reject(
+                &quic,
+                connect,
+                v2_core::Error::Forbidden.into(),
+                service.default_headers(),
+            )
+            .await;
             return None;
         }
         let route = match SessionRoute::admit(
-            service,
+            service.clone(),
             &sessions,
             parts.uri,
             parts.headers,
@@ -168,20 +181,17 @@ async fn serve_connection(
         ) {
             Ok(route) => Arc::new(route),
             Err(error) => {
-                reject(&quic, connect, error).await;
+                reject(&quic, connect, error, service.default_headers()).await;
                 return None;
             }
         };
-        connect
-            .send_response(
-                Response::builder()
-                    .status(StatusCode::OK)
-                    .header("sec-webtransport-http3-draft", "draft02")
-                    .body(())
-                    .expect("static response"),
-            )
-            .await
-            .ok()?;
+        let mut accepted = Response::builder()
+            .status(StatusCode::OK)
+            .header("sec-webtransport-http3-draft", "draft02")
+            .body(())
+            .expect("static response");
+        add_missing(accepted.headers_mut(), service.default_headers());
+        connect.send_response(accepted).await.ok()?;
         Some((quic, conn, connect, route))
     };
     let Ok(Some((quic, conn, connect, route))) = timeout(limits.handshake_timeout, handshake).await
@@ -196,10 +206,12 @@ async fn reject(
     quic: &quinn::Connection,
     mut connect: RequestStream<Bidi, Bytes>,
     error: v2_core::Response,
+    extra: &Extra,
 ) {
     let mut response = Response::new(());
     *response.status_mut() = error.status;
     response.headers_mut().extend(error.headers);
+    add_missing(response.headers_mut(), extra);
     let _ = connect.send_response(response).await;
     if !error.body.is_empty() {
         let _ = connect.send_data(error.body).await;

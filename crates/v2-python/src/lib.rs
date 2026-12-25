@@ -34,6 +34,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(certificate::dev_certificate, m)?)?;
     m.add_function(wrap_pyfunction!(client::call, m)?)?;
     m.add_function(wrap_pyfunction!(schema::check, m)?)?;
+    m.add_function(wrap_pyfunction!(schema::text_fits, m)?)?;
     m.add_function(wrap_pyfunction!(vault::new_key, m)?)?;
     m.add_function(wrap_pyfunction!(vault::seal, m)?)?;
     m.add_function(wrap_pyfunction!(vault::unseal, m)?)?;

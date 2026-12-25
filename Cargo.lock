@@ -2510,6 +2510,7 @@ dependencies = [
  "bytes",
  "http",
  "itoa",
+ "regex",
  "ring",
  "ryu",
  "serde",

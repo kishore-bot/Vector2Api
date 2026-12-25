@@ -55,6 +55,14 @@ class Caller:
 
 
 @dataclass(frozen=True, slots=True)
+class ClientAddress:
+    """The address the request came from: `client: ClientAddress`. Behind a
+    proxy of `[proxy]` it is the client's. `ip` is None without a network."""
+
+    ip: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class Range:
     """Limits of an `int` or `float`: `Annotated[int, Range(1, 100)]`. Leave one
     side out for no limit: `Range(min=1)`."""
@@ -80,6 +88,37 @@ class MaxLen:
 
 
 @dataclass(frozen=True, slots=True)
+class Pattern:
+    """A `str` must match this regular expression as a whole:
+    `Annotated[str, Pattern(r"[A-Z]{3}-[0-9]+")]`. The engine checks it with
+    Rust's `regex`, which never backtracks. It has no look-around."""
+
+    regex: str
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class Schemes:
+    """A `str` must be a URL with one of these schemes:
+    `Annotated[str, Schemes("https")]`."""
+
+    names: tuple[str, ...]
+
+    def __init__(self, *names: str):
+        object.__setattr__(self, "names", names)
+
+
+@dataclass(frozen=True, slots=True)
+class _EmailText:
+    pass
+
+
+Email = Annotated[str, _EmailText()]
+"""An e-mail address in ASCII, at most 254 characters: `email: Email`."""
+Url = Annotated[str, Schemes("http", "https")]
+"""An `http` or `https` URL, at most 2048 characters: `website: Url`."""
+
+
+@dataclass(frozen=True, slots=True)
 class OperationMark:
     method: str
     path: str
@@ -92,6 +131,8 @@ class OperationMark:
     allow: str | None = None
     # The options as (name, value, source), where source is "rule set" or "decorator".
     rules: tuple = ()
+    # A GET answer carries an ETag.
+    etag: bool = False
     # False keeps the operation out of the MCP tools.
     mcp: bool = True
     # A raw route: any method, the body as bytes, and the handler gets a Request.
@@ -234,10 +275,10 @@ def query[F: Callable](fn: F, /) -> F: ...
 def query[F: Callable](
     *, path: str | None = None, public: bool = False, essential: bool = False,
     replica: bool = False, allow: str | None = None, mcp: bool = True,
-    rate: Rate | None = None, adaptive: AdaptiveLimit | None = None,
+    rate: Rate | None = None, adaptive: AdaptiveLimit | None = None, etag: bool = False,
 ) -> Callable[[F], F]: ...
 def query(fn=None, /, *, path=None, public=False, essential=False, replica=False, allow=None, mcp=True,
-          rate=None, adaptive=None):
+          rate=None, adaptive=None, etag=False):
     """Marks a method as a read, served with GET.
 
     A read may take one dataclass or list parameter as its JSON body. Then it
@@ -262,15 +303,18 @@ def query(fn=None, /, *, path=None, public=False, essential=False, replica=False
     """
     if isinstance(fn, RuleSet):
         return _from_rules(fn, query, path=path, public=public, essential=essential, replica=replica,
-                           allow=allow, mcp=mcp, rate=rate, adaptive=adaptive)
+                           allow=allow, mcp=mcp, rate=rate, adaptive=adaptive,
+                           etag=etag)
     if isinstance(fn, type):
         if not hasattr(fn, "__vector_model__"):
             raise TypeError(f"query(...) needs a method or a model, and {fn.__name__} is neither")
         _validate_allow(public, allow)
         _validate_limits(rate, adaptive)
+        if etag:
+            raise StartupError("etag=True goes on a method. For routes without Python, set [etag] enabled = true")
         return Select(fn, route=RouteMark(path, public, essential, replica, allow, rate, adaptive))
     return _mark(fn, "GET", path, public, allow=allow, essential=essential,
-                 rate=rate, adaptive=adaptive, extra={"replica": replica, "mcp": mcp})
+                 rate=rate, adaptive=adaptive, extra={"replica": replica, "mcp": mcp, "etag": etag})
 
 
 @overload
@@ -383,7 +427,7 @@ def _from_rules(rules: RuleSet, decorator, **given):
     a keyword set to its default value does not override. `path`, `mcp` and
     `method` belong to the decorator, not to the rule set."""
     defaults = inspect.signature(decorator).parameters
-    kept = {name: given[name] for name in ("path", "mcp", "method", "rate", "adaptive") if name in given}
+    kept = {name: given[name] for name in ("path", "mcp", "method", "rate", "adaptive", "etag") if name in given}
     overrides = {name: value for name, value in given.items()
                  if name not in kept and value != defaults[name].default}
     merged = {**dict(rules.options), **overrides}

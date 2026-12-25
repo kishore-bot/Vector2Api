@@ -40,6 +40,15 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 - `run_tests`, `vector guard task` and proposed tests run in a sandbox on Linux: no network, none of your files. A test that needs the internet or a file outside the project fails there. Without user namespaces the tests run as before, and the message says so.
 - See [docs/dev/ai-and-mcp.md](docs/dev/ai-and-mcp.md).
 
+### Web
+- Change your code: every answer now has `X-Content-Type-Options`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`, and outside dev `Strict-Transport-Security`. A page that you frame needs `[security] frame_options = "SAMEORIGIN"`.
+- Change your code: `[metrics].allow` is now enforced, by default only this machine. A scraper elsewhere needs its network there.
+- New: `Email`, `Url`, `Schemes` and `Pattern` for fields, checked by the engine.
+- New: `[proxy] trusted` and `client: ClientAddress`. The rate of public routes uses the client's address behind a proxy.
+- New: `@query(etag=True)` and `[etag] enabled`, with 304.
+- New: `HealthRoutes` with `/live` and `/ready`, and `Static(folder, path=...)`.
+- See [docs/dev/routing-and-web.md](docs/dev/routing-and-web.md).
+
 ### Only what you use
 - An app loads only the parts that it uses. A small app without a database loads 48 modules of the framework, not 91.
 - New: `vector check` and `vector build --native` warn about files that import each other, `shared/` that uses a feature, features that reach into each other, packages that are unused or not declared, and add-ons that nothing uses. `vector check --json` gives them the level `warning`. The check still passes.

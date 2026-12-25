@@ -22,6 +22,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from vector2 import _native
+from vector2.core.unit import ClientAddress
 from vector2.cli.mcp_operations import AppTools
 from vector2.core.errors import Forbidden, Invalid, Overloaded, StartupError
 from vector2.core.unit import Caller
@@ -167,6 +168,8 @@ class LocalTools:
         for kind, index in op.sources:
             if kind == "caller":
                 args.append(caller)
+            elif kind == "client":
+                args.append(ClientAddress())
             elif kind == "body":
                 if "body" not in arguments:
                     raise Invalid(f"{name} needs a body.")

@@ -176,6 +176,7 @@ def _around(op: Operation, cors: Any, sessions: Sessions | None, compression: An
                 body = bytes(_native.encode(reply.value))
                 if _find(pairs, "content-type") is None:
                     pairs.append(("content-type", "application/json"))
+            # A stream is sent as it is.
             if isinstance(body, bytes) and body and _find(pairs, "content-encoding") is None:
                 hdrs: dict[str, str] = {}
                 if (kind := _find(pairs, "content-type")) is not None:

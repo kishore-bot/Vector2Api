@@ -34,6 +34,7 @@ from vector2.core.unit import (
     UNIT_LIMIT,
     UNIT_PATH,
     Caller,
+    ClientAddress,
     Inject,
     OperationMark,
     kebab,
@@ -78,6 +79,10 @@ class Operation:
     page: "PagePlan | None" = None
     # One row by its key, which the engine serves without Python. See `native`.
     row: "RowPlan | None" = None
+    # A GET answer carries an ETag, and a request that has it gets 304.
+    etag: bool = False
+    # Set for a `client: ClientAddress` parameter. The engine calls it with the address.
+    client_type: object = None
     # `call` gets one `Again`, which makes the arguments, as often as needed.
     fresh: bool = False
     # Reads an `Idempotency-Key`.
@@ -291,6 +296,12 @@ def _clearing(graph: Graph, table: str) -> Callable[[], None]:
 # Handlers
 
 
+def _etag(mark: OperationMark, method: str, where: str) -> bool:
+    if mark.etag and method != "GET":
+        raise StartupError(f"{where}: etag=True needs a GET route, and this one is {method}")
+    return mark.etag
+
+
 def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Operation:
     function = inspect.getattr_static(cls, name)
     where = f"{cls.__name__}.{name}"
@@ -308,6 +319,7 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
     query_params: list[Parameter] = []
     body: Shape | None = None
     sources: list[tuple[str, int]] = []
+    client_type = None
     needs: dict[str, Node] = {}
     # What the handler gets, in its own order: a source, or an injected node.
     slots: list[int | Node] = []
@@ -337,6 +349,10 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
             if mark.public:
                 raise StartupError(f"{here}: a public handler has no caller")
             sources.append(("caller", 0))
+            continue
+        if hint is ClientAddress:
+            client_type = ClientAddress
+            sources.append(("client", 0))
             continue
         if place := _row_place(param, hint, placeholders):
             about = meta_of(hint)
@@ -450,6 +466,8 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
         mcp=mark.mcp,
         rate=mark.rate,
         adaptive=mark.adaptive,
+        etag=_etag(mark, method, where),
+        client_type=client_type,
         # A handler that returns a Reply sets its own status and headers.
         reply_type=Reply if found.get("return") is Reply else None,
     )

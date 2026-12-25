@@ -6,7 +6,11 @@ use v2_core::{Data, Field, Param, QuerySchema, Type, Value};
 
 fn text(max_len: usize) -> Type {
     let min_len = 0;
-    Type::Text { min_len, max_len }
+    Type::Text {
+        min_len,
+        max_len,
+        rule: None,
+    }
 }
 
 fn list(item: Type, max_len: usize) -> Type {

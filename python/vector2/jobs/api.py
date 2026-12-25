@@ -265,7 +265,10 @@ def _fingerprint(shape: Shape, job_name: str) -> tuple:
         for field in shape.fields
     )
     item = _fingerprint(shape.item, job_name) if shape.item else None
-    return shape.kind, shape.min, shape.max, shape.nullable, identity, fields, item
+    print_ = shape.kind, shape.min, shape.max, shape.nullable, identity, fields, item
+    # Only when set, so jobs that are queued already keep their fingerprint.
+    rules = (shape.format, shape.schemes, shape.pattern)
+    return (*print_, rules) if any(rules) else print_
 
 
 def _type_key(cls: type) -> tuple[str, str]:

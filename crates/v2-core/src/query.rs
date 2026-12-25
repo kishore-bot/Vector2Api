@@ -35,7 +35,14 @@ impl Param {
     /// UTF-8 text of at most `max_len` characters.
     pub fn text(name: &str, max_len: usize) -> Self {
         let min_len = 0;
-        Self::new(name, Type::Text { min_len, max_len })
+        Self::new(
+            name,
+            Type::Text {
+                min_len,
+                max_len,
+                rule: None,
+            },
+        )
     }
 
     /// Makes the parameter optional. Without a default it is required.

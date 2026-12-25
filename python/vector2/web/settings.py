@@ -1,5 +1,5 @@
 """The web sections of vector.toml: `[cors]`, `[session]`, `[compression]`,
-`[uploads]`, `[http_client]` and `[metrics]`.
+`[uploads]`, `[http_client]`, `[metrics]`, `[security]`, `[proxy]` and `[etag]`.
 
 A section is read only when the file has it. Each one is checked here, and the
 release flavor refuses the unsafe choices.
@@ -17,7 +17,10 @@ from vector2.core.unit import MaxLen, MinLen, Range
 from vector2.web import cors
 from vector2.web.compression import ORDER as CODINGS
 
-SECTIONS = ("cors", "session", "compression", "uploads", "http_client", "metrics")
+SECTIONS = ("cors", "session", "compression", "uploads", "http_client", "metrics", "security", "proxy", "etag")
+# Where HSTS is off unless asked for: it would pin a developer's browser to https for localhost.
+_LOCAL = "dev"
+_YEAR = 31536000
 
 
 @dataclasses.dataclass(frozen=True)
@@ -79,9 +82,8 @@ class HttpClientSettings:
 @dataclasses.dataclass(frozen=True)
 class MetricsSettings:
     """`/metrics`. Off by default. When on, it needs `token`: a scraper sends it as
-    `Authorization: Bearer <token>`. `allow` lists the networks that may read it, but
-    the engine does not pass the client address to Python yet, so `allow` is not
-    enforced on the route (see `vector2.web.metrics.allowed`)."""
+    `Authorization: Bearer <token>`. `allow` lists the networks that may read it,
+    by the client's address (see `[proxy]`). `public` skips that list."""
 
     enabled: bool = False
     path: Annotated[str, MaxLen(128)] = "/metrics"
@@ -92,6 +94,35 @@ class MetricsSettings:
 
 
 @dataclasses.dataclass(frozen=True)
+class SecuritySettings:
+    """Headers on every answer. A header that a handler sets is left as it is."""
+
+    headers: bool = True
+    # Seconds of Strict-Transport-Security. Not set: one year, and none in dev. 0 is off.
+    hsts_seconds: Annotated[int, Range(0, 63072000)] | None = None
+    hsts_subdomains: bool = False
+    referrer_policy: Literal["no-referrer", "same-origin", "strict-origin-when-cross-origin"] = "no-referrer"
+    frame_options: Literal["DENY", "SAMEORIGIN"] = "DENY"
+    content_security_policy: Annotated[str, MaxLen(4096)] = ""
+
+
+@dataclasses.dataclass(frozen=True)
+class ProxySettings:
+    """The proxies in front of the server. Only they are believed about who the client is."""
+
+    trusted: Annotated[list[str], MaxLen(64)] = dataclasses.field(default_factory=list)
+    # The one header that your proxy writes.
+    header: Literal["x-forwarded-for", "forwarded"] = "x-forwarded-for"
+
+
+@dataclasses.dataclass(frozen=True)
+class EtagSettings:
+    """`enabled` gives every GET query an ETag. `@query(etag=True)` gives one route one."""
+
+    enabled: bool = False
+
+
+@dataclasses.dataclass(frozen=True)
 class WebSettings:
     cors: cors.CorsPolicy
     session: SessionSettings | None
@@ -99,6 +130,9 @@ class WebSettings:
     uploads: UploadSettings
     http_client: HttpClientSettings
     metrics: MetricsSettings
+    security: SecuritySettings = dataclasses.field(default_factory=SecuritySettings)
+    proxy: ProxySettings = dataclasses.field(default_factory=ProxySettings)
+    etag: EtagSettings = dataclasses.field(default_factory=EtagSettings)
 
 
 _CLASSES = {
@@ -108,6 +142,9 @@ _CLASSES = {
     "uploads": UploadSettings,
     "http_client": HttpClientSettings,
     "metrics": MetricsSettings,
+    "security": SecuritySettings,
+    "proxy": ProxySettings,
+    "etag": EtagSettings,
 }
 
 
@@ -120,6 +157,40 @@ def with_cors(web: WebSettings, policy: cors.CorsPolicy, flavor: str) -> WebSett
     """The settings with the CORS rules of `Access`."""
     _check_origins(policy, flavor, "Access(cors=...)")
     return dataclasses.replace(web, cors=policy)
+
+
+def security_headers(found: SecuritySettings, flavor: str) -> list[tuple[str, str]]:
+    """The header pairs that the engine adds to every answer."""
+    if not found.headers:
+        return []
+    seconds = found.hsts_seconds
+    if seconds is None:
+        seconds = 0 if flavor == _LOCAL else _YEAR
+    pairs = [("x-content-type-options", "nosniff"), ("referrer-policy", found.referrer_policy),
+             ("x-frame-options", found.frame_options)]
+    if seconds:
+        subdomains = "; includeSubDomains" if found.hsts_subdomains else ""
+        pairs.append(("strict-transport-security", f"max-age={seconds}{subdomains}"))
+    if policy := found.content_security_policy:
+        if not policy.isascii() or not policy.isprintable():
+            raise StartupError("vector.toml [security].content_security_policy is one line of ASCII text")
+        pairs.append(("content-security-policy", policy))
+    return pairs
+
+
+def _check_proxy(found: ProxySettings) -> None:
+    for net in found.trusted:
+        try:
+            # As the engine reads it: an address and, after a /, a number of bits.
+            address, _, bits = net.partition("/")
+            ipaddress.ip_address(address)
+            ipaddress.ip_network(net, strict=False)
+            if bits and not bits.isdigit():
+                raise ValueError(net)
+        except ValueError as error:
+            raise StartupError(f"vector.toml [proxy].trusted has {net!r}. Use CIDR, such as 10.0.0.0/8") from error
+        if ipaddress.ip_network(net, strict=False).prefixlen == 0:
+            raise StartupError(f"vector.toml [proxy].trusted has {net!r}, so any client could name its address")
 
 
 def read_web(config) -> WebSettings:
@@ -161,7 +232,15 @@ def read_web(config) -> WebSettings:
     if refused("web.http_client_private", flavor) and http_client.allow_private:
         raise StartupError("vector.toml [http_client]: release refuses allow_private = true")
 
+    security = values.get("security", SecuritySettings())
+    security_headers(security, flavor)
+    proxy = values.get("proxy", ProxySettings())
+    _check_proxy(proxy)
+
     return WebSettings(
+        security=security,
+        proxy=proxy,
+        etag=values.get("etag", EtagSettings()),
         cors=policy,
         session=values.get("session"),
         compression=compression,
