@@ -42,6 +42,8 @@ class CodeFound:
     # Best first. Empty: nothing fits, so it is a new feature.
     belongs_to: list[Place]
     decisions: list[Decision]
+    # Words of the task that no declaration has. That part is probably new.
+    unknown: list[str]
     advice: str
     # False: some files could not be read, so something may be missing here.
     complete: bool
@@ -57,7 +59,8 @@ def _stem(word: str) -> str:
     for end, put in (("ies", "y"), ("sses", "ss"), ("ing", ""), ("ed", ""), ("s", "")):
         if word.endswith(end) and len(word) - len(end) >= 3 and not word.endswith(("ss", "us", "is")):
             return word[:-len(end)] + put
-    return word.removesuffix("e") if len(word) > 4 else word
+    # "change" and "changing", but not "state" and "stats".
+    return word.removesuffix("e") if len(word) > 5 else word
 
 
 def find(index: CodeIndex, decisions: list[Decision], text: str) -> CodeFound:
@@ -69,7 +72,9 @@ def find(index: CodeIndex, decisions: list[Decision], text: str) -> CodeFound:
     wanted = set(words_of(text))
     about = [one for one in decisions if one.status == "active" and (
         names & set(one.about) or len(wanted & set(words_of(f"{one.title} {one.why}"))) >= min(2, len(wanted)))]
-    return CodeFound([shown(symbol) for symbol in ranked[:MOST_FOUND]], places, about[:5], _advice(ranked, places),
+    unknown = _unknown(index, text) if ranked else []
+    return CodeFound([shown(symbol) for symbol in ranked[:MOST_FOUND]], places, about[:5], unknown,
+                     _advice(ranked, places, unknown),
                      not index.unread, max(0, len(ranked) - MOST_FOUND))
 
 
@@ -124,7 +129,18 @@ def _place(index: CodeIndex, feature: str) -> Place:
     return Place(feature, files[:20], public[:30], sorted(tests)[:10])
 
 
-def _advice(ranked: list[Symbol], places: list[Place]) -> str:
+def _unknown(index: CodeIndex, text: str) -> list[str]:
+    if any(f".{name}".endswith(f".{text.strip()}") for name in index.symbols):
+        return []
+    known = {word for symbol in index.symbols.values()
+             for word in words_of(f"{symbol.name} {symbol.signature} {symbol.about}")}
+    return [word for word in dict.fromkeys(_words(text).split("_")) if (stem := words_of(word)) and stem[0] not in known]
+
+
+def _advice(ranked: list[Symbol], places: list[Place], unknown: list[str]) -> str:
+    if unknown:
+        return (f"Nothing here is about: {', '.join(unknown)}. Reuse the found code for the rest. A new subject gets its "
+                "own feature with create_unit; a part of an existing one goes into its folder.")
     if places:
         return (f"Look at the found code first and reuse it. New code for this belongs in {places[0].feature}/. Other "
                 "features may import only its unit.py and schemas.py.")

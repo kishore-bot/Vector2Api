@@ -13,7 +13,7 @@ MOST_USES = 50
 class UsedAt:
     user: str
     file: str
-    line: int
+    lines: list[int]
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,9 +59,10 @@ def who_uses(index: CodeIndex, name: str) -> Impact | Unclear:
         if (symbol := index.symbols.get(one)) is not None:
             for kind in _roles(index, one, symbol.kind, symbol.file):
                 kinds[kind].append(one)
-    return Impact(shown(index.symbols[target]), _at(direct), _at(possible), kinds["route"][:MOST_USES],
+    callers = _at(direct)
+    return Impact(shown(index.symbols[target]), callers[:MOST_USES], _at(possible)[:MOST_USES], kinds["route"][:MOST_USES],
                   kinds["job"][:MOST_USES], kinds["test"][:MOST_USES], _advice(index, direct, possible, kinds["test"]),
-                  not index.unread, max(0, len(direct) - MOST_USES))
+                  not index.unread, max(0, len(callers) - MOST_USES))
 
 
 def _within(name: str, owner: str) -> bool:
@@ -88,7 +89,11 @@ def _roles(index: CodeIndex, name: str, kind: str, file: str) -> list[str]:
 
 
 def _at(uses: list[Use]) -> list[UsedAt]:
-    return [UsedAt(use.user, use.file, use.line) for use in uses[:MOST_USES]]
+    """One entry for each user, with all its lines."""
+    lines: dict[tuple[str, str], set[int]] = {}
+    for use in uses:
+        lines.setdefault((use.user, use.file), set()).add(use.line)
+    return [UsedAt(user, file, sorted(found)) for (user, file), found in lines.items()]
 
 
 def _advice(index: CodeIndex, direct: list[Use], possible: list[Use], tests: list[str]) -> str:

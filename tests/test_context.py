@@ -69,7 +69,7 @@ def test_a_changed_file_is_read_again_and_the_others_are_not(shop, monkeypatch):
 
 def test_a_call_through_an_injected_unit_is_found(shop):
     found = impact(shop, "Orders.show")
-    assert [(use.user, use.file, use.line) for use in found.direct] == [(CHARGE, "features/payments/unit.py", 12)]
+    assert [(use.user, use.file, use.lines) for use in found.direct] == [(CHARGE, "features/payments/unit.py", [12])]
     # `settle` calls `charge`, so a change of `show` can break the job.
     assert found.jobs == ["features.payments.unit.Payments.settle"] and CHARGE in found.routes
     assert found.complete
@@ -121,6 +121,15 @@ def test_the_words_of_a_task_lead_to_the_feature(shop):
 def test_a_new_subject_gets_no_wrong_place(shop):
     found = find(Reader(shop).read(), [], "weather forecast")
     assert found.found == [] and found.belongs_to == [] and "create_unit" in found.advice
+    # One word fits by chance. The agent must see that the rest does not exist.
+    found = find(Reader(shop).read(), [], "customer registration")
+    assert found.unknown == ["registration"] and "Nothing here is about: registration" in found.advice
+
+
+def test_a_caller_is_one_entry_with_all_its_lines(shop):
+    direct = impact(shop, "features.orders.models.Order").direct
+    assert [use.lines for use in direct if use.user == SHOW] == [[18, 19]]
+    assert len({use.user for use in direct}) == len(direct)
 
 
 # Decisions
