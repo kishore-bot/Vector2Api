@@ -16,11 +16,11 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 
 from vector2 import _native
-from vector2.core.errors import Conflict, Invalid, NotFound
+from vector2.core.errors import Conflict, DatabaseError, DeadlineExceeded, Invalid, NotFound, Unavailable
 from vector2.core.unit import Caller, provider
 from vector2.data.db import Db
 from vector2.data.select import Select
-from vector2.data.tx import apart
+from vector2.data.tx import Contended, apart
 from vector2.login.membership import User
 from vector2.login.settings import seconds
 from vector2.login.stored import LoginKey, LoginMark, LoginUser
@@ -71,6 +71,8 @@ class ApiKeys:
         key: then each read asks again."""
         self._permissions_of, self._reread = permissions_of, reread
         self._table = _native.ApiKeys()
+        # An older read must not finish after a newer one and bring a removed key back.
+        self._reading = asyncio.Lock()
         self._number: int | None = None
         try:
             if await self.db.find(LoginMark, _MARK, fresh=True) is None:
@@ -104,6 +106,10 @@ class ApiKeys:
 
     async def _read(self) -> None:
         """Takes over the stored keys when the counter moved."""
+        async with self._reading:
+            await self._load()
+
+    async def _load(self) -> None:
         clock = asyncio.get_running_loop().time
         began = clock()
         # Read first: a change during the next reads is then seen the next time.
@@ -121,17 +127,22 @@ class ApiKeys:
 
     async def _with_owners(self, keys: list[LoginKey]) -> list[tuple]:
         """The rows of the engine, with what each owner has now. A key without its owner is left out."""
-        owners: dict[str, tuple[str, list[str]] | None] = {}
-        rows = []
-        for key in keys:
-            if key.user_id not in owners:
-                user = await self.db.find(LoginUser, key.user_id, fresh=True)
-                owners[key.user_id] = None if user is None else (
-                    user.tenant, await self._permissions_of(User(user.id, user.tenant, user.username)))
-            owner = owners[key.user_id]
-            if owner is not None and owner[0] == key.tenant:
-                rows.append((key.digest, key.tenant, key.user_id, owner[1], key.permissions.split(), key.expires))
-        return rows
+        ids = list(dict.fromkeys(key.user_id for key in keys))
+        users: list[LoginUser] = []
+        for at in range(0, len(ids), _PART):
+            users += await self.db.all(Select(LoginUser).where(LoginUser.id.in_(ids[at:at + _PART])).limit(_PART))
+        owners = {}
+        for user in users:
+            try:
+                permissions = await self._permissions_of(User(user.id, user.tenant, user.username))
+            except (DatabaseError, DeadlineExceeded, Unavailable, Contended, OSError):
+                raise
+            except Exception:  # one bad answer must not stop the keys of everybody
+                log.exception("Membership.permissions failed for user %r, so their API keys are off", user.id)
+                continue
+            owners[user.id] = (user.tenant, permissions)
+        return [(key.digest, key.tenant, key.user_id, owners[key.user_id][1], key.permissions.split(), key.expires)
+                for key in keys if key.user_id in owners and owners[key.user_id][0] == key.tenant]
 
     async def _all(self) -> list[LoginKey]:
         found: list[LoginKey] = []

@@ -4,9 +4,9 @@ from vector2.core.reply import Reply, Request
 from vector2.core.unit import Caller, command, query, unit
 from vector2.login.accounts import Accounts
 from vector2.login.answers import answer, check_origin
+from vector2.login.bodies import Password
 from vector2.login.passkeys import Challenge, NewPasskey, PasskeyInfo, PasskeyLogin
 from vector2.login.routes import GUESSES
-from vector2.login.totp_routes import Password
 
 
 @unit(path="/auth/passkeys")

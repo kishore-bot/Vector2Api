@@ -420,3 +420,27 @@ async def test_forgot_password_by_mail(database):
         reply = await go.call("PasswordReset.reset", data={"token": token, "password": NEW})
         assert reply.status in (200, 204)
         assert (await go.call("SignIn.log_in", data=account | {"password": NEW})).status == 200
+
+
+async def test_the_reset_mail_is_queued_by_the_real_mailer(database):
+    from vector2.data.migrate.catalog import JOB_DDL, KEYS_TABLE
+    from vector2.jobs.store import JobStore
+    from vector2.mail.outbox import MailOutbox
+
+    settings = Config({"database": database}).database
+    async with open_db(settings) as db:
+        for sql in (KEYS_TABLE, *JOB_DDL):
+            await db._run(sql, [])
+        await db.create_tables(*MODELS)
+    config = {"database": database, "password_reset": {"url": "https://shop.example.com/reset"},
+              "mail": {"host": "127.0.0.1", "port": 1025, "tls": "none", "sender": "noreply@example.com"}}
+    app = App(SignIn, PasswordReset, MailOutbox, config=config, provide=[Login(sign_up=True, tenant="acme")])
+    async with TestApp(app) as go:
+        account = {"username": "ann@example.com", "password": PASSWORD}
+        assert (await go.call("SignIn.sign_up", data=account)).status == 200
+        reply = await go.call("PasswordReset.forgot", data={"username": "ann@example.com"})
+        assert reply.status in (200, 204)
+        assert await go.run_due_jobs(max_jobs=1) == 1
+        async with open_db(settings) as db:
+            names = [job["name"] for job in await JobStore(db).list()]
+        assert "MailOutbox.deliver" in names, names

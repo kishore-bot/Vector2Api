@@ -5,12 +5,8 @@ from dataclasses import dataclass
 from vector2.config.secret import Secret
 from vector2.core.unit import Caller, command, unit
 from vector2.login.accounts import Accounts
+from vector2.login.bodies import Password
 from vector2.login.two_step import NewSecret
-
-
-@dataclass
-class Password:
-    password: Secret
 
 
 @dataclass

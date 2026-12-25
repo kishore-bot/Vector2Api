@@ -97,16 +97,21 @@ impl CookieLogin {
         let token = found
             .filter(|token| (1..=MAX_BEARER).contains(&token.len()))
             .ok_or(Error::UnknownCaller)?;
-        if method != Method::GET && method != Method::HEAD {
-            let mut origins = headers.get_all(ORIGIN).iter();
-            let allowed = origins.next().is_some_and(|origin| {
-                self.origins
-                    .iter()
-                    .any(|known| known.as_bytes() == origin.as_bytes())
-            });
-            if !allowed || origins.next().is_some() {
-                return Err(Error::Forbidden);
+        // A browser leaves Origin out only for a read of its own site. A WebSocket
+        // handshake is a GET with an Origin, so a named one is always checked.
+        let mut origins = headers.get_all(ORIGIN).iter();
+        let allowed = match origins.next() {
+            None => method == Method::GET || method == Method::HEAD,
+            Some(origin) => {
+                origins.next().is_none()
+                    && self
+                        .origins
+                        .iter()
+                        .any(|known| known.as_bytes() == origin.as_bytes())
             }
+        };
+        if !allowed {
+            return Err(Error::Forbidden);
         }
         Ok(token)
     }
@@ -186,6 +191,8 @@ mod tests {
         assert_eq!(ask(Method::GET, &[cookie]), Ok(b"abc".to_vec()));
         assert_eq!(ask(Method::POST, &[cookie, good]), Ok(b"abc".to_vec()));
         assert_eq!(ask(Method::POST, &[cookie]), Err(Error::Forbidden));
+        let foreign = [cookie, ("origin", "https://b.example")];
+        assert_eq!(ask(Method::GET, &foreign), Err(Error::Forbidden));
         for bad in ["null", "https://b.example", "https://a.example.evil"] {
             let pairs = [cookie, ("origin", bad)];
             assert_eq!(ask(Method::DELETE, &pairs), Err(Error::Forbidden));

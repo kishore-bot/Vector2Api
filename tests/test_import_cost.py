@@ -72,6 +72,15 @@ def test_a_password_only_login_loads_no_two_step_or_passkeys(tmp_path):
     assert found == []
 
 
+def test_a_passkey_login_loads_no_two_step(tmp_path):
+    code = LOGIN.replace("SignIn\n", "PasskeySignIn, SignIn\n").replace("App(SignIn,", "App(SignIn, PasskeySignIn,")
+    code = code.replace("Login()", 'Login(passkeys="shop.example.com", origins=("https://shop.example.com",))')
+    unused = [f"vector2.login.{name}" for name in ("two_step", "codes", "totp_routes", "reset_routes")]
+    found = subprocess.run([sys.executable, "-c", code, *unused], capture_output=True, text=True, check=True,
+                           cwd=tmp_path).stdout.split()
+    assert found == []
+
+
 def test_the_mailer_and_cache_still_load_on_use():
     from vector2.core.parts import is_class
     from vector2.data.db import QueryCache  # noqa: F401, reifies the lazy import

@@ -9,7 +9,7 @@ import uuid
 import pytest
 
 from test_one_orm import target
-from vector2 import SIGNED_IN, Access, AccessCan, App, Caller, Can, Role, StartupError, StoredRoles, _native, command, query, unit
+from vector2 import SIGNED_IN, Access, AccessCan, App, Caller, Can, Role, StartupError, StoredRoles, _native, before, command, query, unit
 from vector2.config.secret import Secret
 from vector2.config.settings import _test_database
 from vector2.core.errors import Conflict, DatabaseError, Forbidden
@@ -84,7 +84,7 @@ class Claims(Membership):
 
 
 class World:
-    def __init__(self, target, *, roles=True, units=(), extra=(), **login):
+    def __init__(self, target, *, roles=True, units=(), extra=(), app=None, **login):
         self.tenant, self.other = (f"t{uuid.uuid4().hex[:10]}" for _ in range(2))
         login.setdefault("sign_up", True)
         login.setdefault("api_keys", True)
@@ -96,7 +96,7 @@ class World:
             provide = [*extra, Access(), Claims, Login(tenant=self.tenant, **login)]
         token = _test_database.set(target.settings)
         try:
-            self.app = App(*units, config={}, provide=provide)
+            self.app = App(*units, provide=provide, **{"config": {}, **(app or {})})
         finally:
             _test_database.reset(token)
 
@@ -330,6 +330,7 @@ async def test_login_by_cookie(target, monkeypatch):
         assert (await send("GET", "/auth/me", cookie="x=1; " + access)).status == 200
         assert (await send("GET", "/auth/me", cookie=f"{access}; {access}")).status == 401
         # A write needs the Origin of the site.
+        assert (await send("GET", "/auth/me", cookie=access, origin="https://evil.example")).status == 403
         for origin in (None, "null", "https://evil.example", SITE + ".evil.example"):
             assert (await send("POST", "/docs", cookie=access, origin=origin)).status == 403, origin
         assert (await send("POST", "/docs", cookie=access, origin=SITE)).status == 200
@@ -447,3 +448,74 @@ async def test_a_session_that_cannot_be_ended_is_an_error(target, monkeypatch):
         await go.ok("SignIn.log_out", renew(tokens))
         assert left[0] == 0
         assert await go.status("SignIn.refresh", renew(tokens)) == 403
+
+
+async def test_cookies_with_cors_and_middleware(target, monkeypatch):
+    seen = []
+
+    async def note(call) -> None:
+        seen.append(call.operation)
+
+    options = {"config": {"cors": {"origins": [SITE], "credentials": True}}, "middleware": [before(note)]}
+    async with world(target, monkeypatch, cookie=True, origins=(SITE,), app=options) as go:
+        async def send(path, data, cookie=""):
+            headers = [("content-type", "application/json"), ("origin", SITE)]
+            if cookie:
+                headers.append(("cookie", cookie))
+            reply = await go.test.request("POST", path, headers=headers, body=json.dumps(data).encode(), timeout=30)
+            assert ("access-control-allow-origin", SITE) in reply.headers, (path, reply.status, reply.headers)
+            return reply
+
+        account = {"username": f"ann-{go.tenant}", "password": PASSWORD, "invite": f"invite-{go.tenant}"}
+        made = cookies_of(await send("/auth/sign-up", account))
+        renew_cookie = made["__Host-refresh"].split(";")[0]
+        again = await send("/auth/refresh", {}, renew_cookie)
+        assert again.status == 200
+        renew_cookie = cookies_of(again)["__Host-refresh"].split(";")[0]
+        assert (await send("/auth/logout", {}, renew_cookie)).status == 204
+        assert (await send("/auth/refresh", {}, renew_cookie)).status == 403
+        assert seen == ["SignIn.sign_up", "SignIn.refresh", "SignIn.log_out", "SignIn.refresh"]
+
+
+async def test_one_broken_owner_does_not_stop_the_other_keys(target, monkeypatch):
+    async with world(target, monkeypatch, roles=False) as go:
+        keys, users = {}, {}
+        for who in ("ann", "bob"):
+            await go.sign_up(who)
+            token = (await go.log_in(who)).json["access_token"]
+            keys[who] = (await go.ok("SignIn.create_key", {"name": "k", "permissions": ["docs:read"]}, token))["key"]
+            users[who] = (await go.ok("SignIn.me", token=token))["id"]
+        real = Claims.permissions
+
+        async def broken(self, user):
+            if user.id == users["bob"]:
+                raise RuntimeError("no")
+            return await real(self, user)
+
+        monkeypatch.setattr(Claims, "permissions", broken)
+        await go.until("Docs.read", keys["bob"], 401)
+        assert await go.status("Docs.read", token=keys["ann"]) == 200
+
+
+async def test_an_older_read_of_the_keys_cannot_bring_a_removed_one_back(target, monkeypatch):
+    async with world(target, monkeypatch) as go:
+        token = (await go.sign_up("ann"))["access_token"]
+        made = await go.ok("SignIn.create_key", {"name": "k"}, token)
+        keys = go.accounts.api_keys
+        real, started, hold = keys._all, asyncio.Event(), asyncio.Event()
+
+        async def slow():
+            rows = await real()
+            if not started.is_set():
+                started.set()
+                await hold.wait()
+            return rows
+
+        keys._all, keys._number = slow, None
+        older = asyncio.create_task(keys._read())
+        await started.wait()
+        removing = asyncio.create_task(go.ok("SignIn.remove_key", token=token, id=made["info"]["id"]))
+        await asyncio.sleep(1)
+        hold.set()
+        await asyncio.gather(older, removing)
+        assert await go.status("SignIn.me", token=made["key"]) == 401

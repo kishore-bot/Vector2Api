@@ -87,7 +87,8 @@ The body never names the tenant. Stored roles of [access](access.md) work for th
 
 `cookie=True` puts the tokens in `__Host-` cookies (Secure, HttpOnly, SameSite) and not in the answer.
 Every method but GET and HEAD with a cookie needs an `Origin` that is in `origins`, also behind a proxy.
-A request with an `Authorization` header never uses the cookie.
+A request with an `Authorization` header never uses the cookie. A `GET` or a WebSocket that names another
+`Origin` is refused too.
 
 ## API keys
 
@@ -97,7 +98,8 @@ make keys or log out. A change counts in other workers after 5 seconds. If the d
 get a 503 after about 10 seconds; signed tokens keep working.
 
 A key also loses what `Membership.permissions` no longer gives its owner, within 5 seconds. If your
-`Membership` has that method, each worker asks it for every owner of a key every 5 seconds.
+`Membership` has that method, each worker calls it once for every owner of a key every 5 seconds, so keep it
+quick: thousands of owners are too many. If it fails for one owner, only their keys stop.
 
 ## Two-step login
 
@@ -134,8 +136,9 @@ Login(passkeys="shop.example.com", origins=("https://shop.example.com",), ...)  
 | `POST /auth/passkeys/login/options` | | Challenge for a login |
 | `POST /auth/passkeys/login` | `credential_id`, `client_data`, `authenticator_data`, `signature` | New session |
 
-All bytes are base64url. In the browser ask with `userVerification: "required"`, `attestation: "none"` and
-`pubKeyCredParams` -7 and -8. A passkey is the whole login: it needs no password and no code.
+All bytes are base64url. In the browser ask with `residentKey: "required"` (a login names no passkey, so the
+device has to remember it), `userVerification: "required"`, `attestation: "none"` and `pubKeyCredParams`
+-7 and -8. A passkey is the whole login: it needs no password and no code.
 A challenge works once and for 5 minutes.
 
 ## Forgot password
@@ -151,7 +154,8 @@ url = "https://shop.example.com/reset"      # your page. The token comes after "
 
 `POST /auth/password/forgot` with `username` gives the same answer for every name; a job sends the mail,
 when the name is a mail address. `POST /auth/password/reset` with `token` and `password` works once, within
-30 minutes, and ends all sessions. **API keys and passkeys stay**: after a stolen account, remove them.
+30 minutes, and ends all sessions. The database keeps only a hash of the token, but the mail that waits in the
+job queue holds the link until it is sent, or longer when sending fails. **API keys and passkeys stay**: after a stolen account, remove them.
 
 ## Your own unit
 

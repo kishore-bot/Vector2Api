@@ -53,13 +53,15 @@ class TwoStep:
 
     async def confirm(self, user_id: str, code: str) -> list[str]:
         """Turns it on. Returns the recovery codes, shown only now."""
-        row = await self.db.find(LoginTotp, user_id, fresh=True)
-        if row is None or row.enabled or not await self._use(row, code, enabled=True):
-            raise Forbidden("the code is wrong")
-        await self._drop_recovery(user_id)
         made = [secrets.token_hex(8) for _ in range(RECOVERY_CODES)]
-        for each in made:
-            await self.db.add(LoginRecovery(id=_recovery_id(user_id, each), user_id=user_id))
+        # Never on without its recovery codes.
+        async with self.db.transaction():
+            row = await self.db.find(LoginTotp, user_id, fresh=True)
+            if row is None or row.enabled or not await self._use(row, code, enabled=True):
+                raise Forbidden("the code is wrong")
+            await self._drop_recovery(user_id)
+            for each in made:
+                await self.db.add(LoginRecovery(id=_recovery_id(user_id, each), user_id=user_id))
         return made
 
     async def check(self, user_id: str, code: str) -> bool:
