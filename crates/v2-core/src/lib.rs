@@ -26,8 +26,8 @@ pub use app::{
     RawRequest, Reply, Response, Route, Service, response_header,
 };
 pub use auth::{
-    Authenticator, Caller, Identity, IdentityAuthenticator, MAX_PERMISSIONS, StaticTokens,
-    valid_permission,
+    Authenticator, Caller, CookieLogin, Identity, IdentityAuthenticator, MAX_PERMISSIONS,
+    StaticTokens, valid_permission,
 };
 pub use client::{Network, Proxies};
 pub use error::Error;

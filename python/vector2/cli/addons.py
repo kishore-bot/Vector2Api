@@ -80,6 +80,7 @@ ADDONS: dict[str, Addon] = {
     "webhooks": Addon("P95", True, modules=("vector2.webhooks",)),
     "userdata": Addon("P95", True, modules=("vector2.userdata",)),
     "notify": Addon("P95", True, modules=("vector2.notify",)),
+    "login": Addon("P97", True, modules=("vector2.login",)),
     "payments": Addon("P69", True, modules=("vector2.payments",), extra="payments",
                       requires=('"cryptography==51.0.1"',)),
 }

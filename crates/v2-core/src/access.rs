@@ -22,6 +22,22 @@ impl Access {
     pub fn permits(&self, permission: &str) -> bool {
         self.permissions.iter().any(|name| **name == *permission)
     }
+
+    /// What a token says, without any roles.
+    pub(crate) fn of_names(claimed: &[String]) -> Self {
+        Self {
+            permissions: claimed.iter().map(|name| name.as_str().into()).collect(),
+            claimed: claimed.len(),
+        }
+    }
+
+    /// Keeps only the names that are in `cap` too.
+    pub(crate) fn capped(mut self, cap: &[String]) -> Self {
+        self.permissions
+            .retain(|name| cap.iter().any(|allowed| **allowed == **name));
+        self.claimed = 0;
+        self
+    }
 }
 
 /// One complete set of roles.

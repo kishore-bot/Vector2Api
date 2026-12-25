@@ -214,6 +214,14 @@ class App:
         units = (*units, *(file_units(self._config) if "files" in self._config.sections else ()))
         self._graph = Graph(units, provide, boundaries, self._config, relay=relay, replace=replace)
         self._compiled = apply_middleware(compile_units(self._graph), self._graph, middleware)
+        # The ready login, when something asks for `Accounts`. It signs its own tokens.
+        self._login = None
+        if "vector2.login.accounts" in sys.modules:
+            from vector2.login.accounts import Accounts
+
+            self._login = next((node for node in self._graph.providers if node.provides is Accounts), None)
+        if self._login is not None and (tokens or self._config.auth is not None):
+            raise StartupError("The app has its own login. Remove [auth] and the fixed tokens")
         # `@agent_route` methods: their tools are checked against these operations now, so a wrong name fails here.
         if any(hasattr(value, AGENT_ROUTE_MARK) for cls in self._graph.units for value in vars(cls).values()):
             from vector2.ai.agent_route import bind_agent_routes
@@ -261,7 +269,7 @@ class App:
             openapi_clash(self._served)
         self._config.refuse_unused()
         closed = next((o for o in self._compiled if not o.public), None)
-        if closed and not self._tokens and self._config.auth is None:
+        if closed and not self._tokens and self._config.auth is None and self._login is None:
             raise StartupError(
                 f"{closed.name} needs a known caller, but the app has no tokens. "
                 "Configure [auth], pass tokens in dev or set public=True on it."
@@ -335,6 +343,9 @@ class App:
             if policy is not None and policy.strict:
                 roles = await runtime.enter_async_context(
                     policy.access._running(None if policy.db is None else self._graph.values[policy.db]))
+            login = None
+            if self._login is not None:
+                login = await runtime.enter_async_context(self._graph.values[self._login]._running(self._config))
             await runtime.enter_async_context(running_hooks(self._graph))
             loop = asyncio.get_running_loop()
             osfs.check_selector_loop(loop)
@@ -357,7 +368,9 @@ class App:
                 on_error=_log_failure,
                 on_stopped=stopped.set_result,
                 database=database,
-                oidc=oidc,
+                oidc=oidc if login is None else login.verifier,
+                api_keys=None if login is None else login.api_keys,
+                cookie=None if login is None else login.cookie,
                 caller_type=Caller,
                 pulse=pulse,
                 trace_context=_trace if pulse is not None else None,

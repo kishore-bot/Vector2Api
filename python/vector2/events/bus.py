@@ -262,6 +262,7 @@ class EventBus:
             db, offset = self._queue()
             await JobStore(db).enqueue_listeners(
                 jobs, payload, tenant=tenant, user_id=caller.user_id if caller else None, offset=offset,
+                limited=caller is not None and caller._limited,
             )
         register_after_commit(lambda: self._delivered(key, identifier, payload))
         return identifier

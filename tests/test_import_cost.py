@@ -46,8 +46,8 @@ def test_a_plain_app_leaves_optional_parts_unloaded():
     assert found == []
 
 
-PARTS = ("accounts", "ai", "authz", "background", "csvfile", "data", "events", "files", "geo", "jobs", "mail", "mqtt",
-         "notify", "observe", "ogc", "payments", "protocols", "rag", "storage", "userdata", "webhooks")
+PARTS = ("accounts", "ai", "authz", "background", "csvfile", "data", "events", "files", "geo", "jobs", "login", "mail",
+         "mqtt", "notify", "observe", "ogc", "payments", "protocols", "rag", "storage", "userdata", "webhooks")
 
 
 def test_the_core_loads_no_other_part():
@@ -55,6 +55,33 @@ def test_the_core_loads_no_other_part():
     code = APP.replace("if name in set(sys.argv[1:])", "if name.startswith(tuple(sys.argv[1:]))")
     found = subprocess.run([sys.executable, "-c", code, *(f"vector2.{part}" for part in PARTS)],
                            capture_output=True, text=True, check=True).stdout.split()
+    assert found == []
+
+
+LOGIN = """
+import sys
+from vector2 import App
+from vector2.login import Login, SignIn
+
+App(SignIn, config={"database": {"kind": "sqlite", "name": "x.db"}}, provide=[Login()])
+print(" ".join(sorted(name for name in sys.modules if name in set(sys.argv[1:]))))
+"""
+
+
+def test_a_password_only_login_loads_no_two_step_or_passkeys(tmp_path):
+    unused = [f"vector2.login.{name}" for name in (
+        "two_step", "codes", "passkeys", "webauthn", "cbor", "totp_routes", "passkey_routes", "reset_routes")]
+    found = subprocess.run([sys.executable, "-c", LOGIN, *unused], capture_output=True, text=True, check=True,
+                           cwd=tmp_path).stdout.split()
+    assert found == []
+
+
+def test_a_passkey_login_loads_no_two_step(tmp_path):
+    code = LOGIN.replace("SignIn\n", "PasskeySignIn, SignIn\n").replace("App(SignIn,", "App(SignIn, PasskeySignIn,")
+    code = code.replace("Login()", 'Login(passkeys="shop.example.com", origins=("https://shop.example.com",))')
+    unused = [f"vector2.login.{name}" for name in ("two_step", "codes", "totp_routes", "reset_routes")]
+    found = subprocess.run([sys.executable, "-c", code, *unused], capture_output=True, text=True, check=True,
+                           cwd=tmp_path).stdout.split()
     assert found == []
 
 

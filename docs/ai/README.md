@@ -213,6 +213,10 @@ async def refund(self, order: Order, body: Refund) -> Order: ...
 
 `order: Order` with `{id}` in the path loads the row. A route names a permission, never a role. With an `Access`, every route needs `allow=...`, `allow=SIGNED_IN` or `public=True`. A rule with `only(self, user) -> Condition` filters lists. Roles that admins add at run time: `Access(stored=StoredRoles())`. See `docs/dev/access.md`.
 
+### Ready-made login
+
+`App(Orders, SignIn, provide=[login])` with a `@provider` that returns `Login(sign_up=True, tenant="acme")` from `vector2.login`. Do not write your own accounts, password or token code. See [docs/dev/login.md](../dev/login.md).
+
 ### File storage
 
 ```python

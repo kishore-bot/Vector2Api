@@ -81,6 +81,7 @@ def legacy_jobs(spec):
 FRAMEWORK_MODELS = (
     "vector2.authz.stored",
     "vector2.webhooks.stored",
+    "vector2.login.stored",
 )
 
 

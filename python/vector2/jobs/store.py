@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from vector2.core.errors import Invalid, StartupError
+from vector2.core.unit import Caller
 from vector2.data.db import Db, _need_transaction
 from vector2.data.migrate.catalog import JOB_PAYLOADS, JOBS, KEYS, SCHEDULES
 
@@ -46,6 +47,8 @@ _CLAIM_CANDIDATES = f"""
         ORDER BY lease_until, id LIMIT 32 FOR UPDATE SKIP LOCKED
     )
 """
+# Before the payload of a job that an API key started. A payload is JSON, so it never begins like this.
+_LIMITED = "!"
 _TIDY_BATCH = 100
 _RETRY_ASSIGNMENTS = (
     "state = 'pending', attempt = 1, due_at = clock_timestamp(), finished_at = NULL, "
@@ -78,6 +81,21 @@ class Claim:
     retries: int
     offset: float = 0
 
+    @property
+    def arguments(self) -> str:
+        """The payload as JSON."""
+        return self.payload.removeprefix(_LIMITED)
+
+    @property
+    def caller(self) -> Caller | None:
+        """Who started the job. The rights of the user's roles do not come back for an API key."""
+        if not self.tenant:
+            return None
+        user_id = self.user_id or ""
+        if self.payload.startswith(_LIMITED):
+            return Caller._with_roles(self.tenant, user_id, (), (), limited=True)
+        return Caller(self.tenant, user_id)
+
 
 def _bounded_payload(payload: str) -> None:
     if len(payload) <= 65536 and len(payload.encode("utf-8")) <= 65536:
@@ -109,9 +127,11 @@ class JobStore:
 
     async def enqueue(
         self, name: str, schema: str, payload: str, *, tenant: str | None = None,
-        user_id: str | None = None, retries: int, priority: int, after: float = 0, offset: float = 0,
+        user_id: str | None = None, limited: bool = False, retries: int, priority: int, after: float = 0,
+        offset: float = 0,
     ) -> str:
-        """Add a pending job, joining the caller's current transaction."""
+        """Add a pending job, joining the caller's current transaction. `limited`: an API key starts it."""
+        payload = _LIMITED + payload if limited else payload
         _bounded_payload(payload)
         job_id = str(uuid4())
         await self.db._run(
@@ -122,8 +142,11 @@ class JobStore:
         )
         return job_id
 
-    async def enqueue_listeners(self, listeners, payload: str, *, tenant, user_id, offset: float) -> None:
+    async def enqueue_listeners(
+        self, listeners, payload: str, *, tenant, user_id, offset: float, limited: bool = False,
+    ) -> None:
         """Insert all listeners with their own job IDs in one queue statement."""
+        payload = _LIMITED + payload if limited else payload
         _bounded_payload(payload)
         entries = json.dumps([
             {"id": str(uuid4()), "name": job.name, "schema": job.schema,

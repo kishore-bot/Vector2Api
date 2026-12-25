@@ -38,7 +38,7 @@ def _identity(req):
     if req and req.public:
         return ("public",)
     if req and req.caller is not None:
-        return ("tenant", req.caller.tenant, req.caller.user_id, req.caller.permissions)
+        return ("tenant", req.caller.tenant, req.caller.user_id, req.caller.permissions, req.caller._limited)
     return None
 
 

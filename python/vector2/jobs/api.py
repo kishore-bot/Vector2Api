@@ -246,6 +246,7 @@ class BoundJob:
         return await JobStore(db).enqueue(
             self.name, self.schema, payload,
             tenant=caller.tenant if caller else None, user_id=caller.user_id if caller else None,
+            limited=caller is not None and caller._limited,
             retries=self.retries, priority=self.priority, after=delay, offset=offset,
         )
 

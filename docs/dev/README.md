@@ -35,6 +35,7 @@ Read these pages with search on the [documentation website](https://vector2api-d
 | [🤖 AI and MCP](ai-and-mcp.md) | MCP server, guard, agent memory, evals, sandbox, `vector agent` |
 | [🔌 Protocols](protocols.md) | A2A, AG-UI, JSON-RPC, AuthZEN, OpenTelemetry, CloudEvents, AsyncAPI, MQTT, OGC |
 | [🔌 CSV, webhooks, personal data, SMS and push](integrations.md) | Files in and out, signed calls of Stripe and GitHub, export and erase of a person, messages |
+| [🔑 Login](login.md) | Sign-up, tokens, cookies, API keys, two-step login, passkeys, forgot password |
 | [💸 Payments](payments.md) | x402 paid calls (HTTP 402), AP2 mandates, the fake facilitator tests |
 | [🖥️ CLI](cli.md) | Every `vector` command and its flags |
 | [🧩 VS Code](vscode.md) | The editor extension and Vector Studio |

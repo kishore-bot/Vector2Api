@@ -23,6 +23,8 @@ class Caller:
     permissions: tuple[str, ...] = ()
     # The names in the token, when `permissions` also holds what the roles of the caller add.
     _claims: tuple[str, ...] | None = field(default=None, repr=False, compare=False)
+    # True for a credential that may do less than its owner, such as an API key.
+    _limited: bool = field(default=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.tenant, str) or not self.tenant.strip():
@@ -37,11 +39,11 @@ class Caller:
 
     @classmethod
     def _with_roles(cls, tenant: str, user_id: str, permissions: tuple[str, ...],
-                    claims: tuple[str, ...] | None) -> Self:
+                    claims: tuple[str, ...] | None, limited: bool = False) -> Self:
         """For values that the engine has checked: roles may add more than 64 names."""
         made = object.__new__(cls)
         for name, value in (("tenant", tenant), ("user_id", user_id), ("permissions", permissions),
-                            ("_claims", claims)):
+                            ("_claims", claims), ("_limited", limited)):
             object.__setattr__(made, name, value)
         return made
 

@@ -8,13 +8,14 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use bytes::Bytes;
-use http::header::{ACCEPT, ALLOW, CONTENT_TYPE};
+use http::header::{ACCEPT, ALLOW, AUTHORIZATION, CONTENT_TYPE};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 
 use crate::Value;
 use crate::access::{Access, AccessTable};
 use crate::auth::{
-    Authenticator, Caller, Identity, IdentityAuthenticator, bearer_token, valid_permission,
+    Authenticator, Caller, CookieLogin, Identity, IdentityAuthenticator, bearer_token,
+    valid_permission,
 };
 use crate::client::Proxies;
 use crate::edge::Extra;
@@ -254,6 +255,7 @@ pub struct Route {
     method: Method,
     path: Arc<str>,
     auth: Option<Bearer>,
+    cookie: Option<Arc<CookieLogin>>,
     permission: Option<Box<str>>,
     access: Option<Arc<AccessTable>>,
     path_params: Vec<Param>,
@@ -290,6 +292,7 @@ impl Route {
             method,
             path: path.into(),
             auth: None,
+            cookie: None,
             permission: None,
             access: None,
             path_params: Vec::new(),
@@ -349,6 +352,12 @@ impl Route {
     /// Requires a bearer token that yields an owned identity.
     pub fn identity_bearer(mut self, auth: Arc<dyn IdentityAuthenticator>) -> Self {
         self.auth = Some(Bearer::Identity(auth));
+        self
+    }
+
+    /// Also takes the token from a cookie when there is no `Authorization` header.
+    pub fn cookie(mut self, login: Arc<CookieLogin>) -> Self {
+        self.cookie = Some(login);
         self
     }
 
@@ -724,7 +733,13 @@ impl App {
             None => (None, None, None),
             Some(auth) => {
                 let unauthorized = || Response::from(Error::UnknownCaller);
-                let token = bearer_token(head.headers).ok_or_else(unauthorized)?;
+                // The header wins, also when it is wrong.
+                let token = match &route.cookie {
+                    Some(cookie) if !head.headers.contains_key(AUTHORIZATION) => {
+                        cookie.token(head.method, head.headers)?
+                    }
+                    _ => bearer_token(head.headers).ok_or_else(unauthorized)?,
+                };
                 match auth {
                     Bearer::Fixed(auth) => {
                         let caller = auth.verify(token).ok_or_else(unauthorized)?;
@@ -749,7 +764,13 @@ impl App {
                         (Some(caller), None, access)
                     }
                     Bearer::Identity(auth) => {
-                        let identity = auth.verify(token).ok_or_else(unauthorized)?;
+                        let identity = auth.verify(token).ok_or_else(|| {
+                            if auth.unknown(token) {
+                                Error::RolesUnknown.into()
+                            } else {
+                                unauthorized()
+                            }
+                        })?;
                         let access = match &route.access {
                             None => None,
                             Some(table) => Some(table.of(
@@ -757,6 +778,14 @@ impl App {
                                 &identity.user_id,
                                 &identity.permissions,
                             )?),
+                        };
+                        let access = match &identity.cap {
+                            None => access,
+                            Some(cap) => Some(
+                                access
+                                    .unwrap_or_else(|| Access::of_names(&identity.permissions))
+                                    .capped(cap),
+                            ),
                         };
                         if route
                             .permission
