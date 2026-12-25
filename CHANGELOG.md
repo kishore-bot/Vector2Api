@@ -24,6 +24,13 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 - New: a page filter can be any condition: `.filter(due_before=Task.due < Given, q=Task.title.icontains(Given), label=Through(...))`. `Given` is the value of the client. A page has up to 8 filters (it was 6).
 - See [docs/dev/data.md](docs/dev/data.md) and [P90](docs/project/records/P90.md).
 
+### Roles and rules
+- New: roles (RBAC) and rules (ABAC) as classes. `class Admin(Staff): can = OrderCan.REFUND`, `@rule(OrderCan.REFUND)` with a method `allow` (may this happen?) or `only` (which rows are visible?), and one `Access(...)` that also holds the CORS rules and a rate for all routes. Mistakes stop the app before it serves.
+- New: `StoredRoles()` keeps roles in the database. Admins add them and give them to users while the app runs. Nobody can give more than they have.
+- New: `order: Order` with `{id}` in the path loads the row for a method, in the caller's tenant.
+- New: `user.can(OrderCan.REFUND)`.
+- See [docs/dev/access.md](docs/dev/access.md).
+
 ### Limits, tests and errors
 - New: `Rate(100, per="minute")` limits each caller of a route, and `AdaptiveLimit(...)` changes the number of requests a route works on by its answer time. Workers of one server on Linux share the caller limits. See [docs/dev/routing-and-web.md](docs/dev/routing-and-web.md).
 - New: `vector dev --sql` prints the statements behind each request, and `TestApp.queries(at_most=...)` fails a test that sends too many.

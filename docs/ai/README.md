@@ -182,6 +182,37 @@ class Orders:
 
 Run workers with `vector jobs run`.
 
+### Roles and rules
+
+```python
+from vector2 import Access, Caller, Can, Role, provider, rule
+
+class OrderCan(Can):
+    READ = "orders:read"
+    REFUND = "orders:refund"
+
+class Staff(Role):
+    can = OrderCan.READ
+
+class Admin(Staff):              # has everything of Staff
+    can = OrderCan.REFUND
+
+@rule(OrderCan.REFUND)
+class RefundRule:                # decides with the user, the row and the body
+    def allow(self, user: Caller, order: Order, body: Refund) -> bool:
+        return body.amount <= order.total
+
+@provider
+def access() -> Access:          # no parameters: read before the app starts
+    return Access(roles=[Staff, Admin], rules=[RefundRule])
+
+# in a unit
+@command(path="/{id}/refund", allow=OrderCan.REFUND)
+async def refund(self, order: Order, body: Refund) -> Order: ...
+```
+
+`order: Order` with `{id}` in the path loads the row. A route names a permission, never a role. With an `Access`, every route needs `allow=...`, `allow=SIGNED_IN` or `public=True`. A rule with `only(self, user) -> Condition` filters lists. Roles that admins add at run time: `Access(stored=StoredRoles())`. See `docs/dev/access.md`.
+
 ### File storage
 
 ```python

@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use bytes::Bytes;
 use tokio::sync::{Notify, oneshot};
-use v2_core::{Call, Data, Error, Identity, RawRequest, Reply, Response, Value};
+use v2_core::{Access, Call, Data, Error, Identity, RawRequest, Reply, Response, Value};
 
 use crate::pipe::{self, Pipe};
 use crate::pulse::Trace;
@@ -24,6 +24,8 @@ pub(crate) struct Job {
     /// Index into the server's caller list.
     pub caller: Option<usize>,
     pub identity: Option<Box<Identity>>,
+    /// What the caller may do, when the app has roles.
+    pub access: Option<Box<Access>>,
     pub path: Vec<Value>,
     pub args: Vec<Value>,
     pub data: Option<Data>,
@@ -178,6 +180,7 @@ impl Inbox {
             handler,
             caller: call.caller.map(|caller| caller.id as usize),
             identity: call.identity.map(Box::new),
+            access: call.access.map(Box::new),
             path: call.path,
             args: call.args,
             data: call.data,

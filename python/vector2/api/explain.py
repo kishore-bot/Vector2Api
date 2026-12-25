@@ -252,6 +252,8 @@ def operation_info(app: App, name: str) -> dict:
         access = "public"
     elif operation.allow:
         access = f"permission {operation.allow}"
+        if (policy := app._graph.policy) is not None and (rules := policy.rules.get(operation.allow)):
+            access += f", then {', '.join(rule.cls.__name__ for rule in rules)}"
     else:
         access = "known caller"
     return {

@@ -36,6 +36,7 @@ from vector2.data.db import UNLIMITED, Db, counted, counts_apart
 from vector2.data.model import Meta, Model, constraint, meta_of
 from vector2.data.port import codec, rules
 from vector2.data.port.known import metas_by_table
+from vector2.data.only import filtered
 from vector2.data.query_observer import observe
 from vector2.data.select import Both, Change, Column, Compare, Condition, In, Like, Not, Select
 from vector2.data.soft import hides_deleted
@@ -256,6 +257,7 @@ def _match(meta: Meta, clauses: list[str], var: str = "n") -> str:
     return f"MATCH ({var}:{q(meta.table)}){where}"
 
 
+@filtered
 class Neo4jPort(Db):
     """`Db`'s methods for Neo4j Community Edition. Only READ COMMITTED is offered."""
 

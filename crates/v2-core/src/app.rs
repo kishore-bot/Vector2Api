@@ -12,6 +12,7 @@ use http::header::{ACCEPT, ALLOW, CONTENT_TYPE};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 
 use crate::Value;
+use crate::access::{Access, AccessTable};
 use crate::auth::{
     Authenticator, Caller, Identity, IdentityAuthenticator, bearer_token, valid_permission,
 };
@@ -53,6 +54,8 @@ pub struct Call {
     pub caller: Option<Caller>,
     /// Owned claims when authentication uses a live identity provider.
     pub identity: Option<Identity>,
+    /// What the caller may do, when the routes use roles.
+    pub access: Option<Access>,
     /// Query arguments in schema order.
     pub args: Vec<Value>,
     /// Values of the `{name}` path parts in order.
@@ -240,6 +243,7 @@ pub struct Route {
     path: Arc<str>,
     auth: Option<Bearer>,
     permission: Option<Box<str>>,
+    access: Option<Arc<AccessTable>>,
     path_params: Vec<Param>,
     query: QuerySchema,
     body: BodyRule,
@@ -273,6 +277,7 @@ impl Route {
             path: path.into(),
             auth: None,
             permission: None,
+            access: None,
             path_params: Vec::new(),
             query: QuerySchema::default(),
             body,
@@ -334,6 +339,12 @@ impl Route {
     /// Requires the verified caller to hold this permission before dispatch.
     pub fn allow(mut self, permission: &str) -> Self {
         self.permission = Some(permission.into());
+        self
+    }
+
+    /// Finds what the roles of the caller allow. Without it only the names in the token count.
+    pub fn roles(mut self, table: Arc<AccessTable>) -> Self {
+        self.access = Some(table);
         self
     }
 
@@ -649,34 +660,50 @@ impl App {
             trace.route(&route.path);
         }
         let security = trace.map(|trace| trace.span(SpanKind::Security, admission));
-        let (caller, identity) = match &route.auth {
-            None => (None, None),
+        let (caller, identity, access) = match &route.auth {
+            None => (None, None, None),
             Some(auth) => {
                 let unauthorized = || Response::from(Error::UnknownCaller);
                 let token = bearer_token(head.headers).ok_or_else(unauthorized)?;
                 match auth {
                     Bearer::Fixed(auth) => {
                         let caller = auth.verify(token).ok_or_else(unauthorized)?;
-                        if route
-                            .permission
-                            .as_deref()
-                            .is_some_and(|name| !auth.permits(caller, name))
-                        {
-                            return Err(Error::Forbidden.into());
-                        }
-                        (Some(caller), None)
-                    }
-                    Bearer::Identity(auth) => {
-                        let identity = auth.verify(token).ok_or_else(unauthorized)?;
-                        if route.permission.as_deref().is_some_and(|name| {
-                            !identity
-                                .permissions
-                                .iter()
-                                .any(|permission| permission == name)
+                        let access = match &route.access {
+                            None => None,
+                            Some(table) => {
+                                let (tenant, user, claimed) =
+                                    auth.member(caller).ok_or(Error::Forbidden)?;
+                                Some(table.of(tenant, user, claimed)?)
+                            }
+                        };
+                        if route.permission.as_deref().is_some_and(|name| match &access {
+                            Some(access) => !access.permits(name),
+                            None => !auth.permits(caller, name),
                         }) {
                             return Err(Error::Forbidden.into());
                         }
-                        (None, Some(identity))
+                        (Some(caller), None, access)
+                    }
+                    Bearer::Identity(auth) => {
+                        let identity = auth.verify(token).ok_or_else(unauthorized)?;
+                        let access = match &route.access {
+                            None => None,
+                            Some(table) => Some(table.of(
+                                &identity.tenant,
+                                &identity.user_id,
+                                &identity.permissions,
+                            )?),
+                        };
+                        if route.permission.as_deref().is_some_and(|name| match &access {
+                            Some(access) => !access.permits(name),
+                            None => !identity
+                                .permissions
+                                .iter()
+                                .any(|permission| permission == name),
+                        }) {
+                            return Err(Error::Forbidden.into());
+                        }
+                        (None, Some(identity), access)
                     }
                 }
             }
@@ -779,6 +806,7 @@ impl App {
             body: route.body,
             caller,
             identity,
+            access,
             args,
             path,
             data: None,

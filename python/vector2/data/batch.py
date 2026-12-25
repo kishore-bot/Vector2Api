@@ -24,6 +24,8 @@ class _Request:
         self.state = None
         self.closed = False
         self.streaming = False
+        # Model to condition: the rows that the rules of the route let the caller see. See `only.py`.
+        self.only = None
 
 
 def handler(call, where, caller_at, public, extra, replica=False, streaming=False):

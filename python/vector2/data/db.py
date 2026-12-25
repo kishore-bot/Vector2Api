@@ -21,6 +21,7 @@ from vector2 import _native
 from vector2.data import batch
 lazy from vector2.data.cache import QueryCache  # pickle and copy load only with a database
 from vector2.data.monitor import Monitor
+from vector2.data.only import filtered
 from vector2.data.query_observer import observe
 from vector2.config.settings import DatabaseSettings
 from vector2.core.errors import (
@@ -92,6 +93,7 @@ class DatabaseDown(Unavailable):
     code = "E_DATABASE_DOWN"
 
 
+@filtered
 class Db:
     """The database of `[database]` in `vector.toml`. A unit asks for it by its
     type:

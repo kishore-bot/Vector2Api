@@ -94,6 +94,9 @@ def discover(folder: Path) -> list[type[Model]]:
         path = Path(file).resolve()
         if path.is_relative_to(root) and not any(p.startswith(".") for p in path.relative_to(root).parts):
             pending.append(cls)
+    if stored := sys.modules.get("vector2.authz.stored"):
+        # The app keeps roles in the database, so their tables belong to it.
+        pending.extend(stored.MODELS)
     found = {}
     while pending:
         cls = pending.pop()

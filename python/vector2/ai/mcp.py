@@ -187,6 +187,10 @@ class MCPServer:
         if identity is None:
             return await _reply(send, 401, headers=[(b"www-authenticate", self._challenge)])
         caller = Caller(identity[0], identity[1], tuple(identity[2]))
+        if (policy := self.app._graph.policy) is not None:
+            caller = policy.access._caller(caller)
+            if caller is None:
+                return await _reply(send, 503)
         if self.permission not in caller.permissions:
             return await _reply(send, 403, headers=[
                 (b"www-authenticate", self._challenge + b', error="insufficient_scope"')])

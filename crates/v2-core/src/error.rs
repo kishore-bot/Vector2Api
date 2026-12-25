@@ -39,6 +39,8 @@ pub enum Error {
     /// All database connections were in use for too long.
     PoolTimeout,
     DatabaseDown,
+    /// The roles of the callers could not be read for too long.
+    RolesUnknown,
 }
 
 impl Error {
@@ -100,6 +102,11 @@ impl Error {
                 S::SERVICE_UNAVAILABLE,
                 "E_DATABASE_DOWN",
                 "the database cannot be reached, try again",
+            ),
+            Self::RolesUnknown => (
+                S::SERVICE_UNAVAILABLE,
+                "E_ROLES_UNKNOWN",
+                "the roles cannot be read now, try again",
             ),
         }
     }

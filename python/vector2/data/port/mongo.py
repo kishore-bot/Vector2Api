@@ -37,6 +37,7 @@ from vector2.data.db import UNLIMITED, Db, counted, counts_apart
 from vector2.data.model import ColumnMeta, Meta, Model, meta_of
 from vector2.data.port import codec, rules
 from vector2.data.port.known import every_model as _every_model
+from vector2.data.only import filtered
 from vector2.data.query_observer import active, observe_mongo
 from vector2.data.select import Both, Column, Compare, Condition, In, Like, Not, Select
 from vector2.data.soft import hides_deleted
@@ -218,6 +219,7 @@ def sort_for(select: Select[Any]) -> list[tuple[str, int]]:
     return [(sort.column.name, -1 if sort.down else 1) for sort in select.all_sorts()]
 
 
+@filtered
 class MongoPort(Db):
     """`Db`'s methods for MongoDB. Raw SQL and the cache are refused."""
 

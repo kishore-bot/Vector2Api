@@ -1,5 +1,6 @@
 //! PyO3 bridge: `vector2._native`.
 
+mod access;
 mod certificate;
 mod client;
 mod dashboard;
@@ -53,6 +54,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<database::Database>()?;
     m.add_class::<database::Reader>()?;
     m.add_class::<oidc::Oidc>()?;
+    m.add_class::<access::RoleTable>()?;
     m.add_class::<pulse::Pulse>()?;
     m.add_class::<pulse::Trace>()?;
     m.add_class::<server::Server>()

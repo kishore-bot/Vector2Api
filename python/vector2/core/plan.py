@@ -1,8 +1,10 @@
 """Compiles units into routes once, at startup. Every mistake in the wiring is
 reported here, with the place and the fix."""
 
+import dataclasses
 import inspect
 import re
+import sys
 import typing
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -16,7 +18,7 @@ from vector2.core.route_limits import AdaptiveLimit, Rate
 from vector2.core.graph import CALLER, Graph, Node
 from vector2.data import batch
 from vector2.data.db import Db
-from vector2.data.model import Model
+from vector2.data.model import Model, meta_of
 from vector2.data.page import PagePlan, filter_shape, pages_of, plan_page
 from vector2.data.row import WRITES, RowPlan, plan_row
 from vector2.data.select import Select
@@ -25,6 +27,7 @@ from vector2.core.idempotency import route
 from vector2.data.tx import transactional
 from vector2.core.types import Shape, accepts, hints, shape_of, type_name
 from vector2.core.unit import (
+    COMMAND_METHODS,
     OPERATION_MARK,
     READ_METHODS,
     UNIT_LIMIT,
@@ -124,6 +127,11 @@ def untransacted(call):
 def compile_units(graph: Graph) -> list[Operation]:
     operations = []
     taken: dict[tuple[str, str], str] = {}
+    policy = None
+    if "vector2.authz.roles" in sys.modules:  # else the app cannot have an Access
+        from vector2.authz.guard import policy_of
+
+        policy = graph.policy = policy_of(graph)
     for cls in graph.units:
         found = [(name, _raw_operation if mark.raw else _operation, mark) for name, mark in _marked(cls)]
         found += [(name, _page if select.action is None else _row, select) for name, select in pages_of(cls)]
@@ -137,8 +145,23 @@ def compile_units(graph: Graph) -> list[Operation]:
                     "Give one of them another path."
                 )
             taken[place] = operation.name
+            allow = getattr(mark, "route", mark).allow
+            if policy is not None or type(allow) not in (str, type(None)):
+                from vector2.authz.guard import check
+
+                operation = check(policy, operation, allow, cls.__module__.startswith("vector2."))
             operations.append(operation)
+    if policy is not None:
+        policy.finish()
+        operations = [_default_rate(operation, policy.access._rate) for operation in operations]
     return operations
+
+
+def _default_rate(operation: Operation, rate: Rate | None) -> Operation:
+    """The rate of `Access`. A route that must answer under overload, such as a health check, has none."""
+    if rate is None or operation.rate is not None or operation.essential:
+        return operation
+    return dataclasses.replace(operation, rate=rate)
 
 
 def _marked(cls: type) -> list[tuple[str, OperationMark]]:
@@ -270,6 +293,9 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
     needs: dict[str, Node] = {}
     # What the handler gets, in its own order: a source, or an injected node.
     slots: list[int | Node] = []
+    # Rows to load before the handler, and the class of the body. See `vector2.authz.guard`.
+    rows: list[tuple[int, type[Model]]] = []
+    body_class: tuple[int, type] | None = None
     for param in list(inspect.signature(function).parameters.values())[1:]:
         here = f"{where}({param.name})"
         if param.kind is not param.POSITIONAL_OR_KEYWORD:
@@ -294,10 +320,18 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
                 raise StartupError(f"{here}: a public handler has no caller")
             sources.append(("caller", 0))
             continue
+        if place := _row_place(param, hint, placeholders):
+            about = meta_of(hint)
+            shape = next(field.shape for field in about._read[0] if field.name == about.key.name)
+            path_params.setdefault(place, Parameter(place, shape, False, None))
+            rows.append((len(sources), hint))
+            sources.append(("path", placeholders.index(place)))
+            continue
         shape = shape_of(hint, here)
         if shape.is_body and param.name not in placeholders:
             _check_body(param, shape, body, mark, here)
             body = shape
+            body_class = (len(sources), hint)
             sources.append(("body", 0))
             continue
         parameter = _parameter(param, shape, here)
@@ -329,6 +363,18 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
             # Rust passes the sink after all other values.
             slots.append(len(sources))
         call, is_async = graph.bind(where, call, is_async, slots, caller_at)
+    guard = None
+    if rows or graph.policy is not None:
+        from vector2.authz.guard import guard_of, guarded
+
+        writes = mark.method in COMMAND_METHODS and mark.transactional
+        guard = guard_of(graph, graph.policy, where, mark, rows, body_class, writes)
+        if guard is not None:
+            alone = guard.needs_caller and ("caller", 0) not in sources
+            if alone:
+                sources.append(("caller", 0))
+            caller_at = sources.index(("caller", 0)) if ("caller", 0) in sources else None
+            call, is_async = guarded(graph, guard, where, call, is_async, caller_at, alone), True
     # A read with a body is served with QUERY (RFC 10008). It stays a read.
     method = "QUERY" if mark.method == "GET" and body is not None else mark.method
     fresh = method not in READ_METHODS and is_async and not mark.streams
@@ -347,7 +393,8 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
         from vector2.core.caching import cache_context
 
         call = cache_context(call, graph._method_cache)
-    if is_async and (events is not None or graph.cached_methods or _uses_db([graph.units[cls], *needs.values()])):
+    if is_async and (guard is not None or events is not None or graph.cached_methods
+                     or _uses_db([graph.units[cls], *needs.values()])):
         extra = not mark.public and ("caller", 0) not in sources
         if extra:
             sources.append(("caller", 0))
@@ -467,7 +514,7 @@ def _check_body(
         raise StartupError(
             f"{here}: a request cannot be a {model.__name__}, because then a client could set every "
             f"field of the table. Take a dataclass with the fields it may set, and use "
-            f"{model.__name__}.of(...)"
+            f"{model.__name__}.of(...). To load a stored one, put {{{meta_of(model).key.name}}} in the path"
         )
     if mark.streams:
         raise StartupError(f"{here} comes from the request body, but a stream has none. Use @query or @command.")
@@ -475,6 +522,15 @@ def _check_body(
         raise StartupError(f"{here}: there is only one body. Put both parts into one dataclass.")
     if shape.nullable or param.default is not param.empty:
         raise StartupError(f"{here} is the body. It is always required, so it needs no default.")
+
+
+def _row_place(param: inspect.Parameter, hint: object, placeholders: list[str]) -> str | None:
+    """The part of the path with the key of a row: for `order: Order` it is `{id}`, `{order_id}` or `{order}`."""
+    if not isinstance(hint, type) or not issubclass(hint, Model) or hint is Model:
+        return None
+    key = meta_of(hint).key.name
+    names = (f"{param.name}_{key}", param.name, key)
+    return next((name for name in names if name in placeholders), None)
 
 
 def _model_in(shape: Shape) -> type[Model] | None:

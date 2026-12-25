@@ -36,6 +36,7 @@ from vector2.data.db import (
 )
 from vector2.data.model import Meta, Model, meta_of, quoted
 from vector2.data.port import codec, ddl, features, guard, query
+from vector2.data.only import filtered
 from vector2.data.query_observer import observe
 from vector2.data.select import Change, Column, Condition, Select, is_tenant
 from vector2.data.soft import hides_deleted
@@ -115,6 +116,7 @@ def _hidden(meta: Meta) -> str:
     return f" AND {quoted(meta.soft_name)} IS NULL" if meta.soft_name and hides_deleted() else ""
 
 
+@filtered
 class SqlPort(Db):
     """A `Db` over one connection. Statements run one at a time, in a worker
     thread. A transaction holds the connection until it ends, so other tasks

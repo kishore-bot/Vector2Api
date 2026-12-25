@@ -23,7 +23,7 @@ use v2_core::error::error_response;
 use v2_core::pulse::SpanKind;
 use v2_core::route_limits::{AdaptiveLimit, RouteRate, local_rates};
 use v2_core::{
-    App, Authenticator, Caller, Data, Error, Gate, Identity, MAX_PERMISSIONS, Param, QuerySchema,
+    Access, App, Authenticator, Caller, Data, Error, Gate, Identity, MAX_PERMISSIONS, Param, QuerySchema,
     RawRequest, Response, Route, StaticTokens, TenantLimits, Tenants, Value, response_header,
     valid_permission,
 };
@@ -33,6 +33,7 @@ use v2_transport::{
     TcpOptions, TcpPort, TcpServer, Tls, WebTransport, serve_both,
 };
 
+use crate::access::RoleTable;
 use crate::database::Database;
 use crate::encode::Encoder;
 use crate::inbox::{Answer, Inbox, Job, Message, operation};
@@ -180,6 +181,8 @@ struct OperationSpec<'py> {
 
 struct FixedAuth {
     tokens: StaticTokens,
+    /// Tenant and user of each caller.
+    people: Vec<(String, String)>,
     permissions: Vec<Vec<String>>,
     rate_subjects: Vec<Option<(String, String)>>,
 }
@@ -193,6 +196,12 @@ impl Authenticator for FixedAuth {
         self.permissions
             .get(caller.id as usize)
             .is_some_and(|names| names.iter().any(|name| name == permission))
+    }
+
+    fn member(&self, caller: Caller) -> Option<(&str, &str, &[String])> {
+        let at = caller.id as usize;
+        let (tenant, user) = self.people.get(at)?;
+        Some((tenant, user, self.permissions.get(at)?))
     }
 
     fn rate_subject(&self, caller: Caller) -> Option<(&str, &str)> {
@@ -314,6 +323,8 @@ pub(crate) struct Server {
     inbox: Mutex<Option<Arc<Inbox>>>,
     handlers: Vec<Handler>,
     callers: Vec<Py<PyAny>>,
+    /// Tenant and user of each caller, when the app has roles.
+    people: Vec<(String, String)>,
     caller_type: Option<Py<PyAny>>,
     /// Base class of errors that are meant for the client.
     public_error: Py<PyAny>,
@@ -340,7 +351,7 @@ impl Server {
     #[pyo3(signature = (
         operations, tokens, limits, *, public_error, on_error, on_stopped, database=None,
         oidc=None, caller_type=None, pulse=None, trace_context=None, problem_details=false,
-        rate_fds=None, query_observer=None
+        rate_fds=None, query_observer=None, roles=None
     ))]
     #[allow(clippy::too_many_arguments)] // as Python calls it, with names
     fn new(
@@ -359,13 +370,15 @@ impl Server {
         problem_details: bool,
         rate_fds: Option<Vec<Fd>>,
         query_observer: Option<Py<PyAny>>,
+        roles: Option<PyRef<'_, RoleTable>>,
     ) -> PyResult<Self> {
+        let roles = roles.map(|roles| roles.0.clone());
         let oidc = oidc.map(|oidc| oidc.0.clone());
         if oidc.is_some() && !tokens.is_empty() {
             return Err(PyValueError::new_err("choose OIDC or fixed tokens"));
         }
-        if oidc.is_some() && caller_type.is_none() {
-            return Err(PyValueError::new_err("OIDC needs the Caller class"));
+        if (oidc.is_some() || roles.is_some()) && caller_type.is_none() {
+            return Err(PyValueError::new_err("OIDC and roles need the Caller class"));
         }
         let inbox = Inbox::new(limits.max_queue)?;
         let uses_rates = operations.iter().any(|op| op.rate_spec.is_some());
@@ -388,6 +401,7 @@ impl Server {
         let mut numbers = HashMap::new();
         let mut known = Vec::new();
         let mut permissions = Vec::new();
+        let mut people = Vec::new();
         let mut rate_subjects = Vec::new();
         for ((token, caller), id) in tokens.iter().zip(0u32..) {
             let name: String = caller.getattr(py, intern!(py, "tenant"))?.extract(py)?;
@@ -397,6 +411,8 @@ impl Server {
                     .extract(py)?;
                 rate_subjects.push(subject.map(|subject| (name.clone(), subject)));
             }
+            let user = caller.getattr(py, intern!(py, "user_id"))?.extract(py)?;
+            people.push((name.clone(), user));
             let next = numbers.len() as u32;
             let tenant = *numbers.entry(name).or_insert(next);
             known.push((token.as_str(), Caller { id, tenant }));
@@ -415,6 +431,7 @@ impl Server {
         }
         let auth = Arc::new(FixedAuth {
             tokens: StaticTokens::new(&known),
+            people: people.clone(),
             permissions,
             rate_subjects,
         });
@@ -537,6 +554,9 @@ impl Server {
                     Some(verifier) => route.identity_bearer(verifier.clone()),
                     None => route.bearer(auth.clone()),
                 };
+                if let Some(roles) = &roles {
+                    route = route.roles(roles.clone());
+                }
             }
             if let Some(permission) = spec.allow {
                 route = route.allow(&permission);
@@ -593,6 +613,7 @@ impl Server {
             owner: thread::current().id(),
             inbox: Mutex::new(Some(inbox)),
             handlers,
+            people,
             callers: tokens.into_iter().map(|(_, caller)| caller).collect(),
             caller_type,
             public_error,
@@ -855,6 +876,22 @@ impl Server {
     }
 
     fn caller<'py>(&self, py: Python<'py>, input: &Input) -> PyResult<Option<Bound<'py, PyAny>>> {
+        if let Some(access) = &input.access {
+            let fixed = input.caller.and_then(|at| self.people.get(at));
+            let (tenant, user) = match (&input.identity, fixed) {
+                (Some(identity), _) => (&identity.tenant, &identity.user_id),
+                (None, Some((tenant, user))) => (tenant, user),
+                (None, None) => return Err(PyRuntimeError::new_err("roles without a caller")),
+            };
+            let caller_type = self.caller_type.as_ref().expect("roles need the Caller class");
+            let names = access.permissions.iter().map(|name| &**name);
+            let all = PyTuple::new(py, names)?;
+            let claimed = all.get_slice(0, access.claimed);
+            return caller_type
+                .bind(py)
+                .call_method1(intern!(py, "_with_roles"), (tenant, user, all, claimed))
+                .map(Some);
+        }
         if let Some(identity) = &input.identity {
             let caller_type = self
                 .caller_type
@@ -906,6 +943,7 @@ impl Server {
         let input = Input {
             caller: job.caller,
             identity: job.identity,
+            access: job.access,
             path: job.path,
             args: job.args,
             data: job.data,
@@ -1303,6 +1341,7 @@ impl Drop for Server {
 struct Input {
     caller: Option<usize>,
     identity: Option<Box<Identity>>,
+    access: Option<Box<Access>>,
     path: Vec<Value>,
     args: Vec<Value>,
     data: Option<Data>,

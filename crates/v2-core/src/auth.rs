@@ -22,6 +22,11 @@ pub trait Authenticator: Send + Sync + 'static {
         false
     }
 
+    /// Tenant, user and permission names of a verified caller, to find the caller's roles.
+    fn member(&self, _caller: Caller) -> Option<(&str, &str, &[String])> {
+        None
+    }
+
     /// Stable quota account for a verified caller, when several tokens can represent one person.
     fn rate_subject(&self, _caller: Caller) -> Option<(&str, &str)> {
         None

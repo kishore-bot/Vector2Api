@@ -4,8 +4,8 @@ import inspect
 import re
 import unicodedata
 from collections.abc import Callable
-from dataclasses import dataclass, replace
-from typing import Annotated, Any, Literal, overload
+from dataclasses import dataclass, field, replace
+from typing import Annotated, Any, Literal, Self, overload
 
 from vector2.core.errors import StartupError
 from vector2.core.route_limits import AdaptiveLimit, Rate
@@ -21,6 +21,8 @@ class Caller:
     tenant: str
     user_id: str = ""
     permissions: tuple[str, ...] = ()
+    # The names in the token, when `permissions` also holds what the roles of the caller add.
+    _claims: tuple[str, ...] | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.tenant, str) or not self.tenant.strip():
@@ -28,6 +30,20 @@ class Caller:
         if (not isinstance(self.permissions, tuple) or len(self.permissions) > 64
                 or not all(_valid_permission(name) for name in self.permissions)):
             raise ValueError("Caller needs a tuple of up to 64 valid permission names")
+
+    def can(self, permission: str) -> bool:
+        """Whether the caller has this permission: `user.can(OrderCan.REFUND)`."""
+        return permission in self.permissions
+
+    @classmethod
+    def _with_roles(cls, tenant: str, user_id: str, permissions: tuple[str, ...],
+                    claims: tuple[str, ...] | None) -> Self:
+        """For values that the engine has checked: roles may add more than 64 names."""
+        made = object.__new__(cls)
+        for name, value in (("tenant", tenant), ("user_id", user_id), ("permissions", permissions),
+                            ("_claims", claims)):
+            object.__setattr__(made, name, value)
+        return made
 
     @property
     def _rate_subject(self) -> str | None:

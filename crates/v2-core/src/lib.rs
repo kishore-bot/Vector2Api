@@ -1,6 +1,7 @@
 //! Vector2API core: routing, validation, auth and JSON. It does no I/O and
 //! knows nothing about the network, so any transport can drive it.
 
+pub mod access;
 pub mod app;
 pub mod auth;
 pub mod digest;
@@ -15,6 +16,7 @@ pub mod route_limits;
 mod router;
 pub mod schema;
 
+pub use access::{Access, AccessTable, Roles};
 pub use app::{
     App, BodyRule, Broken, BuildError, Call, Head, IDEMPOTENCY_KEY, Keyed, MAX_KEY, Parts,
     RawRequest, Reply, Response, Route, Service, response_header,

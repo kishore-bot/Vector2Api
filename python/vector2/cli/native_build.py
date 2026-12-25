@@ -123,6 +123,9 @@ def write_manifest(manifest: dict, destination: Path) -> None:
 def build_manifest(app: Any, target: str) -> dict:
     config = app._config
     graph = app._graph
+    if graph.policy is not None and graph.policy.strict:
+        # The file could not say what a role allows, and a server without roles would refuse or allow the wrong callers.
+        raise CliError("vector2-server has no roles or rules yet, and this app has an Access. Serve it with vector run")
     server = config.server
     missing: list[dict] = []
     warnings: list[str] = []
