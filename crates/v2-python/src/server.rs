@@ -989,7 +989,7 @@ impl Server {
         job: &Input,
         trace: Option<&Trace>,
     ) -> PyResult<Started<'py>> {
-        let args = self.args(py, handler, job, trace)?;
+        let args = self.args(py, &handler.args, job, trace)?;
         self.launch(py, handler, args)
     }
 
@@ -997,13 +997,12 @@ impl Server {
     fn args<'py>(
         &self,
         py: Python<'py>,
-        handler: &Handler,
+        sources: &[Source],
         job: &Input,
         trace: Option<&Trace>,
     ) -> PyResult<Vec<Bound<'py, PyAny>>> {
         let _span = trace.map(|trace| trace.step(SpanKind::Validation));
-        handler
-            .args
+        sources
             .iter()
             .map(|source| match source {
                 Source::Caller => self
@@ -1326,15 +1325,30 @@ struct Again {
 #[pymethods]
 impl Again {
     fn __call__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        self.after(py, 0)
+    }
+
+    /// The arguments without the first `skip` ones, which are not made.
+    fn after<'py>(&self, py: Python<'py>, skip: usize) -> PyResult<Bound<'py, PyTuple>> {
         let server = self.server.borrow(py);
         server.check_owner()?;
+        let sources = server.handlers[self.handler].args.get(skip..);
         let args = server.args(
             py,
-            &server.handlers[self.handler],
+            sources.unwrap_or_default(),
             &self.input,
             self.trace.as_ref(),
         )?;
         PyTuple::new(py, args)
+    }
+
+    /// The request parts alone, as a `request` argument has them.
+    fn request<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        self.server.borrow(py).check_owner()?;
+        match &self.input.request {
+            Some(raw) => reply::request_parts(py, raw),
+            None => Err(PyRuntimeError::new_err("this route has no request")),
+        }
     }
 
     /// The `Caller` of the request, or None on a public route.
