@@ -47,7 +47,7 @@ run() { # run NAME IMAGE [podman options...] [-- command...]
     shift 2
     while [ $# -gt 0 ] && [ "$1" != -- ]; do opts+=("$1"); shift; done
     [ "${1:-}" = -- ] && shift
-    $PODMAN rm -f "$name" >/dev/null 2>&1 || true
+    $PODMAN rm -fv "$name" >/dev/null 2>&1 || true
     $PODMAN run -d --name "$name" "${opts[@]}" "$image" "$@" >/dev/null || status=$?
     [ "$status" -eq 0 ] || die "could not start $name from $image"
 }
@@ -244,7 +244,7 @@ case $cmd in
         echo "group $group is up"
         ;;
     down)
-        for c in $(group_containers "$group"); do $PODMAN rm -f "$c" >/dev/null 2>&1 || true; done
+        for c in $(group_containers "$group"); do $PODMAN rm -fv "$c" >/dev/null 2>&1 || true; done
         rm -f "$STATE/$group.env"
         echo "group $group is down"
         ;;
