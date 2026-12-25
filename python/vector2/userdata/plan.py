@@ -71,6 +71,8 @@ def _table(model: type, marks: dict[str, PersonalKey], fields: dict[str, Persona
         parent = parent if parent in keys else None
         if parent is None and meta.columns[column].sql_type not in _USER_KINDS:
             raise StartupError(f"{name}.{column}: a user id is a str, an int or a UUID")
+        if column in meta.encrypted:
+            raise StartupError(f"{name}.{column}: rows are found by the user id, so it cannot be Encrypted()")
         links.append(Link(column, parent))
     if (mode == "blank") != bool(fields):
         raise StartupError(f'{name}: erase="blank" empties the Personal fields, so it needs one, and '
