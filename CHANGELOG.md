@@ -2,7 +2,7 @@
 
 All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 
-## 0.4.0 (not released)
+## 0.4.0 (alpha, pre-release)
 
 ### Change your code
 - Breaking: `db.sql(...)` needs the class of its rows: `await db.sql(t"SELECT ...", Total)`. Rows are never dicts. The class is a `Model`, or a dataclass whose fields have the names of the columns. Without it the call is a `TypeError`, before the database sees the statement. A write without `RETURNING` needs no class. `db.admin_sql` is as before.

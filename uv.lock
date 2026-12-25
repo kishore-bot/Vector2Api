@@ -1686,7 +1686,7 @@ wheels = [
 
 [[package]]
 name = "vector2api"
-version = "0.3.0"
+version = "0.4.0"
 source = { editable = "." }
 dependencies = [
     { name = "tzdata", marker = "sys_platform == 'win32'" },
@@ -1798,7 +1798,7 @@ requires-dist = [
     { name = "utcp", marker = "extra == 'proof'", specifier = "==1.2.0" },
     { name = "utcp-http", marker = "extra == 'proof'", specifier = "==1.1.15" },
     { name = "uvloop", marker = "sys_platform == 'darwin' or sys_platform == 'linux'", specifier = "==0.24.0" },
-    { name = "vector2-server", marker = "sys_platform == 'linux' and extra == 'native'", specifier = "==0.3.0" },
+    { name = "vector2-server", marker = "sys_platform == 'linux' and extra == 'native'", specifier = "==0.4.0" },
 ]
 provides-extras = ["grpc", "graphql", "otel", "mysql", "mongodb", "neo4j", "brokers-redis", "payments", "brokers-kafka", "brokers-rabbitmq", "brokers-nats", "mqtt", "s3", "gcs", "azure", "agents", "native", "proof"]
 
