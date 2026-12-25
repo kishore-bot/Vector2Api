@@ -638,26 +638,30 @@ async fn read_body(
         return Err(too_large());
     }
     let mut first = Bytes::new();
-    let mut rest = BytesMut::new();
+    let mut many = BytesMut::new();
     loop {
         let Some(mut chunk) = stream.recv_data().await.map_err(|_| BodyError::Gone)? else {
             break;
         };
         let size = chunk.remaining();
-        if first.len() + rest.len() + size > max {
+        if first.len() + many.len() + size > max {
             return Err(too_large());
         }
-        if first.is_empty() {
+        if !many.is_empty() {
+            many.extend_from_slice(&chunk.copy_to_bytes(size));
+        } else if first.is_empty() {
             // No copy for the common case of one chunk.
             first = chunk.copy_to_bytes(size);
         } else {
-            rest.extend_from_slice(&chunk.copy_to_bytes(size));
+            many.extend_from_slice(&first);
+            many.extend_from_slice(&chunk.copy_to_bytes(size));
+            first.clear();
         }
     }
-    let body = if rest.is_empty() {
+    let body = if many.is_empty() {
         first
     } else {
-        [first, rest.freeze()].concat().into()
+        many.freeze()
     };
     if declared.is_some_and(|n| n != body.len() as u64) {
         return Err(bad);

@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple, PyType};
+use pyo3::types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple, PyType};
 use v2_core::json;
 
 /// Deeper values are refused. This also stops on values that contain themselves.
@@ -26,6 +26,10 @@ impl Json {
     /// The text, as the client gets it.
     fn __str__(&self) -> &str {
         std::str::from_utf8(&self.0).expect("written as UTF-8")
+    }
+
+    fn __bytes__<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &self.0)
     }
 }
 

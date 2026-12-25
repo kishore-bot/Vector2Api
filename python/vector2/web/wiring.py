@@ -78,7 +78,7 @@ class _Without:
         self._again = again
 
     def __call__(self) -> tuple:
-        return self._again()[1:]
+        return self._again.after(1)
 
     @property
     def key(self) -> Any:
@@ -172,8 +172,8 @@ def _around(op: Operation, cors: Any, sessions: Sessions | None, compression: An
         body = reply.body
         if compression is not None and reply.status not in (204, 304):
             if body is None:
-                # The engine's own JSON text, so the bytes match a plain answer.
-                body = str(_native.encode(reply.value)).encode("utf-8")
+                # The engine's own JSON, so the bytes match a plain answer.
+                body = bytes(_native.encode(reply.value))
                 if _find(pairs, "content-type") is None:
                     pairs.append(("content-type", "application/json"))
             if body and _find(pairs, "content-encoding") is None:
@@ -193,7 +193,7 @@ def _around(op: Operation, cors: Any, sessions: Sessions | None, compression: An
     # A call that raises still gets the headers: its error becomes the answer.
     if op.fresh:
         async def run(again: Any) -> Reply:
-            request, state = enter(again()[0], again.caller)
+            request, state = enter(again.request(), again.caller)
             if retired():
                 return leave(request, state, gone())
             try:
