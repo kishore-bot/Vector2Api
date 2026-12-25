@@ -7,8 +7,7 @@ from functools import wraps
 from vector2.core.caching import CACHE_MARK
 from vector2.core.errors import BoundaryError, StartupError
 from vector2.core.types import hints
-from vector2.core.unit import CONTRACT_MARK, OPERATION_MARK, READ_METHODS
-from vector2.jobs.api import JOB_MARK
+from vector2.core.unit import CONTRACT_MARK, JOB_MARK, OPERATION_MARK, READ_METHODS
 
 
 def contract_of(cls: type) -> dict[str, Callable]:

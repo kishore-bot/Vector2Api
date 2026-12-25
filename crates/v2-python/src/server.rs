@@ -23,9 +23,9 @@ use v2_core::error::error_response;
 use v2_core::pulse::SpanKind;
 use v2_core::route_limits::{AdaptiveLimit, RouteRate, local_rates};
 use v2_core::{
-    Access, App, Authenticator, Caller, Data, Error, Gate, Identity, MAX_PERMISSIONS, Param, QuerySchema,
-    RawRequest, Response, Route, StaticTokens, TenantLimits, Tenants, Value, response_header,
-    valid_permission,
+    Access, App, Authenticator, Caller, Data, Error, Gate, Identity, MAX_PERMISSIONS, Param,
+    QuerySchema, RawRequest, Response, Route, StaticTokens, TenantLimits, Tenants, Value,
+    response_header, valid_permission,
 };
 use v2_db::QueryObserver;
 use v2_transport::{
@@ -378,7 +378,9 @@ impl Server {
             return Err(PyValueError::new_err("choose OIDC or fixed tokens"));
         }
         if (oidc.is_some() || roles.is_some()) && caller_type.is_none() {
-            return Err(PyValueError::new_err("OIDC and roles need the Caller class"));
+            return Err(PyValueError::new_err(
+                "OIDC and roles need the Caller class",
+            ));
         }
         let inbox = Inbox::new(limits.max_queue)?;
         let uses_rates = operations.iter().any(|op| op.rate_spec.is_some());
@@ -883,7 +885,10 @@ impl Server {
                 (None, Some((tenant, user))) => (tenant, user),
                 (None, None) => return Err(PyRuntimeError::new_err("roles without a caller")),
             };
-            let caller_type = self.caller_type.as_ref().expect("roles need the Caller class");
+            let caller_type = self
+                .caller_type
+                .as_ref()
+                .expect("roles need the Caller class");
             let names = access.permissions.iter().map(|name| &**name);
             let all = PyTuple::new(py, names)?;
             let claimed = all.get_slice(0, access.claimed);
