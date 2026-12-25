@@ -289,6 +289,53 @@ def test_the_documented_upgrade_with_migrations_keeps_the_rows(database, tmp_pat
             sys.modules.pop(name, None)
 
 
+def test_the_documented_upgrade_of_the_audit_log_keeps_the_chain(database, tmp_path, monkeypatch):
+    from test_migrate import _project
+    from vector2.core.errors import CliError
+    from vector2.core.osfs import selector_loop_factory
+    from vector2.data import audit
+    from vector2.data.db import open_db
+    from vector2.data.migrate import run
+
+    page = (Path(__file__).parents[1] / "docs/dev/upgrade-to-1-0.md").read_text(encoding="utf-8")
+    put_aside = re.search(r"```sql\n(CREATE TABLE audit_rows_keep.*?)```", page, re.S).group(1)
+    put_back = re.search(r"<!-- restore-audit -->\n```sql\n(.*?)```", page, re.S).group(1)
+
+    async def rows(db, sql):
+        for statement in sql.strip().split(";")[:-1]:
+            await db._run(statement, [])
+
+    async def write(db, target):
+        await audit.record(db, tenant="acme", actor="ann", action="order.cancel", target=target, detail={})
+
+    monkeypatch.setattr(sys, "path", list(sys.path))
+
+    async def main():
+        app = _project(tmp_path, database)
+        await run(app, tmp_path, "dev")
+        monkeypatch.setattr(sys.modules["vector2.data.migrate.catalog"], "FRAMEWORK_MODELS", ("vector2.data.audit",))
+        async with open_db(app._config.database) as db:
+            await db.create_tables(audit.AuditRow)
+            for target in ("order:1", "order:2", "order:3"):
+                await write(db, target)
+            with pytest.raises(CliError, match="drift"):
+                await run(app, tmp_path, "generate")
+            await rows(db, put_aside)
+            await run(app, tmp_path, "generate")
+            await run(app, tmp_path, "apply")
+            await rows(db, put_back)
+            await write(db, "order:4")
+            assert await audit.verify(db, "acme") is None
+            kept = await rows_of(db, "SELECT target FROM audit_rows ORDER BY seq")
+            assert [row["target"] for row in kept] == ["order:1", "order:2", "order:3", "order:4"]
+            assert "Models match" in await run(app, tmp_path, "status")
+
+    try:
+        asyncio.run(main(), loop_factory=selector_loop_factory())
+    finally:
+        sys.modules.pop("store_app", None)
+
+
 def test_a_claim_that_is_gone_before_settle_is_not_charged(tls, database, facilitator):
     url, state = facilitator
     runs = []

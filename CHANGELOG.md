@@ -4,6 +4,8 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 
 ## 1.0.0 (not released yet)
 
+How to upgrade: [the steps](docs/dev/upgrade-to-1-0.md).
+
 ### Change your code
 - Breaking: `--approve-action` of `vector mcp` and `vector guard task` is gone. A person approves a reviewed action at a terminal with `vector guard grant`. It holds for 10 minutes and one call. An `ASK` answer has `action`, the name of the action, in place of `approval`. Run `vector agent setup` again if your MCP settings have the old flag.
 - App operations that write, called through `vector mcp`, pass the same Guard steps as other tools that change something: the policy, `review_tools` (new name: `call_operation`), the live checks and the audit. A write is refused, with the reason, while the checks of the project fail.
@@ -21,6 +23,7 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 - `vector db migrate` makes the tables of the audit log (`audit_rows`) and of payments (`payment_receipts`) for an app that imports them.
 - A `@stream` that returns a flow that has ended answers 503. It answered 500.
 - `vector add sqlite` works.
+- `vector dashboard` and `vector pulse` sometimes said that the Pulse file is not valid, when the server wrote it at the same moment.
 
 ### Documents
 - New: [All features](docs/dev/features.md), one page with a tested sample of each part, and [What stays the same](docs/dev/stability.md).

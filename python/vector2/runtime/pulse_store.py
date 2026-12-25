@@ -58,6 +58,10 @@ class PulseStoreBusy(PulseStoreError):
         super().__init__("The local Pulse database is busy. Retry in a moment.")
 
 
+class _Again(Exception):
+    """A read met a writer at a bad moment. The next try works, unless the file is broken."""
+
+
 def _uint(value, bits=64) -> bool:
     return type(value) is int and 0 <= value < 2 ** bits
 
@@ -148,6 +152,8 @@ def _directory(folder: Path, write: bool):
 
 def _check_file(directory: int, name: str) -> None:
     info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+    if info.st_nlink == 0:  # deleted while it was looked at
+        raise FileNotFoundError(name)
     if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
             or info.st_uid != os.geteuid() or info.st_mode & 0o077
             or info.st_size > _DB_BYTES + _DB_BYTES // 64):
@@ -186,6 +192,10 @@ def _connect(folder: Path, *, write: bool):
             code = getattr(error, "sqlite_errorcode", 0) & 0xff
             if code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
                 raise PulseStoreBusy() from None
+            # A reader saw the journal that a writer removed just then. SQLite then cannot open it,
+            # or takes it for one that must be rolled back, which a reader may not do.
+            if not write and code in (sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_READONLY):
+                raise _Again() from None
             raise
 
 
@@ -258,6 +268,10 @@ def _read(folder: Path, operation: Callable[[sqlite3.Connection], list[dict]]) -
             time.sleep(min(_READ_RETRY_SECONDS, remaining))
             if time.monotonic() >= deadline:
                 raise
+        except _Again:
+            if time.monotonic() >= deadline:
+                raise PulseStoreError(_MESSAGE) from None
+            time.sleep(_READ_RETRY_SECONDS)
         except (OSError, sqlite3.Error, TypeError, ValueError, RecursionError):
             raise PulseStoreError(_MESSAGE) from None
 
