@@ -66,7 +66,7 @@ Nothing from this path reaches PyPI.
 ## ⚡ What the build checks
 
 - Each wheel is installed in a clean venv and `vector2._native` is imported. The Linux `vector2-server` wheel must print usage and must not link Python.
-- `vector2api` trains its instrumented build on `tests/test_web_routes.py`, `tests/test_serve_protocols.py` and `tests/test_file_routes.py` before the optimized build.
+- `vector2api` trains its instrumented build on `tests/test_web_routes.py`, `tests/test_serve_protocols.py` and `tests/test_file_routes.py`, and with `scripts/perf/train_engine_pgo.py` on an app with a temporary PostgreSQL cluster: declared reads and writes, handlers, tokens, checked bodies, SQL, ETag and refused requests. Every answer is checked. [P100](../project/records/P100.md) has what it gains.
 - `vector2-server` trains its instrumented executable against a temporary PostgreSQL cluster using `scripts/perf/train_server_pgo.py`. It checks the declared page and get, create, update, and delete over loopback HTTPS with HTTP/3 and HTTP/1.1. The server drains on SIGTERM, then the workflow requires nonempty profiles, merges them with the Rust toolchain's `llvm-profdata`, and builds the final wheel with that data.
 
 > [!WARNING]

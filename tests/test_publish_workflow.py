@@ -155,6 +155,13 @@ def test_pgo_is_an_input_and_its_steps_are_gated():
     assert "/io" not in BUILD  # the container mounts the checkout at its own path
 
 
+def test_pgo_trains_the_wheel_on_an_app_with_a_database():
+    training = BUILD.split("- name: PGO 2 of 4", 1)[1].split("- name: PGO 3 of 4", 1)[0]
+    runs = training.split("LLVM_PROFILE_FILE=")[1:]
+    assert any("scripts/perf/train_engine_pgo.py" in run and "--pg-bin" in run for run in runs)
+    assert all(run.startswith('"$GITHUB_WORKSPACE/pgo-raw/') for run in runs)
+
+
 def test_server_pgo_is_gated_and_builds_only_the_optimized_wheel_for_upload():
     server = jobs(BUILD)["server-wheels"]
     gate = "matrix.name == 'linux-x86_64' && inputs.pgo"
