@@ -46,7 +46,7 @@ Do it in this order, on a copy of the database first.
 
 1. **Change the code** where the table below asks for it.
 2. Run `vector check`. It finds most of the mistakes. New warnings, for example about unused packages, do not stop it.
-3. Run `vector db generate`, read the migration with `vector db inspect`, then `vector db apply`. New tables appear only for the parts that you use: an app on PostgreSQL that uses none of them has nothing to migrate. On SQLite, repair the old times: [see below](#sqlite-times-of-0-3-0).
+3. Run `vector db generate`, read the migration with `vector db inspect`, then `vector db apply`. New tables appear only for the parts that you use: an app on PostgreSQL that uses none of them has nothing to migrate. On SQLite, repair the old times: [see below](#sqlite-times-of-030).
 4. Stop the old job workers before the new version serves requests. An old worker cannot read a job that an API key started. Jobs that wait from 0.3.0 run in the new version.
 5. Run your tests, then deploy.
 

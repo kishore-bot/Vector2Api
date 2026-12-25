@@ -420,7 +420,7 @@ class Tasks:
 
 ### Rows written by 0.3.0
 
-On SQLite, the times of `now()` fields need [one repair](upgrade-to-0-4.md#sqlite-times-of-0-3-0).
+On SQLite, the times of `now()` fields need [one repair](upgrade-to-0-4.md#sqlite-times-of-030).
 
 ### Rows written by 0.2.0
 
