@@ -7,7 +7,7 @@ import logging
 import secrets
 from dataclasses import dataclass
 
-from vector2.core.errors import Conflict, NotFound
+from vector2.core.errors import Conflict, NotFound, Unavailable
 from vector2.core.unit import provider
 from vector2.data.db import Db
 from vector2.data.select import Select
@@ -15,6 +15,7 @@ from vector2.login.stored import LoginSession, LoginUser
 
 log = logging.getLogger("vector2.login")
 _PRUNE = 100
+_TRIES = 10
 
 
 def _digest(secret: str) -> str:
@@ -67,7 +68,8 @@ class RefreshTokens:
             await self.end(sid)
 
     async def end(self, sid: str) -> None:
-        for _ in range(3):
+        """Ends the session, or raises: it must never be left open in silence."""
+        for _ in range(_TRIES):
             row = await self.db.find(LoginSession, sid, fresh=True)
             if row is None:
                 return
@@ -78,6 +80,7 @@ class RefreshTokens:
                 return
             except Conflict:  # it was rotated just now: read it again
                 continue
+        raise Unavailable("the session could not be ended. Try again")
 
     async def _prune(self, user_id: str, now: int) -> None:
         old = Select(LoginSession).where(LoginSession.user_id == user_id, LoginSession.expires <= now)

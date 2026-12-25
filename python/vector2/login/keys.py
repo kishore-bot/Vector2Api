@@ -1,5 +1,6 @@
 """API keys for scripts and other servers. A key acts for the user who made it, with at most
-the permissions it was given, and never with more than that user has now.
+the permissions it was given, and never with more than that user has now: what
+`Membership.permissions` and the roles say at the last read.
 
 Every worker keeps the keys in memory, so the engine checks them before any Python. A change
 counts at once in the worker that made it, and in the others after `refresh` seconds. When
@@ -11,7 +12,7 @@ import hashlib
 import logging
 import secrets
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 
 from vector2 import _native
@@ -20,8 +21,9 @@ from vector2.core.unit import Caller, provider
 from vector2.data.db import Db
 from vector2.data.select import Select
 from vector2.data.tx import apart
+from vector2.login.membership import User
 from vector2.login.settings import seconds
-from vector2.login.stored import LoginKey, LoginMark
+from vector2.login.stored import LoginKey, LoginMark, LoginUser
 
 log = logging.getLogger("vector2.login")
 MOST_KEYS = 20
@@ -63,7 +65,11 @@ class ApiKeys:
     refresh = 5.0
 
     @contextlib.asynccontextmanager
-    async def _running(self) -> AsyncIterator[_native.ApiKeys]:
+    async def _running(self, permissions_of: Callable[[User], Awaitable[list[str]]],
+                       *, reread: bool) -> AsyncIterator[_native.ApiKeys]:
+        """With `reread` the app chooses permissions, which can change without a change of a
+        key: then each read asks again."""
+        self._permissions_of, self._reread = permissions_of, reread
         self._table = _native.ApiKeys()
         self._number: int | None = None
         try:
@@ -103,14 +109,29 @@ class ApiKeys:
         # Read first: a change during the next reads is then seen the next time.
         mark = await self.db.find(LoginMark, _MARK, fresh=True)
         number = None if mark is None else mark.number
-        rows = None if number == self._number else await self._all()
+        rows = None
+        if self._reread or number != self._number:
+            rows = await self._with_owners(await self._all())
         left = max(self.refresh, 2 * self.refresh - (clock() - began))
         if rows is None:
             self._table.keep(left)
             return
-        self._table.replace([(row.digest, row.tenant, row.user_id, row.claimed.split(), row.permissions.split(),
-                              row.expires) for row in rows], left)
+        self._table.replace(rows, left)
         self._number = number
+
+    async def _with_owners(self, keys: list[LoginKey]) -> list[tuple]:
+        """The rows of the engine, with what each owner has now. A key without its owner is left out."""
+        owners: dict[str, tuple[str, list[str]] | None] = {}
+        rows = []
+        for key in keys:
+            if key.user_id not in owners:
+                user = await self.db.find(LoginUser, key.user_id, fresh=True)
+                owners[key.user_id] = None if user is None else (
+                    user.tenant, await self._permissions_of(User(user.id, user.tenant, user.username)))
+            owner = owners[key.user_id]
+            if owner is not None and owner[0] == key.tenant:
+                rows.append((key.digest, key.tenant, key.user_id, owner[1], key.permissions.split(), key.expires))
+        return rows
 
     async def _all(self) -> list[LoginKey]:
         found: list[LoginKey] = []
@@ -132,7 +153,6 @@ class ApiKeys:
         wanted = sorted(set(new.permissions))
         if len(wanted) > 64 or not all(caller.can(permission) for permission in wanted):
             raise Invalid("permissions: only those that you have yourself, at most 64")
-        claimed = caller.permissions if caller._claims is None else caller._claims
         expires = 0
         if new.expires_in:
             try:
@@ -141,9 +161,9 @@ class ApiKeys:
                 raise Invalid(str(error)) from None
         key = "vk_" + secrets.token_urlsafe(32)
         row = LoginKey(id=secrets.token_hex(16), digest=hashlib.sha256(key.encode("ascii")).hexdigest(),
-                       tenant=caller.tenant, user_id=caller.user_id, name=name, claimed=" ".join(claimed),
+                       tenant=caller.tenant, user_id=caller.user_id, name=name,
                        permissions=" ".join(wanted), expires=expires)
-        if len(row.claimed) > 4096 or len(row.permissions) > 4096:
+        if len(row.permissions) > 4096:
             raise Invalid("these permission names are too long for one key")
         with apart():
             if len(await self._rows(caller)) >= MOST_KEYS:

@@ -35,8 +35,7 @@ class LoginKey(Model, table="login_keys", unique=[("digest",)]):
     tenant: Annotated[str, MaxLen(256)]
     user_id: Annotated[str, MaxLen(32)]
     name: Annotated[str, MaxLen(64)]
-    # Names with a space between them: what the owner's token said, and what the key may do.
-    claimed: Annotated[str, MaxLen(4096)]
+    # What the key may do at most: names with a space between them.
     permissions: Annotated[str, MaxLen(4096)]
     # Seconds since 1970. 0: it does not expire.
     expires: int
@@ -49,4 +48,52 @@ class LoginMark(Model, table="login_marks"):
     number: int
 
 
-MODELS = (LoginUser, LoginSession, LoginKey, LoginMark)
+class LoginTotp(Model, table="login_totp"):
+    """The id is the user's. `sealed` is the secret, encrypted."""
+
+    id: Annotated[str, MaxLen(32)] = key()
+    sealed: Annotated[str, MaxLen(256)]
+    enabled: bool
+    # The newest time step that was used: no code works twice.
+    last_step: int
+    version: int = version()
+
+
+class LoginRecovery(Model, table="login_recovery"):
+    """One unused recovery code. The id is its hash."""
+
+    id: Annotated[str, MaxLen(64)] = key()
+    user_id: Annotated[str, MaxLen(32)]
+
+
+class LoginPasskey(Model, table="login_passkeys"):
+    """The id is the hash of the credential id."""
+
+    id: Annotated[str, MaxLen(64)] = key()
+    user_id: Annotated[str, MaxLen(32)]
+    name: Annotated[str, MaxLen(64)]
+    algorithm: int
+    public_key: Annotated[str, MaxLen(256)]
+    counter: int
+    version: int = version()
+
+
+class LoginChallenge(Model, table="login_challenges"):
+    """A challenge that waits for its answer. The id is its hash. `user_id` is empty for a login."""
+
+    id: Annotated[str, MaxLen(64)] = key()
+    user_id: Annotated[str, MaxLen(32)]
+    expires: int
+
+
+class LoginReset(Model, table="login_resets"):
+    """A "forgot password" link that was sent. The id is the hash of its token."""
+
+    id: Annotated[str, MaxLen(64)] = key()
+    user_id: Annotated[str, MaxLen(32)]
+    epoch: int
+    expires: int
+
+
+MODELS = (LoginUser, LoginSession, LoginKey, LoginMark, LoginTotp, LoginRecovery, LoginPasskey, LoginChallenge,
+          LoginReset)

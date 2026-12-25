@@ -77,21 +77,23 @@ class Invited(Membership):
 
 
 class Claims(Membership):
+    demoted: set[str] = set()
+
     async def permissions(self, user: User) -> list[str]:
-        return ["docs:read"]
+        return [] if user.id in self.demoted else ["docs:read"]
 
 
 class World:
-    def __init__(self, target, *, roles=True, **login):
+    def __init__(self, target, *, roles=True, units=(), extra=(), **login):
         self.tenant, self.other = (f"t{uuid.uuid4().hex[:10]}" for _ in range(2))
         login.setdefault("sign_up", True)
         login.setdefault("api_keys", True)
         if roles:
-            units = (Docs, Team, SignIn)
-            provide = [Access(roles=[Reader, Root], stored=StoredRoles(refresh=0.3)), Invited, Login(**login)]
+            units = (Docs, Team, SignIn, *units)
+            provide = [*extra, Access(roles=[Reader, Root], stored=StoredRoles(refresh=0.3)), Invited, Login(**login)]
         else:
-            units = (Docs, SignIn)
-            provide = [Claims, Login(tenant=self.tenant, **login)]
+            units = (Docs, SignIn, *units)
+            provide = [*extra, Access(), Claims, Login(tenant=self.tenant, **login)]
         token = _test_database.set(target.settings)
         try:
             self.app = App(*units, config={}, provide=provide)
@@ -159,7 +161,7 @@ async def test_sign_up_log_in_and_who_am_i(target, monkeypatch):
         me = await go.ok("SignIn.me", token=ann["access_token"])
         assert (me["tenant"], me["username"]) == (go.tenant, f"ann-{go.tenant}")
         assert await go.ok("Docs.read", token=ann["access_token"]) == go.tenant  # first_admin of the hook
-        assert await go.ok("Docs.write", {}, token=ann["access_token"]) == "written"
+        assert await go.ok("Docs.write", token=ann["access_token"]) == "written"
         bob = await go.sign_up("bob")  # the second user of the tenant gets no role
         assert await go.status("Docs.read", token=bob["access_token"]) == 403
         cid = await go.sign_up("cid", go.other)
@@ -239,7 +241,7 @@ async def test_sign_up_can_be_off(target, monkeypatch):
         await go.accounts.create(go.tenant, data["username"], PASSWORD)  # trusted code still can
         tokens = (await go.log_in("ann")).json
         assert await go.ok("Docs.read", token=tokens["access_token"]) == go.tenant  # from Membership.permissions
-        assert await go.status("Docs.write", {}, tokens["access_token"]) == 403
+        assert await go.status("Docs.write", None, tokens["access_token"]) == 403
 
 
 def _claims(token):
@@ -285,7 +287,8 @@ def test_mistakes_stop_the_app():
     with pytest.raises(StartupError, match="access"):
         Login(access="forever")
     with pytest.raises(StartupError, match="own login"):
-        App(SignIn, config={}, provide=[Login()], tokens={"a": Caller("acme", "ann")})
+        App(SignIn, config={"database": {"kind": "sqlite", "name": "x.db"}}, provide=[Login()],
+            tokens={"a": Caller("acme", "ann")})
 
 
 async def test_sign_up_needs_a_tenant_decision(tmp_path, monkeypatch):
@@ -356,7 +359,7 @@ async def test_an_api_key_does_no_more_than_it_was_given(target, monkeypatch):
         key, info = made["key"], made["info"]
         assert key.startswith("vk_") and info["permissions"] == ["docs:read"]
         assert await go.ok("Docs.read", token=key) == go.tenant
-        assert await go.status("Docs.write", {}, key) == 403  # ann may, the key may not
+        assert await go.status("Docs.write", None, key) == 403  # ann may, the key may not
         assert (await go.ok("SignIn.me", token=key))["permissions"] == ["docs:read"]
         assert await go.status("Team.give", token=key, user=me["id"], role="reader") == 403
         for name, data in (("SignIn.log_out_all", None), ("SignIn.keys", None),
@@ -412,3 +415,35 @@ async def test_an_expired_key_and_a_database_that_is_down(target, monkeypatch):
         assert await go.status("Docs.read", token=ann) == 200  # signed tokens need no database
         monkeypatch.setattr(type(keys.db), "find", find)
         await go.until("Docs.read", key, 200)
+
+
+async def test_a_key_loses_what_the_app_takes_from_its_owner(target, monkeypatch):
+    async with world(target, monkeypatch, roles=False) as go:
+        await go.sign_up("ann")
+        ann = (await go.log_in("ann")).json["access_token"]
+        key = (await go.ok("SignIn.create_key", {"name": "k", "permissions": ["docs:read"]}, ann))["key"]
+        await go.ok("Docs.read", token=key)
+        Claims.demoted.add((await go.ok("SignIn.me", token=ann))["id"])
+        await go.until("Docs.read", key, 403)
+        Claims.demoted.clear()
+        await go.until("Docs.read", key, 200)
+
+
+async def test_a_session_that_cannot_be_ended_is_an_error(target, monkeypatch):
+    async with world(target, monkeypatch) as go:
+        tokens = await go.sign_up("ann")
+        kind = type(go.accounts.db)
+        delete, left = kind.delete, [100]
+
+        async def busy(self, row):
+            if left[0]:
+                left[0] -= 1
+                raise Conflict("changed at the same moment")
+            await delete(self, row)
+
+        monkeypatch.setattr(kind, "delete", busy)
+        assert await go.status("SignIn.log_out", renew(tokens)) == 503
+        left[0] = 2
+        await go.ok("SignIn.log_out", renew(tokens))
+        assert left[0] == 0
+        assert await go.status("SignIn.refresh", renew(tokens)) == 403

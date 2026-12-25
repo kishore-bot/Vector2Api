@@ -29,7 +29,9 @@ def seconds(text: str, what: str, least: int, most: int) -> int:
 class Login:
     """`sign_up` lets anybody make an account, in the tenant `tenant` or in the one that a
     `Membership` chooses. `cookie` keeps the tokens in cookies, for browsers, and needs the
-    `origins` of the websites. `access` and `refresh` are how long the tokens work."""
+    `origins` of the websites. `access` and `refresh` are how long the tokens work.
+    `totp` allows two-step login. `passkeys` is the host name that passkeys belong to,
+    such as "shop.example.com", and needs `origins` too."""
 
     sign_up: bool = False
     tenant: str | None = None
@@ -38,6 +40,8 @@ class Login:
     access: str = "15m"
     refresh: str = "30d"
     api_keys: bool = False
+    totp: bool = False
+    passkeys: str = ""
 
     def __post_init__(self) -> None:
         seconds(self.access, "Login(access=...)", 30, 86400)
@@ -47,12 +51,21 @@ class Login:
         for origin in self.origins:
             if not _ORIGIN.fullmatch(origin):
                 raise StartupError(f"Login(origins=...): {origin!r} is not like https://shop.example.com")
+        if self.passkeys:
+            hosts = [origin.removeprefix("https://").rsplit(":", 1)[0] for origin in self.origins]
+            if not hosts or not all(host == self.passkeys or host.endswith("." + self.passkeys) for host in hosts):
+                raise StartupError(f"Login(passkeys={self.passkeys!r}) needs origins of that host, such as "
+                                   f'origins=("https://{self.passkeys}",)')
 
 
 @settings("login")
 class LoginKeys:
-    """The private keys, from the vault: `vector secrets set login.key`. Make one with
-    `python -m vector2.login.new_key`. `previous` still verifies while a new key takes over."""
+    """The keys, from the vault. `key` signs the tokens: `vector secrets set login.key` with
+    what `python -m vector2.login.new_key` prints. `previous` still verifies while a new key
+    takes over. `data` encrypts the two-step secrets (`python -m vector2.login.new_key data`),
+    and `previous_data` still opens what an older one encrypted."""
 
     key: Secret | None = None
     previous: Secret | None = None
+    data: Secret | None = None
+    previous_data: Secret | None = None

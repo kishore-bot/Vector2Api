@@ -8,18 +8,20 @@ from vector2.core.reply import Reply, Request
 from vector2.core.route_limits import Rate
 from vector2.core.unit import Caller, command, query, unit
 from vector2.login import cookies
-from vector2.login.accounts import Accounts, Tokens
+from vector2.login.accounts import Accounts
+from vector2.login.answers import answer, check_origin
 from vector2.login.keys import CreatedKey, KeyInfo, NewKey
 
 # For each address that calls. A password guess is also stopped by the lockout.
-_GUESSES = Rate(60, per="minute")
-_NO_STORE = ("cache-control", "no-store")
+GUESSES = Rate(60, per="minute")
 
 
 @dataclass
 class Credentials:
     username: str
     password: Secret
+    # Of the authenticator app, or a recovery code. Only with two-step login.
+    code: str = ""
 
 
 @dataclass
@@ -42,14 +44,6 @@ class PasswordChange:
 
 
 @dataclass(frozen=True, slots=True)
-class TokenAnswer:
-    expires_in: int
-    # None when they are in cookies, where a script of the page cannot read them.
-    access_token: str | None = None
-    refresh_token: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
 class Me:
     id: str
     tenant: str
@@ -61,19 +55,21 @@ class Me:
 class SignIn:
     accounts: Accounts
 
-    @command(path="/sign-up", public=True, rate=_GUESSES, mcp=False)
+    @command(path="/sign-up", public=True, rate=GUESSES, mcp=False)
     async def sign_up(self, request: Request, body: NewAccount) -> Reply:
-        self._check(request, required=False)
-        return self._answer(await self.accounts.sign_up(body.username, body.password.reveal(), body.invite))
+        check_origin(self.accounts, request, required=False)
+        return answer(self.accounts,
+                      await self.accounts.sign_up(body.username, body.password.reveal(), body.invite))
 
-    @command(path="/login", public=True, rate=_GUESSES, mcp=False)
+    @command(path="/login", public=True, rate=GUESSES, mcp=False)
     async def log_in(self, request: Request, body: Credentials) -> Reply:
-        self._check(request, required=False)
-        return self._answer(await self.accounts.log_in(body.username, body.password.reveal()))
+        check_origin(self.accounts, request, required=False)
+        return answer(self.accounts,
+                      await self.accounts.log_in(body.username, body.password.reveal(), body.code))
 
-    @command(path="/refresh", public=True, rate=_GUESSES, mcp=False)
+    @command(path="/refresh", public=True, rate=GUESSES, mcp=False)
     async def refresh(self, request: Request, body: RefreshBody) -> Reply:
-        return self._answer(await self.accounts.refresh(self._refresh_token(request, body)))
+        return answer(self.accounts, await self.accounts.refresh(self._refresh_token(request, body)))
 
     @command(path="/logout", public=True, mcp=False)
     async def log_out(self, request: Request, body: RefreshBody) -> Reply:
@@ -87,7 +83,8 @@ class SignIn:
 
     @command(path="/password", mcp=False)
     async def change_password(self, caller: Caller, body: PasswordChange) -> Reply:
-        return self._answer(await self.accounts.change_password(caller, body.old.reveal(), body.new.reveal()))
+        return answer(self.accounts,
+                      await self.accounts.change_password(caller, body.old.reveal(), body.new.reveal()))
 
     @query(path="/me", mcp=False)
     async def me(self, caller: Caller) -> Me:
@@ -119,23 +116,11 @@ class SignIn:
             raise Forbidden("an API key cannot do this. Log in")
         await self.accounts.user(caller)
 
-    def _check(self, request: Request, *, required: bool) -> None:
-        if self.accounts.login.cookie:
-            cookies.check_origin(request, self.accounts.login.origins, required=required)
-
     def _refresh_token(self, request: Request, body: RefreshBody) -> str:
         if not self.accounts.login.cookie:
             return body.refresh_token
-        self._check(request, required=True)
+        check_origin(self.accounts, request, required=True)
         return cookies.refresh_cookie(request)
-
-    def _answer(self, tokens: Tokens) -> Reply:
-        if not self.accounts.login.cookie:
-            found = TokenAnswer(tokens.expires_in, tokens.access_token, tokens.refresh_token)
-            return Reply.json(found, headers=[_NO_STORE])
-        headers = cookies.set_cookies(tokens.access_token, tokens.expires_in, tokens.refresh_token,
-                                      self.accounts.refresh_seconds)
-        return Reply.json(TokenAnswer(tokens.expires_in), headers=[_NO_STORE, *headers])
 
     def _cleared(self) -> Reply:
         headers = cookies.clear_cookies() if self.accounts.login.cookie else []

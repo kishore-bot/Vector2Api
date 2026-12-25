@@ -10,7 +10,10 @@
 """
 
 import asyncio
+import base64
+import binascii
 import contextlib
+import hashlib
 import secrets
 import time
 from collections.abc import AsyncIterator
@@ -20,7 +23,7 @@ from vector2 import _native
 from vector2.accounts import passwords
 from vector2.accounts.guard import Lockout
 from vector2.accounts.service import FAILED, normalize
-from vector2.core.errors import Conflict, Forbidden, Invalid, StartupError
+from vector2.core.errors import Conflict, Forbidden, Invalid, NotFound, StartupError
 from vector2.core.unit import Caller, provider
 from vector2.data import batch
 from vector2.data.db import Db
@@ -31,12 +34,21 @@ from vector2.login.membership import Membership, SignUp, User
 from vector2.login.sessions import RefreshTokens
 from vector2.login.settings import Login, LoginKeys, seconds
 from vector2.login.signer import Signer
-from vector2.login.stored import LoginUser
+from vector2.login.stored import LoginReset, LoginUser
+
+# Loaded only when the app turns them on.
+lazy from vector2.login.passkeys import Challenge, NewPasskey, PasskeyInfo, PasskeyLogin, Passkeys
+lazy from vector2.login.two_step import NewSecret, TwoStep
 
 ACCESS_COOKIE = "__Host-access"
 _REFUSED = "this refresh token is wrong, expired or used. Log in again"
 # Each password hash takes about 32 MB and a tenth of a second.
 _HASHES_AT_ONCE = 4
+CODE_NEEDED = "give the code of your authenticator app too, in `code`"
+_RESET_SECONDS = 1800
+# Links that work at the same time, so nobody can flood a mail box.
+_MOST_RESETS = 3
+_BAD_RESET = "this reset link is wrong, expired or used. Ask for a new one"
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +57,14 @@ class Tokens:
     refresh_token: str
     # Seconds until the access token stops working.
     expires_in: int
+
+
+@dataclass(frozen=True, slots=True)
+class Reset:
+    """A "forgot password" link to send by mail, never in an answer."""
+
+    mail: str
+    token: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,12 +103,37 @@ class Accounts:
         self._lockout = Lockout()
         self._hashing = asyncio.Semaphore(_HASHES_AT_ONCE)
         self._clock = time.time
+        self.two_step = self._open_two_step(config) if login.totp else None
+        self.passkeys = (Passkeys(self.db, login.passkeys, login.origins, lambda: self._clock())
+                         if login.passkeys else None)
         # Its first use costs a hash, which must not show on the first unknown name.
         await asyncio.to_thread(passwords.dummy_hash)
         cookie = (ACCESS_COOKIE, list(login.origins)) if login.cookie else None
         async with contextlib.AsyncExitStack() as stack:
-            keys = await stack.enter_async_context(self.api_keys._running()) if login.api_keys else None
+            keys = None
+            if login.api_keys:
+                reread = type(self._membership).permissions is not Membership.permissions
+                keys = await stack.enter_async_context(
+                    self.api_keys._running(self._permissions, reread=reread))
             yield Engine(self._signer.verifier(), keys, cookie)
+
+    def _open_two_step(self, config) -> "TwoStep":
+        keys = []
+        for name, secret in (("data", self.signing.data), ("previous_data", self.signing.previous_data)):
+            if secret is None:
+                continue
+            try:
+                key = base64.b64decode(secret.reveal().strip(), validate=True)
+            except (ValueError, binascii.Error):
+                key = b""
+            if len(key) != 32:
+                raise StartupError(f"the secret login.{name} is not a key. Make one with "
+                                   "`python -m vector2.login.new_key data`")
+            keys.append(key)
+        if self.signing.data is None:
+            raise StartupError("Login(totp=True) needs a key: `vector secrets set login.data` "
+                               f"--flavor {config.flavor}. Make one with `python -m vector2.login.new_key data`")
+        return TwoStep(self.db, keys, config.app.name, lambda: self._clock())
 
     # Accounts
 
@@ -114,9 +159,10 @@ class Accounts:
         with apart():
             return _user(await self._store(tenant, name, password))
 
-    async def log_in(self, username: str, password: str) -> Tokens:
+    async def log_in(self, username: str, password: str, code: str = "") -> Tokens:
         """Every failure is the same `Forbidden`, whether the name is unknown, the password
-        is wrong or the account is locked, and each takes the time of a password hash."""
+        is wrong or the account is locked, and each takes the time of a password hash. With
+        two-step login on, a right password without `code` is answered with `CODE_NEEDED`."""
         try:
             name = normalize(username)
         except Invalid:
@@ -124,6 +170,9 @@ class Accounts:
         with apart():
             row = await self._by_name(name)
             await self._check(name, row, password)
+            if self.two_step is not None and await self.two_step.on(row.id):
+                await self._check_code(name, row, code)
+            self._lockout.succeeded(name)
             return await self._start(row)
 
     async def refresh(self, refresh_token: str) -> Tokens:
@@ -154,8 +203,113 @@ class Accounts:
         with apart():
             row = await self._own(caller)
             await self._check(row.username, row, old)
+            self._lockout.succeeded(row.username)
             row = await self._new_epoch(row, password_hash=await self._hash(new))
             return await self._start(row)
+
+    # Two-step login
+
+    async def start_two_step(self, caller: Caller, password: str) -> "NewSecret":
+        with apart():
+            row = await self._proven(caller, password)
+            return await self._two_step().start(row.id, row.username)
+
+    async def confirm_two_step(self, caller: Caller, code: str) -> list[str]:
+        """Turns it on with a first code. Returns the recovery codes."""
+        with apart():
+            row = await self._own(caller)
+            return await self._two_step().confirm(row.id, code)
+
+    async def stop_two_step(self, caller: Caller, password: str, code: str) -> None:
+        with apart():
+            row = await self._proven(caller, password)
+            two_step = self._two_step()
+            if await two_step.on(row.id):
+                await self._check_code(row.username, row, code)
+            await two_step.stop(row.id)
+
+    # Passkeys
+
+    async def new_passkey(self, caller: Caller, password: str) -> "Challenge":
+        """The challenge for a new passkey. The password is asked, so a stolen token cannot add one."""
+        with apart():
+            row = await self._proven(caller, password)
+            return await self._passkeys().challenge(row.id)
+
+    async def add_passkey(self, caller: Caller, new: "NewPasskey") -> "PasskeyInfo":
+        with apart():
+            row = await self._own(caller)
+            return await self._passkeys().register(row.id, new)
+
+    async def list_passkeys(self, caller: Caller) -> "list[PasskeyInfo]":
+        with apart():
+            row = await self._own(caller)
+            return [PasskeyInfo(each.id, each.name) for each in await self._passkeys().of(row.id)]
+
+    async def remove_passkey(self, caller: Caller, id: str) -> None:
+        with apart():
+            row = await self._own(caller)
+            await self._passkeys().remove(row.id, id)
+
+    async def passkey_challenge(self) -> "Challenge":
+        with apart():
+            return await self._passkeys().challenge()
+
+    async def log_in_with_passkey(self, login: "PasskeyLogin") -> Tokens:
+        with apart():
+            user_id = await self._passkeys().verify(login)
+            row = await self.db.find(LoginUser, user_id, fresh=True)
+            if row is None:
+                raise Forbidden(FAILED)
+            return await self._start(row)
+
+    # Forgot password
+
+    async def request_reset(self, username: str) -> Reset | None:
+        """A link for an account whose name is a mail address, or None. Answer the same way in
+        both cases, and do this in a job, so the time says nothing either."""
+        try:
+            name = normalize(username)
+        except Invalid:
+            return None
+        with apart():
+            row = await self._by_name(name) if "@" in name else None
+            if row is None:
+                return None
+            now = int(self._clock())
+            mine = Select(LoginReset).where(LoginReset.user_id == row.id).limit(100)
+            live = 0
+            for old in await self.db.all(mine):
+                if old.expires > now and old.epoch == row.epoch:
+                    live += 1
+                else:
+                    with contextlib.suppress(NotFound):
+                        await self.db.delete(old)
+            if live >= _MOST_RESETS:
+                return None
+            token = secrets.token_urlsafe(32)
+            await self.db.add(LoginReset(id=_hashed(token), user_id=row.id, epoch=row.epoch,
+                                         expires=now + _RESET_SECONDS))
+            return Reset(name, token)
+
+    async def reset_password(self, token: str, new: str) -> None:
+        """A new password with the token of a link, which works once. Ends every session."""
+        passwords.check_policy(new)
+        with apart():
+            found = None
+            if len(token) <= 128 and token.isascii():
+                found = await self.db.find(LoginReset, _hashed(token), fresh=True)
+            if found is None:
+                raise Forbidden(_BAD_RESET)
+            try:
+                await self.db.delete(found)  # only one of two requests can delete it
+            except NotFound:
+                raise Forbidden(_BAD_RESET) from None
+            row = await self.db.find(LoginUser, found.user_id, fresh=True)
+            if row is None or row.epoch != found.epoch or found.expires <= self._clock():
+                raise Forbidden(_BAD_RESET)
+            await self._new_epoch(row, password_hash=await self._hash(new))
+            self._lockout.succeeded(row.username)
 
     async def user(self, caller: Caller) -> User:
         """The account of the caller."""
@@ -178,7 +332,30 @@ class Accounts:
             if row is not None and not locked:
                 self._lockout.failed(name)
             raise Forbidden(FAILED)
-        self._lockout.succeeded(name)
+
+    async def _check_code(self, name: str, row: LoginUser, code: str) -> None:
+        """A wrong code counts like a wrong password, so codes cannot be guessed."""
+        if not code:
+            raise Forbidden(CODE_NEEDED)
+        if self._lockout.locked(name) or not await self.two_step.check(row.id, code):
+            self._lockout.failed(name)
+            raise Forbidden(FAILED)
+
+    async def _proven(self, caller: Caller, password: str) -> LoginUser:
+        """The account of a caller who gave the password again."""
+        row = await self._own(caller)
+        await self._check(row.username, row, password)
+        return row
+
+    def _two_step(self) -> "TwoStep":
+        if self.two_step is None:
+            raise Forbidden("two-step login is off. Turn it on with Login(totp=True)")
+        return self.two_step
+
+    def _passkeys(self) -> "Passkeys":
+        if self.passkeys is None:
+            raise Forbidden('passkeys are off. Turn them on with Login(passkeys="shop.example.com")')
+        return self.passkeys
 
     async def _by_name(self, name: str) -> LoginUser | None:
         return await self.db.first(Select(LoginUser).where(LoginUser.username == name)) if name else None
@@ -226,13 +403,23 @@ class Accounts:
         token = await self.sessions.start(row, now=now, seconds=self.refresh_seconds)
         return await self._tokens(row, token, now)
 
-    async def _tokens(self, row: LoginUser, refresh_token: str, now: int) -> Tokens:
-        permissions = list(await self._membership.permissions(_user(row)))
+    async def _permissions(self, user: User) -> list[str]:
+        """What `Membership` says, asked in the tenant of the user."""
+        with batch.caller_request(Caller(user.tenant, user.id)):
+            permissions = list(await self._membership.permissions(user))
         # Refuses names that the engine would not accept.
-        Caller(row.tenant, row.id, tuple(permissions))
+        Caller(user.tenant, user.id, tuple(permissions))
+        return permissions
+
+    async def _tokens(self, row: LoginUser, refresh_token: str, now: int) -> Tokens:
+        permissions = await self._permissions(_user(row))
         access = self._signer.token(user=row.id, tenant=row.tenant, permissions=permissions, now=now,
                                     seconds=self._access)
         return Tokens(access, refresh_token, self._access)
+
+
+def _hashed(token: str) -> str:
+    return hashlib.sha256(token.encode("ascii")).hexdigest()
 
 
 def _user(row: LoginUser) -> User:

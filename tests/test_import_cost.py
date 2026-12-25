@@ -42,7 +42,7 @@ def test_a_plain_app_leaves_optional_parts_unloaded():
     assert found == []
 
 
-PARTS = ("accounts", "ai", "authz", "background", "data", "events", "files", "geo", "jobs", "mail", "mqtt", "observe",
+PARTS = ("accounts", "ai", "authz", "background", "data", "events", "files", "geo", "jobs", "login", "mail", "mqtt", "observe",
          "ogc", "payments", "protocols", "rag", "storage")
 
 
@@ -51,6 +51,24 @@ def test_the_core_loads_no_other_part():
     code = APP.replace("if name in set(sys.argv[1:])", "if name.startswith(tuple(sys.argv[1:]))")
     found = subprocess.run([sys.executable, "-c", code, *(f"vector2.{part}" for part in PARTS)],
                            capture_output=True, text=True, check=True).stdout.split()
+    assert found == []
+
+
+LOGIN = """
+import sys
+from vector2 import App
+from vector2.login import Login, SignIn
+
+App(SignIn, config={"database": {"kind": "sqlite", "name": "x.db"}}, provide=[Login()])
+print(" ".join(sorted(name for name in sys.modules if name in set(sys.argv[1:]))))
+"""
+
+
+def test_a_password_only_login_loads_no_two_step_or_passkeys(tmp_path):
+    unused = [f"vector2.login.{name}" for name in (
+        "two_step", "codes", "passkeys", "webauthn", "cbor", "totp_routes", "passkey_routes", "reset_routes")]
+    found = subprocess.run([sys.executable, "-c", LOGIN, *unused], capture_output=True, text=True, check=True,
+                           cwd=tmp_path).stdout.split()
     assert found == []
 
 

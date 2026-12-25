@@ -96,7 +96,62 @@ the permissions it was given, and never with a role that the owner lost. A key c
 make keys or log out. A change counts in other workers after 5 seconds. If the database is down, keys
 get a 503 after about 10 seconds; signed tokens keep working.
 
-The names that `Membership.permissions` gave are kept with the key. If you take one away there, remove the keys.
+A key also loses what `Membership.permissions` no longer gives its owner, within 5 seconds. If your
+`Membership` has that method, each worker asks it for every owner of a key every 5 seconds.
+
+## Two-step login
+
+```python
+Login(totp=True, ...)                       # and App(Orders, SignIn, TwoStepSignIn)
+```
+
+```sh
+python -m vector2.login.new_key data        # prints a key
+vector secrets set login.data               # encrypts the secrets in the database
+```
+
+| Route | Body | Does |
+| --- | --- | --- |
+| `POST /auth/totp` | `password` | A secret and the `otpauth://` address for a QR code |
+| `POST /auth/totp/confirm` | `code` | Turns it on. Returns 10 recovery codes, once |
+| `POST /auth/totp/off` | `password`, `code` | Turns it off |
+
+Then `/auth/login` takes `code` too. A right password without it is refused with the message
+`vector2.login.CODE_NEEDED`. No code works twice, and wrong codes lock the account like wrong passwords.
+Sessions that are already open stay open.
+
+## Passkeys
+
+```python
+Login(passkeys="shop.example.com", origins=("https://shop.example.com",), ...)   # and PasskeySignIn
+```
+
+| Route | Body | Does |
+| --- | --- | --- |
+| `POST /auth/passkeys/options` | `password` | Challenge for a new passkey |
+| `POST /auth/passkeys` | `name`, `client_data`, `attestation` | Stores it |
+| `GET /auth/passkeys`, `DELETE /auth/passkeys/{id}` | | The passkeys of the user |
+| `POST /auth/passkeys/login/options` | | Challenge for a login |
+| `POST /auth/passkeys/login` | `credential_id`, `client_data`, `authenticator_data`, `signature` | New session |
+
+All bytes are base64url. In the browser ask with `userVerification: "required"`, `attestation: "none"` and
+`pubKeyCredParams` -7 and -8. A passkey is the whole login: it needs no password and no code.
+A challenge works once and for 5 minutes.
+
+## Forgot password
+
+```python
+App(Orders, SignIn, PasswordReset, MailOutbox)   # needs [mail], PostgreSQL and `vector jobs run`
+```
+
+```toml
+[password_reset]
+url = "https://shop.example.com/reset"      # your page. The token comes after "#token="
+```
+
+`POST /auth/password/forgot` with `username` gives the same answer for every name; a job sends the mail,
+when the name is a mail address. `POST /auth/password/reset` with `token` and `password` works once, within
+30 minutes, and ends all sessions. **API keys and passkeys stay**: after a stolen account, remove them.
 
 ## Your own unit
 
@@ -127,6 +182,8 @@ app, over all tenants. If that matters, turn sign-up off and invite by mail.
 
 ## Not built
 
-- "Forgot my password" and mail confirmation.
+- Mail confirmation, and another text for the reset mail.
+- SMS codes, passkey attestation other than `none`, RS256 passkeys, login with a passkey without its challenge.
+- A way for an admin to remove the two-step login or the passkeys of a user.
 - Deleting or disabling an account through a route.
 - MCP and `vector2-server` do not accept API keys or cookies.
