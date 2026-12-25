@@ -152,11 +152,12 @@ async def test_an_event_is_handled_once(target):
 
 async def test_two_deliveries_at_the_same_moment(target):
     async with serving(target) as send:
-        body = event()
-        first = await asyncio.gather(*[send("stripe", body, stripe(body)) for _ in range(5)])
-        assert len(LOG.handled) == 1 and 200 in first and set(first) <= {200, 503}
-        assert await send("stripe", body, stripe(body)) == 200
-        assert len(LOG.handled) == 1
+        for number in range(1, 4):
+            body = event()
+            first = await asyncio.gather(*[send("stripe", body, stripe(body)) for _ in range(5)])
+            assert len(LOG.handled) == number and 200 in first and set(first) <= {200, 503}
+            assert await send("stripe", body, stripe(body)) == 200
+            assert len(LOG.handled) == number
 
 
 async def test_a_failed_event_can_come_again(target):

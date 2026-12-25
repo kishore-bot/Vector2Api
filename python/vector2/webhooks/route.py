@@ -26,10 +26,6 @@ from vector2.webhooks.stored import WebhookReceipt
 MIN_SECRET = 16
 
 
-class _Seen(Exception):
-    """A receipt of this event is there already, or is being written."""
-
-
 def operation(graph: Graph, cls: type, name: str, mark: OperationMark, path: str) -> Any:
     where = f"{cls.__name__}.{name}"
     handler = inspect.getattr_static(cls, name)
@@ -73,16 +69,17 @@ def operation(graph: Graph, cls: type, name: str, mark: OperationMark, path: str
 
 
 async def _once(db: Db, keys: list[str], handler: Callable, args: list[Any]) -> Reply:
+    claimed = False
     try:
         async with db.transaction():
             # First: a second delivery waits here, or fails, before the handler runs.
-            try:
-                for one in keys:
-                    await db.add(WebhookReceipt(id=one))
-            except Conflict as error:
-                raise _Seen from error
+            for one in keys:
+                await db.add(WebhookReceipt(id=one))
+            claimed = True
             await handler(*args)
-    except (_Seen, Contended):  # MongoDB says Contended at the end, when two write at once
+    except Conflict as error:
+        if claimed and not isinstance(error, Contended):
+            raise  # about the app's own rows
         # Only a receipt that is committed says that the event was handled.
         for one in keys:
             if await db.find(WebhookReceipt, one, fresh=True) is not None:
