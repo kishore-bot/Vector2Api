@@ -8,8 +8,10 @@
 A version is a unit-level choice, so every operation of the unit shares it.
 Old versions keep their own unit classes, so the code of each version stays
 separate. Deprecation and sunset dates go into the OpenAPI document, and
-`headers()` builds the `Deprecation` and `Sunset` header values for a
-response. The engine does not add them yet.
+`headers()` builds the `Deprecation` and `Sunset` header values, which
+`vector2.web.wiring` adds to the answers of the unit's handlers. Answers that
+the engine makes itself, such as 401, do not carry them, and a dated version on
+a stream or a route without Python stops the start.
 """
 
 import datetime as dt

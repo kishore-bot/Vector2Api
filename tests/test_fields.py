@@ -42,7 +42,7 @@ class People:
 
 def problems(reply) -> list[str]:
     assert reply.status == 400, reply.body
-    return [field["field"] for field in reply.json()["fields"]]
+    return [field["field"] for field in reply.json["error"]["fields"]]
 
 
 @contextlib.asynccontextmanager
@@ -104,11 +104,13 @@ async def test_a_pattern_cannot_backtrack_for_long():
 
 
 def test_openapi_says_what_is_accepted():
-    schema = openapi(App(People))["components"]["schemas"]["Person"]["properties"]
+    body = openapi(App(People))["paths"]["/people"]["post"]["requestBody"]["content"]["application/json"]["schema"]
+    schema = body["properties"] if "properties" in body else None
+    assert schema is not None, body
     assert schema["email"]["format"] == "email"
     assert schema["email"]["maxLength"] == 254
     assert schema["site"]["anyOf"][0]["format"] == "uri"
-    assert schema["codes"]["anyOf"][0]["items"]["pattern"] == "^(?:[A-Z]{3}-[0-9]+)$"
+    assert schema["codes"]["items"]["pattern"] == "^(?:[A-Z]{3}-[0-9]+)$"
 
 
 @pytest.mark.parametrize("hint, text", [
@@ -165,4 +167,4 @@ async def test_routes_without_python_check_the_model_fields(database):
         good = await test.call("Fast.add", data={"email": "a@example.com", "code": "ABC-1"}, token="demo")
         assert good.status in (200, 201), good.body
         # The row is read back through the same shapes.
-        assert (await test.call("Fast.one", {"id": good.json()["id"]}, token="demo")).status == 200
+        assert (await test.call("Fast.one", {"id": good.json["id"]}, token="demo")).status == 200

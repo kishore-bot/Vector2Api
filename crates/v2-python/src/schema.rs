@@ -165,11 +165,7 @@ fn default_json(
     Ok(None)
 }
 
-fn text_rule(
-    format: &str,
-    schemes: Vec<String>,
-    pattern: &str,
-) -> PyResult<Option<Arc<TextRule>>> {
+fn text_rule(format: &str, schemes: Vec<String>, pattern: &str) -> PyResult<Option<Arc<TextRule>>> {
     TextRule::new(format, schemes, pattern).map_err(PyValueError::new_err)
 }
 

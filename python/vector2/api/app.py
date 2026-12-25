@@ -21,7 +21,7 @@ lazy from vector2.mail.settings import read_mail
 lazy from vector2.files.routes import file_units
 lazy from vector2.events.mail import InboundMail
 from vector2.web.routes import extra_routes, openapi_clash, openapi_route
-from vector2.web.settings import read_web, with_cors
+from vector2.web.settings import read_web, security_headers, with_cors
 from vector2.web.wiring import wire
 from vector2.core.errors import StartupError, VectorError
 from vector2.core.graph import Graph
@@ -269,8 +269,11 @@ class App:
 
     def _routes(self) -> list[Operation]:
         """What the engine serves: `_served`, and `/openapi.json` when it is on."""
+        served = list(self._served)
+        if self.web.etag.enabled:
+            served = [_tagged(operation) for operation in served]
         if not self._openapi:
-            return list(self._served)
+            return served
         from vector2.api.openapi import openapi
         from vector2.cli.export import json_bytes
 
@@ -282,8 +285,8 @@ class App:
                 raise
             log.warning("GET /openapi.json is off: the document cannot be made (%s: %s). "
                         "`vector export openapi` shows the same error", type(error).__name__, error)
-            return list(self._served)
-        return [*self._served, openapi_route(document)]
+            return served
+        return [*served, openapi_route(document)]
 
     def _runtime_stats(self) -> dict[str, int]:
         """The runtime counters of the last server, for `/metrics`. Empty before the first `serve`."""
@@ -362,6 +365,8 @@ class App:
                 query_observer=query_observer.native_postgres if query_observer else None,
                 rate_fds=seat.rate_fds if seat and seat.rate_fds else None,
                 roles=roles,
+                headers=security_headers(self.web.security, self._config.flavor),
+                proxies=(self.web.proxy.trusted, self.web.proxy.header) if self.web.proxy.trusted else None,
             )
             place = (seat.fd, seat.index, seat.count) if seat else None
             network = self._config.server
@@ -572,6 +577,13 @@ class App:
         print(f"{name}stopped, {cut_off} requests cut off", flush=True)
         if cut_off:
             sys.exit(1)
+
+
+def _tagged(operation: Operation) -> Operation:
+    """`[etag] enabled`: an ETag for each GET query. A stream and a raw route set their own."""
+    if operation.method != "GET" or operation.streams or operation.raw:
+        return operation
+    return dataclasses.replace(operation, etag=True)
 
 
 def _address(host: str, port: int) -> str:

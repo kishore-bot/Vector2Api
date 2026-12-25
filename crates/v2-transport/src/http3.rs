@@ -19,6 +19,7 @@ use socket2::{Domain, Protocol, Socket, Type};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
+use v2_core::edge::push_missing;
 use v2_core::profile::{self, Checkpoint};
 use v2_core::pulse::{Outcome, Pulse, SpanKind};
 use v2_core::{BodyRule, Error, Head, Parts, Reply, Response, Service};
@@ -428,7 +429,8 @@ async fn request(
         record.resources((rss != 0).then_some(rss), shared.in_flight.load(Relaxed));
     }
     let Some(mut place) = place else {
-        let busy = shared.service.format_error(Error::Busy.into());
+        let mut busy = shared.service.format_error(Error::Busy.into());
+        push_missing(&mut busy.headers, shared.service.default_headers());
         let writing = record.as_mut().map(|record| {
             record.response_status(StatusCode::SERVICE_UNAVAILABLE.as_u16());
             record.trace().span(SpanKind::Response, None)
@@ -541,6 +543,7 @@ async fn request(
     if response.status.is_client_error() || response.status.is_server_error() {
         response = shared.service.format_error(response);
     }
+    push_missing(&mut response.headers, shared.service.default_headers());
     let response_span = trace.map(|trace| trace.span(SpanKind::Response, None));
     let status = response.status;
     if let Some(record) = &mut record {

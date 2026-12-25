@@ -58,12 +58,17 @@ impl TextRule {
                 return Err("must be an e-mail address".into());
             }
             Some(Format::Url(schemes)) if !is_url(text, schemes) => {
-                return Err(format!("must be a URL that starts with {}://", schemes.join(":// or ")));
+                return Err(format!(
+                    "must be a URL that starts with {}://",
+                    schemes.join(":// or ")
+                ));
             }
             _ => {}
         }
         match &self.pattern {
-            Some(pattern) if !pattern.is_match(text) => Err("does not have the expected form".into()),
+            Some(pattern) if !pattern.is_match(text) => {
+                Err("does not have the expected form".into())
+            }
             _ => Ok(()),
         }
     }
@@ -100,7 +105,9 @@ fn is_email(text: &str) -> bool {
     let atom = |b: u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-/=?^_`{|}~".contains(&b);
     text.len() <= 254
         && local.len() <= 64
-        && local.split('.').all(|p| !p.is_empty() && p.bytes().all(atom))
+        && local
+            .split('.')
+            .all(|p| !p.is_empty() && p.bytes().all(atom))
         && domain.contains('.')
         && domain.split('.').all(is_label)
 }
@@ -109,7 +116,9 @@ fn is_label(label: &str) -> bool {
     (1..=63).contains(&label.len())
         && !label.starts_with('-')
         && !label.ends_with('-')
-        && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && label
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
 fn is_scheme(scheme: &str) -> bool {
@@ -122,7 +131,10 @@ fn is_scheme(scheme: &str) -> bool {
 /// `scheme://host[:port]...`. A user name before the host, spaces and backslashes
 /// are refused: programs do not agree on what they mean.
 fn is_url(text: &str, schemes: &[String]) -> bool {
-    if text.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\') {
+    if text
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
+    {
         return false;
     }
     let Some((scheme, rest)) = text.split_once("://") else {
@@ -147,7 +159,7 @@ fn is_url(text: &str, schemes: &[String]) -> bool {
     };
     host_ok
         && (port.is_empty()
-            || port.strip_prefix(':').is_some_and(|p| {
-                p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u16>().is_ok()
-            }))
+            || port
+                .strip_prefix(':')
+                .is_some_and(|p| p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u16>().is_ok()))
 }

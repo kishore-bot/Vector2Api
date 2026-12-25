@@ -27,6 +27,7 @@ use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{Instant, MissedTickBehavior, Sleep, interval, sleep, timeout};
 use tokio_rustls::{TlsAcceptor, server::TlsStream};
 use v2_core::Service;
+use v2_core::edge::add_missing;
 use v2_core::route_limits::address_group;
 
 use crate::GraphqlPlan;
@@ -391,7 +392,7 @@ async fn h1_connection(mut tls: TlsStream<TcpStream>, state: Arc<State>, peer: I
                     _ => {
                         let upgrade = sender.lock().unwrap().take();
                         match upgrade {
-                            Some(upgrade) => check_upgrade(request, &state, upgrade, peer),
+                            Some(upgrade) => upgrade_answer(request, &state, upgrade, peer),
                             None => refused(v2_core::Error::BadRequest.into()),
                         }
                     }
@@ -653,6 +654,18 @@ impl Body for Watched {
         hint.set_lower(hint.lower().saturating_add(rest));
         hint
     }
+}
+
+/// `check_upgrade` with the headers that every answer gets.
+fn upgrade_answer(
+    request: Request<Incoming>,
+    state: &State,
+    upgraded: oneshot::Sender<(OnUpgrade, SessionRoute)>,
+    peer: IpAddr,
+) -> Response<TcpBody> {
+    let mut reply = check_upgrade(request, state, upgraded, peer);
+    add_missing(reply.headers_mut(), state.service.default_headers());
+    reply
 }
 
 fn check_upgrade(

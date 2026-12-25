@@ -12,7 +12,8 @@
     app = App(HealthRoutes, Orders)
 
 `/live` says that the process answers and asks nothing. `/ready` asks every
-`HealthCheck` at the same time and answers 503 when one says no.
+`HealthCheck` at the same time and answers 503 when one says no. Both answer
+`{"ok": ...}` and nothing else; the log names the check that failed.
 """
 
 import asyncio
@@ -43,33 +44,22 @@ class HealthSettings:
 
 
 @dataclass(frozen=True)
-class Alive:
-    ok: bool = True
-
-
-@dataclass(frozen=True)
-class CheckResult:
-    name: str
-    ok: bool
-
-
-@dataclass(frozen=True)
-class Readiness:
-    """What `/ready` answers. It names the checks and nothing about why one failed."""
+class Health:
+    """What both routes answer. Why it is not ready goes to the log, never to the caller."""
 
     ok: bool
-    checks: list[CheckResult]
 
 
-async def _ask(check: HealthCheck, limit: float) -> CheckResult:
+async def _ask(check: HealthCheck, limit: float) -> bool:
     name = check.name or type(check).__name__
-    ok = False
     try:
         async with asyncio.timeout(limit):
-            ok = await check.check() is True
+            if await check.check() is True:
+                return True
+        log.warning("health check %s said no", name)
     except Exception:  # noqa: BLE001 - any failure means "not ready"
         log.warning("health check %s failed", name, exc_info=True)
-    return CheckResult(name, ok)
+    return False
 
 
 @unit(path="/")
@@ -78,11 +68,11 @@ class HealthRoutes:
     limits: HealthSettings
 
     @query(path="/live", public=True, essential=True)
-    def live(self) -> Alive:
-        return Alive()
+    def live(self) -> Health:
+        return Health(True)
 
     @query(path="/ready", public=True)
-    async def ready(self) -> Readiness:
+    async def ready(self) -> Reply:
         results = await asyncio.gather(*(_ask(check, self.limits.timeout) for check in self.checks))
-        found = Readiness(all(result.ok for result in results), list(results))
-        return found if found.ok else Reply.json(found, status=503)
+        ok = all(results)
+        return Reply.json(Health(ok), status=200 if ok else 503)

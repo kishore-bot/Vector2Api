@@ -4,8 +4,11 @@
 pub mod access;
 pub mod app;
 pub mod auth;
+mod client;
 pub mod digest;
+pub mod edge;
 pub mod error;
+mod etag;
 pub mod json;
 pub mod limits;
 pub mod native;
@@ -26,6 +29,7 @@ pub use auth::{
     Authenticator, Caller, Identity, IdentityAuthenticator, MAX_PERMISSIONS, StaticTokens,
     valid_permission,
 };
+pub use client::{Network, Proxies};
 pub use error::Error;
 pub use limits::{Gate, TenantLimits, Tenants};
 pub use query::{Param, QuerySchema};

@@ -97,7 +97,9 @@ impl Proxies {
         }
         let value = part.split(';').find_map(|pair| {
             let (key, value) = pair.split_once('=')?;
-            key.trim().eq_ignore_ascii_case("for").then_some(value.trim())
+            key.trim()
+                .eq_ignore_ascii_case("for")
+                .then_some(value.trim())
         })?;
         let unquoted = value.strip_prefix('"').and_then(|v| v.strip_suffix('"'));
         address(unquoted.unwrap_or(value))
@@ -135,16 +137,28 @@ mod tests {
     fn only_a_trusted_peer_is_believed() {
         let xff = "x-forwarded-for";
         assert_eq!(found(xff, "203.0.113.9", &["1.1.1.1"]), "203.0.113.9");
-        assert_eq!(found(xff, "10.0.0.1", &["1.1.1.1, 198.51.100.7"]), "198.51.100.7");
+        assert_eq!(
+            found(xff, "10.0.0.1", &["1.1.1.1, 198.51.100.7"]),
+            "198.51.100.7"
+        );
         assert_eq!(found(xff, "10.0.0.1", &["1.1.1.1", "10.0.0.2"]), "1.1.1.1");
-        assert_eq!(found(xff, "10.0.0.1", &["1.1.1.1, junk, 10.0.0.2"]), "10.0.0.2");
-        assert_eq!(found(xff, "::ffff:10.0.0.1", &["[2001:db8::1]:443"]), "2001:db8::1");
+        assert_eq!(
+            found(xff, "10.0.0.1", &["1.1.1.1, junk, 10.0.0.2"]),
+            "10.0.0.2"
+        );
+        assert_eq!(
+            found(xff, "::ffff:10.0.0.1", &["[2001:db8::1]:443"]),
+            "2001:db8::1"
+        );
         assert_eq!(found(xff, "10.0.0.1", &[]), "10.0.0.1");
     }
 
     #[test]
     fn the_standard_header_is_read_the_same_way() {
-        let lines = ["for=1.1.1.1, For=\"[2001:db8::1]:8\";proto=https", "for=10.0.0.3"];
+        let lines = [
+            "for=1.1.1.1, For=\"[2001:db8::1]:8\";proto=https",
+            "for=10.0.0.3",
+        ];
         assert_eq!(found("forwarded", "fd00::1", &lines), "2001:db8::1");
         assert_eq!(found("forwarded", "10.0.0.1", &["for=unknown"]), "10.0.0.1");
     }

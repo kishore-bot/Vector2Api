@@ -16,7 +16,10 @@ use crate::access::{Access, AccessTable};
 use crate::auth::{
     Authenticator, Caller, Identity, IdentityAuthenticator, bearer_token, valid_permission,
 };
+use crate::client::Proxies;
+use crate::edge::Extra;
 use crate::error::{Error, invalid, too_many};
+use crate::etag;
 use crate::limits::{Gate, Permit, Tenants};
 use crate::native::ListQuery;
 use crate::pulse::{Pulse, SpanKind, Trace};
@@ -58,6 +61,11 @@ pub struct Call {
     pub access: Option<Access>,
     /// Query arguments in schema order.
     pub args: Vec<Value>,
+    /// Who sent the request, for a route that asks: the peer, or what a trusted
+    /// proxy said. Boxed, so other requests stay small.
+    pub client: Option<Box<IpAddr>>,
+    /// `If-None-Match`, kept for a route with an `ETag`.
+    if_none_match: Option<Box<str>>,
     /// Values of the `{name}` path parts in order.
     pub path: Vec<Value>,
     /// The JSON body of a route with a body type.
@@ -223,6 +231,10 @@ pub trait Service: Send + Sync + 'static {
             call
         })
     }
+    /// Headers for every answer that does not set them itself.
+    fn default_headers(&self) -> &Extra {
+        &[]
+    }
     /// Get the optional process-local request sink used by the transport.
     fn pulse(&self) -> Option<&Arc<Pulse>> {
         None
@@ -257,6 +269,8 @@ pub struct Route {
     streams: bool,
     request: bool,
     raw_query: bool,
+    etag: bool,
+    client: bool,
     operation: Operation,
 }
 
@@ -291,6 +305,8 @@ impl Route {
             streams: false,
             request: false,
             raw_query: false,
+            etag: false,
+            client: false,
             operation: Box::new(operation),
         }
     }
@@ -411,6 +427,18 @@ impl Route {
     }
 
     /// Types of the `{name}` path parts in order. Without one, a part is text.
+    /// Answers carry an `ETag`, and a request that has it gets 304.
+    pub fn etag(mut self, etag: bool) -> Self {
+        self.etag = etag;
+        self
+    }
+
+    /// The operation reads who the client is.
+    pub fn client(mut self, client: bool) -> Self {
+        self.client = client;
+        self
+    }
+
     pub fn path_params(mut self, params: Vec<Param>) -> Self {
         self.path_params = params;
         self
@@ -481,6 +509,8 @@ pub struct App {
     routes: Vec<Route>,
     pulse: Option<Arc<Pulse>>,
     problem_details: bool,
+    headers: Vec<(HeaderName, HeaderValue)>,
+    proxies: Option<Proxies>,
 }
 
 impl fmt::Debug for App {
@@ -518,6 +548,8 @@ impl App {
             routes,
             pulse: None,
             problem_details: false,
+            headers: Vec::new(),
+            proxies: None,
         })
     }
 
@@ -525,6 +557,25 @@ impl App {
     pub fn with_pulse(mut self, pulse: Arc<Pulse>) -> Self {
         self.pulse = Some(pulse);
         self
+    }
+
+    /// Headers for every answer, such as the security headers.
+    pub fn with_headers(mut self, headers: Vec<(HeaderName, HeaderValue)>) -> Self {
+        self.headers = headers;
+        self
+    }
+
+    /// Believe the forwarding header of these proxies.
+    pub fn with_proxies(mut self, proxies: Proxies) -> Self {
+        self.proxies = Some(proxies);
+        self
+    }
+
+    fn client(&self, head: &Head<'_>) -> Option<IpAddr> {
+        head.peer.map(|peer| match &self.proxies {
+            Some(proxies) => proxies.client(peer, head.headers),
+            None => peer.to_canonical(),
+        })
     }
 
     /// Use RFC 9457 for framework errors sent by the HTTP transports.
@@ -587,13 +638,18 @@ impl Service for App {
         self.pulse.as_ref()
     }
 
+    fn default_headers(&self) -> &Extra {
+        &self.headers
+    }
+
     fn run(&self, mut call: Call, body: Bytes) -> Reply {
         let route = &self.routes[call.route];
         let permit = call.adaptive_permit.take();
         let sample = route.adaptive.as_ref().map(Adaptive::sample);
+        let tag = call.if_none_match.take();
         let reply = run_route(route, call, body);
         let json_query = route.json_query();
-        if !json_query && sample.is_none() {
+        if !json_query && sample.is_none() && tag.is_none() {
             return reply;
         }
         let finish = move |response: Response| {
@@ -601,6 +657,10 @@ impl Service for App {
                 sample.answered(response.status.is_success());
             }
             drop(permit);
+            let response = match &tag {
+                Some(wanted) => etag::apply(response, wanted),
+                None => response,
+            };
             if json_query {
                 accept_query(response)
             } else {
@@ -792,6 +852,7 @@ impl App {
                 refusal
             });
         }
+        let client = self.client(head);
         let mut adaptive_permit = None;
         if invoke {
             if let Some(gate) = &route.adaptive {
@@ -802,7 +863,7 @@ impl App {
                     (Some(Bearer::Fixed(auth)), Some(caller)) => auth.rate_subject(caller),
                     _ => None,
                 };
-                rate.take(caller, subject, identity.as_ref(), head.peer)
+                rate.take(caller, subject, identity.as_ref(), client)
                     .map_err(|reason| match reason {
                         RateRefusal::Wait(wait) => too_many(wait),
                         RateRefusal::Busy => Error::Busy.into(),
@@ -816,6 +877,9 @@ impl App {
             identity,
             access,
             args,
+            client: client.filter(|_| route.client).map(Box::new),
+            if_none_match: (route.etag && matches!(*head.method, Method::GET | Method::HEAD))
+                .then(|| etag::wanted(head.headers)),
             path,
             data: None,
             events: route.streams && wants_events(head.headers),

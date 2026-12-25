@@ -16,11 +16,13 @@ import dataclasses
 import hmac
 import re
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import replace
 from typing import Any
 
 from vector2.core.errors import StartupError
 from vector2.core.plan import Operation
 from vector2.core.reply import Reply, Request
+from vector2.core.unit import ClientAddress
 lazy from vector2.events.mail import InboundMail
 lazy from vector2.mail.inbound import receive  # the email package loads only with inbound mail
 lazy from vector2.mail.settings import MailSettings
@@ -67,15 +69,19 @@ def metrics_route(settings: MetricsSettings, stats: Callable[[], Mapping[str, in
     expected = settings.token.reveal().encode("utf-8")
     path = settings.path
 
-    def call(parts: tuple) -> Reply:
+    def call(parts: tuple, client: ClientAddress) -> Reply:
         request = Request.from_parts(parts)
+        if not settings.public and not metrics.allowed(client.ip, settings.allow):
+            return Reply.json({"error": {"code": "E_FORBIDDEN", "message": "this address may not read metrics"}},
+                              status=403)
         if not _bearer_ok(request.header("authorization"), expected):
             return Reply.json({"error": {"code": "E_UNAUTHORIZED", "message": "send the metrics token as a bearer token"}},
                               status=401, headers=(("www-authenticate", "Bearer"),))
         text = metrics.render(metrics.runtime_samples(stats()))
         return Reply(200, (("content-type", metrics.CONTENT_TYPE),), text.encode("utf-8"))
 
-    return raw_route("GET", path, call, is_async=False)
+    route = raw_route("GET", path, call, is_async=False)
+    return replace(route, sources=[("request", 0), ("client", 0)], client_type=ClientAddress)
 
 
 def inbound_route(settings: MailSettings, events: Any, publisher: type) -> Operation:

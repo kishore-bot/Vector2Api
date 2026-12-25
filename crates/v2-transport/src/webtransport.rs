@@ -21,6 +21,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::timeout;
 use v2_core::Service;
+use v2_core::edge::{add_missing, push_missing};
 
 use crate::http3::{bind, quic_settings};
 use crate::session::{SessionRoute, Sessions, frame};
@@ -160,28 +161,26 @@ async fn serve_connection(
             return None;
         }
         let route = match SessionRoute::admit(
-            service,
+            service.clone(),
             &sessions,
             parts.uri,
             parts.headers,
             quic.remote_address().ip(),
         ) {
             Ok(route) => Arc::new(route),
-            Err(error) => {
+            Err(mut error) => {
+                push_missing(&mut error.headers, service.default_headers());
                 reject(&quic, connect, error).await;
                 return None;
             }
         };
-        connect
-            .send_response(
-                Response::builder()
-                    .status(StatusCode::OK)
-                    .header("sec-webtransport-http3-draft", "draft02")
-                    .body(())
-                    .expect("static response"),
-            )
-            .await
-            .ok()?;
+        let mut accepted = Response::builder()
+            .status(StatusCode::OK)
+            .header("sec-webtransport-http3-draft", "draft02")
+            .body(())
+            .expect("static response");
+        add_missing(accepted.headers_mut(), service.default_headers());
+        connect.send_response(accepted).await.ok()?;
         Some((quic, conn, connect, route))
     };
     let Ok(Some((quic, conn, connect, route))) = timeout(limits.handshake_timeout, handshake).await

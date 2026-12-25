@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from vector2 import _native
+from vector2.web.settings import security_headers
 from vector2.config.private import private_folder
 from vector2.config.settings import FLAVOR_VARIABLE, FLAVORS
 from vector2.core.errors import CliError
@@ -157,7 +158,8 @@ def build_manifest(app: Any, target: str) -> dict:
         "flavor": config.flavor,
         "server": {"host": server.host, "port": server.port, "cert": server.cert, "key": server.key,
                    "http_tcp": server.http_tcp,
-                   **({"problem_details": True} if server.errors == "problem" else {})},
+                   **({"problem_details": True} if server.errors == "problem" else {}),
+                   **_edge(app, config.flavor)},
         "limits": {name: getattr(app._limits, name) for name in _LIMITS},
         "auth": _auth(app),
         "database": database,
@@ -210,6 +212,16 @@ def _database(app: Any, warnings: list[str]) -> dict:
     }
 
 
+def _edge(app: Any, flavor: str) -> dict:
+    """The headers of every answer and the trusted proxies, when there are any."""
+    out: dict[str, Any] = {}
+    if headers := security_headers(app.web.security, flavor):
+        out["headers"] = [list(pair) for pair in headers]
+    if app.web.proxy.trusted:
+        out["proxies"] = [app.web.proxy.trusted, app.web.proxy.header]
+    return out
+
+
 def _route(operation: Any) -> dict:
     route = {
         "name": operation.name, "method": operation.method, "path": operation.path, "public": operation.public,
@@ -221,6 +233,8 @@ def _route(operation: Any) -> dict:
         route["rate"] = operation.rate_spec
     if operation.adaptive_spec is not None:
         route["adaptive"] = operation.adaptive_spec
+    if operation.etag:
+        route["etag"] = True
     if (fixed := operation.fixed) is not None:
         headers, body = fixed
         route["fixed"] = {"headers": [list(header) for header in headers], "body": body.decode("utf-8")}

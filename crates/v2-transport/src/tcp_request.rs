@@ -18,6 +18,7 @@ use http::{HeaderMap, HeaderValue, Method, Request, Response, StatusCode, Versio
 use http_body_util::BodyExt;
 use hyper::body::{Body, Frame, Incoming, SizeHint};
 use tokio::time::{Instant, Sleep, sleep_until, timeout_at};
+use v2_core::edge::add_missing;
 use v2_core::limits::Permit;
 use v2_core::pulse::{Outcome, Pulse, Request as PulseRequest, Span, SpanKind};
 use v2_core::route_limits::AdaptivePermit;
@@ -367,6 +368,7 @@ impl TcpRequests {
             .headers_mut()
             .insert(CONTENT_TYPE, HeaderValue::from_static("application/grpc"));
         reply.headers_mut().insert(ALT_SVC, self.alt_svc.clone());
+        add_missing(reply.headers_mut(), self.service.default_headers());
         reply
     }
 
@@ -556,6 +558,7 @@ impl TcpRequests {
         for (name, value) in headers {
             response.headers_mut().append(name, value);
         }
+        add_missing(response.headers_mut(), self.service.default_headers());
         response.headers_mut().insert(ALT_SVC, self.alt_svc.clone());
         if close {
             response

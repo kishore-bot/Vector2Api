@@ -39,7 +39,11 @@ pub(crate) fn apply(mut response: Response, wanted: &str) -> Response {
         }
     };
     // Only the client may keep it, and it asks again each time.
-    if !response.headers.iter().any(|(name, _)| *name == CACHE_CONTROL) {
+    if !response
+        .headers
+        .iter()
+        .any(|(name, _)| *name == CACHE_CONTROL)
+    {
         let private = HeaderValue::from_static("private, no-cache");
         response.headers.push((CACHE_CONTROL, private));
     }
