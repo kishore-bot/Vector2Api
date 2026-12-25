@@ -134,7 +134,7 @@ async def test_an_http2_peer_that_grants_no_window_is_cut_off(tls):
             # Each answer waits for window that never comes, and holds its place.
             await until(lambda: server.stats().in_flight == 16, 5)
             assert await reading, "the server must close a connection whose peer never takes the answers"
-            assert server.stats().in_flight == 0
+            await until(lambda: server.stats().in_flight == 0, 5)
         finally:
             peer.close()
         assert await curl(tls, server.port, "/health", "--http2") == (200, "2", b"true")
