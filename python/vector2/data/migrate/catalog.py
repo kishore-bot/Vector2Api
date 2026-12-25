@@ -77,6 +77,12 @@ def legacy_jobs(spec):
     }
 
 
+# Modules of the framework with tables. Each has MODELS and loads only when an app uses it.
+FRAMEWORK_MODELS = (
+    "vector2.authz.stored",
+)
+
+
 def discover(folder: Path) -> list[type[Model]]:
     """Load feature model modules and include local classes and their references."""
     root = folder.resolve()
@@ -94,6 +100,9 @@ def discover(folder: Path) -> list[type[Model]]:
         path = Path(file).resolve()
         if path.is_relative_to(root) and not any(p.startswith(".") for p in path.relative_to(root).parts):
             pending.append(cls)
+    for name in FRAMEWORK_MODELS:
+        # Imported only by an app that uses the feature, so its tables belong to the app.
+        pending.extend(getattr(sys.modules.get(name), "MODELS", ()))
     found = {}
     while pending:
         cls = pending.pop()

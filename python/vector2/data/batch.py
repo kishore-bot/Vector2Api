@@ -24,6 +24,8 @@ class _Request:
         self.state = None
         self.closed = False
         self.streaming = False
+        # Model to condition: the rows that the rules of the route let the caller see. See `only.py`.
+        self.only = None
 
 
 def handler(call, where, caller_at, public, extra, replica=False, streaming=False):
@@ -88,6 +90,8 @@ def clear():
         req.state.rows.clear()
         req.state.refs.clear()
         req.state.pending.clear()
+        req.state.unread.clear()
+        req.state.unread_rows = 0
 
 
 class _State:
@@ -96,12 +100,26 @@ class _State:
         self.rows = OrderedDict()
         self.refs = OrderedDict()
         self.pending = {}
+        self.unread = []
+        self.unread_rows = 0
         self.generation = 0
         self.waiters = 0
 
     def remember(self, db, handle, meta, rows, generation, tenant=None):
-        if generation != self.generation:
+        """Keep rows for a later `find`. Most requests never ask, so the maps wait until then."""
+        if generation != self.generation or not rows:
             return
+        self.unread.append((db, handle, meta, tuple(rows), tenant))
+        self.unread_rows += len(rows)
+        if self.unread_rows > _CAP:
+            self._settle()
+
+    def _settle(self):
+        unread, self.unread, self.unread_rows = self.unread, [], 0
+        for read in unread:
+            self._index(*read)
+
+    def _index(self, db, handle, meta, rows, tenant):
         for row in rows:
             key = getattr(row, meta.key.name)
             self._put(self.rows, (db, handle, meta.cls, tenant, key), row)
@@ -139,6 +157,7 @@ class _State:
             mapping.popitem(last=False)
 
     async def find(self, db, handle, meta, key, tenant):
+        self._settle()
         group = (db, handle, meta.cls, tenant)
         identity = (*group, key)
         if identity in self.rows:
@@ -175,6 +194,11 @@ class _State:
 def eligible(meta, key):
     """Only coalesce exact key types. Let the normal binder reject invalid values."""
     return type(key) is _TYPES[meta.key.sql_type]
+
+
+def numbered(meta):
+    """Whether the database counts the keys, so that a later row has a higher one."""
+    return meta.key.sql_type == "bigint"
 
 
 class _Load:

@@ -21,7 +21,7 @@ from vector2.mail.settings import read_mail
 from vector2.files.routes import file_units
 from vector2.events.mail import InboundMail
 from vector2.web.routes import extra_routes, openapi_clash, openapi_route
-from vector2.web.settings import read_web
+from vector2.web.settings import read_web, with_cors
 from vector2.web.wiring import wire
 from vector2.core.errors import StartupError, VectorError
 from vector2.core.graph import Graph
@@ -237,6 +237,11 @@ class App:
             flags_use(self.flags)
         # [cors], [session], [compression], [uploads], [http_client], [metrics]. See vector2.web.
         self.web = read_web(self._config)
+        policy = self._graph.policy
+        if policy is not None and policy.access._cors is not None:
+            if "cors" in self._config.sections:
+                raise StartupError("Both Access(cors=...) and vector.toml [cors] are set. Keep one")
+            self.web = with_cors(self.web, policy.access._cors._policy, self._config.flavor)
         # What the engine serves: the operations with the web settings applied. Only configured parts add anything.
         classes = {cls.__name__: cls for cls in self._graph.units}
         self._served = wire(self._compiled, self.web, classes=classes, sections=self._config.sections)
@@ -322,6 +327,11 @@ class App:
             provider(self._config) as oidc,
             contextlib.AsyncExitStack() as runtime,
         ):
+            policy = self._graph.policy
+            roles = None
+            if policy is not None and policy.strict:
+                roles = await runtime.enter_async_context(
+                    policy.access._running(None if policy.db is None else self._graph.values[policy.db]))
             await runtime.enter_async_context(running_hooks(self._graph))
             loop = asyncio.get_running_loop()
             osfs.check_selector_loop(loop)
@@ -351,6 +361,7 @@ class App:
                 problem_details=self._config.server.errors == "problem",
                 query_observer=query_observer.native_postgres if query_observer else None,
                 rate_fds=seat.rate_fds if seat and seat.rate_fds else None,
+                roles=roles,
             )
             place = (seat.fd, seat.index, seat.count) if seat else None
             network = self._config.server

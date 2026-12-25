@@ -111,6 +111,17 @@ _CLASSES = {
 }
 
 
+def _check_origins(policy: cors.CorsPolicy, flavor: str, where: str) -> None:
+    if refused("web.cors_any_origin", flavor) and policy.any_origin:
+        raise StartupError(f"{where}: release does not allow every origin. List the exact origins")
+
+
+def with_cors(web: WebSettings, policy: cors.CorsPolicy, flavor: str) -> WebSettings:
+    """The settings with the CORS rules of `Access`."""
+    _check_origins(policy, flavor, "Access(cors=...)")
+    return dataclasses.replace(web, cors=policy)
+
+
 def read_web(config) -> WebSettings:
     """Read and check the web sections. `config` is a `vector2.config.settings.Config`."""
     values = {name: config.read(name, cls) for name, cls in _CLASSES.items() if name in config.sections}
@@ -119,8 +130,7 @@ def read_web(config) -> WebSettings:
     found = values.get("cors", CorsSettings())
     policy = cors.policy(origins=found.origins, methods=found.methods, headers=found.headers,
                          expose=found.expose, credentials=found.credentials, max_age=found.max_age)
-    if refused("web.cors_any_origin", flavor) and policy.any_origin:
-        raise StartupError("vector.toml [cors]: release does not allow every origin. List the exact origins")
+    _check_origins(policy, flavor, "vector.toml [cors]")
 
     metrics = values.get("metrics", MetricsSettings())
     for net in metrics.allow:

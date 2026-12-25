@@ -164,7 +164,8 @@ def bind_cached(where, method, mark, unit, get_cache, events):
             raise StartupError(f"{where}: use named, typed cache parameters.")
         fields.append(FieldShape(param.name, _shape(found[param.name], f"{where}.{param.name}"), True))
     inputs = Shape("object", build=dict, fields=tuple(fields))
-    permissions = tuple(p for p in (mark.allow, operation.allow if operation else None) if p)
+    permissions = tuple(p for p in (mark.allow, operation.allow if operation else None)
+                        if p and p != "signed-in")
     deps = frozenset(("tag", tag) for tag in mark.tags)
     public = mark.share == "public"
 
@@ -196,6 +197,7 @@ def bind_cached(where, method, mark, unit, get_cache, events):
         cache = get_cache()
         transaction = current()
         if (cache is None or _active.get() != (cache, True) or request is None or request.replica or is_unscoped()
+                or request.only  # these rows are for this caller alone
                 or (transaction is not None and (transaction.tx._begun is not None or transaction.tx._cache_staged))):
             return await call(*args, **kwargs)
         if public and request.public:
@@ -215,8 +217,8 @@ def bind_cached(where, method, mark, unit, get_cache, events):
             return await call(*args, **kwargs)
 
         async def detached():
-            load_caller = None if caller is None else Caller(
-                caller.tenant, "" if mark.share == "tenant" else caller.user_id, caller.permissions,
+            load_caller = None if caller is None else Caller._with_roles(
+                caller.tenant, "" if mark.share == "tenant" else caller.user_id, caller.permissions, caller._claims,
             )
             return await load(load_caller, payload)
 

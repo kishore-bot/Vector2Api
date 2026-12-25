@@ -103,6 +103,39 @@ class Transaction:
             assert self.id is not None
             return self.id
 
+    def starts_here(self, handle: "Transaction | Savepoint", db: "Db") -> bool:
+        """Whether the next statement of `handle` is the first one."""
+        if self._begun is not None or handle is not self:
+            return False
+        self._check(handle)
+        if self.db is None:
+            self.db = db
+        elif self.db is not db:
+            raise TypeError(f"{self.where}: one transaction cannot use two databases")
+        return True
+
+    def start_with(self, sql: str, values: list[Any], reader: Any, future: asyncio.Future) -> int:
+        """Starts the transaction together with its first statement, in one
+        round trip. Only for a SELECT that the ORM wrote: when the start fails,
+        the statement runs alone, and that must change nothing. Returns its ticket."""
+        assert self.db is not None
+        begun = asyncio.get_running_loop().create_future()
+        self.id, ticket = self.db._native.begin_and_read(
+            self.isolation, self.read_only, self.db.transaction_timeout, begun, sql, values, future, reader
+        )
+        self.started = time.monotonic()
+        self._begun = begun
+        return ticket
+
+    def give_up(self) -> None:
+        """A statement was cancelled, maybe the one that starts the transaction."""
+        self.failed = True
+        if self._begun is not None and not self._begun.done():
+            assert self.db is not None and self.id is not None
+            self.db._native.cancel(self.id)
+            # `finish` ends it, when it did start.
+            self._begun.set_result(None)
+
     def _check(self, handle: "Transaction | Savepoint") -> None:
         if self.ended:
             raise DatabaseError(
@@ -130,6 +163,8 @@ class Transaction:
     async def commit(self) -> None:
         """Before the answer goes out. A failure here is the answer."""
         if self._begun is None:
+            if self.failed:
+                self._check(self)
             self.ended = True
             if self._cache_staged:
                 self._invalidate_cache()

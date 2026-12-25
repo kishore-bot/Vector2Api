@@ -51,7 +51,9 @@ const H2_PART: usize = 16 * 1024;
 const H2_STREAM_WINDOW: u32 = 128 * 1024;
 const H2_CONNECTION_WINDOW: u32 = 256 * 1024;
 const H2_PENDING_RESETS: usize = 16;
-const H2_LOCAL_ERROR_RESETS: usize = 32;
+/// Refused streams in the life of a connection, then it is closed. Clients
+/// such as Go start up to 100 streams before they know `H2_STREAMS`.
+const H2_LOCAL_ERROR_RESETS: usize = 128;
 const H2_TABLE: u32 = 1024;
 
 /// Owns the optional TCP listener and its connections.

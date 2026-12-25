@@ -220,6 +220,8 @@ class Graph:
         for node in self.values:
             self._fill(node)
         self._running = False
+        # What `Access` says, once the routes are compiled. See `vector2.authz.guard`.
+        self.policy: Any = None
 
     def find(
         self, wanted: type, place: str, scope: str, label: str | None = None, home: str | None = None
@@ -330,7 +332,8 @@ class Graph:
                     node.found = "automatic"
                     node.origin = _origin(source)
                     self._described[source] = node
-                found.append(node)
+                if node not in found:  # imported in one of these modules and defined in another
+                    found.append(node)
         return found
 
     def _home_of(self, place: str) -> str | None:

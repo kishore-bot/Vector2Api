@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from vector2.core.route_limits import AdaptiveLimit, Rate
     from vector2.data.model import Model
+    from vector2.data.view import Through
 
 # The highest limit of one query.
 MAX_ROWS = 10_000
@@ -32,6 +33,18 @@ def is_tenant(value: object) -> bool:
     from vector2.core.unit import Caller  # noqa: PLC0415, the module imports this one
 
     return value is vars(Caller)["tenant"]
+
+
+class _Given:
+    def __repr__(self) -> str:
+        return "Given"
+
+
+# In `.filter(before=Order.due < Given)`: the value that the client sends.
+Given: Any = _Given()
+
+# Types that cannot be a placeholder such as `Given`.
+_PLAIN = frozenset({str, int, float, bool, bytes, Decimal})
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,6 +170,11 @@ class Condition:
     def render(self, place: Place) -> str:
         raise NotImplementedError
 
+    def outline(self, key: list[Any], values: list[Any]) -> bool:
+        """Adds what decides the SQL text to `key`, and the values to `values`
+        in the order of `render`. False: the text must not be kept."""
+        return False
+
     def columns(self) -> Iterable[Column]:
         raise NotImplementedError
 
@@ -198,6 +216,15 @@ class Compare(Condition):
             return f"{name} IS DISTINCT FROM {place(self.value)}"
         return f"{name} {self.sign} {place(self.value)}"
 
+    def outline(self, key: list[Any], values: list[Any]) -> bool:
+        value = self.value
+        key.append((self.column.name, self.sign, value is None))
+        if value is not None:
+            if type(value) not in _PLAIN and (value is Given or is_tenant(value)):
+                return False
+            values.append(value)
+        return True
+
     def columns(self) -> Iterable[Column]:
         return (self.column,)
 
@@ -214,6 +241,11 @@ class In(Condition):
     def render(self, place: Place) -> str:
         return f'"{self.column.name}" = ANY({place(self.values)})'
 
+    def outline(self, key: list[Any], values: list[Any]) -> bool:
+        key.append((self.column.name, "IN"))
+        values.append(self.values)
+        return True
+
     def columns(self) -> Iterable[Column]:
         return (self.column,)
 
@@ -228,10 +260,26 @@ class Like(Condition):
     fold: bool = False
 
     def render(self, place: Place) -> str:
+        operator = "ILIKE" if self.fold else "LIKE"
+        if self.text is Given:
+            # The database puts the backslashes in, because the text comes with each request.
+            text = f"{place(Given)}::text"
+            for special in ("\\", "%", "_"):
+                text = f"replace({text}, '{special}', '\\{special}')"
+            return f"\"{self.column.name}\" {operator} '{self.before}' || {text} || '{self.after}'"
+        return f'"{self.column.name}" {operator} {place(self._pattern())}'
+
+    def _pattern(self) -> str:
         # In a pattern these three have a meaning.
         text = self.text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        operator = "ILIKE" if self.fold else "LIKE"
-        return f'"{self.column.name}" {operator} {place(self.before + text + self.after)}'
+        return self.before + text + self.after
+
+    def outline(self, key: list[Any], values: list[Any]) -> bool:
+        if self.text is Given:
+            return False
+        key.append((self.column.name, "ILIKE" if self.fold else "LIKE"))
+        values.append(self._pattern())
+        return True
 
     def columns(self) -> Iterable[Column]:
         return (self.column,)
@@ -246,6 +294,10 @@ class Both(Condition):
     def render(self, place: Place) -> str:
         return f"({self.left.render(place)} {self.word} {self.right.render(place)})"
 
+    def outline(self, key: list[Any], values: list[Any]) -> bool:
+        key.append(self.word)
+        return self.left.outline(key, values) and self.right.outline(key, values)
+
     def columns(self) -> Iterable[Column]:
         return (*self.left.columns(), *self.right.columns())
 
@@ -258,8 +310,20 @@ class Not(Condition):
         # NULL means "unknown" in SQL, and "not unknown" is unknown again.
         return f"({self.inner.render(place)}) IS NOT TRUE"
 
+    def outline(self, key: list[Any], values: list[Any]) -> bool:
+        key.append("NOT")
+        return self.inner.outline(key, values)
+
     def columns(self) -> Iterable[Column]:
         return self.inner.columns()
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Filter:
+    """What a client may ask for with `?name=`."""
+
+    name: str
+    by: "Column | Condition | Through | bool"
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -275,7 +339,7 @@ class Select[M: "Model"]:
     # Set by `.page()`: the rows when the client does not say, and the most.
     size: int | None = None
     largest: int | None = None
-    filters: tuple[Column, ...] = ()
+    filters: "tuple[Filter, ...]" = ()
     shown: tuple[Column, ...] = ()
     # Set by `.lock()`: "FOR UPDATE", and what to do with locked rows.
     locking: str | None = None
@@ -372,10 +436,28 @@ class Select[M: "Model"]:
         self._own(columns)
         return self._changed(action=action, writes=columns)
 
-    def filter(self, *columns: Column) -> "Select[M]":
-        """Lets the client ask only for rows with a value: `?state=open`."""
+    def filter(self, *columns: Column, **named: "Condition | Through | bool") -> "Select[M]":
+        """Lets the client ask only for rows with a value: `?state=open`.
+
+        A filter with a name can be any condition. `Given` is the value that
+        the client sends, and it has the rules of the field:
+
+            .filter(
+                Task.state,
+                before=Task.due < Given,
+                q=Task.title.icontains(Given) | Task.notes.icontains(Given),
+                label=Through(TaskLabel.task_id, TaskLabel.label_id),
+            )
+
+        A text to search for has 1 to 100 characters. `Through` finds the rows
+        that a link table connects with that key."""
         self._own(columns)
-        return self._changed(filters=self.filters + columns)
+        found = [Filter(column.name, column) for column in columns]
+        for name, by in named.items():
+            if isinstance(by, Condition):
+                self._own(by.columns())
+            found.append(Filter(name, by))
+        return self._changed(filters=self.filters + tuple(found))
 
     def only(self, *columns: Column) -> "Select[M]":
         """The answer of a page has only these fields."""
@@ -428,6 +510,12 @@ class Select[M: "Model"]:
     def count_sql(self, place: Place) -> str:
         table = self.model.__vector_model__.table
         return f'SELECT count(*) AS "count" FROM "{table}"{self._where(place)}'
+
+    def counts_sql(self, place: Place, parts: tuple[Condition, ...]) -> str:
+        """The number of rows, then one number for each of `parts`."""
+        counts = [f'count(*) FILTER (WHERE {part.render(place)}) AS "n{i}"' for i, part in enumerate(parts, 1)]
+        table = self.model.__vector_model__.table
+        return f'SELECT {", ".join(['count(*) AS "n0"', *counts])} FROM "{table}"{self._where(place)}'
 
     def _where(self, place: Place) -> str:
         if not self.conditions:

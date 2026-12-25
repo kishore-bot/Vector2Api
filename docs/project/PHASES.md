@@ -5,7 +5,7 @@ Follow the row order. P41 comes before P40 because gRPC uses HTTP/2.
 P49 and P50 come before P44. P51 through P53 come after P48.
 Commands marked *(planned)* do not exist yet and may change when the phase is designed. All commands run in WSL Arch Linux.
 
-**Next action:** release 0.3.0: P80 to P84 are merged on `dev`. After it: Windows part 2 (`vector2-server` for Windows, several workers, signing) and the speed comparison of the todo test. See [Publishing](../dev/publishing.md).
+**Next action:** the small core (P94), then login, data, web and extras as parts that an app adds. After that: release 0.4.0 and Windows part 2 (`vector2-server` for Windows, several workers, signing). See [Publishing](../dev/publishing.md).
 
 P86 to P89 are reviewed and merged into `dev`.
 
@@ -176,3 +176,7 @@ while the P47 gate runs; builds and tests run after it, one branch at a time.
 | P87 | DONE | A row with its children in one query, typed `db.sql` | `db.load` and `query(Model).get(View)`: one SELECT on PostgreSQL, read by Rust. `db.sql` needs a class (breaking). `icontains` works on MongoDB. A build with symbols. P86 later made it one statement on all five databases. [Record](records/P87.md) |
 | P88 | DONE | HTTP transport measurements and research decisions | Keep 128 KiB of HTTP/2 receive credit per stream. The lossy 1 MiB upload improved from 2.87 to 5.27 MiB/s on one connection, and 100 MiB uploads finished within the existing deadline. [Record](records/P88.md) |
 | P89 | DONE | Faster TLS handshake | One round trip instead of two, with the post-quantum key exchange X25519MLKEM768: 0.6 to 0.7 ms instead of 2.8. [Record](records/P89.md) |
+| P90 | DONE | Fewer trips to the database | Checked insert, first read with BEGIN, `db.counts`, filters with `Given`. Create with 32 clients 912 to 1,527/s with the app unchanged. With Go's lock we stay behind Go in create, change and mixed. [Record](records/P90.md) |
+| P91 | DONE | The release build taken apart | One signal to Python for each turn of the network thread: `/health` on one CPU with 32 clients went from 17,037 to 66,480 requests a second, with one client no change and on two CPUs no loss. With a database the list gains 6 %, the rest nothing. A scheduling policy was tried and removed: up to 17 times slower next to a busy program. [Record](records/P91.md) |
+| P92 | DONE | One text per query, rows together, limits under attack | The SQL text is kept for each shape: statistics gain 8 %. `db.counts_of`, `db.add_all`. Fixed: HTTP/3 bodies with empty parts, a pool that cancelled requests could keep empty, HTTP/2 clients that start fast. Compared with Go, FastAPI and Spring Boot: first for reads of one task and lists, second for statistics, slower for writes with equal locks. [Record](records/P92.md) |
+| P93 | DONE | Roles and rules as classes, and roles that admins add | `Role`, `Can`, `@rule` and `Access` in one provider. Roles are checked in Rust, `only` filters hold on all five databases, `StoredRoles` keeps roles and members per tenant. 21 planted bugs caught. [Record](records/P93.md) |

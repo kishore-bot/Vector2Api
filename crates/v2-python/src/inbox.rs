@@ -1,15 +1,17 @@
 //! Carries requests from the network thread to the Python thread.
 //!
 //! The network thread never takes the GIL. It puts a job here and signals an
-//! eventfd that the asyncio loop watches.
+//! eventfd that the asyncio loop watches. One signal covers all calls of one turn of
+//! the network thread: on a shared CPU each signal can switch threads, which costs
+//! more than a small request.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use bytes::Bytes;
-use tokio::sync::oneshot;
-use v2_core::{Call, Data, Error, Identity, RawRequest, Reply, Response, Value};
+use tokio::sync::{Notify, oneshot};
+use v2_core::{Access, Call, Data, Error, Identity, RawRequest, Reply, Response, Value};
 
 use crate::pipe::{self, Pipe};
 use crate::pulse::Trace;
@@ -22,6 +24,8 @@ pub(crate) struct Job {
     /// Index into the server's caller list.
     pub caller: Option<usize>,
     pub identity: Option<Box<Identity>>,
+    /// What the caller may do, when the app has roles.
+    pub access: Option<Box<Access>>,
     pub path: Vec<Value>,
     pub args: Vec<Value>,
     pub data: Option<Data>,
@@ -69,12 +73,20 @@ struct State {
     essential: VecDeque<Job>,
     queue: VecDeque<Message>,
     next_id: u64,
+    /// The event was signaled and not taken yet.
+    signaled: bool,
+    /// Calls since `announce` ran, so in this turn of the network thread.
+    turn: usize,
+    /// The turn before had more than one call.
+    busy: bool,
 }
 
 pub(crate) struct Inbox {
     state: Mutex<State>,
     capacity: usize,
     event: Wake,
+    /// The first call of a turn arrived. `announce` ends the turn.
+    arrived: Notify,
 }
 
 impl State {
@@ -89,6 +101,7 @@ impl Inbox {
             state: Mutex::default(),
             capacity,
             event: Wake::new()?,
+            arrived: Notify::new(),
         }))
     }
 
@@ -116,14 +129,30 @@ impl Inbox {
         self.event.signal();
     }
 
-    /// Adds a message. Only the first one after an empty queue costs a signal.
+    /// Adds a message. Only the first one costs a signal.
     pub(crate) fn push(&self, message: Message) {
         let mut state = self.lock();
-        let wake = state.len() == 0;
         state.queue.push_back(message);
+        let signaled = std::mem::replace(&mut state.signaled, true);
         drop(state);
-        if wake {
+        if !signaled {
             self.signal();
+        }
+    }
+
+    /// Ends a turn and signals its calls. Runs as a task of the network thread, so it
+    /// comes after the connections that were ready together.
+    pub(crate) async fn announce(self: Arc<Self>) {
+        loop {
+            self.arrived.notified().await;
+            let mut state = self.lock();
+            state.busy = std::mem::take(&mut state.turn) > 1;
+            let signal = state.len() > 0 && !state.signaled;
+            state.signaled |= signal;
+            drop(state);
+            if signal {
+                self.signal();
+            }
         }
     }
 
@@ -141,12 +170,17 @@ impl Inbox {
         }
         let id = state.next_id;
         state.next_id += 1;
-        let wake = state.len() == 0;
+        let first = state.turn == 0;
+        state.turn += 1;
+        // A lone client does not wait for the end of the turn.
+        let now = first && !state.busy && !state.signaled;
+        state.signaled |= now;
         let job = Job {
             id,
             handler,
             caller: call.caller.map(|caller| caller.id as usize),
             identity: call.identity.map(Box::new),
+            access: call.access.map(Box::new),
             path: call.path,
             args: call.args,
             data: call.data,
@@ -164,7 +198,10 @@ impl Inbox {
             state.queue.push_back(Message::Call(job));
         }
         drop(state);
-        if wake {
+        if first {
+            self.arrived.notify_one();
+        }
+        if now {
             self.signal();
         }
         Some((id, answer))
@@ -199,6 +236,7 @@ impl Inbox {
         let n = state.queue.len().min(max - first);
         messages.extend(state.queue.drain(..n));
         let more = state.len() > 0;
+        state.signaled = more;
         drop(state);
         if more {
             self.signal();
@@ -270,5 +308,176 @@ pub(crate) fn operation(
                 _ => Error::Internal.into(),
             }
         }))
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use std::os::fd::BorrowedFd;
+
+    use http::{HeaderMap, Method, StatusCode};
+    use rustix::event::{PollFd, PollFlags, poll};
+    use v2_core::{App, Head, Route, Service};
+
+    use super::*;
+
+    /// How often the event was signaled since the last read.
+    fn signals(inbox: &Inbox) -> u64 {
+        // SAFETY: `inbox` keeps the descriptor open during the borrow.
+        let event = unsafe { BorrowedFd::borrow_raw(inbox.fd()) };
+        let mut count = [0; 8];
+        rustix::io::read(event, &mut count).map_or(0, |_| u64::from_ne_bytes(count))
+    }
+
+    fn app(inbox: &Arc<Inbox>) -> App {
+        let route = Route::new(Method::GET, "/", operation(inbox.clone(), 0));
+        App::new(vec![route]).unwrap()
+    }
+
+    fn call(app: &App) -> Reply {
+        let head = Head {
+            method: &Method::GET,
+            path: "/",
+            query: "",
+            headers: &HeaderMap::new(),
+            peer: None,
+        };
+        let call = app.admit(&head).map_err(|refusal| refusal.status).unwrap();
+        app.run(call, Bytes::new())
+    }
+
+    #[tokio::test]
+    async fn calls_of_one_turn_need_one_signal_and_all_get_their_answer() {
+        let inbox = Inbox::new(8).unwrap();
+        let app = app(&inbox);
+        tokio::spawn(inbox.clone().announce());
+        // The first one does not wait. The others share a signal, also when Python
+        // has answered the first one already.
+        let first = call(&app);
+        assert_eq!(signals(&inbox), 1);
+        let mut messages = inbox.take(2);
+        let replies = [first, call(&app), call(&app), call(&app)];
+        assert_eq!(signals(&inbox), 0);
+        tokio::task::yield_now().await;
+        assert_eq!(signals(&inbox), 1);
+
+        // The second part of a batch gets a signal of its own.
+        messages.extend(inbox.take(2));
+        assert_eq!(signals(&inbox), 1);
+        messages.extend(inbox.take(2));
+        assert_eq!(signals(&inbox), 0);
+        assert_eq!(messages.len(), 4);
+
+        for message in messages {
+            let Message::Call(job) = message else {
+                panic!("not a call")
+            };
+            let answer = Answer::Full(Response::empty(StatusCode::OK));
+            assert!(job.reply.send(answer).is_ok());
+        }
+        for reply in replies {
+            let Reply::Later(answer) = reply else {
+                panic!("answered too early")
+            };
+            assert_eq!(answer.await.status, StatusCode::OK);
+        }
+
+        // After a busy turn the first call waits for the others too.
+        let late = call(&app);
+        assert_eq!(signals(&inbox), 0);
+        tokio::task::yield_now().await;
+        assert_eq!(signals(&inbox), 1);
+        inbox.take(2);
+        drop(late);
+        assert_eq!(signals(&inbox), 1);
+        inbox.take(2);
+
+        // A control message does not wait for the next turn.
+        inbox.push(Message::Stopped(0));
+        assert_eq!(signals(&inbox), 1);
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_call_leaves_the_next_one_its_signal() {
+        let inbox = Inbox::new(8).unwrap();
+        let app = app(&inbox);
+        tokio::spawn(inbox.clone().announce());
+        // Later calls of the same turn are not signaled at once.
+        let open = call(&app);
+        assert_eq!(inbox.take(8).len(), 1);
+        // The client leaves before the turn ends, then a new one comes.
+        drop(call(&app));
+        let next = call(&app);
+        tokio::task::yield_now().await;
+        assert_eq!(signals(&inbox), 1);
+        assert_eq!(inbox.take(8).len(), 1);
+        // The client leaves and nobody follows: no signal, and the next still gets one.
+        drop(call(&app));
+        tokio::task::yield_now().await;
+        assert_eq!(signals(&inbox), 0);
+        let last = call(&app);
+        tokio::task::yield_now().await;
+        assert_eq!(signals(&inbox), 1);
+        drop((open, next, last));
+    }
+
+    /// Python is a thread that sleeps until the event, as the asyncio loop does.
+    /// A lost signal leaves a call without an answer and ends in the time limit.
+    #[tokio::test]
+    async fn no_signal_is_lost_under_load_with_cancelled_calls() {
+        const CLIENTS: usize = 40;
+        const CALLS: usize = 500;
+        let inbox = Inbox::new(CLIENTS * 2).unwrap();
+        let app = Arc::new(app(&inbox));
+        tokio::spawn(inbox.clone().announce());
+        let python = std::thread::spawn({
+            let inbox = inbox.clone();
+            move || {
+                loop {
+                    // SAFETY: `inbox` keeps the descriptor open during the borrow.
+                    let event = unsafe { BorrowedFd::borrow_raw(inbox.fd()) };
+                    let mut wait = [PollFd::new(&event, PollFlags::IN)];
+                    let _ = poll(&mut wait, None);
+                    for message in inbox.take(3) {
+                        match message {
+                            Message::Call(job) => {
+                                let answer = Answer::Full(Response::empty(StatusCode::OK));
+                                let _ = job.reply.send(answer);
+                            }
+                            Message::Stopped(_) => return,
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        });
+        let clients: Vec<_> = (0..CLIENTS)
+            .map(|client| {
+                let app = app.clone();
+                tokio::spawn(async move {
+                    for n in 0..CALLS {
+                        let Reply::Later(answer) = call(&app) else {
+                            panic!("answered too early")
+                        };
+                        if (n + client) % 7 == 0 {
+                            drop(answer);
+                            tokio::task::yield_now().await;
+                        } else {
+                            assert_eq!(answer.await.status, StatusCode::OK);
+                        }
+                    }
+                })
+            })
+            .collect();
+        let all = async {
+            for client in clients {
+                client.await.unwrap();
+            }
+        };
+        let limit = std::time::Duration::from_secs(60);
+        let done = tokio::time::timeout(limit, all).await;
+        inbox.push(Message::Stopped(0));
+        python.join().unwrap();
+        assert!(done.is_ok(), "a call never got its answer");
     }
 }

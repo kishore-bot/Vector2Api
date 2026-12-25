@@ -132,6 +132,8 @@ class Tools:
         if self._verify is None:
             # The app itself only accepts fixed tokens in dev.
             allowed = self._app._tokens.get(value)
+            if allowed is not None and (policy := self._app._graph.policy) is not None:
+                allowed = policy.access._caller(allowed)
             return allowed == who
         try:
             found = self._verify.authenticate(value.encode("ascii"))

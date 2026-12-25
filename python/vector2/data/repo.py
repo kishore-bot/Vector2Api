@@ -16,12 +16,10 @@ from collections.abc import Iterable
 from typing import Any, ClassVar
 
 from vector2.core.errors import Invalid, StartupError
-from vector2.data.db import Db
+from vector2.data.db import ADD_ALL_LIMIT, Db
 from vector2.data.model import Model, meta_of
 from vector2.data.select import Column, Select
 
-# Rows that one `add_all` may store. Bigger lists are split by the caller.
-ADD_ALL_LIMIT = 1000
 # Keys per query in Repo.linked.
 LINKED_KEYS = 1000
 
@@ -86,7 +84,7 @@ class Repo:
         for row in rows:
             self._row(row)
         async with self.db.transaction():
-            return [await self.db.add(row) for row in rows]
+            return await self.db.add_all(rows)
 
     async def linked(self, rows: Iterable[Any], ref: Column) -> dict[Any, Any]:
         """The rows that a Ref field points at, keyed by their key:

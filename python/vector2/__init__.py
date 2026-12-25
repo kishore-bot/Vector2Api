@@ -10,6 +10,14 @@ from typing import TYPE_CHECKING
 # name -> module that defines it. Loaded by __getattr__ below.
 _LAZY = {
     "NativeExtension": "vector2._native",
+    "Access": "vector2.authz.roles",
+    "AccessCan": "vector2.authz.roles",
+    "Can": "vector2.authz.roles",
+    "Cors": "vector2.authz.roles",
+    "Role": "vector2.authz.roles",
+    "SIGNED_IN": "vector2.authz.roles",
+    "StoredRoles": "vector2.authz.stored",
+    "rule": "vector2.authz.roles",
     "agent_flow": "vector2.agents",
     "App": "vector2.api.app",
     "Limits": "vector2.api.app",
@@ -67,6 +75,7 @@ _LAZY = {
     "version": "vector2.data.model",
     "Repo": "vector2.data.repo",
     "repo": "vector2.data.repo",
+    "Given": "vector2.data.select",
     "Select": "vector2.data.select",
     "unscoped": "vector2.data.tenant",
     "Children": "vector2.data.view",
@@ -109,6 +118,14 @@ _LAZY = {
 }
 
 __all__ = [
+    "Access",
+    "AccessCan",
+    "Can",
+    "Cors",
+    "Role",
+    "SIGNED_IN",
+    "StoredRoles",
+    "rule",
     "Answer",
     "App",
     "BoundaryError",
@@ -120,6 +137,7 @@ __all__ = [
     "Children",
     "Conflict",
     "Count",
+    "Given",
     "Through",
     "Contended",
     "DatabaseError",
@@ -224,6 +242,8 @@ def __dir__() -> list[str]:
 
 if TYPE_CHECKING:
     from vector2._native import NativeExtension
+    from vector2.authz.roles import SIGNED_IN, Access, AccessCan, Can, Cors, Role, rule
+    from vector2.authz.stored import StoredRoles
     from vector2.api.app import App, Limits, Server
     from vector2.agents import agent_flow
     from vector2.events import EventRelay, event, event_id, listen, live_events, publish

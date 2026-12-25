@@ -13,6 +13,24 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 - New: `query(Task).get(TaskFull)` is the same as a route that Rust answers without Python. Rust reads the children from PostgreSQL's binary form, so no JSON is made in the database.
 - See "A row with its children" in [docs/dev/data.md](docs/dev/data.md).
 
+### Fewer trips to the database
+- `db.add` of a row with references to tenant models (`Ref`) sends one statement. It sent four with one reference and five with two. The check and its locks are the same.
+- Change your code: a failed `db.add` of such a row, for example a duplicate, now ends the transaction, as it always did for rows without such references. Put it in `async with db.transaction():` to go on after a `Conflict`. A missing reference (`NotFound`) still does not end it.
+- A `@command` whose first statement is a read starts its transaction in the same trip.
+- New: `total, open_, late = await db.counts(select, condition, ...)` gives several counts in one query.
+- New: `total, open_ = await db.counts_of(Task.project_id, id, condition, ...)` also raises `NotFound` when the project does not exist. On PostgreSQL that is one statement.
+- New: `await db.add_all(rows)`. PostgreSQL stores rows of one model together, up to 128 in one statement. `Repo.add_all` uses it.
+- The SQL text of a query is written once for each shape and used again with other values.
+- New: a page filter can be any condition: `.filter(due_before=Task.due < Given, q=Task.title.icontains(Given), label=Through(...))`. `Given` is the value of the client. A page has up to 8 filters (it was 6).
+- See [docs/dev/data.md](docs/dev/data.md) and [P90](docs/project/records/P90.md).
+
+### Roles and rules
+- New: roles (RBAC) and rules (ABAC) as classes. `class Admin(Staff): can = OrderCan.REFUND`, `@rule(OrderCan.REFUND)` with a method `allow` (may this happen?) or `only` (which rows are visible?), and one `Access(...)` that also holds the CORS rules and a rate for all routes. Mistakes stop the app before it serves.
+- New: `StoredRoles()` keeps roles in the database. Admins add them and give them to users while the app runs. Nobody can give more than they have.
+- New: `order: Order` with `{id}` in the path loads the row for a method, in the caller's tenant.
+- New: `user.can(OrderCan.REFUND)`.
+- See [docs/dev/access.md](docs/dev/access.md).
+
 ### Limits, tests and errors
 - New: `Rate(100, per="minute")` limits each caller of a route, and `AdaptiveLimit(...)` changes the number of requests a route works on by its answer time. Workers of one server on Linux share the caller limits. See [docs/dev/routing-and-web.md](docs/dev/routing-and-web.md).
 - New: `vector dev --sql` prints the statements behind each request, and `TestApp.queries(at_most=...)` fails a test that sends too many.
@@ -22,10 +40,14 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 
 ### Other
 
+- Faster on one CPU with many clients: the network thread wakes Python once for all requests that are ready together. Small routes did 1.6 to 3.9 times as many requests a second. One client and most routes with a database see no real change. See [P91](docs/project/records/P91.md).
+- Rows are indexed for `scope()` only when a request uses it. A list of 20 rows is about 6 % faster.
+- Web commands with sessions, CORS or compression make their arguments once, JSON is compressed without a Python text in between, and an HTTP/3 upload in many parts is copied once less.
 - HTTP/2 uses 128 KiB of receive credit per stream, within the existing
   256 KiB connection window. Large uploads completed within the existing
   deadline in the delayed, lossy P88 test. The local benchmark drivers
   and their results are in [P88](docs/project/records/P88.md).
+- Fixed: an empty part inside an HTTP/3 upload without `content-length` ended the body, so the rest was lost without an error. Now only the client's end of the stream ends it. More than 1,000 empty parts, or an empty part followed by data and trailers, get 400.
 - Fixed: `icontains` and `istarts_with` on MongoDB were always refused ("the operator $options is not allowed").
 - Fixed: the first answer on every new HTTPS connection (HTTP/1.1 and HTTP/2) waited about 40 ms, because the server did not set `TCP_NODELAY`. HTTP/3 was not affected.
 - Fixed: a new connection needed one round trip too many and slow P-384 keys. The TLS handshake now takes 0.6 to 0.7 ms instead of about 2.8 ms on one computer (HTTP/1.1, HTTP/2 and HTTP/3).
@@ -103,6 +125,11 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 - MongoDB skipped field rules (`Range`, `MinLen`, `MaxLen`, choices).
 - MySQL could round a decimal without a message. It now refuses it.
 - Install hints named the package `vector2`. They now say `vector2api`.
+- A `@provider` class that was imported from another module was counted twice, and the app did not start ("there is more than one").
+- PostgreSQL: a client that left while its request opened a database connection made the pool throw that connection away. Many such clients could keep the pool empty for all others. The connection is now finished and kept.
+- PostgreSQL: a query that was given up cost its connection. Now the connection stays if the query ends within 20 ms. A longer one is stopped as before.
+- HTTP/2: a client that started more than 64 requests before it knew the limit (32 at a time) lost its connection. Now the requests above the limit are refused one by one, up to 128 in the life of a connection.
+- `v2_transport::call`, the HTTP/3 client for tools, could give a short answer without an error after 16 empty parts.
 
 ### Performance and build
 - The Linux x86_64 wheel of `vector2-server` is built with PGO ([P73](docs/project/records/P73.md)).
