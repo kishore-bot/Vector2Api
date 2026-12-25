@@ -13,11 +13,11 @@ from vector2 import _native
 from vector2.config.settings import EventSettings
 from vector2.core.errors import Overloaded, StartupError
 from vector2.core.types import FieldShape, Shape, hints, shape_of
-from vector2.core.unit import OPERATION_MARK, Range
+from vector2.core.unit import JOB_MARK, OPERATION_MARK, Range
 from vector2.data import batch
 from vector2.data.tx import register_after_commit
 from vector2.events.api import EVENT_MARK, LISTEN_MARK, MAX_DEPTH, EventError, _active
-from vector2.jobs.api import JOB_MARK, BoundJob, JobArguments, JobMark, _arguments_json, _fingerprint
+from vector2.jobs.api import BoundJob, JobArguments, JobMark, _arguments_json, _fingerprint
 from vector2.jobs.store import JobStore
 from vector2.runtime.flow import Flow
 from vector2.runtime.pulse import _during

@@ -35,13 +35,15 @@ from vector2.core.unit import (
     Caller,
     Named,
 )
-from vector2.data.db import Db, open_db
-from vector2.data.page import pages_of
-from vector2.data.repo import is_repo
-from vector2.jobs.api import BoundJob, Job, jobs_of
-from vector2.mail.settings import MailSettings
-from vector2.mail.settings import check as check_mail
-from vector2.storage import Storage, StorageSettings, open_storage
+from vector2.core.parts import is_class, loaded
+lazy from vector2.data.db import Db, open_db
+lazy from vector2.data.page import pages_of
+lazy from vector2.data.repo import is_repo
+lazy from vector2.events.bus import EventBus, RelaySettings
+lazy from vector2.jobs.api import BoundJob, Job, jobs_of
+lazy from vector2.mail.settings import MailSettings
+lazy from vector2.mail.settings import check as check_mail
+lazy from vector2.storage import Storage, StorageSettings, open_storage
 lazy from vector2.data.cache import QueryCache
 
 # The mailer loads only when something asks for it (PEP 810): it needs the email package.
@@ -136,7 +138,7 @@ class Graph:
         # The database that keeps the answers of idempotent commands.
         self.keys_db: Node | None = None
         for cls, node in self.units.items():
-            for name, _ in pages_of(cls):
+            for name, _ in pages_of(cls) if loaded("data.select") else ():
                 self.pages_db = self.find(Db, f"{node.name}.{name}", "app")
             for name, member in vars(cls).items():
                 mark = getattr(member, OPERATION_MARK, None)
@@ -145,13 +147,13 @@ class Graph:
         self.jobs_db: Node | None = None
         self.jobs: dict[str, BoundJob] = {}
         self.job_offset = 0.0
-        from vector2.events.bus import EventBus, RelaySettings
-
-        relay_settings = RelaySettings() if relay is None else self._config.read("relay", RelaySettings)
-        self.events = EventBus.build(units, relay, settings=self._config.events, relay_settings=relay_settings)
+        self.events: EventBus | None = None
+        if relay is not None or loaded("events.api"):
+            relay_settings = RelaySettings() if relay is None else self._config.read("relay", RelaySettings)
+            self.events = EventBus.build(units, relay, settings=self._config.events, relay_settings=relay_settings)
         declarations = []
         for cls, node in self.units.items():
-            for name, method, mark in jobs_of(cls):
+            for name, method, mark in jobs_of(cls) if loaded("jobs.api") else ():
                 place = f"{node.name}.{name}"
                 self.jobs_db = self.find(Db, place, "app")
                 declarations.append((node, name, place, method, mark))
@@ -234,7 +236,7 @@ class Graph:
         need = f"{place} needs {_named(wanted, label)}"
         if wanted is Caller:
             found = [CALLER]
-        elif is_repo(wanted):
+        elif loaded("data.repo") and is_repo(wanted):
             # Exact match only: a custom repo must not stand in for Repo[Model].
             found = [node for node in self._nodes if node.provides is wanted] or [self._repo(wanted, need)]
         else:
@@ -242,19 +244,19 @@ class Graph:
         if label is None and not found and (section := section_of(wanted)):
             found = [Node(wanted.__name__, "settings", wanted, "app", self._read(section, wanted, need))]
             self._add(found[0])
-        if label is None and not found and wanted is Db:
+        if label is None and not found and is_class(wanted, "vector2.data.db", "Db"):
             found = [self._database(need)]
             self._add(found[0])
-        if label is None and not found and wanted is Storage:
+        if label is None and not found and is_class(wanted, "vector2.storage.api", "Storage"):
             found = [self._storage(need)]
             self._add(found[0])
-        if label is None and not found and _is_class(wanted, "vector2.ai.connect", "Connections"):
+        if label is None and not found and is_class(wanted, "vector2.ai.connect", "Connections"):
             found = [self._connections(need)]
             self._add(found[0])
-        if label is None and not found and _is_class(wanted, "vector2.mail.send", "Mailer") and wanted is Mailer:
+        if label is None and not found and is_class(wanted, "vector2.mail.send", "Mailer") and wanted is Mailer:
             found = [self._mailer(need)]
             self._add(found[0])
-        if label is None and not found and any(_is_class(wanted, module, name) for module, name in _AI_CLASSES):
+        if label is None and not found and any(is_class(wanted, module, name) for module, name in _AI_CLASSES):
             found = [self._ai_part(wanted, need)]
             self._add(found[0])
         if not found:
@@ -543,7 +545,7 @@ class Graph:
             node.needs["db"] = db
             return node
         gateway = self.find(AI, need, "app")
-        make = ai_settings.rag if _is_class(wanted, "vector2.rag", "Rag") else ai_settings.memory
+        make = ai_settings.rag if is_class(wanted, "vector2.rag", "Rag") else ai_settings.memory
         node = Node(wanted.__name__, "function", wanted, "app", lambda db, ai: make(found, db, ai))
         node.needs.update(db=db, ai=gateway)
         return node
@@ -592,7 +594,7 @@ class Graph:
                             self._fill(user)
                 if self.cached_methods:
                     database = next(((node, value) for node, value in self.values.items()
-                                     if isinstance(value, Db)), None)
+                                     if loaded("data.db") and isinstance(value, Db)), None)
                     self.cache = QueryCache(self._config.database) if database is None else self._bind_cache(database[1])
                     stack.push_async_callback(self._close_cache, database)
                     for name, mark in self.cached_methods.items():
@@ -608,7 +610,7 @@ class Graph:
 
     def _db_query_cache(self) -> QueryCache | None:
         return next((db._cache for db in self.values.values()
-                     if isinstance(db, Db) and db._cache is not None), None)
+                     if loaded("data.db") and isinstance(db, Db) and db._cache is not None), None)
 
     def _bind_cache(self, db: Db) -> QueryCache:
         if db._cache is None:
@@ -910,12 +912,6 @@ def _has_default(cls: type, name: str) -> bool:
     if (entry := getattr(cls, "__dataclass_fields__", {}).get(name)) is not None:
         return entry.default is not MISSING or entry.default_factory is not MISSING
     return not isinstance(getattr(cls, name, MISSING), types.MemberDescriptorType | type(MISSING))
-
-
-def _is_class(wanted: object, module: str, name: str) -> bool:
-    """Whether `wanted` can be that class. It reads names only, so a lazy
-    import of the class stays unloaded for an app that does not use it."""
-    return getattr(wanted, "__module__", None) == module and getattr(wanted, "__qualname__", None) == name
 
 
 def _is_a(provided: type, wanted: type, need: str) -> bool:

@@ -21,9 +21,9 @@ from typing import Any
 from vector2.core.errors import StartupError
 from vector2.core.plan import Operation
 from vector2.core.reply import Reply, Request
-from vector2.events.mail import InboundMail
+lazy from vector2.events.mail import InboundMail
 lazy from vector2.mail.inbound import receive  # the email package loads only with inbound mail
-from vector2.mail.settings import MailSettings
+lazy from vector2.mail.settings import MailSettings
 from vector2.web import metrics
 from vector2.web.settings import MetricsSettings, WebSettings
 
