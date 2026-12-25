@@ -363,7 +363,8 @@ class AccessNote(Model, table="access_notes", tenant=True):
     tenant_id: str
 
 
-async def test_migrations_know_the_tables(tmp_path):
+async def test_migrations_know_the_tables(tmp_path, monkeypatch):
     from vector2.data.migrate.catalog import discover
 
+    monkeypatch.undo()  # conftest hides them from the other tests
     assert {AccessChange, AccessRole, AccessGrant, AccessMember, AccessEntry} <= set(discover(tmp_path))

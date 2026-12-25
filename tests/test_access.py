@@ -19,6 +19,7 @@ from vector2 import (
     Caller,
     Can,
     Cors,
+    Count,
     Db,
     Inject,
     Model,
@@ -50,6 +51,7 @@ class BillCan(Can):
     REFUND = "bills:refund"
     MINE = "bills:mine"
     BROKEN = "bills:broken"
+    QUIET = "bills:quiet"
 
 
 class Viewer(Role):
@@ -61,7 +63,7 @@ class Staff(Viewer):
 
 
 class Boss(Staff):
-    can = BillCan.REFUND, BillCan.BROKEN
+    can = BillCan.REFUND, BillCan.BROKEN, BillCan.QUIET
 
 
 class Bill(Model, table="access_bills", tenant=True):
@@ -75,6 +77,13 @@ class Line(Model, table="access_lines", tenant=True):
     id: int = key()
     tenant_id: str
     bill_id: Annotated[int, Ref(Bill)]
+
+
+@dataclass
+class BillView:
+    id: int
+    owner: str
+    lines: Annotated[int, Count(Line.bill_id)]
 
 
 @dataclass
@@ -92,6 +101,7 @@ class RefundRule:
     limit: Limit
 
     async def allow(self, user: Caller, bill: Bill, body: Refund) -> bool:
+        await asyncio.sleep(0.02)  # time for another refund to come in between
         return body.amount <= min(bill.total, self.limit.most)
 
 
@@ -109,9 +119,15 @@ class Broken:
         raise RuntimeError("a mistake in the rule")
 
 
+@rule(BillCan.QUIET)
+class Quiet:
+    def allow(self, user: Caller) -> bool:
+        """Somebody forgot the return."""
+
+
 @provider
 def access() -> Access:
-    return Access(roles=[Viewer, Staff, Boss], rules=[RefundRule, OwnBills, Broken])
+    return Access(roles=[Viewer, Staff, Boss], rules=[RefundRule, OwnBills, Broken, Quiet])
 
 
 @dataclass
@@ -142,6 +158,10 @@ class Bills:
 
     @query(allow=BillCan.BROKEN)
     async def broken(self) -> int:
+        return 1
+
+    @query(allow=BillCan.QUIET)
+    async def quiet(self) -> int:
         return 1
 
     @query(public=True)
@@ -188,6 +208,8 @@ class Mine:
                 await db.set_many(Bill, Bill.total, {id: 1})
             case "lines":
                 await db.counts_of(Line.bill_id, id, Line.id > 0)
+            case "view":
+                await db.load(BillView, id)
             case "sql":
                 await db.sql(t"SELECT id FROM access_bills WHERE id = {id}", OnlyId)
         return "done"
@@ -232,7 +254,7 @@ async def test_a_role_has_everything_of_its_bases(database):
         names = {token: (await shop.call("Bills.me", token=token)).json for token in ("viewer", "staff", "boss", "plain")}
         assert names["viewer"] == ["bills:mine", "bills:read", "viewer"]
         assert names["staff"] == ["bills:mine", "bills:read", "bills:write", "staff"]
-        assert names["boss"] == ["bills:broken", "bills:mine", "bills:read", "bills:refund", "bills:write", "boss"]
+        assert names["boss"] == ["bills:broken", "bills:mine", "bills:quiet", "bills:read", "bills:refund", "bills:write", "boss"]
         assert names["plain"] == ["bills:read"]
 
 
@@ -259,6 +281,7 @@ async def test_a_rule_that_fails_says_no(database):
         reply = await shop.call("Bills.broken", token="boss")
         assert reply.status == 403
         assert b"mistake" not in reply.body
+        assert (await shop.call("Bills.quiet", token="boss")).status == 403
 
 
 async def test_only_filters_every_read_and_write(database):
@@ -280,10 +303,10 @@ async def test_only_filters_every_read_and_write(database):
         async def touch(what, id, token="viewer"):
             return (await shop.call("Mine.touch", {"what": what, "id": id}, token=token)).status
 
-        for what in ("get", "lock", "update", "change", "set", "lines", "delete"):
+        for what in ("get", "lock", "update", "change", "set", "lines", "view", "delete"):
             assert await touch(what, other) == 404, what
         assert sorted(await get("all", "boss")) == [own, other]
-        for what in ("get", "lock", "update", "change", "set", "lines", "delete"):
+        for what in ("get", "lock", "update", "change", "set", "lines", "view", "delete"):
             assert await touch(what, own) == 200, what
         assert await get("all", "boss") == [other]
         assert await touch("sql", other) == 500  # refused: SQL by hand cannot be filtered
@@ -386,7 +409,7 @@ def test_a_rule_that_is_not_listed_stops_the_app():
 
 
 def test_a_rule_that_cannot_be_asked_stops_the_app():
-    everything = Access(roles=[Boss], rules=[RefundRule, OwnBills, Broken])
+    everything = Access(roles=[Boss], rules=[RefundRule, OwnBills, Broken, Quiet])
     refused(one(command(path="/", allow=BillCan.REFUND)), access=everything, text="loads none")
 
     @unit
@@ -418,7 +441,7 @@ def test_a_rule_that_cannot_be_asked_stops_the_app():
 
 
 def test_plain_text_permissions_get_the_rules_too():
-    everything = Access(roles=[Boss], rules=[RefundRule, OwnBills, Broken])
+    everything = Access(roles=[Boss], rules=[RefundRule, OwnBills, Broken, Quiet])
     refused(one(command(path="/", allow="bills:refund")), access=everything, text="RefundRule decides with a Bill")
     refused(one(query(path="/", allow="boss")), access=everything, text="names the role boss")
 
@@ -469,7 +492,7 @@ async def test_cors_and_rate_come_from_access():
         def live(self) -> int:
             return 1
 
-    all_ = Access(roles=[Viewer, Boss], rules=[RefundRule, OwnBills, Broken], rate=Rate(2, per="hour"),
+    all_ = Access(roles=[Viewer, Boss], rules=[RefundRule, OwnBills, Broken, Quiet], rate=Rate(2, per="hour"),
                   cors=Cors("https://shop.example.com"))
     async with TestApp(App(Small, tokens=TOKENS, config={}, provide=[all_])) as test:
         auth = ("authorization", "Bearer viewer")
