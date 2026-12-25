@@ -33,12 +33,12 @@ from vector2.core.errors import (
     VectorError,
 )
 from vector2.data import tenant
-from vector2.data.db import UNLIMITED, Db
+from vector2.data.db import UNLIMITED, Db, counted, counts_apart
 from vector2.data.model import ColumnMeta, Meta, Model, meta_of
 from vector2.data.port import codec, rules
 from vector2.data.port.known import every_model as _every_model
 from vector2.data.query_observer import active, observe_mongo
-from vector2.data.select import Both, Compare, Condition, In, Like, Not, Select
+from vector2.data.select import Both, Column, Compare, Condition, In, Like, Not, Select
 from vector2.data.soft import hides_deleted
 from vector2.data.tx import ISOLATIONS
 from vector2.data.view import View
@@ -515,6 +515,16 @@ class MongoPort(Db):
         return await self._collection(meta).count_documents(
             query, session=self._session()
         )
+
+    async def counts(self, select: Select[Any] | type[Model], *conditions: Condition | bool) -> list[int]:
+        select, parts = counted(self._select(select), conditions)
+        return [await self.count(select), *[await self.count(select.where(part)) for part in parts]]
+
+    async def counts_of(self, ref: Column, key: object, *conditions: Condition | bool) -> list[int]:
+        return await counts_apart(self, ref, key, conditions)
+
+    async def _add_rows(self, rows: list[Any]) -> list[Any]:
+        return [await self.add(row) for row in rows]
 
     # Writing
 

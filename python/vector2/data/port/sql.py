@@ -31,11 +31,13 @@ from vector2.core.errors import (
     VectorError,
 )
 from vector2.data import tenant
-from vector2.data.db import NO_CLASS, TENANT_HINT, UNLIMITED, Db, _raw_update_hint, in_lock_order, set_many_checks
+from vector2.data.db import (
+    NO_CLASS, TENANT_HINT, UNLIMITED, Db, _raw_update_hint, counted, counts_apart, in_lock_order, set_many_checks,
+)
 from vector2.data.model import Meta, Model, meta_of, quoted
 from vector2.data.port import codec, ddl, features, guard, query
 from vector2.data.query_observer import observe
-from vector2.data.select import Change, Column, Select, is_tenant
+from vector2.data.select import Change, Column, Condition, Select, is_tenant
 from vector2.data.soft import hides_deleted
 from vector2.data.tx import ISOLATIONS, Isolation
 from vector2.data.view import View
@@ -295,7 +297,7 @@ class SqlPort(Db):
         return self._model(meta, rows[0]) if rows else None
 
     def _select_sql(self, select: Select[Any], scope: str | None, params: Params, *, count: bool = False,
-                    most: int | None = None) -> str:
+                    parts: tuple[Condition, ...] = (), most: int | None = None) -> str:
         meta = meta_of(select.model)
         clauses = [query.render(c, params, self._dialect.style, self._dialect.not_equal) for c in select.conditions]
         if scope is not None:
@@ -304,7 +306,12 @@ class SqlPort(Db):
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
         table = quoted(meta.table)
         if count:
-            return f'SELECT count(*) AS "count" FROM {table}{where}'
+            # MySQL has no FILTER. A CASE without ELSE is NULL, which count() leaves out.
+            counts = [
+                f'count(CASE WHEN {query.render(part, params, self._dialect.style, self._dialect.not_equal)} THEN 1 END) AS "n{i}"'
+                for i, part in enumerate(parts, 1)
+            ]
+            return f'SELECT {", ".join(['count(*) AS "count"', *counts])} FROM {table}{where}'
         order = ", ".join(
             f"{self._sort_column(meta, sort.column.name)}{' DESC' if sort.down else ''}"
             for sort in select.all_sorts()
@@ -348,6 +355,20 @@ class SqlPort(Db):
         sql = self._select_sql(select, tenant.scope(meta), params, count=True)
         rows, _, _ = await self._statement(sql, params.values)
         return rows[0]["count"]
+
+    async def counts(self, select: Select[Any] | type[Model], *conditions: Condition | bool) -> list[int]:
+        select, parts = counted(_select(select), conditions)
+        meta = meta_of(select.model)
+        params = Params()
+        sql = self._select_sql(select, tenant.scope(meta), params, count=True, parts=parts)
+        rows, _, _ = await self._statement(sql, params.values)
+        return list(rows[0].values())
+
+    async def counts_of(self, ref: Column, key: object, *conditions: Condition | bool) -> list[int]:
+        return await counts_apart(self, ref, key, conditions)
+
+    async def _add_rows(self, rows: list[Any]) -> list[Any]:
+        return [await self.add(row) for row in rows]
 
     # Writing
 

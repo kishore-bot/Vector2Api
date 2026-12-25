@@ -114,7 +114,7 @@ class View:
         found = hints(cls, here)
         self.shape = shape_of(cls, here)
         relations = {field.name: _relation(found[field.name], f"{here}.{field.name}") for field in self.shape.fields}
-        roots = {name: _root(relation.ref, f"{here}.{name}") for name, relation in relations.items() if relation}
+        roots = {name: root_of(relation.ref, f"{here}.{name}") for name, relation in relations.items() if relation}
         if not roots:
             raise StartupError(f"{here} has no Children, Through or Count, so there is nothing to load with the row")
         self.root: Meta = next(iter(roots.values()))
@@ -293,7 +293,7 @@ def _relation(hint: Any, here: str) -> _Relation | None:
     return found[0] if found else None
 
 
-def _root(ref: object, here: str) -> Meta:
+def root_of(ref: object, here: str) -> Meta:
     """The model that a reference points at."""
     if not isinstance(ref, Column):
         raise StartupError(f"{here}: name the field that points at the row, such as Item.task_id, not {ref!r}")
@@ -327,7 +327,7 @@ def _part(root: Meta, field: FieldShape, relation: _Relation | None, here: str) 
         raise StartupError(f"{here}: a list has less than {MAX_ROWS} rows. Lower its MaxLen")
     rows = link
     if isinstance(relation, Through):
-        rows = _root(relation.to, here)
+        rows = root_of(relation.to, here)
         if relation.to.model is not relation.ref.model:
             raise StartupError(f"{here}: {relation.ref!r} and {relation.to!r} must be fields of one link model")
         if relation.to.name == relation.ref.name:

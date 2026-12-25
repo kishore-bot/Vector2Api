@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import io
 import os
 import socket
 import ssl
@@ -138,6 +139,29 @@ async def test_an_http2_peer_that_grants_no_window_is_cut_off(tls):
             peer.close()
         assert await curl(tls, server.port, "/health", "--http2") == (200, "2", b"true")
 
+
+
+@linux
+async def test_an_http2_client_that_starts_with_100_requests_keeps_its_connection(tls):
+    """A client may send that many before it knows how many are allowed. The rest is refused one by one."""
+    app = App(Operations, config={"server": {"http_tcp": True}})
+    async with app.serve(**tls.files) as server:
+        peer = await asyncio.to_thread(RawH2, server.port, 65535)
+        try:
+            whole, peer.sock = peer.sock, io.BytesIO()
+            peer.sock.sendall = peer.sock.write
+            for stream in range(1, 200, 2):
+                peer.get(stream, b"/health")
+            requests, peer.sock = peer.sock.getvalue(), whole
+            peer.sock.sendall(requests)
+            assert not await asyncio.to_thread(peer.serve, 1), "the server closed the connection"
+            served = server.stats().served
+            assert served >= 32
+            await asyncio.to_thread(peer.get, 201, b"/health")
+            assert not await asyncio.to_thread(peer.serve, 0.5)
+            assert server.stats().served == served + 1
+        finally:
+            peer.close()
 
 
 @linux

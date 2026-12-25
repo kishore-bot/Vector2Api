@@ -303,26 +303,7 @@ impl Database {
         limit: f64,
         future: Py<PyAny>,
     ) -> PyResult<u64> {
-        let isolation = match isolation {
-            "read committed" => Isolation::ReadCommitted,
-            "repeatable read" => Isolation::RepeatableRead,
-            "serializable" => Isolation::Serializable,
-            other => {
-                return Err(PyValueError::new_err(format!(
-                    "no isolation level {other:?}"
-                )));
-            }
-        };
-        if !(limit.is_finite() && limit > 0.0) {
-            return Err(PyValueError::new_err(
-                "the limit of a transaction must be above 0",
-            ));
-        }
-        let how = Begin {
-            isolation,
-            read_only,
-            limit: Duration::from_secs_f64(limit),
-        };
+        let how = begin_of(isolation, read_only, limit)?;
         let (pool, open) = (self.pool.clone(), self.transactions.clone());
         self.start(future, None, move |id| async move {
             let mut lease = pool.lease().await?;
@@ -330,6 +311,59 @@ impl Database {
             lock(&open).insert(id, Arc::new(tokio::sync::Mutex::new(lease)));
             Ok(Rows::empty())
         })
+    }
+
+    /// `begin` together with the first statement, a SELECT that the engine
+    /// wrote, in one round trip. Gives the number of the transaction and the
+    /// ticket of the statement. Both futures get their answer at the same time.
+    #[allow(clippy::too_many_arguments)] // follows the Python database interface
+    fn begin_and_read(
+        &self,
+        isolation: &str,
+        read_only: bool,
+        limit: f64,
+        begun: Py<PyAny>,
+        sql: String,
+        values: Vec<Bound<'_, PyAny>>,
+        future: Py<PyAny>,
+        reader: Option<Py<Reader>>,
+    ) -> PyResult<(u64, u64)> {
+        let how = begin_of(isolation, read_only, limit)?;
+        let params = values.iter().map(param).collect::<PyResult<Vec<_>>>()?;
+        if lock(&self.thread).is_none() {
+            return Err(PyRuntimeError::new_err("the database is closed"));
+        }
+        let tx = self.next_id.fetch_add(2, Ordering::Relaxed);
+        let statement = tx + 1;
+        let (pool, open) = (self.pool.clone(), self.transactions.clone());
+        let done = self.done.clone();
+        let task = self.runtime.spawn(async move {
+            let (started, answer) = match pool.lease().await {
+                Err(error) => (Err(error.clone()), Err(error)),
+                Ok(mut lease) => {
+                    let (started, answer) = lease.begin_and_read(how, &sql, &params).await;
+                    if started.is_ok() {
+                        lock(&open).insert(tx, Arc::new(tokio::sync::Mutex::new(lease)));
+                    }
+                    (started, answer)
+                }
+            };
+            done.push(tx, started.map(|()| Rows::empty()));
+            done.push(statement, answer);
+        });
+        let mut waiting = lock(&self.waiting);
+        for (id, future, reader) in [(tx, begun, None), (statement, future, reader)] {
+            let task = task.abort_handle();
+            waiting.insert(
+                id,
+                Call {
+                    future,
+                    reader,
+                    task,
+                },
+            );
+        }
+        Ok((tx, statement))
     }
 
     /// Commits or rolls back, and gives the connection back. After this every
@@ -504,6 +538,29 @@ impl Database {
         }
         Ok(list)
     }
+}
+
+fn begin_of(isolation: &str, read_only: bool, limit: f64) -> PyResult<Begin> {
+    let isolation = match isolation {
+        "read committed" => Isolation::ReadCommitted,
+        "repeatable read" => Isolation::RepeatableRead,
+        "serializable" => Isolation::Serializable,
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "no isolation level {other:?}"
+            )));
+        }
+    };
+    if !(limit.is_finite() && limit > 0.0) {
+        return Err(PyValueError::new_err(
+            "the limit of a transaction must be above 0",
+        ));
+    }
+    Ok(Begin {
+        isolation,
+        read_only,
+        limit: Duration::from_secs_f64(limit),
+    })
 }
 
 /// The database thread. Nothing here runs at the same time as anything else.
