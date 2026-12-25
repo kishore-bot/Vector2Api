@@ -179,8 +179,12 @@ class Items:
     items: Repo[CsvItem]
 
     @query(path="/export", allow="items:read")
-    def export(self) -> Reply:
+    async def export(self) -> Reply:
         return csv_reply(self.items.find(), ItemRow, name="items.csv")
+
+    @query(path="/plain", allow="items:read")
+    def plain(self) -> Reply:
+        return csv_reply(self.items.find(), ItemRow)
 
     @raw("POST", "/import", allow="items:write")
     async def upload(self, request: Request) -> Reply:
@@ -223,3 +227,5 @@ async def test_import_and_export_in_the_callers_tenant(target, monkeypatch):
         assert await export("ann") == [["name", "quantity"], *wanted]
         assert await export("bob") == [["name", "quantity"], ["'=theirs", "1"]]
         assert (await client.request("GET", "/items/export")).status == 401
+        plain = await client.request("GET", "/items/plain", headers=[("authorization", "Bearer ann")])
+        assert plain.status == 500  # a plain def has no caller for the later reads

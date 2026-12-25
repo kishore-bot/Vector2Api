@@ -28,7 +28,7 @@ def test_every_extra_add_on_matches_pyproject():
 
 
 def test_core_add_ons_need_no_extra():
-    for name in ("storage", "mail", "files", "mqtt", "geo", "otel"):
+    for name in ("storage", "mail", "files", "mqtt", "geo", "otel", "csv", "webhooks", "userdata", "notify"):
         assert ADDONS[name].built, name
         assert ADDONS[name].extra == "", name
 

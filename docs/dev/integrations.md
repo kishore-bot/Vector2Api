@@ -30,7 +30,7 @@ class Orders:
     orders: Repo[Order]
 
     @query(path="/export", allow="orders:read")
-    def export(self) -> Reply:
+    async def export(self) -> Reply:
         return csv_reply(self.orders.find(), OrderLine, name="orders.csv")
 
     @raw("POST", "/import", allow="orders:write")
@@ -46,6 +46,7 @@ Export:
 
 - The source is a query of a repository (no `order`, no `limit`: it is read by key, 1,000 rows at a time) or an
   iterator of rows. Memory stays flat.
+- The method is an `async def`, because the rows are read later in the tenant of its caller.
 - The columns are the fields of the row class. Each row needs them as attributes.
 - A text that starts with `=`, `+`, `-`, `@`, tab or a line break gets a `'` in front, so that a spreadsheet does
   not run it as a formula. Numbers and dates stay as they are.

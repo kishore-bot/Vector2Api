@@ -29,7 +29,7 @@ def csv_reply(source: Query | Iterable[Any] | AsyncIterable[Any], row: type, *, 
     """A download of `source` with the fields of `row` as columns:
 
         @query(allow="orders:read")
-        def export(self) -> Reply:
+        async def export(self) -> Reply:
             return csv_reply(self.orders.find(), OrderLine, name="orders.csv")
 
     `source` is a query of a repository, without `order` or `limit` (it is read
@@ -40,6 +40,9 @@ def csv_reply(source: Query | Iterable[Any] | AsyncIterable[Any], row: type, *, 
     names = [field.name for field in columns_of(row)]
     if isinstance(source, Query) and (source._select.sorts or source._select.most is not None):
         raise Invalid("an export reads by key, so its query has no order and no limit")
+    if isinstance(source, Query) and batch.request() is None:
+        # The rows are read after the method returned, in the tenant of its caller.
+        raise TypeError("csv_reply of a query belongs in a route that is an async def")
     headers = (("content-type", "text/csv; charset=utf-8"),
                ("content-disposition", f'attachment; filename="{name}"'),
                ("x-content-type-options", "nosniff"), ("cache-control", "no-store"))
