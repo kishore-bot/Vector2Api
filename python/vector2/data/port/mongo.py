@@ -33,7 +33,8 @@ from vector2.core.errors import (
     VectorError,
 )
 from vector2.data import tenant
-from vector2.data.db import UNLIMITED, Db, counted, counts_apart
+from vector2.data.database.checks import UNLIMITED, counted, counts_apart
+from vector2.data.db import Db
 lazy from vector2.data.group import Grouping, order_of
 from vector2.data.model import ColumnMeta, Meta, Model, meta_of
 from vector2.data.port import codec, rules

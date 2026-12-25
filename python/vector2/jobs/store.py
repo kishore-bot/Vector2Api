@@ -11,7 +11,8 @@ from uuid import uuid4
 
 from vector2.core.errors import Invalid, StartupError
 from vector2.core.unit import Caller
-from vector2.data.db import Db, _need_transaction
+from vector2.data.database.conditions import _need_transaction
+from vector2.data.db import Db
 from vector2.data.migrate.catalog import JOB_PAYLOADS, JOBS, KEYS, SCHEDULES
 
 _JOBS = f"public.{JOBS}"

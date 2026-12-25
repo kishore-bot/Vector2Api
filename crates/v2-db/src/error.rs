@@ -82,7 +82,7 @@ impl From<tokio_postgres::Error> for Error {
     }
 }
 
-/// Python's text for 55P03 (`lock_not_available`), from `_failure` in `vector2/data/db.py`.
+/// Python's text for 55P03 (`lock_not_available`), from `_failure` in `vector2/data/database/errors.py`.
 pub const LOCKED: &str = "another request holds a lock on this data, try again";
 /// Python's text for a deadlock or a serialization failure that stays after the retries.
 pub const CONTENDED: &str = "another request changed the same data at the same time, try again";
@@ -132,7 +132,7 @@ pub fn answer(error: &Error) -> Response {
 }
 
 /// What a broken rule of one table means for the client, as `_explained`
-/// in `vector2/data/db.py` says it. Python writes the list once, at startup.
+/// in `vector2/data/database/errors.py` says it. Python writes the list once, at startup.
 #[derive(Debug, Clone, Default)]
 pub struct Explain {
     rules: Vec<Rule>,
