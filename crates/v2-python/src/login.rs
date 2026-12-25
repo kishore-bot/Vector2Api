@@ -169,10 +169,13 @@ impl ApiKeys {
         let mut keys = HashMap::with_capacity(rows.len());
         for (hex, tenant, user, claimed, cap, expires) in rows {
             let mut key = [0; 32];
-            let pairs = hex.as_bytes().chunks_exact(2);
+            let pairs = hex.as_bytes().as_chunks::<2>().0;
             let good = hex.len() == 64
                 && claimed.len() <= MAX_PERMISSIONS
-                && claimed.iter().chain(&cap).all(|name| valid_permission(name))
+                && claimed
+                    .iter()
+                    .chain(&cap)
+                    .all(|name| valid_permission(name))
                 && key.iter_mut().zip(pairs).all(|(byte, pair)| {
                     std::str::from_utf8(pair)
                         .ok()
@@ -200,7 +203,11 @@ impl ApiKeys {
     /// The keys did not change: they count for another `fresh` seconds.
     fn keep(&self, fresh: f64) -> PyResult<()> {
         let until = deadline(fresh)?;
-        self.0.0.write().unwrap_or_else(PoisonError::into_inner).until = until;
+        self.0
+            .0
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .until = until;
         Ok(())
     }
 }

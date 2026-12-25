@@ -12,8 +12,6 @@ use http::header::{ACCEPT, ALLOW, AUTHORIZATION, CONTENT_TYPE};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 
 use crate::Value;
-use http::header::AUTHORIZATION;
-
 use crate::access::{Access, AccessTable};
 use crate::auth::{
     Authenticator, Caller, CookieLogin, Identity, IdentityAuthenticator, bearer_token,
@@ -729,13 +727,17 @@ impl App {
                                     .capped(cap),
                             ),
                         };
-                        if route.permission.as_deref().is_some_and(|name| match &access {
-                            Some(access) => !access.permits(name),
-                            None => !identity
-                                .permissions
-                                .iter()
-                                .any(|permission| permission == name),
-                        }) {
+                        if route
+                            .permission
+                            .as_deref()
+                            .is_some_and(|name| match &access {
+                                Some(access) => !access.permits(name),
+                                None => !identity
+                                    .permissions
+                                    .iter()
+                                    .any(|permission| permission == name),
+                            })
+                        {
                             return Err(Error::Forbidden.into());
                         }
                         (None, Some(identity), access)

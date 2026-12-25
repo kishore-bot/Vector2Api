@@ -179,9 +179,7 @@ mod tests {
             origins: vec!["https://a.example".into()],
         };
         let ask = |method, pairs: &[(&'static str, &'static str)]| {
-            login
-                .token(&method, &headers(pairs))
-                .map(<[u8]>::to_vec)
+            login.token(&method, &headers(pairs)).map(<[u8]>::to_vec)
         };
         let cookie = ("cookie", "x=1; __Host-access=abc");
         let good = ("origin", "https://a.example");
