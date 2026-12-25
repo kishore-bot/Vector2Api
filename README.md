@@ -13,12 +13,12 @@
 ![Python](https://img.shields.io/badge/python-3.15-3776AB?logo=python&logoColor=white)
 ![Rust](https://img.shields.io/badge/rust-2024%20edition-DEA584?logo=rust&logoColor=black)
 ![HTTP/3](https://img.shields.io/badge/HTTP%2F3-QUIC-8A2BE2)
-![Status](https://img.shields.io/badge/status-alpha-orange)
+![Status](https://img.shields.io/badge/status-stable-brightgreen)
 
 **Write Python. Rust serves it.** Vector2API is a Python backend framework with an HTTP/3 engine written in Rust (PyO3 and maturin). You write typed units. The engine does the network, routing, validation, JSON and database work.
 
-> [!WARNING]
-> **Alpha.** Install it with `pip install vector2api` (Python 3.15), or build from this repository. Run on Linux. On Windows most daily commands work; see [Windows](#-windows-unsigned-build).
+> [!NOTE]
+> **Stable since 1.0.0**: [what stays the same in 1.x](docs/dev/stability.md). Install it with `pip install vector2api` (Python 3.15), or build from this repository. Run on Linux. On Windows most daily commands work; see [Windows](#-windows-unsigned-build).
 
 ## ✨ Why Vector2API
 
@@ -28,8 +28,8 @@
 | 🚀 **HTTP/3 first** | QUIC transport, parsing, routing and validation run in the Rust engine. Python runs only your unit code. |
 | 🗄️ **Data built in** | `Model`, `Db`, `Repo`, PostgreSQL, SQLite, MySQL, MongoDB, audit log, soft delete |
 | 🔐 **Permissions by default** | Every route states its `allow=` permission. Tenants are scoped. [Roles and rules](docs/dev/access.md) are classes, and admins can add roles while the app runs |
-| 🔑 **Login included** | Sign-up, sessions, cookies, API keys, two-step login and passkeys: [Login](docs/dev/login.md) (0.4.0) |
-| 🔁 **Files and other services** | CSV, signed webhooks of Stripe and GitHub, export and erase of a person, SMS and push: [Integrations](docs/dev/integrations.md) (0.4.0) |
+| 🔑 **Login included** | Sign-up, sessions, cookies, API keys, two-step login and passkeys: [Login](docs/dev/login.md) |
+| 🔁 **Files and other services** | CSV, signed webhooks of Stripe and GitHub, export and erase of a person, SMS and push: [Integrations](docs/dev/integrations.md) |
 | ⏱️ **Background work** | Durable jobs, cron schedules, sagas with undo, signed webhooks |
 | 📦 **Storage** | Local disk, S3, GCS and Azure behind one `Storage` API |
 | 🤖 **AI-ready** | MCP server, Guard for agents, reviewed change proposals, evals, sandbox |
@@ -67,7 +67,7 @@ sequenceDiagram
 
 ## 🚀 Quick start
 
-New here? Follow the [60-second getting-started guide](docs/dev/getting-started.md), then the [tutorial](docs/dev/tutorial.md): a small app with login and roles. What is new and how to upgrade: [version 0.4.0](docs/dev/upgrade-to-0-4.md). Coming from FastAPI, use the [migration guide](docs/dev/from-fastapi.md). The [shop example](examples/shop/README.md) uses the same typed `Model` for persisted rows and API responses.
+New here? Follow the [60-second getting-started guide](docs/dev/getting-started.md), then the [tutorial](docs/dev/tutorial.md): a small app with login and roles. Coming from an older version: [upgrade to 1.0](docs/dev/upgrade-to-1-0.md). Coming from FastAPI, use the [migration guide](docs/dev/from-fastapi.md). The [shop example](examples/shop/README.md) uses the same typed `Model` for persisted rows and API responses.
 
 To build from this repository instead, on Linux or WSL:
 

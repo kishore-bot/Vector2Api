@@ -4,7 +4,7 @@
 
 **Write Python. Rust serves it.** A Python backend framework with an HTTP/3 engine in Rust.
 
-> **Alpha.** Needs Python 3.15. Run it on Linux; on Windows use WSL.
+> Needs Python 3.15. Run it on Linux; on Windows use WSL.
 
 ```sh
 pip install vector2api

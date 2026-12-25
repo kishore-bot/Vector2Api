@@ -82,7 +82,7 @@ Parameters that are not a dataclass come from the path and query string. One dat
 
 Check the names with `vector explain app.py` before you rely on them.
 
-### Roles, rules and login (0.4.0)
+### Roles, rules and login
 
 ```python
 class OrderCan(Can):
@@ -121,7 +121,7 @@ app = App(Orders, SignIn, provide=[access, login])
 - `order: Order` with `{id}` in the path loads the row, in the caller's tenant. Do not load it by hand.
 - Do not write your own password, token or role code. A complete app: [tutorial](../dev/tutorial.md).
 
-### Data helpers (0.4.0)
+### Data helpers
 
 ```python
 rows = await db.group(ByState, Select(Order))                        # a dataclass with CountRows(), Sum(...), Avg(...)
@@ -344,4 +344,4 @@ Tools Guard knows: `find_code`, `who_uses`, `decisions`, `check_code`, `project_
 - Do not expose every operation to MCP. Use `--expose` for the ones you need.
 - Do not apply proposals or run `vector db apply --approve` on your own. The operator does.
 - Do not describe a feature as built unless the code has it. Mark anything else as planned.
-- Install the framework from PyPI (`pip install vector2api`), and pin the version. It is alpha.
+- Install the framework from PyPI (`pip install vector2api`), and pin the version.

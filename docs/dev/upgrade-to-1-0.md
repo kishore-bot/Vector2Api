@@ -4,7 +4,10 @@
 
 ```bash
 pip install --upgrade vector2api
+vector doctor
 ```
+
+`vector2-server` must have the same version: `pip install --upgrade "vector2api[native]"`. The files are also on the [release page](https://github.com/kishore-bot/Vector2Api/releases/tag/v1.0.0).
 
 From 0.3.0, do the steps of [version 0.4.0](upgrade-to-0-4.md#upgrade-from-030) first, then the ones here. You can do both at once and go straight to 1.0.0.
 

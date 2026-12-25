@@ -1,6 +1,6 @@
 # 🤝 Contributing
 
-Thank you for helping. Vector2API is alpha, so small, well-tested changes are the easiest to review.
+Thank you for helping. Small, well-tested changes are the easiest to review. [What stays the same in 1.x](stability.md) says which names must not change.
 
 ## 🗂️ Repository layout
 

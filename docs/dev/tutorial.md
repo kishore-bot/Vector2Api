@@ -1,11 +1,11 @@
 # 🧑‍🏫 Tutorial: a task app with login and roles
 
-You build a small backend for a team. People sign up, write tasks and see only their own. The team lead sees all of them. It uses the login, the roles, the search, the sums and the pages of version 0.4.0, and SQLite, so you need no database server.
+You build a small backend for a team. People sign up, write tasks and see only their own. The team lead sees all of them. It uses the login, the roles, the search, the sums and the pages, and SQLite, so you need no database server.
 
 Every file on this page is run by a test of this repository (`tests/test_tutorial.py`), as it stands here.
 
 > [!NOTE]
-> You need version 0.4.0. It is a pre-release: see [how to install it](upgrade-to-0-4.md#install). Read [Getting started](getting-started.md) first if you are new.
+> You need version 0.4.0 or newer: `pip install --upgrade vector2api`. Read [Getting started](getting-started.md) first if you are new.
 
 ## 1. Make the project
 

@@ -8,7 +8,7 @@
 # 📚 Vector2API developer docs
 
 > [!NOTE]
-> Vector2API is **alpha**. Install it with `pip install vector2api`, or build from this repository (see [Getting started](getting-started.md)).
+> Vector2API is stable since 1.0.0: see [what stays the same](stability.md). Install it with `pip install vector2api`, or build from this repository (see [Getting started](getting-started.md)).
 
 Vector2API is a Python backend framework. You write units (classes) in Python. A Rust engine serves them over HTTP/3, and does the network, routing, validation, JSON and database work.
 
@@ -22,7 +22,8 @@ Read these pages with search on the [documentation website](https://vector2api-d
 | [🧑‍🏫 Tutorial](tutorial.md) | A task app with login, roles, search and totals, step by step |
 | [🧩 All features](features.md) | Every part on one page, with a short sample of each |
 | [🧷 What stays the same](stability.md) | The names, commands and settings that keep working in every 1.x |
-| [⬆️ Version 0.4.0](upgrade-to-0-4.md) | What is new, how to install the pre-release, how to upgrade from 0.3.0 |
+| [⬆️ Upgrade to 1.0](upgrade-to-1-0.md) | What to change in an app of 0.4.0 or 0.3.0 |
+| [Version 0.4.0](upgrade-to-0-4.md) | What came with 0.4.0, and the steps from 0.3.0 |
 | [🛒 Shop example](../../examples/shop/README.md) | One app with tenants, a database, migrations, a contract call and tests |
 | [From FastAPI](from-fastapi.md) | Migrate an order service one route at a time |
 | [🧱 Project shapes](project-shapes.md) | `monolith`, `modular` and `services` layouts |

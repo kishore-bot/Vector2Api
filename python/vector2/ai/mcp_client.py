@@ -118,7 +118,7 @@ class MCPClient:
                 "jsonrpc": "2.0", "method": "tools/call", "id": request_id,
                 "params": {"name": tool, "arguments": arguments, "_meta": {
                     _META + "protocolVersion": _VERSION,
-                    _META + "clientInfo": {"name": "Vector2API", "version": "0.4.0"},
+                    _META + "clientInfo": {"name": "Vector2API", "version": "1.0.0"},
                     _META + "clientCapabilities": {},
                 }},
             })

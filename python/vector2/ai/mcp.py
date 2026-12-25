@@ -50,7 +50,7 @@ class _Modern(_Session):
                 "resultType": "complete",
                 "supportedVersions": [VERSION],
                 "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
-                "_meta": {META + "serverInfo": {"name": "Vector2API", "version": "0.4.0"}},
+                "_meta": {META + "serverInfo": {"name": "Vector2API", "version": "1.0.0"}},
                 "ttlMs": 0,
                 "cacheScope": "private",
             }

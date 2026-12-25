@@ -10,7 +10,7 @@
 This page gets you from nothing to a running backend in about one minute. Then you add your first route.
 
 > [!IMPORTANT]
-> Vector2API is alpha. Run it on Linux. On Windows, most daily commands work; see [Windows](#windows-unsigned-build).
+> Run Vector2API on Linux. On Windows, most daily commands work; see [Windows](#windows-unsigned-build).
 > The wheel is for Python 3.15 on Linux (x86_64 and aarch64) and Windows (x86_64).
 
 ## 1. Install
@@ -26,7 +26,7 @@ pip install vector2api
 > [!NOTE]
 > `pip install "vector2api[native]"` also installs `vector2-server`, the Rust server for apps that need no Python (Linux only). pip picks the right wheel for x86_64 or ARM. The files are also on the [release page](https://github.com/kishore-bot/Vector2Api/releases).
 >
-> This installs 0.3.0. Login, roles and other newer parts are in the pre-release 0.4.0: see [how to install it](upgrade-to-0-4.md#install).
+> Coming from an older version: [upgrade to 1.0](upgrade-to-1-0.md).
 
 Check the install:
 
@@ -239,7 +239,8 @@ Run `vector check` to find mistakes without starting the app. `vector docs` (als
 
 ## 6. Next steps
 
-- [Tutorial](tutorial.md): a task app with login, roles, search and totals, step by step (0.4.0).
+- [Tutorial](tutorial.md): a task app with login, roles, search and totals, step by step.
+- [All features](features.md): every part, with a short sample.
 - [Example: a shop](../../examples/shop/README.md): two tenants, a database, migrations, a call between units, and tests.
 - [Config](config.md): `vector.toml`, flavors, and secrets.
 - [Routing and web](routing-and-web.md): all route options.
@@ -249,7 +250,7 @@ Run `vector check` to find mistakes without starting the app. `vector docs` (als
 
 ## Windows (unsigned build)
 
-The Windows wheel is not signed yet. From version 0.3.0, install it the same way, with Python 3.15:
+The Windows wheel is not signed yet. Install it the same way, with Python 3.15:
 
 ```powershell
 uv venv --python 3.15 .venv

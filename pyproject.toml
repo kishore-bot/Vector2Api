@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "vector2api"
-version = "0.4.0"
+version = "1.0.0"
 description = "Vector2API: HTTP/3 API server with a Python front and a Rust engine"
 readme = "docs/pypi/vector2api.md"
 license = "Apache-2.0"
@@ -56,7 +56,7 @@ agents = [
     "typing-extensions==4.16.0",
 ]
 # `vector run` hands apps that need no Python to the Rust server. Built from crates/v2-server, same version.
-native = ["vector2-server==0.4.0; sys_platform == 'linux'"]
+native = ["vector2-server==1.0.0; sys_platform == 'linux'"]
 proof = [
     "a2a-sdk==0.3.26",
     "ag-ui-protocol==1.0.0",
