@@ -384,6 +384,7 @@ impl Verifier {
             tenant: tenant.to_owned(),
             user_id: user.to_owned(),
             permissions: permissions(claims.get(&self.permissions_claim))?,
+            cap: None,
         })
     }
 
@@ -476,6 +477,7 @@ mod tests {
             tenant: "tenant-a".into(),
             user_id: "alice".into(),
             permissions: Vec::new(),
+            cap: None,
         });
         assert_eq!(verify(&pair, &header, &claims), identity);
         assert_eq!(verify(&other, &header, &claims), None);
@@ -591,6 +593,7 @@ mod tests {
                 tenant: "provider-tenant".into(),
                 user_id: "provider-user".into(),
                 permissions: vec!["orders:read".into(), "orders:create".into()],
+                cap: None,
             })
         );
         for field in ["sub", tenant_claim, user_claim] {

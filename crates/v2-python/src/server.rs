@@ -23,7 +23,7 @@ use v2_core::error::error_response;
 use v2_core::pulse::SpanKind;
 use v2_core::route_limits::{AdaptiveLimit, RouteRate, local_rates};
 use v2_core::{
-    Access, App, Authenticator, Caller, Data, Error, Gate, Identity, MAX_PERMISSIONS, Param, QuerySchema,
+    Access, App, Authenticator, Caller, CookieLogin, IdentityAuthenticator, Data, Error, Gate, Identity, MAX_PERMISSIONS, Param, QuerySchema,
     RawRequest, Response, Route, StaticTokens, TenantLimits, Tenants, Value, response_header,
     valid_permission,
 };
@@ -37,6 +37,7 @@ use crate::access::RoleTable;
 use crate::database::Database;
 use crate::encode::Encoder;
 use crate::inbox::{Answer, Inbox, Job, Message, operation};
+use crate::login::ApiKeys;
 use crate::oidc::Oidc;
 use crate::page::{self, PageSpec, RowSpec};
 use crate::pipe::Sink;
@@ -351,7 +352,7 @@ impl Server {
     #[pyo3(signature = (
         operations, tokens, limits, *, public_error, on_error, on_stopped, database=None,
         oidc=None, caller_type=None, pulse=None, trace_context=None, problem_details=false,
-        rate_fds=None, query_observer=None, roles=None
+        rate_fds=None, query_observer=None, roles=None, api_keys=None, cookie=None
     ))]
     #[allow(clippy::too_many_arguments)] // as Python calls it, with names
     fn new(
@@ -371,6 +372,8 @@ impl Server {
         rate_fds: Option<Vec<Fd>>,
         query_observer: Option<Py<PyAny>>,
         roles: Option<PyRef<'_, RoleTable>>,
+        api_keys: Option<PyRef<'_, ApiKeys>>,
+        cookie: Option<(String, Vec<String>)>,
     ) -> PyResult<Self> {
         let roles = roles.map(|roles| roles.0.clone());
         let oidc = oidc.map(|oidc| oidc.0.clone());
@@ -380,6 +383,20 @@ impl Server {
         if (oidc.is_some() || roles.is_some()) && caller_type.is_none() {
             return Err(PyValueError::new_err("OIDC and roles need the Caller class"));
         }
+        let identities: Option<Arc<dyn IdentityAuthenticator>> = match (&oidc, api_keys) {
+            (None, Some(_)) => {
+                return Err(PyValueError::new_err("API keys need the token verifier"));
+            }
+            (None, None) => None,
+            (Some(jwt), None) => Some(jwt.clone()),
+            (Some(jwt), Some(keys)) => Some(keys.with(jwt.clone())),
+        };
+        let cookie = cookie.map(|(name, origins)| {
+            Arc::new(CookieLogin {
+                name: name.into(),
+                origins: origins.into_iter().map(Into::into).collect(),
+            })
+        });
         let inbox = Inbox::new(limits.max_queue)?;
         let uses_rates = operations.iter().any(|op| op.rate_spec.is_some());
         #[cfg(target_os = "linux")]
@@ -550,10 +567,13 @@ impl Server {
                 route = route.gate(gates.entry(unit).or_insert_with(|| Gate::new(max)).clone());
             }
             if !spec.public {
-                route = match &oidc {
-                    Some(verifier) => route.identity_bearer(verifier.clone()),
+                route = match &identities {
+                    Some(identities) => route.identity_bearer(identities.clone()),
                     None => route.bearer(auth.clone()),
                 };
+                if let Some(cookie) = &cookie {
+                    route = route.cookie(cookie.clone());
+                }
                 if let Some(roles) = &roles {
                     route = route.roles(roles.clone());
                 }
@@ -886,10 +906,16 @@ impl Server {
             let caller_type = self.caller_type.as_ref().expect("roles need the Caller class");
             let names = access.permissions.iter().map(|name| &**name);
             let all = PyTuple::new(py, names)?;
-            let claimed = all.get_slice(0, access.claimed);
+            // A capped caller keeps the names of its token, to look up roles again.
+            let capped = input.identity.as_ref().filter(|id| id.cap.is_some());
+            let claimed = match capped {
+                Some(identity) => PyTuple::new(py, &identity.permissions)?,
+                None => all.get_slice(0, access.claimed),
+            };
+            let values = (tenant, user, all, claimed, capped.is_some());
             return caller_type
                 .bind(py)
-                .call_method1(intern!(py, "_with_roles"), (tenant, user, all, claimed))
+                .call_method1(intern!(py, "_with_roles"), values)
                 .map(Some);
         }
         if let Some(identity) = &input.identity {

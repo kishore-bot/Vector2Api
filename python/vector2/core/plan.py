@@ -2,6 +2,7 @@
 reported here, with the place and the fix."""
 
 import dataclasses
+import functools
 import inspect
 import re
 import sys
@@ -293,6 +294,7 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
     needs: dict[str, Node] = {}
     # What the handler gets, in its own order: a source, or an injected node.
     slots: list[int | Node] = []
+    takes_request = False
     # Rows to load before the handler, and the class of the body. See `vector2.authz.guard`.
     rows: list[tuple[int, type[Model]]] = []
     body_class: tuple[int, type] | None = None
@@ -303,6 +305,13 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
         if param.name not in found:
             raise StartupError(f"{here} needs a type, such as {param.name}: int")
         hint = found[param.name]
+        if hint is Request:
+            if slots or mark.streams:
+                raise StartupError(f"{here}: request: Request is the first parameter, and not of a stream")
+            takes_request = True
+            slots.append(len(sources))
+            sources.append(("request", 0))
+            continue
         if typing.get_origin(hint) is Inject:
             (wanted,) = typing.get_args(hint)
             needs[param.name] = graph.ask(wanted, here, cls.__module__)
@@ -349,6 +358,8 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
         if placeholder not in path_params:
             raise StartupError(f"{where}: {path} has {{{placeholder}}}, but no such parameter")
     call, is_async = getattr(graph.values[graph.units[cls]], name), inspect.iscoroutinefunction(function)
+    if takes_request:
+        call = _with_request(call, is_async)
     if mark.streams:
         call, is_async = streaming(call, where), True
     if needs:
@@ -423,6 +434,7 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
         body=body,
         sources=sources,
         needs=needs,
+        request=takes_request,
         fresh=fresh,
         keyed=mark.idempotent or (fresh and not mark.transactional),
         isolation=mark.isolation,
@@ -435,6 +447,17 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
         # A handler that returns a Reply sets its own status and headers.
         reply_type=Reply if found.get("return") is Reply else None,
     )
+
+
+def _with_request(call: Callable, is_async: bool) -> Callable:
+    """Makes the `Request` of a handler from the parts that the engine passes first."""
+    if is_async:
+        async def run(parts: tuple, *args):
+            return await call(Request.from_parts(parts), *args)
+    else:
+        def run(parts: tuple, *args):
+            return call(Request.from_parts(parts), *args)
+    return functools.wraps(call)(run)
 
 
 def _raw_operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Operation:

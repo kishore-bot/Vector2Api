@@ -139,7 +139,8 @@ def wire(operations: list[Operation], web: Any, *, classes: dict[str, type], sec
 
 def _around(op: Operation, cors: Any, sessions: Sessions | None, compression: Any, info: Any) -> Operation:
     inner = op.call
-    raw = op.raw
+    # A raw handler, and one with `request: Request`, gets the parts itself.
+    takes = op.raw or op.request
     # Worked out once, at startup.
     vheaders = _pairs(version_headers(info)) if info is not None else []
 
@@ -197,7 +198,7 @@ def _around(op: Operation, cors: Any, sessions: Sessions | None, compression: An
             if retired():
                 return leave(request, state, gone())
             try:
-                result = await inner(_Without(again))
+                result = await inner(again if takes else _Without(again))
             except Exception as error:
                 result = _failure(error)
             return leave(request, state, result)
@@ -207,7 +208,7 @@ def _around(op: Operation, cors: Any, sessions: Sessions | None, compression: An
             if retired():
                 return leave(request, state, gone())
             try:
-                result = await (inner(parts, *args) if raw else inner(*args))
+                result = await (inner(parts, *args) if takes else inner(*args))
             except Exception as error:
                 result = _failure(error)
             return leave(request, state, result)
@@ -217,7 +218,7 @@ def _around(op: Operation, cors: Any, sessions: Sessions | None, compression: An
             if retired():
                 return leave(request, state, gone())
             try:
-                result = inner(parts, *args) if raw else inner(*args)
+                result = inner(parts, *args) if takes else inner(*args)
             except Exception as error:
                 result = _failure(error)
             return leave(request, state, result)

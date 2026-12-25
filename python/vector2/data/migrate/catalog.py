@@ -80,6 +80,7 @@ def legacy_jobs(spec):
 # Modules of the framework with tables. Each has MODELS and loads only when an app uses it.
 FRAMEWORK_MODELS = (
     "vector2.authz.stored",
+    "vector2.login.stored",
 )
 
 
