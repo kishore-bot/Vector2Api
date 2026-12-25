@@ -15,6 +15,7 @@ from vector2.config.secret import Secret
 from vector2.data.group import CountRows, view_of as group_of
 from vector2.data.model import Encrypted, meta_of
 from vector2.data.page import plan_page
+from vector2.data.port import features
 from vector2.data.view import view_of
 
 from data_common import app_on, tables
@@ -90,8 +91,9 @@ async def test_it_is_sealed_in_the_database_and_open_to_the_app(sealed) -> None:
             changed = await db.update(card, number="42", pin="1234")
             assert (changed.number, changed.pin) == ("42", "1234")
             assert [c.number for c in await db.add_all([Card(owner="a", number="1"), Card(owner="b", number="2")])] == ["1", "2"]
-            many = await db.set_many(Card, Card.number, {card.id: "77"})
-            assert many[0].number == "77" and "77" != await stored(db, card)
+            if features.ADAPTERS[sealed.kind].features["set_many"]:
+                many = await db.set_many(Card, Card.number, {card.id: "77"})
+                assert many[0].number == "77" and "77" != await stored(db, card)
             tag = await db.save_by(Tag(id="t1", name="n", value="one"), Tag.name)
             again = await db.save_by(Tag(id="t2", name="n", value="two"), Tag.name)
             assert (again.id, again.value, (await db.get(Tag, tag.id)).value) == ("t1", "two", "two")

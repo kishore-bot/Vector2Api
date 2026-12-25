@@ -690,7 +690,9 @@ class MongoPort(Db):
             return await self._save_in_steps(meta, row, fields, changes, add_first=False)
         self._writable()
         document = await self._document(meta, row)
-        same = {name: document[name] for name in fields}
+        # A key that holds across tenants still finds only the caller's row.
+        owned = (meta.tenant_name,) if tenant.scope(meta) is not None else ()
+        same = {name: document[name] for name in (*fields, *owned)}
         sets = {name: document[name] for name in changes}
         clauses = [{name: {"$eq": value}} for name, value in same.items()] + hidden(meta)
         fixed = {*same, *sets, version, meta.soft_name if hidden(meta) else None}
