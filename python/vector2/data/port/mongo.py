@@ -40,7 +40,7 @@ from vector2.data.port import codec, rules
 from vector2.data.port.known import every_model as _every_model
 from vector2.data.only import filtered
 from vector2.data.query_observer import active, observe_mongo
-from vector2.data.select import Both, Column, Compare, Condition, In, Like, Not, Select, Search, searches
+from vector2.data.select import Both, Column, Compare, Condition, In, Like, Not, Select, Search, searches, words_of
 from vector2.data.soft import hides_deleted
 from vector2.data.tx import ISOLATIONS
 from vector2.data.view import View
@@ -152,7 +152,13 @@ def condition(node: Condition) -> dict[str, Any]:
         if not node.words:
             return {node.column.name: {"$in": []}}
         # Each word in quotes must be there; without quotes one of them would do.
-        return {"$text": {"$search": " ".join(f'"{word}"' for word in node.words), "$language": "none"}}
+        text = {"$text": {"$search": " ".join(f'"{word}"' for word in node.words), "$language": "none"}}
+        # A phrase also matches inside a longer word, such as "car" in "scared", so the whole word is asked for.
+        whole = [
+            {node.column.name: {"$regex": rf"(?<![\p{{L}}\p{{N}}]){re.escape(word)}(?![\p{{L}}\p{{N}}])", "$options": "i"}}
+            for word in node.words
+        ]
+        return {"$and": [text, *whole]}
     if isinstance(node, Both):
         if node.word.upper() != "AND" and any(searches(node)):
             raise DatabaseError("MongoDB cannot search inside |. Put .search(...) next to the other conditions")
@@ -168,6 +174,20 @@ def condition(node: Condition) -> dict[str, Any]:
 def _one_searchable(meta: Meta) -> None:
     if sum(column.searchable for column in meta.columns.values()) > 1:
         raise StartupError(f"{meta.cls.__name__}: MongoDB has one text index per collection, so one Searchable()")
+
+
+def _words_name(column: str) -> str:
+    """The hidden field with the words of a Searchable() field."""
+    return f"vector2_words_{column}"
+
+
+def _worded(meta: Meta, values: dict[str, Any]) -> dict[str, Any]:
+    """The values to store. The text index splits its own way, so it gets the words that a search compares."""
+    words = {
+        _words_name(name): None if values[name] is None else " ".join(words_of(values[name]))
+        for name, column in meta.columns.items() if column.searchable and name in values
+    }
+    return {**values, **words} if words else values
 
 
 def hidden(meta: Meta) -> list[dict[str, Any]]:
@@ -664,7 +684,7 @@ class MongoPort(Db):
         row_tenant = document.get(meta.tenant_name) if meta.tenant_name else None
         given = {name: getattr(row, name) for name in document}
         await self._check_references(meta, given, row_tenant)
-        return self._sealed(meta, document, row_tenant, document.get(meta.key.name))
+        return _worded(meta, self._sealed(meta, document, row_tenant, document.get(meta.key.name)))
 
     async def add[M: Model](self, row: M) -> M:
         meta = meta_of(type(row))
@@ -693,7 +713,8 @@ class MongoPort(Db):
         # A key that holds across tenants still finds only the caller's row.
         owned = (meta.tenant_name,) if tenant.scope(meta) is not None else ()
         same = {name: document[name] for name in (*fields, *owned)}
-        sets = {name: document[name] for name in changes}
+        written = [*changes, *(_words_name(name) for name in changes)]
+        sets = {name: document[name] for name in written if name in document}
         clauses = [{name: {"$eq": value}} for name, value in same.items()] + hidden(meta)
         fixed = {*same, *sets, version, meta.soft_name if hidden(meta) else None}
         update: dict[str, Any] = {"$setOnInsert": {k: v for k, v in document.items() if k not in fixed}}
@@ -747,10 +768,10 @@ class MongoPort(Db):
             clauses.append({meta.tenant_name: {"$eq": scope}})
         clauses += hidden(meta)
         update: dict[str, Any] = {
-            "$set": {
+            "$set": _worded(meta, {
                 name: codec.to_sql(meta.columns[name].sql_type, value, "mongo")
                 for name, value in self._sealed(meta, changes, row_tenant, key).items()
-            }
+            })
         }
         if version := meta.version_name:
             clauses.append({version: {"$eq": getattr(row, version)}})
@@ -960,7 +981,7 @@ class MongoPort(Db):
                 if column.searchable:
                     # No stemming or stop words. A field called "language" means nothing to it.
                     await collection.create_index(
-                        [(column.name, "text")], default_language="none", language_override="vector2_language"
+                        [(_words_name(column.name), "text")], default_language="none", language_override="vector2_language"
                     )
             for group in meta.index:
                 await collection.create_index([(name, 1) for name in group])
