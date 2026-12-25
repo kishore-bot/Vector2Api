@@ -43,6 +43,9 @@ class _Given:
 # In `.filter(before=Order.due < Given)`: the value that the client sends.
 Given: Any = _Given()
 
+# Types that cannot be a placeholder such as `Given`.
+_PLAIN = frozenset({str, int, float, bool, bytes, Decimal})
+
 
 @dataclass(frozen=True, slots=True)
 class RouteMark:
@@ -167,6 +170,11 @@ class Condition:
     def render(self, place: Place) -> str:
         raise NotImplementedError
 
+    def outline(self, key: list[Any], values: list[Any]) -> bool:
+        """Adds what decides the SQL text to `key`, and the values to `values`
+        in the order of `render`. False: the text must not be kept."""
+        return False
+
     def columns(self) -> Iterable[Column]:
         raise NotImplementedError
 
@@ -208,6 +216,15 @@ class Compare(Condition):
             return f"{name} IS DISTINCT FROM {place(self.value)}"
         return f"{name} {self.sign} {place(self.value)}"
 
+    def outline(self, key: list[Any], values: list[Any]) -> bool:
+        value = self.value
+        key.append((self.column.name, self.sign, value is None))
+        if value is not None:
+            if type(value) not in _PLAIN and (value is Given or is_tenant(value)):
+                return False
+            values.append(value)
+        return True
+
     def columns(self) -> Iterable[Column]:
         return (self.column,)
 
@@ -223,6 +240,11 @@ class In(Condition):
 
     def render(self, place: Place) -> str:
         return f'"{self.column.name}" = ANY({place(self.values)})'
+
+    def outline(self, key: list[Any], values: list[Any]) -> bool:
+        key.append((self.column.name, "IN"))
+        values.append(self.values)
+        return True
 
     def columns(self) -> Iterable[Column]:
         return (self.column,)
@@ -245,9 +267,19 @@ class Like(Condition):
             for special in ("\\", "%", "_"):
                 text = f"replace({text}, '{special}', '\\{special}')"
             return f"\"{self.column.name}\" {operator} '{self.before}' || {text} || '{self.after}'"
+        return f'"{self.column.name}" {operator} {place(self._pattern())}'
+
+    def _pattern(self) -> str:
         # In a pattern these three have a meaning.
         text = self.text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        return f'"{self.column.name}" {operator} {place(self.before + text + self.after)}'
+        return self.before + text + self.after
+
+    def outline(self, key: list[Any], values: list[Any]) -> bool:
+        if self.text is Given:
+            return False
+        key.append((self.column.name, "ILIKE" if self.fold else "LIKE"))
+        values.append(self._pattern())
+        return True
 
     def columns(self) -> Iterable[Column]:
         return (self.column,)
@@ -262,6 +294,10 @@ class Both(Condition):
     def render(self, place: Place) -> str:
         return f"({self.left.render(place)} {self.word} {self.right.render(place)})"
 
+    def outline(self, key: list[Any], values: list[Any]) -> bool:
+        key.append(self.word)
+        return self.left.outline(key, values) and self.right.outline(key, values)
+
     def columns(self) -> Iterable[Column]:
         return (*self.left.columns(), *self.right.columns())
 
@@ -273,6 +309,10 @@ class Not(Condition):
     def render(self, place: Place) -> str:
         # NULL means "unknown" in SQL, and "not unknown" is unknown again.
         return f"({self.inner.render(place)}) IS NOT TRUE"
+
+    def outline(self, key: list[Any], values: list[Any]) -> bool:
+        key.append("NOT")
+        return self.inner.outline(key, values)
 
     def columns(self) -> Iterable[Column]:
         return self.inner.columns()

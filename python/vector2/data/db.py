@@ -38,6 +38,7 @@ from vector2.data.schema import create_sql
 from vector2.data.select import Change, Column, Condition, Given, Place, Select, is_tenant
 from vector2.data.soft import hides_deleted
 from vector2.data.tenant import check_sql, is_unscoped, scope
+from vector2.data.texts import sql_of
 from vector2.data.view import View, view_of
 from vector2.data.tx import Contended, Isolation, current, transaction
 from vector2.core.types import shape_of
@@ -197,8 +198,8 @@ class Db:
             raise TypeError("count() takes no lock. Lock the rows with db.all(...)")
         meta = meta_of(select.model)
         select = _scoped_select(select, meta, scope(meta))
-        values: list[Any] = []
-        rows, _ = await self._read(select.count_sql(_places(values)), values)
+        sql, values = sql_of(_places, "count", select, select.count_sql)
+        rows, _ = await self._read(sql, values)
         return rows[0]["count"]
 
     async def counts(self, select: Select[Any] | type[Model], *conditions: Condition | bool) -> list[int]:
@@ -215,8 +216,7 @@ class Db:
         select, parts = counted(_select(select), conditions)
         meta = meta_of(select.model)
         select = _scoped_select(select, meta, scope(meta))
-        values: list[Any] = []
-        sql = select.counts_sql(_places(values), parts)
+        sql, values = sql_of(_places, "counts", select, lambda place: select.counts_sql(place, parts), parts=parts)
         rows, _ = await self._read(sql, values)
         return list(rows[0].values())
 
@@ -226,8 +226,7 @@ class Db:
         select = _scoped_select(select, meta, tenant)
         if select.locking:
             _need_transaction(".lock()")
-        values: list[Any] = []
-        sql = select.rows_sql(_places(values), most)
+        sql, values = sql_of(_places, "rows", select, lambda place: select.rows_sql(place, most), last=(most,))
         state = batch.state()
         generation = state.generation if state else 0
         req = batch.request()
@@ -884,11 +883,12 @@ def _select[M: Model](select: Select[M] | type[M]) -> Select[M]:
 
 
 def _scoped_select[M: Model](select: Select[M], meta: Meta, tenant: str | None) -> Select[M]:
+    conditions = select.conditions
     if meta.soft_name and hides_deleted():
-        select = select.where(getattr(meta.cls, meta.soft_name) == None)  # noqa: E711 (renders IS NULL)
-    if tenant is None:
-        return select
-    return select.where(getattr(meta.cls, meta.tenant_name) == tenant)
+        conditions += (getattr(meta.cls, meta.soft_name) == None,)  # noqa: E711 (renders IS NULL)
+    if tenant is not None:
+        conditions += (getattr(meta.cls, meta.tenant_name) == tenant,)
+    return select if conditions is select.conditions else select._changed(conditions=conditions)
 
 
 def _tenant_and(meta: Meta, tenant: str | None, values: list[Any]) -> str:
