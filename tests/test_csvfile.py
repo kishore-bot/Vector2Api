@@ -192,6 +192,7 @@ class Items:
 
 
 async def test_import_and_export_in_the_callers_tenant(target, monkeypatch):
+    monkeypatch.chdir(target.folder)
     monkeypatch.setattr("vector2.csvfile.export.PART", 3)
     rights = ("items:read", "items:write")
     users = {name: Caller(f"t{uuid.uuid4().hex[:8]}", name, rights) for name in ("ann", "bob")}
@@ -199,7 +200,7 @@ async def test_import_and_export_in_the_callers_tenant(target, monkeypatch):
         await db.create_tables(CsvItem)
     token = _test_database.set(target.settings)
     try:
-        app = App(Items, config={"compression": {"enabled": True, "min_bytes": 1}}, tokens=users)
+        app = App(Items, config={"compression": {"enabled": True, "threshold": 1}}, tokens=users)
     finally:
         _test_database.reset(token)
     async with TestApp(app) as client:

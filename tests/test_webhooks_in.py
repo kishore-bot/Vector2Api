@@ -92,6 +92,13 @@ def event(id: str | None = None, **more) -> bytes:
                        "data": {"amount": 5, "currency": "eur"}, **more}).encode()
 
 
+@pytest.fixture(autouse=True)
+def in_the_folder(request, monkeypatch):
+    """The app opens the SQLite file of the target, which is a relative name."""
+    if "target" in request.fixturenames:
+        monkeypatch.chdir(request.getfixturevalue("target").folder)
+
+
 @contextlib.asynccontextmanager
 async def serving(target, **stripe_fields):
     LOG.handled, LOG.fail, LOG.conflict = [], False, False

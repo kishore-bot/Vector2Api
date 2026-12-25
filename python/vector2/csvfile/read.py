@@ -41,6 +41,7 @@ class LineError:
 class CsvRejected(Invalid):
     """The file cannot be taken. `errors` says why, line by line."""
 
+    status = 422
     code = "E_CSV"
 
     def __init__(self, errors: list[LineError]):

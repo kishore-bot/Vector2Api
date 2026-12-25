@@ -99,6 +99,13 @@ async def stored(db, tenant: str) -> dict[str, list]:
         return {m.__name__: await db.all(Select(m).where(m.tenant_id == tenant).order(m.id.asc())) for m in MODELS}
 
 
+@pytest.fixture(autouse=True)
+def in_the_folder(request, monkeypatch):
+    """The app opens the SQLite file of the target, which is a relative name."""
+    if "target" in request.fixturenames:
+        monkeypatch.chdir(request.getfixturevalue("target").folder)
+
+
 @contextlib.asynccontextmanager
 async def world(target):
     tenant, other = (f"t{uuid.uuid4().hex[:8]}" for _ in range(2))
