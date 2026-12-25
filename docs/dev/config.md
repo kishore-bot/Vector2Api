@@ -27,7 +27,7 @@ workers = 2              # what is different in release
 | `[app]` | `name` (`"app"`) |
 | `[server]` | `host` (`127.0.0.1`), `port` (`8443`), `workers` (`1`), `cert`, `key`, `websocket_origins`, `webtransport_port`, `http_tcp` (`false`), `grpc`, `graphql`, `graphql_introspection`, `openapi` (on in dev: `GET /openapi.json`, see [routing and web](routing-and-web.md)), `native` (`true`: `vector run` may use `vector2-server`, see [CLI](cli.md#which-server-vector-run-starts)), `loop` (`"uvloop"`, see below) |
 | `[auth]` | `issuer`, `audience`, `algorithms`, `jwks_uri`, `ca`, `clock_skew`, `refresh_interval`, `max_age`, `tenant_claim` (`tenant`), `user_claim` (`sub`), `permissions_claim` (`permissions`) |
-| `[database]` | `name`, `kind`, `user`, `password`, `host`, `port` (`5432`), `tls` (`auto`), `ca`, `pool` (`30`), `replicas`, `replica_max_lag`, `allow_admin_sql`, `statement_timeout`, `transaction_timeout`, and cache settings |
+| `[database]` | `name`, `kind`, `user`, `password`, `host`, `port` (`5432`), `tls` (`auto`), `ca`, `pool` (`30`), `replicas`, `replica_max_lag`, `allow_admin_sql`, `encryption_key` and `old_encryption_keys` (secrets, see [data](data.md#encrypted-fields)), `statement_timeout`, `transaction_timeout`, and cache settings |
 | `[events]` | `live_readers` (`64`), `live_readers_per_tenant` (`16`) |
 | `[pulse]` | `enabled` (`false`), `sample_every`, `slow_ms` (`100`), `capacity` (`256`), `persist` (`true`), `retention` (`2048`) |
 | `[shape]` | `kind`: `monolith`, `modular` or `services` ([project shapes](project-shapes.md)) |
