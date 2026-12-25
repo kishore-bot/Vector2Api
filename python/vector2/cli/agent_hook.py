@@ -7,7 +7,7 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 
-from vector2.cli.context.scope import refusal
+from vector2.devtools.context.scope import refusal
 
 _MAX_EVENT_BYTES = 1024 * 1024
 _PATH = re.compile(

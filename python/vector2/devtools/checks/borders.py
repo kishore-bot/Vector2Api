@@ -16,7 +16,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from vector2.cli.new import DEFAULT_SHAPE
+from vector2.devtools.scaffold.new import DEFAULT_SHAPE
 from vector2.core.errors import CliError
 
 # What another feature may import: its routes (unit) and what they take and return (schemas).

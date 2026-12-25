@@ -12,9 +12,9 @@ import pytest
 from test_dev import VECTOR
 
 from vector2 import _native
-from vector2.cli import guard_store
+from vector2.devtools.guard import store as guard_store
 from vector2.cli.dashboard_data import Dashboard
-from vector2.cli.new import new_project
+from vector2.devtools.scaffold.new import new_project
 from vector2.runtime import pulse_store
 
 

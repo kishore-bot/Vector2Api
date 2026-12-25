@@ -6,9 +6,9 @@ from dataclasses import dataclass
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
-from vector2.cli.check import _writes_to_self
-from vector2.cli.mcp_project import _FUNCTIONS, _OPERATIONS, _ProjectFiles, _marks, inspect_project
-from vector2.cli.security import _aliases
+from vector2.devtools.checks.check import _writes_to_self
+from vector2.devtools.mcp.project import _FUNCTIONS, _OPERATIONS, _ProjectFiles, _marks, inspect_project
+from vector2.devtools.checks.security import _aliases
 
 MESSAGES = {
     "G101": "Use spaces for indentation, remove trailing whitespace and end nonempty Python files with a newline",

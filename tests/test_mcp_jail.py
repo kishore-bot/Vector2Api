@@ -7,9 +7,9 @@ import time
 
 import pytest
 
-from vector2.ai import sandbox
-from vector2.cli import mcp_runner
-from vector2.cli.new import new_project
+from vector2.runtime import sandbox
+from vector2.devtools.mcp import runner as mcp_runner
+from vector2.devtools.scaffold.new import new_project
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="The sandbox needs Linux namespaces")
 

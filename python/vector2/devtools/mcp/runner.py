@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from vector2.core import osfs
-from vector2.cli.mcp_project import _ProjectFiles
+from vector2.devtools.mcp.project import _ProjectFiles
 
 _TIMEOUT = 30.0
 _JAIL_MB = 256
@@ -166,12 +166,12 @@ def _finished(process: subprocess.Popen, deadline: float, kill: Callable[[], Non
 
 
 def _run_jailed(stage: Path) -> tuple[bool, dict | None, int | None]:
-    """Runs pytest on a copy of `stage` in the sandbox of `vector2.ai`.
+    """Runs pytest on a copy of `stage` in the sandbox of `vector2.runtime.sandbox`.
 
     The first value is False only when Linux refused the namespaces. No code of the project ran then."""
     if sys.platform != "linux":
         return False, None, None
-    from vector2.ai import sandbox
+    from vector2.runtime import sandbox
 
     refused = _result("unavailable", None, "The isolated test run could not start. Run the tests locally.")
     deadline = time.monotonic() + _TIMEOUT

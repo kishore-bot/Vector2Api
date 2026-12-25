@@ -15,7 +15,7 @@ from test_native_server import fetch, server_binary  # noqa: F401 (fixture)
 from vector2 import App, Model, key, on_start, query, unit
 from vector2.cli import host
 from vector2.cli.host import NATIVE, NOT_INSTALLED, PYTHON, choose, find_binary
-from vector2.cli.load import load_app
+from vector2.api.load import load_app
 from vector2.cli.main import main
 from vector2.cli.native_build import MANIFEST
 from vector2.config.settings import Config

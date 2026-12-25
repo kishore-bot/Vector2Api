@@ -10,8 +10,9 @@ from pathlib import Path
 import pytest
 from test_dev import VECTOR
 
-from vector2.cli import agent_config, agent_hook, guard_store
-from vector2.cli.new import new_project
+from vector2.cli import agent_config, agent_hook
+from vector2.devtools.guard import store as guard_store
+from vector2.devtools.scaffold.new import new_project
 
 
 @pytest.fixture

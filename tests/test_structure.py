@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from vector2.cli.main import main
-from vector2.cli.structure import warnings_of
+from vector2.devtools.checks.structure import warnings_of
 
 UNIT = "from vector2 import query, unit\n\n\n@unit\nclass NAME:\n    @query(public=True)\n    async def one(self) -> int:\n        return 1\n"
 

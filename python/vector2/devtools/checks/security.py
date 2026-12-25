@@ -11,8 +11,8 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from vector2.cli.check import Finding
-from vector2.cli.load import folder_of
+from vector2.devtools.checks.check import Finding
+from vector2.api.load import folder_of
 from vector2.core.unit import OPERATION_MARK
 
 if TYPE_CHECKING:

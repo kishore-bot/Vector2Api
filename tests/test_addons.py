@@ -4,7 +4,7 @@ import tomllib
 
 import pytest
 
-from vector2.cli.addons import ADDONS, add_addons
+from vector2.devtools.scaffold.addons import ADDONS, add_addons
 from vector2.cli.main import main
 from vector2.core.errors import CliError
 

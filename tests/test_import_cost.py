@@ -46,7 +46,7 @@ def test_a_plain_app_leaves_optional_parts_unloaded():
     assert found == []
 
 
-PARTS = ("accounts", "ai", "authz", "background", "csvfile", "data", "events", "files", "geo", "jobs", "login", "mail",
+PARTS = ("accounts", "ai", "authz", "background", "cli", "csvfile", "data", "devtools", "events", "files", "geo", "jobs", "login", "mail",
          "mqtt", "notify", "observe", "ogc", "payments", "protocols", "rag", "storage", "userdata", "webhooks")
 
 

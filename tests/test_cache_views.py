@@ -10,9 +10,9 @@ from vector2 import App, cached, query, unit
 from vector2.api.docs import render
 from vector2.api.explain import explain
 from vector2.cli.dashboard_data import Dashboard, graph
-from vector2.cli.guard import Guard, Policy
-from vector2.cli.guard_task import _contracts
-from vector2.cli.mcp_project import inspect_project, invoke
+from vector2.devtools.guard.guard import Guard, Policy
+from vector2.devtools.guard.task import _contracts
+from vector2.devtools.mcp.project import inspect_project, invoke
 from vector2.runtime.pulse_store import read_live
 
 

@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from vector2.cli import guard_store
+from vector2.devtools.guard import store as guard_store
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Guard state requires Linux")
 

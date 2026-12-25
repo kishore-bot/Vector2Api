@@ -5,10 +5,10 @@ from datetime import date
 import pytest
 from context_shop import edit, make
 
-from vector2.cli.context.decisions import Draft, confirm_text, read_decisions, write_text
-from vector2.cli.context.find import find
-from vector2.cli.context.index import Reader
-from vector2.cli.context.uses import Impact, Unclear, who_uses
+from vector2.devtools.context.decisions import Draft, confirm_text, read_decisions, write_text
+from vector2.devtools.context.find import find
+from vector2.devtools.context.index import Reader
+from vector2.devtools.context.uses import Impact, Unclear, who_uses
 
 SHOW, PLACE = "features.orders.unit.Orders.show", "features.orders.unit.Orders.place"
 CHARGE, ORDER = "features.payments.unit.Payments.charge", "features.orders.models.Order"
@@ -52,7 +52,7 @@ def test_values_and_secrets_never_leave_the_index(shop):
 
 
 def test_a_changed_file_is_read_again_and_the_others_are_not(shop, monkeypatch):
-    from vector2.cli.context import index
+    from vector2.devtools.context import index
 
     reader, parsed = Reader(shop), []
     read = index._read

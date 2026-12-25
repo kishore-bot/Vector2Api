@@ -23,7 +23,7 @@ from typing import Any
 
 from vector2 import _native
 from vector2.core.unit import ClientAddress
-from vector2.cli.mcp_operations import AppTools
+from vector2.devtools.mcp.operations import AppTools
 from vector2.core.errors import Forbidden, Invalid, Overloaded, StartupError
 from vector2.core.unit import Caller
 

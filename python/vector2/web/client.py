@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 
 from vector2.core.errors import VectorError
-from vector2.observe.trace_context import inject as inject_traceparent
+from vector2.runtime.trace_context import inject as inject_traceparent
 
 ALLOWED_SCHEMES = ("http", "https")
 IDEMPOTENT = frozenset({"GET", "HEAD", "QUERY", "PUT", "DELETE", "OPTIONS"})

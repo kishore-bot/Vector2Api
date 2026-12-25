@@ -8,7 +8,7 @@ import pytest
 from test_auth import auth_material, provider
 from test_tenants import call
 from vector2 import App, Conflict, Db, Model, Unique, command, key, unscoped, unit
-from vector2.cli.load import load_app
+from vector2.api.load import load_app
 from vector2.config.settings import Config
 from vector2.core.errors import CliError, DatabaseError
 from vector2.data.db import open_db

@@ -15,10 +15,10 @@ from vector2 import App, Reply, Request, cached, command, query, raw, unit
 from vector2.api.collections import bruno, postman
 from vector2.api.explain import explain
 from vector2.api.openapi import openapi
-from vector2.cli import mcp_operations, mcp_project
+from vector2.devtools.mcp import operations as mcp_operations, project as mcp_project
 from vector2.cli.call import call as vector_call
-from vector2.cli.guard_task import check_task
-from vector2.cli.new import new_project
+from vector2.devtools.guard.task import check_task
+from vector2.devtools.scaffold.new import new_project
 from vector2.cli.release_contracts import require_compatible
 from vector2.core.graph import Graph
 from vector2.core.plan import compile_units

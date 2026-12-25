@@ -9,8 +9,8 @@ from vector2 import App, Flow, query, stream, unit
 from vector2.api.docs import render
 from vector2.api.explain import explain
 from vector2.cli.dashboard_data import graph
-from vector2.cli.guard import Guard, Policy
-from vector2.cli.mcp_project import inspect_project
+from vector2.devtools.guard.guard import Guard, Policy
+from vector2.devtools.mcp.project import inspect_project
 from vector2.config.settings import Config
 from vector2.core.errors import StartupError
 

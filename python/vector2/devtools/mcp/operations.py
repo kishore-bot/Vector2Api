@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 
 from vector2 import _native
 from vector2.api.openapi import _input
-from vector2.cli.call import target
+from vector2.api.address import target
 from vector2.core.errors import CliError
 from vector2.core.unit import READ_METHODS
 

@@ -7,7 +7,7 @@ import sys
 import pytest
 
 from vector2.cli.main import load_app, main
-from vector2.cli.new import DEFAULT_SHAPE, new_project
+from vector2.devtools.scaffold.new import DEFAULT_SHAPE, new_project
 from vector2.cli.shapes import FEATURE, services_files, services_project
 from vector2.core.errors import CliError
 

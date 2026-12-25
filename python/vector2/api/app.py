@@ -30,7 +30,7 @@ from vector2.core.middleware import Middleware, apply_middleware
 from vector2.core.plan import Operation, compile_units
 from vector2.core.unit import AGENT_ROUTE_MARK, Caller
 from vector2.config.oidc import provider
-from vector2.cli.watch import Watchdog
+from vector2.runtime.watch import Watchdog
 from vector2.runtime.workers import Seat, on_signals, own_seat, supervise
 from vector2.runtime.pulse import _trace
 
@@ -283,7 +283,7 @@ class App:
         if not self._openapi:
             return served
         from vector2.api.openapi import openapi
-        from vector2.cli.export import json_bytes
+        from vector2.api.export import json_bytes
 
         try:
             # The bytes of `vector export openapi`.

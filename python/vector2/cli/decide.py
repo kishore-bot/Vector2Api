@@ -6,9 +6,9 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 
-from vector2.cli.context import scope
-from vector2.cli.context.decisions import Draft, confirm_text, read_decisions, write_text
-from vector2.cli.context.index import Reader
+from vector2.devtools.context import scope
+from vector2.devtools.context.decisions import Draft, confirm_text, read_decisions, write_text
+from vector2.devtools.context.index import Reader
 
 
 def command(root: Path, args) -> int:

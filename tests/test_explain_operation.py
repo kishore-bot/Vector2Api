@@ -6,9 +6,9 @@ import json
 import pytest
 
 from vector2.api.explain import operation_info
-from vector2.cli.load import load_app
+from vector2.api.load import load_app
 from vector2.cli.main import main
-from vector2.cli.mcp_operations import AppTools
+from vector2.devtools.mcp.operations import AppTools
 from vector2.core.errors import CliError
 
 SHOP = '''\

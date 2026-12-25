@@ -534,7 +534,8 @@ NO_PERMISSION = Caller("blue", "visitor", ("items:read",))
 
 
 def test_guard_borders_and_check_know_both_decorators():
-    from vector2.cli import borders, check, guard_task
+    from vector2.devtools.checks import borders, check
+    from vector2.devtools.guard import task as guard_task
 
     assert guard_task._MARKS["vector2.ai.knowledge.rag"] == "rag"
     assert guard_task._MARKS["vector2.ai.knowledge.cag"] == "cag"

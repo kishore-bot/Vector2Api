@@ -53,7 +53,7 @@ vector mcp --app app.py --expose Orders.recent --expose Orders.one --role coding
 - `--app-origin` and `--app-ca` point to a running app over HTTPS on loopback, if the tools must call it.
 - `--approve-action` allows one matching action that `vector guard pre` asked about.
 
-Tools the Guard knows (`_TOOLS` in `python/vector2/cli/guard.py`):
+Tools the Guard knows (`_TOOLS` in `python/vector2/devtools/guard/guard.py`):
 
 | Tool | What it does |
 | --- | --- |
@@ -134,7 +134,7 @@ vector agent apply <ID>             # type APPROVE at the terminal to apply
 vector agent reject <ID>            # reject one pending proposal
 ```
 
-A proposal is the full file contents, plus an optional unit to generate. It is staged in a private copy, checked by Guard, and stored with a digest. Apply works only from an interactive terminal, and only if the project still matches the snapshot the proposal was made against (`python/vector2/cli/agent_change.py`). Proposed tests are the agent's own code: they run at propose time only with `--allow-tests`, only when `vector.guard.toml` neither denies nor reviews `run_tests`, and only after the static checks pass. They run on a copy, in the same Linux namespaces as [the sandbox](#-the-sandbox): no network except an own `localhost`, no files of your computer, and every process ends with the run. Python's packages are there, read-only. When Linux refuses user namespaces (some containers, and Ubuntu with its default AppArmor rule), the tests run without isolation and the message says so. Paths in folders that the static checks skip (`build`, `dist`, `vendor`, `target`, `venv`, `node_modules`) are refused.
+A proposal is the full file contents, plus an optional unit to generate. It is staged in a private copy, checked by Guard, and stored with a digest. Apply works only from an interactive terminal, and only if the project still matches the snapshot the proposal was made against (`python/vector2/devtools/guard/change.py`, asked from `python/vector2/cli/agent_change.py`). Proposed tests are the agent's own code: they run at propose time only with `--allow-tests`, only when `vector.guard.toml` neither denies nor reviews `run_tests`, and only after the static checks pass. They run on a copy, in the same Linux namespaces as [the sandbox](#-the-sandbox): no network except an own `localhost`, no files of your computer, and every process ends with the run. Python's packages are there, read-only. When Linux refuses user namespaces (some containers, and Ubuntu with its default AppArmor rule), the tests run without isolation and the message says so. Paths in folders that the static checks skip (`build`, `dist`, `vendor`, `target`, `venv`, `node_modules`) are refused.
 
 ## 💬 Model calls: the AI gateway
 

@@ -7,7 +7,7 @@ from contextlib import ExitStack, suppress
 from pathlib import Path
 from secrets import token_hex
 
-from vector2.cli.mcp_write import _open_directory, _project_directory
+from vector2.devtools.mcp.write import _open_directory, _project_directory
 
 _PATHS = frozenset({
     ".mcp.json", ".claude/settings.json", "CLAUDE.md", ".codex/config.toml",

@@ -60,8 +60,8 @@ def register(subparsers: Any) -> None:
 
 
 def command(args: argparse.Namespace) -> int:
-    from vector2.cli.load import folder_of, load_app
-    from vector2.cli.structure import warnings_of
+    from vector2.api.load import folder_of, load_app
+    from vector2.devtools.checks.structure import warnings_of
     from vector2.config.rules import enforce
 
     os.environ[FLAVOR_VARIABLE] = args.flavor

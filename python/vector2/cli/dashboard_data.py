@@ -5,7 +5,8 @@ from collections import Counter, defaultdict, deque
 from pathlib import Path
 from time import monotonic, time
 
-from vector2.cli import guard_store, mcp_project
+from vector2.devtools.guard import store as guard_store
+from vector2.devtools.mcp import project as mcp_project
 from vector2.runtime import pulse_store
 from vector2.runtime.pulse_live import CACHE_FIELDS
 

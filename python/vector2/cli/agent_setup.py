@@ -6,9 +6,10 @@ import sys
 import warnings
 from pathlib import Path
 
-from vector2.cli import agent_config, agent_files, agent_hook, agent_probe, guard_store
-from vector2.cli.agent_perm import Policy
-from vector2.cli.guard import Guard
+from vector2.cli import agent_config, agent_files, agent_hook, agent_probe
+from vector2.devtools.guard import store as guard_store
+from vector2.devtools.guard.policy import Policy
+from vector2.devtools.guard.guard import Guard
 from vector2.core.errors import CliError
 
 

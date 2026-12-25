@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from vector2.config.settings import Config
-from vector2.cli.guard_task import _migrations
+from vector2.devtools.guard.task import _migrations
 from vector2.core.errors import CliError, Invalid, StartupError
 from vector2.data.db import open_db
 from vector2.data.migrate import run

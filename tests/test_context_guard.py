@@ -9,12 +9,13 @@ import pytest
 from context_shop import edit, make
 from test_mcp_cli import session
 
-from vector2.cli import agent_change, agent_hook, guard_store
+from vector2.devtools.guard import change as agent_change, store as guard_store
+from vector2.cli import agent_hook
 from vector2.cli.agent_config import _OLD_BLOCKS, _instructions
-from vector2.cli.agent_perm import Policy
-from vector2.cli.context import scope
-from vector2.cli.context.review import review
-from vector2.cli.guard import Guard
+from vector2.devtools.guard.policy import Policy
+from vector2.devtools.context import scope
+from vector2.devtools.context.review import review
+from vector2.devtools.guard.guard import Guard
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Guard runs only on Linux")
 ALLOW = ["features/orders", "tests/test_orders.py"]
@@ -152,7 +153,7 @@ def test_generated_units_and_proposals_obey_the_task(shop):
 
 
 def test_an_agent_proposes_a_decision_and_the_operator_applies_it(shop, monkeypatch):
-    monkeypatch.setattr("vector2.cli.mcp_runner.run_isolated_tests", lambda root: {"status": "passed"})
+    monkeypatch.setattr("vector2.devtools.mcp.runner.run_isolated_tests", lambda root: {"status": "passed"})
     scope.start(shop, "refunds", ALLOW)
     made = agent_change.propose(shop, {
         "reason": "why", "files": [{"path": "features/orders/tax.py", "content": "RATE = 19\n"}],

@@ -3,8 +3,8 @@
 from collections import deque
 from dataclasses import dataclass
 
-from vector2.cli.context.find import Found, shown
-from vector2.cli.context.index import CodeIndex, Use
+from vector2.devtools.context.find import Found, shown
+from vector2.devtools.context.index import CodeIndex, Use
 
 MOST_USES = 50
 

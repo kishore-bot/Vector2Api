@@ -15,7 +15,7 @@ from vector2.ai.ledger import DuplicateRequest, Ledger, Quota, QuotaExceeded, Sp
 from vector2.ai.providers import Anthropic, Gemini, OpenAI
 from vector2.ai.run import run
 from vector2.ai.tools import Approvals, Tools
-from vector2.cli.guard_store import activity
+from vector2.devtools.guard.store import activity
 from vector2.cli.main import main
 from vector2.config.secret import Secret
 from vector2.config.settings import Config

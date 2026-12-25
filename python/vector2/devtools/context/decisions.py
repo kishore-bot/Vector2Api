@@ -14,8 +14,8 @@ from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 
-from vector2.cli.context.index import CodeIndex
-from vector2.cli.mcp_project import _credential_marker
+from vector2.devtools.context.index import CodeIndex
+from vector2.devtools.mcp.project import _credential_marker
 
 FOLDER = "docs/decisions"
 # A lesson is a mistake that must not come back.

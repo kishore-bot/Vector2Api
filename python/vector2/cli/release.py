@@ -16,9 +16,10 @@ from time import monotonic
 
 from vector2.core import osfs
 from vector2.api.openapi import openapi
-from vector2.cli import mcp_project, security
-from vector2.cli.check import check_unit
-from vector2.cli.load import folder_of, load_app
+from vector2.devtools.mcp import project as mcp_project
+from vector2.devtools.checks import security
+from vector2.devtools.checks.check import check_unit
+from vector2.api.load import folder_of, load_app
 from vector2.cli.release_contracts import check_migrations, require_compatible
 from vector2.cli.release_deps import artifact_inventory
 from vector2.cli.wheel import inspect_wheel

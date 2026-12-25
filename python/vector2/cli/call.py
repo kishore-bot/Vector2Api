@@ -4,12 +4,11 @@ import json
 import math
 import os
 from pathlib import Path
-from urllib.parse import quote, urlencode
 
 from vector2 import _native
+from vector2.api.address import find, target
 from vector2.api.app import App
 from vector2.core.errors import CliError
-from vector2.core.plan import Operation
 
 
 def call(
@@ -53,45 +52,6 @@ def call(
     except ValueError:
         pass  # a stream or an empty answer is printed as it came
     return status, text
-
-
-def find(app: App, name: str) -> Operation:
-    for operation in app._operations:
-        if operation.name.lower() == name.lower():
-            return operation
-    names = ", ".join(sorted(operation.name for operation in app._operations))
-    raise CliError(f"there is no operation {name}. The app has: {names}")
-
-
-def target(operation: Operation, values: list[str]) -> str:
-    """Path and query string, from `name=value` arguments."""
-    given: dict[str, str] = {}
-    for item in values:
-        key, sign, value = item.partition("=")
-        if not sign:
-            raise CliError(f"write {item} as name=value")
-        if key in given:
-            raise CliError(f"{key} is given twice")
-        given[key] = value
-    path = operation.path
-    for parameter in operation.path_params:
-        if parameter.name not in given:
-            raise CliError(f"{operation.name} needs {parameter.name}=...")
-        value = quote(given.pop(parameter.name), safe="")
-        if value in {".", ".."}:
-            # quote() keeps dots, and a client or proxy may fold "/../" into another route.
-            raise CliError(f"{parameter.name} cannot be . or ..")
-        path = path.replace(f"{{{parameter.name}}}", value)
-    for parameter in operation.query_params:
-        if parameter.name not in given and not parameter.optional:
-            raise CliError(f"{operation.name} needs {parameter.name}=...")
-    known = {parameter.name for parameter in operation.query_params}
-    if unknown := sorted(given.keys() - known):
-        allowed = [p.name for p in (*operation.path_params, *operation.query_params)]
-        takes = ", ".join(allowed) if allowed else "no values"
-        raise CliError(f"{operation.name} does not know {unknown[0]}. It takes {takes}")
-    # The server reads a plus sign as a space, so quote() sends a real plus as %2B and a space as %20.
-    return path + (f"?{urlencode(given, quote_via=quote)}" if given else "")
 
 
 def _body(data: str) -> bytes:

@@ -8,7 +8,7 @@ import pytest
 
 from vector2.cli.main import load_app, main
 from vector2.core.errors import CliError
-from vector2.cli.new import new_project, new_unit
+from vector2.devtools.scaffold.new import new_project, new_unit
 from vector2.cli.venv import venv_python
 
 

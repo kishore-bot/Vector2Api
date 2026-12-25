@@ -6,7 +6,7 @@ Thank you for helping. Vector2API is alpha, so small, well-tested changes are th
 
 | Path | Contents |
 | --- | --- |
-| `python/vector2/` | The Python package. CLI in `python/vector2/cli/` |
+| `python/vector2/` | The Python package. CLI in `python/vector2/cli/` (commands only), what the commands, the Guard and the MCP server share in `python/vector2/devtools/` |
 | `crates/` | Rust crates: `v2-core`, `v2-dashboard`, `v2-db`, `v2-native`, `v2-python` (PyO3 module), `v2-transport`, `vector2-sdk` |
 | `native/` | C and C++ headers (`native/include/`) for the native SDK |
 | `tests/` | pytest tests and benchmarks |
