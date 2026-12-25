@@ -352,7 +352,7 @@ Import from the top-level `vector2` package unless a path is given.
 
 - `vector2.ai.gateway.AI`: metered model calls, scoped to the caller. `Llm`, `Provider` protocol.
 - `vector2.ai.memory.Memory`: three layers (thread, per user, shared RAG).
-- `vector2.ai.sandbox.run_python(code, timeout=5.0, memory_mb=256, cpu_seconds=5)`: subprocess runner; no network or filesystem isolation.
+- `vector2.ai.sandbox.run_python(code, timeout=5.0, memory_mb=256, cpu_seconds=5)`: runs code in its own process. On Linux it has no network and none of your files; without user namespaces it refuses to run unless you allow it.
 - `vector2.ai.agent_decl.agent(*, tools, approve=(), name=None, steps=...)`: declared planner.
 - `vector2.ai.run.run(steps=12, tools=8, tokens=65536, deadline="30s")`.
 - `vector2.ai.evals`: `load_cases`, `run`, `score`, `report_json`.

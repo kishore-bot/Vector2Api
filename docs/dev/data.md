@@ -1,6 +1,6 @@
 # 🗄️ Data
 
-Tables are Python classes. A `Model` is a table, its fields are columns. The default database is PostgreSQL. SQLite, MySQL and MongoDB are supported through port adapters (see [Databases](#-databases)).
+Tables are Python classes. A `Model` is a table, its fields are columns. The default database is PostgreSQL. SQLite, MySQL, MongoDB and Neo4j are supported through port adapters (see [Databases](#-databases)).
 
 ## 🧱 Models
 
@@ -254,7 +254,7 @@ entries = await audit.entries(db, caller)        # needs the audit:read permissi
 broken_at = await audit.verify(db, "acme")       # None when the chain is intact
 ```
 
-`audit.audited(...)` wraps a sink so that calls are recorded. Use `verify` in a scheduled job to detect tampering.
+`vector db migrate` makes the table `audit_rows` when a module of your app imports `vector2.data.audit`. `audit.audited(...)` wraps a sink so that calls are recorded. Use `verify` in a scheduled job to detect tampering.
 
 ## 🔌 Databases
 

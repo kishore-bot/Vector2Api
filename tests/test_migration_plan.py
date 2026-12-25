@@ -1,5 +1,8 @@
 """Planning is deterministic and does not need a live database."""
 
+import subprocess
+import sys
+
 import pytest
 
 from vector2.core.errors import CliError
@@ -74,3 +77,15 @@ def test_rebuild_fk_after_replacing_key_and_index():
     assert "CREATE INDEX" in steps[3].sql
     assert "FOREIGN KEY" in steps[4].sql
     assert plan(new, old, {})[2].sql == 'DROP INDEX public."ix"'
+
+
+def test_the_tables_of_the_audit_log_and_of_payments_belong_to_the_app_that_uses_them(tmp_path):
+    # A process of its own: here every test file shares the loaded models.
+    code = ("import sys; from pathlib import Path; from vector2.data.model import meta_of; "
+            "from vector2.data.migrate.catalog import discover; import {}; "
+            "print(*[meta_of(model).table for model in discover(Path(sys.argv[1]))])")
+    for module, tables in (("vector2.data.db", ""), ("vector2.data.audit", "audit_rows"),
+                           ("vector2.payments", "audit_rows payment_receipts")):
+        run = subprocess.run([sys.executable, "-c", code.format(module), str(tmp_path)],
+                             capture_output=True, text=True, timeout=60)
+        assert run.stdout.strip() == tables, run.stderr

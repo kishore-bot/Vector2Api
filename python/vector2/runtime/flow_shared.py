@@ -11,7 +11,7 @@ from collections import deque
 from collections.abc import Callable
 from typing import Any, Literal, Self
 
-from vector2.core.errors import Overloaded
+from vector2.core.errors import Overloaded, Unavailable
 from vector2.runtime.flow import Flow, _at_least_one, _not_negative
 from vector2.runtime.scope import scope as scope_type
 
@@ -351,8 +351,11 @@ class StateFlow[T](Flow[T]):
 
 
 def serving(flow: Any) -> None:
-    """Called by `@stream` before it reads a flow, so that `end_streams` finds it."""
+    """Called by `@stream` before it reads a flow, so that `end_streams` finds it.
+    A flow that has ended has nothing to send: the client gets 503, not a server error."""
     if isinstance(flow, (SharedFlow, StateFlow)):
+        if flow._closed:
+            raise Unavailable("this stream has ended")
         _SERVING.add(flow)
 
 

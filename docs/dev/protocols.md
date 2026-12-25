@@ -31,7 +31,7 @@ Every operation of your app is typed and has a permission. The protocol modules 
 
 ## 🧾 JSON-RPC
 
-`vector2.protocols.jsonrpc.Rpc` serves JSON-RPC 2.0 requests. `operations_methods(policy)` maps each operation to a method name. Malformed requests get the standard JSON-RPC error codes.
+`vector2.protocols.jsonrpc.Rpc` serves JSON-RPC 2.0 requests. `operations_methods(policy)` gives two methods: `operations.list` and `operations.call`. Malformed requests get the standard JSON-RPC error codes.
 
 ## 🤝 A2A and the agent card
 
@@ -151,14 +151,19 @@ class Forecast:
     city: str
     temp: int
 
+@dataclass
+class Trip:
+    city: str
+    temp: int
+
 @unit
 class Trips:
     connect: Connections
 
     @query(allow="trips.plan")
-    async def plan(self, caller: Caller, city: str):
+    async def plan(self, caller: Caller, city: str) -> Trip:
         answer = await self.connect.call("weather", "forecast", {"city": city}, into=Forecast)
-        return {"city": city, "temp": answer.data.temp}
+        return Trip(city, answer.data.temp)
 ```
 
 - `text` is the text answer (MCP text content, A2A text parts), at most 32768 characters.

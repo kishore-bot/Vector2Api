@@ -9,12 +9,13 @@ from pathlib import Path
 
 import pytest
 
-from vector2 import Forbidden, Invalid, NotFound, Secret, StartupError
+from vector2 import App, Forbidden, Invalid, NotFound, Reply, Request, Secret, StartupError, command, query, raw, unit
 from vector2.data import batch
 from vector2.core.unit import Caller
 from vector2.storage import FileRef, Storage, StorageSettings, TooLarge
 from vector2.storage.local import LocalBackend
 from vector2.storage.paths import clean_path, tenant_folder
+from vector2.testing import TestApp
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="local storage needs dir_fd (Linux)")
 
@@ -253,3 +254,30 @@ def test_settings_refuse_bad_values() -> None:
         StorageSettings(signing_key=Secret("short"))
     with pytest.raises(ValueError, match="link_prefix"):
         StorageSettings(link_prefix="files")
+
+
+async def test_a_route_without_a_database_uses_the_files_of_its_tenant(root: Path, clock: Clock) -> None:
+    @unit
+    class Photos:
+        files: Storage
+
+        @command(path="/", allow="photos")
+        async def add(self, name: str) -> FileRef:
+            return await self.files.put(name, b"cow")
+
+        @query(path="/", allow="photos")
+        async def names(self) -> list[FileRef]:
+            return await self.files.list_files()
+
+        @raw("GET", "/raw", allow="photos")
+        async def plain(self, request: Request) -> Reply:
+            return Reply(200, (), await self.files.get(FileRef(request.query)))
+
+    files = Storage(LocalBackend(root), StorageSettings(), clock=clock)
+    tokens = {name: Caller(name, name, ("photos",)) for name in (BLUE, GREEN)}
+    async with TestApp(App(Photos, provide=[files], tokens=tokens)) as test:
+        assert (await test.call("photos.add", {"name": "a.jpg"}, token=BLUE)).json == {"path": "a.jpg"}
+        assert (await test.call("photos.names", token=BLUE)).json == [{"path": "a.jpg"}]
+        assert (await test.call("photos.names", token=GREEN)).json == []
+        blue = [("authorization", f"Bearer {BLUE}")]
+        assert (await test.request("GET", "/photos/raw?a.jpg", headers=blue)).body == b"cow"

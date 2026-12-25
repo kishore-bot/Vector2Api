@@ -18,7 +18,7 @@ max_link_seconds = 3600
 | `path` | Local folder, relative to the project. No `..`, no absolute path. |
 | `max_size` | Largest file in bytes. |
 | `max_link_seconds` | Longest lifetime of a signed or share link. |
-| `link_prefix` | Address that signed links start with. **No route serves it yet.** |
+| `link_prefix` | Address that signed links start with. `[files] links = true` adds the route that serves them. |
 | `bucket` | Bucket (S3, GCS) or container (Azure). Cloud providers only. |
 | `prefix` | A folder every file starts with inside the bucket. |
 | `endpoint` | Custom address (MinIO, R2, Azure account). Plain `http` is for dev only. |
@@ -100,17 +100,14 @@ upload_ttl_seconds = 86400
 
 ## ⬆️ Resumable uploads (tus)
 
-`vector2.files.resumable` follows tus 1.0.0 core. The file path goes in a `Vector-Path` header.
+`vector2.files.resumable` follows tus 1.0.0 core. `[files] resumable = true` adds its routes under `uploads_prefix`. The file path goes in a `Vector-Path` header.
 
 > [!WARNING]
 > The checksum, expiration and concatenation extensions of tus are **not built**. Keep `upload_max_bytes` at or below `storage.max_size`.
 
 ## 🗂️ WebDAV
 
-`vector2.files.webdav` is a class 1 WebDAV dispatcher (RFC 4918) over `Storage`. You call it with `handle(storage, caller, DavRequest(...), quotas=...)`.
-
-> [!WARNING]
-> The engine routes only GET, POST, PUT, PATCH and DELETE. PROPFIND, MKCOL, MOVE, COPY and OPTIONS cannot be routes yet. A route that needs them must call `handle` itself. Treat WebDAV as **partial**.
+`vector2.files.webdav` serves class 1 WebDAV (RFC 4918) over `Storage`. `[files] webdav = true` adds its routes under `webdav_prefix`, with all WebDAV methods. Each request needs a token.
 
 ## 📡 FTP, FTPS, SFTP and SMB
 

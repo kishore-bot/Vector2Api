@@ -64,7 +64,7 @@ ADDONS: dict[str, Addon] = {
                    requires=('"azure-storage-blob==12.31.1"', '"azure-identity==1.27.1"')),
     "mysql": Addon("P65", True, modules=("vector2.data.port.mysql",), extra="mysql",
                    requires=('"PyMySQL>=1.1.1,<2"',)),
-    "sqlite": Addon("P65", False),
+    "sqlite": Addon("P65", True, modules=("vector2.data.port.sqlite",)),
     "mongodb": Addon("P65", True, modules=("vector2.data.port.mongo",), extra="mongodb",
                      requires=('"pymongo>=4.9,<5"',)),
     "neo4j": Addon("P74", True, modules=("vector2.data.port.neo4j",), extra="neo4j",

@@ -36,7 +36,7 @@ class Answers:
     async def create(self, question: str) -> Answer: ...
 ```
 
-Call `payments.bind(db)` once at startup. The replay store and the audit log use that database.
+Call `payments.bind(db)` once at startup. The replay store and the audit log use that database. `vector db migrate` makes their tables, `payment_receipts` and `audit_rows`.
 
 ## 🔁 The flow for one call
 

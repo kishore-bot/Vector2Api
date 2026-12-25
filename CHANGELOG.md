@@ -2,6 +2,17 @@
 
 All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 
+## 1.0.0 (not released yet)
+
+### Fixed
+- A route that uses `Storage` works without a database. It answered 403.
+- `vector db migrate` makes the tables of the audit log (`audit_rows`) and of payments (`payment_receipts`) for an app that imports them.
+- A `@stream` that returns a flow that has ended answers 503. It answered 500.
+- `vector add sqlite` works.
+
+### Documents
+- New: [All features](docs/dev/features.md), one page with a tested sample of each part, and [What stays the same](docs/dev/stability.md).
+
 ## 0.4.0 (alpha, pre-release)
 
 ### Change your code

@@ -787,7 +787,7 @@ WebSocket and WebTransport need one worker. See [Flows and streams](coroutines-a
 
 ## 📦 Files and services
 
-`Storage` keeps files, on the local disk or in S3, GCS or Azure. Each tenant has its own folder. Today a unit that uses `Storage` must also use `Db`, else its routes answer 403.
+`Storage` keeps files, on the local disk or in S3, GCS or Azure. Each tenant has its own folder, so a route that uses files is not public.
 
 <!-- sample: files -->
 ```python
@@ -1242,7 +1242,7 @@ class Answers:
 app = App(Answers)
 ```
 
-Its two tables are not part of `vector db migrate` yet. Make them once with `db.create_tables(PaymentReceipt, audit.AuditRow)`.
+`vector db migrate` makes its two tables, `payment_receipts` and `audit_rows`.
 
 <!-- calls: payments -->
 ```text

@@ -326,7 +326,7 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
 
         call = cache_context(call, graph._method_cache)
     if is_async and (guard is not None or events is not None or graph.cached_methods
-                     or _uses_db([graph.units[cls], *needs.values()])):
+                     or _needs_request([graph.units[cls], *needs.values()])):
         extra = not mark.public and ("caller", 0) not in sources
         if extra:
             sources.append(("caller", 0))
@@ -410,7 +410,7 @@ def _raw_operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> O
         def call(parts, *args):
             return as_reply(bound(build(parts, args)))
 
-    if is_async and _uses_db([graph.units[cls]]):
+    if is_async and _needs_request([graph.units[cls]]):
         # The caller's tenant, as in other routes. No transaction: open one for several writes.
         call = batch.handler(call, where, None if mark.public else 1, mark.public, False)
     elif _uses_db([graph.units[cls]]):
@@ -443,6 +443,16 @@ def _raw_operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> O
 def _uses_db(nodes):
     return any(is_class(node.provides, "vector2.data.db", "Db") or getattr(node.source, "_stored", None) is not None
                or _uses_db(node.needs.values()) for node in nodes)
+
+
+def _uses_files(nodes):
+    return any(is_class(node.provides, "vector2.storage.api", "Storage") or _uses_files(node.needs.values())
+               for node in nodes)
+
+
+def _needs_request(nodes):
+    """Rows and files belong to the tenant of the request, so their code must know the request."""
+    return _uses_db(nodes) or _uses_files(nodes)
 
 
 def _reaches_caller(nodes: Iterable[Node]) -> bool:

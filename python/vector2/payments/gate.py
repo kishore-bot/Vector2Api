@@ -76,6 +76,8 @@ class PaymentReceipt(Model, table="payment_receipts"):
     created_at: Annotated[str, MaxLen(40)]
     expires_at: Annotated[str, MaxLen(40)]
 
+MODELS = (PaymentReceipt,)
+
 class PaymentGate:
     """One payee: a network, an asset, a receiving address and a facilitator. Provider-neutral
     names: the facilitator is any x402 facilitator URL that the owner configures."""
