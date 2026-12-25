@@ -26,8 +26,8 @@ _LAZY = {
     "Secret": "vector2.config.secret",
     "Config": "vector2.config.settings",
     "settings": "vector2.config.settings",
-    "cached": "vector2.core.caching",
-    "invalidate": "vector2.core.caching",
+    "cached": "vector2.data.cached",
+    "invalidate": "vector2.data.cached",
     "BoundaryError": "vector2.core.errors",
     "Conflict": "vector2.core.errors",
     "DatabaseError": "vector2.core.errors",
@@ -270,7 +270,6 @@ if TYPE_CHECKING:
     from vector2.config.flags import flag
     from vector2.config.secret import Secret
     from vector2.config.settings import Config, settings
-    from vector2.core.caching import cached, invalidate
     from vector2.core.errors import (
         BoundaryError,
         Conflict,
@@ -311,6 +310,7 @@ if TYPE_CHECKING:
         unit,
     )
     from vector2.core.versions import versioned
+    from vector2.data.cached import cached, invalidate
     from vector2.data.db import Db, open_db
     from vector2.data.model import Deleted, Encrypted, Index, Model, Ref, Searchable, Unique, key, now, version
     from vector2.data.paging import Page

@@ -134,6 +134,21 @@ class NeverImports:
 
 
 @dataclass(frozen=True, slots=True)
+class CoreAsksParts:
+    """The core imports no feature. A feature registers a `Part` instead, see `vector2.core.parts`."""
+
+    base: frozenset[str]
+    # The wrapping of a request (access, batch, transaction) has a fixed order, and the core keeps it.
+    known: frozenset[tuple[str, str]]
+
+    def broken(self, code: Code) -> list[str]:
+        return [f"{one}. Give the feature a method in its `Part` instead."
+                for one in code.imports
+                if package_of(one.source) == "core" and package_of(one.target) not in self.base
+                and one.when != TYPE and (one.source, one.target) not in self.known]
+
+
+@dataclass(frozen=True, slots=True)
 class NoPackageCircle:
     """Packages may not import each other in a circle at load time, except inside `allowed`."""
 
@@ -173,6 +188,13 @@ class Architecture:
 RULES: tuple[Rule, ...] = (
     OnlyEntryPointsImport("cli", frozenset({"vector2.testing_plugin"})),
     NeverImports("devtools", "ai"),
+    CoreAsksParts(frozenset({"core", "config", "runtime", "(root)"}), frozenset({
+        ("vector2.core.graph.graph", "vector2.data.db"),
+        ("vector2.core.plan", "vector2.authz.guard"),
+        ("vector2.core.plan", "vector2.data.batch"),
+        ("vector2.core.plan", "vector2.data.tx"),
+        ("vector2.core.unit", "vector2.data.select"),
+    })),
     NoPackageCircle(frozenset({"core", "config", "runtime"})),
     NoModuleCircle(),
 )
@@ -193,6 +215,7 @@ def _tree(root: Path, files: dict[str, str]) -> Path:
 
 @pytest.mark.parametrize(("files", "said"), [
     ({"api/a.py": "def f():\n    from vector2.cli import b\n", "cli/b.py": ""}, "may import `cli`"),
+    ({"core/a.py": "def f():\n    from vector2.mail import b\n", "mail/b.py": ""}, "in its `Part` instead"),
     ({"devtools/a.py": "from vector2.ai.b import c\n", "ai/b.py": "c = 1\n"}, "must not import `ai`"),
     ({"web/a.py": "from vector2.observe import b\n", "observe/b.py": "",
       "observe/c.py": "import vector2.web.d\n", "web/d.py": ""}, "Packages import each other"),

@@ -17,15 +17,10 @@ from vector2.core.errors import StartupError
 from vector2.core.reply import Reply, Request, as_reply
 from vector2.core.route_limits import AdaptiveLimit, Rate
 from vector2.core.graph import CALLER, Graph, Node
-from vector2.core.parts import is_class, loaded
-lazy from vector2.data import batch
-lazy from vector2.data.db import Db
-lazy from vector2.data.model import Model, meta_of
-lazy from vector2.data.page import filter_shape, pages_of, plan_page
-lazy from vector2.data.row import WRITES, plan_row
-lazy from vector2.data.select import Select
+from vector2.core.parts import is_class, parts
 from vector2.runtime.stream import streaming
 from vector2.core.idempotency import route
+lazy from vector2.data import batch
 lazy from vector2.data.tx import transactional
 from vector2.core.types import Shape, accepts, hints, shape_of, type_name
 from vector2.core.unit import (
@@ -38,13 +33,7 @@ from vector2.core.unit import (
     ClientAddress,
     Inject,
     OperationMark,
-    kebab,
 )
-
-if typing.TYPE_CHECKING:
-    from vector2.data.page import PagePlan
-    from vector2.data.row import RowPlan
-
 
 @dataclass(frozen=True, slots=True)
 class Parameter:
@@ -77,9 +66,9 @@ class Operation:
     # Not read by Rust: what `Inject[...]` parameters get.
     needs: dict[str, Node]
     # A page that the engine serves without Python. Then `call` is None.
-    page: "PagePlan | None" = None
+    page: Any = None
     # One row by its key, which the engine serves without Python. See `native`.
-    row: "RowPlan | None" = None
+    row: Any = None
     # A GET answer carries an ETag, and a request that has it gets 304.
     etag: bool = False
     # Set for a `client: ClientAddress` parameter. The engine calls it with the address.
@@ -145,8 +134,8 @@ def compile_units(graph: Graph) -> list[Operation]:
         policy = graph.policy = policy_of(graph)
     for cls in graph.units:
         found = [(name, _maker(mark), mark) for name, mark in _marked(cls)]
-        if loaded("data.select"):
-            found += [(name, _page if select.action is None else _row, select) for name, select in pages_of(cls)]
+        for part in parts():
+            found += part.routes(graph, cls)
         for name, make, mark in found:
             operation = make(graph, cls, name, mark)
             # `{id}` and `{name}` match the same requests.
@@ -177,15 +166,10 @@ def _default_rate(operation: Operation, rate: Rate | None) -> Operation:
 
 
 def _maker(mark: OperationMark) -> Callable:
-    if mark.webhook is not None:
-        return _webhook_operation
+    for part in parts():
+        if (make := part.route(mark)) is not None:
+            return make
     return _raw_operation if mark.raw else _operation
-
-
-def _webhook_operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Operation:
-    from vector2.webhooks.route import operation
-
-    return operation(graph, cls, name, mark, _join(getattr(cls, UNIT_PATH), mark.path, f"{cls.__name__}.{name}"))
 
 
 def _marked(cls: type) -> list[tuple[str, OperationMark]]:
@@ -196,102 +180,6 @@ def _marked(cls: type) -> list[tuple[str, OperationMark]]:
         if mark is not None:
             marks.append((name, mark))
     return marks
-
-
-def _page(graph: Graph, cls: type, name: str, select: Select[Any]) -> Operation:
-    where = f"{cls.__name__}.{name}"
-    mark = select.route
-    path = _join(getattr(cls, UNIT_PATH), f"/{kebab(name)}" if mark.path is None else mark.path, where)
-    if "{" in path:
-        raise StartupError(f"{where}: a page has no {{...}} in its path. Use .filter(...) instead")
-    plan = plan_page(select, where, mark.public)
-    limit = Shape("int", min=1, max=select.largest)
-    cursor = Shape("str", min=1, max=1024)
-    query_params = [
-        Parameter("limit", limit, True, select.size),
-        Parameter("cursor", cursor, True, None),
-        *(Parameter(f.name, filter_shape(select, f, where), True, None) for f in select.filters),
-    ]
-    limit_of_unit = vars(cls).get(UNIT_LIMIT)
-    return Operation(
-        name=where,
-        method="GET",
-        path=path,
-        public=mark.public,
-        allow=mark.allow,
-        call=None,  # type: ignore[arg-type]
-        is_async=False,
-        streams=False,
-        essential=mark.essential,
-        gate=None if limit_of_unit is None else (list(graph.units).index(cls), limit_of_unit),
-        path_params=[],
-        query_params=query_params,
-        body=None,
-        sources=[],
-        needs={},
-        page=plan,
-        rate=mark.rate,
-        adaptive=mark.adaptive,
-    )
-
-
-def _row(graph: Graph, cls: type, name: str, select: Select[Any]) -> Operation:
-    where = f"{cls.__name__}.{name}"
-    mark = select.route
-    writes = select.action in WRITES
-    if writes and graph.cached_methods:
-        # Their results would stay as they were after the write.
-        raise StartupError(
-            f"{where}: the app has @cached methods, which a write without Python would not clear. "
-            "Write a @command instead"
-        )
-    settings = graph._config.database
-    timeout = settings.transaction_timeout if settings is not None else Db.transaction_timeout
-    plan = plan_row(select, where, mark.public, timeout)
-    key = plan.key
-    create = select.action == "create"
-    default = "/" if create else f"/{{{key.name}}}"
-    path = _join(getattr(cls, UNIT_PATH), default if mark.path is None else mark.path, where)
-    found = re.findall(r"\{([^}]*)\}", path)
-    if create and found:
-        raise StartupError(f"{where}: a new row has no key yet, so its path has no {{...}}")
-    if not create and found != [key.name]:
-        raise StartupError(f"{where}: the path of .{select.action}() has {{{key.name}}}, the key, and no other {{...}}")
-    limit_of_unit = vars(cls).get(UNIT_LIMIT)
-    return Operation(
-        name=where,
-        method=plan.method,
-        path=path,
-        public=mark.public,
-        allow=mark.allow,
-        # The Python host calls it after a write, to clear what it keeps of the table.
-        call=_clearing(graph, plan.table) if writes else None,  # type: ignore[arg-type]
-        is_async=False,
-        streams=False,
-        essential=mark.essential,
-        gate=None if limit_of_unit is None else (list(graph.units).index(cls), limit_of_unit),
-        path_params=[] if create else [Parameter(key.name, key.shape, False, None)],
-        query_params=[Parameter(field.name, field.shape, False, None) for field in plan.query],
-        body=plan.body,
-        sources=[],
-        needs={},
-        row=plan,
-        rate=mark.rate,
-        adaptive=mark.adaptive,
-    )
-
-
-def _clearing(graph: Graph, table: str) -> Callable[[], None]:
-    """Clears the query cache of the worker for a table that the engine wrote."""
-
-    def clear() -> None:
-        node = graph.pages_db
-        db = graph.values.get(node) if node is not None else None
-        cache = getattr(db, "_cache", None)
-        if cache is not None:
-            cache.invalidate({table})
-
-    return clear
 
 
 # Handlers
@@ -326,7 +214,7 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
     slots: list[int | Node] = []
     takes_request = False
     # Rows to load before the handler, and the class of the body. See `vector2.authz.guard`.
-    rows: list[tuple[int, type[Model]]] = []
+    rows: list[tuple[int, type]] = []
     body_class: tuple[int, type] | None = None
     for param in list(inspect.signature(function).parameters.values())[1:]:
         here = f"{where}({param.name})"
@@ -363,9 +251,8 @@ def _operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Opera
             client_type = ClientAddress
             sources.append(("client", 0))
             continue
-        if place := _row_place(param, hint, placeholders):
-            about = meta_of(hint)
-            shape = next(field.shape for field in about._read[0] if field.name == about.key.name)
+        if row := _row_param(param, hint, placeholders):
+            place, shape = row
             path_params.setdefault(place, Parameter(place, shape, False, None))
             rows.append((len(sources), hint))
             sources.append(("path", placeholders.index(place)))
@@ -572,12 +459,8 @@ def _join(base: str, path: str, where: str) -> str:
 def _check_body(
     param: inspect.Parameter, shape: Shape, other: Shape | None, mark: OperationMark, here: str
 ) -> None:
-    if model := _model_in(shape):
-        raise StartupError(
-            f"{here}: a request cannot be a {model.__name__}, because then a client could set every "
-            f"field of the table. Take a dataclass with the fields it may set, and use "
-            f"{model.__name__}.of(...). To load a stored one, put {{{meta_of(model).key.name}}} in the path"
-        )
+    for part in parts():
+        part.body_check(param, shape, here)
     if mark.streams:
         raise StartupError(f"{here} comes from the request body, but a stream has none. Use @query or @command.")
     if other is not None:
@@ -586,22 +469,12 @@ def _check_body(
         raise StartupError(f"{here} is the body. It is always required, so it needs no default.")
 
 
-def _row_place(param: inspect.Parameter, hint: object, placeholders: list[str]) -> str | None:
-    """The part of the path with the key of a row: for `order: Order` it is `{id}`, `{order_id}` or `{order}`."""
-    if not loaded("data.model") or not isinstance(hint, type) or not issubclass(hint, Model) or hint is Model:
-        return None
-    key = meta_of(hint).key.name
-    names = (f"{param.name}_{key}", param.name, key)
-    return next((name for name in names if name in placeholders), None)
-
-
-def _model_in(shape: Shape) -> type[Model] | None:
-    if not loaded("data.model"):
-        return None
-    if isinstance(shape.build, type) and issubclass(shape.build, Model):
-        return shape.build
-    inner = [shape.item] if shape.item else [field.shape for field in shape.fields]
-    return next(filter(None, map(_model_in, inner)), None)
+def _row_param(param: inspect.Parameter, hint: object, placeholders: list[str]) -> tuple[str, Shape] | None:
+    """A parameter of a model type, which loads its row by the key in the path: (path name, shape of the key)."""
+    for part in parts():
+        if (found := part.row_param(param, hint, placeholders)) is not None:
+            return found
+    return None
 
 
 def _parameter(param: inspect.Parameter, shape: Shape, here: str) -> Parameter:
