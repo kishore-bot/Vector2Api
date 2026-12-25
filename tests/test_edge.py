@@ -4,13 +4,15 @@ import asyncio
 import contextlib
 import json
 import os
+import re
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
 import pytest
 
-from vector2 import App, Caller, Db, Model, Rate, StartupError, command, key, provider, query, unit
+from vector2 import App, Caller, Db, Model, NotFound, Rate, Reply, Request, StartupError, command, key, provider, query, stream, unit
 from vector2.config.settings import Config
-from vector2.core.unit import ClientAddress
+from vector2.core.unit import ClientAddress, raw
 from vector2.data.db import open_db
 from vector2.testing import TestApp
 from vector2.web.health import HealthCheck, HealthRoutes
@@ -39,6 +41,22 @@ class Notes:
     @query(path="/once", public=True, rate=Rate(1, per="minute"))
     def once(self) -> int:
         return 1
+
+    @query(path="/gone", public=True, etag=True)
+    def gone(self) -> Note:
+        raise NotFound("no note")
+
+    @query(path="/framed", public=True)
+    def framed(self) -> Reply:
+        return Reply.json({"ok": True}, headers=[("x-frame-options", "SAMEORIGIN")])
+
+    @raw("GET", "/raw", public=True)
+    async def plain(self, request: Request) -> Reply:
+        return Reply.json({"ok": True})
+
+    @stream(path="/lines", public=True)
+    async def lines(self) -> AsyncIterator[Note]:
+        yield Note("ann")
 
     @command(path="/", public=True)
     def add(self) -> int:
@@ -108,6 +126,8 @@ async def test_tcp_and_quic_answer_alike(tls, folder):
                 assert head.startswith(f"http/{version}"), (protocol, head)
                 assert "x-content-type-options: nosniff" in head, (protocol, path)
                 assert head.count("x-frame-options: deny") == 1
+            head, _ = await curl(protocol, "/notes/framed")
+            assert re.findall(r"x-frame-options: (\S+)", head) == ["sameorigin"], protocol
             head, body = await curl(protocol, "/notes/ip", "-H", "x-forwarded-for: 203.0.113.7")
             assert body.strip() == '"203.0.113.7"', (protocol, body)
             head, _ = await curl(protocol, "/notes/mine", *auth)
@@ -204,12 +224,23 @@ async def test_a_tag_is_no_way_around_sign_in_or_permissions():
             assert (await get(test, "/notes/mine", ("if-none-match", sent), token="eve")).status == 403
 
 
-async def test_only_routes_that_ask_are_tagged():
+async def test_a_failure_is_never_a_304():
+    async with served() as test:
+        reply = await get(test, "/notes/gone", ("if-none-match", "*"))
+        assert (reply.status, "etag" in headers(reply)) == (404, False)
+
+
+async def test_only_routes_that_ask_are_tagged(folder):
     async with served() as test:
         assert "etag" not in headers(await get(test, "/notes/ip"))
     async with served(config={"etag": {"enabled": True}}) as test:
         assert "etag" in headers(await get(test, "/notes/ip"))
         assert "etag" not in headers(await test.request("POST", "/notes"))
+        for path in ("/notes/lines", "/notes/raw"):
+            assert "etag" not in headers(await get(test, path)), path
+    async with served(Static(str(folder), path="/assets"), config={"etag": {"enabled": True}}) as test:
+        found = headers(await get(test, "/assets/app.3f9a2b1c.js"))
+        assert "vary" not in found and "public" in found["cache-control"]
 
 
 def test_etag_needs_a_get_route():
@@ -291,7 +322,11 @@ async def says_no():
     return False
 
 
-@pytest.mark.parametrize("behave", [raises, hangs, says_no])
+async def forgets_to_answer():
+    return None
+
+
+@pytest.mark.parametrize("behave", [raises, hangs, says_no, forgets_to_answer])
 async def test_a_failing_check_tells_nothing(behave):
     config = {"health": {"timeout": 0.2}}
     async with served(HealthRoutes, provide=[provider(Fine), broken(behave)], config=config) as test:
@@ -318,6 +353,7 @@ def folder(tmp_path):
         (public / "out").symlink_to(tmp_path / "secret.txt")
         (public / "up").symlink_to(tmp_path)
         (public / "hidden").symlink_to(public / ".env")
+        (public / ".shown").symlink_to(public / "a.txt")
     return public
 
 
@@ -348,11 +384,19 @@ async def test_ranges_stay_inside_the_file(folder, sent, status, body):
         assert (reply.status, reply.body) == (status, body)
 
 
+async def test_a_range_of_an_older_file_gives_the_whole_new_one(folder):
+    async with served(Static(str(folder), path="/assets")) as test:
+        tag = headers(await get(test, "/assets/a.txt"))["etag"]
+        for sent, status in ((tag, 206), ('"older"', 200)):
+            reply = await get(test, "/assets/a.txt", ("range", "bytes=2-4"), ("if-range", sent))
+            assert (reply.status, reply.body) == (status, b"234" if status == 206 else b"0123456789")
+
+
 async def test_nothing_outside_the_folder_is_served(folder, tls):
     app = App(Static(str(folder), path="/assets"), config={})
     paths = ["../secret.txt", "%2e%2e/secret.txt", "..%2fsecret.txt", "%2e%2e%2fsecret.txt", "css/../../secret.txt",
              "..%5csecret.txt", "a.txt%00.png", "%2fetc%2fpasswd", "/etc/passwd", ".env", "%2eenv", ".git/config",
-             "out", "up/secret.txt", "up/public/a.txt/x", "hidden", "css", "", "a.txt::$DATA"]
+             "out", "up/secret.txt", "up/public/a.txt/x", "hidden", ".shown", "css", "", "a.txt::$DATA"]
     async with app.serve(**tls.files) as server:
         for path in paths:
             command_ = tls.curl(server.port, f"/assets/{path}", "-w", "\n%{http_code}", "--path-as-is")
