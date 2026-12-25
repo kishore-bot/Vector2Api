@@ -9,10 +9,10 @@ from typing import Literal
 from vector2 import _native
 from vector2.core.errors import Forbidden, Invalid, StartupError
 from vector2.core.types import FieldShape, Shape, hints, shape_of
-from vector2.core.unit import OPERATION_MARK, READ_METHODS, Caller, _validate_allow
-from vector2.data import batch
-from vector2.data.tenant import is_unscoped
-from vector2.data.tx import current, stage_cache_invalidation
+from vector2.core.unit import JOB_MARK, OPERATION_MARK, READ_METHODS, Caller, _validate_allow
+lazy from vector2.data import batch
+lazy from vector2.data.tenant import is_unscoped
+lazy from vector2.data.tx import current, stage_cache_invalidation
 from vector2.runtime import pulse
 from vector2.runtime.scope import seconds
 
@@ -134,7 +134,6 @@ def _checked(shape, payload):
 def bind_cached(where, method, mark, unit, get_cache, events):
     """Compile a unit's cached method and bind it to the current app."""
     from vector2.events.api import LISTEN_MARK
-    from vector2.jobs.api import JOB_MARK
 
     if not inspect.isfunction(method) or not inspect.iscoroutinefunction(method):
         raise StartupError(f"{where}: put @cached on an async instance method.")

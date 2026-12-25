@@ -59,7 +59,8 @@ def register(subparsers: Any) -> None:
 
 
 def command(args: argparse.Namespace) -> int:
-    from vector2.cli.load import load_app
+    from vector2.cli.load import folder_of, load_app
+    from vector2.cli.structure import warnings_of
     from vector2.config.rules import enforce
 
     os.environ[FLAVOR_VARIABLE] = args.flavor
@@ -67,6 +68,8 @@ def command(args: argparse.Namespace) -> int:
     # The rules of the flavor, as `vector run` checks them: what it refuses is not exported either.
     for warning in enforce(app._config):
         print(warning, file=sys.stderr)
+    for finding in warnings_of(folder_of(args.target)):
+        print(finding, file=sys.stderr)
     manifest = build_manifest(app, args.target)
     # Paths in the manifest are relative to the folder of vector.toml, so it goes there.
     destination = args.output if args.output is not None else app._config.folder / MANIFEST

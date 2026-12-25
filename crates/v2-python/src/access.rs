@@ -34,7 +34,9 @@ impl RoleTable {
         let fresh = fresh.map(seconds).transpose()?;
         let known = named.iter().map(|(_, names)| names).chain(&sets).flatten();
         if !known.into_iter().all(|name| valid_permission(name)) {
-            return Err(PyValueError::new_err("check the permission names of the roles"));
+            return Err(PyValueError::new_err(
+                "check the permission names of the roles",
+            ));
         }
         // Building a large table must not hold up the other threads of Python.
         py.detach(|| {

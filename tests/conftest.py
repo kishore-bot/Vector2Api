@@ -126,6 +126,14 @@ def postgres():
 _numbers = itertools.count()
 
 
+@pytest.fixture(autouse=True)
+def no_framework_tables(monkeypatch):
+    """A real app has the tables of the features that it imports. Here all tests share one
+    process, so without this one test file would add tables to the migrations of another."""
+    if (catalog := sys.modules.get("vector2.data.migrate.catalog")) is not None:
+        monkeypatch.setattr(catalog, "FRAMEWORK_MODELS", ())
+
+
 @pytest.fixture
 def database(postgres):
     """An empty database for one test."""

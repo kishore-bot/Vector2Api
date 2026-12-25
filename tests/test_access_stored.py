@@ -122,7 +122,7 @@ class World:
         finally:
             _test_database.reset(token)
 
-    async def __call__(self, name, who, data=None, **values):
+    async def __call__(self, name, who, data=None, /, **values):
         options = {} if data is None else {"data": data}
         reply = await self.test.call(f"Docs.{name}", values, token=who, timeout=20, **options)
         if reply.status in (200, 204):
@@ -137,7 +137,7 @@ class World:
             await asyncio.sleep(0.05)
         raise AssertionError(f"{name} of {who} stayed {found!r}, not {wanted!r}")
 
-    async def ok(self, name, who, data=None, **values):
+    async def ok(self, name, who, data=None, /, **values):
         found = await self(name, who, data, **values)
         assert not isinstance(found, int), (name, who, found)
 
@@ -349,7 +349,7 @@ def test_fixed_roles_cannot_be_changed_and_replicas_cannot_be_fresh():
     class Fast:
         page = query(AccessNote, path="/", allow=DocCan.PURGE).newest().page(5)
 
-    database = {"database": {"name": "x"}}
+    database = {"database": {"name": "x", "user": "x"}}
     for cls, text in ((Lagging, "a replica can be behind"), (Fast, "cannot ask the database about 'docs:purge'")):
         with pytest.raises(StartupError, match=text):
             App(cls, tokens={"a": Caller("t", "a")}, config=database,
@@ -363,7 +363,8 @@ class AccessNote(Model, table="access_notes", tenant=True):
     tenant_id: str
 
 
-async def test_migrations_know_the_tables(tmp_path):
+async def test_migrations_know_the_tables(tmp_path, monkeypatch):
     from vector2.data.migrate.catalog import discover
 
+    monkeypatch.undo()  # conftest hides them from the other tests
     assert {AccessChange, AccessRole, AccessGrant, AccessMember, AccessEntry} <= set(discover(tmp_path))
