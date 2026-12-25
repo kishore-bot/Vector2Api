@@ -504,7 +504,7 @@ The columns are those of one `Unique()` or `unique=[...]`. An existing row gets 
 ### Text search
 
 ```python
-from vector2.data.model import Searchable
+from vector2 import Searchable
 
 class Order(Model, tenant=True):
     note: Annotated[str, Searchable()]
@@ -527,7 +527,7 @@ MongoDB finds only rows that were written after the field became `Searchable()`,
 ### Encrypted fields
 
 ```python
-from vector2.data.model import Encrypted
+from vector2 import Encrypted
 
 class Card(Model, tenant=True):
     id: UUID = key()                                # a UUID or str key, not an int

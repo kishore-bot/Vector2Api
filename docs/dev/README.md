@@ -20,6 +20,7 @@ Read these pages with search on the [documentation website](https://vector2api-d
 | --- | --- |
 | [🚀 Getting started](getting-started.md) | The 60-second path: install, `vector new`, `vector dev`, first call, first route, tests |
 | [🧑‍🏫 Tutorial](tutorial.md) | A task app with login, roles, search and totals, step by step |
+| [🧷 What stays the same](stability.md) | The names, commands and settings that keep working in every 1.x |
 | [⬆️ Version 0.4.0](upgrade-to-0-4.md) | What is new, how to install the pre-release, how to upgrade from 0.3.0 |
 | [🛒 Shop example](../../examples/shop/README.md) | One app with tenants, a database, migrations, a contract call and tests |
 | [From FastAPI](from-fastapi.md) | Migrate an order service one route at a time |

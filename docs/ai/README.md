@@ -18,7 +18,7 @@ Short guide for AI tools (Claude, Codex, Copilot, others). Human docs: [`docs/de
 - Use `async def` for anything that waits. A plain `def` must return quickly.
 - The server runs asyncio code on uvloop (Linux, macOS) or the standard loop (`[server] loop`, `VECTOR_LOOP`). Use the public asyncio API only, never loop internals.
 - Errors: raise `NotFound`, `Conflict`, `Invalid`, `Forbidden`, `Unavailable` from `vector2`.
-- Config goes in `vector.toml`. Typed settings use `@settings("section")` (`from vector2.config.settings import settings`).
+- Config goes in `vector.toml`. Typed settings use `@settings("section")` (`from vector2 import settings`).
 - Secrets go in the vault: `vector secrets set section.field`. Never in code or `vector.toml`.
 - Check your work: `vector check`, then `vector test`.
 - Import only from `vector2` (top level) or documented modules. Do not import private names (`_x`).
@@ -192,7 +192,7 @@ currency = "EUR"
 ```python
 from typing import Literal
 
-from vector2.config.settings import settings
+from vector2 import settings
 
 @settings("shop")
 class Shop:
@@ -206,8 +206,7 @@ vector secrets set shop.api_key
 ```
 
 ```python
-from vector2 import Secret
-from vector2.config.settings import settings
+from vector2 import Secret, settings
 
 @settings("shop")
 class Shop:

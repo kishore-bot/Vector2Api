@@ -40,8 +40,7 @@ name = "tasks.db"
 from datetime import datetime
 from typing import Annotated
 
-from vector2 import Model, key, now
-from vector2.data.model import Searchable
+from vector2 import Model, Searchable, key, now
 
 
 class Task(Model, tenant=True):
@@ -131,8 +130,7 @@ Bodies and answers are always classes. The engine checks the limits before your 
 `features/tasks/unit.py`:
 
 ```python
-from vector2 import Caller, Db, Select, command, query, unit
-from vector2.data.paging import Page
+from vector2 import Caller, Db, Page, Select, command, query, unit
 
 from features.tasks.models import Task
 from features.tasks.schemas import NewTask, OwnerTotal
@@ -252,9 +250,7 @@ app = make()
 ```python
 import asyncio
 
-from vector2 import StoredRoles
-from vector2.config.settings import Config
-from vector2.data.db import open_db
+from vector2 import Config, StoredRoles, open_db
 from vector2.login.stored import MODELS
 
 from features.tasks.models import Task

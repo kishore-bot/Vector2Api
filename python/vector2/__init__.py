@@ -24,6 +24,7 @@ _LAZY = {
     "Server": "vector2.api.app",
     "flag": "vector2.config.flags",
     "Secret": "vector2.config.secret",
+    "Config": "vector2.config.settings",
     "settings": "vector2.config.settings",
     "cached": "vector2.core.caching",
     "invalidate": "vector2.core.caching",
@@ -54,6 +55,11 @@ _LAZY = {
     "MaxLen": "vector2.core.unit",
     "MinLen": "vector2.core.unit",
     "Range": "vector2.core.unit",
+    "ClientAddress": "vector2.core.unit",
+    "Email": "vector2.core.unit",
+    "Pattern": "vector2.core.unit",
+    "Schemes": "vector2.core.unit",
+    "Url": "vector2.core.unit",
     "Rate": "vector2.core.route_limits",
     "AdaptiveLimit": "vector2.core.route_limits",
     "command": "vector2.core.unit",
@@ -65,14 +71,18 @@ _LAZY = {
     "unit": "vector2.core.unit",
     "versioned": "vector2.core.versions",
     "Db": "vector2.data.db",
+    "open_db": "vector2.data.db",
     "Deleted": "vector2.data.model",
     "Index": "vector2.data.model",
+    "Encrypted": "vector2.data.model",
     "Model": "vector2.data.model",
     "Ref": "vector2.data.model",
+    "Searchable": "vector2.data.model",
     "Unique": "vector2.data.model",
     "key": "vector2.data.model",
     "now": "vector2.data.model",
     "version": "vector2.data.model",
+    "Page": "vector2.data.paging",
     "Repo": "vector2.data.repo",
     "repo": "vector2.data.repo",
     "Given": "vector2.data.select",
@@ -120,76 +130,82 @@ _LAZY = {
 __all__ = [
     "Access",
     "AccessCan",
-    "Can",
-    "Cors",
-    "Role",
-    "SIGNED_IN",
-    "StoredRoles",
-    "rule",
+    "AdaptiveLimit",
     "Answer",
     "App",
     "BoundaryError",
-    "Call",
     "Breaker",
+    "Call",
     "Caller",
+    "Can",
     "Channel",
     "ChannelClosed",
     "Children",
+    "ClientAddress",
+    "Config",
     "Conflict",
-    "Count",
-    "Given",
-    "Through",
     "Contended",
+    "Cors",
+    "Count",
     "DatabaseError",
     "Db",
-    "Deleted",
-    "flag",
-    "versioned",
     "DeadlineExceeded",
+    "Deleted",
+    "Email",
+    "Encrypted",
     "EventRelay",
+    "FileRef",
     "Flow",
     "FlowClosed",
-    "SharedFlow",
-    "StateFlow",
-    "Subscription",
-    "TooManyListeners",
     "Forbidden",
+    "Given",
     "Handle",
     "Index",
     "Inject",
-    "Named",
     "Invalid",
     "Limits",
     "MaxLen",
     "MinLen",
-    "NativeExtension",
     "Model",
+    "Named",
+    "NativeExtension",
     "NotFound",
     "Outcome",
-    "Reply",
-    "Request",
     "Overloaded",
-    "FileRef",
+    "Page",
+    "Pattern",
     "Pool",
     "Range",
     "Rate",
-    "AdaptiveLimit",
-    "Repo",
     "Ref",
+    "Reply",
+    "Repo",
+    "Request",
+    "Role",
+    "SIGNED_IN",
+    "Schemes",
     "ScopeError",
+    "Searchable",
     "Secret",
     "Select",
     "Seq",
     "Server",
-    "Storage",
+    "SharedFlow",
     "StartupError",
+    "StateFlow",
+    "Storage",
+    "StoredRoles",
+    "Subscription",
+    "Through",
+    "TooManyListeners",
     "Unavailable",
     "Unique",
+    "Url",
     "VectorError",
-    "blocking",
     "after",
     "agent_flow",
     "before",
+    "blocking",
     "cached",
     "cag",
     "channel",
@@ -198,9 +214,8 @@ __all__ = [
     "cpu",
     "event",
     "event_id",
+    "flag",
     "invalidate",
-    "on_start",
-    "on_stop",
     "job",
     "job_id",
     "key",
@@ -208,13 +223,17 @@ __all__ = [
     "live_events",
     "now",
     "on",
-    "repo",
+    "on_start",
+    "on_stop",
+    "open_db",
     "outside",
     "provider",
     "publish",
     "pulse",
     "query",
     "raw",
+    "repo",
+    "rule",
     "rules",
     "scope",
     "seq",
@@ -224,6 +243,7 @@ __all__ = [
     "unit",
     "unscoped",
     "version",
+    "versioned",
 ]
 
 
@@ -242,24 +262,15 @@ def __dir__() -> list[str]:
 
 if TYPE_CHECKING:
     from vector2._native import NativeExtension
-    from vector2.authz.roles import SIGNED_IN, Access, AccessCan, Can, Cors, Role, rule
-    from vector2.authz.stored import StoredRoles
-    from vector2.api.app import App, Limits, Server
     from vector2.agents import agent_flow
-    from vector2.events import EventRelay, event, event_id, listen, live_events, publish
-    from vector2.jobs import job, job_id
-    from vector2.runtime import pulse
-    from vector2.runtime.breaker import Breaker
-    from vector2.config.settings import settings
+    from vector2.ai.knowledge import Answer, cag
+    from vector2.api.app import App, Limits, Server
+    from vector2.authz.roles import Access, AccessCan, Can, Cors, Role, SIGNED_IN, rule
+    from vector2.authz.stored import StoredRoles
+    from vector2.config.flags import flag
+    from vector2.config.secret import Secret
+    from vector2.config.settings import Config, settings
     from vector2.core.caching import cached, invalidate
-    from vector2.core.lifecycle import on_start, on_stop
-    from vector2.core.middleware import Call, Outcome, after, before
-    from vector2.core.reply import Reply, Request
-    from vector2.core.rules import rules
-    from vector2.core.route_limits import AdaptiveLimit, Rate
-    from vector2.data.db import Db
-    from vector2.data.repo import Repo, repo
-    from vector2.storage import FileRef, Storage
     from vector2.core.errors import (
         BoundaryError,
         Conflict,
@@ -274,24 +285,23 @@ if TYPE_CHECKING:
         Unavailable,
         VectorError,
     )
-    from vector2.runtime.flow import Channel, ChannelClosed, Flow, Seq, channel, seq
-    from vector2.runtime.flow_shared import FlowClosed, SharedFlow, StateFlow, Subscription, TooManyListeners
-    from vector2.data.model import Deleted, Index, Model, Ref, Unique, key, now, version
-    from vector2.config.flags import flag
-    from vector2.core.versions import versioned
-    from vector2.runtime.pools import Pool, blocking, cpu, on
-    from vector2.runtime.scope import Handle, scope, shield
-    from vector2.config.secret import Secret
-    from vector2.data.select import Select
-    from vector2.data.tenant import unscoped
-    from vector2.data.tx import Contended, outside
+    from vector2.core.lifecycle import on_start, on_stop
+    from vector2.core.middleware import Call, Outcome, after, before
+    from vector2.core.reply import Reply, Request
+    from vector2.core.route_limits import AdaptiveLimit, Rate
+    from vector2.core.rules import rules
     from vector2.core.unit import (
         Caller,
+        ClientAddress,
+        Email,
         Inject,
         MaxLen,
-        Named,
         MinLen,
+        Named,
+        Pattern,
         Range,
+        Schemes,
+        Url,
         command,
         contract,
         provider,
@@ -300,3 +310,21 @@ if TYPE_CHECKING:
         stream,
         unit,
     )
+    from vector2.core.versions import versioned
+    from vector2.data.db import Db, open_db
+    from vector2.data.model import Deleted, Encrypted, Index, Model, Ref, Searchable, Unique, key, now, version
+    from vector2.data.paging import Page
+    from vector2.data.repo import Repo, repo
+    from vector2.data.select import Given, Select
+    from vector2.data.tenant import unscoped
+    from vector2.data.tx import Contended, outside
+    from vector2.data.view import Children, Count, Through
+    from vector2.events import EventRelay, event, event_id, listen, live_events, publish
+    from vector2.jobs import job, job_id
+    from vector2.runtime import pulse
+    from vector2.runtime.breaker import Breaker
+    from vector2.runtime.flow import Channel, ChannelClosed, Flow, Seq, channel, seq
+    from vector2.runtime.flow_shared import FlowClosed, SharedFlow, StateFlow, Subscription, TooManyListeners
+    from vector2.runtime.pools import Pool, blocking, cpu, on
+    from vector2.runtime.scope import Handle, scope, shield
+    from vector2.storage import FileRef, Storage

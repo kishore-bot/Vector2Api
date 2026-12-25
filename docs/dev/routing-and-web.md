@@ -160,8 +160,7 @@ class Orders:
 ### 🚦 Limits
 
 ```python
-from vector2 import App
-from vector2.api.app import Limits
+from vector2 import App, Limits
 
 app = App(Orders, limits=Limits(max_inflight=512, request_deadline=10))
 ```
@@ -306,8 +305,7 @@ content_security_policy = "default-src 'none'"
 ## 🧭 The client's address
 
 ```python
-from vector2 import query, unit
-from vector2.core.unit import ClientAddress
+from vector2 import ClientAddress, query, unit
 
 
 @unit
@@ -333,7 +331,7 @@ header = "x-forwarded-for"   # or "forwarded": the one that your proxy writes
 from dataclasses import dataclass
 from typing import Annotated
 
-from vector2.core.unit import Email, Pattern, Schemes, Url
+from vector2 import Email, Pattern, Schemes, Url
 
 
 @dataclass

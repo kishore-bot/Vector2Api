@@ -133,7 +133,7 @@ vector db migrate                        # the table webhook_receipts
 Another sender that signs with HMAC-SHA256:
 
 ```python
-from vector2.config.settings import settings
+from vector2 import settings
 from vector2.webhooks import Hmac
 
 
