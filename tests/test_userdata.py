@@ -2,7 +2,6 @@
 
 import contextlib
 import gc
-import sys
 import uuid
 from typing import Annotated
 
@@ -24,9 +23,10 @@ __all__ = ["target"]
 
 
 @pytest.fixture(autouse=True)
-def only_loaded_models(monkeypatch):
-    """Other test files leave models of projects that they have removed. An app has none of those."""
-    monkeypatch.setattr(plan, "plan_of", lambda models: plan_of([one for one in models if one.__module__ in sys.modules]))
+def only_own_models(monkeypatch):
+    """Other test files leave broken models on purpose. An app has none of those."""
+    own = (__name__, "vector2.")
+    monkeypatch.setattr(plan, "plan_of", lambda models: plan_of([one for one in models if one.__module__.startswith(own)]))
 
 
 class UdProfile(Model, table="ud_profiles", tenant=True):
