@@ -33,7 +33,7 @@ from vector2.core.errors import (
     VectorError,
 )
 from vector2.data import tenant
-from vector2.data.db import UNLIMITED, Db
+from vector2.data.db import UNLIMITED, Db, counted
 from vector2.data.model import ColumnMeta, Meta, Model, meta_of
 from vector2.data.port import codec, rules
 from vector2.data.port.known import every_model as _every_model
@@ -515,6 +515,10 @@ class MongoPort(Db):
         return await self._collection(meta).count_documents(
             query, session=self._session()
         )
+
+    async def counts(self, select: Select[Any] | type[Model], *conditions: Condition | bool) -> list[int]:
+        select, parts = counted(self._select(select), conditions)
+        return [await self.count(select), *[await self.count(select.where(part)) for part in parts]]
 
     # Writing
 

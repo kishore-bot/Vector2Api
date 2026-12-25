@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from vector2.core.route_limits import AdaptiveLimit, Rate
     from vector2.data.model import Model
+    from vector2.data.view import Through
 
 # The highest limit of one query.
 MAX_ROWS = 10_000
@@ -32,6 +33,15 @@ def is_tenant(value: object) -> bool:
     from vector2.core.unit import Caller  # noqa: PLC0415, the module imports this one
 
     return value is vars(Caller)["tenant"]
+
+
+class _Given:
+    def __repr__(self) -> str:
+        return "Given"
+
+
+# In `.filter(before=Order.due < Given)`: the value that the client sends.
+Given: Any = _Given()
 
 
 @dataclass(frozen=True, slots=True)
@@ -228,9 +238,15 @@ class Like(Condition):
     fold: bool = False
 
     def render(self, place: Place) -> str:
+        operator = "ILIKE" if self.fold else "LIKE"
+        if self.text is Given:
+            # The database puts the backslashes in, because the text comes with each request.
+            text = f"{place(Given)}::text"
+            for special in ("\\", "%", "_"):
+                text = f"replace({text}, '{special}', '\\{special}')"
+            return f"\"{self.column.name}\" {operator} '{self.before}' || {text} || '{self.after}'"
         # In a pattern these three have a meaning.
         text = self.text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        operator = "ILIKE" if self.fold else "LIKE"
         return f'"{self.column.name}" {operator} {place(self.before + text + self.after)}'
 
     def columns(self) -> Iterable[Column]:
@@ -263,6 +279,14 @@ class Not(Condition):
 
 
 @dataclass(frozen=True, slots=True, eq=False)
+class Filter:
+    """What a client may ask for with `?name=`."""
+
+    name: str
+    by: "Column | Condition | Through | bool"
+
+
+@dataclass(frozen=True, slots=True, eq=False)
 class Select[M: "Model"]:
     """A query for the rows of one model. Every step returns a new one. Nothing
     happens before `db.all`, `db.first` or `db.count` gets it."""
@@ -275,7 +299,7 @@ class Select[M: "Model"]:
     # Set by `.page()`: the rows when the client does not say, and the most.
     size: int | None = None
     largest: int | None = None
-    filters: tuple[Column, ...] = ()
+    filters: "tuple[Filter, ...]" = ()
     shown: tuple[Column, ...] = ()
     # Set by `.lock()`: "FOR UPDATE", and what to do with locked rows.
     locking: str | None = None
@@ -372,10 +396,28 @@ class Select[M: "Model"]:
         self._own(columns)
         return self._changed(action=action, writes=columns)
 
-    def filter(self, *columns: Column) -> "Select[M]":
-        """Lets the client ask only for rows with a value: `?state=open`."""
+    def filter(self, *columns: Column, **named: "Condition | Through | bool") -> "Select[M]":
+        """Lets the client ask only for rows with a value: `?state=open`.
+
+        A filter with a name can be any condition. `Given` is the value that
+        the client sends, and it has the rules of the field:
+
+            .filter(
+                Task.state,
+                before=Task.due < Given,
+                q=Task.title.icontains(Given) | Task.notes.icontains(Given),
+                label=Through(TaskLabel.task_id, TaskLabel.label_id),
+            )
+
+        A text to search for has 1 to 100 characters. `Through` finds the rows
+        that a link table connects with that key."""
         self._own(columns)
-        return self._changed(filters=self.filters + columns)
+        found = [Filter(column.name, column) for column in columns]
+        for name, by in named.items():
+            if isinstance(by, Condition):
+                self._own(by.columns())
+            found.append(Filter(name, by))
+        return self._changed(filters=self.filters + tuple(found))
 
     def only(self, *columns: Column) -> "Select[M]":
         """The answer of a page has only these fields."""
@@ -428,6 +470,12 @@ class Select[M: "Model"]:
     def count_sql(self, place: Place) -> str:
         table = self.model.__vector_model__.table
         return f'SELECT count(*) AS "count" FROM "{table}"{self._where(place)}'
+
+    def counts_sql(self, place: Place, parts: tuple[Condition, ...]) -> str:
+        """The number of rows, then one number for each of `parts`."""
+        counts = [f'count(*) FILTER (WHERE {part.render(place)}) AS "n{i}"' for i, part in enumerate(parts, 1)]
+        table = self.model.__vector_model__.table
+        return f'SELECT {", ".join(['count(*) AS "n0"', *counts])} FROM "{table}"{self._where(place)}'
 
     def _where(self, place: Place) -> str:
         if not self.conditions:

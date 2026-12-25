@@ -35,7 +35,7 @@ from vector2.core.errors import (
 )
 from vector2.data.model import Meta, Model, constraint, meta_of, quoted
 from vector2.data.schema import create_sql
-from vector2.data.select import Change, Column, Place, Select, is_tenant
+from vector2.data.select import Change, Column, Condition, Given, Place, Select, is_tenant
 from vector2.data.soft import hides_deleted
 from vector2.data.tenant import check_sql, is_unscoped, scope
 from vector2.data.view import View, view_of
@@ -50,6 +50,8 @@ log = logging.getLogger("vector2")
 UNLIMITED = 1000
 # Rows that one `set_many` changes. Bigger dicts are split by the caller.
 SET_MANY_LIMIT = 1000
+# Conditions of one `counts`.
+MOST_COUNTS = 100
 
 _MAKERS = {
     "date": date.fromisoformat,
@@ -153,7 +155,7 @@ class Db:
             batch.clear()
         state = batch.state()
         handle = current()
-        if handle is not None and state is not None and not lock and not fresh:
+        if handle is not None and state is not None and not lock and not fresh and handle.tx._begun is not None:
             await handle.tx.enter(handle, self)
         # A batched read would skip the soft-delete filter, so soft models always go to SQL.
         if state and not lock and not fresh and state.waiters < 4096 and not meta.soft_name and batch.eligible(meta, key):
@@ -198,6 +200,25 @@ class Db:
         values: list[Any] = []
         rows, _ = await self._read(select.count_sql(_places(values)), values)
         return rows[0]["count"]
+
+    async def counts(self, select: Select[Any] | type[Model], *conditions: Condition | bool) -> list[int]:
+        """Several counts of the same rows in one query: first how many rows the
+        query finds, then for each condition how many of these fit it too:
+
+            total, open_, late = await db.counts(
+                Select(Task).where(Task.project_id == id),
+                Task.state == "open", Task.due_on < today,
+            )
+
+        PostgreSQL, SQLite and MySQL read the rows once, so the numbers belong
+        together. MongoDB and Neo4j count each on its own."""
+        select, parts = counted(_select(select), conditions)
+        meta = meta_of(select.model)
+        select = _scoped_select(select, meta, scope(meta))
+        values: list[Any] = []
+        sql = select.counts_sql(_places(values), parts)
+        rows, _ = await self._read(sql, values)
+        return list(rows[0].values())
 
     async def _rows(self, select: Select[Any], most: int, cache=None) -> list[Any]:
         meta = meta_of(select.model)
@@ -279,7 +300,14 @@ class Db:
         into = f"({names}) VALUES ({places})" if given else "DEFAULT VALUES"
         sql = f"INSERT INTO {quoted(meta.table)} {into} RETURNING {meta.names}"
         tenant = given[meta.tenant_name] if meta.tenant_name else None
-        rows = await self._write_refs(meta, sql, _values(meta, given), given, tenant)
+        values = _values(meta, given)
+        refs = _tenant_refs(meta, given)
+        if refs:
+            rows = await self._write(meta, *_insert_checked(meta, given, values, refs, tenant))
+            if rows:
+                return rows[0]
+            # A reference is missing. The steps below find out which one.
+        rows = await self._write_refs(meta, sql, values, refs, tenant)
         return rows[0]
 
     async def update[M: Model](self, row: M, **changes: Any) -> M:
@@ -309,7 +337,7 @@ class Db:
             values.append(getattr(row, version))
             where += f" AND {quoted(version)} = ${len(values)}"
         sql = f"UPDATE {quoted(meta.table)} SET {', '.join(sets)} WHERE {where} RETURNING {meta.names}"
-        rows = await self._write_refs(meta, sql, values, changes, tenant, key=values[0])
+        rows = await self._write_refs(meta, sql, values, _tenant_refs(meta, changes), tenant, key=values[0])
         if not rows:
             raise await self._missing(meta, values[0])
         return rows[0]
@@ -439,23 +467,9 @@ class Db:
         return bool(rows)
 
     async def _write_refs(
-        self, meta: Meta, sql: str, values: list[Any], given: dict[str, Any],
+        self, meta: Meta, sql: str, values: list[Any], refs: list[tuple[Meta, Any]],
         tenant: str | None, *, key: object = None,
     ) -> list[Any]:
-        refs = []
-        for name, value in given.items():
-            column = meta.columns[name]
-            if column.ref and value is not None:
-                target = meta.target(column)
-                if target.tenant_name:
-                    inserted_key = given.get(meta.key.name)
-                    if (
-                        key is None and target.table == meta.table and batch.eligible(meta, value)
-                        and type(value) is type(inserted_key) and value == inserted_key
-                    ):
-                        # PostgreSQL can validate a reference to the row being inserted.
-                        continue
-                    refs.append((target, value))
         if not refs:
             return await self._write(meta, sql, values)
         # Hold the checked rows through the write on the primary. A replica or
@@ -631,7 +645,8 @@ class Db:
     ) -> tuple[list, int]:
         handle = None if alone else current()
         tx = None if handle is None else handle.tx
-        tx_id = None if tx is None else await tx.enter(handle, self)
+        first = tx is not None and not by_hand and sql.startswith("SELECT ") and tx.starts_here(handle, self)
+        tx_id = None if tx is None or first else await tx.enter(handle, self)
         future = asyncio.get_running_loop().create_future()
         started = time.perf_counter()
         affected = None
@@ -639,7 +654,9 @@ class Db:
             if not internal:
                 observe("postgres", sql, raw=by_hand)
             with pulse._during("database"):
-                if column_checks is None:
+                if first:
+                    ticket = tx.start_with(sql, values, reader, future)
+                elif column_checks is None:
                     ticket = self._native.run(sql, values, by_hand, future, reader, tx_id)
                 else:
                     ticket = self._native.run(sql, values, by_hand, future, reader, tx_id, column_checks)
@@ -649,7 +666,7 @@ class Db:
         except asyncio.CancelledError:
             self._native.cancel(ticket)
             if tx is not None:
-                tx.failed = True
+                tx.give_up()
             raise
         except BaseException as e:
             if tx is not None:
@@ -846,6 +863,15 @@ def explanations(meta: Meta) -> tuple[list[tuple[str, int, str]], str]:
     return rules, f"this {meta.cls.__name__} exists already"
 
 
+def counted(select: Select[Any], conditions: tuple[Any, ...]) -> tuple[Select[Any], tuple[Condition, ...]]:
+    """The checks of `counts`, the same for every database."""
+    if select.locking:
+        raise TypeError("counts() takes no lock. Lock the rows with db.all(...)")
+    if not 1 <= len(conditions) <= MOST_COUNTS:
+        raise TypeError(f"counts() takes 1 to {MOST_COUNTS} conditions. For one number use db.count(...)")
+    return select, Select(select.model).where(*conditions).conditions
+
+
 def _select[M: Model](select: Select[M] | type[M]) -> Select[M]:
     if not isinstance(select, Select):
         return Select(meta_of(select).cls)
@@ -921,10 +947,52 @@ def _raw_update_hint(text: str) -> str:
     return ""
 
 
+def _tenant_refs(meta: Meta, given: dict[str, Any]) -> list[tuple[Meta, Any]]:
+    """The rows of tenant models that these values point at. Each must be in the tenant."""
+    refs = []
+    for name, value in given.items():
+        column = meta.columns[name]
+        if not column.ref or value is None:
+            continue
+        target = meta.target(column)
+        if not target.tenant_name:
+            continue
+        # The key is among the values only for a new row. PostgreSQL checks a reference to the row itself.
+        key = given.get(meta.key.name)
+        if target.table == meta.table and batch.eligible(meta, value) and type(value) is type(key) and value == key:
+            continue
+        refs.append((target, value))
+    return refs
+
+
+def _insert_checked(
+    meta: Meta, given: dict[str, Any], values: list[Any], refs: list[tuple[Meta, Any]], tenant: str | None,
+) -> tuple[str, list[Any]]:
+    """An INSERT that stores the row only when every row in `refs` is in the
+    tenant. It holds them until the transaction ends, as separate checks would."""
+    params = [*values, tenant]
+    checks = []
+    for target, value in refs:
+        params.append(value)
+        checks.append(
+            f"(SELECT true FROM {quoted(target.table)} WHERE {quoted(target.key.name)} = ${len(params)} "
+            f"AND {quoted(target.tenant_name)} = ${len(values) + 1} FOR SHARE)"
+        )
+    # No casts: PostgreSQL takes the types from the columns, as it does for VALUES.
+    places = ", ".join(f"${i + 1}" for i in range(len(given)))
+    return (
+        f"INSERT INTO {quoted(meta.table)} ({', '.join(map(quoted, given))}) SELECT {places} "
+        f"WHERE {' AND '.join(checks)} RETURNING {meta.names}",
+        params,
+    )
+
+
 def _places(values: list[Any]) -> Place:
     def place(value: Any) -> str:
         if is_tenant(value):
             raise TypeError(TENANT_HINT)
+        if value is Given:
+            raise TypeError("Given stands for the value of a client. It works only in .filter(name=...)")
         values.append(value)
         return f"${len(values)}"
 

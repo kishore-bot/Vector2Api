@@ -7,7 +7,7 @@ import textwrap
 from vector2.core.errors import CliError, DatabaseError
 from vector2.data.model import meta_of
 from vector2.data.page import plan_page
-from vector2.data.select import Select
+from vector2.data.select import Column, Select
 
 
 def _unbounded(fn):
@@ -119,7 +119,7 @@ async def analyze(db, app, operation: str | None = None) -> str:
         other = shapes.setdefault(shape, op.name)
         if other != op.name:
             lines.append(f"Duplicate query shape in {other} and {op.name}")
-        lookups.update((table, col.name) for col in member.filters)
+        lookups.update((table, f.name) for f in member.filters if isinstance(f.by, Column))
         for condition in member.conditions:
             lookups.update((table, col.name) for col in condition.columns())
     if operation is not None:
