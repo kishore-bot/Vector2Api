@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import json
 import os
 from dataclasses import dataclass
 
@@ -147,6 +148,17 @@ async def test_a_caller_cannot_get_a_new_rate_by_naming_another_address():
     async with served(config=TRUSTED) as test:
         calls = [await get(test, "/notes/once", ("x-forwarded-for", ip)) for ip in ("1.1.1.1", "2.2.2.2", "1.1.1.1")]
         assert [reply.status for reply in calls] == [200, 200, 429]
+
+
+@pytest.mark.parametrize("config, seen", [(TRUSTED, "203.0.113.7"), ({}, "127.0.0.1")])
+async def test_a_graphql_call_has_the_same_client(tls, config, seen):
+    app = App(Notes, tokens=TOKENS, config={"server": {"http_tcp": True, "graphql": True}, **config})
+    async with app.serve(**tls.files) as server:
+        line = tls.curl(server.port, "/graphql", "--json", '{"query": "{ Notes_ip }"}',
+                        "-H", "x-forwarded-for: 6.6.6.6, 203.0.113.7")
+        line[line.index("--http3-only")] = "--http2"
+        process = await asyncio.create_subprocess_exec(*line, stdout=asyncio.subprocess.PIPE)
+        assert json.loads((await process.communicate())[0]) == {"data": {"Notes_ip": seen}}
 
 
 @pytest.mark.parametrize("net", ["0.0.0.0/0", "0.0.0.0/00", "::/0", "nonsense", "10.0.0.0/255.0.0.0"])

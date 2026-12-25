@@ -200,7 +200,6 @@ fn single(json: &Json) -> Result<Value, String> {
     })
 }
 
-/// A finite float written as text, such as `0.1` or `1e-07`.
 /// The format and pattern of a text. A manifest leaves them out for plain text.
 fn text_rule(json: &Json) -> Result<Option<Arc<TextRule>>, String> {
     let text = |name: &str| json.get(name).and_then(Json::as_str).unwrap_or_default();
@@ -212,6 +211,7 @@ fn text_rule(json: &Json) -> Result<Option<Arc<TextRule>>, String> {
     TextRule::new(text("format"), schemes, text("pattern"))
 }
 
+/// A finite float written as text, such as `0.1` or `1e-07`.
 fn float_text(text: &str) -> Option<f64> {
     text.parse::<f64>().ok().filter(|x| x.is_finite())
 }

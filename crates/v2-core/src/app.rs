@@ -426,7 +426,6 @@ impl Route {
         self
     }
 
-    /// Types of the `{name}` path parts in order. Without one, a part is text.
     /// Answers carry an `ETag`, and a request that has it gets 304.
     pub fn etag(mut self, etag: bool) -> Self {
         self.etag = etag;
@@ -439,6 +438,7 @@ impl Route {
         self
     }
 
+    /// Types of the `{name}` path parts in order. Without one, a part is text.
     pub fn path_params(mut self, params: Vec<Param>) -> Self {
         self.path_params = params;
         self
