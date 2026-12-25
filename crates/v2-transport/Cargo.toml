@@ -21,16 +21,17 @@ base64 = "0.22"
 prost-reflect = "=0.16.5"
 serde_json = "1"
 log = { version = "0.4", features = ["max_level_info"] }
-quinn = { version = "=0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+# `ring` signs the stateless resets, see `Tls::reset_key`.
+quinn = { version = "=0.11.12", default-features = false, features = ["ring", "runtime-tokio", "rustls-aws-lc-rs"] }
 # Only for a type that quinn does not export.
 quinn-proto = { version = "=0.11.19", default-features = false }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 ring = "0.17"
 # The certificate of the dev flavor.
 rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
 socket2 = { version = "0.6", features = ["all"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
-tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring"] }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs"] }
 tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
 v2-core = { path = "../v2-core" }
 

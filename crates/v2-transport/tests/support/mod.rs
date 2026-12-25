@@ -112,7 +112,6 @@ impl Client {
 
     /// `ping` sends QUIC pings at that interval, which keeps the QUIC
     /// connection alive without any request.
-    #[allow(deprecated)]
     pub async fn connect_pinging(
         addr: SocketAddr,
         cert: &CertificateDer<'static>,
@@ -120,7 +119,7 @@ impl Client {
     ) -> Result<Self, quinn::ConnectionError> {
         let mut roots = rustls::RootCertStore::empty();
         roots.add(cert.clone()).unwrap();
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let mut tls = rustls::ClientConfig::builder_with_provider(provider)
             .with_protocol_versions(&[&rustls::version::TLS13])
             .unwrap()

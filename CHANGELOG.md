@@ -22,8 +22,14 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 
 ### Other
 
+- HTTP/2 uses 128 KiB of receive credit per stream, within the existing
+  256 KiB connection window. Large uploads completed within the existing
+  deadline in the delayed, lossy P88 test. The local benchmark drivers
+  and their results are in [P88](docs/project/records/P88.md).
 - Fixed: `icontains` and `istarts_with` on MongoDB were always refused ("the operator $options is not allowed").
 - Fixed: the first answer on every new HTTPS connection (HTTP/1.1 and HTTP/2) waited about 40 ms, because the server did not set `TCP_NODELAY`. HTTP/3 was not affected.
+- Fixed: a new connection needed one round trip too many and slow P-384 keys. The TLS handshake now takes 0.6 to 0.7 ms instead of about 2.8 ms on one computer (HTTP/1.1, HTTP/2 and HTTP/3).
+- New: TLS uses the post-quantum key exchange `X25519MLKEM768` with clients that support it. The TLS library is now `aws-lc-rs`; the engine file is about 2.8 MB larger.
 - New: `[server] workers` above 1 also works with `http_tcp = true`. Before, the app refused to start, so HTTP/1.1 and HTTP/2 were limited to one CPU core for Python code. WebSocket and WebTransport still need one worker.
 - `vector call` without `--url` uses the port of `[server]` in `vector.toml`. It always used 8443.
 - `vector doctor` on Windows says what to do when Application Control blocks the unsigned engine file.

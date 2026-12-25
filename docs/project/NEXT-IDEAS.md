@@ -49,7 +49,11 @@ Our view on the order: 1 to 4 help every user in the first week. 5 fits what mak
 
 ## 3. Papers
 
-The abstract of each paper was read, not the full text. All numbers are the authors' own, on their setup.
+[P88](records/P88.md) reviews the full text of P7, P8 and P9 and links to
+newer research. It records the HTTP transport measurements and the
+decisions to keep process workers and defer semantic response caching.
+
+For P1 to P6 the abstract was read, not the full text. All numbers are the authors' own, on their setup.
 
 The papers are research references. These ticks refer to the related
 Vector2API work verified in [P86](records/P86.md):
@@ -59,8 +63,10 @@ Vector2API work verified in [P86](records/P86.md):
 - ✅ P4–P5 informed the route admission work. Vector uses its own
   latency-based concurrency limit.
 - ✅ P6 informed Vector's own OpenAPI contract generator.
-- **Research only.** P7 covers free-threaded Python, P8 compares network
-  protocols, and P9 covers semantic caching.
+- ✅ P8 led to the transport measurements of [P88](records/P88.md) and a larger
+  HTTP/2 upload window.
+- **Research only.** P7 covers free-threaded Python and P9 covers semantic
+  caching. P88 explains why neither is built.
 
 **Agents and tools**
 
@@ -180,9 +186,10 @@ The todo servers of Test 4 (Vector2API, Go, FastAPI) do the same work. The compa
    comment count previously took about six queries. The typed loader uses
    one statement, and the updated Vector2API app passed all 142 shared
    Test 4 checks. See the [P86 record](records/P86.md).
-4. **Open.** The original TLS handshake took about 2 ms longer than in Go
-   or Uvicorn. The cause remains unknown. The release smoke probe reports
-   TLS handshake time separately from first-response time.
+4. ✅ **Fixed in P89.** The TLS handshake took about 2 ms longer than in Go
+   or Uvicorn. The server had no post-quantum key exchange, so it asked every
+   current client for a second, slower key. It now takes 0.6 to 0.7 ms instead of 2.8.
+   See the [P89 record](records/P89.md).
 
 Our view: tests ask "is the answer right". Nobody asked "how long does it take next to the others".
 

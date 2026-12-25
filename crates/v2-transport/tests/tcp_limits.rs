@@ -55,12 +55,11 @@ async fn open(from: IpAddr, to: SocketAddr, count: usize) -> Vec<TcpStream> {
     sockets
 }
 
-#[allow(deprecated)] // The ring provider is the one the server uses.
 async fn tls(stream: TcpStream, cert: &CertificateDer<'static>) -> TlsStream<TcpStream> {
     let mut roots = rustls::RootCertStore::empty();
     roots.add(cert.clone()).unwrap();
     let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
+        rustls::crypto::aws_lc_rs::default_provider(),
     ))
     .with_safe_default_protocol_versions()
     .unwrap()
