@@ -19,6 +19,8 @@ from vector2.data import batch
 from vector2.data.db import Db
 from vector2.data.tx import Contended
 from vector2.web.routes import raw_route
+from vector2.webhooks import pruning
+from vector2.webhooks.mark import DEFAULT_RATE
 from vector2.webhooks.senders import Delivery, Sender
 from vector2.webhooks.stored import WebhookReceipt
 
@@ -58,13 +60,17 @@ def operation(graph: Graph, cls: type, name: str, mark: OperationMark, path: str
         return await _once(graph.values[db_node], keys, bound, args)
 
     _check_secrets(graph, sender_node, where)
+    pruning.note(graph, db_node, sender_node)
     call: Callable = batch.handler(handle, where, None, True, False)
     if graph.events is not None:
         from vector2.core.plan import _event_context
 
         call = _event_context(call, graph.events, where, False)
     limit = vars(cls).get(UNIT_LIMIT)
-    return replace(raw_route("POST", path, call, is_async=True), name=where, rate=mark.rate,
+    rate = mark.rate
+    if rate is None and (graph.policy is None or graph.policy.access._rate is None):
+        rate = DEFAULT_RATE
+    return replace(raw_route("POST", path, call, is_async=True), name=where, rate=rate,
                    gate=None if limit is None else (list(graph.units).index(cls), limit))
 
 

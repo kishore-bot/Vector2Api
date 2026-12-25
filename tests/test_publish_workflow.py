@@ -12,6 +12,8 @@ PUBLISH = (WORKFLOWS / "publish.yml").read_text(encoding="utf-8")
 BUILD = (WORKFLOWS / "build-wheels.yml").read_text(encoding="utf-8")
 ASSETS = (WORKFLOWS / "release-assets.yml").read_text(encoding="utf-8")
 WHEELS = (WORKFLOWS / "wheels.yml").read_text(encoding="utf-8")
+PROMOTE = (WORKFLOWS / "release-prod.yml").read_text(encoding="utf-8")
+RELEASING = (ROOT / "docs/dev/releasing.md").read_text(encoding="utf-8")
 CARGO = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
 DOC = (ROOT / "docs/dev/publishing.md").read_text(encoding="utf-8")
 INSTALL = (ROOT / "docs/dev/getting-started.md").read_text(encoding="utf-8")
@@ -32,7 +34,7 @@ def test_triggers_are_explicit():
 
 
 def test_every_action_is_pinned_by_commit_sha():
-    for text in (PUBLISH, BUILD, ASSETS):
+    for text in (PUBLISH, BUILD, ASSETS, WHEELS, PROMOTE):
         uses = re.findall(r"^\s*(?:- )?uses: (\S+)", text, re.M)
         assert uses, "a workflow uses no actions?"
         for ref in uses:
@@ -94,6 +96,39 @@ def test_release_assets_write_only_in_the_attach_job():
 def test_wheels_workflow_still_publishes_nothing():
     assert "pypa/gh-action-pypi-publish" not in WHEELS
     assert "packages-dir" not in WHEELS
+
+
+def test_only_the_signing_job_has_secrets_and_a_token():
+    found = jobs(WHEELS)
+    for name, text in found.items():
+        signs = name == "sign"
+        assert ("id-token: write" in text) == signs, name
+        assert ("attestations: write" in text) == signs, name
+        assert ("secrets." in text) == signs, name
+        assert ("attest-build-provenance@" in text) == signs, name
+
+
+def test_the_signing_job_runs_for_dev_and_prod_in_its_environment_without_tests():
+    sign = jobs(WHEELS)["sign"]
+    assert "\n    if: github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/prod'\n" in sign
+    assert "\n    environment: signing\n" in sign
+    for runs_built_code in ("pytest", "sign_wheel.py smoke", "import vector2", "maturin-action"):
+        assert runs_built_code not in sign
+    # release-prod.yml calls the workflow, which may not get more than its caller grants.
+    caller = jobs(PROMOTE)["test"]
+    assert "uses: ./.github/workflows/wheels.yml" in caller and "id-token: write" in caller
+
+
+def test_the_signed_wheel_keeps_the_artifact_name():
+    found = jobs(WHEELS)
+    assert "name: wheel-${{ matrix.name }}" in found["wheels"]
+    assert "name: server-wheel-${{ matrix.name }}" in found["server-wheels"]
+    assert "name: wheel-windows-x86_64\n          path: dist/*.whl\n          overwrite: true" in found["sign"]
+    assert "needs: sign\n" in found["signed-smoke"]
+
+
+def test_releasing_docs_name_the_environment():
+    assert "`signing`" in RELEASING and "environment:signing" in RELEASING
 
 
 def test_shipped_builds_use_the_dist_profile():

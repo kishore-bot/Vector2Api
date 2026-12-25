@@ -12,6 +12,7 @@ Rules:
 - Off unless `enabled = true`. Plain FTP needs `allow_plain = true` and is
   refused for the release flavor. FTPS (explicit TLS) is the default.
 - Remote paths are checked by `clean_path` and kept under `root`.
+- A host with a private address is refused, unless the call says `allow_private=True`.
 - Data connections reuse the control connection's TLS session. vsftpd
   (`require_ssl_reuse`) and FileZilla Server refuse data connections without it.
 - `pull` and `push` move files through `Storage`, so tenant, path and quota rules apply.
@@ -30,6 +31,7 @@ from pathlib import Path
 from vector2.config.levels import refused
 from vector2.core.errors import StartupError
 from vector2.files.access import require
+from vector2.files.hosts import checked_address
 from vector2.files.quota import Quotas
 from vector2.storage import paths
 from vector2.storage.port import FileRef, TooLarge
@@ -85,14 +87,17 @@ class _ReuseTLS(ftplib.FTP_TLS):
 
 
 def connect(settings: FtpSettings, host: str, user: str, password: str, *, flavor: str,
-            port: int | None = None) -> ftplib.FTP:
+            port: int | None = None, allow_private: bool = False) -> ftplib.FTP:
     """A logged-in, passive session. FTPS when `settings.tls` (the default)."""
     check(settings, flavor)
+    address = checked_address(host, port or settings.port, allow_private=allow_private)
     if settings.tls:
         ftp: ftplib.FTP = _ReuseTLS(context=ssl.create_default_context(), encoding="utf-8")
     else:
         ftp = ftplib.FTP(encoding="utf-8")
-    ftp.connect(host, port or settings.port, timeout=settings.timeout)
+    ftp.connect(address, port or settings.port, timeout=settings.timeout)
+    # TLS checks the certificate against the name, not the address.
+    ftp.host = host
     try:
         ftp.login(user, password)
         if settings.tls:
@@ -150,8 +155,8 @@ def _quit(ftp: ftplib.FTP) -> None:
 
 
 def _fetch(settings: FtpSettings, host: str, user: str, password: str, flavor: str,
-           remote: str, target: Path, max_bytes: int) -> None:
-    ftp = connect(settings, host, user, password, flavor=flavor)
+           remote: str, target: Path, max_bytes: int, allow_private: bool) -> None:
+    ftp = connect(settings, host, user, password, flavor=flavor, allow_private=allow_private)
     total = 0
 
     def write(chunk: bytes) -> None:
@@ -169,8 +174,8 @@ def _fetch(settings: FtpSettings, host: str, user: str, password: str, flavor: s
 
 
 def _send(settings: FtpSettings, host: str, user: str, password: str, flavor: str,
-          remote: str, source: Path) -> None:
-    ftp = connect(settings, host, user, password, flavor=flavor)
+          remote: str, source: Path, allow_private: bool) -> None:
+    ftp = connect(settings, host, user, password, flavor=flavor, allow_private=allow_private)
     try:
         with open(source, "rb") as handle:
             ftp.storbinary(f"STOR {remote}", handle)
@@ -185,7 +190,8 @@ def _chunks(path: Path) -> Iterator[bytes]:
 
 
 async def pull(settings: FtpSettings, storage, quotas: Quotas, caller, *, host: str, user: str,
-               password: str, remote: str, path: str, max_bytes: int, flavor: str) -> FileRef:
+               password: str, remote: str, path: str, max_bytes: int, flavor: str,
+               allow_private: bool = False) -> FileRef:
     """Downloads `remote` (under `root`) and stores it at `path` in `Storage` for the caller's tenant.
     Needs `files:write`. The bytes go through a private temp file with a size cap. Blocking FTP runs in a thread."""
     require(caller, "files:write")
@@ -195,7 +201,8 @@ async def pull(settings: FtpSettings, storage, quotas: Quotas, caller, *, host: 
     temp = Path(name)
     try:
         remote_full = remote_path(settings.root, remote)
-        await asyncio.to_thread(_fetch, settings, host, user, password, flavor, remote_full, temp, max_bytes)
+        await asyncio.to_thread(_fetch, settings, host, user, password, flavor, remote_full, temp, max_bytes,
+                                allow_private)
         size = temp.stat().st_size
         async with quotas.guard(storage, caller.tenant, size):
             return await storage.put(path, _chunks(temp))
@@ -204,7 +211,7 @@ async def pull(settings: FtpSettings, storage, quotas: Quotas, caller, *, host: 
 
 
 async def push(settings: FtpSettings, storage, caller, *, host: str, user: str, password: str,
-               path: str, remote: str, flavor: str) -> None:
+               path: str, remote: str, flavor: str, allow_private: bool = False) -> None:
     """Uploads the stored file at `path` to `remote` (under `root`). Needs `files:read`.
     The bytes are staged in a temp file first."""
     require(caller, "files:read")
@@ -217,7 +224,7 @@ async def push(settings: FtpSettings, storage, caller, *, host: str, user: str, 
             async for chunk in storage.open(ref):
                 out.write(chunk)
         remote_full = remote_path(settings.root, remote)
-        await asyncio.to_thread(_send, settings, host, user, password, flavor, remote_full, temp)
+        await asyncio.to_thread(_send, settings, host, user, password, flavor, remote_full, temp, allow_private)
     finally:
         temp.unlink(missing_ok=True)
 

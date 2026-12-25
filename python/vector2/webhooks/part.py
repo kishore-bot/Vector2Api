@@ -14,6 +14,11 @@ class WebhookPart(Part):
             return None
         return _operation
 
+    def open(self, graph: Graph, stack: Any) -> None:
+        from vector2.webhooks.pruning import start_pruners
+
+        start_pruners(graph, stack)
+
 
 def _operation(graph: Graph, cls: type, name: str, mark: Any) -> Any:
     from vector2.core.plan import _join

@@ -31,6 +31,12 @@ def checkout_hash(checkout: dict) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def mandate_id(token: str) -> str:
+    """What identifies one mandate: the SHA-256 of its signed part. The signature text is
+    left out, because one signature can be written in several ways."""
+    return hashlib.sha256(token.rpartition(".")[0].encode("ascii")).hexdigest()
+
+
 def _b64(part: str) -> bytes:
     try:
         return base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))

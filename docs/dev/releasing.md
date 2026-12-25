@@ -1,7 +1,7 @@
 # 🚀 Releasing: signed wheels and attestations
 
 > [!IMPORTANT]
-> The `wheels` workflow **publishes nothing**. It builds the wheels, signs the Windows one when signing is set up, attests every wheel, and uploads them as workflow artifacts. There is no upload to PyPI, no GitHub release and no tag. Publishing is a later, separate decision.
+> The `wheels` workflow **publishes nothing**. It builds the wheels and uploads them as workflow artifacts. For `dev` and `prod` it then signs the Windows one when signing is set up, and attests every wheel. There is no upload to PyPI, no GitHub release and no tag. Publishing is a later, separate decision.
 >
 > PyPI uploads and GitHub release files are in [Publishing](publishing.md).
 
@@ -19,21 +19,32 @@ Windows Smart App Control, and some application-control policies, block unsigned
 
 The `vector2-server` wheel holds only the Rust server executable (`crates/v2-server/pyproject.toml`, maturin `bindings = "bin"`). `pip install "vector2api[native]"` installs it on Linux, next to Python, where `vector run` finds it. Its version is always the version of `vector2api`. There is no Windows build: `vector run` uses it on Linux only. The name `vector2-server` must be reserved on PyPI before a `vector2api` with the `native` extra is published. Until then `[tool.uv] exclude-dependencies` keeps uv from looking for it.
 
-For the Windows wheel the signing runs in this order, in `.github/workflows/wheels.yml`:
+## 🚧 Where signing runs
 
-1. `maturin` builds the wheel.
+Signing and attestation are one job, `sign`, in `.github/workflows/wheels.yml`:
+
+- It runs only for the `dev` and `prod` refs, also when `release-prod.yml` calls the workflow. A push to another branch and a pull request get unsigned wheels without attestation.
+- It runs in the GitHub environment `signing`, and it is the only job of the workflow with `id-token: write`.
+- It runs no tests. It takes the built wheels as artifacts and puts the signed Windows wheel back under the same name, `wheel-windows-x86_64`.
+- After it, the job `signed-smoke` installs the signed wheel and imports `vector2._native`, without the environment and without a token.
+
+For the Windows wheel the signing runs in this order:
+
+1. The `wheels` job builds the wheel and the `sign` job downloads it.
 2. `scripts/sign_wheel.py unpack` opens the wheel.
 3. The `.pyd` is signed (Azure Artifact Signing, or the PFX fallback).
 4. `scripts/sign_wheel.py check` requires every `.pyd` to be `Valid`.
 5. `scripts/sign_wheel.py pack` repacks the wheel. `wheel pack` rewrites the `RECORD` hashes.
 6. `scripts/sign_wheel.py verify` checks the `.pyd` inside the final wheel.
-7. The smoke test installs the final wheel and imports `vector2._native`.
+7. `signed-smoke` installs the final wheel and imports `vector2._native`.
 
-If no signing configuration exists, steps 2 to 6 are skipped. The job shows a notice (*Authenticode signing skipped*), and the wheel is built unsigned. That is not a failure.
+If no signing configuration exists, steps 2 to 6 are skipped. The job shows a notice (*Authenticode signing skipped*), and the wheel stays unsigned. That is not a failure.
 
 ## 🔐 Signing setup (for the owner)
 
-Add these **names** in the repository settings (GitHub: Settings, then Secrets and variables, then Actions). Never paste a value into docs, issues, commits or chat.
+Create the environment `signing` (GitHub: Settings, then Environments). Under *Deployment branches and tags* allow only `dev` and `prod`. Add these **names** as secrets and variables **of that environment**, not of the repository: a repository secret can be read by a workflow of any branch. Never paste a value into docs, issues, commits or chat.
+
+With required reviewers on the environment, `release-prod` waits for the approval before it moves `dev` to `prod`.
 
 **Main path: Azure Artifact Signing with OIDC.** No long-lived signing secret is stored.
 
@@ -46,7 +57,7 @@ Add these **names** in the repository settings (GitHub: Settings, then Secrets a
 | Variable | `AZURE_SIGNING_ACCOUNT` | Name of the signing account |
 | Variable | `AZURE_SIGNING_PROFILE` | Name of the certificate profile |
 
-Also add a federated credential on the Entra app for this repository (GitHub Actions, subject for the branch or environment you use), and give the app the signer role on the certificate profile.
+Also add a federated credential on the Entra app for this repository (GitHub Actions, entity *Environment*, so the subject is `repo:<owner>/<repo>:environment:signing`), and give the app the signer role on the certificate profile.
 
 **Fallback: a PFX certificate.** Used only when the Azure names are not all set.
 
@@ -80,7 +91,7 @@ python scripts\sign_wheel.py verify vector2api-0.4.0-cp315-cp315-win_amd64.whl
 
 ## 🧬 Verify a build attestation
 
-Every wheel has a build provenance attestation: a signed statement that GitHub built this file from this repository and commit. It needs no certificate from you.
+Every wheel of `dev` and `prod` has a build provenance attestation: a signed statement that GitHub built this file from this repository and commit. It needs no certificate from you.
 
 ```bash
 gh attestation verify <wheel> --repo <owner>/<repo>
@@ -88,7 +99,7 @@ gh attestation verify <wheel> --repo <owner>/<repo>
 
 Use the wheel you downloaded from the workflow run. `gh` checks that the file's digest is in the attestation and that it was made by this repository's workflow.
 
-Pull requests from forks do not get attestations, because their runs have no permission to write them.
+Wheels of other branches and of pull requests have no attestation.
 
 ## 🛠️ Run the signing steps locally
 
