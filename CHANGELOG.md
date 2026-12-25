@@ -13,6 +13,14 @@ All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 - New: `query(Task).get(TaskFull)` is the same as a route that Rust answers without Python. Rust reads the children from PostgreSQL's binary form, so no JSON is made in the database.
 - See "A row with its children" in [docs/dev/data.md](docs/dev/data.md).
 
+### Fewer trips to the database
+- `db.add` of a row with references to tenant models (`Ref`) sends one statement. It sent four with one reference and five with two. The check and its locks are the same.
+- Change your code: a failed `db.add` of such a row, for example a duplicate, now ends the transaction, as it always did for rows without such references. Put it in `async with db.transaction():` to go on after a `Conflict`. A missing reference (`NotFound`) still does not end it.
+- A `@command` whose first statement is a read starts its transaction in the same trip.
+- New: `total, open_, late = await db.counts(select, condition, ...)` gives several counts in one query.
+- New: a page filter can be any condition: `.filter(due_before=Task.due < Given, q=Task.title.icontains(Given), label=Through(...))`. `Given` is the value of the client. A page has up to 8 filters (it was 6).
+- See [docs/dev/data.md](docs/dev/data.md) and [P90](docs/project/records/P90.md).
+
 ### Limits, tests and errors
 - New: `Rate(100, per="minute")` limits each caller of a route, and `AdaptiveLimit(...)` changes the number of requests a route works on by its answer time. Workers of one server on Linux share the caller limits. See [docs/dev/routing-and-web.md](docs/dev/routing-and-web.md).
 - New: `vector dev --sql` prints the statements behind each request, and `TestApp.queries(at_most=...)` fails a test that sends too many.

@@ -121,7 +121,7 @@ def test_wrong_pages() -> None:
     [
         (query(Item).newest(), r"Bad.x is a query without .page\(\), so it would have no limit"),
         (query(Item, path="/{id}").page(2), "a page has no"),
-        (query(Item).filter(Item.id).page(2).filter(Item.name, Item.state, Item.note, Item.tenant, Item.id), "filter twice|more than 6"),
+        (query(Item).filter(Item.id).page(2).filter(Item.name, Item.state, Item.note, Item.tenant, Item.id), "filter twice|more than 8"),
     ],
 )
 def test_wrong_page_routes(member, message) -> None:

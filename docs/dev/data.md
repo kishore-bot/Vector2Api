@@ -75,6 +75,7 @@ class Orders:
 | `find(model, key, ...)` | One row or `None`. |
 | `all(select)` | List of rows. |
 | `first(select)`, `count(select)` | First row, or a count. |
+| `counts(select, *conditions)` | Several counts in one query. See below. |
 | `add(row)` | Insert. |
 | `update(row, **changes)` | Update a row. |
 | `change(model, key, *changes)` | Update by key. |
@@ -90,6 +91,24 @@ async with db.transaction():
 ```
 
 Errors: `NotFound`, `Conflict`, `DatabaseError`, `Unavailable`, `KeyReused`, `PoolTimeout`, `DatabaseDown`. Use `outside(...)` to mark code that must not run inside a transaction.
+
+A statement that fails ends its transaction: PostgreSQL refuses the rest. In a `@command`, put a write that may fail in `async with db.transaction():`, which undoes only that part. `NotFound` from `add` for a missing tenant reference does not end it.
+
+### Several counts in one query
+
+`db.counts` gives the number of rows, and then one number for each condition. PostgreSQL, SQLite and MySQL read the rows once, so the numbers belong together. MongoDB and Neo4j count each one alone.
+
+```python
+total, open_, late = await db.counts(
+    Select(Order).where(Order.customer == "Ana"),
+    Order.status == "open",
+    (Order.status == "open") & (Order.due < today),
+)
+```
+
+### What a command costs
+
+Each statement is one trip to the database. A `@command` whose first statement is a read, such as `db.get(..., lock=True)`, starts its transaction in the same trip. `db.add` checks the tenant references of the row (`Ref`) in the same statement that stores it, and holds those rows until the transaction ends.
 
 ## 📚 Repo
 
@@ -161,6 +180,28 @@ class Orders:                                                          # served 
 | `.update(fields...)` | `PATCH /{key}`, JSON body with some of these fields | The row as it is now. A field you leave out stays. `null` sets `None`. |
 | `.delete()` | `DELETE /{key}` | `null`. A soft-delete model only marks the row. |
 
+### Filters of a page
+
+`.filter(...)` lets the client ask for a part of the rows. A field alone means "equal". A filter with a name takes any condition, and `Given` stands for the value that the client sends:
+
+```python
+from vector2 import Given, Through, query, unit
+
+
+@unit
+class Tasks:
+    listed = query(Task, path="/", allow="tasks:read").newest().page(20, most=100).filter(
+        Task.status,                                                          # ?status=open
+        due_before=Task.due < Given,                                          # ?due_before=2027-01-31
+        q=Task.title.icontains(Given) | Task.notes.icontains(Given),          # ?q=milk
+        label=Through(TaskLabel.task_id, TaskLabel.label_id),                 # ?label=7
+    )
+```
+
+- The value has the rules of the field. A text to search for has 1 to 100 characters, and `%` and `_` in it are plain characters. A wrong value is 400.
+- `Through(ref, to)` finds the rows that a link table connects with the key that the client sends. The tenant and the soft delete count in the link table too.
+- One filter takes one value. Put fixed conditions in `.where(...)`. A page has at most 8 filters.
+
 The rules are the same as in a `@command` with `db.add`, `db.update` and `db.delete`:
 
 - The tenant comes from the caller. A tenant in the body is refused. A row of another tenant, or a deleted one, is 404.
@@ -171,6 +212,7 @@ The rules are the same as in a `@command` with `db.add`, `db.update` and `db.del
 
 Startup refuses what Rust cannot do, so nothing is left out in silence:
 
+- a database that is not PostgreSQL. On the others, write a `@query` with `db.all` and `db.counts`;
 - fields stored as JSON, defaults made by a `default_factory`, the tenant, the key (except a `str` key on `create`), `version()`, `now()` and `Deleted` as fields a client sends;
 - middleware (such as `audit.audited`), `[cors]`, `[session]` and dated versions;
 - writes in an app with `@cached` methods, whose results a write in Rust would not clear.

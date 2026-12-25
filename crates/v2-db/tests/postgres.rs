@@ -1150,3 +1150,51 @@ async fn a_transaction_has_a_time_limit() {
     until_connections(&admin, "too_long", 0).await;
     assert_eq!(ask(&pool, "SELECT 1", &[]).await, Value::Int(1));
 }
+
+#[tokio::test]
+async fn a_transaction_starts_with_its_first_statement() {
+    let (mut settings, admin) = database("first_statement").await;
+    settings.size = 1;
+    let pool = pool(&settings);
+    pool.query("CREATE TABLE t (n int)", &[]).await.unwrap();
+    let how = begin(Isolation::RepeatableRead, 10_000);
+    let state = "SELECT 1, current_setting('transaction_isolation'), \
+                 current_setting('transaction_timeout'), pg_current_xact_id()::text";
+    // Unknown the first time, prepared the second time: the order stays.
+    for n in 1..=2 {
+        let mut lease = pool.lease().await.unwrap();
+        let (begun, rows) = lease.begin_and_read(how, state, &[]).await;
+        begun.unwrap();
+        let rows = rows.unwrap();
+        assert_eq!(rows.get(0, 1), Ok(text("repeatable read")));
+        assert_eq!(rows.get(0, 2), Ok(text("10s")));
+        let again = lease.query(state, &[]).await.unwrap();
+        assert_eq!(rows.get(0, 3), again.get(0, 3), "one transaction");
+        lease.query("INSERT INTO t VALUES (1)", &[]).await.unwrap();
+        let twice = lease.begin_and_read(how, state, &[]).await;
+        assert_eq!(twice.0, Err(Error::Statement), "it has started already");
+        lease.commit().await.unwrap();
+        drop(lease);
+        assert_eq!(
+            ask(&pool, "SELECT count(*) FROM t", &[]).await,
+            Value::Int(n)
+        );
+    }
+    // Only a SELECT, because it runs alone when the start fails.
+    let mut lease = pool.lease().await.unwrap();
+    let refused = lease
+        .begin_and_read(how, "INSERT INTO t VALUES (9)", &[])
+        .await;
+    assert_eq!(refused.0, Err(Error::Statement));
+    // A statement that fails leaves an open transaction, which is rolled back.
+    let (begun, rows) = lease.begin_and_read(how, "SELECT n / 0 FROM t", &[]).await;
+    assert!(begun.is_ok() && matches!(rows, Err(Error::Refused { .. })));
+    lease.rollback().await.unwrap();
+    drop(lease);
+    assert_eq!(
+        ask(&pool, "SELECT count(*) FROM t", &[]).await,
+        Value::Int(2)
+    );
+    let idle = ask(&admin, IN_TRANSACTION, &[text("first_statement").into()]).await;
+    assert_eq!(idle, Value::Int(0));
+}

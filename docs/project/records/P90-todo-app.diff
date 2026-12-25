@@ -1,0 +1,127 @@
+--- a/vector2/features/projects/unit.py
++++ b/vector2/features/projects/unit.py
+@@ -51,13 +51,10 @@
+     async def stats(self, caller: Caller, id: int, today: date) -> Stats:
+         await self.db.get(Project, id)  # 404 for a missing project or another tenant
+         in_project = Task.project_id == id
+-        total = await self.db.count(Select(Task).where(in_project))
+-        todo = await self.db.count(Select(Task).where(in_project, Task.status == "todo"))
+-        doing = await self.db.count(Select(Task).where(in_project, Task.status == "doing"))
+-        done = await self.db.count(Select(Task).where(in_project, Task.status == "done"))
+-        overdue = await self.db.count(Select(Task).where(in_project, Task.status != "done", Task.due_on < today))
+-        priorities = []
+-        for p in PRIORITIES:
+-            open_here = await self.db.count(Select(Task).where(in_project, Task.priority == p, Task.status != "done"))
+-            priorities.append(Priorities(p, open_here))
+-        return Stats(total, todo, doing, done, overdue, priorities)
++        counts = await self.db.counts(
++            Select(Task).where(in_project), Task.status == "todo", Task.status == "doing", Task.status == "done",
++            (Task.status != "done") & (Task.due_on < today),
++            *((Task.status != "done") & (Task.priority == p) for p in PRIORITIES),
++        )
++        total, todo, doing, done, overdue, *open_ = counts
++        return Stats(total, todo, doing, done, overdue, [Priorities(p, n) for p, n in zip(PRIORITIES, open_)])
+--- a/vector2/features/tasks/unit.py
++++ b/vector2/features/tasks/unit.py
+@@ -4,10 +4,10 @@
+ then changes the rows and writes the activity rows, all in one transaction (one command).
+ """
+ 
+-from datetime import UTC, date, datetime
++from datetime import UTC, datetime
+ from typing import Annotated
+ 
+-from vector2 import Caller, Conflict, Db, Invalid, MaxLen, MinLen, NotFound, Range, Select, command, query, unit
++from vector2 import Caller, Conflict, Db, Given, Invalid, NotFound, Range, Select, Through, command, query, unit
+ from vector2.core.idempotency import client_key
+ 
+ from features.activity.log import record
+@@ -16,7 +16,7 @@
+ from features.tasks.schemas import (
+     ItemView,
+     BlockerBody, BulkBody, ChangeTask, CommentPage, CommentView, CompleteResult, LabelsBody, MoveTask,
+-    NewComment, NewItem, NewTask, TaskFull, TaskPage, TaskView, VersionBody,
++    NewComment, NewItem, NewTask, TaskFull, TaskView, VersionBody,
+ )
+ from features.tasks.service import (
+     item_view,
+@@ -27,7 +27,6 @@
+ )
+ from shared.people import READ, WRITE, users_of
+ from shared.text import require_text
+-from shared.types import Status
+ 
+ Limit = Annotated[int, Range(1, PAGE_LIMIT)]
+ 
+@@ -40,6 +39,10 @@
+     return kept, encode_cursor(kept[-1].id)
+ 
+ 
++TASK_FIELDS = (Task.id, Task.project_id, Task.title, Task.notes, Task.status, Task.priority, Task.due_on, Task.assignee,
++               Task.position, Task.repeat, Task.version, Task.created_at, Task.completed_at)
++
++
+ @unit
+ class Tasks:
+     db: Db
+@@ -68,44 +71,13 @@
+         await record(self.db, caller, "task.created", project.id, task.id)
+         return await full(self.db, task)
+ 
+-    @query(path="/", allow=READ)
+-    async def listed(
+-        self,
+-        caller: Caller,
+-        project_id: int | None = None,
+-        status: Status | None = None,
+-        priority: Annotated[int, Range(1, 4)] | None = None,
+-        assignee: str | None = None,
+-        label_id: int | None = None,
+-        due_before: date | None = None,
+-        q: Annotated[str, MinLen(1), MaxLen(100)] | None = None,
+-        limit: Limit = 20,
+-        cursor: str | None = None,
+-    ) -> TaskPage:
+-        conditions = []
+-        if project_id is not None:
+-            conditions.append(Task.project_id == project_id)
+-        if status is not None:
+-            conditions.append(Task.status == status)
+-        if priority is not None:
+-            conditions.append(Task.priority == priority)
+-        if assignee is not None:
+-            conditions.append(Task.assignee == assignee)
+-        if label_id is not None:
+-            links = await self.db.all(Select(TaskLabel).where(TaskLabel.label_id == label_id))
+-            conditions.append(Task.id.in_([link.task_id for link in links] or [0]))
+-        if due_before is not None:
+-            conditions.append(Task.due_on < due_before)
+-        last = decode_cursor(cursor)
+-        if last is not None:
+-            conditions.append(Task.id < last)
+-        if q is not None:
+-            conditions.append(Task.title.icontains(q) | Task.notes.icontains(q))
+-        rows = await self.db.all(Select(Task).where(*conditions).newest().limit(limit + 1))
+-        kept, next_cursor = page_of(rows, limit)
+-        return TaskPage([view(task) for task in kept], next_cursor)
+-
+-    # Declared: the engine answers it without Python, with one query.
++    # Declared, as `one` below: the engine answers them without Python, with one query.
++    listed = query(Task, path="/", allow=READ).newest().page(20, most=PAGE_LIMIT).filter(
++        Task.project_id, Task.status, Task.priority, Task.assignee,
++        label_id=Through(TaskLabel.task_id, TaskLabel.label_id),
++        due_before=Task.due_on < Given,
++        q=Task.title.icontains(Given) | Task.notes.icontains(Given),
++    ).only(*TASK_FIELDS)
+     one = query(Task, allow=READ).get(TaskFull)
+ 
+     @command(method="PUT", path="/{id}", allow=WRITE)
+@@ -117,7 +89,7 @@
+         if body.repeat != "none" and body.due_on is None:
+             raise Invalid("a repeating task needs due_on")
+         check_assignee(body.assignee, users_of(caller.tenant))
+-        await graph_lock(self.db)
++        # No graph lock: a PUT never touches a blocker and never makes a task done.
+         task, project = await lock_task(self.db, id)
+         ensure_open(project)
+         if task.status == "done":

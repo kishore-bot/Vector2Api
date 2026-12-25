@@ -2,6 +2,7 @@ use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use futures_util::TryStreamExt;
+use futures_util::future::join;
 use lru::LruCache;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout};
@@ -45,7 +46,7 @@ impl Connection {
 
     pub(crate) async fn query(&mut self, sql: &str, params: &[Param]) -> Result<Rows, Error> {
         let known = self.statements.contains(sql);
-        let answer = self.run(sql, params).await;
+        let answer = run(&self.client, &mut self.statements, sql, params).await;
         match &answer {
             // A table changed since the statement was prepared. PostgreSQL says
             // so before it runs anything, so a second try is safe.
@@ -55,33 +56,31 @@ impl Connection {
                         || (code == "0A000" && message.contains("cached plan"))) =>
             {
                 self.statements.pop(sql);
-                self.run(sql, params).await
+                run(&self.client, &mut self.statements, sql, params).await
             }
             _ => answer,
         }
     }
 
-    async fn run(&mut self, sql: &str, params: &[Param]) -> Result<Rows, Error> {
-        let statement = self.prepare(sql).await?;
-        let wires = bind(params, statement.params())?;
-        let stream = self.client.query_raw(&statement, wires).await?;
-        let mut stream = std::pin::pin!(stream);
-        let mut rows = Vec::new();
-        while let Some(row) = stream.try_next().await? {
-            rows.push(row);
+    /// Sends `control` and right behind it the statement, without waiting in
+    /// between. The server runs them in this order, but it runs the statement
+    /// also when `control` failed.
+    pub(crate) async fn batch_and_query(
+        &mut self,
+        control: &str,
+        sql: &str,
+        params: &[Param],
+    ) -> (Result<(), Error>, Result<Rows, Error>) {
+        let Self {
+            client, statements, ..
+        } = self;
+        let first = async { Ok(client.batch_execute(control).await?) };
+        // `join` starts the first one first, and that puts it on the way.
+        let (done, answer) = join(first, run(client, statements, sql, params)).await;
+        if answer.is_err() {
+            statements.pop(sql);
         }
-        Ok(Rows::new(rows, stream.rows_affected().unwrap_or(0)))
-    }
-
-    /// Prepares each statement once. The one that was not used for the longest
-    /// time goes first, and dropping it removes it on the server.
-    async fn prepare(&mut self, sql: &str) -> Result<Statement, Error> {
-        if let Some(statement) = self.statements.get(sql) {
-            return Ok(statement.clone());
-        }
-        let statement = self.client.prepare(sql).await?;
-        self.statements.put(sql.into(), statement.clone());
-        Ok(statement)
+        (done, answer)
     }
 
     /// Runs statements that the engine wrote and that take no values, such as
@@ -121,4 +120,36 @@ impl Connection {
             driver.abort();
         }
     }
+}
+
+async fn run(
+    client: &Client,
+    statements: &mut LruCache<Box<str>, Statement>,
+    sql: &str,
+    params: &[Param],
+) -> Result<Rows, Error> {
+    let statement = prepare(client, statements, sql).await?;
+    let wires = bind(params, statement.params())?;
+    let stream = client.query_raw(&statement, wires).await?;
+    let mut stream = std::pin::pin!(stream);
+    let mut rows = Vec::new();
+    while let Some(row) = stream.try_next().await? {
+        rows.push(row);
+    }
+    Ok(Rows::new(rows, stream.rows_affected().unwrap_or(0)))
+}
+
+/// Prepares each statement once. The one that was not used for the longest
+/// time goes first, and dropping it removes it on the server.
+async fn prepare(
+    client: &Client,
+    statements: &mut LruCache<Box<str>, Statement>,
+    sql: &str,
+) -> Result<Statement, Error> {
+    if let Some(statement) = statements.get(sql) {
+        return Ok(statement.clone());
+    }
+    let statement = client.prepare(sql).await?;
+    statements.put(sql.into(), statement.clone());
+    Ok(statement)
 }

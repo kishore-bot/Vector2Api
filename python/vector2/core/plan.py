@@ -163,7 +163,7 @@ def _page(graph: Graph, cls: type, name: str, select: Select[Any]) -> Operation:
     query_params = [
         Parameter("limit", limit, True, select.size),
         Parameter("cursor", cursor, True, None),
-        *(Parameter(c.name, filter_shape(select, c.name), True, None) for c in select.filters),
+        *(Parameter(f.name, filter_shape(select, f, where), True, None) for f in select.filters),
     ]
     limit_of_unit = vars(cls).get(UNIT_LIMIT)
     return Operation(

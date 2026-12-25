@@ -32,7 +32,7 @@ from vector2.core.errors import (
     Unavailable,
 )
 from vector2.data import tenant
-from vector2.data.db import UNLIMITED, Db
+from vector2.data.db import UNLIMITED, Db, counted
 from vector2.data.model import Meta, Model, constraint, meta_of
 from vector2.data.port import codec, rules
 from vector2.data.port.known import metas_by_table
@@ -686,6 +686,10 @@ class Neo4jPort(Db):
 
         rows = await self._exec(work, meta.cls.__name__, "read", read=True)
         return int(rows[0]["count"])
+
+    async def counts(self, select: Select[Any] | type[Model], *conditions: Condition | bool) -> list[int]:
+        select, parts = counted(_select(select), conditions)
+        return [await self.count(select), *[await self.count(select.where(part)) for part in parts]]
 
     async def reach[M: Model](
         self, row: Model, model: type[M], *, depth: int = 2, limit: int = 100

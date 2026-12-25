@@ -266,6 +266,29 @@ pub struct Begin {
     pub limit: Duration,
 }
 
+impl Begin {
+    fn sql(self) -> String {
+        let level = match self.isolation {
+            Isolation::ReadCommitted => "READ COMMITTED",
+            Isolation::RepeatableRead => "REPEATABLE READ",
+            Isolation::Serializable => "SERIALIZABLE",
+        };
+        let access = if self.read_only {
+            "READ ONLY"
+        } else {
+            "READ WRITE"
+        };
+        let ms = self.limit.as_millis().max(1);
+        // Waiting between two statements counts too, so that a transaction
+        // that somebody forgot never holds its locks for long.
+        format!(
+            "BEGIN ISOLATION LEVEL {level}, {access}; \
+             SET LOCAL transaction_timeout = {ms}; \
+             SET LOCAL idle_in_transaction_session_timeout = {ms}"
+        )
+    }
+}
+
 /// What happens with a savepoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Savepoint {
@@ -330,26 +353,44 @@ impl Lease {
         if self.open {
             return Err(Error::Statement);
         }
-        let level = match how.isolation {
-            Isolation::ReadCommitted => "READ COMMITTED",
-            Isolation::RepeatableRead => "REPEATABLE READ",
-            Isolation::Serializable => "SERIALIZABLE",
-        };
-        let access = if how.read_only {
-            "READ ONLY"
-        } else {
-            "READ WRITE"
-        };
-        let ms = how.limit.as_millis().max(1);
-        // Waiting between two statements counts too, so that a transaction
-        // that somebody forgot never holds its locks for long.
-        let sql = format!(
-            "BEGIN ISOLATION LEVEL {level}, {access}; \
-             SET LOCAL transaction_timeout = {ms}; \
-             SET LOCAL idle_in_transaction_session_timeout = {ms}"
-        );
         self.open = true;
-        self.control(&sql).await
+        self.control(&how.sql()).await
+    }
+
+    /// Starts a transaction together with its first statement, in one round
+    /// trip. When the start fails, the statement ran on its own, so it may only
+    /// be one that changes nothing. Its answer is the error of the start then.
+    pub async fn begin_and_read(
+        &mut self,
+        how: Begin,
+        sql: &str,
+        params: &[Param],
+    ) -> (Result<(), Error>, Result<Rows, Error>) {
+        let both = |error: Error| (Err(error.clone()), Err(error));
+        if self.open || !is_select(sql) {
+            return both(Error::Statement);
+        }
+        let (connection, _) = self.held.as_mut().expect("held until it is dropped");
+        if self.running {
+            return both(Error::Lost);
+        }
+        self.open = true;
+        self.running = true;
+        if let Some(observe) = &self.observe {
+            observe(sql);
+        }
+        let limit = self.shared.statement + GRACE;
+        let start = how.sql();
+        let Ok((begun, answer)) =
+            timeout(limit, connection.batch_and_query(&start, sql, params)).await
+        else {
+            return both(Error::Timeout);
+        };
+        self.running = matches!(begun, Err(Error::Lost)) || matches!(answer, Err(Error::Lost));
+        match begun {
+            Ok(()) => (Ok(()), answer),
+            Err(error) => both(error),
+        }
     }
 
     /// Makes the changes of the transaction last. When the connection is lost
@@ -442,6 +483,11 @@ impl Drop for Lease {
             });
         }
     }
+}
+
+/// Whether the engine wrote it as a SELECT. One written by hand can hide a write.
+fn is_select(sql: &str) -> bool {
+    sql.starts_with("SELECT ")
 }
 
 /// Looks at the first word, after spaces, comments and brackets.

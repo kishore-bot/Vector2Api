@@ -12,12 +12,17 @@ from dataclasses import dataclass
 from typing import Any
 
 from vector2.core.errors import StartupError
-from vector2.data.model import meta_of, quoted
-from vector2.data.select import Both, Compare, Condition, In, Like, Not, Select, Sort, is_tenant
+from vector2.data.model import Meta, meta_of, quoted
+from vector2.data.select import (
+    Both, Column, Compare, Condition, Filter, Given, In, Like, Not, Select, Sort, is_tenant,
+)
+from vector2.data.view import Through, root_of
 from vector2.core.types import FieldShape, Shape
 
 # Every filter doubles the number of statements.
-MOST_FILTERS = 6
+MOST_FILTERS = 8
+# The longest text that a client may search for.
+MOST_SEARCH = 100
 # A cursor travels in the query string, which has room for 1,024 bytes.
 CURSOR_TEXT = 512
 NAMES = ("limit", "cursor")
@@ -58,12 +63,11 @@ def plan_page(select: Select[Any], where: str, public: bool) -> PagePlan:
         raise StartupError(f"{where}: a page cannot lock rows")
     if len(select.filters) > MOST_FILTERS:
         raise StartupError(f"{where} has more than {MOST_FILTERS} filters")
-    for column in select.filters:
-        if columns[column.name].is_json:
-            raise StartupError(f"{where}: {column!r} is stored as JSON, so it cannot be a filter")
-        if column.name in NAMES:
-            raise StartupError(f"{where}: a filter cannot be called {column.name}, a page uses that name")
-    if len({column.name for column in select.filters}) != len(select.filters):
+    for filter in select.filters:
+        filter_shape(select, filter, where)
+        if filter.name in NAMES:
+            raise StartupError(f"{where}: a filter cannot be called {filter.name}, a page uses that name")
+    if len({filter.name for filter in select.filters}) != len(select.filters):
         raise StartupError(f"{where} has a filter twice")
     sorts = select.all_sorts()
     text = 0
@@ -97,6 +101,8 @@ def plan_page(select: Select[Any], where: str, public: bool) -> PagePlan:
     tenant_at: list[int] = []
 
     def place(value: Any) -> str:
+        if value is Given:
+            raise StartupError(f"{where}: Given works only in .filter(name=...)")
         if is_tenant(value):
             tenant_at.append(len(values))
             value = None
@@ -111,10 +117,10 @@ def plan_page(select: Select[Any], where: str, public: bool) -> PagePlan:
     for bits in range(1 << (count + 1)):
         parts = list(fixed)
         at = len(values)
-        for i, column in enumerate(select.filters):
+        for i, filter in enumerate(select.filters):
             if bits & 1 << i:
                 at += 1
-                parts.append(f"{quoted(column.name)} = ${at}")
+                parts.append(_filter_sql(meta, filter.by, f"${at}", tenant_at, where))
         if bits & 1 << count:
             parts.append(_after(sorts, [f"${at + 1 + i}" for i in range(len(sorts))]))
             at += len(sorts)
@@ -132,10 +138,70 @@ def plan_page(select: Select[Any], where: str, public: bool) -> PagePlan:
     )
 
 
-def filter_shape(select: Select[Any], name: str) -> Shape:
+def filter_shape(select: Select[Any], filter: Filter, where: str) -> Shape:
     """What a client may send for a filter: a value of the field, never None."""
-    shape = next(f.shape for f in meta_of(select.model)._read[0] if f.name == name)
+    meta, by, here = meta_of(select.model), filter.by, f"{where}: the filter {filter.name}"
+    if isinstance(by, Through):
+        if root_of(by.ref, here) is not meta:
+            raise StartupError(f"{here}: {by.ref!r} does not point at {meta.cls.__name__}")
+        if by.to.model is not by.ref.model or by.to.name == by.ref.name or by.only is not None or by.by != ():
+            raise StartupError(f"{here} needs Through(ref, to) with two fields of one link model, and nothing else")
+        return _value_shape(by.to, here)
+    if isinstance(by, Column):
+        return _value_shape(by, here)
+    if not isinstance(by, Condition):
+        raise StartupError(f"{here} is a condition with Given, such as Order.due < Given, not {by!r}")
+    shapes = [
+        Shape("str", min=1, max=MOST_SEARCH) if isinstance(part, Like) else _value_shape(part.column, here)
+        for part in _given(by, here)
+    ]
+    if not shapes:
+        raise StartupError(f"{here} has no Given, so the client cannot send a value for it. Use .where(...)")
+    if any(shape != shapes[0] for shape in shapes):
+        raise StartupError(f"{here} uses Given for fields with other rules. One value must suit them all")
+    return shapes[0]
+
+
+def _value_shape(column: Column, here: str) -> Shape:
+    meta = meta_of(column.model)
+    if meta.columns[column.name].is_json:
+        raise StartupError(f"{here}: {column!r} is stored as JSON, so it cannot be a filter")
+    shape = next(f.shape for f in meta._read[0] if f.name == column.name)
     return dataclasses.replace(shape, nullable=False)
+
+
+def _given(condition: Condition, here: str) -> Iterator[Compare | Like]:
+    """The parts of a filter that compare with the value of the client."""
+    match condition:
+        case Compare(value=value) | Like(text=value):
+            if value is Given:
+                yield condition
+            elif value is not None:
+                raise StartupError(f"{here}: a fixed value belongs in .where(...). A filter takes Given")
+        case Both(left=left, right=right):
+            yield from _given(left, here)
+            yield from _given(right, here)
+        case Not(inner=inner):
+            yield from _given(inner, here)
+        case _:
+            raise StartupError(f"{here}: a filter cannot use in_(...)")
+
+
+def _filter_sql(meta: Meta, by: Any, place: str, tenant_at: list[int], where: str) -> str:
+    if isinstance(by, Column):
+        return f"{quoted(by.name)} = {place}"
+    if isinstance(by, Condition):
+        return by.render(lambda _: place)
+    link = meta_of(by.ref.model)
+    sql = f"SELECT {quoted(by.ref.name)} FROM {quoted(link.table)} WHERE {quoted(by.to.name)} = {place}"
+    if link.tenant_name:
+        if not meta.tenant_name:
+            raise StartupError(f"{where}: {link.cls.__name__} belongs to a tenant, but {meta.cls.__name__} does not")
+        # The page has the tenant of the caller already, as the last tenant value of its own conditions.
+        sql += f" AND {quoted(link.tenant_name)} = ${tenant_at[-1] + 1}"
+    if link.soft_name:
+        sql += f" AND {quoted(link.soft_name)} IS NULL"
+    return f"{quoted(meta.key.name)} IN ({sql})"
 
 
 def _after(sorts: list[Sort], places: list[str]) -> str:
