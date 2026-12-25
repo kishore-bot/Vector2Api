@@ -4,11 +4,11 @@
 
 ## The short answer
 
-- **No. We should not build a compiler for Python code.** The code that you write in a handler is a small part of the work of a request: 0 to 8% in three normal handlers, 17 to 29% in an agent handler.
+- **No. We should not build a compiler for Python code.** The code that you write in a handler is a small part of the work of a request: at most about 10% in three normal handlers, 17 to 29% in an agent handler.
 - We tried the ready compilers mypyc and Cython, and the JIT of Python 3.15. None made our handlers clearly faster.
 - **Widen the routes that need no Python instead.** A list of 20 rows with a small change gave **2.57 times** the requests when Rust ran it. The gain comes from skipping the event loop, the framework code in Python and the change of threads. It does not come from faster Python.
 - For one row with two checks the gain was **1.48 times. That missed our gate of 1.5**, which we wrote down before the first run.
-- First step: let a declared view count rows with a condition, so that the statistics route of the todo app needs one statement and no Python.
+- First step: let a view count rows with a condition, so that the statistics route of the todo app needs one or two statements instead of 10. After that, the same route without Python.
 
 ## Words
 
@@ -24,12 +24,12 @@ CPU time of the server for one request. 1 CPU, 32 clients (agent: 40), Python 3.
 
 | Request | All | Python thread | Of it: the handler body |
 | --- | --- | --- | --- |
-| Price of an order with 10 lines, no database | 41.9 µs | 18.0 µs | 2% of all (7% when the body is timed alone) |
+| Price of an order with 10 lines, no database | 41.9 µs | 18.0 µs | 7% of all when timed alone, 9% in the profile (the twin says 2%, see below) |
 | One row with two checks | 62.3 µs | 24.7 µs | 0 to 3% |
 | List of 20 rows, each one changed | 112.6 µs | 63.0 µs | 7 to 8% |
 | Agent: 3 model calls, 2 tools, JSON | 46.8 µs | 29.8 µs | 18 to 29% (17% when timed alone) |
 
-How we know: each handler has a twin that does the same database or model calls, but returns a ready answer. The difference is the body. A profile gives the same picture for the first three: the body itself has 9%, 1% and 4%, the Python code of our framework 20 to 24%, and the event loop 11 to 17%.
+How we know: each handler has a twin that does the same database or model calls, but returns a ready answer. The difference is the body. The twin of the price handler is not clean: it cost the network thread about 5 µs more, for a reason that we do not know, so trust the other two numbers there. A profile gives the same picture for the first three: the body itself has 9%, 1% and 4%, the Python code of our framework 20 to 24%, and the event loop 11 to 17%.
 
 What this means:
 
@@ -45,9 +45,11 @@ Requests per second, 3 rounds in turns, middle value and [lowest to highest]:
 | Price | 23,795 [23,029-24,138] | 23,848 [23,595-24,122] | 24,391 [23,696-25,741] | 21,976 [20,504-22,103] |
 | One row | 16,055 [16,027-16,648] | 16,352 [16,122-16,556] | 16,120 [14,928-16,450] | 16,695 [16,618-17,213] |
 | List | 8,879 [8,474-9,012] | 8,677 [8,334-9,020] | 8,308 [8,275-8,505] | 8,915 [8,483-9,137] |
-| Agent | 5,472 [5,397-5,615] | 5,517 [5,481-5,567] | 5,501 [5,437-5,514] | 5,430 [5,282-5,579] |
+| Agent, µs of CPU for one request (less is better) | 46.8 [46.1-64.8] | 49.0 [47.9-52.4] | 50.0 [46.0-56.1] | 46.0 [43.7-75.1] |
 
-No compiler shows a gain outside the spread. The JIT makes the price handler slower.
+The agent mostly waits for the model and does not fill the CPU, so there we compare CPU time and not requests.
+
+No compiler shows a clear gain: nearly all ranges overlap. The price handler had fewer requests with the JIT. The cause is not known, because its body alone was faster.
 
 The body alone, without a server, in µs for one call:
 
@@ -84,7 +86,9 @@ A small translator (52 lines) read the source of two handlers and made a plan. T
 | Also `for` loops and list building | 9 of 26 (35%, our gate was 25%) |
 | Also `while` and `try` | 21 of 26 |
 
-Two warnings. Only 5 of the 26 are reads, and only 2 of the 9 that fit. The prototype has no writes, so their gain is **not measured**. And two apps by the same authors are a small sample.
+How we counted: the first, stricter script found only 4 of 30 (13%), below the gate. We then allowed calls that a plan could know, such as `client_key()`, `datetime.now()` and `View.of(row)`, and left out `examples/orders.py`, whose 4 handlers keep their data in memory and do not fit. With that file it is 9 of 30 (30%).
+
+Two more warnings. Only 5 of the 26 are reads, and only 2 of the 9 that fit. The prototype has no writes, so their gain is **not measured**. And two apps by the same authors are a small sample.
 
 ## The options
 
@@ -93,6 +97,7 @@ Two warnings. Only 5 of the 26 are reads, and only 2 of the 9 that fit. The prot
 | **A** | Declare more: counts with a condition, checks, computed fields | 2.57x (list), 1.48x (one row), measured with the plan engine that A would use too | Small steps, each useful alone | Low: the developer sees what is declared, startup refuses the rest | Nothing that exists |
 | **B** | Translate simple handlers by ourselves, CPython for the rest | The same as A | High: every Python rule must be copied and tested, for ever | High: a silent difference is a wrong answer. A fallback after a write needs a rollback first | Big numbers, Unicode, order and text of errors, breakpoints, middleware, tracing, tests that replace methods |
 | **C** | mypyc or Cython in `vector build` | None measured for handlers. 24x for number loops | Medium: a C compiler, one build for each system | Medium | A whole `@unit` class does not start: mypyc fails at our decorator, Cython at the startup check. Only separate functions worked. No `pdb` and no profiling inside mypyc code |
+| **C2** | The same for the Python code of our own framework | Not measured. That code has 20 to 24% of the CPU, so at most about 1.3x if it cost nothing. Expect much less: compiled handlers were not faster | Medium | Medium | Users change nothing, but our own debugging and tracing get harder |
 | **D** | Make machine code ourselves (Cranelift, frame hook) | Not built. At most the ceiling above: 1.12x for the list | Very high | Very high: private functions of CPython that change each year | An empty hook alone made the bodies 8 to 25% slower and the list route 11% |
 | **E** | Our own Python | None shown | Years, for a team | Extreme | C extensions, packages, debuggers |
 
@@ -132,15 +137,19 @@ We found no web framework that publishes requests per second for compiled handle
 
 ### The first step
 
-**Counts with a condition in a view**, such as `done: Annotated[int, Count(Task.project_id, where=Task.status == "done")]`. The condition may use a query parameter, such as `today`. `Count` exists already, but has no `where`.
+**Counts with a condition in a view**, such as `done: Annotated[int, Count(Task.project_id, where=Task.status == "done")]`. `Count` exists already, but has no `where`.
 
-- **Why this one:** statistics is the read where we are furthest behind Go: 1,540 against 6,959 requests a second. It sends 10 statements, and Python uses 60% of the CPU. Checks and computed fields on a list come second: they have the measured 2.57x, but few handlers of the two apps need them today.
-- **Size (estimate):** 100 to 200 lines with tests, mostly in `python/vector2/data/view.py`. The engine can already bind a query parameter.
-- **Go:** at least 1.5 times the requests at 32 clients on the statistics route, 3 rounds in turns, ranges apart. The answers are the same as from the Python handler for: no tasks, another tenant, deleted rows, a missing project. All five databases give the same numbers. No other declared route gets slower than its spread.
-- **No go:** one of these fails. Then we remove it and write that down.
-- The gain is **not measured yet**. A similar change, one task with its parts, went from 2,068 to 26,240 ([P87](../records/P87.md)). There, too, many statements became one, so that is no promise for this route.
+Why this one: statistics is the read where we are furthest behind Go, 1,540 against 6,959 requests a second. It sends 10 statements, and the Python thread uses about 64% of the CPU.
 
-**The second step**, checks and computed fields on `.page()` and `.get()`, has the same gate for the list. One row is no reason to build it. Numbers over 64 bits and all Unicode text must give the same answer as CPython, or the request goes to CPython.
+| | What | Size (estimate) | Go, else remove it and write that down |
+| --- | --- | --- | --- |
+| **0** | Before we build anything: one statement written by hand, with typed `db.sql`, in a copy of the todo app | 20 lines, thrown away | At least 1.5 times the requests at 32 clients, 3 rounds in turns, ranges apart |
+| **1a** | `Count(..., where=...)`, used with `db.load` in the same Python handler. Python still builds the list `priorities` and gives the date `today` | 200 to 400 lines with tests, because all five databases need it | The same gate, and the same answers as today for: no tasks, another tenant, deleted rows, a missing project |
+| **1b** | The same route declared, with no Python | Not known yet. A view has no query parameter (`today`) and no list of counts (`priorities`) today | At least 1.5 times the requests of 1a, the same answers, no other declared route slower |
+
+The gain of these steps is **not measured yet**. A similar change, one task with its parts, went from 2,068 to 26,240 ([P87](../records/P87.md)). There, too, many statements became one, so that is no promise for this route.
+
+**The second step** is checks and computed fields on `.page()` and `.get()`. A list has the measured 2.57x, but few handlers of the two apps need it today. The gate is the same 1.5x for a list. One row is no reason to build it. Numbers over 64 bits and all Unicode text must give the same answer as CPython, or the request goes to CPython.
 
 ## What we should not build
 
