@@ -2,6 +2,7 @@
 //!
 //! Every queue and count has a limit, and every wait has a deadline.
 
+mod addresses;
 mod both;
 mod client;
 mod dev_cert;
@@ -61,7 +62,9 @@ pub struct Limits {
     /// refused and counted. Each one holds a file descriptor, so the process
     /// limit must be above this too.
     pub tcp_connections: usize,
-    /// Open TCP connections from one address (an IPv6 /64 counts as one).
+    /// Open connections from one address. TCP and HTTP/3 each count their own
+    /// (an IPv6 /64 counts as one). A trusted proxy is not limited here: its
+    /// users have seats of their own.
     pub tcp_connections_per_address: usize,
     pub max_streams_per_connection: u32,
     /// Requests being worked on. More get 503 with `retry-after`.

@@ -88,6 +88,8 @@ pub(crate) struct GrpcMethod {
     request: MessageDescriptor,
     response: MessageDescriptor,
     method: Method,
+    /// The HTTP path with `{name}` for each path value, as the route is written.
+    template: String,
     segments: Vec<PathSegment>,
     query: Vec<(String, FieldDescriptor)>,
     body: Option<FieldDescriptor>,
@@ -166,6 +168,7 @@ impl GrpcMethod {
             request,
             response,
             method,
+            template: spec.http_path.clone(),
             segments,
             query,
             body,
@@ -176,6 +179,11 @@ impl GrpcMethod {
 
     pub(crate) fn streaming(&self) -> bool {
         self.streaming
+    }
+
+    /// The HTTP method and path template of the route, which is known before the message is read.
+    pub(crate) fn route(&self) -> (&Method, &str) {
+        (&self.method, &self.template)
     }
 
     pub(crate) fn decode(&self, framed: Bytes, limit: usize) -> Result<GrpcInput, GrpcStatus> {

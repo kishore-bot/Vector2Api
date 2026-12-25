@@ -102,6 +102,14 @@ async def test_independent_client_validation_auth_deadline_and_disconnect(tls, t
                 with pytest.raises(grpc.aio.AioRpcError) as error:
                     await client.Read(read, metadata=auth, timeout=4)
                 assert error.value.code() is code
+            # A caller without credentials is refused before its message is read,
+            # so a message over the size limit does not change the answer.
+            too_big = input_for("Change")
+            too_big.body.count = 1
+            too_big.body.note.value = "x" * (2 << 20)
+            with pytest.raises(grpc.aio.AioRpcError) as error:
+                await client.Change(too_big, timeout=4)
+            assert error.value.code() is grpc.StatusCode.UNAUTHENTICATED
 
             payload = input_for("Change")
             payload.body.count = 8

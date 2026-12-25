@@ -24,6 +24,7 @@ use v2_core::profile::{self, Checkpoint};
 use v2_core::pulse::{Outcome, Pulse, SpanKind};
 use v2_core::{BodyRule, Error, Head, Parts, Reply, Response, Service};
 
+use crate::addresses::{AddressSeat, OpenAddresses};
 use crate::group::{Seat, SeatIds};
 use crate::quic::{
     BidiStream, ClientGone, Connection, HEAD_READ, HeadBudget, LastAccepted, STREAM_ENDED,
@@ -254,21 +255,37 @@ async fn run(
     mut phase: watch::Receiver<Phase>,
 ) -> Report {
     let mut connections = JoinSet::new();
+    let addresses = Arc::new(OpenAddresses::default());
     loop {
         tokio::select! {
             () = reached(&mut phase, Phase::Drain) => break,
             Some(incoming) = endpoint.accept() => {
                 let open = connections.len();
                 let max = shared.limits.max_connections;
-                if open >= max {
-                    shared.refused.fetch_add(1, Relaxed);
-                    incoming.refuse();
-                } else if open >= max / 2 && incoming.may_retry() {
-                    // Makes the client repeat its request from the same
-                    // address, so forged addresses cannot fill the server.
-                    let _ = incoming.retry();
+                let peer = incoming.remote_address().ip();
+                // As over TCP: a trusted proxy carries many users, so only the total limit applies.
+                let limit = if shared.service.trusts_proxy(peer) {
+                    usize::MAX
                 } else {
-                    connections.spawn(connection(incoming, shared.clone(), phase.clone()));
+                    shared.limits.tcp_connections_per_address
+                };
+                let held = addresses.held(peer);
+                let seat = if open < max { addresses.open(peer, limit) } else { None };
+                match seat {
+                    None => {
+                        shared.refused.fetch_add(1, Relaxed);
+                        incoming.refuse();
+                    }
+                    // Makes the client repeat its request from the same
+                    // address, so forged addresses cannot fill the server. It
+                    // applies when the server is half full, or when this
+                    // address already holds half its own limit.
+                    Some(_) if (open >= max / 2 || held >= limit / 2) && incoming.may_retry() => {
+                        let _ = incoming.retry();
+                    }
+                    Some(seat) => {
+                        connections.spawn(connection(incoming, shared.clone(), phase.clone(), seat));
+                    }
                 }
             }
             Some(_) = connections.join_next() => {}
@@ -297,7 +314,12 @@ fn close_code() -> VarInt {
     VarInt::from_u64(Code::H3_NO_ERROR.value()).expect("a small constant")
 }
 
-async fn connection(incoming: Incoming, shared: Arc<Shared>, mut phase: watch::Receiver<Phase>) {
+async fn connection(
+    incoming: Incoming,
+    shared: Arc<Shared>,
+    mut phase: watch::Receiver<Phase>,
+    _seat: AddressSeat,
+) {
     let limits = &shared.limits;
     let last = LastAccepted::default();
     let setup = async {

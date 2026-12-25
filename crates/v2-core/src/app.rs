@@ -50,6 +50,15 @@ pub enum BodyRule {
     Allowed,
 }
 
+/// What `Service::authorize` checked for one head: the route, and the caller
+/// with its permissions. Takes no places, so it may wait for the body.
+struct Grant {
+    route: usize,
+    caller: Option<Caller>,
+    identity: Option<Identity>,
+    access: Option<Access>,
+}
+
 /// A request that passed routing, auth and validation.
 #[derive(Debug)]
 pub struct Call {
@@ -65,6 +74,9 @@ pub struct Call {
     /// Who sent the request, for a route that asks: the peer, or what a trusted
     /// proxy said. Boxed, so other requests stay small.
     pub client: Option<Box<IpAddr>>,
+    /// The resolved client address for every route, also one that does not
+    /// ask for `client`. Anonymous session seats count per address.
+    pub address: Option<IpAddr>,
     /// `If-None-Match`, kept for a route with an `ETag`.
     if_none_match: Option<Box<str>>,
     /// Values of the `{name}` path parts in order.
@@ -239,6 +251,26 @@ pub trait Service: Send + Sync + 'static {
     /// Get the optional process-local request sink used by the transport.
     fn pulse(&self) -> Option<&Arc<Pulse>> {
         None
+    }
+    /// Checks a head before its body is read: the route, the credentials, the
+    /// places and the rate limits. The values of the request come in `admit_late`.
+    fn admit_early(
+        &self,
+        head: &Head<'_>,
+        trace: Option<&Arc<Trace>>,
+        admission: Option<u16>,
+    ) -> Result<Call, Response>;
+    /// Reads the values of a head that `admit_early` checked, once its body is read.
+    fn admit_late(
+        &self,
+        call: Call,
+        head: &Head<'_>,
+        trace: Option<&Arc<Trace>>,
+        admission: Option<u16>,
+    ) -> Result<Call, Response>;
+    /// Whether a connection from this socket peer is a trusted proxy.
+    fn trusts_proxy(&self, _peer: IpAddr) -> bool {
+        false
     }
     /// Runs an admitted call. Must not block the thread.
     fn run(&self, call: Call, body: Bytes) -> Reply;
@@ -651,6 +683,31 @@ impl Service for App {
         &self.headers
     }
 
+    fn admit_early(
+        &self,
+        head: &Head<'_>,
+        trace: Option<&Arc<Trace>>,
+        admission: Option<u16>,
+    ) -> Result<Call, Response> {
+        self.early(head, trace, admission)
+    }
+
+    fn admit_late(
+        &self,
+        call: Call,
+        head: &Head<'_>,
+        trace: Option<&Arc<Trace>>,
+        admission: Option<u16>,
+    ) -> Result<Call, Response> {
+        self.late(call, head, trace, admission)
+    }
+
+    fn trusts_proxy(&self, peer: IpAddr) -> bool {
+        self.proxies
+            .as_ref()
+            .is_some_and(|proxies| proxies.trusts(peer.to_canonical()))
+    }
+
     fn run(&self, mut call: Call, body: Bytes) -> Reply {
         let route = &self.routes[call.route];
         let permit = call.adaptive_permit.take();
@@ -708,6 +765,17 @@ impl App {
         admission: Option<u16>,
         invoke: bool,
     ) -> Result<Call, Response> {
+        let (index, path) = self.find_route(head, trace)?;
+        let grant = self.grant(index, head, trace, admission)?;
+        self.values(grant, path, head, trace, admission, invoke)
+    }
+
+    /// The route of a head, and its path values. A HEAD is answered by the GET route.
+    fn find_route(
+        &self,
+        head: &Head<'_>,
+        trace: Option<&Arc<Trace>>,
+    ) -> Result<(usize, Vec<Box<str>>), Response> {
         let (methods, path) = self
             .router
             .find(head.path)
@@ -724,10 +792,22 @@ impl App {
                 }
             })
             .ok_or_else(|| Response::from(Error::WrongMethod).header(ALLOW, methods.allow()))?;
-        let route = &self.routes[index];
         if let Some(trace) = trace {
-            trace.route(&route.path);
+            trace.route(&self.routes[index].path);
         }
+        Ok((index, path))
+    }
+
+    /// Checks the credentials and the permission of a route. Takes no places,
+    /// so a transport may call it before it reads the body.
+    fn grant(
+        &self,
+        index: usize,
+        head: &Head<'_>,
+        trace: Option<&Arc<Trace>>,
+        admission: Option<u16>,
+    ) -> Result<Grant, Response> {
+        let route = &self.routes[index];
         let security = trace.map(|trace| trace.span(SpanKind::Security, admission));
         let (caller, identity, access) = match &route.auth {
             None => (None, None, None),
@@ -813,122 +893,299 @@ impl App {
                 _ => {}
             }
         }
-        let mut permits = [None, None];
-        if let Some(tenants) = &route.tenants {
-            let permit = match (caller, &identity) {
-                (Some(caller), _) => tenants.enter(caller.tenant),
-                (_, Some(identity)) => tenants.enter_named(&identity.tenant),
-                _ => Ok(None),
-            };
-            permits[0] = permit.map_err(|wait| too_many(wait.0))?;
-        }
-        if let Some(gate) = &route.gate {
-            let permit = gate.enter().ok_or_else(|| Response::from(Error::Busy))?;
-            permits[1] = Some(permit);
-        }
-        let _validation = trace.map(|trace| trace.span(SpanKind::Validation, admission));
-        let mut problems = Vec::new();
-        let raw_params = if route.request {
-            path.clone()
-        } else {
-            Vec::new()
-        };
-        let path = path
-            .into_iter()
-            .enumerate()
-            .map(|(i, part)| match route.path_params.get(i) {
-                Some(param) => param.parse(Place::Path, &part).unwrap_or_else(|problem| {
-                    problems.push(problem);
-                    Value::Null
-                }),
-                None => Value::Text(part),
-            })
-            .collect();
-        let args = if route.raw_query {
-            Vec::new()
-        } else {
-            route.query.parse(head.query).unwrap_or_else(|found| {
-                problems.extend(found);
-                Vec::new()
-            })
-        };
-        let key = if route.keyed {
-            idempotency_key(head).unwrap_or_else(|problem| {
-                problems.push(problem);
-                None
-            })
-        } else {
-            None
-        };
-        if !problems.is_empty() {
-            problems.truncate(MAX_PROBLEMS);
-            return Err(invalid(&problems));
-        }
-        if route.body_type.is_some() && !is_json(head.headers) {
-            // RFC 10008: a QUERY without a content type is a bad request.
-            if route.json_query() && !head.headers.contains_key(CONTENT_TYPE) {
-                let problem = Problem {
-                    place: Place::Header,
-                    field: CONTENT_TYPE.as_str().into(),
-                    message: "is required. Send application/json".into(),
-                };
-                return Err(accept_query(invalid(&[problem])));
-            }
-            let refusal = Response::from(Error::NotJson);
-            return Err(if route.json_query() {
-                accept_query(refusal)
-            } else {
-                refusal
-            });
-        }
-        let client = self.client(head);
-        let mut adaptive_permit = None;
-        if invoke {
-            if let Some(gate) = &route.adaptive {
-                adaptive_permit = Some(gate.enter().ok_or_else(|| Response::from(Error::Busy))?);
-            }
-            if let Some(rate) = &route.caller_rate {
-                let subject = match (&route.auth, caller) {
-                    (Some(Bearer::Fixed(auth)), Some(caller)) => auth.rate_subject(caller),
-                    _ => None,
-                };
-                rate.take(caller, subject, identity.as_ref(), client)
-                    .map_err(|reason| match reason {
-                        RateRefusal::Wait(wait) => too_many(wait),
-                        RateRefusal::Busy => Error::Busy.into(),
-                    })?;
-            }
-        }
-        Ok(Call {
+        Ok(Grant {
             route: index,
-            body: route.body,
             caller,
             identity,
             access,
-            args,
-            client: client.filter(|_| route.client).map(Box::new),
-            if_none_match: (route.etag && matches!(*head.method, Method::GET | Method::HEAD))
-                .then(|| etag::wanted(head.headers)),
-            path,
-            data: None,
-            events: route.streams && wants_events(head.headers),
-            essential: route.essential,
+        })
+    }
+
+    /// The rest of admission: places, values, the body type, the rate limit and the call.
+    fn values(
+        &self,
+        grant: Grant,
+        path: Vec<Box<str>>,
+        head: &Head<'_>,
+        trace: Option<&Arc<Trace>>,
+        admission: Option<u16>,
+        invoke: bool,
+    ) -> Result<Call, Response> {
+        let index = grant.route;
+        let route = &self.routes[index];
+        let Grant {
+            caller,
+            identity,
+            access,
+            ..
+        } = grant;
+        let permits = places(route, caller, identity.as_ref())?;
+        let values = values_of(route, head, path, trace, admission)?;
+        body_type(route, head)?;
+        let client = self.client(head);
+        let adaptive_permit = if invoke {
+            pacing(route, caller, identity.as_ref(), client)?
+        } else {
+            None
+        };
+        let holds = Holds {
+            caller,
+            identity,
+            access,
             permits,
             adaptive_permit,
-            key,
-            trace: trace.cloned(),
-            endpoint: None,
-            request: route.request.then(|| {
-                Box::new(RawRequest {
-                    method: head.method.clone(),
-                    path: head.path.into(),
-                    query: head.query.into(),
-                    headers: head.headers.clone(),
-                    body: Bytes::new(),
-                    params: raw_params,
-                })
+            client,
+        };
+        Ok(assemble(index, route, head, trace, holds, values))
+    }
+
+    /// The first half of a gRPC call's admission, before its message is read. The
+    /// values are empty until `late` reads them.
+    fn early(
+        &self,
+        head: &Head<'_>,
+        trace: Option<&Arc<Trace>>,
+        admission: Option<u16>,
+    ) -> Result<Call, Response> {
+        let (index, _) = self.find_route(head, trace)?;
+        let grant = self.grant(index, head, trace, admission)?;
+        let route = &self.routes[index];
+        let Grant {
+            caller,
+            identity,
+            access,
+            ..
+        } = grant;
+        let permits = places(route, caller, identity.as_ref())?;
+        let client = self.client(head);
+        let adaptive_permit = pacing(route, caller, identity.as_ref(), client)?;
+        let holds = Holds {
+            caller,
+            identity,
+            access,
+            permits,
+            adaptive_permit,
+            client,
+        };
+        Ok(assemble(
+            index,
+            route,
+            head,
+            trace,
+            holds,
+            Values::default(),
+        ))
+    }
+
+    /// The second half of a gRPC call's admission, once its message is read. A
+    /// head that names another route than `early` checked is admitted whole.
+    fn late(
+        &self,
+        mut call: Call,
+        head: &Head<'_>,
+        trace: Option<&Arc<Trace>>,
+        admission: Option<u16>,
+    ) -> Result<Call, Response> {
+        let (index, path) = self.find_route(head, trace)?;
+        if index != call.route {
+            drop(call);
+            return self.admit_head(head, trace, admission, true);
+        }
+        let route = &self.routes[index];
+        let values = values_of(route, head, path, trace, admission)?;
+        body_type(route, head)?;
+        call.path = values.path;
+        call.args = values.args;
+        call.key = values.key;
+        call.request = raw_request(route, head, values.raw_params);
+        Ok(call)
+    }
+}
+
+/// What admission holds before the values of a request are read.
+struct Holds {
+    caller: Option<Caller>,
+    identity: Option<Identity>,
+    access: Option<Access>,
+    permits: [Option<Permit>; 2],
+    adaptive_permit: Option<AdaptivePermit>,
+    client: Option<IpAddr>,
+}
+
+/// The values of a request, read from its head.
+#[derive(Default)]
+struct Values {
+    path: Vec<Value>,
+    args: Vec<Value>,
+    key: Option<Keyed>,
+    raw_params: Vec<Box<str>>,
+}
+
+/// The places of the tenant and of the unit.
+fn places(
+    route: &Route,
+    caller: Option<Caller>,
+    identity: Option<&Identity>,
+) -> Result<[Option<Permit>; 2], Response> {
+    let mut permits = [None, None];
+    if let Some(tenants) = &route.tenants {
+        let permit = match (caller, identity) {
+            (Some(caller), _) => tenants.enter(caller.tenant),
+            (_, Some(identity)) => tenants.enter_named(&identity.tenant),
+            _ => Ok(None),
+        };
+        permits[0] = permit.map_err(|wait| too_many(wait.0))?;
+    }
+    if let Some(gate) = &route.gate {
+        let permit = gate.enter().ok_or_else(|| Response::from(Error::Busy))?;
+        permits[1] = Some(permit);
+    }
+    Ok(permits)
+}
+
+/// The path, query and idempotency values, or the problems with them.
+fn values_of(
+    route: &Route,
+    head: &Head<'_>,
+    path: Vec<Box<str>>,
+    trace: Option<&Arc<Trace>>,
+    admission: Option<u16>,
+) -> Result<Values, Response> {
+    let _validation = trace.map(|trace| trace.span(SpanKind::Validation, admission));
+    let mut problems = Vec::new();
+    let raw_params = if route.request {
+        path.clone()
+    } else {
+        Vec::new()
+    };
+    let path: Vec<Value> = path
+        .into_iter()
+        .enumerate()
+        .map(|(i, part)| match route.path_params.get(i) {
+            Some(param) => param.parse(Place::Path, &part).unwrap_or_else(|problem| {
+                problems.push(problem);
+                Value::Null
             }),
+            None => Value::Text(part),
         })
+        .collect();
+    let args = if route.raw_query {
+        Vec::new()
+    } else {
+        route.query.parse(head.query).unwrap_or_else(|found| {
+            problems.extend(found);
+            Vec::new()
+        })
+    };
+    let key = if route.keyed {
+        idempotency_key(head).unwrap_or_else(|problem| {
+            problems.push(problem);
+            None
+        })
+    } else {
+        None
+    };
+    if !problems.is_empty() {
+        problems.truncate(MAX_PROBLEMS);
+        return Err(invalid(&problems));
+    }
+    Ok(Values {
+        path,
+        args,
+        key,
+        raw_params,
+    })
+}
+
+/// A JSON body must have a JSON content type. QUERY says so in its answer (RFC 10008).
+fn body_type(route: &Route, head: &Head<'_>) -> Result<(), Response> {
+    if route.body_type.is_none() || is_json(head.headers) {
+        return Ok(());
+    }
+    // RFC 10008: a QUERY without a content type is a bad request.
+    if route.json_query() && !head.headers.contains_key(CONTENT_TYPE) {
+        let problem = Problem {
+            place: Place::Header,
+            field: CONTENT_TYPE.as_str().into(),
+            message: "is required. Send application/json".into(),
+        };
+        return Err(accept_query(invalid(&[problem])));
+    }
+    let refusal = Response::from(Error::NotJson);
+    Err(if route.json_query() {
+        accept_query(refusal)
+    } else {
+        refusal
+    })
+}
+
+/// The adaptive place and the rate of the caller, both taken for an invoked call.
+fn pacing(
+    route: &Route,
+    caller: Option<Caller>,
+    identity: Option<&Identity>,
+    client: Option<IpAddr>,
+) -> Result<Option<AdaptivePermit>, Response> {
+    let mut adaptive_permit = None;
+    if let Some(gate) = &route.adaptive {
+        adaptive_permit = Some(gate.enter().ok_or_else(|| Response::from(Error::Busy))?);
+    }
+    if let Some(rate) = &route.caller_rate {
+        let subject = match (&route.auth, caller) {
+            (Some(Bearer::Fixed(auth)), Some(caller)) => auth.rate_subject(caller),
+            _ => None,
+        };
+        rate.take(caller, subject, identity, client)
+            .map_err(|reason| match reason {
+                RateRefusal::Wait(wait) => too_many(wait),
+                RateRefusal::Busy => Error::Busy.into(),
+            })?;
+    }
+    Ok(adaptive_permit)
+}
+
+fn raw_request(route: &Route, head: &Head<'_>, params: Vec<Box<str>>) -> Option<Box<RawRequest>> {
+    route.request.then(|| {
+        Box::new(RawRequest {
+            method: head.method.clone(),
+            path: head.path.into(),
+            query: head.query.into(),
+            headers: head.headers.clone(),
+            body: Bytes::new(),
+            params,
+        })
+    })
+}
+
+fn assemble(
+    index: usize,
+    route: &Route,
+    head: &Head<'_>,
+    trace: Option<&Arc<Trace>>,
+    holds: Holds,
+    values: Values,
+) -> Call {
+    Call {
+        route: index,
+        body: route.body,
+        caller: holds.caller,
+        identity: holds.identity,
+        access: holds.access,
+        args: values.args,
+        client: holds.client.filter(|_| route.client).map(Box::new),
+        address: holds.client,
+        if_none_match: (route.etag && matches!(*head.method, Method::GET | Method::HEAD))
+            .then(|| etag::wanted(head.headers)),
+        path: values.path,
+        data: None,
+        events: route.streams && wants_events(head.headers),
+        essential: route.essential,
+        permits: holds.permits,
+        adaptive_permit: holds.adaptive_permit,
+        key: values.key,
+        trace: trace.cloned(),
+        endpoint: None,
+        request: raw_request(route, head, values.raw_params),
     }
 }
 

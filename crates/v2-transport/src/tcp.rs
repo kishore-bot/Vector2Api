@@ -1,6 +1,5 @@
 //! TLS listener for HTTP/1.1, HTTP/2, and WebSocket upgrades.
 
-use std::collections::HashMap;
 use std::convert::Infallible;
 use std::future::Future as _;
 use std::io::{self, Cursor, IoSlice};
@@ -28,9 +27,9 @@ use tokio::time::{Instant, MissedTickBehavior, Sleep, interval, sleep, timeout};
 use tokio_rustls::{TlsAcceptor, server::TlsStream};
 use v2_core::Service;
 use v2_core::edge::add_missing;
-use v2_core::route_limits::address_group;
 
 use crate::GraphqlPlan;
+use crate::addresses::{AddressSeat, OpenAddresses};
 use crate::grpc::GrpcPlan;
 use crate::h1_head::{read_head, rejection_bytes};
 use crate::session::{SessionRoute, Sessions};
@@ -122,6 +121,7 @@ impl TcpServer {
             origins: options.websocket_origins,
             requests,
             refused: AtomicU64::new(0),
+            addresses: Arc::default(),
             stop,
         });
         let task = tokio::spawn(serve(listener, state.clone()));
@@ -224,6 +224,7 @@ struct State {
     origins: Option<Vec<String>>,
     requests: Option<TcpRequests>,
     refused: AtomicU64,
+    addresses: Arc<OpenAddresses>,
     /// Ends (with an error from `changed`) when the `TcpServer` is dropped.
     stop: watch::Receiver<()>,
 }
@@ -245,7 +246,6 @@ impl State {
 /// Returns how many requests were cut off when the drain time ended.
 async fn serve(listener: TcpListener, state: Arc<State>) -> usize {
     let mut connections = JoinSet::new();
-    let mut addresses = HashMap::<IpAddr, usize>::new();
     let mut refusals = RefusalLog::default();
     let measure = state.requests.is_some()
         && (state.limits.max_memory.is_some() || state.service.pulse().is_some());
@@ -265,31 +265,30 @@ async fn serve(listener: TcpListener, state: Arc<State>) -> usize {
                     sleep(ACCEPT_PAUSE).await;
                     continue;
                 };
-                let ip = address_group(peer.ip());
-                if connections.len() >= state.limits.tcp_connections.min(state.limits.max_connections)
-                    || addresses.get(&ip).copied().unwrap_or(0) >= state.limits.tcp_connections_per_address {
+                // A trusted proxy carries many users, so only the total limit applies to it.
+                // Its users get their seats per client in the session code.
+                let total = connections.len() < state.limits.tcp_connections.min(state.limits.max_connections);
+                let limit = if state.service.trusts_proxy(peer.ip()) {
+                    usize::MAX
+                } else {
+                    state.limits.tcp_connections_per_address
+                };
+                let seat = if total { state.addresses.open(peer.ip(), limit) } else { None };
+                let Some(seat) = seat else {
                     state.refused.fetch_add(1, Relaxed);
                     refusals.refused(&state.limits, Instant::now());
                     continue;
-                }
-                *addresses.entry(ip).or_default() += 1;
+                };
                 // Send every answer at once. Otherwise the first answer waits about 40 ms
                 // for the client to confirm the TLS session tickets.
                 let _ = socket.set_nodelay(true);
                 let state = state.clone();
                 connections.spawn(async move {
+                    let _seat: AddressSeat = seat;
                     let _ = AssertUnwindSafe(connection(socket, state, peer.ip())).catch_unwind().await;
-                    ip
                 });
             }
-            Some(Ok(ip)) = connections.join_next() => {
-                if let Some(open) = addresses.get_mut(&ip) {
-                    *open -= 1;
-                    if *open == 0 {
-                        addresses.remove(&ip);
-                    }
-                }
-            }
+            Some(_) = connections.join_next() => {}
             _ = memory_tick.tick(), if measure => sample_memory(&state),
             _ = stop.changed() => break,
         }
@@ -832,16 +831,6 @@ mod tests {
         let mut read = [0; 5];
         client.read_exact(&mut read).await.unwrap();
         assert_eq!(&read, b"reply");
-    }
-
-    #[test]
-    fn one_ipv6_network_counts_as_one_address() {
-        let group = |text: &str| address_group(text.parse().unwrap()).to_string();
-        assert_eq!(group("2001:db8:1:2:aaaa::1"), "2001:db8:1:2::");
-        assert_eq!(group("2001:db8:1:2:ffff:1:2:3"), "2001:db8:1:2::");
-        assert_ne!(group("2001:db8:1:3::1"), group("2001:db8:1:2::1"));
-        assert_eq!(group("::ffff:192.0.2.7"), "192.0.2.7");
-        assert_eq!(group("192.0.2.7"), "192.0.2.7");
     }
 
     #[tokio::test]

@@ -14,7 +14,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
-use v2_core::{App, Reply, Response, Route};
+use v2_core::{App, Network, Proxies, Reply, Response, Route};
 use v2_transport::{Limits, Sessions, TcpOptions, TcpServer, Tls};
 
 fn ping() -> Route {
@@ -24,9 +24,12 @@ fn ping() -> Route {
 }
 
 async fn start(identity: &Identity, limits: Limits) -> (TcpServer, SocketAddr) {
+    start_app(identity, limits, App::new(vec![ping()]).unwrap()).await
+}
+
+async fn start_app(identity: &Identity, limits: Limits, app: App) -> (TcpServer, SocketAddr) {
     let listener = TcpListener::bind(LOOPBACK).await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let app = App::new(vec![ping()]).unwrap();
     let server = TcpServer::serve_on(
         listener,
         Tls::new(vec![identity.cert.clone()], identity.key.clone_key()),
@@ -116,5 +119,34 @@ async fn one_address_is_limited_to_256_by_default() {
     until(|| stats().refused_connections == 1).await;
     assert_eq!(stats().refused_connections, 1);
     server.stop();
+    server.finished().await;
+}
+
+#[tokio::test]
+async fn a_trusted_proxy_is_not_limited_as_one_client() {
+    let identity = Identity::new();
+    // The loopback range is the proxy here: its connections carry its users.
+    let trusted = vec![Network::parse("127.0.0.0/8").unwrap()];
+    let proxies = Proxies::new(trusted, "x-forwarded-for").unwrap();
+    let app = App::new(vec![ping()]).unwrap().with_proxies(proxies);
+    let (mut server, addr) = start_app(&identity, Limits::default(), app).await;
+    let refused = server.stats_reader();
+    // 257 from one address: none is refused, and the last one is answered.
+    let mut open_sockets = open(loopback(1), addr, 257).await;
+    let last = open_sockets.pop().unwrap();
+    let mut last = tls(last, &identity.cert).await;
+    last.write_all(b"GET /ping HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    let mut answer = Vec::new();
+    last.read_to_end(&mut answer).await.unwrap();
+    assert!(
+        answer.starts_with(b"HTTP/1.1 200"),
+        "{}",
+        String::from_utf8_lossy(&answer)
+    );
+    assert_eq!(refused().refused_connections, 0);
+    server.stop();
+    drop(open_sockets);
     server.finished().await;
 }

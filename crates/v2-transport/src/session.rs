@@ -12,16 +12,19 @@ use http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use tokio::time::timeout;
 use v2_core::limits::Permit;
 use v2_core::pulse::{Outcome, Pulse, Request, Span, SpanKind, Trace};
-use v2_core::route_limits::AdaptivePermit;
+use v2_core::route_limits::{AdaptivePermit, address_group};
 use v2_core::{BodyRule, Call, Error, Head, Parts, Reply, Response, Service};
 
 use crate::Limits;
 
 #[derive(Clone, Hash, PartialEq, Eq)]
 enum Owner {
+    /// A call with no address at all.
     Public,
     Fixed(u32),
     Named(String),
+    /// An anonymous client, by its address. An IPv6 /64 is one client.
+    Address(IpAddr),
 }
 
 #[derive(Default)]
@@ -62,7 +65,13 @@ impl Sessions {
                 Owner::Named(identity.tenant.clone()),
                 Owner::Named(identity.user_id.clone()),
             ),
-            _ => (Owner::Public, Owner::Public),
+            _ => match call.address {
+                Some(address) => {
+                    let owner = Owner::Address(address_group(address));
+                    (owner.clone(), owner)
+                }
+                None => (Owner::Public, Owner::Public),
+            },
         };
         let owners = (tenant.clone(), caller);
         let mut counts = self.counts.lock().unwrap();
@@ -272,4 +281,88 @@ pub(crate) fn frame(status: u16, body: Bytes) -> Bytes {
     message.put_u16(status);
     message.extend_from_slice(&body);
     message.freeze()
+}
+
+#[cfg(test)]
+mod tests {
+    use v2_core::{App, Network, Proxies, Route};
+
+    use super::*;
+
+    fn service(proxies: Option<Proxies>) -> Arc<dyn Service> {
+        let route = Route::new(Method::GET, "/events", |_, _| {
+            Reply::Now(Response::json(b"[]".to_vec()))
+        })
+        .streams(true);
+        let app = App::new(vec![route]).unwrap();
+        Arc::new(match proxies {
+            Some(proxies) => app.with_proxies(proxies),
+            None => app,
+        })
+    }
+
+    /// The session of one client, held for as long as the returned value lives.
+    fn admit(
+        service: &Arc<dyn Service>,
+        sessions: &Arc<Sessions>,
+        peer: &str,
+        forwarded: Option<&str>,
+    ) -> Option<SessionRoute> {
+        let mut headers = HeaderMap::new();
+        if let Some(value) = forwarded {
+            headers.insert("x-forwarded-for", value.parse().unwrap());
+        }
+        SessionRoute::admit(
+            service.clone(),
+            sessions,
+            Uri::from_static("/events"),
+            headers,
+            peer.parse().unwrap(),
+        )
+        .ok()
+    }
+
+    #[test]
+    fn anonymous_seats_count_per_address() {
+        let service = service(None);
+        let sessions = Arc::new(Sessions::with_limits(64, 16, 4));
+        let held: Vec<_> = (0..4)
+            .map(|_| admit(&service, &sessions, "203.0.113.1", None).unwrap())
+            .collect();
+        assert!(admit(&service, &sessions, "203.0.113.1", None).is_none());
+        assert!(admit(&service, &sessions, "203.0.113.2", None).is_some());
+        drop(held);
+    }
+
+    #[test]
+    fn ipv6_seats_count_per_slash_64() {
+        let service = service(None);
+        let sessions = Arc::new(Sessions::with_limits(64, 16, 4));
+        let held: Vec<_> = [
+            "2001:db8:0:1::1",
+            "2001:db8:0:1::2",
+            "2001:db8:0:1:ffff::3",
+            "2001:db8:0:1::4",
+        ]
+        .iter()
+        .map(|peer| admit(&service, &sessions, peer, None).unwrap())
+        .collect();
+        assert!(admit(&service, &sessions, "2001:db8:0:1:5::9", None).is_none());
+        assert!(admit(&service, &sessions, "2001:db8:0:2::1", None).is_some());
+        drop(held);
+    }
+
+    #[test]
+    fn a_trusted_proxy_seats_each_client_it_forwards_for() {
+        let trusted = vec![Network::parse("10.0.0.0/8").unwrap()];
+        let proxies = Proxies::new(trusted, "x-forwarded-for").unwrap();
+        let service = service(Some(proxies));
+        let sessions = Arc::new(Sessions::with_limits(64, 16, 4));
+        let held: Vec<_> = (0..4)
+            .map(|_| admit(&service, &sessions, "10.0.0.9", Some("198.51.100.1")).unwrap())
+            .collect();
+        assert!(admit(&service, &sessions, "10.0.0.9", Some("198.51.100.1")).is_none());
+        assert!(admit(&service, &sessions, "10.0.0.9", Some("198.51.100.2")).is_some());
+        drop(held);
+    }
 }

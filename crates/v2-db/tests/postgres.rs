@@ -238,8 +238,15 @@ async fn a_value_that_does_not_fit_is_refused_and_never_changed() {
         let message = refused(&pool, &format!("SELECT $1::{ty}"), value).await;
         assert!(message.contains("does not suit the type"), "{message}");
     }
-    let message = refused(&pool, "SELECT $1::text", text("a\0b")).await;
-    assert!(message.contains("zero byte"), "{message}");
+    match pool
+        .query("SELECT $1::text", &[Param::One(text("a\0b"))])
+        .await
+    {
+        Err(Error::Unstorable { place: 1, message }) => {
+            assert!(message.contains("zero byte"), "{message}");
+        }
+        other => panic!("{other:?}"),
+    }
 
     let few = pool
         .query("SELECT $1::int4 + $2::int4", &[Value::Int(1).into()])
