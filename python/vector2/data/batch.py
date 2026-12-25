@@ -64,6 +64,25 @@ def caller_request(caller):
         _request.reset(token)
 
 
+@contextlib.contextmanager
+def _again(old):
+    made = _Request(old.where, old.caller, old.public, old.warned)
+    made.replica, made.only, made.streaming = getattr(old, "replica", False), old.only, True
+    token = _request.set(made)
+    try:
+        yield
+    finally:
+        made.closed = True
+        _request.reset(token)
+
+
+def later():
+    """Keeps the running request for code that runs after it, such as a streamed
+    body. `with resume():` puts its caller, tenant and `only` rules back."""
+    old = request()
+    return contextlib.nullcontext if old is None else functools.partial(_again, old)
+
+
 def request():
     """The current database route, while it is still active."""
     req = _request.get()

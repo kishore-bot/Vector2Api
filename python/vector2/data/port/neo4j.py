@@ -39,7 +39,7 @@ from vector2.data.port.known import metas_by_table
 from vector2.data.only import filtered
 from vector2.data.query_observer import observe
 from vector2.data.select import Both, Change, Column, Compare, Condition, In, Like, Not, Select
-from vector2.data.soft import hides_deleted
+from vector2.data.soft import hides_deleted, marks_only
 from vector2.data.view import View
 
 _COUNTERS = "vector2_counters"
@@ -1116,7 +1116,7 @@ class Neo4jPort(Db):
             ]
             if version:
                 clauses.append(f"n.{q(version)} = {params(getattr(row, version))}")
-            if meta.soft_name:
+            if marks_only(meta):
                 # A soft delete marks the row. It does not touch the rows that refer to it, as in PostgreSQL.
                 stamp = codec.to_sql("timestamptz", datetime.now(UTC), "neo4j")
                 sets = [f"n.{q(meta.soft_name)} = {params(stamp)}"]

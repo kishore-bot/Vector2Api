@@ -38,7 +38,7 @@ from vector2.core.errors import (
 from vector2.data.model import Meta, Model, constraint, meta_of, quoted
 from vector2.data.schema import create_sql
 from vector2.data.select import Change, Column, Condition, Given, Place, Select, is_tenant
-from vector2.data.soft import hides_deleted
+from vector2.data.soft import hides_deleted, marks_only
 from vector2.data.tenant import check_sql, is_unscoped, scope
 from vector2.data.texts import sql_of
 from vector2.data.view import View, root_of, view_of
@@ -514,7 +514,7 @@ class Db:
         meta = meta_of(type(row))
         tenant = scope(meta)
         values = [_key(row, meta)]
-        if meta.soft_name:
+        if marks_only(meta):
             # A soft delete marks the row. _tenant_and skips rows that are marked already.
             sql = f"UPDATE {quoted(meta.table)} SET {quoted(meta.soft_name)} = now()"
             if version := meta.version_name:

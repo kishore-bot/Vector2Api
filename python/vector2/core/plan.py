@@ -133,7 +133,7 @@ def compile_units(graph: Graph) -> list[Operation]:
 
         policy = graph.policy = policy_of(graph)
     for cls in graph.units:
-        found = [(name, _raw_operation if mark.raw else _operation, mark) for name, mark in _marked(cls)]
+        found = [(name, _maker(mark), mark) for name, mark in _marked(cls)]
         found += [(name, _page if select.action is None else _row, select) for name, select in pages_of(cls)]
         for name, make, mark in found:
             operation = make(graph, cls, name, mark)
@@ -162,6 +162,18 @@ def _default_rate(operation: Operation, rate: Rate | None) -> Operation:
     if rate is None or operation.rate is not None or operation.essential:
         return operation
     return dataclasses.replace(operation, rate=rate)
+
+
+def _maker(mark: OperationMark) -> Callable:
+    if mark.webhook is not None:
+        return _webhook_operation
+    return _raw_operation if mark.raw else _operation
+
+
+def _webhook_operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> Operation:
+    from vector2.webhooks.route import operation
+
+    return operation(graph, cls, name, mark, _join(getattr(cls, UNIT_PATH), mark.path, f"{cls.__name__}.{name}"))
 
 
 def _marked(cls: type) -> list[tuple[str, OperationMark]]:
@@ -449,9 +461,6 @@ def _raw_operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> O
     if len(params) != 1 or params[0].kind is not params[0].POSITIONAL_OR_KEYWORD:
         raise StartupError(f"{where} takes one parameter, request: Request, and nothing else")
     path = _join(getattr(cls, UNIT_PATH), mark.path, where)
-    if _uses_db([graph.units[cls]]):
-        # A raw route runs outside the database's tenant and transaction wrappers.
-        raise StartupError(f"{where}: a raw route cannot use the database yet. Use @query or @command")
     bound = getattr(graph.values[graph.units[cls]], name)
     is_async = inspect.iscoroutinefunction(function)
     sources = [("request", 0)] if mark.public else [("request", 0), ("caller", 0)]
@@ -467,6 +476,11 @@ def _raw_operation(graph: Graph, cls: type, name: str, mark: OperationMark) -> O
         def call(parts, *args):
             return as_reply(bound(build(parts, args)))
 
+    if is_async and _uses_db([graph.units[cls]]):
+        # The caller's tenant, as in other routes. No transaction: open one for several writes.
+        call = batch.handler(call, where, None if mark.public else 1, mark.public, False)
+    elif _uses_db([graph.units[cls]]):
+        raise StartupError(f"{where}: a raw route that uses the database is an async def")
     limit = vars(cls).get(UNIT_LIMIT)
     return Operation(
         name=where,

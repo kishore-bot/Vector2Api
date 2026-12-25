@@ -39,7 +39,7 @@ from vector2.data.port import codec, ddl, features, guard, query
 from vector2.data.only import filtered
 from vector2.data.query_observer import observe
 from vector2.data.select import Change, Column, Condition, Select, is_tenant
-from vector2.data.soft import hides_deleted
+from vector2.data.soft import hides_deleted, marks_only
 from vector2.data.tx import ISOLATIONS, Isolation
 from vector2.data.view import View
 
@@ -622,7 +622,7 @@ class SqlPort(Db):
         if scope is not None:
             where += f" AND {quoted(meta.tenant_name)} = {params(scope)}"
         where += _hidden(meta)
-        if soft := meta.soft_name:
+        if marks_only(meta) and (soft := meta.soft_name):
             # A soft delete marks the row. Rows that reference it are not touched, as in PostgreSQL.
             stamp = params(self._value(meta, soft, datetime.now(UTC)))
             sets = f"{quoted(soft)} = {stamp}"
