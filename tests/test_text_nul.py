@@ -21,7 +21,8 @@ async def test_a_zero_byte_in_a_text_is_the_clients_bad_request(database):
         except Invalid as error:
             assert error.status == 400
             assert error.code == "E_VALIDATION"
-            assert "zero byte" in str(error)
+            assert str(error) == "the request is not valid"  # as a Rust route says it
+            assert "zero byte" in str(error.__cause__)
         else:
             raise AssertionError("a zero byte was stored")
 

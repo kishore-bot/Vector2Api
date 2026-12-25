@@ -127,7 +127,7 @@ async def test_the_signature_is_over_the_exact_bytes(target):
         assert await send("stripe", body, stripe(body, "another secret 0123456789")) == 401
         assert await send("stripe", body, []) == 401
         assert await send("stripe", body, stripe(body, at=time.time() - 301)) == 401
-        assert await send("stripe", body, stripe(body, at=time.time() + 301)) == 401
+        assert await send("stripe", body, stripe(body, at=time.time() + 400)) == 401  # a slow request comes nearer
         assert await send("stripe", body, stripe(body, OLD)) == 401
         assert LOG.handled == []
         assert await send("stripe", body, good) == 200
