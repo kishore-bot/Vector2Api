@@ -458,6 +458,86 @@ orders = await db.reach(customer, Order, depth=2, limit=100)
 
 `reach` walks only nodes of the same tenant that are not soft-deleted. It is a Neo4j feature: other databases raise a clear error. Cascades and `reach` know every model the program defines, so import them all before you use them. Transactions use read committed only. Decimal `<`, `>`, ordering and `change()` on decimals, and `sql`, are not available on Neo4j. Field rules are checked in code.
 
+## 🧮 Sums, pages, saves, search, secrets
+
+All of these keep the tenant, the soft delete and the `only` rules of a route, on all five databases.
+
+### Sum, average, min, max, group by
+
+```python
+from vector2.data.group import CountRows, Sum
+
+@dataclass
+class ByState:
+    state: str                                      # no mark: a group column
+    orders: Annotated[int, CountRows()]
+    total: Annotated[Decimal, Sum(Order.total)]     # also Avg, Min, Max
+
+rows = await db.group(ByState, Select(Order).where(Order.paid == True))
+total = await db.sum(Order.total)                   # also db.avg, db.min, db.max
+```
+
+- The field types are checked against the columns. Where there may be no value, write `| None`.
+- Sorting is by group columns. More than 1,000 groups need `.limit(...)`.
+- Decimals stay exact. Neo4j cannot add decimals exactly, so it refuses `sum` and `avg` of them.
+
+### A page with the total
+
+```python
+page = await db.page(Select(Order).newest(), size=20, after=cursor)   # page.items, page.next, page.total
+```
+
+`page.next` goes back in as `after`. A route may return `Page[Order]` (`vector2.data.paging.Page`). Sort columns must not allow `None`. In a repo query it is `.paged(size=20, after=cursor)`.
+
+### Insert or update
+
+```python
+stored = await db.save_by(Order(number="A-1", total=total), Order.number)
+```
+
+The columns are those of one `Unique()` or `unique=[...]`. Two calls at the same moment give one row. A row of another tenant is never touched and a deleted row stays deleted: both raise `Conflict`. With `version()`, a row that carries a version must still be the stored one. It is one statement on PostgreSQL, SQLite and MongoDB; MySQL, Neo4j and encrypted models read and then write. A route with an `only` rule for the model refuses it.
+
+### Text search
+
+```python
+from vector2.data.model import Searchable
+
+class Order(Model, tenant=True):
+    note: Annotated[str, Searchable()]
+
+await db.all(Select(Order).where(Order.note.search("red bike", ranked=True)))
+```
+
+Every word must be there; case does not matter and signs are not syntax. `ranked=True` puts the best first. It cannot go with `db.page`.
+
+| Database | How | Note |
+| --- | --- | --- |
+| PostgreSQL | full text, GIN index from the migrations | no stemming |
+| SQLite | a function over every row | no index, for small tables |
+| MySQL | `FULLTEXT` index | words of 1 or 2 letters are left out; rows of an open transaction are not found |
+| MongoDB | text index | one `Searchable()` per model; not inside `\|` or `~` |
+| Neo4j | full text index | a word joined by a dot, such as `a.b`, is one word |
+
+### Encrypted fields
+
+```python
+from vector2.data.model import Encrypted
+
+class Card(Model, tenant=True):
+    id: UUID = key()                                # a UUID or str key, not an int
+    tenant_id: str
+    number: Annotated[str, Encrypted()]
+```
+
+```sh
+python -c "import base64,os; print(base64.b64encode(os.urandom(32)).decode())"
+vector secrets set database.encryption_key
+```
+
+AES-256-GCM with a new nonce each time, bound to the table, field, tenant and row key: a value copied elsewhere does not open. To change the key, put the old one in `database.old_encryption_keys` (commas between several) and the new one in `encryption_key`; a value gets the new key when it is written again. Renaming the table or field makes old values unreadable.
+
+Refused: searching, sorting, filtering, grouping, `Unique`, `Index`, `Ref`, `db.load`, `db.sql` into the model, and routes without Python. A SQL query into another class gives the sealed text. Jobs and events that carry a row carry the plain text.
+
 ## 🛠️ Migrations and checks
 
 ```sh
