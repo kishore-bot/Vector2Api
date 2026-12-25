@@ -23,7 +23,7 @@ Read these pages with search on the [documentation website](https://vector2api-d
 | [From FastAPI](from-fastapi.md) | Migrate an order service one route at a time |
 | [🧱 Project shapes](project-shapes.md) | `monolith`, `modular` and `services` layouts |
 | [⚙️ Config](config.md) | `vector.toml`, flavors `dev`, `uat`, `release`, secrets and the vault |
-| [🌐 Routing and web](routing-and-web.md) | Units, routes, CORS, uploads, sessions, compression, outgoing client, metrics |
+| [🌐 Routing and web](routing-and-web.md) | Units, routes, CORS, uploads, sessions, compression, outgoing client, metrics, security headers, proxies, field rules, ETag, health, static files |
 | [🔐 Roles and rules](access.md) | Roles, rules on rows, roles that admins add while the app runs |
 | [💉 Dependency injection](dependency-injection.md) | Providers found by type, constructors, names, interfaces, replace in tests, lists, flavors |
 | [🔁 Coroutines and Flow](coroutines-and-flow.md) | `StateFlow`, `SharedFlow`, `combine`, `zip`, `debounce`, `retry`, with a Kotlin table |

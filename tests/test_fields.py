@@ -11,7 +11,9 @@ from vector2 import App, Caller, MaxLen, Model, StartupError, command, key, quer
 from vector2.api.openapi import openapi
 from vector2.config.settings import Config
 from vector2.core.unit import Email, Pattern, Schemes, Url
+from vector2.core.types import shape_of
 from vector2.data.db import open_db
+from vector2.jobs.api import _fingerprint
 from vector2.testing import TestApp
 
 TOKENS = {"demo": Caller("acme", "ann", ("people:write",))}
@@ -66,6 +68,7 @@ async def test_a_bad_email_never_reaches_python(email):
 
 @pytest.mark.parametrize("site", ["javascript://x", "ftp://example.com", "example.com", "http://",
                                   "http://a b.com", "http://user:pw@example.com", "http://ex\\ample.com",
+                                  "http://good.com@example.com", "http://example.com/a\\b",
                                   "http://[zz]", "http://example.com:99999", "http://example.com:x"])
 async def test_a_bad_url_is_refused(site):
     async with served() as test:
@@ -118,6 +121,7 @@ def test_openapi_says_what_is_accepted():
     (Annotated[str, Pattern("a)|(b")], "regex"),
     (Annotated[str, Pattern(r"(?=a)b")], "look-ahead"),
     (Annotated[str, Pattern("a{1000000}{1000000}")], "size"),
+    (Annotated[str, Pattern("(?:a{1000}){60}")], "size"),
     (Annotated[str, Pattern("")], "needs a regular expression"),
     (Annotated[int, Pattern("1")], "does not apply"),
     (Annotated[str, Schemes()], "needs a scheme"),
@@ -168,3 +172,14 @@ async def test_routes_without_python_check_the_model_fields(database):
         assert good.status in (200, 201), good.body
         # The row is read back through the same shapes.
         assert (await test.call("Fast.one", {"id": good.json["id"]}, token="demo")).status == 200
+
+
+def test_a_queued_job_knows_when_the_rule_of_a_text_changed():
+    def print_of(hint):
+        return _fingerprint(shape_of(hint, "Jobs.send"), "Jobs.send")
+
+    plain = print_of(Annotated[str, MaxLen(254)])
+    # Jobs that wait in the queue keep their fingerprint when they use none of the rules.
+    assert len(plain) == 7
+    assert len({plain, print_of(Email), print_of(Annotated[str, MaxLen(254), Pattern("a")]),
+                print_of(Annotated[str, MaxLen(254), Pattern("b")])}) == 4
