@@ -1459,7 +1459,7 @@ fn net_thread(
     app: App,
     mut stops: UnboundedReceiver<()>,
     started: NetStarted,
-    inbox: &Inbox,
+    inbox: &Arc<Inbox>,
     upgrades: Upgrades,
 ) -> Option<usize> {
     let runtime = match tokio::runtime::Builder::new_current_thread()
@@ -1474,6 +1474,7 @@ fn net_thread(
     };
     let metrics_owner = Arc::new(runtime.metrics());
     let metrics = Arc::downgrade(&metrics_owner);
+    runtime.spawn(inbox.clone().announce());
     let cut_off = runtime.block_on(async {
         let app = Arc::new(app);
         let tcp = upgrades.http_tcp || upgrades.websocket_origins.is_some();
