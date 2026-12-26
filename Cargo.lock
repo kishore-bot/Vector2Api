@@ -4078,6 +4078,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "v2-rag"
+version = "2.0.0-dev"
+dependencies = [
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "toml",
+ "v2-db",
+ "v2-db-use",
+ "v2-sdk",
+]
+
+[[package]]
 name = "v2-router"
 version = "2.0.0-dev"
 dependencies = [

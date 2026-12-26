@@ -1,0 +1,21 @@
+[package]
+name = "v2-rag"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde_json = "1"
+sha2 = "0.11"
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
+v2-db-use = { path = "../../db/use" }
+v2-sdk = { path = "../../../engine/sdk", features = ["async"] }
+
+[dev-dependencies]
+# Checks the fixed SQL as the database module does.
+v2-db = { path = "../../db/core" }
