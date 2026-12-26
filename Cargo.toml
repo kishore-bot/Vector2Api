@@ -23,6 +23,8 @@ members = [
     "modules/connect/client",
     "modules/connect/csv",
     "modules/connect/mail",
+    "modules/connect/webhooks",
+    "modules/connect/notify",
     "modules/db/core",
     "modules/db/use",
     "modules/db/sql/core",

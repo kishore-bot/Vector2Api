@@ -1,6 +1,34 @@
 [module]
 name = "notify"
-about = "SMS and push messages"
-state = "planned"
-needs = []
-gives = []
+about = "One call to reach a user by site, mail or webhook, as the user chose"
+state = "trial"
+needs = ["db.run/1"]
+gives = [
+    "notify.open/1", "notify.send/1", "notify.choose/1", "notify.choice/1", "notify.inbox/1",
+    "notify.read/1", "notify.load/1", "notify.ready/1",
+]
+# Called by the engine only.
+private = ["notify.load/1", "notify.ready/1"]
+# The tenant comes from the verified caller.
+caller = true
+prepare = "notify.load/1"
+ready = "notify.ready/1"
+# The order is fixed: `src/core.rs` reads them by their place. The way "mail"
+# needs `mail` and `jobs`, the way "webhook" needs `webhooks`.
+uses = [
+    { service = "db.load/1", entry = "database" },
+    { service = "db.run/1", entry = "database" },
+    { service = "db.begin/1", entry = "database" },
+    { service = "db.end/1", entry = "database" },
+    "jobs.open/1?",
+    "jobs.put/1?",
+    "jobs.take/1?",
+    "jobs.finish/1?",
+    "mail.send/1?",
+    "webhooks.open/1?",
+    "webhooks.send/1?",
+]
+
+# The class that an app may ask for by type.
+[[provides]]
+type = "vector2.notify:Notifier"
