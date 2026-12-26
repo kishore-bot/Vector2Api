@@ -14,6 +14,8 @@ pub enum LoadError {
     Table { name: String, message: String },
     /// A service a module needs is not given by any module in use.
     Needs { name: String, need: String },
+    /// A service in `uses` that no module in use gives.
+    Uses { name: String, service: String },
     /// Two or more modules are named in a circle of needs.
     Cycle { names: Vec<String> },
     /// The same service is given by several modules and no entry picks one.
@@ -56,6 +58,14 @@ impl fmt::Display for LoadError {
                 "the module {name} needs {need}, but no module in [modules] use gives it. Add it \
                  to use in vector.toml, or remove {name}."
             ),
+            Self::Uses { name, service } => {
+                let module = service.split(['.', '/']).next().unwrap_or(service);
+                write!(
+                    f,
+                    "the module {name} uses {service}, but no module in [modules] use gives it. Run: \
+                     vector2 install {module}, and add it to use in vector.toml."
+                )
+            }
             Self::Cycle { names } => write!(
                 f,
                 "the modules need each other in a circle: {}. Remove one of the needs.",

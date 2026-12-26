@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use v2_abi::{Answer, Cell, FAILED, NOT_FOUND};
+use v2_abi::{Answer, Cell, FAILED, NOT_FOUND, Use, service_kind};
 
 use crate::answer::{CallError, Kind, failure, into_result};
 use crate::call::Cancel;
@@ -14,13 +14,15 @@ use bytes::Bytes;
 use std::future::Future;
 use crate::call::Call;
 use crate::error::LoadError;
-use crate::host::{Core, Owner};
+use crate::host::Core;
 use crate::instance::{Instance, Started, start_on};
 use crate::library::{Loaded, load};
 use crate::order::open_order;
-use crate::registry::{Kinds, Provider, Registry, Target};
+use crate::registry::{FLOW_BASE, Kinds, Provider, Registry};
+use crate::route::{route, unknown};
 use crate::settings::Section;
-use crate::waiter::{Completion, Pending, SendPtr, Waiter};
+use crate::uses;
+use crate::waiter::{Completion, Pending, Waiter};
 
 /// How long a module has to answer `close`, and how long its asks may take to end.
 pub const CLOSE_LIMIT: Duration = Duration::from_secs(5);
@@ -40,72 +42,13 @@ pub struct Set {
     opened: Vec<Instance>,
 }
 
-/// The place of a service, its module, the instance and its `Core`.
-pub(crate) fn route(
-    registry: &Registry,
-    target: u32,
-) -> Option<(&Provider, &Core, *mut std::ffi::c_void, &Target)> {
-    let target = registry.targets.get(target as usize)?;
-    let provider = &registry.providers[target.provider];
-    let instance = provider.instance.get()?.0;
-    let core = provider.core.get()?.0;
-    // SAFETY: the core lives until the set closes, and a set is only used while open.
-    let core = unsafe { &*core.cast::<Core>() };
-    Some((provider, core, instance, target))
-}
-
-fn unknown(service: u32) -> CallError {
-    CallError {
-        kind: Kind::Failed,
-        code: "unknown".into(),
-        message: format!("no open module gives the service number {service}"),
-    }
-}
-
-/// Starts a service for another module. Its answer goes to `owner`, with `ticket`.
-///
-/// # Errors
-/// The target is not open, or it is busy.
-pub(crate) fn route_forward(
-    registry: &Registry,
-    target: u32,
-    owner: Owner,
-    ticket: u64,
-    args: *const Cell<'_>,
-    asker: &Core,
-) -> Result<Started, CallError> {
-    let Some((provider, core, instance, target)) = route(registry, target) else {
-        return Err(unknown(NOT_FOUND));
-    };
-    // SAFETY: the asker promises the arguments are valid for this call.
-    let args = unsafe { args.as_ref() }.ok_or_else(|| CallError {
-        kind: Kind::Failed,
-        code: "args".into(),
-        message: "a module asked with no arguments".into(),
-    })?;
-    let pending = Pending::Forward {
-        to: owner.instance,
-        done: owner.done,
-        ticket,
-        asker: SendPtr(std::ptr::from_ref(asker).cast_mut().cast()),
-    };
-    start_on(
-        core,
-        provider.module,
-        instance,
-        target.service,
-        args,
-        pending,
-    )
-}
-
 impl Set {
     /// Opens `modules` in the order of their needs. `sections` holds the settings
     /// of each module by name; a missing one counts as empty. `kinds` names the
     /// module of each entry. `calls` is the most calls one module runs at once.
     ///
     /// # Errors
-    /// A need is not met, a circle, an ambiguous service, or a module refuses.
+    /// A need or a use is not met, a circle, an ambiguous service, or a module refuses.
     /// The modules that were open are closed again.
     pub fn open(
         modules: &[Loaded],
@@ -113,7 +56,6 @@ impl Set {
         kinds: Kinds,
         calls: usize,
     ) -> Result<Self, LoadError> {
-        let order = open_order(modules)?;
         // Only modules with a library have a provider; a module without one has no services.
         let providers = modules
             .iter()
@@ -123,12 +65,16 @@ impl Set {
                     module,
                     services: one.services.clone(),
                     private: one.manifest.private.clone(),
+                    flows: one.flows.clone(),
                     instance: OnceLock::new(),
                     core: OnceLock::new(),
                 })
             })
             .collect();
         let registry = Arc::new(Registry::new(providers, kinds));
+        // Every `uses` is settled, and the order follows, before a module opens.
+        let used = uses::resolve(modules, sections, &registry)?;
+        let order = open_order(modules, &used.after)?;
         let mut set = Self {
             registry: registry.clone(),
             opened: Vec::new(),
@@ -143,7 +89,21 @@ impl Set {
                 .iter()
                 .find(|(section, _)| section == name)
                 .map_or(&empty, |(_, section)| section);
-            let core = Core::new(name, registry.clone(), calls);
+            let found = used.targets[index]
+                .iter()
+                .map(|target| match target {
+                    Some(number) => Use {
+                        target: *number,
+                        kind: if (FLOW_BASE..crate::doors::BASE).contains(number) {
+                            service_kind::FLOW
+                        } else {
+                            service_kind::CALL
+                        },
+                    },
+                    None => Use { target: NOT_FOUND, kind: service_kind::CALL },
+                })
+                .collect();
+            let core = Core::new(name, provider, registry.clone(), calls, found);
             let opened = section.with(|cell| Instance::open(loaded, core.clone(), cell));
             let instance = match opened {
                 Ok(Ok(instance)) => instance,
@@ -176,10 +136,7 @@ impl Set {
     /// may still use it.
     #[must_use]
     pub fn is_private(&self, target: u32) -> bool {
-        self.registry
-            .targets
-            .get(target as usize)
-            .is_some_and(|target| target.private)
+        self.registry.target(target).is_some_and(|target| target.private)
     }
 
     /// Binds the engine's own services (`engine.routes/1`, `engine.call/1`). Until
@@ -324,6 +281,8 @@ impl Set {
     /// Closes the modules in reverse order of their opening, then frees them. A
     /// module that does not answer in time is named in the log and is not freed.
     pub fn close(&mut self) {
+        // The watch of idle flows calls modules, so it ends first.
+        self.registry.flows.stop();
         while let Some(instance) = self.opened.pop() {
             // A module that is not freed is named in the log by `close_and_free`.
             let _ = instance.close_and_free();

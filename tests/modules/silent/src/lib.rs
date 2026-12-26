@@ -7,7 +7,7 @@ use std::mem::{forget, size_of};
 use std::ptr;
 use std::sync::Mutex;
 
-use v2_abi::{Answer, CANCELLED, Cell, Done, Head, Host, LATER, Module, Service, Text, VERSION};
+use v2_abi::{Answer, CANCELLED, Cell, Done, Head, Host, LATER, Module, Service, Text, VERSION, service_kind};
 
 /// The instance: the table of the engine, and the tickets that wait.
 struct Silent {
@@ -77,7 +77,7 @@ unsafe extern "C" fn free(instance: *mut c_void) {
     drop(unsafe { Box::from_raw(instance.cast::<Silent>()) });
 }
 
-static SERVICE: [Service; 1] = [Service { name: Text::new("silent.wait/1") }];
+static SERVICE: [Service; 1] = [Service { name: Text::new("silent.wait/1"), kind: service_kind::CALL }];
 
 static TABLE: Module = Module {
     head: Head { version: VERSION, size: size_of::<Module>() as u32 },

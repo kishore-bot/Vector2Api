@@ -18,6 +18,7 @@ use v2_abi::{Answer, Done};
 use crate::ask::{AskTable, AsyncHost};
 use crate::call::{Call, Guarded};
 use crate::error::Error;
+use crate::flow::Driver;
 use crate::host::Host;
 use crate::module::{Module, Run};
 use crate::reply::{Reply, answer_of};
@@ -25,15 +26,17 @@ use crate::worker::{Cmd, Inbox, Queued};
 
 pub(crate) struct Local<M: Module> {
     /// `None` when `open` failed. Then every call is answered with an error.
-    state: Option<Arc<M::Instance>>,
+    pub(crate) state: Option<Arc<M::Instance>>,
     host: Host,
     pub(crate) inbox: Arc<Inbox>,
     asks: Rc<AskTable>,
+    /// The flows with work that runs, by their number.
+    pub(crate) drivers: RefCell<HashMap<u64, Driver>>,
     /// Answers to give to the engine at the end of the batch.
     outbox: RefCell<Vec<Done>>,
     running: RefCell<HashMap<u64, AbortHandle>>,
     waiting: RefCell<VecDeque<Queued>>,
-    closed: Cell<bool>,
+    pub(crate) closed: Cell<bool>,
     /// The ticket of `close`. The thread answers it, once nothing is left.
     last: Cell<Option<u64>>,
 }
@@ -48,6 +51,7 @@ impl<M: Module> Local<M> {
             outbox: RefCell::new(vec![open]),
             running: RefCell::new(HashMap::new()),
             waiting: RefCell::new(VecDeque::new()),
+            drivers: RefCell::new(HashMap::new()),
             closed: Cell::new(false),
             last: Cell::new(None),
         }
@@ -61,6 +65,10 @@ impl<M: Module> Local<M> {
         }
     }
 
+    pub(crate) fn asks(&self) -> &Rc<AskTable> {
+        &self.asks
+    }
+
     pub(crate) fn last(&self) -> Option<u64> {
         self.last.get()
     }
@@ -71,11 +79,15 @@ impl<M: Module> Local<M> {
             Cmd::Cancel(ticket) => self.cancel(ticket),
             Cmd::Answer(done) => self.asks.deliver(done),
             Cmd::Close(ticket) => self.close(ticket),
+            Cmd::FlowOpen { number, index, args, sender } => self.flow_open(number, index, args, sender),
+            Cmd::FlowNext { ticket, number, max, reader } => self.flow_wait(ticket, number, max, reader),
+            Cmd::FlowClose(number) => self.flow_stop(number),
+            Cmd::Release(flow) => drop(flow),
         }
     }
 
     /// Queues an answer that is not the answer of a call.
-    fn reply(&self, ticket: u64, answer: Answer) {
+    pub(crate) fn reply(&self, ticket: u64, answer: Answer) {
         self.outbox.borrow_mut().push(Done { ticket, answer });
     }
 
@@ -144,7 +156,12 @@ impl<M: Module> Local<M> {
         if entry.is_none() {
             return;
         }
-        self.answer_call(ticket, answer_of(result));
+        let answer = match result {
+            // The flow of an answer is made only for a call that still waits.
+            Ok(Reply::Flow(feed)) => self.feed(feed),
+            result => answer_of(result),
+        };
+        self.answer_call(ticket, answer);
         self.pump();
         self.inbox.wake.notify_one();
     }
@@ -174,18 +191,25 @@ impl<M: Module> Local<M> {
             let removed = self.waiting.borrow_mut().remove(position);
             drop(removed);
             self.answer_call(ticket, cancelled());
+            return;
         }
+        self.flow_cancel(ticket);
     }
 
     /// Ends every call. The answer to `close` itself is left to the thread.
     fn close(&self, ticket: u64) {
         self.closed.set(true);
-        // Commands still queued: a start is admitted, so it gets its answer here.
+        // Commands still queued: each one that waits for an answer gets it here.
         for cmd in self.inbox.stop() {
-            if let Cmd::Start(queued) = cmd {
-                self.answer_call(queued.ticket, cancelled());
+            match cmd {
+                Cmd::Start(queued) => self.answer_call(queued.ticket, cancelled()),
+                Cmd::FlowNext { ticket, .. } => self.reply(ticket, cancelled()),
+                // The host may still be called: `close` is not answered yet.
+                Cmd::Release(flow) => drop(flow),
+                Cmd::Cancel(_) | Cmd::Answer(_) | Cmd::Close(_) | Cmd::FlowOpen { .. } | Cmd::FlowClose(_) => {}
             }
         }
+        self.flow_stop_all();
         let running: Vec<(u64, AbortHandle)> = self.running.borrow_mut().drain().collect();
         let waiting: Vec<Queued> = self.waiting.borrow_mut().drain(..).collect();
         for (call, handle) in running {
@@ -199,6 +223,6 @@ impl<M: Module> Local<M> {
     }
 }
 
-fn cancelled() -> Answer {
+pub(crate) fn cancelled() -> Answer {
     Error::cancelled().into_answer()
 }

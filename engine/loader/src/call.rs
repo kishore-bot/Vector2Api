@@ -12,7 +12,8 @@ use v2_abi::Answer;
 use crate::answer::{CallError, into_result};
 use std::sync::Weak;
 
-use crate::set::{Set, route};
+use crate::route::route;
+use crate::set::Set;
 use crate::waiter::Completion;
 
 /// Cancels a call that was started with [`Set::call_with_cancel`]. It holds the set

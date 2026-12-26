@@ -7,6 +7,8 @@ use v2_abi::{Value, shape};
 use crate::answer;
 use crate::arena::Arena;
 use crate::error::Error;
+#[cfg(feature = "async")]
+use crate::flow::Feed;
 use crate::value::Val;
 
 /// A successful result. Pick the form that avoids a copy.
@@ -20,6 +22,10 @@ pub enum Reply {
     Static(&'static [u8]),
     /// A value of cells, built in one block.
     Value(Val),
+    /// A list whose last item is a flow: see [`Reply::with_flow`] and
+    /// [`Reply::giving`]. Only an async service answers with it.
+    #[cfg(feature = "async")]
+    Flow(Feed),
 }
 
 impl From<Vec<u8>> for Reply {
@@ -45,6 +51,12 @@ impl Reply {
                 Ok(arena) => answer::value(v2_abi::OK, arena),
                 Err(_) => Error::failed("too_long", "the answer is too long").into_answer(),
             },
+            // The thread of the instance makes the answer of a flow. Only a sync
+            // service gets here.
+            #[cfg(feature = "async")]
+            Self::Flow(_) => {
+                Error::failed("not_async", "a flow in an answer needs an async service").into_answer()
+            }
         }
     }
 

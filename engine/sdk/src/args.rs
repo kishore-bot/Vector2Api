@@ -25,6 +25,12 @@ impl<'a> Args<'a> {
         }
     }
 
+    /// The items of a list, such as a block of a flow.
+    #[cfg(feature = "async")]
+    pub(crate) fn of(items: &'a [Cell<'a>]) -> Self {
+        Self { items }
+    }
+
     /// Reads the list cell at `cell`.
     ///
     /// # Safety

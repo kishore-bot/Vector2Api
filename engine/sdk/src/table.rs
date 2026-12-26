@@ -12,7 +12,7 @@ use crate::module::Module;
 pub fn table<M: Module>() -> abi::Module {
     let names: Vec<abi::Service> = M::SERVICES
         .iter()
-        .map(|service| abi::Service { name: Text::new(service.name()) })
+        .map(|service| abi::Service { name: Text::new(service.name()), kind: service.kind() })
         .collect();
     let names: &'static [abi::Service] = Box::leak(names.into_boxed_slice());
     abi::Module {

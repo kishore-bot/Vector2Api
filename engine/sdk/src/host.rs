@@ -42,6 +42,18 @@ impl Host {
         unsafe { &*self.raw }
     }
 
+    /// The entry of `uses` at `place`, as the engine found it.
+    #[cfg(feature = "async")]
+    pub(crate) fn used(&self, place: usize) -> Option<abi::Use> {
+        let table = self.table();
+        if place >= table.uses_len {
+            return None;
+        }
+        // SAFETY: the table has `uses_len` entries at `uses`, which live and do
+        // not change as long as the table does.
+        Some(unsafe { *table.uses.add(place) })
+    }
+
     /// Finds a service of another module, for example `db.run/1`. `entry` is
     /// the name of a settings entry, such as `logs` for `@db("logs")`, or empty.
     /// Call it once in `open`, and keep the result.

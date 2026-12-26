@@ -6,6 +6,7 @@ use std::path::Path;
 use crate::error::LoadError;
 use crate::manifest_provides::{self, Provides};
 use crate::manifest_routes::{self, WebRoute};
+use crate::uses::{self, UseSpec};
 
 /// The file that describes an installed module, next to its library.
 pub const FILE: &str = "module.toml";
@@ -38,6 +39,9 @@ pub struct Manifest {
     pub routes: Vec<WebRoute>,
     /// `[[provides]]`: classes whose objects the engine gives to who asks.
     pub provides: Vec<Provides>,
+    /// `uses`: the services of other modules that this one asks. The library gets
+    /// them in this order.
+    pub uses: Vec<UseSpec>,
 }
 
 /// Reads `module.toml` in `folder`. The name must be the name of the folder.
@@ -135,6 +139,7 @@ pub fn parse(text: &str, place: &str) -> Result<Manifest, LoadError> {
             ("secrets", !list("secrets")?.is_empty()),
             ("caller", flag("caller", false)?),
             ("private", !private.is_empty()),
+            ("uses", table.contains_key("uses")),
         ] {
             if set {
                 return Err(fail(format!(
@@ -156,7 +161,9 @@ pub fn parse(text: &str, place: &str) -> Result<Manifest, LoadError> {
     let commands = crate::manifest_commands::parse(&root, &gives, place)?;
     let routes = manifest_routes::parse(&root, place, &gives, library)?;
     let provides = manifest_provides::parse(&root, place)?;
+    let uses = uses::parse(table.get("uses"), place)?;
     Ok(Manifest {
+        uses,
         provides,
         routes,
         commands,

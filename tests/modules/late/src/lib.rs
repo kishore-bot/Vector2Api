@@ -8,7 +8,7 @@ use std::ptr;
 use std::thread;
 use std::time::Duration;
 
-use v2_abi::{Answer, Cell, Done, Head, Host, LATER, Module, Service, Text, VERSION};
+use v2_abi::{Answer, Cell, Done, Head, Host, LATER, Module, Service, Text, VERSION, service_kind};
 
 /// The instance: the table of the engine, kept as a number so that threads may hold it.
 struct Late {
@@ -67,7 +67,7 @@ unsafe extern "C" fn free(instance: *mut c_void) {
     drop(unsafe { Box::from_raw(instance.cast::<Late>()) });
 }
 
-static SERVICE: [Service; 1] = [Service { name: Text::new("late.wait/1") }];
+static SERVICE: [Service; 1] = [Service { name: Text::new("late.wait/1"), kind: service_kind::CALL }];
 
 static TABLE: Module = Module {
     head: Head { version: VERSION, size: size_of::<Module>() as u32 },

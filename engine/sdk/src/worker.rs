@@ -15,6 +15,8 @@ use tokio::task::LocalSet;
 use v2_abi::{Answer, Done};
 
 use crate::arena::Arena;
+use crate::ask;
+use crate::flow::{Flow, Flows, Receiver, Sender};
 use crate::host::Host;
 use crate::local::Local;
 use crate::module::Module;
@@ -33,6 +35,15 @@ pub(crate) enum Cmd {
     /// An answer of another module, to an ask of this instance.
     Answer(Done),
     Close(u64),
+    /// A flow was opened: its work starts.
+    FlowOpen { number: u64, index: u32, args: Arena, sender: Sender },
+    /// An ask for items that found none ready, with the reader to wait on.
+    FlowNext { ticket: u64, number: u64, max: usize, reader: Receiver },
+    /// The reader of a flow left.
+    FlowClose(u64),
+    /// A flow that was handed on in an answer: the answer is freed, so the
+    /// module lets go of it, on its own thread.
+    Release(Flow),
 }
 
 /// The queue of commands. Once `stopped`, nothing more is queued.
@@ -48,12 +59,15 @@ pub(crate) struct Inbox {
     /// Calls that were admitted and not yet answered.
     calls: AtomicUsize,
     limit: usize,
+    /// The flows this instance gives.
+    pub(crate) flows: Flows,
 }
 
 impl Inbox {
     pub(crate) fn new(limit: usize) -> Self {
         let queue = Queue { cmds: Vec::new(), stopped: false };
-        Self { queue: Mutex::new(queue), wake: Notify::new(), calls: AtomicUsize::new(0), limit }
+        let calls = AtomicUsize::new(0);
+        Self { queue: Mutex::new(queue), wake: Notify::new(), calls, limit, flows: Flows::default() }
     }
 
     /// Admits one call, if fewer than `limit` are open. Each admitted call gets one
@@ -97,6 +111,16 @@ impl Inbox {
         self.wake.notify_one();
     }
 
+    /// Ends a flow of this instance: the reader is dropped here, and the thread
+    /// answers an ask that waits and stops the work. Any thread may call it, also
+    /// after the close of the module.
+    pub(crate) fn close_flow(&self, number: u64) {
+        if self.flows.close(number) {
+            // After the stop every flow has ended already.
+            let _ = self.push(Cmd::FlowClose(number));
+        }
+    }
+
     /// Takes all commands that arrived so far.
     pub(crate) fn take(&self) -> Vec<Cmd> {
         mem::take(&mut self.lock().cmds)
@@ -126,6 +150,8 @@ pub(crate) fn spawn<M: Module>(
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     std::thread::Builder::new().name(format!("v2-{}", M::NAME)).spawn(move || {
         let local = Rc::new(Local::<M>::new(state, host, inbox, open));
+        // `Ask` and `Flow` of this thread find the table of asks here.
+        ask::enter(Rc::clone(local.asks()));
         let tasks = LocalSet::new();
         let ticket = tasks.block_on(&runtime, serve(Rc::clone(&local)));
         // Stopped tasks are dropped only here, and may still call the engine (an
@@ -134,6 +160,7 @@ pub(crate) fn spawn<M: Module>(
         let inside = runtime.enter();
         drop(tasks);
         drop(local);
+        ask::leave();
         drop(inside);
         drop(runtime);
         host.answer(ticket, Answer::EMPTY);

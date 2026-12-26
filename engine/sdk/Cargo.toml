@@ -7,10 +7,11 @@ publish.workspace = true
 
 [features]
 default = []
-# Async services: one own thread per instance with a current_thread tokio
-# runtime. A sync module leaves this off and has no tokio in it.
-async = ["dep:tokio"]
+# Async services and flows: one own thread per instance with a current_thread
+# tokio runtime. A sync module leaves this off and has no tokio in it.
+async = ["dep:tokio", "dep:v2-flow"]
 
 [dependencies]
 v2-abi = { path = "../abi" }
 tokio = { version = "1", default-features = false, features = ["rt", "sync", "time"], optional = true }
+v2-flow = { path = "../flow", optional = true }

@@ -46,6 +46,8 @@ members = [
     "tests/modules/panics",
     "tests/modules/door",
     "tests/modules/good",
+    "tests/modules/flow",
+    "tests/modules/relay",
     "tools/pack",
 ]
 resolver = "3"

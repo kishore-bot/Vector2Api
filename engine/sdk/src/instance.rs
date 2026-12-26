@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use v2_abi::{self as abi, Answer, Cell, Done};
 
+
 use crate::args::Args;
 use crate::error::Error;
 use crate::host::Host;
@@ -21,10 +22,10 @@ use crate::worker::{Cmd, Inbox, Queued, spawn};
 /// The state that the engine's calls find behind the pointer `open` returned.
 pub(crate) struct Instance<M: Module> {
     /// `None` when `open` failed. Then every call is answered with an error.
-    state: Option<Arc<M::Instance>>,
+    pub(crate) state: Option<Arc<M::Instance>>,
     host: Host,
     #[cfg(feature = "async")]
-    inbox: Option<Arc<Inbox>>,
+    pub(crate) inbox: Option<Arc<Inbox>>,
 }
 
 /// What a start gives back. `Later` means the answer comes through `done`.
@@ -80,8 +81,8 @@ type Started<I> = (Option<Arc<I>>, Option<Arc<Inbox>>, Option<Done>);
 /// Starts the thread of the instance, when some service is async.
 #[cfg(feature = "async")]
 fn start_calls<M: Module>(state: Option<Arc<M::Instance>>, host: Host, done: Done) -> Started<M::Instance> {
-    let has_later = M::SERVICES.iter().any(|service| service.is_later());
-    if state.is_none() || !has_later {
+    let threaded = M::SERVICES.iter().any(|service| service.needs_thread());
+    if state.is_none() || !threaded {
         return (state, None, Some(done));
     }
     let ticket = done.ticket;
@@ -108,6 +109,13 @@ impl<M: Module> Instance<M> {
             Err(error) => return Start::Now(error.into_answer()),
         };
         let Some(service) = M::SERVICES.get(index as usize) else {
+            // Also the two numbers of the flows. So a normal call checks nothing for them.
+            #[cfg(feature = "async")]
+            match index {
+                abi::FLOW_NEXT => return self.flow_next(args, ticket),
+                abi::FLOW_CLOSE => return self.flow_close(args),
+                _ => {}
+            }
             let error = Error::refused("unknown_service", "the module has no service with this number");
             return Start::Now(error.into_answer());
         };
@@ -115,6 +123,8 @@ impl<M: Module> Instance<M> {
             Run::Now(run) => Start::Now(self.run_now(*run, args)),
             #[cfg(feature = "async")]
             Run::Later(_) => self.queue(index, args, ticket),
+            #[cfg(feature = "async")]
+            Run::Flow(_) => Start::Now(self.flow_start(index, service.buffer, args)),
         }
     }
 
@@ -189,6 +199,6 @@ impl<M: Module> Instance<M> {
     }
 }
 
-fn not_open() -> Answer {
+pub(crate) fn not_open() -> Answer {
     Error::failed("not_open", "the module did not open; see the log for the reason").into_answer()
 }

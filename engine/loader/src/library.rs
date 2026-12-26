@@ -6,7 +6,7 @@ use std::ptr;
 use std::slice;
 
 use libloading::Library;
-use v2_abi::{Answer, ENTRY, Entry, Head, Module, VERSION};
+use v2_abi::{Answer, ENTRY, Entry, Head, Module, VERSION, service_kind};
 
 use crate::answer::into_result;
 use crate::error::LoadError;
@@ -29,6 +29,8 @@ pub struct Loaded {
     pub(crate) module: Option<&'static Module>,
     /// The services of the table, in their order. A call names one by its place.
     pub services: Vec<String>,
+    /// Which of the services give a flow.
+    pub(crate) flows: Vec<bool>,
 }
 
 /// Loads `root/name/` (the installed folder of the module) and checks its table.
@@ -46,6 +48,7 @@ pub fn load(root: &Path, name: &str) -> Result<Loaded, LoadError> {
             manifest,
             module: None,
             services: Vec::new(),
+            flows: Vec::new(),
         });
     }
     let place = folder.join(LIBRARY).display().to_string();
@@ -67,17 +70,19 @@ pub fn load(root: &Path, name: &str) -> Result<Loaded, LoadError> {
     // The library stays loaded for the rest of the program, so the table stays valid.
     std::mem::forget(library);
     let (module, services) = read_table(table, &manifest.name)?;
+    let (services, flows) = services.into_iter().unzip();
     Ok(Loaded {
         manifest,
         module: Some(module),
         services,
+        flows,
     })
 }
 
-fn read_table(
-    table: *const Module,
-    name: &str,
-) -> Result<(&'static Module, Vec<String>), LoadError> {
+/// The table, and each of its services with whether it gives a flow.
+type Table = (&'static Module, Vec<(String, bool)>);
+
+fn read_table(table: *const Module, name: &str) -> Result<Table, LoadError> {
     let refuse = |message: String| LoadError::Table {
         name: name.into(),
         message,
@@ -118,9 +123,14 @@ fn read_table(
         items
             .iter()
             .map(|service| {
+                let flow = match service.kind {
+                    service_kind::CALL => false,
+                    service_kind::FLOW => true,
+                    other => return Err(refuse(format!("a service has the unknown kind {other}"))),
+                };
                 // SAFETY: a service name is a text of the table, as above.
                 unsafe { service.name.get() }
-                    .map(str::to_owned)
+                    .map(|name| (name.to_owned(), flow))
                     .ok_or_else(|| refuse("a service name is not UTF-8".into()))
             })
             .collect::<Result<_, _>>()?

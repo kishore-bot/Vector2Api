@@ -1,15 +1,17 @@
 //! The order in which modules open: every module after the ones it needs. A need
 //! is a module name, or a service that some module in use gives. A module without
 //! a library is never opened, so it is not in the order; a need that names it is met.
+//! The modules that give the services of `uses` come first too.
 
 use crate::error::LoadError;
 use crate::library::Loaded;
 
-/// Indexes of the modules that open, in the order to open them.
+/// Indexes of the modules that open, in the order to open them. `uses` names for
+/// each module the modules that give what it uses.
 ///
 /// # Errors
 /// A need that no module gives, a name listed twice, or a circle of needs.
-pub(crate) fn open_order(modules: &[Loaded]) -> Result<Vec<usize>, LoadError> {
+pub(crate) fn open_order(modules: &[Loaded], uses: &[Vec<usize>]) -> Result<Vec<usize>, LoadError> {
     for (at, module) in modules.iter().enumerate() {
         if modules[..at]
             .iter()
@@ -25,7 +27,7 @@ pub(crate) fn open_order(modules: &[Loaded]) -> Result<Vec<usize>, LoadError> {
         if module.module.is_none() {
             continue;
         }
-        let mut found = Vec::new();
+        let mut found = uses.get(at).cloned().unwrap_or_default();
         for need in &module.manifest.needs {
             // The engine's own services need no module to give them.
             if crate::doors::number_of(need).is_some() {

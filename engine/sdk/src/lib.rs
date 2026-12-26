@@ -12,6 +12,11 @@
 //! (feature `async`) get a [`Call`], run on one own thread per instance, and may
 //! ask other modules with `call.host().ask(...)`. Every call from the engine runs
 //! inside `catch_unwind`: a panic becomes an error answer.
+//!
+//! A service that gives many items is a [`Service::flow`]: its work sends them
+//! into an [`Out`]. A module reads the flow of another one with a [`Reader`],
+//! and asks it for one value with an [`Ask`]; both come from [`Host::uses`], in
+//! the order of `uses` in module.toml.
 
 mod answer;
 mod arena;
@@ -34,7 +39,11 @@ mod ask;
 #[cfg(feature = "async")]
 mod call;
 #[cfg(feature = "async")]
+mod flow;
+#[cfg(feature = "async")]
 mod local;
+#[cfg(feature = "async")]
+mod uses;
 #[cfg(feature = "async")]
 mod worker;
 
@@ -50,6 +59,10 @@ pub use value::Val;
 pub use ask::AsyncHost;
 #[cfg(feature = "async")]
 pub use call::{Call, Work};
+#[cfg(feature = "async")]
+pub use flow::{Block, Feed, Flow, Out, Reader, Shaped, Step};
+#[cfg(feature = "async")]
+pub use uses::{Ask, Uses};
 
 /// The contract types, for the rare module that must break the rules on purpose.
 #[doc(hidden)]
