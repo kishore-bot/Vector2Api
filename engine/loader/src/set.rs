@@ -279,20 +279,20 @@ impl Set {
     }
 
     /// Closes the modules in reverse order of their opening, then frees them. A
-    /// module that does not answer in time is named in the log and is not freed.
+    /// module that does not answer in time is named in the log and is not freed,
+    /// and neither are the ones closed after it, because it may still call them.
     pub fn close(&mut self) {
         // The watch of idle flows calls modules, so it ends first.
         self.registry.flows.stop();
         while let Some(instance) = self.opened.pop() {
-            // A module that is not freed is named in the log by `close_and_free`.
-            let _ = instance.close_and_free();
+            instance.close_and_free();
         }
     }
 }
 
 // SAFETY: the instances are only used through the contract, which allows calls from
 // any thread, and a set is closed by one owner. The raw pointers are never freed
-// while the set lives.
+// while the set lives, nor after it while a module that may call them is left.
 unsafe impl Send for Set {}
 // SAFETY: as above; calls take the set by shared reference from any thread.
 unsafe impl Sync for Set {}
@@ -315,3 +315,6 @@ impl Drop for Set {
         self.close();
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -59,7 +59,13 @@ impl fmt::Display for LoadError {
                  to use in vector.toml, or remove {name}."
             ),
             Self::Uses { name, service } => {
-                let module = service.split(['.', '/']).next().unwrap_or(service);
+                // The first word names the module, but for the two that only hold
+                // what their drivers share: there one of the drivers gives the service.
+                let module = match service.split(['.', '/']).next().unwrap_or(service) {
+                    "db" => "postgres (or another database)",
+                    "storage" => "local (or another storage)",
+                    word => word,
+                };
                 write!(
                     f,
                     "the module {name} uses {service}, but no module in [modules] use gives it. Run: \

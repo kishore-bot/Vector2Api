@@ -194,8 +194,10 @@ impl FlowReader {
         let answer = match into_result(answer) {
             Ok(answer) => answer,
             Err(error) => {
+                // Not `over`: after a cancelled ask the table still has the flow, and
+                // the drop closes it. For one that is gone the close does nothing.
                 self.failed = true;
-                self.finish();
+                self.let_go();
                 return Err(error);
             }
         };
@@ -210,6 +212,10 @@ impl FlowReader {
     /// The flow is over: nothing to close, and the caller is let go.
     fn finish(&mut self) {
         self.over = true;
+        self.let_go();
+    }
+
+    fn let_go(&mut self) {
         if let Some(handle) = self.handle.take() {
             close_handle(handle);
         }
@@ -227,7 +233,7 @@ impl FlowReader {
     /// Keeps the handle of the request that opened the flow, and ends it when the
     /// flow is over or closed, as for any stream.
     pub fn hold_handle(&mut self, handle: u64) {
-        if self.over {
+        if self.over || self.failed {
             close_handle(handle);
         } else if let Some(old) = self.handle.replace(handle) {
             close_handle(old);
@@ -253,9 +259,7 @@ impl Drop for FlowReader {
         {
             super::next::close(&set.registry, self.number, By::Engine);
         }
-        if let Some(handle) = self.handle.take() {
-            close_handle(handle);
-        }
+        self.let_go();
     }
 }
 

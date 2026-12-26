@@ -146,7 +146,7 @@ pub struct Flow {
     max: usize,
     /// The ask that has no answer yet, with its ticket.
     asked: Option<(u64, oneshot::Receiver<Answer>)>,
-    /// The flow ended or failed, or another one reads it: nothing to close.
+    /// The flow ended, or another one reads it: nothing to close.
     over: bool,
     /// It failed: every later read says so, and never that all was well.
     failed: bool,
@@ -215,7 +215,8 @@ impl Flow {
 
     fn accept(&mut self, answer: Answer) -> Result<Option<Block>, Error> {
         if answer.status != OK {
-            self.over = true;
+            // Not `over`: after a cancelled ask the engine still has the flow, and
+            // the drop closes it. For one that is gone the close does nothing.
             self.failed = true;
             return Err(Error::from_answer(&answer));
         }
@@ -232,7 +233,7 @@ impl Flow {
         if self.asked.is_some() {
             return Err(Error::failed("asked", "read the block that was asked for before the flow is handed on"));
         }
-        if self.over {
+        if self.over || self.failed {
             return Err(Error::failed("over", "a flow that has ended cannot be handed on"));
         }
         Ok(self.number)

@@ -1,6 +1,7 @@
 //! The services of the opened modules, and what each one is called. Decided once,
 //! when the modules open; a call only reads it.
 
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use v2_abi::{Module, NOT_FOUND};
@@ -64,6 +65,8 @@ pub(crate) struct Registry {
     pub(crate) doors: OnceLock<Arc<dyn Doors>>,
     /// Problems found while a module asked for a service. Read after each open.
     errors: Mutex<Vec<String>>,
+    /// A module of this set could not be freed, so it may still call the others.
+    stuck: AtomicBool,
 }
 
 impl Registry {
@@ -91,7 +94,18 @@ impl Registry {
             kinds,
             doors: OnceLock::new(),
             errors: Mutex::new(Vec::new()),
+            stuck: AtomicBool::new(false),
         }
+    }
+
+    /// A module is left in memory because it did not end in time. It may still call
+    /// the modules it uses, so from now on none of them is freed either.
+    pub(crate) fn set_stuck(&self) {
+        self.stuck.store(true, Relaxed);
+    }
+
+    pub(crate) fn is_stuck(&self) -> bool {
+        self.stuck.load(Relaxed)
     }
 
     /// The service of a number, of either kind.

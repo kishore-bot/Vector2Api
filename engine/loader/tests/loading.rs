@@ -88,12 +88,15 @@ fn a_late_answer_arrives_once_and_a_dropped_call_is_cancelled() {
 }
 
 #[test]
-fn a_module_that_never_answers_close_is_named_and_not_freed() {
+fn a_module_closes_while_a_call_still_waits() {
     let root = TempDir::new().expect("temp");
     install(root.path(), "silent", &manifest("silent"));
     let loaded = vec![load(root.path(), "silent").expect("loads")];
     let set = Arc::new(Set::open(&loaded, &[], Vec::new(), 64).expect("opens"));
-    // Closing the set waits up to CLOSE_LIMIT, then names the module in the log.
+    let service = set.target("silent.wait/1", "").expect("given");
+    let args = Cell::list(&[]).expect("empty");
+    let waiting = set.call_with(service, &args, Box::new(|answer| assert_eq!(answer.status, v2_abi::CANCELLED)));
+    waiting.expect("starts");
     drop(set);
 }
 

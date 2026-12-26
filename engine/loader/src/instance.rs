@@ -71,13 +71,26 @@ impl Instance {
     /// The module refuses, fails, returns no instance, or does not answer in time.
     /// An instance that cannot be freed safely is leaked and named in the log.
     pub(crate) fn open(loaded: &Loaded, core: Arc<Core>, settings: &Cell<'_>) -> Result<Self, LoadError> {
-        let name = loaded.manifest.name.clone();
+        let name = &loaded.manifest.name;
+        match loaded.module {
+            Some(module) => Self::open_table(name, module, core, settings),
+            None => Err(LoadError::Refused {
+                name: name.clone(),
+                message: "has no library, so it cannot be opened".into(),
+            }),
+        }
+    }
+
+    /// [`Instance::open`] with the table of the module.
+    pub(crate) fn open_table(
+        name: &str,
+        module: &'static Module,
+        core: Arc<Core>,
+        settings: &Cell<'_>,
+    ) -> Result<Self, LoadError> {
         let refuse = |message: String| LoadError::Refused {
-            name: name.clone(),
+            name: name.into(),
             message,
-        };
-        let Some(module) = loaded.module else {
-            return Err(refuse("has no library, so it cannot be opened".into()));
         };
         let completion = Completion::new();
         let ticket = core
@@ -104,6 +117,7 @@ impl Instance {
                 level::ERROR,
                 "did not answer open within 30 s. It is named here, and not freed.",
             );
+            core.registry.set_stuck();
             std::mem::forget(core);
             return Err(refuse("did not answer open within 30 s".into()));
         };
@@ -124,6 +138,7 @@ impl Instance {
                     unsafe { (module.free)(instance) };
                 } else {
                     core.log(level::ERROR, "has asks that did not end; not freed.");
+                    core.registry.set_stuck();
                     std::mem::forget(core);
                 }
                 Err(refuse(error.message))
@@ -136,18 +151,15 @@ impl Instance {
     }
 
     /// Closes the module, waits up to `CLOSE_LIMIT` for its answer, then waits for
-    /// its asks to end, then frees it. Returns false when it was not freed: the
-    /// instance is then leaked on purpose, and the log names it.
-    pub(crate) fn close_and_free(self) -> bool {
+    /// its asks to end, then frees it. One that does not end in time is left in
+    /// memory on purpose, and the log names it. So is every module closed after it:
+    /// they are the ones it may still call.
+    pub(crate) fn close_and_free(self) {
         let completion = Completion::new();
-        let Some(ticket) = self
+        // Over the limit of calls if need be: a busy module must close too.
+        let ticket = self
             .core
-            .insert(Pending::Waiting(Waiter::Completion(completion.clone())))
-        else {
-            self.core.log(level::ERROR, "cannot close: too many calls running; not freed");
-            std::mem::forget(self);
-            return false;
-        };
+            .insert_over(Pending::Waiting(Waiter::Completion(completion.clone())));
         // SAFETY: the instance is open and not yet freed.
         unsafe { (self.module.close)(self.ptr, ticket) };
         match completion.wait(Some(CLOSE_LIMIT)) {
@@ -164,8 +176,8 @@ impl Instance {
                          the program ends with it still loaded."
                     ),
                 );
-                std::mem::forget(self);
-                return false;
+                self.leave();
+                return;
             }
         }
         // Its flows end, those it reads and those it gives. An ask that waits for
@@ -173,14 +185,26 @@ impl Instance {
         flows::end_module(&self.core.registry, self.core.index());
         if !self.core.asks_drained(CLOSE_LIMIT) {
             self.core.log(level::ERROR, "has asks that did not end within the limit; not freed.");
+            self.leave();
+            return;
+        }
+        if self.core.registry.is_stuck() {
+            // A module that did not end may call this one at any time. It is closed,
+            // so it refuses the call, but its memory has to stay.
             std::mem::forget(self);
-            return false;
+            return;
         }
         // SAFETY: the close was answered and no ask of this instance is open. The
         // module makes no more host calls; at most `free` closes a flow that the
-        // instance kept, and the core is alive until after it.
+        // instance kept, and the core is alive until after it. The modules that use
+        // this one were closed before it and all of them are freed, so none calls it.
         unsafe { (self.module.free)(self.ptr) };
         drop(self);
-        true
+    }
+
+    /// Leaves the instance and its core in memory.
+    fn leave(self) {
+        self.core.registry.set_stuck();
+        std::mem::forget(self);
     }
 }
