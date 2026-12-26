@@ -28,6 +28,7 @@ const WORKS: usize = 2;
 const CHAT: usize = 3;
 const RAG: usize = 4;
 const DB: usize = 5;
+const SOURCES: usize = 9;
 
 /// The database when the app has one, else the memory of this worker.
 pub(crate) enum Books {
@@ -77,6 +78,14 @@ impl Book for Books {
         each!(self, book => book.unfinished(tenant, user).await)
     }
 
+    async fn remove(&self, tenant: &str, id: &str, user: &str) -> Result<bool, Error> {
+        each!(self, book => book.remove(tenant, id, user).await)
+    }
+
+    async fn clean(&self, keep: i64, before_day: i64, most: i64) -> Result<i64, Error> {
+        each!(self, book => book.clean(keep, before_day, most).await)
+    }
+
     async fn reserve(&self, tenant: &str, day: i64, allow: &Allowance<'_>, tokens: i64) -> Result<bool, Error> {
         each!(self, book => book.reserve(tenant, day, allow, tokens).await)
     }
@@ -104,6 +113,9 @@ pub struct Core {
     call: Ask,
     chat: Ask,
     pub(crate) rag: Option<Ask>,
+    pub(crate) rag_sources: Option<Ask>,
+    /// The clean-up was started.
+    pub(crate) cleaning: OnceCell<()>,
     host: Host,
     next: AtomicU64,
 }
@@ -130,6 +142,8 @@ impl Core {
             call: uses.ask(CALL)?,
             chat: uses.ask(CHAT)?,
             rag: uses.maybe_ask(RAG)?,
+            rag_sources: uses.maybe_ask(SOURCES)?,
+            cleaning: OnceCell::new(),
             host: *host,
             next: AtomicU64::new(0),
             settings,

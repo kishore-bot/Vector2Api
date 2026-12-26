@@ -149,6 +149,19 @@ pub(crate) fn unfinished(call: Call<Shared>) -> Work {
     )
 }
 
+/// `[asker, run]` -> nothing. The run is gone.
+pub(crate) fn forget(call: Call<Shared>) -> Work {
+    serve(
+        call,
+        2,
+        |args| text(args, 1),
+        async |core, who, id| {
+            engine(&core).forget(&who, &id).await?;
+            Ok(Val::Null)
+        },
+    )
+}
+
 /// `[asker, run]` -> whether it was stopped now.
 pub(crate) fn stop(call: Call<Shared>) -> Work {
     serve(

@@ -5,10 +5,10 @@ state = "trial"
 needs = ["ai", "db.run/1"]
 gives = [
     "rag.put/1", "rag.remove/1", "rag.search/1", "rag.context/1", "rag.text/1", "rag.answer/1",
-    "rag.load/1", "rag.ready/1",
+    "rag.load/1", "rag.ready/1", "rag.sources/1",
 ]
-# Called by the engine only.
-private = ["rag.load/1", "rag.ready/1"]
+# Called by the engine and by other modules only.
+private = ["rag.load/1", "rag.ready/1", "rag.sources/1"]
 # The tenant of every text comes from the verified caller.
 caller = true
 # Called once after all modules are open, for the server and for commands.

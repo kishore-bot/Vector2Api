@@ -45,6 +45,12 @@ pub(crate) trait Book {
     async fn waiting(&self, tenant: &str, user: Option<&str>) -> Result<Vec<Run>, Error>;
     /// Every run of `user` that has not ended, the newest first.
     async fn unfinished(&self, tenant: &str, user: &str) -> Result<Vec<Run>, Error>;
+    /// Removes a run of `user` that has ended.
+    async fn remove(&self, tenant: &str, id: &str, user: &str) -> Result<bool, Error>;
+    /// Removes a block of runs of all tenants that did not change for `keep`
+    /// seconds and have no living lease, and of spend before `before_day`. Gives
+    /// the size of the larger block found, never a row.
+    async fn clean(&self, keep: i64, before_day: i64, most: i64) -> Result<i64, Error>;
     /// Adds one call and `tokens` to the day, only if both stay in the limits.
     async fn reserve(&self, tenant: &str, day: i64, allow: &Allowance<'_>, tokens: i64) -> Result<bool, Error>;
     /// Corrects a reservation by `change` tokens.

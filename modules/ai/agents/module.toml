@@ -7,7 +7,8 @@ state = "trial"
 needs = ["ai"]
 gives = [
     "agents.run/1", "agents.resume/1", "agents.decide/1", "agents.get/1", "agents.waiting/1",
-    "agents.stop/1", "agents.unfinished/1", "agents.load/1", "agents.ready/1",
+    "agents.stop/1", "agents.unfinished/1", "agents.forget/1",
+    "agents.load/1", "agents.ready/1",
 ]
 # Called by the engine only.
 private = ["agents.load/1", "agents.ready/1"]
@@ -29,6 +30,7 @@ uses = [
     { service = "db.run/1?", entry = "database" },
     { service = "db.begin/1?", entry = "database" },
     { service = "db.end/1?", entry = "database" },
+    "rag.sources/1?",
 ]
 
 # The class that an app may ask for by type.

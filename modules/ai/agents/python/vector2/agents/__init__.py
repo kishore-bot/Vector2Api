@@ -63,6 +63,11 @@ class Agents:
         yes of another person, or after a restart of the server."""
         return answer_of(await _ask("agents.resume/1", run))
 
+    async def forget(self, run: str) -> None:
+        """Removes a run of the caller that has ended, with its question, arguments
+        and results. Old runs are removed by themselves after `[agents] keep`."""
+        await _ask("agents.forget/1", run)
+
     async def stop(self, run: str) -> bool:
         """Ends a run of the caller. A tool that runs now is not undone."""
         return await _ask("agents.stop/1", run)

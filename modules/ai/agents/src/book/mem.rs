@@ -19,6 +19,7 @@ struct Row {
     token: String,
     lease: Instant,
     until: Instant,
+    changed: Instant,
 }
 
 #[derive(Default)]
@@ -69,7 +70,7 @@ impl Book for MemBook {
         let id = format!("m{}", pages.next);
         let mut run = run.clone();
         run.id.clone_from(&id);
-        let row = Row { run, token: token.to_owned(), lease: now + after(lease), until: now };
+        let row = Row { run, token: token.to_owned(), lease: now + after(lease), until: now, changed: now };
         pages.runs.insert(key(tenant, &id), row);
         Ok(id)
     }
@@ -86,6 +87,7 @@ impl Book for MemBook {
             return Ok(false);
         }
         row.run = run.clone();
+        row.changed = now;
         row.lease = now + after(lease);
         // For a waiting run `lease` is the time the question stays open.
         row.until = now + after(lease);
@@ -104,6 +106,7 @@ impl Book for MemBook {
         };
         if good {
             row.run.state = State::Running;
+            row.changed = now;
             row.run.digest.clear();
             token.clone_into(&mut row.token);
             row.lease = now + after(lease);
@@ -120,10 +123,12 @@ impl Book for MemBook {
         }
         row.run.state = if yes { State::Approved } else { State::Declined };
         row.until = now + after(seconds);
+        row.changed = now;
         Ok(true)
     }
 
     async fn stop(&self, tenant: &str, id: &str, user: &str) -> Result<bool, Error> {
+        let now = self.now();
         let mut pages = self.pages();
         let Some(row) = pages.runs.get_mut(&key(tenant, id)) else { return Ok(false) };
         let ended = matches!(row.run.state, State::Done | State::Stopped | State::Failed);
@@ -131,6 +136,7 @@ impl Book for MemBook {
             return Ok(false);
         }
         row.run.state = State::Stopped;
+        row.changed = now;
         row.run.digest.clear();
         Ok(true)
     }
@@ -154,6 +160,35 @@ impl Book for MemBook {
             of == tenant && row.run.user == user && !ended
         });
         Ok(rows.take(50).map(|(_, row)| row.run.clone()).collect())
+    }
+
+    async fn remove(&self, tenant: &str, id: &str, user: &str) -> Result<bool, Error> {
+        let mut pages = self.pages();
+        let ended = pages.runs.get(&key(tenant, id)).is_some_and(|row| {
+            row.run.user == user && matches!(row.run.state, State::Done | State::Stopped | State::Failed)
+        });
+        if ended {
+            pages.runs.remove(&key(tenant, id));
+        }
+        Ok(ended)
+    }
+
+    async fn clean(&self, keep: i64, before_day: i64, most: i64) -> Result<i64, Error> {
+        let now = self.now();
+        let mut pages = self.pages();
+        let most = usize::try_from(most).unwrap_or(0);
+        let old: Vec<_> = pages
+            .runs
+            .iter()
+            .filter(|(_, row)| row.changed + after(keep) <= now && row.lease <= now)
+            .map(|(at, _)| at.clone())
+            .take(most)
+            .collect();
+        for at in &old {
+            pages.runs.remove(at);
+        }
+        pages.spend.retain(|(_, day, _), _| *day >= before_day);
+        Ok(i64::try_from(old.len()).unwrap_or(0))
     }
 
     async fn reserve(&self, tenant: &str, day: i64, allow: &Allowance<'_>, tokens: i64) -> Result<bool, Error> {

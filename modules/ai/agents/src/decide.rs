@@ -114,6 +114,18 @@ impl<B: Book, D: Doors> Loop<'_, B, D> {
         self.book.unfinished(&who.tenant, &who.user).await
     }
 
+    /// Removes a run of the caller that has ended.
+    pub(crate) async fn forget(&self, who: &Who, id: &str) -> Result<(), Error> {
+        if self.busy.has(who) {
+            return Err(conflict("Nothing is removed while a tool of your agent runs."));
+        }
+        let run = self.book.get(&who.tenant, id).await?.filter(|run| run.user == who.user).ok_or_else(no_run)?;
+        if !matches!(run.state, State::Done | State::Stopped | State::Failed) {
+            return Err(conflict("This run has not ended. Stop it first."));
+        }
+        if self.book.remove(&who.tenant, id, &who.user).await? { Ok(()) } else { Err(no_run()) }
+    }
+
     pub(crate) async fn stop(&self, who: &Who, id: &str) -> Result<bool, Error> {
         self.book.stop(&who.tenant, id, &who.user).await
     }

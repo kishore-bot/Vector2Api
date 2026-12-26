@@ -180,8 +180,10 @@ impl<B: Book, D: Doors> Loop<'_, B, D> {
 
     /// Somebody else has the run now, such as a stop: take what is stored.
     async fn taken(&self, who: &Who, run: &mut Run) -> Result<End, Error> {
-        if let Some(stored) = self.book.get(&who.tenant, &run.id).await? {
-            *run = stored;
+        match self.book.get(&who.tenant, &run.id).await? {
+            Some(stored) => *run = stored,
+            // Stopped and removed while this worker held it.
+            None => run.state = State::Stopped,
         }
         Ok(End::Leave)
     }

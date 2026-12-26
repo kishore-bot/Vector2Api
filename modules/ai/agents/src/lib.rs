@@ -14,6 +14,7 @@
 //! - whatever cannot be checked is refused.
 
 mod book;
+mod clean;
 mod core;
 mod declare;
 mod decide;
@@ -57,6 +58,7 @@ impl Module for Agents {
         Service::later("agents.waiting/1", service::waiting),
         Service::later("agents.stop/1", service::stop),
         Service::later("agents.unfinished/1", service::unfinished),
+        Service::later("agents.forget/1", service::forget),
         Service::later("agents.load/1", start::load),
         Service::later("agents.ready/1", start::ready),
     ];

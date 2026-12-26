@@ -18,6 +18,34 @@ pub struct AgentsSettings {
     pub(crate) user_calls: i64,
     /// The most bytes of one tool result that the model sees.
     pub(crate) max_result: usize,
+    /// How long a stored run stays after its last change, in seconds.
+    pub(crate) keep: i64,
+}
+
+const DAY: i64 = 86_400;
+
+/// A time from 1 hour to 10 years: seconds, or a text such as "12h" or "30d".
+fn keep(value: &Val) -> Result<i64, Error> {
+    let seconds = match value {
+        Val::Int(seconds) => Some(*seconds),
+        Val::Text(text) => {
+            let text = text.trim();
+            let at = text.find(|one: char| !one.is_ascii_digit()).unwrap_or(text.len());
+            let (number, unit) = text.split_at(at);
+            let factor = match unit {
+                "" | "s" => Some(1),
+                "m" => Some(60),
+                "h" => Some(3600),
+                "d" => Some(DAY),
+                _ => None,
+            };
+            factor.and_then(|factor| number.parse::<i64>().ok()?.checked_mul(factor))
+        }
+        _ => None,
+    };
+    seconds.filter(|seconds| (3600..=3650 * DAY).contains(seconds)).ok_or_else(|| {
+        invalid("[agents] keep must be a time from \"1h\" to \"3650d\", such as \"30d\"")
+    })
 }
 
 fn number(key: &str, value: &Val, min: i64, max: i64) -> Result<i64, Error> {
@@ -44,6 +72,7 @@ impl Default for AgentsSettings {
             tenant_tokens: 2_000_000,
             user_calls: 500,
             max_result: 8 * 1024,
+            keep: 30 * DAY,
         }
     }
 }
@@ -58,6 +87,7 @@ impl AgentsSettings {
             match key.as_str() {
                 // The engine sets these two for every module.
                 "folder" | "flavor" => {}
+                "keep" => made.keep = keep(&value)?,
                 "database" => made.database = text("database", value)?,
                 "approve" => made.approve = text("approve", value)?,
                 "approval_minutes" => made.approval_minutes = number("approval_minutes", &value, 1, 1440)?,
@@ -70,7 +100,7 @@ impl AgentsSettings {
                 other => {
                     return Err(invalid(format!(
                         "[agents] does not know {other}. The keys are database, approve, approval_minutes, \
-                         user_tokens, tenant_tokens, user_calls and max_result."
+                         user_tokens, tenant_tokens, user_calls, max_result and keep."
                     )));
                 }
             }

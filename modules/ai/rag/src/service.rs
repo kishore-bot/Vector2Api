@@ -59,6 +59,18 @@ fn serve<T: 'static>(
     })
 }
 
+/// The configured names, as `rag.sources/1` gives them.
+fn names(sources: &[String]) -> Val {
+    Val::list(sources.iter().map(|one| Val::from(one.as_str())))
+}
+
+/// `[]` -> the names of `[rag] sources`. They are settings of the app, not data of
+/// a tenant, and only modules may ask.
+pub(crate) fn sources(core: &Shared, args: Args<'_>) -> Result<Reply, Error> {
+    takes(&args, 0)?;
+    Ok(Reply::Value(names(&core.settings.sources)))
+}
+
 /// `[asker, document, text, source, version, dated]` -> `[state, job, chunks]`.
 pub(crate) fn put(call: Call<Shared>) -> Work {
     serve(
@@ -194,4 +206,18 @@ pub(crate) fn answer(call: Call<Shared>) -> Work {
         },
         async |core, asker, ask| answer::answer(&core, &asker, ask).await,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use v2_sdk::Val;
+
+    #[test]
+    fn the_sources_are_given_by_name_and_only_to_modules() {
+        let given = super::names(&["manuals".to_owned(), "faq".to_owned()]);
+        assert_eq!(given, Val::list([Val::from("manuals"), Val::from("faq")]));
+        let manifest = include_str!("../module.toml");
+        let private = manifest.lines().find(|line| line.starts_with("private"));
+        assert!(private.is_some_and(|line| line.contains("rag.sources/1")));
+    }
 }

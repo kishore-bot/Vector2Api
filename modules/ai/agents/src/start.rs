@@ -6,8 +6,9 @@ use std::sync::Arc;
 use v2_sdk::{Call, Error, Reply, Val, Work};
 
 use crate::book::Book;
+use crate::clean;
 use crate::core::{Books, Core};
-use crate::declare::{self, Has};
+use crate::declare::{self, Agent, Has};
 use crate::errors::{not_ready, odd};
 use crate::tool::Target;
 
@@ -22,28 +23,31 @@ pub(crate) fn load(call: Call<Arc<Core>>) -> Work {
     })
 }
 
-/// `rag` checks the source before it makes a vector, and the date after that. So a
-/// wrong date finds a wrong source without any call of a model.
-async fn source_known(core: &Core, source: &str) -> Result<(), Error> {
-    let Some(rag) = core.rag else { return Ok(()) };
-    let probe = Val::list([Val::Int(0), Val::from("agents:start"), Val::from("agents"), Val::list([])]);
-    let args = Val::list([
-        probe,
-        Val::from("check"),
-        Val::Null,
-        Val::Float(0.2),
-        Val::Int(1),
-        Val::list([Val::from(source)]),
-        Val::from("no date"),
-        Val::Null,
-    ]);
-    match rag.ask(args).await {
-        Err(error) if error.message().contains("source ID") => {
-            Err(not_ready(format!("the tool rag:{source} names no source of [rag] sources.")))
-        }
-        // The wrong date was refused, so the source passed.
-        Err(error) if error.code() == "E_VALIDATION" => Ok(()),
-        _ => Err(not_ready(format!("the tool rag:{source} could not be checked. Look at the module rag."))),
+/// The first of `wanted` that is no name in the answer of `rag.sources/1`.
+pub(crate) fn unknown_source<'a>(known: &Val, wanted: impl IntoIterator<Item = &'a str>) -> Result<Option<&'a str>, Error> {
+    let Val::List(known) = known else { return Err(odd("rag.sources/1")) };
+    let has = |name: &str| known.iter().any(|one| matches!(one, Val::Text(text) if text == name));
+    Ok(wanted.into_iter().find(|name| !has(name)))
+}
+
+async fn sources_known(core: &Core, agents: &[Agent]) -> Result<(), Error> {
+    let tools = agents.iter().flat_map(|agent| &agent.tools);
+    let wanted: Vec<&str> = tools
+        .filter_map(|tool| match &tool.target {
+            Target::Source(source) => Some(source.as_str()),
+            Target::Route(_) => None,
+        })
+        .collect();
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    let Some(ask) = core.rag_sources else {
+        return Err(not_ready("rag: tools need the module rag with `rag.sources/1`. Update it."));
+    };
+    let known = value(ask, Val::list([]), "rag.sources/1").await?;
+    match unknown_source(&known, wanted)? {
+        Some(name) => Err(not_ready(format!("the tool rag:{name} names no source of [rag] sources."))),
+        None => Ok(()),
     }
 }
 
@@ -68,11 +72,7 @@ async fn checked(core: &Core) -> Result<(), Error> {
     let routes = declare::routes(&routes).ok_or_else(|| odd("engine.routes/1"))?;
     let has = Has { routes: &routes, rag: core.rag.is_some(), database: core.durable() };
     let agents = declare::agents(declared, &has).map_err(not_ready)?;
-    for tool in agents.iter().flat_map(|agent| &agent.tools) {
-        if let Target::Source(source) = &tool.target {
-            source_known(core, source).await?;
-        }
-    }
+    sources_known(core, &agents).await?;
     let agents: HashMap<_, _> = agents.into_iter().map(|agent| (agent.name.clone(), Arc::new(agent))).collect();
     // A second `ready` keeps the first list.
     let _ = core.agents.set(agents);
@@ -84,6 +84,10 @@ pub(crate) fn ready(call: Call<Arc<Core>>) -> Work {
     let core = call.instance().clone();
     Box::pin(async move {
         checked(&core).await?;
+        // Only stored runs grow old; a run in memory goes when it ends.
+        if core.durable() && core.cleaning.set(()).is_ok() {
+            call.background(clean::serve(core.clone()))?;
+        }
         Ok(Reply::Nothing)
     })
 }

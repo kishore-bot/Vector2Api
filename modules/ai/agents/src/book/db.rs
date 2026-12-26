@@ -30,8 +30,20 @@ fn body_of(run: &Run) -> Result<String, Error> {
 }
 
 impl DbBook {
+    /// Removes one block of old rows of one table, and says how many were found.
+    async fn clean_block(&self, find: Fun, drop: Fun, limit: Param, most: i64) -> Result<i64, Error> {
+        let found = self.store.run(find, None, None, &[limit.clone(), most.into()]).await?.rows()?;
+        let ids = found.iter().map(|row| row.get::<String>(ID)).collect::<Result<Vec<_>, _>>()?;
+        let many = i64::try_from(ids.len()).unwrap_or(most);
+        if many > 0 {
+            self.store.run(drop, None, None, &[ids.into(), limit]).await?;
+        }
+        Ok(many)
+    }
+
     async fn count(&self, tenant: &str, fun: Fun, args: &[Param]) -> Result<i64, Error> {
-        match self.store.run(fun, None, Some(tenant), args).await {
+        let args: Vec<Param> = [tenant.into()].into_iter().chain(args.iter().cloned()).collect();
+        match self.store.run(fun, None, None, &args).await {
             Ok(answer) => answer.count(),
             // An id that no row can have.
             Err(error) if reason(&error) == Reason::Invalid => Ok(0),
@@ -43,17 +55,18 @@ impl DbBook {
 impl Book for DbBook {
     async fn create(&self, tenant: &str, run: &Run, token: &str, lease: i64) -> Result<String, Error> {
         let args = [
+            tenant.into(),
             run.user.as_str().into(),
             run.agent.as_str().into(),
             token.into(),
             lease.into(),
             body_of(run)?.into(),
         ];
-        self.store.run(CREATE, None, Some(tenant), &args).await?.row()?.get(ID)
+        self.store.run(CREATE, None, None, &args).await?.row()?.get(ID)
     }
 
     async fn get(&self, tenant: &str, id: &str) -> Result<Option<Run>, Error> {
-        match self.store.run(GET, None, Some(tenant), &[id.into()]).await {
+        match self.store.run(GET, None, None, &[tenant.into(), id.into()]).await {
             Ok(answer) => answer.rows()?.first().map(run_of).transpose(),
             Err(error) if reason(&error) == Reason::Invalid => Ok(None),
             Err(error) => Err(error),
@@ -103,23 +116,34 @@ impl Book for DbBook {
 
     async fn waiting(&self, tenant: &str, user: Option<&str>) -> Result<Vec<Run>, Error> {
         let answer = match user {
-            Some(user) => self.store.run(WAITING_OF, None, Some(tenant), &[user.into()]).await?,
-            None => self.store.run(WAITING, None, Some(tenant), &[]).await?,
+            Some(user) => self.store.run(WAITING_OF, None, None, &[tenant.into(), user.into()]).await?,
+            None => self.store.run(WAITING, None, None, &[tenant.into()]).await?,
         };
         answer.rows()?.iter().map(run_of).collect()
     }
 
     async fn unfinished(&self, tenant: &str, user: &str) -> Result<Vec<Run>, Error> {
-        let answer = self.store.run(UNFINISHED, None, Some(tenant), &[user.into()]).await?;
+        let answer = self.store.run(UNFINISHED, None, None, &[tenant.into(), user.into()]).await?;
         answer.rows()?.iter().map(run_of).collect()
+    }
+
+    async fn remove(&self, tenant: &str, id: &str, user: &str) -> Result<bool, Error> {
+        Ok(self.count(tenant, FORGET, &[id.into(), user.into()]).await? == 1)
+    }
+
+    async fn clean(&self, keep: i64, before_day: i64, most: i64) -> Result<i64, Error> {
+        let back = -keep;
+        let runs = self.clean_block(OLD_RUNS, DROP_OLD_RUNS, back.into(), most).await?;
+        let spend = self.clean_block(OLD_SPEND, DROP_OLD_SPEND, before_day.into(), most).await?;
+        Ok(runs.max(spend))
     }
 
     async fn reserve(&self, tenant: &str, day: i64, allow: &Allowance<'_>, tokens: i64) -> Result<bool, Error> {
         if tokens > allow.tokens {
             return Ok(false);
         }
-        let row = [allow.who.into(), day.into()];
-        self.store.run(DAY_ROW, None, Some(tenant), &row).await?;
+        let row = [tenant.into(), allow.who.into(), day.into()];
+        self.store.run(DAY_ROW, None, None, &row).await?;
         let args = [
             allow.who.into(),
             day.into(),

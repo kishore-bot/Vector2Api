@@ -54,6 +54,7 @@ impl Module for Rag {
         Service::later("rag.context/1", service::context),
         Service::later("rag.text/1", service::text),
         Service::later("rag.answer/1", service::answer),
+        Service::now("rag.sources/1", service::sources),
         Service::later("rag.load/1", start::load),
         Service::later("rag.ready/1", start::ready),
     ];
