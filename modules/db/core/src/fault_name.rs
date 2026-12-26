@@ -21,7 +21,9 @@ fn model_of(op: &Op) -> Option<ModelId> {
         | Op::Page { model, .. }
         | Op::Insert { model, .. }
         | Op::InsertMany { model, .. }
-        | Op::Update { model, .. } => Some(*model),
+        | Op::Update { model, .. }
+        | Op::Take { model, .. }
+        | Op::Upsert { model, .. } => Some(*model),
         _ => None,
     }
 }

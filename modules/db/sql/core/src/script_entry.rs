@@ -13,6 +13,8 @@ use crate::script::{Role, Script};
 use crate::script_build::{Raw, finish};
 use crate::script_dialect::ScriptDialect;
 use crate::script_insert;
+use crate::script_put;
+use crate::script_take;
 use crate::script_update;
 
 /// Turns `op` into the statements of `dialect`.
@@ -88,6 +90,24 @@ pub fn script(catalog: &Catalog, op: &Op, dialect: &dyn ScriptDialect) -> Result
             owned,
         } => script_update::update_many(&mut cx, dialect, *model, filter, *key, set, owned)?,
         Op::Delete { model, filter } => script_update::delete(&mut cx, dialect, *model, filter)?,
+        Op::Take {
+            model,
+            fields,
+            filter,
+            order,
+            limit,
+            set,
+        } => script_take::take(&mut cx, dialect, *model, fields, filter, order, *limit, set)?,
+        Op::Upsert {
+            model,
+            values,
+            find,
+            guard,
+            set,
+            owned,
+            give,
+            ..
+        } => script_put::put(&mut cx, dialect, *model, values, find, guard, set, owned, give)?,
     };
     let binds = cx.finish()?;
     let steps = raws

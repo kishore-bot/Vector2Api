@@ -1,22 +1,21 @@
-//! The state of a database module: its entries, their plan numbers and its open
+//! The state of a database module: what was loaded, the plan numbers and the open
 //! transactions. One instance holds all entries; plan and transaction numbers are
 //! unique over all of them, so a number alone says which database it belongs to.
+//! `db.load/1` is in `glue_load`.
 
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use v2_sdk::{Error, Host, Level, Reply, Val};
+use v2_sdk::{Error, Host, Reply, Val};
 
 use crate::backend::Backend;
 use crate::cells::{boolean, datum, int, list, option, parts, text};
 use crate::datum::Datum;
-use crate::db::{Db, Limits};
-use crate::decode;
+use crate::db::Db;
 use crate::driver::{Driver, Fault};
 use crate::failure::Failure;
-use crate::model::Catalog;
 use crate::reply::Out;
 use crate::retry::Pause;
 use crate::to_val;
@@ -53,25 +52,32 @@ pub(crate) struct Inner<B: Backend> {
     /// The host: its log takes the database text of every fault.
     pub(crate) host: Host,
     state: Mutex<State<B::Driver>>,
+    /// Held over one whole `db.load/1`, so an entry gets one driver only. No
+    /// request takes it.
+    pub(crate) loading: Mutex<()>,
 }
 
 pub(crate) struct State<D: Driver> {
-    entries: Vec<Entry<D>>,
-    /// Transaction number -> (index of the entry, its own transaction number).
+    /// In the order of the loads, so `first` rises.
+    pub(crate) loads: Vec<Load<D>>,
+    /// Transaction number -> (a load of its entry, the number in that database).
     txs: HashMap<u64, (usize, u64)>,
     next_tx: u64,
     /// How many plan numbers are handed out so far.
-    plans: u64,
+    pub(crate) plans: u64,
     /// The sweep timer is running on the runtime of the module.
     sweeping: bool,
 }
 
-struct Entry<D: Driver> {
-    name: String,
-    /// The first plan number of this entry; its plans follow in order.
-    first: u64,
-    count: u64,
-    db: Arc<Db<D, TokioPause>>,
+/// The plans of one owner on one entry.
+pub(crate) struct Load<D: Driver> {
+    pub(crate) entry: String,
+    /// `""` for the app, else the name of the module.
+    pub(crate) owner: String,
+    /// The first plan number of this load; its plans follow in order.
+    pub(crate) first: u64,
+    pub(crate) count: u64,
+    pub(crate) db: Arc<Db<D, TokioPause>>,
 }
 
 /// What a call needs from its database: the database, its plan and transaction numbers.
@@ -81,7 +87,7 @@ impl<B: Backend> Glue<B> {
     #[must_use]
     pub fn new(settings: B::Settings, host: Host) -> Self {
         let state = State {
-            entries: Vec::new(),
+            loads: Vec::new(),
             txs: HashMap::new(),
             next_tx: 0,
             plans: 0,
@@ -92,43 +98,14 @@ impl<B: Backend> Glue<B> {
                 settings: Arc::new(settings),
                 host,
                 state: Mutex::new(state),
+                loading: Mutex::new(()),
             }),
         }
-    }
-
-    /// The catalog of a loaded entry; an entry that no `@db` function uses has none.
-    pub(crate) fn catalog_of(&self, name: &str) -> Catalog {
-        self.lock()
-            .entries
-            .iter()
-            .find(|entry| entry.name == name)
-            .map_or_else(Catalog::default, |entry| entry.db.catalog().clone())
     }
 
     pub(crate) fn lock(&self) -> MutexGuard<'_, State<B::Driver>> {
         // A panic in another call leaves the maps whole, so the data is still good.
         self.inner.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// `db.load/1`: `[entry, catalog, plans]`. Gives the plan numbers of the entry.
-    pub fn load(&self, items: &[Val]) -> Result<Reply, Error> {
-        let f = parts(items, 3, AT)?;
-        let name = text(&f[0], AT)?;
-        let (catalog, plans) = decode::load(&f[1], &f[2])?;
-        let driver = B::open(&self.inner.settings, name)?;
-        let mut db = Db::new(driver, TokioPause, catalog, &plans, Limits::default())?;
-        let host = self.inner.host;
-        db.set_log(Arc::new(move |text: &str| host.log(Level::Error, text)));
-        let count = u64::try_from(db.plan_count()).unwrap_or(u64::MAX);
-        let mut state = self.lock();
-        if state.entries.iter().any(|entry| entry.name == name) {
-            return Err(Error::refused("E_CONFLICT", format!("the entry {name:?} is loaded already")));
-        }
-        let first = state.plans;
-        state.plans += count;
-        state.entries.push(Entry { name: name.to_owned(), first, count, db: Arc::new(db) });
-        let numbers = (first..first + count).map(|number| Val::Int(i64::try_from(number).unwrap_or(i64::MAX)));
-        Ok(Reply::Value(Val::list(numbers)))
     }
 
     /// `db.run/1`: `[plan, transaction or NULL, tenant or NULL, now, arguments, json]`.
@@ -161,11 +138,11 @@ impl<B: Backend> Glue<B> {
         let (index, db) = {
             let state = self.lock();
             let index = state
-                .entries
+                .loads
                 .iter()
-                .position(|entry| entry.name == name)
+                .position(|load| load.entry == name)
                 .ok_or_else(|| Error::failed("E_INTERNAL", format!("the entry {name:?} is not loaded")))?;
-            (index, Arc::clone(&state.entries[index].db))
+            (index, Arc::clone(&state.loads[index].db))
         };
         db.sweep().await;
         let local = db.begin(writes).await?;
@@ -185,7 +162,7 @@ impl<B: Backend> Glue<B> {
         let (db, local) = {
             let mut state = self.lock();
             let (index, local) = state.txs.remove(&id).ok_or(Failure::Fault(Fault::Closed))?;
-            let db = state.entries.get(index).map(|entry| Arc::clone(&entry.db));
+            let db = state.loads.get(index).map(|load| Arc::clone(&load.db));
             (db.ok_or(Failure::Fault(Fault::Closed))?, local)
         };
         db.end(local, commit).await?;
@@ -217,34 +194,40 @@ impl<B: Backend> Glue<B> {
     /// Rolls back the idle transactions of every entry, then forgets the numbers
     /// of the transactions that are gone.
     pub async fn sweep_all(&self) {
-        let databases: Vec<Arc<Db<B::Driver, TokioPause>>> =
-            self.lock().entries.iter().map(|entry| Arc::clone(&entry.db)).collect();
+        // Each database once: its owners share the transactions.
+        let databases: Vec<Arc<Db<B::Driver, TokioPause>>> = {
+            let state = self.lock();
+            let mut seen: Vec<Arc<Db<B::Driver, TokioPause>>> = Vec::new();
+            for load in &state.loads {
+                if !seen.iter().any(|db| db.same_database(&load.db)) {
+                    seen.push(Arc::clone(&load.db));
+                }
+            }
+            seen
+        };
         for db in &databases {
             db.sweep().await;
         }
         let mut guard = self.lock();
-        let State { entries, txs, .. } = &mut *guard;
-        txs.retain(|_, (index, local)| {
-            entries
-                .get(*index)
-                .is_some_and(|entry| entry.db.is_open(*local))
-        });
+        let State { loads, txs, .. } = &mut *guard;
+        txs.retain(|_, (index, local)| loads.get(*index).is_some_and(|load| load.db.is_open(*local)));
     }
 
     /// The database of a plan, and the plan and transaction numbers of that database.
     fn route(&self, plan: u64, tx: Option<u64>) -> Result<Routed<B::Driver>, Error> {
         let state = self.lock();
-        let (index, entry) = state
-            .entries
-            .iter()
-            .enumerate()
-            .find(|(_, entry)| (entry.first..entry.first + entry.count).contains(&plan))
+        // `first` rises with each load, so the owner of a number is found by halving.
+        let index = state.loads.partition_point(|load| load.first <= plan);
+        let load = index
+            .checked_sub(1)
+            .and_then(|index| state.loads.get(index))
+            .filter(|load| plan - load.first < load.count)
             .ok_or_else(|| Error::failed("E_INTERNAL", format!("no plan has the number {plan}")))?;
         let local_tx = match tx {
             None => None,
             Some(id) => {
-                let (tx_index, local) = *state.txs.get(&id).ok_or(Failure::Fault(Fault::Closed))?;
-                if tx_index != index {
+                let (home, local) = *state.txs.get(&id).ok_or(Failure::Fault(Fault::Closed))?;
+                if !state.loads.get(home).is_some_and(|home| home.db.same_database(&load.db)) {
                     return Err(Error::failed(
                         "E_INTERNAL",
                         "the transaction belongs to another database than the plan",
@@ -253,8 +236,8 @@ impl<B: Backend> Glue<B> {
                 Some(local)
             }
         };
-        let local_plan = usize::try_from(plan - entry.first).unwrap_or(usize::MAX);
-        Ok((Arc::clone(&entry.db), local_plan, local_tx))
+        let local_plan = usize::try_from(plan - load.first).unwrap_or(usize::MAX);
+        Ok((Arc::clone(&load.db), local_plan, local_tx))
     }
 }
 

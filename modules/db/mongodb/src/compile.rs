@@ -94,6 +94,7 @@ impl<'a> Compiler<'a> {
                 self.subs.push(Sub { coll: Coll::new(&target.table), take, filter: inner });
                 Cond::InSub { key: outer, negated, sub: self.subs.len() - 1 }
             }
+            Filter::Clock { .. } => return Err(crate::prepare::NOT_MADE.into()),
             Filter::Contains { field, slot } => Cond::Text {
                 name: text(model, *field, "contains")?,
                 start: false,

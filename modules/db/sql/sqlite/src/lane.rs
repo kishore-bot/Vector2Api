@@ -2,7 +2,8 @@
 //! (a few, which run at the same time in WAL). A lease waits for a free connection
 //! for at most the wait limit; a connection that stopped is replaced.
 
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -11,6 +12,31 @@ use v2_db::driver::Fault;
 use crate::settings::Target;
 use crate::worker::Worker;
 
+/// The tables of `:memory:`. A load can add to them while connections are open.
+#[derive(Default)]
+pub(crate) struct Schema {
+    /// The length of `text`, so that a lease takes the lock only when it grew.
+    pub(crate) len: AtomicUsize,
+    text: Mutex<String>,
+}
+
+impl Schema {
+    /// Adds the statements that are not there yet.
+    pub(crate) fn add(&self, statements: impl Iterator<Item = String>) {
+        let mut held = self.text.lock().unwrap_or_else(PoisonError::into_inner);
+        for statement in statements {
+            if !held.contains(&statement) {
+                held.push_str(&statement);
+            }
+        }
+        self.len.store(held.len(), Ordering::Release);
+    }
+
+    pub(crate) fn text(&self) -> String {
+        self.text.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+}
+
 pub(crate) struct Lane {
     target: Target,
     reader: bool,
@@ -18,7 +44,7 @@ pub(crate) struct Lane {
     permits: Arc<Semaphore>,
     idle: Mutex<Vec<Worker>>,
     /// Statements that a new connection runs first: the tables of `:memory:`.
-    schema: Option<Arc<OnceLock<String>>>,
+    schema: Option<Arc<Schema>>,
 }
 
 impl Lane {
@@ -35,7 +61,7 @@ impl Lane {
     }
 
     #[must_use]
-    pub(crate) fn with_schema(mut self, schema: Arc<OnceLock<String>>) -> Self {
+    pub(crate) fn with_schema(mut self, schema: Arc<Schema>) -> Self {
         self.schema = Some(schema);
         self
     }
@@ -53,13 +79,13 @@ impl Lane {
                 None => break None,
             }
         };
-        let worker = match idle {
+        let mut worker = match idle {
             Some(worker) => worker,
-            None => {
-                let schema = self.schema.as_ref().and_then(|schema| schema.get().cloned());
-                Worker::start(self.target.clone(), self.reader, self.wait, schema).await?
-            }
+            None => Worker::start(self.target.clone(), self.reader, self.wait).await?,
         };
+        if let Some(schema) = &self.schema {
+            worker.keep_schema(schema).await?;
+        }
         Ok(Lease {
             worker,
             keep: true,

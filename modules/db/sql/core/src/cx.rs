@@ -58,6 +58,15 @@ impl<'a> Cx<'a> {
         Ok(self.d.cast(&self.d.param(slot.0), bind))
     }
 
+    /// The clock of the database, plus the seconds in a slot.
+    pub(crate) fn clock(&mut self, plus: Option<Slot>) -> Result<String, String> {
+        let seconds = match plus {
+            Some(slot) => Some(self.arg(slot, Kind::Int, false)?),
+            None => None,
+        };
+        Ok(self.d.clock(seconds.as_deref()))
+    }
+
     /// Records the kind of a slot that a script reads as an item or in a table,
     /// without any text. The slot must still be used with the same kind.
     pub(crate) fn register(&mut self, slot: Slot, kind: Kind, list: bool) -> Result<(), String> {

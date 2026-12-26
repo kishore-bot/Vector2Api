@@ -117,7 +117,9 @@ fn model_of(op: &Op) -> Option<ModelId> {
         | Op::InsertMany { model, .. }
         | Op::Update { model, .. }
         | Op::UpdateMany { model, .. }
-        | Op::Delete { model, .. } => Some(*model),
+        | Op::Delete { model, .. }
+        | Op::Take { model, .. }
+        | Op::Upsert { model, .. } => Some(*model),
     }
 }
 

@@ -132,6 +132,15 @@ impl Dialect for Postgres {
         format!(" FOR {mode} OF {}", self.quote(alias))
     }
 
+    fn clock(&self, plus: Option<&str>) -> String {
+        // The start of the statement, not of the transaction: a long transaction
+        // must not write a lease with an old time. It is stable, so an index works.
+        match plus {
+            None => "statement_timestamp()".to_owned(),
+            Some(seconds) => format!("(statement_timestamp() + {seconds} * INTERVAL '1 second')"),
+        }
+    }
+
     fn lists(&self, args: &[String], alias: &str, names: &[String], ordered: bool) -> String {
         let names = names
             .iter()

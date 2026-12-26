@@ -127,6 +127,14 @@ impl Dialect for MySql {
         }
     }
 
+    fn clock(&self, plus: Option<&str>) -> String {
+        // Times are stored in UTC. The value is the same all through a statement.
+        match plus {
+            None => "UTC_TIMESTAMP(6)".to_owned(),
+            Some(seconds) => format!("TIMESTAMPADD(SECOND, {seconds}, UTC_TIMESTAMP(6))"),
+        }
+    }
+
     fn lists(&self, _args: &[String], _alias: &str, _names: &[String], _ordered: bool) -> String {
         // Scripts never use this: they build lists with `json_list` and `json_rows`.
         "(lists are not used by MySQL scripts)".to_owned()

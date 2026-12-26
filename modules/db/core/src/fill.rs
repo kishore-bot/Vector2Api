@@ -84,6 +84,12 @@ pub fn eval<R: Rows>(
             Datum::Null => Ok(Datum::List(Vec::<Datum>::new().into())),
             _ => Err(Fault::Form("each= needs a list of items".into())),
         },
+        Source::Changed { op } => results
+            .get(*op)
+            .and_then(Option::as_ref)
+            .and_then(|rows| i64::try_from(rows.count()).ok())
+            .map(Datum::Int)
+            .ok_or_else(|| Fault::Broken("a count reads a statement that gave nothing".into())),
         Source::Repeat { of, like } => {
             let value = eval(of, ctx, slots, results)?;
             let length = match slots.get(usize::from(like.0)) {

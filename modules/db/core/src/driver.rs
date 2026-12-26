@@ -78,6 +78,15 @@ pub trait Driver: Send + Sync + 'static {
     /// One connection with an open transaction. Dropping it rolls back.
     type Tx: Send;
 
+    /// Runs at startup, once for each catalog that joins the database (the app, then
+    /// each module that keeps tables in it), before its statements are prepared.
+    ///
+    /// # Errors
+    /// This database cannot make the tables. The text says what to change.
+    fn joined(&self, _catalog: &Catalog) -> Result<(), String> {
+        Ok(())
+    }
+
     /// Runs at startup, without a connection.
     ///
     /// # Errors

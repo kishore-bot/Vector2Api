@@ -71,6 +71,7 @@ pub fn plain_values(values: &[(FieldId, Put)]) -> Result<Vec<(FieldId, Slot)>, S
         .iter()
         .map(|(field, put)| match put {
             Put::Slot(slot) => Ok((*field, *slot)),
+            Put::Clock(_) => Err(crate::cypher::prepare::NOT_MADE.into()),
             Put::Column(_) | Put::Math { .. } => {
                 Err("a new row takes plain values on Neo4j; compute the value outside and send it".to_owned())
             }

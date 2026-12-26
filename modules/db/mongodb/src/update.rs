@@ -58,6 +58,7 @@ fn target(model: &Model, id: FieldId) -> Result<(Key, Option<Box<str>>), String>
 fn put(model: &Model, to: &Key, from: &OpPut) -> Result<Put, String> {
     Ok(match from {
         OpPut::Slot(slot) => Put::Slot(*slot),
+        OpPut::Clock(_) => return Err(crate::prepare::NOT_MADE.into()),
         OpPut::Column(id) => {
             let column = key(model, *id)?;
             let fits = column.kind == to.kind || (to.kind == Kind::Float && column.kind == Kind::Int);

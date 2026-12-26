@@ -4,7 +4,8 @@
 use v2_db::datum::Datum;
 use v2_db::driver::Fault;
 use v2_db::driver::Rows;
-use v2_db::model::{Catalog, ModelId};
+use v2_db::model::{Catalog, FieldId, ModelId};
+use v2_db::names::constraint;
 use v2_db::op::{Op, Owned};
 use v2_sql::{Compiled, Postgres, compile};
 
@@ -21,6 +22,10 @@ pub(crate) enum Shape {
     ManyOwned,
     /// An update with an owner: the first row says whether the owner is there.
     UpdateOwned,
+    /// A `put`: no row means that the row there may not be changed.
+    Put,
+    /// A `put` with an owner: an update with an owner, then as `Put`.
+    PutOwned,
 }
 
 /// One `Op` ready for runs. Values are bound by the kinds of the server.
@@ -31,6 +36,8 @@ pub struct Prepared {
     pub(crate) owner_field: String,
     /// A delete: a foreign key fault of it means the row still has children (InUse).
     pub(crate) delete: bool,
+    /// For a `put`: the unique rule of its `on`, as the migration names it.
+    rule: String,
 }
 
 /// Compiles an op for PostgreSQL.
@@ -44,15 +51,42 @@ pub(crate) fn prepare(catalog: &Catalog, op: &Op) -> Result<Prepared, String> {
         Op::InsertMany { model, owned, .. } if !owned.is_empty() => (Shape::ManyOwned, *model, owned),
         Op::Update { model, owned, .. } if !owned.is_empty() => (Shape::UpdateOwned, *model, owned),
         Op::UpdateMany { model, owned, .. } if !owned.is_empty() => (Shape::ManyOwned, *model, owned),
+        Op::Upsert { model, owned, .. } if !owned.is_empty() => (Shape::PutOwned, *model, owned),
+        Op::Upsert { model, owned, .. } => (Shape::Put, *model, owned),
         _ => (Shape::Plain, ModelId(0), &[]),
     };
     let owner_field = owner_name(catalog, model, owned)?;
+    let rule = match op {
+        Op::Upsert { model, conflict, .. } => put_rule(catalog, *model, conflict)?,
+        _ => String::new(),
+    };
     Ok(Prepared {
         sql: compiled.sql,
         shape,
         owner_field,
         delete: matches!(op, Op::Delete { .. }),
+        rule,
     })
+}
+
+/// The name of the key or unique rule that has the columns of `conflict`.
+fn put_rule(catalog: &Catalog, model: ModelId, conflict: &[FieldId]) -> Result<String, String> {
+    let table = catalog
+        .models
+        .get(usize::from(model.0))
+        .ok_or_else(|| format!("model {} is not in the catalog", model.0))?;
+    let columns = conflict
+        .iter()
+        .map(|id| {
+            table
+                .fields
+                .get(usize::from(id.0))
+                .map(|f| f.name.as_ref())
+                .ok_or_else(|| format!("field {} is not in {}", id.0, table.name))
+        })
+        .collect::<Result<Vec<&str>, String>>()?;
+    let kind = if conflict == [table.key] { "pkey" } else { "key" };
+    Ok(constraint(&table.table, &columns, kind))
 }
 
 fn owner_name(catalog: &Catalog, model: ModelId, owned: &[Owned]) -> Result<String, String> {
@@ -103,6 +137,29 @@ pub(crate) fn settle(prepared: &Prepared, values: &[Datum], rows: PgRows) -> Res
             }
             Ok(rows.keep_changed(1))
         }
+        Shape::Put => {
+            if rows.is_empty() {
+                return Err(taken(prepared));
+            }
+            Ok(rows)
+        }
+        Shape::PutOwned => {
+            if rows.is_empty() || !rows.owner_ok(0)? {
+                return Err(missing(prepared));
+            }
+            let rows = rows.keep_changed(1);
+            if rows.is_empty() {
+                return Err(taken(prepared));
+            }
+            Ok(rows)
+        }
+    }
+}
+
+/// The row with these values is there, but the tenant or deleted rule hides it.
+fn taken(prepared: &Prepared) -> Fault {
+    Fault::Taken {
+        rule: prepared.rule.clone(),
     }
 }
 
@@ -132,6 +189,7 @@ mod tests {
             shape: Shape::Plain,
             owner_field: String::new(),
             delete,
+            rule: String::new(),
         }
     }
 

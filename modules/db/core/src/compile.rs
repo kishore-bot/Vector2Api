@@ -38,6 +38,10 @@ pub enum Shape {
     Count,
     Page { size: Slot },
     Groups,
+    /// The number of rows that a `change` or a `remove` changed.
+    Changed,
+    /// The row of a `put`; its last column says whether it is new.
+    Put,
     Nothing,
 }
 
@@ -185,7 +189,7 @@ impl<'a> Build<'a> {
 
     fn reads_open(&self, src: &Source) -> bool {
         match src {
-            Source::Prior { op, .. } => self.op_trip.get(*op) == Some(&self.trips.len()),
+            Source::Prior { op, .. } | Source::Changed { op } => self.op_trip.get(*op) == Some(&self.trips.len()),
             Source::Math { left, right, .. } => self.reads_open(left) || self.reads_open(right),
             Source::Items { of, .. }
             | Source::Repeat { of, .. }
@@ -338,6 +342,8 @@ pub fn is_write(op: &Op) -> bool {
             | Op::UpdateMany { .. }
             | Op::Delete { .. }
             | Op::Lock { .. }
+            | Op::Take { .. }
+            | Op::Upsert { .. }
     )
 }
 
@@ -347,7 +353,7 @@ pub fn slots_of(puts: &[(FieldId, Put)]) -> Vec<(FieldId, Slot)> {
     puts.iter()
         .filter_map(|(field, put)| match put {
             Put::Slot(slot) => Some((*field, *slot)),
-            Put::Column(_) | Put::Math { .. } => None,
+            Put::Column(_) | Put::Clock(_) | Put::Math { .. } => None,
         })
         .collect()
 }

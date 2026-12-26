@@ -11,8 +11,10 @@ use crate::plan::{Step, Value};
 pub enum Producer {
     /// A `get`, or an `add` with one row: one row with its fields.
     Row,
-    /// A `count`.
+    /// A `count`, or the rows that a `change`, `remove` or `take` changed.
     Count,
+    /// A `put`, for whether it added its row.
+    Put,
 }
 
 /// Where a value may stand.
@@ -74,12 +76,20 @@ impl Ctx<'_> {
         match (&self.steps[index], want) {
             (Step::Get { model, .. }, Producer::Row) => Ok(*model),
             (Step::Add { model, each: None, .. }, Producer::Row) => Ok(*model),
-            (Step::Count { model, .. }, Producer::Count) => Ok(*model),
+            (Step::Put { model, .. }, Producer::Row | Producer::Put) => Ok(*model),
+            (
+                Step::Count { model, .. }
+                | Step::Change { model, .. }
+                | Step::Remove { model, .. }
+                | Step::Take { model, .. },
+                Producer::Count,
+            ) => Ok(*model),
             _ => Err(self.fail(format!(
-                "step {step} does not give {}; read a get or a single add for a field, or a count for a number",
+                "step {step} does not give {}; read a get, a single add or a put for a field, a count, change, remove or take for a number, and a put for was_new",
                 match want {
                     Producer::Row => "a row",
                     Producer::Count => "a count",
+                    Producer::Put => "a put",
                 }
             ))),
         }
@@ -95,6 +105,10 @@ pub fn value(ctx: &Ctx<'_>, v: &Value, allow: Allow) -> Res<()> {
             ctx.field(model, *field).map(|_| ())
         }
         Value::Counted(step) => ctx.producer(step.0, Producer::Count).map(|_| ()),
+        Value::Inserted(step) => ctx.producer(step.0, Producer::Put).map(|_| ()),
+        Value::Clock(_) => Err(ctx.fail(
+            "the database clock is only a whole new value of change, take or put, or one side of their conditions",
+        )),
         Value::Column(field) => match allow.column {
             Some(model) => ctx.field(model, *field).map(|_| ()),
             None => Err(ctx.fail(
@@ -119,6 +133,28 @@ pub fn value(ctx: &Ctx<'_>, v: &Value, allow: Allow) -> Res<()> {
             value(ctx, left, inner)?;
             value(ctx, right, inner)
         }
+    }
+}
+
+/// The database clock where it may stand: against a time field, with seconds
+/// that are a whole number.
+pub fn clock(ctx: &Ctx<'_>, field: &Field, plus: Option<&Value>) -> Res<()> {
+    let may = matches!(
+        ctx.steps.get(ctx.index),
+        Some(Step::Change { .. } | Step::Take { .. } | Step::Put { .. })
+    );
+    if !may {
+        return Err(ctx.fail("the database clock is only for change, take and put; use now here"));
+    }
+    if field.kind != Kind::Time {
+        return Err(ctx.fail(format!("field \"{}\" is not a time, so it cannot take the database clock", field.name)));
+    }
+    match plus {
+        None => Ok(()),
+        Some(Value::Const(datum)) if !matches!(datum, Datum::Int(_)) => {
+            Err(ctx.fail("the seconds added to the database clock are a whole number"))
+        }
+        Some(seconds) => value(ctx, seconds, Allow::NONE),
     }
 }
 

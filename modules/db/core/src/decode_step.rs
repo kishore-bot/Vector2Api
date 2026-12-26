@@ -101,10 +101,29 @@ pub fn step(raw: &Val, depth: usize) -> Res<Step> {
                 cursor: value(&f[4], depth + 1)?,
             }
         }
+        "take" => {
+            let f = parts(rest, 5, AT)?;
+            Step::Take {
+                model: ModelId(id(&f[0], AT)?),
+                wheres: conds(&f[1], depth + 1)?,
+                order: orders(&f[2])?,
+                limit: value(&f[3], depth + 1)?,
+                set: pairs(&f[4], depth)?,
+            }
+        }
+        "put" => {
+            let f = parts(rest, 4, AT)?;
+            Step::Put {
+                model: ModelId(id(&f[0], AT)?),
+                values: pairs(&f[1], depth)?,
+                on: ids(&f[2], AT)?.into_iter().map(FieldId).collect(),
+                set: pairs(&f[3], depth)?,
+            }
+        }
         other => {
             return Err(Error::new(
                 AT,
-                format!("unknown step \"{other}\"; write get, find, count, add, change, remove, save, check, group or page"),
+                format!("unknown step \"{other}\"; write get, find, count, add, change, remove, save, check, group, page, take or put"),
             ));
         }
     })

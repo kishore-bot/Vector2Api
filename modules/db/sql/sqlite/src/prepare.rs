@@ -170,7 +170,9 @@ fn model_of(op: &Op) -> Option<ModelId> {
         | Op::InsertMany { model, .. }
         | Op::Update { model, .. }
         | Op::UpdateMany { model, .. }
-        | Op::Delete { model, .. } => Some(*model),
+        | Op::Delete { model, .. }
+        | Op::Take { model, .. }
+        | Op::Upsert { model, .. } => Some(*model),
     }
 }
 
@@ -181,6 +183,7 @@ fn written(op: &Op) -> Vec<FieldId> {
     match op {
         Op::Insert { values, .. } => puts(values),
         Op::Update { set, .. } => puts(set),
+        Op::Upsert { values, .. } => puts(values),
         Op::InsertMany { values, .. } => slots(values),
         Op::UpdateMany { set, .. } => slots(set),
         _ => Vec::new(),
@@ -198,7 +201,7 @@ pub(crate) fn list_slot(args: &[Arg]) -> Option<u16> {
 
 /// True for a write role: its changed rows count.
 pub(crate) fn writes(role: Role) -> bool {
-    matches!(role, Role::Insert { .. } | Role::Write)
+    matches!(role, Role::Insert { .. } | Role::Write | Role::AddNew | Role::ChangeFound)
 }
 
 /// A cell of a key or of an owner count.

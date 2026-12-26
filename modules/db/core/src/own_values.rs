@@ -83,6 +83,18 @@ fn each_slot(op: &mut Op, f: &mut dyn FnMut(&mut Slot)) {
             set.iter_mut().for_each(|(_, slot)| f(slot));
             owned.iter_mut().for_each(|check| in_filter(&mut check.filter, f));
         }
+        Op::Take { filter, limit, set, .. } => {
+            in_filter(filter, f);
+            f(limit);
+            set.iter_mut().for_each(|(_, put)| in_put(put, f));
+        }
+        Op::Upsert { values, find, guard, set, owned, .. } => {
+            values.iter_mut().for_each(|(_, put)| in_put(put, f));
+            in_filter(find, f);
+            in_filter(guard, f);
+            set.iter_mut().for_each(|(_, put)| in_put(put, f));
+            owned.iter_mut().for_each(|check| in_filter(&mut check.filter, f));
+        }
     }
 }
 
@@ -94,6 +106,11 @@ fn in_filter(filter: &mut Filter, f: &mut dyn FnMut(&mut Slot)) {
         | Filter::Contains { slot, .. }
         | Filter::StartsWith { slot, .. }
         | Filter::Search { slot, .. } => f(slot),
+        Filter::Clock { plus, .. } => {
+            if let Some(slot) = plus {
+                f(slot);
+            }
+        }
         Filter::Null { .. } => {}
         Filter::InRows { filter, .. } | Filter::Not(filter) => in_filter(filter, f),
         Filter::All(items) | Filter::Any(items) => items.iter_mut().for_each(|item| in_filter(item, f)),
@@ -103,7 +120,8 @@ fn in_filter(filter: &mut Filter, f: &mut dyn FnMut(&mut Slot)) {
 fn in_put(put: &mut Put, f: &mut dyn FnMut(&mut Slot)) {
     match put {
         Put::Slot(slot) => f(slot),
-        Put::Column(_) => {}
+        Put::Column(_) | Put::Clock(None) => {}
+        Put::Clock(Some(slot)) => f(slot),
         Put::Math { left, right, .. } => {
             in_put(left, f);
             in_put(right, f);

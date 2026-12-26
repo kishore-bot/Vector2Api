@@ -22,6 +22,21 @@ pub fn catalog(raw: &Val) -> Res<Catalog> {
     Ok(Catalog { models })
 }
 
+/// The classes whose tenant cell is left empty. A module table has to say
+/// "none" instead, so a forgotten tenant never opens a table to every tenant.
+pub fn silent_about_tenant(raw: &Val) -> Res<Vec<String>> {
+    const AT: &str = "decode_catalog";
+    let items = fields(raw, 1, AT)?;
+    let mut out = Vec::new();
+    for model in list(&items[0], AT)? {
+        let f = fields(model, 9, AT)?;
+        if option(&f[4]).is_none() {
+            out.push(text(&f[0], AT)?.to_owned());
+        }
+    }
+    Ok(out)
+}
+
 /// Nine fields: name, table, fields, key, tenant, deleted, version, unique, index.
 fn model(raw: &Val) -> Res<Model> {
     const AT: &str = "decode_model";
@@ -43,7 +58,11 @@ fn model(raw: &Val) -> Res<Model> {
         table: text(&f[1], AT)?.into(),
         fields: field_list,
         key: FieldId(id(&f[3], AT)?),
-        tenant: opt_field(&f[4], AT)?,
+        // The text "none" says on purpose that the rows belong to no tenant.
+        tenant: match &f[4] {
+            Val::Text(word) if word == "none" => None,
+            other => opt_field(other, AT)?,
+        },
         deleted: opt_field(&f[5], AT)?,
         version: opt_field(&f[6], AT)?,
         unique,

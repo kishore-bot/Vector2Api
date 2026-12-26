@@ -71,6 +71,10 @@ fn rules_of(model: &Model) -> Result<Rules, String> {
     Ok(Rules { table: model.table.clone(), unique })
 }
 
+/// What modules need and this database module does not do.
+pub(crate) const NOT_MADE: &str = "Neo4j cannot run take, put or the database clock of a module yet. \
+    Give the module a database of PostgreSQL, MySQL, MariaDB or SQLite, for example [jobs] database = \"name\"";
+
 /// Turns an `Op` into its Cypher.
 ///
 /// # Errors
@@ -136,6 +140,7 @@ pub(crate) fn prepare(catalog: &Catalog, op: &Op) -> Result<Prepared, String> {
             rules = rules_of(model)?;
             Action::UpdateMany(Box::new(update_many(catalog, model, filter, *key, set, owned)?))
         }
+        Op::Take { .. } | Op::Upsert { .. } => return Err(NOT_MADE.into()),
         Op::Delete { model, filter } => {
             let model = model_at(catalog, *model)?;
             rules = rules_of(model)?;
@@ -143,4 +148,35 @@ pub(crate) fn prepare(catalog: &Catalog, op: &Op) -> Result<Prepared, String> {
         }
     };
     Ok(Prepared { action, rules: Arc::new(rules) })
+}
+
+#[cfg(test)]
+mod module_steps {
+    use v2_db::model::{Catalog, ModelId};
+    use v2_db::op::{Filter, Op, Slot};
+
+    #[test]
+    fn a_take_is_refused_at_startup() {
+        let op = Op::Take {
+            model: ModelId(0),
+            fields: Vec::new(),
+            filter: Filter::All(Vec::new()),
+            order: Vec::new(),
+            limit: Slot(0),
+            set: Vec::new(),
+        };
+        let put = Op::Upsert {
+            model: ModelId(0),
+            values: Vec::new(),
+            conflict: Vec::new(),
+            find: Filter::All(Vec::new()),
+            guard: Filter::All(Vec::new()),
+            set: Vec::new(),
+            owned: Vec::new(),
+            give: Vec::new(),
+        };
+        for op in [op, put] {
+            assert_eq!(super::prepare(&Catalog::default(), &op).err().as_deref(), Some(super::NOT_MADE));
+        }
+    }
 }

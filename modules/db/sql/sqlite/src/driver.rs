@@ -2,7 +2,8 @@
 //! the one writer. A statement runs on the connection's own thread, never on the
 //! async runtime, and stops at the statement limit.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use v2_db::datum::Datum;
@@ -10,7 +11,7 @@ use v2_db::driver::{Begin, Driver, Fault};
 use v2_db::model::Catalog;
 use v2_db::op::Op;
 
-use crate::lane::Lane;
+use crate::lane::{Lane, Schema};
 use crate::prepare::Prepared;
 use crate::rows::SqliteRows;
 use crate::run;
@@ -24,14 +25,14 @@ pub struct SqliteDriver {
     statement: Duration,
     /// The tables of a memory database: it is empty at every start, and only this
     /// process can fill it. `None` for a file, which `vector2 db` makes.
-    schema: Option<Arc<OnceLock<String>>>,
+    schema: Option<Arc<Schema>>,
 }
 
 impl SqliteDriver {
     /// The driver of one entry. It opens no file: a connection opens at its first use.
     #[must_use]
     pub fn new(config: &Config) -> Self {
-        let schema = matches!(config.target, Target::Memory).then(|| Arc::new(OnceLock::new()));
+        let schema = matches!(config.target, Target::Memory).then(Arc::<Schema>::default);
         let mut writer = Lane::new(config.target.clone(), false, 1, config.wait);
         if let Some(schema) = &schema {
             writer = writer.with_schema(Arc::clone(schema));
@@ -61,12 +62,21 @@ impl Driver for SqliteDriver {
     type Rows = SqliteRows;
     type Tx = SqliteTx;
 
+    /// A memory database gets the tables of every owner: of the app and of modules.
+    fn joined(&self, catalog: &Catalog) -> Result<(), String> {
+        let Some(schema) = &self.schema else {
+            return Ok(());
+        };
+        let made = v2_sql::create(catalog, &v2_sql::Sqlite)?;
+        schema.add(made.iter().map(|statement| format!("{};\n", statement.sql)));
+        Ok(())
+    }
+
     fn prepare(&self, catalog: &Catalog, op: &Op) -> Result<Prepared, String> {
-        if let Some(schema) = self.schema.as_ref().filter(|schema| schema.get().is_none()) {
-            let made = v2_sql::create(catalog, &v2_sql::Sqlite)?;
-            let text: String = made.iter().map(|statement| format!("{};\n", statement.sql)).collect();
-            // Another call may have set the same text already.
-            let _ = schema.set(text);
+        // A driver that was not joined first (a caller that only prepares).
+        let empty = self.schema.as_ref().is_some_and(|schema| schema.len.load(Ordering::Acquire) == 0);
+        if empty {
+            self.joined(catalog)?;
         }
         crate::prepare::prepare(catalog, op)
     }

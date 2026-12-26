@@ -3,7 +3,7 @@
 
 use v2_sdk::Val;
 
-use crate::cells::{boolean, datum, fields, id, ids, list, parts, text, variant, MAX_DEPTH};
+use crate::cells::{boolean, datum, fields, id, ids, list, option, parts, text, variant, MAX_DEPTH};
 use crate::error::{Error, Res};
 use crate::model::{FieldId, ModelId};
 use crate::plan::{Cond, Math, Order, Refusal, Sign, StepId, Test, Value};
@@ -39,6 +39,17 @@ pub fn value(raw: &Val, depth: usize) -> Res<Value> {
             parts(rest, 0, AT)?;
             Value::Now
         }
+        "was_new" => {
+            let f = parts(rest, 1, AT)?;
+            Value::Inserted(StepId(id(&f[0], AT)?))
+        }
+        "clock" => {
+            let f = parts(rest, 1, AT)?;
+            Value::Clock(match option(&f[0]) {
+                Some(inner) => Some(Box::new(value(inner, depth + 1)?)),
+                None => None,
+            })
+        }
         "item" => {
             let f = parts(rest, 1, AT)?;
             Value::Item {
@@ -60,7 +71,7 @@ pub fn value(raw: &Val, depth: usize) -> Res<Value> {
         other => {
             return Err(Error::new(
                 AT,
-                format!("unknown value \"{other}\"; write const, arg, row, counted, now, item, column or math"),
+                format!("unknown value \"{other}\"; write const, arg, row, counted, was_new, now, clock, item, column or math"),
             ));
         }
     })

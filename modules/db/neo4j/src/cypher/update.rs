@@ -140,6 +140,7 @@ fn write_field(
                 assign.add(&words_of(&fd.name), format!("n.{}", quote(&words_of(&from.name))));
             }
         }
+        Put::Clock(_) => return Err(crate::cypher::prepare::NOT_MADE.into()),
         Put::Math { .. } => {
             if !matches!(fd.kind, Kind::Int | Kind::Float) {
                 return Err(format!("arithmetic works on numbers only, and {} is not one", fd.name));
@@ -154,6 +155,7 @@ fn write_field(
 fn arithmetic(cx: &mut Ctx<'_>, model: &Model, kind: Kind, put: &Put) -> Result<String, String> {
     Ok(match put {
         Put::Slot(slot) => cx.slot(*slot, Enc::Value(kind)),
+        Put::Clock(_) => return Err(crate::cypher::prepare::NOT_MADE.into()),
         Put::Column(other) => {
             let from = field_at(model, *other)?;
             if !matches!(from.kind, Kind::Int | Kind::Float) {
@@ -179,6 +181,7 @@ fn arithmetic(cx: &mut Ctx<'_>, model: &Model, kind: Kind, put: &Put) -> Result<
 fn need_slots(model: &Model, fd: &Field, put: &Put, out: &mut Vec<Required>) -> Result<(), String> {
     match put {
         Put::Slot(slot) => out.push(Required { slot: slot.0, field: fd.name.clone() }),
+        Put::Clock(_) => return Err(crate::cypher::prepare::NOT_MADE.into()),
         Put::Column(other) => {
             let from = field_at(model, *other)?;
             if from.nullable {

@@ -54,6 +54,11 @@ impl Cx<'_> {
                 let not = if *empty { "" } else { "NOT " };
                 format!("{} IS {not}NULL", self.column(alias, &f.name))
             }
+            Filter::Clock { field, sign, plus } => {
+                let f = field_of(model, *field)?;
+                let column = self.compared(alias, f);
+                format!("{column} {} {}", sign_text(*sign), self.clock(*plus)?)
+            }
             Filter::In { field, slot } => {
                 let f = field_of(model, *field)?;
                 // An empty list makes `= ANY` false, which is what the plan wants.

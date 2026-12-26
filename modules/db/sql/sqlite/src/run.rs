@@ -48,6 +48,10 @@ struct Run<'a> {
     cursor: usize,
     /// The step before was an insert: the keys of the next one are added to its keys.
     inserting: bool,
+    /// The `Find` of a `put` saw its row.
+    found: bool,
+    /// The `AddNew` of a `put` added its row.
+    added: bool,
     /// The list that gives the key order, with its kind, for `sort_by_key`.
     key_list: Option<(u16, Kind)>,
 }
@@ -67,10 +71,18 @@ pub(crate) fn run(db: &Connection, plan: &Plan, values: &[Datum]) -> Result<Sqli
         changed: 0,
         cursor: 0,
         inserting: false,
+        found: false,
+        added: false,
         key_list: None,
     };
     for step in &plan.steps {
-        run.step(db, step)?;
+        // A `put` adds only what it did not find, and changes only what it found.
+        // SQLite has one writer, so no other row can come in between.
+        match step.statement.role {
+            Role::AddNew if run.found => continue,
+            Role::ChangeFound if !run.found => continue,
+            _ => run.step(db, step)?,
+        }
     }
     Ok(run.finish())
 }
@@ -146,7 +158,18 @@ impl<'a> Run<'a> {
                 self.keys_of_insert(keys, span, answer.last_rowid)?;
                 self.keep_rows(step, answer.rows);
             }
-            Role::Write => self.changed += answer.changed,
+            Role::Write => {
+                self.changed += answer.changed;
+                if !statement.columns.is_empty() {
+                    self.keep_rows(step, answer.rows);
+                }
+            }
+            Role::Find => self.found = !answer.rows.is_empty(),
+            Role::AddNew => {
+                self.added = true;
+                self.changed += answer.changed;
+            }
+            Role::ChangeFound => self.changed += answer.changed,
             Role::Read => self.keep_rows(step, answer.rows),
         }
         Ok(())
@@ -261,6 +284,7 @@ impl<'a> Run<'a> {
                     out.push(bind::rows(&lists, range)?);
                 }
                 Arg::Keys(_) => out.push(bind::array(self.keys.iter())),
+                Arg::Added => out.push(Value::Integer(i64::from(self.added))),
             }
         }
         Ok(())
@@ -275,14 +299,20 @@ impl<'a> Run<'a> {
         SqliteRows::new(self.rows, kinds, count)
     }
 
-    /// Puts the rows in the order of their place in the key list. A key that is not
-    /// in the list keeps its place at the end.
+    /// Puts the rows in the order of their place in the key list: a list of the
+    /// call, or else the keys that a `Keys` step read (a `take`). A key that is not
+    /// there keeps its place at the end.
     fn sort_rows(&mut self, column: usize) {
-        let Some((slot, kind)) = self.key_list else { return };
-        let Some(Datum::List(items)) = self.values.get(usize::from(slot)) else { return };
-        let mut place: HashMap<String, usize> = HashMap::with_capacity(items.len());
-        for (index, item) in items.iter().enumerate() {
-            if let Some(text) = bind::stored(item, kind).ok().as_ref().and_then(key_text) {
+        let keys: Vec<Option<String>> = match self.key_list {
+            Some((slot, kind)) => {
+                let Some(Datum::List(items)) = self.values.get(usize::from(slot)) else { return };
+                items.iter().map(|item| bind::stored(item, kind).ok().as_ref().and_then(key_text)).collect()
+            }
+            None => self.keys.iter().map(key_text).collect(),
+        };
+        let mut place: HashMap<String, usize> = HashMap::with_capacity(keys.len());
+        for (index, key) in keys.into_iter().enumerate() {
+            if let Some(text) = key {
                 place.entry(text).or_insert(index);
             }
         }

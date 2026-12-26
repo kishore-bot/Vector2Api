@@ -60,7 +60,7 @@ fn reads_model(filter: &Filter, model: ModelId) -> bool {
 }
 
 /// `col IN (keys)` with the keys of the last `Keys` step.
-fn by_keys(d: &dyn ScriptDialect, extras: &mut Vec<Arg>, column: &str, kind: Kind) -> String {
+pub(crate) fn by_keys(d: &dyn ScriptDialect, extras: &mut Vec<Arg>, column: &str, kind: Kind) -> String {
     let marker = extra(extras, Arg::Keys(kind));
     d.in_list(column, &marker, kind)
 }

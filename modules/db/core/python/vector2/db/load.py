@@ -52,7 +52,9 @@ def _load_entry(entry: str, group: list[Declared]) -> None:
         plans.append(encode.plan(item.plan, ids))
         tenanted.append(encode.uses_tenant(ids))
     try:
-        numbers = _engine.module_call("db.load/1", (entry, ids.catalog(), tuple(plans)), None, entry)
+        # "" says that these are the models of the app; a module gives its own name.
+        arguments = (entry, ids.catalog(), tuple(plans), "")
+        numbers = _engine.module_call("db.load/1", arguments, None, entry)
     except Exception as error:
         names = ", ".join(item.function.__qualname__ for item in group)
         raise StartupError(f"vector2: the engine refused the @db functions {names}: {error}") from error

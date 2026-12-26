@@ -24,6 +24,7 @@ pub fn push_one(
     values: &[Datum],
     keys: &[Datum],
     place: Option<usize>,
+    added: bool,
     out: &mut Vec<Value>,
 ) -> Result<(), Fault> {
     for arg in &step.args {
@@ -52,6 +53,7 @@ pub fn push_one(
                 text.push(b']');
                 out.push(Value::Bytes(text));
             }
+            Arg::Added => out.push(Value::Int(i64::from(added))),
             Arg::Keys(kind) => {
                 let mut text = Vec::new();
                 json::write_list(keys, *kind, &mut text)?;

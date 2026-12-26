@@ -14,7 +14,7 @@ fn owned<B: Backend>(call: &Call<Glue<B>>) -> Result<Vec<Val>, Error> {
     }
 }
 
-/// `db.load/1`: `[entry, catalog, plans]`. A sync service: it answers at once,
+/// `db.load/1`: `[entry, catalog, plans, owner]`. A sync service: it answers at once,
 /// because `module_call` refuses a later answer.
 pub fn load<B: Backend>(glue: &Glue<B>, args: Args<'_>) -> Result<Reply, Error> {
     match args.to_val() {

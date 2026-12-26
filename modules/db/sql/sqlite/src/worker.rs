@@ -11,6 +11,7 @@ use tokio::sync::{mpsc, oneshot};
 use v2_db::driver::Fault;
 
 use crate::functions;
+use crate::lane::Schema;
 use crate::settings::Target;
 
 /// Jobs that may wait for the thread. One request leases a connection, so this only
@@ -50,11 +51,12 @@ fn nanos(time: Duration) -> u64 {
 #[derive(Clone)]
 pub(crate) struct Worker {
     jobs: mpsc::Sender<Job>,
+    /// How much of the schema of a memory database this connection has run.
+    schema_seen: usize,
 }
 
 impl Worker {
     /// Opens the file on a new thread. The open itself blocks, so it is done there.
-    /// `schema` runs once on the new connection.
     ///
     /// # Errors
     /// The file cannot be opened: the text says why.
@@ -62,20 +64,13 @@ impl Worker {
         target: Target,
         reader: bool,
         wait: Duration,
-        schema: Option<String>,
     ) -> Result<Self, Fault> {
         let (jobs, inbox) = mpsc::channel::<Job>(QUEUE);
         let (ready, opened) = oneshot::channel::<Result<(), String>>();
         std::thread::Builder::new()
             .name("vector2-sqlite".into())
             .spawn(move || {
-                let opened = open(&target, reader, wait).and_then(|conn| {
-                    if let Some(schema) = &schema {
-                        conn.db.execute_batch(schema)?;
-                    }
-                    Ok(conn)
-                });
-                let mut conn = match opened {
+                let mut conn = match open(&target, reader, wait) {
                     Ok(conn) => conn,
                     Err(error) => {
                         let _ = ready.send(Err(error.to_string()));
@@ -87,10 +82,28 @@ impl Worker {
             })
             .map_err(|error| Fault::Broken(error.to_string()))?;
         match opened.await {
-            Ok(Ok(())) => Ok(Self { jobs }),
+            Ok(Ok(())) => Ok(Self { jobs, schema_seen: 0 }),
             Ok(Err(text)) => Err(Fault::Unavailable(format!("sqlite cannot open the database: {text}"))),
             Err(_) => Err(Fault::Broken("the database thread stopped while it opened".into())),
         }
+    }
+
+    /// Runs `schema` when it grew since this connection last ran it. Every statement
+    /// of it says `IF NOT EXISTS`.
+    ///
+    /// # Errors
+    /// A statement of the schema fails.
+    pub(crate) async fn keep_schema(&mut self, schema: &Schema) -> Result<(), Fault> {
+        if schema.len.load(Ordering::Acquire) == self.schema_seen {
+            return Ok(());
+        }
+        let text = schema.text();
+        let length = text.len();
+        self.call(move |conn| conn.db.execute_batch(&text))
+            .await?
+            .map_err(|error| Fault::Unavailable(format!("sqlite cannot make the tables: {error}")))?;
+        self.schema_seen = length;
+        Ok(())
     }
 
     /// True while the thread still takes jobs.

@@ -101,6 +101,10 @@ pub enum Source {
         left: Box<Self>,
         right: Box<Self>,
     },
+    /// How many rows a statement changed.
+    Changed {
+        op: usize,
+    },
     /// The field at `path` of each item of a list: a column for a bulk write.
     Items {
         of: Box<Self>,

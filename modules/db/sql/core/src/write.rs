@@ -254,7 +254,7 @@ pub(crate) fn delete(
 }
 
 /// The value that the owner must have: the rendered value of the owned field.
-fn owned_value(values: &[(FieldId, Put)], exprs: &[String], check: &Owned) -> Result<String, String> {
+pub(crate) fn owned_value(values: &[(FieldId, Put)], exprs: &[String], check: &Owned) -> Result<String, String> {
     values
         .iter()
         .position(|(id, _)| *id == check.field)
@@ -273,7 +273,7 @@ fn set_put<'p>(set: &'p [(FieldId, Put)], check: &Owned) -> Result<&'p Put, Stri
 /// `EXISTS` for the owner row: its key is `key`, and it must match the filter
 /// of the check. Takes a shared lock until the end of the transaction. An optional
 /// link (`nullable`) that is empty has no owner to check: `key IS NULL` passes.
-fn owner_exists(cx: &mut Cx<'_>, check: &Owned, key: &str, nullable: bool) -> Result<String, String> {
+pub(crate) fn owner_exists(cx: &mut Cx<'_>, check: &Owned, key: &str, nullable: bool) -> Result<String, String> {
     let owner = cx.model(check.model)?;
     let alias = cx.scope();
     let key_field = field_of(owner, owner.key)?;
@@ -293,7 +293,7 @@ fn owner_exists(cx: &mut Cx<'_>, check: &Owned, key: &str, nullable: bool) -> Re
 
 /// The value of a put. `row` is the scope of the row being changed: a column
 /// needs it, and an insert has none.
-fn put_value(
+pub(crate) fn put_value(
     cx: &mut Cx<'_>,
     model: &Model,
     row: Option<&str>,
@@ -302,6 +302,7 @@ fn put_value(
 ) -> Result<String, String> {
     match put {
         Put::Slot(slot) => cx.arg(*slot, kind, false),
+        Put::Clock(plus) => cx.clock(*plus),
         Put::Column(id) => {
             let f = field_of(model, *id)?;
             match row {

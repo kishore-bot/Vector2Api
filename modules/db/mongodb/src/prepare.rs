@@ -115,6 +115,10 @@ fn select(compiler: &mut Compiler<'_>, read: &Read<'_>) -> Result<Kind, String> 
     })))
 }
 
+/// What modules need and this database module does not do.
+pub(crate) const NOT_MADE: &str = "MongoDB cannot run take, put or the database clock of a module yet. \
+    Give the module a database of PostgreSQL, MySQL, MariaDB or SQLite, for example [jobs] database = \"name\"";
+
 /// A `$text` can only stand in the first stage, not inside `$facet`.
 fn searches(cond: &Cond) -> bool {
     match cond {
@@ -196,6 +200,7 @@ fn kind(compiler: &mut Compiler<'_>, op: &Op) -> Result<(Kind, ModelId), String>
             let plan = update_many::prepare(compiler, found, filter, *key, set, owned)?;
             (Kind::UpdateMany(Box::new(plan)), *model)
         }
+        Op::Take { .. } | Op::Upsert { .. } => return Err(NOT_MADE.into()),
         Op::Delete { model, filter } => {
             (Kind::Delete(Box::new(delete::prepare(compiler, *model, filter)?)), *model)
         }
@@ -227,4 +232,35 @@ pub(crate) fn hello() -> mongodb::bson::Document {
 /// True for a member of a replica set, and for a router of a sharded cluster.
 pub(crate) fn takes_transactions(reply: &mongodb::bson::Document) -> bool {
     reply.contains_key("setName") || matches!(reply.get("msg"), Some(Bson::String(text)) if text == "isdbgrid")
+}
+
+#[cfg(test)]
+mod module_steps {
+    use v2_db::model::{Catalog, ModelId};
+    use v2_db::op::{Filter, Op, Slot};
+
+    #[test]
+    fn a_take_is_refused_at_startup() {
+        let op = Op::Take {
+            model: ModelId(0),
+            fields: Vec::new(),
+            filter: Filter::All(Vec::new()),
+            order: Vec::new(),
+            limit: Slot(0),
+            set: Vec::new(),
+        };
+        let put = Op::Upsert {
+            model: ModelId(0),
+            values: Vec::new(),
+            conflict: Vec::new(),
+            find: Filter::All(Vec::new()),
+            guard: Filter::All(Vec::new()),
+            set: Vec::new(),
+            owned: Vec::new(),
+            give: Vec::new(),
+        };
+        for op in [op, put] {
+            assert_eq!(super::prepare(&Catalog::default(), &op).err().as_deref(), Some(super::NOT_MADE));
+        }
+    }
 }

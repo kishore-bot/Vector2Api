@@ -135,5 +135,7 @@ fn describe(op: &Op) -> &'static str {
         Op::Update { .. } => "update",
         Op::UpdateMany { .. } => "update many",
         Op::Delete { .. } => "delete",
+        Op::Take { .. } => "take",
+        Op::Upsert { .. } => "put",
     }
 }

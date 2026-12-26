@@ -66,6 +66,14 @@ fn op_guarded(cat: &Catalog, op: &Op) -> bool {
             };
             tenant_written && owned_guarded(cat, owned)
         }
+        Op::Take { model, filter, .. } => guarded(cat, *model, filter),
+        Op::Upsert { model, values, guard, owned, .. } => {
+            let tenant_written = match tenant_of(cat, *model) {
+                None => true,
+                Some(tenant) => values.iter().any(|(field, _)| *field == tenant),
+            };
+            tenant_written && guarded(cat, *model, guard) && owned_guarded(cat, owned)
+        }
     }
 }
 

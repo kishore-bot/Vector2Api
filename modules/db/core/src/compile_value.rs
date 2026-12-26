@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use crate::compile::Build;
+use crate::compile::{Build, Shape};
 use crate::compile_step::model_of;
 use crate::datum::Datum;
 use crate::op::{Filter, Owned, Put, Slot};
@@ -48,11 +48,22 @@ impl<'a> Build<'a> {
             }
             Value::Counted(step) => {
                 let produced = self.produced_of(step.0)?;
-                Source::Prior {
-                    op: produced.op,
-                    column: produced.column,
+                match produced.shape {
+                    Shape::Count => Source::Prior {
+                        op: produced.op,
+                        column: produced.column,
+                    },
+                    _ => Source::Changed { op: produced.op },
                 }
             }
+            Value::Inserted(step) => {
+                let produced = self.produced_of(step.0)?;
+                Source::Prior {
+                    op: produced.op,
+                    column: u16::try_from(produced.cols.len()).unwrap_or(u16::MAX),
+                }
+            }
+            Value::Clock(_) => return Err(self.fail("the database clock is a whole new value or one side of a condition")),
             Value::Math { op, left, right } => Source::Math {
                 op: *op,
                 left: Box::new(self.source(left)?),
@@ -162,6 +173,7 @@ impl<'a> Build<'a> {
         }
         Ok(match value {
             Value::Column(column) => Put::Column(*column),
+            Value::Clock(plus) => Put::Clock(self.seconds(plus.as_deref())?),
             Value::Math { op, left, right } => Put::Math {
                 op: *op,
                 left: Box::new(self.put_of(model, field, left)?),
@@ -169,6 +181,17 @@ impl<'a> Build<'a> {
             },
             other => Put::Slot(self.field_slot(model, field, other)?),
         })
+    }
+
+    /// The slot of the seconds that are added to the database clock, checked when run.
+    pub fn seconds(&mut self, plus: Option<&Value>) -> Res<Option<Slot>> {
+        let Some(value) = plus else {
+            return Ok(None);
+        };
+        let src = self.source(value)?;
+        let slot = self.slot_for(src, Some(Kind::Int));
+        self.range_slot(slot, -MAX_SECONDS, MAX_SECONDS, "seconds");
+        Ok(Some(slot))
     }
 
     /// The new values of a `change` or a `save` of one model.
@@ -237,6 +260,14 @@ impl<'a> Build<'a> {
     pub fn filter(&mut self, cond: &Cond) -> Res<Option<Filter>> {
         Ok(Some(match cond {
             Cond::Compare { field, sign, value } => {
+                if let Value::Clock(plus) = value {
+                    let plus = self.seconds(plus.as_deref())?;
+                    return Ok(Some(Filter::Clock {
+                        field: *field,
+                        sign: *sign,
+                        plus,
+                    }));
+                }
                 if let Value::Const(Datum::Null) = value {
                     return Ok(Some(match sign {
                         Sign::Equal => Filter::Null {
@@ -390,6 +421,9 @@ impl<'a> Build<'a> {
         Ok(out)
     }
 }
+
+/// About a hundred years: far past any lease, and no date can overflow.
+const MAX_SECONDS: i64 = 3_200_000_000;
 
 /// The values that name a plain value or a row: an argument, a constant, a row or an item.
 fn plain(value: &Value) -> bool {

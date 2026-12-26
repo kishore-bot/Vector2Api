@@ -46,6 +46,8 @@ pub enum Arg {
     /// is a `Keys` step too). `Insert` steps that follow each other (the blocks of one
     /// statement) add their keys; the first one of them drops the earlier keys.
     Keys(Kind),
+    /// A bool: whether the `AddNew` step of this run added its row.
+    Added,
 }
 // Items of a JSON array are in the STORED form of the database (the time text of
 // SQLite, a decimal as text), so they can be compared with a column.
@@ -77,6 +79,15 @@ pub enum Role {
     Insert { keys: NewKeys },
     /// Changes or deletes rows. Its found rows, added up over all repeats, are the count.
     Write,
+    /// The first step of a `put`: it reads the row that is there, and locks it
+    /// where the database has locks. A row means that it is there.
+    Find,
+    /// Adds the row of a `put`, only when `Find` saw none. When the database says
+    /// that the row is taken (another worker was first), the driver runs `Find`
+    /// again: a row there now is the found one, else the fault stands.
+    AddNew,
+    /// Changes the row of a `put`, only when it was there.
+    ChangeFound,
     /// Its rows are the rows of the `Op`. An `Insert` or `Write` with `columns` does
     /// this too (RETURNING): then its rows, one after the other, are the rows.
     Read,

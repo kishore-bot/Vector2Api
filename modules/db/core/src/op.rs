@@ -14,6 +14,8 @@ pub struct Slot(pub u16);
 pub enum Put {
     Slot(Slot),
     Column(FieldId),
+    /// The clock of the database, plus the seconds in the slot (a whole number).
+    Clock(Option<Slot>),
     Math {
         op: Math,
         left: Box<Self>,
@@ -41,6 +43,12 @@ pub enum Filter {
     Null {
         field: FieldId,
         empty: bool,
+    },
+    /// A time field against the clock of the database, plus the seconds in the slot.
+    Clock {
+        field: FieldId,
+        sign: Sign,
+        plus: Option<Slot>,
     },
     /// The slot holds a list. An empty list matches nothing.
     In {
@@ -165,5 +173,31 @@ pub enum Op {
     Delete {
         model: ModelId,
         filter: Filter,
+    },
+    /// Locks up to `limit` rows of `filter` that no other transaction holds, in
+    /// `order` then the key, changes them and gives `fields` with the new values,
+    /// in the order of the values before the change.
+    Take {
+        model: ModelId,
+        fields: Vec<FieldId>,
+        filter: Filter,
+        order: Vec<Order>,
+        limit: Slot,
+        set: Vec<(FieldId, Put)>,
+    },
+    /// Adds the row of `values`, or changes the row that `find` picks. `conflict`
+    /// are the columns of the unique rule, as the database has them (the tenant in
+    /// front). `guard` holds the tenant and deleted rules: a row that it refuses is
+    /// never changed or given, the answer is [`Fault::Taken`](crate::driver::Fault::Taken).
+    /// Gives one row: `give`, then a bool that is true for an added row.
+    Upsert {
+        model: ModelId,
+        values: Vec<(FieldId, Put)>,
+        conflict: Vec<FieldId>,
+        find: Filter,
+        guard: Filter,
+        set: Vec<(FieldId, Put)>,
+        owned: Vec<Owned>,
+        give: Vec<FieldId>,
     },
 }

@@ -2,11 +2,13 @@
 //! decimal, the words of a search, and exact sums, min and max of decimals.
 
 use std::cmp::Ordering;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::functions::{Aggregate, Context, FunctionFlags};
 use rusqlite::{Connection, Error, Result};
 
 use crate::decimal::{self, Exact};
+use crate::time;
 
 const FLAGS: FunctionFlags = FunctionFlags::SQLITE_UTF8.union(FunctionFlags::SQLITE_DETERMINISTIC);
 
@@ -15,6 +17,9 @@ const FLAGS: FunctionFlags = FunctionFlags::SQLITE_UTF8.union(FunctionFlags::SQL
 /// # Errors
 /// SQLite refuses a function.
 pub fn register(db: &Connection) -> Result<()> {
+    // Marked deterministic: SQLite then reads the clock once for a statement and can
+    // use an index for it. It is never used in an index or a check of a table.
+    db.create_scalar_function("vector2_clock", 1, FLAGS, |ctx| clock(ctx))?;
     db.create_scalar_function("vector2_sort", 1, FLAGS, |ctx| sort(ctx))?;
     db.create_scalar_function("vector2_search", 2, FLAGS, |ctx| search(ctx))?;
     db.create_scalar_function("vector2_rank", 2, FLAGS, |ctx| rank(ctx))?;
@@ -27,6 +32,19 @@ pub fn register(db: &Connection) -> Result<()> {
 
 fn user(text: impl Into<String>) -> Error {
     Error::UserFunctionError(text.into().into())
+}
+
+/// The time of now plus the seconds, in the form that the columns store.
+fn clock(ctx: &Context<'_>) -> Result<Option<String>> {
+    let Some(seconds) = ctx.get::<Option<i64>>(0)? else {
+        return Ok(None);
+    };
+    let since = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| user("the clock of this computer is before 1970"))?;
+    let micros = i64::try_from(since.as_micros()).map_err(|_| user("the clock is out of range"))?;
+    let micros = micros.saturating_add(seconds.saturating_mul(1_000_000));
+    time::text(micros).map(Some).map_err(|fault| user(format!("{fault:?}")))
 }
 
 fn sort(ctx: &Context<'_>) -> Result<Option<String>> {

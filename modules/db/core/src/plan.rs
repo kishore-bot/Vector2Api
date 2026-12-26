@@ -31,8 +31,15 @@ pub enum Value {
         step: StepId,
         field: FieldId,
     },
-    /// The number that an earlier `count` gave.
+    /// The number that an earlier `count` gave, or how many rows an earlier
+    /// `change`, `remove` or `take` changed: 0 means that a race was lost.
     Counted(StepId),
+    /// Whether an earlier `put` added its row (true) or found it (false).
+    Inserted(StepId),
+    /// The time of the DATABASE, plus this many seconds (may be negative). Only
+    /// a whole new value of `change`, `take` or `put`, or one side of their
+    /// conditions. Where several machines work, a lease must use this clock.
+    Clock(Option<Box<Self>>),
     /// The time of the request. The same in every step.
     Now,
     /// The item of the list in [`Step::Add::each`]; the path as in `Arg`.
@@ -190,6 +197,24 @@ pub enum Step {
         /// The place in `by`, or after it in `sums`, and whether it goes down.
         order: Vec<(u16, bool)>,
         limit: Option<Value>,
+    },
+    /// Takes free rows, changes them in the same step and gives them with the new
+    /// values, in `order` of the OLD values. A row that another worker holds is
+    /// skipped, never waited for. Only modules have this step.
+    Take {
+        model: ModelId,
+        wheres: Vec<Cond>,
+        order: Vec<Order>,
+        limit: Value,
+        set: Vec<(FieldId, Value)>,
+    },
+    /// Adds the row, or changes the one that has the same values in `on` (the key or
+    /// a unique rule). An empty `set` changes nothing. Only modules have this step.
+    Put {
+        model: ModelId,
+        values: Vec<(FieldId, Value)>,
+        on: Vec<FieldId>,
+        set: Vec<(FieldId, Value)>,
     },
     /// Rows after a cursor, and whether more follow.
     Page {

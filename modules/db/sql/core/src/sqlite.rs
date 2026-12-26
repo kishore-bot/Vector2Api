@@ -2,6 +2,8 @@
 //! order), `INSTR` for text, and JSON arrays for lists.
 //!
 //! Functions that the SQL needs from the driver (the sqlite agent registers them):
+//! - `vector2_clock(seconds integer) -> text`: the time of now plus the seconds, as
+//!   the columns store a time; NULL for NULL. Used by the database clock.
 //! - `vector2_sort(text) -> blob`: order-preserving key of a canonical decimal text,
 //!   NULL for NULL. Used in every comparison, filter, ORDER BY and page key of a Decimal.
 //! - `vector2_search(column text, text text) -> integer`: 1 when every word of `text`
@@ -87,6 +89,13 @@ impl Dialect for Sqlite {
 
     fn lock(&self, _alias: &str, _share: bool) -> String {
         String::new()
+    }
+
+    fn clock(&self, plus: Option<&str>) -> String {
+        // The driver gives the function: the stored text of a time, so that the
+        // order of the texts stays the order of the times. `now` of SQLite itself
+        // has another form. The database is in this process, so is its clock.
+        format!("vector2_clock({})", plus.unwrap_or("0"))
     }
 
     fn lists(&self, _args: &[String], _alias: &str, _names: &[String], _ordered: bool) -> String {

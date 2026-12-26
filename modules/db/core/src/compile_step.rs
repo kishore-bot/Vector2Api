@@ -20,12 +20,14 @@ pub fn step(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
         Step::Find { .. } => find(b, index, step),
         Step::Count { .. } => count(b, index, step),
         Step::Add { .. } => add(b, index, step),
-        Step::Change { .. } => change(b, step),
-        Step::Remove { .. } => remove(b, step),
+        Step::Change { .. } => change(b, index, step),
+        Step::Remove { .. } => remove(b, index, step),
         Step::Save { .. } => save(b, step),
         Step::Check { .. } => check(b, step),
         Step::Group { .. } => group(b, index, step),
         Step::Page { .. } => page(b, index, step),
+        Step::Take { .. } => crate::compile_take::take(b, index, step),
+        Step::Put { .. } => crate::compile_put::put(b, index, step),
     }
 }
 
@@ -40,7 +42,9 @@ pub(crate) fn model_of(step: &Step) -> Option<ModelId> {
         | Step::Remove { model, .. }
         | Step::Save { model, .. }
         | Step::Group { model, .. }
-        | Step::Page { model, .. } => Some(*model),
+        | Step::Page { model, .. }
+        | Step::Take { model, .. }
+        | Step::Put { model, .. } => Some(*model),
         Step::Check { .. } => None,
     }
 }
@@ -194,7 +198,6 @@ fn add(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
     let Step::Add { model, values, each } = step else {
         return Err(b.fail("internal: add expected"));
     };
-    let owner = b.model(*model)?;
     let many = each.is_some();
     let each_src = each.as_ref().map(|value| b.source(value)).transpose()?;
     let like = each_src.as_ref().map(|src| b.slot(src.clone()));
@@ -209,44 +212,7 @@ fn add(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
         written.push((*field, slot));
     }
     b.item = None;
-    // A UUID key is made here, the same for every database. A key that the code
-    // gives stays; only an empty one is made.
-    let key = b.field(*model, owner.key)?;
-    if key.made == Some(Made::Key) && key.kind == Kind::Uuid {
-        let at = written.iter().position(|(field, _)| *field == owner.key);
-        let given = at.map(|at| written[at].1);
-        let step = u16::try_from(index).map_err(|_| b.fail("internal: too many steps"))?;
-        let slot = b.slot(Source::NewKey { step, given, like });
-        match at {
-            Some(at) => written[at].1 = slot,
-            None => written.push((owner.key, slot)),
-        }
-    }
-    // The engine's own values: the version starts at 1, a made time is now, and
-    // a default is used when the code gives nothing.
-    for (index_field, field) in owner.fields.iter().enumerate() {
-        let id = FieldId(index_field as u16);
-        if written.iter().any(|(given, _)| *given == id) {
-            continue;
-        }
-        let src = if Some(id) == owner.version || field.made == Some(Made::Version) {
-            Source::Const(Datum::Int(1))
-        } else if field.made == Some(Made::Now) {
-            Source::Now
-        } else if let Some(default) = &field.default {
-            Source::Const(default.clone())
-        } else {
-            continue;
-        };
-        let slot = b.lift(src, like, Some(field.kind));
-        written.push((id, slot));
-    }
-    if let Some(tenant) = owner.tenant {
-        b.tenant_used = true;
-        // No kind: the tenant of the conditions is the same value.
-        let slot = b.lift(Source::Tenant, like, None);
-        written.push((tenant, slot));
-    }
+    complete_row(b, index, *model, &mut written, like, &[])?;
     let owned = b.owned(&written, *model, many)?;
     let give = b.needed[index].clone();
     let (op, shape) = if many {
@@ -281,7 +247,71 @@ fn add(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
     Ok(())
 }
 
-fn change(b: &mut Build<'_>, step: &Step) -> Res<()> {
+/// Adds what a new row needs beside the values of the code: a made UUID key, the
+/// version, made times, defaults and the tenant. `given` are fields that the code
+/// writes in another form (the database clock), so nothing else fills them.
+pub(crate) fn complete_row(
+    b: &mut Build<'_>,
+    index: usize,
+    model: ModelId,
+    written: &mut Vec<(FieldId, Slot)>,
+    like: Option<Slot>,
+    given: &[FieldId],
+) -> Res<()> {
+    let owner = b.model(model)?;
+    // A UUID key is made here, the same for every database. A key that the code
+    // gives stays; only an empty one is made.
+    let key = b.field(model, owner.key)?;
+    if key.made == Some(Made::Key) && key.kind == Kind::Uuid {
+        let at = written.iter().position(|(field, _)| *field == owner.key);
+        let given = at.map(|at| written[at].1);
+        let step = u16::try_from(index).map_err(|_| b.fail("internal: too many steps"))?;
+        let slot = b.slot(Source::NewKey { step, given, like });
+        match at {
+            Some(at) => written[at].1 = slot,
+            None => written.push((owner.key, slot)),
+        }
+    }
+    // The engine's own values: the version starts at 1, a made time is now, and
+    // a default is used when the code gives nothing.
+    for (index_field, field) in owner.fields.iter().enumerate() {
+        let id = FieldId(index_field as u16);
+        if given.contains(&id) || written.iter().any(|(known, _)| *known == id) {
+            continue;
+        }
+        let src = if Some(id) == owner.version || field.made == Some(Made::Version) {
+            Source::Const(Datum::Int(1))
+        } else if field.made == Some(Made::Now) {
+            Source::Now
+        } else if let Some(default) = &field.default {
+            Source::Const(default.clone())
+        } else {
+            continue;
+        };
+        let slot = b.lift(src, like, Some(field.kind));
+        written.push((id, slot));
+    }
+    if let Some(tenant) = owner.tenant {
+        b.tenant_used = true;
+        // No kind: the tenant of the conditions is the same value.
+        let slot = b.lift(Source::Tenant, like, None);
+        written.push((tenant, slot));
+    }
+    Ok(())
+}
+
+/// What a later step reads of a write: the number of rows it changed.
+fn changed(b: &mut Build<'_>, index: usize, op: usize) {
+    b.produced[index] = Some(Produced {
+        op,
+        column: 0,
+        cols: Vec::new(),
+        shape: Shape::Changed,
+        cursor: Vec::new(),
+    });
+}
+
+fn change(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
     let Step::Change { model, wheres, set } = step else {
         return Err(b.fail("internal: change expected"));
     };
@@ -292,7 +322,7 @@ fn change(b: &mut Build<'_>, step: &Step) -> Res<()> {
     // A change locks its rows first, so two requests lock the same rows in the
     // same order (the lock is the same as the one a read takes).
     b.lock(*model, filter.clone());
-    b.push_op(
+    let op = b.push_op(
         Op::Update {
             model: *model,
             filter,
@@ -302,18 +332,19 @@ fn change(b: &mut Build<'_>, step: &Step) -> Res<()> {
         },
         Some(*model),
     );
+    changed(b, index, op);
     Ok(())
 }
 
 /// Removes mark the rows deleted when the model has a deleted field; otherwise
 /// the rows are deleted.
-fn remove(b: &mut Build<'_>, step: &Step) -> Res<()> {
+fn remove(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
     let Step::Remove { model, wheres } = step else {
         return Err(b.fail("internal: remove expected"));
     };
     let filter = b.scope(*model, wheres)?;
     b.lock(*model, filter.clone());
-    match b.model(*model)?.deleted {
+    let op = match b.model(*model)?.deleted {
         Some(deleted) => {
             let src = if b.field(*model, deleted)?.kind == Kind::Time {
                 Source::Now
@@ -332,12 +363,11 @@ fn remove(b: &mut Build<'_>, step: &Step) -> Res<()> {
                     give: Vec::new(),
                 },
                 Some(*model),
-            );
+            )
         }
-        None => {
-            b.push_op(Op::Delete { model: *model, filter }, Some(*model));
-        }
-    }
+        None => b.push_op(Op::Delete { model: *model, filter }, Some(*model)),
+    };
+    changed(b, index, op);
     Ok(())
 }
 
@@ -465,7 +495,7 @@ fn value_kind(b: &Build<'_>, value: &Value) -> Res<Option<Kind>> {
         }
         Value::Const(Datum::Int(_)) | Value::Counted(_) => Some(Kind::Int),
         Value::Const(Datum::Float(_)) => Some(Kind::Float),
-        Value::Const(Datum::Bool(_)) => Some(Kind::Bool),
+        Value::Const(Datum::Bool(_)) | Value::Inserted(_) => Some(Kind::Bool),
         Value::Const(Datum::Time(_)) | Value::Now => Some(Kind::Time),
         _ => None,
     })
@@ -629,9 +659,9 @@ pub fn reply(b: &mut Build<'_>, answer: &Answer) -> Res<Reply> {
             let produced = b.produced_of(step.0)?;
             let cols = columns(b, step.0, &produced, fields)?;
             match produced.shape {
-                Shape::One => Reply::Row { op: produced.op, cols },
+                Shape::One | Shape::Put => Reply::Row { op: produced.op, cols },
                 Shape::Many => Reply::Rows { op: produced.op, cols },
-                _ => return Err(b.fail("the rows answer needs a get, find or add step")),
+                _ => return Err(b.fail("the rows answer needs a get, find, add, take or put step")),
             }
         }
         Answer::Page { step, fields } => {

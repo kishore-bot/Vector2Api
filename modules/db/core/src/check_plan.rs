@@ -119,6 +119,15 @@ fn check_step(ctx: &Ctx<'_>, step: &Step, givens: &mut usize) -> Res<()> {
             }
             check_size(ctx, limit.as_ref(), MAX_ROWS)
         }
+        Step::Take { model, wheres, order, limit, set } => {
+            ctx.model(*model)?;
+            check_wheres(ctx, *model, wheres, givens)?;
+            check_orders(ctx, *model, order)?;
+            check_size(ctx, Some(limit), MAX_ROWS)?;
+            cv::value(ctx, limit, Allow::NONE)?;
+            crate::check_module::change(ctx, *model, set, "take")
+        }
+        Step::Put { model, values, on, set } => crate::check_module::put(ctx, *model, values, on, set),
         Step::Page { model, wheres, order, size, cursor } => {
             ctx.model(*model)?;
             check_wheres(ctx, *model, wheres, givens)?;
@@ -141,7 +150,7 @@ fn key_of<'c>(ctx: &'c Ctx<'_>, model: ModelId) -> Res<&'c Field> {
     ctx.field(model, owner.key)
 }
 
-fn check_wheres(ctx: &Ctx<'_>, model: ModelId, wheres: &[Cond], givens: &mut usize) -> Res<()> {
+pub(crate) fn check_wheres(ctx: &Ctx<'_>, model: ModelId, wheres: &[Cond], givens: &mut usize) -> Res<()> {
     for cond in wheres {
         check_cond(ctx, cond, model, true, givens)?;
     }
@@ -158,6 +167,9 @@ fn check_cond(ctx: &Ctx<'_>, cond: &Cond, model: ModelId, given_ok: bool, givens
             // Whether it is empty can be asked of any field.
             if !matches!(value, Value::Const(Datum::Null)) {
                 scalar(ctx, owner, "compared")?;
+            }
+            if let Value::Clock(plus) = value {
+                return cv::clock(ctx, owner, plus.as_deref());
             }
             cv::value(ctx, value, Allow::NONE)?;
             cv::fits(ctx, owner, value)?;
@@ -243,7 +255,7 @@ fn check_cond(ctx: &Ctx<'_>, cond: &Cond, model: ModelId, given_ok: bool, givens
     }
 }
 
-fn check_orders(ctx: &Ctx<'_>, model: ModelId, order: &[Order]) -> Res<()> {
+pub(crate) fn check_orders(ctx: &Ctx<'_>, model: ModelId, order: &[Order]) -> Res<()> {
     for item in order {
         plain(ctx, ctx.field(model, item.field)?, "sorted")?;
         scalar(ctx, ctx.field(model, item.field)?, "sorted")?;
@@ -277,7 +289,7 @@ fn check_sum(ctx: &Ctx<'_>, model: ModelId, sum: Sum, field: Option<FieldId>) ->
 }
 
 /// A limit: a number from 1 to `max`, or an argument.
-fn check_size(ctx: &Ctx<'_>, limit: Option<&Value>, max: i64) -> Res<()> {
+pub(crate) fn check_size(ctx: &Ctx<'_>, limit: Option<&Value>, max: i64) -> Res<()> {
     match limit {
         None | Some(Value::Arg { .. }) => Ok(()),
         Some(Value::Const(Datum::Int(n))) if (1..=max).contains(n) => Ok(()),
@@ -297,11 +309,15 @@ fn check_page_size(ctx: &Ctx<'_>, size: &Value) -> Res<()> {
 }
 
 /// `add`: no engine field, no `Column`; every required field is given.
-fn check_add(ctx: &Ctx<'_>, model: ModelId, values: &[(FieldId, Value)], each: bool) -> Res<()> {
+pub(crate) fn check_add(ctx: &Ctx<'_>, model: ModelId, values: &[(FieldId, Value)], each: bool) -> Res<()> {
     let owner = ctx.model(model)?;
     for (id, value) in values {
         let field = ctx.field(model, *id)?;
         reject_engine_field(ctx, model, *id, false)?;
+        if let Value::Clock(plus) = value {
+            cv::clock(ctx, field, plus.as_deref())?;
+            continue;
+        }
         cv::value(ctx, value, Allow { column: None, item: each })?;
         cv::fits(ctx, field, value)?;
         if matches!(value, Value::Const(Datum::Null)) && !field.nullable {
@@ -332,10 +348,14 @@ fn is_engine_made(owner: &crate::model::Model, id: FieldId, field: &Field) -> bo
 }
 
 /// `change` and `save`: the same rules, and `Column` is allowed.
-fn check_set(ctx: &Ctx<'_>, model: ModelId, set: &[(FieldId, Value)]) -> Res<()> {
+pub(crate) fn check_set(ctx: &Ctx<'_>, model: ModelId, set: &[(FieldId, Value)]) -> Res<()> {
     for (id, value) in set {
         let field = ctx.field(model, *id)?;
         reject_engine_field(ctx, model, *id, true)?;
+        if let Value::Clock(plus) = value {
+            cv::clock(ctx, field, plus.as_deref())?;
+            continue;
+        }
         cv::value(ctx, value, Allow { column: Some(model), item: false })?;
         cv::fits(ctx, field, value)?;
         if matches!(value, Value::Const(Datum::Null)) && !field.nullable {
@@ -386,7 +406,8 @@ fn check_answer(ctx: &Ctx<'_>, answer: &Answer) -> Res<()> {
         Answer::Nothing => Ok(()),
         Answer::Value(value) => cv::value(ctx, value, Allow::NONE),
         Answer::Rows { step, fields } => {
-            let model = rows_model(ctx, *step, &[StepKind::Get, StepKind::Find, StepKind::Add])?;
+            let wanted = [StepKind::Get, StepKind::Find, StepKind::Add, StepKind::Take, StepKind::Put];
+            let model = rows_model(ctx, *step, &wanted)?;
             fields.iter().try_for_each(|(_, id)| ctx.field(model, *id).map(|_| ()))
         }
         Answer::Page { step, fields } => {
@@ -414,6 +435,8 @@ enum StepKind {
     Add,
     Page,
     Group,
+    Take,
+    Put,
 }
 
 /// The model of a step that the answer reads. The kind must be one of `wanted`.
@@ -428,6 +451,8 @@ fn rows_model(ctx: &Ctx<'_>, step: crate::plan::StepId, wanted: &[StepKind]) -> 
         Step::Add { model, .. } => (StepKind::Add, *model),
         Step::Page { model, .. } => (StepKind::Page, *model),
         Step::Group { model, .. } => (StepKind::Group, *model),
+        Step::Take { model, .. } => (StepKind::Take, *model),
+        Step::Put { model, .. } => (StepKind::Put, *model),
         _ => return Err(ctx.fail(format!("step {} gives no rows; answer with a get, find, add, page or group", step.0))),
     };
     if wanted.contains(&kind) {

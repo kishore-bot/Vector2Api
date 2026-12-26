@@ -31,6 +31,10 @@ struct Run {
     keys: Vec<Datum>,
     /// The step before was an insert, so the next one adds to its keys.
     inserting: bool,
+    /// The `Find` of a `put` saw its row.
+    found: bool,
+    /// The `AddNew` of a `put` added its row.
+    added: bool,
     /// `auto_increment_increment`, once it was asked for.
     step_by: Option<u64>,
     /// The rows of the last read.
@@ -58,10 +62,32 @@ impl Run {
 /// A step fails, an owner is missing, or the answer has not the form the op promises.
 pub async fn run_steps(conn: &mut Conn, op: &Prepared, values: &[Datum]) -> Result<MyRows, Fault> {
     let mut run = Run::default();
-    for step in &op.steps {
-        step_all(conn, op.keys_used, step, values, &mut run)
-            .await
-            .map_err(|fault| op.named(fault))?;
+    for (at, step) in op.steps.iter().enumerate() {
+        // A `put` adds only what it did not find, and changes only what it found.
+        match step.role {
+            Role::AddNew if run.found => continue,
+            Role::ChangeFound if !run.found => continue,
+            _ => {}
+        }
+        let done = step_all(conn, op.keys_used, step, values, &mut run).await;
+        match done {
+            // Another worker added the row first (the server waited for its commit).
+            // A duplicate key ends the statement only, so the transaction goes on. A
+            // row that has the values of `on` is now the found one; no row means
+            // that another unique rule, or another tenant's row, was in the way.
+            Err(fault @ Fault::Taken { .. }) if step.role == Role::AddNew => {
+                let Some(find) = op.steps[..at].iter().rfind(|step| step.role == Role::Find) else {
+                    return Err(op.named(fault));
+                };
+                step_all(conn, op.keys_used, find, values, &mut run)
+                    .await
+                    .map_err(|fault| op.named(fault))?;
+                if !run.found {
+                    return Err(op.named(fault));
+                }
+            }
+            done => done.map_err(|fault| op.named(fault))?,
+        }
     }
     finish(op, run).map_err(|fault| op.named(fault))
 }
@@ -83,14 +109,14 @@ async fn step_all(
     match step.repeat {
         Repeat::Once => {
             let mut params = Vec::with_capacity(step.args.len());
-            args::push_one(step, values, &run.keys, None, &mut params)?;
+            args::push_one(step, values, &run.keys, None, run.added, &mut params)?;
             let answer = conn.exec(&step.sql, params).await?;
             take(conn, keys_used, step, values, run, answer, None).await?;
         }
         Repeat::Each => {
             for place in 0..args::places(step, values)? {
                 let mut params = Vec::with_capacity(step.args.len());
-                args::push_one(step, values, &run.keys, Some(place), &mut params)?;
+                args::push_one(step, values, &run.keys, Some(place), run.added, &mut params)?;
                 let answer = conn.exec(&step.sql, params).await?;
                 take(conn, keys_used, step, values, run, answer, Some(place..place + 1)).await?;
             }
@@ -106,7 +132,7 @@ async fn step_all(
                 let start = run.cursor;
                 let mut params = Vec::with_capacity(step.args.len() * rows);
                 for row in 0..rows {
-                    args::push_one(step, values, &run.keys, Some(start + row), &mut params)?;
+                    args::push_one(step, values, &run.keys, Some(start + row), run.added, &mut params)?;
                 }
                 let answer = conn.exec(&step.sql, params).await?;
                 take(conn, keys_used, step, values, run, answer, Some(start..start + rows)).await?;
@@ -178,6 +204,10 @@ async fn take(
             run.wrote = true;
             run.count += answer.affected;
         }
+        // The rows of a `put` are those of its last read, so nothing is counted.
+        Role::Find => run.found = !answer.rows.is_empty(),
+        Role::AddNew => run.added = true,
+        Role::ChangeFound => {}
         Role::Read => run.rows.extend(answer.rows),
     }
     Ok(())

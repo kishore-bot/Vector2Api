@@ -52,6 +52,15 @@ fn step_values<'a>(step: &'a Step, out: &mut Vec<&'a Value>) {
             out.extend(version.iter());
         }
         Step::Check { test, .. } => tests(test, out),
+        Step::Take { wheres, limit, set, .. } => {
+            conds(wheres, out);
+            out.push(limit);
+            out.extend(set.iter().map(|(_, value)| value));
+        }
+        Step::Put { values, set, .. } => {
+            out.extend(values.iter().map(|(_, value)| value));
+            out.extend(set.iter().map(|(_, value)| value));
+        }
         Step::Page { wheres, size, cursor, .. } => {
             conds(wheres, out);
             out.push(size);
@@ -125,7 +134,10 @@ fn row_refs(value: &Value, need: &mut [Vec<FieldId>]) {
             row_refs(left, need);
             row_refs(right, need);
         }
+        Value::Clock(Some(plus)) => row_refs(plus, need),
         Value::Const(_)
+        | Value::Clock(None)
+        | Value::Inserted(_)
         | Value::Arg { .. }
         | Value::Counted(_)
         | Value::Now

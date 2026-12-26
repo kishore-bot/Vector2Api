@@ -84,6 +84,21 @@ pub trait Dialect: Send + Sync {
     /// shared lock that still blocks writers.
     fn lock(&self, alias: &str, share: bool) -> String;
 
+    /// The clock of the database, plus the seconds of the placeholder `plus`, in the
+    /// form that a time column holds. An empty value of `plus` gives an empty time.
+    fn clock(&self, plus: Option<&str>) -> String;
+
+    /// `lock`, but rows that another transaction holds are left out and never waited
+    /// for. Empty where the database has no row locks: there only one writes at a time.
+    fn skip_locked(&self, alias: &str) -> String {
+        let lock = self.lock(alias, false);
+        if lock.is_empty() {
+            lock
+        } else {
+            format!("{lock} SKIP LOCKED")
+        }
+    }
+
     /// A table made of lists: row `i` holds the `i`-th item of each list, named
     /// `names`. With `ordered` the last name is the position, from 1.
     fn lists(&self, args: &[String], alias: &str, names: &[String], ordered: bool) -> String;

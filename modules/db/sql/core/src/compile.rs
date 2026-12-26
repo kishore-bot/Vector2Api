@@ -7,7 +7,7 @@ use v2_db::op::Op;
 use crate::compiled::Compiled;
 use crate::cx::Cx;
 use crate::dialect::Dialect;
-use crate::{page, read, write};
+use crate::{page, put, read, take, write};
 
 /// Compiles `op` for `dialect`.
 ///
@@ -74,6 +74,25 @@ pub fn compile(catalog: &Catalog, op: &Op, dialect: &dyn Dialect) -> Result<Comp
             owned,
         } => write::update_many(&mut cx, *model, filter, *key, set, owned)?,
         Op::Delete { model, filter } => write::delete(&mut cx, *model, filter)?,
+        Op::Take {
+            model,
+            fields,
+            filter,
+            order,
+            limit,
+            set,
+        } => take::take(&mut cx, *model, fields, filter, order, *limit, set)?,
+        // PostgreSQL needs no `find`: ON CONFLICT picks the row.
+        Op::Upsert {
+            model,
+            values,
+            conflict,
+            guard,
+            set,
+            owned,
+            give,
+            ..
+        } => put::upsert(&mut cx, *model, values, conflict, guard, set, owned, give)?,
     };
     let binds = cx.finish()?;
     Ok(Compiled {

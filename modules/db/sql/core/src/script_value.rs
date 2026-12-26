@@ -20,6 +20,7 @@ pub(crate) fn put_value(
 ) -> Result<String, String> {
     match put {
         Put::Slot(slot) => cx.arg(*slot, kind, false),
+        Put::Clock(plus) => cx.clock(*plus),
         Put::Column(id) => {
             let f = field_of(model, *id)?;
             match row {
@@ -49,7 +50,7 @@ pub(crate) fn put_value(
 /// The fields that a put reads from the row.
 pub(crate) fn reads(put: &Put, out: &mut Vec<FieldId>) {
     match put {
-        Put::Slot(_) => {}
+        Put::Slot(_) | Put::Clock(_) => {}
         Put::Column(id) => out.push(*id),
         Put::Math { left, right, .. } => {
             reads(left, out);

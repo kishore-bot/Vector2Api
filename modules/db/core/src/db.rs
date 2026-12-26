@@ -1,11 +1,12 @@
 //! The database of one module: its driver, its catalog, its plans, and its open
 //! transactions. Startup checks and compiles everything; requests only run.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::check_catalog;
 use crate::driver::Driver;
-use crate::error::Res;
+use crate::error::{Error, Res};
 use crate::model::Catalog;
 use crate::plan::Plan;
 use crate::ready::{self, Ready};
@@ -36,15 +37,17 @@ impl Default for Limits {
 /// Where the database text of a fault goes: the log of the host.
 pub type Sink = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
 
+/// The plans of one owner (the app, or one module) on one database. The driver with
+/// its pool and the open transactions are shared by all owners of the database.
 pub struct Db<D: Driver, P: Pause> {
-    pub(crate) driver: D,
+    pub(crate) driver: Arc<D>,
     /// The log of the host. None in tests.
     pub(crate) log: Option<Sink>,
     pub(crate) pause: P,
     pub(crate) catalog: Catalog,
     /// Index = the plan number that `db.load/1` gave.
     pub(crate) plans: Vec<Ready<D>>,
-    pub(crate) sessions: Sessions<D::Tx>,
+    pub(crate) sessions: Arc<Sessions<D::Tx>>,
     pub(crate) statement: Duration,
 }
 
@@ -52,20 +55,44 @@ impl<D: Driver, P: Pause> Db<D, P> {
     /// Checks the catalog, then checks, compiles and prepares every plan. Any
     /// error names the function and the place, and the database does not start.
     pub fn new(driver: D, pause: P, catalog: Catalog, plans: &[Plan], limits: Limits) -> Res<Self> {
-        check_catalog::check(&catalog)?;
-        let mut compiled = Vec::with_capacity(plans.len());
-        for plan in plans {
-            compiled.push(ready::build(&driver, &catalog, plan)?);
-        }
+        let driver = Arc::new(driver);
+        let compiled = compiled(&*driver, &catalog, plans)?;
         Ok(Self {
             driver,
             log: None,
             pause,
             catalog,
             plans: compiled,
-            sessions: Sessions::new(limits.max_open, limits.idle),
+            sessions: Arc::new(Sessions::new(limits.max_open, limits.idle)),
             statement: limits.statement,
         })
+    }
+
+    /// The plans of another owner on the same database: the same driver, pool and
+    /// transactions, so a transaction of the entry can be used by both.
+    ///
+    /// # Errors
+    /// As [`Db::new`].
+    pub fn join(&self, catalog: Catalog, plans: &[Plan]) -> Res<Self>
+    where
+        P: Clone,
+    {
+        let compiled = compiled(&*self.driver, &catalog, plans)?;
+        Ok(Self {
+            driver: Arc::clone(&self.driver),
+            log: self.log.clone(),
+            pause: self.pause.clone(),
+            catalog,
+            plans: compiled,
+            sessions: Arc::clone(&self.sessions),
+            statement: self.statement,
+        })
+    }
+
+    /// Whether both serve the same database, so one transaction works with both.
+    #[must_use]
+    pub fn same_database(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.driver, &other.driver)
     }
 
     /// Sends the database text of every fault to this sink.
@@ -95,4 +122,11 @@ impl<D: Driver, P: Pause> Db<D, P> {
     pub fn open_transactions(&self) -> usize {
         self.sessions.count()
     }
+}
+
+/// Checks the catalog, then checks, compiles and prepares every plan.
+fn compiled<D: Driver>(driver: &D, catalog: &Catalog, plans: &[Plan]) -> Res<Vec<Ready<D>>> {
+    check_catalog::check(catalog)?;
+    driver.joined(catalog).map_err(|why| Error::new("database", why))?;
+    plans.iter().map(|plan| ready::build(driver, catalog, plan)).collect()
 }
