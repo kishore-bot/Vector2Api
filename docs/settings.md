@@ -161,9 +161,20 @@ class MailSettings:
 has its own key in `.vector/keys/`, which must not be committed. A server reads
 its key from the file named by `VECTOR_KEY_FILE`.
 
-There is no command that writes `secrets.toml` yet. Until there is one, the app
-does not start. The message names a command that does not exist, so do not
-follow it:
+Store a value with this command. It asks for the value and does not show it:
+
+```bash
+vector2 secrets set mail.password --flavor dev
+```
+
+```text
+stored mail.password for dev in secrets.toml
+```
+
+`vector2 secrets list` shows the names, never the values. `vector2 secrets
+remove mail.password` takes one out. Without `--flavor` all three use `dev`.
+
+A missing secret stops the app before it serves, with the command to run:
 
 ```text
 error: MailSettings needs the secret mail.password. Use `vector2 secrets set mail.password --flavor dev`
