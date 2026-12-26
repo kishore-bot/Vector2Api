@@ -2,5 +2,5 @@
 name = "mysql"
 about = "MySQL and MariaDB"
 state = "planned"
-needs = ["sql"]
-gives = ["db.execute/1"]
+needs = ["db"]
+gives = ["db.run/1"]

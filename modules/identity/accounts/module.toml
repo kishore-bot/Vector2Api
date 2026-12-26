@@ -2,5 +2,5 @@
 name = "accounts"
 about = "Users and tenants stored in your database"
 state = "planned"
-needs = ["db.execute/1"]
+needs = ["db.run/1"]
 gives = ["identity.accounts/1"]

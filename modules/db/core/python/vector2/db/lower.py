@@ -1,0 +1,165 @@
+"""Turns what the words were given (builders from `conditions.py`, `column.py`)
+into plan nodes (`steps.py`). Every column is checked against the model it is
+used on, so `find(Task, where=[Project.archived == False])` is refused here."""
+
+import dataclasses
+from collections.abc import Iterable
+from typing import Any
+
+from vector2.db import conditions as c
+from vector2.db import steps as s
+from vector2.db.column import Arith, Column, Sort
+from vector2.db.model import decl_of
+from vector2.db.standins import Stand, plain
+from vector2.db.values import Arg, ColumnOf, Math
+from vector2.errors import Conflict, Forbidden, Invalid, NotFound, Unavailable, VectorError
+
+# What a module can refuse with. Any other code would reach the client as a 400.
+_KNOWN = {(found.status, found.code) for found in (Conflict, Forbidden, Invalid, NotFound, Unavailable)}
+
+
+def where(word: str, model: type, items: Any) -> tuple[s.Cond, ...]:
+    """`where=[...]` or `where=cond`: the conditions on the columns of `model`."""
+    if isinstance(items, c.Condition):
+        items = (items,)
+    elif isinstance(items, list | tuple):
+        items = tuple(items)
+    else:
+        raise TypeError(f"{word}(where=[...]) takes a list of conditions, such as [Task.status == status]")
+    return tuple(_cond(word, model, item) for item in items)
+
+
+def _cond(word: str, model: type, item: Any) -> s.Cond:
+    if isinstance(item, c.Compare):
+        column = _own(word, model, item.column)
+        return s.Compare(model, column.name, item.sign, plain(item.value))
+    if isinstance(item, c.Within):
+        column = _own(word, model, item.column)
+        if isinstance(item.values, c.SubFind):
+            sub = item.values
+            _own(word, sub.model, _column(sub.model, sub.name))
+            return s.InRows(model, column.name, sub.model, sub.name, where(word, sub.model, sub.wheres))
+        return s.Within(model, column.name, plain(item.values))
+    if isinstance(item, c.Text):
+        column = _own(word, model, item.column)
+        return s.Text(item.kind, model, column.name, plain(item.value))
+    if isinstance(item, c.Both):
+        parts = (_cond(word, model, item.left), _cond(word, model, item.right))
+        return s.All(parts) if item.op == "and" else s.AnyOf(parts)
+    if isinstance(item, c.Negate):
+        return s.Not(_cond(word, model, item.part))
+    if isinstance(item, c.Optional):
+        return s.Given(_cond(word, model, item.part), _arg_of(word, item.part))
+    if isinstance(item, c.Holds):
+        raise TypeError(
+            f"{word}(where=...) compares values, not a column. Use a column, such as Task.id == task.id, "
+            "or check(...) for a rule on values"
+        )
+    raise TypeError(f"{word}(where=...) takes a condition on a column, such as Task.status == status, not {item!r}")
+
+
+def _arg_of(word: str, part: Any) -> Arg:
+    """The argument of `optional(cond)`: the one value of the condition, which must be an argument."""
+    value = part.value if isinstance(part, c.Compare | c.Text) else part.values if isinstance(part, c.Within) else None
+    if not isinstance(value, Stand) or not isinstance(value._v, Arg):
+        raise TypeError(
+            f"optional(...) in {word} needs a condition on one argument, such as optional(Task.status == status)"
+        )
+    return value._v
+
+
+def _column(model: type, name: str) -> Column:
+    found = getattr(model, name, None)
+    if not isinstance(found, Column):
+        raise TypeError(f"{model.__name__} has no column {name}")
+    return found
+
+
+def _own(word: str, model: type, column: Any) -> Column:
+    """The column, when it belongs to `model`. Another model's column is refused."""
+    if not isinstance(column, Column):
+        raise TypeError(f"{word}(...) needs a column of {model.__name__}, such as {model.__name__}.id")
+    if column.model is not model:
+        raise TypeError(
+            f"{word}({model.__name__}) cannot use {column!r}: that column belongs to {column.model.__name__}. "
+            f"Use {model.__name__}'s own columns, or find(...) of {column.model.__name__}"
+        )
+    if column.name not in {found.name for found in dataclasses.fields(model)}:
+        raise TypeError(f"{model.__name__} has no column {column.name}")
+    return column
+
+
+def holds(word: str, condition: Any) -> s.Test:
+    """`check(...)` takes conditions on values: `project.archived == False`, `a & b`, `~a`."""
+    if isinstance(condition, c.Holds):
+        return s.Holds(plain(condition.left), condition.sign, plain(condition.right))
+    if isinstance(condition, c.Both):
+        parts = (holds(word, condition.left), holds(word, condition.right))
+        return s.All(parts) if condition.op == "and" else s.AnyOf(parts)
+    if isinstance(condition, c.Negate):
+        return s.Not(holds(word, condition.part))
+    if isinstance(condition, c.Compare | c.Within | c.Text):
+        raise TypeError(
+            f"{word}(...) compares a column, such as {condition.column!r}. Use where=[...] on a read, "
+            "or compare a field of a row that an earlier step gave"
+        )
+    raise TypeError(f"{word}(...) takes a condition on values, such as check(project.archived == False, ...)")
+
+
+def order(word: str, model: type, items: Any) -> tuple[s.Order, ...]:
+    """`order=Task.id.desc()` or a list of them: columns of `model` only. A bare column is refused,
+    because it would sort by nothing."""
+    if isinstance(items, Column):
+        raise TypeError(
+            f"{word}(order=...) takes {model.__name__}.{items.name}.asc() or .desc(), not the column itself"
+        )
+    if isinstance(items, Sort):
+        found: Iterable[Any] = [items]
+    elif isinstance(items, list | tuple):
+        found = items
+    else:
+        raise TypeError(f"{word}(order=...) takes Column.desc() or Column.asc() of {model.__name__}, or a list of them")
+    result = []
+    for sort in found:
+        if not isinstance(sort, Sort) or sort.column is None:
+            raise TypeError(f"{word}(order=...) takes Column.desc() or Column.asc() of {model.__name__}")
+        result.append(s.Order(_own(word, model, sort.column).name, sort.down))
+    return tuple(result)
+
+
+def sets(word: str, model: type, values: dict[str, Any]) -> tuple[tuple[str, Any], ...]:
+    """The fields of a write. The tenant is never set here; a change may use its own columns."""
+    tenant = _tenant_of(model)
+    result = []
+    for name, value in values.items():
+        if name == tenant:
+            raise TypeError(f"{word}({model.__name__}) cannot set {name}: the server supplies the tenant")
+        if name not in {found.name for found in dataclasses.fields(model)}:
+            raise TypeError(f"{model.__name__} has no field {name}")
+        if isinstance(value, Arith):
+            column = _own(word, model, value.column)
+            result.append((name, Math(value.op, ColumnOf(model, column.name), plain(value.value))))
+        elif isinstance(value, Column):
+            result.append((name, ColumnOf(model, _own(word, model, value).name)))
+        else:
+            result.append((name, plain(value)))
+    return tuple(result)
+
+
+def refusal(error: Any) -> s.Refusal:
+    """The class code and the text of a vector2 error, as a `check` gives them."""
+    if not isinstance(error, VectorError):
+        raise TypeError("check(cond, Error(...)) needs an error class of vector2, such as Conflict('...')")
+    if (error.status, error.code) not in _KNOWN:
+        raise TypeError(
+            f"check(cond, {type(error).__name__}(...)) has the code {error.code}, which the engine cannot answer for a "
+            "plan. Use Invalid, Forbidden, NotFound, Conflict or Unavailable, or a class that keeps their status and code"
+        )
+    message = error.args[0] if error.args else ""
+    if not isinstance(message, str) or not message:
+        raise TypeError("check(cond, Error('text')) needs a constant text for the client, and it cannot be empty")
+    return s.Refusal(type(error).code, message)
+
+
+def _tenant_of(model: type) -> str | None:
+    return decl_of(model).tenant

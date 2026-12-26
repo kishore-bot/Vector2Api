@@ -1,6 +1,7 @@
 [module]
 name = "db"
 about = "Models, the ten words of @db, tenant rules and the plan runner"
-state = "planned"
+state = "trial"
+library = false
 needs = []
 gives = []

@@ -2,5 +2,5 @@
 name = "webhooks"
 about = "Signed calls in and out, each handled once"
 state = "planned"
-needs = ["db.execute/1"]
+needs = ["db.run/1"]
 gives = []

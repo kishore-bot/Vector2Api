@@ -2,5 +2,5 @@
 name = "roles"
 about = "Roles and rules, also roles that admins add"
 state = "planned"
-needs = ["db.execute/1"]
+needs = ["db.run/1"]
 gives = []

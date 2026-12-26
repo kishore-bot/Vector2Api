@@ -1,0 +1,64 @@
+"""Startup of the `@db` methods of the units of the app (corrections 2 and 4).
+
+`prepare(units)` runs at every start (`vector2._loop.on_open`). Each method is traced
+once; its plan is kept. Every start loads the plans again, per database entry, and
+the engine gives back the plan numbers. Only `@db` methods of the unit classes and
+of their bases are loaded. A refusal names the function."""
+
+from collections.abc import Iterable
+from typing import Any
+
+from vector2.db import decorator, encode, trace
+from vector2.db.decorator import DIRECT_ATTR, Declared, hint_of
+from vector2.errors import StartupError
+
+# Lazy: the engine module is loaded on the first call, not at import (PEP 810, Python 3.15).
+lazy from vector2 import _engine
+
+
+def prepare(units: Iterable[type] = ()) -> None:
+    group = _declared_of(units)
+    for item in group:
+        if item.plan is None:
+            same = {
+                other.name: other.function
+                for other in group
+                if other.owner == item.owner and (other.database or "") == (item.database or "")
+            }
+            item.plan = trace.trace(item.function, same)
+            item.hint = hint_of(item.function)
+    for entry in dict.fromkeys(item.database or "" for item in group):
+        _load_entry(entry, [item for item in group if (item.database or "") == entry])
+
+
+def _declared_of(units: Iterable[type]) -> list[Declared]:
+    """The `@db` methods of the units and of their bases, each once, in definition order."""
+    found: dict[int, Declared] = {}
+    for unit in units:
+        for cls in unit.__mro__:
+            for value in vars(cls).values():
+                item = getattr(value, decorator.DECLARED_ATTR, None)
+                if isinstance(item, Declared):
+                    found.setdefault(id(item), item)
+    return list(found.values())
+
+
+def _load_entry(entry: str, group: list[Declared]) -> None:
+    ids = encode.Ids()
+    plans: list[Any] = []
+    tenanted: list[bool] = []
+    for item in group:
+        ids.seen.clear()
+        plans.append(encode.plan(item.plan, ids))
+        tenanted.append(encode.uses_tenant(ids))
+    try:
+        numbers = _engine.module_call("db.load/1", (entry, ids.catalog(), tuple(plans)), None, entry)
+    except Exception as error:
+        names = ", ".join(item.function.__qualname__ for item in group)
+        raise StartupError(f"vector2: the engine refused the @db functions {names}: {error}") from error
+    if len(numbers) != len(group):
+        raise StartupError(f"vector2: the engine gave {len(numbers)} plan numbers for {len(group)} @db functions")
+    for item, number, needs_tenant in zip(group, numbers, tenanted, strict=True):
+        item.number = number
+        item.needs_tenant = needs_tenant
+        setattr(item.wrapper, DIRECT_ATTR, (item.wrapper, "db.run/1", entry, number, needs_tenant))

@@ -2,5 +2,5 @@
 name = "jobs"
 about = "Work that runs later, with retries and schedules"
 state = "planned"
-needs = ["db.execute/1"]
+needs = ["db.run/1"]
 gives = ["jobs.enqueue/1"]

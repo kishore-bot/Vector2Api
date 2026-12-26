@@ -2,5 +2,5 @@
 name = "events"
 about = "Events that are stored with your data and delivered later"
 state = "planned"
-needs = ["db.execute/1"]
+needs = ["db.run/1"]
 gives = ["events.publish/1"]

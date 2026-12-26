@@ -1,6 +1,7 @@
 [module]
 name = "postgres"
 about = "PostgreSQL"
-state = "planned"
-needs = ["sql"]
-gives = ["db.execute/1"]
+state = "trial"
+needs = ["db"]
+gives = ["db.load/1", "db.run/1", "db.begin/1", "db.end/1"]
+secrets = ["password"]

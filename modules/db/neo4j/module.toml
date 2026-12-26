@@ -3,4 +3,4 @@ name = "neo4j"
 about = "Neo4j, a graph database"
 state = "planned"
 needs = ["db"]
-gives = ["db.execute/1"]
+gives = ["db.run/1"]

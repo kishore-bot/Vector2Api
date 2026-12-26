@@ -2,5 +2,5 @@
 name = "agents"
 about = "Agents with tools, approvals and long chats"
 state = "planned"
-needs = ["ai", "db.execute/1"]
+needs = ["ai", "db.run/1"]
 gives = []
