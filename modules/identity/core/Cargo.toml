@@ -1,0 +1,17 @@
+[package]
+name = "v2-identity"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Signed tokens of an outside provider: verify, fetch the keys, check the claims.
+# Linked in by the modules that need it. All cryptography is aws-lc-rs.
+[dependencies]
+aws-lc-rs = "1.20"
+base64 = "0.22"
+serde = "1"
+serde_json = "1"
+tokio = { version = "1", default-features = false, features = ["rt", "sync", "time", "macros"] }
+v2-client = { path = "../../connect/client" }
+zeroize = "1.9"

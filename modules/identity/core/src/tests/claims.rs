@@ -1,0 +1,118 @@
+//! Claims: issuer, audience, times, and who the caller is.
+
+use serde_json::{Value, json};
+
+use super::helpers::*;
+use crate::claims::Policy;
+use crate::{ClaimName, Identity, TenantRule};
+
+fn check(policy: &Policy, claims: &Value) -> Option<Identity> {
+    policy.identity(claims.as_object().expect("object"), NOW)
+}
+
+fn with(name: &str, value: Value) -> Value {
+    let mut claims = claims();
+    claims[name] = value;
+    claims
+}
+
+fn without(name: &str) -> Value {
+    let mut claims = claims();
+    claims.as_object_mut().expect("object").remove(name);
+    claims
+}
+
+#[test]
+fn a_good_token_names_the_caller() {
+    let found = check(&policy(), &with("permissions", json!(["orders:read"]))).expect("accepted");
+    assert_eq!((found.tenant.as_str(), found.user.as_str()), ("blue", "alice"));
+    assert_eq!(found.permissions, ["orders:read"]);
+    assert_eq!(found.expires, NOW + 300);
+    let found = check(&policy(), &with("permissions", json!("a b  c"))).expect("accepted");
+    assert_eq!(found.permissions, ["a", "b", "c"]);
+}
+
+#[test]
+fn wrong_or_missing_claims_are_refused() {
+    for (name, value) in [
+        ("iss", json!("https://issuer.example/")),
+        ("aud", json!("other")),
+        ("aud", json!(["orders", 1])),
+        ("exp", json!(NOW)),
+        ("exp", json!("9999999999")),
+        ("exp", json!(-1)),
+        ("nbf", json!(NOW + 1)),
+        ("nbf", json!(null)),
+        ("iat", json!(NOW + 1)),
+        ("sub", json!("")),
+        ("sub", json!(7)),
+        ("tenant", json!(" ")),
+        ("tenant", json!("a".repeat(257))),
+        ("permissions", json!(true)),
+        ("permissions", json!(["a b"])),
+        ("permissions", json!(vec!["x"; 65])),
+        ("permissions", json!("x ".repeat(65))),
+    ] {
+        assert_eq!(check(&policy(), &with(name, value.clone())), None, "{name} {value}");
+    }
+    for name in ["iss", "aud", "exp", "sub", "tenant"] {
+        assert_eq!(check(&policy(), &without(name)), None, "no {name}");
+    }
+}
+
+#[test]
+fn leeway_covers_a_small_difference_of_clocks() {
+    let mut relaxed = policy();
+    relaxed.leeway = 30;
+    assert!(check(&relaxed, &with("exp", json!(NOW - 29))).is_some());
+    assert!(check(&relaxed, &with("exp", json!(NOW - 30))).is_none());
+    assert!(check(&relaxed, &with("nbf", json!(NOW + 30))).is_some());
+    assert!(check(&relaxed, &with("iat", json!(NOW + 31))).is_none());
+}
+
+#[test]
+fn azp_of_an_access_token_counts_when_parties_are_named() {
+    let mut named = policy();
+    named.parties = vec!["web".into()];
+    assert!(check(&named, &with("azp", json!("web"))).is_some());
+    assert!(check(&named, &with("azp", json!("other"))).is_none());
+    assert!(check(&named, &claims()).is_none());
+    assert!(check(&policy(), &with("azp", json!("other"))).is_some());
+}
+
+#[test]
+fn id_token_rules() {
+    let mut id = policy();
+    id.client_id = Some(AUDIENCE.into());
+    assert!(check(&id, &claims()).is_some());
+    assert!(check(&id, &without("iat")).is_none());
+    assert!(check(&id, &with("azp", json!("other"))).is_none());
+    assert!(check(&id, &with("aud", json!([AUDIENCE, "stranger"]))).is_none());
+    // A trusted second audience needs azp.
+    id.audiences.push("api".into());
+    let both = with("aud", json!([AUDIENCE, "api"]));
+    assert!(check(&id, &both).is_none());
+    let mut named = both;
+    named["azp"] = json!(AUDIENCE);
+    assert!(check(&id, &named).is_some());
+    assert!(check(&id, &with("aud", json!("api"))).is_none(), "the client must be an audience");
+}
+
+#[test]
+fn claim_names_fixed_tenant_and_tenant_list() {
+    let mut rules = policy();
+    rules.permissions = ClaimName(vec!["realm_access".into(), "roles".into()]);
+    rules.user = ClaimName::flat("https://issuer.example/claims.user");
+    rules.tenant = TenantRule::Fixed("main".into());
+    rules.user_prefix = "google:".into();
+    let mut claims = without("tenant");
+    claims["realm_access"] = json!({"roles": ["admin"]});
+    claims["https://issuer.example/claims.user"] = json!("u1");
+    let found = check(&rules, &claims).expect("accepted");
+    assert_eq!((found.tenant.as_str(), found.user.as_str()), ("main", "google:u1"));
+    assert_eq!(found.permissions, ["admin"]);
+
+    let mut listed = policy();
+    listed.tenant = TenantRule::Claim { name: ClaimName::flat("tenant"), only: vec!["red".into()] };
+    assert!(check(&listed, &super::helpers::claims()).is_none());
+}

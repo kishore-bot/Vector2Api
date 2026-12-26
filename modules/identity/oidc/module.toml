@@ -1,6 +1,47 @@
+# Sign-in with an outside OpenID Connect provider (Google, Keycloak, Entra, ...).
+#
+# [oidc]                      # one provider; or [oidc.NAME] with kind = "oidc" each
+# issuer = "https://id.example.com"       # the exact text the provider puts in `iss`
+# audience = "my-api"                     # API mode: tokens must be for this
+# tenant = "main"                         # or tenant_claim = "org_id"
+# Login for a website adds: client_id, redirect_uri, client_secret or client_key
+# and cookie_key (the last three are secrets: `vector2 secrets set oidc.cookie_key`).
 [module]
 name = "oidc"
-about = "Login with an outside provider"
-state = "planned"
+about = "Checks tokens of an outside OpenID Connect provider and signs users in with it"
+state = "trial"
 needs = []
-gives = []
+gives = ["identity.verify/1", "oidc.login/1", "oidc.callback/1", "oidc.logout/1"]
+private = ["identity.verify/1", "oidc.login/1", "oidc.callback/1", "oidc.logout/1"]
+secrets = ["client_secret", "client_key", "cookie_key"]
+
+# I3: [auth]
+# I3: verify = "identity.verify/1"
+# I3: cookie = "__Host-access"
+
+# The three login routes need the cookie forms of the engine. Without them the
+# callback cannot work, so they stay off until the loader knows the keys.
+# I3: [[routes]]
+# I3: method = "GET"
+# I3: path = "/auth/oidc/login"
+# I3: service = "oidc.login/1"
+# I3: public = true
+# I3: client = true
+# I3: sets_cookies = true
+# I3:
+# I3: [[routes]]
+# I3: method = "GET"
+# I3: path = "/auth/oidc/callback"
+# I3: service = "oidc.callback/1"
+# I3: public = true
+# I3: cookies = ["__Host-oidc"]
+# I3: client = true
+# I3: sets_cookies = true
+# I3:
+# I3: [[routes]]
+# I3: method = "POST"
+# I3: path = "/auth/oidc/logout"
+# I3: service = "oidc.logout/1"
+# I3: headers = ["origin"]
+# I3: public = true
+# I3: sets_cookies = true

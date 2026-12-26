@@ -29,6 +29,8 @@ members = [
     "modules/db/migrate",
     "modules/db/mongodb",
     "modules/db/neo4j",
+    "modules/identity/core",
+    "modules/identity/oidc",
     "modules/protocols/graphql",
     "modules/protocols/grpc",
     "modules/protocols/jsonrpc",
