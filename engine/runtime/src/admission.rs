@@ -39,6 +39,10 @@ impl App {
         admission: Option<u16>,
         invoke: bool,
     ) -> Result<Call, Response> {
+        // Before routing: a preflight has no token and runs nothing.
+        if let Some(answer) = self.preflight(head.method, head.headers) {
+            return Err(answer);
+        }
         let (index, path) = self.find_route(head, trace)?;
         let grant = self.grant(index, head, trace, admission)?;
         self.values(grant, path, head, trace, admission, invoke)
@@ -155,6 +159,8 @@ impl App {
                 _ => {}
             }
         }
+        // After the credentials, so a request without them still gets its 401.
+        self.check_write(head.method, head.headers)?;
         Ok(Grant {
             route: index,
             caller,

@@ -23,6 +23,7 @@ use super::body::{BodyError, read_body};
 use super::quic::{ClientGone, Connection, HEAD_READ, HeadBudget, STREAM_ENDED};
 use super::shared::{End, Shared};
 use super::write::{WriteEnd, send, send_parts};
+use crate::finishing;
 use crate::session::Sessions;
 
 #[cold]
@@ -69,6 +70,7 @@ pub(super) async fn request(
             return;
         }
     };
+    let asked = shared.service.asked(head.method(), head.headers());
     let place = shared.enter();
     if let Some(record) = &mut record {
         let rss = shared.memory_bytes.load(Relaxed);
@@ -76,6 +78,8 @@ pub(super) async fn request(
     }
     let Some(mut place) = place else {
         let mut busy = shared.service.format_error(Error::Busy.into());
+        let until = Instant::now() + limits.write_timeout;
+        finishing::finish(&*shared.service, asked, &mut busy, until).await;
         push_missing(&mut busy.headers, shared.service.default_headers());
         let writing = record.as_mut().map(|record| {
             record.response_status(StatusCode::SERVICE_UNAVAILABLE.as_u16());
@@ -189,6 +193,7 @@ pub(super) async fn request(
     if response.status.is_client_error() || response.status.is_server_error() {
         response = shared.service.format_error(response);
     }
+    finishing::finish(&*shared.service, asked, &mut response, deadline).await;
     push_missing(&mut response.headers, shared.service.default_headers());
     let response_span = trace.map(|trace| trace.span(SpanKind::Response, None));
     let status = response.status;

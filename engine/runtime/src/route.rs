@@ -17,6 +17,7 @@ use v2_security::{
 use crate::native::ListQuery;
 use crate::request::{BodyRule, Call};
 use crate::service::Reply;
+use crate::web::Version;
 
 pub(crate) type Operation = Box<dyn Fn(Call, Bytes) -> Reply + Send + Sync>;
 
@@ -51,6 +52,7 @@ pub struct Route {
     pub(crate) raw_query: bool,
     pub(crate) etag: bool,
     pub(crate) client: bool,
+    pub(crate) version: Option<Box<Version>>,
     pub(crate) operation: Operation,
 }
 
@@ -90,6 +92,7 @@ impl Route {
             raw_query: false,
             etag: false,
             client: false,
+            version: None,
             operation: Box::new(operation),
         }
     }
@@ -238,6 +241,13 @@ impl Route {
     /// The operation reads who the client is.
     pub fn client(mut self, client: bool) -> Self {
         self.client = client;
+        self
+    }
+
+    /// The route of a dated API version: its answers say so, and it answers 410
+    /// from the sunset day on.
+    pub fn version(mut self, version: Version) -> Self {
+        self.version = Some(Box::new(version));
         self
     }
 

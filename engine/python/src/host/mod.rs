@@ -8,6 +8,7 @@ mod calls;
 mod cancel;
 mod direct;
 mod doors;
+mod encoder;
 mod make;
 mod modules;
 mod net;
@@ -15,6 +16,7 @@ mod results;
 mod routes;
 mod server;
 mod watch;
+mod web;
 mod workers;
 
 pub(crate) use app::{App, seal};

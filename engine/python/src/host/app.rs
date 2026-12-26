@@ -21,6 +21,7 @@ use super::doors::{WebShared, check_web, infos_of, web_routes};
 use super::modules;
 use super::routes::{routes, tenants};
 use super::server::{Handler, Loop, Server};
+use super::web::Web;
 use super::workers::{Shared, run_seat};
 use crate::bridge::inbox::Inbox;
 use crate::declare::{Hook, Operation, PyWorld, Tools, compile, hooks_of};
@@ -53,6 +54,8 @@ pub(crate) struct App {
     server: ServerSettings,
     limits: LimitSettings,
     headers: Vec<(&'static str, String)>,
+    /// `[cors]`, `[compression]` and the session cookie.
+    web: Web,
     tokens: Vec<(String, Caller)>,
     start: Arc<[Maker]>,
     /// The classes of the units.
@@ -136,7 +139,8 @@ impl App {
         let app = config.app().map_err(from_core)?;
         let server = config.server().map_err(from_core)?;
         let limits = config.limits(LimitSettings::default()).map_err(from_core)?;
-        let headers = config.security().map_err(from_core)?;
+        let security = config.security().map_err(from_core)?;
+        let web = Web::read(&mut config, modules.as_ref(), security.session_cookie)?;
         config.refuse_unused().map_err(from_core)?;
         if v2_config::redact::active() {
             clean_logs(py)?;
@@ -164,7 +168,8 @@ impl App {
             flavor,
             server,
             limits,
-            headers,
+            headers: security.headers,
+            web,
             tokens,
             start,
             classes,
@@ -345,6 +350,7 @@ impl App {
             Ok(app) => app,
             Err(error) => stop!("{error}"),
         };
+        let app = self.web.apply(app)?;
         let app = app
             .with_problem_details(self.server.errors == ErrorShape::Problem)
             .with_headers(headers);

@@ -56,6 +56,9 @@ pub(super) fn routes<'a>(
             .etag(from.etag)
             .client(from.client)
             .tenants(tenants.clone());
+        if let Some(version) = &from.version {
+            route = route.version(version.clone());
+        }
         if let Some(most) = from.gate {
             let gate = gates.entry(from.unit).or_insert_with(|| Gate::new(most));
             route = route.gate(gate.clone());

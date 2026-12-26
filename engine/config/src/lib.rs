@@ -14,12 +14,15 @@ mod security;
 pub mod vault_cli;
 mod settings;
 mod vault;
+mod web;
 
 pub use file::{Config, FILE, SectionType, free_section};
 pub use modules::{EntryKind, SECTION as MODULES_SECTION};
 pub use rows::{Row, RowSource};
 pub use settings::{AppSettings, ErrorShape, EventLoop, LimitSettings, ServerSettings};
+pub use security::SecuritySettings;
 pub use vault::{FILE as SECRETS_FILE, KEY_FILE_VARIABLE, Vault};
+pub use web::{CODINGS, CompressionSettings, CorsSettings};
 
 /// The flavors of an application. Each one may change single values of
 /// `vector.toml`, and has its own secrets.

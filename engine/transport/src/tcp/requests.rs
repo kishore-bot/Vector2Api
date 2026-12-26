@@ -15,12 +15,13 @@ use hyper::body::{Body, Incoming};
 use tokio::time::{Instant, timeout_at};
 use v2_core::pulse::{Outcome, Pulse, Span, SpanKind, Trace};
 use v2_core::{Error, Response as AppResponse};
-use v2_runtime::{Call, Head, Reply, Service};
+use v2_runtime::{Asked, Call, Head, Reply, Service};
 use v2_security::edge::add_missing;
 
 use super::body::{Stream, TcpBody, Trailed};
 use super::finish::{Counters, Finish};
 use super::read::{ReadError, content_length, header_size_fits, read_body};
+use crate::finishing;
 use crate::protocol::CallProtocol;
 use crate::session::Sessions;
 use crate::{Limits, Stats};
@@ -85,8 +86,11 @@ impl TcpRequests {
 
     pub(crate) async fn respond(&self, req: Request<Incoming>, peer: IpAddr) -> Response<TcpBody> {
         let (head, mut incoming) = req.into_parts();
-        if let Some(protocol) = self.protocols.iter().find(|protocol| protocol.takes(&head)) {
-            return self.speak(&**protocol, head, incoming, peer).await;
+        let asked = self.service.asked(&head.method, &head.headers);
+        if let Some(protocol) = self.protocols.iter().find(|protocol| protocol.takes(&head))
+            && !asked.as_ref().is_some_and(Asked::is_preflight)
+        {
+            return self.speak(&**protocol, head, incoming, peer, asked).await;
         }
         let deadline = Instant::now() + self.limits.request_deadline;
         let mut finish = Finish::new(
@@ -110,11 +114,13 @@ impl TcpRequests {
             Error::BadRequest.into()
         };
         let close = head.version != Version::HTTP_2 && !incoming.is_end_stream();
-        let response = if response.status.is_client_error() || response.status.is_server_error() {
+        let mut response = if response.status.is_client_error() || response.status.is_server_error()
+        {
             self.service.format_error(response)
         } else {
             response
         };
+        finishing::finish(&*self.service, asked, &mut response, deadline).await;
         self.response(response, finish, head.method == Method::HEAD, close)
     }
 

@@ -54,6 +54,7 @@ const fn rule(name: &'static str, levels: [Level; 3]) -> Rule {
 
 pub const SERVER_CERTIFICATE: Rule = rule("tls.server_certificate", [Fine, Refuse, Refuse]);
 pub const CONFIG_INVALID: Rule = rule("config.invalid", [Refuse, Refuse, Refuse]);
+pub const CORS_ANY_ORIGIN: Rule = rule("web.cors_any_origin", [Fine, Fine, Refuse]);
 pub const SECRET_UNREADABLE: Rule = rule("secrets.unreadable", [Refuse, Refuse, Refuse]);
 pub const WEAK_SECRET: Rule = rule("keys.weak_secret", [Warn, Refuse, Refuse]);
 pub const OLD_KEY: Rule = rule("keys.old_key", [Warn, Refuse, Refuse]);
@@ -118,6 +119,7 @@ impl Findings<'_> {
 /// Every rule of the engine for the flavor of `config`.
 pub fn check(config: &mut Config) -> Result<Vec<Finding>, StartupError> {
     let server = config.server()?;
+    let cors = config.cors()?;
     let mut findings = Findings {
         config,
         found: Vec::new(),
@@ -128,6 +130,14 @@ pub fn check(config: &mut Config) -> Result<Vec<Finding>, StartupError> {
             "server.cert",
             line_of(config, "server", "cert"),
             "set cert and key in [server]. Only dev makes its own certificate".into(),
+        );
+    }
+    if cors.is_some_and(|cors| cors.any_origin()) {
+        findings.add(
+            CORS_ANY_ORIGIN,
+            "cors.origins",
+            line_of(config, "cors", "origins"),
+            "release does not allow every origin. List the exact origins".into(),
         );
     }
     if let Some(vault) = &config.vault {

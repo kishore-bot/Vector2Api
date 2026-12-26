@@ -7,6 +7,7 @@ pub(crate) const PROVIDER: &str = "__vector_provider__";
 pub(crate) const OPERATION: &str = "__vector_operation__";
 pub(crate) const HOOK: &str = "__vector_hook__";
 pub(crate) const SECTION: &str = "__vector_section__";
+pub(crate) const VERSION: &str = "__vector_version__";
 
 #[derive(FromPyObject)]
 pub(crate) struct UnitMark {
@@ -39,6 +40,15 @@ pub(crate) struct OperationMark<'py> {
     pub etag: bool,
     pub rate: Option<Bound<'py, PyAny>>,
     pub adaptive: Option<Bound<'py, PyAny>>,
+}
+
+#[derive(FromPyObject)]
+pub(crate) struct VersionMark<'py> {
+    pub number: Bound<'py, PyAny>,
+    pub deprecated: Option<Bound<'py, PyAny>>,
+    pub sunset: Option<Bound<'py, PyAny>>,
+    /// The mark that was there, when `@versioned` is used twice.
+    pub before: Option<Bound<'py, PyAny>>,
 }
 
 #[derive(FromPyObject)]

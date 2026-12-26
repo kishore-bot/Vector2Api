@@ -6,11 +6,13 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use bytes::Bytes;
+use http::{HeaderMap, Method};
 use v2_core::Response;
 use v2_core::pulse::{Pulse, Trace};
 use v2_security::edge::Extra;
 
 use crate::request::{Call, Head};
+use crate::web::{Asked, PendingEncode};
 
 /// An answer that is ready now, or work that has to wait.
 ///
@@ -48,6 +50,17 @@ pub trait Service: Send + Sync + 'static {
     /// Headers for every answer that does not set them itself.
     fn default_headers(&self) -> &Extra {
         &[]
+    }
+    /// What the last step of an answer needs from the head of its request. None:
+    /// nothing, and `finish` is not called.
+    fn asked(&self, _method: &Method, _headers: &HeaderMap) -> Option<Asked> {
+        None
+    }
+    /// The last step of an answer that goes to an HTTP client: CORS headers and
+    /// compression. Work that cannot be done at once is given back; the transport
+    /// waits for it, and sends the answer as it is when it cannot wait.
+    fn finish(&self, _asked: Asked, _response: &mut Response) -> Option<PendingEncode> {
+        None
     }
     /// Get the optional process-local request sink used by the transport.
     fn pulse(&self) -> Option<&Arc<Pulse>> {

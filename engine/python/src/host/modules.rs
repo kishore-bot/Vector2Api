@@ -130,6 +130,12 @@ impl Plan {
         &self.provided
     }
 
+    /// Whether a module in use gives this service.
+    pub(crate) fn gives(&self, service: &str) -> bool {
+        let mut given = self.loaded.iter().flat_map(|one| &one.manifest.gives);
+        given.any(|name| name == service)
+    }
+
     /// The web paths that the modules in use answer (`[[routes]]`).
     pub(crate) fn web_routes(&self) -> &[WebRoute] {
         &self.web

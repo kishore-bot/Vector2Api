@@ -30,6 +30,7 @@ members = [
     "modules/storage/s3",
     "modules/storage/gcs",
     "modules/storage/azure",
+    "modules/web/compression",
     "modules/web/websocket",
     "modules/web/webtransport",
     "tests/kit",

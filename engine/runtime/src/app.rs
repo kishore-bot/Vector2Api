@@ -5,19 +5,20 @@ use std::net::IpAddr;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use http::{HeaderName, HeaderValue, Method};
+use http::{HeaderMap, HeaderName, HeaderValue, Method};
 use v2_core::error::{invalid, problem_details};
 use v2_core::pulse::{Pulse, SpanKind, Trace};
 use v2_core::{Response, etag};
 use v2_router::Router;
 use v2_schema::parse_json;
 use v2_security::edge::Extra;
-use v2_security::{Adaptive, Proxies, valid_permission};
+use v2_security::{Adaptive, Cors, Proxies, WriteRule, valid_permission};
 
 use crate::media::accept_query;
 use crate::request::{Call, Head};
 use crate::route::Route;
 use crate::service::{Reply, Service};
+use crate::web::{Asked, Compression, PendingEncode, gone_version};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BuildError {
@@ -54,6 +55,9 @@ pub struct App {
     pub(crate) problem_details: bool,
     pub(crate) headers: Vec<(HeaderName, HeaderValue)>,
     pub(crate) proxies: Option<Proxies>,
+    pub(crate) cors: Option<Cors>,
+    pub(crate) writes: Option<WriteRule>,
+    pub(crate) compression: Option<Compression>,
 }
 
 impl fmt::Debug for App {
@@ -93,6 +97,9 @@ impl App {
             problem_details: false,
             headers: Vec::new(),
             proxies: None,
+            cors: None,
+            writes: None,
+            compression: None,
         })
     }
 
@@ -205,6 +212,14 @@ impl Service for App {
         self.late(call, head, trace, admission)
     }
 
+    fn asked(&self, method: &Method, headers: &HeaderMap) -> Option<Asked> {
+        self.asked_of(method, headers)
+    }
+
+    fn finish(&self, asked: Asked, response: &mut Response) -> Option<PendingEncode> {
+        self.finish_answer(asked, response)
+    }
+
     fn trusts_proxy(&self, peer: IpAddr) -> bool {
         self.proxies
             .as_ref()
@@ -216,12 +231,19 @@ impl Service for App {
         let permit = call.adaptive_permit.take();
         let sample = route.adaptive.as_ref().map(Adaptive::sample);
         let tag = call.if_none_match.take();
-        let reply = run_route(route, call, body);
+        let reply = match &route.version {
+            Some(version) if version.retired() => Reply::Now(gone_version()),
+            _ => run_route(route, call, body),
+        };
         let json_query = route.json_query();
-        if !json_query && sample.is_none() && tag.is_none() {
+        let version = route.version.as_deref().cloned();
+        if !json_query && sample.is_none() && tag.is_none() && version.is_none() {
             return reply;
         }
-        let finish = move |response: Response| {
+        let finish = move |mut response: Response| {
+            if let Some(version) = &version {
+                version.mark(&mut response);
+            }
             if let Some(sample) = sample {
                 sample.answered(response.status.is_success());
             }
