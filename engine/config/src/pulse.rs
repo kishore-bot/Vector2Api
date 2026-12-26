@@ -1,0 +1,82 @@
+//! `[pulse]`: what the engine records of its requests. Off until `enabled = true`.
+//! The module `pulse` reads the same section for `permission`.
+
+use v2_core::{StartupError, refuse};
+use v2_schema::Type;
+
+use crate::file::Config;
+use crate::settings::{TEXT, number, optional};
+
+/// `[pulse]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PulseSettings {
+    pub enabled: bool,
+    /// Keep one of this many good requests as a record; 0 keeps errors and slow ones only.
+    pub sample_every: u64,
+    pub slow_ms: u64,
+    /// The records that wait for a reader.
+    pub keep: usize,
+    /// Addresses or blocks whose `traceparent` is believed.
+    pub trust: Vec<String>,
+    /// Serve `/metrics` (module pulse).
+    pub metrics: bool,
+    /// Serve `/healthz` and `/readyz` (module pulse).
+    pub health: bool,
+}
+
+impl Config {
+    /// `[pulse]`, checked. All defaults when the file has no such section.
+    ///
+    /// # Errors
+    /// A value is out of range, or a path is switched on while Pulse is off.
+    pub fn pulse(&mut self) -> Result<PulseSettings, StartupError> {
+        let trust = Type::List {
+            item: Box::new(TEXT),
+            min_len: 0,
+            max_len: 64,
+        };
+        let fields = vec![
+            optional("enabled", Type::Bool, "false"),
+            optional("sample_every", number(0, 1_000_000), "0"),
+            optional("slow_ms", number(0, 86_400_000), "100"),
+            optional("keep", number(1, 65_536), "1024"),
+            optional("trust", trust, "[]"),
+            optional("metrics", Type::Bool, "false"),
+            optional("health", Type::Bool, "false"),
+            optional("permission", TEXT, "\"pulse.read\""),
+        ];
+        let mut values = self.fields("pulse", "PulseSettings", fields)?;
+        let settings = PulseSettings {
+            enabled: values.flag().unwrap_or(false),
+            sample_every: values.number().unwrap_or(0),
+            slow_ms: values.number().unwrap_or(100),
+            keep: values.number().unwrap_or(1024),
+            trust: values.texts().unwrap_or_default(),
+            metrics: values.flag().unwrap_or(false),
+            health: values.flag().unwrap_or(false),
+        };
+        if !settings.enabled && (settings.metrics || settings.health) {
+            refuse!("vector.toml [pulse]: metrics and health need enabled = true. Set it, or remove them.");
+        }
+        Ok(settings)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Config;
+
+    fn read(text: &str) -> Result<super::PulseSettings, v2_core::StartupError> {
+        Config::of_text(text, "dev")?.pulse()
+    }
+
+    #[test]
+    fn pulse_is_off_by_default_and_paths_need_it() {
+        let usual = read("").expect("defaults");
+        assert!(!usual.enabled && !usual.metrics && !usual.health);
+        assert_eq!((usual.sample_every, usual.slow_ms, usual.keep), (0, 100, 1024));
+        assert!(read("[pulse]\nmetrics = true\n").is_err());
+        assert!(read("[pulse]\nenabled = true\nkeep = 0\n").is_err());
+        assert!(read("[pulse]\nenabled = true\nmetrics = true\ntrust = [\"10.0.0.0/8\"]\n").is_ok());
+    }
+}

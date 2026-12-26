@@ -2,9 +2,14 @@
 
 use std::collections::VecDeque;
 use std::hash::{BuildHasher, Hash, RandomState};
-use std::sync::atomic::{AtomicU16, AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicU16, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use http::Method;
+
+use crate::parent::Parent;
+use crate::tally::{METHODS, Tally, Total};
 
 const MAX_RECORDS: usize = 65_536;
 const MAX_SPANS: u16 = 64;
@@ -97,6 +102,12 @@ pub struct Record {
     pub id: u64,
     pub sequence: u64,
     pub route: Option<Arc<str>>,
+    /// The method of the request. `None` for a job.
+    pub method: Option<&'static str>,
+    /// When the request ended, in nanoseconds since 1970.
+    pub ended_unix_ns: u64,
+    /// The position of a trusted caller in its trace.
+    pub parent: Option<Parent>,
     pub status: Option<u16>,
     pub outcome: Outcome,
     pub duration_ns: u64,
@@ -121,6 +132,16 @@ struct Ring {
     overwritten: u64,
 }
 
+/// What one reader gets from the ring.
+#[derive(Debug)]
+pub struct Batch {
+    pub records: Vec<Arc<Record>>,
+    /// The cursor for the next read.
+    pub last: u64,
+    /// Records between the old cursor and this batch that the ring had to give up.
+    pub lost: u64,
+}
+
 /// Process-local record sink. Producers give up on contention and never wait for a reader.
 pub struct Pulse {
     ring: Mutex<Ring>,
@@ -129,6 +150,8 @@ pub struct Pulse {
     slow_ns: u64,
     dropped: AtomicU64,
     tenant_key: RandomState,
+    /// Exact numbers per route, once the routes are declared.
+    tally: OnceLock<Tally>,
 }
 
 impl Pulse {
@@ -145,7 +168,54 @@ impl Pulse {
             slow_ns: nanos(slow),
             dropped: AtomicU64::new(0),
             tenant_key: RandomState::new(),
+            tally: OnceLock::new(),
         })
+    }
+
+    /// Names the routes as `(method, path)`, in their order. The first call counts.
+    pub fn declare<'a>(&self, routes: impl Iterator<Item = (&'a str, &'a str)>) {
+        let _ = self.tally.set(Tally::new(routes));
+    }
+
+    /// The numbers of each route since the start, for all requests, kept or not.
+    #[must_use]
+    pub fn totals(&self) -> Vec<Total> {
+        self.tally.get().map_or_else(Vec::new, Tally::totals)
+    }
+
+    /// One of this many requests is kept; 0 keeps only errors and slow ones.
+    #[must_use]
+    pub fn sample_every(&self) -> u64 {
+        self.sample_every
+    }
+
+    /// Requests that take this long or longer are slow.
+    #[must_use]
+    pub fn slow_ns(&self) -> u64 {
+        self.slow_ns
+    }
+
+    /// Records that found the ring busy and were given up.
+    #[must_use]
+    pub fn dropped(&self) -> u64 {
+        self.dropped.load(Relaxed)
+    }
+
+    /// At most `limit` records after the cursor. The lock is held only to clone
+    /// that many pointers, so writers rarely find the ring busy.
+    #[must_use]
+    pub fn read(&self, after: u64, limit: usize) -> Batch {
+        let ring = self.ring.lock().expect("Pulse ring lock");
+        // A cursor from before a restart starts again.
+        let after = if after > ring.sequence { 0 } else { after };
+        let first = ring.entries.front().map_or(ring.sequence + 1, |record| record.sequence);
+        let skip = usize::try_from((after + 1).saturating_sub(first)).unwrap_or(usize::MAX);
+        let records: Vec<_> = ring.entries.iter().skip(skip).take(limit).cloned().collect();
+        Batch {
+            last: records.last().map_or(after, |record| record.sequence),
+            lost: first.saturating_sub(after + 1),
+            records,
+        }
     }
 
     /// Begin a request. Dropping its guard early records cancellation.
@@ -156,6 +226,8 @@ impl Pulse {
                 id: NEXT_REQUEST.fetch_add(1, Relaxed),
                 start: Instant::now(),
                 next_span: AtomicU16::new(1),
+                method: AtomicUsize::new(usize::MAX),
+                slot: AtomicUsize::new(0),
                 state: Mutex::new(State::default()),
             }),
             status: None,
@@ -217,6 +289,7 @@ impl Pulse {
 struct State {
     route: Option<Arc<str>>,
     tenant: Option<u64>,
+    parent: Option<Parent>,
     spans: Vec<SpanRecord>,
     events: Vec<EventRecord>,
     closed: bool,
@@ -227,6 +300,10 @@ pub struct Trace {
     id: u64,
     start: Instant,
     next_span: AtomicU16,
+    /// The place in [`METHODS`]; past its end for a job.
+    method: AtomicUsize,
+    /// The route: 0 without one, else its number plus one.
+    slot: AtomicUsize,
     state: Mutex<State>,
 }
 
@@ -270,10 +347,28 @@ impl Trace {
         if label.len() <= MAX_ROUTE_BYTES
             && label
                 .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"/{}._-".contains(&b))
+                .all(|b| b.is_ascii_alphanumeric() || b"/{}._-:*".contains(&b))
             && let Ok(mut state) = self.state.try_lock()
         {
             state.route = Some(label.clone());
+        }
+    }
+
+    /// Keeps the method, as one of the known names.
+    pub fn method(&self, method: &Method) {
+        let at = METHODS.iter().position(|known| *known == method.as_str()).unwrap_or(0);
+        self.method.store(at, Relaxed);
+    }
+
+    /// Keeps the route by its number in the declared routes.
+    pub fn matched(&self, route: usize) {
+        self.slot.store(route + 1, Relaxed);
+    }
+
+    /// Keeps the position of a caller that the app trusts.
+    pub fn parent(&self, parent: Parent) {
+        if let Ok(mut state) = self.state.try_lock() {
+            state.parent = Some(parent);
         }
     }
 
@@ -352,8 +447,14 @@ impl Request {
     }
 
     fn publish(&self, outcome: Outcome) {
-        let duration_ns = nanos(self.trace.start.elapsed());
+        let duration = self.trace.start.elapsed();
+        let duration_ns = nanos(duration);
         let slow = duration_ns >= self.pulse.slow_ns;
+        let slot = self.trace.slot.load(Relaxed);
+        let tally = self.pulse.tally.get();
+        if let Some(tally) = tally {
+            tally.add(self.trace.method.load(Relaxed), slot, self.status, outcome, duration, slow);
+        }
         let keep = slow
             || outcome != Outcome::Completed
             || self.status.is_some_and(|status| status >= 400)
@@ -371,7 +472,8 @@ impl Request {
         }
         let mut spans = std::mem::take(&mut state.spans);
         let mut events = std::mem::take(&mut state.events);
-        let route = state.route.take();
+        let route = state.route.take().or_else(|| tally.and_then(|tally| tally.route(slot)).map(Arc::from));
+        let parent = state.parent.take();
         let tenant = state.tenant.take();
         drop(state);
         // Reserve space for the final conditions, even if the handler filled its event budget.
@@ -409,6 +511,9 @@ impl Request {
             id: self.trace.id,
             sequence: 0,
             route,
+            method: METHODS.get(self.trace.method.load(Relaxed)).copied(),
+            ended_unix_ns: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, nanos),
+            parent,
             status: self.status,
             outcome,
             duration_ns,
@@ -436,6 +541,56 @@ fn nanos(duration: Duration) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reader_gets_a_batch_and_learns_what_it_lost() {
+        let pulse = Arc::new(Pulse::new(3, 1, Duration::MAX).unwrap());
+        for _ in 0..5 {
+            pulse.start().finish(Some(200), Outcome::Completed);
+        }
+        let batch = pulse.read(0, 2);
+        assert_eq!((batch.records.len(), batch.last, batch.lost), (2, 4, 2));
+        let rest = pulse.read(batch.last, 10);
+        assert_eq!((rest.records.len(), rest.last, rest.lost), (1, 5, 0));
+        assert_eq!(pulse.read(99, 10).records.len(), 3);
+    }
+
+    #[test]
+    fn many_writers_lose_no_count_and_the_ring_stays_bounded() {
+        let pulse = Arc::new(Pulse::new(8, 1, Duration::MAX).unwrap());
+        pulse.declare([("GET", "/a")].into_iter());
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    for _ in 0..500 {
+                        let request = pulse.start();
+                        request.trace().matched(0);
+                        request.finish(Some(200), Outcome::Completed);
+                    }
+                });
+            }
+        });
+        assert_eq!(pulse.totals()[0].classes[0], 4000);
+        let batch = pulse.read(0, 100);
+        assert!(batch.records.len() <= 8);
+        assert_eq!(batch.last + pulse.dropped(), 4000);
+    }
+
+    #[test]
+    fn a_record_names_the_declared_route_and_no_value_of_the_request() {
+        let pulse = Arc::new(Pulse::new(1, 1, Duration::MAX).unwrap());
+        pulse.declare([("GET", "/users/{id}")].into_iter());
+        let request = pulse.start();
+        request.trace().method(&Method::from_bytes(b"SECRET-VALUE").unwrap());
+        request.trace().matched(0);
+        request.trace().tenant(&pulse, &"private-tenant");
+        request.finish(Some(200), Outcome::Completed);
+        let record = &pulse.snapshot().records[0];
+        assert_eq!(record.route.as_deref(), Some("/users/{id}"));
+        assert_eq!(record.method, Some("_OTHER"));
+        let text = format!("{record:?}");
+        assert!(!text.contains("private-tenant") && !text.contains("SECRET-VALUE"));
+    }
 
     #[test]
     fn pulse_retains_errors_and_slow_results_and_exports_in_completion_order() {

@@ -54,6 +54,9 @@ impl App {
         head: &Head<'_>,
         trace: Option<&Arc<Trace>>,
     ) -> Result<(usize, Vec<Box<str>>), Response> {
+        if let Some(trace) = trace {
+            self.note_request(trace, head);
+        }
         let (methods, path) = self
             .router
             .find(head.path)
@@ -71,7 +74,7 @@ impl App {
             })
             .ok_or_else(|| Response::from(Error::WrongMethod).header(ALLOW, methods.allow()))?;
         if let Some(trace) = trace {
-            trace.route(&self.routes[index].path);
+            trace.matched(index);
         }
         Ok((index, path))
     }

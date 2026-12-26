@@ -14,7 +14,7 @@ use v2_abi::Answer;
 use v2_config::{Config, EntryKind};
 use v2_loader::{KindEntry, Kinds, Loaded, Section, Set, Value, WebRoute, load_all};
 
-use super::doors::{Engine, place_web};
+use super::doors::{Engine, place_web, switched};
 use crate::declare::Provided;
 use crate::bridge::answers::{module_error, to_python};
 use crate::bridge::cells::Args;
@@ -75,7 +75,7 @@ impl Plan {
             }
             let table = config.module_section(name);
             let path = table.as_ref().and_then(|table| table.get("path")).map(|value| value.as_str());
-            web.extend(place_web(name, module.manifest.routes.clone(), path)?);
+            web.extend(place_web(name, switched(config, name, module.manifest.routes.clone())?, path)?);
             let mut section = Section::from_table(table.as_ref());
             for secret in &module.manifest.secrets {
                 if let Some(value) = config.secret(name, secret).map_err(from_core)? {

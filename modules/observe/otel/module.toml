@@ -1,6 +1,12 @@
+# Traces and metrics of the app, sent as OTLP over HTTP (protobuf) to a collector.
+# Needs [pulse] enabled = true. Set [otel] endpoint = "https://collector:4318".
+# Headers for the collector are a secret: vector2 secrets set otel.headers
+# with a value such as authorization=Bearer x,x-team=shop
 [module]
 name = "otel"
 about = "OpenTelemetry export"
-state = "planned"
+state = "trial"
 needs = []
-gives = []
+gives = ["otel.status/1"]
+uses = ["engine.pulse/1"]
+secrets = ["headers"]

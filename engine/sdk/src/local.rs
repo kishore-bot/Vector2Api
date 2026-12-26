@@ -65,6 +65,10 @@ impl<M: Module> Local<M> {
         }
     }
 
+    pub(crate) fn host(&self) -> Host {
+        self.host
+    }
+
     pub(crate) fn asks(&self) -> &Rc<AskTable> {
         &self.asks
     }

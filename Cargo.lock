@@ -3823,6 +3823,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "v2-observe-wire"
+version = "2.0.0-dev"
+dependencies = [
+ "serde",
+ "v2-sdk",
+]
+
+[[package]]
 name = "v2-oidc"
 version = "2.0.0-dev"
 dependencies = [
@@ -3835,6 +3843,17 @@ dependencies = [
  "v2-identity",
  "v2-sdk",
  "zeroize",
+]
+
+[[package]]
+name = "v2-otel"
+version = "2.0.0-dev"
+dependencies = [
+ "ring",
+ "tokio",
+ "v2-client",
+ "v2-observe-wire",
+ "v2-sdk",
 ]
 
 [[package]]
@@ -3866,6 +3885,17 @@ dependencies = [
  "v2-schema",
  "v2-sdk",
  "v2-sql",
+]
+
+[[package]]
+name = "v2-pulse"
+version = "2.0.0-dev"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tokio",
+ "v2-observe-wire",
+ "v2-sdk",
 ]
 
 [[package]]

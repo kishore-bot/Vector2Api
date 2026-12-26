@@ -5,6 +5,7 @@
 mod call;
 mod info;
 mod paths;
+mod pulse;
 mod web;
 mod web_answer;
 
@@ -21,6 +22,7 @@ use super::auth::FixedAuth;
 
 pub(crate) use info::{Info, of as infos_of};
 pub(crate) use paths::{check as check_web, placed as place_web};
+pub(crate) use pulse::{Recording, switched};
 pub(crate) use web::{Shared as WebShared, routes as web_routes};
 
 /// Calls from modules that run at once in one worker. A call past it is refused
@@ -89,6 +91,9 @@ impl Doors for Engine {
             let list = info::list(&read(&self.infos));
             done.answer(cell_answer(OK, Owned::List(list)));
             return;
+        }
+        if service == "engine.pulse/1" {
+            return pulse::answer(self.app(), args, done);
         }
         self.call(args, switch, done);
     }

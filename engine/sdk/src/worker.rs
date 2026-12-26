@@ -15,11 +15,13 @@ use tokio::task::LocalSet;
 use v2_abi::{Answer, Done};
 
 use crate::arena::Arena;
-use crate::ask;
+use crate::ask::{self, AsyncHost};
+use crate::call::{Guarded, Work};
 use crate::flow::{Flow, Flows, Receiver, Sender};
-use crate::host::Host;
+use crate::host::{Host, Level};
 use crate::local::Local;
 use crate::module::Module;
+use crate::reply::Reply;
 
 /// A call that waits to be started on the thread of its instance.
 pub(crate) struct Queued {
@@ -168,10 +170,33 @@ pub(crate) fn spawn<M: Module>(
     Ok(())
 }
 
+/// Starts [`Module::start`]. A failure or a panic of it is written to the log:
+/// nothing else would show that the work ended.
+fn own_work<M: Module>(state: Arc<M::Instance>, local: &Local<M>) {
+    let host = AsyncHost::new(Rc::clone(local.asks()));
+    // Inside the future, so that `Guarded` catches a panic of `start` itself too.
+    let work: Work = Box::pin(async move {
+        match M::start(state, host) {
+            Some(work) => work.await,
+            None => Ok(Reply::Nothing),
+        }
+    });
+    let log = local.host();
+    tokio::task::spawn_local(async move {
+        if let Err(error) = Guarded(work).await {
+            let message = format!("{}: its own work ended: {}", M::NAME, error.message());
+            log.log(Level::Error, &message);
+        }
+    });
+}
+
 /// The loop of the thread: wait for a wake-up, handle the batch, send the answers.
 /// Ends with the ticket of `close`.
 async fn serve<M: Module>(local: Rc<Local<M>>) -> u64 {
     local.flush();
+    if let Some(state) = local.state.clone() {
+        own_work::<M>(state, &local);
+    }
     loop {
         local.inbox.wake.notified().await;
         for cmd in local.inbox.take() {

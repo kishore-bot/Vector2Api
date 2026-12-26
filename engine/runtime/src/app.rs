@@ -7,6 +7,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 use http::{HeaderMap, HeaderName, HeaderValue, Method};
 use v2_core::error::{invalid, problem_details};
+use v2_core::parent::Parent;
 use v2_core::pulse::{Pulse, SpanKind, Trace};
 use v2_core::{Response, etag};
 use v2_router::Router;
@@ -52,6 +53,8 @@ pub struct App {
     pub(crate) router: Router,
     pub(crate) routes: Vec<Route>,
     pub(crate) pulse: Option<Arc<Pulse>>,
+    /// The callers whose `traceparent` Pulse believes.
+    pulse_trust: Option<Proxies>,
     pub(crate) problem_details: bool,
     pub(crate) headers: Vec<(HeaderName, HeaderValue)>,
     pub(crate) proxies: Option<Proxies>,
@@ -94,6 +97,7 @@ impl App {
             router,
             routes,
             pulse: None,
+            pulse_trust: None,
             problem_details: false,
             headers: Vec::new(),
             proxies: None,
@@ -105,8 +109,26 @@ impl App {
 
     /// Enable Pulse for transports serving this application.
     pub fn with_pulse(mut self, pulse: Arc<Pulse>) -> Self {
+        pulse.declare(self.routes.iter().map(|route| (route.method.as_str(), &*route.path)));
         self.pulse = Some(pulse);
         self
+    }
+
+    /// Believe the `traceparent` of these socket peers.
+    pub fn with_pulse_trust(mut self, trust: Proxies) -> Self {
+        self.pulse_trust = Some(trust);
+        self
+    }
+
+    /// What Pulse keeps of a request before its route is known.
+    pub(crate) fn note_request(&self, trace: &Trace, head: &Head<'_>) {
+        trace.method(head.method);
+        let trusted = |peer: IpAddr| self.pulse_trust.as_ref().is_some_and(|trust| trust.trusts(peer.to_canonical()));
+        if head.peer.is_some_and(trusted)
+            && let Some(parent) = Parent::read(head.headers)
+        {
+            trace.parent(parent);
+        }
     }
 
     /// Headers for every answer, such as the security headers.

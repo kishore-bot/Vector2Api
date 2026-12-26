@@ -1,6 +1,37 @@
+# What the app did: requests, errors, times. Needs [pulse] enabled = true.
+# [pulse] metrics = true serves /metrics, health = true serves /healthz and /readyz.
+# /metrics answers a caller on this computer (without a proxy), or one whose token
+# has the permission of [pulse] permission (pulse.read).
 [module]
 name = "pulse"
-about = "What your app did: requests, errors, slow queries"
-state = "planned"
+about = "What your app did: requests, errors, slow ones"
+state = "trial"
 needs = []
-gives = []
+gives = ["pulse.read/1", "pulse.http/1", "pulse.command/1"]
+private = ["pulse.http/1"]
+uses = ["engine.pulse/1"]
+
+# Public for the engine; the module checks the caller itself.
+[[routes]]
+method = "GET"
+path = "/metrics"
+service = "pulse.http/1"
+headers = ["vector-local"]
+public = true
+
+[[routes]]
+method = "GET"
+path = "/healthz"
+service = "pulse.http/1"
+public = true
+
+[[routes]]
+method = "GET"
+path = "/readyz"
+service = "pulse.http/1"
+public = true
+
+[[commands]]
+name = "pulse"
+about = "Requests, errors and times of the running app (--follow, --json)"
+service = "pulse.command/1"

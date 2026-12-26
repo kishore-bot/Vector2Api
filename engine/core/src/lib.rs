@@ -5,9 +5,11 @@ mod answer;
 pub mod error;
 pub mod etag;
 pub mod limits;
+pub mod parent;
 pub mod profile;
 pub mod pulse;
 mod startup;
+pub mod tally;
 
 pub use answer::{Broken, Parts, Response, response_header};
 pub use error::Error;

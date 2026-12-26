@@ -2,6 +2,11 @@
 
 use crate::args::Args;
 #[cfg(feature = "async")]
+use std::sync::Arc;
+
+#[cfg(feature = "async")]
+use crate::ask::AsyncHost;
+#[cfg(feature = "async")]
 use crate::call::{Call, Work};
 #[cfg(feature = "async")]
 use crate::flow::Out;
@@ -53,6 +58,14 @@ pub trait Module: Sized + Send + Sync + 'static {
     /// Makes an instance. It must not block: it answers the open call as soon as
     /// it returns. `host` is used here to find other services.
     fn open(settings: Self::Settings, host: &Host) -> Result<Self::Instance, Error>;
+
+    /// Work of the module's own, such as a loop that collects. It runs on the thread
+    /// of the instance from the open until the close, which drops it. Only a module
+    /// with an async service has that thread.
+    #[cfg(feature = "async")]
+    fn start(_instance: Arc<Self::Instance>, _host: AsyncHost) -> Option<Work> {
+        None
+    }
 }
 
 /// A sync service. It answers at once, with the result of the function.

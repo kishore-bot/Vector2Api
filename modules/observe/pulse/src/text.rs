@@ -1,0 +1,73 @@
+//! The report and the follow lines as text for a terminal.
+
+use std::fmt::Write;
+
+use crate::report::{Numbers, Report};
+use crate::snapshot::Brief;
+
+/// The routes and requests that the text shows; `--json` has all.
+const ROWS: usize = 30;
+
+fn ms(value: Option<f64>) -> String {
+    value.map_or_else(|| "-".to_owned(), |value| format!("{value:.1}"))
+}
+
+pub(crate) fn numbers(all: &Numbers) -> String {
+    format!(
+        "{} requests, {} errors, {} slow, p50 {} ms, p95 {} ms, p99 {} ms",
+        all.requests,
+        all.errors,
+        all.slow,
+        ms(all.p50_ms),
+        ms(all.p95_ms),
+        ms(all.p99_ms)
+    )
+}
+
+/// Method and route come from the app's own declarations; nothing a client sent.
+pub(crate) fn request(one: &Brief) -> String {
+    let status = one.status.map_or_else(|| "-".to_owned(), |status| status.to_string());
+    format!(
+        "{:<7} {:<40} {status:>3} {:>9.1} ms {}{}",
+        one.method.as_deref().unwrap_or("-"),
+        one.route.as_deref().unwrap_or("(no route)"),
+        one.ms,
+        one.outcome,
+        if one.slow { " slow" } else { "" }
+    )
+}
+
+pub(crate) fn report(report: &Report) -> String {
+    let mut text = format!(
+        "{}: {} worker(s), slow from {} ms\nlast minute: {}, {:.1} a second\n\n",
+        report.app,
+        report.workers,
+        report.slow_ms,
+        numbers(&report.minute),
+        report.per_second
+    );
+    let _ = writeln!(text, "since the start:\n{:<7} {:<40} {:>9} {:>6} {:>6} {:>6} {:>9} {:>9}", "", "route", "requests", "5xx", "4xx", "slow", "p50 ms", "p99 ms");
+    for route in report.routes.iter().take(ROWS) {
+        let name = if route.route.is_empty() { "(no route)" } else { &route.route };
+        let n = &route.numbers;
+        let _ = writeln!(
+            text,
+            "{:<7} {name:<40} {:>9} {:>6} {:>6} {:>6} {:>9} {:>9}",
+            route.method, n.requests, n.errors, n.client_errors, n.slow, ms(n.p50_ms), ms(n.p99_ms)
+        );
+    }
+    if report.routes.len() > ROWS {
+        let _ = writeln!(text, "and {} more routes: --json shows all", report.routes.len() - ROWS);
+    }
+    let shown = report.recent.len().min(ROWS);
+    if shown > 0 {
+        let _ = writeln!(text, "\nkept requests (errors, slow and sampled ones), newest last:");
+        for one in &report.recent[report.recent.len() - shown..] {
+            let _ = writeln!(text, "{}", request(one));
+        }
+    }
+    if report.lost > 0 {
+        let _ = writeln!(text, "\n{} kept requests were lost before a reader got them. Raise [pulse] keep.", report.lost);
+    }
+    text
+}

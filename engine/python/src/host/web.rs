@@ -8,6 +8,7 @@ use v2_config::{CompressionSettings, Config, CorsSettings};
 use v2_runtime::{App as Routes, Coding, Compression};
 use v2_security::{CorsRules, WriteRule};
 
+use super::doors::Recording;
 use super::encoder::{ModuleEncoder, SERVICE};
 use super::modules;
 use crate::errors::{from_core, stop};
@@ -17,6 +18,8 @@ pub(super) struct Web {
     /// Set only when a module in use compresses.
     compression: Option<CompressionSettings>,
     session_cookie: Option<String>,
+    /// `[pulse]`.
+    pulse: Recording,
 }
 
 impl Web {
@@ -37,15 +40,18 @@ impl Web {
             // In use without a section: the usual settings.
             None => in_use.then(CompressionSettings::default),
         };
+        let pulse = Recording::read(config, modules.is_some_and(|plan| plan.gives("pulse.read/1")))?;
         Ok(Self {
             cors,
             compression,
             session_cookie,
+            pulse,
         })
     }
 
     /// The app with these settings. It must have all its routes.
-    pub fn apply(&self, mut app: Routes) -> PyResult<Routes> {
+    pub fn apply(&self, app: Routes) -> PyResult<Routes> {
+        let mut app = self.pulse.apply(app)?;
         if let Some(cookie) = &self.session_cookie {
             let origins = self.cors.as_ref().map_or(&[][..], |cors| &cors.origins);
             app = app.with_write_rule(WriteRule::new(cookie, origins));

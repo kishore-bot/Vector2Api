@@ -73,6 +73,9 @@ impl Drop for Lease {
     }
 }
 
+/// The name a module asks for to learn that a request came from this computer.
+const LOCAL: &str = "vector-local";
+
 /// A text cell; a text too long for a cell is NULL, which the service sees as missing.
 fn text(value: &str) -> Cell<'_> {
     Cell::text(value).unwrap_or(Cell::NULL)
@@ -123,6 +126,13 @@ fn run(
     // Every cell borrows something that lives until the call is made.
     let mut pairs: Vec<[Cell<'_>; 2]> = Vec::new();
     for name in &spec.headers {
+        // Made by the engine, never read from the client: the caller is on this computer.
+        if name == LOCAL {
+            if super::pulse::local(call.address, &raw.headers) {
+                pairs.push([text(LOCAL), text("1")]);
+            }
+            continue;
+        }
         for value in raw.headers.get_all(name.as_str()) {
             // Refused, not left out: the module would take a broken `origin` for none.
             let Ok(value) = value.to_str() else {
