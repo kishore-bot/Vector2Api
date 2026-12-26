@@ -76,6 +76,9 @@ pub struct LimitSettings {
     /// A call that holds up all other requests for longer is reported in the
     /// log. Zero turns this off.
     pub slow_step: Duration,
+    /// Runs of work (jobs, events, schedules) at once in one worker. Work never
+    /// takes the places of requests.
+    pub max_work: usize,
 }
 
 impl Default for LimitSettings {
@@ -102,6 +105,7 @@ impl Default for LimitSettings {
             write_timeout: seconds(10),
             drain: seconds(10),
             slow_step: Duration::from_millis(100),
+            max_work: 64,
         }
     }
 }
@@ -202,6 +206,7 @@ impl Config {
             optional("write_timeout", SECONDS, &time(c.write_timeout)),
             optional("drain", SECONDS, &time(c.drain)),
             optional("slow_step", SECONDS, &time(c.slow_step)),
+            optional("max_work", COUNT, &count(c.max_work)),
         ];
         self.limits_in_code = Some(code.clone());
         let mut v = self.fields("limits", "Limits", fields)?;
@@ -227,6 +232,7 @@ impl Config {
             write_timeout: v.seconds().unwrap_or(code.write_timeout),
             drain: v.seconds().unwrap_or(code.drain),
             slow_step: v.seconds().unwrap_or(code.slow_step),
+            max_work: v.number().unwrap_or(code.max_work),
         })
     }
 

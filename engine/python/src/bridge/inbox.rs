@@ -18,6 +18,7 @@ use v2_security::Verified;
 
 use super::pipe::{self, Pipe};
 use super::wake::{Fd, Wake};
+use super::work_queue::WorkJob;
 use crate::host::verified;
 
 /// One request for a Python handler.
@@ -59,6 +60,11 @@ pub(crate) enum Message {
     Room(u64),
     /// The server has ended. Holds the number of requests cut off.
     Stopped(usize),
+    Work(WorkJob),
+    /// The module no longer waits for this run.
+    CancelWork(u64),
+    /// The app stops and the runs that are left are cut off.
+    CancelAllWork,
 }
 
 #[derive(Default)]
@@ -66,6 +72,12 @@ struct State {
     /// Calls to essential routes. They go first.
     essential: VecDeque<Job>,
     queue: VecDeque<Message>,
+    /// Runs of marked methods. Not counted in the limit of requests: the seats
+    /// of work limit them.
+    work: VecDeque<WorkJob>,
+    next_work: u64,
+    /// The app stops: no new work. Set at the first stop.
+    closed: Option<Instant>,
     next_id: u64,
     /// The event was signaled and not taken yet.
     signaled: bool,
@@ -86,6 +98,11 @@ pub(crate) struct Inbox {
 impl State {
     fn len(&self) -> usize {
         self.essential.len() + self.queue.len()
+    }
+
+    /// Something waits for Python.
+    fn waits(&self) -> bool {
+        self.len() > 0 || !self.work.is_empty()
     }
 }
 
@@ -141,7 +158,7 @@ impl Inbox {
             self.arrived.notified().await;
             let mut state = self.lock();
             state.busy = std::mem::take(&mut state.turn) > 1;
-            let signal = state.len() > 0 && !state.signaled;
+            let signal = state.waits() && !state.signaled;
             state.signaled |= signal;
             drop(state);
             if signal {
@@ -213,6 +230,57 @@ impl Inbox {
         self.push(Message::Cancel(id));
     }
 
+    /// Queues a run of work, or gives it back when the app stops.
+    #[allow(clippy::result_large_err)] // The job itself comes back, only at a stop.
+    pub(crate) fn push_work(&self, mut job: WorkJob) -> Result<u64, WorkJob> {
+        let mut state = self.lock();
+        if state.closed.is_some() {
+            return Err(job);
+        }
+        let id = state.next_work;
+        state.next_work += 1;
+        job.id = id;
+        state.work.push_back(job);
+        let signaled = std::mem::replace(&mut state.signaled, true);
+        drop(state);
+        if !signaled {
+            self.signal();
+        }
+        Ok(id)
+    }
+
+    /// The module cancels a run. One that has not started is removed here.
+    pub(crate) fn cancel_work(&self, id: u64) {
+        let mut state = self.lock();
+        let at = state.work.iter().position(|job| job.id == id);
+        let queued = at.and_then(|at| state.work.remove(at));
+        drop(state);
+        match queued {
+            // Dropping it answers, outside the lock.
+            Some(job) => drop(job),
+            None => self.push(Message::CancelWork(id)),
+        }
+    }
+
+    /// No new work from now on. Gives the runs that never started, to be dropped by
+    /// the caller. A second call with `cut` cuts off what runs.
+    pub(crate) fn close_work(&self, cut: bool) -> Vec<WorkJob> {
+        let mut state = self.lock();
+        let again = state.closed.is_some();
+        state.closed.get_or_insert_with(Instant::now);
+        let queued = state.work.drain(..).collect();
+        drop(state);
+        if again && cut {
+            self.push(Message::CancelAllWork);
+        }
+        queued
+    }
+
+    /// Since when no new work is taken.
+    pub(crate) fn work_closed(&self) -> Option<Instant> {
+        self.lock().closed
+    }
+
     /// Takes up to `max` messages. Signals again when some are left, so other
     /// asyncio work gets a turn in between.
     pub(crate) fn take(&self, max: usize) -> Vec<Message> {
@@ -222,7 +290,11 @@ impl Inbox {
         let mut messages: Vec<_> = state.essential.drain(..first).map(Message::Call).collect();
         let n = state.queue.len().min(max - first);
         messages.extend(state.queue.drain(..n));
-        let more = state.len() > 0;
+        // Requests come first and keep their places. Work fills what is left of the
+        // batch, and at least one run goes each turn, so it cannot starve.
+        let room = max.saturating_sub(messages.len()).max(1).min(state.work.len());
+        messages.extend(state.work.drain(..room).map(Message::Work));
+        let more = state.waits();
         state.signaled = more;
         drop(state);
         if more {
@@ -297,6 +369,7 @@ mod tests {
     use v2_runtime::{App, Head, Route, Service};
 
     use super::*;
+    use crate::bridge::work_queue::WorkReply;
 
     /// How often the event was signaled since the last read.
     fn signals(inbox: &Inbox) -> u64 {
@@ -372,6 +445,57 @@ mod tests {
         // A control message does not wait for the next turn.
         inbox.push(Message::Stopped(0));
         assert_eq!(signals(&inbox), 1);
+    }
+
+    fn job() -> WorkJob {
+        WorkJob {
+            id: 0,
+            work: 0,
+            who: None,
+            input: Data::Object(Vec::new()),
+            seconds: 1,
+            name: None,
+            reply: WorkReply::empty(),
+        }
+    }
+
+    #[tokio::test]
+    async fn work_takes_no_place_of_a_request_and_cannot_starve() {
+        let inbox = Inbox::new(2).unwrap();
+        let app = app(&inbox);
+        for _ in 0..3 {
+            assert!(inbox.push_work(job()).is_ok());
+        }
+        assert_eq!(signals(&inbox), 1);
+        // Work does not fill the queue of requests.
+        let replies = [call(&app), call(&app)];
+        assert_eq!(inbox.queue_depth(), 2);
+        let batch = inbox.take(2);
+        let work = |m: &Message| matches!(m, Message::Work(_));
+        assert_eq!(batch.iter().filter(|m| work(m)).count(), 1, "one goes each turn");
+        assert_eq!(batch.len(), 3);
+        assert!(inbox.take(8).iter().all(work));
+        drop(replies);
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_run_leaves_the_queue_and_a_stop_takes_no_new_one() {
+        let inbox = Inbox::new(2).unwrap();
+        let first = inbox.push_work(job()).ok().unwrap();
+        inbox.cancel_work(first);
+        assert!(inbox.take(8).is_empty());
+        // One that is gone already is told to Python.
+        inbox.cancel_work(first);
+        assert!(matches!(inbox.take(8)[..], [Message::CancelWork(id)] if id == first));
+        assert!(inbox.push_work(job()).is_ok());
+        assert_eq!(inbox.close_work(true).len(), 1);
+        assert!(inbox.push_work(job()).is_err());
+        assert!(inbox.take(8).is_empty());
+        // Only a second stop that cuts off says so.
+        inbox.close_work(false);
+        assert!(inbox.take(8).is_empty());
+        inbox.close_work(true);
+        assert!(matches!(inbox.take(8)[..], [Message::CancelAllWork]));
     }
 
     #[tokio::test]

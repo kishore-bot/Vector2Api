@@ -58,7 +58,8 @@ pub(super) fn of(
     let Some(function) = handler.getattr_opt("__func__")? else {
         return Ok(None);
     };
-    let Some(mark) = function.getattr_opt(MARK)? else {
+    // `None` marks a class that calls modules, without a direct form (`@job`).
+    let Some(mark) = function.getattr_opt(MARK)?.filter(|mark| !mark.is_none()) else {
         return Ok(None);
     };
     let mark = mark.cast_into::<PyTuple>()?;

@@ -19,6 +19,9 @@ mod shape;
 mod tools;
 mod units;
 mod version;
+mod work;
+mod work_find;
+mod work_mark;
 mod world;
 
 pub(crate) use contract::{ContractSpec, mark_contract};
@@ -29,4 +32,5 @@ pub(crate) use hooks::{Hook, hooks_of};
 pub(crate) use provided::Provided;
 pub(crate) use tools::{Tools, type_name};
 pub(crate) use units::{Operation, Source, compile};
+pub(crate) use work::{WorkArg, WorkInfo, WorkMethod, collect as collect_work};
 pub(crate) use world::{How, PyWorld};

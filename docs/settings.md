@@ -110,6 +110,7 @@ idle_timeout = 30
 request_deadline = 30
 write_timeout = 10
 drain = 10
+max_work = 64               # runs of work of modules (jobs, events) at once in one worker
 slow_step = 0.1              # calls that block longer are logged; 0 turns this off
 ```
 

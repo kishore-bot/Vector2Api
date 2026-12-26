@@ -330,5 +330,5 @@ fn child_process(py: Python<'_>, child: Child) -> Outcome {
 
 /// First stop drains the requests, the second cuts them off.
 fn stop_server(server: &Py<Server>) {
-    server.get().stop();
+    server.get().stop(false);
 }

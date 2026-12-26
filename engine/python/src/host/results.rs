@@ -55,7 +55,7 @@ impl Server {
                 if self.is_cancelled(py, &error) {
                     return Ok(());
                 }
-                self.report(py, handler, error)
+                self.report(py, &handler.operation.name, error)
             }
         }
     }
@@ -79,24 +79,24 @@ impl Server {
                 Err(broken) => (Error::Internal.into(), Some(broken)),
             };
             let _ = reply.send(Answer::Full(response));
-            return broken.map_or(Ok(()), |broken| self.report(py, handler, broken));
+            let name = &handler.operation.name;
+            return broken.map_or(Ok(()), |broken| self.report(py, name, broken));
         }
         let _ = reply.send(Answer::Full(Error::Internal.into()));
-        self.report(py, handler, error)
+        self.report(py, &handler.operation.name, error)
     }
 
-    fn is_cancelled(&self, py: Python<'_>, error: &PyErr) -> bool {
+    pub(super) fn is_cancelled(&self, py: Python<'_>, error: &PyErr) -> bool {
         error.is_instance(py, self.event_loop.cancelled.bind(py))
     }
 
     /// Something for the log, not for the client.
-    fn report(&self, py: Python<'_>, handler: &Handler, error: PyErr) -> PyResult<()> {
+    pub(super) fn report(&self, py: Python<'_>, name: &str, error: PyErr) -> PyResult<()> {
         if error.is_instance_of::<PyKeyboardInterrupt>(py)
             || error.is_instance_of::<PySystemExit>(py)
         {
             return Err(error);
         }
-        let name = &*handler.operation.name;
         self.event_loop
             .failed
             .call1(py, (name, error.into_value(py)))?;
@@ -123,7 +123,7 @@ impl Server {
 }
 
 /// The answer that a `VectorError` describes.
-fn public(error: &PyErr, py: Python<'_>) -> PyResult<Response> {
+pub(super) fn public(error: &PyErr, py: Python<'_>) -> PyResult<Response> {
     let value = error.value(py);
     let status: u16 = value.getattr(intern!(py, "status"))?.extract()?;
     let code: String = value.getattr(intern!(py, "code"))?.extract()?;

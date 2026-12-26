@@ -23,7 +23,7 @@ use crate::declare::Source;
 use crate::values::ClientAddress;
 
 /// How far a handler came at once.
-enum Started<'py> {
+pub(super) enum Started<'py> {
     Value(Bound<'py, PyAny>),
     Task(Bound<'py, PyAny>),
 }
@@ -150,7 +150,7 @@ impl Server {
 
     /// A real asyncio Task, so every asyncio library works. An eager start runs
     /// it at once. One that never waits never touches the loop.
-    fn task<'py>(&self, coroutine: Bound<'py, PyAny>) -> PyResult<Started<'py>> {
+    pub(super) fn task<'py>(&self, coroutine: Bound<'py, PyAny>) -> PyResult<Started<'py>> {
         let py = coroutine.py();
         let options = &self.event_loop;
         let task = invoke::call(

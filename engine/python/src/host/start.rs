@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, PoisonError};
 
 use pyo3::prelude::*;
-use v2_config::ErrorShape;
+use v2_config::{ErrorShape, ServerSettings};
 use v2_core::limits::Gate;
 use v2_core::response_header;
 use v2_runtime::App as Routes;
@@ -15,13 +15,15 @@ use v2_transport::{Listen, TcpPort};
 use super::app::App;
 use super::auth::{Door, FixedTokens};
 use super::direct;
-use super::doors::{WebShared, infos_of, web_routes};
+use super::doors::{WebShared, WorkDoor, infos_of, web_routes};
 use super::modules;
 use super::routes::{routes, tenants};
-use super::server::{Handler, Loop, Server};
+use super::net::Net;
+use super::server::{Handler, Loop, Server, WorkSetup};
 use super::steps::Steps;
 use super::verify::ModuleAuth;
-use super::workers::Shared;
+use super::work::Runnable;
+use super::workers::{Shared, Taken};
 use crate::bridge::inbox::Inbox;
 use crate::declare::Tools;
 use crate::errors::{from_core, stop};
@@ -74,6 +76,7 @@ pub(super) fn server<'py>(
     host: Option<String>,
     port: Option<u16>,
     shared: Option<Bound<'py, Shared>>,
+    listen: bool,
 ) -> PyResult<Server> {
     let py = steps.py();
     let taken = shared
@@ -159,8 +162,22 @@ pub(super) fn server<'py>(
         .with_problem_details(app_of.server.errors == ErrorShape::Problem)
         .with_headers(headers);
     let app = Arc::new(app);
+    let works: Vec<Runnable> = app_of
+        .works
+        .iter()
+        .map(|one| Runnable {
+            method: one.method.clone(),
+            makers: one.makers.clone(),
+            calls: one.calls,
+        })
+        .collect();
     // The engine services of the modules answer with these routes, once they run.
     if let Some(engine) = modules::engine() {
+        engine.bind_work(WorkDoor {
+            list: works.iter().map(|one| one.method.info.clone()).collect(),
+            inbox: Arc::downgrade(&inbox),
+            seats: Gate::new(app_of.limits.max_work),
+        });
         let infos = infos_of(app_of.operations.iter().map(|(operation, _)| &**operation));
         engine.bind(
             Arc::downgrade(&app),
@@ -169,17 +186,20 @@ pub(super) fn server<'py>(
         );
     }
     let server = app_of.settings(host, port);
-    let config = app_of.config.lock().unwrap_or_else(PoisonError::into_inner);
-    // Known limit: with several workers, `max_inflight` and the tenant limits
-    // count per worker, not for the whole app. 1.0.0 has the same gap.
-    let mut site = Site::new(&config, &server, limits(&app_of.limits), app).map_err(from_core)?;
-    if let Some(taken) = taken {
-        site.listen = Listen::Shared(taken.udp, taken.seat);
-        site.tcp = match taken.tcp {
-            Some(tcp) => TcpPort::Shared(tcp),
-            None => TcpPort::Off,
-        };
-    }
+    let (site, routes) = match listen {
+        true => (Some(site(app_of, &server, app, taken)?), None),
+        false => (None, Some(app)),
+    };
+    // Its thread and runtime start now, so modules can call into the app in `ready`.
+    let net = inbox.clone();
+    let net = py.detach(move || Net::spawn(net))?;
+    let work = WorkSetup {
+        works,
+        asks,
+        problem: app_of.server.errors == ErrorShape::Problem,
+        drain: app_of.limits.drain,
+        routes,
+    };
     Ok(Server::new(
         inbox,
         handlers,
@@ -190,5 +210,28 @@ pub(super) fn server<'py>(
         server.host,
         site,
         app_of.limits.slow_step,
+        net,
+        work,
     ))
+}
+
+/// What the port serves. Reads the certificate, so it is only made for a port.
+fn site(
+    app_of: &App,
+    server: &ServerSettings,
+    app: Arc<Routes>,
+    taken: Option<Taken>,
+) -> PyResult<Site> {
+    let config = app_of.config.lock().unwrap_or_else(PoisonError::into_inner);
+    // Known limit: with several workers, `max_inflight` and the tenant limits
+    // count per worker, not for the whole app. 1.0.0 has the same gap.
+    let mut site = Site::new(&config, server, limits(&app_of.limits), app).map_err(from_core)?;
+    if let Some(taken) = taken {
+        site.listen = Listen::Shared(taken.udp, taken.seat);
+        site.tcp = match taken.tcp {
+            Some(tcp) => TcpPort::Shared(tcp),
+            None => TcpPort::Off,
+        };
+    }
+    Ok(site)
 }

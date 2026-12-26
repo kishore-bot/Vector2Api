@@ -10,3 +10,4 @@ pub(crate) mod invoke;
 pub(crate) mod pipe;
 pub(crate) mod shape;
 pub(crate) mod wake;
+pub(crate) mod work_queue;

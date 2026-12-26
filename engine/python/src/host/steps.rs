@@ -6,25 +6,32 @@ use std::time::Instant;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::intern;
 use pyo3::prelude::*;
+use pyo3::types::PyTuple;
 use v2_inject::From;
 use v2_security::Verified;
 
 use super::asker::Asker;
 use super::make::{Made, Maker, Parts};
 use crate::bridge::invoke;
-use crate::declare::{How, Operation, Source};
+use crate::declare::{How, Operation, Source, WorkArg, WorkMethod};
+
+/// What runs once the values are made.
+enum Runs {
+    /// The handler of a route, and its method bound to its unit. What a step of the
+    /// request makes is still None in `args`.
+    Route(Arc<Operation>, Py<PyAny>, Vec<Py<PyAny>>),
+    /// A method that a module runs, with the values of its input. None: left out.
+    Work(Arc<WorkMethod>, Vec<Option<Py<PyAny>>>),
+}
 
 /// The handler that runs once the values of its request are made.
 struct Target {
-    operation: Arc<Operation>,
+    runs: Runs,
     wraps: bool,
     /// It may call a contract, which needs the tenant of the request.
     calls: bool,
     /// A module in use wants the asker of this request.
     asks: bool,
-    call: Py<PyAny>,
-    /// What a step of the request makes is still None here.
-    args: Vec<Py<PyAny>>,
 }
 
 /// Values that are made one after the other. `vector2._loop` does the waiting.
@@ -77,12 +84,36 @@ impl Steps {
             who: None,
             lineage: (0, None),
             target: Some(Target {
-                operation,
+                runs: Runs::Route(operation, call, args),
                 wraps,
                 asks,
                 calls,
-                call,
-                args,
+            }),
+            asker: OnceLock::new(),
+        }
+    }
+
+    /// The steps of one run of work. It has the scope of a command.
+    pub fn of_work(
+        makers: Arc<[Maker]>,
+        app: Arc<Made>,
+        caller: Option<Py<PyAny>>,
+        method: Arc<WorkMethod>,
+        given: Vec<Option<Py<PyAny>>>,
+        (asks, calls): (bool, bool),
+    ) -> Self {
+        Self {
+            makers,
+            made: Mutex::default(),
+            app: Some(app),
+            caller,
+            who: None,
+            lineage: (0, None),
+            target: Some(Target {
+                runs: Runs::Work(method, given),
+                wraps: true,
+                asks,
+                calls,
             }),
             asker: OnceLock::new(),
         }
@@ -155,9 +186,11 @@ impl Steps {
     /// The name of the handler.
     #[getter]
     fn name(&self) -> &str {
-        self.target
-            .as_ref()
-            .map_or("the app", |target| &target.operation.name)
+        match self.target.as_ref().map(|target| &target.runs) {
+            Some(Runs::Route(operation, ..)) => &operation.name,
+            Some(Runs::Work(method, _)) => &method.info.name,
+            None => "the app",
+        }
     }
 
     /// Whether `vector2._loop.around` is entered around the handler.
@@ -176,7 +209,10 @@ impl Steps {
     /// which only reads. None: a stream, which may write, each call for itself.
     #[getter]
     fn writes(&self) -> Option<bool> {
-        let operation = &self.target.as_ref()?.operation;
+        let operation = match &self.target.as_ref()?.runs {
+            Runs::Route(operation, ..) => operation,
+            Runs::Work(..) => return Some(true),
+        };
         // A query with a body is served with the method QUERY.
         let reads = matches!(operation.method.as_str(), "GET" | "QUERY");
         (!operation.streams).then_some(!reads)
@@ -216,9 +252,11 @@ impl Steps {
     /// Whether the result of `run` has to be awaited.
     #[getter]
     fn is_async(&self) -> bool {
-        self.target
-            .as_ref()
-            .is_some_and(|target| target.operation.is_async)
+        match self.target.as_ref().map(|target| &target.runs) {
+            Some(Runs::Route(operation, ..)) => operation.is_async,
+            Some(Runs::Work(..)) => true,
+            None => false,
+        }
     }
 
     /// Calls the handler.
@@ -228,15 +266,52 @@ impl Steps {
                 intern!(py, "there is no handler").to_string(),
             ));
         };
-        let args = self.with(|parts| {
-            let sources = target.operation.sources.iter().zip(&target.args);
-            sources
-                .map(|(source, arg)| match source {
-                    Source::Injected(from @ From::Request(_)) => parts.get(py, *from),
-                    _ => Ok(arg.bind(py).clone()),
-                })
-                .collect::<PyResult<Vec<_>>>()
+        match &target.runs {
+            Runs::Route(operation, call, args) => {
+                let args = self.with(|parts| {
+                    let sources = operation.sources.iter().zip(args);
+                    sources
+                        .map(|(source, arg)| match source {
+                            Source::Injected(from @ From::Request(_)) => parts.get(py, *from),
+                            _ => Ok(arg.bind(py).clone()),
+                        })
+                        .collect::<PyResult<Vec<_>>>()
+                })?;
+                invoke::call(call.bind(py), &args, None)
+            }
+            Runs::Work(method, given) => self.run_work(py, method, given),
+        }
+    }
+}
+
+impl Steps {
+    /// Calls a marked method with every argument by its name.
+    fn run_work<'py>(
+        &self,
+        py: Python<'py>,
+        method: &WorkMethod,
+        given: &[Option<Py<PyAny>>],
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let (object, names, args) = self.with(|parts| {
+            let object = parts.get(py, method.this)?;
+            let mut names = Vec::with_capacity(given.len());
+            let mut args = Vec::with_capacity(given.len());
+            for (one, given) in method.args.iter().zip(given) {
+                let value = match &one.from {
+                    WorkArg::Given(..) => match given {
+                        Some(value) => value.bind(py).clone(),
+                        None => continue,
+                    },
+                    WorkArg::Caller => parts.get(py, From::Caller)?,
+                    WorkArg::Injected(from) => parts.get(py, *from)?,
+                };
+                names.push(one.name.clone_ref(py));
+                args.push(value);
+            }
+            Ok((object, names, args))
         })?;
-        invoke::call(target.call.bind(py), &args, None)
+        let function = object.getattr(&*method.function)?;
+        let names = PyTuple::new(py, names)?;
+        invoke::call(&function, &args, (!args.is_empty()).then_some(&names))
     }
 }

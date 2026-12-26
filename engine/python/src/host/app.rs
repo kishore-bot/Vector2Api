@@ -13,6 +13,7 @@ use super::modules;
 use super::reach::Reach;
 use super::server::Server;
 use super::web::Web;
+use super::work::Runnable;
 use super::workers::{Shared, run_seat};
 use super::{read, start, starts};
 use crate::declare::{Hook, Operation};
@@ -63,6 +64,8 @@ pub(crate) struct App {
     pub(super) unit_gates: Vec<Option<(u32, usize)>>,
     /// For each operation: what it reaches in the graph.
     pub(super) reach: Vec<Reach>,
+    /// The methods that modules run, by number.
+    pub(super) works: Vec<Runnable>,
 }
 
 #[pymethods]
@@ -199,8 +202,9 @@ impl App {
     }
 
     /// The server for these values. It has not opened its port yet. `shared` is
-    /// the seat of a worker, or None.
-    #[pyo3(signature = (steps, event_loop, stopped, host, port, shared = None))]
+    /// the seat of a worker, or None. With `listen` False it never opens one.
+    #[allow(clippy::too_many_arguments)] // What `vector2._loop` passes.
+    #[pyo3(signature = (steps, event_loop, stopped, host, port, shared = None, listen = true))]
     fn _server<'py>(
         &self,
         steps: &Bound<'py, Steps>,
@@ -209,8 +213,9 @@ impl App {
         host: Option<String>,
         port: Option<u16>,
         shared: Option<Bound<'py, Shared>>,
+        listen: bool,
     ) -> PyResult<Server> {
-        start::server(self, steps, event_loop, stopped, host, port, shared)
+        start::server(self, steps, event_loop, stopped, host, port, shared, listen)
     }
 }
 

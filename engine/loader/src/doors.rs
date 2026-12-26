@@ -1,7 +1,7 @@
 //! The services of the engine itself, which a module asks for by name. Their numbers
-//! sit at the top of the range, so no table is searched for them. `engine.routes/1`
-//! and `engine.call/1` are bound later, when the app is ready (`Set::bind_doors`);
-//! the two flow services are the loader's own.
+//! sit at the top of the range, so no table is searched for them. `engine.routes/1`,
+//! `engine.call/1`, `engine.works/1` and `engine.work/1` are bound later, when the app is
+//! ready (`Set::bind_doors`); the two flow services are the loader's own.
 
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -14,8 +14,16 @@ use crate::instance::Started;
 use crate::waiter::SendPtr;
 
 /// The names of the engine services. A number is `BASE` plus the place of the name.
-pub const SERVICES: [&str; 5] =
-    ["engine.routes/1", "engine.call/1", "engine.flow_next/1", "engine.flow_close/1", "engine.pulse/1"];
+pub const SERVICES: [&str; 7] = [
+    "engine.routes/1",
+    "engine.call/1",
+    "engine.flow_next/1",
+    "engine.flow_close/1",
+    "engine.pulse/1",
+    // New names go at the end: the numbers are the places.
+    "engine.works/1",
+    "engine.work/1",
+];
 
 /// The first number of an engine service. Module services are numbered from zero.
 pub const BASE: u32 = NOT_FOUND - 16;
@@ -130,10 +138,11 @@ impl Drop for Completer {
 
 /// The engine services. The app binds one object for the set; it gets each call once.
 pub trait Doors: Send + Sync {
-    /// Starts `service` (one of [`SERVICES`]). `args` is the cell of the call: copy
-    /// what is needed before returning. The answer goes through `done`, once, now or later.
+    /// Starts `service` (one of [`SERVICES`]) for the module `asker`, whose name the
+    /// engine knows from the instance that asks, never from the arguments. `args` is
+    /// the cell of the call: copy what is needed before returning. The answer goes through `done`, once, now or later.
     /// A call that can be cancelled arms `switch`.
-    fn start(&self, service: &'static str, args: &Cell<'_>, switch: &Arc<Switch>, done: Completer);
+    fn start(&self, asker: &str, service: &'static str, args: &Cell<'_>, switch: &Arc<Switch>, done: Completer);
 }
 
 /// Starts an engine service for `asker`. The module gets `LATER` and the answer
@@ -161,7 +170,7 @@ pub(crate) fn ask(asker: &Core, target: u32, ticket: u64, args: *const Cell<'_>)
         return Ok(Started::Later(ticket));
     };
     match asker.registry.doors.get() {
-        Some(doors) => doors.start(name, args, &switch, done),
+        Some(doors) => doors.start(asker.name(), name, args, &switch, done),
         None => done.answer(failure(FAILED, "unavailable", "the engine services are not ready yet")),
     }
     Ok(Started::Later(ticket))

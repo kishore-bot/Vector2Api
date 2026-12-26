@@ -1,6 +1,7 @@
-//! The engine's own services for modules: `engine.routes/1` and `engine.call/1`.
-//! One `Engine` per open set. The app binds its routes when its server is made, and
-//! the network thread attaches its runtime when it starts. Until then a call fails.
+//! The engine's own services for modules: `engine.routes/1`, `engine.call/1` and
+//! `engine.works/1`, `engine.work/1`. One `Engine` per open set. The app binds its
+//! routes and work when its server is made, and the network thread attaches its
+//! runtime when it starts. Until then a call fails.
 
 mod call;
 mod info;
@@ -8,6 +9,7 @@ mod paths;
 mod pulse;
 mod web;
 mod web_answer;
+mod work;
 
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, Weak};
 use std::time::Duration;
@@ -21,6 +23,7 @@ pub(crate) use info::{Info, of as infos_of};
 pub(crate) use paths::{check as check_web, placed as place_web};
 pub(crate) use pulse::{Recording, switched};
 pub(crate) use web::{Shared as WebShared, routes as web_routes};
+pub(crate) use work::WorkDoor;
 
 /// Calls from modules that run at once in one worker. A call past it is refused
 /// at once, never waited for, so a circle of calls cannot hold the worker.
@@ -33,6 +36,7 @@ pub(crate) struct Engine {
     deadline: RwLock<Duration>,
     runtime: RwLock<Option<tokio::runtime::Handle>>,
     inner: Arc<Gate>,
+    work: RwLock<Option<WorkDoor>>,
 }
 
 fn read<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
@@ -47,6 +51,7 @@ impl Engine {
             deadline: RwLock::new(Duration::ZERO),
             runtime: RwLock::new(None),
             inner: Gate::new(INNER_CALLS),
+            work: RwLock::new(None),
         }
     }
 
@@ -55,6 +60,11 @@ impl Engine {
         *self.app.write().unwrap_or_else(PoisonError::into_inner) = Some(app);
         *self.infos.write().unwrap_or_else(PoisonError::into_inner) = infos.into();
         *self.deadline.write().unwrap_or_else(PoisonError::into_inner) = deadline;
+    }
+
+    /// Binds the marked methods of the app. Called when its server is made.
+    pub(crate) fn bind_work(&self, door: WorkDoor) {
+        *self.work.write().unwrap_or_else(PoisonError::into_inner) = Some(door);
     }
 
     /// Gives the runtime that drives the calls. Called when the network thread starts.
@@ -76,7 +86,12 @@ impl Engine {
 }
 
 impl Doors for Engine {
-    fn start(&self, service: &'static str, args: &Cell<'_>, switch: &Arc<Switch>, done: Completer) {
+    fn start(&self, asker: &str, service: &'static str, args: &Cell<'_>, switch: &Arc<Switch>, done: Completer) {
+        match service {
+            "engine.works/1" => return self.works(asker, args, done),
+            "engine.work/1" => return self.work(asker, args, switch, done),
+            _ => {}
+        }
         if service == "engine.routes/1" {
             let list = info::list(&read(&self.infos));
             done.answer(cell_answer(OK, Owned::List(list)));

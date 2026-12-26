@@ -44,11 +44,20 @@ impl Jobs {
 }
 
 /// Opens the modules once and runs the jobs of the batch. Gives the exit code.
-fn run_batch(py: Python<'_>, app: &Bound<'_, App>, batch: Batch, folder: &Path, flavor: &str) -> Outcome {
+/// `served`: in the whole app without a web port (`serve` of the command).
+fn run_batch(
+    py: Python<'_>,
+    app: &Bound<'_, App>,
+    batch: Batch,
+    folder: &Path,
+    flavor: &str,
+    served: bool,
+) -> Outcome {
     let jobs = Py::new(py, Jobs(Mutex::new(batch)))?;
     let runner = py.import("vector2._loop")?;
     let folder = folder.display().to_string();
-    match runner.call_method1("run_command", (app, &jobs, folder, flavor)) {
+    let how = if served { "run_served" } else { "run_command" };
+    match runner.call_method1(how, (app, &jobs, folder, flavor)) {
         Ok(_) => {}
         Err(error) if error.is_instance_of::<PyKeyboardInterrupt>(py) => {
             eprintln!("stopped");
@@ -68,7 +77,7 @@ pub(super) fn run_dev_commands(py: Python<'_>, app: &Bound<'_, App>, folder: &Pa
     if batch.is_empty() {
         return Ok(0);
     }
-    let code = run_batch(py, app, batch, folder, "dev")?;
+    let code = run_batch(py, app, batch, folder, "dev", false)?;
     if code != 0 {
         eprintln!("error: a dev command failed; the old version keeps running");
     }
@@ -94,7 +103,7 @@ pub(super) fn before_serving(py: Python<'_>, app: &Bound<'_, App>, serve: &Serve
     }
     // A broken rule of the flavor stops the start before anything is changed.
     app.call_method0("_enforce")?;
-    let code = run_batch(py, app, batch, &folder, &serve.flavor)?;
+    let code = run_batch(py, app, batch, &folder, &serve.flavor, false)?;
     if code != 0 {
         eprintln!("error: not started");
     }
@@ -159,10 +168,27 @@ pub(super) fn named_command(py: Python<'_>, named: Named) -> Outcome {
     let (entry, rest) = v2_cli::take_entry(&named.words, option).map_err(Failed::Say)?;
     let given = (!entry.is_empty()).then_some(entry.as_str());
     let entries = entries_of(&folder, &named.flavor)?;
+    let first = rest.first();
+    let served = first.is_some_and(|word| serves(&found, &named.name, &entries, given, word));
     let batch = named_jobs(&found, &named.name, &entries, given, rest).map_err(Failed::Say)?;
     set_flavor(py, &named.flavor)?;
     let app = load(py, &named.target)?;
-    run_batch(py, &app, batch, &folder, &named.flavor)
+    run_batch(py, &app, batch, &folder, &named.flavor, served)
+}
+
+/// Whether the module that runs this word says `serve` for its first word. A
+/// command for an entry is that of the module of the entry.
+fn serves(found: &[Found], name: &str, entries: &[EntryKind], given: Option<&str>, word: &str) -> bool {
+    let named = found.iter().filter(|one| one.spec.name == name);
+    let mut owners = named.filter(|one| match (one.spec.entry.is_some(), given) {
+        (false, _) => true,
+        (true, given) => entries.iter().any(|entry| {
+            let chosen = given.unwrap_or_default();
+            entry.kind == one.module
+                && (entry.entry == chosen || (entry.entry.is_empty() && entry.section == chosen))
+        }),
+    });
+    owners.any(|one| one.spec.serve.iter().any(|served| served == word))
 }
 
 fn unknown_word(word: &str) -> String {

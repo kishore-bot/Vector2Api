@@ -18,7 +18,7 @@ pub const RESERVED: &[&str] = &[
 /// Keys that a `[[commands]]` table may have. Any other key is refused.
 const KEYS: &[&str] = &[
     "name", "about", "service", "entry", "dev", "needs", "words", "each", "one", "preview", "start",
-    "start_migrate",
+    "start_migrate", "serve",
 ];
 
 /// One command of a module, as its module.toml says it.
@@ -50,6 +50,10 @@ pub struct CommandSpec {
     pub start: Vec<String>,
     /// The same for `vector2 run --migrate`, in every flavor.
     pub start_migrate: Vec<String>,
+    /// First words for which the app opens with providers, start hooks, `prepare`,
+    /// `ready` and work, without a web port, until the command answers or a signal
+    /// comes. Other words run as usual.
+    pub serve: Vec<String>,
 }
 
 /// Reads the `[[commands]]` tables of a module.toml. `gives` are its services.
@@ -137,7 +141,23 @@ pub fn parse(root: &toml::Table, gives: &[String], place: &str) -> Result<Vec<Co
         if let Some(option) = one.iter().find(|option| !option.starts_with("--")) {
             return Err(fail(format!("commands one of {name} holds {option}, which is not an option")));
         }
+        let serve = list("serve")?;
+        if table.contains_key("serve") {
+            if serve.is_empty() {
+                return Err(fail(format!("commands serve of {name} is empty. Name the words, or remove serve.")));
+            }
+            if serve.iter().any(|word| word.is_empty()) {
+                return Err(fail(format!("commands serve of {name} holds an empty word")));
+            }
+            if let Some(twice) = serve.iter().enumerate().find(|(at, word)| serve[..*at].contains(word)) {
+                return Err(fail(format!("commands serve of {name} holds {} twice. Keep one.", twice.1)));
+            }
+            if each {
+                return Err(fail(format!("the command {name} has each = true and serve. A served word runs for one entry.")));
+            }
+        }
         found.push(CommandSpec {
+            serve,
             dev: list("dev")?,
             words: list("words")?,
             preview: list("preview")?,
@@ -173,7 +193,8 @@ pub fn check_clashes(found: &[(&str, &CommandSpec)]) -> Result<(), String> {
         let alike = first.service == command.service
             && first.entry == command.entry
             && first.each == command.each
-            && first.one == command.one;
+            && first.one == command.one
+            && first.serve == command.serve;
         if !alike {
             return Err(format!(
                 "the command {} is given by {first_module} and {module} with another service or entry option. Remove one of the modules from use.",
@@ -224,6 +245,19 @@ mod tests {
         assert_eq!(found.start_migrate, ["start", "--migrate"]);
         let alone = "[[commands]]\nname = \"migrate\"\nabout = \"x\"\nservice = \"db.command/1\"\neach = true\n";
         assert!(read(alone).is_err(), "each without entry");
+    }
+
+    #[test]
+    fn serve_lists_first_words_and_refuses_empty_and_double_ones() {
+        let base = |serve: &str| format!("[[commands]]\nname = \"db\"\nabout = \"x\"\nservice = \"db.command/1\"\n{serve}\n");
+        let found = read(&base("serve = [\"run\", \"listen\"]")).expect("valid").remove(0);
+        assert_eq!(found.serve, ["run", "listen"]);
+        assert!(read(&base("")).expect("valid")[0].serve.is_empty());
+        for wrong in ["serve = []", "serve = [\"\"]", "serve = [\"run\", \"run\"]", "serve = \"run\""] {
+            assert!(read(&base(wrong)).is_err(), "{wrong}");
+        }
+        let each = "entry = \"--database\"\neach = true\nserve = [\"run\"]";
+        assert!(read(&base(each)).is_err(), "serve with each");
     }
 
     #[test]

@@ -11,11 +11,13 @@ use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
 use tokio::sync::oneshot;
+use v2_runtime::App as Routes;
 use v2_server::Site;
 use v2_transport::Stats as Counters;
 
 use super::make::{Made, Maker};
-use super::net::Net;
+use super::net::{Net, Opened};
+use super::work::{Runnable, Running};
 use super::watch::Watchdog;
 use crate::bridge::encode::Encoder;
 use crate::bridge::inbox::{Answer, Inbox, Message};
@@ -51,6 +53,8 @@ pub(super) struct Loop {
     /// The base class of errors that are meant for the client.
     pub public_error: Py<PyAny>,
     pub scoped: Py<PyAny>,
+    /// `scoped` with the id and the time limit of a run of work.
+    pub working: Py<PyAny>,
     pub pump: Py<PyAny>,
     /// Called as `failed(handler_name, exception)`.
     pub failed: Py<PyAny>,
@@ -72,6 +76,7 @@ impl Loop {
                 .getattr("VectorError")?
                 .unbind(),
             scoped: glue.getattr("scoped")?.unbind(),
+            working: glue.getattr("working")?.unbind(),
             pump: glue.getattr("pump")?.unbind(),
             failed: glue.getattr("failed")?.unbind(),
         })
@@ -111,6 +116,21 @@ impl Hasher for ById {
 
 type AllWaiting = HashMap<u64, Waiting, BuildHasherDefault<ById>>;
 
+/// What the server needs for the runs of work of modules.
+pub(super) struct WorkSetup {
+    /// The place of a method is its number.
+    pub works: Vec<Runnable>,
+    /// A module in use wants the asker of a run.
+    pub asks: bool,
+    /// `[server] errors = "problem"`.
+    pub problem: bool,
+    /// `[limits] drain`: the time that running work gets at a stop.
+    pub drain: Duration,
+    /// The routes of an app without a port. With a port the site keeps them; the
+    /// engine services hold them weakly.
+    pub routes: Option<Arc<Routes>>,
+}
+
 /// A running server. Comes from `App.serve`.
 //
 // Python may collect it on another thread. What it does on the loop still
@@ -130,8 +150,15 @@ pub(crate) struct Server {
     slow_step: Duration,
     pub(super) encoder: Arc<Encoder>,
     waiting: Mutex<AllWaiting>,
+    pub(super) works: Vec<Runnable>,
+    pub(super) asks_work: bool,
+    pub(super) problem: bool,
+    drain: Duration,
+    /// Kept only, for `engine.call` without a port.
+    _routes: Option<Arc<Routes>>,
+    running: Mutex<HashMap<u64, Running>>,
     host: String,
-    /// Taken by `start`.
+    /// Taken by `start`. None in an app that runs without a port.
     ready: Mutex<Option<Site>>,
     net: Mutex<Option<Net>>,
     /// Started with the server, ended by `close` or on drop.
@@ -154,8 +181,10 @@ impl Server {
         max_wait: Duration,
         deadline: Duration,
         host: String,
-        site: Site,
+        site: Option<Site>,
         slow_step: Duration,
+        net: Net,
+        work: WorkSetup,
     ) -> Self {
         Self {
             owner: thread::current().id(),
@@ -168,9 +197,15 @@ impl Server {
             slow_step,
             encoder: Arc::default(),
             waiting: Mutex::default(),
+            works: work.works,
+            asks_work: work.asks,
+            problem: work.problem,
+            drain: work.drain,
+            _routes: work.routes,
+            running: Mutex::default(),
             host,
-            ready: Mutex::new(Some(site)),
-            net: Mutex::default(),
+            ready: Mutex::new(site),
+            net: Mutex::new(Some(net)),
             watch: Mutex::default(),
             port: OnceLock::new(),
             last_stats: OnceLock::new(),
@@ -190,6 +225,15 @@ impl Server {
         lock(&self.waiting)
     }
 
+    pub(super) fn running(&self) -> MutexGuard<'_, HashMap<u64, Running>> {
+        lock(&self.running)
+    }
+
+    /// Reads a number from the open port, when there is one.
+    fn opened<T>(&self, read: impl FnOnce(&Opened) -> T) -> Option<T> {
+        lock(&self.net).as_ref()?.open.as_ref().map(read)
+    }
+
     fn stopped(&self, py: Python<'_>, cut_off: usize) -> PyResult<()> {
         let stopped = self.event_loop.stopped.bind(py);
         if !stopped.call_method0(intern!(py, "done"))?.is_truthy()? {
@@ -206,10 +250,11 @@ impl Server {
         self.check_owner()?;
         let again = || PyRuntimeError::new_err("this server was started before");
         let site = lock(&self.ready).take().ok_or_else(again)?;
-        let inbox = self.inbox.clone();
-        let net = py.detach(move || Net::start(site, inbox))?;
-        let _ = self.port.set(net.addr.port());
+        // Taken out, so no lock is held while the thread opens the port.
+        let mut net = lock(&self.net).take().ok_or_else(again)?;
+        let opened = py.detach(|| net.open(site));
         *lock(&self.net) = Some(net);
+        let _ = self.port.set(opened?.port());
         // The loop is the thread that runs now, so the watchdog asks this one.
         let watch = Watchdog::start(py, &self.event_loop.event_loop, self.slow_step)?;
         *lock(&self.watch) = watch;
@@ -251,6 +296,9 @@ impl Server {
                 Message::Cancel(id) => this.cancel(py, id),
                 Message::Room(id) => this.has_room(py, id),
                 Message::Stopped(cut_off) => this.stopped(py, cut_off),
+                Message::Work(job) => Self::begin_work(slf, job),
+                Message::CancelWork(id) => this.cancel_work(py, id),
+                Message::CancelAllWork => this.cancel_all_work(py),
             };
             // The rest of the batch comes first: every message is one request.
             result = result.and(outcome);
@@ -259,8 +307,12 @@ impl Server {
     }
 
     /// Finishes running requests and takes no new ones. A second call cuts off
-    /// what is left.
-    pub(crate) fn stop(&self) {
+    /// what is left. `keep_work`: the second call leaves running work alone, for
+    /// the end of the app, which gives work its own time.
+    #[pyo3(signature = (keep_work = false))]
+    pub(crate) fn stop(&self, keep_work: bool) {
+        // Dropped outside the lock of the inbox: each one answers its module.
+        drop(self.inbox.close_work(!keep_work));
         if let Some(net) = &*lock(&self.net) {
             net.stop();
         }
@@ -275,6 +327,10 @@ impl Server {
     /// Ends the network thread.
     fn close(&self, py: Python<'_>) -> PyResult<()> {
         self.check_owner()?;
+        // Before the modules close: every run that is left answers its module now.
+        drop(self.inbox.close_work(false));
+        let running = std::mem::take(&mut *self.running());
+        drop(running);
         // Taken first, because Python can run while the thread ends.
         let net = lock(&self.net).take();
         if let Some(net) = net {
@@ -291,8 +347,23 @@ impl Server {
 
     /// The handlers that have not finished yet.
     fn tasks(&self, py: Python<'_>) -> Vec<Py<PyAny>> {
-        let waiting = self.waiting();
-        waiting.values().map(|one| one.task.clone_ref(py)).collect()
+        let mut tasks: Vec<_> = {
+            let waiting = self.waiting();
+            waiting.values().map(|one| one.task.clone_ref(py)).collect()
+        };
+        tasks.extend(self.running_tasks(py));
+        tasks
+    }
+
+    /// The runs of work that have not finished yet.
+    fn work_tasks(&self, py: Python<'_>) -> Vec<Py<PyAny>> {
+        self.running_tasks(py)
+    }
+
+    /// The seconds that running work still has after a stop.
+    fn work_left(&self) -> f64 {
+        let since = self.inbox.work_closed().map_or(Duration::ZERO, |at| at.elapsed());
+        self.drain.saturating_sub(since).as_secs_f64()
     }
 
     /// Requests that wait for Python.
@@ -302,11 +373,11 @@ impl Server {
 
     /// The open HTTP/3 connections.
     fn open_connections(&self) -> usize {
-        lock(&self.net).as_ref().map_or(0, |net| (net.open)())
+        self.opened(|port| (port.open)()).unwrap_or(0)
     }
 
     fn stats(&self) -> Stats {
-        let live = || lock(&self.net).as_ref().map(|net| (net.stats)());
+        let live = || self.opened(|port| (port.stats)());
         let found = self.last_stats.get().copied().or_else(live);
         Stats::from(found.unwrap_or_default())
     }
@@ -316,6 +387,9 @@ impl Drop for Server {
     fn drop(&mut self) {
         // The network thread never needs Python, so waiting for it here cannot
         // hang.
+        drop(self.inbox.close_work(false));
+        let running = std::mem::take(&mut *self.running());
+        drop(running);
         if let Some(net) = lock(&self.net).take() {
             net.close();
         }

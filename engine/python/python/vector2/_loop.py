@@ -10,7 +10,7 @@ import os
 import signal
 import sys
 
-from vector2.errors import StartupError
+from vector2.errors import DeadlineExceeded, StartupError
 
 log = logging.getLogger("vector2")
 
@@ -35,6 +35,8 @@ asker = contextvars.ContextVar("vector2_asker", default=None)
 # A list with the tenant of the running request, for the contracts that it calls.
 # It is emptied when the request ends, so a task left behind has no tenant.
 running = contextvars.ContextVar("vector2_running", default=(None,))
+# What the module calls the work that runs here, the same over all its tries.
+work_id = contextvars.ContextVar("vector2_work_id", default=None)
 
 
 async def _make(steps, stack):
@@ -79,6 +81,22 @@ async def scoped(steps, sink):
             running.reset(before)
 
 
+async def working(steps, name, seconds):
+    """One run of work, with its id and its time limit, in the scope of a command."""
+    token = work_id.set(name)
+    limit = asyncio.timeout(seconds)
+    try:
+        async with limit:
+            return await scoped(steps, None)
+    except TimeoutError as error:
+        # A time limit of the method's own is not this one.
+        if not limit.expired():
+            raise
+        raise DeadlineExceeded(f"the work took longer than {seconds}s") from error
+    finally:
+        work_id.reset(token)
+
+
 async def nested(call, enter, writes, check):
     """A call of a contract. With `enter`, what `call` does has a scope of its own
     for the tenant of the request. `check` copies the answer, in dev."""
@@ -112,9 +130,10 @@ def failed(handler, error):
 
 
 @contextlib.asynccontextmanager
-async def serving(app, host=None, port=None, shared=None):
+async def serving(app, host=None, port=None, shared=None, listen=True):
     """Starts everything in order, serves while the block runs, and closes
-    everything in reverse. `shared` is the seat of a worker, or None."""
+    everything in reverse. `shared` is the seat of a worker, or None. With
+    `listen` False no port is opened: modules still run work and call routes."""
     loop = asyncio.get_running_loop()
     if _WINDOWS and not isinstance(loop, asyncio.SelectorEventLoop):
         raise StartupError("On Windows, use asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop).")
@@ -132,15 +151,15 @@ async def serving(app, host=None, port=None, shared=None):
             error.add_note(steps.note())
             raise
         await stack.enter_async_context(_hooks(app._hooks(steps)))
-        server = app._server(steps, loop, loop.create_future(), host, port, shared)
-        # The port is still closed. `engine.routes/1` answers; `engine.call/1` does not
-        # yet, because the network thread that runs a route starts with the port.
-        await _started(app, "ready")
-        server.start()
-        if shared is not None:
-            shared.announce()
+        server = app._server(steps, loop, loop.create_future(), host, port, shared, listen)
         try:
+            # Before `ready`, so a module can run work and call routes from there.
             loop.add_reader(server.fileno(), server.drain)
+            await _started(app, "ready")
+            if listen:
+                server.start()
+                if shared is not None:
+                    shared.announce()
             yield server
         finally:
             await _end(server, loop)
@@ -162,8 +181,9 @@ async def _started(app, kind):
 async def _end(server, loop):
     left = None
     try:
-        server.stop()
+        server.stop(True)
         await server.finished()
+        await _drain_work(server)
         if tasks := server.tasks():
             await asyncio.wait(tasks, timeout=_CLEANUP)
         left = server.tasks()
@@ -178,6 +198,14 @@ async def _end(server, loop):
             _, left = await asyncio.wait(cut, timeout=_CLEANUP)
         if left:
             log.error("%d handlers ignored their cancellation", len(left))
+
+
+async def _drain_work(server):
+    """Running work gets what is left of `[limits] drain`, then it is cancelled."""
+    if running_work := server.work_tasks():
+        await asyncio.wait(running_work, timeout=server.work_left())
+    for task in server.work_tasks():
+        task.cancel()
 
 
 @contextlib.asynccontextmanager
@@ -268,6 +296,56 @@ async def _command(app, jobs, folder, flavor):
             except Exception as error:
                 code, text = 1, f"error: {error}\n"
             jobs.done(code, text)
+
+
+def run_served(app, jobs, folder, flavor):
+    """Runs the commands that `jobs` gives in the whole app without a web port:
+    providers, start hooks, `prepare`, `ready` and work, until the command answers
+    or a signal comes."""
+    for warning in app._enforce():
+        log.warning(warning)
+    asyncio.run(_served(app, jobs, folder, flavor), loop_factory=loop_factory(app))
+
+
+async def _served(app, jobs, folder, flavor):
+    from vector2._engine import module_ask
+
+    async with serving(app, listen=False) as server:
+        signalled = asyncio.Event()
+
+        def stop():
+            server.stop()
+            signalled.set()
+
+        _on_signals(asyncio.get_running_loop(), stop)
+        while (job := jobs.next()) is not None:
+            service, entry, words = job
+            try:
+                command = asyncio.ensure_future(module_ask(service, (entry, folder, words, flavor), None, entry))
+            except Exception as error:
+                jobs.done(1, f"error: {error}\n")
+                continue
+            signal_came = asyncio.ensure_future(signalled.wait())
+            await asyncio.wait({command, signal_came}, return_when=asyncio.FIRST_COMPLETED)
+            signal_came.cancel()
+            if not command.done():
+                # No new work by now. Cancelling the command first would cancel what
+                # runs, so that ends first, and the module gets time to store it.
+                busy = server.work_tasks()
+                await _drain_work(server)
+                # A module that had work running gets longer to store how it ended.
+                await asyncio.wait([command], timeout=_CLEANUP if busy else 1)
+                if not command.done():
+                    command.cancel()
+                    jobs.done(0, "")
+                    break
+            try:
+                code, text = command.result()
+            except Exception as error:
+                code, text = 1, f"error: {error}\n"
+            jobs.done(code, text)
+            if signalled.is_set():
+                break
 
 
 def _on_signals(loop, stop, worker=False):

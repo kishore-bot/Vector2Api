@@ -1,0 +1,194 @@
+//! Runs a marked method for a module, on the asyncio thread: the scope of a
+//! command, the asker, injected values, and one answer.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use http::StatusCode;
+use pyo3::exceptions::{PyKeyboardInterrupt, PySystemExit};
+use pyo3::intern;
+use pyo3::prelude::*;
+use v2_core::error::{error_response, problem_details};
+use v2_schema::Data;
+
+use super::calls::Started;
+use super::results::public;
+use super::make::Maker;
+use super::server::Server;
+use super::steps::Steps;
+use super::who::caller_object;
+use crate::bridge::invoke;
+use crate::bridge::work_queue::{WorkJob, WorkReply};
+use crate::declare::{WorkArg, WorkMethod};
+
+const UNKNOWN: &str = "the work failed; the traceback is in the log";
+
+/// One marked method, ready to be run.
+pub(super) struct Runnable {
+    pub method: Arc<WorkMethod>,
+    pub makers: Arc<[Maker]>,
+    /// It may call a contract, so the run keeps its tenant.
+    pub calls: bool,
+}
+
+/// A run that is waiting for something.
+pub(super) struct Running {
+    pub task: Py<PyAny>,
+    work: usize,
+    reply: WorkReply,
+}
+
+impl Server {
+    pub(super) fn begin_work(slf: &Bound<'_, Self>, job: WorkJob) -> PyResult<()> {
+        let (py, this) = (slf.py(), slf.get());
+        let WorkJob { id, work, who, input, seconds, name, reply } = job;
+        let runnable = &this.works[work];
+        let start = || -> PyResult<Started<'_>> {
+            let given = arguments(py, &runnable.method, &input)?;
+            let caller = who.as_ref().map(|who| caller_object(py, who));
+            let mut steps = Steps::of_work(
+                runnable.makers.clone(),
+                this.values.clone(),
+                caller.transpose()?,
+                runnable.method.clone(),
+                given,
+                (this.asks_work, runnable.calls),
+            );
+            steps.who = who.clone();
+            let until = Instant::now() + Duration::from_secs(seconds);
+            steps.lineage = (0, Some(until));
+            let steps = Bound::new(py, steps)?.into_any();
+            let seconds = seconds.into_pyobject(py)?.into_any();
+            let name = name.as_deref().into_pyobject(py)?;
+            let working = this.event_loop.working.bind(py);
+            this.task(invoke::call(working, &[steps, name, seconds], None)?)
+        };
+        match start() {
+            Err(error) => this.end_work(py, work, Err(error), reply),
+            Ok(Started::Value(value)) => this.end_work(py, work, Ok(value), reply),
+            Ok(Started::Task(task)) => {
+                let running = Running {
+                    task: task.clone().unbind(),
+                    work,
+                    reply,
+                };
+                this.running().insert(id, running);
+                let done = WorkDone {
+                    server: slf.clone().unbind(),
+                    id,
+                };
+                task.call_method1(intern!(py, "add_done_callback"), (done,))?;
+                Ok(())
+            }
+        }
+    }
+
+    fn work_done(&self, id: u64, task: &Bound<'_, PyAny>) -> PyResult<()> {
+        let py = task.py();
+        // Not locked while Python runs.
+        let running = self.running().remove(&id);
+        let Some(running) = running else {
+            return Ok(());
+        };
+        let result = task.call_method0(intern!(py, "result"));
+        self.end_work(py, running.work, result, running.reply)
+    }
+
+    fn end_work(
+        &self,
+        py: Python<'_>,
+        work: usize,
+        result: PyResult<Bound<'_, PyAny>>,
+        reply: WorkReply,
+    ) -> PyResult<()> {
+        let error = match result.and_then(|value| self.encoder.encode(&value)) {
+            Ok(json) => {
+                reply.finish(StatusCode::OK.as_u16(), json);
+                return Ok(());
+            }
+            Err(error) => error,
+        };
+        if self.is_cancelled(py, &error) {
+            // Dropping the reply tells the module that it was cancelled.
+            return Ok(());
+        }
+        let fatal = error.is_instance_of::<PyKeyboardInterrupt>(py)
+            || error.is_instance_of::<PySystemExit>(py);
+        let known = error.is_instance(py, self.event_loop.public_error.bind(py));
+        let response = match known.then(|| public(&error, py)) {
+            Some(Ok(response)) => response,
+            _ => {
+                let class = error.get_type(py).name()?.to_string();
+                error_response(StatusCode::INTERNAL_SERVER_ERROR, &class, UNKNOWN, &[])
+            }
+        };
+        let response = match self.problem {
+            true => problem_details(response),
+            false => response,
+        };
+        reply.finish(response.status.as_u16(), response.body.to_vec());
+        if fatal {
+            return Err(error);
+        }
+        self.report(py, &self.works[work].method.info.name, error)
+    }
+
+    pub(super) fn cancel_work(&self, py: Python<'_>, id: u64) -> PyResult<()> {
+        // Not locked while Python runs.
+        let task = self.running().get(&id).map(|one| one.task.clone_ref(py));
+        if let Some(task) = task {
+            task.call_method0(py, intern!(py, "cancel"))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn cancel_all_work(&self, py: Python<'_>) -> PyResult<()> {
+        for task in self.running_tasks(py) {
+            task.call_method0(py, intern!(py, "cancel"))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn running_tasks(&self, py: Python<'_>) -> Vec<Py<PyAny>> {
+        let running = self.running();
+        running.values().map(|one| one.task.clone_ref(py)).collect()
+    }
+}
+
+/// The values of the input, built on this thread. `None`: left out, so the method
+/// uses its default.
+fn arguments<'py>(
+    py: Python<'py>,
+    method: &WorkMethod,
+    input: &Data,
+) -> PyResult<Vec<Option<Py<PyAny>>>> {
+    let empty = Vec::new();
+    let values = match input {
+        Data::Object(values) => values,
+        _ => &empty,
+    };
+    let one = |from: &WorkArg| match from {
+        WorkArg::Given(at, builder) => match values.get(*at) {
+            Some(Some(data)) => builder.data(py, data).map(|value| Some(value.unbind())),
+            _ => Ok(None),
+        },
+        WorkArg::Caller | WorkArg::Injected(_) => Ok(None),
+    };
+    method.args.iter().map(|given| one(&given.from)).collect()
+}
+
+/// Called when a run that had to wait has ended.
+#[pyclass(frozen)]
+struct WorkDone {
+    server: Py<Server>,
+    id: u64,
+}
+
+#[pymethods]
+impl WorkDone {
+    fn __call__(&self, task: &Bound<'_, PyAny>) -> PyResult<()> {
+        let server = self.server.get();
+        server.check_owner()?;
+        server.work_done(self.id, task)
+    }
+}

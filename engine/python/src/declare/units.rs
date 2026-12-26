@@ -122,7 +122,7 @@ impl Draft {
     }
 }
 
-type Wiring<'w, 't, 'py> = Graph<'w, PyWorld<'t, 'py>>;
+pub(super) type Wiring<'w, 't, 'py> = Graph<'w, PyWorld<'t, 'py>>;
 
 /// Every operation of the units, in order.
 pub(crate) fn compile<'py>(
@@ -236,11 +236,11 @@ impl<'py> Handler<'_, 'py> {
                 let mut want = graph.world().want(&parameter.name, &wanted, &here)?;
                 want.optional = parameter.default.is_some();
                 let node = graph.ask(&want, &here, &module_of(class), self.feature);
-                asked.push(node.map_err(|error| self.raise(graph, error))?);
+                asked.push(node.map_err(|error| raise(graph, error))?);
                 sources.push(Source::Injected(From::Caller));
                 continue;
             }
-            self.refuse_provided(graph, &hint, &parameter.name, &here)?;
+            refuse_provided(tools, graph, &hint, &parameter.name, &here)?;
             if is_class::<Caller>(&hint) {
                 if mark.public {
                     stop!("{here}: a public handler has no caller");
@@ -343,50 +343,6 @@ impl<'py> Handler<'_, 'py> {
             },
             asked,
         })
-    }
-
-    /// Without this a client could send the value in the body.
-    fn refuse_provided(
-        &self,
-        graph: &mut Wiring<'_, '_, 'py>,
-        hint: &Bound<'py, PyAny>,
-        name: &str,
-        here: &str,
-    ) -> PyResult<()> {
-        let tools = self.tools;
-        let strip = |hint: Bound<'py, PyAny>| match tools.is_origin(&hint, &tools.annotated)? {
-            true => Ok(tools.args(&hint)?.remove(0)),
-            false => PyResult::Ok(hint),
-        };
-        let mut wanted = strip(hint.clone())?;
-        let many = tools.is_list(&wanted)?;
-        if many {
-            wanted = strip(tools.args(&wanted)?.remove(0))?;
-        }
-        if !wanted.is_instance_of::<pyo3::types::PyType>() {
-            return Ok(());
-        }
-        if is_contract(&wanted)? {
-            let shown = type_name(hint);
-            stop!("{here} is the contract {shown}. Write {name}: Inject[{shown}].");
-        }
-        let ty = graph.world().type_id(&wanted);
-        let found = graph
-            .provider_of(ty, many)
-            .map(|found| found.map(String::from));
-        if let Some(provider) = found.map_err(|error| self.raise(graph, error))? {
-            let shown = type_name(hint);
-            stop!("{here} is a {shown}, which {provider} provides. Write {name}: Inject[{shown}].");
-        }
-        Ok(())
-    }
-
-    fn raise(&self, graph: &mut Wiring<'_, '_, 'py>, error: v2_core::StartupError) -> PyErr {
-        graph
-            .world()
-            .failed
-            .take()
-            .unwrap_or_else(|| from_core(error))
     }
 
     fn check_function(&self) -> PyResult<()> {
@@ -496,6 +452,50 @@ impl<'py> Handler<'_, 'py> {
             None => Ok(path.into()),
         }
     }
+}
+
+/// Without this a client could send the value in the body.
+pub(super) fn refuse_provided<'py>(
+    tools: &Tools<'py>,
+    graph: &mut Wiring<'_, '_, 'py>,
+    hint: &Bound<'py, PyAny>,
+    name: &str,
+    here: &str,
+) -> PyResult<()> {
+    let strip = |hint: Bound<'py, PyAny>| match tools.is_origin(&hint, &tools.annotated)? {
+        true => Ok(tools.args(&hint)?.remove(0)),
+        false => PyResult::Ok(hint),
+    };
+    let mut wanted = strip(hint.clone())?;
+    let many = tools.is_list(&wanted)?;
+    if many {
+        wanted = strip(tools.args(&wanted)?.remove(0))?;
+    }
+    if !wanted.is_instance_of::<pyo3::types::PyType>() {
+        return Ok(());
+    }
+    if is_contract(&wanted)? {
+        let shown = type_name(hint);
+        stop!("{here} is the contract {shown}. Write {name}: Inject[{shown}].");
+    }
+    let ty = graph.world().type_id(&wanted);
+    let found = graph
+        .provider_of(ty, many)
+        .map(|found| found.map(String::from));
+    if let Some(provider) = found.map_err(|error| raise(graph, error))? {
+        let shown = type_name(hint);
+        stop!("{here} is a {shown}, which {provider} provides. Write {name}: Inject[{shown}].");
+    }
+    Ok(())
+}
+
+/// The error of the graph, or the Python error that caused it.
+pub(super) fn raise(graph: &mut Wiring<'_, '_, '_>, error: v2_core::StartupError) -> PyErr {
+    graph
+        .world()
+        .failed
+        .take()
+        .unwrap_or_else(|| from_core(error))
 }
 
 fn named(name: &str, slot: Slot, ty: Type, required: bool) -> Named {

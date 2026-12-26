@@ -27,6 +27,7 @@ mod verify;
 mod watch;
 mod web;
 mod who;
+mod work;
 mod workers;
 
 pub(crate) use app::{App, seal};

@@ -112,15 +112,22 @@ class Server:
     def start(self) -> None:
         """Opens the port."""
 
-    def stop(self) -> None:
-        """Finishes running requests and takes no new ones. A second call cuts off
-        what is left."""
+    def stop(self, keep_work: bool = False) -> None:
+        """Finishes running requests and takes no new ones, of requests and of
+        work. A second call cuts off what is left; with `keep_work` it leaves
+        running work alone."""
 
     def finished(self) -> Awaitable[int]:
         """Waits for the end. Gives how many requests were cut off."""
 
     def tasks(self) -> list[asyncio.Future]:
         """The handlers that have not finished yet."""
+
+    def work_tasks(self) -> list[asyncio.Future]:
+        """The runs of work of modules that have not finished yet."""
+
+    def work_left(self) -> float:
+        """The seconds that running work still has after a stop."""
 
     def queue_depth(self) -> int:
         """Requests that wait for Python."""

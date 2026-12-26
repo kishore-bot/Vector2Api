@@ -1,0 +1,14 @@
+[module]
+name = "work"
+about = "Fixture: runs the methods of the app that are marked for it"
+state = "trial"
+needs = []
+gives = ["work.works/1", "work.work/1", "work.cancel/1", "work.ready/1", "work.seen/1", "work.command/1"]
+caller = true
+ready = "work.ready/1"
+
+[[commands]]
+name = "work"
+about = "Fixture: runs a method without a web port: run NAME, seen, wait, or list"
+service = "work.command/1"
+serve = ["run", "seen", "wait"]

@@ -1,0 +1,315 @@
+//! Methods that a module runs ("work"): `__vector_work__ = (module, options)` on
+//! an `async def` method of a unit or a service that is part of the app. Found and
+//! compiled like a handler, once, when the app is made.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use pyo3::prelude::*;
+use pyo3::types::{PyString, PyType};
+use v2_inject::{From, Kind, NodeId, Plan, Provider, Request, Role, Want};
+use v2_loader::Owned;
+use v2_schema::{Field, Named, Slot, Type, input_schema};
+
+use super::build::Builder;
+use super::contract::travel;
+use super::describe;
+use super::marks::OPERATION;
+use super::shape::keeps_rules;
+use super::work_find::{class_of, marked};
+use super::work_mark::read_mark;
+use super::tools::{Parameter, Tools, module_of, type_name};
+use super::units::{Wiring, raise, refuse_provided};
+use crate::errors::stop;
+use crate::values::{Caller, ClientAddress, is_class};
+
+/// What a module sees and what the module thread checks. No Python here.
+pub(crate) struct WorkInfo {
+    /// `Class.method`
+    pub name: String,
+    /// The module that may see and run it.
+    pub module: String,
+    pub about: String,
+    /// The plain fields of the options dataclass.
+    pub options: Vec<(String, Owned)>,
+    /// One field for each parameter that the module gives.
+    pub input: Type,
+    /// The JSON Schema of `input`.
+    pub schema: String,
+    /// A parameter or a provider needs a caller, so a run needs a tenant.
+    pub needs_caller: bool,
+}
+
+/// Where an argument of the method comes from.
+pub(crate) enum WorkArg {
+    /// The field of the input at this place, built by the builder.
+    Given(usize, Builder),
+    Caller,
+    Injected(From),
+}
+
+/// One parameter, by its name: it is passed by name.
+pub(crate) struct Given {
+    pub name: Py<PyString>,
+    pub from: WorkArg,
+}
+
+/// One method that a module runs.
+pub(crate) struct WorkMethod {
+    pub info: Arc<WorkInfo>,
+    /// The method's name on the object.
+    pub function: String,
+    /// The object that has the method.
+    pub this: From,
+    pub args: Vec<Given>,
+    /// What is made for each run.
+    pub needs: Request,
+}
+
+enum This {
+    Unit(usize),
+    Node,
+}
+
+/// A method whose needs have no place in the plan yet.
+pub(crate) struct WorkDraft {
+    method: WorkMethod,
+    this: This,
+    asked: Vec<NodeId>,
+}
+
+impl WorkDraft {
+    /// `unit` gives the step of the start that made a unit.
+    pub fn finish(self, plan: &Plan, unit: impl Fn(usize) -> usize) -> WorkMethod {
+        let mut method = self.method;
+        method.needs = plan.request(&self.asked);
+        let mut values = method.needs.values.clone().into_iter();
+        let mut next = || values.next().expect("one for each that was asked");
+        method.this = match self.this {
+            This::Unit(number) => From::App(u32::try_from(unit(number)).expect("a small app")),
+            This::Node => next(),
+        };
+        for given in &mut method.args {
+            if let WorkArg::Injected(from) = &mut given.from {
+                *from = next();
+            }
+        }
+        let caller = |from: &From| *from == From::Caller;
+        let in_steps = method.needs.steps.iter().any(|step| {
+            let parts = step.arguments.iter().chain(&step.attributes);
+            parts.into_iter().any(|(_, from)| caller(from))
+        });
+        let needs_caller = in_steps
+            || method.args.iter().any(|one| match &one.from {
+                WorkArg::Caller => true,
+                WorkArg::Injected(from) => caller(from),
+                WorkArg::Given(..) => false,
+            });
+        if needs_caller {
+            let info = Arc::get_mut(&mut method.info).expect("not shared yet");
+            info.needs_caller = true;
+        }
+        method
+    }
+}
+
+/// Every marked method of the units and services of the graph. A service that
+/// joins only because a work method asks for something is looked at too.
+/// `installed` says whether a module is in use.
+pub(crate) fn collect<'py>(
+    tools: &Tools<'py>,
+    graph: &mut Wiring<'_, '_, 'py>,
+    units: &[(Provider, Bound<'py, PyAny>)],
+    installed: &dyn Fn(&str) -> bool,
+) -> PyResult<Vec<WorkDraft>> {
+    let mut drafts: Vec<WorkDraft> = Vec::new();
+    let mut names = HashSet::new();
+    let mut classes = HashSet::new();
+    let mut seen = 0;
+    loop {
+        let new: Vec<Provider> = graph.joined().skip(seen).cloned().collect();
+        if new.is_empty() {
+            return Ok(drafts);
+        }
+        seen += new.len();
+        for provider in new {
+            let Some(class) = class_of(graph, &provider) else {
+                continue;
+            };
+            if !class.is_instance_of::<PyType>() || !classes.insert(class.as_ptr() as usize) {
+                continue;
+            }
+            for (name, member, mark) in marked(&class)? {
+                let place = format!("{}.{name}", type_name(&class));
+                let unit = units.iter().position(|(one, _)| one.source == provider.source);
+                let this = match unit {
+                    Some(number) => This::Unit(number),
+                    None if provider.role == Role::Service && provider.kind == Kind::Class => {
+                        This::Node
+                    }
+                    None => stop!(
+                        "{place} is marked for a module, but {} is no unit and no @service. Move \
+                         the method to a service: a repo only reads and writes data.",
+                        type_name(&class)
+                    ),
+                };
+                let method = Method {
+                    tools,
+                    class: &class,
+                    provider: &provider,
+                    name,
+                    place,
+                    member,
+                    mark,
+                    installed,
+                };
+                let draft = method.compile(graph, this)?;
+                if !names.insert(draft.method.info.name.clone()) {
+                    stop!(
+                        "two marked methods are named {}. Give one of the classes another name.",
+                        draft.method.info.name
+                    );
+                }
+                drafts.push(draft);
+            }
+        }
+    }
+}
+
+struct Method<'a, 'py> {
+    tools: &'a Tools<'py>,
+    class: &'a Bound<'py, PyAny>,
+    provider: &'a Provider,
+    name: String,
+    place: String,
+    member: Bound<'py, PyAny>,
+    mark: Bound<'py, PyAny>,
+    installed: &'a dyn Fn(&str) -> bool,
+}
+
+impl<'py> Method<'_, 'py> {
+    fn compile(self, graph: &mut Wiring<'_, '_, 'py>, this: This) -> PyResult<WorkDraft> {
+        let (tools, place) = (self.tools, &self.place);
+        let (module, options) = read_mark(tools, &self.mark, place)?;
+        if !(self.installed)(&module) {
+            stop!(
+                "{place} is marked for the module {module}, which is not in use. Run: vector2 \
+                 install {module}"
+            );
+        }
+        let function = self.function()?;
+        let mut asked = Vec::new();
+        if matches!(this, This::Node) {
+            let want = Want {
+                name: "self".into(),
+                ty: self.provider.gives,
+                label: self.provider.label.clone(),
+                many: false,
+                optional: false,
+                argument: false,
+            };
+            asked.push(self.ask(graph, &want, place)?);
+        }
+        let hints = tools.hints(&function, place)?;
+        tools.check_answer(&hints, place)?;
+        let mut fields = Vec::new();
+        let mut params = Vec::new();
+        let mut args = Vec::new();
+        for parameter in tools.parameters(&function)?.into_iter().skip(1) {
+            let here = format!("{place}({})", parameter.name);
+            if parameter.kind != Parameter::PLAIN {
+                stop!("{here}: use plain parameters, without *, ** or /");
+            }
+            let Some(hint) = hints.get_item(&parameter.name)? else {
+                stop!("{here} needs a type, such as {}: int", parameter.name);
+            };
+            let from = if let Some(wanted) = tools.injected(&hint)? {
+                let mut want = graph.world().want(&parameter.name, &wanted, &here)?;
+                want.optional = parameter.default.is_some();
+                asked.push(self.ask(graph, &want, &here)?);
+                WorkArg::Injected(From::Caller)
+            } else {
+                refuse_provided(tools, graph, &hint, &parameter.name, &here)?;
+                if is_class::<Caller>(&hint) {
+                    WorkArg::Caller
+                } else if is_class::<ClientAddress>(&hint) {
+                    stop!("{here}: work has no client, so no address. Remove the parameter.");
+                } else {
+                    let (ty, builder) = travel(tools, &hint, &here)?;
+                    if let Some(default) = &parameter.default
+                        && !keeps_rules(&ty, default)
+                    {
+                        stop!(
+                            "{here}: the default {} breaks the parameter's own rules",
+                            default.repr()?
+                        );
+                    }
+                    let required = parameter.default.is_none();
+                    params.push(Named {
+                        name: parameter.name.clone(),
+                        slot: Slot::Body,
+                        ty: ty.clone(),
+                        required,
+                    });
+                    fields.push(Field {
+                        name: parameter.name.as_str().into(),
+                        ty,
+                        required,
+                        default: None,
+                    });
+                    WorkArg::Given(fields.len() - 1, builder)
+                }
+            };
+            args.push(Given {
+                name: PyString::intern(tools.py, &parameter.name).unbind(),
+                from,
+            });
+        }
+        let info = WorkInfo {
+            name: place.clone(),
+            module,
+            about: describe::about(tools.py, &function)?,
+            options,
+            input: Type::Object(fields),
+            schema: input_schema(&params),
+            needs_caller: false,
+        };
+        Ok(WorkDraft {
+            method: WorkMethod {
+                info: Arc::new(info),
+                function: self.name.clone(),
+                this: From::Caller,
+                args,
+                needs: Request::default(),
+            },
+            this,
+            asked,
+        })
+    }
+
+    fn ask(&self, graph: &mut Wiring<'_, '_, 'py>, want: &Want, place: &str) -> PyResult<NodeId> {
+        let node = graph.ask(want, place, &module_of(self.class), self.provider.feature);
+        node.map_err(|error| raise(graph, error))
+    }
+
+    /// The `async def` behind the member. A decorator that uses `functools.wraps`
+    /// is unwrapped, so it keeps its parameters.
+    fn function(&self) -> PyResult<Bound<'py, PyAny>> {
+        let (tools, place) = (self.tools, &self.place);
+        if self.member.getattr_opt("__func__")?.is_some() {
+            stop!("{place}: mark a normal method, not a static or class method");
+        }
+        if self.member.getattr_opt(OPERATION)?.is_some() {
+            stop!(
+                "{place} is a route and work at once. A route runs for the caller who asks, work \
+                 for the row that a module stored. Put the logic in a method that both call."
+            );
+        }
+        let inspect = tools.py.import("inspect")?;
+        let function = inspect.call_method1("unwrap", (&self.member,))?;
+        if !tools.is_function(&function)? || !tools.is_coroutine(&function)? {
+            stop!("{place}: a marked method is an `async def` method");
+        }
+        Ok(function)
+    }
+}

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
 use v2_config::{Config, FLAVOR_VARIABLE, LimitSettings, Shape};
-use v2_inject::{Graph, Provider};
+use v2_inject::{From, Graph, Provider};
 
 use super::app::{App, SEALED};
 use super::doors::check_web;
@@ -16,7 +16,10 @@ use super::make::makers;
 use super::modules;
 use super::reach::{self, Reach};
 use super::web::Web;
-use crate::declare::{Features, PyWorld, Tools, caller_globals, compile, find_givers, hooks_of};
+use super::work::Runnable;
+use crate::declare::{
+    Features, PyWorld, Tools, caller_globals, collect_work, compile, find_givers, hooks_of,
+};
 use crate::errors::{from_core, stop};
 use crate::values::Caller;
 
@@ -91,7 +94,7 @@ pub(super) fn app<'py>(
     }
     let units: Vec<_> = providers.iter().cloned().zip(units).collect();
 
-    let (plan, operations) = {
+    let (plan, operations, drafts_of_work) = {
         let mut graph = match Graph::new(&mut world, &flavor, providers, provide, replace) {
             Ok(graph) => graph,
             Err(error) => return Err(world.failed.take().unwrap_or_else(|| from_core(error))),
@@ -100,10 +103,12 @@ pub(super) fn app<'py>(
             graph.allow_direct();
         }
         let drafts = compile(&tools, &mut graph, &units, modules.is_some())?;
+        let installed = |name: &str| modules.as_ref().is_some_and(|plan| plan.uses(name));
+        let work = collect_work(&tools, &mut graph, &units, &installed)?;
         let plan = graph.finish().map_err(from_core)?;
         let finished = drafts.into_iter().map(|draft| draft.finish(&plan));
         let operations = finished.collect::<PyResult<Vec<_>>>()?;
-        (plan, operations)
+        (plan, operations, work)
     };
     let start = makers(&world, &plan.start, Some(&plan))?;
     let mut compiled = Vec::with_capacity(operations.len());
@@ -127,9 +132,26 @@ pub(super) fn app<'py>(
         .iter()
         .map(|(operation, _)| (operation, places[operation.unit]));
     let reach = needs
-        .map(|(operation, unit)| Reach::of(&world, &plan.start, unit, &operation.needs))
+        .map(|(operation, unit)| Reach::of(&world, &plan.start, Some(unit), &operation.needs))
         .collect::<PyResult<Vec<_>>>()?;
-    let loaded = reach::classes(&world, &units, &plan.start, &compiled)?;
+    let mut works = Vec::with_capacity(drafts_of_work.len());
+    for draft in drafts_of_work {
+        let method = draft.finish(&plan, |unit| places[unit]);
+        let this = match method.this {
+            From::App(step) => Some(step as usize),
+            _ => None,
+        };
+        let calls = Reach::of(&world, &plan.start, this, &method.needs)?.contract;
+        let makers = makers(&world, &method.needs.steps, None)?;
+        works.push(Runnable {
+            method: Arc::new(method),
+            makers,
+            calls,
+        });
+    }
+    let requests = compiled.iter().map(|(one, _)| &one.needs);
+    let requests = requests.chain(works.iter().map(|one| &one.method.needs));
+    let loaded = reach::classes(&world, &units, &plan.start, requests)?;
     let classes = PyTuple::new(py, loaded)?.unbind();
     let unit_gates: Vec<_> = units
         .iter()
@@ -186,6 +208,7 @@ pub(super) fn app<'py>(
         shape,
         unit_gates,
         reach,
+        works,
     })
 }
 

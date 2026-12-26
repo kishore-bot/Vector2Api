@@ -16,6 +16,7 @@ pub enum Owned {
     Null,
     Bool(bool),
     Int(i64),
+    Float(f64),
     Text(String),
     Bytes(Bytes),
     List(Vec<Owned>),
@@ -41,6 +42,7 @@ fn build(store: &mut Store, value: Owned) -> Result<Cell<'static>, TooLong> {
         Owned::Null => Cell::NULL,
         Owned::Bool(value) => Cell::bool(value),
         Owned::Int(value) => Cell::int(value),
+        Owned::Float(value) => Cell::float(value),
         Owned::Text(text) => {
             store.texts.push(text);
             let last = store.texts.last().map_or("", String::as_str);

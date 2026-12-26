@@ -122,6 +122,11 @@ impl Plan {
         }))
     }
 
+    /// Whether the module of this name is in `[modules] use`.
+    pub(crate) fn uses(&self, name: &str) -> bool {
+        self.loaded.iter().any(|one| one.manifest.name == name)
+    }
+
     /// Whether a module in use wants the caller of each request.
     pub(crate) fn wants_caller(&self) -> bool {
         self.caller

@@ -201,6 +201,12 @@ impl<'w, W: World> Graph<'w, W> {
         Ok(None)
     }
 
+    /// The providers that are part of the application so far, in the order they
+    /// joined. More join when something asks for them.
+    pub fn joined(&self) -> impl Iterator<Item = &Provider> {
+        self.joined.iter().map(|&node| &self.nodes[node].provider)
+    }
+
     /// The application behind the graph.
     pub fn world(&mut self) -> &mut W {
         self.world

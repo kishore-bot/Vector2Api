@@ -193,6 +193,7 @@ fn the_file_wins_over_the_limits_in_the_code() {
     assert_eq!(row("limits.max_inflight"), ("7", RowSource::Code));
     assert_eq!(row("limits.max_queue"), ("5", RowSource::AllFlavors));
     assert_eq!(row("limits.drain"), ("10", RowSource::Default));
+    assert_eq!(row("limits.max_work"), ("64", RowSource::Default));
     assert_eq!(row("limits.tenant_rate"), ("null", RowSource::Default));
 }
 

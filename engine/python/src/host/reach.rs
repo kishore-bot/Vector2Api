@@ -2,15 +2,14 @@
 //! the start. Worked out once; no request asks.
 
 use std::collections::HashSet;
-use std::sync::Arc;
 
 use pyo3::prelude::*;
 use pyo3::types::PyType;
 use v2_inject::{From, Kind, Provider, Request, Step};
 
 use super::direct;
-use super::make::{Made, Maker};
-use crate::declare::{Operation, PyWorld};
+use super::make::Made;
+use crate::declare::PyWorld;
 
 /// What one operation reaches: its unit, its parameters, and all they need.
 pub(super) struct Reach {
@@ -26,10 +25,11 @@ impl Reach {
     pub fn of(
         world: &PyWorld<'_, '_>,
         start: &[Step],
-        unit: usize,
+        // The step of the object that has the method, when the start made it.
+        unit: Option<usize>,
         needs: &Request,
     ) -> PyResult<Self> {
-        let mut next = vec![unit];
+        let mut next: Vec<usize> = unit.into_iter().collect();
         next.extend(needs.values.iter().filter_map(of_start));
         next.extend(needs.steps.iter().flat_map(parts));
         let (made, contract) = walk(start, next);
@@ -130,13 +130,14 @@ fn class_of<'py>(world: &PyWorld<'_, 'py>, provider: &Provider) -> Option<Bound<
 
 /// Every class that joined the app and may have `@db` functions, each once, the
 /// units first.
-pub(super) fn classes<'py>(
+pub(super) fn classes<'a, 'py>(
     world: &PyWorld<'_, 'py>,
     units: &[(Provider, Bound<'py, PyAny>)],
     start: &[Step],
-    operations: &[(Arc<Operation>, Arc<[Maker]>)],
+    // What handlers and runs of work make for themselves.
+    requests: impl Iterator<Item = &'a Request>,
 ) -> PyResult<Vec<Bound<'py, PyAny>>> {
-    let requests = operations.iter().flat_map(|(one, _)| &one.needs.steps);
+    let requests = requests.flat_map(|needs| &needs.steps);
     let others = start.iter().chain(requests);
     let others = others.filter_map(|step| class_of(world, &step.provider));
     let units = units.iter().map(|(_, class)| class.clone());
