@@ -1,0 +1,5 @@
+[app]
+name = "hello"
+
+[server]
+http_tcp = true

@@ -122,6 +122,9 @@ impl App {
         let limits = config.limits(LimitSettings::default()).map_err(from_core)?;
         let headers = config.security().map_err(from_core)?;
         config.refuse_unused().map_err(from_core)?;
+        if v2_config::redact::active() {
+            clean_logs(py)?;
+        }
         let closed = compiled.iter().find(|(operation, _)| !operation.public);
         if let Some((closed, _)) = closed
             && tokens.is_empty()
@@ -276,6 +279,15 @@ impl App {
             site,
         ))
     }
+}
+
+/// Logs and tracebacks from now on pass through `redact`.
+fn clean_logs(py: Python<'_>) -> PyResult<()> {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if DONE.swap(true, Relaxed) {
+        return Ok(());
+    }
+    py.import("vector2._logs")?.call_method0("install").map(drop)
 }
 
 fn read_tokens(

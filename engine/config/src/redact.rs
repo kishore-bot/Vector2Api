@@ -29,6 +29,12 @@ pub fn hide(value: &str) {
     hidden.sort_unstable_by_key(|form| std::cmp::Reverse(form.len()));
 }
 
+/// Whether there is anything to hide.
+pub fn active() -> bool {
+    let hidden = HIDDEN.read().unwrap_or_else(PoisonError::into_inner);
+    !hidden.is_empty()
+}
+
 pub fn redact(text: &str) -> Cow<'_, str> {
     let hidden = HIDDEN.read().unwrap_or_else(PoisonError::into_inner);
     let mut text = Cow::Borrowed(text);
