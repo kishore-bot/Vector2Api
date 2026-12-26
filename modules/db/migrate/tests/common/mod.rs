@@ -3,6 +3,8 @@
 
 #![allow(dead_code)]
 
+pub mod db;
+
 use std::future::Future;
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};

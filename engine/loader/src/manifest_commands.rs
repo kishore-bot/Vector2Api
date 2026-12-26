@@ -1,6 +1,11 @@
 //! `[[commands]]` of a module.toml: words that `vector2 NAME` runs in the app. A
 //! module says which of its services runs a word, which option names the entry,
-//! and which words `vector2 dev` runs before each start.
+//! whether the word runs for each entry, and which words the engine itself runs
+//! before `vector2 dev` or `vector2 run` serve.
+//!
+//! The service answers `[exit, text]`. For the engine `0` is done, `4` is "go on,
+//! with the warning in the text", `3` is "waits for the developer, nothing was
+//! changed", and anything else is a failure.
 
 use crate::error::LoadError;
 
@@ -11,10 +16,13 @@ pub const RESERVED: &[&str] = &[
 ];
 
 /// Keys that a `[[commands]]` table may have. Any other key is refused.
-const KEYS: &[&str] = &["name", "about", "service", "entry", "dev", "needs"];
+const KEYS: &[&str] = &[
+    "name", "about", "service", "entry", "dev", "needs", "words", "each", "one", "preview", "start",
+    "start_migrate",
+];
 
 /// One command of a module, as its module.toml says it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CommandSpec {
     /// The word on the command line, for example `db`.
     pub name: String,
@@ -28,6 +36,20 @@ pub struct CommandSpec {
     /// What the word needs, as the message says it: `a database module`. None: the
     /// message says `a module that gives it`.
     pub needs: Option<String>,
+    /// Put before the words that the user typed, when the engine sends them.
+    pub words: Vec<String>,
+    /// `each = true`: without the entry option, the word runs once for each entry
+    /// that the module owns, in the order of vector.toml.
+    pub each: bool,
+    /// Options that belong to one entry: refused when the word runs for several.
+    pub one: Vec<String>,
+    /// The words that only look. After an entry that waits (`3`), the entries not
+    /// reached yet are asked with these, so the text shows what each one needs.
+    pub preview: Vec<String>,
+    /// Run for each entry before `vector2 run` serves, in flavors other than `dev`.
+    pub start: Vec<String>,
+    /// The same for `vector2 run --migrate`, in every flavor.
+    pub start_migrate: Vec<String>,
 }
 
 /// Reads the `[[commands]]` tables of a module.toml. `gives` are its services.
@@ -93,15 +115,42 @@ pub fn parse(root: &toml::Table, gives: &[String], place: &str) -> Result<Vec<Co
                 Some(option)
             }
         };
-        let dev = match table.get("dev") {
-            None => Vec::new(),
-            Some(value) => value
-                .as_array()
-                .and_then(|items| items.iter().map(|item| item.as_str().map(str::to_owned)).collect())
-                .ok_or_else(|| fail(format!("commands dev of {name} must be a list of texts")))?,
+        let list = |key: &str| -> Result<Vec<String>, LoadError> {
+            match table.get(key) {
+                None => Ok(Vec::new()),
+                Some(value) => value
+                    .as_array()
+                    .and_then(|items| items.iter().map(|item| item.as_str().map(str::to_owned)).collect())
+                    .ok_or_else(|| fail(format!("commands {key} of {name} must be a list of texts"))),
+            }
         };
-        let needs = text("needs")?;
-        found.push(CommandSpec { name, about, service, entry, dev, needs });
+        let each = match table.get("each") {
+            None => false,
+            Some(value) => value
+                .as_bool()
+                .ok_or_else(|| fail(format!("commands each of {name} must be true or false")))?,
+        };
+        if each && entry.is_none() {
+            return Err(fail(format!("the command {name} has each = true, so it needs entry, such as --database")));
+        }
+        let one = list("one")?;
+        if let Some(option) = one.iter().find(|option| !option.starts_with("--")) {
+            return Err(fail(format!("commands one of {name} holds {option}, which is not an option")));
+        }
+        found.push(CommandSpec {
+            dev: list("dev")?,
+            words: list("words")?,
+            preview: list("preview")?,
+            start: list("start")?,
+            start_migrate: list("start_migrate")?,
+            needs: text("needs")?,
+            each,
+            one,
+            name,
+            about,
+            service,
+            entry,
+        });
     }
     Ok(found)
 }
@@ -121,7 +170,11 @@ pub fn check_clashes(found: &[(&str, &CommandSpec)]) -> Result<(), String> {
         else {
             continue;
         };
-        if first.service != command.service || first.entry != command.entry {
+        let alike = first.service == command.service
+            && first.entry == command.entry
+            && first.each == command.each
+            && first.one == command.one;
+        if !alike {
             return Err(format!(
                 "the command {} is given by {first_module} and {module} with another service or entry option. Remove one of the modules from use.",
                 command.name
@@ -160,6 +213,17 @@ mod tests {
         assert!(read(&base("db", "db.command/1", "entry = \"database\"\n")).is_err(), "an entry without --");
         let twice = format!("{}\n{}", base("db", "db.command/1", ""), base("db", "db.command/1", ""));
         assert!(read(&twice).is_err(), "listed twice");
+    }
+
+    #[test]
+    fn a_word_for_each_entry_reads_its_words_and_needs_an_entry() {
+        let text = "[[commands]]\nname = \"migrate\"\nabout = \"x\"\nservice = \"db.command/1\"\nentry = \"--database\"\nwords = [\"migrate\"]\neach = true\none = [\"--approve\"]\npreview = [\"migrate\", \"--plan\"]\nstart = [\"start\"]\nstart_migrate = [\"start\", \"--migrate\"]\n";
+        let found = read(text).expect("valid").remove(0);
+        assert!(found.each);
+        assert_eq!((found.words.len(), found.one.len(), found.preview.len()), (1, 1, 2));
+        assert_eq!(found.start_migrate, ["start", "--migrate"]);
+        let alone = "[[commands]]\nname = \"migrate\"\nabout = \"x\"\nservice = \"db.command/1\"\neach = true\n";
+        assert!(read(alone).is_err(), "each without entry");
     }
 
     #[test]

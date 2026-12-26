@@ -8,8 +8,11 @@ pub const BEGIN: &str = "BEGIN";
 pub const PATH: &str = "SET search_path = public";
 pub const COMMIT: &str = "COMMIT";
 pub const ROLLBACK: &str = "ROLLBACK";
-/// Only one migration at a time. Taken for the transaction, so it ends with it.
-pub const LOCK: &str = "SELECT pg_try_advisory_xact_lock(22021, 1)";
+/// Only one migration at a time. Held by the connection, not by one transaction,
+/// because an index is built between transactions. It is only tried, never waited
+/// for in the server: a waiting statement would hold up `CREATE INDEX CONCURRENTLY`.
+pub const LOCK: &str = "SELECT pg_try_advisory_lock(22021, 1)";
+pub const UNLOCK: &str = "SELECT pg_advisory_unlock(22021, 1)";
 pub const CREATE_HISTORY: &str = "CREATE TABLE IF NOT EXISTS public.vector2_migrations (\
     version bigint PRIMARY KEY, \
     checksum text NOT NULL, \
@@ -17,9 +20,29 @@ pub const CREATE_HISTORY: &str = "CREATE TABLE IF NOT EXISTS public.vector2_migr
 pub const TABLE_PRESENT: &str = "SELECT to_regclass('public.vector2_migrations') IS NOT NULL";
 pub const READ_HISTORY: &str =
     "SELECT version::text, checksum FROM public.vector2_migrations ORDER BY version LIMIT 1001";
+// A value is bound as the type the server reports, and the values here are texts:
+// so every number is cast from text.
 pub const INSERT_HISTORY: &str =
-    "INSERT INTO public.vector2_migrations (version, checksum) VALUES ($1::bigint, $2::text)";
-pub const DELETE_HISTORY: &str = "DELETE FROM public.vector2_migrations WHERE version = $1::bigint";
+    "INSERT INTO public.vector2_migrations (version, checksum) VALUES ($1::text::bigint, $2::text)";
+pub const DELETE_HISTORY: &str = "DELETE FROM public.vector2_migrations WHERE version = $1::text::bigint";
+
+/// Indexes of applied revisions that are not built yet. A table of its own, so the
+/// history table stays as 1.0.0 has it.
+pub const CREATE_OPEN: &str = "CREATE TABLE IF NOT EXISTS public.vector2_open_indexes (\
+    name text PRIMARY KEY, \
+    table_name text NOT NULL, \
+    version bigint NOT NULL)";
+pub const OPEN_PRESENT: &str = "SELECT to_regclass('public.vector2_open_indexes') IS NOT NULL";
+pub const READ_OPEN: &str =
+    "SELECT version::text, table_name, name FROM public.vector2_open_indexes ORDER BY version, name LIMIT 1001";
+pub const INSERT_OPEN: &str = "INSERT INTO public.vector2_open_indexes (version, table_name, name) \
+    VALUES ($1::text::bigint, $2::text, $3::text)";
+pub const DELETE_OPEN: &str = "DELETE FROM public.vector2_open_indexes WHERE name = $1::text";
+/// No row: there is no such index. Else whether it is complete.
+pub const INDEX_VALID: &str = "SELECT x.indisvalid FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid \
+    WHERE i.relnamespace = 'public'::regnamespace AND i.relname = $1::text::name";
+/// An index build does not stop reads or writes, and a timeout would leave it half made.
+pub const NO_LOCK_TIMEOUT: &str = "SET lock_timeout = 0";
 
 /// The owned tables only: a name that is not in the list is never read or dropped.
 /// Rows come back as `table, kind, name, value`.
@@ -66,4 +89,22 @@ pub fn catalog_sql(count: usize) -> String {
 #[must_use]
 pub fn lock_table(table_ref: &str) -> String {
     format!("LOCK TABLE {table_ref} IN ACCESS EXCLUSIVE MODE")
+}
+
+/// The short wait for a table lock, for one transaction only.
+#[must_use]
+pub fn local_lock_timeout(millis: u128) -> String {
+    format!("SET LOCAL lock_timeout = {millis}")
+}
+
+/// Rights of the app's user on a table that another user made.
+#[must_use]
+pub fn grant(table_ref: &str, role: &str) -> String {
+    format!("GRANT SELECT, INSERT, UPDATE, DELETE ON {table_ref} TO {role}")
+}
+
+/// The app's user reads what is applied, when another user migrates.
+#[must_use]
+pub fn grant_read(role: &str) -> String {
+    format!("GRANT SELECT ON public.vector2_migrations, public.vector2_open_indexes TO {role}")
 }

@@ -1,7 +1,8 @@
 //! The `db` command of MongoDB. `create` makes the missing collections and
 //! indexes and never changes what exists; it says what differs. `dev` is the
 //! same, and runs before each start of `vector2 dev`. `status` changes nothing.
-//! Migrations are for PostgreSQL only.
+//! `migrate` (`vector2 migrate`) is `create` and also says what was not looked at,
+//! as `start --migrate` (`vector2 run --migrate`). Migration files are for PostgreSQL only.
 
 use mongodb::bson::Document;
 use mongodb::error::Error as MongoError;
@@ -21,13 +22,16 @@ struct Report {
     differs: bool,
 }
 
+/// Whether the word makes what is missing.
 fn makes(words: &[String]) -> Result<bool, CommandError> {
-    Ok(match words.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        ["create"] | ["dev"] => true,
-        ["status"] => false,
-        [word] if matches!(*word, "generate" | "apply" | "migrate" | "rollback" | "inspect") => {
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    Ok(match words.as_slice() {
+        ["create" | "dev" | "migrate"] | ["start", "--migrate"] => true,
+        ["status"] | ["migrate", "--plan"] => false,
+        ["generate" | "apply" | "migrate" | "rollback" | "inspect", ..] => {
             return Err(CommandError::shown(
-                "migrations are only for PostgreSQL. MongoDB takes: vector2 db create, status, dev",
+                "MongoDB has no migration files yet, so --approve, --rename and the words of a plan are \
+                 only for PostgreSQL. MongoDB takes: vector2 migrate, vector2 db create, status, dev",
             ));
         }
         _ => {
@@ -37,6 +41,9 @@ fn makes(words: &[String]) -> Result<bool, CommandError> {
         }
     })
 }
+
+/// What `migrate` must not be read as having checked.
+const NOT_LOOKED_AT: &str = "not looked at: the fields of the documents, which need no change here\n";
 
 /// The database text goes to the log; the shown text says what to check.
 fn failed(error: &MongoError) -> CommandError {
@@ -67,7 +74,13 @@ pub(crate) async fn run(
     let client: Client = crate::client::client(&config).map_err(CommandError::shown)?;
     let answer = report(&client.database(&config.database), &wanted, make).await;
     client.shutdown().immediate(true).await;
-    answer
+    let migrating = words.first().is_some_and(|word| word == "migrate" || word == "start") && make;
+    answer.map(|(code, mut text)| {
+        if migrating {
+            text.push_str(NOT_LOOKED_AT);
+        }
+        (code, text)
+    })
 }
 
 async fn report(db: &Database, wanted: &[(&Model, Vec<Index>)], make: bool) -> Result<(i64, String), CommandError> {
@@ -214,6 +227,7 @@ mod tests {
         let words = |w: &str| vec![w.to_owned()];
         assert_eq!(makes(&words("create")).ok(), Some(true));
         assert_eq!(makes(&words("status")).ok(), Some(false));
+        assert_eq!(makes(&words("migrate")).ok(), Some(true));
         assert!(makes(&words("apply")).is_err());
         assert!(makes(&[]).is_err());
     }

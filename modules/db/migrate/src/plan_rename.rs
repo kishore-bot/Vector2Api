@@ -9,7 +9,7 @@ use crate::ddl;
 use crate::error::Error;
 use crate::names;
 use crate::snapshot::Snapshot;
-use crate::step::{Risk, Step};
+use crate::step::{Breaks, Risk, Step};
 
 /// The snapshot as it is after the renames, and the rename steps (in order).
 pub fn renamed(
@@ -58,7 +58,8 @@ pub fn renamed(
         }
         if table != target {
             let sql = format!("ALTER TABLE {} RENAME TO {}", ddl::table_ref(d, table), d.quote(target));
-            steps.push(Step::new(sql, Risk::Review, "rename table and preserve rows"));
+            let breaks = Breaks::RenameTable { old: table.clone(), new: target.to_owned() };
+            steps.push(Step::new(sql, Risk::Review, "rename table and preserve rows").breaking(breaks));
         }
         let fields = columns.get(table.as_str()).cloned().unwrap_or_default();
         let mut seen = BTreeSet::new();
@@ -72,7 +73,12 @@ pub fn renamed(
                 d.quote(old),
                 d.quote(new)
             );
-            steps.push(Step::new(sql, Risk::Review, "rename column and preserve values"));
+            let breaks = Breaks::RenameColumn {
+                table: target.to_owned(),
+                old: (*old).to_owned(),
+                new: (*new).to_owned(),
+            };
+            steps.push(Step::new(sql, Risk::Review, "rename column and preserve values").breaking(breaks));
         }
         let mut next = spec.clone();
         next.columns = spec

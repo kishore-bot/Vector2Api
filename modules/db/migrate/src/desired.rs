@@ -81,8 +81,8 @@ fn table(catalog: &Catalog, model: &Model, d: &dyn Dialect) -> Result<Table, Str
         }
     }
     // Every tenant table has an index that starts with the tenant column, so a
-    // query of one tenant never reads the other tenants' rows. Built with the table
-    // (CREATE INDEX without CONCURRENTLY): the review text says it may block writes.
+    // query of one tenant never reads the other tenants' rows. On a table that exists
+    // the plan builds it beside the traffic (CREATE INDEX CONCURRENTLY).
     if let Some(tenant) = model.tenant {
         indexes.push(vec![field_name(model, tenant.0)]);
     }

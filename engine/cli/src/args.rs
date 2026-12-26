@@ -18,6 +18,8 @@ pub struct Serve {
     pub host: Option<String>,
     pub port: Option<u16>,
     pub flavor: String,
+    /// `run --migrate`: apply the safe changes of the databases before serving.
+    pub migrate: bool,
 }
 
 /// `check`: import the app and look at its settings.
@@ -67,6 +69,7 @@ struct Options {
     host: Option<String>,
     port: Option<u16>,
     flavor: Option<String>,
+    migrate: bool,
 }
 
 /// Reads `args` (without the program name). Returns the message to print when
@@ -88,7 +91,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             Ok(Command::Dev(serve(o, flavor)))
         }
         "run" => {
-            let o = read(word, rest, &["--host", "--port", "--flavor"])?;
+            let o = read(word, rest, &["--host", "--port", "--flavor", "--migrate"])?;
             let flavor = o.flavor.clone().unwrap_or_else(|| "release".into());
             Ok(Command::Run(serve(o, flavor)))
         }
@@ -165,6 +168,7 @@ fn serve(o: Options, flavor: String) -> Serve {
         host: o.host,
         port: o.port,
         flavor,
+        migrate: o.migrate,
     }
 }
 
@@ -191,6 +195,14 @@ fn read(command: &str, rest: &[String], allowed: &[&str]) -> Result<Options, Str
         };
         if !allowed.contains(&name) {
             return Err(texts::unknown_option(name, command));
+        }
+        // The one option without a value: the next word is not its value.
+        if name == "--migrate" {
+            if inline.is_some() {
+                return Err(format!("{name} takes no value. Write {name}"));
+            }
+            found.migrate = true;
+            continue;
         }
         let value = match inline {
             Some(value) => value,
@@ -254,6 +266,21 @@ mod tests {
             panic!("not run")
         };
         assert_eq!(plain.flavor, "release");
+    }
+
+    #[test]
+    fn migrate_of_run_takes_no_value() {
+        let Ok(Command::Run(serve)) = parse(&words("run --migrate shop.py")) else {
+            panic!("not run")
+        };
+        assert!(serve.migrate);
+        assert_eq!(serve.target.source, "shop.py");
+        assert!(parse(&words("run --migrate=yes")).is_err());
+        assert!(parse(&words("dev --migrate")).is_err());
+        let Ok(Command::Named(named)) = parse(&words("migrate --approve abc --flavor uat")) else {
+            panic!("not named")
+        };
+        assert_eq!((named.name.as_str(), named.words), ("migrate", words("--approve abc")));
     }
 
     #[test]

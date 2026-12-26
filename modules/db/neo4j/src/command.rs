@@ -1,7 +1,8 @@
 //! The `db` command of Neo4j. `create` makes the missing unique rules and indexes
 //! and never changes one that exists; it says which differ from the models. `dev`
 //! is the same, and runs before each start of `vector2 dev`. `status` only shows.
-//! Migrations are for PostgreSQL only.
+//! `migrate` (`vector2 migrate`) is `create` and also says what was not looked at,
+//! as `start --migrate` (`vector2 run --migrate`). Migration files are for PostgreSQL only.
 
 use std::time::Duration;
 
@@ -24,10 +25,11 @@ const INDEXES: &str = "SHOW INDEXES YIELD name, type, labelsOrTypes, properties 
 /// What the command was asked to do: true to make what is missing.
 fn makes(words: &[String]) -> Result<bool, CommandError> {
     match words.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        ["create" | "dev"] => Ok(true),
-        ["status"] => Ok(false),
+        ["create" | "dev" | "migrate"] | ["start", "--migrate"] => Ok(true),
+        ["status"] | ["migrate", "--plan"] => Ok(false),
         ["generate" | "apply" | "migrate" | "rollback" | "inspect", ..] => Err(CommandError::shown(
-            "migrations are only for PostgreSQL. Neo4j takes: vector2 db create, status, dev",
+            "Neo4j has no migration files yet, so --approve, --rename and the words of a plan are only \
+             for PostgreSQL. Neo4j takes: vector2 migrate, vector2 db create, status, dev",
         )),
         _ => Err(CommandError::shown("usage: vector2 db create | vector2 db status | vector2 db dev")),
     }
@@ -72,7 +74,10 @@ pub(crate) async fn run(
     if made {
         graph.run(Query::new("CALL db.awaitIndexes()".to_owned())).await.map_err(unreachable_server)?;
     }
-    Ok((i64::from(make && differs), lines.join("\n")))
+    if make && words.first().is_some_and(|word| word == "migrate" || word == "start") {
+        lines.push("not looked at: the properties of nodes and links, which need no change here".into());
+    }
+    Ok((i64::from(make && differs), lines.join("\n") + "\n"))
 }
 
 /// A unique rule or an index as the server has it.

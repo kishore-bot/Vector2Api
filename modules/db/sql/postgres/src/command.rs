@@ -3,52 +3,22 @@
 //! of the pool do not apply, and a migration may run longer than one statement
 //! limit of a request: the statement limit is `COMMAND_STATEMENT`.
 
+mod login;
+mod sql;
+
 use std::time::Duration;
 
-use v2_db::datum::Datum;
-use v2_db::driver::Rows;
 use v2_db::model::Catalog;
-use v2_migrate::{CommandCall, Error, Sql};
+use v2_migrate::{Action, CommandCall, Error, Options, WARNS};
 
 use crate::backend::PostgresSettings;
-use crate::conn::Conn;
 use crate::connector::Connector;
-use crate::settings::Settings;
+
+pub use login::KEYS;
+pub use sql::CommandSql;
 
 /// A migration may take minutes; one statement may run this long.
 pub const COMMAND_STATEMENT: Duration = Duration::from_secs(60 * 60);
-
-/// A plain connection for the command. It runs SQL text with text values and gives
-/// every cell back as text. The migration opens its own transaction.
-pub struct CommandSql {
-    conn: Conn,
-}
-
-impl Sql for CommandSql {
-    async fn rows(&mut self, sql: &str, args: &[String]) -> Result<Vec<Vec<String>>, String> {
-        let values: Vec<Datum> = args.iter().map(|a| Datum::Text(a.as_str().into())).collect();
-        let answer = self.conn.run(sql, &values).await.map_err(|fault| format!("{fault:?}"))?;
-        let mut out = Vec::with_capacity(answer.len());
-        for row in 0..answer.len() {
-            let mut cells = Vec::with_capacity(answer.width());
-            for column in 0..answer.width() {
-                let text = match answer.get(row, column).map_err(|f| format!("{f:?}"))? {
-                    Datum::Null => String::new(),
-                    Datum::Bool(flag) => flag.to_string(),
-                    Datum::Int(n) => n.to_string(),
-                    Datum::Float(x) => x.to_string(),
-                    Datum::Text(text) => text.to_string(),
-                    Datum::Time(_) | Datum::Bytes(_) | Datum::List(_) => {
-                        return Err("the migration reads only text, numbers and bools".into());
-                    }
-                };
-                cells.push(text);
-            }
-            out.push(cells);
-        }
-        Ok(out)
-    }
-}
 
 /// Runs one `db` command against the entry `entry` of the settings. Opens the
 /// connection, runs the command and closes the connection, also on an error.
@@ -68,12 +38,35 @@ pub async fn run_command(
     let pairs = settings
         .pairs(entry)
         .ok_or_else(|| Error::Usage(format!("no database entry named \"{entry}\" in the settings")))?;
-    let mut parsed = Settings::parse(entry, pairs).map_err(Error::Usage)?;
+    let here = if entry.is_empty() { "[db]".to_owned() } else { format!("[db.{entry}]") };
+    let mut options = Options::read(&here, pairs)?;
+    let words = v2_migrate::parse_words(&call.words)?;
+    if let Some(answer) = v2_migrate::quiet_start(&words, &call.flavor, &options) {
+        return Ok(answer);
+    }
+    let applies = words.apply || options.at_start;
+    let reads = matches!(words.action, Action::Status | Action::Inspect)
+        || words.plan
+        || (words.action == Action::Start && !applies);
+    let (mut parsed, grant_to) = login::settings(entry, pairs, !reads, &call.flavor)?;
+    options.grant_to = grant_to;
     parsed.statement = COMMAND_STATEMENT;
     let connector = Connector::new(&parsed, false).map_err(Error::Usage)?;
-    let conn = connector.connect().await.map_err(Error::Database)?;
-    let mut sql = CommandSql { conn };
-    let result = v2_migrate::run_command(&mut sql, &v2_sql::Postgres, catalog, call).await;
-    sql.conn.stop().await;
+    let conn = match connector.connect().await {
+        Ok(conn) => conn,
+        // As for a database that is down at a start: the app starts, and says so.
+        Err(_) if words.action == Action::Start && !applies => {
+            return Ok((
+                WARNS,
+                "warning: the database cannot be reached, so its schema was not checked. \
+                 Check that it runs, and host, port, user and password"
+                    .into(),
+            ));
+        }
+        Err(detail) => return Err(Error::Database(detail)),
+    };
+    let mut sql = CommandSql::new(conn);
+    let result = v2_migrate::run_command(&mut sql, &v2_sql::Postgres, catalog, call, &options).await;
+    sql.stop().await;
     result
 }

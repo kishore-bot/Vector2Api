@@ -79,7 +79,7 @@ const LATER: &[(&str, &str)] = &[
 
 const KNOWN: &[&str] = &[
     "kind", "host", "port", "name", "user", "password", "tls", "ca", "pool", "wait",
-    "statement_timeout", "transaction_timeout",
+    "statement_timeout", "transaction_timeout", "check", "migrate",
 ];
 
 impl Settings {

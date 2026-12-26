@@ -4,7 +4,7 @@ about = "PostgreSQL"
 state = "trial"
 needs = ["db"]
 gives = ["db.load/1", "db.run/1", "db.begin/1", "db.end/1", "db.command/1"]
-secrets = ["password"]
+secrets = ["password", "migrate_password"]
 
 [[commands]]
 name = "db"
@@ -13,3 +13,16 @@ service = "db.command/1"
 needs = "a database module"
 entry = "--database"
 dev = ["dev"]
+start = ["start"]
+start_migrate = ["start", "--migrate"]
+
+[[commands]]
+name = "migrate"
+about = "Brings every connected database up to the models"
+service = "db.command/1"
+needs = "a database module"
+entry = "--database"
+words = ["migrate"]
+each = true
+one = ["--approve", "--rename"]
+preview = ["migrate", "--plan"]

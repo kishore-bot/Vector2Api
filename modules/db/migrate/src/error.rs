@@ -17,8 +17,10 @@ pub enum Error {
     Drift(String),
     /// A revision file or the applied history is wrong or was changed.
     History(String),
-    /// Another migration holds the advisory lock.
+    /// Another migration holds the advisory lock, also after the wait.
     Busy,
+    /// A table stayed locked by others through every try.
+    Locked,
     /// A rollback would lose data or cannot be reversed.
     Rollback(String),
     /// The database failed. The detail is for the log.
@@ -41,9 +43,18 @@ impl fmt::Display for Error {
             Self::Stale => f.write_str(
                 "stale approval: the steps changed since they were reviewed, inspect them again",
             ),
-            Self::Busy => f.write_str("a migration is already running, retry after it finishes"),
+            Self::Busy => f.write_str(
+                "another migration still runs: run it again when that one ends, or raise migrate_wait in [db]",
+            ),
+            Self::Locked => f.write_str(
+                "a table stayed locked by other transactions, so nothing of this revision was kept: \
+                 end the long transaction, or raise migrate_lock_timeout in [db], then run it again",
+            ),
             Self::Database(_) => {
-                f.write_str("database statement failed, see the log for the detail")
+                f.write_str(
+                    "database statement failed, see the log for the detail. Revisions applied before \
+                     it stay: vector2 db status shows them",
+                )
             }
             Self::Io(text) => write!(f, "cannot access migrations: {text}, check the project folder"),
             Self::Usage(text) => f.write_str(text),

@@ -16,6 +16,7 @@ fn each_action_word_is_read() {
         ("migrate", Action::Migrate),
         ("rollback", Action::Rollback),
         ("dev", Action::Dev),
+        ("start", Action::Start),
     ] {
         assert_eq!(parse_words(&words(&[text])).expect("a known word").action, action);
     }
@@ -75,4 +76,13 @@ fn rename_is_repeated_and_checked() {
 #[test]
 fn an_unknown_option_is_refused() {
     assert!(parse_words(&words(&["apply", "--force"])).is_err());
+}
+
+#[test]
+fn the_words_of_the_engine_take_only_their_own_option() {
+    assert!(parse_words(&words(&["migrate", "--plan"])).expect("a plan").plan);
+    assert!(parse_words(&words(&["start", "--migrate"])).expect("apply").apply);
+    assert!(parse_words(&words(&["apply", "--plan"])).is_err());
+    assert!(parse_words(&words(&["migrate", "--migrate"])).is_err());
+    assert!(parse_words(&words(&["start", "--approve", "abc"])).is_err());
 }

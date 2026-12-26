@@ -13,3 +13,16 @@ service = "db.command/1"
 needs = "a database module"
 entry = "--database"
 dev = ["dev"]
+start = ["start"]
+start_migrate = ["start", "--migrate"]
+
+[[commands]]
+name = "migrate"
+about = "Brings every connected database up to the models"
+service = "db.command/1"
+needs = "a database module"
+entry = "--database"
+words = ["migrate"]
+each = true
+one = ["--approve", "--rename"]
+preview = ["migrate", "--plan"]

@@ -1,6 +1,6 @@
-//! Applies pending revisions, or rolls back the last one, in one transaction.
-//! Port of 1.0.0 `_execute` and `_ensure_empty`. The caller gives the revisions
-//! (read with `history::read_dir`) and the desired snapshot (from `desired`).
+//! Applies the pending revisions, each in a transaction of its own. Port of 1.0.0
+//! `_execute`. The caller gives the revisions (read with `history::read_dir`) and
+//! the desired snapshot (from `desired`).
 
 use std::collections::BTreeSet;
 
@@ -9,90 +9,68 @@ use v2_sql::Dialect;
 use crate::ddl::table_ref;
 use crate::error::Error;
 use crate::history::{Revision, digest_parts};
+use crate::index;
 use crate::introspect;
+use crate::lock;
+use crate::options::Options;
 use crate::plan::plan;
 use crate::postgres as pg;
 use crate::snapshot::{Snapshot, difference, same};
 use crate::sql::Sql;
-use crate::step::{Loss, Risk, Step, describe};
+use crate::state::{Open, exec, names_of, open_indexes, recorded, schema_after, without};
+use crate::step::{Risk, Step, describe};
 
 /// What ran, and the steps as they were reviewed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Report {
     pub applied: Vec<u32>,
+    /// Indexes of an earlier run that this one finished.
+    pub built: Vec<String>,
     pub review: String,
 }
 
-/// Applies every revision that the database does not have yet, in one transaction.
-/// Steps that are not safe need `approve`, the token from the error.
+/// Applies every revision that the database does not have yet. A plan with a step
+/// that is not safe needs `approve`, the token from the error. Nothing is changed
+/// without it.
 ///
 /// # Errors
 /// Another migration runs, the history or the schema drifted, the models have
-/// changes that no revision records, or a step fails. Nothing is kept then.
-///
-/// `strict` asks for an approval for every change, as the flavors other than `dev`
-/// do (1.0.0 `flavor != "dev"`). In `dev` only steps that are not safe need one.
+/// changes that no revision records, or a step fails. The failing revision keeps
+/// nothing; revisions applied before it stay.
 pub async fn migrate<S: Sql>(
     sql: &mut S,
     d: &dyn Dialect,
     revisions: &[Revision],
     target: &Snapshot,
     approve: Option<&str>,
-    strict: bool,
+    options: &Options,
 ) -> Result<Report, Error> {
-    exec(sql, pg::BEGIN, &[]).await?;
-    match migrate_inside(sql, d, revisions, target, approve, strict).await {
-        Ok(report) => {
-            finish(sql).await?;
-            Ok(report)
-        }
-        Err(error) => {
-            let _ = exec(sql, pg::ROLLBACK, &[]).await;
-            Err(error)
-        }
-    }
+    lock::acquire(sql, options.wait).await?;
+    let result = locked(sql, d, revisions, target, approve, options).await;
+    lock::release(sql).await;
+    result
 }
 
-/// Undoes the last applied revision. Refused when it would lose stored data.
-///
-/// # Errors
-/// As `migrate`, plus refusals for data that a rollback would delete.
-pub async fn rollback<S: Sql>(
-    sql: &mut S,
-    d: &dyn Dialect,
-    revisions: &[Revision],
-    approve: Option<&str>,
-) -> Result<Report, Error> {
-    exec(sql, pg::BEGIN, &[]).await?;
-    match rollback_inside(sql, d, revisions, approve).await {
-        Ok(report) => {
-            finish(sql).await?;
-            Ok(report)
-        }
-        Err(error) => {
-            let _ = exec(sql, pg::ROLLBACK, &[]).await;
-            Err(error)
-        }
-    }
-}
-
-async fn migrate_inside<S: Sql>(
+/// `migrate` for a caller that holds the lock already.
+pub(crate) async fn locked<S: Sql>(
     sql: &mut S,
     d: &dyn Dialect,
     revisions: &[Revision],
     target: &Snapshot,
     approve: Option<&str>,
-    strict: bool,
+    options: &Options,
 ) -> Result<Report, Error> {
-    start(sql).await?;
     let count = recorded(sql, revisions).await?;
-    let current = schema_after(revisions, count);
+    let open = open_indexes(sql).await?;
     let names = names_of(revisions, target);
+    let current = schema_after(revisions, count);
     let live = introspect::read(sql, &names).await?;
-    if !same(&live, &current) {
+    let waiting = |snapshot: Snapshot| without(snapshot, open.iter().map(|one| &one.index));
+    let (current_seen, live_seen) = (waiting(current), waiting(live));
+    if !same(&live_seen, &current_seen) {
         return Err(Error::Drift(format!(
             "schema drift, the database differs from its history:\n{}",
-            difference(&current, &live)
+            difference(&current_seen, &live_seen)
         )));
     }
     if !same(&schema_after(revisions, revisions.len()), target) {
@@ -100,161 +78,99 @@ async fn migrate_inside<S: Sql>(
             "the models have changes that no revision records: generate a new revision first".into(),
         ));
     }
-    let mut previous = current;
-    let mut changes: Vec<(&Revision, Vec<Step>)> = Vec::new();
+    let changes = pending(d, revisions, count)?;
+    let pairs = as_pairs(&changes);
+    let review = review(&pairs, options);
+    let needed = changes.iter().flat_map(|(_, steps)| steps).any(|step| step.risk != Risk::Safe);
+    gate(approve, &token("migrate", &pairs), needed, &review)?;
+    if changes.is_empty() && open.is_empty() {
+        return Ok(Report { applied: Vec::new(), built: Vec::new(), review });
+    }
+    // The history is made in a transaction of its own, before the first revision.
+    lock::transaction(sql, options, async |sql| {
+        exec(sql, pg::CREATE_HISTORY, &[]).await?;
+        exec(sql, pg::CREATE_OPEN, &[]).await?;
+        // So the app's user can do the look before a start.
+        if let Some(role) = &options.grant_to {
+            exec(sql, &pg::grant_read(&d.quote(role)), &[]).await?;
+        }
+        Ok(())
+    })
+    .await?;
+    // What an earlier run left open comes first: the next plan builds on it.
+    index::finish(sql, d, revisions, &open).await?;
+    let mut applied = Vec::new();
+    let mut before = schema_after(revisions, count);
+    for (revision, steps) in &changes {
+        let new: Vec<Open> = steps
+            .iter()
+            .filter_map(|step| step.alone.clone())
+            .map(|index| Open { version: revision.body.version, index })
+            .collect();
+        let tables = new_tables(&before, &revision.body.schema, &revision.body.renames);
+        lock::transaction(sql, options, async |sql| {
+            for step in steps.iter().filter(|step| step.alone.is_none()) {
+                exec(sql, &step.sql, &[]).await?;
+            }
+            if let Some(role) = &options.grant_to {
+                for table in &tables {
+                    exec(sql, &pg::grant(&table_ref(d, table), &d.quote(role)), &[]).await?;
+                }
+            }
+            let expected = without(revision.body.schema.clone(), new.iter().map(|one| &one.index));
+            verify(sql, &names, &expected, &new).await?;
+            let args = [revision.body.version.to_string(), revision.checksum.clone()];
+            exec(sql, pg::INSERT_HISTORY, &args).await?;
+            for one in &new {
+                let args = [one.version.to_string(), one.index.table.clone(), one.index.name.clone()];
+                exec(sql, pg::INSERT_OPEN, &args).await?;
+            }
+            Ok(())
+        })
+        .await?;
+        index::finish(sql, d, revisions, &new).await?;
+        applied.push(revision.body.version);
+        before.clone_from(&revision.body.schema);
+    }
+    let built = open.into_iter().map(|one| one.index.name).collect();
+    Ok(Report { applied, built, review })
+}
+
+/// The pending revisions with their steps, planned from the schema of the applied ones.
+pub(crate) fn pending<'a>(
+    d: &dyn Dialect,
+    revisions: &'a [Revision],
+    count: usize,
+) -> Result<Vec<(&'a Revision, Vec<Step>)>, Error> {
+    let mut previous = schema_after(revisions, count);
+    let mut out = Vec::new();
     for revision in &revisions[count..] {
         let steps = plan(d, &previous, &revision.body.schema, &revision.body.renames)?;
         previous.clone_from(&revision.body.schema);
-        changes.push((revision, steps));
+        out.push((revision, steps));
     }
-    let pairs = as_pairs(&changes);
-    let token = token("migrate", &pairs);
-    let required = strict || pairs.iter().any(|(_, steps)| steps.iter().any(|step| step.risk != Risk::Safe));
-    let review = review(&pairs);
-    gate(approve, &token, required, &review)?;
-    let mut applied = Vec::new();
-    for (revision, steps) in &changes {
-        for step in steps {
-            exec(sql, &step.sql, &[]).await?;
-        }
-        verify(sql, &names, &revision.body.schema).await?;
-        let args = [revision.body.version.to_string(), revision.checksum.clone()];
-        exec(sql, pg::INSERT_HISTORY, &args).await?;
-        applied.push(revision.body.version);
-    }
-    Ok(Report { applied, review })
+    Ok(out)
 }
 
-async fn rollback_inside<S: Sql>(
+/// The tables that this revision creates. A renamed table keeps its rights.
+fn new_tables(
+    before: &Snapshot,
+    after: &Snapshot,
+    renames: &std::collections::BTreeMap<String, String>,
+) -> Vec<String> {
+    let renamed: BTreeSet<&String> = renames.iter().filter(|(old, _)| !old.contains('.')).map(|(_, new)| new).collect();
+    after.keys().filter(|name| !before.contains_key(*name) && !renamed.contains(name)).cloned().collect()
+}
+
+/// Compares the live schema with the expected one, leaving out indexes that are
+/// built afterwards.
+pub(crate) async fn verify<S: Sql>(
     sql: &mut S,
-    d: &dyn Dialect,
-    revisions: &[Revision],
-    approve: Option<&str>,
-) -> Result<Report, Error> {
-    start(sql).await?;
-    let count = recorded(sql, revisions).await?;
-    if count == 0 {
-        return Err(Error::Rollback("no applied migration to roll back".into()));
-    }
-    if count == 1 {
-        return Err(Error::Rollback(
-            "the first revision creates every table: write a forward migration instead".into(),
-        ));
-    }
-    let last = &revisions[count - 1];
-    let current = &last.body.schema;
-    let previous = &revisions[count - 2].body.schema;
-    let forward = plan(d, previous, current, &last.body.renames)?;
-    if forward.iter().any(|step| step.risk == Risk::Destructive) {
-        return Err(Error::Rollback(format!(
-            "rollback cannot restore discarded values from {:04}_{}: use a backup or a forward migration",
-            last.body.version, last.body.name
-        )));
-    }
-    let names = names_of(revisions, current);
-    let live = introspect::read(sql, &names).await?;
-    if !same(&live, current) {
-        return Err(Error::Drift(format!(
-            "schema drift, the database differs from its history:\n{}",
-            difference(current, &live)
-        )));
-    }
-    let back = plan(d, current, previous, &last.reverse())?;
-    let pairs = [(last, back.as_slice())];
-    let token = token("rollback", &pairs);
-    gate(approve, &token, true, &review(&pairs))?;
-    if back.iter().any(|step| step.loss.is_some()) {
-        for table in live.keys() {
-            exec(sql, &pg::lock_table(&table_ref(d, table)), &[]).await?;
-        }
-    }
-    for step in &back {
-        if let Some(loss) = &step.loss {
-            ensure_empty(sql, d, loss).await?;
-        }
-        exec(sql, &step.sql, &[]).await?;
-    }
-    verify(sql, &names, previous).await?;
-    let version = last.body.version;
-    exec(sql, pg::DELETE_HISTORY, &[version.to_string()]).await?;
-    Ok(Report { applied: vec![version], review: review(&pairs) })
-}
-
-/// Refuses a rollback step that would delete rows, checked on the live table.
-async fn ensure_empty<S: Sql>(sql: &mut S, d: &dyn Dialect, loss: &Loss) -> Result<(), Error> {
-    let (check, what) = match loss {
-        Loss::Table(table) => (
-            format!("SELECT EXISTS (SELECT FROM {}) AS occupied", table_ref(d, table)),
-            table.clone(),
-        ),
-        Loss::Column { table, column } => (
-            format!(
-                "SELECT EXISTS (SELECT FROM {} WHERE {} IS NOT NULL) AS occupied",
-                table_ref(d, table),
-                d.quote(column)
-            ),
-            format!("{table}.{column}"),
-        ),
-        Loss::Type { table, column } => {
-            return Err(Error::Rollback(format!(
-                "cannot reverse the type change of {table}.{column} safely, write a forward migration"
-            )));
-        }
-    };
-    if yes(&exec(sql, &check, &[]).await?) {
-        return Err(Error::Rollback(format!(
-            "rollback would delete stored data in {what}, preserve it in a forward migration"
-        )));
-    }
-    Ok(())
-}
-
-async fn exec<S: Sql>(sql: &mut S, text: &str, args: &[String]) -> Result<Vec<Vec<String>>, Error> {
-    sql.rows(text, args).await.map_err(Error::Database)
-}
-
-/// Takes the advisory lock, then makes sure the history table exists.
-async fn start<S: Sql>(sql: &mut S) -> Result<(), Error> {
-    if !yes(&exec(sql, pg::LOCK, &[]).await?) {
-        return Err(Error::Busy);
-    }
-    exec(sql, pg::CREATE_HISTORY, &[]).await.map(|_| ())
-}
-
-async fn finish<S: Sql>(sql: &mut S) -> Result<(), Error> {
-    exec(sql, pg::COMMIT, &[]).await.map(|_| ())
-}
-
-/// The number of applied revisions. They must be the first ones of the chain, with the same checksums.
-pub(crate) async fn recorded<S: Sql>(sql: &mut S, revisions: &[Revision]) -> Result<usize, Error> {
-    // Before the first migration the history table does not exist yet: nothing is applied.
-    if !yes(&exec(sql, pg::TABLE_PRESENT, &[]).await?) {
-        return Ok(0);
-    }
-    let rows = exec(sql, pg::READ_HISTORY, &[]).await?;
-    if rows.len() > revisions.len() {
-        return Err(Error::History(format!(
-            "the database has {} applied revisions but the folder has {}: restore the missing files",
-            rows.len(),
-            revisions.len()
-        )));
-    }
-    for (row, revision) in rows.iter().zip(revisions) {
-        let same = row.len() == 2
-            && row[0] == revision.body.version.to_string()
-            && row[1] == revision.checksum;
-        if !same {
-            return Err(Error::History(format!(
-                "migration history mismatch at version {}: restore the changed file or the database history",
-                revision.body.version
-            )));
-        }
-    }
-    Ok(rows.len())
-}
-
-async fn verify<S: Sql>(sql: &mut S, names: &BTreeSet<String>, expected: &Snapshot) -> Result<(), Error> {
-    let live = introspect::read(sql, names).await?;
+    names: &BTreeSet<String>,
+    expected: &Snapshot,
+    open: &[Open],
+) -> Result<(), Error> {
+    let live = without(introspect::read(sql, names).await?, open.iter().map(|one| &one.index));
     if same(&live, expected) {
         return Ok(());
     }
@@ -264,28 +180,7 @@ async fn verify<S: Sql>(sql: &mut S, names: &BTreeSet<String>, expected: &Snapsh
     )))
 }
 
-pub(crate) fn schema_after(revisions: &[Revision], count: usize) -> Snapshot {
-    if count == 0 {
-        Snapshot::new()
-    } else {
-        revisions[count - 1].body.schema.clone()
-    }
-}
-
-/// Every table that the history or the models name: the live read covers them all.
-pub(crate) fn names_of(revisions: &[Revision], target: &Snapshot) -> BTreeSet<String> {
-    revisions
-        .iter()
-        .flat_map(|revision| revision.body.schema.keys().cloned())
-        .chain(target.keys().cloned())
-        .collect()
-}
-
-pub(crate) fn yes(rows: &[Vec<String>]) -> bool {
-    rows.first().and_then(|row| row.first()).is_some_and(|cell| cell == "t" || cell == "true")
-}
-
-fn as_pairs<'a>(changes: &'a [(&'a Revision, Vec<Step>)]) -> Vec<(&'a Revision, &'a [Step])> {
+pub(crate) fn as_pairs<'a>(changes: &'a [(&'a Revision, Vec<Step>)]) -> Vec<(&'a Revision, &'a [Step])> {
     changes.iter().map(|(revision, steps)| (*revision, steps.as_slice())).collect()
 }
 
@@ -303,17 +198,24 @@ pub(crate) fn token(action: &str, pairs: &[(&Revision, &[Step])]) -> String {
     digest_parts(&texts)
 }
 
-pub(crate) fn review(pairs: &[(&Revision, &[Step])]) -> String {
-    pairs
+/// The plan as a person reads it, with the rights that are given to the app's user.
+pub(crate) fn review(pairs: &[(&Revision, &[Step])], options: &Options) -> String {
+    let mut text = pairs
         .iter()
         .map(|(revision, steps)| {
             format!("{:04}_{}:\n{}", revision.body.version, revision.body.name, describe(steps))
         })
         .collect::<Vec<_>>()
-        .join("\n")
+        .join("\n");
+    if let Some(role) = &options.grant_to
+        && !text.is_empty()
+    {
+        text.push_str(&format!("\nEach new table: GRANT SELECT, INSERT, UPDATE, DELETE to {role}"));
+    }
+    text
 }
 
-fn gate(approve: Option<&str>, token: &str, required: bool, review: &str) -> Result<(), Error> {
+pub(crate) fn gate(approve: Option<&str>, token: &str, required: bool, review: &str) -> Result<(), Error> {
     match approve {
         Some(given) if given != token => Err(Error::Stale),
         Some(_) => Ok(()),

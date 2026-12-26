@@ -98,7 +98,8 @@ impl Settings {
                     | "pool" | "wait" | "statement_timeout" | "transaction_timeout"
                     | "long_transaction"
             );
-            if !known {
+            // The keys about migrations are read by the command.
+            if !known && !crate::command::KEYS.contains(&key.as_str()) {
                 if let Some((_, why)) = LATER.iter().find(|(k, _)| k == key) {
                     return Err(format!("{here}: {why}"));
                 }

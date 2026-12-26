@@ -2,6 +2,9 @@
 //! foreign keys, rules, indexes and tables, then alters, creates, rules, indexes
 //! and foreign keys. A foreign key is always dropped and added again when a key
 //! or a column type changes, because it may depend on them.
+//!
+//! A step is `Safe` only when PostgreSQL does it without reading or rewriting a
+//! table that is in use, and without a lock that stops reads or writes for long.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,10 +13,10 @@ use v2_sql::Dialect;
 use crate::ddl;
 use crate::error::Error;
 use crate::names;
-use crate::plan_column::{ColumnSpec, alter};
+use crate::plan_column::{ColumnSpec, alter, constant};
 use crate::plan_rename::renamed;
 use crate::snapshot::{Snapshot, Table, differs, same_text};
-use crate::step::{Loss, Risk, Step};
+use crate::step::{Breaks, Loss, OwnIndex, Risk, Step};
 
 /// # Errors
 /// A change cannot be planned safely, or a name is not a plain identifier.
@@ -129,6 +132,7 @@ impl Planner<'_> {
         if !kept {
             let sql = format!("DROP TABLE {table}");
             let step = Step::new(sql, Risk::Destructive, "deletes all rows, confirm or rename");
+            let step = step.breaking(Breaks::DropTable(name.to_owned()));
             self.out.drop_tables.push(step.lossy(Loss::Table(name.to_owned())));
             return Ok(());
         }
@@ -164,19 +168,16 @@ impl Planner<'_> {
                 let sql = format!("ALTER TABLE {table} DROP COLUMN {}", self.d.quote(column));
                 let step = Step::new(sql, Risk::Destructive, "deletes stored values, confirm or rename");
                 let loss = Loss::Column { table: name.to_owned(), column: column.clone() };
-                self.out.alter.push(step.lossy(loss));
+                let breaks = Breaks::DropColumn { table: name.to_owned(), column: column.clone() };
+                self.out.alter.push(step.breaking(breaks).lossy(loss));
             }
         }
         for (column, text) in &target.columns {
             match previous.columns.get(column) {
                 None => {
+                    let spec = ColumnSpec::parse(self.d, name, column, text)?;
                     let sql = format!("ALTER TABLE {table} ADD COLUMN {} {text}", self.d.quote(column));
-                    let step = if text.contains(" NOT NULL") {
-                        Step::new(sql, Risk::Review, "add as nullable first, backfill, then set NOT NULL")
-                    } else {
-                        Step::new(sql, Risk::Safe, "add nullable column")
-                    };
-                    self.out.alter.push(step);
+                    self.out.alter.push(added(sql, name, column, &spec));
                 }
                 Some(old) if !same_text(old, text) => {
                     let old = ColumnSpec::parse(self.d, name, column, old)?;
@@ -211,7 +212,12 @@ impl Planner<'_> {
                 )));
             }
             let sql = format!("ALTER TABLE {table} ADD CONSTRAINT {} {text}", self.d.quote(rule));
-            let step = Step::new(sql, risk, "add constraint");
+            let reason = if existed {
+                "add constraint, reads every row while writes wait"
+            } else {
+                "add constraint"
+            };
+            let step = Step::new(sql, risk, reason);
             if foreign {
                 self.out.refs.push(step);
             } else {
@@ -226,10 +232,39 @@ impl Planner<'_> {
             if !ddl::is_index_text(text) {
                 return Err(Error::Plan(format!("{name}: unsupported index {index}, use a model index")));
             }
-            let sql = format!("CREATE INDEX {} ON {table}{text}", self.d.quote(index));
-            self.out.indexes.push(Step::new(sql, risk, "build index, may block writes"));
+            let quoted = self.d.quote(index);
+            self.out.indexes.push(if existed {
+                // Built beside the traffic, so reads and writes go on.
+                let sql = format!("CREATE INDEX CONCURRENTLY {quoted} ON {table}{text}");
+                let own = OwnIndex { table: name.to_owned(), name: index.clone() };
+                Step::new(sql, Risk::Safe, "build index without stopping writes, on its own").alone(own)
+            } else {
+                Step::new(format!("CREATE INDEX {quoted} ON {table}{text}"), Risk::Safe, "build index")
+            });
         }
         Ok(())
+    }
+}
+
+/// The step that adds a column to a table that exists, with its risk. A nullable
+/// column, or one with a constant default, changes only the catalog (PostgreSQL 11).
+fn added(sql: String, table: &str, column: &str, spec: &ColumnSpec) -> Step {
+    if spec.identity {
+        return Step::new(sql, Risk::Review, "numbers every row: rewrites the table while reads and writes wait");
+    }
+    match &spec.default {
+        Some(value) if !constant(value) => Step::new(
+            sql,
+            Risk::Review,
+            "the default is computed for each row: rewrites the table while reads and writes wait",
+        ),
+        Some(_) => Step::new(sql, Risk::Safe, "add column with a default"),
+        None if spec.not_null => {
+            let breaks = Breaks::Required { table: table.to_owned(), column: column.to_owned() };
+            Step::new(sql, Risk::Review, "fails when the table has rows: a required column needs a default")
+                .breaking(breaks)
+        }
+        None => Step::new(sql, Risk::Safe, "add nullable column"),
     }
 }
 

@@ -2,20 +2,24 @@
 //! or serves it as the child of `vector2 dev`. The arguments and the dev
 //! supervisor are in the `v2-cli` crate.
 
+mod commands;
+mod jobs;
+mod load;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use pyo3::exceptions::{
-    PyImportError, PyKeyboardInterrupt, PyModuleNotFoundError, PySyntaxError, PySystemExit,
-};
+use pyo3::exceptions::{PySyntaxError, PySystemExit};
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyCFunction, PyDict, PyTuple};
-use v2_cli::{Check, Child, Command, Gate, Named, Serve, Target, texts};
-use v2_config::{Config, FLAVOR_VARIABLE};
-use v2_loader::CommandSpec;
+use pyo3::types::{PyCFunction, PyDict, PyTuple};
+use v2_cli::{Check, Child, Command, Gate, Serve, texts};
+use v2_config::FLAVOR_VARIABLE;
+use v2_server::seats::SEAT;
 
-use crate::errors::{StartupError, from_core};
-use crate::host::{App, Server, installed_root, seal};
+use self::commands::{before_serving, help_text, named_command, run_dev_commands};
+use self::load::load;
+use crate::errors::StartupError;
+use crate::host::{Server, seal};
 
 /// What a command ends with: an exit code, or a failure to print.
 type Outcome = Result<i32, Failed>;
@@ -200,167 +204,17 @@ fn set_flavor(py: Python<'_>, flavor: &str) -> PyResult<()> {
         .set_item(FLAVOR_VARIABLE, flavor)
 }
 
-/// Imports the app named by `target`. Errors leave nothing half loaded behind.
-fn load<'py>(py: Python<'py>, target: &Target) -> Result<Bound<'py, App>, Failed> {
-    let module = if target.is_file() {
-        load_file(py, target)
-    } else {
-        load_module(py, target)
-    };
-    let module = module.map_err(|failed| match failed {
-        Failed::Raise(error) => not_installed(py, error),
-        said => said,
-    })?;
-    find_app(&module, target)
-}
-
-/// An import of `vector2.NAME` for a module of the catalog that is not installed
-/// says how to install it. Any other error stays as it is.
-fn not_installed(py: Python<'_>, error: PyErr) -> Failed {
-    if !error.is_instance_of::<PyImportError>(py) {
-        return Failed::Raise(error);
-    }
-    let text = |key: &str| {
-        let value = error.value(py).getattr(key).ok()?;
-        value.extract::<Option<String>>().ok().flatten()
-    };
-    // `import vector2.mail` names the module that was not found; `from vector2
-    // import mail` names the package and, apart from it, what it did not have. A
-    // wrong name from an installed module is neither, and keeps its traceback.
-    let absent = error.is_instance_of::<PyModuleNotFoundError>(py);
-    let name = match text("name") {
-        Some(package) if package == "vector2" => text("name_from"),
-        Some(full) if absent => full.strip_prefix("vector2.").map(str::to_owned),
-        _ => None,
-    };
-    let known = name
-        .as_deref()
-        .and_then(v2_cli::catalog::installable)
-        .is_some_and(|module| module.state != v2_cli::catalog::State::Planned);
-    match name {
-        Some(name) if known => Failed::Say(format!(
-            "the app imports vector2.{name}, which is not installed. Run: vector2 install {name}"
-        )),
-        _ => Failed::Raise(error),
-    }
-}
-
-fn load_file<'py>(py: Python<'py>, target: &Target) -> Result<Bound<'py, PyAny>, Failed> {
-    let path = PathBuf::from(&target.source);
-    if !path.is_file() {
-        return Err(Failed::Say(format!("no such file: {}", target.source)));
-    }
-    let sys = py.import("sys")?;
-    sys.getattr("path")?
-        .call_method1("insert", (0, target.folder().display().to_string()))?;
-    let stem = path
-        .file_stem()
-        .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
-    let origin = std::path::absolute(&path).map_err(|error| Failed::Say(error.to_string()))?;
-    let origin = origin.display().to_string();
-    let importlib = py.import("importlib.util")?;
-    let spec = importlib.call_method1("spec_from_file_location", (&stem, &origin))?;
-    if spec.is_none() {
-        return Err(Failed::Say(format!("cannot load {}", target.source)));
-    }
-    let module = importlib.call_method1("module_from_spec", (&spec,))?;
-    let modules = sys.getattr("modules")?;
-    modules.set_item(&stem, &module)?;
-    if let Err(error) = exec_file(py, &module, &path, &origin) {
-        // A half loaded module must not be found by a later import.
-        let _ = modules.del_item(&stem);
-        return Err(Failed::Raise(error));
-    }
-    Ok(module)
-}
-
-/// Compiles the source each time. The bytecode cache compares whole seconds and
-/// the size, so a quick edit of the same size would run the old code.
-fn exec_file(py: Python<'_>, module: &Bound<'_, PyAny>, path: &Path, origin: &str) -> PyResult<()> {
-    let bytes = std::fs::read(path)?;
-    let builtins = py.import("builtins")?;
-    let options = PyDict::new(py);
-    options.set_item("dont_inherit", true)?;
-    let code = builtins.call_method(
-        "compile",
-        (PyBytes::new(py, &bytes), origin, "exec"),
-        Some(&options),
-    )?;
-    builtins
-        .getattr("exec")?
-        .call1((code, module.getattr("__dict__")?))?;
-    Ok(())
-}
-
-fn load_module<'py>(py: Python<'py>, target: &Target) -> Result<Bound<'py, PyAny>, Failed> {
-    py.import("sys")?
-        .getattr("path")?
-        .call_method1("insert", (0, ""))?;
-    let importlib = py.import("importlib")?;
-    match importlib.call_method1("import_module", (&target.source,)) {
-        Ok(module) => Ok(module),
-        Err(error) => {
-            // The name of the module that is missing (a ModuleNotFoundError has it).
-            let name = error
-                .value(py)
-                .getattr("name")
-                .ok()
-                .and_then(|name| name.extract::<Option<String>>().ok());
-            let dotted = format!("{}.", target.source);
-            if let Some(name) = name.flatten()
-                && error.is_instance_of::<PyImportError>(py)
-                && dotted
-                    .strip_prefix(name.as_str())
-                    .is_some_and(|rest| rest.starts_with('.'))
-            {
-                return Err(Failed::Say(format!("no such module: {}", target.source)));
-            }
-            Err(Failed::Raise(error))
-        }
-    }
-}
-
-/// The one App of the module, or the one named by `:name`.
-fn find_app<'py>(module: &Bound<'py, PyAny>, target: &Target) -> Result<Bound<'py, App>, Failed> {
-    let source = &target.source;
-    if let Some(name) = &target.name {
-        let found = module
-            .getattr(name.as_str())
-            .ok()
-            .and_then(|found| found.cast_into::<App>().ok());
-        return found
-            .ok_or_else(|| Failed::Say(format!("{source} has no App with the name {name}")));
-    }
-    let mut found: Vec<(String, Bound<'py, App>)> = Vec::new();
-    let vars = module
-        .getattr("__dict__")?
-        .cast_into::<PyDict>()
-        .map_err(PyErr::from)?;
-    for (key, value) in vars.iter() {
-        let Ok(app) = value.cast_into::<App>() else {
-            continue;
-        };
-        if !found.iter().any(|(_, seen)| seen.as_ptr() == app.as_ptr()) {
-            found.push((key.extract()?, app));
-        }
-    }
-    match found.len() {
-        0 => Err(Failed::Say(format!("{source} has no App"))),
-        1 => Ok(found.remove(0).1),
-        _ => {
-            let names: Vec<&str> = found.iter().map(|(name, _)| name.as_str()).collect();
-            let first = names[0];
-            Err(Failed::Say(format!(
-                "{source} has more than one App: {}. Write {source}:{first}",
-                names.join(", ")
-            )))
-        }
-    }
-}
-
 fn run(py: Python<'_>, serve: Serve) -> Outcome {
     set_flavor(py, &serve.flavor)?;
     let app = load(py, &serve.target)?;
+    // With several workers, each one runs this again with its seat in the
+    // environment. The databases are looked at once, by the process that starts.
+    if std::env::var_os(SEAT).is_none() {
+        let code = before_serving(py, &app, &serve)?;
+        if code != 0 {
+            return Ok(code);
+        }
+    }
     app.call_method1("run", (serve.host, serve.port))?;
     Ok(0)
 }
@@ -422,14 +276,9 @@ fn child_process(py: Python<'_>, child: Child) -> Outcome {
     set_flavor(py, "dev")?;
     let app = load(py, &child.target)?;
     // The dev commands run before the switch. A refusal keeps the old version.
-    let folder = child.target.folder();
-    let found = commands_in_use(py, &folder, "dev")?;
-    for run in dev_runs(&found, &folder, "dev")? {
-        let code = run_command(py, &app, &run.service, run.option.as_deref(), run.words, &folder, "dev")?;
-        if code != 0 {
-            eprintln!("error: a dev command of {} failed; the old version keeps running", run.service);
-            return Ok(code);
-        }
+    let code = run_dev_commands(py, &app, &child.target.folder())?;
+    if code != 0 {
+        return Ok(code);
     }
     if writer
         .lock()
@@ -482,203 +331,4 @@ fn child_process(py: Python<'_>, child: Child) -> Outcome {
 /// First stop drains the requests, the second cuts them off.
 fn stop_server(server: &Py<Server>) {
     server.get().stop();
-}
-
-/// A command that a module in use gives, read from its module.toml. The module's
-/// code is not imported to find it.
-struct Found {
-    module: String,
-    spec: CommandSpec,
-}
-
-/// The commands of the modules in use by the app in `folder`. Empty without a
-/// vector.toml. Two modules that give one word are refused.
-fn commands_in_use(py: Python<'_>, folder: &Path, flavor: &str) -> PyResult<Vec<Found>> {
-    let mut config = Config::open(folder, flavor, true).map_err(from_core)?;
-    let names = config.module_names().map_err(from_core)?;
-    let root = installed_root(py)?;
-    let mut found = Vec::new();
-    for name in &names {
-        let manifest = v2_loader::read_manifest(&root.join(name))
-            .map_err(|error| StartupError::new_err(error.to_string()))?;
-        for spec in manifest.commands {
-            found.push(Found {
-                module: manifest.name.clone(),
-                spec,
-            });
-        }
-    }
-    let pairs: Vec<(&str, &CommandSpec)> = found
-        .iter()
-        .map(|one| (one.module.as_str(), &one.spec))
-        .collect();
-    v2_loader::check_clashes(&pairs).map_err(StartupError::new_err)?;
-    Ok(found)
-}
-
-/// `vector2 help`: the usage, and the commands of the modules in use, each word once.
-/// It imports no module code, so it stays fast.
-fn help_text(py: Python<'_>) -> String {
-    let mut text = texts::HELP.to_string();
-    let folder = std::env::current_dir().unwrap_or_default();
-    let found = commands_in_use(py, &folder, "dev").unwrap_or_default();
-    let mut shown: Vec<&str> = Vec::new();
-    for one in &found {
-        if shown.contains(&one.spec.name.as_str()) {
-            continue;
-        }
-        shown.push(&one.spec.name);
-        if shown.len() == 1 {
-            text.push_str("\nCommands of the modules in use:\n");
-        }
-        text.push_str(&format!("  vector2 {}  {}\n", one.spec.name, one.spec.about));
-    }
-    text
-}
-
-/// The modules in use that give the word `name`.
-fn owners_of<'a>(found: &'a [Found], name: &str) -> Vec<&'a str> {
-    found
-        .iter()
-        .filter(|one| one.spec.name == name)
-        .map(|one| one.module.as_str())
-        .collect()
-}
-
-/// The entries that the modules `owners` own, in the order of vector.toml. `""` is
-/// the section itself (`[db]`, without a name).
-fn entries_of(folder: &Path, flavor: &str, owners: &[&str]) -> PyResult<Vec<String>> {
-    let mut config = Config::open(folder, flavor, true).map_err(from_core)?;
-    Ok(config
-        .entry_kinds()
-        .into_iter()
-        .filter(|kind| owners.contains(&kind.kind.as_str()))
-        .map(|kind| kind.entry)
-        .collect())
-}
-
-/// `vector2 NAME words`: a command of a module in use. Without one, the catalog says
-/// which module to install; without that, the word is unknown.
-fn named_command(py: Python<'_>, named: Named) -> Outcome {
-    let folder = named.target.folder();
-    let found = commands_in_use(py, &folder, &named.flavor)?;
-    let Some(command) = found.iter().find(|one| one.spec.name == named.name) else {
-        return Err(Failed::Say(unknown_word(&named.name)));
-    };
-    if let Some(option) = command.spec.entry.as_deref() {
-        let (entry, _) = v2_cli::take_entry(&named.words, Some(option)).map_err(Failed::Say)?;
-        let names = entries_of(&folder, &named.flavor, &owners_of(&found, &named.name))?;
-        if !names.contains(&entry) {
-            return Err(Failed::Say(unknown_entry(option, &entry, &names)));
-        }
-    }
-    set_flavor(py, &named.flavor)?;
-    let app = load(py, &named.target)?;
-    run_command(
-        py,
-        &app,
-        &command.spec.service,
-        command.spec.entry.as_deref(),
-        named.words,
-        &folder,
-        &named.flavor,
-    )
-}
-
-/// The text for an entry that no section sets. Names the ones that exist.
-fn unknown_entry(option: &str, entry: &str, names: &[String]) -> String {
-    let shown: Vec<&str> = names
-        .iter()
-        .map(|name| if name.is_empty() { "the default section" } else { name.as_str() })
-        .collect();
-    let set = if shown.is_empty() { "no section names a module of this command".to_string() } else { shown.join(", ") };
-    let which = if entry.is_empty() { format!("{option} is not given, and there is no default section") } else { format!("{option} {entry} is not in vector.toml") };
-    format!("{which}. Names that exist: {set}")
-}
-
-fn unknown_word(word: &str) -> String {
-    let given = v2_cli::catalog::commands(word);
-    let Some((first, _)) = given.first() else {
-        return texts::unknown_command(word);
-    };
-    let others: Vec<String> = given[1..].iter().map(|(module, _)| module.id().to_string()).collect();
-    let needs = given[0].1.needs.unwrap_or("a module that gives it");
-    texts::needs_module(word, needs, first.id(), &others)
-}
-
-/// One run of the `dev` words of a command: the words, and the option of its entry.
-struct DevRun {
-    service: String,
-    option: Option<String>,
-    words: Vec<String>,
-}
-
-/// The runs of the `dev` words: each command once. A command with an entry option runs
-/// once for each entry that its modules own, in the order of vector.toml.
-fn dev_runs(found: &[Found], folder: &Path, flavor: &str) -> PyResult<Vec<DevRun>> {
-    let mut seen: Vec<&str> = Vec::new();
-    let mut runs = Vec::new();
-    for command in found.iter().filter(|one| !one.spec.dev.is_empty()) {
-        if seen.contains(&command.spec.name.as_str()) {
-            continue;
-        }
-        seen.push(&command.spec.name);
-        let service = command.spec.service.clone();
-        match command.spec.entry.as_deref() {
-            None => runs.push(DevRun {
-                service,
-                option: None,
-                words: command.spec.dev.clone(),
-            }),
-            Some(option) => {
-                for entry in entries_of(folder, flavor, &owners_of(found, &command.spec.name))? {
-                    let mut words = command.spec.dev.clone();
-                    if !entry.is_empty() {
-                        words.push(option.to_string());
-                        words.push(entry);
-                    }
-                    runs.push(DevRun {
-                        service: service.clone(),
-                        option: Some(option.to_string()),
-                        words,
-                    });
-                }
-            }
-        }
-    }
-    Ok(runs)
-}
-
-/// Runs one command in the app: the entry option is taken out of the words, the
-/// modules open and the service answers. The text goes to standard output, or to
-/// standard error when the exit code is not 0. Gives the exit code.
-fn run_command(
-    py: Python<'_>,
-    app: &Bound<'_, App>,
-    service: &str,
-    option: Option<&str>,
-    words: Vec<String>,
-    folder: &Path,
-    flavor: &str,
-) -> Outcome {
-    let (entry, rest) = v2_cli::take_entry(&words, option).map_err(Failed::Say)?;
-    let runner = py.import("vector2._loop")?;
-    let answer = runner.call_method1(
-        "run_command",
-        (app, service, entry, rest, folder.display().to_string(), flavor),
-    );
-    let (code, text): (i64, String) = match answer {
-        Ok(answer) => answer.extract()?,
-        Err(error) if error.is_instance_of::<PyKeyboardInterrupt>(py) => {
-            eprintln!("stopped");
-            return Ok(130);
-        }
-        Err(error) => return Err(Failed::Raise(error)),
-    };
-    if code == 0 {
-        print!("{text}");
-    } else {
-        eprint!("{text}");
-    }
-    Ok(i32::try_from(code).unwrap_or(1))
 }

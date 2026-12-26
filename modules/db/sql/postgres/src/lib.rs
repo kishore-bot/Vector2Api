@@ -19,7 +19,7 @@ mod text;
 mod tx;
 
 pub use backend::{PostgresBackend, PostgresSettings};
-pub use command::{COMMAND_STATEMENT, CommandSql, run_command};
+pub use command::{COMMAND_STATEMENT, CommandSql, KEYS, run_command};
 pub use driver::PgDriver;
 pub use pool::{Lease, Pool};
 pub use rows::PgRows;

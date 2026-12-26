@@ -1,7 +1,8 @@
 //! What this crate needs from a driver: run SQL text, get text back. The driver
-//! crate implements it later. This crate never names a driver.
+//! crate implements it. This crate never names a driver.
 
 use std::future::Future;
+use std::time::Duration;
 
 pub trait Sql: Send {
     /// Runs `sql` with `args` as `$1`, `$2`, ... and returns every row as text.
@@ -12,4 +13,18 @@ pub trait Sql: Send {
         sql: &str,
         args: &[String],
     ) -> impl Future<Output = Result<Vec<Vec<String>>, String>> + Send;
+
+    /// Waits before a lock is tried again. A driver with a runtime overrides this,
+    /// so that the thread is not held.
+    fn pause(&mut self, time: Duration) -> impl Future<Output = ()> + Send {
+        std::thread::sleep(time);
+        std::future::ready(())
+    }
+
+    /// True when `error` of `rows` says that only a lock was in the way, so the
+    /// same transaction may be tried again. The PostgreSQL driver words such a
+    /// fault `Contended(...)`, in any server language.
+    fn is_lock_error(&self, error: &str) -> bool {
+        error.starts_with("Contended(")
+    }
 }

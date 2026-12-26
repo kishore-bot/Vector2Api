@@ -4,6 +4,7 @@
 
 mod args;
 mod args_modules;
+pub mod batch;
 pub mod catalog;
 pub mod commands;
 mod edit;

@@ -243,31 +243,31 @@ def run(app, host=None, port=None, ready=None, shared=None):
             sys.exit(1)
 
 
-def run_command(app, service, entry, words, folder, flavor):
-    """Runs one command of a module, as `vector2 NAME` does. The modules open as
-    the server opens them (settings, secrets, `on_open`), but nothing is served:
-    no port, no providers, no start hooks. They close again at the end, also after
-    an error. Gives `(exit code, text)`."""
-    return asyncio.run(_command(app, service, entry, words, folder, flavor), loop_factory=loop_factory(app))
+def run_command(app, jobs, folder, flavor):
+    """Runs the commands of modules that `jobs` gives, as `vector2 NAME` does. The
+    modules open once, as the server opens them (settings, secrets, `on_open`), but
+    nothing is served: no port, no providers, no start hooks. They close again at
+    the end, also after an error. `jobs` decides what runs next and prints."""
+    asyncio.run(_command(app, jobs, folder, flavor), loop_factory=loop_factory(app))
 
 
-async def _command(app, service, entry, words, folder, flavor):
+async def _command(app, jobs, folder, flavor):
     from vector2._engine import module_ask
 
     async with contextlib.AsyncExitStack() as stack:
         app._open_modules()
         stack.callback(app._close_modules)
-        try:
-            await _started(app, "prepare")
-        except StartupError as error:
-            return 1, f"error: {error}\n"
+        # An error here stops the command: to go on would look like success.
+        await _started(app, "prepare")
         for prepare in on_open:
             prepare(app._units())
-        try:
-            code, text = await module_ask(service, (entry, folder, words, flavor), None, entry)
-        except Exception as error:
-            return 1, f"error: {error}\n"
-        return code, text
+        while (job := jobs.next()) is not None:
+            service, entry, words = job
+            try:
+                code, text = await module_ask(service, (entry, folder, words, flavor), None, entry)
+            except Exception as error:
+                code, text = 1, f"error: {error}\n"
+            jobs.done(code, text)
 
 
 def _on_signals(loop, stop, worker=False):
