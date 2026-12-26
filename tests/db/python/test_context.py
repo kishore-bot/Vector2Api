@@ -16,6 +16,7 @@ class Engine:
         self.asked: list[tuple[str, tuple]] = []
         self.gate: asyncio.Event | None = None
         self.fails: Exception | None = None
+        self.begins: asyncio.Event | None = None
 
     def module_ask(self, service, args, returns, entry):
         self.asked.append((service, args))
@@ -28,7 +29,11 @@ class Engine:
             if self.fails is not None:
                 raise self.fails
             return None
-        return 7 if service == "db.begin/1" else None
+        if service == "db.begin/1":
+            if self.begins is not None:
+                await self.begins.wait()
+            return 7
+        return None
 
     def ends(self) -> list[bool]:
         return [args[1] for service, args in self.asked if service == "db.end/1"]
@@ -120,3 +125,25 @@ def test_a_reading_handler_needs_no_transaction(engine) -> None:
 
     asyncio.run(main())
     assert [service for service, _ in engine.asked] == ["db.run/1"]
+
+
+def test_a_begin_that_answers_after_the_cancellation_is_rolled_back(engine) -> None:
+    async def handler() -> None:
+        async with context.around("a", True):
+            await write()
+
+    async def main() -> None:
+        engine.begins = asyncio.Event()
+        running = asyncio.create_task(handler())
+        while not engine.asked:
+            await asyncio.sleep(0)
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+        assert engine.ends() == []
+        engine.begins.set()
+        while not engine.ends():
+            await asyncio.sleep(0)
+
+    asyncio.run(main())
+    assert engine.ends() == [False]

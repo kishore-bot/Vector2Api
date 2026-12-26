@@ -31,6 +31,8 @@ pub(super) struct Handler {
     pub makers: Arc<[Maker]>,
     /// Its unit calls a module, so what modules put around a handler is entered.
     pub wraps: bool,
+    /// The app keeps an asker for each request (a module has `caller = true`).
+    pub asks: bool,
     /// The method, bound to its unit.
     pub call: Py<PyAny>,
 }

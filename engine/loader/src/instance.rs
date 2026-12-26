@@ -75,7 +75,9 @@ impl Instance {
             name: name.clone(),
             message,
         };
-        let module = loaded.module;
+        let Some(module) = loaded.module else {
+            return Err(refuse("has no library, so it cannot be opened".into()));
+        };
         let completion = Completion::new();
         let ticket = core
             .insert(Pending::Waiting(Waiter::Completion(completion.clone())))

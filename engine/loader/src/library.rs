@@ -21,11 +21,12 @@ pub const LIBRARY: &str = "module.dylib";
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub const LIBRARY: &str = "module.so";
 
-/// A module that is loaded and checked, but not opened.
+/// A module that is loaded and checked, but not opened. A module without a library
+/// (`library = false`) has no table: it is never opened.
 #[derive(Debug)]
 pub struct Loaded {
     pub manifest: Manifest,
-    pub(crate) module: &'static Module,
+    pub(crate) module: Option<&'static Module>,
     /// The services of the table, in their order. A call names one by its place.
     pub services: Vec<String>,
 }
@@ -40,6 +41,13 @@ pub fn load(root: &Path, name: &str) -> Result<Loaded, LoadError> {
         return Err(LoadError::NotInstalled { name: name.into() });
     }
     let manifest = manifest::read(&folder)?;
+    if !manifest.library {
+        return Ok(Loaded {
+            manifest,
+            module: None,
+            services: Vec::new(),
+        });
+    }
     let place = folder.join(LIBRARY).display().to_string();
     // SAFETY: the library is a module of this engine, installed by `vector2
     // install`. Loading runs its initialisers, as with any plugin.
@@ -61,7 +69,7 @@ pub fn load(root: &Path, name: &str) -> Result<Loaded, LoadError> {
     let (module, services) = read_table(table, &manifest.name)?;
     Ok(Loaded {
         manifest,
-        module,
+        module: Some(module),
         services,
     })
 }
@@ -126,6 +134,10 @@ impl Loaded {
     /// # Errors
     /// The module refuses or fails the settings. The message is for the developer.
     pub fn check(&self, settings: &Section) -> Result<(), LoadError> {
+        let Some(module) = self.module else {
+            // No library, so no settings are read by it.
+            return Ok(());
+        };
         let name = self.manifest.name.clone();
         let refuse = |message: String| LoadError::Refused {
             name: name.clone(),
@@ -134,7 +146,7 @@ impl Loaded {
         let ran = settings.with(|cell| {
             let mut out = Answer::EMPTY;
             // SAFETY: the table is valid; the cell lives during the call; `out` is written.
-            unsafe { (self.module.check)(ptr::from_ref(cell), &raw mut out) };
+            unsafe { (module.check)(ptr::from_ref(cell), &raw mut out) };
             into_result(out)
         });
         match ran {

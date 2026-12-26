@@ -4,6 +4,7 @@ decided in Rust."""
 
 import asyncio
 import contextlib
+import contextvars
 import logging
 import os
 import signal
@@ -25,6 +26,9 @@ on_open = []
 # Each `around(tenant, writes)` is an async context manager. It is entered around
 # the handlers of units that call a module (see `Steps.wraps`).
 around = []
+# The asker of the request that runs here: the verified caller, for the modules that
+# say `caller = true`. None outside such a request, and in every app without one.
+asker = contextvars.ContextVar("vector2_asker", default=None)
 
 
 async def _make(steps, stack):
@@ -42,18 +46,26 @@ async def _make(steps, stack):
 
 async def scoped(steps, sink):
     """Makes the values of one request, runs its handler and closes them."""
-    async with contextlib.AsyncExitStack() as stack:
-        await _make(steps, stack)
-        if steps.wraps:
-            # Entered last, so it ends before the values of the request are closed.
-            for enter in around:
-                await stack.enter_async_context(enter(steps.tenant, steps.writes))
-        result = steps.run()
-        if sink is not None:
-            return await pump(result, sink)
-        return await result if steps.is_async else result
-    # Only reached when a provider caught the error and stayed silent.
-    raise RuntimeError(f"a provider of {steps.name} swallowed an error. It must raise it again.")
+    holder = steps.asker
+    token = None if holder is None else asker.set(holder)
+    try:
+        async with contextlib.AsyncExitStack() as stack:
+            await _make(steps, stack)
+            if steps.wraps:
+                # Entered last, so it ends before the values of the request are closed.
+                for enter in around:
+                    await stack.enter_async_context(enter(steps.tenant, steps.writes))
+            result = steps.run()
+            if sink is not None:
+                return await pump(result, sink)
+            return await result if steps.is_async else result
+        # Only reached when a provider caught the error and stayed silent.
+        raise RuntimeError(f"a provider of {steps.name} swallowed an error. It must raise it again.")
+    finally:
+        # The handle ends with the request, also when it is cancelled.
+        if token is not None:
+            asker.reset(token)
+            steps.close_asker()
 
 
 async def pump(items, sink):

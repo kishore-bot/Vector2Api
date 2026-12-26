@@ -93,14 +93,14 @@ impl Server {
         sink: Option<Bound<'py, Sink>>,
     ) -> PyResult<Started<'py>> {
         let operation = &handler.operation;
-        if operation.needs.waits || handler.wraps {
+        if operation.needs.waits || handler.wraps || handler.asks {
             let args = self.arguments(py, handler, input, &[])?;
             let steps = Steps::of_request(
                 handler.makers.clone(),
                 self.values.clone(),
                 input.caller.map(|caller| caller.clone_ref(py)),
                 operation.clone(),
-                handler.wraps,
+                (handler.wraps, handler.asks),
                 handler.call.clone_ref(py),
                 args.into_iter().map(Bound::unbind).collect(),
             );

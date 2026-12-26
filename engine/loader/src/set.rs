@@ -8,6 +8,7 @@ use std::time::Duration;
 use v2_abi::{Answer, Cell, FAILED, NOT_FOUND};
 
 use crate::answer::{CallError, Kind, failure, into_result};
+use crate::call::Cancel;
 use bytes::Bytes;
 use std::future::Future;
 use crate::call::Call;
@@ -112,14 +113,18 @@ impl Set {
         calls: usize,
     ) -> Result<Self, LoadError> {
         let order = open_order(modules)?;
+        // Only modules with a library have a provider; a module without one has no services.
         let providers = modules
             .iter()
-            .map(|one| Provider {
-                name: one.manifest.name.clone(),
-                module: one.module,
-                services: one.services.clone(),
-                instance: OnceLock::new(),
-                core: OnceLock::new(),
+            .filter_map(|one| {
+                one.module.map(|module| Provider {
+                    name: one.manifest.name.clone(),
+                    module,
+                    services: one.services.clone(),
+                    private: one.manifest.private.clone(),
+                    instance: OnceLock::new(),
+                    core: OnceLock::new(),
+                })
             })
             .collect();
         let registry = Arc::new(Registry::new(providers, kinds));
@@ -130,6 +135,8 @@ impl Set {
         let empty = Section::empty();
         for index in order {
             let loaded = &modules[index];
+            // The provider of this module: the libraries before it, in the same order.
+            let provider = modules[..index].iter().filter(|one| one.module.is_some()).count();
             let name = &loaded.manifest.name;
             let section = sections
                 .iter()
@@ -151,7 +158,7 @@ impl Set {
                     });
                 }
             };
-            registry.opened(index, instance.pointer(), &instance.core);
+            registry.opened(provider, instance.pointer(), &instance.core);
             set.opened.push(instance);
             if let Some(message) = registry.take_error() {
                 set.close();
@@ -162,6 +169,16 @@ impl Set {
             }
         }
         Ok(set)
+    }
+
+    /// Whether the app may not call this service by name (`private`). Other modules
+    /// may still use it.
+    #[must_use]
+    pub fn is_private(&self, target: u32) -> bool {
+        self.registry
+            .targets
+            .get(target as usize)
+            .is_some_and(|target| target.private)
     }
 
     /// The number of a service, for `call`. Ask once and keep it.
@@ -248,6 +265,31 @@ impl Set {
         args: &Cell<'_>,
         callback: Box<dyn FnOnce(Answer) + Send>,
     ) -> Result<(), CallError> {
+        self.start_with(target, args, callback).map(drop)
+    }
+
+    /// Like [`Set::call_with`], and gives a [`Cancel`] when the answer comes later.
+    /// None when the callback has already been called.
+    ///
+    /// # Errors
+    /// The call cannot start.
+    pub fn call_with_cancel(
+        self: &Arc<Self>,
+        target: u32,
+        args: &Cell<'_>,
+        callback: Box<dyn FnOnce(Answer) + Send>,
+    ) -> Result<Option<Cancel>, CallError> {
+        let ticket = self.start_with(target, args, callback)?;
+        Ok(ticket.map(|ticket| Cancel::new(Arc::downgrade(self), target, ticket)))
+    }
+
+    /// Starts the call. Returns the ticket when the answer comes later.
+    fn start_with(
+        &self,
+        target: u32,
+        args: &Cell<'_>,
+        callback: Box<dyn FnOnce(Answer) + Send>,
+    ) -> Result<Option<u64>, CallError> {
         let Some((provider, core, instance, service)) = route(&self.registry, target) else {
             return Err(unknown(target));
         };
@@ -260,11 +302,16 @@ impl Set {
             args,
             pending,
         )? {
-            Started::Now(answer, Some(Pending::Waiting(waiter))) => waiter.deliver(answer),
-            Started::Now(answer, _) => drop(answer),
-            Started::Later(_) => {}
+            Started::Now(answer, Some(Pending::Waiting(waiter))) => {
+                waiter.deliver(answer);
+                Ok(None)
+            }
+            Started::Now(answer, _) => {
+                drop(answer);
+                Ok(None)
+            }
+            Started::Later(ticket) => Ok(Some(ticket)),
         }
-        Ok(())
     }
 
     /// Closes the modules in reverse order of their opening, then frees them. A

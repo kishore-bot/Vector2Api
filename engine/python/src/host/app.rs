@@ -281,6 +281,7 @@ impl App {
         for unit in &self.units {
             wraps.push(tools.is_some() && direct::calls_modules(values[*unit].bind(py))?);
         }
+        let asks = self.modules.as_ref().is_some_and(modules::Plan::wants_caller);
         let mut handlers = Vec::with_capacity(self.operations.len());
         let mut directs = Vec::with_capacity(self.operations.len());
         for (operation, makers) in &self.operations {
@@ -294,6 +295,7 @@ impl App {
                 operation: operation.clone(),
                 makers: makers.clone(),
                 wraps: wraps[operation.unit] && (operation.is_async || operation.streams),
+                asks: asks && (operation.is_async || operation.streams),
                 call: call.unbind(),
             });
         }

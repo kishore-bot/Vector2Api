@@ -30,6 +30,13 @@ struct Section {
     needs: Vec<String>,
     #[serde(default)]
     gives: Vec<String>,
+    /// `library = false`: Python declarations only, so no library is built.
+    #[serde(default = "with_library")]
+    library: bool,
+}
+
+fn with_library() -> bool {
+    true
 }
 
 /// One module.toml and the folder it lives in.
@@ -43,6 +50,8 @@ pub struct Module {
     pub state: Option<State>,
     pub needs: Vec<String>,
     pub gives: Vec<String>,
+    /// False for Python declarations only: no library is built or packed.
+    pub library: bool,
 }
 
 /// Every module.toml under `modules_dir`, in a stable order.
@@ -108,6 +117,7 @@ pub fn read(toml_path: &Path) -> Result<Module, String> {
         state: section.state,
         needs: section.needs,
         gives: section.gives,
+        library: section.library,
     })
 }
 

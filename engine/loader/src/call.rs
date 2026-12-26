@@ -10,8 +10,39 @@ use std::task::{Context, Poll};
 use v2_abi::Answer;
 
 use crate::answer::{CallError, into_result};
+use std::sync::Weak;
+
 use crate::set::{Set, route};
 use crate::waiter::Completion;
+
+/// Cancels a call that was started with [`Set::call_with_cancel`]. It holds the set
+/// weakly, so a call that waits never keeps a closing set open.
+pub struct Cancel {
+    set: Weak<Set>,
+    target: u32,
+    ticket: u64,
+}
+
+impl Cancel {
+    pub(crate) fn new(set: Weak<Set>, target: u32, ticket: u64) -> Self {
+        Self { set, target, ticket }
+    }
+
+    /// Stops waiting for the answer and asks the module to stop. The callback is not
+    /// called after this; the answer that still comes is dropped. Does nothing after
+    /// the answer, or on a second call.
+    pub fn cancel(&self) {
+        let Some(set) = self.set.upgrade() else {
+            return;
+        };
+        if let Some((provider, core, instance, _)) = route(&set.registry, self.target)
+            && core.abandon(self.ticket)
+        {
+            // SAFETY: the set is open while it is upgraded; the ticket was waiting.
+            unsafe { (provider.module.cancel)(instance, self.ticket) };
+        }
+    }
+}
 
 pub struct Call {
     inner: Inner,

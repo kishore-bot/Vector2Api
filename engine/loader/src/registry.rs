@@ -13,6 +13,8 @@ pub(crate) struct Provider {
     pub name: String,
     pub module: &'static Module,
     pub services: Vec<String>,
+    /// Services that the app may not call by name (`private` in module.toml).
+    pub private: Vec<String>,
     pub instance: OnceLock<SendPtr>,
     /// The `Core` of the instance: its tickets and its host table.
     pub core: OnceLock<SendPtr>,
@@ -25,10 +27,21 @@ pub(crate) struct Target {
     /// The place of the service in the table of the provider.
     pub service: u32,
     pub name: String,
+    /// Other modules may use it; the app may not call it by name.
+    pub private: bool,
 }
 
-/// `kind` of an entry: the entry name and the module that gives it.
-pub type Kinds = Vec<(String, String)>;
+/// One section that names a kind: `[db.logs] kind = "postgres"` is entry `logs`,
+/// module `postgres`, section `db.logs`. A section without an entry name has `""`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KindEntry {
+    pub entry: String,
+    pub module: String,
+    pub section: String,
+}
+
+/// Every section that names a kind. Two sections may share an entry name.
+pub type Kinds = Vec<KindEntry>;
 
 pub(crate) struct Registry {
     pub providers: Vec<Provider>,
@@ -51,6 +64,7 @@ impl Registry {
                         provider,
                         service: service as u32,
                         name: name.clone(),
+                        private: one.private.contains(name),
                     })
             })
             .collect();
@@ -63,29 +77,44 @@ impl Registry {
     }
 
     /// The target of `service`, from the modules that are open. An entry picks by
-    /// its kind. Two candidates without an entry is an error, kept for the open.
-    /// Returns `NOT_FOUND` when no open module gives the service.
+    /// the kinds of its name: among the sections with that name, the one whose module
+    /// gives the service. Without a name, a section that names a kind decides first;
+    /// when none gives it, every open module is a candidate. Two candidates is an
+    /// error, kept for the open. Returns `NOT_FOUND` when no open module gives it.
     pub(crate) fn find(&self, service: &str, entry: &str) -> u32 {
-        if !entry.is_empty() {
-            let kind = self
-                .kinds
+        let named: Vec<&KindEntry> = self.kinds.iter().filter(|kind| kind.entry == entry).collect();
+        if !named.is_empty() {
+            let given: Vec<(&KindEntry, u32)> = named
                 .iter()
-                .find(|(name, _)| name == entry)
-                .map(|(_, module)| module);
-            let Some(kind) = kind else {
-                return self.fail(format!("the entry {entry} has no kind in vector.toml"));
-            };
-            let found = self.targets.iter().position(|target| {
-                target.name == service
-                    && self.providers[target.provider].name == *kind
-                    && self.open(target.provider)
-            });
-            return match found {
-                Some(at) => at as u32,
-                None => self.fail(format!(
-                    "the entry {entry} has kind {kind}, but {kind} does not give {service}"
-                )),
-            };
+                .filter_map(|kind| {
+                    self.targets
+                        .iter()
+                        .position(|target| {
+                            target.name == service
+                                && self.providers[target.provider].name == kind.module
+                                && self.open(target.provider)
+                        })
+                        .map(|at| (*kind, at as u32))
+                })
+                .collect();
+            match given.as_slice() {
+                [(_, at)] => return *at,
+                [(first, _), (second, _), ..] => {
+                    return self.fail(format!(
+                        "{service} is given by [{}] ({}) and [{}] ({}). Keep one of the sections, or give them different entry names.",
+                        first.section, first.module, second.section, second.module
+                    ));
+                }
+                [] if !entry.is_empty() => {
+                    return self.fail(format!(
+                        "{service} is not given by the module of {}. Set the kind of the entry to a module that gives it.",
+                        describe(&named)
+                    ));
+                }
+                [] => {}
+            }
+        } else if !entry.is_empty() {
+            return self.fail(format!("the entry {entry} has no kind in vector.toml"));
         }
         let mut candidates = self
             .targets
@@ -134,5 +163,134 @@ impl Registry {
         let _ = one
             .core
             .set(SendPtr(std::ptr::from_ref(core).cast_mut().cast()));
+    }
+}
+
+/// The sections of some kinds, for a message: `[db] (postgres), [db.x] (mysql)`.
+fn describe(kinds: &[&KindEntry]) -> String {
+    kinds
+        .iter()
+        .map(|kind| format!("[{}] ({})", kind.section, kind.module))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::c_void;
+    use std::ptr;
+    use std::sync::OnceLock;
+
+    use v2_abi::{Answer, Cell, Done, Head, Module, NOT_FOUND, Text};
+
+    use super::{KindEntry, Provider, Registry};
+    use crate::waiter::SendPtr;
+
+    // Stand-ins for the table. They are never called: these tests only look up names.
+    unsafe extern "C" fn check(_: *const Cell<'_>, _: *mut Answer) {}
+    unsafe extern "C" fn open(_: *const v2_abi::Host, _: *const Cell<'_>, _: u64, _: *mut Answer) -> *mut c_void {
+        ptr::null_mut()
+    }
+    unsafe extern "C" fn start(_: *mut c_void, _: u32, _: *const Cell<'_>, _: u64, _: *mut Answer) -> u32 {
+        0
+    }
+    unsafe extern "C" fn cancel(_: *mut c_void, _: u64) {}
+    unsafe extern "C" fn done(_: *mut c_void, _: *mut Done, _: usize) {}
+    unsafe extern "C" fn close(_: *mut c_void, _: u64) {}
+    unsafe extern "C" fn free(_: *mut c_void) {}
+
+    fn table(name: &'static str) -> &'static Module {
+        Box::leak(Box::new(Module {
+            head: Head::of::<Module>(),
+            name: Text::new(name),
+            release: Text::new("0"),
+            services: ptr::null(),
+            services_len: 0,
+            check,
+            open,
+            start,
+            cancel,
+            done,
+            close,
+            free,
+        }))
+    }
+
+    /// An open module that gives `services`.
+    fn open_with(name: &str, services: &[&str]) -> Provider {
+        let provider = Provider {
+            name: name.into(),
+            module: table("unused"),
+            services: services.iter().map(|s| (*s).to_owned()).collect(),
+            private: Vec::new(),
+            instance: OnceLock::new(),
+            core: OnceLock::new(),
+        };
+        let _ = provider.instance.set(SendPtr(ptr::null_mut()));
+        provider
+    }
+
+    fn kind(entry: &str, module: &str, section: &str) -> KindEntry {
+        KindEntry {
+            entry: entry.into(),
+            module: module.into(),
+            section: section.into(),
+        }
+    }
+
+    #[test]
+    fn two_sections_with_one_entry_name_each_take_the_module_that_gives_the_service() {
+        // Targets: 0 db.load (postgres), 1 storage.put (local), 2 storage.put (s3).
+        let registry = Registry::new(
+            vec![
+                open_with("postgres", &["db.load/1"]),
+                open_with("local", &["storage.put/1"]),
+                open_with("s3", &["storage.put/1"]),
+            ],
+            vec![
+                kind("logs", "postgres", "db.logs"),
+                kind("logs", "local", "storage.logs"),
+            ],
+        );
+        assert_eq!(registry.find("db.load/1", "logs"), 0);
+        // s3 gives it too, but it is no kind of `logs`, so only local is a candidate.
+        assert_eq!(registry.find("storage.put/1", "logs"), 1);
+        assert!(registry.take_error().is_none());
+    }
+
+    #[test]
+    fn two_sections_that_both_give_the_service_are_named_in_the_error() {
+        let registry = Registry::new(
+            vec![open_with("local", &["storage.put/1"]), open_with("s3", &["storage.put/1"])],
+            vec![
+                kind("logs", "local", "db.logs"),
+                kind("logs", "s3", "storage.logs"),
+            ],
+        );
+        assert_eq!(registry.find("storage.put/1", "logs"), NOT_FOUND);
+        let message = registry.take_error().expect("an error");
+        assert!(message.contains("[db.logs]") && message.contains("[storage.logs]"), "{message}");
+    }
+
+    #[test]
+    fn a_section_without_an_entry_name_decides_between_modules_that_give_one_service() {
+        // Only [storage] names a kind, so local wins over s3 (target 1, not 2).
+        let registry = Registry::new(
+            vec![open_with("local", &["storage.put/1"]), open_with("s3", &["storage.put/1"])],
+            vec![kind("", "local", "storage")],
+        );
+        assert_eq!(registry.find("storage.put/1", ""), 0);
+        assert!(registry.take_error().is_none());
+    }
+
+    #[test]
+    fn a_named_entry_that_no_module_of_its_kinds_gives_is_an_error_naming_them() {
+        let registry = Registry::new(
+            vec![open_with("local", &["storage.put/1"])],
+            vec![kind("logs", "local", "storage.logs")],
+        );
+        assert_eq!(registry.find("db.load/1", "logs"), NOT_FOUND);
+        let message = registry.take_error().expect("an error");
+        assert!(message.contains("[storage.logs] (local)"), "{message}");
     }
 }

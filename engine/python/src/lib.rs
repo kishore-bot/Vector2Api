@@ -20,7 +20,7 @@ mod _engine {
     #[pymodule_export]
     use crate::host::{module_ask, module_call, module_drain};
     #[pymodule_export]
-    use crate::host::{App, Server, Stats, Steps};
+    use crate::host::{App, Asker, Server, Stats, Steps};
     #[pymodule_export]
     use crate::values::{Caller, ClientAddress, Secret, redact};
 }

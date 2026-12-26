@@ -1,6 +1,6 @@
 //! Makes the values of the graph, for the application or for one request.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use pyo3::exceptions::{PyRuntimeError, PyTypeError};
 use pyo3::intern;
@@ -8,6 +8,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyList, PyString, PyTuple};
 use v2_inject::{From, Kind, Plan, Step};
 
+use super::asker::Asker;
 use crate::bridge::invoke;
 use crate::declare::{How, Operation, PyWorld, Source, type_name};
 use crate::values::Caller;
@@ -214,6 +215,8 @@ pub(crate) fn make_now(
 struct Target {
     operation: Arc<Operation>,
     wraps: bool,
+    /// A module in use wants the asker of this request.
+    asks: bool,
     call: Py<PyAny>,
     /// What a step of the request makes is still None here.
     args: Vec<Py<PyAny>>,
@@ -228,6 +231,8 @@ pub(crate) struct Steps {
     app: Option<Arc<Made>>,
     caller: Option<Py<PyAny>>,
     target: Option<Target>,
+    /// Made at the first ask, when a module wants it. Ended with the request.
+    asker: OnceLock<Py<Asker>>,
 }
 
 impl Steps {
@@ -238,6 +243,7 @@ impl Steps {
             app: None,
             caller: None,
             target: None,
+            asker: OnceLock::new(),
         }
     }
 
@@ -246,7 +252,9 @@ impl Steps {
         app: Arc<Made>,
         caller: Option<Py<PyAny>>,
         operation: Arc<Operation>,
-        wraps: bool,
+        // (wraps, asks): what `vector2._loop` enters around the handler, and whether
+        // the request keeps an asker.
+        (wraps, asks): (bool, bool),
         call: Py<PyAny>,
         args: Vec<Py<PyAny>>,
     ) -> Self {
@@ -258,9 +266,11 @@ impl Steps {
             target: Some(Target {
                 operation,
                 wraps,
+                asks,
                 call,
                 args,
             }),
+            asker: OnceLock::new(),
         }
     }
 
@@ -356,6 +366,30 @@ impl Steps {
             return Ok(None);
         };
         Ok(Some(caller.bind(py).cast::<Caller>()?.get().tenant.clone()))
+    }
+
+    /// The asker of this request, made at the first ask. None when no module wants
+    /// one, or the request has no verified caller.
+    #[getter]
+    fn asker(&self, py: Python<'_>) -> PyResult<Option<Py<Asker>>> {
+        if !self.target.as_ref().is_some_and(|target| target.asks) {
+            return Ok(None);
+        }
+        if let Some(asker) = self.asker.get() {
+            return Ok(Some(asker.clone_ref(py)));
+        }
+        let Some(caller) = &self.caller else {
+            return Ok(None);
+        };
+        let made = Py::new(py, Asker::open(caller.bind(py).cast::<Caller>()?.get())?)?;
+        Ok(Some(self.asker.get_or_init(|| made).clone_ref(py)))
+    }
+
+    /// Ends the asker of this request. Called when the request ends.
+    fn close_asker(&self) {
+        if let Some(asker) = self.asker.get() {
+            asker.get().end();
+        }
     }
 
     /// Whether the result of `run` has to be awaited.

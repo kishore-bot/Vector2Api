@@ -2,8 +2,10 @@
 //! thread, and serves on a thread of its own.
 
 mod app;
+mod asker;
 mod auth;
 mod calls;
+mod cancel;
 mod direct;
 mod make;
 mod modules;
@@ -15,6 +17,7 @@ mod watch;
 mod workers;
 
 pub(crate) use app::{App, seal};
+pub(crate) use asker::Asker;
 pub(crate) use make::Steps;
 pub(crate) use modules::{module_ask, module_call, module_drain};
 pub(crate) use server::{Server, Stats};

@@ -2,6 +2,7 @@
 //! service and ask another module. One `Core` per instance; its address is the
 //! `this` of the table, and it lives as long as the instance is not freed.
 
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::mem::ManuallyDrop;
 use std::panic::{self, AssertUnwindSafe};
@@ -17,8 +18,16 @@ use crate::answer::{CallError, Kind, failure};
 use crate::instance::Started;
 use crate::log;
 use crate::registry::Registry;
+use crate::set::route;
 use crate::slab::Slab;
 use crate::waiter::{Pending, SendPtr, Waiter};
+
+/// An ask that this instance made and that is still open: the module it went to,
+/// and the ticket there. `ticket` is None until the target has taken the ask.
+struct Link {
+    target: u32,
+    ticket: Option<u64>,
+}
 
 /// Who asked: the instance that gets the answer, and its `done` function.
 #[derive(Clone, Copy)]
@@ -37,6 +46,8 @@ pub(crate) struct Core {
     /// Asks this instance made that have no answer passed on yet. Its free waits
     /// for them, because each one still calls back into this instance.
     asks: AtomicUsize,
+    /// Asks that may be cancelled, by the ticket this instance gave the module.
+    links: Mutex<HashMap<u64, Link>>,
 }
 
 /// What came back for a batch, worked out under the lock and done after it.
@@ -65,6 +76,7 @@ impl Core {
             owner: OnceLock::new(),
             unknown_seen: AtomicBool::new(false),
             asks: AtomicUsize::new(0),
+            links: Mutex::new(HashMap::new()),
         })
     }
 
@@ -90,10 +102,13 @@ impl Core {
 
     /// The caller went away: the answer is dropped when it comes. Only a ticket
     /// that still waits changes; a finished one is left alone.
-    pub(crate) fn abandon(&self, ticket: u64) {
+    /// Returns true when the ticket was still waiting.
+    pub(crate) fn abandon(&self, ticket: u64) -> bool {
         if let Some(pending @ Pending::Waiting(_)) = self.lock().get_mut(ticket) {
             *pending = Pending::Abandoned;
+            return true;
         }
+        false
     }
 
     /// Sets the owner as soon as `open` gave the pointer, so a module that asks
@@ -143,6 +158,34 @@ impl Core {
         true
     }
 
+    fn links(&self) -> MutexGuard<'_, HashMap<u64, Link>> {
+        self.links.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Records an ask before it starts, so its answer always finds the record.
+    fn link_begin(&self, ticket: u64, target: u32) {
+        self.links().insert(ticket, Link { target, ticket: None });
+    }
+
+    /// Records the ticket of the target, when the ask waits there.
+    fn link_set(&self, ticket: u64, target_ticket: u64) {
+        if let Some(link) = self.links().get_mut(&ticket) {
+            link.ticket = Some(target_ticket);
+        }
+    }
+
+    /// The ask has ended: nothing to cancel any more.
+    fn link_end(&self, ticket: u64) {
+        self.links().remove(&ticket);
+    }
+
+    /// The target and its ticket of an open ask, copied out.
+    fn link_of(&self, ticket: u64) -> Option<(u32, u64)> {
+        let links = self.links();
+        let link = links.get(&ticket)?;
+        Some((link.target, link.ticket?))
+    }
+
     /// Takes a batch of answers. Each ticket is looked up once. A ticket that is
     /// unknown, late or repeated is dropped, and logged once.
     fn receive(&self, batch: Vec<Done>) {
@@ -172,12 +215,14 @@ impl Core {
                 Delivery::Wait(waiter, answer) => waiter.deliver(answer),
                 Delivery::Drop(answer) => drop(answer),
                 Delivery::Forward(Pending::Forward { to, done, ticket, asker }, item) => {
+                    // SAFETY: the asker is alive, because its free waits for this ask.
+                    let asker = unsafe { &*asker.0.cast::<Core>() };
+                    // Before the answer goes on: the module may reuse the number after it.
+                    asker.link_end(ticket);
                     let mut item = ManuallyDrop::new(Done { ticket, answer: item.answer });
-                    // SAFETY: the asker is alive, because its free waits for this ask. The
-                    // receiver moves the item out, so it is not dropped here.
+                    // SAFETY: as above. The receiver moves the item out, so it is not dropped here.
                     unsafe { done(to.0, ptr::from_mut(&mut *item), 1) };
-                    // SAFETY: as above; the asker is alive until this count ends.
-                    unsafe { &*asker.0.cast::<Core>() }.asks_end();
+                    asker.asks_end();
                 }
                 Delivery::Forward(..) => {}
             }
@@ -252,13 +297,19 @@ fn ask(asker: &Core, target: u32, ticket: u64, args: *const Cell<'_>) -> Result<
         });
     };
     asker.asks_begin();
+    asker.link_begin(ticket, target);
     match crate::set::route_forward(&asker.registry, target, owner, ticket, args, asker) {
-        Ok(Started::Later(ticket)) => Ok(Started::Later(ticket)),
+        Ok(Started::Later(target_ticket)) => {
+            asker.link_set(ticket, target_ticket);
+            Ok(Started::Later(target_ticket))
+        }
         Ok(Started::Now(answer, pending)) => {
+            asker.link_end(ticket);
             asker.asks_end();
             Ok(Started::Now(answer, pending))
         }
         Err(error) => {
+            asker.link_end(ticket);
             asker.asks_end();
             Err(error)
         }
@@ -285,6 +336,18 @@ unsafe extern "C" fn host_start(this: *mut c_void, target: u32, args: *const Cel
     }
 }
 
-/// A hint, as the contract says: the answer still comes. Cancelling an ask of
-/// another module is not sent on, because the other module finishes on its own.
-unsafe extern "C" fn host_cancel(_this: *mut c_void, _ticket: u64) {}
+/// A hint, as the contract says: the answer still comes, and it goes to the asker
+/// as usual. Only the module that was asked hears the cancel.
+unsafe extern "C" fn host_cancel(this: *mut c_void, ticket: u64) {
+    // SAFETY: `this` is a `Core`.
+    let asker = unsafe { &*this.cast::<Core>() };
+    guarded(asker, (), || {
+        let Some((target, target_ticket)) = asker.link_of(ticket) else {
+            return;
+        };
+        if let Some((provider, _, instance, _)) = route(&asker.registry, target) {
+            // SAFETY: the target is open while this asker's ask is open (its set is alive).
+            unsafe { (provider.module.cancel)(instance, target_ticket) };
+        }
+    });
+}

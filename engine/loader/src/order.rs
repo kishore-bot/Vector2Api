@@ -1,10 +1,11 @@
 //! The order in which modules open: every module after the ones it needs. A need
-//! is a module name, or a service that some module in use gives.
+//! is a module name, or a service that some module in use gives. A module without
+//! a library is never opened, so it is not in the order; a need that names it is met.
 
 use crate::error::LoadError;
 use crate::library::Loaded;
 
-/// Indexes of `modules`, in the order to open them.
+/// Indexes of the modules that open, in the order to open them.
 ///
 /// # Errors
 /// A need that no module gives, a name listed twice, or a circle of needs.
@@ -19,44 +20,62 @@ pub(crate) fn open_order(modules: &[Loaded]) -> Result<Vec<usize>, LoadError> {
             });
         }
     }
-    let mut needs_of: Vec<Vec<usize>> = Vec::with_capacity(modules.len());
-    for module in modules {
+    let mut needs_of: Vec<Vec<usize>> = vec![Vec::new(); modules.len()];
+    for (at, module) in modules.iter().enumerate() {
+        if module.module.is_none() {
+            continue;
+        }
         let mut found = Vec::new();
         for need in &module.manifest.needs {
-            let providers: Vec<usize> = if need.contains('/') {
-                (0..modules.len())
+            if need.contains('/') {
+                let providers: Vec<usize> = (0..modules.len())
                     .filter(|&other| modules[other].services.contains(need))
-                    .collect()
+                    .collect();
+                if providers.is_empty() {
+                    return Err(LoadError::Needs {
+                        name: module.manifest.name.clone(),
+                        need: need.clone(),
+                    });
+                }
+                found.extend(providers);
             } else {
-                modules
+                let named = modules
                     .iter()
                     .position(|other| other.manifest.name == *need)
-                    .into_iter()
-                    .collect()
-            };
-            if providers.is_empty() {
-                return Err(LoadError::Needs {
-                    name: module.manifest.name.clone(),
-                    need: need.clone(),
-                });
+                    .ok_or_else(|| LoadError::Needs {
+                        name: module.manifest.name.clone(),
+                        need: need.clone(),
+                    })?;
+                // A module without a library is met by its name, and is not opened.
+                if modules[named].module.is_some() {
+                    found.push(named);
+                }
             }
-            found.extend(providers);
         }
-        needs_of.push(found);
+        // Only the modules that open count for the order.
+        found.retain(|&need| modules[need].module.is_some() && need != at);
+        needs_of[at] = found;
     }
     // Kahn's algorithm, taking the lowest index first so the order is stable.
+    let libraries: Vec<usize> = (0..modules.len())
+        .filter(|&at| modules[at].module.is_some())
+        .collect();
     let mut opened = vec![false; modules.len()];
-    let mut order = Vec::with_capacity(modules.len());
-    while order.len() < modules.len() {
-        let next = (0..modules.len())
-            .find(|&at| !opened[at] && needs_of[at].iter().all(|&need| need == at || opened[need]));
+    let mut order = Vec::with_capacity(libraries.len());
+    while order.len() < libraries.len() {
+        let next = libraries
+            .iter()
+            .copied()
+            .find(|&at| !opened[at] && needs_of[at].iter().all(|&need| opened[need]));
         match next {
             Some(at) => {
                 opened[at] = true;
                 order.push(at);
             }
             None => {
-                let names = (0..modules.len())
+                let names = libraries
+                    .iter()
+                    .copied()
                     .filter(|&at| !opened[at])
                     .map(|at| modules[at].manifest.name.clone())
                     .collect();

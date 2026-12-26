@@ -9,6 +9,7 @@
 mod answer;
 mod call;
 mod error;
+mod handles;
 mod host;
 mod instance;
 mod library;
@@ -22,11 +23,12 @@ mod slab;
 mod waiter;
 
 pub use answer::{CallError, Kind, failure, into_result};
-pub use call::Call;
+pub use call::{Call, Cancel};
 pub use error::LoadError;
+pub use handles::{Holder, close as close_handle, holder as handle_holder, open as open_handle};
 pub use library::{LIBRARY, Loaded, load};
 pub use log::{Sink, set_sink, write as write_log};
 pub use manifest::{FILE as MANIFEST_FILE, Manifest};
-pub use registry::Kinds;
+pub use registry::{KindEntry, Kinds};
 pub use set::{CLOSE_LIMIT, Set, load_all};
 pub use settings::{Section, Value};

@@ -47,7 +47,7 @@ fn install(root: &Path, name: &str, manifest: &str) {
 }
 
 fn manifest(name: &str) -> String {
-    format!("name = \"{name}\"\nabout = \"fixture\"\nstate = \"trial\"\n")
+    format!("[module]\nname = \"{name}\"\nabout = \"fixture\"\nstate = \"trial\"\n")
 }
 
 /// Runs a future to its end on this thread.

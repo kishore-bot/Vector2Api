@@ -40,6 +40,24 @@ async def ask(service: str, args: tuple[Any, ...], entry: str) -> Any:
     return reply
 
 
+async def _begin(entry: str) -> int:
+    """The number of a new transaction. When the handler is cancelled while it waits,
+    the number may still come: then the transaction is ended, not forgotten."""
+    reply = asyncio.ensure_future(ask("db.begin/1", (entry, True), entry))
+    try:
+        return await asyncio.shield(reply)
+    except asyncio.CancelledError:
+        _told.add(reply)
+
+        def end(done: asyncio.Future[Any]) -> None:
+            _told.discard(done)
+            if not done.cancelled() and done.exception() is None:
+                tell("db.end/1", (done.result(), False), entry)
+
+        reply.add_done_callback(end)
+        raise
+
+
 def tell(service: str, args: tuple[Any, ...], entry: str) -> None:
     """Starts a service and does not wait. Used for a rollback, which must also work
     while the handler is being cancelled. It never raises: the first error counts."""
@@ -76,7 +94,7 @@ class Scope:
     async def begin(self, entry: str) -> int:
         """The transaction of `entry` for this handler. The caller holds `lock`."""
         if entry not in self.transactions:
-            transaction = await ask("db.begin/1", (entry, True), entry)
+            transaction = await _begin(entry)
             if not self.open:
                 # The handler ended while this task waited: nobody would end it.
                 tell("db.end/1", (transaction, False), entry)

@@ -46,7 +46,20 @@ pub fn pack(req: &Request) -> Result<PathBuf, String> {
     let version = version::module_version(&target.dir, &root_manifest)?;
     let needs = module::installable_needs(target, &modules)?;
     let mut files = layout::python_files(target, &req.name)?;
-    let library = library_plan(&target.dir)?;
+    let planned = library_plan(&target.dir)?;
+    if !target.library && planned.is_some() {
+        return Err(format!(
+            "{} sets library = false, but its Cargo.toml builds a library. Remove the cdylib, or remove library = false.",
+            target.toml_path.display()
+        ));
+    }
+    if !target.library && !target.gives.is_empty() {
+        return Err(format!(
+            "{} sets library = false and gives services. A module without a library gives none; remove gives.",
+            target.toml_path.display()
+        ));
+    }
+    let library = if target.library { planned } else { None };
     let tag = platform::compatibility_tag(library.is_some())?;
 
     if let Some(plan) = &library {

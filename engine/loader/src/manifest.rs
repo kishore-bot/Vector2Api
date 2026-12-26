@@ -22,6 +22,14 @@ pub struct Manifest {
     /// Names of settings that are secrets. Each one is read from the vault, under
     /// the name of its section (`db.password`), and never from `vector.toml`.
     pub secrets: Vec<String>,
+    /// `caller = true`: the module wants the verified caller of each request, so
+    /// the app keeps an asker for each one. Off by default; costs nothing when off.
+    pub caller: bool,
+    /// Services that other modules may use, but that the app may not call by name.
+    pub private: Vec<String>,
+    /// `library = false`: a module with Python declarations only. It has no library,
+    /// is never opened, and satisfies the needs that name it.
+    pub library: bool,
 }
 
 /// Reads `module.toml` in `folder`. The name must be the name of the folder.
@@ -54,9 +62,13 @@ pub fn parse(text: &str, place: &str) -> Result<Manifest, LoadError> {
         place: place.into(),
         message,
     };
-    let table: toml::Table = text
+    let root: toml::Table = text
         .parse()
         .map_err(|error| fail(format!("is not valid TOML: {error}")))?;
+    let table = root
+        .get("module")
+        .and_then(|value| value.as_table())
+        .ok_or_else(|| fail("needs a [module] table. Put name, about and the rest under [module].".into()))?;
     let string = |key: &str| -> Result<Option<String>, LoadError> {
         match table.get(key) {
             None => Ok(None),
@@ -92,18 +104,51 @@ pub fn parse(text: &str, place: &str) -> Result<Manifest, LoadError> {
             "the name {name} must be lowercase letters, digits or _"
         )));
     }
+    let flag = |key: &str, default: bool| -> Result<bool, LoadError> {
+        match table.get(key) {
+            None => Ok(default),
+            Some(value) => value
+                .as_bool()
+                .ok_or_else(|| fail(format!("{key} must be true or false"))),
+        }
+    };
     let state = string("state")?.unwrap_or_else(|| "ready".into());
     if !matches!(state.as_str(), "planned" | "trial" | "ready") {
         return Err(fail(format!(
             "state {state} is not planned, trial or ready"
         )));
     }
+    let gives = list("gives")?;
+    let private = list("private")?;
+    let library = flag("library", true)?;
+    if !library {
+        for (key, set) in [
+            ("gives", !gives.is_empty()),
+            ("secrets", !list("secrets")?.is_empty()),
+            ("caller", flag("caller", false)?),
+            ("private", !private.is_empty()),
+        ] {
+            if set {
+                return Err(fail(format!(
+                    "library = false, but {key} is set. A module without a library gives no service; remove {key}."
+                )));
+            }
+        }
+    }
+    if let Some(service) = private.iter().find(|service| !gives.contains(service)) {
+        return Err(fail(format!(
+            "private lists {service}, which the module does not give. Add it to gives, or remove it from private."
+        )));
+    }
     Ok(Manifest {
         about: string("about")?.unwrap_or_default(),
         state,
         needs: list("needs")?,
-        gives: list("gives")?,
+        gives,
         secrets: list("secrets")?,
+        caller: flag("caller", false)?,
+        private,
+        library,
         name,
     })
 }
@@ -114,11 +159,27 @@ mod tests {
 
     #[test]
     fn reads_the_fields_and_refuses_a_missing_name() {
-        let text = "name = \"csv\"\nabout = \"Rows\"\nneeds = [\"db.execute/1\"]\ngives = [\"csv.read/1\"]\n";
+        let text = "[module]\nname = \"csv\"\nabout = \"Rows\"\nstate = \"ready\"\nneeds = [\"db.execute/1\"]\ngives = [\"csv.read/1\"]\n";
         let manifest = parse(text, "module.toml").expect("valid");
         assert_eq!(manifest.name, "csv");
         assert_eq!(manifest.needs, ["db.execute/1"]);
         assert_eq!(manifest.state, "ready");
-        assert!(parse("about = \"x\"\n", "module.toml").is_err());
+        assert!(parse("[module]\nabout = \"x\"\n", "module.toml").is_err());
+        assert!(parse("name = \"csv\"\n", "module.toml").is_err(), "the table is required");
+    }
+
+    #[test]
+    fn a_module_without_a_library_gives_nothing_and_private_names_a_gift() {
+        let plain = "[module]\nname = \"db\"\nabout = \"Models\"\nstate = \"trial\"\nlibrary = false\n";
+        let manifest = parse(plain, "module.toml").expect("valid");
+        assert!(!manifest.library);
+        let gives = "[module]\nname = \"db\"\nabout = \"x\"\nstate = \"trial\"\nlibrary = false\ngives = [\"db.run/1\"]\n";
+        assert!(parse(gives, "module.toml").is_err(), "no library, no service");
+        let caller = "[module]\nname = \"ai\"\nabout = \"x\"\nstate = \"trial\"\nlibrary = false\ncaller = true\n";
+        assert!(parse(caller, "module.toml").is_err());
+        let stray = "[module]\nname = \"db\"\nabout = \"x\"\nstate = \"trial\"\ngives = [\"a/1\"]\nprivate = [\"b/1\"]\n";
+        assert!(parse(stray, "module.toml").is_err(), "private must be given");
+        let private = "[module]\nname = \"db\"\nabout = \"x\"\nstate = \"trial\"\ngives = [\"db.query/1\"]\nprivate = [\"db.query/1\"]\n";
+        assert_eq!(parse(private, "module.toml").expect("valid").private, ["db.query/1"]);
     }
 }

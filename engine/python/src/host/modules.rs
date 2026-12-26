@@ -12,12 +12,13 @@ use pyo3::types::{PyBytes, PyTuple};
 use pyo3::wrap_pyfunction;
 use v2_abi::Answer;
 use v2_config::{Config, EntryKind};
-use v2_loader::{Kinds, Loaded, Section, Set, Value, load_all};
+use v2_loader::{KindEntry, Kinds, Loaded, Section, Set, Value, load_all};
 
 use crate::bridge::answers::{module_error, to_python};
 use crate::bridge::cells::Args;
 use crate::bridge::wake::Wake;
 use crate::errors::{StartupError, from_core, stop};
+use super::cancel::Dropped;
 
 /// Most calls one module runs at once, in one worker.
 const CALLS: usize = 4096;
@@ -27,6 +28,8 @@ pub(crate) struct Plan {
     loaded: Vec<Loaded>,
     sections: Vec<(String, Section)>,
     kinds: Kinds,
+    /// A module in use says `caller = true`, so requests keep an asker.
+    caller: bool,
 }
 
 impl Plan {
@@ -53,6 +56,12 @@ impl Plan {
         let loaded = load_all(&installed_root(py)?, &names).map_err(startup)?;
         let mut sections = Vec::with_capacity(names.len());
         for (module, name) in loaded.iter().zip(&names) {
+            if !module.manifest.library {
+                // No library, so it reads no settings of its own. The entries that name
+                // it (its `kind`) carry the settings.
+                sections.push((name.clone(), Section::empty()));
+                continue;
+            }
             let table = config.module_section(name);
             let mut section = Section::from_table(table.as_ref());
             for secret in &module.manifest.secrets {
@@ -73,15 +82,22 @@ impl Plan {
             };
             sections[index].1.add_entry(&entry.entry, entry_section(config, entry, &loaded[index])?);
         }
-        let kinds = kinds_of(&entries)?;
+        let kinds = kinds_of(&entries);
         for (module, (_, section)) in loaded.iter().zip(&sections) {
             module.check(section).map_err(startup)?;
         }
+        let caller = loaded.iter().any(|module| module.manifest.caller);
         Ok(Some(Self {
             loaded,
             sections,
             kinds,
+            caller,
         }))
+    }
+
+    /// Whether a module in use wants the caller of each request.
+    pub(crate) fn wants_caller(&self) -> bool {
+        self.caller
     }
 }
 
@@ -96,19 +112,17 @@ fn entry_section(config: &Config, entry: &EntryKind, module: &Loaded) -> PyResul
     Ok(section)
 }
 
-/// The entry names with their module. A name that two kinds use is refused.
-fn kinds_of(entries: &[EntryKind]) -> PyResult<Kinds> {
-    let mut kinds: Kinds = Vec::new();
-    for entry in entries.iter().filter(|entry| !entry.entry.is_empty()) {
-        match kinds.iter().find(|(name, _)| *name == entry.entry) {
-            Some((_, kind)) if *kind != entry.kind => {
-                stop!("the entry {} is named by two kinds, {kind} and {}. Rename one.", entry.entry, entry.kind);
-            }
-            Some(_) => {}
-            None => kinds.push((entry.entry.clone(), entry.kind.clone())),
-        }
-    }
-    Ok(kinds)
+/// Every section that names a kind. Two sections may share an entry name; the
+/// engine picks by the module that gives the service (see `Registry::find`).
+fn kinds_of(entries: &[EntryKind]) -> Kinds {
+    entries
+        .iter()
+        .map(|entry| KindEntry {
+            entry: entry.entry.clone(),
+            module: entry.kind.clone(),
+            section: entry.path(),
+        })
+        .collect()
 }
 
 /// The folder of the installed `vector2` package. Modules live inside it.
@@ -167,6 +181,17 @@ pub(super) fn current() -> PyResult<Arc<Set>> {
     })
 }
 
+/// Refuses a service that the app may not call by name. Used by `module_call` and
+/// `module_ask` only: a handler of the app that the module set up still runs.
+fn not_private(set: &Set, target: u32, service: &str) -> PyResult<()> {
+    if set.is_private(target) {
+        return Err(PyRuntimeError::new_err(format!(
+            "{service} is private to its module. Other modules may use it; the app may not call it by name."
+        )));
+    }
+    Ok(())
+}
+
 /// The service of a call, or the message that says which module to install.
 pub(super) fn target(set: &Set, service: &str, entry: &str) -> PyResult<u32> {
     set.target(service, entry).map_err(|_| {
@@ -190,6 +215,7 @@ pub(crate) fn module_call<'py>(
 ) -> PyResult<Bound<'py, PyAny>> {
     let set = current()?;
     let target = target(&set, service, entry)?;
+    not_private(&set, target, service)?;
     let args = Args::read(args)?;
     let answer = args.with_cell(|cell| set.call_now(target, cell))?;
     let answer = answer.map_err(|error| module_error(py, error))?;
@@ -209,13 +235,14 @@ pub(crate) fn module_ask<'py>(
     let running = py.import("asyncio")?.call_method0("get_running_loop")?;
     let set = current()?;
     let target = target(&set, service, entry)?;
+    not_private(&set, target, service)?;
     let future = running.call_method0("create_future")?;
     listen(&running)?;
     let args = Args::read(args)?;
     let waiting = future.clone().unbind();
     let hint = returns.map(Bound::unbind);
     let started = args.with_cell(|cell| {
-        set.call_with(
+        set.call_with_cancel(
             target,
             cell,
             Box::new(move |answer| {
@@ -233,7 +260,12 @@ pub(crate) fn module_ask<'py>(
             }),
         )
     })?;
-    started.map_err(|error| module_error(py, error))?;
+    let cancel = started.map_err(|error| module_error(py, error))?;
+    // Cancelling the future cancels the call in the module. An answer that comes
+    // later is then dropped.
+    if let Some(cancel) = cancel {
+        future.call_method1("add_done_callback", (Py::new(py, Dropped::new(cancel))?,))?;
+    }
     Ok(future)
 }
 

@@ -23,9 +23,9 @@ fn unpack(ticket: u64) -> (u32, u32) {
 }
 
 impl<T> Slab<T> {
-    pub(crate) fn new(limit: usize) -> Self {
+    pub(crate) const fn new(limit: usize) -> Self {
         // A ticket number has 32 bits for the slot, so the limit has to fit.
-        let limit = limit.min(u32::MAX as usize);
+        let limit = if limit > u32::MAX as usize { u32::MAX as usize } else { limit };
         Self {
             slots: Vec::new(),
             free: Vec::new(),
@@ -67,6 +67,15 @@ impl<T> Slab<T> {
         self.free.push(index);
         self.used -= 1;
         Some(value)
+    }
+
+    pub(crate) fn get(&self, ticket: u64) -> Option<&T> {
+        let (generation, index) = unpack(ticket);
+        let slot = self.slots.get(index as usize)?;
+        if slot.generation != generation {
+            return None;
+        }
+        slot.value.as_ref()
     }
 
     pub(crate) fn get_mut(&mut self, ticket: u64) -> Option<&mut T> {

@@ -12,6 +12,7 @@ use typed_arena::Arena;
 use v2_abi::Cell;
 
 use super::shape::shape_of;
+use crate::host::Asker;
 
 create_exception!(
     vector2,
@@ -90,6 +91,9 @@ impl<'py> Args<'py> {
         if value.is_instance_of::<PyBool>() {
             return Ok(Plan::Value(Scalar::Bool(value.is_truthy()?)));
         }
+        if let Ok(asker) = value.cast::<Asker>() {
+            return self.asker(asker.get());
+        }
         if value.is_instance_of::<PyInt>() {
             return Ok(Plan::Value(match value.extract::<i64>() {
                 Ok(number) => Scalar::Int(number),
@@ -132,6 +136,20 @@ impl<'py> Args<'py> {
              or a dataclass class.",
             value.get_type().name()?
         )))
+    }
+
+    /// The asker of a request, as the module cell: `[handle, tenant, user, permissions]`.
+    fn asker(&mut self, asker: &Asker) -> PyResult<Plan> {
+        let mut permissions = Vec::new();
+        for text in asker.permissions() {
+            permissions.push(Plan::Value(Scalar::Text(self.owned(text))));
+        }
+        Ok(Plan::List(vec![
+            Plan::Value(Scalar::Int(asker.handle() as i64)),
+            Plan::Value(Scalar::Text(self.owned(asker.tenant().to_owned()))),
+            Plan::Value(Scalar::Text(self.owned(asker.user().to_owned()))),
+            Plan::List(permissions),
+        ]))
     }
 
     fn list(&mut self, value: &Bound<'py, PyAny>, level: usize) -> PyResult<Plan> {
