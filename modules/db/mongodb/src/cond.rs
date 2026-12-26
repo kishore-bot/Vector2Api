@@ -24,6 +24,8 @@ pub(crate) enum Cond {
     /// `Compare` of a nullable field, where an empty value asks for empty fields.
     Same { key: Key, equal: bool, slot: Slot },
     Null { name: Box<str>, empty: bool },
+    /// A time field against the clock of the database, plus the seconds.
+    Clock { name: Box<str>, cmp: Cmp, plus: Option<Slot> },
     In { key: Key, negated: bool, slot: Slot },
     /// `In` with the values that the subquery with this number gives.
     InSub { key: Key, negated: bool, sub: usize },

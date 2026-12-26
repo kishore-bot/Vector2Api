@@ -41,10 +41,17 @@ pub fn silent_about_tenant(raw: &Val) -> Res<Vec<String>> {
 fn model(raw: &Val) -> Res<Model> {
     const AT: &str = "decode_model";
     let f = fields(raw, 9, AT)?;
-    let field_list = list(&f[2], AT)?
+    let mut field_list = list(&f[2], AT)?
         .iter()
         .map(field)
         .collect::<Res<Vec<_>>>()?;
+    let class = text(&f[0], AT)?;
+    for shape in field_list.iter_mut().filter_map(|field| field.shape.as_mut()) {
+        // Just made, so there is one holder.
+        if let Some(shape) = Arc::get_mut(shape) {
+            shape.name_model(class);
+        }
+    }
     let unique = list(&f[7], AT)?
         .iter()
         .map(unique)
@@ -193,7 +200,7 @@ fn opt_field(raw: &Val, at: &str) -> Res<Option<FieldId>> {
     }
 }
 
-fn kind(name: &str) -> Res<Kind> {
+pub(crate) fn kind(name: &str) -> Res<Kind> {
     Ok(match name {
         "bool" => Kind::Bool,
         "int" => Kind::Int,

@@ -13,6 +13,8 @@ use crate::driver::{Begin, Driver, Fault};
 use crate::failure::Failure;
 use crate::fill::{self, Ctx};
 use crate::gate;
+use crate::op::Op;
+use crate::program::Program;
 use crate::ready::Ready;
 use crate::reply::{self, Done, Out};
 use crate::retry::{backoff, Pause};
@@ -67,7 +69,15 @@ impl<D: Driver, P: Pause> Db<D, P> {
                     limit: self.statement,
                 };
                 let done = self.exec(ready, number, Link::Once(begin), &ctx).await?;
-                reply::write(&program.reply, &done, json)
+                reply::write(&program.reply, &done, json).inspect_err(|error| self.log_form(program, error))
+            }
+            None if self.takes_alone(ready, number)? => {
+                let begin = Begin {
+                    writes: true,
+                    limit: self.statement,
+                };
+                let done = self.exec(ready, number, Link::Once(begin), &ctx).await?;
+                reply::write(&program.reply, &done, json).inspect_err(|error| self.log_form(program, error))
             }
             None => self.own(ready, number, &ctx, json).await,
         }
@@ -143,7 +153,9 @@ impl<D: Driver, P: Pause> Db<D, P> {
             let mut tx = self.driver.begin(begin).await.map_err(|fault| self.log_fault(fault))?;
             let result = self.exec(ready, number, Link::Tx(&mut tx), ctx).await;
             let outcome = match result {
-                Ok(done) => match reply::write(&program.reply, &done, json) {
+                Ok(done) => match reply::write(&program.reply, &done, json)
+                    .inspect_err(|error| self.log_form(program, error))
+                {
                     Ok(out) => self
                         .driver
                         .commit(tx)
@@ -171,6 +183,30 @@ impl<D: Driver, P: Pause> Db<D, P> {
         }
     }
 
+    /// Whether the plan is one `take` that the driver can run without a transaction.
+    fn takes_alone(&self, ready: &Ready<D>, number: usize) -> Result<bool, Failure> {
+        let program = &ready.variant(number)?.program;
+        // The kind of the statement first: every other call stops here.
+        if !matches!(program.ops.as_slice(), [Op::Take { .. }]) {
+            return Ok(false);
+        }
+        // Nothing may fail after the statement: it could not be undone. The checks
+        // of the trip run before it, so they do not count.
+        let [trip] = program.trips.as_slice() else { return Ok(false) };
+        if !(trip.gates.is_empty() && trip.expects.is_empty()) {
+            return Ok(false);
+        }
+        Ok(self.driver.runs_alone(ready.prepared(&self.driver, &self.catalog, number, 0)?))
+    }
+
+    /// A stored row or document that does not fit its class is found while the
+    /// answer is written. The client gets a short text, so the log takes this one.
+    fn log_form(&self, program: &Program, error: &Failure) {
+        if let Failure::Fault(fault @ (Fault::Form(_) | Fault::Broken(_))) = error {
+            self.log_text(&format!("{}: {fault:?}", program.name));
+        }
+    }
+
     /// A run in an open transaction. The transaction is out of the table while
     /// it runs; any failure poisons it, because a partial write may be in it.
     async fn in_transaction(
@@ -187,7 +223,9 @@ impl<D: Driver, P: Pause> Db<D, P> {
             Ok(tx) => self.exec(ready, number, Link::Tx(tx), ctx).await,
             Err(fault) => Err(Failure::Fault(fault)),
         };
-        let outcome = result.and_then(|done| reply::write(&program.reply, &done, json));
+        let outcome = result.and_then(|done| {
+            reply::write(&program.reply, &done, json).inspect_err(|error| self.log_form(program, error))
+        });
         let poison = match &outcome {
             Ok(_) => false,
             Err(error) => program.writes || matches!(error, Failure::Fault(_)),

@@ -90,6 +90,7 @@ pub fn script(catalog: &Catalog, op: &Op, dialect: &dyn ScriptDialect) -> Result
             owned,
         } => script_update::update_many(&mut cx, dialect, *model, filter, *key, set, owned)?,
         Op::Delete { model, filter } => script_update::delete(&mut cx, dialect, *model, filter)?,
+        Op::Fixed { .. } => return Err("db.fixed runs on PostgreSQL only; give the module a PostgreSQL database".into()),
         Op::Take {
             model,
             fields,

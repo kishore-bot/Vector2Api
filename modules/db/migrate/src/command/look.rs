@@ -1,7 +1,8 @@
 //! The words that only read: `status`, `inspect` and `migrate --plan`.
 
-use crate::apply::{as_pairs, pending, review, token};
+use crate::apply::{as_pairs, pending, plan_token, review_all};
 use crate::error::Error;
+use crate::module_steps;
 use crate::plan::plan;
 use crate::snapshot::{difference, same};
 use crate::sql::Sql;
@@ -15,6 +16,7 @@ pub(super) async fn run<S: Sql>(sql: &mut S, job: &Job<'_>) -> Result<(i64, Stri
     let seen = job.read(sql).await?;
     let mut text = seen.header(&job.call.flavor);
     text.push_str(&seen.still_open());
+    let steps = module_steps::pending(sql, &job.options.module_steps).await?;
     if job.words.action == Action::Status {
         if let Some(drift) = seen.drift() {
             text.push_str("\nSchema drift from history:\n");
@@ -26,6 +28,10 @@ pub(super) async fn run<S: Sql>(sql: &mut S, job: &Job<'_>) -> Result<(i64, Stri
             text.push_str("\nModel changes:\n");
             text.push_str(&difference(&seen.live, &job.target));
         }
+        if !steps.is_empty() {
+            text.push_str("\nModule steps that are not applied:\n");
+            text.push_str(&module_steps::describe(&steps));
+        }
         return Ok((DONE, text));
     }
     if let Some(drift) = seen.drift() {
@@ -33,18 +39,19 @@ pub(super) async fn run<S: Sql>(sql: &mut S, job: &Job<'_>) -> Result<(i64, Stri
     }
     let changes = pending(job.d, &seen.revisions, seen.count)?;
     let pairs = as_pairs(&changes);
-    if pairs.is_empty() {
+    if pairs.is_empty() && steps.is_empty() {
         text.push_str("\nNo pending changes");
     } else {
         text.push('\n');
-        text.push_str(&review(&pairs, job.options));
-        if pairs.iter().flat_map(|(_, steps)| *steps).all(|step| step.risk == Risk::Safe) {
+        text.push_str(&review_all(&pairs, &steps, job.options));
+        let safe = pairs.iter().flat_map(|(_, steps)| *steps).all(|step| step.risk == Risk::Safe);
+        if safe && (steps.is_empty() || job.options.steps_without_yes) {
             text.push_str(&format!("\nEvery step is safe: vector2 migrate {} needs no approval", job.call.at()));
         } else {
             text.push_str(&format!(
                 "\nReview for {}, then run:\n  vector2 migrate --approve {} {}",
                 job.call.flavor,
-                token("migrate", &pairs),
+                plan_token(&pairs, &steps),
                 job.call.at()
             ));
         }
@@ -69,21 +76,28 @@ pub(super) async fn preview<S: Sql>(sql: &mut S, job: &Job<'_>) -> Result<(i64, 
         let latest = schema_after(&seen.revisions, seen.revisions.len());
         steps.extend(plan(job.d, &latest, &job.target, &job.words.renames)?);
     }
-    if steps.iter().all(|step| step.risk == Risk::Safe) {
-        return Ok((DONE, format!("{}\nNothing here needs an approval", seen.header(&job.call.flavor))));
+    let modules = module_steps::pending(sql, &job.options.module_steps).await?;
+    let quiet = modules.is_empty() || job.options.steps_without_yes;
+    if quiet && steps.iter().all(|step| step.risk == Risk::Safe) {
+        let mut text = format!("{}\nNothing here needs an approval", seen.header(&job.call.flavor));
+        if !modules.is_empty() {
+            text.push('\n');
+            text.push_str(&module_steps::describe(&modules));
+        }
+        return Ok((DONE, text));
     }
     // A digest covers files that are written already, not ones that are still to be.
     let approve = if unrecorded {
         String::new()
     } else {
-        format!(" --approve {}", token("migrate", &as_pairs(&changes)))
+        format!(" --approve {}", plan_token(&as_pairs(&changes), &modules))
     };
     Ok((
         WAITS,
         format!(
             "{}\n{}\nNeeds a yes:\n  vector2 migrate{approve} {}",
             seen.header(&job.call.flavor),
-            describe(&steps),
+            [describe(&steps), module_steps::describe(&modules)].join("\n").trim(),
             job.call.at()
         ),
     ))

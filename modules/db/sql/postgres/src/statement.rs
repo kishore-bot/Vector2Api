@@ -26,6 +26,8 @@ pub(crate) enum Shape {
     Put,
     /// A `put` with an owner: an update with an owner, then as `Put`.
     PutOwned,
+    /// Fixed SQL of a module: its answer has this many columns, or is a count.
+    Fixed(usize),
 }
 
 /// One `Op` ready for runs. Values are bound by the kinds of the server.
@@ -45,6 +47,15 @@ pub struct Prepared {
 /// # Errors
 /// The op does not fit the catalog; the text says what to change.
 pub(crate) fn prepare(catalog: &Catalog, op: &Op) -> Result<Prepared, String> {
+    if let Op::Fixed { sql, columns, .. } = op {
+        return Ok(Prepared {
+            sql: sql.to_string(),
+            shape: Shape::Fixed(usize::from(*columns)),
+            owner_field: String::new(),
+            delete: false,
+            rule: String::new(),
+        });
+    }
     let compiled: Compiled = compile(catalog, op, &Postgres)?;
     let (shape, model, owned): (Shape, ModelId, &[Owned]) = match op {
         Op::Insert { model, owned, .. } if !owned.is_empty() => (Shape::OneOwned, *model, owned),
@@ -111,6 +122,15 @@ fn owner_name(catalog: &Catalog, model: ModelId, owned: &[Owned]) -> Result<Stri
 pub(crate) fn settle(prepared: &Prepared, values: &[Datum], rows: PgRows) -> Result<PgRows, Fault> {
     match prepared.shape {
         Shape::Plain => Ok(rows),
+        Shape::Fixed(columns) => {
+            if columns > 0 && !rows.is_empty() && rows.width() != columns {
+                return Err(Fault::Broken(format!(
+                    "the fixed SQL gives {} columns and its module names {columns} kinds",
+                    rows.width()
+                )));
+            }
+            Ok(rows)
+        }
         Shape::OneOwned => {
             if rows.count() == 0 {
                 return Err(missing(prepared));
@@ -182,6 +202,15 @@ fn missing(prepared: &Prepared) -> Fault {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fixed_sql_keeps_its_text_and_its_columns() {
+        let text = "SELECT id FROM v2_t WHERE tenant = $1";
+        let op = Op::Fixed { sql: text.into(), params: Vec::new(), columns: 2, writes: false };
+        let found = prepare(&Catalog::default(), &op).expect("prepares");
+        assert_eq!(found.sql, text);
+        assert!(matches!(found.shape, Shape::Fixed(2)));
+    }
 
     fn prepared(delete: bool) -> Prepared {
         Prepared {

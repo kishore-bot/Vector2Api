@@ -8,6 +8,7 @@ mod sql;
 
 use std::time::Duration;
 
+use v2_db::fixed::DdlStep;
 use v2_db::model::Catalog;
 use v2_migrate::{Action, CommandCall, Error, Options, WARNS};
 
@@ -20,7 +21,8 @@ pub use sql::CommandSql;
 /// A migration may take minutes; one statement may run this long.
 pub const COMMAND_STATEMENT: Duration = Duration::from_secs(60 * 60);
 
-/// Runs one `db` command against the entry `entry` of the settings. Opens the
+/// Runs one `db` command against the entry `entry` of the settings, with the
+/// schema steps that the loaded modules bring (`ddl`). Opens the
 /// connection, runs the command and closes the connection, also on an error.
 ///
 /// # Errors
@@ -30,6 +32,7 @@ pub async fn run_command(
     settings: &PostgresSettings,
     entry: &str,
     catalog: &Catalog,
+    ddl: &[DdlStep],
     call: CommandCall,
 ) -> Result<(i64, String), Error> {
     if let Some(help) = v2_migrate::precheck(&call.words)? {
@@ -50,6 +53,8 @@ pub async fn run_command(
         || (words.action == Action::Start && !applies);
     let (mut parsed, grant_to) = login::settings(entry, pairs, !reads, &call.flavor)?;
     options.grant_to = grant_to;
+    options.module_steps = ddl.to_vec();
+    options.steps_without_yes = call.flavor == "dev";
     parsed.statement = COMMAND_STATEMENT;
     let connector = Connector::new(&parsed, false).map_err(Error::Usage)?;
     let conn = match connector.connect().await {

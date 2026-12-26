@@ -9,6 +9,7 @@ use crate::error::Error;
 use crate::history::Revision;
 use crate::introspect;
 use crate::lock;
+use crate::module_steps;
 use crate::options::Options;
 use crate::plan::plan;
 use crate::postgres as pg;
@@ -99,11 +100,12 @@ pub(crate) async fn locked<S: Sql>(
             }
             exec(sql, &step.sql, &[]).await?;
         }
+        module_steps::follow(sql, previous, &last.reverse()).await?;
         verify(sql, &names, previous, &[]).await?;
         exec(sql, pg::DELETE_HISTORY, &[version.to_string()]).await.map(|_| ())
     })
     .await?;
-    Ok(Report { applied: vec![version], built: Vec::new(), review })
+    Ok(Report { applied: vec![version], built: Vec::new(), steps: Vec::new(), review })
 }
 
 /// Refuses a rollback step that would delete rows, checked on the live table.

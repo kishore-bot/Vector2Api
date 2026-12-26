@@ -42,3 +42,8 @@ fn a_module_without_migrations_refuses_with_a_shown_text() {
         })
     );
 }
+
+#[test]
+fn a_module_runs_no_fixed_sql_unless_it_says_so() {
+    const { assert!(!Bare::FIXED_SQL) };
+}

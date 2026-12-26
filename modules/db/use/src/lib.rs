@@ -8,6 +8,8 @@
 //! - A [`Function`] is a list of steps: [`get`], [`find`], [`count`], [`add`],
 //!   [`change`], [`remove`], [`page`], [`take`], [`put`] and [`check`].
 //! - [`Store::open`] checks them when the module opens; [`Store::run`] runs one.
+//! - What no step can say (vectors, geometry) is constant SQL of PostgreSQL:
+//!   [`FixedStore`].
 //!
 //! The time of the call ([`now`]) comes from the machine of the module. Where
 //! several machines work on the same rows, write and compare leases with
@@ -119,6 +121,7 @@ mod encode;
 mod error;
 mod expr;
 mod fits;
+mod fixed;
 mod function;
 mod param;
 mod resolve;
@@ -130,10 +133,11 @@ mod table;
 
 pub use v2_sdk as sdk;
 
-pub use error::{Reason, reason};
+pub use error::{Reason, public, reason};
 pub use expr::{
     Arg, Assign, Cond, Expr, Order, Sign, all, any, clock, clock_plus, counted, given, none, not, now, row, was_new,
 };
+pub use fixed::{Ddl, Fixed, FixedAnswer, FixedRow, FixedStore, Kind};
 pub use function::{Fun, Function};
 pub use param::{FromCell, Param, Time};
 pub use row::{Answer, Row};

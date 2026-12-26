@@ -4,6 +4,7 @@
 
 use std::collections::BTreeSet;
 
+use v2_db::fixed::DdlStep;
 use v2_sql::Dialect;
 
 use crate::ddl::table_ref;
@@ -12,6 +13,7 @@ use crate::history::{Revision, digest_parts};
 use crate::index;
 use crate::introspect;
 use crate::lock;
+use crate::module_steps;
 use crate::options::Options;
 use crate::plan::plan;
 use crate::postgres as pg;
@@ -26,6 +28,8 @@ pub struct Report {
     pub applied: Vec<u32>,
     /// Indexes of an earlier run that this one finished.
     pub built: Vec<String>,
+    /// The module steps that ran, each with its name, digest and SQL.
+    pub steps: Vec<String>,
     pub review: String,
 }
 
@@ -80,11 +84,13 @@ pub(crate) async fn locked<S: Sql>(
     }
     let changes = pending(d, revisions, count)?;
     let pairs = as_pairs(&changes);
-    let review = review(&pairs, options);
-    let needed = changes.iter().flat_map(|(_, steps)| steps).any(|step| step.risk != Risk::Safe);
-    gate(approve, &token("migrate", &pairs), needed, &review)?;
-    if changes.is_empty() && open.is_empty() {
-        return Ok(Report { applied: Vec::new(), built: Vec::new(), review });
+    let steps = module_steps::pending(sql, &options.module_steps).await?;
+    let review = review_all(&pairs, &steps, options);
+    let needed = changes.iter().flat_map(|(_, steps)| steps).any(|step| step.risk != Risk::Safe)
+        || (!steps.is_empty() && !options.steps_without_yes);
+    gate(approve, &plan_token(&pairs, &steps), needed, &review)?;
+    if changes.is_empty() && open.is_empty() && steps.is_empty() {
+        return Ok(Report { applied: Vec::new(), built: Vec::new(), steps: Vec::new(), review });
     }
     // The history is made in a transaction of its own, before the first revision.
     lock::transaction(sql, options, async |sql| {
@@ -93,6 +99,12 @@ pub(crate) async fn locked<S: Sql>(
         // So the app's user can do the look before a start.
         if let Some(role) = &options.grant_to {
             exec(sql, &pg::grant_read(&d.quote(role)), &[]).await?;
+        }
+        if !steps.is_empty() {
+            exec(sql, pg::CREATE_STEPS, &[]).await?;
+            if let Some(role) = &options.grant_to {
+                exec(sql, &pg::grant_read_steps(&d.quote(role)), &[]).await?;
+            }
         }
         Ok(())
     })
@@ -117,6 +129,7 @@ pub(crate) async fn locked<S: Sql>(
                     exec(sql, &pg::grant(&table_ref(d, table), &d.quote(role)), &[]).await?;
                 }
             }
+            module_steps::follow(sql, &revision.body.schema, &revision.body.renames).await?;
             let expected = without(revision.body.schema.clone(), new.iter().map(|one| &one.index));
             verify(sql, &names, &expected, &new).await?;
             let args = [revision.body.version.to_string(), revision.checksum.clone()];
@@ -132,8 +145,14 @@ pub(crate) async fn locked<S: Sql>(
         applied.push(revision.body.version);
         before.clone_from(&revision.body.schema);
     }
+    // After the revisions: a step may add to their tables.
+    let mut ran = Vec::with_capacity(steps.len());
+    for step in &steps {
+        module_steps::apply(sql, d, &names, step, options).await?;
+        ran.push(module_steps::describe(&[*step]));
+    }
     let built = open.into_iter().map(|one| one.index.name).collect();
-    Ok(Report { applied, built, review })
+    Ok(Report { applied, built, steps: ran, review })
 }
 
 /// The pending revisions with their steps, planned from the schema of the applied ones.
@@ -196,6 +215,31 @@ pub(crate) fn token(action: &str, pairs: &[(&Revision, &[Step])]) -> String {
     }
     let texts: Vec<&str> = parts.iter().map(String::as_str).collect();
     digest_parts(&texts)
+}
+
+/// The token of a plan with its module steps: an approval covers their text too.
+pub(crate) fn plan_token(pairs: &[(&Revision, &[Step])], steps: &[&DdlStep]) -> String {
+    let plain = token("migrate", pairs);
+    if steps.is_empty() {
+        return plain;
+    }
+    let mut parts = vec![plain.as_str()];
+    for step in steps {
+        parts.extend([step.owner.as_str(), step.name.as_str(), step.digest.as_str()]);
+    }
+    digest_parts(&parts)
+}
+
+/// `review`, then the module steps.
+pub(crate) fn review_all(pairs: &[(&Revision, &[Step])], steps: &[&DdlStep], options: &Options) -> String {
+    let mut text = review(pairs, options);
+    if !steps.is_empty() {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(&module_steps::describe(steps));
+    }
+    text
 }
 
 /// The plan as a person reads it, with the rights that are given to the app's user.

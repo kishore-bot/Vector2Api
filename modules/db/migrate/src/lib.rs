@@ -17,6 +17,7 @@ mod history;
 mod index;
 mod introspect;
 mod lock;
+mod module_steps;
 mod names;
 mod options;
 mod plan;

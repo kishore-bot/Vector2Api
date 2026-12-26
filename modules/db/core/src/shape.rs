@@ -37,6 +37,8 @@ pub enum Node {
 pub struct Shape {
     node: Node,
     ty: Type,
+    /// The class of the model, for the messages. Empty until the catalog says it.
+    model: Box<str>,
 }
 
 impl PartialEq for Shape {
@@ -105,7 +107,12 @@ impl Shape {
     #[must_use]
     pub fn new(node: Node) -> Self {
         let ty = node.ty();
-        Self { node, ty }
+        Self { node, ty, model: "".into() }
+    }
+
+    /// Says which model has this field.
+    pub(crate) fn name_model(&mut self, model: &str) {
+        self.model = model.into();
     }
 
     #[must_use]
@@ -142,7 +149,8 @@ impl Shape {
     /// # Errors
     /// The stored document does not have the shape.
     pub fn cells(&self, document: &str, field: &str) -> Result<Datum, Fault> {
-        cells(&self.node, self.read(document, field)?).ok_or_else(|| stored(field, "", "does not fit its type"))
+        cells(&self.node, self.read(document, field)?)
+            .ok_or_else(|| self.stored(field, "", "does not fit its type"))
     }
 
     /// A stored document written again as the engine writes it: a database may
@@ -159,15 +167,20 @@ impl Shape {
         parse_json(&self.ty, document.as_bytes()).map_err(|problems| {
             let first = problems.first();
             let path = first.map_or("", |problem| problem.field.as_str());
-            stored(field, path, first.map_or("does not fit its type", |problem| problem.message.as_str()))
+            self.stored(field, path, first.map_or("does not fit its type", |problem| problem.message.as_str()))
         })
     }
-}
 
-/// A stored document that does not fit is trouble of the data, not of the client.
-fn stored(field: &str, path: &str, why: &str) -> Fault {
-    let dot = if path.is_empty() || path.starts_with('[') { "" } else { "." };
-    Fault::Broken(format!("the stored JSON of field \"{field}{dot}{path}\" {why}"))
+    /// A stored document that does not fit is trouble of the data, not of the client.
+    fn stored(&self, field: &str, path: &str, why: &str) -> Fault {
+        let dot = if path.is_empty() || path.starts_with('[') { "" } else { "." };
+        let of = if self.model.is_empty() { "" } else { "." };
+        Fault::Broken(format!(
+            "the stored JSON of field \"{}{of}{field}{dot}{path}\" {why}. A row stored before the class changed \
+             needs a value for it: give old rows one, or make the field optional",
+            self.model
+        ))
+    }
 }
 
 fn write(node: &Node, value: &Datum, out: &mut Vec<u8>) -> Result<(), Wrong> {

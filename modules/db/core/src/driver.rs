@@ -78,6 +78,13 @@ pub trait Driver: Send + Sync + 'static {
     /// One connection with an open transaction. Dropping it rolls back.
     type Tx: Send;
 
+    /// True for a statement that changes rows one by one, each at once and for
+    /// good, so that it needs no transaction of its own: a `take` of MongoDB.
+    /// Such a statement comes to `once` with `writes` true.
+    fn runs_alone(&self, _op: &Self::Prepared) -> bool {
+        false
+    }
+
     /// True when a second write transaction waits until the first one ends, so a
     /// handler must not open one while its caller holds one.
     fn one_writer(&self) -> bool {

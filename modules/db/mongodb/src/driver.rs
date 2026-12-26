@@ -123,8 +123,12 @@ impl Driver for MongoDriver {
         prepare::prepare(catalog, op)
     }
 
+    fn runs_alone(&self, op: &Statement) -> bool {
+        op.runs_alone()
+    }
+
     async fn once(&self, begin: Begin, op: &Statement, values: &[Datum]) -> Result<MongoRows, Fault> {
-        if begin.writes || op.writes {
+        if (begin.writes || op.writes) && !op.runs_alone() {
             return Err(Fault::Broken("a write runs in a transaction: use begin, not once".into()));
         }
         let _permit = self.permit().await?;

@@ -16,6 +16,7 @@ use crate::datum::Datum;
 use crate::db::Db;
 use crate::driver::{Driver, Fault};
 use crate::failure::Failure;
+use crate::fixed::DdlStep;
 use crate::reply::Out;
 use crate::retry::Pause;
 use crate::to_val;
@@ -78,6 +79,10 @@ pub(crate) struct Load<D: Driver> {
     pub(crate) first: u64,
     pub(crate) count: u64,
     pub(crate) db: Arc<Db<D, TokioPause>>,
+    /// From `db.fixed/1`, not from `db.load/1`: one module may have both.
+    pub(crate) fixed: bool,
+    /// The schema steps of fixed SQL.
+    pub(crate) ddl: Vec<DdlStep>,
 }
 
 /// What a call needs from its database: the database, its plan and transaction numbers.
@@ -108,9 +113,14 @@ impl<B: Backend> Glue<B> {
         self.inner.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// `db.run/1`: `[plan, transaction or NULL, tenant or NULL, now, arguments, json]`.
+    /// `db.run/1`: `[plan, transaction or NULL, tenant or NULL, now, arguments, json]`,
+    /// and as a seventh value `true` for the finer codes of `Failure::fine_code`.
     pub async fn run(&self, items: &[Val]) -> Result<Reply, Error> {
-        let f = parts(items, 6, AT)?;
+        let f = parts(items, if items.len() == 7 { 7 } else { 6 }, AT)?;
+        let fine = match f.get(6) {
+            Some(value) => boolean(value, AT)?,
+            None => false,
+        };
         let plan = u64::try_from(int(&f[0], AT)?)
             .map_err(|_| Error::failed("E_INTERNAL", "the plan number is out of range"))?;
         let tx = match option(&f[1]) {
@@ -125,8 +135,8 @@ impl<B: Backend> Glue<B> {
         let values = arguments(&f[4])?;
         let json = boolean(&f[5], AT)?;
         let (db, local_plan, local_tx) = self.route(plan, tx)?;
-        let out = db.run(local_plan, local_tx, tenant, now, &values, json).await?;
-        reply(out)
+        let out = db.run(local_plan, local_tx, tenant, now, &values, json).await;
+        reply(out.map_err(|failure| answer_of(failure, fine))?)
     }
 
     /// `db.begin/1`: `[entry, writes]`, and as a third value the transaction that
@@ -171,19 +181,23 @@ impl<B: Backend> Glue<B> {
         })
     }
 
-    /// `db.end/1`: `[transaction, commit]`. The transaction is gone after this,
-    /// whatever the answer.
+    /// `db.end/1`: `[transaction, commit]`, and as a third value `true` for the
+    /// finer codes. The transaction is gone after this, whatever the answer.
     pub async fn end(&self, items: &[Val]) -> Result<Reply, Error> {
-        let f = parts(items, 2, AT)?;
+        let f = parts(items, if items.len() == 3 { 3 } else { 2 }, AT)?;
         let id = u64::try_from(int(&f[0], AT)?).map_err(|_| Failure::Fault(Fault::Closed))?;
         let commit = boolean(&f[1], AT)?;
+        let fine = match f.get(2) {
+            Some(value) => boolean(value, AT)?,
+            None => false,
+        };
         let (db, local) = {
             let mut state = self.lock();
             let (index, local) = state.txs.remove(&id).ok_or(Failure::Fault(Fault::Closed))?;
             let db = state.loads.get(index).map(|load| Arc::clone(&load.db));
             (db.ok_or(Failure::Fault(Fault::Closed))?, local)
         };
-        db.end(local, commit).await?;
+        db.end(local, commit).await.map_err(|failure| answer_of(failure, fine))?;
         Ok(Reply::Nothing)
     }
 
@@ -272,6 +286,20 @@ fn reply(out: Out) -> Result<Reply, Error> {
     })
 }
 
+/// The error that a caller gets. With `fine`, a fault that has a finer code
+/// carries that one; the text and the status are the same.
+fn answer_of(failure: Failure, fine: bool) -> Error {
+    let finer = match &failure {
+        Failure::Fault(fault) if fine => Failure::fine_code(fault),
+        _ => None,
+    };
+    let error = Error::from(failure);
+    match finer {
+        Some(code) => Error::refused(code, error.message()),
+        None => error,
+    }
+}
+
 impl From<crate::error::Error> for Error {
     fn from(error: crate::error::Error) -> Self {
         Error::failed("E_INTERNAL", error.to_string())
@@ -291,6 +319,26 @@ impl From<Failure> for Error {
                     Error::failed(code, text)
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod code_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_caller_that_asks_gets_the_finer_code() {
+        let in_use = || Failure::Fault(Fault::InUse { rule: "r".into() });
+        for (failure, plain, fine) in [
+            (in_use(), "E_CONFLICT", "E_IN_USE"),
+            (Failure::Fault(Fault::TooSlow), "E_UNAVAILABLE", "E_TOO_SLOW"),
+            (Failure::Fault(Fault::Taken { rule: "r".into() }), "E_CONFLICT", "E_CONFLICT"),
+            (Failure::Fault(Fault::Contended("x".into())), "E_UNAVAILABLE", "E_UNAVAILABLE"),
+        ] {
+            let (web, module) = (answer_of(failure.clone(), false), answer_of(failure, true));
+            assert_eq!((web.code(), module.code()), (plain, fine));
+            assert_eq!((web.message(), web.status()), (module.message(), module.status()));
         }
     }
 }

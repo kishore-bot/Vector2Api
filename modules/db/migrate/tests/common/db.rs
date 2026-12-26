@@ -19,6 +19,8 @@ pub struct Db {
     pub open: Vec<[String; 3]>,
     /// Indexes that exist, and whether they are complete.
     pub built: BTreeMap<String, bool>,
+    /// `[owner, name, digest, added]` of the applied module steps.
+    pub steps: Vec<[String; 4]>,
     /// The schema that the catalog query shows.
     pub schema: Snapshot,
     /// The schema after a statement that contains the text ran.
@@ -60,6 +62,15 @@ impl Db {
             flag(!self.history.is_empty())
         } else if sql.contains("to_regclass('public.vector2_open_indexes')") {
             flag(!self.open.is_empty())
+        } else if sql.contains("to_regclass('public.vector2_module_steps')") {
+            flag(!self.steps.is_empty())
+        } else if sql.starts_with("SELECT owner, name, digest, added") {
+            self.steps.iter().map(|row| row.to_vec()).collect()
+        } else if sql.starts_with("INSERT INTO public.vector2_module_steps") {
+            self.steps.push([args[0].clone(), args[1].clone(), args[2].clone(), args[3].clone()]);
+            Vec::new()
+        } else if sql.starts_with("SELECT tablename") {
+            self.schema.keys().map(|table| vec![table.clone()]).collect()
         } else if sql.starts_with("SELECT version::text, checksum") {
             self.history.iter().map(|(v, c)| vec![v.clone(), c.clone()]).collect()
         } else if sql.starts_with("SELECT version::text, table_name") {

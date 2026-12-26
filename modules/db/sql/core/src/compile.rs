@@ -74,6 +74,8 @@ pub fn compile(catalog: &Catalog, op: &Op, dialect: &dyn Dialect) -> Result<Comp
             owned,
         } => write::update_many(&mut cx, *model, filter, *key, set, owned)?,
         Op::Delete { model, filter } => write::delete(&mut cx, *model, filter)?,
+        // The text is bound as it is: the PostgreSQL module does not ask here.
+        Op::Fixed { .. } => return Err("a fixed statement has its own SQL, so none is made for it".into()),
         Op::Take {
             model,
             fields,

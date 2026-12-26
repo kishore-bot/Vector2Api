@@ -4,6 +4,7 @@
 use std::future::Future;
 
 use crate::driver::Driver;
+use crate::fixed::DdlStep;
 use crate::model::Catalog;
 
 /// A command that failed. `shown` may go to the client. `detail` is database text:
@@ -62,6 +63,33 @@ pub trait Backend: Send + Sync + 'static {
     ) -> impl Future<Output = Result<(i64, String), CommandError>> {
         std::future::ready(Err(CommandError::shown("this database has no migrations yet")))
     }
+
+    /// Whether `db.fixed/1` works: PostgreSQL only. A module that says so also
+    /// overrides `command_with_ddl`.
+    const FIXED_SQL: bool = false;
+
+    /// The same for an entry whose modules bring schema steps with their fixed
+    /// SQL (`db.fixed/1`). A module that applies them overrides this; without it
+    /// the command is refused when there are steps, so none is left out in silence.
+    fn command_with_ddl(
+        settings: &Self::Settings,
+        entry: &str,
+        catalog: &Catalog,
+        ddl: &[DdlStep],
+        folder: &str,
+        words: Vec<String>,
+        flavor: &str,
+    ) -> impl Future<Output = Result<(i64, String), CommandError>> {
+        async move {
+            let Some(first) = ddl.first() else {
+                return Self::command(settings, entry, catalog, folder, words, flavor).await;
+            };
+            Err(CommandError::shown(format!(
+                "the module {} needs its own schema step \"{}\" (db.fixed), and this database command cannot apply it yet",
+                first.owner, first.name
+            )))
+        }
+    }
 }
 
 /// Exports a database module: a struct named `$module` for the SDK, and the
@@ -84,6 +112,7 @@ macro_rules! export_db {
             const RELEASE: &'static str = <$backend as $crate::Backend>::RELEASE;
             const SERVICES: &'static [$crate::sdk::Service<$crate::glue::Glue<$backend>>] = &[
                 $crate::sdk::Service::now("db.load/1", $crate::services::load::<$backend>),
+                $crate::sdk::Service::now("db.fixed/1", $crate::services::fixed::<$backend>),
                 $crate::sdk::Service::later("db.run/1", $crate::services::run::<$backend>),
                 $crate::sdk::Service::later("db.begin/1", $crate::services::begin::<$backend>),
                 $crate::sdk::Service::later("db.end/1", $crate::services::end::<$backend>),

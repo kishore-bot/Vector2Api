@@ -2,8 +2,10 @@
 //! entry. Every `Op` becomes a query template once in `prepare`; a run only
 //! fills the template with the values of the request.
 
+mod assign;
 mod backend;
 mod client;
+mod clock;
 mod command;
 mod compile;
 mod cond;
@@ -25,9 +27,11 @@ mod rows;
 mod schema;
 mod settings;
 mod spec;
+mod take;
 mod tx;
 mod update;
 mod update_many;
+mod upsert;
 mod value;
 mod words;
 

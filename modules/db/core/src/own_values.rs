@@ -50,6 +50,7 @@ impl Statement {
 /// Every place of a statement that names a value.
 fn each_slot(op: &mut Op, f: &mut dyn FnMut(&mut Slot)) {
     match op {
+        Op::Fixed { params, .. } => params.iter_mut().for_each(f),
         Op::Select { filter, limit, .. } | Op::Group { filter, limit, .. } => {
             in_filter(filter, f);
             f(limit);

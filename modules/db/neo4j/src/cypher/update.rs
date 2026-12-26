@@ -27,12 +27,20 @@ pub struct Update {
 /// The assignments of one statement: `WITH n, <expr> AS x0` and `SET n.p = x0`.
 /// Every right side is computed before the first write, so it reads old values.
 #[derive(Default)]
-struct Assign {
+pub(crate) struct Assign {
     lets: Vec<String>,
     sets: Vec<String>,
 }
 
 impl Assign {
+    /// ` WITH n, ... SET ...`, or nothing when nothing is written.
+    pub(crate) fn clause(&self) -> String {
+        if self.sets.is_empty() {
+            return String::new();
+        }
+        format!(" WITH n, {} SET {}", self.lets.join(", "), self.sets.join(", "))
+    }
+
     fn add(&mut self, prop: &str, expr: String) {
         let alias = format!("x{}", self.lets.len());
         self.lets.push(format!("{expr} AS {alias}"));
@@ -88,16 +96,12 @@ pub fn update(
     } else {
         ("count(n) AS c0".to_owned(), vec![Kind::Int])
     };
-    let text = format!(
-        "{base} WITH n, {} SET {}{edges} RETURN {items}",
-        assign.lets.join(", "),
-        assign.sets.join(", "),
-    );
+    let text = format!("{base}{}{edges} RETURN {items}", assign.clause());
     Ok(Update { lock, links, required, write: cx.finish(text, kinds), gives })
 }
 
 /// One field: its value, and the hidden properties that follow it.
-fn write_field(
+pub(crate) fn write_field(
     cx: &mut Ctx<'_>,
     model: &Model,
     fd: &Field,
@@ -140,7 +144,10 @@ fn write_field(
                 assign.add(&words_of(&fd.name), format!("n.{}", quote(&words_of(&from.name))));
             }
         }
-        Put::Clock(_) => return Err(crate::cypher::prepare::NOT_MADE.into()),
+        Put::Clock(plus) => {
+            let now = crate::cypher::clock::now(cx, *plus);
+            assign.add(&fd.name, now);
+        }
         Put::Math { .. } => {
             if !matches!(fd.kind, Kind::Int | Kind::Float) {
                 return Err(format!("arithmetic works on numbers only, and {} is not one", fd.name));
@@ -155,7 +162,7 @@ fn write_field(
 fn arithmetic(cx: &mut Ctx<'_>, model: &Model, kind: Kind, put: &Put) -> Result<String, String> {
     Ok(match put {
         Put::Slot(slot) => cx.slot(*slot, Enc::Value(kind)),
-        Put::Clock(_) => return Err(crate::cypher::prepare::NOT_MADE.into()),
+        Put::Clock(_) => return Err("the database clock is a whole value, not a part of a sum".into()),
         Put::Column(other) => {
             let from = field_at(model, *other)?;
             if !matches!(from.kind, Kind::Int | Kind::Float) {
@@ -181,7 +188,8 @@ fn arithmetic(cx: &mut Ctx<'_>, model: &Model, kind: Kind, put: &Put) -> Result<
 fn need_slots(model: &Model, fd: &Field, put: &Put, out: &mut Vec<Required>) -> Result<(), String> {
     match put {
         Put::Slot(slot) => out.push(Required { slot: slot.0, field: fd.name.clone() }),
-        Put::Clock(_) => return Err(crate::cypher::prepare::NOT_MADE.into()),
+        // The clock is never empty.
+        Put::Clock(_) => {}
         Put::Column(other) => {
             let from = field_at(model, *other)?;
             if from.nullable {

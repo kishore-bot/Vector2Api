@@ -82,6 +82,8 @@ pub struct Build<'a> {
     /// The list of an `add(..., each=...)` while its values are read.
     pub item: Option<Source>,
     pub tenant_used: bool,
+    /// The condition being compiled stands under an odd number of `not`.
+    pub odd_not: bool,
     /// The model of the step being compiled, for the kinds of its fields.
     pub model_now: Option<ModelId>,
     /// The cursor arguments of the pages, one for each page.
@@ -109,6 +111,7 @@ impl<'a> Build<'a> {
             counts: vec![None; cat.models.len()],
             item: None,
             tenant_used: false,
+            odd_not: false,
             model_now: None,
             cursors: Vec::new(),
         }
@@ -194,7 +197,8 @@ impl<'a> Build<'a> {
             Source::Items { of, .. }
             | Source::Repeat { of, .. }
             | Source::Document { of, .. }
-            | Source::Cells { of, .. } => self.reads_open(of),
+            | Source::Cells { of, .. }
+            | Source::NoNulls { of } => self.reads_open(of),
             // `NewKey` reads only slots that are filled before it is.
             Source::Const(_) | Source::Arg { .. } | Source::Now | Source::Tenant | Source::NewKey { .. } => false,
         }
@@ -344,6 +348,7 @@ pub fn is_write(op: &Op) -> bool {
             | Op::Lock { .. }
             | Op::Take { .. }
             | Op::Upsert { .. }
+            | Op::Fixed { writes: true, .. }
     )
 }
 

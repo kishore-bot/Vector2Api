@@ -1,5 +1,5 @@
 //! A stored value back to a `Datum`, or straight to the JSON of the answer. A
-//! missing field reads as empty: old rows lack the fields added later.
+//! missing field reads as empty here; `rows` refuses it for a required field.
 
 use mongodb::bson::raw::RawBsonRef;
 use v2_db::datum::Datum;

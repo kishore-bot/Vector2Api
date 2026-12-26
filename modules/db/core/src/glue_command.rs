@@ -28,12 +28,15 @@ impl<B: Backend> Glue<B> {
             .collect::<Result<Vec<String>, crate::error::Error>>()?;
         let flavor = text(&f[3], AT)?.to_owned();
         let catalog = self.catalog_of(&entry);
+        let ddl = self.ddl_of(&entry);
         let settings = Arc::clone(&self.inner.settings);
         let host = self.inner.host;
         let job = tokio::task::spawn_blocking(move || {
             let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();
             match runtime {
-                Ok(runtime) => runtime.block_on(B::command(&settings, &entry, &catalog, &folder, words, &flavor)),
+                Ok(runtime) => runtime.block_on(B::command_with_ddl(
+                    &settings, &entry, &catalog, &ddl, &folder, words, &flavor,
+                )),
                 Err(_) => Err(CommandError::shown("the command could not start its runtime")),
             }
         })

@@ -4,6 +4,7 @@ mod common;
 
 use common::*;
 use v2_db::driver::Driver;
+use v2_db::model::{Field, Kind};
 use v2_db::op::{Filter, Op, Put, Slot};
 use v2_db::plan::{Order, Sign, Sum};
 
@@ -83,7 +84,7 @@ fn under_not_an_unknown_stays_unknown() {
     let text = prepared(&names(Filter::Not(Box::new(of_budgets())))).expect("prepares");
     assert!(text.contains("NOT (CASE WHEN EXISTS"), "{text}");
     assert!(text.contains("n.`vector2_sort_budget` IS NULL AND EXISTS"), "an empty value: {text}");
-    assert!(text.contains("v1.`vector2_sort_budget` IS NULL AND"), "an empty one in the set: {text}");
+    assert!(text.contains("v1.`vector2_sort_budget` IS NOT NULL AND"), "empty ones are left out: {text}");
     let twice = Filter::Not(Box::new(Filter::Not(Box::new(of_budgets()))));
     assert!(!prepared(&names(twice)).expect("prepares").contains("CASE"));
 }
@@ -173,4 +174,48 @@ fn an_empty_argument_under_not_keeps_the_filled_rows() {
         );
         assert!(text.contains(&case), "{text}");
     }
+}
+
+#[test]
+fn a_put_is_a_merge_on_the_unique_rule() {
+    let put = Op::Upsert {
+        model: PROJECTS,
+        values: vec![(TENANT, Put::Slot(Slot(0))), (NAME, Put::Slot(Slot(1)))],
+        conflict: vec![TENANT, NAME],
+        find: Filter::Compare { field: NAME, sign: Sign::Equal, slot: Slot(1) },
+        guard: of_tenant(),
+        set: Vec::new(),
+        owned: Vec::new(),
+        give: vec![ID],
+    };
+    let text = prepared(&put).expect("prepares");
+    assert!(text.contains("MERGE (n:`vt2_projects` {`tenant_id`: $s0"), "{text}");
+    assert!(text.contains("ON CREATE SET n = $props, n.`vector2_new` = true"), "{text}");
+    assert!(text.contains("n.`vector2_new` IS NOT NULL AS new REMOVE n.`vector2_new`"), "{text}");
+    assert!(text.contains("false AS c1"), "a row that was there: {text}");
+    assert!(text.contains("new AS c1"), "the answer of the MERGE: {text}");
+}
+
+#[test]
+fn the_database_clock_is_written_and_compared_as_the_stored_text() {
+    let mut catalog = catalog();
+    let due = v2_db::model::FieldId(5);
+    catalog.models[0].fields.push(Field { nullable: true, ..field("due", Kind::Time) });
+    let update = Op::Update {
+        model: PROJECTS,
+        filter: Filter::Clock { field: due, sign: Sign::Less, plus: None },
+        set: vec![(due, Put::Clock(Some(Slot(1))))],
+        owned: Vec::new(),
+        give: Vec::new(),
+    };
+    let text = format!("{:?}", driver().prepare(&catalog, &update).expect("prepares"));
+    assert!(text.contains("n.`due` < [t IN [datetime.statement('UTC')]"), "{text}");
+    assert!(text.contains("duration({seconds: $s1"), "{text}");
+    assert!(text.contains("right('000000' + toString(t.microsecond), 6) + '+00:00'"), "{text}");
+}
+
+#[test]
+fn fixed_sql_is_refused_and_names_postgres() {
+    let op = Op::Fixed { sql: "SELECT 1".into(), params: Vec::new(), columns: 1, writes: false };
+    assert!(refused(&op).contains("PostgreSQL only"));
 }

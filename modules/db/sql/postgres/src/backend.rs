@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 
 use v2_db::backend::CommandError;
+use v2_db::fixed::DdlStep;
 use v2_db::model::Catalog;
 use v2_migrate::{CommandCall, Error as MigrateError};
 use v2_sdk::{Args, Error, Settings};
@@ -54,16 +55,18 @@ impl v2_db::Backend for PostgresBackend {
     type Driver = PgDriver;
     const NAME: &'static str = "postgres";
     const RELEASE: &'static str = env!("CARGO_PKG_VERSION");
+    const FIXED_SQL: bool = true;
 
     fn check(settings: &PostgresSettings) -> Result<(), Error> {
         PgSettings::from_entries(&settings.entries).map_err(|text| refused(&text))?;
         Ok(())
     }
 
-    async fn command(
+    async fn command_with_ddl(
         settings: &PostgresSettings,
         entry: &str,
         catalog: &Catalog,
+        ddl: &[DdlStep],
         folder: &str,
         words: Vec<String>,
         flavor: &str,
@@ -74,7 +77,7 @@ impl v2_db::Backend for PostgresBackend {
             words,
             flavor: flavor.to_owned(),
         };
-        crate::command::run_command(settings, entry, catalog, call)
+        crate::command::run_command(settings, entry, catalog, ddl, call)
             .await
             .map_err(|error| {
                 // The database text is for the log only; the shown text never has it.
@@ -84,6 +87,17 @@ impl v2_db::Backend for PostgresBackend {
                 };
                 CommandError { shown: error.to_string(), detail }
             })
+    }
+
+    async fn command(
+        settings: &PostgresSettings,
+        entry: &str,
+        catalog: &Catalog,
+        folder: &str,
+        words: Vec<String>,
+        flavor: &str,
+    ) -> Result<(i64, String), CommandError> {
+        Self::command_with_ddl(settings, entry, catalog, &[], folder, words, flavor).await
     }
 
     fn open(settings: &PostgresSettings, entry: &str) -> Result<PgDriver, Error> {
@@ -151,6 +165,11 @@ mod tests {
         PostgresSettings {
             entries: vec![(String::new(), pairs)],
         }
+    }
+
+    #[test]
+    fn only_this_module_says_that_it_runs_fixed_sql() {
+        const { assert!(PostgresBackend::FIXED_SQL) };
     }
 
     #[test]

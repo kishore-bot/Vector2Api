@@ -3635,6 +3635,7 @@ name = "v2-db"
 version = "2.0.0-dev"
 dependencies = [
  "getrandom 0.4.4",
+ "ring",
  "tokio",
  "v2-schema",
  "v2-sdk",

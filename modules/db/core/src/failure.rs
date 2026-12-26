@@ -7,6 +7,11 @@ use std::fmt;
 use crate::driver::Fault;
 use crate::plan::Refusal;
 
+/// Other rows still point to the row. The engine code is `E_CONFLICT`.
+pub const IN_USE: &str = "E_IN_USE";
+/// A statement took too long. The engine code is `E_UNAVAILABLE`.
+pub const SLOW: &str = "E_TOO_SLOW";
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Failure {
     /// A `check`, a limit or an engine rule said no. The text may be shown to the client.
@@ -39,6 +44,18 @@ impl Failure {
             Fault::Form(_) => ("E_VALIDATION", "a value does not have the form the database expects".into()),
             Fault::Closed => ("E_INTERNAL", "the transaction is closed".into()),
             Fault::Broken(_) => ("E_INTERNAL", "the call could not be done".into()),
+        }
+    }
+
+    /// A finer code for two faults that share the engine code with another one. It
+    /// is given only to a caller that asks for it (a module, through
+    /// `v2-db-use`): the engine knows the codes of `fault_answer` alone.
+    #[must_use]
+    pub fn fine_code(fault: &Fault) -> Option<&'static str> {
+        match fault {
+            Fault::InUse { .. } => Some(IN_USE),
+            Fault::TooSlow => Some(SLOW),
+            _ => None,
         }
     }
 

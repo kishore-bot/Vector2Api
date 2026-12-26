@@ -1,7 +1,7 @@
 //! The small facts that a prepared statement keeps from the catalog: field names
 //! with their kinds, and collections whose handle is made once.
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use mongodb::bson::raw::RawDocumentBuf;
 use mongodb::bson::{Bson, Document};
@@ -47,6 +47,25 @@ pub(crate) fn field(model: &Model, id: FieldId) -> Result<&Field, String> {
 
 pub(crate) fn key(model: &Model, id: FieldId) -> Result<Key, String> {
     field(model, id).map(Key::of)
+}
+
+/// The columns that a statement gives, in the order of the `Op`, with the class
+/// of the model for the message about a row that lacks one.
+#[derive(Debug)]
+pub(crate) struct Given {
+    pub model: Box<str>,
+    pub keys: Box<[Key]>,
+}
+
+impl Given {
+    pub fn projection(&self) -> Document {
+        projection(self.keys.iter().map(|column| &*column.name))
+    }
+}
+
+pub(crate) fn columns(model: &Model, ids: &[FieldId]) -> Result<Arc<Given>, String> {
+    let keys = ids.iter().map(|id| key(model, *id)).collect::<Result<_, _>>()?;
+    Ok(Arc::new(Given { model: model.name.clone(), keys }))
 }
 
 /// A collection. The handle allocates, so it is made once and kept.

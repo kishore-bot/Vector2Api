@@ -108,3 +108,29 @@ pub fn grant(table_ref: &str, role: &str) -> String {
 pub fn grant_read(role: &str) -> String {
     format!("GRANT SELECT ON public.vector2_migrations, public.vector2_open_indexes TO {role}")
 }
+
+/// The schema steps of modules that were applied. `added` names what a step added
+/// to tables of the models.
+pub const CREATE_STEPS: &str = "CREATE TABLE IF NOT EXISTS public.vector2_module_steps (\
+    owner text NOT NULL, \
+    name text NOT NULL, \
+    digest text NOT NULL, \
+    added text NOT NULL, \
+    applied_at timestamptz NOT NULL DEFAULT now(), \
+    PRIMARY KEY (owner, name))";
+pub const STEPS_PRESENT: &str = "SELECT to_regclass('public.vector2_module_steps') IS NOT NULL";
+pub const READ_STEPS: &str =
+    "SELECT owner, name, digest, added FROM public.vector2_module_steps ORDER BY owner, name LIMIT 1001";
+pub const INSERT_STEP: &str = "INSERT INTO public.vector2_module_steps (owner, name, digest, added) \
+    VALUES ($1::text, $2::text, $3::text, $4::text)";
+pub const UPDATE_STEP: &str =
+    "UPDATE public.vector2_module_steps SET added = $3::text WHERE owner = $1::text AND name = $2::text";
+pub const DELETE_STEP: &str = "DELETE FROM public.vector2_module_steps WHERE owner = $1::text AND name = $2::text";
+/// Every table of the schema, to see which ones a step made.
+pub const ALL_TABLES: &str = "SELECT tablename::text FROM pg_tables WHERE schemaname = 'public' LIMIT 10001";
+
+/// The app's user looks at the applied steps before a start.
+#[must_use]
+pub fn grant_read_steps(role: &str) -> String {
+    format!("GRANT SELECT ON public.vector2_module_steps TO {role}")
+}

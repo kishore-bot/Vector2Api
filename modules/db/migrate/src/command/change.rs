@@ -68,10 +68,15 @@ pub(super) async fn run<S: Sql>(sql: &mut S, job: &Job<'_>) -> Result<(i64, Stri
     }
     let approve = words.approve.as_deref();
     match apply::locked(sql, d, &seen.revisions, &job.target, approve, options).await {
-        Ok(done) if done.applied.is_empty() && done.built.is_empty() => report.push_str("\nNo pending changes"),
+        Ok(done) if done.applied.is_empty() && done.built.is_empty() && done.steps.is_empty() => {
+            report.push_str("\nNo pending changes");
+        }
         Ok(done) => {
             for name in &done.built {
                 report.push_str(&format!("\nBuilt index {name}"));
+            }
+            for name in &done.steps {
+                report.push_str(&format!("\nApplied {name}"));
             }
             if !done.applied.is_empty() {
                 report.push_str(&format!("\nApplied {} migration(s)", done.applied.len()));

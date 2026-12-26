@@ -286,7 +286,16 @@ impl<'a> Build<'a> {
                     .ok_or_else(|| self.fail("internal: a condition has no model"))?;
                 let nullable = self.field(model, *field)?.nullable;
                 let slot = self.field_slot(model, *field, value)?;
-                if nullable && matches!(sign, Sign::Equal | Sign::NotEqual) {
+                // A value that may be None against a field that is never empty:
+                // `==` must find nothing, `!=` and `~(==)` every row. The plain
+                // comparison does the first; `Same` does the other two.
+                let may_be_none = !matches!(value, Value::Const(_) | Value::Now);
+                let same = match sign {
+                    Sign::Equal => nullable || (may_be_none && self.odd_not),
+                    Sign::NotEqual => nullable || (may_be_none && !self.odd_not),
+                    _ => false,
+                };
+                if same {
                     Filter::Same {
                         field: *field,
                         sign: *sign,
@@ -305,7 +314,7 @@ impl<'a> Build<'a> {
                     .model_now
                     .ok_or_else(|| self.fail("internal: a condition has no model"))?;
                 let kind = self.field(model, *field)?.kind;
-                let src = self.source(values)?;
+                let src = without_nulls(self.source(values)?);
                 Filter::In {
                     field: *field,
                     slot: self.slot_for(src, Some(kind)),
@@ -318,6 +327,9 @@ impl<'a> Build<'a> {
                 wheres,
             } => {
                 let outer = self.model_now.replace(*model);
+                // The inner rows are those for which the condition is true,
+                // whatever stands around the test.
+                let odd = std::mem::replace(&mut self.odd_not, false);
                 let mut parts = self.base(*model)?;
                 for inner in wheres {
                     if let Some(filter) = self.filter(inner)? {
@@ -325,6 +337,7 @@ impl<'a> Build<'a> {
                     }
                 }
                 self.model_now = outer;
+                self.odd_not = odd;
                 Filter::InRows {
                     field: *field,
                     model: *model,
@@ -363,10 +376,15 @@ impl<'a> Build<'a> {
                 }
                 Filter::Any(out)
             }
-            Cond::Not(inner) => match self.filter(inner)? {
-                Some(filter) => Filter::Not(Box::new(filter)),
-                None => return Err(self.fail("optional(...) cannot be inside not(...)")),
-            },
+            Cond::Not(inner) => {
+                self.odd_not = !self.odd_not;
+                let inner = self.filter(inner);
+                self.odd_not = !self.odd_not;
+                match inner? {
+                    Some(filter) => Filter::Not(Box::new(filter)),
+                    None => return Err(self.fail("optional(...) cannot be inside not(...)")),
+                }
+            }
             Cond::Given { value, part } => {
                 let index = self.given_seen;
                 self.given_seen += 1;
@@ -419,6 +437,19 @@ impl<'a> Build<'a> {
             });
         }
         Ok(out)
+    }
+}
+
+/// The list of an `in_` without its None values, so no driver sees one: `not in`
+/// would else find nothing when one value is None.
+fn without_nulls(src: Source) -> Source {
+    match src {
+        Source::Const(Datum::List(items)) if items.iter().any(Datum::is_null) => {
+            let filled: Vec<Datum> = items.iter().filter(|item| !item.is_null()).cloned().collect();
+            Source::Const(Datum::List(filled.into()))
+        }
+        Source::Const(datum) => Source::Const(datum),
+        other => Source::NoNulls { of: Box::new(other) },
     }
 }
 

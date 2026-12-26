@@ -120,6 +120,7 @@ fn model_of(op: &Op) -> Option<ModelId> {
         | Op::Delete { model, .. }
         | Op::Take { model, .. }
         | Op::Upsert { model, .. } => Some(*model),
+        Op::Fixed { .. } => None,
     }
 }
 
@@ -143,4 +144,17 @@ fn primary_rule(model: Option<&Model>) -> String {
     model
         .and_then(|m| m.fields.get(usize::from(m.key.0)).map(|key| constraint(&m.table, &[key.name.as_ref()], "pkey")))
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod fixed_sql {
+    use v2_db::model::Catalog;
+    use v2_db::op::Op;
+
+    #[test]
+    fn is_refused_and_names_postgres() {
+        let op = Op::Fixed { sql: "SELECT 1".into(), params: Vec::new(), columns: 1, writes: false };
+        let Err(why) = super::prepare(&Catalog::default(), &op) else { panic!("must be refused") };
+        assert!(why.contains("PostgreSQL only"), "{why}");
+    }
 }

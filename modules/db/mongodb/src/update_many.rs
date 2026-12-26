@@ -17,7 +17,7 @@ use crate::io::Link;
 use crate::refs::{self, Check};
 use crate::rows::MongoRows;
 use crate::spec::{Coll, Key, LOCK, key, one, words_field};
-use crate::update::stored;
+use crate::assign::stored;
 
 /// Statements of one command; the server takes 100,000 and 16 MB.
 const CHUNK: usize = 1_000;

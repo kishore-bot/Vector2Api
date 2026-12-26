@@ -11,5 +11,7 @@ v2-sdk = { path = "../../../engine/sdk", features = ["async"] }
 v2-schema = { path = "../../../engine/schema" }
 # Random bytes for a new UUID key.
 getrandom = "0.4"
+# sha256 of the schema steps of `db.fixed/1`.
+ring = "0.17"
 # The timer for the pause before a retry and for the sweep; `rt` for spawn_local.
 tokio = { version = "1", default-features = false, features = ["rt", "time"] }

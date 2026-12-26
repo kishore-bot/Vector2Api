@@ -4,8 +4,8 @@
 use mongodb::bson::{Bson, doc};
 use v2_db::datum::Datum;
 use v2_db::driver::Fault;
-use v2_db::model::{Catalog, FieldId, Model, ModelId};
-use v2_db::op::{Filter, Op, Slot};
+use v2_db::model::{Catalog, FieldId, ModelId};
+use v2_db::op::{Filter, Op, Put, Slot};
 use v2_db::plan::Order;
 
 use crate::compile::Compiler;
@@ -14,8 +14,8 @@ use crate::io::Link;
 use crate::order::After;
 use crate::read::{self, Counts, Select};
 use crate::rows::{Columns, MongoRows};
-use crate::spec::{Coll, Key, key, projection};
-use crate::{delete, fill, group, insert, schema, update, update_many};
+use crate::spec::{Coll, columns, key};
+use crate::{delete, fill, group, insert, schema, take, update, update_many, upsert};
 
 #[derive(Debug)]
 enum Kind {
@@ -27,6 +27,8 @@ enum Kind {
     Update(Box<update::Update>),
     UpdateMany(Box<update_many::UpdateMany>),
     Delete(Box<delete::Delete>),
+    Take(Box<take::Take>),
+    Upsert(Box<upsert::Upsert>),
 }
 
 /// A prepared `Op`.
@@ -44,6 +46,12 @@ impl Statement {
     /// Needs several commands even for one read.
     pub(crate) fn has_subqueries(&self) -> bool {
         !self.subs.is_empty()
+    }
+
+    /// A `take` without a subquery: each row changes at once and for good, so it
+    /// needs no transaction, and two workers never make each other start again.
+    pub(crate) fn runs_alone(&self) -> bool {
+        matches!(self.kind, Kind::Take(_)) && self.subs.is_empty()
     }
 
     /// A duplicate of an index that 1.0.0 made gets the name the core knows.
@@ -76,11 +84,9 @@ pub(crate) async fn execute(
         Kind::Update(plan) => update::run(link, plan, values, &subs).await,
         Kind::UpdateMany(plan) => update_many::run(link, plan, values, &subs).await,
         Kind::Delete(plan) => delete::run(link, plan, values, &subs).await,
+        Kind::Take(plan) => take::run(link, plan, values, &subs).await,
+        Kind::Upsert(plan) => upsert::run(link, plan, values, &subs, &statement.renames).await,
     }
-}
-
-fn columns(model: &Model, fields: &[FieldId]) -> Result<Vec<Key>, String> {
-    fields.iter().map(|id| key(model, *id)).collect()
 }
 
 struct Read<'o> {
@@ -97,12 +103,12 @@ fn select(compiler: &mut Compiler<'_>, read: &Read<'_>) -> Result<Kind, String> 
     let model = compiler.model(read.model)?;
     let filter = compiler.filter(model, read.filter)?;
     let found = columns(model, read.fields)?;
-    let wanted = projection(found.iter().map(|column| &*column.name));
+    let wanted = found.projection();
     let mut after = Vec::with_capacity(read.after.len());
     for (item, slot) in read.order.iter().zip(read.after) {
         after.push(After { key: key(model, item.field)?, down: item.down, slot: *slot });
     }
-    let columns: Columns = found.into();
+    let columns: Columns = found;
     Ok(Kind::Select(Box::new(Select {
         coll: Coll::new(&model.table),
         filter,
@@ -114,10 +120,6 @@ fn select(compiler: &mut Compiler<'_>, read: &Read<'_>) -> Result<Kind, String> 
         lock: read.lock,
     })))
 }
-
-/// What modules need and this database module does not do.
-pub(crate) const NOT_MADE: &str = "MongoDB cannot run take, put or the database clock of a module yet. \
-    Give the module a database of PostgreSQL, MySQL, MariaDB or SQLite, for example [jobs] database = \"name\"";
 
 /// A `$text` can only stand in the first stage, not inside `$facet`.
 fn searches(cond: &Cond) -> bool {
@@ -178,16 +180,13 @@ fn kind(compiler: &mut Compiler<'_>, op: &Op) -> Result<(Kind, ModelId), String>
         }
         Op::Insert { model, values, owned, give } => {
             let found = compiler.model(*model)?;
-            let written = v2_db::compile::slots_of(values);
-            if written.len() != values.len() {
-                return Err("a new row takes values only, not columns".into());
-            }
-            let plan = insert::prepare(compiler, found, &written, owned, give, false)?;
+            let plan = insert::prepare(compiler, found, values, owned, give, false)?;
             (Kind::Insert(Box::new(plan)), *model)
         }
         Op::InsertMany { model, values, owned, give } => {
             let found = compiler.model(*model)?;
-            let plan = insert::prepare(compiler, found, values, owned, give, true)?;
+            let values: Vec<_> = values.iter().map(|(field, slot)| (*field, Put::Slot(*slot))).collect();
+            let plan = insert::prepare(compiler, found, &values, owned, give, true)?;
             (Kind::Insert(Box::new(plan)), *model)
         }
         Op::Update { model, filter, set, owned, give } => {
@@ -200,7 +199,17 @@ fn kind(compiler: &mut Compiler<'_>, op: &Op) -> Result<(Kind, ModelId), String>
             let plan = update_many::prepare(compiler, found, filter, *key, set, owned)?;
             (Kind::UpdateMany(Box::new(plan)), *model)
         }
-        Op::Take { .. } | Op::Upsert { .. } => return Err(NOT_MADE.into()),
+        Op::Take { model, fields, filter, order, limit, set } => {
+            let found = compiler.model(*model)?;
+            let plan = take::prepare(compiler, found, fields, filter, order, *limit, set)?;
+            (Kind::Take(Box::new(plan)), *model)
+        }
+        Op::Upsert { model, values, conflict, find, guard, set, owned, give } => {
+            let found = compiler.model(*model)?;
+            let parts = upsert::Parts { values, conflict, find, guard, set, owned, give };
+            (Kind::Upsert(Box::new(upsert::prepare(compiler, found, &parts)?)), *model)
+        }
+        Op::Fixed { .. } => return Err("db.fixed runs on PostgreSQL only; give the module a PostgreSQL database".into()),
         Op::Delete { model, filter } => {
             (Kind::Delete(Box::new(delete::prepare(compiler, *model, filter)?)), *model)
         }
@@ -219,6 +228,8 @@ pub(crate) fn prepare(catalog: &Catalog, op: &Op) -> Result<Statement, String> {
             | Op::Update { .. }
             | Op::UpdateMany { .. }
             | Op::Delete { .. }
+            | Op::Take { .. }
+            | Op::Upsert { .. }
             | Op::Select { lock: true, .. }
     );
     Ok(Statement { kind, subs: compiler.subs, renames: schema::renames(model), writes })
@@ -235,32 +246,14 @@ pub(crate) fn takes_transactions(reply: &mongodb::bson::Document) -> bool {
 }
 
 #[cfg(test)]
-mod module_steps {
-    use v2_db::model::{Catalog, ModelId};
-    use v2_db::op::{Filter, Op, Slot};
+mod fixed_sql {
+    use v2_db::model::Catalog;
+    use v2_db::op::Op;
 
     #[test]
-    fn a_take_is_refused_at_startup() {
-        let op = Op::Take {
-            model: ModelId(0),
-            fields: Vec::new(),
-            filter: Filter::All(Vec::new()),
-            order: Vec::new(),
-            limit: Slot(0),
-            set: Vec::new(),
-        };
-        let put = Op::Upsert {
-            model: ModelId(0),
-            values: Vec::new(),
-            conflict: Vec::new(),
-            find: Filter::All(Vec::new()),
-            guard: Filter::All(Vec::new()),
-            set: Vec::new(),
-            owned: Vec::new(),
-            give: Vec::new(),
-        };
-        for op in [op, put] {
-            assert_eq!(super::prepare(&Catalog::default(), &op).err().as_deref(), Some(super::NOT_MADE));
-        }
+    fn is_refused_and_names_postgres() {
+        let op = Op::Fixed { sql: "SELECT 1".into(), params: Vec::new(), columns: 1, writes: false };
+        let Err(why) = super::prepare(&Catalog::default(), &op) else { panic!("must be refused") };
+        assert!(why.contains("PostgreSQL only"), "{why}");
     }
 }

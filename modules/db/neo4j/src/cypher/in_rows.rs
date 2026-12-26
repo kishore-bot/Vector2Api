@@ -39,11 +39,10 @@ pub fn in_rows(
         return Ok(found);
     }
     // SQL: an empty value is unknown when the set has any row, and false for an empty set.
-    let mut text = format!("CASE WHEN {found} THEN true WHEN {column} IS NULL AND {rows} {inner} }} THEN null");
-    // SQL: not found, but the set holds an empty value: unknown.
-    if taken.nullable {
-        text.push_str(&format!(" WHEN {column} IS NOT NULL AND {rows} {value} IS NULL AND ({inner}) }} THEN null"));
-    }
-    text.push_str(" ELSE false END");
-    Ok(text)
+    // The empty values of the set are left out, as for every database: one of
+    // them must not take every row away (see `Filter::Not`).
+    let filled = if taken.nullable { format!("{value} IS NOT NULL AND ") } else { String::new() };
+    Ok(format!(
+        "CASE WHEN {found} THEN true WHEN {column} IS NULL AND {rows} {filled}({inner}) }} THEN null ELSE false END"
+    ))
 }

@@ -84,6 +84,13 @@ pub fn eval<R: Rows>(
             Datum::Null => Ok(Datum::List(Vec::<Datum>::new().into())),
             _ => Err(Fault::Form("each= needs a list of items".into())),
         },
+        Source::NoNulls { of } => Ok(match eval(of, ctx, slots, results)? {
+            // Most lists have no None: they are shared, not copied.
+            Datum::List(items) if items.iter().any(Datum::is_null) => {
+                Datum::List(items.iter().filter(|item| !item.is_null()).cloned().collect::<Vec<_>>().into())
+            }
+            other => other,
+        }),
         Source::Changed { op } => results
             .get(*op)
             .and_then(Option::as_ref)

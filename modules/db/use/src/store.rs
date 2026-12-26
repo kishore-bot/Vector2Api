@@ -36,6 +36,8 @@ pub struct Store {
     entry: String,
     /// The arguments of `db.load/1`.
     loading: Val,
+    /// Asks the database module for the finer codes of faults.
+    fine: bool,
     functions: Vec<Built>,
     /// The plan numbers, in the order of the functions.
     numbers: OnceCell<Vec<i64>>,
@@ -76,9 +78,19 @@ impl Store {
             end: uses.ask(place + 3)?,
             entry: entry.to_owned(),
             loading,
+            fine: false,
             functions: schema.functions,
             numbers: OnceCell::new(),
         })
+    }
+
+    /// Errors of this store tell a row in use from a taken value, and a timeout
+    /// from a busy database ([`crate::reason`]). They carry codes of their own for
+    /// that: pass them through [`crate::public`] before they leave the module.
+    #[must_use]
+    pub fn telling(mut self) -> Self {
+        self.fine = true;
+        self
     }
 
     /// Loads the tables and functions, once. Every other call does it too; a
@@ -129,7 +141,7 @@ impl Store {
         let (place, function) = self.function(fun)?;
         fits(function, args)?;
         let number = self.numbers().await?[place];
-        let call = Val::list([
+        let mut cells = vec![
             Val::Int(number),
             transaction.map_or(Val::Null, Val::Int),
             tenant.map_or(Val::Null, Val::from),
@@ -137,7 +149,11 @@ impl Store {
             Val::Int(Time::now().0),
             Val::list(args.iter().map(|arg| encode::datum(&arg.0))),
             Val::Bool(false),
-        ]);
+        ];
+        if self.fine {
+            cells.push(Val::Bool(true));
+        }
+        let call = Val::List(cells);
         let value = match self.run.ask(call).await? {
             Reply::Value(value) => value,
             Reply::Nothing => Val::Null,
@@ -162,10 +178,10 @@ impl Store {
         // The ask runs as its own task: a caller that is cancelled must not lose a
         // number that comes later. A `Held` that nobody takes rolls back.
         let (send, receive) = oneshot::channel();
-        let (begin, end) = (self.begin, self.end);
+        let (begin, end, fine) = (self.begin, self.end, self.fine);
         tokio::task::spawn_local(async move {
             let held = match begin.ask(call).await {
-                Ok(Reply::Value(Val::Int(id))) => Ok(Held { end, id, open: true }),
+                Ok(Reply::Value(Val::Int(id))) => Ok(Held { end, id, fine, open: true }),
                 Ok(_) => Err(odd("db.begin/1")),
                 Err(error) => Err(error),
             };
@@ -238,6 +254,7 @@ pub(crate) fn fits(function: &Built, args: &[Param]) -> Result<(), Error> {
 struct Held {
     end: Ask,
     id: i64,
+    fine: bool,
     open: bool,
 }
 
@@ -280,12 +297,16 @@ impl Held {
     async fn finish(mut self, commit: bool) -> Result<(), Error> {
         // The database module forgets the number whatever the answer is.
         self.open = false;
-        self.end.ask(end_args(self.id, commit)).await.map(drop)
+        self.end.ask(end_args(self.id, commit, self.fine)).await.map(drop)
     }
 }
 
-fn end_args(id: i64, commit: bool) -> Val {
-    Val::list([Val::Int(id), Val::Bool(commit)])
+fn end_args(id: i64, commit: bool, fine: bool) -> Val {
+    let mut cells = vec![Val::Int(id), Val::Bool(commit)];
+    if fine {
+        cells.push(Val::Bool(true));
+    }
+    Val::List(cells)
 }
 
 impl Drop for Held {
@@ -293,7 +314,7 @@ impl Drop for Held {
         if self.open {
             // A drop cannot wait, so the rollback goes as its own task on the
             // thread of the module, which is where a transaction lives.
-            let (end, args) = (self.end, end_args(self.id, false));
+            let (end, args) = (self.end, end_args(self.id, false, false));
             tokio::task::spawn_local(async move {
                 // Nobody is left to tell; the database module ends an idle one.
                 let _ = end.ask(args).await;

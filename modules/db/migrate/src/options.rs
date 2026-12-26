@@ -3,6 +3,8 @@
 
 use std::time::Duration;
 
+use v2_db::fixed::DdlStep;
+
 use crate::error::Error;
 
 /// How the migrations of one entry behave.
@@ -18,6 +20,11 @@ pub struct Options {
     pub lock_timeout: Duration,
     /// The app's user, when another user migrates: it gets rights on the new tables.
     pub grant_to: Option<String>,
+    /// The schema steps of the loaded modules (`db.fixed/1`). Not a key of the
+    /// entry: the command gives them.
+    pub module_steps: Vec<DdlStep>,
+    /// In `dev` a module step runs without `--approve`.
+    pub steps_without_yes: bool,
 }
 
 impl Default for Options {
@@ -28,6 +35,8 @@ impl Default for Options {
             wait: Duration::from_secs(60),
             lock_timeout: Duration::from_secs(5),
             grant_to: None,
+            module_steps: Vec::new(),
+            steps_without_yes: false,
         }
     }
 }

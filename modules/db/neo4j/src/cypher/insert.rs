@@ -4,7 +4,7 @@
 use v2_db::model::{Catalog, FieldId, Kind, Made, Model};
 use v2_db::op::{Owned, Put, Slot};
 
-use crate::cypher::link::{self, Link};
+use crate::cypher::link::{self, Edge, Link};
 use crate::cypher::names::{quote, sort_of, words_of};
 use crate::cypher::read::returned;
 use crate::cypher::stmt::{Ctx, Stmt, field_at};
@@ -44,6 +44,8 @@ pub struct Insert {
     pub links: Vec<Link>,
     /// `$props` and `$tidN` for one row, `$rows` for many.
     pub create: Stmt,
+    /// The relationships of `links`, in their order, for a `put`.
+    pub edges: Vec<Edge>,
 }
 
 /// The properties that a slot fills for one field: the value, and the hidden ones.
@@ -62,21 +64,23 @@ pub fn written(model: &Model, id: FieldId, slot: Slot) -> Result<Vec<Written>, S
     Ok(out)
 }
 
-/// The values of an `Insert` as slots: only plain values can stand in a new row.
-///
+/// The plain values of a new row, and the fields that the database clock writes.
+pub type NewValues = (Vec<(FieldId, Slot)>, Vec<(FieldId, Option<Slot>)>);
+
 /// # Errors
 /// A value is arithmetic or a column.
-pub fn plain_values(values: &[(FieldId, Put)]) -> Result<Vec<(FieldId, Slot)>, String> {
-    values
-        .iter()
-        .map(|(field, put)| match put {
-            Put::Slot(slot) => Ok((*field, *slot)),
-            Put::Clock(_) => Err(crate::cypher::prepare::NOT_MADE.into()),
+pub fn plain_values(values: &[(FieldId, Put)]) -> Result<NewValues, String> {
+    let (mut plain, mut clocks) = (Vec::with_capacity(values.len()), Vec::new());
+    for (field, put) in values {
+        match put {
+            Put::Slot(slot) => plain.push((*field, *slot)),
+            Put::Clock(plus) => clocks.push((*field, *plus)),
             Put::Column(_) | Put::Math { .. } => {
-                Err("a new row takes plain values on Neo4j; compute the value outside and send it".to_owned())
+                return Err("a new row takes plain values on Neo4j; compute the value outside and send it".to_owned());
             }
-        })
-        .collect()
+        }
+    }
+    Ok((plain, clocks))
 }
 
 /// # Errors
@@ -85,6 +89,7 @@ pub fn insert(
     catalog: &Catalog,
     model: &Model,
     values: &[(FieldId, Slot)],
+    clocks: &[(FieldId, Option<Slot>)],
     owned: &[Owned],
     give: &[FieldId],
     many: bool,
@@ -101,7 +106,8 @@ pub fn insert(
     }
     // Neo4j has no NOT NULL here, so a field that nothing fills is found now.
     for (index, fd) in model.fields.iter().enumerate() {
-        let given = values.iter().any(|(id, _)| usize::from(id.0) == index);
+        let given = values.iter().any(|(id, _)| usize::from(id.0) == index)
+            || clocks.iter().any(|(id, _)| usize::from(id.0) == index);
         let key_made = made.is_some() && usize::from(model.key.0) == index;
         if !given && !fd.nullable && !key_made {
             return Err(format!(
@@ -113,6 +119,7 @@ pub fn insert(
 
     let keep = if many { "n, row" } else { "n" };
     let mut links = Vec::new();
+    let mut edges = Vec::new();
     let mut clauses = String::new();
     for (id, slot) in values {
         if field_at(model, *id)?.refers.is_none() {
@@ -124,14 +131,21 @@ pub fn insert(
         clauses.push(' ');
         clauses.push_str(&edge.create(keep, &format!("t{i}"), &id));
         links.push(link);
+        edges.push(edge);
     }
 
     let (items, kinds) = returned(model, "n", give)?;
     let label = quote(&model.table);
+    let mut cx = Ctx::new(catalog);
+    let mut timed = String::new();
+    for (id, plus) in clocks {
+        let fd = field_at(model, *id)?;
+        timed.push_str(&format!(", n.{} = {}", quote(&fd.name), crate::cypher::clock::now(&mut cx, *plus)));
+    }
     let text = if many {
         format!("UNWIND $rows AS row CREATE (n:{label}) SET n = row.p{clauses} RETURN {items} ORDER BY row.i")
     } else {
-        format!("CREATE (n:{label}) SET n = $props{clauses} RETURN {items}")
+        format!("CREATE (n:{label}) SET n = $props{timed}{clauses} RETURN {items}")
     };
     Ok(Insert {
         table: model.table.clone(),
@@ -139,7 +153,8 @@ pub fn insert(
         required,
         made,
         links,
-        create: Ctx::new(catalog).finish(text, kinds),
+        create: cx.finish(text, kinds),
+        edges,
     })
 }
 

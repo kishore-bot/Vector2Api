@@ -58,7 +58,12 @@ fn part(cx: &mut Ctx<'_>, model: &Model, var: &str, filter: &Filter, negated: bo
             let value = cx.slot(*slot, list);
             format!("{var}.{} IN {value}", compare_prop(fd))
         }
-        Filter::Clock { .. } => return Err(crate::cypher::prepare::NOT_MADE.into()),
+        Filter::Clock { field, sign, plus } => {
+            let fd = field_at(model, *field)?;
+            let now = crate::cypher::clock::now(cx, *plus);
+            // An empty property is unknown, as in SQL.
+            format!("{var}.{} {} {now}", quote(&fd.name), operator(*sign))
+        }
         Filter::InRows { field, model: other, take, filter } => {
             in_rows(cx, model, var, (*field, *other, *take), filter, negated)?
         }

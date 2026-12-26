@@ -31,7 +31,7 @@ pub struct Ready<D: Driver> {
 }
 
 impl<D: Driver> Variant<D> {
-    fn new(program: Program) -> Self {
+    pub(crate) fn new(program: Program) -> Self {
         let prepared = (0..program.ops.len()).map(|_| OnceLock::new()).collect();
         let statements = program.ops.iter().map(Statement::new).collect();
         Self { program, statements, prepared }
@@ -75,6 +75,17 @@ pub fn build<D: Driver>(driver: &D, cat: &Catalog, plan: &Plan) -> Res<Ready<D>>
 }
 
 impl<D: Driver> Ready<D> {
+    /// A program that no plan was compiled into, prepared now.
+    pub(crate) fn of_program(driver: &D, program: Program) -> Result<Self, String> {
+        let name = program.name.clone();
+        let variant = Variant::new(program);
+        for (cell, statement) in variant.prepared.iter().zip(&variant.statements) {
+            // A fixed statement reads no table of a catalog.
+            let _ = cell.set(driver.prepare(&Catalog::default(), &statement.op)?);
+        }
+        Ok(Self { name, givens: Box::default(), variants: Box::new([variant]) })
+    }
+
     /// The variant for these arguments: which optional arguments are None.
     pub fn variant_for(&self, args: &[Datum]) -> Result<usize, Fault> {
         let mut mask = 0_usize;
@@ -136,6 +147,7 @@ fn describe(op: &Op) -> &'static str {
         Op::UpdateMany { .. } => "update many",
         Op::Delete { .. } => "delete",
         Op::Take { .. } => "take",
+        Op::Fixed { .. } => "fixed SQL",
         Op::Upsert { .. } => "put",
     }
 }

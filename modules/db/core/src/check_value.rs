@@ -107,7 +107,7 @@ pub fn value(ctx: &Ctx<'_>, v: &Value, allow: Allow) -> Res<()> {
         Value::Counted(step) => ctx.producer(step.0, Producer::Count).map(|_| ()),
         Value::Inserted(step) => ctx.producer(step.0, Producer::Put).map(|_| ()),
         Value::Clock(_) => Err(ctx.fail(
-            "the database clock is only a whole new value of change, take or put, or one side of their conditions",
+            "the database clock is only a whole new value of add, change, take or put, or one side of a condition of change, take or put",
         )),
         Value::Column(field) => match allow.column {
             Some(model) => ctx.field(model, *field).map(|_| ()),
@@ -141,10 +141,10 @@ pub fn value(ctx: &Ctx<'_>, v: &Value, allow: Allow) -> Res<()> {
 pub fn clock(ctx: &Ctx<'_>, field: &Field, plus: Option<&Value>) -> Res<()> {
     let may = matches!(
         ctx.steps.get(ctx.index),
-        Some(Step::Change { .. } | Step::Take { .. } | Step::Put { .. })
+        Some(Step::Change { .. } | Step::Take { .. } | Step::Put { .. } | Step::Add { each: None, .. })
     );
     if !may {
-        return Err(ctx.fail("the database clock is only for change, take and put; use now here"));
+        return Err(ctx.fail("the database clock is only for add without each=, change, take and put; use now here"));
     }
     if field.kind != Kind::Time {
         return Err(ctx.fail(format!("field \"{}\" is not a time, so it cannot take the database clock", field.name)));

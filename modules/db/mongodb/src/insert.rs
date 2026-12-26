@@ -3,13 +3,14 @@
 
 use std::sync::Arc;
 
+use mongodb::bson::oid::ObjectId;
 use mongodb::bson::raw::{RawBsonRef, RawDocumentBuf};
 use mongodb::bson::{Bson, Document, doc};
 use mongodb::options::ReturnDocument;
 use v2_db::datum::Datum;
 use v2_db::driver::Fault;
 use v2_db::model::{FieldId, Kind, Made, Model};
-use v2_db::op::{Owned, Slot};
+use v2_db::op::{Owned, Put, Slot};
 
 use crate::compile::Compiler;
 use crate::fault::fault;
@@ -17,8 +18,8 @@ use crate::fill;
 use crate::io::Link;
 use crate::refs::{self, Check};
 use crate::rows::{Columns, MongoRows};
-use crate::spec::{COUNTERS, Coll, Key, field, key, words_field};
-use crate::{value, words};
+use crate::spec::{COUNTERS, Coll, Key, columns, field, one, words_field};
+use crate::{clock, value, words};
 
 #[derive(Debug)]
 struct Column {
@@ -27,6 +28,8 @@ struct Column {
     /// The module makes the key when there is no value.
     make: bool,
     words: Option<Box<str>>,
+    /// The database clock writes it, plus the seconds in the slot.
+    clock: Option<Option<Slot>>,
 }
 
 #[derive(Debug)]
@@ -36,18 +39,29 @@ pub(crate) struct Insert {
     columns: Vec<Column>,
     checks: Vec<Check>,
     give: Columns,
+    /// The projection of `give`, for an add that the clock takes part in.
+    wanted: Option<Document>,
     many: bool,
 }
 
 pub(crate) fn prepare(
     compiler: &mut Compiler<'_>,
     model: &Model,
-    written: &[(FieldId, Slot)],
+    values: &[(FieldId, Put)],
     owned: &[Owned],
     give: &[FieldId],
     many: bool,
 ) -> Result<Insert, String> {
-    let mut columns = Vec::with_capacity(model.fields.len());
+    let written = v2_db::compile::slots_of(values);
+    let mut clocks = Vec::new();
+    for (id, put) in values {
+        match put {
+            Put::Slot(_) => {}
+            Put::Clock(plus) if !many => clocks.push((*id, *plus)),
+            _ => return Err("a new row takes values or the database clock, not columns".into()),
+        }
+    }
+    let mut stored = Vec::with_capacity(model.fields.len());
     for (index, found) in model.fields.iter().enumerate() {
         let id = FieldId(u16::try_from(index).map_err(|_| "too many fields")?);
         let slot = written.iter().find(|(field, _)| *field == id).map(|(_, slot)| *slot);
@@ -55,30 +69,34 @@ pub(crate) fn prepare(
         if make && !matches!(found.kind, Kind::Int | Kind::Uuid) {
             return Err(format!("{}.{}: a made key must be int or uuid", model.name, found.name));
         }
-        if slot.is_none() && !make && !found.nullable {
+        let clock = clocks.iter().find(|(field, _)| *field == id).map(|(_, plus)| *plus);
+        if slot.is_none() && clock.is_none() && !make && !found.nullable {
             return Err(format!(
                 "a new {} needs a value for {}: give it, or give the field a default",
                 model.name, found.name
             ));
         }
-        columns.push(Column {
+        stored.push(Column {
             key: Key::of(found),
             slot,
             make,
             words: found.searchable.then(|| words_field(&found.name)),
+            clock,
         });
     }
-    for (id, _) in written {
+    for (id, _) in values {
         field(model, *id)?;
     }
-    let checks = refs::prepare(compiler, model, written, owned, many)?;
-    let give = give.iter().map(|id| key(model, *id)).collect::<Result<Vec<_>, _>>()?;
+    let checks = refs::prepare(compiler, model, &written, owned, many)?;
+    let give = columns(model, give)?;
+    let wanted = (!clocks.is_empty()).then(|| give.projection());
     Ok(Insert {
         coll: Coll::new(&model.table),
         counters: Coll::new(COUNTERS),
-        columns,
+        columns: stored,
         checks,
-        give: give.into(),
+        give,
+        wanted,
         many,
     })
 }
@@ -106,6 +124,11 @@ impl Insert {
         Ok(fill::items(values, slot)?.map_or(0, <[Datum]>::len))
     }
 
+    /// The links of the new row: looked up and locked.
+    pub(crate) async fn check(&self, link: &mut Link<'_>, values: &[Datum]) -> Result<(), Fault> {
+        refs::check(link, &self.checks, values).await
+    }
+
     /// The next `count` numbers of the int key. The counter stands outside the
     /// transaction, so a rolled back add leaves a gap, and adds do not conflict.
     async fn numbers(&self, link: &Link<'_>, count: i64) -> Result<i64, Fault> {
@@ -127,6 +150,43 @@ impl Insert {
     }
 }
 
+/// One row that the database clock takes part in. `insert` cannot say `$$NOW`, so
+/// the row is an upsert of a new `_id` with a pipeline, which gives it back.
+async fn with_clock(
+    link: &mut Link<'_>,
+    plan: &Insert,
+    values: &[Datum],
+    document: Document,
+    wanted: &Document,
+) -> Result<MongoRows, Fault> {
+    let clocks = plan
+        .columns
+        .iter()
+        .filter_map(|column| column.clock.map(|plus| (&*column.key.name, plus)));
+    let stage = clock_stage(document, clocks, values)?;
+    let coll = plan.coll.get(link.db);
+    let filter = doc! { "_id": ObjectId::new() };
+    let row = link.add_one(coll, filter, vec![stage], wanted.clone()).await?;
+    Ok(MongoRows::documents(vec![row], Arc::clone(&plan.give)))
+}
+
+/// The `$set` stage of a new row: every value as it is, so that a text such as
+/// `"$n"` stays a text, and the clock fields from the database.
+fn clock_stage<'a>(
+    document: Document,
+    clocks: impl Iterator<Item = (&'a str, Option<Slot>)>,
+    values: &[Datum],
+) -> Result<Document, Fault> {
+    let mut stage = Document::new();
+    for (name, stored) in document {
+        stage.insert(name, one("$literal", stored));
+    }
+    for (name, plus) in clocks {
+        stage.insert(name, clock::expression(values, plus)?);
+    }
+    Ok(one("$set", stage))
+}
+
 /// The words of a searchable field, as the text index reads them.
 pub(crate) fn words_of(value: &Datum) -> Bson {
     match value {
@@ -137,7 +197,7 @@ pub(crate) fn words_of(value: &Datum) -> Bson {
 
 pub(crate) async fn run(link: &mut Link<'_>, plan: &Insert, values: &[Datum]) -> Result<MongoRows, Fault> {
     let rows = plan.rows(values)?;
-    refs::check(link, &plan.checks, values).await?;
+    plan.check(link, values).await?;
 
     let mut missing = 0_i64;
     for column in plan.columns.iter().filter(|c| c.make && c.key.kind == Kind::Int) {
@@ -151,7 +211,7 @@ pub(crate) async fn run(link: &mut Link<'_>, plan: &Insert, values: &[Datum]) ->
     for row in 0..rows {
         let mut document = Document::new();
         let mut searched = Vec::new();
-        for column in &plan.columns {
+        for column in plan.columns.iter().filter(|column| column.clock.is_none()) {
             let name = &*column.key.name;
             let given = plan.value(column, values, row)?.filter(|value| !value.is_null());
             let stored = match given {
@@ -172,10 +232,32 @@ pub(crate) async fn run(link: &mut Link<'_>, plan: &Insert, values: &[Datum]) ->
         for (name, words) in searched {
             document.insert(&**name, words);
         }
+        if let Some(wanted) = &plan.wanted {
+            return with_clock(link, plan, values, document, wanted).await;
+        }
         documents.push(
             RawDocumentBuf::try_from(document).map_err(|_| Fault::Form("a row cannot be stored".into()))?,
         );
     }
     link.insert(plan.coll.get(link.db), &documents).await?;
     Ok(MongoRows::documents(documents, Arc::clone(&plan.give)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_row_with_the_clock_is_a_set_stage() {
+        let document = doc! { "id": 1_i64, "name": "$n" };
+        let clocks = [("at", None), ("until", Some(Slot(0)))];
+        let stage = clock_stage(document, clocks.into_iter(), &[Datum::Int(30)]).expect("a stage");
+        let wanted = doc! { "$set": {
+            "id": { "$literal": 1_i64 },
+            "name": { "$literal": "$n" },
+            "at": "$$NOW",
+            "until": { "$add": ["$$NOW", 30_000_i64] },
+        } };
+        assert_eq!(stage, wanted);
+    }
 }

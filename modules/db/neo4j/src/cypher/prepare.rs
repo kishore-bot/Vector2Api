@@ -12,6 +12,7 @@ use crate::cypher::insert::{Insert, insert, plain_values};
 use crate::cypher::stmt::{Ctx, Stmt, field_at, model_at};
 use crate::cypher::update::{Update, update};
 use crate::cypher::update_many::{UpdateMany, update_many};
+use crate::cypher::put::{Parts, PutRow, put};
 use crate::cypher::{group, names, page, read};
 
 /// One `Op`, ready for runs.
@@ -34,6 +35,7 @@ pub(crate) enum Action {
     Update(Box<Update>),
     UpdateMany(Box<UpdateMany>),
     Delete(Box<Delete>),
+    Put(Box<PutRow>),
 }
 
 impl Action {
@@ -71,9 +73,10 @@ fn rules_of(model: &Model) -> Result<Rules, String> {
     Ok(Rules { table: model.table.clone(), unique })
 }
 
-/// What modules need and this database module does not do.
-pub(crate) const NOT_MADE: &str = "Neo4j cannot run take, put or the database clock of a module yet. \
-    Give the module a database of PostgreSQL, MySQL, MariaDB or SQLite, for example [jobs] database = \"name\"";
+/// Neo4j has no lock that skips a row that is held, and no statement that
+/// changes one free row for good: a second worker would wait, not move on.
+pub(crate) const NO_TAKE: &str = "Neo4j cannot run the take of a module: it cannot skip a row that another worker holds. \
+    Give the module a database of PostgreSQL, MySQL, MariaDB, SQLite or MongoDB, for example [jobs] database = \"name\"";
 
 /// Turns an `Op` into its Cypher.
 ///
@@ -119,8 +122,8 @@ pub(crate) fn prepare(catalog: &Catalog, op: &Op) -> Result<Prepared, String> {
         Op::Insert { model, values, owned, give } => {
             let model = model_at(catalog, *model)?;
             rules = rules_of(model)?;
-            let values = plain_values(values)?;
-            Action::Insert(Box::new(insert(catalog, model, &values, owned, give, false)?))
+            let (values, clocks) = plain_values(values)?;
+            Action::Insert(Box::new(insert(catalog, model, &values, &clocks, owned, give, false)?))
         }
         Op::InsertMany { model, values, owned, give } => {
             let model = model_at(catalog, *model)?;
@@ -128,7 +131,7 @@ pub(crate) fn prepare(catalog: &Catalog, op: &Op) -> Result<Prepared, String> {
             if values.is_empty() {
                 return Err("many rows need at least one field to write".into());
             }
-            Action::InsertMany(Box::new(insert(catalog, model, values, owned, give, true)?))
+            Action::InsertMany(Box::new(insert(catalog, model, values, &[], owned, give, true)?))
         }
         Op::Update { model, filter, set, owned, give } => {
             let model = model_at(catalog, *model)?;
@@ -140,7 +143,14 @@ pub(crate) fn prepare(catalog: &Catalog, op: &Op) -> Result<Prepared, String> {
             rules = rules_of(model)?;
             Action::UpdateMany(Box::new(update_many(catalog, model, filter, *key, set, owned)?))
         }
-        Op::Take { .. } | Op::Upsert { .. } => return Err(NOT_MADE.into()),
+        Op::Take { .. } => return Err(NO_TAKE.into()),
+        Op::Upsert { model, values, conflict, find, guard, set, owned, give } => {
+            let model = model_at(catalog, *model)?;
+            rules = rules_of(model)?;
+            let parts = Parts { values, conflict, find, guard, set, owned, give };
+            Action::Put(Box::new(put(catalog, model, &parts)?))
+        }
+        Op::Fixed { .. } => return Err("db.fixed runs on PostgreSQL only; give the module a PostgreSQL database".into()),
         Op::Delete { model, filter } => {
             let model = model_at(catalog, *model)?;
             rules = rules_of(model)?;
@@ -165,18 +175,6 @@ mod module_steps {
             limit: Slot(0),
             set: Vec::new(),
         };
-        let put = Op::Upsert {
-            model: ModelId(0),
-            values: Vec::new(),
-            conflict: Vec::new(),
-            find: Filter::All(Vec::new()),
-            guard: Filter::All(Vec::new()),
-            set: Vec::new(),
-            owned: Vec::new(),
-            give: Vec::new(),
-        };
-        for op in [op, put] {
-            assert_eq!(super::prepare(&Catalog::default(), &op).err().as_deref(), Some(super::NOT_MADE));
-        }
+        assert_eq!(super::prepare(&Catalog::default(), &op).err().as_deref(), Some(super::NO_TAKE));
     }
 }

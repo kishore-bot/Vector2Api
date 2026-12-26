@@ -6,7 +6,7 @@ use std::time::Duration;
 use futures_util::TryStreamExt;
 use mongodb::bson::raw::RawDocumentBuf;
 use mongodb::bson::Document;
-use mongodb::options::UpdateModifications;
+use mongodb::options::{ReturnDocument, UpdateModifications, WriteConcern};
 use mongodb::{ClientSession, Collection, Database};
 use v2_db::driver::Fault;
 
@@ -127,6 +127,45 @@ impl Link<'_> {
             .await
             .map(|done| done.matched_count)
             .map_err(|e| fault(&e))
+    }
+
+    /// Changes the first row of the filter and gives it as it is after. Without a
+    /// session the change is stored at once, so a `take` alone uses this.
+    pub async fn change_one(
+        &mut self,
+        coll: &Collection<RawDocumentBuf>,
+        filter: Document,
+        change: impl Into<UpdateModifications>,
+        wanted: Document,
+    ) -> Result<Option<RawDocumentBuf>, Fault> {
+        let action = coll
+            .find_one_and_update(filter, change)
+            .projection(wanted)
+            .return_document(ReturnDocument::After);
+        match self.sending() {
+            Some(session) => action.session(session).await,
+            None => action.write_concern(WriteConcern::majority()).max_time(self.limit).await,
+        }
+        .map_err(|e| fault(&e))
+    }
+
+    /// Adds the row that the pipeline makes for a filter that matches none.
+    pub async fn add_one(
+        &mut self,
+        coll: &Collection<RawDocumentBuf>,
+        filter: Document,
+        pipeline: Vec<Document>,
+        wanted: Document,
+    ) -> Result<RawDocumentBuf, Fault> {
+        let session = self.writing()?;
+        coll.find_one_and_update(filter, pipeline)
+            .upsert(true)
+            .projection(wanted)
+            .return_document(ReturnDocument::After)
+            .session(session)
+            .await
+            .map_err(|e| fault(&e))?
+            .ok_or_else(|| Fault::Broken("an add gave no row".into()))
     }
 
     pub async fn delete(&mut self, coll: &Collection<RawDocumentBuf>, filter: Document) -> Result<u64, Fault> {

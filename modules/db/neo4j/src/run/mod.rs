@@ -4,6 +4,7 @@ mod delete;
 mod insert;
 mod keys;
 mod links;
+mod put;
 mod update;
 
 pub(crate) mod counter;
@@ -48,6 +49,7 @@ pub(crate) async fn action(
         Action::Update(plan) => update::one(tx, plan, values).await,
         Action::UpdateMany(plan) => update::many(tx, plan, values).await,
         Action::Delete(plan) => delete::delete(tx, plan, values).await,
+        Action::Put(plan) => put::put(tx, counters, plan, values).await,
     }
 }
 

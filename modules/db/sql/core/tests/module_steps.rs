@@ -121,3 +121,24 @@ fn each_database_reads_its_own_clock() {
     assert!(lite(&op).steps[0].sql.contains("< vector2_clock(0)"));
     assert!(!catalog().models.is_empty());
 }
+
+/// An add with the database clock: written by the statement, and read back.
+#[test]
+fn an_add_writes_the_database_clock_and_gives_it_back() {
+    let add = Op::Insert {
+        model: task(),
+        values: vec![(FieldId(1), Put::Slot(Slot(0))), (FieldId(4), Put::Clock(Some(Slot(1))))],
+        owned: Vec::new(),
+        give: vec![FieldId(4)],
+    };
+    let found = pg(&add).sql;
+    assert!(found.contains("statement_timestamp() + $2::bigint * INTERVAL '1 second'"), "{found}");
+    assert!(found.contains("RETURNING \"deleted_at\""), "{found}");
+
+    // SQLite gives it back in the insert; MySQL reads it from the row by its key.
+    let sqlite = lite(&add);
+    assert!(sqlite.steps[0].sql.contains("RETURNING \"deleted_at\""), "{}", sqlite.steps[0].sql);
+    let mysql = my(&add);
+    let read = &mysql.steps.last().expect("a read").sql;
+    assert!(read.starts_with("SELECT") && read.contains("`deleted_at`"), "{read}");
+}

@@ -87,7 +87,8 @@ pub async fn run<S: Sql>(
         return Ok(answer);
     }
     let action = words.action;
-    if action == Action::Dev && catalog.models.is_empty() && !call.migrations().exists() {
+    let nothing = catalog.models.is_empty() && options.module_steps.is_empty();
+    if action == Action::Dev && nothing && !call.migrations().exists() {
         return Ok((DONE, String::new()));
     }
     // The texts of the catalog name a table with its schema when it is not in the search

@@ -9,9 +9,11 @@ use crate::backend::Backend;
 use crate::cells::{parts, text};
 use crate::db::{Db, Limits};
 use crate::decode;
+use crate::fixed::DdlStep;
 use crate::glue::{Glue, Load, TokioPause};
 use crate::model::Catalog;
 use crate::owners;
+use crate::plan::Plan;
 
 const AT: &str = "db.glue";
 
@@ -35,7 +37,7 @@ impl<B: Backend> Glue<B> {
             let state = self.lock();
             let mut shared = None;
             for load in state.loads.iter().filter(|load| load.entry == name) {
-                if load.owner == owner {
+                if load.owner == owner && !load.fixed {
                     return Err(Error::refused("E_CONFLICT", format!("the entry {name:?} is loaded already")));
                 }
                 owners::no_table_twice(&load.owner, load.db.catalog(), owner, &catalog)?;
@@ -44,16 +46,31 @@ impl<B: Backend> Glue<B> {
             shared
         };
         owners::names_fit(owner, &catalog)?;
-        let db = match shared {
-            Some(other) => other.join(catalog, &plans)?,
-            None => {
-                let driver = B::open(&self.inner.settings, name)?;
-                let mut db = Db::new(driver, TokioPause, catalog, &plans, Limits::default())?;
-                let host = self.inner.host;
-                db.set_log(Arc::new(move |text: &str| host.log(Level::Error, text)));
-                db
-            }
-        };
+        let db = self.open_or_join(name, shared, catalog, &plans)?;
+        Ok(self.keep(name, owner, db, None))
+    }
+
+    /// The database of the plans of one owner: the driver of the entry when it is
+    /// open, else a new one.
+    pub(crate) fn open_or_join(
+        &self,
+        name: &str,
+        shared: Option<Arc<Db<B::Driver, TokioPause>>>,
+        catalog: Catalog,
+        plans: &[Plan],
+    ) -> Result<Db<B::Driver, TokioPause>, Error> {
+        if let Some(other) = shared {
+            return Ok(other.join(catalog, plans)?);
+        }
+        let driver = B::open(&self.inner.settings, name)?;
+        let mut db = Db::new(driver, TokioPause, catalog, plans, Limits::default())?;
+        let host = self.inner.host;
+        db.set_log(Arc::new(move |text: &str| host.log(Level::Error, text)));
+        Ok(db)
+    }
+
+    /// Numbers the plans and keeps them. `ddl` is given by `db.fixed/1` only.
+    pub(crate) fn keep(&self, name: &str, owner: &str, db: Db<B::Driver, TokioPause>, ddl: Option<Vec<DdlStep>>) -> Reply {
         let count = u64::try_from(db.plan_count()).unwrap_or(u64::MAX);
         let mut state = self.lock();
         let first = state.plans;
@@ -64,9 +81,11 @@ impl<B: Backend> Glue<B> {
             first,
             count,
             db: Arc::new(db),
+            fixed: ddl.is_some(),
+            ddl: ddl.unwrap_or_default(),
         });
         let numbers = (first..first + count).map(|number| Val::Int(i64::try_from(number).unwrap_or(i64::MAX)));
-        Ok(Reply::Value(Val::list(numbers)))
+        Reply::Value(Val::list(numbers))
     }
 
     /// The models of every owner of an entry together, for the `db` command. An entry

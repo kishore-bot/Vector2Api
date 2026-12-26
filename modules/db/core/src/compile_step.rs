@@ -203,7 +203,15 @@ fn add(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
     let like = each_src.as_ref().map(|src| b.slot(src.clone()));
     b.item = each_src;
     let mut written: Vec<(FieldId, Slot)> = Vec::with_capacity(values.len() + 2);
+    let mut clocks: Vec<(FieldId, Put)> = Vec::new();
     for (field, value) in values {
+        // Never with `each=`: the checks refuse it, and a list holds values only.
+        if let Value::Clock(plus) = value
+            && !many
+        {
+            clocks.push((*field, Put::Clock(b.seconds(plus.as_deref())?)));
+            continue;
+        }
         let is_item = matches!(value, Value::Item { .. });
         let src = b.source(value)?;
         let src = b.written(*model, *field, src, is_item)?;
@@ -212,7 +220,8 @@ fn add(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
         written.push((*field, slot));
     }
     b.item = None;
-    complete_row(b, index, *model, &mut written, like, &[])?;
+    let given: Vec<FieldId> = clocks.iter().map(|(field, _)| *field).collect();
+    complete_row(b, index, *model, &mut written, like, &given)?;
     let owned = b.owned(&written, *model, many)?;
     let give = b.needed[index].clone();
     let (op, shape) = if many {
@@ -229,7 +238,7 @@ fn add(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
         (
             Op::Insert {
                 model: *model,
-                values: written.iter().map(|(field, slot)| (*field, Put::Slot(*slot))).collect(),
+                values: written.iter().map(|(field, slot)| (*field, Put::Slot(*slot))).chain(clocks).collect(),
                 owned,
                 give: give.clone(),
             },

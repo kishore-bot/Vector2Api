@@ -110,6 +110,10 @@ pub enum Source {
         of: Box<Self>,
         path: Box<[u16]>,
     },
+    /// The list in `of` without its None values, for `in_`.
+    NoNulls {
+        of: Box<Self>,
+    },
     /// The same value as many times as the list in `like` is long.
     Repeat {
         of: Box<Self>,

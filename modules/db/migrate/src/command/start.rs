@@ -6,6 +6,7 @@ use v2_sql::Dialect;
 use crate::apply;
 use crate::error::Error;
 use crate::history::Revision;
+use crate::module_steps;
 use crate::snapshot::same;
 use crate::sql::Sql;
 use crate::state::{History, changed, history, open_indexes, schema_after};
@@ -29,11 +30,13 @@ pub(super) async fn run<S: Sql>(sql: &mut S, job: &Job<'_>) -> Result<(i64, Stri
             if call.entry.is_empty() { "db" } else { &call.entry }
         )));
     }
-    if count == revisions.len() && open.is_empty() {
+    let steps = module_steps::pending(sql, &job.options.module_steps).await?;
+    if count == revisions.len() && open.is_empty() && steps.is_empty() {
         return Ok((DONE, String::new()));
     }
     if !(job.words.apply || job.options.at_start) {
-        return Ok((WAITS, behind(job, &revisions, count, open.len())));
+        let steps: Vec<String> = steps.iter().map(|step| format!("module step {}/{}", step.owner, step.name)).collect();
+        return Ok((WAITS, behind(job, &revisions, count, open.len(), steps)));
     }
     migrate(sql, job.d, job, &revisions).await
 }
@@ -45,9 +48,12 @@ async fn migrate<S: Sql>(
     revisions: &[Revision],
 ) -> Result<(i64, String), Error> {
     match apply::migrate(sql, d, revisions, &job.target, None, job.options).await {
-        Ok(done) if done.applied.is_empty() && done.built.is_empty() => Ok((DONE, "up to date".into())),
+        Ok(done) if done.applied.is_empty() && done.built.is_empty() && done.steps.is_empty() => {
+            Ok((DONE, "up to date".into()))
+        }
         Ok(done) => {
             let mut lines: Vec<String> = done.built.iter().map(|name| format!("built index {name}")).collect();
+            lines.extend(done.steps.iter().map(|name| format!("applied {name}")));
             if !done.applied.is_empty() {
                 lines.push(format!("applied {} migration(s)", done.applied.len()));
             }
@@ -80,7 +86,7 @@ fn ahead(extra: usize) -> (i64, String) {
     )
 }
 
-fn behind(job: &Job<'_>, revisions: &[Revision], count: usize, open: usize) -> String {
+fn behind(job: &Job<'_>, revisions: &[Revision], count: usize, open: usize, steps: Vec<String>) -> String {
     let mut missing: Vec<String> = revisions[count..]
         .iter()
         .map(|revision| format!("{:04}_{}", revision.body.version, revision.body.name))
@@ -88,6 +94,7 @@ fn behind(job: &Job<'_>, revisions: &[Revision], count: usize, open: usize) -> S
     if open > 0 {
         missing.push(format!("{open} index(es) of an applied one"));
     }
+    missing.extend(steps);
     format!(
         "the database is behind. Missing: {}. Run: vector2 migrate {}",
         missing.join(", "),

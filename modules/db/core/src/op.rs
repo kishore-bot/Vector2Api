@@ -30,10 +30,12 @@ pub enum Filter {
         sign: Sign,
         slot: Slot,
     },
-    /// `Compare` for a nullable field, where an empty value matches an empty field:
+    /// `Compare` where an empty value matches an empty field:
     /// `Equal` is `(col = $1 OR ($1 IS NULL AND col IS NULL))`, `NotEqual` is
     /// `(col <> $1 OR ($1 IS NULL AND col IS NOT NULL))`.
-    /// Only for nullable fields; the driver must not use IS NOT DISTINCT FROM here.
+    /// For a nullable field, and for a required one when the value may be None
+    /// and the plain comparison would lose rows (`!=`, or `==` under `not`).
+    /// The driver must not use IS NOT DISTINCT FROM here.
     Same {
         field: FieldId,
         sign: Sign,
@@ -99,6 +101,15 @@ pub struct Owned {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
+    /// The SQL of one database, a constant of a module (`db.fixed/1`). `params`
+    /// are the values of `$1`, `$2` and so on; `columns` of the answer come back.
+    /// Only PostgreSQL runs it.
+    Fixed {
+        sql: std::sync::Arc<str>,
+        params: Vec<Slot>,
+        columns: u16,
+        writes: bool,
+    },
     /// `limit` is always there: a read has an end. With `lock` the rows are held,
     /// in the order of the key.
     Select {

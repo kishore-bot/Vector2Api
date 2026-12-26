@@ -89,6 +89,15 @@ impl<D: Driver, P: Pause> Db<D, P> {
         })
     }
 
+    /// The statements of `db.fixed/1`, numbered after the plans.
+    ///
+    /// # Errors
+    /// A text is refused, or this database runs no fixed SQL.
+    pub(crate) fn add_fixed(&mut self, owner: &str, statements: &[crate::fixed::Statement]) -> Res<()> {
+        self.plans.extend(crate::fixed::ready(&*self.driver, owner, statements)?);
+        Ok(())
+    }
+
     /// Whether both serve the same database, so one transaction works with both.
     #[must_use]
     pub fn same_database(&self, other: &Self) -> bool {

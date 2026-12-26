@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 
 use crate::error::Error;
+use crate::module_steps;
 use crate::postgres;
 use crate::snapshot::Snapshot;
 use crate::sql::Sql;
@@ -11,9 +12,22 @@ use crate::sql::Sql;
 const MAX_TABLES: usize = 1000;
 const MAX_ROWS: usize = 10_000;
 
+/// The tables as the history knows them: without what schema steps of modules
+/// added to them.
+///
 /// # Errors
 /// The database fails, a table is not a plain table, or the schema is too big.
 pub async fn read<S: Sql>(sql: &mut S, tables: &BTreeSet<String>) -> Result<Snapshot, Error> {
+    let all = read_all(sql, tables).await?;
+    if all.is_empty() {
+        return Ok(all);
+    }
+    let records = module_steps::records(sql).await?;
+    Ok(module_steps::hide(all, &records))
+}
+
+/// Everything that the database has of these tables.
+pub(crate) async fn read_all<S: Sql>(sql: &mut S, tables: &BTreeSet<String>) -> Result<Snapshot, Error> {
     let mut out = Snapshot::new();
     if tables.is_empty() {
         return Ok(out);

@@ -23,6 +23,15 @@ pub fn load<B: Backend>(glue: &Glue<B>, args: Args<'_>) -> Result<Reply, Error> 
     }
 }
 
+/// `db.fixed/1`: `[entry, owner, statements, schema steps]`. A sync service, as
+/// `db.load/1` is.
+pub fn fixed<B: Backend>(glue: &Glue<B>, args: Args<'_>) -> Result<Reply, Error> {
+    match args.to_val() {
+        Val::List(items) => glue.fixed(&items),
+        _ => Err(Error::failed("E_INTERNAL", "the arguments must be one list")),
+    }
+}
+
 /// `db.run/1`: `[plan, transaction or NULL, tenant or NULL, now, arguments, json]`.
 pub fn run<B: Backend>(call: Call<Glue<B>>) -> Work {
     let glue = call.instance().clone();

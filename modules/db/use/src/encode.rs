@@ -41,7 +41,7 @@ pub fn datum(value: &Datum) -> Val {
     }
 }
 
-fn kind(kind: Kind) -> &'static str {
+pub(crate) fn kind(kind: Kind) -> &'static str {
     match kind {
         Kind::Bool => "bool",
         Kind::Int => "int",

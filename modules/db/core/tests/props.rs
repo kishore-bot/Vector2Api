@@ -67,6 +67,8 @@ fn op_guarded(cat: &Catalog, op: &Op) -> bool {
             tenant_written && owned_guarded(cat, owned)
         }
         Op::Take { model, filter, .. } => guarded(cat, *model, filter),
+        // Never made from a plan.
+        Op::Fixed { .. } => false,
         Op::Upsert { model, values, guard, owned, .. } => {
             let tenant_written = match tenant_of(cat, *model) {
                 None => true,

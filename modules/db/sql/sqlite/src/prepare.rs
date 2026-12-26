@@ -173,6 +173,7 @@ fn model_of(op: &Op) -> Option<ModelId> {
         | Op::Delete { model, .. }
         | Op::Take { model, .. }
         | Op::Upsert { model, .. } => Some(*model),
+        Op::Fixed { .. } => None,
     }
 }
 
@@ -209,5 +210,18 @@ pub(crate) fn number(cell: &Value) -> Option<i64> {
     match cell {
         Value::Integer(number) => Some(*number),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod fixed_sql {
+    use v2_db::model::Catalog;
+    use v2_db::op::Op;
+
+    #[test]
+    fn is_refused_and_names_postgres() {
+        let op = Op::Fixed { sql: "SELECT 1".into(), params: Vec::new(), columns: 1, writes: false };
+        let Err(why) = super::prepare(&Catalog::default(), &op) else { panic!("must be refused") };
+        assert!(why.contains("PostgreSQL only"), "{why}");
     }
 }

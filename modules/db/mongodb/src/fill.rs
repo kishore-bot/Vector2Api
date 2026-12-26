@@ -9,7 +9,7 @@ use v2_db::op::Slot;
 
 use crate::cond::{Cmp, Cond};
 use crate::spec::{Key, one};
-use crate::{decimal, value, words};
+use crate::{clock, decimal, value, words};
 
 /// What a condition comes to with these values.
 enum Part {
@@ -138,6 +138,22 @@ fn part(cond: &Cond, values: &[Datum], subs: &[Vec<Bson>]) -> Result<Part, Fault
         }
         Cond::Null { name, empty: true } => Part::Is(one(name, doc! { "$eq": null })),
         Cond::Null { name, empty: false } => Part::Is(one(name, doc! { "$ne": null })),
+        Cond::Clock { name, cmp, plus } => {
+            let operator = match cmp {
+                Cmp::Equal => "$eq",
+                Cmp::NotEqual => "$ne",
+                Cmp::Less => "$lt",
+                Cmp::LessEqual => "$lte",
+                Cmp::Greater => "$gt",
+                Cmp::GreaterEqual => "$gte",
+            };
+            let now = clock::expression(values, *plus)?;
+            // Under `$expr` an empty value is below every time, so it is left out
+            // by hand, as SQL leaves it out.
+            let mut filled = one(name, doc! { "$ne": null });
+            filled.insert("$expr", one(operator, vec![Bson::String(format!("${name}")), now]));
+            Part::Is(filled)
+        }
         Cond::In { key, negated, slot: at } => match items(values, *at)? {
             // `col = ANY(NULL)` is unknown, so it matches nothing either way.
             None => Part::Never,
@@ -145,7 +161,10 @@ fn part(cond: &Cond, values: &[Datum], subs: &[Vec<Bson>]) -> Result<Part, Fault
         },
         Cond::InSub { key, negated, sub } => {
             let found = subs.get(*sub).ok_or_else(|| Fault::Broken("a subquery did not run".into()))?;
-            among(key, found.clone(), *negated)
+            // Under `not`, one empty value of the inner rows must not take every
+            // row away (see `Filter::Not`).
+            let found = found.iter().filter(|item| !negated || **item != Bson::Null).cloned().collect();
+            among(key, found, *negated)
         }
         Cond::Text { name, start, negated, slot: at } => match slot(values, *at)? {
             Datum::Null => Part::Never,
