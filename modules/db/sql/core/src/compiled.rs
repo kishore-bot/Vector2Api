@@ -1,7 +1,7 @@
 //! What the compiler gives a driver: the SQL text, the kind of each slot, and
 //! the meaning of each result column.
 
-use v2_db::model::FieldId;
+use v2_db::model::{FieldId, Kind};
 
 use crate::dialect::Bind;
 
@@ -10,8 +10,9 @@ use crate::dialect::Bind;
 pub enum Column {
     /// A field of the model.
     Field(FieldId),
-    /// A count or an aggregate.
-    Number,
+    /// A count or an aggregate, with the kind of the number. Also a value that is no
+    /// field of the written model: the key of an owner that is locked.
+    Number(Kind),
     /// The owner check of a write with `owned`: false when the owner row is missing.
     Owner,
     /// The marker of a changed row in an update with `owned`: NULL for no change.

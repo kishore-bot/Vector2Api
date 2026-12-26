@@ -36,14 +36,18 @@ pub mod json;
 pub mod model;
 pub mod names;
 pub mod needed;
+pub mod new_key;
 pub mod op;
+mod own_values;
 pub mod plan;
 pub mod program;
 pub mod ready;
 pub mod reply;
 pub mod retry;
 pub mod runner;
+pub mod search;
 pub mod services;
+pub mod shape;
 pub mod to_val;
 pub mod tx;
 

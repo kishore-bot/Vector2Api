@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 use crate::datum::Datum;
 use crate::driver::{Driver, Fault};
 use crate::op::Op;
+use crate::own_values::Statement;
 use crate::error::{Error, Res};
 use crate::fill::walk;
 use crate::model::Catalog;
@@ -15,6 +16,8 @@ use crate::program::Program;
 /// One compiled variant, with the driver's prepared form of each statement.
 pub struct Variant<D: Driver> {
     pub program: Program,
+    /// The statements of the program as the driver gets them. Index as `program.ops`.
+    pub(crate) statements: Box<[Statement]>,
     /// Filled on the first use. Index = place in `program.ops`.
     pub prepared: Box<[OnceLock<D::Prepared>]>,
 }
@@ -30,7 +33,8 @@ pub struct Ready<D: Driver> {
 impl<D: Driver> Variant<D> {
     fn new(program: Program) -> Self {
         let prepared = (0..program.ops.len()).map(|_| OnceLock::new()).collect();
-        Self { program, prepared }
+        let statements = program.ops.iter().map(Statement::new).collect();
+        Self { program, statements, prepared }
     }
 }
 
@@ -52,11 +56,11 @@ pub fn build<D: Driver>(driver: &D, cat: &Catalog, plan: &Plan) -> Res<Ready<D>>
         variants.push(Variant::new(program));
     }
     let first = &variants[0];
-    for (index, op) in first.program.ops.iter().enumerate() {
-        let prepared = driver.prepare(cat, op).map_err(|message| {
+    for (index, statement) in first.statements.iter().enumerate() {
+        let prepared = driver.prepare(cat, &statement.op).map_err(|message| {
             Error::new(
                 format!("prepare: plan \"{}\"", plan.name),
-                format!("{message} (statement {index}: {})", describe(op)),
+                format!("{message} (statement {index}: {})", describe(&statement.op)),
             )
         })?;
         if let Some(cell) = first.prepared.get(index) {
@@ -106,11 +110,11 @@ impl<D: Driver> Ready<D> {
         if let Some(ready) = cell.get() {
             return Ok(ready);
         }
-        let Some(statement) = found.program.ops.get(op) else {
+        let Some(statement) = found.statements.get(op) else {
             return Err(Fault::Broken("the statement is missing".into()));
         };
         let prepared = driver
-            .prepare(cat, statement)
+            .prepare(cat, &statement.op)
             .map_err(|message| Fault::Broken(format!("prepare failed: {message}")))?;
         let _ = cell.set(prepared);
         cell.get()

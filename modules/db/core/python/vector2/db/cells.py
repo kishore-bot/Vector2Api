@@ -41,7 +41,10 @@ def datum(value: object) -> Any:
         return ("time", micros(value))
     if isinstance(value, datetime.date):
         return value.isoformat()
-    if isinstance(value, decimal.Decimal | uuid.UUID):
+    if isinstance(value, decimal.Decimal):
+        # Without an exponent: str(Decimal("1E+3")) is not a number to a database.
+        return format(value, "f")
+    if isinstance(value, uuid.UUID):
         return str(value)
     if isinstance(value, enum.Enum):
         return datum(value.value)

@@ -13,6 +13,9 @@ pub(crate) struct Cx<'a> {
     /// The kind of each slot, by number. `None` for a slot that is not used yet.
     binds: Vec<Option<Bind>>,
     scopes: u32,
+    /// Inside an odd number of `NOT`: a condition must not be unknown there for a
+    /// row that the `NOT` has to give, and an empty column must stay unknown.
+    pub(crate) negated: bool,
 }
 
 impl<'a> Cx<'a> {
@@ -22,6 +25,7 @@ impl<'a> Cx<'a> {
             d,
             binds: Vec::new(),
             scopes: 0,
+            negated: false,
         }
     }
 
@@ -54,6 +58,26 @@ impl<'a> Cx<'a> {
         Ok(self.d.cast(&self.d.param(slot.0), bind))
     }
 
+    /// Records the kind of a slot that a script reads as an item or in a table,
+    /// without any text. The slot must still be used with the same kind.
+    pub(crate) fn register(&mut self, slot: Slot, kind: Kind, list: bool) -> Result<(), String> {
+        let bind = Bind { kind, list };
+        let index = usize::from(slot.0);
+        if self.binds.len() <= index {
+            self.binds.resize(index + 1, None);
+        }
+        match self.binds[index] {
+            Some(old) if old != bind => Err(format!(
+                "value {} is used as {old:?} and as {bind:?}; give each value one kind",
+                slot.0
+            )),
+            _ => {
+                self.binds[index] = Some(bind);
+                Ok(())
+            }
+        }
+    }
+
     /// A new scope name, for a table, a subquery or a common table expression.
     pub(crate) fn scope(&mut self) -> String {
         self.scopes += 1;
@@ -63,6 +87,11 @@ impl<'a> Cx<'a> {
     /// `alias."name"`: a column of a row in scope.
     pub(crate) fn column(&self, alias: &str, name: &str) -> String {
         format!("{}.{}", self.d.quote(alias), self.d.quote(name))
+    }
+
+    /// The column of `field`, in the form in which it is compared and sorted.
+    pub(crate) fn compared(&self, alias: &str, field: &Field) -> String {
+        self.d.by_bytes(self.column(alias, &field.name), field.searchable)
     }
 
     /// `"table" AS "alias"`.

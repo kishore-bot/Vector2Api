@@ -180,6 +180,19 @@ fn datum_name(datum: &Datum) -> &'static str {
     }
 }
 
+/// A JSON field holds a whole document. The databases do not compare or sort
+/// documents alike, so no plan may ask for it.
+pub fn scalar(ctx: &Ctx<'_>, field: &Field, what: &str) -> Res<()> {
+    if field.kind == Kind::Json {
+        Err(ctx.fail(format!(
+            "field \"{}\" is a list stored as JSON, so it cannot be {what}; use a plain field, or a model of its own",
+            field.name
+        )))
+    } else {
+        Ok(())
+    }
+}
+
 /// An encrypted field cannot be compared, searched, sorted or grouped: each seal
 /// is different, so the database cannot match two of them.
 pub fn plain(ctx: &Ctx<'_>, field: &Field, what: &str) -> Res<()> {

@@ -1,7 +1,10 @@
 //! Values and conditions of the compiler: where each value comes from, the tenant
 //! and deleted rules that every filter gets, and the owned rule of written links.
 
+use std::sync::Arc;
+
 use crate::compile::Build;
+use crate::compile_step::model_of;
 use crate::datum::Datum;
 use crate::op::{Filter, Owned, Put, Slot};
 use crate::error::Res;
@@ -28,9 +31,19 @@ impl<'a> Build<'a> {
                         step.0, field.0
                     ))
                 })?;
-                Source::Prior {
+                let prior = Source::Prior {
                     op: produced.op,
                     column,
+                };
+                // A JSON field comes back as its document: read it into values.
+                let from = self.plan.steps.get(usize::from(step.0)).and_then(model_of);
+                match from.map(|model| self.field(model, *field)).transpose()? {
+                    Some(found) if found.shape.is_some() => Source::Cells {
+                        of: Box::new(prior),
+                        shape: found.shape.clone().ok_or_else(|| self.fail("internal: a shape"))?,
+                        field: found.name.clone(),
+                    },
+                    _ => prior,
                 }
             }
             Value::Counted(step) => {
@@ -61,12 +74,50 @@ impl<'a> Build<'a> {
         Ok(self.slot(src))
     }
 
+    /// What goes into a field: for a JSON field the document of the value, and
+    /// with `many` one for each item of a list. Other fields take the value.
+    pub fn written(&mut self, model: ModelId, field: FieldId, src: Source, many: bool) -> Res<Source> {
+        let target = self.field(model, field)?;
+        let Some(shape) = &target.shape else {
+            return Ok(src);
+        };
+        // A record is matched by the place of its fields, so a value of another
+        // shape would put a value under the wrong name.
+        if let Source::Cells { shape: from, field: other, .. } = &src
+            && !from.node().fits(shape.node())
+        {
+            let name = &target.name;
+            return Err(self.fail(format!(
+                "the JSON field \"{other}\" has another type than \"{name}\"; give both fields the same type"
+            )));
+        }
+        // A constant is turned into its document once, and a wrong one stops the start.
+        if let Source::Const(datum) = &src {
+            let document = shape
+                .document(datum, &target.name)
+                .map_err(|fault| self.fail(format!("a constant does not fit: {fault:?}")))?;
+            return Ok(Source::Const(document));
+        }
+        Ok(Source::Document {
+            of: Box::new(src),
+            shape: Arc::clone(shape),
+            field: target.name.clone(),
+            many,
+        })
+    }
+
     /// A slot for the value of a field. Once its trip has filled it, the value must
     /// have the kind of the field.
     pub fn field_slot(&mut self, model: ModelId, field: FieldId, value: &Value) -> Res<Slot> {
         let kind = self.field(model, field)?.kind;
-        let slot = self.slot_of(value)?;
-        self.typed(slot, kind);
+        let src = self.source(value)?;
+        let src = self.written(model, field, src, false)?;
+        // A document is checked while it is made.
+        let document = matches!(src, Source::Document { .. });
+        let slot = self.slot_for(src, Some(kind));
+        if !document {
+            self.typed(slot, kind);
+        }
         Ok(slot)
     }
 
@@ -75,6 +126,27 @@ impl<'a> Build<'a> {
     /// owner check always applies to it.
     pub fn put_of(&mut self, model: ModelId, field: FieldId, value: &Value) -> Res<Put> {
         let target = self.field(model, field)?;
+        // A document is not counted, and it is copied only between fields of one type.
+        let source = match value {
+            Value::Column(column) => Some(self.field(model, *column)?),
+            _ => None,
+        };
+        if let Some(source) = source {
+            let fits = match (&source.shape, &target.shape) {
+                (Some(from), Some(to)) => from.node().fits(to.node()),
+                (from, to) => from.is_none() == to.is_none(),
+            };
+            if !fits {
+                let (from, to) = (source.name.clone(), target.name.clone());
+                return Err(self.fail(format!(
+                    "\"{to}\" cannot take the value of \"{from}\": a JSON field takes a field of its own type only"
+                )));
+            }
+        }
+        if target.shape.is_some() && matches!(value, Value::Math { .. }) {
+            let name = target.name.clone();
+            return Err(self.fail(format!("field \"{name}\" is a list stored as JSON; give it a whole new value")));
+        }
         // Decimals are text in Rust, so arithmetic on them would not be exact.
         if target.kind == Kind::Decimal && matches!(value, Value::Math { .. }) {
             let name = target.name.clone();
@@ -197,10 +269,17 @@ impl<'a> Build<'a> {
                     }
                 }
             }
-            Cond::In { field, values } => Filter::In {
-                field: *field,
-                slot: self.slot_of(values)?,
-            },
+            Cond::In { field, values } => {
+                let model = self
+                    .model_now
+                    .ok_or_else(|| self.fail("internal: a condition has no model"))?;
+                let kind = self.field(model, *field)?.kind;
+                let src = self.source(values)?;
+                Filter::In {
+                    field: *field,
+                    slot: self.slot_for(src, Some(kind)),
+                }
+            }
             Cond::InRows {
                 field,
                 model,
@@ -230,10 +309,11 @@ impl<'a> Build<'a> {
                 field: *field,
                 slot: self.slot_of(value)?,
             },
-            Cond::Search { field, value } => Filter::Search {
-                field: *field,
-                slot: self.slot_of(value)?,
-            },
+            Cond::Search { field, value } => {
+                let slot = self.slot_of(value)?;
+                self.search_slot(slot);
+                Filter::Search { field: *field, slot }
+            }
             Cond::All(items) => {
                 let mut out = Vec::with_capacity(items.len());
                 for item in items {

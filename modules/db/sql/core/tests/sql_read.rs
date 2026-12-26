@@ -79,7 +79,7 @@ fn counts_share_one_statement_with_filter_marks() {
          count(*) FILTER (WHERE \"s1\".\"val\" IS NULL) \
          FROM \"tasks\" AS \"s1\" WHERE \"s1\".\"tenant\" = $1::uuid"
     );
-    assert_eq!(c.columns, vec![Column::Number, Column::Number]);
+    assert_eq!(c.columns, vec![Column::Number(Kind::Int), Column::Number(Kind::Int)]);
 }
 
 #[test]
@@ -329,4 +329,12 @@ fn not_same_filter_negates_the_empty_match() {
     // the IS NOT NULL case, not a negated `=`.
     assert!(c.sql.contains("(\"s1\".\"val\" <> "), "{}", c.sql);
     assert!(c.sql.contains("IS NOT NULL"), "{}", c.sql);
+}
+
+#[test]
+fn an_empty_value_under_not_is_asked_with_a_case() {
+    let same = Filter::Same { field: FieldId(3), sign: v2_db::plan::Sign::NotEqual, slot: Slot(0) };
+    let c = pg(&Op::Lock { model: task(), filter: Filter::Not(Box::new(same)) });
+    let wanted = "NOT (CASE WHEN $1::bigint IS NULL THEN \"s1\".\"val\" IS NOT NULL ELSE \"s1\".\"val\" <> $1::bigint END)";
+    assert!(c.sql.contains(wanted), "{}", c.sql);
 }

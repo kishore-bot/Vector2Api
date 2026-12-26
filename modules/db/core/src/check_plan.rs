@@ -1,8 +1,9 @@
 //! Startup checks of one plan: every step and the answer. Values, kinds and
 //! encryption are in `check_value`; this file knows the shape of each step.
 
-use crate::check_value::{self as cv, plain, Allow, Ctx};
+use crate::check_value::{self as cv, plain, scalar, Allow, Ctx};
 use crate::datum::Datum;
+use crate::search;
 use crate::error::{Error, Res};
 use crate::model::{Catalog, Field, FieldId, Kind, ModelId};
 use crate::plan::{Answer, Cond, Order, Plan, Step, Sum, Test, Value};
@@ -103,6 +104,7 @@ fn check_step(ctx: &Ctx<'_>, step: &Step, givens: &mut usize) -> Res<()> {
             check_wheres(ctx, *model, wheres, givens)?;
             for id in by {
                 plain(ctx, ctx.field(*model, *id)?, "grouped")?;
+                scalar(ctx, ctx.field(*model, *id)?, "grouped")?;
             }
             for (sum, field) in sums {
                 check_sum(ctx, *model, *sum, *field)?;
@@ -153,6 +155,10 @@ fn check_cond(ctx: &Ctx<'_>, cond: &Cond, model: ModelId, given_ok: bool, givens
         Cond::Compare { field, sign, value } => {
             let owner = ctx.field(model, *field)?;
             plain(ctx, owner, "compared")?;
+            // Whether it is empty can be asked of any field.
+            if !matches!(value, Value::Const(Datum::Null)) {
+                scalar(ctx, owner, "compared")?;
+            }
             cv::value(ctx, value, Allow::NONE)?;
             cv::fits(ctx, owner, value)?;
             if matches!(value, Value::Const(Datum::Null))
@@ -168,6 +174,7 @@ fn check_cond(ctx: &Ctx<'_>, cond: &Cond, model: ModelId, given_ok: bool, givens
         Cond::In { field, values } => {
             let owner = ctx.field(model, *field)?;
             plain(ctx, owner, "compared")?;
+            scalar(ctx, owner, "compared")?;
             cv::value(ctx, values, Allow::NONE)?;
             match values {
                 Value::Const(Datum::List(items)) => {
@@ -183,6 +190,8 @@ fn check_cond(ctx: &Ctx<'_>, cond: &Cond, model: ModelId, given_ok: bool, givens
         Cond::InRows { field, model: other, take, wheres } => {
             plain(ctx, ctx.field(model, *field)?, "compared")?;
             plain(ctx, ctx.field(*other, *take)?, "compared")?;
+            scalar(ctx, ctx.field(model, *field)?, "compared")?;
+            scalar(ctx, ctx.field(*other, *take)?, "compared")?;
             check_wheres(ctx, *other, wheres, givens)
         }
         Cond::Contains { field, value } | Cond::StartsWith { field, value } => {
@@ -198,6 +207,11 @@ fn check_cond(ctx: &Ctx<'_>, cond: &Cond, model: ModelId, given_ok: bool, givens
             plain(ctx, owner, "searched")?;
             if !owner.searchable {
                 return Err(ctx.fail(format!("field \"{}\" is not searchable; mark it searchable or use contains", owner.name)));
+            }
+            if let Value::Const(Datum::Text(text)) = value
+                && let Some(why) = search::refusal(text)
+            {
+                return Err(ctx.fail(why));
             }
             cv::value(ctx, value, Allow::NONE)
         }
@@ -232,6 +246,7 @@ fn check_cond(ctx: &Ctx<'_>, cond: &Cond, model: ModelId, given_ok: bool, givens
 fn check_orders(ctx: &Ctx<'_>, model: ModelId, order: &[Order]) -> Res<()> {
     for item in order {
         plain(ctx, ctx.field(model, item.field)?, "sorted")?;
+        scalar(ctx, ctx.field(model, item.field)?, "sorted")?;
     }
     Ok(())
 }
@@ -254,7 +269,10 @@ fn check_sum(ctx: &Ctx<'_>, model: ModelId, sum: Sum, field: Option<FieldId>) ->
                 Err(ctx.fail(format!("field \"{}\" is {}; sum and average need int, float or decimal", owner.name, cv::kind_name(owner.kind))))
             }
         }
-        Sum::CountDistinct | Sum::Least | Sum::Most => plain(ctx, owner, "compared"),
+        Sum::CountDistinct | Sum::Least | Sum::Most => {
+            plain(ctx, owner, "compared")?;
+            scalar(ctx, owner, "compared")
+        }
     }
 }
 
@@ -341,7 +359,9 @@ fn reject_engine_field(ctx: &Ctx<'_>, model: ModelId, id: FieldId, in_set: bool)
     if owner.deleted == Some(id) {
         return Err(ctx.fail(format!("\"{name}\" marks deleted rows; use remove(...) instead of setting it")));
     }
-    if ctx.field(model, id)?.made == Some(crate::model::Made::Key) {
+    let field = ctx.field(model, id)?;
+    // An add may give a UUID key; a counted key is the database's own.
+    if field.made == Some(crate::model::Made::Key) && (in_set || field.kind != Kind::Uuid) {
         return Err(ctx.fail(format!("\"{name}\" is a made key; the database makes it, so remove it")));
     }
     if in_set && owner.key == id {

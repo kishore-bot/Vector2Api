@@ -28,12 +28,43 @@ pub trait Dialect: Send + Sync {
     /// True when `column` holds `value` as text.
     fn contains(&self, column: &str, value: &str) -> String;
 
+    /// Order of one sort key, with the empty value as the LARGEST (last when it goes up).
+    fn order(&self, column: &str, down: bool) -> String;
+
+    /// Order of an output column of a group, by its place (from 0) and its expression.
+    fn group_order(&self, place: u32, expr: &str, down: bool) -> String;
+
+    /// The form in which a column or a value of `kind` compares exactly (decimals in SQLite).
+    fn comparable(&self, expr: &str, kind: Kind) -> String;
+
+    /// Equal for a tenant field of kind text or uuid: bytes must be equal, not only letters.
+    fn exact(&self, column: &str, value: &str) -> String;
+
+    /// `column` is one of the values of the list `list` (one list argument).
+    fn in_list(&self, column: &str, list: &str, kind: Kind) -> String;
+
+    /// Sums and averages of a field by its kind (the result kinds are in `number_kind`).
+    fn sum(&self, column: &str, kind: Kind) -> String;
+    fn average(&self, column: &str, kind: Kind) -> String;
+    fn least(&self, column: &str, kind: Kind) -> String;
+    fn most(&self, column: &str, kind: Kind) -> String;
+
+    /// A column as it is compared, sorted and grouped: by its bytes. `searchable` is a
+    /// column that a database may have to store with a collation that ignores case.
+    fn by_bytes(&self, column: String, searchable: bool) -> String {
+        let _ = searchable;
+        column
+    }
+
     /// True when `column` starts with `value`.
     fn starts_with(&self, column: &str, value: &str) -> String;
 
     /// True when the words of `value` are in the words of `column`, the same
     /// words that the index of the column holds.
-    fn search(&self, column: &str, value: &str) -> String;
+    /// A database without this search is refused with a text, never answered in silence.
+    /// `null_matters`: the column can be empty and the search stands under a `NOT`, so
+    /// the answer for an empty column must be NULL and not false.
+    fn search(&self, column: &str, value: &str, null_matters: bool) -> Result<String, String>;
 
     /// Equal, where two empty values are equal too.
     fn same(&self, left: &str, right: &str) -> String;

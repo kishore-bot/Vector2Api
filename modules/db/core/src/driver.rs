@@ -54,6 +54,13 @@ pub trait Rows: Send {
     /// # Errors
     /// The value does not have the form of the column.
     fn write_json(&self, row: usize, column: usize, out: &mut Vec<u8>) -> Result<(), Fault>;
+
+    /// Whether the text of a JSON column comes back with the bytes that were
+    /// stored. Then an answer copies it; else the core writes it again, because
+    /// the database may change its spaces and the order of the names.
+    fn keeps_documents(&self) -> bool {
+        false
+    }
 }
 
 /// What a transaction may do.

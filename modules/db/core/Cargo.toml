@@ -9,5 +9,7 @@ publish.workspace = true
 # The SDK for the service table; `async` for the services that wait for a database.
 v2-sdk = { path = "../../../engine/sdk", features = ["async"] }
 v2-schema = { path = "../../../engine/schema" }
+# Random bytes for a new UUID key.
+getrandom = "0.4"
 # The timer for the pause before a retry and for the sweep; `rt` for spawn_local.
 tokio = { version = "1", default-features = false, features = ["rt", "time"] }

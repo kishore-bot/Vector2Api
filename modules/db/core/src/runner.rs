@@ -3,6 +3,7 @@
 //! three times, with a random pause. Calls in an open transaction are never
 //! run again: the caller decides.
 
+use std::borrow::Cow;
 use std::time::Instant;
 
 use crate::cursor;
@@ -217,9 +218,10 @@ impl<D: Driver, P: Pause> Db<D, P> {
                 1 => {
                     let index = trip.ops.start;
                     let statement = ready.prepared(&self.driver, &self.catalog, number, index)?;
+                    let values = values_of(ready, number, index, &slots)?;
                     let result = match &mut link {
-                        Link::Tx(tx) => self.driver.run(tx, statement, &slots).await,
-                        Link::Once(begin) => self.driver.once(*begin, statement, &slots).await,
+                        Link::Tx(tx) => self.driver.run(tx, statement, &values).await,
+                        Link::Once(begin) => self.driver.once(*begin, statement, &values).await,
                     };
                     let rows = result.map_err(|fault| self.named(&program.ops[index], fault))?;
                     results[index] = Some(rows);
@@ -230,10 +232,14 @@ impl<D: Driver, P: Pause> Db<D, P> {
                             "a read without a transaction has more than one statement".into(),
                         )));
                     };
-                    let mut batch = Vec::with_capacity(trip.ops.len());
+                    let mut values = Vec::with_capacity(trip.ops.len());
                     for index in trip.ops.clone() {
+                        values.push(values_of(ready, number, index, &slots)?);
+                    }
+                    let mut batch = Vec::with_capacity(trip.ops.len());
+                    for (index, values) in trip.ops.clone().zip(&values) {
                         let statement = ready.prepared(&self.driver, &self.catalog, number, index)?;
-                        batch.push((statement, slots.as_slice()));
+                        batch.push((statement, values.as_ref()));
                     }
                     let rows = self
                         .driver
@@ -265,6 +271,21 @@ impl<D: Driver, P: Pause> Db<D, P> {
         }
         Ok(Done { slots, results })
     }
+}
+
+/// The values of one statement out of the slots of the run.
+fn values_of<'v, D: Driver>(
+    ready: &Ready<D>,
+    number: usize,
+    index: usize,
+    slots: &'v [Datum],
+) -> Result<Cow<'v, [Datum]>, Fault> {
+    ready
+        .variant(number)?
+        .statements
+        .get(index)
+        .map(|statement| statement.values(slots))
+        .ok_or_else(|| Fault::Broken("the statement is missing".into()))
 }
 
 fn is_contended(error: &Failure) -> bool {

@@ -50,8 +50,10 @@ def _row(model: type, row: Any) -> tuple[tuple[str, Any], ...]:
             if value is not None:
                 raise TypeError(f"add({model.__name__}) cannot set {name}: the server supplies the tenant")
             continue
-        if name in decl.made and value is None:
+        # The mark of a deleted row is empty in a new row, and no plan may set it.
+        if value is None and (name in decl.made or lower.marks_deleted(model, name)):
             continue
+        lower.records_in_order(model, name, value)
         values.append((name, plain(value)))
     return tuple(values)
 

@@ -3,14 +3,17 @@ into plan nodes (`steps.py`). Every column is checked against the model it is
 used on, so `find(Task, where=[Project.archived == False])` is refused here."""
 
 import dataclasses
+import typing
 from collections.abc import Iterable
 from typing import Any
 
 from vector2.db import conditions as c
 from vector2.db import steps as s
 from vector2.db.column import Arith, Column, Sort
+from vector2.db.markers import SoftDelete
 from vector2.db.model import decl_of
-from vector2.db.standins import Stand, plain
+from vector2.db.schema import _rules
+from vector2.db.standins import ListStand, RecordStand, Stand, _hints, plain, unwrap
 from vector2.db.values import Arg, ColumnOf, Math
 from vector2.errors import Conflict, Forbidden, Invalid, NotFound, Unavailable, VectorError
 
@@ -142,8 +145,38 @@ def sets(word: str, model: type, values: dict[str, Any]) -> tuple[tuple[str, Any
         elif isinstance(value, Column):
             result.append((name, ColumnOf(model, _own(word, model, value).name)))
         else:
+            records_in_order(model, name, value)
             result.append((name, plain(value)))
     return tuple(result)
+
+
+def marks_deleted(model: type, name: str) -> bool:
+    """Whether the field is the `Deleted` one."""
+    return any(isinstance(rule, SoftDelete) for rule in _rules(_hints(model)[name]))
+
+
+def records_in_order(model: type, name: str, value: object) -> None:
+    """A record goes into a JSON field by the place of its fields, so a class with
+    another order of the same types would put values under the wrong names."""
+    if isinstance(value, ListStand | RecordStand):
+        _same_order(value, _hints(model)[name], f"{model.__name__}.{name}")
+
+
+def _same_order(stand: object, hint: Any, here: str) -> None:
+    base = unwrap(hint)
+    if isinstance(stand, ListStand) and typing.get_origin(base) is list:
+        _same_order(stand._item, typing.get_args(base)[0], here)
+    elif isinstance(stand, RecordStand) and isinstance(base, type) and dataclasses.is_dataclass(base):
+        given = [found.name for found in dataclasses.fields(stand._cls)]
+        wanted = [found.name for found in dataclasses.fields(base)]
+        if given != wanted:
+            raise TypeError(
+                f"{here} holds {base.__name__}({', '.join(wanted)}), but the value is "
+                f"{stand._cls.__name__}({', '.join(given)}). A record is stored by the order of its fields: "
+                "give both classes the same fields in the same order"
+            )
+        for member in wanted:
+            _same_order(getattr(stand, member), _hints(base)[member], f"{here}.{member}")
 
 
 def refusal(error: Any) -> s.Refusal:

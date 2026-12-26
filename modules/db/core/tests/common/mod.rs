@@ -25,6 +25,10 @@ use v2_db::retry::NoPause;
 #[derive(Default)]
 pub struct Inner {
     pub log: Mutex<Vec<Op>>,
+    /// The values that came with each statement, in the order of `log`.
+    pub values: Mutex<Vec<Vec<Datum>>>,
+    /// What every cell of an answer holds; a 1 when None.
+    pub cell: Mutex<Option<Datum>>,
     pub begins: AtomicUsize,
     pub commits: AtomicUsize,
     pub rollbacks: AtomicUsize,
@@ -79,6 +83,22 @@ impl Fake {
         self.0.log.lock().map(|log| log.clone()).unwrap_or_default()
     }
 
+    pub fn values(&self) -> Vec<Vec<Datum>> {
+        self.0.values.lock().map(|values| values.clone()).unwrap_or_default()
+    }
+
+    pub fn cells(&self, cell: Datum) {
+        if let Ok(mut slot) = self.0.cell.lock() {
+            *slot = Some(cell);
+        }
+    }
+
+    fn record(&self, values: &[Datum]) {
+        if let Ok(mut log) = self.0.values.lock() {
+            log.push(values.to_vec());
+        }
+    }
+
     pub fn begins(&self) -> usize {
         self.0.begins.load(Ordering::SeqCst)
     }
@@ -112,8 +132,9 @@ impl Fake {
             return Err(fault);
         }
         let count = self.0.read_rows.load(Ordering::SeqCst);
+        let cell = self.0.cell.lock().ok().and_then(|cell| cell.clone()).unwrap_or(Datum::Int(1));
         Ok(FakeRows {
-            rows: (0..count).map(|_| vec![Datum::Int(1); 4]).collect(),
+            rows: (0..count).map(|_| vec![cell.clone(); 4]).collect(),
         })
     }
 }
@@ -156,7 +177,8 @@ impl Driver for Fake {
         Ok(Prepared(op.clone()))
     }
 
-    async fn once(&self, _begin: Begin, op: &Prepared, _values: &[Datum]) -> Result<FakeRows, Fault> {
+    async fn once(&self, _begin: Begin, op: &Prepared, values: &[Datum]) -> Result<FakeRows, Fault> {
+        self.record(values);
         self.statement(op)
     }
 
@@ -168,7 +190,8 @@ impl Driver for Fake {
         Ok(())
     }
 
-    async fn run(&self, _tx: &mut (), op: &Prepared, _values: &[Datum]) -> Result<FakeRows, Fault> {
+    async fn run(&self, _tx: &mut (), op: &Prepared, values: &[Datum]) -> Result<FakeRows, Fault> {
+        self.record(values);
         if self.0.hold_run.load(Ordering::SeqCst) {
             YieldOnce(false).await;
         }
@@ -177,7 +200,8 @@ impl Driver for Fake {
 
     async fn run_all(&self, _tx: &mut (), ops: &[(&Prepared, &[Datum])]) -> Result<Vec<FakeRows>, (usize, Fault)> {
         let mut out = Vec::with_capacity(ops.len());
-        for (place, (op, _)) in ops.iter().enumerate() {
+        for (place, (op, values)) in ops.iter().enumerate() {
+            self.record(values);
             out.push(self.statement(op).map_err(|fault| (place, fault))?);
         }
         Ok(out)
@@ -238,6 +262,7 @@ pub fn field(name: &str, kind: Kind) -> Field {
         refers: None,
         encrypted: false,
         searchable: false,
+        shape: None,
     }
 }
 

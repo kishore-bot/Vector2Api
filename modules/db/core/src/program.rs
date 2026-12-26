@@ -4,11 +4,13 @@
 
 use crate::model::Kind;
 use std::ops::Range;
+use std::sync::Arc;
 
 use crate::datum::Datum;
 use crate::op::{Op, Slot};
 use crate::failure::Failure;
 use crate::json;
+use crate::shape::Shape;
 use crate::model::FieldId;
 use crate::plan::{Math, Refusal, Sign};
 
@@ -66,6 +68,8 @@ pub struct Trip {
 pub enum Check {
     /// The value has the form of a field of this kind. An empty value always passes.
     Kind(Slot, Kind),
+    /// A search text within the limits of [`crate::search`]. An empty value passes.
+    Search(Slot),
     /// A whole number from `low` to `high`, for a limit or a page size. `what` names it.
     Range {
         slot: Slot,
@@ -106,6 +110,28 @@ pub enum Source {
     Repeat {
         of: Box<Self>,
         like: Slot,
+    },
+    /// The UUID keys of one add ([`crate::new_key`]). `step` is the add, so that
+    /// two adds never share a key. `given` holds what the code wrote; `like` is
+    /// the list of the rows of an add with `each=`.
+    NewKey {
+        step: u16,
+        given: Option<Slot>,
+        like: Option<Slot>,
+    },
+    /// The document of a JSON field ([`crate::shape`]) from the values in `of`.
+    /// With `many`, one document for each item of the list in `of`.
+    Document {
+        of: Box<Self>,
+        shape: Arc<Shape>,
+        field: Box<str>,
+        many: bool,
+    },
+    /// The values of a JSON field that an earlier statement gave as a document.
+    Cells {
+        of: Box<Self>,
+        shape: Arc<Shape>,
+        field: Box<str>,
     },
 }
 
@@ -166,6 +192,8 @@ impl Name {
 pub struct Col {
     pub name: Name,
     pub column: u16,
+    /// For the column of a JSON field.
+    pub shape: Option<Arc<Shape>>,
 }
 
 /// How the answer is written.
@@ -174,6 +202,12 @@ pub enum Reply {
     Nothing,
     /// A value that the slots hold.
     Slot(Slot),
+    /// The value of a JSON field, held by a slot: written with its names.
+    Document {
+        slot: Slot,
+        shape: Arc<Shape>,
+        field: Box<str>,
+    },
     /// One row of a statement, as an object.
     Row { op: usize, cols: Box<[Col]> },
     /// Many rows of a statement, as an array of objects.

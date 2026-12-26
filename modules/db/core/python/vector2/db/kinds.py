@@ -5,6 +5,7 @@ the catalog has no place for them yet."""
 import dataclasses
 import datetime
 import decimal
+import enum
 import types
 import typing
 import uuid
@@ -60,4 +61,49 @@ def kind_and_nullable(hint: Any, here: str) -> tuple[str, bool]:
         return KIND_OF[base], nullable
     raise StartupError(
         f"{here} has the type {base!r}. Use int, float, str, bool, date, datetime, UUID, Decimal or list[...]."
+    )
+
+
+# How deep a JSON field may nest, well under what the engine reads.
+_DEEPEST = 32
+
+
+def shape_of(hint: Any, here: str, seen: tuple[type, ...] = ()) -> Any:
+    """The shape of what a JSON field holds, as the core reads it: the name of a
+    kind, ("optional", shape), ("list", shape) or ("record", ((name, shape), ...))."""
+    base, nullable = unwrap_hint(hint)
+    shape = _shape(base, here, seen)
+    return ("optional", shape) if nullable else shape
+
+
+def _shape(base: Any, here: str, seen: tuple[type, ...]) -> Any:
+    if len(seen) > _DEEPEST or here.count("[]") > _DEEPEST:
+        raise StartupError(f"{here} is nested too deeply for a column. Give the inner part a model of its own")
+    if typing.get_origin(base) is list:
+        return ("list", shape_of(typing.get_args(base)[0], f"{here}[]", seen))
+    if base is list:
+        raise StartupError(f"{here} is a list of anything. Write the type of its items, such as list[str]")
+    if typing.get_origin(base) is dict or base is dict or base is Any:
+        raise StartupError(
+            f"{here} is {base!r}, which has no fixed shape. Use a dataclass, or a list of one with a name and a value"
+        )
+    if isinstance(base, type) and dataclasses.is_dataclass(base):
+        if base in seen:
+            raise StartupError(f"{here}: {base.__name__} holds itself, so it has no fixed shape. Use a model and a Ref")
+        hints = typing.get_type_hints(base, include_extras=True)
+        members = tuple(
+            (found.name, shape_of(hints[found.name], f"{here}.{found.name}", (*seen, base)))
+            for found in dataclasses.fields(base)
+        )
+        return ("record", members)
+    if isinstance(base, type) and issubclass(base, enum.Enum):
+        kinds = {KIND_OF.get(type(member.value)) for member in base}
+        if len(kinds) == 1 and None not in kinds:
+            return kinds.pop()
+        raise StartupError(f"{here}: the values of {base.__name__} need one type, such as all str or all int")
+    if isinstance(base, type) and base in KIND_OF:
+        return KIND_OF[base]
+    raise StartupError(
+        f"{here} has the type {base!r}, which a JSON field cannot hold. "
+        "Use int, float, str, bool, date, datetime, UUID, Decimal, an Enum, a dataclass or list[...] of these"
     )

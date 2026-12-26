@@ -1,12 +1,15 @@
 //! Decodes the catalog: models, fields, references and unique rules.
 
+use std::sync::Arc;
+
 use v2_sdk::Val;
 
-use crate::cells::{boolean, datum, fields, id, ids, list, option, text};
+use crate::cells::{MAX_DEPTH, boolean, datum, fields, id, ids, list, option, parts, text, variant};
 use crate::error::{Error, Res};
 use crate::model::{
     Catalog, Field, FieldId, Kind, Made, Model, ModelId, OnDelete, Reference, Unique,
 };
+use crate::shape::{Node, Shape};
 
 /// The whole catalog: a struct with one field, the models.
 pub fn catalog(raw: &Val) -> Res<Catalog> {
@@ -48,10 +51,11 @@ fn model(raw: &Val) -> Res<Model> {
     })
 }
 
-/// Eight fields: name, kind, nullable, made, default, refers, encrypted, searchable.
+/// Nine fields: name, kind, nullable, made, default, refers, encrypted, searchable,
+/// and the shape of a JSON field.
 fn field(raw: &Val) -> Res<Field> {
     const AT: &str = "decode_field";
-    let f = fields(raw, 8, AT)?;
+    let f = fields(raw, 9, AT)?;
     let made = match option(&f[3]) {
         Some(value) => Some(made(text(value, AT)?)?),
         None => None,
@@ -64,15 +68,67 @@ fn field(raw: &Val) -> Res<Field> {
         Some(value) => Some(reference(value)?),
         None => None,
     };
+    let name = text(&f[0], AT)?;
+    let kind = kind(text(&f[1], AT)?)?;
+    let shape = match option(&f[8]) {
+        Some(value) => Some(Arc::new(Shape::new(node(value, 0)?))),
+        None => None,
+    };
+    if shape.is_some() != (kind == Kind::Json) {
+        return Err(Error::new(AT, format!("field \"{name}\": a shape is for a JSON field, and each one has it")));
+    }
+    // A default is kept in the form that a value of the field travels in.
+    let default = match (&shape, default) {
+        (Some(shape), Some(value)) => Some(
+            shape
+                .document(&value, name)
+                .map_err(|fault| Error::new(AT, format!("the default does not fit: {fault:?}")))?,
+        ),
+        (_, default) => default,
+    };
+    // Nothing makes a text key: the code gives it, so it is a plain required field.
+    let made = made.filter(|made| !(*made == Made::Key && kind == Kind::Text));
     Ok(Field {
-        name: text(&f[0], AT)?.into(),
-        kind: kind(text(&f[1], AT)?)?,
+        name: name.into(),
+        kind,
         nullable: boolean(&f[2], AT)?,
         made,
         default,
         refers,
         encrypted: boolean(&f[6], AT)?,
         searchable: boolean(&f[7], AT)?,
+        shape,
+    })
+}
+
+/// The shape of a JSON value: the name of a kind, or `optional`, `list` or
+/// `record` with its parts.
+fn node(raw: &Val, depth: usize) -> Res<Node> {
+    const AT: &str = "decode_shape";
+    if depth > MAX_DEPTH {
+        return Err(Error::new(AT, "the type of a JSON field is nested too deeply"));
+    }
+    let (name, rest) = variant(raw, AT)?;
+    Ok(match name {
+        "bool" => Node::Bool,
+        "int" => Node::Int,
+        "float" => Node::Float,
+        "text" => Node::Text,
+        "date" => Node::Date,
+        "time" => Node::Time,
+        "uuid" => Node::Uuid,
+        "decimal" => Node::Decimal,
+        "optional" => Node::Optional(Box::new(node(&parts(rest, 1, AT)?[0], depth + 1)?)),
+        "list" => Node::List(Box::new(node(&parts(rest, 1, AT)?[0], depth + 1)?)),
+        "record" => {
+            let mut members = Vec::new();
+            for member in list(&parts(rest, 1, AT)?[0], AT)? {
+                let pair = fields(member, 2, AT)?;
+                members.push((text(&pair[0], AT)?.into(), node(&pair[1], depth + 1)?));
+            }
+            Node::Record(members)
+        }
+        other => return Err(Error::new(AT, format!("unknown shape \"{other}\""))),
     })
 }
 

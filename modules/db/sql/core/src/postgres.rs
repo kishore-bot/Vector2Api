@@ -56,12 +56,59 @@ impl Dialect for Postgres {
         format!("starts_with({column}, {value})")
     }
 
-    fn search(&self, column: &str, value: &str) -> String {
+    fn order(&self, column: &str, down: bool) -> String {
+        if down {
+            format!("{column} DESC NULLS FIRST")
+        } else {
+            format!("{column} ASC NULLS LAST")
+        }
+    }
+
+    fn group_order(&self, place: u32, _expr: &str, down: bool) -> String {
+        // Output columns are numbered from 1 in SQL.
+        format!("{} {}", place + 1, if down { "DESC" } else { "ASC" })
+    }
+
+    fn comparable(&self, expr: &str, _kind: Kind) -> String {
+        expr.to_owned()
+    }
+
+    fn exact(&self, column: &str, value: &str) -> String {
+        format!("{column} = {value}")
+    }
+
+    fn in_list(&self, column: &str, list: &str, _kind: Kind) -> String {
+        format!("{column} = ANY({list})")
+    }
+
+    fn sum(&self, column: &str, kind: Kind) -> String {
+        match kind {
+            Kind::Int => format!("CAST(sum({column}) AS bigint)"),
+            _ => format!("sum({column})"),
+        }
+    }
+
+    fn average(&self, column: &str, kind: Kind) -> String {
+        match kind {
+            Kind::Int | Kind::Float => format!("CAST(avg({column}) AS double precision)"),
+            _ => format!("avg({column})"),
+        }
+    }
+
+    fn least(&self, column: &str, _kind: Kind) -> String {
+        format!("min({column})")
+    }
+
+    fn most(&self, column: &str, _kind: Kind) -> String {
+        format!("max({column})")
+    }
+
+    fn search(&self, column: &str, value: &str, _null_matters: bool) -> Result<String, String> {
         // Same words as the GIN index of `Searchable` fields: punctuation is a space.
-        format!(
+        Ok(format!(
             "to_tsvector('simple', regexp_replace({column}, '[[:punct:]]+', ' ', 'g')) \
              @@ plainto_tsquery('simple', {value})"
-        )
+        ))
     }
 
     fn same(&self, left: &str, right: &str) -> String {

@@ -10,6 +10,7 @@ use crate::driver::{Fault, Rows};
 use crate::op::Slot;
 use crate::plan::Math;
 use crate::program::Source;
+use crate::{new_key, search};
 
 static NULL: Datum = Datum::Null;
 
@@ -92,6 +93,29 @@ pub fn eval<R: Rows>(
             };
             Ok(Datum::List(vec![value; length].into()))
         }
+        Source::NewKey { given, like, .. } => new_key::fill(slots, *given, *like),
+        Source::Document { of, shape, field, many } => {
+            let value = eval(of, ctx, slots, results)?;
+            if !*many {
+                return shape.document(&value, field);
+            }
+            match value {
+                Datum::Null => Ok(Datum::Null),
+                Datum::List(items) => {
+                    let documents = items
+                        .iter()
+                        .map(|item| shape.document(item, field))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    Ok(Datum::List(documents.into()))
+                }
+                _ => Err(Fault::Form(format!("field \"{field}\" needs a list of values here"))),
+            }
+        }
+        Source::Cells { of, shape, field } => match eval(of, ctx, slots, results)? {
+            Datum::Null => Ok(Datum::Null),
+            Datum::Text(text) => shape.cells(&text, field),
+            _ => Err(Fault::Broken(format!("the JSON field \"{field}\" did not come back as a text"))),
+        },
     }
 }
 
@@ -163,6 +187,15 @@ pub fn check(checks: &[Check], slots: &[Datum]) -> Result<(), Failure> {
                     ))));
                 }
             }
+            Check::Search(slot) => match slots.get(usize::from(slot.0)).unwrap_or(&NULL) {
+                Datum::Null => {}
+                Datum::Text(text) => {
+                    if let Some(why) = search::refusal(text) {
+                        return Err(Failure::refused("E_VALIDATION", &why));
+                    }
+                }
+                _ => return Err(Failure::Fault(Fault::Form("a search needs a text".into()))),
+            },
             Check::Range { slot, low, high, what } => {
                 let value = slots.get(usize::from(slot.0)).unwrap_or(&NULL);
                 match value {

@@ -4,15 +4,33 @@
 
 mod compile;
 mod compiled;
+mod create;
+mod create_column;
 mod cx;
 mod dialect;
 mod filter;
+mod mysql;
 mod page;
 mod postgres;
 mod read;
+mod script;
+mod script_build;
+mod script_dialect;
+mod script_entry;
+mod script_insert;
+mod script_owner;
+mod script_update;
+mod script_value;
+mod sqlite;
 mod write;
 
 pub use compile::compile;
 pub use compiled::{Column, Compiled};
+pub use create::{Made, create};
 pub use dialect::{Bind, Dialect};
+pub use mysql::MySql;
 pub use postgres::Postgres;
+pub use script::{Arg, NewKeys, Repeat, Role, Script, Statement};
+pub use script_dialect::{Engine, ScriptDialect};
+pub use script_entry::script;
+pub use sqlite::Sqlite;

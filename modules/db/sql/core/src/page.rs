@@ -83,9 +83,10 @@ fn cursor(
     let mut keys = Vec::with_capacity(order.len());
     for (item, slot) in order.iter().zip(after) {
         let f: &Field = field_of(model, item.field)?;
+        let value = cx.arg(*slot, f.kind, false)?;
         keys.push(Key {
-            column: cx.column(alias, &f.name),
-            value: cx.arg(*slot, f.kind, false)?,
+            column: cx.d.comparable(&cx.compared(alias, f), f.kind),
+            value: cx.d.comparable(&value, f.kind),
             down: item.down,
         });
     }

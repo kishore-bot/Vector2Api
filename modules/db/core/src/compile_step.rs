@@ -30,7 +30,7 @@ pub fn step(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
 }
 
 /// The model that a step works on. A check works on no model.
-fn model_of(step: &Step) -> Option<ModelId> {
+pub(crate) fn model_of(step: &Step) -> Option<ModelId> {
     match step {
         Step::Get { model, .. }
         | Step::Find { model, .. }
@@ -203,10 +203,25 @@ fn add(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
     for (field, value) in values {
         let is_item = matches!(value, Value::Item { .. });
         let src = b.source(value)?;
-        let slot = b.lift(src, if is_item { None } else { like });
+        let src = b.written(*model, *field, src, is_item)?;
+        let kind = b.field(*model, *field)?.kind;
+        let slot = b.lift(src, if is_item { None } else { like }, Some(kind));
         written.push((*field, slot));
     }
     b.item = None;
+    // A UUID key is made here, the same for every database. A key that the code
+    // gives stays; only an empty one is made.
+    let key = b.field(*model, owner.key)?;
+    if key.made == Some(Made::Key) && key.kind == Kind::Uuid {
+        let at = written.iter().position(|(field, _)| *field == owner.key);
+        let given = at.map(|at| written[at].1);
+        let step = u16::try_from(index).map_err(|_| b.fail("internal: too many steps"))?;
+        let slot = b.slot(Source::NewKey { step, given, like });
+        match at {
+            Some(at) => written[at].1 = slot,
+            None => written.push((owner.key, slot)),
+        }
+    }
     // The engine's own values: the version starts at 1, a made time is now, and
     // a default is used when the code gives nothing.
     for (index_field, field) in owner.fields.iter().enumerate() {
@@ -223,12 +238,13 @@ fn add(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
         } else {
             continue;
         };
-        let slot = b.lift(src, like);
+        let slot = b.lift(src, like, Some(field.kind));
         written.push((id, slot));
     }
     if let Some(tenant) = owner.tenant {
         b.tenant_used = true;
-        let slot = b.lift(Source::Tenant, like);
+        // No kind: the tenant of the conditions is the same value.
+        let slot = b.lift(Source::Tenant, like, None);
         written.push((tenant, slot));
     }
     let owned = b.owned(&written, *model, many)?;
@@ -599,11 +615,19 @@ pub fn reply(b: &mut Build<'_>, answer: &Answer) -> Res<Reply> {
             if let Value::Const(Datum::Bytes(_)) = value {
                 return Err(b.fail("the answer is bytes; a JSON answer cannot hold bytes, so answer text"));
             }
-            Reply::Slot(b.slot_of(value)?)
+            let slot = b.slot_of(value)?;
+            match b.sources.get(usize::from(slot.0)) {
+                Some(Source::Cells { shape, field, .. }) => Reply::Document {
+                    slot,
+                    shape: std::sync::Arc::clone(shape),
+                    field: field.clone(),
+                },
+                _ => Reply::Slot(slot),
+            }
         }
         Answer::Rows { step, fields } => {
             let produced = b.produced_of(step.0)?;
-            let cols = columns(b, &produced, fields)?;
+            let cols = columns(b, step.0, &produced, fields)?;
             match produced.shape {
                 Shape::One => Reply::Row { op: produced.op, cols },
                 Shape::Many => Reply::Rows { op: produced.op, cols },
@@ -612,7 +636,7 @@ pub fn reply(b: &mut Build<'_>, answer: &Answer) -> Res<Reply> {
         }
         Answer::Page { step, fields } => {
             let produced = b.produced_of(step.0)?;
-            let cols = columns(b, &produced, fields)?;
+            let cols = columns(b, step.0, &produced, fields)?;
             match produced.shape {
                 Shape::Page { size } => Reply::Page {
                     op: produced.op,
@@ -631,6 +655,7 @@ pub fn reply(b: &mut Build<'_>, answer: &Answer) -> Res<Reply> {
                 .map(|(place, name)| Col {
                     name: Name::new(name),
                     column: u16::try_from(place).unwrap_or(u16::MAX),
+                    shape: None,
                 })
                 .collect();
             Reply::Groups {
@@ -648,7 +673,13 @@ pub fn reply(b: &mut Build<'_>, answer: &Answer) -> Res<Reply> {
     })
 }
 
-fn columns(b: &Build<'_>, produced: &Produced, fields: &[(Box<str>, FieldId)]) -> Res<Box<[Col]>> {
+fn columns(b: &Build<'_>, step: u16, produced: &Produced, fields: &[(Box<str>, FieldId)]) -> Res<Box<[Col]>> {
+    let model = b
+        .plan
+        .steps
+        .get(usize::from(step))
+        .and_then(model_of)
+        .ok_or_else(|| b.fail("internal: the answer reads a step without a model"))?;
     fields
         .iter()
         .map(|(name, field)| -> Res<Col> {
@@ -658,6 +689,7 @@ fn columns(b: &Build<'_>, produced: &Produced, fields: &[(Box<str>, FieldId)]) -
             Ok(Col {
                 name: Name::new(name),
                 column,
+                shape: b.field(model, *field)?.shape.clone(),
             })
         })
         .collect()

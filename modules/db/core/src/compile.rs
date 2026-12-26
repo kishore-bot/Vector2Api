@@ -67,6 +67,8 @@ pub struct Build<'a> {
     pub trips: Vec<Trip>,
     /// The source of each slot: slot k is `sources[k]`.
     pub sources: Vec<Source>,
+    /// The kind of field that each slot is for, where it is for one.
+    kinds: Vec<Option<Kind>>,
     pub open: Open,
     pub produced: Vec<Option<Produced>>,
     /// The last statement that wrote each model.
@@ -96,6 +98,7 @@ impl<'a> Build<'a> {
             op_trip: Vec::new(),
             trips: Vec::new(),
             sources: Vec::new(),
+            kinds: Vec::new(),
             open: Open::default(),
             produced: vec![None; plan.steps.len()],
             last_write: vec![None; cat.models.len()],
@@ -142,7 +145,15 @@ impl<'a> Build<'a> {
     /// A slot that holds the value from `src`. The same source shares one slot.
     /// If the source reads a statement of the open trip, that trip closes first.
     pub fn slot(&mut self, src: Source) -> Slot {
-        if let Some(index) = self.sources.iter().position(|known| *known == src) {
+        self.slot_for(src, None)
+    }
+
+    /// Two values share one slot only when they come from one place and go into
+    /// fields of one kind: a statement binds each of its values with one kind,
+    /// so `None` written to a text and to a time are two values.
+    pub fn slot_for(&mut self, src: Source, kind: Option<Kind>) -> Slot {
+        let same = self.sources.iter().zip(&self.kinds).position(|(known, held)| *known == src && *held == kind);
+        if let Some(index) = same {
             return Slot(index as u16);
         }
         if self.reads_open(&src) {
@@ -150,32 +161,38 @@ impl<'a> Build<'a> {
         }
         let slot = Slot(self.sources.len() as u16);
         self.sources.push(src.clone());
+        self.kinds.push(kind);
         self.open.fills.push((slot, src));
         slot
     }
 
-    /// A constant, in a slot.
+    /// A whole number of the engine, such as a limit, in a slot.
     pub fn constant(&mut self, datum: Datum) -> Slot {
-        self.slot(Source::Const(datum))
+        self.slot_for(Source::Const(datum), Some(Kind::Int))
     }
 
     /// A slot for a value that holds a list of `like` length: each row gets it.
-    pub fn lift(&mut self, src: Source, like: Option<Slot>) -> Slot {
-        match like {
-            Some(list) => self.slot(Source::Repeat {
+    pub fn lift(&mut self, src: Source, like: Option<Slot>, kind: Option<Kind>) -> Slot {
+        let src = match like {
+            Some(list) => Source::Repeat {
                 of: Box::new(src),
                 like: list,
-            }),
-            None => self.slot(src),
-        }
+            },
+            None => src,
+        };
+        self.slot_for(src, kind)
     }
 
     fn reads_open(&self, src: &Source) -> bool {
         match src {
             Source::Prior { op, .. } => self.op_trip.get(*op) == Some(&self.trips.len()),
             Source::Math { left, right, .. } => self.reads_open(left) || self.reads_open(right),
-            Source::Items { of, .. } | Source::Repeat { of, .. } => self.reads_open(of),
-            Source::Const(_) | Source::Arg { .. } | Source::Now | Source::Tenant => false,
+            Source::Items { of, .. }
+            | Source::Repeat { of, .. }
+            | Source::Document { of, .. }
+            | Source::Cells { of, .. } => self.reads_open(of),
+            // `NewKey` reads only slots that are filled before it is.
+            Source::Const(_) | Source::Arg { .. } | Source::Now | Source::Tenant | Source::NewKey { .. } => false,
         }
     }
 
@@ -237,6 +254,14 @@ impl<'a> Build<'a> {
     /// The value of the slot must have the kind of a field once its trip has filled it.
     pub fn typed(&mut self, slot: Slot, kind: Kind) {
         let check = Check::Kind(slot, kind);
+        if !self.open.checks.contains(&check) {
+            self.open.checks.push(check);
+        }
+    }
+
+    /// The slot must hold a search text within the limits.
+    pub fn search_slot(&mut self, slot: Slot) {
+        let check = Check::Search(slot);
         if !self.open.checks.contains(&check) {
             self.open.checks.push(check);
         }

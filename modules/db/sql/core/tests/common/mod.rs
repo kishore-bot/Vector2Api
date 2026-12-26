@@ -17,6 +17,7 @@ pub fn field(name: &str, kind: Kind, nullable: bool) -> Field {
         refers: None,
         encrypted: false,
         searchable: false,
+        shape: None,
     }
 }
 
@@ -91,3 +92,57 @@ pub fn pg_err(op: &Op) -> String {
         Err(message) => message,
     }
 }
+
+/// Scripts for SQLite. A failure is a test failure.
+pub fn lite(op: &Op) -> v2_sql::Script {
+    match v2_sql::script(&catalog(), op, &v2_sql::Sqlite) {
+        Ok(script) => script,
+        Err(message) => panic!("script failed: {message}"),
+    }
+}
+
+/// Scripts for MySQL. A failure is a test failure.
+pub fn my(op: &Op) -> v2_sql::Script {
+    match v2_sql::script(&catalog(), op, &v2_sql::MySql) {
+        Ok(script) => script,
+        Err(message) => panic!("script failed: {message}"),
+    }
+}
+
+/// The refusal of a script for MySQL.
+pub fn my_err(op: &Op) -> String {
+    match v2_sql::script(&catalog(), op, &v2_sql::MySql) {
+        Ok(script) => panic!("expected a refusal, got {:?}", script.steps),
+        Err(message) => message,
+    }
+}
+
+/// A model with a decimal, for the decimal tests: `prices(id, amount)`.
+pub fn prices() -> v2_db::model::Model {
+    use v2_db::model::{Field, Made, Model};
+    let field = |name: &str, kind: Kind| Field {
+        name: name.into(),
+        kind,
+        nullable: false,
+        made: None,
+        default: None,
+        refers: None,
+        encrypted: false,
+        searchable: false,
+        shape: None,
+    };
+    let mut id = field("id", Kind::Int);
+    id.made = Some(Made::Key);
+    Model {
+        name: "Price".into(),
+        table: "prices".into(),
+        fields: vec![id, field("amount", Kind::Decimal)],
+        key: FieldId(0),
+        tenant: None,
+        deleted: None,
+        version: None,
+        unique: Vec::new(),
+        index: Vec::new(),
+    }
+}
+

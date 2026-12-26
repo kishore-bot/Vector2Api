@@ -20,13 +20,30 @@ impl Cx<'_> {
             Filter::Compare { field, sign, slot } => {
                 let f = field_of(model, *field)?;
                 let value = self.arg(*slot, f.kind, false)?;
-                format!("{} {} {value}", self.column(alias, &f.name), sign_text(*sign))
+                // A tenant must match byte for byte (MySQL ignores case and trailing spaces).
+                if model.tenant == Some(*field) && *sign == Sign::Equal && is_text_like(f.kind) {
+                    return Ok(self.d.exact(&self.column(alias, &f.name), &value));
+                }
+                let column = self.d.comparable(&self.compared(alias, f), f.kind);
+                let value = self.d.comparable(&value, f.kind);
+                format!("{column} {} {value}", sign_text(*sign))
             }
             Filter::Same { field, sign, slot } => {
                 let f = field_of(model, *field)?;
                 let value = self.arg(*slot, f.kind, false)?;
-                let column = self.column(alias, &f.name);
+                let column = self.d.comparable(&self.compared(alias, f), f.kind);
+                let value = self.d.comparable(&value, f.kind);
                 match sign {
+                    // Under an odd number of NOT the plain forms below are wrong:
+                    // with an empty value they are unknown for a row that must
+                    // come back, so it would be lost in silence. These are never
+                    // unknown for an empty value. They cannot use the index.
+                    Sign::Equal if self.negated => format!(
+                        "CASE WHEN {value} IS NULL THEN {column} IS NULL ELSE {column} = {value} END"
+                    ),
+                    Sign::NotEqual if self.negated => format!(
+                        "CASE WHEN {value} IS NULL THEN {column} IS NOT NULL ELSE {column} <> {value} END"
+                    ),
                     Sign::Equal => self.d.equal_or_empty(&column, &value),
                     Sign::NotEqual => self.d.differs_or_filled(&column, &value),
                     _ => return Err("a same-filter is only Equal or NotEqual".into()),
@@ -41,7 +58,7 @@ impl Cx<'_> {
                 let f = field_of(model, *field)?;
                 // An empty list makes `= ANY` false, which is what the plan wants.
                 let list = self.arg(*slot, f.kind, true)?;
-                format!("{} = ANY({list})", self.column(alias, &f.name))
+                self.d.in_list(&self.compared(alias, f), &list, f.kind)
             }
             Filter::InRows {
                 field,
@@ -54,32 +71,49 @@ impl Cx<'_> {
                 let t = field_of(target, *take)?;
                 // The inner table gets its own scope, so its names never mix with ours.
                 let sub = self.scope();
-                let inner = self.filter(target, &sub, filter)?;
+                // The WHERE of the subquery keeps only the rows for which it is
+                // true, so its own NOTs are counted from none, whatever stands
+                // around it. Around it, NOT IN is unknown for every row when the
+                // list holds one empty value, so then the empty values are left out.
+                let negated = std::mem::replace(&mut self.negated, false);
+                let inner = self.filter(target, &sub, filter);
+                self.negated = negated;
+                let mut inner = inner?;
+                if negated && t.nullable {
+                    inner = format!("({inner}) AND {} IS NOT NULL", self.column(&sub, &t.name));
+                }
                 format!(
                     "{} IN (SELECT {} FROM {} WHERE {inner})",
-                    self.column(alias, &f.name),
-                    self.column(&sub, &t.name),
+                    self.d.comparable(&self.compared(alias, f), f.kind),
+                    self.d.comparable(&self.compared(&sub, t), t.kind),
                     self.table(target, &sub)
                 )
             }
             Filter::Contains { field, slot } => {
                 let f = text_field(field_of(model, *field)?, "contains")?;
                 let value = self.arg(*slot, Kind::Text, false)?;
-                self.d.contains(&self.column(alias, &f.name), &value)
+                self.d.contains(&self.compared(alias, f), &value)
             }
             Filter::StartsWith { field, slot } => {
                 let f = text_field(field_of(model, *field)?, "starts_with")?;
                 let value = self.arg(*slot, Kind::Text, false)?;
-                self.d.starts_with(&self.column(alias, &f.name), &value)
+                self.d.starts_with(&self.compared(alias, f), &value)
             }
             Filter::Search { field, slot } => {
                 let f = text_field(field_of(model, *field)?, "search")?;
                 let value = self.arg(*slot, Kind::Text, false)?;
-                self.d.search(&self.column(alias, &f.name), &value)
+                // The plain column: the search index is on it, with its own collation.
+                let null_matters = self.negated && f.nullable;
+                self.d.search(&self.column(alias, &f.name), &value, null_matters)?
             }
             Filter::All(list) => self.join(model, alias, list, "AND", "TRUE")?,
             Filter::Any(list) => self.join(model, alias, list, "OR", "FALSE")?,
-            Filter::Not(inner) => format!("NOT ({})", self.filter(model, alias, inner)?),
+            Filter::Not(inner) => {
+                self.negated = !self.negated;
+                let inner = self.filter(model, alias, inner);
+                self.negated = !self.negated;
+                format!("NOT ({})", inner?)
+            }
         })
     }
 
@@ -101,6 +135,10 @@ impl Cx<'_> {
         }
         Ok(parts.join(&format!(" {word} ")))
     }
+}
+
+fn is_text_like(kind: Kind) -> bool {
+    matches!(kind, Kind::Text | Kind::Uuid)
 }
 
 fn sign_text(sign: Sign) -> &'static str {

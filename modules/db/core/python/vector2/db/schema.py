@@ -9,7 +9,7 @@ import typing
 from dataclasses import dataclass
 from typing import Any, Union
 
-from vector2.db.kinds import kind_and_nullable, unwrap_hint
+from vector2.db.kinds import kind_and_nullable, shape_of, unwrap_hint
 from vector2.db.markers import Encrypted, Index, Ref, Searchable, SoftDelete, Unique
 from vector2.db.model import ModelDecl, Model, decl_of
 from vector2.errors import StartupError
@@ -32,6 +32,8 @@ class FieldSpec:
     across_tenants: bool
     index: bool
     soft: bool
+    # What a JSON field holds, for the core; None for every other kind.
+    shape: object
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -134,6 +136,8 @@ def _field(cls: type, found: dataclasses.Field, hint: Any, decl: ModelDecl) -> F
         # The migration makes the index of a Ref by itself, without the tenant in front.
         index=indexed,
         soft=soft,
+        # A column that may be empty says so itself; the shape is of what it holds.
+        shape=shape_of(unwrap_hint(hint)[0], here) if kind == "json" else None,
     )
 
 

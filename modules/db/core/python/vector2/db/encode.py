@@ -93,6 +93,7 @@ class Ids:
             refers,
             found.encrypted,
             found.searchable,
+            found.shape,
         )
 
 

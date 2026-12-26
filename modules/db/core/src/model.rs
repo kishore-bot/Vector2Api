@@ -1,6 +1,9 @@
 //! Tables as data. Made once at startup from the model classes.
 
+use std::sync::Arc;
+
 use crate::datum::Datum;
+use crate::shape::Shape;
 
 /// The place of a model in the [`Catalog`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -45,6 +48,9 @@ pub struct Field {
     /// Sealed before it is stored. It cannot be compared, sorted or unique.
     pub encrypted: bool,
     pub searchable: bool,
+    /// What a JSON field holds. Set for every field of kind `Json` that Python
+    /// declares, and for no other.
+    pub shape: Option<Arc<Shape>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

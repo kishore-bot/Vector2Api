@@ -38,6 +38,7 @@ fn field(name: &str, kind: Kind, nullable: bool) -> Field {
         refers: None,
         encrypted: false,
         searchable: false,
+        shape: None,
     }
 }
 

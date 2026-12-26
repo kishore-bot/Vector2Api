@@ -4,7 +4,8 @@
 use crate::model::{FieldId, ModelId};
 use crate::plan::{Math, Order, Sign, Sum};
 
-/// The place of a value in the list that comes with each run.
+/// The place of a value in the list that comes with each run. The slots of a
+/// statement are numbered from 0 without a gap, and the list holds those only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Slot(pub u16);
 
@@ -68,6 +69,12 @@ pub enum Filter {
     All(Vec<Self>),
     /// An empty list is false.
     Any(Vec<Self>),
+    /// The rows for which the inner condition is false. An empty field compared
+    /// with a filled value stays unknown, so its row comes back neither way. An
+    /// empty VALUE is different: under an odd number of `Not`, `Same` with an
+    /// empty value must give every filled field for `Equal` and every empty one
+    /// for `NotEqual`, and an empty value in the rows of `InRows` must not take
+    /// every row away.
     Not(Box<Self>),
 }
 

@@ -39,6 +39,10 @@ pub fn write<R: Rows>(reply: &Reply, done: &Done<R>, json: bool) -> Result<Out, 
     }
 }
 
+fn not_a_text(name: &str) -> Failure {
+    fault(Fault::Broken(format!("the JSON column \"{name}\" did not come back as a text")))
+}
+
 fn fault(error: Fault) -> Failure {
     Failure::Fault(error)
 }
@@ -75,6 +79,10 @@ fn write_json<R: Rows>(reply: &Reply, done: &Done<R>, out: &mut Vec<u8>) -> Resu
     match reply {
         Reply::Nothing => out.extend_from_slice(b"null"),
         Reply::Slot(slot) => json::datum(slot_value(done, *slot)?, out).map_err(fault)?,
+        Reply::Document { slot, shape, field } => match slot_value(done, *slot)? {
+            Datum::Null => out.extend_from_slice(b"null"),
+            value => shape.write(value, field, out).map_err(fault)?,
+        },
         Reply::Row { op, cols } => {
             let found = rows(done, *op)?;
             if found.is_empty() {
@@ -139,9 +147,18 @@ fn json_object<R: Rows>(found: &R, row: usize, cols: &[Col], out: &mut Vec<u8>) 
     for (index, col) in cols.iter().enumerate() {
         comma(out, index);
         out.extend_from_slice(&col.name.json);
-        found
-            .write_json(row, usize::from(col.column), out)
-            .map_err(fault)?;
+        match &col.shape {
+            Some(shape) if !found.keeps_documents() => {
+                match found.get(row, usize::from(col.column)).map_err(fault)? {
+                    Datum::Null => out.extend_from_slice(b"null"),
+                    Datum::Text(text) => shape.rewrite(&text, &col.name.text, out).map_err(fault)?,
+                    _ => return Err(not_a_text(&col.name.text)),
+                }
+            }
+            _ => found
+                .write_json(row, usize::from(col.column), out)
+                .map_err(fault)?,
+        }
     }
     out.push(b'}');
     Ok(())
@@ -150,7 +167,7 @@ fn json_object<R: Rows>(found: &R, row: usize, cols: &[Col], out: &mut Vec<u8>) 
 fn cells<R: Rows>(reply: &Reply, done: &Done<R>) -> Result<Datum, Failure> {
     Ok(match reply {
         Reply::Nothing => Datum::Null,
-        Reply::Slot(slot) => slot_value(done, *slot)?.clone(),
+        Reply::Slot(slot) | Reply::Document { slot, .. } => slot_value(done, *slot)?.clone(),
         Reply::Row { op, cols } => {
             let found = rows(done, *op)?;
             if found.is_empty() {
@@ -203,7 +220,13 @@ fn cells<R: Rows>(reply: &Reply, done: &Done<R>) -> Result<Datum, Failure> {
 fn row_cells<R: Rows>(found: &R, row: usize, cols: &[Col]) -> Result<Datum, Failure> {
     let mut values = Vec::with_capacity(cols.len());
     for col in cols {
-        values.push(found.get(row, usize::from(col.column)).map_err(fault)?);
+        let value = found.get(row, usize::from(col.column)).map_err(fault)?;
+        values.push(match (&col.shape, value) {
+            (Some(shape), Datum::Text(text)) => shape.cells(&text, &col.name.text).map_err(fault)?,
+            (Some(_), Datum::Null) | (None, Datum::Null) => Datum::Null,
+            (Some(_), _) => return Err(not_a_text(&col.name.text)),
+            (None, value) => value,
+        });
     }
     Ok(Datum::List(values.into()))
 }

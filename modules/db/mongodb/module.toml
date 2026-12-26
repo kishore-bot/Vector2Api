@@ -1,6 +1,15 @@
 [module]
 name = "mongodb"
 about = "MongoDB"
-state = "planned"
+state = "trial"
 needs = ["db"]
-gives = ["db.run/1"]
+gives = ["db.load/1", "db.run/1", "db.begin/1", "db.end/1", "db.command/1"]
+secrets = ["password"]
+
+[[commands]]
+name = "db"
+about = "Shows and changes the schema of the database"
+service = "db.command/1"
+needs = "a database module"
+entry = "--database"
+dev = ["dev"]

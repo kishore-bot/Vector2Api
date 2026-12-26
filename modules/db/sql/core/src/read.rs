@@ -87,7 +87,7 @@ pub(crate) fn counts(
         let cond = cx.filter(model, &alias, mark)?;
         parts.push(cx.d.count_when(&cond));
     }
-    let columns = vec![Column::Number; parts.len()];
+    let columns = vec![Column::Number(Kind::Int); parts.len()];
     let sql = format!(
         "SELECT {} FROM {} WHERE {base}",
         parts.join(", "),
@@ -113,13 +113,19 @@ pub(crate) fn group(
         return Err("a group needs a field to group by or a number to add up".into());
     }
     let mut parts = Vec::with_capacity(by.len() + sums.len());
+    let mut kinds = Vec::with_capacity(by.len() + sums.len());
     let mut columns = Vec::with_capacity(by.len() + sums.len());
     let mut group_by = Vec::with_capacity(by.len());
+    // What each output column is sorted by.
+    let mut sortable = Vec::with_capacity(by.len() + sums.len());
     for id in by {
         let f = field_of(model, *id)?;
-        let column = cx.column(&alias, &f.name);
-        parts.push(column.clone());
-        group_by.push(column);
+        parts.push(cx.column(&alias, &f.name));
+        kinds.push(f.kind);
+        // Equal decimals that are written differently are one group.
+        let compared = cx.compared(&alias, f);
+        group_by.push(cx.d.comparable(&compared, f.kind));
+        sortable.push(compared);
         columns.push(Column::Field(*id));
     }
     for (sum, field) in sums {
@@ -127,31 +133,32 @@ pub(crate) fn group(
             (Sum::Count, _) => "count(*)".to_owned(),
             (other, None) => return Err(format!("{other:?} needs a field to add up")),
             (Sum::CountDistinct, Some(id)) => {
-                format!("count(DISTINCT {})", cx.column(&alias, &field_of(model, *id)?.name))
+                let f = field_of(model, *id)?;
+                format!("count(DISTINCT {})", cx.d.comparable(&cx.compared(&alias, f), f.kind))
             }
             // The kinds of the results: a sum of Int is a bigint (the server gives numeric),
             // an average of Int or Float is a double, and a Decimal stays exact (numeric).
             (Sum::Sum, Some(id)) => {
                 let f = field_of(model, *id)?;
-                let column = cx.column(&alias, &f.name);
-                match f.kind {
-                    Kind::Int => format!("CAST(sum({column}) AS bigint)"),
-                    _ => format!("sum({column})"),
-                }
+                cx.d.sum(&cx.column(&alias, &f.name), f.kind)
             }
             (Sum::Average, Some(id)) => {
                 let f = field_of(model, *id)?;
-                let column = cx.column(&alias, &f.name);
-                match f.kind {
-                    Kind::Int | Kind::Float => format!("CAST(avg({column}) AS double precision)"),
-                    _ => format!("avg({column})"),
-                }
+                cx.d.average(&cx.column(&alias, &f.name), f.kind)
             }
-            (Sum::Least, Some(id)) => format!("min({})", cx.column(&alias, &field_of(model, *id)?.name)),
-            (Sum::Most, Some(id)) => format!("max({})", cx.column(&alias, &field_of(model, *id)?.name)),
+            (Sum::Least, Some(id)) => {
+                let f = field_of(model, *id)?;
+                cx.d.least(&cx.compared(&alias, f), f.kind)
+            }
+            (Sum::Most, Some(id)) => {
+                let f = field_of(model, *id)?;
+                cx.d.most(&cx.compared(&alias, f), f.kind)
+            }
         };
+        sortable.push(aggregate.clone());
         parts.push(aggregate);
-        columns.push(Column::Number);
+        kinds.push(number_kind(model, *sum, *field)?);
+        columns.push(Column::Number(number_kind(model, *sum, *field)?));
     }
     let cond = cx.filter(model, &alias, filter)?;
     let mut sql = format!(
@@ -164,17 +171,28 @@ pub(crate) fn group(
     }
     let mut ordering = Vec::with_capacity(order.len());
     for (place, down) in order {
-        if usize::from(*place) >= parts.len() {
+        let Some(expr) = sortable.get(usize::from(*place)) else {
             return Err(format!("group order names column {place}, but there are {} columns", parts.len()));
-        }
-        // Output columns are numbered from 1 in SQL.
-        ordering.push(format!("{} {}", u32::from(*place) + 1, if *down { "DESC" } else { "ASC" }));
+        };
+        let expr = cx.d.comparable(expr, kinds[usize::from(*place)]);
+        ordering.push(cx.d.group_order(u32::from(*place), &expr, *down));
     }
     if !ordering.is_empty() {
         sql.push_str(&format!(" ORDER BY {}", ordering.join(", ")));
     }
     sql.push_str(&format!(" LIMIT {}", cx.arg(limit, v2_db::model::Kind::Int, false)?));
     Ok((sql, columns))
+}
+
+/// The kind of an aggregate. PostgreSQL reports the same one; other databases do not.
+fn number_kind(model: &v2_db::model::Model, sum: Sum, field: Option<FieldId>) -> Result<Kind, String> {
+    let Some(id) = field else { return Ok(Kind::Int) };
+    let kind = field_of(model, id)?.kind;
+    Ok(match sum {
+        Sum::Count | Sum::CountDistinct => Kind::Int,
+        Sum::Average if kind == Kind::Int => Kind::Float,
+        Sum::Sum | Sum::Average | Sum::Least | Sum::Most => kind,
+    })
 }
 
 /// ` ORDER BY ...` for a list of orders, or nothing. An empty value is the
@@ -191,12 +209,9 @@ pub(crate) fn order_list(
     let mut parts = Vec::with_capacity(order.len());
     for item in order {
         let f = field_of(model, item.field)?;
-        let column = cx.column(alias, &f.name);
-        parts.push(if item.down {
-            format!("{column} DESC NULLS FIRST")
-        } else {
-            format!("{column} ASC NULLS LAST")
-        });
+        // A decimal sorts by its value, not by its text.
+        let column = cx.d.comparable(&cx.compared(alias, f), f.kind);
+        parts.push(cx.d.order(&column, item.down));
     }
     Ok(format!(" ORDER BY {}", parts.join(", ")))
 }
