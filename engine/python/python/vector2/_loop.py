@@ -154,7 +154,13 @@ def run(app, host=None, port=None, ready=None, shared=None):
                 print(f"listening on {server.url}", flush=True)
             elif ready is not None:
                 ready(server)
-            return await server.finished()
+            cut_off = await server.finished()
+        if server.tasks():
+            # They ignore their cancellation. asyncio would wait for them for ever.
+            print(f"stopped, {cut_off} requests cut off", flush=True)
+            logging.shutdown()
+            os._exit(1)
+        return cut_off
 
     cut_off = asyncio.run(main(), loop_factory=loop_factory(app))
     # A child of `vector2 dev` gets `ready`; its parent decides what a stop means.
