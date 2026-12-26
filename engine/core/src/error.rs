@@ -1,0 +1,247 @@
+//! Every error the engine itself can answer with, and the one JSON shape all
+//! errors share:
+//!
+//! `{"error":{"code":"E_NOT_FOUND","message":"..."}}`
+//!
+//! A request that does not fit also has `fields`, a list of
+//! `{"in":"body","field":"items[2].price","message":"must be at least 1"}`.
+
+use std::time::Duration;
+
+use http::StatusCode;
+use http::header::{CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER, WWW_AUTHENTICATE};
+use http::{HeaderName, HeaderValue};
+
+use crate::app::Response;
+use crate::json;
+use crate::schema::Problem;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Error {
+    /// The request does not fit, but no field can be named.
+    BadRequest,
+    UnknownCaller,
+    Forbidden,
+    NotFound,
+    /// The request clashes with the current state, such as a value that is
+    /// taken already. See `refusal` for a message of the application.
+    Conflict,
+    WrongMethod,
+    /// The request did not arrive in time.
+    SlowRequest,
+    BodyTooLarge,
+    NotJson,
+    Internal,
+    /// The tenant sends too much. See `too_many`.
+    TooMany,
+    Busy,
+    Deadline,
+    /// All database connections were in use for too long.
+    PoolTimeout,
+    DatabaseDown,
+    /// The roles of the callers could not be read for too long.
+    RolesUnknown,
+}
+
+impl Error {
+    /// Status, code and message. The only table of its kind.
+    fn parts(self) -> (StatusCode, &'static str, &'static str) {
+        use StatusCode as S;
+        match self {
+            Self::BadRequest => (S::BAD_REQUEST, "E_VALIDATION", "the request is not valid"),
+            Self::UnknownCaller => (
+                S::UNAUTHORIZED,
+                "E_UNAUTHORIZED",
+                "send one valid bearer token",
+            ),
+            Self::Forbidden => (
+                S::FORBIDDEN,
+                "E_FORBIDDEN",
+                "request the permission required for this operation",
+            ),
+            Self::NotFound => (S::NOT_FOUND, "E_NOT_FOUND", "nothing is served here"),
+            Self::Conflict => (
+                S::CONFLICT,
+                "E_CONFLICT",
+                "the request clashes with the current state",
+            ),
+            Self::WrongMethod => (
+                S::METHOD_NOT_ALLOWED,
+                "E_METHOD",
+                "this path does not support the method",
+            ),
+            Self::SlowRequest => (
+                S::REQUEST_TIMEOUT,
+                "E_TIMEOUT",
+                "the request took too long to arrive",
+            ),
+            Self::BodyTooLarge => (S::PAYLOAD_TOO_LARGE, "E_TOO_LARGE", "the body is too large"),
+            Self::NotJson => (
+                S::UNSUPPORTED_MEDIA_TYPE,
+                "E_MEDIA_TYPE",
+                "send the body as content-type application/json",
+            ),
+            Self::Internal => (S::INTERNAL_SERVER_ERROR, "E_INTERNAL", "internal error"),
+            Self::TooMany => (
+                S::TOO_MANY_REQUESTS,
+                "E_RATE_LIMIT",
+                "too many requests, try again later",
+            ),
+            Self::Busy => (
+                S::SERVICE_UNAVAILABLE,
+                "E_OVERLOAD",
+                "the server is busy, try again",
+            ),
+            Self::Deadline => (S::GATEWAY_TIMEOUT, "E_DEADLINE", "the answer took too long"),
+            Self::PoolTimeout => (
+                S::SERVICE_UNAVAILABLE,
+                "E_POOL_TIMEOUT",
+                "the database is busy, try again",
+            ),
+            Self::DatabaseDown => (
+                S::SERVICE_UNAVAILABLE,
+                "E_DATABASE_DOWN",
+                "the database cannot be reached, try again",
+            ),
+            Self::RolesUnknown => (
+                S::SERVICE_UNAVAILABLE,
+                "E_ROLES_UNKNOWN",
+                "the roles cannot be read now, try again",
+            ),
+        }
+    }
+}
+
+impl From<Error> for Response {
+    fn from(error: Error) -> Self {
+        let (status, code, message) = error.parts();
+        let response = error_response(status, code, message, &[]);
+        let extra: Option<(HeaderName, &str)> = match error {
+            Error::UnknownCaller => Some((WWW_AUTHENTICATE, "Bearer")),
+            Error::Busy | Error::PoolTimeout | Error::DatabaseDown => Some((RETRY_AFTER, "1")),
+            _ => None,
+        };
+        match extra {
+            Some((name, value)) => response.header(name, HeaderValue::from_static(value)),
+            None => response,
+        }
+    }
+}
+
+/// The answer to a tenant that has to wait.
+pub fn too_many(wait: Duration) -> Response {
+    // Whole seconds, rounded up, so that the next try has a chance.
+    let seconds = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
+    Response::from(Error::TooMany).header(RETRY_AFTER, seconds.max(1).into())
+}
+
+/// The answer to a request that does not fit.
+pub fn invalid(problems: &[Problem]) -> Response {
+    let (status, code, message) = Error::BadRequest.parts();
+    error_response(status, code, message, problems)
+}
+
+/// The status and code of `error` with another message, as Python sends a
+/// `VectorError`: `refusal(Error::NotFound, "there is no such Order")`.
+pub fn refusal(error: Error, message: &str) -> Response {
+    let (status, code, _) = error.parts();
+    error_response(status, code, message, &[])
+}
+
+/// An error that the application raised.
+pub fn error_response(
+    status: StatusCode,
+    code: &str,
+    message: &str,
+    problems: &[Problem],
+) -> Response {
+    let mut out = b"{\"error\":{\"code\":".to_vec();
+    json::write_str(&mut out, code);
+    out.extend_from_slice(b",\"message\":");
+    json::write_str(&mut out, message);
+    for (i, problem) in problems.iter().enumerate() {
+        out.extend_from_slice(if i == 0 { b",\"fields\":[" } else { b"," });
+        out.extend_from_slice(b"{\"in\":");
+        json::write_str(&mut out, problem.place.name());
+        out.extend_from_slice(b",\"field\":");
+        json::write_str(&mut out, &problem.field);
+        out.extend_from_slice(b",\"message\":");
+        json::write_str(&mut out, &problem.message);
+        out.push(b'}');
+    }
+    if !problems.is_empty() {
+        out.push(b']');
+    }
+    out.extend_from_slice(b"}}");
+    Response::empty(status)
+        .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
+        .body(out)
+}
+
+/// Format a Vector HTTP error as RFC 9457 problem details at the HTTP boundary.
+pub(crate) fn problem_details(mut response: Response) -> Response {
+    if !(response.status.is_client_error() || response.status.is_server_error())
+        || response.parts.is_some()
+    {
+        return response;
+    }
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&response.body) else {
+        return response;
+    };
+    let Some(error) = value.get("error") else {
+        return response;
+    };
+    let (Some(code), Some(detail)) = (
+        error.get("code").and_then(serde_json::Value::as_str),
+        error.get("message").and_then(serde_json::Value::as_str),
+    ) else {
+        return response;
+    };
+    let status = response.status;
+    let mut problem = serde_json::json!({
+        "type": "about:blank",
+        "title": status.canonical_reason().unwrap_or("HTTP error"),
+        "status": status.as_u16(),
+        "detail": detail,
+        "code": code,
+    });
+    if let Some(fields) = error.get("fields") {
+        problem["fields"] = fields.clone();
+    }
+    if let Ok(body) = serde_json::to_vec(&problem) {
+        response.body = body.into();
+        response
+            .headers
+            .retain(|(name, _)| *name != CONTENT_TYPE && *name != CONTENT_LENGTH);
+        response.headers.push((
+            CONTENT_TYPE,
+            HeaderValue::from_static("application/problem+json"),
+        ));
+    }
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn problem_details_preserve_auth_headers_and_status() {
+        let reply = problem_details(Error::UnknownCaller.into());
+        let problem: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+        assert_eq!(problem["type"], "about:blank");
+        assert_eq!(problem["status"], 401);
+        assert_eq!(problem["title"], "Unauthorized");
+        assert_eq!(problem["code"], "E_UNAUTHORIZED");
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
+        assert!(
+            reply
+                .headers
+                .contains(&(WWW_AUTHENTICATE, HeaderValue::from_static("Bearer")))
+        );
+        assert!(reply.headers.contains(&(
+            CONTENT_TYPE,
+            HeaderValue::from_static("application/problem+json")
+        )));
+    }
+}
