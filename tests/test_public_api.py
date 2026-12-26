@@ -71,6 +71,15 @@ def test_a_stable_module_can_be_imported(module):
     importlib.import_module(module)
 
 
+def needs_another_package(module: str) -> bool:
+    """Whether a module is there, but its optional package, such as LangChain, is not installed."""
+    try:
+        importlib.import_module(module)
+    except ModuleNotFoundError as error:
+        return error.name is not None and error.name.split(".")[0] != "vector2"
+    return False
+
+
 def test_every_path_that_a_guide_names_exists():
     """Such as `vector2.web.client.Client`. The stability page also names what is internal."""
     paths = {path for page in PAGES for path in re.findall(r"`(vector2(?:\.\w+)+)", page.read_text(encoding="utf-8-sig"))}
@@ -80,7 +89,8 @@ def test_every_path_that_a_guide_names_exists():
         try:
             pkgutil.resolve_name(path)
         except (ImportError, AttributeError):
-            missing.append(path)
+            if not needs_another_package(path):
+                missing.append(path)
     assert missing == []
 
 

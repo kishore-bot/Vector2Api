@@ -23,12 +23,13 @@ import vector2
 from vector2 import App
 from vector2.cli.main import main
 from vector2.config.vault import Vault
-from vector2.data import audit
+from vector2.data import audit, tenant
 from vector2.data.db import open_db
 from vector2.data.migrate.catalog import JOB_DDL, KEYS_TABLE
 from vector2.data.model import Model
 from vector2.payments import PaymentReceipt
 from vector2.testing import TestApp
+from vector2.userdata import plan
 
 ROOT = Path(__file__).parent.parent
 PAGE = ROOT / "docs/dev/features.md"
@@ -113,6 +114,11 @@ def database_of(request):
 def load(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)        # SQLite names are relative to it
     loaded = []
+    # All tests share one process. The tables of a sample must not reach the tests after it, and
+    # the models of other tests must not reach the sample that exports a person's data.
+    monkeypatch.setattr(tenant, "_tables", dict(tenant._tables))
+    plan_of = plan.plan_of
+    monkeypatch.setattr(plan, "plan_of", lambda models: plan_of([m for m in models if m.__module__ in loaded]))
 
     def make(name: str, extra: str = "") -> Loaded:
         settings = config_of(name) + extra
@@ -257,6 +263,10 @@ def test_a_sample_that_is_only_built(name, load):
 @pytest.mark.parametrize("block", sorted(SETTINGS_ONLY))
 def test_a_settings_block_is_accepted(block, load):
     """A settings block without a sample of its own starts the app of another one."""
+    if block == "cloud":
+        pytest.importorskip("boto3")
+    if block == "dav" and sys.platform == "win32":
+        pytest.skip("local files need Linux")
     name = SETTINGS_ONLY[block]
     assert load(name, config_of(block)).app._operations
 
