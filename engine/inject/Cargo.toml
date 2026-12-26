@@ -1,0 +1,9 @@
+[package]
+name = "v2-inject"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+v2-core = { path = "../core" }

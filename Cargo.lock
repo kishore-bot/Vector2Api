@@ -1436,6 +1436,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "v2-inject"
+version = "2.0.0-dev"
+dependencies = [
+ "v2-core",
+]
+
+[[package]]
 name = "v2-kit"
 version = "2.0.0-dev"
 dependencies = [

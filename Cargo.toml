@@ -3,6 +3,7 @@ members = [
     "engine/schema",
     "engine/core",
     "engine/config",
+    "engine/inject",
     "engine/router",
     "engine/security",
     "engine/runtime",

@@ -217,8 +217,8 @@ impl Vault {
     }
 
     pub fn key_file(&self) -> PathBuf {
-        match env::var_os(KEY_FILE_VARIABLE).filter(|path| !path.is_empty()) {
-            Some(path) => path.into(),
+        match given_key_file() {
+            Some(path) => path,
             None => {
                 let name = format!(".vector/keys/{}.key", self.flavor);
                 self.folder.join(name)
@@ -252,8 +252,8 @@ impl Vault {
     fn write_keys(&self, path: &Path, keys: &[Key]) -> Result<()> {
         let line = |key: &Key| format!("{KEY_HEAD}{}\n", STANDARD.encode(key));
         let text: String = keys.iter().map(line).collect();
-        let folder = match env::var_os(KEY_FILE_VARIABLE) {
-            Some(_) => Ok(PathBuf::new()),
+        let folder = match given_key_file() {
+            Some(path) => Ok(path),
             None => private_folder(&self.folder, "keys"),
         };
         folder
@@ -278,6 +278,12 @@ impl Vault {
         replace(&path, &text, 0o644)
             .map_err(|error| StartupError::new(format!("cannot write {}: {error}", path.display())))
     }
+}
+
+/// The key file that a server names. An empty name counts as none.
+fn given_key_file() -> Option<PathBuf> {
+    let path = env::var_os(KEY_FILE_VARIABLE)?;
+    (!path.is_empty()).then(|| path.into())
 }
 
 /// The keys of a file, one on each line. None: there is no such file.
