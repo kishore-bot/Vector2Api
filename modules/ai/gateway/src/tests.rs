@@ -240,3 +240,50 @@ fn a_stream_that_ends_gives_its_place_back() {
     held.pop();
     assert!(streams.place().is_ok());
 }
+
+#[test]
+fn hidden_values_go_back_into_the_strings_of_tool_arguments() {
+    let restore = |text: &str| text.replace("[P]", "a \"b\" \\c");
+    let arguments = r#"{"[P]": "[P]", "n": 12345678901234567890123, "list": ["to [P]", "\u00e9"]}"#;
+    let restored = crate::restore::in_strings(arguments, restore).expect("changed");
+    assert_eq!(
+        restored,
+        r#"{"[P]": "a \"b\" \\c", "n": 12345678901234567890123, "list": ["to a \"b\" \\c", "\u00e9"]}"#
+    );
+    assert!(serde_json::from_str::<serde_json::Value>(&restored).is_ok());
+    assert_eq!(crate::restore::in_strings("{\"to\": \"[P]\"", restore), None);
+    assert_eq!(crate::restore::in_strings(r#"{"to": "nobody"}"#, restore), None);
+}
+
+#[test]
+fn a_placeholder_means_the_same_value_in_every_call() {
+    let key = Secret::text("0123456789abcdef0123456789abcdef");
+    let call = || Redaction::new(true, false, Some(&key), "tenant-a").expect("valid key").expect("on");
+    let (mut first, mut second) = (call(), call());
+    let sent = first.redact("to someone@example.com").expect("redact");
+    // A later request of the run holds the history in another order.
+    let later = second.redact("other@example.com, then someone@example.com").expect("redact");
+    assert!(later.ends_with(sent.trim_start_matches("to ")));
+    let arguments = format!(r#"{{"to": "{}"}}"#, sent.trim_start_matches("to "));
+    let restored = crate::restore::in_strings(&arguments, |text| second.restore(text));
+    assert_eq!(restored.as_deref(), Some(r#"{"to": "someone@example.com"}"#));
+}
+
+#[test]
+fn an_escape_before_a_value_is_no_part_of_it() {
+    let key = Secret::text("0123456789abcdef0123456789abcdef");
+    let mut redaction = Redaction::new(true, true, Some(&key), "tenant-a").expect("valid key").expect("on");
+    let alone = redaction.redact("alice@example.com").expect("redact");
+    let result = r#"{"a": "Contact:\nalice@example.com", "b": "\u00e9alice@example.com", "c": "\t+49 30 1234567"}"#;
+    let sent = redaction.redact(result).expect("redact");
+    assert!(sent.contains(&format!("\\n{alone}")) && sent.contains(&format!("\\u00e9{alone}")), "{sent}");
+    assert!(sent.contains("\\t[PHONE_"), "{sent}");
+    assert_eq!(redaction.restore(&sent), result);
+    let arguments = format!(r#"{{"to": "{alone}"}}"#);
+    let restored = crate::restore::in_strings(&arguments, |text| redaction.restore(text));
+    assert_eq!(restored.as_deref(), Some(r#"{"to": "alice@example.com"}"#));
+    // Two backslashes are one backslash of the text, so the letter is of the value.
+    let typed = redaction.redact(r"\\nina@example.com").expect("redact");
+    assert_eq!(redaction.restore(&typed), r"\\nina@example.com");
+    assert!(typed.starts_with(r"\\[EMAIL_"), "{typed}");
+}

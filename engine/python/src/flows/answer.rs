@@ -2,8 +2,10 @@
 //! no Python runs. Each event was written as JSON when it was sent.
 
 use std::collections::VecDeque;
+use std::future::poll_fn;
 use std::sync::Arc;
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use bytes::Bytes;
 use http::StatusCode;
@@ -11,11 +13,16 @@ use http::header::{ACCEPT, CACHE_CONTROL, CONTENT_TYPE, VARY};
 use http::HeaderValue;
 use v2_core::{Broken, Parts, Response};
 use v2_flow::{Got, Reader};
+use v2_loader::CallError;
 
 use super::event::Item;
 use super::module::{BLOCK, Source};
 use crate::bridge::inbox::Ticket;
 use crate::bridge::pipe::{EVENT_END, EVENT_MAX, EVENT_PREFIX};
+
+/// A flow of a module without an item for so long starts its answer all the
+/// same, so the client knows: `_OPEN_AFTER` of `_loop.py`.
+const OPEN_AFTER: Duration = Duration::from_secs(1);
 
 /// What a `@stream` returned, on its way to a client.
 pub(crate) enum Taken {
@@ -48,6 +55,19 @@ impl Taken {
             unsent: false,
             failed: false,
         }
+    }
+
+    /// Waits, before the head of the answer is written, until a flow of a module
+    /// has an item or has ended. A failure before that is returned, so that it
+    /// is an ordinary answer with its status. The events of the app have no
+    /// refusal at the start, so they do not wait.
+    pub(crate) async fn refused(&mut self) -> Option<CallError> {
+        let Self::Module { source, .. } = self else {
+            return None;
+        };
+        let first = poll_fn(|cx| source.poll_first(cx.waker()));
+        // Too slow: the head goes out, and the flow is read on from here.
+        tokio::time::timeout(OPEN_AFTER, first).await.ok()?.err()
     }
 
     /// The next bytes for the client. `Ready(None)`: the end.

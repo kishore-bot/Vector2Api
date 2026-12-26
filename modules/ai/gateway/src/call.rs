@@ -8,6 +8,7 @@ use crate::error::{deadline, refused, unavailable};
 use crate::prepare::Prepared;
 use crate::profile::Route;
 use crate::provider::{Reply, build_chat, build_embed, read_chat, read_embed};
+use crate::restore;
 use crate::send::{Failure, open};
 
 /// The largest chat answer read from a provider (1.0.0 `_RESPONSE_BYTES`).
@@ -66,6 +67,11 @@ pub(crate) async fn chat(client: &Client, prepared: Prepared) -> Result<Reply, E
     seat.settle(tokens, cost);
     if let Some(redaction) = &redaction {
         reply.text = redaction.restore(&reply.text);
+        for call in &mut reply.calls {
+            if let Some(restored) = restore::in_strings(&call.arguments, |text| redaction.restore(text)) {
+                call.arguments = restored;
+            }
+        }
     }
     Ok(reply)
 }

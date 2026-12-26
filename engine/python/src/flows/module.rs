@@ -100,6 +100,16 @@ impl Source {
             }
         }
     }
+
+    /// Waits for the first item, the end or the refusal, and takes nothing.
+    pub(super) fn poll_first(&mut self, waker: &Waker) -> Poll<Result<(), CallError>> {
+        self.poll(waker).map(|found| {
+            if let Some(piece) = found? {
+                self.ready.push_front(piece);
+            }
+            Ok(())
+        })
+    }
 }
 
 struct State {
@@ -215,5 +225,26 @@ impl ModuleFlow {
             wake.call1((future,))?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::task::{Poll, Waker};
+
+    use super::{Piece, Source};
+
+    #[test]
+    fn a_look_at_the_first_item_takes_nothing() {
+        let text = |text: &str| Piece::Text(text.to_owned());
+        let mut source = Source { ready: [text("a"), text("b")].into(), reader: None, last: None };
+        assert!(matches!(source.poll_first(Waker::noop()), Poll::Ready(Ok(()))));
+        for wanted in ["a", "b"] {
+            let found = source.poll(Waker::noop());
+            assert!(matches!(found, Poll::Ready(Ok(Some(Piece::Text(one)))) if one == wanted));
+        }
+        // The end is no refusal.
+        assert!(matches!(source.poll_first(Waker::noop()), Poll::Ready(Ok(()))));
+        assert!(source.ready.is_empty());
     }
 }

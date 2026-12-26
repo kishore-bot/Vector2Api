@@ -158,7 +158,7 @@ pub(super) fn operation(direct: Direct) -> impl Fn(Call, Bytes) -> Reply + Send 
 }
 
 /// The answer that Python would give for the same error. See `bridge::answers`.
-pub(super) fn refusal(error: &CallError) -> Response {
+pub(crate) fn refusal(error: &CallError) -> Response {
     if error.kind != Kind::Refused {
         v2_loader::write_log(
             v2_abi::level::ERROR,

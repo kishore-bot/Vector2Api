@@ -20,7 +20,7 @@ use super::pipe::{self, Pipe};
 use super::wake::{Fd, Wake};
 use super::work_queue::WorkJob;
 use crate::flows::{self, Taken};
-use crate::host::verified;
+use crate::host::{refusal, verified};
 
 /// One request for a Python handler.
 pub(crate) struct Job {
@@ -353,7 +353,11 @@ pub(crate) fn operation(
             if let Ok(Answer::Stream(pipe, events)) = answer {
                 return pipe::response(pipe, events, inbox, ticket);
             }
-            if let Ok(Answer::Flow(flow, events)) = answer {
+            if let Ok(Answer::Flow(mut flow, events)) = answer {
+                if let Some(error) = flow.refused().await {
+                    ticket.finish();
+                    return refusal(&error);
+                }
                 return flows::response(*flow, events, ticket);
             }
             ticket.finish();

@@ -78,3 +78,32 @@ async def test_a_client_that_leaves_stops_the_work_of_the_module(serving):
                 break
             await asyncio.sleep(0.05)
         assert module_call("flow.dropped/1", (), int) > before
+
+
+@unit
+class Refused:
+    @stream(public=True)
+    def given(self) -> Flow[int]:
+        return module_flow("flow.fail/1", (0,))
+
+    @stream(public=True)
+    def slow(self) -> Flow[int]:
+        return module_flow("flow.slow/1", (2_000,))
+
+
+async def test_a_refusal_before_the_first_item_is_an_ordinary_answer(serving):
+    async with serving(App(Refused, config=CONFIG)) as (client, _):
+        answer = await client.call("GET", "/refused/given")
+        assert answer.status == 409
+        assert answer.json["error"] == {"code": "E_CONFLICT", "message": "the source broke"}
+
+
+async def test_a_slow_first_item_does_not_hold_the_head_back(serving):
+    async with serving(App(Refused, config=CONFIG)) as (client, _):
+        connection = await asyncio.to_thread(client.open, "GET", "/refused/slow")
+        started = asyncio.get_running_loop().time()
+        answer = await asyncio.to_thread(connection.getresponse)
+        assert answer.status == 200
+        assert asyncio.get_running_loop().time() - started < 1.9
+        assert (await asyncio.to_thread(answer.read)).split() == [b"1"]
+        connection.close()

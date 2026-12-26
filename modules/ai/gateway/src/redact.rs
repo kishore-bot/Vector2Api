@@ -72,15 +72,19 @@ impl Redaction {
 
     /// Replaces every match with its placeholder. A text that already looks like a
     /// placeholder is itself hidden as TEXT, so restoring gives back what was typed.
+    /// A match never starts inside an escape such as `\n`: a tool result is often
+    /// JSON, and the value must be the address alone, as a tool gets it back.
     pub(crate) fn redact(&mut self, text: &str) -> Result<String, Error> {
-        let mut found: Option<Error> = None;
         let mut out = String::with_capacity(text.len());
-        let mut last = 0;
+        let (mut last, mut from) = (0, 0);
         let pattern = self.pattern;
-        for captures in pattern.captures_iter(text) {
-            let whole = captures.get(0).map_or("", |m| m.as_str());
-            let start = captures.get(0).map_or(0, |m| m.start());
-            out.push_str(&text[last..start]);
+        while let Some(captures) = pattern.captures_at(text, from) {
+            let Some(found) = captures.get(0) else { break };
+            if let Some(end) = escape_end(text.as_bytes(), found.start()) {
+                from = end;
+                continue;
+            }
+            let whole = found.as_str();
             let label = if captures.get(1).is_some() {
                 "TEXT"
             } else if whole.contains('@') {
@@ -88,17 +92,10 @@ impl Redaction {
             } else {
                 "PHONE"
             };
-            match self.placeholder(label, whole) {
-                Ok(placeholder) => out.push_str(&placeholder),
-                Err(error) => {
-                    found = Some(error);
-                    break;
-                }
-            }
-            last = start + whole.len();
-        }
-        if let Some(error) = found {
-            return Err(error);
+            out.push_str(&text[last..found.start()]);
+            out.push_str(&self.placeholder(label, whole)?);
+            last = found.end();
+            from = last;
         }
         out.push_str(&text[last..]);
         Ok(out)
@@ -131,6 +128,22 @@ impl Redaction {
             }
         }
     }
+}
+
+/// Where the escape ends that holds the byte at `at`: `\n`, `\t`, `\r`, `\b`,
+/// `\f` or `\uXXXX`. `None`: the byte is in no escape.
+fn escape_end(text: &[u8], at: usize) -> Option<usize> {
+    let slash = (at.saturating_sub(5)..at).rev().find(|&place| text[place] == b'\\')?;
+    // An even run of backslashes is backslashes, and escapes nothing.
+    if text[..=slash].iter().rev().take_while(|&&byte| byte == b'\\').count() % 2 == 0 {
+        return None;
+    }
+    let length = match text.get(slash + 1)? {
+        b'n' | b't' | b'r' | b'b' | b'f' => 2,
+        b'u' if text.get(slash + 2..slash + 6).is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit)) => 6,
+        _ => return None,
+    };
+    (slash + length > at).then_some(slash + length)
 }
 
 /// Restores placeholders in streamed text. A placeholder cut by a piece border is

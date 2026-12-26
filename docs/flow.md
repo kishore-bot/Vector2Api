@@ -108,3 +108,7 @@ runs for each item. The package of the module calls it, not your app.
 `AI.stream` is one:
 `async for piece in ai.stream("", messages)`, or return it from a `@stream`
 annotated `Flow[str]`.
+
+A refusal of the module before the first item is an ordinary error answer with
+its status. After one second without an item the answer starts all the same, and
+a failure then only cuts it off.

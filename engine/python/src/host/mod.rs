@@ -38,6 +38,7 @@ pub(crate) use asker::Asker;
 pub(crate) use contract::Contract;
 pub(crate) use asking::{module_ask, module_call, module_flow};
 pub(crate) use delivery::{listen, module_drain, signalled};
+pub(crate) use direct::refusal;
 pub(crate) use modules::installed_root;
 pub(crate) use steps::Steps;
 pub(crate) use who::verified;

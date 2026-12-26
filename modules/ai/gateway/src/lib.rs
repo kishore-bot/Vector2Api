@@ -22,6 +22,7 @@ mod profile;
 mod provider;
 mod quota;
 mod redact;
+mod restore;
 mod secret;
 mod send;
 mod service;
