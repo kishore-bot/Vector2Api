@@ -31,7 +31,7 @@
 - [CLI](docs/dev/cli.md): every `vector` command and its flags
 - [VS Code](docs/dev/vscode.md): the editor extension and Vector Studio
 - [Testing](docs/dev/testing.md): `vector test`, `TestApp`, `expect`, `scenario`
-- [Performance](docs/dev/performance.md): measured WSL2 numbers and their limits, and the CI trend check (perf.yml)
+- [Performance](docs/dev/performance.md): 1.0.0 next to Go, FastAPI and Spring Boot, a one-hour soak, the limits of the numbers, and the CI trend check (perf.yml)
 - [Contributing](docs/dev/contributing.md): repository layout, build, rules
 
 ## Project

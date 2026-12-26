@@ -260,6 +260,14 @@ async def _main(args) -> int:
         loop.remove_signal_handler(signal.SIGTERM)
 
 
+async def _first_child() -> None:
+    """uvloop keeps /dev/null open from the first child with a pipe on. Without this child, the
+    load client is the first one, and that file looks like a leak of the server."""
+    child = await asyncio.create_subprocess_exec(
+        sys.executable, "-I", "-c", "", stdout=asyncio.subprocess.PIPE)
+    await child.communicate()
+
+
 async def _serve_peer(args) -> int:
     from vector2 import App, Caller
 
@@ -271,6 +279,7 @@ async def _serve_peer(args) -> int:
     app = App(module.Orders, provide=[module.Store()], config={},
               tokens={f"demo-{tenant}": Caller(tenant) for tenant in ("blue", "green")})
     async with app.serve(cert=args.cert, key=args.key, persist_pulse=False) as server:
+        await _first_child()
         schedule = Schedule(duration=12, interval=2, tolerance=0.5) if args.rehearsal else Schedule()
         return int(bool(await run_soak(server, args.client, args.cert, schedule=schedule)))
 

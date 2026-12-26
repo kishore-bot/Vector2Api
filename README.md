@@ -163,18 +163,18 @@ Run `vector doctor` to see what this computer can do.
 
 </details>
 
-## 📈 Speed: what we know
+## 📈 Speed
+
+The same todo API, measured on one laptop with 32 clients. One CPU for the server, requests per second:
+
+| Work | Vector2API 1.0.0 | Go | FastAPI | Spring Boot |
+| --- | ---: | ---: | ---: | ---: |
+| One task with all its parts, declared route | **28,770** | 7,639 | 1,739 | 9,113 |
+| Statistics, Python handler and SQL | 6,554 | 6,544 | 1,715 | **10,188** |
+| Create a task, all with the same lock | 374 | **550** | 403 | 482 |
 
 > [!IMPORTANT]
-> The full speed comparison with Go is **blocked (P47)**. The gate that ran (WSL2, 22 December 2026, short runs) found:
-
-| Lane | Result |
-| --- | --- |
-| 🦀 Native, in memory | Beats Go HTTP/3 at 1 and 64 clients. 8-client trials invalid |
-| 🐍 Python, in memory | Peak memory 140 to 230% of Go (rule: at most 125%) |
-| 🐘 Python + PostgreSQL | 79 to 81% of Go at 1 and 8 clients |
-
-Project-note throughput (not in the P47 record): native about 52k req/s vs Go about 19k at 64 clients; Python in-memory about 33k req/s. See [performance](docs/dev/performance.md) for the full context.
+> Reads that you declare are answered by Rust and are fast. Statistics and writes with equal locks are not faster than Go or Spring Boot. One laptop shows how servers compare, not what your hardware does. All numbers, the method and where we lose: [Performance](docs/dev/performance.md).
 
 ## 🗺️ The API in one file
 

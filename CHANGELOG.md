@@ -2,7 +2,7 @@
 
 All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 
-## 1.0.0 (not released yet)
+## 1.0.0 (26 December 2026)
 
 How to upgrade: [the steps](docs/dev/upgrade-to-1-0.md).
 
@@ -14,10 +14,12 @@ How to upgrade: [the steps](docs/dev/upgrade-to-1-0.md).
 - File bridges and FTP refuse a server with a private address. For a server of your own network pass `allow_private=True`.
 - One address may call a `@webhook` route 100 times a second. Set another `rate=` if you need more, and `[proxy]` when you are behind one.
 - `.vector/` must be a real folder of yours, not a link.
-
 - HTTP/3 takes at most 256 connections from one address, as TCP does (`Limits.tcp_connections_per_address`). A proxy that `[proxy]` names is not limited.
 - Text with a zero byte for PostgreSQL answers 400, not 500. A gRPC call without permission is refused before its message is read, so its answer no longer depends on the message.
 - `vector2-server` refuses a limit of 0 in its manifest, as Python does.
+
+### Faster
+- The Linux x86_64 wheel is trained on an app with a database, login and checked bodies. A request needs 2 to 15% less CPU than with the training of 0.4.0. See [the numbers](docs/dev/performance.md).
 
 ### New
 - `Limits(max_live=...)`: how many server-sent event, WebSocket and WebTransport clients one worker serves. It was always 64. Clients without credentials have 4 seats per address; they shared 4 in all.
