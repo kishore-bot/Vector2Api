@@ -1,11 +1,14 @@
 //! Starts the handler of a request.
 
+use std::net::IpAddr;
+
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::PyBool;
 use v2_core::Error;
 use v2_inject::From;
+use v2_schema::{Data, Value};
 
 use super::make::{Steps, make_now};
 use super::server::{Handler, Output, Server, Waiting};
@@ -21,8 +24,17 @@ enum Started<'py> {
     Task(Bound<'py, PyAny>),
 }
 
+/// What the client sent, checked.
+struct Input<'a> {
+    caller: Option<&'a Py<PyAny>>,
+    path: Vec<Value>,
+    args: Vec<Value>,
+    data: Option<Data>,
+    client: Option<Box<IpAddr>>,
+}
+
 impl Server {
-    pub(super) fn begin(slf: &Bound<'_, Self>, mut job: Job) -> PyResult<()> {
+    pub(super) fn begin(slf: &Bound<'_, Self>, job: Job) -> PyResult<()> {
         let (py, this) = (slf.py(), slf.get());
         if job.reply.is_closed() {
             return Ok(());
@@ -35,20 +47,24 @@ impl Server {
         }
         let (id, at) = (job.id, job.handler);
         let handler = &this.handlers[at];
+        let input = Input {
+            caller: job.caller.and_then(|at| this.callers.get(at)),
+            path: job.path,
+            args: job.args,
+            data: job.data,
+            client: job.client,
+        };
         let mut sink = None;
         let output = if handler.operation.streams {
-            // The job keeps a sender that nobody listens to.
-            let reply = std::mem::replace(&mut job.reply, tokio::sync::oneshot::channel().0);
             let event_loop = this.event_loop.event_loop.clone_ref(py);
-            let made = Sink::new(this.encoder.clone(), event_loop, job.events, reply);
+            let made = Sink::new(this.encoder.clone(), event_loop, job.events, job.reply);
             let made = Bound::new(py, made)?;
             sink = Some(made.clone());
             Output::Stream(made.unbind())
         } else {
-            let reply = std::mem::replace(&mut job.reply, tokio::sync::oneshot::channel().0);
-            Output::Once(reply)
+            Output::Once(job.reply)
         };
-        match this.launch(py, handler, &job, sink) {
+        match this.launch(py, handler, &input, sink) {
             Err(error) => this.end(py, handler, Err(error), output),
             Ok(Started::Value(value)) => this.end(py, handler, Ok(value), output),
             Ok(Started::Task(task)) => {
@@ -73,17 +89,16 @@ impl Server {
         &self,
         py: Python<'py>,
         handler: &Handler,
-        job: &Job,
+        input: &Input<'_>,
         sink: Option<Bound<'py, Sink>>,
     ) -> PyResult<Started<'py>> {
         let operation = &handler.operation;
-        let caller = job.caller.and_then(|at| self.callers.get(at));
         if operation.needs.waits {
-            let args = self.arguments(py, handler, job, &[])?;
+            let args = self.arguments(py, handler, input, &[])?;
             let steps = Steps::of_request(
                 handler.makers.clone(),
                 self.values.clone(),
-                caller.map(|caller| caller.clone_ref(py)),
+                input.caller.map(|caller| caller.clone_ref(py)),
                 operation.clone(),
                 handler.call.clone_ref(py),
                 args.into_iter().map(Bound::unbind).collect(),
@@ -97,8 +112,8 @@ impl Server {
             return self.task(invoke::call(scoped, &[steps, sink], None)?);
         }
         let run = || {
-            let made = make_now(py, &handler.makers, &self.values, caller)?;
-            let args = self.arguments(py, handler, job, &made)?;
+            let made = make_now(py, &handler.makers, &self.values, input.caller)?;
+            let args = self.arguments(py, handler, input, &made)?;
             let result = invoke::call(handler.call.bind(py), &args, None)?;
             if let Some(sink) = sink {
                 let pump = self.event_loop.pump.bind(py);
@@ -141,24 +156,23 @@ impl Server {
         &self,
         py: Python<'py>,
         handler: &Handler,
-        job: &Job,
+        input: &Input<'_>,
         made: &[Py<PyAny>],
     ) -> PyResult<Vec<Bound<'py, PyAny>>> {
         let caller = || {
-            let caller = job.caller.and_then(|at| self.callers.get(at));
-            let caller = caller.map(|caller| caller.bind(py).clone());
+            let caller = input.caller.map(|caller| caller.bind(py).clone());
             caller.ok_or_else(|| PyRuntimeError::new_err("this route has no caller"))
         };
         let one = |source: &Source| match source {
             Source::Caller | Source::Injected(From::Caller) => caller(),
-            Source::Path(at, arg) => arg.build(py, &job.path[*at]),
-            Source::Query(at, arg) => arg.build(py, &job.args[*at]),
-            Source::Body(builder) => match &job.data {
+            Source::Path(at, arg) => arg.build(py, &input.path[*at]),
+            Source::Query(at, arg) => arg.build(py, &input.args[*at]),
+            Source::Body(builder) => match &input.data {
                 Some(data) => builder.data(py, data),
                 None => Err(PyRuntimeError::new_err("this route has no body")),
             },
             Source::Client => {
-                let ip = job.client.as_ref().map(ToString::to_string);
+                let ip = input.client.as_ref().map(ToString::to_string);
                 Ok(Bound::new(py, ClientAddress { ip })?.into_any())
             }
             Source::Injected(From::App(at)) => Ok(self.values[*at as usize].bind(py).clone()),
