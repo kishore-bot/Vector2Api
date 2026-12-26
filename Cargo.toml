@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "engine/abi",
     "engine/schema",
     "engine/core",
     "engine/config",
