@@ -1,8 +1,8 @@
 """`@db` marks a normal method whose body is a plan. It is traced once at startup
 (`load.py`). Called from `async def` code with `await self.name(...)` it runs the
 plan through the engine, inside the running transaction. After a load the wrapper
-carries `__vector_direct__` = (wrapper, "db.run/1", entry, plan number, needs_tenant)
-so the engine can answer a route without Python."""
+carries `__vector_direct__` = (wrapper, "db.run/1", entry, plan number, needs_tenant,
+writes) so the engine can answer a route without Python."""
 
 import dataclasses
 import functools
@@ -35,10 +35,12 @@ class Declared:
     hint: Any = None
     number: int | None = None
     needs_tenant: bool = False
+    # The name of the function when its plan writes, else None.
+    writer: str | None = None
 
 
 def db(first: Any = None, /) -> Any:
-    """`@db` or `@db("name")`, above a normal def of a unit class."""
+    """`@db` or `@db("name")`, above a normal def of a unit, a service or a repo."""
     if first is None or isinstance(first, str):
         return lambda function: _declare(function, first)
     return _declare(first, None)
@@ -65,7 +67,7 @@ def _declare(function: Callable[..., Any], database: str | None) -> Any:
     async def method(self: Any, *args: Any, **kwargs: Any) -> Any:
         if declared.number is None:
             raise RuntimeError(
-                f"{function.__qualname__} is not loaded: it must be a method of a unit of the app, "
+                f"{function.__qualname__} is not loaded: it must be a method of a unit, service or repo of the app, "
                 "and the app must have started"
             )
         bound = declared.signature.bind(self, *args, **kwargs)
@@ -73,6 +75,7 @@ def _declare(function: Callable[..., Any], database: str | None) -> Any:
         values = list(bound.arguments.values())[1:]
         return await call.run(
             database or "", declared.number, declared.needs_tenant, declared.plan.answer, declared.hint, values,
+            declared.writer,
         )
 
     declared.wrapper = method

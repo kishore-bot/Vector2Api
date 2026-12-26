@@ -3551,6 +3551,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "v2-db-use"
+version = "2.0.0-dev"
+dependencies = [
+ "tokio",
+ "v2-db",
+ "v2-sdk",
+]
+
+[[package]]
 name = "v2-fixture-door"
 version = "2.0.0-dev"
 dependencies = [
@@ -3619,6 +3628,14 @@ name = "v2-fixture-silent"
 version = "2.0.0-dev"
 dependencies = [
  "v2-abi",
+]
+
+[[package]]
+name = "v2-fixture-store"
+version = "2.0.0-dev"
+dependencies = [
+ "v2-db-use",
+ "v2-sdk",
 ]
 
 [[package]]

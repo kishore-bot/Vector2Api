@@ -21,6 +21,7 @@ members = [
     "modules/connect/csv",
     "modules/connect/mail",
     "modules/db/core",
+    "modules/db/use",
     "modules/db/sql/core",
     "modules/db/sql/postgres",
     "modules/db/sql/sqlite",
@@ -50,6 +51,7 @@ members = [
     "tests/modules/good",
     "tests/modules/flow",
     "tests/modules/relay",
+    "tests/modules/store",
     "tools/pack",
 ]
 resolver = "3"

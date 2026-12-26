@@ -78,6 +78,12 @@ pub trait Driver: Send + Sync + 'static {
     /// One connection with an open transaction. Dropping it rolls back.
     type Tx: Send;
 
+    /// True when a second write transaction waits until the first one ends, so a
+    /// handler must not open one while its caller holds one.
+    fn one_writer(&self) -> bool {
+        false
+    }
+
     /// Runs at startup, once for each catalog that joins the database (the app, then
     /// each module that keeps tables in it), before its statements are prepared.
     ///

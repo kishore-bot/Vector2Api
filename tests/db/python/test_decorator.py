@@ -63,7 +63,7 @@ def test_startup_loads_each_database_entry_and_sets_the_direct_route(monkeypatch
     assert service == "db.load/1"
     assert entry == "logs"
     assert args[0] == "logs" and isinstance(args[2], tuple)
-    assert getattr(Unit.tasks_of, DIRECT_ATTR) == (Unit.tasks_of, "db.run/1", "logs", 7, True)
+    assert getattr(Unit.tasks_of, DIRECT_ATTR) == (Unit.tasks_of, "db.run/1", "logs", 7, True, False)
 
 
 def test_every_start_loads_the_plans_again(monkeypatch) -> None:

@@ -95,6 +95,12 @@ impl<D: Driver, P: Pause> Db<D, P> {
         Arc::ptr_eq(&self.driver, &other.driver)
     }
 
+    /// Whether only one transaction at a time can write.
+    #[must_use]
+    pub fn one_writer(&self) -> bool {
+        self.driver.one_writer()
+    }
+
     /// Sends the database text of every fault to this sink.
     pub fn set_log(&mut self, sink: Sink) {
         self.log = Some(sink);

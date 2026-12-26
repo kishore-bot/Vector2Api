@@ -14,7 +14,7 @@ from vector2.db.words_read import asc, count, desc, find, get, group, page
 from vector2.db.words_write import add, change, check, optional, remove, save
 
 # The engine calls `prepare(units)` at every start and enters `around` for each handler
-# that calls a module. The engine never imports this package.
+# that reaches a module (through its unit, a service or a repo). The engine never imports this package.
 _loop.on_open.append(prepare)
 _loop.around.append(context.around)
 

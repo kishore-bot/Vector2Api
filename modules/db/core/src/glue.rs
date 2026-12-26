@@ -129,12 +129,18 @@ impl<B: Backend> Glue<B> {
         reply(out)
     }
 
-    /// `db.begin/1`: `[entry, writes]`. Answers the transaction number.
+    /// `db.begin/1`: `[entry, writes]`, and as a third value the transaction that
+    /// a caller of this handler holds. Answers the transaction number, or NULL
+    /// when the database has one writer and that transaction holds it.
     pub async fn begin(&self, items: &[Val]) -> Result<Reply, Error> {
         self.ensure_sweeper();
-        let f = parts(items, 2, AT)?;
+        let f = parts(items, if items.len() == 3 { 3 } else { 2 }, AT)?;
         let name = text(&f[0], AT)?;
         let writes = boolean(&f[1], AT)?;
+        let parent = match f.get(2).and_then(option) {
+            Some(value) => Some(u64::try_from(int(value, AT)?).map_err(|_| Failure::Fault(Fault::Closed))?),
+            None => None,
+        };
         let (index, db) = {
             let state = self.lock();
             let index = state
@@ -145,12 +151,24 @@ impl<B: Backend> Glue<B> {
             (index, Arc::clone(&state.loads[index].db))
         };
         db.sweep().await;
+        // A second writer would wait for its own caller, which waits for it.
+        if writes && parent.is_some_and(|parent| self.holds_the_writer(parent, &db)) {
+            return Ok(Reply::Value(Val::Null));
+        }
         let local = db.begin(writes).await?;
         let mut state = self.lock();
         state.next_tx += 1;
         let id = state.next_tx;
         state.txs.insert(id, (index, local));
         Ok(Reply::Value(Val::Int(i64::try_from(id).unwrap_or(i64::MAX))))
+    }
+
+    /// Whether the transaction with this number is open on the only writer of `db`.
+    fn holds_the_writer(&self, id: u64, db: &Db<B::Driver, TokioPause>) -> bool {
+        let state = self.lock();
+        state.txs.get(&id).is_some_and(|(home, local)| {
+            state.loads.get(*home).is_some_and(|home| home.db.same_database(db) && db.one_writer() && db.is_open(*local))
+        })
     }
 
     /// `db.end/1`: `[transaction, commit]`. The transaction is gone after this,

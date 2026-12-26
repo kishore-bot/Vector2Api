@@ -1,21 +1,28 @@
 """`await self.name(...)` on the Python side: one call of the engine that runs the
 plan (`db.run/1`). Inside a `@command` the call joins the transaction of its database
 under the lock of the handler (corrections 4 and 5). A route that the engine answers
-without Python never comes here. The clock is read per call, never in a plan."""
+without Python never comes here. The clock is read per call, never in a plan.
+
+A query only reads: a `@db` function that writes is refused in it before anything
+is sent. Without a transaction it would else write in one of its own."""
 
 import time
 from typing import Any
 
 from vector2.db import build, cells, context
-from vector2.errors import Forbidden
+from vector2.errors import Forbidden, VectorError
 
 
 async def run(
-    entry: str, number: int, needs_tenant: bool, answer: Any, hint: Any, values: list[Any]
+    entry: str, number: int, needs_tenant: bool, answer: Any, hint: Any, values: list[Any], writer: str | None = None
 ) -> Any:
+    """`writer` is the name of the `@db` function when its plan writes, else None."""
     scope = context.current.get()
     if scope is not None and not scope.open:
         raise RuntimeError(context.AFTER_END)
+    # `is False`: a stream has None, and a start hook or a script has no scope.
+    if writer is not None and scope is not None and scope.writes is False:
+        raise VectorError(f"{writer} writes, and it was called by a @query, which only reads: use @command")
     tenant = context.tenant.get()
     if needs_tenant and tenant is None:
         raise Forbidden("this request has no tenant, so the database cannot be used for it")

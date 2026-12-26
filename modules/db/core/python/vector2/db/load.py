@@ -1,8 +1,8 @@
-"""Startup of the `@db` methods of the units of the app (corrections 2 and 4).
+"""Startup of the `@db` methods of the units, services and repos of the app (corrections 2 and 4).
 
 `prepare(units)` runs at every start (`vector2._loop.on_open`). Each method is traced
 once; its plan is kept. Every start loads the plans again, per database entry, and
-the engine gives back the plan numbers. Only `@db` methods of the unit classes and
+the engine gives back the plan numbers. Only `@db` methods of those classes and
 of their bases are loaded. A refusal names the function."""
 
 from collections.abc import Iterable
@@ -32,7 +32,7 @@ def prepare(units: Iterable[type] = ()) -> None:
 
 
 def _declared_of(units: Iterable[type]) -> list[Declared]:
-    """The `@db` methods of the units and of their bases, each once, in definition order."""
+    """The `@db` methods of these classes (units, services, repos) and of their bases, each once, in definition order."""
     found: dict[int, Declared] = {}
     for unit in units:
         for cls in unit.__mro__:
@@ -63,4 +63,5 @@ def _load_entry(entry: str, group: list[Declared]) -> None:
     for item, number, needs_tenant in zip(group, numbers, tenanted, strict=True):
         item.number = number
         item.needs_tenant = needs_tenant
-        setattr(item.wrapper, DIRECT_ATTR, (item.wrapper, "db.run/1", entry, number, needs_tenant))
+        item.writer = item.function.__qualname__ if item.plan.writes else None
+        setattr(item.wrapper, DIRECT_ATTR, (item.wrapper, "db.run/1", entry, number, needs_tenant, item.plan.writes))

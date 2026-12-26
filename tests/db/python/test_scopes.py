@@ -1,0 +1,129 @@
+"""`transaction()` for modules, a scope inside the scope of a caller (a call of
+another feature), and a `@db` function that writes, with a fake engine."""
+
+import asyncio
+
+import pytest
+from vector2 import _engine
+from vector2.db import call, context, steps
+from vector2.errors import VectorError
+
+
+class Engine:
+    """Begins numbered transactions; `one_writer` answers None under a caller."""
+
+    def __init__(self) -> None:
+        self.asked: list[tuple[str, tuple]] = []
+        self.one_writer = False
+        self.last = 0
+
+    def module_ask(self, service, args, returns, entry):
+        self.asked.append((service, args))
+        return asyncio.ensure_future(self._answer(service, args))
+
+    async def _answer(self, service, args):
+        if service != "db.begin/1":
+            return None
+        if self.one_writer and len(args) == 3:
+            return None
+        self.last += 1
+        return self.last
+
+    def begins(self) -> list[tuple]:
+        return [args for service, args in self.asked if service == "db.begin/1"]
+
+
+@pytest.fixture
+def engine(monkeypatch) -> Engine:
+    fake = Engine()
+    monkeypatch.setattr(_engine, "module_ask", fake.module_ask, raising=False)
+    return fake
+
+
+def test_the_transaction_is_begun_once_and_given_again(engine) -> None:
+    async def main() -> None:
+        async with context.around("a", True):
+            assert await context.transaction() == 1
+            assert await context.transaction() == 1
+
+    asyncio.run(main())
+    assert [service for service, _ in engine.asked] == ["db.begin/1", "db.end/1"]
+
+
+def test_outside_a_command_there_is_none(engine) -> None:
+    async def main() -> None:
+        assert await context.transaction() is None
+        for writes in (False, None):
+            async with context.around("a", writes):
+                assert await context.transaction() is None
+
+    asyncio.run(main())
+    assert engine.asked == []
+
+
+def test_after_the_end_it_is_refused(engine) -> None:
+    async def main() -> None:
+        gate = asyncio.Event()
+
+        async def late() -> None:
+            await gate.wait()
+            await context.transaction()
+
+        async with context.around("a", True):
+            left = asyncio.create_task(late())
+        gate.set()
+        with pytest.raises(RuntimeError, match="after its request has ended"):
+            await left
+
+    asyncio.run(main())
+
+
+def test_a_scope_inside_another_names_the_transaction_of_its_caller(engine) -> None:
+    async def main() -> None:
+        async with context.around("a", True):
+            await context.transaction()
+            async with context.around("a", True):
+                assert await context.transaction() == 2
+
+    asyncio.run(main())
+    assert engine.begins() == [("", True), ("", True, 1)]
+
+
+def test_one_writer_under_a_caller_is_refused_with_what_to_do(engine) -> None:
+    async def main() -> None:
+        engine.one_writer = True
+        async with context.around("a", True):
+            await context.transaction()
+            with pytest.raises(VectorError, match="before your first write"):
+                async with context.around("a", True):
+                    await context.transaction()
+
+    asyncio.run(main())
+
+
+async def writing_call() -> None:
+    await call.run("", 1, False, steps.Nothing(), None, [], "Tasks.add")
+
+
+def test_a_query_refuses_a_function_that_writes_before_anything_is_sent(engine) -> None:
+    async def main() -> None:
+        async with context.around("a", False):
+            await writing_call()
+
+    with pytest.raises(VectorError, match="Tasks.add writes.*use @command"):
+        asyncio.run(main())
+    assert engine.asked == []
+
+
+def test_a_stream_may_write_and_each_call_stands_alone(engine) -> None:
+    async def main() -> None:
+        async with context.around("a", None):
+            await writing_call()
+
+    asyncio.run(main())
+    assert [(service, args[1]) for service, args in engine.asked] == [("db.run/1", None)]
+
+
+def test_without_a_scope_a_function_that_writes_runs(engine) -> None:
+    asyncio.run(writing_call())
+    assert [service for service, _ in engine.asked] == ["db.run/1"]

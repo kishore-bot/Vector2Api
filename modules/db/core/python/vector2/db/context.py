@@ -1,11 +1,16 @@
 """What a `@db` call joins: the tenant of the request and, for a `@command`, the
 transaction of each database it writes to (stage3.md, corrections 4 and 5).
 
-The engine enters `around(tenant, writes)` around each handler of a unit that calls
-a module. Its first `@db` call of a database begins a transaction; later calls of
+The engine enters `around(tenant, writes)` around each handler that reaches
+a module (its unit, or a service or repo behind it). Its first `@db` call of a database begins a transaction; later calls of
 that database join it (one lock). A normal end commits, an error or a cancellation
 rolls back, and a failed `@db` call makes the commit a fault. After the end the
-scope is closed, so a task that the handler left behind gets a clear error."""
+scope is closed, so a task that the handler left behind gets a clear error.
+
+A call of another feature enters `around` again, inside the caller's. It has its own
+transaction, and its scope knows the caller's scope as its parent: a database with
+one writer (SQLite) refuses a second transaction while the parent holds one, which
+would else wait for ever."""
 
 from __future__ import annotations
 
@@ -24,6 +29,10 @@ from vector2.errors import VectorError
 lazy from vector2 import _engine
 
 log = logging.getLogger("vector2.db")
+SECOND_WRITER = (
+    "this database has one writer, and the caller of this feature holds its write transaction: "
+    "call the other feature before your first write, or send a durable event"
+)
 AFTER_END = (
     "this @db call runs after its request has ended: a task that a handler left behind cannot use the database"
 )
@@ -40,10 +49,12 @@ async def ask(service: str, args: tuple[Any, ...], entry: str) -> Any:
     return reply
 
 
-async def _begin(entry: str) -> int:
-    """The number of a new transaction. When the handler is cancelled while it waits,
+async def _begin(entry: str, parent: int | None) -> int | None:
+    """The number of a new transaction, or None when the database has one writer and
+    the transaction `parent` of a caller holds it. When the handler is cancelled while it waits,
     the number may still come: then the transaction is ended, not forgotten."""
-    reply = asyncio.ensure_future(ask("db.begin/1", (entry, True), entry))
+    arguments = (entry, True) if parent is None else (entry, True, parent)
+    reply = asyncio.ensure_future(ask("db.begin/1", arguments, entry))
     try:
         return await asyncio.shield(reply)
     except asyncio.CancelledError:
@@ -51,7 +62,7 @@ async def _begin(entry: str) -> int:
 
         def end(done: asyncio.Future[Any]) -> None:
             _told.discard(done)
-            if not done.cancelled() and done.exception() is None:
+            if not done.cancelled() and done.exception() is None and done.result() is not None:
                 tell("db.end/1", (done.result(), False), entry)
 
         reply.add_done_callback(end)
@@ -85,7 +96,10 @@ def _heard(reply: asyncio.Future[Any]) -> None:
 class Scope:
     """The transactions of one handler: one per database, begun by its first call."""
 
-    writes: bool
+    # True: a command, in one transaction. False: a query, which only reads.
+    # None: a stream, where each call stands alone and may write.
+    writes: bool | None
+    parent: Scope | None = None
     lock: asyncio.Lock = dataclasses.field(default_factory=asyncio.Lock)
     open: bool = True
     failed: bool = False
@@ -94,13 +108,24 @@ class Scope:
     async def begin(self, entry: str) -> int:
         """The transaction of `entry` for this handler. The caller holds `lock`."""
         if entry not in self.transactions:
-            transaction = await _begin(entry)
+            transaction = await _begin(entry, self._held_above(entry))
+            if transaction is None:
+                raise VectorError(SECOND_WRITER)
             if not self.open:
                 # The handler ended while this task waited: nobody would end it.
                 tell("db.end/1", (transaction, False), entry)
                 raise RuntimeError(AFTER_END)
             self.transactions[entry] = transaction
         return self.transactions[entry]
+
+    def _held_above(self, entry: str) -> int | None:
+        """The open transaction of `entry` of the nearest caller that has one."""
+        scope = self.parent
+        while scope is not None:
+            if scope.open and entry in scope.transactions:
+                return scope.transactions[entry]
+            scope = scope.parent
+        return None
 
     async def finish(self, commit: bool) -> None:
         """Ends every transaction of the handler. A commit after a failed call is a fault."""
@@ -125,9 +150,31 @@ class Scope:
             tell("db.end/1", (transaction, False), entry)
 
 
+async def transaction(entry: str = "") -> int | None:
+    """The open transaction of this handler on a database entry, for a module that
+    stores a row with the data of the app (a job, an event, a mail). In a `@command`
+    it begins one, as a `@db` call does. None outside a `@command`: the call of the
+    module then stands alone. Await the module's call before the next `@db` call of
+    the same database: one transaction runs one statement at a time."""
+    scope = current.get()
+    if scope is None or not scope.writes:
+        return None
+    if not scope.open:
+        raise RuntimeError(AFTER_END)
+    async with scope.lock:
+        # The handler may have ended while this task waited for the lock.
+        if not scope.open:
+            raise RuntimeError(AFTER_END)
+        try:
+            return await scope.begin(entry)
+        except BaseException:
+            scope.failed = True
+            raise
+
+
 @contextlib.asynccontextmanager
-async def around(tenant_value: str | None, writes: bool) -> AsyncIterator[None]:
-    scope = Scope(writes=writes)
+async def around(tenant_value: str | None, writes: bool | None) -> AsyncIterator[None]:
+    scope = Scope(writes=writes, parent=current.get())
     tenant_token = tenant.set(tenant_value)
     scope_token = current.set(scope)
     try:

@@ -62,6 +62,10 @@ impl Driver for SqliteDriver {
     type Rows = SqliteRows;
     type Tx = SqliteTx;
 
+    fn one_writer(&self) -> bool {
+        true
+    }
+
     /// A memory database gets the tables of every owner: of the app and of modules.
     fn joined(&self, catalog: &Catalog) -> Result<(), String> {
         let Some(schema) = &self.schema else {
