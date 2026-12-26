@@ -18,6 +18,8 @@ pub struct App {
     sources: Vec<(Provider, Vec<Want>)>,
     marked: HashMap<String, Vec<SourceId>>,
     settings: HashMap<TypeId, SourceId>,
+    /// What stands for each contract.
+    contracts: HashMap<TypeId, SourceId>,
     /// The objects that modules offer, and whether each is the only one of its type.
     offers: Vec<(SourceId, bool)>,
     /// The modules that were read, and the providers that were asked.
@@ -153,6 +155,23 @@ impl App {
         source
     }
 
+    /// A contract of `feature`, given by the service with this type.
+    pub fn contract(&mut self, name: &str, feature: u32, service: TypeId) -> TypeId {
+        let ty = self.protocol(name);
+        let wants = [argument("service", service)];
+        let source = self.source(name, Kind::Contract, ty, &wants);
+        self.set(source, |provider| {
+            provider.role = Role::Service;
+            provider.feature = Some(feature);
+        });
+        self.contracts.insert(ty, source);
+        ty
+    }
+
+    pub fn feature(&mut self, source: SourceId, feature: u32) {
+        self.set(source, |provider| provider.feature = Some(feature));
+    }
+
     pub fn section(&mut self, ty: TypeId, source: SourceId) {
         self.settings.insert(ty, source);
     }
@@ -229,7 +248,7 @@ impl App {
     /// What a handler of these units gets for its parameters.
     pub fn handler(&mut self, units: &[SourceId], wants: &[Want]) -> (Vec<String>, Request) {
         let mut graph = self.graph(units, &[], &[]).unwrap();
-        let ask = |want| graph.ask(want, "Shop.get(x)", "app").unwrap();
+        let ask = |want| graph.ask(want, "Shop.get(x)", "app", None).unwrap();
         let nodes: Vec<NodeId> = wants.iter().map(ask).collect();
         let plan = graph.finish().unwrap();
         let request = plan.request(&nodes);
@@ -294,6 +313,11 @@ impl World for App {
             return Err(StartupError::new("vector.toml [bad]: page: is required"));
         }
         let source = self.settings.get(&ty).copied();
+        Ok(source.map(|source| self.sources[source as usize].0.clone()))
+    }
+
+    fn contract(&mut self, ty: TypeId) -> Result<Option<Provider>, StartupError> {
+        let source = self.contracts.get(&ty).copied();
         Ok(source.map(|source| self.sources[source as usize].0.clone()))
     }
 

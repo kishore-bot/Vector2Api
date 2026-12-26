@@ -55,7 +55,8 @@ impl<W: World> Graph<'_, W> {
     ) -> Result<Vec<NodeId>> {
         let of_app = |node: &NodeId| {
             let node: &Node = &self.nodes[*node];
-            node.found != Found::Automatic && node.provider.kind != Kind::List
+            node.found != Found::Automatic
+                && !matches!(node.provider.kind, Kind::List | Kind::Contract)
         };
         let mut pool: Vec<NodeId> = self.joined.iter().copied().filter(of_app).collect();
 

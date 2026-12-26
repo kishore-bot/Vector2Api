@@ -1,6 +1,7 @@
 //! A provider is found by its type and gets what it needs, and every mistake
 //! stops the application before it serves.
 
+mod contracts;
 mod flavors;
 mod modules;
 mod replacing;
@@ -424,7 +425,7 @@ fn a_provider_that_only_a_handler_asks_for_starts_too() {
     let unit = app.unit("Shop", &[]);
     let mut graph = app.graph(&[unit], &[], &[]).unwrap();
     let node = graph
-        .ask(&want("pool", pool), "Shop.get(pool)", "app")
+        .ask(&want("pool", pool), "Shop.get(pool)", "app", None)
         .unwrap();
     let plan = graph.finish().unwrap();
     let names: Vec<_> = plan.start.iter().map(|step| &*step.provider.name).collect();

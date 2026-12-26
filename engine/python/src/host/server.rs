@@ -33,6 +33,8 @@ pub(super) struct Handler {
     pub wraps: bool,
     /// The app keeps an asker for each request (a module has `caller = true`).
     pub asks: bool,
+    /// It may call a contract, so the request keeps its tenant.
+    pub calls: bool,
     /// The method, bound to its unit.
     pub call: Py<PyAny>,
 }

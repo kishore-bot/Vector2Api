@@ -16,7 +16,7 @@ use super::make::makers;
 use super::modules;
 use super::reach::{self, Reach};
 use super::web::Web;
-use crate::declare::{Features, PyWorld, Tools, caller_globals, compile, hooks_of};
+use crate::declare::{Features, PyWorld, Tools, caller_globals, compile, find_givers, hooks_of};
 use crate::errors::{from_core, stop};
 use crate::values::Caller;
 
@@ -40,19 +40,38 @@ pub(super) fn app<'py>(
 
     let (features, units, services) = Features::read(arguments)?;
     check_needs(&features, &mut config)?;
+    // Read before the graph, which keeps the rules between features.
+    let shape = config.shape().map_err(from_core)?;
+    let shape = shape.unwrap_or(match features.list.is_empty() {
+        true => Shape::Monolith,
+        false => Shape::Modular,
+    });
 
     let tools = Tools::new(py)?;
     let provided = modules.as_ref().map(|plan| plan.provided().to_vec());
     let provided = provided.unwrap_or_default();
+    let (mut provide, mut replace) = (listed(provide)?, listed(replace)?);
+    let (contracts, replaced) = find_givers(
+        &tools,
+        &features,
+        &flavor,
+        &services,
+        &mut provide,
+        &mut replace,
+    )?;
     let mut world = PyWorld::new(&tools, config, provided, features);
+    world.contracts = contracts;
     let providers = units.iter().map(|unit| world.describe(unit));
     let providers = providers.collect::<PyResult<Vec<_>>>()?;
     let (mut provide, replace) = (
-        described(&mut world, provide)?,
-        described(&mut world, replace)?,
+        described(&mut world, &provide)?,
+        described(&mut world, &replace)?,
     );
     // The services that features list are part of the app, asked for or not.
     for service in &services {
+        if replaced.iter().any(|class| class.is(service)) {
+            continue;
+        }
         let service = world.describe(service)?;
         let flavors = service.flavors.as_ref();
         let used = flavors.is_none_or(|names| names.contains(&flavor));
@@ -67,6 +86,9 @@ pub(super) fn app<'py>(
             Ok(graph) => graph,
             Err(error) => return Err(world.failed.take().unwrap_or_else(|| from_core(error))),
         };
+        if shape == Shape::Monolith {
+            graph.allow_direct();
+        }
         let drafts = compile(&tools, &mut graph, &units, modules.is_some())?;
         let plan = graph.finish().map_err(from_core)?;
         let finished = drafts.into_iter().map(|draft| draft.finish(&plan));
@@ -109,21 +131,12 @@ pub(super) fn app<'py>(
             Some((feature, most))
         })
         .collect();
-    let has_features = !world.features.list.is_empty();
-
     let mut config = world.config;
     let app = config.app().map_err(from_core)?;
     let server = config.server().map_err(from_core)?;
     let limits = config.limits(LimitSettings::default()).map_err(from_core)?;
     let security = config.security().map_err(from_core)?;
     let web = Web::read(&mut config, modules.as_ref(), security.session_cookie)?;
-    let shape = config
-        .shape()
-        .map_err(from_core)?
-        .unwrap_or(match has_features {
-            true => Shape::Modular,
-            false => Shape::Monolith,
-        });
     config.refuse_unused().map_err(from_core)?;
     if v2_config::redact::active() {
         clean_logs(py)?;
@@ -166,15 +179,21 @@ pub(super) fn app<'py>(
     })
 }
 
-fn described<'py>(
-    world: &mut PyWorld<'_, 'py>,
-    sources: Option<&Bound<'py, PyAny>>,
-) -> PyResult<Vec<Provider>> {
+fn listed<'py>(sources: Option<&Bound<'py, PyAny>>) -> PyResult<Vec<Bound<'py, PyAny>>> {
     let Some(sources) = sources else {
         return Ok(Vec::new());
     };
-    let sources = sources.try_iter()?;
-    sources.map(|source| world.describe(&source?)).collect()
+    sources.try_iter()?.collect()
+}
+
+fn described<'py>(
+    world: &mut PyWorld<'_, 'py>,
+    sources: &[Bound<'py, PyAny>],
+) -> PyResult<Vec<Provider>> {
+    sources
+        .iter()
+        .map(|source| world.describe(source))
+        .collect()
 }
 
 /// Every module that a feature needs is in `[modules] use`.

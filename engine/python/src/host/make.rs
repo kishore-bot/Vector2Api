@@ -10,8 +10,9 @@ use pyo3::types::{PyList, PyString, PyTuple};
 use v2_inject::{From, Kind, Plan, Step};
 
 use super::asker::Asker;
+use super::{contract, reach};
 use crate::bridge::invoke;
-use crate::declare::{How, Operation, PyWorld, Source, type_name};
+use crate::declare::{ContractSpec, How, Operation, PyWorld, Source, type_name};
 use crate::values::Caller;
 
 /// The values that exist, by number.
@@ -35,6 +36,13 @@ enum Origin {
     Function(Py<PyAny>, How, Promise),
     /// The class of a module, and the entry name that it is made with.
     Entry(Py<PyAny>, Py<PyString>),
+    /// Stands for a contract. Made from the service, which is its one argument.
+    Contract {
+        spec: Arc<ContractSpec>,
+        /// The classes that the service reaches.
+        reached: Vec<Py<PyAny>>,
+        dev: bool,
+    },
 }
 
 /// What a function said that it gives. It is checked, because the values of a
@@ -99,6 +107,12 @@ pub(crate) fn makers(
                 };
                 Origin::Function(function, how, promise)
             }
+            // Only the start has them: a contract is one for the whole app.
+            Kind::Contract => Origin::Contract {
+                spec: world.contract_spec(provider.source),
+                reached: reach::behind(world, steps, at),
+                dev: world.config.flavor == "dev",
+            },
             Kind::Caller => unreachable!("the caller is not made"),
         };
         let name = |name: &String| PyString::intern(py, name);
@@ -135,6 +149,10 @@ impl Maker {
                 (*how, invoke::call(function.bind(py), args, names)?)
             }
             Origin::Entry(class, entry) => (How::Returns, class.bind(py).call1((entry,))?),
+            Origin::Contract { spec, reached, dev } => {
+                let made = contract::make(spec, &args[0], reached, *dev)?;
+                (How::Returns, made)
+            }
         })
     }
 
@@ -223,6 +241,8 @@ pub(crate) fn make_now(
 struct Target {
     operation: Arc<Operation>,
     wraps: bool,
+    /// It may call a contract, which needs the tenant of the request.
+    calls: bool,
     /// A module in use wants the asker of this request.
     asks: bool,
     call: Py<PyAny>,
@@ -266,9 +286,9 @@ impl Steps {
         app: Arc<Made>,
         caller: Option<Py<PyAny>>,
         operation: Arc<Operation>,
-        // (wraps, asks): what `vector2._loop` enters around the handler, and whether
-        // the request keeps an asker.
-        (wraps, asks): (bool, bool),
+        // (wraps, asks, calls): what `vector2._loop` enters around the handler,
+        // whether the request keeps an asker, and whether it keeps its tenant.
+        (wraps, asks, calls): (bool, bool, bool),
         call: Py<PyAny>,
         args: Vec<Py<PyAny>>,
     ) -> Self {
@@ -283,6 +303,7 @@ impl Steps {
                 operation,
                 wraps,
                 asks,
+                calls,
                 call,
                 args,
             }),
@@ -368,11 +389,20 @@ impl Steps {
         self.target.as_ref().is_some_and(|target| target.wraps)
     }
 
-    /// Whether the handler is a command, so it may change data.
+    /// Whether the handler may call a contract of another feature.
     #[getter]
-    fn writes(&self) -> bool {
-        let target = self.target.as_ref();
-        target.is_some_and(|target| target.operation.method != http::Method::GET)
+    fn calls(&self) -> bool {
+        self.target.as_ref().is_some_and(|target| target.calls)
+    }
+
+    /// True: a command, so what it changes is one transaction. False: a query,
+    /// which only reads. None: a stream, which may write, each call for itself.
+    #[getter]
+    fn writes(&self) -> Option<bool> {
+        let operation = &self.target.as_ref()?.operation;
+        // A query with a body is served with the method QUERY.
+        let reads = matches!(operation.method.as_str(), "GET" | "QUERY");
+        (!operation.streams).then_some(!reads)
     }
 
     /// The tenant of the verified caller.

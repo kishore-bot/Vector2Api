@@ -21,7 +21,7 @@ impl<W: World> Graph<'_, W> {
         modules.push(new.module.clone());
         let real = |node: &NodeId| {
             let kind = self.nodes[*node].provider.kind;
-            !matches!(kind, Kind::Unit | Kind::List)
+            !matches!(kind, Kind::Unit | Kind::List | Kind::Contract)
         };
         let mut pool: Vec<NodeId> = self.joined.iter().copied().filter(real).collect();
         pool.extend(self.scan(&modules)?);

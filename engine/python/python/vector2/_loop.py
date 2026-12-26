@@ -23,12 +23,16 @@ _WINDOWS = sys.platform == "win32"
 # A module adds itself to these when it is imported; the engine imports no module.
 # Each `on_open(units)` runs at every start, when the modules are open.
 on_open = []
-# Each `around(tenant, writes)` is an async context manager. It is entered around
+# Each `around(tenant, writes)` is an async context manager; `writes` is True for a
+# command, False for a query (it only reads) and None for a stream. It is entered around
 # the handlers of units that call a module (see `Steps.wraps`).
 around = []
 # The asker of the request that runs here: the verified caller, for the modules that
 # say `caller = true`. None outside such a request, and in every app without one.
 asker = contextvars.ContextVar("vector2_asker", default=None)
+# A list with the tenant of the running request, for the contracts that it calls.
+# It is emptied when the request ends, so a task left behind has no tenant.
+running = contextvars.ContextVar("vector2_running", default=(None,))
 
 
 async def _make(steps, stack):
@@ -48,6 +52,8 @@ async def scoped(steps, sink):
     """Makes the values of one request, runs its handler and closes them."""
     holder = steps.asker
     token = None if holder is None else asker.set(holder)
+    tenant = [steps.tenant] if steps.calls else None
+    before = None if tenant is None else running.set(tenant)
     try:
         async with contextlib.AsyncExitStack() as stack:
             await _make(steps, stack)
@@ -66,6 +72,25 @@ async def scoped(steps, sink):
         if token is not None:
             asker.reset(token)
             steps.close_asker()
+        if tenant is not None:
+            tenant[0] = None
+            running.reset(before)
+
+
+async def nested(call, enter, writes, check):
+    """A call of a contract. With `enter`, what `call` does has a scope of its own
+    for the tenant of the request. `check` copies the answer, in dev."""
+    try:
+        async with contextlib.AsyncExitStack() as stack:
+            if enter:
+                tenant = running.get()[0]
+                for one in around:
+                    await stack.enter_async_context(one(tenant, writes))
+            result = await call
+    finally:
+        # A scope that could not be entered leaves the call unstarted.
+        call.close()
+    return result if check is None else check(result)
 
 
 async def pump(items, sink):

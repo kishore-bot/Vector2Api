@@ -18,6 +18,8 @@ pub(super) struct Reach {
     made: Vec<usize>,
     /// The classes of what each request makes.
     classes: Vec<Py<PyAny>>,
+    /// A contract is among them.
+    pub contract: bool,
 }
 
 impl Reach {
@@ -27,31 +29,17 @@ impl Reach {
         unit: usize,
         needs: &Request,
     ) -> PyResult<Self> {
-        let app = |from: &From| match from {
-            From::App(step) => Some(*step as usize),
-            _ => None,
-        };
-        let parts = |step: &Step| {
-            let parts = step.arguments.iter().chain(&step.attributes);
-            parts.filter_map(|(_, from)| app(from)).collect::<Vec<_>>()
-        };
         let mut next = vec![unit];
-        next.extend(needs.values.iter().filter_map(app));
-        next.extend(needs.steps.iter().flat_map(&parts));
-        let mut seen = HashSet::new();
-        let mut made = Vec::new();
-        while let Some(step) = next.pop() {
-            if seen.insert(step) {
-                made.push(step);
-                next.extend(parts(&start[step]));
-            }
-        }
+        next.extend(needs.values.iter().filter_map(of_start));
+        next.extend(needs.steps.iter().flat_map(parts));
+        let (made, contract) = walk(start, next);
         let classes = needs
             .steps
             .iter()
             .filter_map(|step| class_of(world, &step.provider).map(Bound::unbind));
         Ok(Self {
             made,
+            contract,
             classes: classes.collect(),
         })
     }
@@ -87,6 +75,47 @@ impl Reach {
     }
 }
 
+fn of_start(from: &From) -> Option<usize> {
+    match from {
+        From::App(step) => Some(*step as usize),
+        _ => None,
+    }
+}
+
+/// The steps of the start that a step takes its parts from.
+fn parts(step: &Step) -> impl Iterator<Item = usize> {
+    let parts = step.arguments.iter().chain(&step.attributes);
+    parts.filter_map(|(_, from)| of_start(from))
+}
+
+/// All steps that these need, and whether a contract is among them. It does not
+/// go past a contract: the service behind it has a scope of its own.
+fn walk(start: &[Step], mut next: Vec<usize>) -> (Vec<usize>, bool) {
+    let mut seen = HashSet::new();
+    let (mut made, mut contract) = (Vec::new(), false);
+    while let Some(step) = next.pop() {
+        if !seen.insert(step) {
+            continue;
+        }
+        if start[step].provider.kind == Kind::Contract {
+            contract = true;
+            continue;
+        }
+        made.push(step);
+        next.extend(parts(&start[step]));
+    }
+    (made, contract)
+}
+
+/// The classes that the service behind a contract reaches.
+pub(super) fn behind(world: &PyWorld<'_, '_>, start: &[Step], contract: usize) -> Vec<Py<PyAny>> {
+    let (made, _) = walk(start, parts(&start[contract]).collect());
+    let classes = made
+        .iter()
+        .filter_map(|&step| class_of(world, &start[step].provider));
+    classes.map(Bound::unbind).collect()
+}
+
 /// The class whose methods the value of a provider has. A function is known by
 /// what it says it gives.
 fn class_of<'py>(world: &PyWorld<'_, 'py>, provider: &Provider) -> Option<Bound<'py, PyAny>> {
@@ -95,7 +124,7 @@ fn class_of<'py>(world: &PyWorld<'_, 'py>, provider: &Provider) -> Option<Bound<
         Kind::Unit | Kind::Class => Some(source()),
         Kind::Function => Some(world.types[provider.gives as usize].clone()),
         Kind::Object => Some(source().get_type().into_any()),
-        Kind::Settings | Kind::Caller | Kind::List | Kind::Module => None,
+        Kind::Settings | Kind::Caller | Kind::List | Kind::Module | Kind::Contract => None,
     }
 }
 

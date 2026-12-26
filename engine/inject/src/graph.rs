@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use v2_core::{StartupError, refuse};
 
 use crate::NodeId;
+use crate::borders::{self, Ask};
 use crate::plan::Plan;
 use crate::roles;
 use crate::world::{Found, Kind, Provider, Role, Scope, SourceId, TypeId, Want, World};
@@ -89,6 +90,12 @@ pub struct Graph<'w, W> {
     pub(crate) excluded: HashSet<SourceId>,
     /// The objects of the modules in use. One joins when something asks for it.
     pub(crate) offered: Vec<NodeId>,
+    /// The node that stands for each contract that was asked for.
+    pub(crate) contracts: HashMap<TypeId, NodeId>,
+    /// What the handlers asked for. The nodes have their own list.
+    asks: Vec<Ask>,
+    /// A feature uses another one only through a contract.
+    apart: bool,
 }
 
 impl<'w, W: World> Graph<'w, W> {
@@ -111,6 +118,9 @@ impl<'w, W: World> Graph<'w, W> {
             by_source: HashMap::new(),
             excluded: HashSet::new(),
             offered: Vec::new(),
+            contracts: HashMap::new(),
+            asks: Vec::new(),
+            apart: true,
         };
         let mut listed = HashSet::new();
         for unit in &units {
@@ -152,12 +162,30 @@ impl<'w, W: World> Graph<'w, W> {
     }
 
     /// What a parameter of a handler gets. `place` is for messages, such as
-    /// `Orders.get(store)`, and `home` the module of the unit.
-    pub fn ask(&mut self, want: &Want, place: &str, home: &str) -> Result<NodeId> {
-        match self.answer(want, place, Scope::Request, home)? {
-            Some(node) => Ok(node),
-            None => Ok(self.join_list(want.ty, Vec::new(), Scope::Request, home)),
-        }
+    /// `Orders.get(store)`, `home` the module of the unit and `feature` its
+    /// feature.
+    pub fn ask(
+        &mut self,
+        want: &Want,
+        place: &str,
+        home: &str,
+        feature: Option<u32>,
+    ) -> Result<NodeId> {
+        let node = match self.answer(want, place, Scope::Request, home)? {
+            Some(node) => node,
+            None => self.join_list(want.ty, Vec::new(), Scope::Request, home),
+        };
+        self.asks.push(Ask {
+            feature,
+            node,
+            place: place.into(),
+        });
+        Ok(node)
+    }
+
+    /// `[shape] kind = "monolith"`: a feature may ask any class of another one.
+    pub fn allow_direct(&mut self) {
+        self.apart = false;
     }
 
     /// The name of a provider of this type, in any flavor. A client must never
@@ -178,10 +206,11 @@ impl<'w, W: World> Graph<'w, W> {
         self.world
     }
 
-    /// Checks the roles and the order in which everything starts.
+    /// Checks the roles, the features and the order in which everything starts.
     pub fn finish(self) -> Result<Plan> {
-        // First, or a repo that asks a service would be told of a circle.
+        // First, or these mistakes would be told as a circle of objects.
         roles::check(&self.nodes, &self.joined)?;
+        borders::check(self.world, &self.nodes, &self.joined, &self.asks, self.apart)?;
         Plan::new(self.nodes, &self.joined)
     }
 
@@ -232,9 +261,19 @@ impl<'w, W: World> Graph<'w, W> {
         if let Some(label) = &want.label {
             need += &format!(" named '{label}'");
         }
-        let mut found = match info.caller {
-            true => vec![CALLER],
-            false => self.choose(want, home, &need)?,
+        let contract = self
+            .contract(want.ty)
+            .map_err(|error| error.note(&need))?;
+        if contract.is_some() && want.label.is_some() {
+            refuse!(
+                "{need}, but a contract has no names: one service gives it. Write {}.",
+                info.name
+            );
+        }
+        let mut found = match (info.caller, contract) {
+            (true, _) => vec![CALLER],
+            (_, Some(node)) => vec![node],
+            _ => self.choose(want, home, &need)?,
         };
         if found.is_empty() && want.label.is_none() {
             let read = self.world.settings(want.ty);
@@ -280,7 +319,11 @@ impl<'w, W: World> Graph<'w, W> {
         scope: Scope,
         home: &str,
     ) -> Result<Option<NodeId>> {
-        let need = format!("{place} needs every {}", self.world.type_info(want.ty).name);
+        let name = self.world.type_info(want.ty).name;
+        let need = format!("{place} needs every {name}");
+        if self.world.contract(want.ty)?.is_some() {
+            refuse!("{need}, but one service gives a contract. Write {name}, not list[{name}].");
+        }
         let mut members = Vec::new();
         for node in self.pool(want.ty, Some(home), false)? {
             if self.accepts(node, want.ty, &need)? {
@@ -347,6 +390,20 @@ impl<'w, W: World> Graph<'w, W> {
         };
         list.needs = members.into_iter().map(need).collect();
         self.join(list)
+    }
+
+    /// The node of a contract, made when it is first asked for.
+    fn contract(&mut self, ty: TypeId) -> Result<Option<NodeId>> {
+        if let Some(node) = self.contracts.get(&ty) {
+            return Ok(Some(*node));
+        }
+        let Some(provider) = self.world.contract(ty)? else {
+            return Ok(None);
+        };
+        // Kept before it is wired, so two contracts that need each other end.
+        self.nodes.push(Node::new(provider, Found::Built));
+        self.contracts.insert(ty, self.nodes.len() - 1);
+        Ok(Some(self.nodes.len() - 1))
     }
 
     /// Notes who uses it. An automatic provider joins the application the first

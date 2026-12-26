@@ -31,6 +31,8 @@ pub enum Kind {
     Caller,
     /// Every provider of a type.
     List,
+    /// What stands for a contract. It is made from the service that gives it.
+    Contract,
     /// An object of an installed module. It is made from its entry name alone, so
     /// it asks the graph for nothing.
     Module,
@@ -142,6 +144,22 @@ pub trait World {
     /// `NAME at MODULE:LINE` of a marked provider in any other module. Only for
     /// the message of an error.
     fn unseen(&mut self, ty: TypeId) -> Option<String>;
+
+    /// The provider that stands for a contract. It wants one thing: the service
+    /// that gives it. None: the type is no contract.
+    fn contract(&mut self, _ty: TypeId) -> Result<Option<Provider>, StartupError> {
+        Ok(None)
+    }
+
+    /// The name of a feature, for messages.
+    fn feature_name(&mut self, feature: u32) -> String {
+        feature.to_string()
+    }
+
+    /// The contracts that the class of a provider gives, for messages.
+    fn contracts_of(&mut self, _provider: &Provider) -> Vec<String> {
+        Vec::new()
+    }
 
     /// The objects of the modules in use, asked once, before anything is wired.
     fn offered(&mut self) -> Result<Vec<Offer>, StartupError> {

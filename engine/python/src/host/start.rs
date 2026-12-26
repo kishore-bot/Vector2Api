@@ -73,7 +73,8 @@ pub(super) fn server<'py>(
         .is_some_and(modules::Plan::wants_caller);
     let mut handlers = Vec::with_capacity(app_of.operations.len());
     let mut directs = Vec::with_capacity(app_of.operations.len());
-    for ((operation, makers), &wrap) in app_of.operations.iter().zip(&wraps) {
+    let operations = app_of.operations.iter().zip(&wraps).zip(&app_of.reach);
+    for (((operation, makers), &wrap), reach) in operations {
         let unit = values[app_of.units[operation.unit]].bind(py);
         let call = unit.getattr(&*operation.function)?;
         directs.push(match &tools {
@@ -84,6 +85,7 @@ pub(super) fn server<'py>(
             operation: operation.clone(),
             makers: makers.clone(),
             wraps: wrap && (operation.is_async || operation.streams),
+            calls: tools.is_some() && reach.contract && (operation.is_async || operation.streams),
             asks: asks && (operation.is_async || operation.streams),
             call: call.unbind(),
         });

@@ -6,11 +6,13 @@ VECTOR2_TEST_DB_CONFIG the lines of `[db]` for the same database."""
 
 import os
 import subprocess
+import sys
+import types
 
 import pytest
 
-from vector2 import App, Inject, command, query, repo, service, unit
-from vector2.errors import NotFound
+from vector2 import App, Caller, Inject, command, on_start, query, repo, service, unit
+from vector2.errors import NotFound, StartupError
 
 ADDRESS = os.environ.get("VECTOR2_TEST_DB")
 if not ADDRESS:
@@ -27,8 +29,9 @@ use = ["postgres"]
 {LINES}
 """
 TABLE = """
-drop table if exists feature_note;
+drop table if exists feature_note, feature_owned;
 create table feature_note (id bigserial primary key, name text not null);
+create table feature_owned (id bigserial primary key, name text not null, tenant_id text not null);
 """
 
 
@@ -88,4 +91,159 @@ def table():
 async def test_a_failed_command_that_reaches_a_repo_rolls_back(serving, path):
     async with serving(App(Through, Asked, config=CONFIG)) as (client, _):
         assert (await client.call("POST", path)).status == 404
+        assert (await client.call("GET", "/asked/count?name=one")).json == 0
+
+
+LEDGER = """
+from typing import Protocol
+from vector2 import Feature, command, contract, service
+from vector2.errors import NotFound, StartupError
+from test_features_db import Notes
+
+@contract
+class Ledger(Protocol):
+    @command
+    async def half(self, name: str) -> None: ...
+
+@service
+class LedgerService(Ledger):
+    notes: Notes
+
+    async def half(self, name: str) -> None:
+        await self.notes.create(name)
+        raise NotFound("stop after the first write")
+
+made = Feature(LedgerService)
+"""
+
+
+async def test_a_contract_call_has_a_scope_of_its_own(serving, monkeypatch):
+    """The caller uses no database itself; the service behind the contract does."""
+    ledger = types.ModuleType("ledger")
+    monkeypatch.setitem(sys.modules, "ledger", ledger)
+    exec(compile(LEDGER, "ledger.py", "exec"), ledger.__dict__)
+
+    @unit
+    class Caller:
+        @command(path="/{name}", public=True)
+        async def fail(self, name: str, ledger_of: Inject[ledger.Ledger]) -> int:
+            await ledger_of.half(name)
+            return 0
+
+    async with serving(App(Caller, Asked, ledger.made, config=CONFIG)) as (client, _):
+        assert (await client.call("POST", "/caller/one")).status == 404
+        assert (await client.call("GET", "/asked/count?name=one")).json == 0
+
+
+class Owned(Model, tenant=True, table="feature_owned"):
+    id: int = key()
+    name: str
+    tenant_id: str
+
+
+@repo
+class Things:
+    @db
+    def create(self, name: str) -> Owned:
+        return add(Owned(name=name))
+
+    @db
+    def named(self, name: str) -> list[Owned]:
+        return find(Owned, where=[Owned.name == name], order=Owned.id, limit=10)
+
+
+STORE = """
+import asyncio
+from typing import Protocol
+from vector2 import Feature, command, contract, query, service
+from test_features_db import Notes, Things
+
+@contract
+class Store(Protocol):
+    @command
+    async def keep(self, name: str) -> None: ...
+    @command
+    async def slow(self, name: str) -> None: ...
+    @query
+    async def count(self, name: str) -> int: ...
+
+@service
+class StoreService(Store):
+    things: Things
+    notes: Notes
+
+    async def keep(self, name: str) -> None:
+        await self.things.create(name)
+
+    async def slow(self, name: str) -> None:
+        await self.notes.create(name)
+        await asyncio.sleep(5)
+
+    async def count(self, name: str) -> int:
+        return len(await self.things.named(name))
+
+made = Feature(StoreService)
+"""
+TOKENS = {"a": Caller("one", "ann")}
+
+
+def store(monkeypatch) -> types.ModuleType:
+    made = types.ModuleType("store")
+    monkeypatch.setitem(sys.modules, "store", made)
+    exec(compile(STORE, "store.py", "exec"), made.__dict__)
+    return made
+
+
+async def test_the_tenant_and_the_commit_of_a_call(serving, monkeypatch):
+    """The handler has no `@db` of its own: the tenant reaches the service, and
+    what the call wrote stays when the caller fails after it."""
+    module = store(monkeypatch)
+
+    @unit
+    class Keeper:
+        @command(path="/{name}")
+        async def fail(self, name: str, things: Inject[module.Store]) -> int:
+            await things.keep(name)
+            raise NotFound("after the call")
+
+        @query
+        async def count(self, name: str, things: Inject[module.Store]) -> int:
+            return await things.count(name)
+
+    app = App(Keeper, module.made, tokens=TOKENS, config=CONFIG)
+    async with serving(app) as (client, _):
+        ann = client.bearer("a")
+        assert (await client.call("POST", "/keeper/one", None, ann)).status == 404
+        assert (await client.call("GET", "/keeper/count?name=one", None, ann)).json == 1
+
+
+async def test_a_start_hook_has_no_tenant(serving, monkeypatch):
+    module = store(monkeypatch)
+
+    @unit
+    class Warm:
+        things: module.Store
+
+        @on_start
+        async def warm(self):
+            await self.things.count("one")
+
+    with pytest.raises(StartupError, match="tenant"):
+        async with serving(App(Warm, module.made, config=CONFIG)):
+            pass
+
+
+async def test_a_cancelled_call_is_rolled_back(serving, monkeypatch):
+    module = store(monkeypatch)
+
+    @unit
+    class Waits:
+        @command(path="/{name}", public=True)
+        async def slow(self, name: str, things: Inject[module.Store]) -> int:
+            await things.slow(name)
+            return 0
+
+    config = CONFIG + "[limits]\nrequest_deadline = 0.5\n"
+    async with serving(App(Waits, Asked, module.made, config=config)) as (client, _):
+        assert (await client.call("POST", "/waits/one")).status == 504
         assert (await client.call("GET", "/asked/count?name=one")).json == 0

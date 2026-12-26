@@ -9,6 +9,7 @@ use v2_core::StartupError as CoreError;
 use v2_inject::{Kind, Offer, Provider, SourceId, TypeId, TypeInfo, Want, World};
 
 use super::feature::Features;
+use super::givers::Contracts;
 use super::marks::{PROVIDER, ROLE, UNIT};
 use super::provided::Provided;
 use super::tools::{Parameter, Tools, module_of, own, type_name};
@@ -44,6 +45,8 @@ pub(crate) struct PyWorld<'t, 'py> {
     pub provided: Vec<Provided>,
     /// The features of the app, for what each class belongs to.
     pub features: Features<'py>,
+    /// Who gives each contract.
+    pub contracts: Contracts<'py>,
     /// The first error of Python that is not a mistake in the wiring.
     pub failed: Option<PyErr>,
 }
@@ -64,6 +67,7 @@ impl<'t, 'py> PyWorld<'t, 'py> {
             types: Vec::new(),
             by_type: HashMap::new(),
             provided,
+            contracts: Contracts::default(),
             failed: None,
         }
     }
@@ -132,6 +136,9 @@ impl<'t, 'py> PyWorld<'t, 'py> {
     fn wants_of(&mut self, provider: &Provider) -> PyResult<Vec<Want>> {
         let source = self.sources[provider.source as usize].object.clone();
         let name = &provider.name;
+        if provider.kind == Kind::Contract {
+            return Ok(vec![self.contract_want(provider)]);
+        }
         if provider.kind == Kind::Function {
             let hints = self.tools.hints(&source, name)?;
             let parameters = self.tools.parameters(&source)?;
@@ -309,6 +316,19 @@ impl World for PyWorld<'_, '_> {
     fn settings(&mut self, ty: TypeId) -> Result<Option<Provider>, CoreError> {
         let read = self.read_section(ty);
         self.keep(read)
+    }
+
+    fn contract(&mut self, ty: TypeId) -> Result<Option<Provider>, CoreError> {
+        let found = self.contract_provider(ty);
+        self.keep(found)
+    }
+
+    fn feature_name(&mut self, feature: u32) -> String {
+        self.features.list[feature as usize].get().name.clone()
+    }
+
+    fn contracts_of(&mut self, provider: &Provider) -> Vec<String> {
+        self.contract_names(provider)
     }
 
     fn offered(&mut self) -> Result<Vec<Offer>, CoreError> {

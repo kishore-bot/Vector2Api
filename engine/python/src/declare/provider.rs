@@ -4,6 +4,8 @@ use pyo3::prelude::*;
 use pyo3::types::PyType;
 use v2_inject::{Kind, Provider, Role, Scope};
 
+use super::contract::is_contract;
+use super::givers::refuse_marks;
 use super::marks::{Flavors, PROVIDER, ProviderMark, ROLE, RoleMark, UNIT};
 use super::tools::{module_of, own, type_name};
 use super::world::{How, PyWorld};
@@ -118,6 +120,17 @@ impl<'py> PyWorld<'_, 'py> {
         } else {
             (Kind::Object, How::Returns, named.clone())
         };
+        if class {
+            refuse_marks(source)?;
+        }
+        if kind != Kind::Object && is_contract(&gives)? && !gives.is(source) {
+            stop!(
+                "{name} gives the contract {}, but only a @service gives one: write class \
+                 TheService({}), marked @service.",
+                type_name(&gives),
+                type_name(&gives)
+            );
+        }
         let module = module_of(&named);
         let line = match class {
             true => source.getattr("__firstlineno__").ok(),

@@ -16,7 +16,9 @@ mod _engine {
     #[pymodule_export]
     use crate::bridge::cells::ModuleError;
     #[pymodule_export]
-    use crate::declare::Feature;
+    use crate::declare::{Feature, mark_contract};
+    #[pymodule_export]
+    use crate::host::Contract;
     #[pymodule_export]
     use crate::errors::StartupError;
     #[pymodule_export]

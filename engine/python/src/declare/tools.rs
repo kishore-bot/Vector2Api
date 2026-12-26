@@ -217,6 +217,8 @@ impl<'py> Tools<'py> {
             .try_iter()?
             .map(|name| name?.extract())
             .collect::<PyResult<_>>()?;
+        // The mark of a contract that this one extends is no member.
+        names.retain(|name| !name.starts_with("__vector_"));
         names.sort_unstable();
         Ok(names)
     }

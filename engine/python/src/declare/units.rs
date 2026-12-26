@@ -13,6 +13,7 @@ use v2_schema::{Named, Slot, Type, Value};
 use v2_security::{AdaptiveLimit, RouteRate, valid_permission};
 
 use super::build::Builder;
+use super::contract::is_contract;
 use super::describe;
 use super::marks::{OPERATION, OperationMark, UNIT, UnitMark};
 use super::shape::{Shape, keeps_rules};
@@ -133,7 +134,7 @@ pub(crate) fn compile<'py>(
 ) -> PyResult<Vec<Draft>> {
     let mut drafts: Vec<Draft> = Vec::new();
     let mut taken: HashMap<(Method, String), String> = HashMap::new();
-    for (number, (_, class)) in units.iter().enumerate() {
+    for (number, (provider, class)) in units.iter().enumerate() {
         let unit = own(class, UNIT)?.expect("a unit has its mark");
         let unit: UnitMark = unit.extract()?;
         let version = version::of(class)?;
@@ -152,6 +153,7 @@ pub(crate) fn compile<'py>(
                 unit: &unit,
                 version: version.as_ref(),
                 number,
+                feature: provider.feature,
                 place: format!("{}.{name}", type_name(class)),
                 name,
                 function: member,
@@ -182,6 +184,8 @@ struct Handler<'a, 'py> {
     unit: &'a UnitMark,
     version: Option<&'a Versioned>,
     number: usize,
+    /// The feature of the unit.
+    feature: Option<u32>,
     name: String,
     place: String,
     function: Bound<'py, PyAny>,
@@ -231,7 +235,7 @@ impl<'py> Handler<'_, 'py> {
             if let Some(wanted) = tools.injected(&hint)? {
                 let mut want = graph.world().want(&parameter.name, &wanted, &here)?;
                 want.optional = parameter.default.is_some();
-                let node = graph.ask(&want, &here, &module_of(class));
+                let node = graph.ask(&want, &here, &module_of(class), self.feature);
                 asked.push(node.map_err(|error| self.raise(graph, error))?);
                 sources.push(Source::Injected(From::Caller));
                 continue;
@@ -361,6 +365,10 @@ impl<'py> Handler<'_, 'py> {
         }
         if !wanted.is_instance_of::<pyo3::types::PyType>() {
             return Ok(());
+        }
+        if is_contract(&wanted)? {
+            let shown = type_name(hint);
+            stop!("{here} is the contract {shown}. Write {name}: Inject[{shown}].");
         }
         let ty = graph.world().type_id(&wanted);
         let found = graph

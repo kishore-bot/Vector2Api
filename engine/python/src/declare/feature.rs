@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyString, PyTuple, PyType};
+use pyo3::types::{PyDict, PyList, PyTuple, PyType};
 
 use super::marks::{ROLE, RoleMark, UNIT};
 use super::tools::{module_of, own, type_name};
@@ -104,7 +104,7 @@ fn names(feature: &str, needs: Option<&Bound<'_, PyAny>>) -> PyResult<Vec<String
     let Some(needs) = needs else {
         return Ok(Vec::new());
     };
-    if needs.is_instance_of::<PyString>() {
+    if !needs.is_instance_of::<PyTuple>() && !needs.is_instance_of::<PyList>() {
         stop!("the feature {feature}: needs takes a tuple, such as needs=(\"postgres\",)");
     }
     let mut found = Vec::new();
@@ -226,6 +226,15 @@ impl<'py> Features<'py> {
     /// holds its module.
     pub fn of(&self, class: &Bound<'py, PyAny>, module: &str) -> Option<u32> {
         self.listing(class).or_else(|| self.by_package(module))
+    }
+
+    /// Whether the module lies in the package of a feature.
+    pub fn holds(&self, module: &str) -> bool {
+        self.list.iter().any(|feature| {
+            let package = &feature.get().package;
+            let rest = module.strip_prefix(package.as_str());
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+        })
     }
 
     /// The longest package that holds the module. Two features made in one file

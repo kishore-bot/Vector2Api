@@ -9,6 +9,7 @@ pub(crate) const HOOK: &str = "__vector_hook__";
 pub(crate) const SECTION: &str = "__vector_section__";
 pub(crate) const VERSION: &str = "__vector_version__";
 pub(crate) const ROLE: &str = "__vector_role__";
+pub(crate) const CONTRACT: &str = "__vector_contract__";
 
 #[derive(FromPyObject)]
 pub(crate) struct UnitMark {

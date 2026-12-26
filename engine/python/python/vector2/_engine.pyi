@@ -15,6 +15,7 @@ __all__ = [
     "Server",
     "StartupError",
     "Stats",
+    "contract",
     "main",
     "module_ask",
     "module_call",
@@ -25,6 +26,15 @@ __all__ = [
 class StartupError(Exception):
     """The application is wired wrongly. Raised before it serves anything. The
     message says what to change."""
+
+
+def contract[T](cls: type[T], /) -> type[T]:
+    """Marks a `Protocol` as what a feature offers to the others. Its methods are
+    `async def`, each with `@query` (reads) or `@command` (may write), without
+    options, and every value has a type that can travel.
+
+    A `@service` gives it by naming it as a base class. Another feature asks for
+    the contract by type. A call has a transaction of its own."""
 
 
 class Feature:
