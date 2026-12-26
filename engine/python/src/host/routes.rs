@@ -8,27 +8,32 @@ use v2_core::limits::Gate;
 use v2_core::{TenantLimits, Tenants};
 use v2_router::QuerySchema;
 use v2_runtime::Route;
-use v2_security::local_rates;
+use v2_security::{RateStore, local_rates};
 
 use super::auth::FixedAuth;
 use crate::bridge::inbox::{Inbox, operation};
 use crate::declare::Operation;
 
 /// One route for each operation. The number of a route is the number of its handler.
+///
+/// `counters` are the rate counters that the workers share. Without them each
+/// process counts its own callers.
 pub(super) fn routes<'a>(
     operations: impl Iterator<Item = &'a Operation>,
     inbox: &Arc<Inbox>,
     auth: FixedAuth,
     tenants: usize,
     limits: &LimitSettings,
+    counters: Option<Arc<dyn RateStore>>,
 ) -> Vec<Route> {
     let auth = Arc::new(auth);
     let per_tenant = TenantLimits {
         inflight: limits.tenant_inflight,
         rate: limits.tenant_rate.map(|rate| (rate, limits.tenant_burst)),
     };
+    // Per worker: with several workers, each one counts its own tenants.
     let tenants = Arc::new(Tenants::new(tenants, per_tenant));
-    let mut rates = None;
+    let mut rates = counters;
     let mut gates: HashMap<usize, Arc<Gate>> = HashMap::new();
     let mut routes = Vec::new();
     for (number, from) in operations.enumerate() {

@@ -16,6 +16,7 @@ use v2_transport::Stats as Counters;
 
 use super::make::{Made, Maker};
 use super::net::Net;
+use super::watch::Watchdog;
 use crate::bridge::encode::Encoder;
 use crate::bridge::inbox::{Answer, Inbox, Message};
 use crate::bridge::pipe::Sink;
@@ -115,12 +116,16 @@ pub(crate) struct Server {
     pub(super) event_loop: Loop,
     /// A call that waited longer than this is refused instead of started.
     pub(super) max_wait: Duration,
+    /// A step that holds up the loop for longer is reported. Zero is off.
+    slow_step: Duration,
     pub(super) encoder: Arc<Encoder>,
     waiting: Mutex<AllWaiting>,
     host: String,
     /// Taken by `start`.
     ready: Mutex<Option<Site>>,
     net: Mutex<Option<Net>>,
+    /// Started with the server, ended by `close` or on drop.
+    watch: Mutex<Option<Watchdog>>,
     port: OnceLock<u16>,
     last_stats: OnceLock<Counters>,
 }
@@ -140,6 +145,7 @@ impl Server {
         max_wait: Duration,
         host: String,
         site: Site,
+        slow_step: Duration,
     ) -> Self {
         Self {
             owner: thread::current().id(),
@@ -149,11 +155,13 @@ impl Server {
             values: Arc::new(values),
             event_loop,
             max_wait,
+            slow_step,
             encoder: Arc::default(),
             waiting: Mutex::default(),
             host,
             ready: Mutex::new(Some(site)),
             net: Mutex::default(),
+            watch: Mutex::default(),
             port: OnceLock::new(),
             last_stats: OnceLock::new(),
         }
@@ -192,6 +200,9 @@ impl Server {
         let net = py.detach(move || Net::start(site, inbox))?;
         let _ = self.port.set(net.addr.port());
         *lock(&self.net) = Some(net);
+        // The loop is the thread that runs now, so the watchdog asks this one.
+        let watch = Watchdog::start(py, &self.event_loop.event_loop, self.slow_step)?;
+        *lock(&self.watch) = watch;
         Ok(())
     }
 
@@ -239,7 +250,7 @@ impl Server {
 
     /// Finishes running requests and takes no new ones. A second call cuts off
     /// what is left.
-    fn stop(&self) {
+    pub(crate) fn stop(&self) {
         if let Some(net) = &*lock(&self.net) {
             net.stop();
         }
@@ -258,6 +269,11 @@ impl Server {
         let net = lock(&self.net).take();
         if let Some(net) = net {
             let _ = self.last_stats.set(py.detach(|| net.close()));
+        }
+        // Taken out first. Waiting for the thread needs the GIL to be free.
+        let watch = lock(&self.watch).take();
+        if let Some(watch) = watch {
+            py.detach(|| watch.end());
         }
         lock(&self.ready).take();
         self.stopped(py, 0)
@@ -293,6 +309,8 @@ impl Drop for Server {
         if let Some(net) = lock(&self.net).take() {
             net.close();
         }
+        // Dropping the watchdog tells its thread to stop. It does not wait.
+        let _ = lock(&self.watch).take();
     }
 }
 

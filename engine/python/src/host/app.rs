@@ -12,11 +12,13 @@ use v2_core::response_header;
 use v2_inject::{Graph, Provider};
 use v2_runtime::App as Routes;
 use v2_server::{Site, limits};
+use v2_transport::{Listen, TcpPort};
 
 use super::auth::FixedAuth;
 use super::make::{Maker, Steps, makers};
 use super::routes::routes;
 use super::server::{Handler, Loop, Server};
+use super::workers::{Shared, run_seat};
 use crate::bridge::inbox::Inbox;
 use crate::declare::{Hook, Operation, PyWorld, Tools, compile, hooks_of};
 use crate::errors::{from_core, stop};
@@ -135,9 +137,6 @@ impl App {
                 closed.name
             );
         }
-        if server.workers > 1 {
-            stop!("vector.toml [server]: this version serves with one worker. Set workers = 1");
-        }
         Ok(Self {
             config: Mutex::new(config),
             name: app.name,
@@ -169,8 +168,15 @@ impl App {
     /// signal stops at once. Ends the program with 1 when requests were cut off.
     #[pyo3(signature = (host = None, port = None))]
     fn run(slf: &Bound<'_, Self>, host: Option<&str>, port: Option<u16>) -> PyResult<()> {
-        let glue = slf.py().import("vector2._loop")?;
-        glue.call_method1("run", (slf, host, port)).map(drop)
+        let py = slf.py();
+        let app = slf.get();
+        let rates = app.operations.iter().any(|(one, _)| one.rate.is_some());
+        let server = app.settings(host.map(str::to_owned), port);
+        // With several workers this process is either a worker or the supervisor.
+        let shared = run_seat(py, app.server.workers, &server, rates)?;
+        let glue = py.import("vector2._loop")?;
+        // `ready` is not used here: the fifth argument is the seat.
+        glue.call_method1("run", (slf, host, port, None::<()>, shared)).map(drop)
     }
 
     /// Every route as `(method, path, handler)`.
@@ -222,8 +228,9 @@ impl App {
         hooks.collect()
     }
 
-    /// The server for these values. It has not opened its port yet.
-    #[pyo3(signature = (steps, event_loop, stopped, host, port))]
+    /// The server for these values. It has not opened its port yet. `shared` is
+    /// the seat of a worker, or None.
+    #[pyo3(signature = (steps, event_loop, stopped, host, port, shared = None))]
     fn _server<'py>(
         &self,
         steps: &Bound<'py, Steps>,
@@ -231,8 +238,10 @@ impl App {
         stopped: Py<PyAny>,
         host: Option<String>,
         port: Option<u16>,
+        shared: Option<Bound<'py, Shared>>,
     ) -> PyResult<Server> {
         let py = steps.py();
+        let taken = shared.as_ref().map(|shared| shared.get().take()).transpose()?;
         let values = std::mem::take(&mut *steps.get().made());
         let handlers = self.operations.iter().map(|(operation, makers)| {
             let unit = values[self.units[operation.unit]].bind(py);
@@ -247,7 +256,8 @@ impl App {
         let (auth, tenants) = FixedAuth::new(&self.tokens);
         let callers = auth.objects(py)?;
         let operations = self.operations.iter().map(|(operation, _)| &**operation);
-        let routes = routes(operations, &inbox, auth, tenants, &self.limits);
+        let counters = taken.as_ref().and_then(|taken| taken.rates.clone());
+        let routes = routes(operations, &inbox, auth, tenants, &self.limits, counters);
         let mut headers = Vec::new();
         for (name, value) in &self.headers {
             match response_header(name, value) {
@@ -262,12 +272,19 @@ impl App {
         let app = app
             .with_problem_details(self.server.errors == ErrorShape::Problem)
             .with_headers(headers);
-        let mut server = self.server.clone();
-        server.host = host.unwrap_or(server.host);
-        server.port = port.unwrap_or(server.port);
+        let server = self.settings(host, port);
         let config = self.config.lock().unwrap_or_else(PoisonError::into_inner);
-        let site = Site::new(&config, &server, limits(&self.limits), Arc::new(app));
-        let site = site.map_err(from_core)?;
+        // Known limit: with several workers, `max_inflight` and the tenant limits
+        // count per worker, not for the whole app. 1.0.0 has the same gap.
+        let mut site = Site::new(&config, &server, limits(&self.limits), Arc::new(app))
+            .map_err(from_core)?;
+        if let Some(taken) = taken {
+            site.listen = Listen::Shared(taken.udp, taken.seat);
+            site.tcp = match taken.tcp {
+                Some(tcp) => TcpPort::Shared(tcp),
+                None => TcpPort::Off,
+            };
+        }
         Ok(Server::new(
             inbox,
             handlers,
@@ -277,7 +294,24 @@ impl App {
             self.limits.max_wait,
             server.host,
             site,
+            self.limits.slow_step,
         ))
+    }
+}
+
+impl App {
+    /// The `[server]` settings, with the host and port of the call on top.
+    fn settings(&self, host: Option<String>, port: Option<u16>) -> ServerSettings {
+        let mut server = self.server.clone();
+        server.host = host.unwrap_or(server.host);
+        server.port = port.unwrap_or(server.port);
+        server
+    }
+
+    /// What breaks a rule, in every flavor that the settings name.
+    pub(crate) fn findings(&self) -> Vec<v2_config::rules::Finding> {
+        let config = self.config.lock().unwrap_or_else(PoisonError::into_inner);
+        v2_config::rules::check_all(&config)
     }
 }
 

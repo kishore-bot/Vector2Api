@@ -1,0 +1,320 @@
+//! What `vector2` does with Python: imports the app, then serves it, checks it,
+//! or serves it as the child of `vector2 dev`. The arguments and the dev
+//! supervisor are in the `v2-cli` crate.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use pyo3::exceptions::{PyImportError, PySyntaxError, PySystemExit};
+use pyo3::prelude::*;
+use pyo3::types::{PyBytes, PyCFunction, PyDict, PyTuple};
+use v2_cli::{Check, Child, Command, Gate, Serve, Target, texts};
+use v2_config::FLAVOR_VARIABLE;
+
+use crate::errors::StartupError;
+use crate::host::{App, Server, seal};
+
+/// What a command ends with: an exit code, or a failure to print.
+type Outcome = Result<i32, Failed>;
+
+enum Failed {
+    /// Printed as `error: ...`, without a traceback.
+    Say(String),
+    /// Printed as the app's traceback; a `StartupError` as `error: ...`.
+    Raise(PyErr),
+}
+
+impl From<PyErr> for Failed {
+    fn from(error: PyErr) -> Self {
+        Failed::Raise(error)
+    }
+}
+
+/// `vector2._engine.main()`: reads `sys.argv[1:]` and gives the exit code.
+#[pyfunction]
+pub(crate) fn main(py: Python<'_>) -> i32 {
+    let argv: PyResult<Vec<String>> = py.import("sys").and_then(|sys| sys.getattr("argv")?.extract());
+    let argv = match argv {
+        Ok(argv) => argv,
+        Err(error) => {
+            error.print(py);
+            return 1;
+        }
+    };
+    let command = match v2_cli::parse(argv.get(1..).unwrap_or_default()) {
+        Ok(command) => command,
+        Err(message) => {
+            eprintln!("error: {message}");
+            return 2;
+        }
+    };
+    let folder = folder_of(&command);
+    let outcome = match command {
+        Command::Help => return print_text(texts::HELP),
+        Command::Version => return print_text(&format!("{}\n", texts::version_line())),
+        Command::Dev(serve) => dev(py, serve),
+        Command::Run(serve) => run(py, serve),
+        Command::Check(check) => check_app(py, check),
+        Command::Child(child) => child_process(py, child),
+    };
+    match outcome {
+        Ok(code) => code,
+        Err(Failed::Say(text)) => {
+            eprintln!("error: {text}");
+            1
+        }
+        Err(Failed::Raise(error)) => raised(py, error, folder.as_deref()),
+    }
+}
+
+fn print_text(text: &str) -> i32 {
+    print!("{text}");
+    0
+}
+
+fn folder_of(command: &Command) -> Option<PathBuf> {
+    match command {
+        Command::Run(serve) | Command::Dev(serve) => Some(serve.target.folder()),
+        Command::Check(check) => Some(check.target.folder()),
+        Command::Child(child) => Some(child.target.folder()),
+        Command::Help | Command::Version => None,
+    }
+}
+
+/// The exit code of an error that reached the top. `SystemExit` keeps its code.
+fn raised(py: Python<'_>, error: PyErr, folder: Option<&Path>) -> i32 {
+    if error.is_instance_of::<PySystemExit>(py) {
+        let code = error.value(py).getattr("code").ok().and_then(|code| code.extract::<i32>().ok());
+        return code.unwrap_or(0);
+    }
+    if error.is_instance_of::<StartupError>(py) {
+        eprintln!("error: {}", error.value(py));
+        return 1;
+    }
+    print_trace(py, &error, folder);
+    1
+}
+
+/// Prints the traceback from the first frame of the app's own folder, with the
+/// secrets removed. Other errors show the whole traceback.
+fn print_trace(py: Python<'_>, error: &PyErr, folder: Option<&Path>) {
+    let whole = error.traceback(py).map(|trace| trace.into_any());
+    let own = folder.and_then(|folder| own_frame(whole.clone(), &folder.display().to_string()));
+    let shown = if own.is_some() || error.is_instance_of::<PySyntaxError>(py) {
+        own
+    } else {
+        whole
+    };
+    let printed = py.import("vector2._logs").and_then(|logs| {
+        logs.call_method1("print_exception", (error.get_type(py), error.value(py), shown))
+    });
+    if printed.is_err() {
+        error.print(py);
+    }
+}
+
+fn own_frame<'py>(start: Option<Bound<'py, PyAny>>, folder: &str) -> Option<Bound<'py, PyAny>> {
+    let mut walk = start;
+    while let Some(current) = walk {
+        let file: Option<String> = current
+            .getattr("tb_frame")
+            .and_then(|frame| frame.getattr("f_code"))
+            .and_then(|code| code.getattr("co_filename"))
+            .and_then(|name| name.extract())
+            .ok();
+        if file.is_some_and(|file| file.starts_with(folder) && !file.contains("site-packages")) {
+            return Some(current);
+        }
+        walk = current.getattr("tb_next").ok().filter(|next| !next.is_none());
+    }
+    None
+}
+
+/// Sets the flavor before the app is imported: the app reads it then.
+fn set_flavor(py: Python<'_>, flavor: &str) -> PyResult<()> {
+    py.import("os")?.getattr("environ")?.set_item(FLAVOR_VARIABLE, flavor)
+}
+
+/// Imports the app named by `target`. Errors leave nothing half loaded behind.
+fn load<'py>(py: Python<'py>, target: &Target) -> Result<Bound<'py, App>, Failed> {
+    let module = if target.is_file() { load_file(py, target)? } else { load_module(py, target)? };
+    find_app(&module, target)
+}
+
+fn load_file<'py>(py: Python<'py>, target: &Target) -> Result<Bound<'py, PyAny>, Failed> {
+    let path = PathBuf::from(&target.source);
+    if !path.is_file() {
+        return Err(Failed::Say(format!("no such file: {}", target.source)));
+    }
+    let sys = py.import("sys")?;
+    sys.getattr("path")?.call_method1("insert", (0, target.folder().display().to_string()))?;
+    let stem = path.file_stem().map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
+    let origin = std::path::absolute(&path).map_err(|error| Failed::Say(error.to_string()))?;
+    let origin = origin.display().to_string();
+    let importlib = py.import("importlib.util")?;
+    let spec = importlib.call_method1("spec_from_file_location", (&stem, &origin))?;
+    if spec.is_none() {
+        return Err(Failed::Say(format!("cannot load {}", target.source)));
+    }
+    let module = importlib.call_method1("module_from_spec", (&spec,))?;
+    let modules = sys.getattr("modules")?;
+    modules.set_item(&stem, &module)?;
+    if let Err(error) = exec_file(py, &module, &path, &origin) {
+        // A half loaded module must not be found by a later import.
+        let _ = modules.del_item(&stem);
+        return Err(Failed::Raise(error));
+    }
+    Ok(module)
+}
+
+/// Compiles the source each time. The bytecode cache compares whole seconds and
+/// the size, so a quick edit of the same size would run the old code.
+fn exec_file(py: Python<'_>, module: &Bound<'_, PyAny>, path: &Path, origin: &str) -> PyResult<()> {
+    let bytes = std::fs::read(path)?;
+    let builtins = py.import("builtins")?;
+    let options = PyDict::new(py);
+    options.set_item("dont_inherit", true)?;
+    let code = builtins.call_method("compile", (PyBytes::new(py, &bytes), origin, "exec"), Some(&options))?;
+    builtins.getattr("exec")?.call1((code, module.getattr("__dict__")?))?;
+    Ok(())
+}
+
+fn load_module<'py>(py: Python<'py>, target: &Target) -> Result<Bound<'py, PyAny>, Failed> {
+    py.import("sys")?.getattr("path")?.call_method1("insert", (0, ""))?;
+    let importlib = py.import("importlib")?;
+    match importlib.call_method1("import_module", (&target.source,)) {
+        Ok(module) => Ok(module),
+        Err(error) => {
+            // The name of the module that is missing (a ModuleNotFoundError has it).
+            let name = error.value(py).getattr("name").ok().and_then(|name| name.extract::<Option<String>>().ok());
+            let dotted = format!("{}.", target.source);
+            if let Some(name) = name.flatten()
+                && error.is_instance_of::<PyImportError>(py)
+                && dotted.strip_prefix(name.as_str()).is_some_and(|rest| rest.starts_with('.'))
+            {
+                return Err(Failed::Say(format!("no such module: {}", target.source)));
+            }
+            Err(Failed::Raise(error))
+        }
+    }
+}
+
+/// The one App of the module, or the one named by `:name`.
+fn find_app<'py>(module: &Bound<'py, PyAny>, target: &Target) -> Result<Bound<'py, App>, Failed> {
+    let source = &target.source;
+    if let Some(name) = &target.name {
+        let found = module.getattr(name.as_str()).ok().and_then(|found| found.cast_into::<App>().ok());
+        return found.ok_or_else(|| Failed::Say(format!("{source} has no App with the name {name}")));
+    }
+    let mut found: Vec<(String, Bound<'py, App>)> = Vec::new();
+    let vars = module.getattr("__dict__")?.cast_into::<PyDict>().map_err(PyErr::from)?;
+    for (key, value) in vars.iter() {
+        let Ok(app) = value.cast_into::<App>() else { continue };
+        if !found.iter().any(|(_, seen)| seen.as_ptr() == app.as_ptr()) {
+            found.push((key.extract()?, app));
+        }
+    }
+    match found.len() {
+        0 => Err(Failed::Say(format!("{source} has no App"))),
+        1 => Ok(found.remove(0).1),
+        _ => {
+            let names: Vec<&str> = found.iter().map(|(name, _)| name.as_str()).collect();
+            let first = names[0];
+            Err(Failed::Say(format!(
+                "{source} has more than one App: {}. Write {source}:{first}",
+                names.join(", ")
+            )))
+        }
+    }
+}
+
+fn run(py: Python<'_>, serve: Serve) -> Outcome {
+    set_flavor(py, &serve.flavor)?;
+    let app = load(py, &serve.target)?;
+    app.call_method1("run", (serve.host, serve.port))?;
+    Ok(0)
+}
+
+fn check_app(py: Python<'_>, check: Check) -> Outcome {
+    seal();
+    set_flavor(py, &check.flavor)?;
+    let app = load(py, &check.target)?;
+    let routes: Vec<(String, String, String)> = app.call_method0("routes")?.extract()?;
+    for (method, path, handler) in routes {
+        println!("{method:<7} {path} -> {handler}");
+    }
+    let findings = app.get().findings();
+    for finding in &findings {
+        println!("{finding}");
+    }
+    let problems = findings.iter().filter(|finding| finding.refused).count();
+    let warnings = findings.len() - problems;
+    if problems > 0 {
+        println!("{problems} problem(s)");
+        return Ok(1);
+    }
+    match warnings {
+        0 => println!("ok"),
+        _ => println!("ok, {warnings} warning(s)"),
+    }
+    Ok(0)
+}
+
+/// `vector2 dev`: the parent. It only runs the supervisor, without the GIL.
+fn dev(py: Python<'_>, serve: Serve) -> Outcome {
+    let python: String = py.import("sys")?.getattr("executable")?.extract()?;
+    let plan = v2_cli::Plan {
+        python,
+        target: serve.target.text.clone(),
+        folder: serve.target.folder(),
+        host: serve.host,
+        port: serve.port,
+    };
+    Ok(py.detach(move || v2_cli::dev::run(plan)))
+}
+
+/// One version of the app, under `vector2 dev`. It says `loaded`, waits for
+/// `go`, serves, and says `ready URL` once its port is open.
+fn child_process(py: Python<'_>, child: Child) -> Outcome {
+    // Read the link at once and remove it from the environment.
+    let environ = py.import("os")?.getattr("environ")?;
+    let value: Option<String> = environ.call_method1("pop", (v2_cli::LINK_VARIABLE, py.None()))?.extract()?;
+    let Some(value) = value else {
+        return Err(Failed::Say("this is started by vector2 dev, not by hand".into()));
+    };
+    let (mut reader, writer) = v2_cli::connect_child(&value)
+        .map_err(|error| Failed::Say(format!("cannot reach vector2 dev: {error}")))?;
+    let writer = Arc::new(Mutex::new(writer));
+    set_flavor(py, "dev")?;
+    let app = load(py, &child.target)?;
+    if writer.lock().unwrap_or_else(PoisonError::into_inner).say("loaded").is_err() {
+        return Ok(1);
+    }
+    let Some(port) = py.detach(|| v2_cli::wait_go(&mut reader)) else {
+        return Ok(0);
+    };
+    let gate: Arc<Gate<Py<Server>>> = Arc::new(Gate::default());
+    let ready = {
+        let (writer, gate) = (writer.clone(), gate.clone());
+        PyCFunction::new_closure(py, None, None, move |args: &Bound<'_, PyTuple>, _: Option<&Bound<'_, PyDict>>| {
+            let Some(server) = args.get_item(0).ok().and_then(|found| found.cast_into::<Server>().ok()) else {
+                return;
+            };
+            let Ok(url) = server.getattr("url").and_then(|url| url.extract::<String>()) else {
+                return;
+            };
+            let _ = writer.lock().unwrap_or_else(PoisonError::into_inner).say(&format!("ready {url}"));
+            gate.attach(server.unbind(), stop_server);
+        })?
+    };
+    let stops = gate.clone();
+    v2_cli::watch_stops(reader, move || stops.request(stop_server));
+    let host = child.host.as_deref();
+    py.import("vector2._loop")?.call_method1("run", (&app, host, port, &ready))?;
+    Ok(0)
+}
+
+/// First stop drains the requests, the second cuts them off.
+fn stop_server(server: &Py<Server>) {
+    server.get().stop();
+}

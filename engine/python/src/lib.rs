@@ -2,6 +2,7 @@
 //! Python: it reads what the developer declares, and turns requests into calls.
 
 mod bridge;
+mod cli;
 mod declare;
 mod errors;
 mod host;
@@ -10,6 +11,8 @@ mod values;
 /// What `import vector2` finds.
 #[pyo3::pymodule]
 mod _engine {
+    #[pymodule_export]
+    use crate::cli::main;
     #[pymodule_export]
     use crate::errors::StartupError;
     #[pymodule_export]

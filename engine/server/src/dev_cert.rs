@@ -23,6 +23,11 @@ const NAMES: [&str; 3] = ["localhost", "127.0.0.1", "::1"];
 pub(crate) fn dev_certificate(project: &Path) -> io::Result<(PathBuf, PathBuf)> {
     let home = project.join(".vector");
     let (cert, key) = (home.join("cert.pem"), home.join("key.pem"));
+    private_folder(project, "")?;
+    // Several workers can start at the same time. Without the lock their files
+    // mix, and a certificate does not fit its key. It ends with `turn`.
+    let turn = fs::File::create(home.join("cert.lock"))?;
+    turn.lock()?;
     let now = SystemTime::now();
     if cert.exists() && key.exists() {
         let made = fs::metadata(&cert)?.modified()?;
@@ -35,7 +40,6 @@ pub(crate) fn dev_certificate(project: &Path) -> io::Result<(PathBuf, PathBuf)> 
             return Ok((cert, key));
         }
     }
-    private_folder(project, "")?;
     let today = now
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?
@@ -100,6 +104,23 @@ mod tests {
             assert_eq!(mode(&key), 0o600);
             assert_eq!(mode(&folder.join(".vector")), 0o700);
         }
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn many_at_once_get_one_pair_that_fits() {
+        let folder = project("many");
+        let pairs = std::thread::scope(|scope| {
+            let one = || {
+                let (cert, key) = dev_certificate(&folder).unwrap();
+                Tls::from_pem_files(&cert, &key).unwrap();
+                fs::read(&cert).unwrap()
+            };
+            let threads: Vec<_> = (0..8).map(|_| scope.spawn(one)).collect();
+            let pairs = threads.into_iter().map(|thread| thread.join().unwrap());
+            pairs.collect::<Vec<_>>()
+        });
+        assert!(pairs.iter().all(|cert| *cert == pairs[0]));
         fs::remove_dir_all(&folder).unwrap();
     }
 

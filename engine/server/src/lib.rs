@@ -3,9 +3,11 @@
 
 mod dev_cert;
 mod host;
+pub mod seats;
 mod signals;
 mod site;
+pub mod workers;
 
 pub use host::{Host, OpenReader, StatsReader};
 pub use signals::Signals;
-pub use site::{Site, limits};
+pub use site::{Site, address, limits};

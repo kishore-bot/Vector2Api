@@ -1,0 +1,12 @@
+[package]
+name = "v2-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ring = "0.17"
+tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
+v2-config = { path = "../config" }
+v2-server = { path = "../server" }

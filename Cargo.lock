@@ -1453,6 +1453,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
+name = "v2-cli"
+version = "2.0.0-dev"
+dependencies = [
+ "ring",
+ "tokio",
+ "v2-config",
+ "v2-server",
+]
+
+[[package]]
 name = "v2-config"
 version = "2.0.0-dev"
 dependencies = [
@@ -1545,6 +1555,7 @@ dependencies = [
  "rustix",
  "ryu",
  "tokio",
+ "v2-cli",
  "v2-config",
  "v2-core",
  "v2-inject",
@@ -1604,7 +1615,9 @@ name = "v2-server"
 version = "2.0.0-dev"
 dependencies = [
  "http",
+ "libc",
  "rcgen",
+ "rustix",
  "tokio",
  "v2-config",
  "v2-core",

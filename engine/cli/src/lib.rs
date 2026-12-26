@@ -1,0 +1,18 @@
+//! The command line of the engine, without Python: reads the arguments, holds
+//! the texts, watches the files, and runs the dev supervisor. The Python crate
+//! (`cli.rs`) imports and runs the app.
+
+mod args;
+pub mod dev;
+mod link;
+mod supervise;
+mod target;
+pub mod texts;
+mod version;
+mod watch;
+
+pub use args::{Check, Child, Command, Serve, parse};
+pub use dev::Plan;
+pub use link::{Gate, Reader, VARIABLE as LINK_VARIABLE, Writer, connect_child, wait_go, watch_stops};
+pub use target::Target;
+pub use texts::VERSION;

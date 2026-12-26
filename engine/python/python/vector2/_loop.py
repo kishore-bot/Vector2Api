@@ -62,9 +62,9 @@ def failed(handler, error):
 
 
 @contextlib.asynccontextmanager
-async def serving(app, host=None, port=None):
+async def serving(app, host=None, port=None, shared=None):
     """Starts everything in order, serves while the block runs, and closes
-    everything in reverse."""
+    everything in reverse. `shared` is the seat of a worker, or None."""
     loop = asyncio.get_running_loop()
     if _WINDOWS and not isinstance(loop, asyncio.SelectorEventLoop):
         raise StartupError("On Windows, use asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop).")
@@ -76,8 +76,10 @@ async def serving(app, host=None, port=None):
             error.add_note(steps.note())
             raise
         await stack.enter_async_context(_hooks(app._hooks(steps)))
-        server = app._server(steps, loop, loop.create_future(), host, port)
+        server = app._server(steps, loop, loop.create_future(), host, port, shared)
         server.start()
+        if shared is not None:
+            shared.announce()
         try:
             loop.add_reader(server.fileno(), server.drain)
             yield server
@@ -139,30 +141,47 @@ async def _hooks(hooks):
                 log.error("%s failed while stopping", name, exc_info=True)
 
 
-def run(app, host=None, port=None, ready=None):
-    """Serves until a signal. `ready` gets the server when its port is open."""
+def run(app, host=None, port=None, ready=None, shared=None):
+    """Serves until a signal. `ready` gets the server when its port is open.
+    `shared` is the seat of a worker: the supervisor prints the address then."""
     for warning in app._enforce():
         log.warning(warning)
 
     async def main():
-        async with serving(app, host, port) as server:
-            _on_signals(asyncio.get_running_loop(), server.stop)
-            if ready is None:
+        async with serving(app, host, port, shared) as server:
+            _on_signals(asyncio.get_running_loop(), server.stop, worker=shared is not None)
+            if ready is None and shared is None:
                 print(f"listening on {server.url}", flush=True)
-            else:
+            elif ready is not None:
                 ready(server)
             return await server.finished()
 
     cut_off = asyncio.run(main(), loop_factory=loop_factory(app))
-    print(f"stopped, {cut_off} requests cut off", flush=True)
-    if cut_off:
-        sys.exit(1)
+    # A child of `vector2 dev` gets `ready`; its parent decides what a stop means.
+    if ready is None:
+        if shared is None or cut_off:
+            print(f"stopped, {cut_off} requests cut off", flush=True)
+        if cut_off:
+            sys.exit(1)
 
 
-def _on_signals(loop, stop):
+def _on_signals(loop, stop, worker=False):
+    """SIGTERM and SIGINT drain; a second one cuts off. A worker is different:
+    Ctrl+C reaches it and its supervisor sends SIGTERM as well, so a repeat must
+    not cut off. Only SIGQUIT does, and the supervisor sends it after its own
+    second stop."""
     if not _WINDOWS:
+        drains = 0
+
+        def drain():
+            nonlocal drains
+            drains += 1
+            if drains == 1 or not worker:
+                stop()
+
         for sig in (signal.SIGTERM, signal.SIGINT):
-            loop.add_signal_handler(sig, stop)
+            loop.add_signal_handler(sig, drain)
+        loop.add_signal_handler(signal.SIGQUIT, lambda: (stop(), stop()))
         return
     for sig in (signal.SIGINT, signal.SIGBREAK):
         signal.signal(sig, lambda *_: loop.call_soon_threadsafe(stop))

@@ -44,7 +44,8 @@ impl Site {
     }
 }
 
-fn address(server: &ServerSettings) -> Result<SocketAddr, StartupError> {
+/// The address that `[server]` asks for.
+pub fn address(server: &ServerSettings) -> Result<SocketAddr, StartupError> {
     let ip: IpAddr = match &*server.host {
         "localhost" => IpAddr::from([127, 0, 0, 1]),
         host => match host.parse() {

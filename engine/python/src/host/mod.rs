@@ -9,6 +9,8 @@ mod net;
 mod results;
 mod routes;
 mod server;
+mod watch;
+mod workers;
 
 pub(crate) use app::{App, seal};
 pub(crate) use make::Steps;

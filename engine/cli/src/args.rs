@@ -1,0 +1,186 @@
+//! Reads the arguments by hand. Every command has a few options, so a parser
+//! library would cost more than this.
+
+use v2_config::FLAVORS;
+
+use crate::target::Target;
+use crate::texts;
+
+const DEFAULT_TARGET: &str = "app.py";
+
+/// `dev` and `run`: serve the app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Serve {
+    pub target: Target,
+    pub host: Option<String>,
+    pub port: Option<u16>,
+    pub flavor: String,
+}
+
+/// `check`: import the app and look at its settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Check {
+    pub target: Target,
+    pub flavor: String,
+}
+
+/// `_child`: the process that `dev` starts for one version of the app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Child {
+    pub target: Target,
+    pub host: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    Help,
+    Version,
+    Run(Serve),
+    Dev(Serve),
+    Check(Check),
+    Child(Child),
+}
+
+#[derive(Default)]
+struct Options {
+    target: Option<String>,
+    host: Option<String>,
+    port: Option<u16>,
+    flavor: Option<String>,
+}
+
+/// Reads `args` (without the program name). Returns the message to print when
+/// they are wrong.
+pub fn parse(args: &[String]) -> Result<Command, String> {
+    let Some((word, rest)) = args.split_first() else {
+        return Ok(Command::Help);
+    };
+    let only = |command: Command| match rest.first() {
+        None => Ok(command),
+        Some(extra) => Err(texts::unknown_option(extra, word)),
+    };
+    match word.as_str() {
+        "-h" | "--help" => only(Command::Help),
+        "-V" | "--version" => only(Command::Version),
+        "dev" => {
+            let o = read(word, rest, &["--host", "--port"])?;
+            let flavor = "dev".to_string();
+            Ok(Command::Dev(serve(o, flavor)))
+        }
+        "run" => {
+            let o = read(word, rest, &["--host", "--port", "--flavor"])?;
+            let flavor = o.flavor.clone().unwrap_or_else(|| "release".into());
+            Ok(Command::Run(serve(o, flavor)))
+        }
+        "check" => {
+            let o = read(word, rest, &["--flavor"])?;
+            let flavor = o.flavor.clone().unwrap_or_else(|| "dev".into());
+            Ok(Command::Check(Check { target: target_of(o.target), flavor }))
+        }
+        "_child" => {
+            let o = read(word, rest, &["--host"])?;
+            Ok(Command::Child(Child { target: target_of(o.target), host: o.host }))
+        }
+        other => Err(texts::unknown_command(other)),
+    }
+}
+
+fn serve(o: Options, flavor: String) -> Serve {
+    Serve { target: target_of(o.target), host: o.host, port: o.port, flavor }
+}
+
+fn target_of(text: Option<String>) -> Target {
+    Target::parse(&text.unwrap_or_else(|| DEFAULT_TARGET.into()))
+}
+
+/// Reads the options that `command` allows. `--name value` and `--name=value`
+/// both work. A word that does not start with `-` is the target.
+fn read(command: &str, rest: &[String], allowed: &[&str]) -> Result<Options, String> {
+    let mut found = Options::default();
+    let mut words = rest.iter();
+    while let Some(arg) = words.next() {
+        if !arg.starts_with('-') {
+            if found.target.is_some() {
+                return Err(texts::extra_target(arg));
+            }
+            found.target = Some(arg.clone());
+            continue;
+        }
+        let (name, inline) = match arg.split_once('=') {
+            Some((name, value)) => (name, Some(value.to_string())),
+            None => (arg.as_str(), None),
+        };
+        if !allowed.contains(&name) {
+            return Err(texts::unknown_option(name, command));
+        }
+        let value = match inline {
+            Some(value) => value,
+            None => words.next().cloned().ok_or_else(|| texts::needs_value(name))?,
+        };
+        match name {
+            "--host" if value.is_empty() => return Err(texts::needs_value(name)),
+            "--host" => found.host = Some(value),
+            "--port" => found.port = Some(value.parse().map_err(|_| texts::bad_port(&value))?),
+            _ => {
+                if !FLAVORS.contains(&value.as_str()) {
+                    return Err(texts::bad_flavor(&value));
+                }
+                found.flavor = Some(value);
+            }
+        }
+    }
+    Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Command, parse};
+
+    fn words(text: &str) -> Vec<String> {
+        text.split_whitespace().map(String::from).collect()
+    }
+
+    #[test]
+    fn no_words_shows_help() {
+        assert_eq!(parse(&[]), Ok(Command::Help));
+        assert_eq!(parse(&words("--help")), Ok(Command::Help));
+        assert_eq!(parse(&words("--version")), Ok(Command::Version));
+    }
+
+    #[test]
+    fn dev_defaults_to_app_py_and_dev_flavor() {
+        let Ok(Command::Dev(serve)) = parse(&words("dev")) else { panic!("not dev") };
+        assert_eq!(serve.target.source, "app.py");
+        assert_eq!(serve.flavor, "dev");
+        assert_eq!(serve.port, None);
+    }
+
+    #[test]
+    fn run_reads_every_option() {
+        let args = words("run shop/app.py:api --port 8000 --host=0.0.0.0 --flavor uat");
+        let Ok(Command::Run(serve)) = parse(&args) else { panic!("not run") };
+        assert_eq!(serve.target.name.as_deref(), Some("api"));
+        assert_eq!((serve.port, serve.host.as_deref(), serve.flavor.as_str()), (Some(8000), Some("0.0.0.0"), "uat"));
+        let Ok(Command::Run(plain)) = parse(&words("run")) else { panic!("not run") };
+        assert_eq!(plain.flavor, "release");
+    }
+
+    #[test]
+    fn check_and_child() {
+        let Ok(Command::Check(check)) = parse(&words("check --flavor release")) else { panic!("not check") };
+        assert_eq!(check.flavor, "release");
+        let Ok(Command::Child(child)) = parse(&words("_child app.py --host 127.0.0.1")) else { panic!("not child") };
+        assert_eq!(child.host.as_deref(), Some("127.0.0.1"));
+    }
+
+    #[test]
+    fn wrong_arguments_say_what_to_change() {
+        assert!(parse(&words("start")).unwrap_err().contains("unknown command start"));
+        assert!(parse(&words("dev --flavor uat")).unwrap_err().contains("unknown option --flavor for dev"));
+        assert!(parse(&words("run --port 70000")).unwrap_err().contains("0 to 65535"));
+        assert!(parse(&words("run --flavor prod")).unwrap_err().contains("dev, uat or release"));
+        assert!(parse(&words("run --port")).unwrap_err().contains("--port needs a value"));
+        assert!(parse(&words("run a.py b.py")).unwrap_err().contains("only one TARGET"));
+        assert!(parse(&words("--help now")).is_err());
+    }
+}
