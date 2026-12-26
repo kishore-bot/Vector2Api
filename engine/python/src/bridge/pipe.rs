@@ -30,6 +30,8 @@ struct State {
     buffer: BytesMut,
     /// The Python side waits for a `Message::Room`.
     waits: bool,
+    /// The last poll gave items, and they may not be on the wire yet.
+    unsent: bool,
     end: Option<Result<(), Broken>>,
     reader: Option<Waker>,
 }
@@ -74,14 +76,22 @@ impl Pipe {
         if !state.buffer.is_empty() {
             let part = state.buffer.split().freeze();
             let waits = std::mem::take(&mut state.waits);
+            state.unsent = true;
             drop(state);
             if waits {
                 room();
             }
             return Poll::Ready(Some(Ok(part)));
         }
-        match state.end {
+        let end = state.end;
+        match end {
             Some(Ok(())) => Poll::Ready(None),
+            // An error throws away what the connection still holds. One pause
+            // first, so the items before it reach the client.
+            Some(Err(_)) if std::mem::take(&mut state.unsent) => {
+                cx.waker().wake_by_ref();
+                Poll::Pending
+            }
             Some(Err(broken)) => Poll::Ready(Some(Err(broken))),
             None => {
                 state.reader = Some(cx.waker().clone());
