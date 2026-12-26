@@ -216,7 +216,7 @@ async def _command(app, service, entry, words, folder, flavor):
         for prepare in on_open:
             prepare(app._units())
         try:
-            code, text = await module_ask(service, ([entry, folder, words, flavor],), None, entry)
+            code, text = await module_ask(service, (entry, folder, words, flavor), None, entry)
         except Exception as error:
             return 1, f"error: {error}\n"
         return code, text

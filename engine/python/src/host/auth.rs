@@ -11,6 +11,8 @@ use crate::values::Caller;
 pub(crate) struct FixedAuth {
     tokens: StaticTokens,
     callers: Vec<Caller>,
+    /// The tenant number of each caller, as the tokens gave it.
+    tenant_of: Vec<u32>,
     /// The account of each caller for quotas. Several tokens can stand for one
     /// person. None: the token counts on its own.
     accounts: Vec<Option<String>>,
@@ -21,17 +23,26 @@ impl FixedAuth {
     pub fn new(tokens: &[(String, Caller)]) -> (Self, usize) {
         let mut tenants = HashMap::new();
         let mut known = Vec::new();
+        let mut tenant_of = Vec::with_capacity(tokens.len());
         for ((token, caller), id) in tokens.iter().zip(0u32..) {
             let next = tenants.len() as u32;
             let tenant = *tenants.entry(&caller.tenant).or_insert(next);
             known.push((&**token, Id { id, tenant }));
+            tenant_of.push(tenant);
         }
         let auth = Self {
             tokens: StaticTokens::new(&known),
             callers: tokens.iter().map(|(_, caller)| caller.clone()).collect(),
+            tenant_of,
             accounts: tokens.iter().map(|(_, caller)| account(caller)).collect(),
         };
         (auth, tenants.len())
+    }
+
+    /// The verified caller with this number, as the tenant checks name it.
+    pub fn caller(&self, id: u32) -> Option<Id> {
+        let tenant = *self.tenant_of.get(id as usize)?;
+        Some(Id { id, tenant })
     }
 
     /// The callers as Python objects, by number.

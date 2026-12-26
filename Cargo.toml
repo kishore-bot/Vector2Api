@@ -14,7 +14,10 @@ members = [
     "engine/server",
     "engine/cli",
     "engine/python",
+    "modules/ai/gateway",
+    "modules/connect/client",
     "modules/connect/csv",
+    "modules/connect/mail",
     "modules/db/core",
     "modules/db/sql/core",
     "modules/db/sql/postgres",
@@ -30,6 +33,7 @@ members = [
     "tests/modules/short",
     "tests/modules/old",
     "tests/modules/panics",
+    "tests/modules/door",
     "tests/modules/good",
     "tools/pack",
 ]

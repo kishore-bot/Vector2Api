@@ -37,9 +37,15 @@ pub fn unknown_command(word: &str) -> String {
     format!("unknown command {word}. Run: vector2 --help")
 }
 
-/// A word that a module of the catalog gives, but no module in use does.
-pub fn needs_module(word: &str, module: &str) -> String {
-    format!("vector2 {word} needs the module {module}. Run: vector2 install {module}")
+/// A word that modules of the catalog give, but no module in use does. `first` is
+/// installed; `others` are named after it, so the developer can choose.
+pub fn needs_module(word: &str, needs: &str, first: &str, others: &[String]) -> String {
+    let mut line = format!("vector2 {word} needs {needs}. Run: vector2 install {first}");
+    if !others.is_empty() {
+        line.push_str(" or ");
+        line.push_str(&others.join(", "));
+    }
+    line
 }
 
 pub fn unknown_option(option: &str, command: &str) -> String {

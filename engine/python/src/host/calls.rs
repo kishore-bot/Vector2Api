@@ -27,6 +27,7 @@ enum Started<'py> {
 /// What the client sent, checked.
 struct Input<'a> {
     caller: Option<&'a Py<PyAny>>,
+    caller_id: Option<u32>,
     path: Vec<Value>,
     args: Vec<Value>,
     data: Option<Data>,
@@ -49,6 +50,7 @@ impl Server {
         let handler = &this.handlers[at];
         let input = Input {
             caller: job.caller.and_then(|at| this.callers.get(at)),
+            caller_id: job.caller.map(|at| at as u32),
             path: job.path,
             args: job.args,
             data: job.data,
@@ -95,7 +97,7 @@ impl Server {
         let operation = &handler.operation;
         if operation.needs.waits || handler.wraps || handler.asks {
             let args = self.arguments(py, handler, input, &[])?;
-            let steps = Steps::of_request(
+            let mut steps = Steps::of_request(
                 handler.makers.clone(),
                 self.values.clone(),
                 input.caller.map(|caller| caller.clone_ref(py)),
@@ -104,6 +106,7 @@ impl Server {
                 handler.call.clone_ref(py),
                 args.into_iter().map(Bound::unbind).collect(),
             );
+            steps.caller_id = input.caller_id;
             let steps = Bound::new(py, steps)?.into_any();
             let sink = match sink {
                 Some(sink) => sink.into_any(),

@@ -4,6 +4,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::error::LoadError;
+use crate::manifest_routes::{self, WebRoute};
 
 /// The file that describes an installed module, next to its library.
 pub const FILE: &str = "module.toml";
@@ -32,6 +33,8 @@ pub struct Manifest {
     pub library: bool,
     /// The `[[commands]]` of the module: words that `vector2 NAME` runs in the app.
     pub commands: Vec<crate::manifest_commands::CommandSpec>,
+    /// `[[routes]]`: web paths that a service of this module answers.
+    pub routes: Vec<WebRoute>,
 }
 
 /// Reads `module.toml` in `folder`. The name must be the name of the folder.
@@ -137,13 +140,20 @@ pub fn parse(text: &str, place: &str) -> Result<Manifest, LoadError> {
             }
         }
     }
+    if let Some(service) = gives.iter().find(|service| service.starts_with("engine.")) {
+        return Err(fail(format!(
+            "gives {service}, but the engine.* names belong to the engine. Rename the service."
+        )));
+    }
     if let Some(service) = private.iter().find(|service| !gives.contains(service)) {
         return Err(fail(format!(
             "private lists {service}, which the module does not give. Add it to gives, or remove it from private."
         )));
     }
     let commands = crate::manifest_commands::parse(&root, &gives, place)?;
+    let routes = manifest_routes::parse(&root, place, &gives, library)?;
     Ok(Manifest {
+        routes,
         commands,
         about: string("about")?.unwrap_or_default(),
         state,

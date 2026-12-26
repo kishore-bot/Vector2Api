@@ -10,5 +10,6 @@ secrets = ["password"]
 name = "db"
 about = "Shows and changes the schema of the database"
 service = "db.command/1"
+needs = "a database module"
 entry = "--database"
 dev = ["dev"]

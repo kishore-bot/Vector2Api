@@ -11,7 +11,7 @@ pub const RESERVED: &[&str] = &[
 ];
 
 /// Keys that a `[[commands]]` table may have. Any other key is refused.
-const KEYS: &[&str] = &["name", "about", "service", "entry", "dev"];
+const KEYS: &[&str] = &["name", "about", "service", "entry", "dev", "needs"];
 
 /// One command of a module, as its module.toml says it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +25,9 @@ pub struct CommandSpec {
     pub entry: Option<String>,
     /// The words that `vector2 dev` runs before each start. Empty: none.
     pub dev: Vec<String>,
+    /// What the word needs, as the message says it: `a database module`. None: the
+    /// message says `a module that gives it`.
+    pub needs: Option<String>,
 }
 
 /// Reads the `[[commands]]` tables of a module.toml. `gives` are its services.
@@ -97,21 +100,30 @@ pub fn parse(root: &toml::Table, gives: &[String], place: &str) -> Result<Vec<Co
                 .and_then(|items| items.iter().map(|item| item.as_str().map(str::to_owned)).collect())
                 .ok_or_else(|| fail(format!("commands dev of {name} must be a list of texts")))?,
         };
-        found.push(CommandSpec { name, about, service, entry, dev });
+        let needs = text("needs")?;
+        found.push(CommandSpec { name, about, service, entry, dev, needs });
     }
     Ok(found)
 }
 
-/// Checks that no word is given by two modules in use. `found` holds the module
-/// name and the command of each.
+/// Checks the words of the modules in use. Several modules may give one word when
+/// they give the same service with the same entry option (such as `db` for every
+/// SQL module): the entry then picks the module. `found` holds the module name and
+/// the command of each.
 ///
 /// # Errors
-/// Two modules give the same word. The message names both.
+/// Two modules give one word with another service or another entry option.
 pub fn check_clashes(found: &[(&str, &CommandSpec)]) -> Result<(), String> {
     for (at, (module, command)) in found.iter().enumerate() {
-        if let Some((other, _)) = found[..at].iter().find(|(_, seen)| seen.name == command.name) {
+        let Some((first_module, first)) = found[..at]
+            .iter()
+            .find(|(_, seen)| seen.name == command.name)
+        else {
+            continue;
+        };
+        if first.service != command.service || first.entry != command.entry {
             return Err(format!(
-                "the command {} is given by {other} and {module}. Remove one of the modules from use.",
+                "the command {} is given by {first_module} and {module} with another service or entry option. Remove one of the modules from use.",
                 command.name
             ));
         }
@@ -151,11 +163,14 @@ mod tests {
     }
 
     #[test]
-    fn two_modules_with_one_word_clash() {
+    fn modules_share_a_word_only_with_one_service_and_entry() {
         let text = "[[commands]]\nname = \"db\"\nabout = \"x\"\nservice = \"db.command/1\"\n";
         let one = read(text).expect("valid").remove(0);
         let two = one.clone();
-        assert!(check_clashes(&[("postgres", &one), ("mysql", &two)]).is_err());
+        assert!(check_clashes(&[("postgres", &one), ("mysql", &two)]).is_ok(), "same service and entry");
+        let mut other = one.clone();
+        other.service = "x.command/1".into();
+        assert!(check_clashes(&[("postgres", &one), ("mysql", &other)]).is_err());
         assert!(check_clashes(&[("postgres", &one)]).is_ok());
     }
 }

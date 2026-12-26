@@ -1,10 +1,11 @@
 //! The services of the opened modules, and what each one is called. Decided once,
 //! when the modules open; a call only reads it.
 
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use v2_abi::{Module, NOT_FOUND};
 
+use crate::doors::Doors;
 use crate::host::Core;
 use crate::waiter::SendPtr;
 
@@ -47,6 +48,8 @@ pub(crate) struct Registry {
     pub providers: Vec<Provider>,
     pub targets: Vec<Target>,
     kinds: Kinds,
+    /// The engine's own services. Bound once the app is ready; until then they fail.
+    pub(crate) doors: OnceLock<Arc<dyn Doors>>,
     /// Problems found while a module asked for a service. Read after each open.
     errors: Mutex<Vec<String>>,
 }
@@ -72,6 +75,7 @@ impl Registry {
             providers,
             targets,
             kinds,
+            doors: OnceLock::new(),
             errors: Mutex::new(Vec::new()),
         }
     }

@@ -27,6 +27,10 @@ pub(crate) fn open_order(modules: &[Loaded]) -> Result<Vec<usize>, LoadError> {
         }
         let mut found = Vec::new();
         for need in &module.manifest.needs {
+            // The engine's own services need no module to give them.
+            if crate::doors::number_of(need).is_some() {
+                continue;
+            }
             if need.contains('/') {
                 let providers: Vec<usize> = (0..modules.len())
                     .filter(|&other| modules[other].services.contains(need))

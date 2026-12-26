@@ -16,6 +16,10 @@ const LIMIT: usize = 1 << 16;
 /// The caller of a request, as the engine verified it, and how far it has gone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Holder {
+    /// The caller as the engine verified it: its position in the known callers.
+    /// Opaque; the engine looks the caller up by this number, never by tenant and
+    /// user, because two tokens can share those.
+    pub caller: u32,
     pub tenant: String,
     pub user: String,
     pub permissions: Vec<String>,
@@ -54,6 +58,7 @@ mod tests {
 
     fn one() -> Holder {
         Holder {
+            caller: 0,
             tenant: "t".into(),
             user: "u".into(),
             permissions: Vec::new(),

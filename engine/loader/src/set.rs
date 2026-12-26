@@ -9,6 +9,7 @@ use v2_abi::{Answer, Cell, FAILED, NOT_FOUND};
 
 use crate::answer::{CallError, Kind, failure, into_result};
 use crate::call::Cancel;
+use crate::doors::Doors;
 use bytes::Bytes;
 use std::future::Future;
 use crate::call::Call;
@@ -179,6 +180,12 @@ impl Set {
             .targets
             .get(target as usize)
             .is_some_and(|target| target.private)
+    }
+
+    /// Binds the engine's own services (`engine.routes/1`, `engine.call/1`). Until
+    /// then a module that asks for them gets a failure. Bind once, when the app is ready.
+    pub fn bind_doors(&self, doors: Arc<dyn Doors>) {
+        let _ = self.registry.doors.set(doors);
     }
 
     /// The number of a service, for `call`. Ask once and keep it.

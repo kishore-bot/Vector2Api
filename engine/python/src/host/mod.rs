@@ -7,6 +7,7 @@ mod auth;
 mod calls;
 mod cancel;
 mod direct;
+mod doors;
 mod make;
 mod modules;
 mod net;

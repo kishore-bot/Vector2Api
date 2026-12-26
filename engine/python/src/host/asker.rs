@@ -30,8 +30,9 @@ impl Asker {
     ///
     /// # Errors
     /// The worker has no room for one more request with a caller.
-    pub(crate) fn open(caller: &Caller) -> PyResult<Self> {
+    pub(crate) fn open(id: u32, caller: &Caller) -> PyResult<Self> {
         let holder = Holder {
+            caller: id,
             tenant: caller.tenant.clone(),
             user: caller.user_id.clone(),
             permissions: caller.permissions.clone(),

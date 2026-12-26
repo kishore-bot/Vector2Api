@@ -55,6 +55,18 @@ impl Section {
         }
     }
 
+    /// Whether a pair with this key is there.
+    #[must_use]
+    pub fn has(&self, key: &str) -> bool {
+        self.entries.iter().any(|(name, _)| name == key)
+    }
+
+    /// Puts a pair at the top, before the values of the user. Used for the pairs that
+    /// the engine sets for every module (`folder`, `flavor`).
+    pub fn prepend(&mut self, key: &str, value: Value) {
+        self.entries.insert(0, (key.into(), value));
+    }
+
     /// Adds one entry of a kind to the pair `entries`.
     pub fn add_entry(&mut self, name: &str, section: Section) {
         if !self.entries.iter().any(|(key, _)| key == "entries") {

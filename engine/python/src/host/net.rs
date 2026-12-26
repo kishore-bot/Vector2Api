@@ -71,6 +71,8 @@ fn serve(
             return;
         }
     };
+    // The engine services drive the calls to routes that wait, on this runtime.
+    super::modules::attach_runtime(runtime.handle().clone());
     runtime.spawn(inbox.clone().announce());
     let cut_off = runtime.block_on(async {
         let host = match Host::start(site).await {

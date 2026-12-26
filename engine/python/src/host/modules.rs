@@ -12,8 +12,9 @@ use pyo3::types::{PyBytes, PyTuple};
 use pyo3::wrap_pyfunction;
 use v2_abi::Answer;
 use v2_config::{Config, EntryKind};
-use v2_loader::{KindEntry, Kinds, Loaded, Section, Set, Value, load_all};
+use v2_loader::{KindEntry, Kinds, Loaded, Section, Set, Value, WebRoute, load_all};
 
+use super::doors::Engine;
 use crate::bridge::answers::{module_error, to_python};
 use crate::bridge::cells::Args;
 use crate::bridge::wake::Wake;
@@ -30,6 +31,8 @@ pub(crate) struct Plan {
     kinds: Kinds,
     /// A module in use says `caller = true`, so requests keep an asker.
     caller: bool,
+    /// The `[[routes]]` of the modules in use.
+    web: Vec<WebRoute>,
 }
 
 impl Plan {
@@ -54,6 +57,10 @@ impl Plan {
             return Ok(None);
         }
         let loaded = load_all(&installed_root(py)?, &names).map_err(startup)?;
+        let app_folder = std::path::absolute(&config.folder)
+            .unwrap_or_else(|_| config.folder.clone())
+            .display()
+            .to_string();
         let mut sections = Vec::with_capacity(names.len());
         for (module, name) in loaded.iter().zip(&names) {
             if !module.manifest.library {
@@ -69,6 +76,15 @@ impl Plan {
                     section.set(secret, Value::Text(value));
                 }
             }
+            // Every module gets the folder of the app and the flavor first, in every way
+            // it is opened. The user cannot replace them.
+            for key in ["folder", "flavor"] {
+                if section.has(key) {
+                    stop!("[{name}] has the key {key}. The engine sets {key} for every module, so rename it.");
+                }
+            }
+            section.prepend("flavor", Value::Text(config.flavor.clone()));
+            section.prepend("folder", Value::Text(app_folder.clone()));
             sections.push((name.clone(), section));
         }
         for entry in &entries {
@@ -87,17 +103,24 @@ impl Plan {
             module.check(section).map_err(startup)?;
         }
         let caller = loaded.iter().any(|module| module.manifest.caller);
+        let web = loaded.iter().flat_map(|module| module.manifest.routes.clone()).collect();
         Ok(Some(Self {
             loaded,
             sections,
             kinds,
             caller,
+            web,
         }))
     }
 
     /// Whether a module in use wants the caller of each request.
     pub(crate) fn wants_caller(&self) -> bool {
         self.caller
+    }
+
+    /// The web paths that the modules in use answer (`[[routes]]`).
+    pub(crate) fn web_routes(&self) -> &[WebRoute] {
+        &self.web
     }
 }
 
@@ -138,6 +161,9 @@ fn startup(error: v2_loader::LoadError) -> PyErr {
 /// The set of this worker, while the app runs.
 static CURRENT: RwLock<Option<Arc<Set>>> = RwLock::new(None);
 
+/// The engine services of the set, while the app runs. Bound to the app and the network.
+static ENGINE: RwLock<Option<Arc<Engine>>> = RwLock::new(None);
+
 /// Opens the modules of `plan` for this worker. Called when the app starts.
 pub(crate) fn open(py: Python<'_>, plan: Option<&Plan>) -> PyResult<()> {
     let Some(plan) = plan else {
@@ -152,6 +178,9 @@ pub(crate) fn open(py: Python<'_>, plan: Option<&Plan>) -> PyResult<()> {
         close(py);
         startup(error)
     })?;
+    let engine = Arc::new(Engine::new());
+    set.bind_doors(engine.clone());
+    *ENGINE.write().unwrap_or_else(PoisonError::into_inner) = Some(engine);
     *CURRENT.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(set));
     Ok(())
 }
@@ -160,6 +189,7 @@ pub(crate) fn open(py: Python<'_>, plan: Option<&Plan>) -> PyResult<()> {
 /// the loop. Called when the app stops.
 pub(crate) fn close(py: Python<'_>) {
     let set = CURRENT.write().unwrap_or_else(PoisonError::into_inner).take();
+    *ENGINE.write().unwrap_or_else(PoisonError::into_inner) = None;
     // Closing waits for the threads of the modules. They never need Python.
     py.detach(move || drop(set));
     LISTENING.store(false, Relaxed);
@@ -169,6 +199,19 @@ pub(crate) fn close(py: Python<'_>) {
     let reader = READER.lock().unwrap_or_else(PoisonError::into_inner).take();
     if let (Some(reader), Some(wake)) = (reader, WAKE.get()) {
         let _ = reader.bind(py).call_method1("remove_reader", (wake.fd(),));
+    }
+}
+
+/// The engine services of the open set, if any.
+pub(super) fn engine() -> Option<Arc<Engine>> {
+    ENGINE.read().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+/// Gives the runtime of the network thread to the engine services, so they can
+/// drive the calls that wait. Called when the network thread starts.
+pub(crate) fn attach_runtime(runtime: tokio::runtime::Handle) {
+    if let Some(engine) = engine() {
+        engine.attach(runtime);
     }
 }
 

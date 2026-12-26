@@ -155,7 +155,7 @@ pub(super) fn operation(
 }
 
 /// The answer that Python would give for the same error. See `bridge::answers`.
-fn refusal(error: &CallError) -> Response {
+pub(super) fn refusal(error: &CallError) -> Response {
     if error.kind != Kind::Refused {
         v2_loader::write_log(
             v2_abi::level::ERROR,
@@ -168,6 +168,11 @@ fn refusal(error: &CallError) -> Response {
         "E_CONFLICT" => (StatusCode::CONFLICT, "E_CONFLICT"),
         "E_FORBIDDEN" => (StatusCode::FORBIDDEN, "E_FORBIDDEN"),
         "E_UNAVAILABLE" => (StatusCode::SERVICE_UNAVAILABLE, "E_UNAVAILABLE"),
+        "E_TOO_LARGE" => (StatusCode::PAYLOAD_TOO_LARGE, "E_TOO_LARGE"),
+        "E_UNAUTHORIZED" => (StatusCode::UNAUTHORIZED, "E_UNAUTHORIZED"),
+        "E_RATE_LIMIT" => (StatusCode::TOO_MANY_REQUESTS, "E_RATE_LIMIT"),
+        "E_DEADLINE" => (StatusCode::GATEWAY_TIMEOUT, "E_DEADLINE"),
+        "E_UNCERTAIN" => (StatusCode::BAD_GATEWAY, "E_UNCERTAIN"),
         _ => (StatusCode::BAD_REQUEST, "E_VALIDATION"),
     };
     error_response(status, code, &error.message, &[])

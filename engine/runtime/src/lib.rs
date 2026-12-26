@@ -3,6 +3,7 @@
 //! drive it.
 
 mod admission;
+mod inner;
 mod app;
 pub mod idempotency;
 mod media;

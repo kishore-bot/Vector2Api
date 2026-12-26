@@ -2,7 +2,9 @@
 
 from vector2._engine import StartupError
 
-__all__ = ["Conflict", "Forbidden", "Invalid", "NotFound", "StartupError", "Unavailable", "VectorError"]
+__all__ = [
+    "Conflict", "DeadlineExceeded", "Forbidden", "Invalid", "NotFound", "RateLimited", "StartupError", "TooLarge", "Unauthorized", "Unavailable", "Uncertain", "VectorError",
+]
 
 
 class VectorError(Exception):
@@ -45,3 +47,38 @@ class Unavailable(VectorError):
 
     status = 503
     code = "E_UNAVAILABLE"
+
+
+class DeadlineExceeded(VectorError):
+    """The work took too long. It may have been done in part."""
+
+    status = 504
+    code = "E_DEADLINE"
+
+
+class Uncertain(VectorError):
+    """Nobody knows whether it was done: the answer never came. Check before you do it again."""
+
+    status = 502
+    code = "E_UNCERTAIN"
+
+
+class TooLarge(VectorError):
+    """The body or the file is bigger than the limit."""
+
+    status = 413
+    code = "E_TOO_LARGE"
+
+
+class Unauthorized(VectorError):
+    """The caller sent no valid token."""
+
+    status = 401
+    code = "E_UNAUTHORIZED"
+
+
+class RateLimited(VectorError):
+    """The caller sends too many requests. Try again later."""
+
+    status = 429
+    code = "E_RATE_LIMIT"

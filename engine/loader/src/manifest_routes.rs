@@ -1,0 +1,149 @@
+//! `[[routes]]` in module.toml: web paths that a module answers. The engine adds
+//! them to the app like its own routes, so TLS, limits, auth and the error form
+//! stay in the engine. A module says which service answers and which headers it sees.
+
+use toml::{Table, Value};
+
+use crate::error::LoadError;
+
+/// The most body bytes a module route takes when it says nothing else.
+pub const DEFAULT_MAX_BODY: usize = 1 << 20;
+
+/// Headers that a module never sees: the engine owns the credentials.
+const REFUSED_HEADERS: [&str; 2] = ["authorization", "cookie"];
+
+/// One web path that a module answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebRoute {
+    pub method: String,
+    pub path: String,
+    /// The service that answers, for example `mcp.http/1`. A service of the module.
+    pub service: String,
+    /// Lowercase names of the headers that the service gets, in the order given.
+    pub headers: Vec<String>,
+    /// True: also without a caller. A wrong token then gives the service no caller.
+    pub public: bool,
+    pub max_body: usize,
+}
+
+const KEYS: [&str; 6] = ["method", "path", "service", "headers", "public", "max_body"];
+
+/// Reads every `[[routes]]` table of `root`. A module that gives no service and
+/// has a library may not have routes that name a service it does not give.
+///
+/// # Errors
+/// A table is wrong, names a service that the module does not give, or is in a module
+/// without a library.
+pub fn parse(root: &Table, place: &str, gives: &[String], library: bool) -> Result<Vec<WebRoute>, LoadError> {
+    let fail = |message: String| LoadError::Manifest {
+        place: place.into(),
+        message,
+    };
+    let Some(value) = root.get("routes") else {
+        return Ok(Vec::new());
+    };
+    let Value::Array(items) = value else {
+        return Err(fail("routes must be [[routes]] tables".into()));
+    };
+    if !library && !items.is_empty() {
+        return Err(fail(
+            "library = false, but [[routes]] is set. A module without a library answers no path; remove the routes.".into(),
+        ));
+    }
+    items
+        .iter()
+        .enumerate()
+        .map(|(at, item)| one(item, at + 1, gives, &fail))
+        .collect()
+}
+
+fn one(item: &Value, number: usize, gives: &[String], fail: &impl Fn(String) -> LoadError) -> Result<WebRoute, LoadError> {
+    let table = item
+        .as_table()
+        .ok_or_else(|| fail(format!("routes {number} must be a [[routes]] table")))?;
+    if let Some(key) = table.keys().find(|key| !KEYS.contains(&key.as_str())) {
+        return Err(fail(format!(
+            "routes {number} has {key}, which is not a route setting. Use method, path, service, headers, public or max_body."
+        )));
+    }
+    let text = |key: &str| -> Result<String, LoadError> {
+        table
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| fail(format!("routes {number} needs {key} as a text")))
+    };
+    let method = text("method")?.to_ascii_uppercase();
+    let path = text("path")?;
+    let service = text("service")?;
+    if !path.starts_with('/') || path.contains(['{', '}', '?', '#']) {
+        return Err(fail(format!("routes {number}: path {path} must start with / and have no {{ }}, ? or #")));
+    }
+    if service.starts_with("engine.") || !gives.contains(&service) {
+        return Err(fail(format!(
+            "routes {number}: service {service} is not given by this module. Add it to gives, or name another service."
+        )));
+    }
+    let headers = match table.get("headers") {
+        None => Vec::new(),
+        Some(Value::Array(names)) => names
+            .iter()
+            .map(|name| {
+                let name = name.as_str().ok_or_else(|| fail(format!("routes {number}: headers must be texts")))?;
+                let name = name.to_ascii_lowercase();
+                if REFUSED_HEADERS.contains(&name.as_str()) {
+                    return Err(fail(format!("routes {number}: {name} is never given to a module. Remove it.")));
+                }
+                Ok(name)
+            })
+            .collect::<Result<_, _>>()?,
+        Some(_) => return Err(fail(format!("routes {number}: headers must be a list of texts"))),
+    };
+    let public = match table.get("public") {
+        None => false,
+        Some(value) => value
+            .as_bool()
+            .ok_or_else(|| fail(format!("routes {number}: public must be true or false")))?,
+    };
+    let max_body = match table.get("max_body") {
+        None => DEFAULT_MAX_BODY,
+        Some(value) => value
+            .as_integer()
+            .and_then(|size| usize::try_from(size).ok())
+            .filter(|size| *size > 0)
+            .ok_or_else(|| fail(format!("routes {number}: max_body must be a whole number of bytes")))?,
+    };
+    Ok(WebRoute {
+        method,
+        path,
+        service,
+        headers,
+        public,
+        max_body,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse;
+
+    fn table(text: &str) -> toml::Table {
+        text.parse().expect("valid TOML")
+    }
+
+    #[test]
+    fn reads_a_route_and_refuses_credentials_and_unknown_services() {
+        let gives = ["mcp.http/1".to_owned()];
+        let good = table("[[routes]]\nmethod = \"post\"\npath = \"/mcp\"\nservice = \"mcp.http/1\"\nheaders = [\"Origin\", \"accept\"]\n");
+        let found = parse(&good, "module.toml", &gives, true).expect("valid");
+        assert_eq!(found[0].method, "POST");
+        assert_eq!(found[0].headers, ["origin", "accept"]);
+        assert!(!found[0].public);
+        let bad_header = table("[[routes]]\nmethod = \"GET\"\npath = \"/x\"\nservice = \"mcp.http/1\"\nheaders = [\"cookie\"]\n");
+        assert!(parse(&bad_header, "module.toml", &gives, true).is_err());
+        let unknown = table("[[routes]]\nmethod = \"GET\"\npath = \"/x\"\nservice = \"other/1\"\n");
+        assert!(parse(&unknown, "module.toml", &gives, true).is_err());
+        let no_library = table("[[routes]]\nmethod = \"GET\"\npath = \"/x\"\nservice = \"mcp.http/1\"\n");
+        assert!(parse(&no_library, "module.toml", &gives, false).is_err());
+    }
+}

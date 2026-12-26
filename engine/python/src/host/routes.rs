@@ -24,12 +24,11 @@ pub(super) fn routes<'a>(
     operations: impl Iterator<Item = &'a Operation>,
     directs: Vec<Option<Direct>>,
     inbox: &Arc<Inbox>,
-    auth: FixedAuth,
+    auth: Arc<FixedAuth>,
     tenants: usize,
     limits: &LimitSettings,
     counters: Option<Arc<dyn RateStore>>,
 ) -> Vec<Route> {
-    let auth = Arc::new(auth);
     let per_tenant = TenantLimits {
         inflight: limits.tenant_inflight,
         rate: limits.tenant_rate.map(|rate| (rate, limits.tenant_burst)),

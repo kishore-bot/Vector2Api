@@ -1,0 +1,211 @@
+//! Unit tests of the pure parts of the gateway. Written to compile only; not run
+//! until the owner says so. No test calls a real provider.
+
+use std::sync::Arc;
+
+use serde_json::json;
+
+use crate::kind::Kind;
+use crate::plan::{Item, Plan, Role};
+use crate::profile::{Limits, Profile};
+use crate::provider::{self, stream::Parser, sse::Lines, Event};
+use crate::quota::Ledger;
+use crate::redact::{Redaction, Restorer};
+use crate::secret::Secret;
+use crate::upstream::Upstreams;
+
+fn pairs(items: &[(&str, &str)]) -> Vec<(String, String)> {
+    items.iter().map(|(k, v)| ((*k).to_string(), (*v).to_string())).collect()
+}
+
+fn base_pairs() -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("provider", "openai"),
+        ("model", "model-a"),
+        ("api_key", "sk-test-value"),
+        ("max_input", "1000"),
+        ("max_output", "100"),
+        ("tokens", "5000"),
+    ]
+}
+
+#[test]
+fn profile_accepts_the_base_keys() {
+    let items = pairs(&base_pairs());
+    assert!(Profile::parse("", &items).is_ok());
+}
+
+#[test]
+fn profile_refuses_a_later_key_with_its_reason() {
+    let mut list = base_pairs();
+    list.push(("budget_warning", "80"));
+    let items = pairs(&list);
+    let error = Profile::parse("", &items).err().expect("later key");
+    assert!(error.contains("budget_warning"));
+}
+
+#[test]
+fn profile_refuses_unknown_key() {
+    let mut list = base_pairs();
+    list.push(("no_such_key", "1"));
+    let items = pairs(&list);
+    assert!(Profile::parse("", &items).is_err());
+}
+
+#[test]
+fn profile_tokens_must_cover_input_and_output() {
+    let mut list = base_pairs();
+    list.retain(|(k, _)| *k != "tokens");
+    list.push(("tokens", "10"));
+    let items = pairs(&list);
+    assert!(Profile::parse("", &items).is_err());
+}
+
+#[test]
+fn profile_redact_needs_a_long_key() {
+    let mut list = base_pairs();
+    list.push(("redact", "[\"email\"]"));
+    list.push(("redact_key", "short"));
+    let items = pairs(&list);
+    assert!(Profile::parse("", &items).is_err());
+}
+
+#[test]
+fn kind_names_parse_only_known_providers() {
+    assert_eq!(Kind::parse("openai"), Some(Kind::OpenAi));
+    assert_eq!(Kind::parse("anthropic"), Some(Kind::Anthropic));
+    assert_eq!(Kind::parse("gemini"), Some(Kind::Gemini));
+    assert_eq!(Kind::parse("other"), None);
+}
+
+#[test]
+fn plan_refuses_empty_and_accepts_one_message() {
+    let empty = Plan::default();
+    assert!(empty.check().is_err());
+
+    let plan = Plan {
+        items: vec![Item::Text { role: Role::User, text: "hi".into(), cache: false }],
+        ..Plan::default()
+    };
+    assert!(plan.check().is_ok());
+}
+
+#[test]
+fn plan_refuses_arguments_that_are_not_json() {
+    let plan = Plan {
+        items: vec![Item::Calls(vec![crate::plan::Call {
+            id: "call-1".into(),
+            name: "lookup".into(),
+            arguments: "{not json".into(),
+        }])],
+        ..Plan::default()
+    };
+    assert!(plan.check().is_err());
+}
+
+#[test]
+fn redaction_replaces_an_email_and_restores_it() {
+    let key = Secret::text("0123456789abcdef0123456789abcdef");
+    let mut redaction = Redaction::new(true, false, Some(&key), "tenant-a")
+        .expect("valid key")
+        .expect("on");
+    let redacted = redaction.redact("write to someone@example.com today").expect("redact");
+    assert!(!redacted.contains("someone@example.com"));
+    assert!(redacted.contains("[EMAIL_"));
+    assert_eq!(redaction.restore(&redacted), "write to someone@example.com today");
+}
+
+#[test]
+fn restorer_holds_back_a_split_placeholder() {
+    let key = Secret::text("0123456789abcdef0123456789abcdef");
+    let mut redaction = Redaction::new(true, false, Some(&key), "tenant-a")
+        .expect("valid key")
+        .expect("on");
+    let redacted = redaction.redact("mail someone@example.com").expect("redact");
+    let (head, tail) = redacted.split_at(redacted.len() - 6);
+
+    let mut restorer = Restorer::default();
+    let first = restorer.push(&redaction, head);
+    let second = restorer.push(&redaction, tail);
+    let last = restorer.end(&redaction);
+    let all = format!("{first}{second}{last}");
+    assert_eq!(all, "mail someone@example.com");
+}
+
+#[test]
+fn sse_returns_data_payloads_only() {
+    let mut lines = Lines::default();
+    let payloads = lines.feed(b"event: x\ndata: {\"a\":1}\n\ndata: [DONE]\n").expect("feed");
+    assert_eq!(payloads, vec!["{\"a\":1}".to_string(), "[DONE]".to_string()]);
+}
+
+#[test]
+fn openai_read_takes_text_usage_and_stop() {
+    let body = json!({
+        "choices": [{"message": {"content": "hello"}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 7, "completion_tokens": 3,
+                  "prompt_tokens_details": {"cached_tokens": 2}}
+    });
+    let bytes = serde_json::to_vec(&body).expect("json");
+    let reply = provider::read_chat(Kind::OpenAi, &bytes).expect("read");
+    assert_eq!(reply.text, "hello");
+    assert_eq!(reply.stop, "stop");
+    assert_eq!(reply.usage.input, 7);
+    assert_eq!(reply.usage.output, 3);
+    assert_eq!(reply.usage.cached, 2);
+}
+
+#[test]
+fn openai_stream_ends_on_done_and_reports_text() {
+    let mut parser = Parser::new(Kind::OpenAi);
+    let mut out: Vec<Event> = Vec::new();
+    let text = json!({"choices": [{"delta": {"content": "hi"}}]}).to_string();
+    let more = parser.feed(&text, &mut out).expect("text");
+    assert!(!more);
+    assert!(matches!(out.first(), Some(Event::Text(t)) if t == "hi"));
+    let done = parser.feed("[DONE]", &mut out).expect("done");
+    assert!(done);
+}
+
+#[test]
+fn status_codes_map_to_retry_and_refusal() {
+    let (_, retry) = provider::status_error(429);
+    assert!(retry);
+    let (_, retry) = provider::status_error(503);
+    assert!(retry);
+    let (_, retry) = provider::status_error(401);
+    assert!(!retry);
+}
+
+#[test]
+fn path_segment_escapes_slashes() {
+    assert_eq!(provider::path_segment("a/b c"), "a%2Fb%20c");
+}
+
+#[test]
+fn quota_refuses_the_second_request_over_a_per_minute_limit() {
+    let ledger = Arc::new(Ledger::default());
+    let limits = Limits { per_minute: 1, tokens: 1_000_000, parallel: 10, daily_cost: u64::MAX, monthly_cost: u64::MAX };
+    let first = ledger.clone().admit(Vec::new(), limits, 10, 0);
+    assert!(first.is_ok());
+    let second = ledger.clone().admit(Vec::new(), limits, 10, 0);
+    assert!(second.is_err());
+}
+
+#[test]
+fn breaker_opens_after_repeated_failures() {
+    let upstreams = Arc::new(Upstreams::default());
+    for _ in 0..5 {
+        let probe = upstreams.enter(Kind::OpenAi, "http://127.0.0.1:9").expect("enter");
+        probe.failure();
+    }
+    assert!(upstreams.enter(Kind::OpenAi, "http://127.0.0.1:9").is_err());
+}
+
+#[test]
+fn settings_profiles_are_found_by_name() {
+    let profile = Profile::parse("", &pairs(&base_pairs())).expect("profile");
+    let settings = crate::settings::GatewaySettings::from_profiles(vec![("main".to_string(), profile)]);
+    assert!(settings.profile("main").is_some());
+    assert!(settings.profile("other").is_none());
+}

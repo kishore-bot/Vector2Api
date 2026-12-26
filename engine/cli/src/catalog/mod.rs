@@ -17,15 +17,18 @@ pub fn any(id: &str) -> Option<&'static Module> {
     MODULES.iter().find(|module| module.id() == id)
 }
 
-/// The installable module that gives the command `word`, and the command.
-pub fn command(word: &str) -> Option<(&'static Module, &'static ModuleCommand)> {
-    MODULES.iter().find_map(|module| {
-        module
-            .commands
-            .iter()
-            .find(|command| command.name == word)
-            .map(|command| (module, command))
-    })
+/// Every module of the catalog that gives the command `word`, in catalog order.
+pub fn commands(word: &str) -> Vec<(&'static Module, &'static ModuleCommand)> {
+    MODULES
+        .iter()
+        .filter_map(|module| {
+            module
+                .commands
+                .iter()
+                .find(|command| command.name == word)
+                .map(|command| (module, command))
+        })
+        .collect()
 }
 
 /// Whether `id` is a service (`db.run/1`) and not a module name.

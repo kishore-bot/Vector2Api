@@ -1932,6 +1932,20 @@ name = "v2-abi"
 version = "2.0.0-dev"
 
 [[package]]
+name = "v2-ai"
+version = "2.0.0-dev"
+dependencies = [
+ "fastrand",
+ "hmac",
+ "regex",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "v2-client",
+ "v2-sdk",
+]
+
+[[package]]
 name = "v2-cli"
 version = "2.0.0-dev"
 dependencies = [
@@ -1940,6 +1954,22 @@ dependencies = [
  "toml",
  "v2-config",
  "v2-server",
+]
+
+[[package]]
+name = "v2-client"
+version = "2.0.0-dev"
+dependencies = [
+ "bytes",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pki-types",
+ "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]
@@ -1980,6 +2010,14 @@ version = "2.0.0-dev"
 dependencies = [
  "tokio",
  "v2-schema",
+ "v2-sdk",
+]
+
+[[package]]
+name = "v2-fixture-door"
+version = "2.0.0-dev"
+dependencies = [
+ "tokio",
  "v2-sdk",
 ]
 
@@ -2097,6 +2135,20 @@ dependencies = [
  "toml",
  "typed-arena",
  "v2-abi",
+]
+
+[[package]]
+name = "v2-mail"
+version = "2.0.0-dev"
+dependencies = [
+ "base64",
+ "getrandom 0.4.4",
+ "rustls",
+ "rustls-native-certs",
+ "sha2",
+ "tokio",
+ "tokio-rustls",
+ "v2-sdk",
 ]
 
 [[package]]

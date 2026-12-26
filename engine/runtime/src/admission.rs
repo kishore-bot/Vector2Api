@@ -17,6 +17,7 @@ use v2_security::{Access, AdaptivePermit, Caller, Identity, RateRefusal, bearer_
 
 use crate::app::App;
 use crate::idempotency::{Keyed, idempotency_key};
+use crate::inner::allowed;
 use crate::media::{accept_query, is_json, wants_events};
 use crate::request::{Call, Head, RawRequest};
 use crate::route::{Bearer, Route};
@@ -96,24 +97,7 @@ impl App {
                 match auth {
                     Bearer::Fixed(auth) => {
                         let caller = auth.verify(token).ok_or_else(unauthorized)?;
-                        let access = match &route.access {
-                            None => None,
-                            Some(table) => {
-                                let (tenant, user, claimed) =
-                                    auth.member(caller).ok_or(Error::Forbidden)?;
-                                Some(table.of(tenant, user, claimed)?)
-                            }
-                        };
-                        if route
-                            .permission
-                            .as_deref()
-                            .is_some_and(|name| match &access {
-                                Some(access) => !access.permits(name),
-                                None => !auth.permits(caller, name),
-                            })
-                        {
-                            return Err(Error::Forbidden.into());
-                        }
+                        let access = allowed(route, &**auth, caller)?;
                         (Some(caller), None, access)
                     }
                     Bearer::Identity(auth) => {
@@ -276,26 +260,26 @@ impl App {
 }
 
 /// What admission holds before the values of a request are read.
-struct Holds {
-    caller: Option<Caller>,
-    identity: Option<Identity>,
-    access: Option<Access>,
-    permits: [Option<Permit>; 2],
-    adaptive_permit: Option<AdaptivePermit>,
-    client: Option<IpAddr>,
+pub(crate) struct Holds {
+    pub(crate) caller: Option<Caller>,
+    pub(crate) identity: Option<Identity>,
+    pub(crate) access: Option<Access>,
+    pub(crate) permits: [Option<Permit>; 2],
+    pub(crate) adaptive_permit: Option<AdaptivePermit>,
+    pub(crate) client: Option<IpAddr>,
 }
 
 /// The values of a request, read from its head.
 #[derive(Default)]
-struct Values {
-    path: Vec<Value>,
-    args: Vec<Value>,
-    key: Option<Keyed>,
-    raw_params: Vec<Box<str>>,
+pub(crate) struct Values {
+    pub(crate) path: Vec<Value>,
+    pub(crate) args: Vec<Value>,
+    pub(crate) key: Option<Keyed>,
+    pub(crate) raw_params: Vec<Box<str>>,
 }
 
 /// The places of the tenant and of the unit.
-fn places(
+pub(crate) fn places(
     route: &Route,
     caller: Option<Caller>,
     identity: Option<&Identity>,
@@ -317,7 +301,7 @@ fn places(
 }
 
 /// The path, query and idempotency values, or the problems with them.
-fn values_of(
+pub(crate) fn values_of(
     route: &Route,
     head: &Head<'_>,
     path: Vec<Box<str>>,
@@ -371,7 +355,7 @@ fn values_of(
 }
 
 /// A JSON body must have a JSON content type. QUERY says so in its answer (RFC 10008).
-fn body_type(route: &Route, head: &Head<'_>) -> Result<(), Response> {
+pub(crate) fn body_type(route: &Route, head: &Head<'_>) -> Result<(), Response> {
     if route.body_type.is_none() || is_json(head.headers) {
         return Ok(());
     }
@@ -393,7 +377,7 @@ fn body_type(route: &Route, head: &Head<'_>) -> Result<(), Response> {
 }
 
 /// The adaptive place and the rate of the caller, both taken for an invoked call.
-fn pacing(
+pub(crate) fn pacing(
     route: &Route,
     caller: Option<Caller>,
     identity: Option<&Identity>,
@@ -430,7 +414,7 @@ fn raw_request(route: &Route, head: &Head<'_>, params: Vec<Box<str>>) -> Option<
     })
 }
 
-fn assemble(
+pub(crate) fn assemble(
     index: usize,
     route: &Route,
     head: &Head<'_>,

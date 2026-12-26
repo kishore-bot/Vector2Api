@@ -17,6 +17,7 @@ use v2_transport::{Listen, TcpPort};
 use super::auth::FixedAuth;
 use super::make::{Maker, Steps, makers};
 use super::direct;
+use super::doors::{check_web, infos_of, web_routes};
 use super::modules;
 use super::routes::routes;
 use super::server::{Handler, Loop, Server};
@@ -137,6 +138,10 @@ impl App {
         config.refuse_unused().map_err(from_core)?;
         if v2_config::redact::active() {
             clean_logs(py)?;
+        }
+        if let Some(plan) = &modules {
+            let paths: Vec<&str> = compiled.iter().map(|(operation, _)| operation.path.as_str()).collect();
+            check_web(plan.web_routes(), &paths, tokens.is_empty())?;
         }
         let closed = compiled.iter().find(|(operation, _)| !operation.public);
         if let Some((closed, _)) = closed
@@ -302,17 +307,24 @@ impl App {
         let inbox = Inbox::new(self.limits.max_queue)?;
         let (auth, tenants) = FixedAuth::new(&self.tokens);
         let callers = auth.objects(py)?;
+        let auth = Arc::new(auth);
+        let infos = infos_of(self.operations.iter().map(|(operation, _)| &**operation));
         let operations = self.operations.iter().map(|(operation, _)| &**operation);
         let counters = taken.as_ref().and_then(|taken| taken.rates.clone());
-        let routes = routes(
+        let mut routes = routes(
             operations,
             directs,
             &inbox,
-            auth,
+            auth.clone(),
             tenants,
             &self.limits,
             counters,
         );
+        // The web paths of the modules in use, after the app's own routes.
+        if let Some(plan) = &self.modules {
+            let set = modules::current()?;
+            routes.extend(web_routes(&set, plan.web_routes(), &auth)?);
+        }
         let mut headers = Vec::new();
         for (name, value) in &self.headers {
             match response_header(name, value) {
@@ -327,12 +339,17 @@ impl App {
         let app = app
             .with_problem_details(self.server.errors == ErrorShape::Problem)
             .with_headers(headers);
+        let app = Arc::new(app);
+        // The engine services of the modules answer with these routes, once they run.
+        if let Some(engine) = modules::engine() {
+            engine.bind(Arc::downgrade(&app), auth, infos);
+        }
         let server = self.settings(host, port);
         let config = self.config.lock().unwrap_or_else(PoisonError::into_inner);
         // Known limit: with several workers, `max_inflight` and the tenant limits
         // count per worker, not for the whole app. 1.0.0 has the same gap.
         let mut site =
-            Site::new(&config, &server, limits(&self.limits), Arc::new(app)).map_err(from_core)?;
+            Site::new(&config, &server, limits(&self.limits), app).map_err(from_core)?;
         if let Some(taken) = taken {
             site.listen = Listen::Shared(taken.udp, taken.seat);
             site.tcp = match taken.tcp {

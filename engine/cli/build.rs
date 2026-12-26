@@ -166,8 +166,12 @@ fn commands(text: &str, file: &Path) -> String {
             .and_then(|value| value.as_array())
             .map(|items| items.iter().filter_map(|item| item.as_str()).map(|word| format!("{word:?}")).collect())
             .unwrap_or_default();
+        let needs = match table.get("needs").and_then(|value| value.as_str()) {
+            Some(text) => format!("Some({text:?})"),
+            None => "None".to_string(),
+        };
         out.push_str(&format!(
-            "ModuleCommand {{ name: {:?}, about: {:?}, service: {:?}, entry: {entry}, dev: &[{}] }}, ",
+            "ModuleCommand {{ name: {:?}, about: {:?}, service: {:?}, entry: {entry}, dev: &[{}], needs: {needs} }}, ",
             text_of("name"),
             text_of("about"),
             text_of("service"),

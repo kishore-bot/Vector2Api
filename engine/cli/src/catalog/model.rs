@@ -46,6 +46,8 @@ pub struct ModuleCommand {
     pub entry: Option<&'static str>,
     /// The words that `vector2 dev` runs before each start.
     pub dev: &'static [&'static str],
+    /// What the word needs, for the message that asks to install a module. None: `a module that gives it`.
+    pub needs: Option<&'static str>,
 }
 
 impl Module {

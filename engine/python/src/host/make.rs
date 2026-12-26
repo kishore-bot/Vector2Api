@@ -230,6 +230,8 @@ pub(crate) struct Steps {
     /// The values of the application, for a request.
     app: Option<Arc<Made>>,
     caller: Option<Py<PyAny>>,
+    /// The number of the verified caller (its position in the known callers).
+    pub(crate) caller_id: Option<u32>,
     target: Option<Target>,
     /// Made at the first ask, when a module wants it. Ended with the request.
     asker: OnceLock<Py<Asker>>,
@@ -242,6 +244,7 @@ impl Steps {
             made: Mutex::default(),
             app: None,
             caller: None,
+            caller_id: None,
             target: None,
             asker: OnceLock::new(),
         }
@@ -263,6 +266,7 @@ impl Steps {
             made: Mutex::default(),
             app: Some(app),
             caller,
+            caller_id: None,
             target: Some(Target {
                 operation,
                 wraps,
@@ -378,10 +382,10 @@ impl Steps {
         if let Some(asker) = self.asker.get() {
             return Ok(Some(asker.clone_ref(py)));
         }
-        let Some(caller) = &self.caller else {
+        let (Some(caller), Some(id)) = (&self.caller, self.caller_id) else {
             return Ok(None);
         };
-        let made = Py::new(py, Asker::open(caller.bind(py).cast::<Caller>()?.get())?)?;
+        let made = Py::new(py, Asker::open(id, caller.bind(py).cast::<Caller>()?.get())?)?;
         Ok(Some(self.asker.get_or_init(|| made).clone_ref(py)))
     }
 

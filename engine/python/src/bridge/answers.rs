@@ -171,6 +171,11 @@ fn refusal(py: Python<'_>, code: &str, message: &str) -> PyErr {
         "E_CONFLICT" => "Conflict",
         "E_FORBIDDEN" => "Forbidden",
         "E_UNAVAILABLE" => "Unavailable",
+        "E_TOO_LARGE" => "TooLarge",
+        "E_UNAUTHORIZED" => "Unauthorized",
+        "E_RATE_LIMIT" => "RateLimited",
+        "E_DEADLINE" => "DeadlineExceeded",
+        "E_UNCERTAIN" => "Uncertain",
         _ => "Invalid",
     };
     let made = py

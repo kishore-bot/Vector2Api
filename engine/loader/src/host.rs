@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use v2_abi::{Answer, Cell, Done, DoneFn, FAILED, Head, Host, LATER, NOT_FOUND, NOW, Text, level};
 
 use crate::answer::{CallError, Kind, failure};
+use crate::doors::{self, Switch};
 use crate::instance::Started;
 use crate::log;
 use crate::registry::Registry;
@@ -27,6 +28,8 @@ use crate::waiter::{Pending, SendPtr, Waiter};
 struct Link {
     target: u32,
     ticket: Option<u64>,
+    /// Set for an engine service: its cancel, armed by the service when it starts.
+    switch: Option<Arc<Switch>>,
 }
 
 /// Who asked: the instance that gets the answer, and its `done` function.
@@ -163,8 +166,13 @@ impl Core {
     }
 
     /// Records an ask before it starts, so its answer always finds the record.
-    fn link_begin(&self, ticket: u64, target: u32) {
-        self.links().insert(ticket, Link { target, ticket: None });
+    pub(crate) fn link_begin(&self, ticket: u64, target: u32, switch: Option<Arc<Switch>>) {
+        self.links().insert(ticket, Link { target, ticket: None, switch });
+    }
+
+    /// The switch of an engine service ask that is still open.
+    fn link_switch(&self, ticket: u64) -> Option<Arc<Switch>> {
+        self.links().get(&ticket)?.switch.clone()
     }
 
     /// Records the ticket of the target, when the ask waits there.
@@ -175,8 +183,19 @@ impl Core {
     }
 
     /// The ask has ended: nothing to cancel any more.
-    fn link_end(&self, ticket: u64) {
+    pub(crate) fn link_end(&self, ticket: u64) {
         self.links().remove(&ticket);
+    }
+
+    /// Passes on the answer of an engine service ask to the module that asked, and
+    /// ends the ask. Only the completer of the service calls it, once.
+    pub(crate) fn finish_ask(&self, ticket: u64, owner: Owner, answer: Answer) {
+        self.link_end(ticket);
+        let mut item = ManuallyDrop::new(Done { ticket, answer });
+        // SAFETY: the owner is the module that asked, open while its ask is counted;
+        // the receiver moves the item out, so it is not dropped here.
+        unsafe { (owner.done)(owner.instance.0, ptr::from_mut(&mut *item), 1) };
+        self.asks_end();
     }
 
     /// The target and its ticket of an open ask, copied out.
@@ -279,6 +298,10 @@ unsafe extern "C" fn host_find(this: *mut c_void, service: Text, entry: Text) ->
             core.log(level::ERROR, "asked for a service with a text that is not UTF-8");
             return NOT_FOUND;
         };
+        // The engine's own services need no module; an entry name does not apply to them.
+        if let Some(number) = doors::number_of(service) {
+            return number;
+        }
         let found = core.registry.find(service, entry);
         if let Some(problem) = core.registry.take_error() {
             core.log(level::ERROR, &problem);
@@ -289,6 +312,9 @@ unsafe extern "C" fn host_find(this: *mut c_void, service: Text, entry: Text) ->
 
 /// The ask of a module for another one: counts it, and starts the service.
 fn ask(asker: &Core, target: u32, ticket: u64, args: *const Cell<'_>) -> Result<Started, CallError> {
+    if target >= doors::BASE {
+        return doors::ask(asker, target, ticket, args);
+    }
     let Some(owner) = asker.owner_wait() else {
         return Err(CallError {
             kind: Kind::Failed,
@@ -297,7 +323,7 @@ fn ask(asker: &Core, target: u32, ticket: u64, args: *const Cell<'_>) -> Result<
         });
     };
     asker.asks_begin();
-    asker.link_begin(ticket, target);
+    asker.link_begin(ticket, target, None);
     match crate::set::route_forward(&asker.registry, target, owner, ticket, args, asker) {
         Ok(Started::Later(target_ticket)) => {
             asker.link_set(ticket, target_ticket);
@@ -342,6 +368,10 @@ unsafe extern "C" fn host_cancel(this: *mut c_void, ticket: u64) {
     // SAFETY: `this` is a `Core`.
     let asker = unsafe { &*this.cast::<Core>() };
     guarded(asker, (), || {
+        if let Some(switch) = asker.link_switch(ticket) {
+            switch.cancel();
+            return;
+        }
         let Some((target, target_ticket)) = asker.link_of(ticket) else {
             return;
         };

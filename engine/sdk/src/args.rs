@@ -150,6 +150,29 @@ impl<'a> Args<'a> {
         Ok(entries)
     }
 
+    /// The folder of the app, absolute. Relative paths in the settings start here.
+    ///
+    /// # Errors
+    /// The engine did not send it.
+    pub fn folder(&self) -> Result<&'a str, Error> {
+        self.setting("folder")
+    }
+
+    /// The flavor that runs: `dev`, `uat` or `release`.
+    ///
+    /// # Errors
+    /// The engine did not send it.
+    pub fn flavor(&self) -> Result<&'a str, Error> {
+        self.setting("flavor")
+    }
+
+    fn setting(&self, key: &str) -> Result<&'a str, Error> {
+        match self.pair(key) {
+            Some(Value::Text(text)) => Ok(text),
+            _ => Err(Error::refused("bad_settings", format!("the engine did not send the {key}. Update vector2api"))),
+        }
+    }
+
     fn cell(&self, index: usize) -> Result<Value<'a>, Error> {
         self.items
             .get(index)

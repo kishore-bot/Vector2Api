@@ -386,11 +386,11 @@ fn child_process(py: Python<'_>, child: Child) -> Outcome {
     let app = load(py, &child.target)?;
     // The dev commands run before the switch. A refusal keeps the old version.
     let folder = child.target.folder();
-    for command in commands_in_use(py, &folder, "dev")?.iter().filter(|c| !c.spec.dev.is_empty()) {
-        let words = command.spec.dev.clone();
-        let code = run_command(py, &app, command, words, &folder, "dev")?;
+    let found = commands_in_use(py, &folder, "dev")?;
+    for run in dev_runs(&found, &folder, "dev")? {
+        let code = run_command(py, &app, &run.service, run.option.as_deref(), run.words, &folder, "dev")?;
         if code != 0 {
-            eprintln!("error: dev command {} failed; the old version keeps running", command.spec.name);
+            eprintln!("error: a dev command of {} failed; the old version keeps running", run.service);
             return Ok(code);
         }
     }
@@ -485,19 +485,45 @@ fn installed_root(py: Python<'_>) -> PyResult<PathBuf> {
     Ok(Path::new(&file).parent().map_or_else(PathBuf::new, Path::to_path_buf))
 }
 
-/// `vector2 help`: the usage, and the commands of the modules in use. It imports
-/// no module code, so it stays fast.
+/// `vector2 help`: the usage, and the commands of the modules in use, each word once.
+/// It imports no module code, so it stays fast.
 fn help_text(py: Python<'_>) -> String {
     let mut text = texts::HELP.to_string();
     let folder = std::env::current_dir().unwrap_or_default();
     let found = commands_in_use(py, &folder, "dev").unwrap_or_default();
-    if !found.is_empty() {
-        text.push_str("\nCommands of the modules in use:\n");
-        for one in &found {
-            text.push_str(&format!("  vector2 {}  {}\n", one.spec.name, one.spec.about));
+    let mut shown: Vec<&str> = Vec::new();
+    for one in &found {
+        if shown.contains(&one.spec.name.as_str()) {
+            continue;
         }
+        shown.push(&one.spec.name);
+        if shown.len() == 1 {
+            text.push_str("\nCommands of the modules in use:\n");
+        }
+        text.push_str(&format!("  vector2 {}  {}\n", one.spec.name, one.spec.about));
     }
     text
+}
+
+/// The modules in use that give the word `name`.
+fn owners_of<'a>(found: &'a [Found], name: &str) -> Vec<&'a str> {
+    found
+        .iter()
+        .filter(|one| one.spec.name == name)
+        .map(|one| one.module.as_str())
+        .collect()
+}
+
+/// The entries that the modules `owners` own, in the order of vector.toml. `""` is
+/// the section itself (`[db]`, without a name).
+fn entries_of(folder: &Path, flavor: &str, owners: &[&str]) -> PyResult<Vec<String>> {
+    let mut config = Config::open(folder, flavor, true).map_err(from_core)?;
+    Ok(config
+        .entry_kinds()
+        .into_iter()
+        .filter(|kind| owners.contains(&kind.kind.as_str()))
+        .map(|kind| kind.entry)
+        .collect())
 }
 
 /// `vector2 NAME words`: a command of a module in use. Without one, the catalog says
@@ -508,16 +534,88 @@ fn named_command(py: Python<'_>, named: Named) -> Outcome {
     let Some(command) = found.iter().find(|one| one.spec.name == named.name) else {
         return Err(Failed::Say(unknown_word(&named.name)));
     };
+    if let Some(option) = command.spec.entry.as_deref() {
+        let (entry, _) = v2_cli::take_entry(&named.words, Some(option)).map_err(Failed::Say)?;
+        let names = entries_of(&folder, &named.flavor, &owners_of(&found, &named.name))?;
+        if !names.contains(&entry) {
+            return Err(Failed::Say(unknown_entry(option, &entry, &names)));
+        }
+    }
     set_flavor(py, &named.flavor)?;
     let app = load(py, &named.target)?;
-    run_command(py, &app, command, named.words, &folder, &named.flavor)
+    run_command(
+        py,
+        &app,
+        &command.spec.service,
+        command.spec.entry.as_deref(),
+        named.words,
+        &folder,
+        &named.flavor,
+    )
+}
+
+/// The text for an entry that no section sets. Names the ones that exist.
+fn unknown_entry(option: &str, entry: &str, names: &[String]) -> String {
+    let shown: Vec<&str> = names
+        .iter()
+        .map(|name| if name.is_empty() { "the default section" } else { name.as_str() })
+        .collect();
+    let set = if shown.is_empty() { "no section names a module of this command".to_string() } else { shown.join(", ") };
+    let which = if entry.is_empty() { format!("{option} is not given, and there is no default section") } else { format!("{option} {entry} is not in vector.toml") };
+    format!("{which}. Names that exist: {set}")
 }
 
 fn unknown_word(word: &str) -> String {
-    match v2_cli::catalog::command(word) {
-        Some((module, _)) => texts::needs_module(word, module.id()),
-        None => texts::unknown_command(word),
+    let given = v2_cli::catalog::commands(word);
+    let Some((first, _)) = given.first() else {
+        return texts::unknown_command(word);
+    };
+    let others: Vec<String> = given[1..].iter().map(|(module, _)| module.id().to_string()).collect();
+    let needs = given[0].1.needs.unwrap_or("a module that gives it");
+    texts::needs_module(word, needs, first.id(), &others)
+}
+
+/// One run of the `dev` words of a command: the words, and the option of its entry.
+struct DevRun {
+    service: String,
+    option: Option<String>,
+    words: Vec<String>,
+}
+
+/// The runs of the `dev` words: each command once. A command with an entry option runs
+/// once for each entry that its modules own, in the order of vector.toml.
+fn dev_runs(found: &[Found], folder: &Path, flavor: &str) -> PyResult<Vec<DevRun>> {
+    let mut seen: Vec<&str> = Vec::new();
+    let mut runs = Vec::new();
+    for command in found.iter().filter(|one| !one.spec.dev.is_empty()) {
+        if seen.contains(&command.spec.name.as_str()) {
+            continue;
+        }
+        seen.push(&command.spec.name);
+        let service = command.spec.service.clone();
+        match command.spec.entry.as_deref() {
+            None => runs.push(DevRun {
+                service,
+                option: None,
+                words: command.spec.dev.clone(),
+            }),
+            Some(option) => {
+                for entry in entries_of(folder, flavor, &owners_of(found, &command.spec.name))? {
+                    let mut words = command.spec.dev.clone();
+                    if !entry.is_empty() {
+                        words.push(option.to_string());
+                        words.push(entry);
+                    }
+                    runs.push(DevRun {
+                        service: service.clone(),
+                        option: Some(option.to_string()),
+                        words,
+                    });
+                }
+            }
+        }
     }
+    Ok(runs)
 }
 
 /// Runs one command in the app: the entry option is taken out of the words, the
@@ -526,23 +624,17 @@ fn unknown_word(word: &str) -> String {
 fn run_command(
     py: Python<'_>,
     app: &Bound<'_, App>,
-    command: &Found,
+    service: &str,
+    option: Option<&str>,
     words: Vec<String>,
     folder: &Path,
     flavor: &str,
 ) -> Outcome {
-    let (entry, rest) = v2_cli::take_entry(&words, command.spec.entry.as_deref()).map_err(Failed::Say)?;
+    let (entry, rest) = v2_cli::take_entry(&words, option).map_err(Failed::Say)?;
     let runner = py.import("vector2._loop")?;
     let answer = runner.call_method1(
         "run_command",
-        (
-            app,
-            command.spec.service.as_str(),
-            entry,
-            rest,
-            folder.display().to_string(),
-            flavor,
-        ),
+        (app, service, entry, rest, folder.display().to_string(), flavor),
     );
     let (code, text): (i64, String) = match answer {
         Ok(answer) => answer.extract()?,
