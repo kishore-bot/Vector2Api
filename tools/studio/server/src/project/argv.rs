@@ -1,0 +1,104 @@
+//! Every command line this server gives to `vector2`, in one place. No shell
+//! reads them. A value from a setting or an answer that starts with `-` would
+//! be read as an option, so it is refused.
+
+fn value(text: &str) -> Result<String, String> {
+    if text.is_empty() || text.starts_with('-') || text.contains(['\0', '\n', '\r']) {
+        return Err(format!(
+            "{text:?} cannot be used as a value on the command line"
+        ));
+    }
+    Ok(text.to_string())
+}
+
+fn words(list: &[&str]) -> Vec<String> {
+    list.iter().map(|word| (*word).to_string()).collect()
+}
+
+/// The flavors of `vector.toml`.
+pub fn flavor(text: &str) -> &'static str {
+    match text {
+        "uat" => "uat",
+        "release" => "release",
+        _ => "dev",
+    }
+}
+
+pub fn version() -> Vec<String> {
+    words(&["--version"])
+}
+
+/// `dev` for the flavor dev; the others have no reload.
+pub fn serve(target: &str, flavor: &str) -> Result<Vec<String>, String> {
+    let target = value(target)?;
+    Ok(match self::flavor(flavor) {
+        "dev" => words(&["dev", &target]),
+        other => words(&["run", &target, "--flavor", other]),
+    })
+}
+
+pub fn check(target: &str, flavor: &str) -> Result<Vec<String>, String> {
+    Ok(words(&[
+        "check",
+        &value(target)?,
+        "--flavor",
+        self::flavor(flavor),
+        "--json",
+    ]))
+}
+
+pub fn explain(target: &str, flavor: &str) -> Result<Vec<String>, String> {
+    let target = value(target)?;
+    Ok(words(&[
+        "explain",
+        "--app",
+        &target,
+        "--flavor",
+        self::flavor(flavor),
+        "--json",
+    ]))
+}
+
+pub fn pulse(target: &str, flavor: &str) -> Result<Vec<String>, String> {
+    let target = value(target)?;
+    let flavor = self::flavor(flavor);
+    Ok(words(&[
+        "pulse", "--follow", "--app", &target, "--flavor", flavor, "--json",
+    ]))
+}
+
+/// The body goes on standard input and the token in the environment.
+pub fn call(
+    method: &str,
+    path: &str,
+    url: &str,
+    target: &str,
+    flavor: &str,
+) -> Result<Vec<String>, String> {
+    if method.is_empty() || !method.bytes().all(|byte| byte.is_ascii_uppercase()) {
+        return Err(format!("{method:?} is not a method"));
+    }
+    if !path.starts_with('/') {
+        return Err(format!("{path:?} is not a path"));
+    }
+    let (path, url, target) = (value(path)?, value(url)?, value(target)?);
+    let flavor = self::flavor(flavor);
+    Ok(words(&[
+        "call", method, &path, "--url", &url, "--app", &target, "--flavor", flavor, "--json",
+    ]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{call, check, serve};
+
+    #[test]
+    fn a_value_is_never_an_option() {
+        assert!(serve("--port=1", "dev").is_err());
+        assert!(check("-x", "dev").is_err());
+        assert!(call("GET", "a", "https://localhost", "app.py", "dev").is_err());
+        assert!(call("get -x", "/a", "https://localhost", "app.py", "dev").is_err());
+        assert_eq!(serve("app.py", "nonsense").expect("dev")[0], "dev");
+        assert_eq!(serve("app.py", "release").expect("run")[0], "run");
+    }
+}

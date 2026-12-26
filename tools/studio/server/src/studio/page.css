@@ -1,0 +1,50 @@
+body {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1fr) minmax(16rem, 2fr) minmax(16rem, 2fr);
+  gap: 1rem;
+  margin: 0;
+  padding: 0.5rem 1rem;
+  height: 100vh;
+  box-sizing: border-box;
+  color: var(--vscode-foreground);
+  font: var(--vscode-font-size) var(--vscode-font-family);
+}
+nav, main, section { overflow: auto; min-width: 0; }
+@media (max-width: 50rem) {
+  body { display: block; height: auto; }
+}
+h2 { font-size: 1.2em; overflow-wrap: anywhere; }
+h3 { font-size: 1em; margin: 0.8em 0 0.2em; }
+ul { list-style: none; margin: 0; padding: 0; }
+.hint { color: var(--vscode-descriptionForeground); }
+.method { font-weight: bold; }
+.notice { border-left: 3px solid var(--vscode-editorWarning-foreground); padding: 0.3rem 0.6rem; }
+.good { color: var(--vscode-testing-iconPassed); }
+.warn { color: var(--vscode-editorWarning-foreground); }
+.bad { color: var(--vscode-editorError-foreground); }
+.row { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.field { display: flex; flex-direction: column; gap: 0.2rem; margin-bottom: 0.8rem; }
+input, select, textarea {
+  font: inherit;
+  padding: 0.3rem;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, var(--vscode-contrastBorder, transparent));
+}
+textarea, pre { font-family: var(--vscode-editor-font-family); }
+nav input { width: 100%; box-sizing: border-box; }
+button {
+  font: inherit;
+  cursor: pointer;
+  padding: 0.3rem 0.8rem;
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+  border: 1px solid var(--vscode-contrastBorder, transparent);
+}
+button.quiet, button.route { color: var(--vscode-foreground); background: transparent; }
+button.quiet { border-color: var(--vscode-button-secondaryBackground); }
+button.route { width: 100%; text-align: left; overflow-wrap: anywhere; }
+button.route:hover { background: var(--vscode-list-hoverBackground); }
+:focus-visible { outline: 2px solid var(--vscode-focusBorder); }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--vscode-textCodeBlock-background); padding: 0.6rem; }
+dt { font-weight: bold; }

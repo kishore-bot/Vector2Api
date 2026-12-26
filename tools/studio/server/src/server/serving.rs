@@ -1,0 +1,229 @@
+//! The app that runs as a child: `dev` (or `run`), and its Pulse lines.
+
+use serde_json::json;
+use v2_studio_format::Pulse;
+
+use super::{Event, Pending, Server, messages};
+use crate::project::argv;
+use crate::read;
+use crate::run::clean;
+use crate::run::live::{Live, Told};
+use crate::safety::ask::{Action, question};
+
+#[derive(Default)]
+pub struct Serving {
+    app: Option<Live>,
+    pulse: Option<Live>,
+    /// Counts the programs, so lines of an old one are dropped.
+    number: u64,
+    url: Option<String>,
+    /// The flavor the app was started with; the setting may change after.
+    flavor: &'static str,
+    restart: bool,
+    pulse_answered: bool,
+}
+
+impl Serving {
+    /// The address and the flavor of the app that runs here.
+    pub fn address(&self) -> Option<(&str, &'static str)> {
+        self.url.as_deref().map(|url| (url, self.flavor))
+    }
+
+    pub fn state(&self) -> serde_json::Value {
+        json!({"running": self.app.is_some(), "url": self.url})
+    }
+
+    pub fn end(&mut self) {
+        for live in [self.pulse.take(), self.app.take()].into_iter().flatten() {
+            live.end();
+        }
+    }
+}
+
+/// The address in `ready  URL in 0.5 s` or `listening on URL (...)`.
+pub fn ready_url(line: &str) -> Option<String> {
+    let rest = line
+        .strip_prefix("ready ")
+        .or_else(|| line.strip_prefix("listening on "))?;
+    let url = rest.split_whitespace().next()?;
+    url.starts_with("http").then(|| {
+        // An app that listens on every address is called on this computer.
+        url.replacen("//0.0.0.0", "//localhost", 1)
+            .replacen("//[::]", "//localhost", 1)
+    })
+}
+
+impl Server {
+    pub(super) fn run_app(&mut self) {
+        if self.serving.app.is_some() {
+            return;
+        }
+        if let Some(message) = self.message().filter(|_| self.spec(Vec::new()).is_none()) {
+            self.show(&message);
+            return;
+        }
+        match question(Action::Serve, "", argv::flavor(&self.settings.flavor)) {
+            Ok(None) => self.start_app(),
+            Ok(Some(text)) => self.confirm(&text, Pending::Serve),
+            Err(why) => self.show(&why),
+        }
+    }
+
+    pub(super) fn confirm(&mut self, text: &str, then: Pending) {
+        let id = self.ask(
+            "window/showMessageRequest",
+            json!({"type": 2, "message": text, "actions": [{"title": messages::GO_ON}]}),
+        );
+        self.pending.insert(id, then);
+    }
+
+    pub(super) fn show(&mut self, text: &str) {
+        self.notify("window/showMessage", json!({"type": 1, "message": text}));
+    }
+
+    pub(super) fn start_app(&mut self) {
+        let args = argv::serve(&self.settings.target, &self.settings.flavor);
+        let spec = match args {
+            Ok(args) => self.spec(args),
+            Err(why) => return self.show(&why),
+        };
+        let Some(spec) = spec else {
+            return;
+        };
+        self.serving.number += 1;
+        let number = self.serving.number;
+        let events = self.events.clone();
+        match Live::start(&spec, move |told| {
+            events.send(Event::App(number, told)).is_ok()
+        }) {
+            Ok(live) => {
+                self.log("app", &format!("> vector2 {}", spec.args.join(" ")));
+                self.serving.app = Some(live);
+                self.serving.url = None;
+                self.serving.flavor = argv::flavor(&self.settings.flavor);
+            }
+            Err(error) => self.show(&format!("cannot start vector2: {error}")),
+        }
+        self.push_state();
+    }
+
+    pub(super) fn stop_app(&mut self, restart: bool) {
+        match &self.serving.app {
+            Some(app) => {
+                self.serving.restart = restart;
+                app.stop();
+            }
+            None if restart => self.run_app(),
+            None => {}
+        }
+        // Dropping it stops it, and its end is then no sign of an old vector2.
+        self.serving.pulse = None;
+    }
+
+    pub(super) fn app_told(&mut self, number: u64, told: Told) {
+        if number != self.serving.number {
+            return;
+        }
+        match told {
+            Told::Line { line, .. } => {
+                let line = clean::line(&line);
+                self.log("app", &line);
+                if let Some(url) = ready_url(&line) {
+                    self.serving.url = Some(url);
+                    self.start_pulse();
+                    self.run_explain();
+                    self.push_state();
+                    self.refresh_studio();
+                }
+            }
+            Told::Ended(code) => {
+                self.log("app", &format!("stopped (code {code})"));
+                self.serving.app = None;
+                self.serving.url = None;
+                self.serving.pulse = None;
+                if std::mem::take(&mut self.serving.restart) {
+                    self.run_app();
+                }
+                self.push_state();
+            }
+        }
+    }
+
+    fn start_pulse(&mut self) {
+        if self.serving.pulse.is_some() || self.missing.contains_key("pulse") {
+            return;
+        }
+        let args = argv::pulse(&self.settings.target, &self.settings.flavor);
+        let Some(spec) = args.ok().and_then(|args| self.spec(args)) else {
+            return;
+        };
+        let number = self.serving.number;
+        let events = self.events.clone();
+        self.serving.pulse_answered = false;
+        let told = move |told| events.send(Event::Pulse(number, told)).is_ok();
+        self.serving.pulse = Live::start(&spec, told).ok();
+    }
+
+    pub(super) fn pulse_told(&mut self, number: u64, told: Told) {
+        match told {
+            Told::Line { line, error: false } if number == self.serving.number => {
+                if let Ok(pulse) = read::answer::<Pulse>(&line) {
+                    self.serving.pulse_answered = true;
+                    if let Some(text) = pulse_text(&pulse) {
+                        self.log("pulse", &clean::line(&text));
+                    }
+                }
+            }
+            Told::Line { .. } => {}
+            Told::Ended(_) => {
+                let by_itself =
+                    number == self.serving.number && self.serving.pulse.take().is_some();
+                if by_itself && !self.serving.pulse_answered {
+                    let text = read::Refused::TooOld.text("pulse");
+                    self.log("pulse", &text);
+                    self.missing.insert("pulse", text);
+                }
+            }
+        }
+    }
+}
+
+fn pulse_text(pulse: &Pulse) -> Option<String> {
+    if let Some(request) = &pulse.request {
+        let status = request
+            .status
+            .map_or_else(|| "-".to_string(), |s| s.to_string());
+        let route = request.route.as_deref().unwrap_or("(no route)");
+        return Some(format!(
+            "{status}  {route}  {:.1} ms  {}",
+            request.time_ms, request.outcome
+        ));
+    }
+    let second = pulse.second.as_ref()?;
+    let p99 = second
+        .p99_ms
+        .map_or_else(String::new, |p| format!("  p99 {p:.1} ms"));
+    let lost = if second.lost > 0 {
+        format!("  {} records lost", second.lost)
+    } else {
+        String::new()
+    };
+    Some(format!(
+        "1 s: {} requests, {} errors, {} in flight{p99}{lost}",
+        second.requests, second.errors, second.in_flight
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ready_url;
+
+    #[test]
+    fn the_address_is_read_from_the_ready_line() {
+        let line = "ready  https://localhost:8443 in 0.50 s";
+        assert_eq!(ready_url(line).as_deref(), Some("https://localhost:8443"));
+        let line = "listening on https://0.0.0.0:8443 (HTTP/3, 4 workers)";
+        assert_eq!(ready_url(line).as_deref(), Some("https://localhost:8443"));
+        assert_eq!(ready_url("ready to go"), None);
+    }
+}

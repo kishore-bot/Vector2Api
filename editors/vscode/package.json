@@ -1,0 +1,233 @@
+{
+  "name": "vector2api-vscode",
+  "displayName": "Vector2API",
+  "description": "Run Vector2API apps, see their routes and call them, inside VS Code.",
+  "version": "2.0.0",
+  "publisher": "vector2api-local",
+  "private": true,
+  "license": "Apache-2.0",
+  "engines": {
+    "vscode": "^1.151.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Other"
+  ],
+  "keywords": [
+    "vector2api",
+    "api",
+    "python",
+    "http3"
+  ],
+  "icon": "media/icon.png",
+  "main": "./extension.js",
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [
+    "workspaceContains:vector.toml",
+    "workspaceContains:*/vector.toml",
+    "workspaceContains:*/*/vector.toml"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "It runs the vector2 of the folder's own .venv and imports the app's code."
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "vector2api",
+          "title": "Vector2API",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "vector2api": [
+        {
+          "id": "vector2api.app",
+          "name": "App"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "vector2.studio",
+        "title": "Open Vector Studio",
+        "category": "Vector2API",
+        "icon": "$(preview)"
+      },
+      {
+        "command": "vector2.run",
+        "title": "Run app",
+        "category": "Vector2API",
+        "icon": "$(play)"
+      },
+      {
+        "command": "vector2.stop",
+        "title": "Stop app",
+        "category": "Vector2API",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "vector2.restart",
+        "title": "Restart app",
+        "category": "Vector2API",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "vector2.check",
+        "title": "Check project for problems",
+        "category": "Vector2API"
+      },
+      {
+        "command": "vector2.refresh",
+        "title": "Reload the app",
+        "category": "Vector2API",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "vector2.setup",
+        "title": "Set up .venv (types the commands, does not run them)",
+        "category": "Vector2API"
+      },
+      {
+        "command": "vector2.setToken",
+        "title": "Store a token for an identity",
+        "category": "Vector2API"
+      },
+      {
+        "command": "vector2.removeToken",
+        "title": "Remove a stored token",
+        "category": "Vector2API"
+      },
+      {
+        "command": "vector2.explain",
+        "title": "Explain route",
+        "category": "Vector2API",
+        "icon": "$(info)"
+      },
+      {
+        "command": "vector2.curl",
+        "title": "Copy as curl",
+        "category": "Vector2API",
+        "icon": "$(copy)"
+      },
+      {
+        "command": "vector2.call",
+        "title": "Call in Vector Studio",
+        "category": "Vector2API",
+        "icon": "$(play-circle)"
+      },
+      {
+        "command": "vector2.focusFilter",
+        "title": "Filter routes in Vector Studio",
+        "category": "Vector2API"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "vector2.run",
+          "when": "view == vector2api.app && !vector2.running",
+          "group": "navigation@1"
+        },
+        {
+          "command": "vector2.stop",
+          "when": "view == vector2api.app && vector2.running",
+          "group": "navigation@1"
+        },
+        {
+          "command": "vector2.restart",
+          "when": "view == vector2api.app && vector2.running",
+          "group": "navigation@2"
+        },
+        {
+          "command": "vector2.studio",
+          "when": "view == vector2api.app",
+          "group": "navigation@3"
+        },
+        {
+          "command": "vector2.refresh",
+          "when": "view == vector2api.app",
+          "group": "navigation@4"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "vector2.call",
+          "when": "view == vector2api.app && viewItem == route",
+          "group": "inline@0"
+        },
+        {
+          "command": "vector2.explain",
+          "when": "view == vector2api.app && viewItem == route",
+          "group": "inline@1"
+        },
+        {
+          "command": "vector2.curl",
+          "when": "view == vector2api.app && viewItem == route",
+          "group": "inline@2"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "vector2.explain",
+          "when": "false"
+        },
+        {
+          "command": "vector2.curl",
+          "when": "false"
+        },
+        {
+          "command": "vector2.call",
+          "when": "false"
+        },
+        {
+          "command": "vector2.focusFilter",
+          "when": "false"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Vector2API",
+      "properties": {
+        "vector2api.target": {
+          "type": "string",
+          "default": "app.py",
+          "scope": "resource",
+          "description": "The app, as vector2 dev takes it: app.py, folder/file.py, package.module, with :name to pick one App."
+        },
+        "vector2api.flavor": {
+          "type": "string",
+          "enum": [
+            "dev",
+            "uat",
+            "release"
+          ],
+          "default": "dev",
+          "scope": "resource",
+          "description": "Flavor of run, check and calls. dev reloads on changes. release asks before it runs or calls."
+        },
+        "vector2api.url": {
+          "type": "string",
+          "default": "https://localhost:8443",
+          "scope": "resource",
+          "description": "Where calls go when the extension does not run the app itself. Another computer is asked about first."
+        }
+      }
+    },
+    "keybindings": [
+      {
+        "command": "vector2.focusFilter",
+        "key": "ctrl+k",
+        "mac": "cmd+k",
+        "when": "activeWebviewPanelId == 'vector2.studio'"
+      }
+    ]
+  }
+}

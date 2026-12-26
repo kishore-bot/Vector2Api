@@ -1,0 +1,194 @@
+//! The server: one loop, fed by the editor, by short commands and by the
+//! programs that run on. Only this thread writes to the editor.
+
+mod client;
+mod commands;
+mod messages;
+mod project;
+mod serving;
+mod settings;
+mod studio;
+
+use std::collections::{HashMap, HashSet};
+use std::io::{self, BufReader, Write};
+use std::sync::mpsc::{self, SyncSender};
+use std::thread;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use v2_studio_format::{Explain, Problem};
+
+use crate::lsp::documents::Documents;
+use crate::lsp::frame;
+use crate::lsp::message::{self, Incoming};
+use crate::project::Project;
+use crate::run::live::Told;
+use crate::run::tool::{self, Done, Spec};
+use crate::run::worker::Worker;
+use crate::safety::token::Token;
+
+use self::serving::Serving;
+use self::settings::Settings;
+
+pub enum Event {
+    Client(Incoming),
+    Gone,
+    Version(Done),
+    Checked(Done),
+    Explained(Done),
+    Called(Done, Option<Token>),
+    /// The number tells an old program from the current one.
+    App(u64, Told),
+    Pulse(u64, Told),
+}
+
+/// What waits for the answer to a question.
+pub enum Pending {
+    Serve,
+    Call(Spec, Option<Token>),
+}
+
+pub struct Server {
+    out: Box<dyn Write>,
+    events: SyncSender<Event>,
+    folders: Vec<std::path::PathBuf>,
+    settings: Settings,
+    project: Option<Project>,
+    documents: Documents,
+    version: String,
+    explain: Option<Explain>,
+    /// Why the last `explain` gave nothing.
+    failure: Option<String>,
+    problems: Vec<Problem>,
+    /// Addresses that hold diagnostics now.
+    marked: HashSet<String>,
+    /// Words this `vector2` does not have, with the text for the developer.
+    missing: HashMap<&'static str, String>,
+    serving: Serving,
+    pending: HashMap<u64, Pending>,
+    next_id: u64,
+    selected: Option<String>,
+    filter: String,
+    /// The form the page holds.
+    shown_form: String,
+    checker: Worker<Spec>,
+    explainer: Worker<Spec>,
+    caller: Worker<(Spec, Option<Token>)>,
+}
+
+fn worker(events: SyncSender<Event>, limit: u64, done: fn(Done) -> Event) -> Worker<Spec> {
+    Worker::new(move |spec: Spec, old: &dyn Fn() -> bool| {
+        let result = tool::to_end(&spec, Duration::from_secs(limit), old);
+        let result = result.unwrap_or_else(|error| Done {
+            errors: error.to_string(),
+            ..Done::default()
+        });
+        if !result.dropped {
+            let _ = events.send(done(result));
+        }
+    })
+}
+
+impl Server {
+    fn new(out: Box<dyn Write>, events: SyncSender<Event>) -> Self {
+        let called = events.clone();
+        let caller = Worker::new(
+            move |(spec, token): (Spec, Option<Token>), old: &dyn Fn() -> bool| {
+                let result = tool::to_end(&spec, Duration::from_secs(60), old);
+                let result = result.unwrap_or_else(|error| Done {
+                    errors: error.to_string(),
+                    ..Done::default()
+                });
+                if !result.dropped {
+                    let _ = called.send(Event::Called(result, token));
+                }
+            },
+        );
+        Self {
+            checker: worker(events.clone(), 120, Event::Checked),
+            explainer: worker(events.clone(), 120, Event::Explained),
+            caller,
+            out,
+            events,
+            folders: Vec::new(),
+            settings: Settings::default(),
+            project: None,
+            documents: Documents::default(),
+            version: String::new(),
+            explain: None,
+            failure: None,
+            problems: Vec::new(),
+            marked: HashSet::new(),
+            missing: HashMap::new(),
+            serving: Serving::default(),
+            pending: HashMap::new(),
+            next_id: 0,
+            selected: None,
+            filter: String::new(),
+            shown_form: String::new(),
+        }
+    }
+
+    /// A lost editor shows as the end of its input, so a failed write is not
+    /// handled here.
+    fn send(&mut self, message: &Value) {
+        let _ = frame::write(&mut self.out, message.to_string().as_bytes());
+    }
+
+    fn notify(&mut self, method: &str, params: Value) {
+        self.send(&message::notification(method, params));
+    }
+
+    /// A request to the editor. Gives its id.
+    fn ask(&mut self, method: &str, params: Value) -> u64 {
+        self.next_id += 1;
+        let request = message::request(self.next_id, method, params);
+        self.send(&request);
+        self.next_id
+    }
+
+    fn log(&mut self, channel: &str, line: &str) {
+        self.notify("v2/log", json!({"channel": channel, "line": line}));
+    }
+
+    /// Gives false when the editor asked to end.
+    fn handle(&mut self, event: Event) -> bool {
+        match event {
+            Event::Client(incoming) => return self.client(incoming),
+            Event::Gone => return false,
+            Event::Version(done) => self.version_done(&done),
+            Event::Checked(done) => self.checked(&done),
+            Event::Explained(done) => self.explained(&done),
+            Event::Called(done, token) => self.called(&done, token.as_ref()),
+            Event::App(number, told) => self.app_told(number, told),
+            Event::Pulse(number, told) => self.pulse_told(number, told),
+        }
+        true
+    }
+}
+
+pub fn serve() -> i32 {
+    // Bounded: a program that writes fast waits for the editor.
+    let (events, waiting) = mpsc::sync_channel(512);
+    let reader = events.clone();
+    thread::spawn(move || {
+        let mut input = BufReader::new(io::stdin());
+        while let Ok(Some(body)) = frame::read(&mut input) {
+            // A body that is not a message is skipped: the framing still holds.
+            if let Ok(incoming) = serde_json::from_slice(&body)
+                && reader.send(Event::Client(incoming)).is_err()
+            {
+                return;
+            }
+        }
+        let _ = reader.send(Event::Gone);
+    });
+    let mut server = Server::new(Box::new(io::stdout()), events);
+    while let Ok(event) = waiting.recv() {
+        if !server.handle(event) {
+            break;
+        }
+    }
+    server.serving.end();
+    0
+}

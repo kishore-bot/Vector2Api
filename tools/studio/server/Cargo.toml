@@ -1,0 +1,15 @@
+[package]
+name = "v2-studio-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "vector2-studio"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+v2-studio-format = { path = "../format" }

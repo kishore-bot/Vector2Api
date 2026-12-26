@@ -1,0 +1,204 @@
+//! The Studio page: events come in, finished HTML goes out, calls are sent.
+
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+use v2_studio_format::Call;
+
+use super::{Pending, Server};
+use crate::project::argv;
+use crate::read;
+use crate::run::tool::{Done, Spec};
+use crate::safety::ask::{Action, question};
+use crate::safety::token::Token;
+use crate::studio::answer::{answer, notice};
+use crate::studio::html::Html;
+use crate::studio::{form, page, request};
+
+/// No `Debug`: it holds the token.
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum PageEvent {
+    Select {
+        route: String,
+    },
+    Filter {
+        text: String,
+    },
+    Goto {
+        route: String,
+    },
+    Curl {
+        route: String,
+    },
+    Send {
+        route: String,
+        #[serde(default)]
+        fields: BTreeMap<String, String>,
+        /// Added by the extension from the secret storage, never by the page.
+        #[serde(default)]
+        token: Option<String>,
+    },
+}
+
+impl Server {
+    fn list(&self) -> Html {
+        match (&self.explain, self.message()) {
+            (Some(explain), _) => page::routes(explain, &self.filter),
+            (None, message) => notice(&message.unwrap_or_default()),
+        }
+    }
+
+    fn form(&self) -> Html {
+        let found = self.selected.as_deref().and_then(|id| self.route(id));
+        match found {
+            Some(route) => {
+                let can_call = self
+                    .missing
+                    .get("call")
+                    .map_or(Ok(()), |text| Err(text.as_str()));
+                form::form(
+                    route,
+                    &self.settings.identities,
+                    &self.destination().0,
+                    can_call,
+                )
+            }
+            None => notice("Choose a route."),
+        }
+    }
+
+    /// Only a changed form is put in: what is typed stays.
+    fn patch_form(&mut self) {
+        let form = self.form().finish();
+        if form != self.shown_form {
+            self.notify("v2/studio/patch", json!({"region": "form", "html": form}));
+            self.shown_form = form;
+        }
+    }
+
+    fn patch(&mut self, region: &str, html: Html) {
+        self.notify(
+            "v2/studio/patch",
+            json!({"region": region, "html": html.finish()}),
+        );
+    }
+
+    pub(super) fn studio_open(&mut self, nonce: &str) -> Value {
+        let form = self.form();
+        self.shown_form = form.clone().finish();
+        json!({"html": page::page(nonce, &self.list(), &form)})
+    }
+
+    /// New knowledge of the app.
+    pub(super) fn refresh_studio(&mut self) {
+        let list = self.list();
+        self.patch("routes", list);
+        self.patch_form();
+    }
+
+    pub(super) fn studio_event(&mut self, params: &Value) {
+        let Ok(event) = serde_json::from_value::<PageEvent>(params.clone()) else {
+            return;
+        };
+        match event {
+            PageEvent::Select { route } => {
+                self.selected = Some(route);
+                self.patch_form();
+                self.patch("answer", Html::new());
+            }
+            PageEvent::Filter { text } => {
+                self.filter = text;
+                let list = self.list();
+                self.patch("routes", list);
+            }
+            PageEvent::Goto { route } => {
+                if let Some(at) = self.route(&route).map(|r| r.at.clone()) {
+                    self.go(&at);
+                }
+            }
+            PageEvent::Curl { route } => self.copy_curl(&route),
+            PageEvent::Send {
+                route,
+                fields,
+                token,
+            } => {
+                let token = token.and_then(Token::new);
+                if let Err(why) = self.prepare_call(&route, &fields, token) {
+                    self.patch("answer", notice(&why));
+                }
+            }
+        }
+    }
+
+    fn prepare_call(
+        &mut self,
+        id: &str,
+        fields: &BTreeMap<String, String>,
+        token: Option<Token>,
+    ) -> Result<(), String> {
+        let route = self.route(id).ok_or("This route is not there any more.")?;
+        let request = request::build(route, fields)?;
+        let (url, flavor) = self.destination();
+        let asked = question(Action::Call, &url, flavor)?;
+        let args = argv::call(
+            &request.method,
+            &request.path,
+            &url,
+            &self.settings.target,
+            flavor,
+        )?;
+        let mut spec = self
+            .spec(args)
+            .ok_or_else(|| self.message().unwrap_or_default())?;
+        spec.input = request.body;
+        if let Some(token) = &token {
+            spec.env.push(("VECTOR_TOKEN", token.secret().to_string()));
+        }
+        match asked {
+            None => self.send_call(spec, token),
+            Some(text) => {
+                self.patch("answer", notice("Waiting for your answer."));
+                self.confirm(&text, Pending::Call(spec, token));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn not_sent(&mut self) {
+        self.patch("answer", notice("Not sent."));
+    }
+
+    pub(super) fn send_call(&mut self, spec: Spec, token: Option<Token>) {
+        self.patch("answer", notice("Sending..."));
+        self.caller.give((spec, token));
+    }
+
+    pub(super) fn called(&mut self, done: &Done, token: Option<&Token>) {
+        let hidden = |text: &str| token.map_or_else(|| text.to_string(), |t| t.hide(text));
+        match read::answer::<Call>(&done.out) {
+            Ok(call) => {
+                let html = answer(&call, token);
+                self.patch("answer", html);
+            }
+            Err(refused) => {
+                let safe = Done {
+                    errors: hidden(&done.errors),
+                    out: String::new(),
+                    timed_out: done.timed_out,
+                    code: done.code,
+                    dropped: false,
+                };
+                // A parse error can quote the output, and so the token.
+                let refused = match refused {
+                    read::Refused::Broken(why) => read::Refused::Broken(hidden(&why)),
+                    other => other,
+                };
+                let text = self.refused("call", &refused, &safe);
+                self.patch("answer", notice(&text));
+                self.patch_form();
+            }
+        }
+    }
+}

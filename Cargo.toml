@@ -53,6 +53,8 @@ members = [
     "tests/modules/relay",
     "tests/modules/store",
     "tools/pack",
+    "tools/studio/format",
+    "tools/studio/server",
 ]
 resolver = "3"
 
