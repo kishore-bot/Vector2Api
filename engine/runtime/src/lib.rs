@@ -11,7 +11,7 @@ mod request;
 mod route;
 mod service;
 
-pub use app::{App, BuildError};
+pub use app::{App, BuildError, valid_path};
 pub use idempotency::{IDEMPOTENCY_KEY, Keyed, MAX_KEY};
 pub use request::{BodyRule, Call, Head, RawRequest};
 pub use route::Route;

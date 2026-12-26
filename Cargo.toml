@@ -9,6 +9,7 @@ members = [
     "engine/runtime",
     "engine/transport",
     "engine/server",
+    "engine/python",
     "modules/protocols/graphql",
     "modules/protocols/grpc",
     "modules/web/websocket",

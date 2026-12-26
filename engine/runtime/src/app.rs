@@ -128,7 +128,8 @@ impl App {
     }
 }
 
-fn valid_path(path: &str) -> bool {
+/// Whether a path starts with `/`, and each `{name}` fills a whole segment.
+pub fn valid_path(path: &str) -> bool {
     let Some(rest) = path.strip_prefix('/') else {
         return false;
     };

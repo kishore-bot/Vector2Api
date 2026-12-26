@@ -1,0 +1,303 @@
+//! `App`: reads the application once, and refuses a wrong one with a message
+//! that says what to change.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use pyo3::prelude::*;
+use pyo3::types::{PyDict, PyTuple};
+use v2_config::{Config, ErrorShape, EventLoop, FLAVOR_VARIABLE, LimitSettings, ServerSettings};
+use v2_core::response_header;
+use v2_inject::{Graph, Provider};
+use v2_runtime::App as Routes;
+use v2_server::{Site, limits};
+
+use super::auth::FixedAuth;
+use super::make::{Maker, Steps, makers};
+use super::routes::routes;
+use super::server::{Handler, Loop, Server};
+use crate::bridge::inbox::Inbox;
+use crate::declare::{Hook, Operation, PyWorld, Tools, compile, hooks_of};
+use crate::errors::{from_core, stop};
+use crate::values::Caller;
+
+/// A command that only looks at an application needs no key for its secrets.
+static SEALED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn seal() {
+    SEALED.store(true, Relaxed);
+}
+
+/// An application made of units.
+///
+/// `provide` lists what units ask for by type: objects, classes, or functions
+/// that return or yield one. A class or function with `@provider` is found
+/// without being listed. `replace` puts a fake in the place of a provider, for
+/// tests. `tokens` maps bearer tokens to callers, in dev only.
+///
+/// The settings come from the `vector.toml` next to the file that creates the
+/// app. In a test, `config` is the text of that file.
+#[pyclass(frozen, module = "vector2")]
+pub(crate) struct App {
+    config: Mutex<Config>,
+    #[pyo3(get)]
+    name: String,
+    #[pyo3(get)]
+    flavor: String,
+    server: ServerSettings,
+    limits: LimitSettings,
+    headers: Vec<(&'static str, String)>,
+    tokens: Vec<(String, Caller)>,
+    start: Arc<[Maker]>,
+    /// The step of the start that makes each unit.
+    units: Vec<usize>,
+    hooks: Vec<Hook>,
+    operations: Vec<(Arc<Operation>, Arc<[Maker]>)>,
+}
+
+#[pymethods]
+impl App {
+    #[new]
+    #[pyo3(signature = (*units, provide = None, replace = None, tokens = None, config = None))]
+    fn new<'py>(
+        units: &Bound<'py, PyTuple>,
+        provide: Option<&Bound<'py, PyAny>>,
+        replace: Option<&Bound<'py, PyAny>>,
+        tokens: Option<&Bound<'py, PyDict>>,
+        config: Option<&str>,
+    ) -> PyResult<Self> {
+        let py = units.py();
+        let flavor = std::env::var(FLAVOR_VARIABLE).unwrap_or_else(|_| "dev".into());
+        let config = match config {
+            Some(text) => Config::of_text(text, &flavor),
+            None => Config::open(&folder_of_caller(py)?, &flavor, SEALED.load(Relaxed)),
+        };
+        let config = config.map_err(from_core)?;
+        let tokens = read_tokens(tokens, &flavor)?;
+
+        let tools = Tools::new(py)?;
+        let mut world = PyWorld::new(&tools, config);
+        let mut described = |sources: Option<&Bound<'py, PyAny>>| -> PyResult<Vec<Provider>> {
+            let Some(sources) = sources else {
+                return Ok(Vec::new());
+            };
+            let sources = sources.try_iter()?;
+            sources.map(|source| world.describe(&source?)).collect()
+        };
+        let providers = described(Some(units.as_any()))?;
+        let (provide, replace) = (described(provide)?, described(replace)?);
+        let units: Vec<_> = providers.iter().cloned().zip(units.iter()).collect();
+
+        let (plan, operations) = {
+            let mut graph = match Graph::new(&mut world, &flavor, providers, provide, replace) {
+                Ok(graph) => graph,
+                Err(error) => return Err(world.failed.take().unwrap_or_else(|| from_core(error))),
+            };
+            let drafts = compile(&tools, &mut graph, &units)?;
+            let plan = graph.finish().map_err(from_core)?;
+            let finished = drafts.into_iter().map(|draft| draft.finish(&plan));
+            let operations = finished.collect::<PyResult<Vec<_>>>()?;
+            (plan, operations)
+        };
+        let start = makers(&world, &plan.start, Some(&plan))?;
+        let mut compiled = Vec::with_capacity(operations.len());
+        for operation in operations {
+            let steps = makers(&world, &operation.needs.steps, None)?;
+            compiled.push((Arc::new(operation), steps));
+        }
+        let mut hooks = Vec::new();
+        for (number, (_, class)) in units.iter().enumerate() {
+            hooks.extend(hooks_of(&tools, number, class)?);
+        }
+        let step_of = |unit: &Provider| {
+            let found = plan.start.iter().position(|step| step.provider.source == unit.source);
+            found.expect("every unit is made at the start")
+        };
+        let places = units.iter().map(|(unit, _)| step_of(unit)).collect();
+
+        let mut config = world.config;
+        let app = config.app().map_err(from_core)?;
+        let server = config.server().map_err(from_core)?;
+        let limits = config.limits(LimitSettings::default()).map_err(from_core)?;
+        let headers = config.security().map_err(from_core)?;
+        config.refuse_unused().map_err(from_core)?;
+        let closed = compiled.iter().find(|(operation, _)| !operation.public);
+        if let Some((closed, _)) = closed
+            && tokens.is_empty()
+        {
+            stop!(
+                "{} needs a known caller, but the app has no tokens. Pass tokens in dev, or set \
+                 public=True on it.",
+                closed.name
+            );
+        }
+        if server.workers > 1 {
+            stop!("vector.toml [server]: this version serves with one worker. Set workers = 1");
+        }
+        Ok(Self {
+            config: Mutex::new(config),
+            name: app.name,
+            flavor,
+            server,
+            limits,
+            headers,
+            tokens,
+            start,
+            units: places,
+            hooks,
+            operations: compiled,
+        })
+    }
+
+    /// Serves until the block ends: `async with app.serve() as server`. Port 0
+    /// picks a free port. Without `host` and `port`, `[server]` decides.
+    #[pyo3(signature = (host = None, port = None))]
+    fn serve<'py>(
+        slf: &Bound<'py, Self>,
+        host: Option<&str>,
+        port: Option<u16>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let glue = slf.py().import("vector2._loop")?;
+        glue.call_method1("serving", (slf, host, port))
+    }
+
+    /// Serves until SIGTERM or Ctrl+C, then finishes running requests. A second
+    /// signal stops at once. Ends the program with 1 when requests were cut off.
+    #[pyo3(signature = (host = None, port = None))]
+    fn run(slf: &Bound<'_, Self>, host: Option<&str>, port: Option<u16>) -> PyResult<()> {
+        let glue = slf.py().import("vector2._loop")?;
+        glue.call_method1("run", (slf, host, port)).map(drop)
+    }
+
+    /// Every route as `(method, path, handler)`.
+    fn routes(&self) -> Vec<(&str, &str, &str)> {
+        let operations = self.operations.iter();
+        operations
+            .map(|(one, _)| (one.method.as_str(), &*one.path, &*one.name))
+            .collect()
+    }
+
+    fn __repr__(&self) -> String {
+        format!("App({}, {} routes)", self.name, self.operations.len())
+    }
+
+    /// Whether `[server] loop` asks for uvloop.
+    #[getter]
+    fn _wants_uvloop(&self) -> bool {
+        self.server.event_loop == EventLoop::Uvloop
+    }
+
+    /// Refuses to start when a rule of the flavor is broken. Gives the warnings.
+    fn _enforce(&self) -> PyResult<Vec<String>> {
+        let mut config = self.config.lock().unwrap_or_else(PoisonError::into_inner);
+        let warnings = v2_config::rules::enforce(&mut config).map_err(from_core)?;
+        let line = |one: v2_config::rules::Finding| {
+            format!("{}: {} ({})", one.setting, one.message, one.place)
+        };
+        Ok(warnings.into_iter().map(line).collect())
+    }
+
+    /// The values that are made before the application serves.
+    fn _steps(&self) -> Steps {
+        Steps::of_app(self.start.clone())
+    }
+
+    /// The hooks as `(unit, name, starts, timeout, call)`.
+    #[allow(clippy::type_complexity)] // Read once, by `vector2._loop`.
+    fn _hooks<'py>(
+        &self,
+        py: Python<'py>,
+        steps: &Bound<'py, Steps>,
+    ) -> PyResult<Vec<(usize, &str, bool, f64, Bound<'py, PyAny>)>> {
+        let hooks = self.hooks.iter();
+        let hooks = hooks.map(|hook| {
+            let unit = steps.get().made()[self.units[hook.unit]].clone_ref(py);
+            let call = unit.bind(py).getattr(&*hook.method)?;
+            Ok((hook.unit, &*hook.name, hook.starts, hook.timeout, call))
+        });
+        hooks.collect()
+    }
+
+    /// The server for these values. It has not opened its port yet.
+    #[pyo3(signature = (steps, event_loop, stopped, host, port))]
+    fn _server<'py>(
+        &self,
+        steps: &Bound<'py, Steps>,
+        event_loop: &Bound<'py, PyAny>,
+        stopped: Py<PyAny>,
+        host: Option<String>,
+        port: Option<u16>,
+    ) -> PyResult<Server> {
+        let py = steps.py();
+        let values = std::mem::take(&mut *steps.get().made());
+        let handlers = self.operations.iter().map(|(operation, makers)| {
+            let unit = values[self.units[operation.unit]].bind(py);
+            Ok(Handler {
+                operation: operation.clone(),
+                makers: makers.clone(),
+                call: unit.getattr(&*operation.function)?.unbind(),
+            })
+        });
+        let handlers = handlers.collect::<PyResult<Vec<_>>>()?;
+        let inbox = Inbox::new(self.limits.max_queue)?;
+        let (auth, tenants) = FixedAuth::new(&self.tokens);
+        let callers = auth.objects(py)?;
+        let operations = self.operations.iter().map(|(operation, _)| &**operation);
+        let routes = routes(operations, &inbox, auth, tenants, &self.limits);
+        let mut headers = Vec::new();
+        for (name, value) in &self.headers {
+            match response_header(name, value) {
+                Ok(header) => headers.push(header),
+                Err(why) => stop!("vector.toml [security]: {name} {why}"),
+            }
+        }
+        let app = match Routes::new(routes) {
+            Ok(app) => app,
+            Err(error) => stop!("{error}"),
+        };
+        let app = app
+            .with_problem_details(self.server.errors == ErrorShape::Problem)
+            .with_headers(headers);
+        let mut server = self.server.clone();
+        server.host = host.unwrap_or(server.host);
+        server.port = port.unwrap_or(server.port);
+        let config = self.config.lock().unwrap_or_else(PoisonError::into_inner);
+        let site = Site::new(&config, &server, limits(&self.limits), Arc::new(app));
+        let site = site.map_err(from_core)?;
+        Ok(Server::new(
+            inbox,
+            handlers,
+            callers,
+            values,
+            Loop::new(event_loop, stopped)?,
+            self.limits.max_wait,
+            server.host,
+            site,
+        ))
+    }
+}
+
+fn read_tokens(
+    tokens: Option<&Bound<'_, PyDict>>,
+    flavor: &str,
+) -> PyResult<Vec<(String, Caller)>> {
+    let mut known = Vec::new();
+    for (token, caller) in tokens.into_iter().flatten() {
+        known.push((token.extract()?, caller.cast::<Caller>()?.get().clone()));
+    }
+    if !known.is_empty() && flavor != "dev" {
+        stop!("Remove the fixed tokens. They are for dev only.");
+    }
+    Ok(known)
+}
+
+/// The folder of the file that creates the app, wherever that is run from.
+fn folder_of_caller(py: Python<'_>) -> PyResult<PathBuf> {
+    // A function of Rust has no frame, so the first one is the caller.
+    let frame = py.import("sys")?.call_method1("_getframe", (0,))?;
+    let file = frame.getattr("f_globals")?.call_method1("get", ("__file__",))?;
+    let file: Option<PathBuf> = file.extract()?;
+    let folder = file.as_deref().and_then(Path::parent).map(Path::to_path_buf);
+    Ok(folder.unwrap_or_default())
+}

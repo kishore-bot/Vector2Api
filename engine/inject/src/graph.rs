@@ -153,6 +153,11 @@ impl<'w, W: World> Graph<'w, W> {
         Ok(None)
     }
 
+    /// The application behind the graph.
+    pub fn world(&mut self) -> &mut W {
+        self.world
+    }
+
     /// Checks the order in which everything starts.
     pub fn finish(self) -> Result<Plan> {
         Plan::new(self.nodes, &self.joined)

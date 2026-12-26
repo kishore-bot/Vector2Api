@@ -9,6 +9,7 @@ pub mod private;
 pub mod redact;
 mod rows;
 pub mod rules;
+mod security;
 mod settings;
 mod vault;
 

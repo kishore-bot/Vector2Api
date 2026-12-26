@@ -1,0 +1,131 @@
+//! Ends a call: its answer or stream, and its errors.
+
+use http::StatusCode;
+use pyo3::exceptions::{PyKeyboardInterrupt, PySystemExit, PyValueError};
+use pyo3::intern;
+use pyo3::prelude::*;
+use tokio::sync::oneshot;
+use v2_core::error::error_response;
+use v2_core::{Error, Response};
+
+use super::server::{Handler, Output, Server};
+use crate::bridge::inbox::Answer;
+
+impl Server {
+    /// A task that had to wait has ended.
+    pub(super) fn finished_task(&self, id: u64, task: &Bound<'_, PyAny>) -> PyResult<()> {
+        let py = task.py();
+        // Not locked while Python runs.
+        let waiting = self.waiting().remove(&id);
+        let Some(waiting) = waiting else {
+            return Ok(());
+        };
+        let result = task.call_method0(intern!(py, "result"));
+        self.end(py, &self.handlers[waiting.handler], result, waiting.output)
+    }
+
+    pub(super) fn end(
+        &self,
+        py: Python<'_>,
+        handler: &Handler,
+        result: PyResult<Bound<'_, PyAny>>,
+        output: Output,
+    ) -> PyResult<()> {
+        match (result, output) {
+            (Ok(value), Output::Once(reply)) => match self.encoder.encode(&value) {
+                Ok(json) => {
+                    // Fails when the client has left in the meantime.
+                    let _ = reply.send(Answer::Full(Response::json(json)));
+                    Ok(())
+                }
+                Err(error) => self.fail(py, handler, error, reply),
+            },
+            (Err(error), Output::Once(reply)) => self.fail(py, handler, error, reply),
+            (Ok(_), Output::Stream(sink)) => {
+                sink.get().finish();
+                Ok(())
+            }
+            (Err(error), Output::Stream(sink)) => {
+                let sink = sink.get();
+                // Before the first item a failure is an ordinary answer.
+                if let Some(reply) = sink.unopened() {
+                    return self.fail(py, handler, error, reply);
+                }
+                sink.break_off();
+                if self.is_cancelled(py, &error) {
+                    return Ok(());
+                }
+                self.report(py, handler, error)
+            }
+        }
+    }
+
+    fn fail(
+        &self,
+        py: Python<'_>,
+        handler: &Handler,
+        error: PyErr,
+        reply: oneshot::Sender<Answer>,
+    ) -> PyResult<()> {
+        if reply.is_closed() && self.is_cancelled(py, &error) {
+            // The client left, so the cancelled task is the expected end.
+            return Ok(());
+        }
+        if error.is_instance(py, self.event_loop.public_error.bind(py)) {
+            // A broken status or code must not leave the client without an answer.
+            let response = public(&error, py);
+            let (response, broken) = match response {
+                Ok(response) => (response, None),
+                Err(broken) => (Error::Internal.into(), Some(broken)),
+            };
+            let _ = reply.send(Answer::Full(response));
+            return broken.map_or(Ok(()), |broken| self.report(py, handler, broken));
+        }
+        let _ = reply.send(Answer::Full(Error::Internal.into()));
+        self.report(py, handler, error)
+    }
+
+    fn is_cancelled(&self, py: Python<'_>, error: &PyErr) -> bool {
+        error.is_instance(py, self.event_loop.cancelled.bind(py))
+    }
+
+    /// Something for the log, not for the client.
+    fn report(&self, py: Python<'_>, handler: &Handler, error: PyErr) -> PyResult<()> {
+        if error.is_instance_of::<PyKeyboardInterrupt>(py)
+            || error.is_instance_of::<PySystemExit>(py)
+        {
+            return Err(error);
+        }
+        let name = &*handler.operation.name;
+        self.event_loop.failed.call1(py, (name, error.into_value(py)))?;
+        Ok(())
+    }
+
+    /// The client left or the deadline passed.
+    pub(super) fn cancel(&self, py: Python<'_>, id: u64) -> PyResult<()> {
+        // Not locked while Python runs.
+        let task = self.waiting().get(&id).map(|one| one.task.clone_ref(py));
+        if let Some(task) = task {
+            task.call_method0(py, intern!(py, "cancel"))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn has_room(&self, py: Python<'_>, id: u64) -> PyResult<()> {
+        let sink = match self.waiting().get(&id).map(|one| &one.output) {
+            Some(Output::Stream(sink)) => sink.clone_ref(py),
+            _ => return Ok(()),
+        };
+        sink.get().has_room(py)
+    }
+}
+
+/// The answer that a `VectorError` describes.
+fn public(error: &PyErr, py: Python<'_>) -> PyResult<Response> {
+    let value = error.value(py);
+    let status: u16 = value.getattr(intern!(py, "status"))?.extract()?;
+    let code: String = value.getattr(intern!(py, "code"))?.extract()?;
+    let status = StatusCode::from_u16(status).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let message = value.str()?;
+    Ok(error_response(status, &code, &message.to_string_lossy(), &[]))
+}

@@ -1,0 +1,191 @@
+"""The part of the engine that has to be Python, because only Python can wait:
+`await`, `async with` and `async for`. What is made, called and answered is
+decided in Rust."""
+
+import asyncio
+import contextlib
+import logging
+import os
+import signal
+import sys
+
+from vector2.errors import StartupError
+
+log = logging.getLogger("vector2")
+
+# How long cancelled handlers may clean up.
+_CLEANUP = 5
+# A stream without an item for so long starts its answer, so the client knows.
+_OPEN_AFTER = 1
+_WINDOWS = sys.platform == "win32"
+
+
+async def _make(steps, stack):
+    """Waits for the values that need it, and opens those that are closed later."""
+    while (waits := steps.advance()) is not None:
+        how, made = waits
+        if how == 1:
+            made = await made
+        elif how == 2:
+            made = stack.enter_context(contextlib.contextmanager(lambda made=made: made)())
+        else:
+            made = await stack.enter_async_context(contextlib.asynccontextmanager(lambda made=made: made)())
+        steps.keep(made)
+
+
+async def scoped(steps, sink):
+    """Makes the values of one request, runs its handler and closes them."""
+    async with contextlib.AsyncExitStack() as stack:
+        await _make(steps, stack)
+        result = steps.run()
+        if sink is not None:
+            return await pump(result, sink)
+        return await result if steps.is_async else result
+    # Only reached when a provider caught the error and stayed silent.
+    raise RuntimeError(f"a provider of {steps.name} swallowed an error. It must raise it again.")
+
+
+async def pump(items, sink):
+    """Sends each item. The sink waits when the client is slow."""
+    opening = asyncio.get_running_loop().call_later(_OPEN_AFTER, sink.open)
+    try:
+        async for item in items:
+            if (room := sink.send(item)) is not None:
+                await room
+    finally:
+        opening.cancel()
+        await items.aclose()
+
+
+def failed(handler, error):
+    log.error("%s failed", handler, exc_info=error)
+
+
+@contextlib.asynccontextmanager
+async def serving(app, host=None, port=None):
+    """Starts everything in order, serves while the block runs, and closes
+    everything in reverse."""
+    loop = asyncio.get_running_loop()
+    if _WINDOWS and not isinstance(loop, asyncio.SelectorEventLoop):
+        raise StartupError("On Windows, use asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop).")
+    async with contextlib.AsyncExitStack() as stack:
+        steps = app._steps()
+        try:
+            await _make(steps, stack)
+        except BaseException as error:
+            error.add_note(steps.note())
+            raise
+        await stack.enter_async_context(_hooks(app._hooks(steps)))
+        server = app._server(steps, loop, loop.create_future(), host, port)
+        server.start()
+        try:
+            loop.add_reader(server.fileno(), server.drain)
+            yield server
+        finally:
+            await _end(server, loop)
+
+
+async def _end(server, loop):
+    left = None
+    try:
+        server.stop()
+        await server.finished()
+        if tasks := server.tasks():
+            await asyncio.wait(tasks, timeout=_CLEANUP)
+        left = server.tasks()
+    finally:
+        loop.remove_reader(server.fileno())
+        cut = server.tasks() if left is None else []
+        for task in cut:
+            task.cancel()
+        server.close()
+        if cut:
+            # Providers are still open, so the handlers can end well.
+            _, left = await asyncio.wait(cut, timeout=_CLEANUP)
+        if left:
+            log.error("%d handlers ignored their cancellation", len(left))
+
+
+@contextlib.asynccontextmanager
+async def _hooks(hooks):
+    """Runs the start hooks in order, and the stop hooks in reverse. When a start
+    hook fails, only the units before it get their stop hooks."""
+    ready = float("inf")
+    try:
+        for unit, name, starts, timeout, call in hooks:
+            if not starts:
+                continue
+            try:
+                async with asyncio.timeout(timeout):
+                    await call()
+            except TimeoutError as error:
+                ready = unit
+                raise StartupError(f"{name} did not finish starting within {timeout:g}s. "
+                                   "Make it faster or raise its timeout in @on_start.") from error
+            except Exception as error:
+                ready = unit
+                raise StartupError(f"{name} failed while starting: {error}") from error
+        yield
+    finally:
+        for unit, name, starts, timeout, call in reversed(hooks):
+            if starts or unit >= ready:
+                continue
+            try:
+                async with asyncio.timeout(timeout):
+                    await call()
+            except TimeoutError:
+                log.error("%s did not finish stopping within %gs and was cut off", name, timeout)
+            except Exception:
+                log.error("%s failed while stopping", name, exc_info=True)
+
+
+def run(app, host=None, port=None, ready=None):
+    """Serves until a signal. `ready` gets the server when its port is open."""
+    for warning in app._enforce():
+        log.warning(warning)
+
+    async def main():
+        async with serving(app, host, port) as server:
+            _on_signals(asyncio.get_running_loop(), server.stop)
+            if ready is None:
+                print(f"listening on {server.url}", flush=True)
+            else:
+                ready(server)
+            return await server.finished()
+
+    cut_off = asyncio.run(main(), loop_factory=loop_factory(app))
+    print(f"stopped, {cut_off} requests cut off", flush=True)
+    if cut_off:
+        sys.exit(1)
+
+
+def _on_signals(loop, stop):
+    if not _WINDOWS:
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            loop.add_signal_handler(sig, stop)
+        return
+    for sig in (signal.SIGINT, signal.SIGBREAK):
+        signal.signal(sig, lambda *_: loop.call_soon_threadsafe(stop))
+
+    def wake():
+        # This loop sleeps through Ctrl+C. A short timer lets the handler run.
+        loop.call_later(0.2, wake)
+
+    wake()
+
+
+def loop_factory(app):
+    """uvloop where it runs, unless `[server] loop` or VECTOR_LOOP says asyncio."""
+    wanted = os.environ.get("VECTOR_LOOP") or ("uvloop" if app._wants_uvloop else "asyncio")
+    if wanted not in ("uvloop", "asyncio"):
+        raise StartupError(f"Set VECTOR_LOOP to uvloop or asyncio, not {wanted!r}.")
+    if _WINDOWS:
+        return asyncio.SelectorEventLoop
+    if wanted == "asyncio":
+        return None
+    try:
+        import uvloop
+    except ImportError as error:
+        print(f"vector2: uvloop cannot be imported ({error}); using the asyncio event loop.", file=sys.stderr)
+        return None
+    return uvloop.new_event_loop

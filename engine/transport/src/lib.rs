@@ -101,7 +101,7 @@ impl Default for Limits {
 }
 
 /// Counters since the start.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stats {
     pub in_flight: usize,
     /// Responses handed to the network in full.

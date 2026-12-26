@@ -1,0 +1,49 @@
+//! What the decorators of `vector2.declare` leave on classes and functions.
+
+use pyo3::prelude::*;
+
+pub(crate) const UNIT: &str = "__vector_unit__";
+pub(crate) const PROVIDER: &str = "__vector_provider__";
+pub(crate) const OPERATION: &str = "__vector_operation__";
+pub(crate) const HOOK: &str = "__vector_hook__";
+pub(crate) const SECTION: &str = "__vector_section__";
+
+#[derive(FromPyObject)]
+pub(crate) struct UnitMark {
+    pub path: Option<String>,
+    pub max_inflight: Option<i64>,
+}
+
+#[derive(FromPyObject)]
+pub(crate) struct ProviderMark<'py> {
+    pub scope: String,
+    pub name: Option<String>,
+    pub gives: Option<Bound<'py, PyAny>>,
+    pub flavor: Option<Flavors>,
+}
+
+#[derive(FromPyObject)]
+pub(crate) enum Flavors {
+    One(String),
+    Many(Vec<String>),
+}
+
+#[derive(FromPyObject)]
+pub(crate) struct OperationMark<'py> {
+    pub method: String,
+    pub path: Option<String>,
+    pub public: bool,
+    pub allow: Option<String>,
+    pub streams: bool,
+    pub essential: bool,
+    pub etag: bool,
+    pub rate: Option<Bound<'py, PyAny>>,
+    pub adaptive: Option<Bound<'py, PyAny>>,
+}
+
+#[derive(FromPyObject)]
+pub(crate) struct HookMark {
+    /// "start" or "stop"
+    pub when: String,
+    pub timeout: f64,
+}

@@ -230,7 +230,7 @@ impl Config {
         })
     }
 
-    fn fields(&mut self, section: &str, class: &str, fields: Vec<Field>) -> Result<Values> {
+    pub(crate) fn fields(&mut self, section: &str, class: &str, fields: Vec<Field>) -> Result<Values> {
         let ty = SectionType {
             class: class.into(),
             ty: Type::Object(fields),
@@ -243,22 +243,22 @@ impl Config {
     }
 }
 
-const TEXT: Type = Type::Text {
+pub(crate) const TEXT: Type = Type::Text {
     min_len: 1,
     max_len: 4096,
     rule: None,
 };
 
-const fn number(min: i64, max: i64) -> Type {
+pub(crate) const fn number(min: i64, max: i64) -> Type {
     Type::Int { min, max }
 }
 
-fn choice<const N: usize>(names: [&str; N]) -> Type {
+pub(crate) fn choice<const N: usize>(names: [&str; N]) -> Type {
     Type::Choice(names.map(|name| Value::Text(name.into())).into())
 }
 
 /// A field with a default, written as JSON.
-fn optional(name: &str, ty: Type, default: &str) -> Field {
+pub(crate) fn optional(name: &str, ty: Type, default: &str) -> Field {
     Field {
         name: name.into(),
         ty,
@@ -268,7 +268,7 @@ fn optional(name: &str, ty: Type, default: &str) -> Field {
 }
 
 /// The checked values of a section, taken in the order of its fields.
-struct Values(std::vec::IntoIter<Option<Data>>);
+pub(crate) struct Values(std::vec::IntoIter<Option<Data>>);
 
 impl Values {
     fn next(&mut self) -> Option<Value> {
@@ -278,28 +278,28 @@ impl Values {
         }
     }
 
-    fn text(&mut self) -> Option<String> {
+    pub(crate) fn text(&mut self) -> Option<String> {
         match self.next()? {
             Value::Text(text) => Some(text.into()),
             _ => None,
         }
     }
 
-    fn flag(&mut self) -> Option<bool> {
+    pub(crate) fn flag(&mut self) -> Option<bool> {
         match self.next()? {
             Value::Bool(flag) => Some(flag),
             _ => None,
         }
     }
 
-    fn number<T: TryFrom<i64>>(&mut self) -> Option<T> {
+    pub(crate) fn number<T: TryFrom<i64>>(&mut self) -> Option<T> {
         match self.next()? {
             Value::Int(number) => T::try_from(number).ok(),
             _ => None,
         }
     }
 
-    fn float(&mut self) -> Option<f64> {
+    pub(crate) fn float(&mut self) -> Option<f64> {
         match self.next()? {
             Value::Float(number) => Some(number),
             _ => None,

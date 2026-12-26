@@ -1,0 +1,8 @@
+//! Between the network thread and the asyncio thread: requests one way,
+//! answers the other. The network thread never waits for Python.
+
+pub(crate) mod encode;
+pub(crate) mod inbox;
+pub(crate) mod invoke;
+pub(crate) mod pipe;
+mod wake;

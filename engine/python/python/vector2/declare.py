@@ -1,0 +1,182 @@
+"""The decorators. Each one only leaves a mark on the class or function. The
+engine reads the marks once, when the app is made, and reports every mistake."""
+
+import dataclasses
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Annotated, Literal, dataclass_transform, overload
+
+from vector2.fields import AdaptiveLimit, Rate
+
+
+class Injected:
+    """The rule behind `Inject`."""
+
+
+type Inject[T] = Annotated[T, Injected]
+"""A handler parameter that a provider fills in, never the client:
+`cart: Inject[Cart]`."""
+
+
+@dataclass(frozen=True, slots=True)
+class UnitMark:
+    path: str | None
+    max_inflight: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderMark:
+    scope: str
+    name: str | None
+    gives: type | None
+    flavor: str | tuple[str, ...] | None
+
+
+@dataclass(frozen=True, slots=True)
+class OperationMark:
+    method: str
+    path: str | None
+    public: bool
+    allow: str | None
+    streams: bool = False
+    essential: bool = False
+    etag: bool = False
+    rate: Rate | None = None
+    adaptive: AdaptiveLimit | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class HookMark:
+    when: Literal["start", "stop"]
+    timeout: float
+
+
+def _marking(name: str, mark: object, target):
+    def leave(target):
+        setattr(target, name, mark)
+        return target
+
+    return leave if target is None else leave(target)
+
+
+@overload
+def unit[T](cls: type[T], /) -> type[T]: ...
+@overload
+def unit[T](*, path: str | None = None, max_inflight: int | None = None) -> Callable[[type[T]], type[T]]: ...
+def unit(cls=None, /, *, path=None, max_inflight=None):
+    """Marks a class as a unit. Its path comes from its name: `Orders` is
+    `/orders`. Annotated attributes are filled in by type.
+
+    `max_inflight` is how many requests it takes at the same time. More get a
+    503, so a slow unit cannot use up the whole server.
+    """
+    return _marking("__vector_unit__", UnitMark(path, max_inflight), cls)
+
+
+def provider[T: Callable](
+    source: T | None = None, /, *, scope: Literal["app", "request"] = "app", name: str | None = None,
+    gives: type | None = None, flavor: str | tuple[str, ...] | None = None,
+) -> T | Callable[[T], T]:
+    """Marks a class or a function as a provider: it is made when a unit or
+    another provider asks for its type.
+
+    `scope`: `app` (one for all requests, the default) or `request` (a new one
+    for every request; handlers ask for it with `Inject[...]`).
+    `name`: for when two providers share a type. Ask for it with
+    `Annotated[Pool, Named("reports")]`.
+    `gives`: the interface that a class provides, such as a `Protocol`. A
+    function says what it gives in its return type.
+    `flavor`: where it is used, such as `"release"` or `("dev", "uat")`.
+    """
+    return _marking("__vector_provider__", ProviderMark(scope, name, gives, flavor), source)
+
+
+@overload
+def query[F: Callable](fn: F, /) -> F: ...
+@overload
+def query[F: Callable](
+    *, path: str | None = None, public: bool = False, allow: str | None = None, essential: bool = False,
+    etag: bool = False, rate: Rate | None = None, adaptive: AdaptiveLimit | None = None,
+) -> Callable[[F], F]: ...
+def query(fn=None, /, *, path=None, public=False, allow=None, essential=False, etag=False, rate=None, adaptive=None):
+    """Marks a method as a read, served with GET.
+
+    The path comes from the method name: `recent` in `/orders` is
+    `/orders/recent`. `path="/"` is the unit's own path. A caller must be known
+    unless `public` is set, and `allow` asks for a permission too.
+
+    Use `async def` when the method waits. A plain `def` must return quickly,
+    because it holds up other requests. `essential` is for a route such as a
+    health check, which must work under overload. With one dataclass or list
+    parameter it is served with the QUERY method, and that is the JSON body.
+    """
+    mark = OperationMark("GET", path, public, allow, essential=essential, etag=etag, rate=rate, adaptive=adaptive)
+    return _marking("__vector_operation__", mark, fn)
+
+
+@overload
+def command[F: Callable](fn: F, /) -> F: ...
+@overload
+def command[F: Callable](
+    *, method: Literal["POST", "PUT", "PATCH", "DELETE"] = "POST", path: str | None = None, public: bool = False,
+    allow: str | None = None, essential: bool = False, rate: Rate | None = None,
+    adaptive: AdaptiveLimit | None = None,
+) -> Callable[[F], F]: ...
+def command(fn=None, /, *, method="POST", path=None, public=False, allow=None, essential=False, rate=None,
+            adaptive=None):
+    """Marks a method as a write, served with POST, PUT, PATCH or DELETE.
+
+    One parameter may be a dataclass or a list. It is read from the JSON body,
+    and it has been checked before the method runs. The other parameters come
+    from the path and the query string, as in `query`.
+    """
+    mark = OperationMark(method, path, public, allow, essential=essential, rate=rate, adaptive=adaptive)
+    return _marking("__vector_operation__", mark, fn)
+
+
+@overload
+def stream[F: Callable](fn: F, /) -> F: ...
+@overload
+def stream[F: Callable](
+    *, path: str | None = None, public: bool = False, allow: str | None = None, rate: Rate | None = None,
+) -> Callable[[F], F]: ...
+def stream(fn=None, /, *, path=None, public=False, allow=None, rate=None):
+    """Marks an `async def` with `yield`. Its items go to the client one by one.
+
+    A client that accepts `text/event-stream` gets server-sent events, any other
+    one JSON value per line. A slow client slows the method down. When the
+    client leaves, the method is cancelled.
+    """
+    mark = OperationMark("GET", path, public, allow, streams=True, rate=rate)
+    return _marking("__vector_operation__", mark, fn)
+
+
+def on_start(fn=None, /, *, timeout: float = 10):
+    """Marks an `async def` method of a unit that runs when the app starts.
+    When it takes longer than `timeout` seconds, the app does not start."""
+    return _marking("__vector_hook__", HookMark("start", timeout), fn)
+
+
+def on_stop(fn=None, /, *, timeout: float = 10):
+    """Marks an `async def` method of a unit that runs when the app stops. When
+    it takes longer than `timeout` seconds, it is cut off."""
+    return _marking("__vector_hook__", HookMark("stop", timeout), fn)
+
+
+@dataclass_transform(frozen_default=True)
+def settings[T](section: str) -> Callable[[type[T]], type[T]]:
+    """Fills a class from one section of `vector.toml`:
+
+        @settings("shop")
+        class Shop:
+            currency: Literal["EUR", "USD"]
+            page: Annotated[int, Range(1, 100)] = 20
+
+    Units and providers ask for it by type. The class becomes a frozen
+    dataclass. A field of the type `Secret` comes from `secrets.toml`.
+    """
+
+    def leave(cls: type[T]) -> type[T]:
+        return _marking("__vector_section__", section, dataclasses.dataclass(frozen=True)(cls))
+
+    return leave

@@ -1,0 +1,64 @@
+//! Turns the operations of an application into routes of the engine.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use v2_config::LimitSettings;
+use v2_core::limits::Gate;
+use v2_core::{TenantLimits, Tenants};
+use v2_router::QuerySchema;
+use v2_runtime::Route;
+use v2_security::local_rates;
+
+use super::auth::FixedAuth;
+use crate::bridge::inbox::{Inbox, operation};
+use crate::declare::Operation;
+
+/// One route for each operation. The number of a route is the number of its handler.
+pub(super) fn routes<'a>(
+    operations: impl Iterator<Item = &'a Operation>,
+    inbox: &Arc<Inbox>,
+    auth: FixedAuth,
+    tenants: usize,
+    limits: &LimitSettings,
+) -> Vec<Route> {
+    let auth = Arc::new(auth);
+    let per_tenant = TenantLimits {
+        inflight: limits.tenant_inflight,
+        rate: limits.tenant_rate.map(|rate| (rate, limits.tenant_burst)),
+    };
+    let tenants = Arc::new(Tenants::new(tenants, per_tenant));
+    let mut rates = None;
+    let mut gates: HashMap<usize, Arc<Gate>> = HashMap::new();
+    let mut routes = Vec::new();
+    for (number, from) in operations.enumerate() {
+        let run = operation(inbox.clone(), number);
+        let mut route = Route::new(from.method.clone(), &from.path, run)
+            .path_params(from.path_params.clone())
+            .query(QuerySchema::new(from.query_params.clone()))
+            .json_body(from.body.clone())
+            .essential(from.essential)
+            .streams(from.streams)
+            .etag(from.etag)
+            .client(from.client)
+            .tenants(tenants.clone());
+        if let Some(most) = from.gate {
+            let gate = gates.entry(from.unit).or_insert_with(|| Gate::new(most));
+            route = route.gate(gate.clone());
+        }
+        if !from.public {
+            route = route.bearer(auth.clone());
+        }
+        if let Some(permission) = &from.allow {
+            route = route.allow(permission);
+        }
+        if let Some(rate) = from.rate {
+            route = route.caller_rate(rate, rates.get_or_insert_with(local_rates).clone());
+        }
+        if let Some(limit) = from.adaptive {
+            route = route.adaptive_limit(limit);
+        }
+        routes.push(route);
+    }
+    routes
+}

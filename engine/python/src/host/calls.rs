@@ -1,0 +1,188 @@
+//! Starts the handler of a request.
+
+use pyo3::exceptions::PyRuntimeError;
+use pyo3::intern;
+use pyo3::prelude::*;
+use pyo3::types::PyBool;
+use v2_core::Error;
+use v2_inject::From;
+
+use super::make::{Steps, make_now};
+use super::server::{Handler, Output, Server, Waiting};
+use crate::bridge::inbox::{Answer, Job};
+use crate::bridge::invoke;
+use crate::bridge::pipe::Sink;
+use crate::declare::Source;
+use crate::values::ClientAddress;
+
+/// How far a handler came at once.
+enum Started<'py> {
+    Value(Bound<'py, PyAny>),
+    Task(Bound<'py, PyAny>),
+}
+
+impl Server {
+    pub(super) fn begin(slf: &Bound<'_, Self>, mut job: Job) -> PyResult<()> {
+        let (py, this) = (slf.py(), slf.get());
+        if job.reply.is_closed() {
+            return Ok(());
+        }
+        if !job.essential && job.since.elapsed() > this.max_wait {
+            // Under overload it is better to answer some requests in time than
+            // all of them too late.
+            let _ = job.reply.send(Answer::Full(Error::Busy.into()));
+            return Ok(());
+        }
+        let (id, at) = (job.id, job.handler);
+        let handler = &this.handlers[at];
+        let mut sink = None;
+        let output = if handler.operation.streams {
+            // The job keeps a sender that nobody listens to.
+            let reply = std::mem::replace(&mut job.reply, tokio::sync::oneshot::channel().0);
+            let event_loop = this.event_loop.event_loop.clone_ref(py);
+            let made = Sink::new(this.encoder.clone(), event_loop, job.events, reply);
+            let made = Bound::new(py, made)?;
+            sink = Some(made.clone());
+            Output::Stream(made.unbind())
+        } else {
+            let reply = std::mem::replace(&mut job.reply, tokio::sync::oneshot::channel().0);
+            Output::Once(reply)
+        };
+        match this.launch(py, handler, &job, sink) {
+            Err(error) => this.end(py, handler, Err(error), output),
+            Ok(Started::Value(value)) => this.end(py, handler, Ok(value), output),
+            Ok(Started::Task(task)) => {
+                let waiting = Waiting {
+                    task: task.clone().unbind(),
+                    handler: at,
+                    output,
+                };
+                this.waiting().insert(id, waiting);
+                let done = Done {
+                    server: slf.clone().unbind(),
+                    id,
+                };
+                task.call_method1(intern!(py, "add_done_callback"), (done,))?;
+                Ok(())
+            }
+        }
+    }
+
+    /// Runs the handler until it returns or has to wait.
+    fn launch<'py>(
+        &self,
+        py: Python<'py>,
+        handler: &Handler,
+        job: &Job,
+        sink: Option<Bound<'py, Sink>>,
+    ) -> PyResult<Started<'py>> {
+        let operation = &handler.operation;
+        let caller = job.caller.and_then(|at| self.callers.get(at));
+        if operation.needs.waits {
+            let args = self.arguments(py, handler, job, &[])?;
+            let steps = Steps::of_request(
+                handler.makers.clone(),
+                self.values.clone(),
+                caller.map(|caller| caller.clone_ref(py)),
+                operation.clone(),
+                handler.call.clone_ref(py),
+                args.into_iter().map(Bound::unbind).collect(),
+            );
+            let steps = Bound::new(py, steps)?.into_any();
+            let sink = match sink {
+                Some(sink) => sink.into_any(),
+                None => py.None().into_bound(py),
+            };
+            let scoped = self.event_loop.scoped.bind(py);
+            return self.task(invoke::call(scoped, &[steps, sink], None)?);
+        }
+        let run = || {
+            let made = make_now(py, &handler.makers, &self.values, caller)?;
+            let args = self.arguments(py, handler, job, &made)?;
+            let result = invoke::call(handler.call.bind(py), &args, None)?;
+            if let Some(sink) = sink {
+                let pump = self.event_loop.pump.bind(py);
+                return self.task(invoke::call(pump, &[result, sink.into_any()], None)?);
+            }
+            match operation.is_async {
+                true => self.task(result),
+                false => Ok(Started::Value(result)),
+            }
+        };
+        // A task has a context of its own. What runs before it needs one too.
+        match operation.is_async && handler.makers.is_empty() {
+            true => run(),
+            false => invoke::in_own_context(py, run),
+        }
+    }
+
+    /// A real asyncio Task, so every asyncio library works. An eager start runs
+    /// it at once. One that never waits never touches the loop.
+    fn task<'py>(&self, coroutine: Bound<'py, PyAny>) -> PyResult<Started<'py>> {
+        let py = coroutine.py();
+        let options = &self.event_loop;
+        let task = invoke::call(
+            options.task_type.bind(py),
+            &[
+                coroutine,
+                options.event_loop.bind(py).clone(),
+                PyBool::new(py, true).to_owned().into_any(),
+            ],
+            Some(options.task_options.bind(py)),
+        )?;
+        if task.call_method0(intern!(py, "done"))?.is_truthy()? {
+            return task.call_method0(intern!(py, "result")).map(Started::Value);
+        }
+        Ok(Started::Task(task))
+    }
+
+    /// The arguments of the handler. One that a step makes later is None.
+    fn arguments<'py>(
+        &self,
+        py: Python<'py>,
+        handler: &Handler,
+        job: &Job,
+        made: &[Py<PyAny>],
+    ) -> PyResult<Vec<Bound<'py, PyAny>>> {
+        let caller = || {
+            let caller = job.caller.and_then(|at| self.callers.get(at));
+            let caller = caller.map(|caller| caller.bind(py).clone());
+            caller.ok_or_else(|| PyRuntimeError::new_err("this route has no caller"))
+        };
+        let one = |source: &Source| match source {
+            Source::Caller | Source::Injected(From::Caller) => caller(),
+            Source::Path(at, arg) => arg.build(py, &job.path[*at]),
+            Source::Query(at, arg) => arg.build(py, &job.args[*at]),
+            Source::Body(builder) => match &job.data {
+                Some(data) => builder.data(py, data),
+                None => Err(PyRuntimeError::new_err("this route has no body")),
+            },
+            Source::Client => {
+                let ip = job.client.as_ref().map(ToString::to_string);
+                Ok(Bound::new(py, ClientAddress { ip })?.into_any())
+            }
+            Source::Injected(From::App(at)) => Ok(self.values[*at as usize].bind(py).clone()),
+            Source::Injected(From::Request(at)) => Ok(match made.get(*at as usize) {
+                Some(value) => value.bind(py).clone(),
+                None => py.None().into_bound(py),
+            }),
+        };
+        handler.operation.sources.iter().map(one).collect()
+    }
+}
+
+/// Called when a handler that had to wait has ended.
+#[pyclass(frozen)]
+struct Done {
+    server: Py<Server>,
+    id: u64,
+}
+
+#[pymethods]
+impl Done {
+    fn __call__(&self, task: &Bound<'_, PyAny>) -> PyResult<()> {
+        let server = self.server.get();
+        server.check_owner()?;
+        server.finished_task(self.id, task)
+    }
+}
