@@ -8,10 +8,11 @@ use http::Method;
 use pyo3::prelude::*;
 use v2_inject::{From, Graph, NodeId, Plan, Provider, Request};
 use v2_router::Param;
-use v2_schema::{Type, Value};
+use v2_schema::{Named, Slot, Type, Value};
 use v2_security::{AdaptiveLimit, RouteRate, valid_permission};
 
 use super::build::Builder;
+use super::describe;
 use super::marks::{OPERATION, OperationMark, UNIT, UnitMark};
 use super::shape::{Shape, keeps_rules};
 use super::tools::{Parameter, Tools, module_of, own, type_name};
@@ -75,6 +76,11 @@ pub(crate) struct Operation {
     pub query_params: Vec<Param>,
     pub body: Option<Type>,
     pub sources: Vec<Source>,
+    /// What a client sends, by the names of the parameters.
+    pub params: Vec<Named>,
+    /// The docstring and the type of the answer. Empty without modules in use.
+    pub about: String,
+    pub output: Option<Type>,
     /// What is made for each request.
     pub needs: Request,
 }
@@ -118,6 +124,8 @@ pub(crate) fn compile<'py>(
     tools: &Tools<'py>,
     graph: &mut Wiring<'_, '_, 'py>,
     units: &[(Provider, Bound<'py, PyAny>)],
+    // Modules are in use, so the routes are described for them.
+    describe: bool,
 ) -> PyResult<Vec<Draft>> {
     let mut drafts: Vec<Draft> = Vec::new();
     let mut taken: HashMap<(Method, String), String> = HashMap::new();
@@ -142,6 +150,7 @@ pub(crate) fn compile<'py>(
                 name,
                 function: member,
                 mark: mark.extract()?,
+                describe,
             }
             .compile(graph)?;
             let operation = &draft.operation;
@@ -170,6 +179,7 @@ struct Handler<'a, 'py> {
     place: String,
     function: Bound<'py, PyAny>,
     mark: OperationMark<'py>,
+    describe: bool,
 }
 
 impl<'py> Handler<'_, 'py> {
@@ -202,6 +212,7 @@ impl<'py> Handler<'_, 'py> {
         let mut body = None;
         let mut sources = Vec::new();
         let mut asked = Vec::new();
+        let mut params = Vec::new();
         for parameter in tools.parameters(function)?.into_iter().skip(1) {
             let here = format!("{place}({})", parameter.name);
             if parameter.kind != Parameter::PLAIN {
@@ -246,6 +257,7 @@ impl<'py> Handler<'_, 'py> {
                     stop!("{here} is the body. It is always required, so it needs no default.");
                 }
                 let (ty, builder) = shape.checked();
+                params.push(named(&parameter.name, Slot::Body, ty.clone(), true));
                 body = Some(ty);
                 sources.push(Source::Body(builder));
                 continue;
@@ -256,10 +268,13 @@ impl<'py> Handler<'_, 'py> {
                     stop!("{here} is part of the path and cannot have a default")
                 }
                 Some(at) => {
+                    params.push(named(&parameter.name, Slot::Path(at), param.ty().clone(), true));
                     path_params[at] = Some(param);
                     sources.push(Source::Path(at, argument));
                 }
                 None => {
+                    let required = argument.default.is_none();
+                    params.push(named(&parameter.name, Slot::Query, param.ty().clone(), required));
                     sources.push(Source::Query(query_params.len(), argument));
                     query_params.push(param);
                 }
@@ -304,6 +319,14 @@ impl<'py> Handler<'_, 'py> {
                 query_params,
                 body,
                 sources,
+                params,
+                about: match self.describe {
+                    true => describe::about(tools.py, function)?,
+                    false => String::new(),
+                },
+                output: (self.describe && !streams)
+                    .then(|| describe::output(tools, &hints, place))
+                    .flatten(),
                 needs: Request::default(),
             },
             asked,
@@ -452,6 +475,15 @@ impl<'py> Handler<'_, 'py> {
         let path = format!("{}/{}", base.trim_end_matches('/'), last.trim_matches('/'));
         let path = path.trim_end_matches('/');
         Ok(if path.is_empty() { "/" } else { path }.into())
+    }
+}
+
+fn named(name: &str, slot: Slot, ty: Type, required: bool) -> Named {
+    Named {
+        name: name.into(),
+        slot,
+        ty,
+        required,
     }
 }
 

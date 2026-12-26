@@ -138,7 +138,7 @@ impl TcpRequests {
                 .map(|trace| trace.span(SpanKind::Body, None));
             timeout_at(
                 deadline,
-                read_body(incoming, call.body, declared, self.limits.max_body_bytes),
+                read_body(incoming, call.body, declared, self.limits.max_body_bytes.min(call.max_body)),
             )
             .await
         };

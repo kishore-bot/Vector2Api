@@ -31,6 +31,9 @@ pub enum Kind {
     Caller,
     /// Every provider of a type.
     List,
+    /// An object of an installed module. It is made from its entry name alone, so
+    /// it asks the graph for nothing.
+    Module,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +55,18 @@ pub enum Found {
     Replaced,
     /// The framework made it.
     Built,
+    /// An installed module in use provides it. A provider of the application with
+    /// the same type wins over it.
+    Module,
+}
+
+/// An object that a module in use offers. Nothing is made unless someone asks.
+#[derive(Debug, Clone)]
+pub struct Offer {
+    pub provider: Provider,
+    /// It is the only object of its type from the modules, so a want without a
+    /// name gets it too, although it has one.
+    pub alone: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -112,4 +127,16 @@ pub trait World {
     /// `NAME at MODULE:LINE` of a marked provider in any other module. Only for
     /// the message of an error.
     fn unseen(&mut self, ty: TypeId) -> Option<String>;
+
+    /// The objects of the modules in use, asked once, before anything is wired.
+    fn offered(&mut self) -> Result<Vec<Offer>, StartupError> {
+        Ok(Vec::new())
+    }
+
+    /// Why a type that a module gives has no provider here, such as a module that
+    /// is installed but not in use. It completes "X needs Y, but ...". Only for the
+    /// message of an error.
+    fn hint(&mut self, _ty: TypeId) -> Option<String> {
+        None
+    }
 }

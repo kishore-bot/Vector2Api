@@ -1,11 +1,15 @@
 //! Values, types of request data, and JSON in and out. Knows nothing about HTTP.
 
+mod call_json;
 mod formats;
 pub mod json;
+mod json_schema;
 mod read;
 mod text_rule;
 mod types;
 
+pub use call_json::{Named, Slot, Split, split as split_input};
+pub use json_schema::{input_schema, schema_of};
 pub use formats::micros;
 pub use read::{parse_json, shorten};
 pub use text_rule::TextRule;

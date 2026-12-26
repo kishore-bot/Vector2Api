@@ -20,5 +20,5 @@ mod workers;
 pub(crate) use app::{App, seal};
 pub(crate) use asker::Asker;
 pub(crate) use make::Steps;
-pub(crate) use modules::{module_ask, module_call, module_drain};
+pub(crate) use modules::{installed_root, module_ask, module_call, module_drain};
 pub(crate) use server::{Server, Stats};

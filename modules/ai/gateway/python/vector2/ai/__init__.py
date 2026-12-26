@@ -54,7 +54,12 @@ def _answer(raw: list) -> Answer:
 
 
 class AI:
-    """The model gateway, injected by the app as a typed parameter. Every method is async."""
+    """The model gateway, injected by the app as a typed parameter. Every method is async.
+
+    `entry` is the profile that `profile=""` means: the entry that the engine made it for."""
+
+    def __init__(self, entry: str = ""):
+        self._entry = entry
 
     async def ask(self, profile: str, messages: Sequence[Message], *,
                   tools: Sequence[Tool] = (), calls: Sequence[Call] = (), results: Sequence[Result] = (),
@@ -62,7 +67,7 @@ class AI:
                   answer: type[T] | None = None) -> Answer | T:
         """One whole answer. With `answer` (a dataclass), the model is asked for JSON of that shape, and the result is that dataclass."""
         schema = None if answer is None else schema_text(answer)
-        args = (_loop.asker.get(), profile, list(messages),
+        args = (_loop.asker.get(), profile or self._entry, list(messages),
                 _options(max_output, temperature, tools, calls, results, schema))
         raw = await _engine.module_ask("ai.chat/1", args, None, "")
         reply = _answer(raw)
@@ -76,7 +81,7 @@ class AI:
         """The text as it arrives, in pieces. Tool calls and usage come with `ask`, not here.
 
         Leaving the loop early closes the stream at once."""
-        args = (_loop.asker.get(), profile, list(messages),
+        args = (_loop.asker.get(), profile or self._entry, list(messages),
                 _options(max_output, temperature, tools, calls, results, None))
         stream_id = await _engine.module_ask("ai.stream/1", args, int, "")
         finished = False
@@ -96,7 +101,7 @@ class AI:
 
     async def embed(self, profile: str, texts: Sequence[str]) -> list[list[float]]:
         """One vector for each text, in order. Vectors are lists of floats."""
-        args = (_loop.asker.get(), profile, list(texts))
+        args = (_loop.asker.get(), profile or self._entry, list(texts))
         raw = await _engine.module_ask("ai.embed/1", args, None, "")
         return [array("f", bytes(item)).tolist() for item in raw]
 

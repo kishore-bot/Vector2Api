@@ -1,6 +1,8 @@
 //! Loopback tests: a fake HTTP server on 127.0.0.1 answers the client.
 //! Written to compile only; they are not run until the owner says so.
 
+use std::time::Duration;
+
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use v2_client::{Client, Kind, Options, Request};
@@ -87,4 +89,24 @@ fn debug_text_does_not_show_headers_or_body() {
     let shown = format!("{request:?}");
     assert!(!shown.contains("secret-value"));
     assert!(!shown.contains("user text"));
+}
+
+/// The body comes later than `total`: only the wait for each piece is limited.
+#[tokio::test]
+async fn body_idle_lets_a_body_outlast_the_total_time() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.expect("accept");
+        let mut buf = [0u8; 1024];
+        let _ = socket.read(&mut buf).await.expect("read");
+        socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\na").await.expect("head");
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        socket.write_all(b"b").await.expect("rest");
+    });
+    let options = Options { total: Duration::from_millis(200), ..Options::default() };
+    let client = Client::new(options).expect("client");
+    let request = Request::get(format!("http://{addr}/slow")).body_idle(Duration::from_secs(5));
+    let mut response = client.send(request).await.expect("send");
+    assert_eq!(response.body().read_all(16).await.expect("body"), b"ab");
 }

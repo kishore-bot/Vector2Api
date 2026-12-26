@@ -25,7 +25,9 @@ impl<W: World> Graph<'_, W> {
         };
         let mut pool: Vec<NodeId> = self.joined.iter().copied().filter(real).collect();
         pool.extend(self.scan(&modules)?);
-        pool.retain(|node| self.nodes[*node].provider.label == new.label);
+        self.add_offered(&mut pool);
+        pool.retain(|node| self.nodes[*node].answers_to(&new.label));
+        self.prefer_app(&mut pool);
 
         let gives = |node: &NodeId| self.nodes[*node].provider.gives;
         let mut found = pool.clone();
@@ -64,15 +66,24 @@ impl<W: World> Graph<'_, W> {
                 label.unwrap_or_default()
             );
         };
-        let first = self.nodes[*first].provider.gives;
-        if lineage.contains(&first) {
-            new.gives = first;
+        let gives = self.nodes[*first].provider.gives;
+        if lineage.contains(&gives) {
+            new.gives = gives;
         }
+        // What stands in for an object of a module answers to both of its names.
+        let replaced = &self.nodes[*first];
+        let also = match &replaced.also {
+            Some(also) if replaced.provider.label == new.label => Some(also.clone()),
+            Some(_) => Some(replaced.provider.label.clone()),
+            None => None,
+        };
         for node in active {
             self.joined.retain(|joined| *joined != node);
+            self.offered.retain(|offered| *offered != node);
             self.excluded.insert(self.nodes[node].provider.source);
         }
-        self.join(Node::new(new, Found::Replaced));
+        let new = self.join(Node::new(new, Found::Replaced));
+        self.nodes[new].also = also;
         Ok(())
     }
 }

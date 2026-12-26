@@ -17,9 +17,9 @@ use v2_transport::{Listen, TcpPort};
 use super::auth::FixedAuth;
 use super::make::{Maker, Steps, makers};
 use super::direct;
-use super::doors::{check_web, infos_of, web_routes};
+use super::doors::{WebShared, check_web, infos_of, web_routes};
 use super::modules;
-use super::routes::routes;
+use super::routes::{routes, tenants};
 use super::server::{Handler, Loop, Server};
 use super::workers::{Shared, run_seat};
 use crate::bridge::inbox::Inbox;
@@ -83,11 +83,14 @@ impl App {
             Some(text) => Config::of_text(text, &flavor),
             None => Config::open(&folder_of_caller(py)?, &flavor, SEALED.load(Relaxed)),
         };
-        let config = config.map_err(from_core)?;
+        let mut config = config.map_err(from_core)?;
+        // Before the graph: the modules add their objects to it.
+        let modules = modules::Plan::read(py, &mut config)?;
         let tokens = read_tokens(tokens, &flavor)?;
 
         let tools = Tools::new(py)?;
-        let mut world = PyWorld::new(&tools, config);
+        let provided = modules.as_ref().map(|plan| plan.provided().to_vec());
+        let mut world = PyWorld::new(&tools, config, provided.unwrap_or_default());
         let mut described = |sources: Option<&Bound<'py, PyAny>>| -> PyResult<Vec<Provider>> {
             let Some(sources) = sources else {
                 return Ok(Vec::new());
@@ -104,7 +107,7 @@ impl App {
                 Ok(graph) => graph,
                 Err(error) => return Err(world.failed.take().unwrap_or_else(|| from_core(error))),
             };
-            let drafts = compile(&tools, &mut graph, &units)?;
+            let drafts = compile(&tools, &mut graph, &units, modules.is_some())?;
             let plan = graph.finish().map_err(from_core)?;
             let finished = drafts.into_iter().map(|draft| draft.finish(&plan));
             let operations = finished.collect::<PyResult<Vec<_>>>()?;
@@ -130,7 +133,6 @@ impl App {
         let places = units.iter().map(|(unit, _)| step_of(unit)).collect();
 
         let mut config = world.config;
-        let modules = modules::Plan::read(py, &mut config)?;
         let app = config.app().map_err(from_core)?;
         let server = config.server().map_err(from_core)?;
         let limits = config.limits(LimitSettings::default()).map_err(from_core)?;
@@ -140,7 +142,10 @@ impl App {
             clean_logs(py)?;
         }
         if let Some(plan) = &modules {
-            let paths: Vec<&str> = compiled.iter().map(|(operation, _)| operation.path.as_str()).collect();
+            let paths: Vec<_> = compiled
+                .iter()
+                .map(|(one, _)| (&one.method, one.path.as_str(), one.name.as_str()))
+                .collect();
             check_web(plan.web_routes(), &paths, tokens.is_empty())?;
         }
         let closed = compiled.iter().find(|(operation, _)| !operation.public);
@@ -305,10 +310,10 @@ impl App {
             });
         }
         let inbox = Inbox::new(self.limits.max_queue)?;
-        let (auth, tenants) = FixedAuth::new(&self.tokens);
+        let (auth, tenant_count) = FixedAuth::new(&self.tokens);
+        let tenants = tenants(tenant_count, &self.limits);
         let callers = auth.objects(py)?;
         let auth = Arc::new(auth);
-        let infos = infos_of(self.operations.iter().map(|(operation, _)| &**operation));
         let operations = self.operations.iter().map(|(operation, _)| &**operation);
         let counters = taken.as_ref().and_then(|taken| taken.rates.clone());
         let mut routes = routes(
@@ -316,14 +321,18 @@ impl App {
             directs,
             &inbox,
             auth.clone(),
-            tenants,
-            &self.limits,
+            &tenants,
             counters,
         );
         // The web paths of the modules in use, after the app's own routes.
         if let Some(plan) = &self.modules {
             let set = modules::current()?;
-            routes.extend(web_routes(&set, plan.web_routes(), &auth)?);
+            let shared = WebShared {
+                auth: &auth,
+                tenants: &tenants,
+                deadline: self.limits.request_deadline,
+            };
+            routes.extend(web_routes(&set, plan.web_routes(), &shared)?);
         }
         let mut headers = Vec::new();
         for (name, value) in &self.headers {
@@ -342,7 +351,8 @@ impl App {
         let app = Arc::new(app);
         // The engine services of the modules answer with these routes, once they run.
         if let Some(engine) = modules::engine() {
-            engine.bind(Arc::downgrade(&app), auth, infos);
+            let infos = infos_of(self.operations.iter().map(|(operation, _)| &**operation));
+            engine.bind(Arc::downgrade(&app), auth, infos, self.limits.request_deadline);
         }
         let server = self.settings(host, port);
         let config = self.config.lock().unwrap_or_else(PoisonError::into_inner);
@@ -364,6 +374,7 @@ impl App {
             values,
             Loop::new(event_loop, stopped)?,
             self.limits.max_wait,
+            self.limits.request_deadline,
             server.host,
             site,
             self.limits.slow_step,

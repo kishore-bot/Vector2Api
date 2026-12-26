@@ -4,8 +4,8 @@ use std::collections::HashMap;
 
 use v2_core::StartupError;
 use v2_inject::{
-    From, Graph, Kind, NodeId, Plan, Provider, Request, Scope, SourceId, Step, TypeId, TypeInfo,
-    Want, World,
+    From, Graph, Kind, NodeId, Offer, Plan, Provider, Request, Scope, SourceId, Step, TypeId,
+    TypeInfo, Want, World,
 };
 
 /// The caller of a request is always a type of the framework.
@@ -17,6 +17,8 @@ pub struct App {
     sources: Vec<(Provider, Vec<Want>)>,
     marked: HashMap<String, Vec<SourceId>>,
     settings: HashMap<TypeId, SourceId>,
+    /// The objects that modules offer, and whether each is the only one of its type.
+    offers: Vec<(SourceId, bool)>,
     /// The modules that were read, and the providers that were asked.
     pub asked: Vec<String>,
     pub flavor: String,
@@ -136,6 +138,16 @@ impl App {
 
     pub fn mark(&mut self, module: &str, source: SourceId) {
         self.marked.entry(module.into()).or_default().push(source);
+    }
+
+    /// An object of a module, with its entry name as the name.
+    pub fn offer(&mut self, ty: TypeId, entry: &str, alone: bool) -> SourceId {
+        let source = self.source(&format!("Module{entry}"), Kind::Module, ty, &[]);
+        if !entry.is_empty() {
+            self.label(source, entry);
+        }
+        self.offers.push((source, alone));
+        source
     }
 
     pub fn section(&mut self, ty: TypeId, source: SourceId) {
@@ -276,6 +288,14 @@ impl World for App {
         }
         let source = self.settings.get(&ty).copied();
         Ok(source.map(|source| self.sources[source as usize].0.clone()))
+    }
+
+    fn offered(&mut self) -> Result<Vec<Offer>, StartupError> {
+        let offer = |(source, alone): &(SourceId, bool)| Offer {
+            provider: self.sources[*source as usize].0.clone(),
+            alone: *alone,
+        };
+        Ok(self.offers.iter().map(offer).collect())
     }
 
     fn unseen(&mut self, ty: TypeId) -> Option<String> {

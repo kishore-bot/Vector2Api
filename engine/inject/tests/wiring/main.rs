@@ -2,6 +2,7 @@
 //! stops the application before it serves.
 
 mod flavors;
+mod modules;
 mod replacing;
 mod world;
 

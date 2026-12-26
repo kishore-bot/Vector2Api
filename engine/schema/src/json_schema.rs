@@ -1,0 +1,112 @@
+//! JSON Schema (2020-12) made from the `Type` that checks requests, so what a
+//! module is told and what the engine accepts cannot differ.
+
+use serde_json::{Map, Value as Json, json};
+
+use crate::call_json::Named;
+use crate::{Field, Type, Value};
+
+const DIALECT: &str = "https://json-schema.org/draft/2020-12/schema";
+
+/// The schema of a route's input: one property for each parameter.
+#[must_use]
+pub fn input_schema(params: &[Named]) -> String {
+    let properties = params.iter().map(|param| (param.name.clone(), node(&param.ty))).collect();
+    let required = params.iter().filter(|param| param.required).map(|param| Json::from(param.name.clone()));
+    document(object(properties, required.collect()))
+}
+
+/// The schema of one type, such as the answer of a route.
+#[must_use]
+pub fn schema_of(ty: &Type) -> String {
+    document(node(ty))
+}
+
+fn document(mut schema: Json) -> String {
+    if let Json::Object(map) = &mut schema {
+        map.insert("$schema".into(), DIALECT.into());
+    }
+    schema.to_string()
+}
+
+fn object(properties: Map<String, Json>, required: Vec<Json>) -> Json {
+    // The check refuses a name that the type does not have.
+    json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false})
+}
+
+fn node(ty: &Type) -> Json {
+    match ty {
+        Type::Bool => json!({"type": "boolean"}),
+        Type::Int { min, max } => {
+            let mut schema = json!({"type": "integer"});
+            if *min != i64::MIN {
+                schema["minimum"] = (*min).into();
+            }
+            if *max != i64::MAX {
+                schema["maximum"] = (*max).into();
+            }
+            schema
+        }
+        Type::Float { min, max } => {
+            let mut schema = json!({"type": "number"});
+            // JSON has no infinity, and no limit is the same.
+            if min.is_finite() {
+                schema["minimum"] = json!(min);
+            }
+            if max.is_finite() {
+                schema["maximum"] = json!(max);
+            }
+            schema
+        }
+        Type::Text { min_len, max_len, rule } => {
+            let mut schema = json!({"type": "string", "minLength": min_len, "maxLength": max_len});
+            if let (Some(rule), Json::Object(map)) = (rule, &mut schema) {
+                rule.describe(map);
+            }
+            schema
+        }
+        Type::Choice(values) => json!({"enum": values.iter().map(value_json).collect::<Vec<_>>()}),
+        Type::Date => json!({"type": "string", "format": "date"}),
+        Type::DateTime => json!({"type": "string", "format": "date-time"}),
+        Type::Uuid => json!({"type": "string", "format": "uuid"}),
+        Type::Decimal => json!({"type": "string", "pattern": r"^-?[0-9]+(\.[0-9]+)?$"}),
+        Type::List { item, min_len, max_len } => {
+            json!({"type": "array", "items": node(item), "minItems": min_len, "maxItems": max_len})
+        }
+        Type::Object(fields) => fields_node(fields),
+        Type::Union(types) => json!({"anyOf": types.iter().map(node).collect::<Vec<_>>()}),
+        Type::Nullable(inner) => json!({"anyOf": [node(inner), {"type": "null"}]}),
+    }
+}
+
+fn fields_node(fields: &[Field]) -> Json {
+    let properties = fields.iter().map(|field| (field.name.to_string(), node(&field.ty))).collect();
+    let required = fields.iter().filter(|field| field.required).map(|field| Json::from(field.name.to_string()));
+    object(properties, required.collect())
+}
+
+fn value_json(value: &Value) -> Json {
+    match value {
+        Value::Null => Json::Null,
+        Value::Bool(value) => Json::from(*value),
+        Value::Int(value) => Json::from(*value),
+        Value::Float(value) => json!(value),
+        Value::Text(text) => Json::from(text.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::input_schema;
+    use crate::{Named, Slot, Type};
+
+    #[test]
+    fn a_query_value_without_a_default_is_required_and_no_limit_is_left_out() {
+        let float = Type::Float { min: f64::NEG_INFINITY, max: f64::INFINITY };
+        let text = input_schema(&[Named { name: "x".into(), slot: Slot::Query, ty: float, required: true }]);
+        let schema: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+        assert_eq!(schema["required"][0], "x");
+        assert_eq!(schema["additionalProperties"], false);
+        assert!(schema["properties"]["x"].get("minimum").is_none());
+    }
+}

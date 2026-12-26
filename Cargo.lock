@@ -2400,6 +2400,75 @@ dependencies = [
 ]
 
 [[package]]
+name = "v2-storage"
+version = "2.0.0-dev"
+dependencies = [
+ "bytes",
+ "getrandom 0.4.4",
+ "hmac",
+ "percent-encoding",
+ "sha2",
+ "tokio",
+ "v2-client",
+ "v2-sdk",
+]
+
+[[package]]
+name = "v2-storage-azure"
+version = "2.0.0-dev"
+dependencies = [
+ "base64",
+ "getrandom 0.4.4",
+ "hmac",
+ "http",
+ "sha2",
+ "tokio",
+ "v2-client",
+ "v2-sdk",
+ "v2-storage",
+]
+
+[[package]]
+name = "v2-storage-gcs"
+version = "2.0.0-dev"
+dependencies = [
+ "aws-lc-rs",
+ "base64",
+ "http",
+ "ring",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "v2-client",
+ "v2-sdk",
+ "v2-storage",
+]
+
+[[package]]
+name = "v2-storage-local"
+version = "2.0.0-dev"
+dependencies = [
+ "bytes",
+ "getrandom 0.4.4",
+ "rustix",
+ "v2-sdk",
+ "v2-storage",
+]
+
+[[package]]
+name = "v2-storage-s3"
+version = "2.0.0-dev"
+dependencies = [
+ "hmac",
+ "http",
+ "sha2",
+ "tokio",
+ "v2-client",
+ "v2-sdk",
+ "v2-storage",
+]
+
+[[package]]
 name = "v2-transport"
 version = "2.0.0-dev"
 dependencies = [

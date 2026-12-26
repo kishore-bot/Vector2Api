@@ -151,6 +151,18 @@ impl Tenants {
         self.enter(slot)
     }
 
+    /// Takes one request of the tenant's rate and no place. A module call uses it:
+    /// the request that asks already holds the place for the same tenant.
+    pub fn take_rate(&self, tenant: u32) -> Result<(), Wait> {
+        let Some((_, rate)) = self.each.get(tenant as usize) else {
+            return Ok(());
+        };
+        if let Some(rate) = rate {
+            rate.take(self.start.elapsed()).map_err(Wait)?;
+        }
+        Ok(())
+    }
+
     /// The place is checked first, so that a refused request does not use up
     /// the rate.
     pub fn enter(&self, tenant: u32) -> Result<Option<Permit>, Wait> {

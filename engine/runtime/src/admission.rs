@@ -85,6 +85,11 @@ impl App {
         let security = trace.map(|trace| trace.span(SpanKind::Security, admission));
         let (caller, identity, access) = match &route.auth {
             None => (None, None, None),
+            Some(Bearer::Fixed(auth)) if route.optional => {
+                // A public route: a right token gives the caller, anything else gives none.
+                let caller = bearer_token(head.headers).and_then(|token| auth.verify(token));
+                (caller, None, None)
+            }
             Some(auth) => {
                 let unauthorized = || Response::from(Error::UnknownCaller);
                 // The header wins, also when it is wrong.
@@ -443,5 +448,8 @@ pub(crate) fn assemble(
         trace: trace.cloned(),
         endpoint: None,
         request: raw_request(route, head, values.raw_params),
+        depth: 0,
+        until: None,
+        max_body: route.max_body,
     }
 }

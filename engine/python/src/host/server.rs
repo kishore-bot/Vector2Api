@@ -123,6 +123,8 @@ pub(crate) struct Server {
     pub(super) event_loop: Loop,
     /// A call that waited longer than this is refused instead of started.
     pub(super) max_wait: Duration,
+    /// `request_deadline`: the end of a request, for the calls of its modules.
+    pub(super) deadline: Duration,
     /// A step that holds up the loop for longer is reported. Zero is off.
     slow_step: Duration,
     pub(super) encoder: Arc<Encoder>,
@@ -150,6 +152,7 @@ impl Server {
         values: Made,
         event_loop: Loop,
         max_wait: Duration,
+        deadline: Duration,
         host: String,
         site: Site,
         slow_step: Duration,
@@ -162,6 +165,7 @@ impl Server {
             values: Arc::new(values),
             event_loop,
             max_wait,
+            deadline,
             slow_step,
             encoder: Arc::default(),
             waiting: Mutex::default(),

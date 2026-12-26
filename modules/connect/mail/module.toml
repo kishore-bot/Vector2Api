@@ -5,3 +5,7 @@ state = "trial"
 needs = []
 gives = ["mail.send/1"]
 secrets = ["password"]
+
+# The class that an app may ask for by type. One [mail] section, so no entries.
+[[provides]]
+type = "vector2.mail:Mailer"

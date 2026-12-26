@@ -37,14 +37,29 @@ impl Client {
     /// # Errors
     /// A limit is out of its range, or the certificates cannot be read.
     pub fn new(options: Options) -> Result<Self, Error> {
+        Self::build(options, true)
+    }
+
+    /// A client that speaks only HTTP/1.1, so each request has a connection of its
+    /// own. For large downloads: on one HTTP/2 connection, bodies that are not read
+    /// use up the shared window and stall the others.
+    ///
+    /// # Errors
+    /// As for `new`.
+    pub fn http1_only(options: Options) -> Result<Self, Error> {
+        Self::build(options, false)
+    }
+
+    fn build(options: Options, h2: bool) -> Result<Self, Error> {
         options.validate()?;
-        let tls = tls::config(options.ca_file.as_deref())?;
+        let tls = tls::config(options.ca_file.as_deref(), h2)?;
         let pool = Pool::new(&options);
         Ok(Self { inner: Arc::new(Inner { options, tls, pool }) })
     }
 
     /// Sends one request and returns once the status line has come. The whole
-    /// request, including the body, is bounded by `total`. Dropping the returned
+    /// request, including the body, is bounded by `total`, unless the request says
+    /// otherwise (`Request::limit`, `Request::body_idle`). Dropping the returned
     /// future or the body stops the request.
     ///
     /// # Errors
@@ -53,7 +68,8 @@ impl Client {
     pub async fn send(&self, request: Request) -> Result<Response, Error> {
         let options = &self.inner.options;
         let started = Instant::now();
-        let deadline = started + options.total;
+        let deadline = started + request.limit.unwrap_or(options.total);
+        let wait_for_head = request.limit.unwrap_or(options.first_byte);
         let target = Target::parse(request.url())?;
         let host = self.inner.pool.host(&target)?;
         let permit = self.permit(&host, started, deadline).await?;
@@ -63,7 +79,7 @@ impl Client {
         };
         let mut retried = false;
         let (response, sender) = loop {
-            let first_byte = min(Instant::now() + options.first_byte, deadline);
+            let first_byte = min(Instant::now() + wait_for_head, deadline);
             let attempt = timeout_at(first_byte, sender.try_send(request.message(&target, sender.is_h1())?)).await;
             match attempt {
                 Err(_) => return Err(Error::new(Kind::Timeout, "the server did not answer in time").after_send()),
@@ -83,7 +99,7 @@ impl Client {
         let status = response.status().as_u16();
         let (parts, incoming) = response.into_parts();
         let lease = Lease { host, sender: Some(sender), permit };
-        Ok(Response::new(status, &parts.headers, Body::new(incoming, lease, deadline)))
+        Ok(Response::new(status, &parts.headers, Body::new(incoming, lease, deadline, request.body_idle)))
     }
 
     /// Waits for a request slot of the host, within the connect limit.

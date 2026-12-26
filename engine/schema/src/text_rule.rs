@@ -52,6 +52,21 @@ impl TextRule {
         Ok(some.then(|| Arc::new(Self { format, pattern })))
     }
 
+    /// Adds what the rule says to a JSON Schema of the text.
+    pub(crate) fn describe(&self, schema: &mut serde_json::Map<String, serde_json::Value>) {
+        match &self.format {
+            Some(Format::Email) => drop(schema.insert("format".into(), "email".into())),
+            Some(Format::Url(_)) => drop(schema.insert("format".into(), "uri".into())),
+            None => {}
+        }
+        if let Some(pattern) = &self.pattern {
+            // Compiled with the anchors of Rust; JSON Schema has its own.
+            let text = pattern.as_str();
+            let inner = text.strip_prefix(r"\A").and_then(|text| text.strip_suffix(r"\z"));
+            schema.insert("pattern".into(), format!("^{}$", inner.unwrap_or(text)).into());
+        }
+    }
+
     pub(crate) fn check(&self, text: &str) -> Result<(), String> {
         match &self.format {
             Some(Format::Email) if !is_email(text) => {

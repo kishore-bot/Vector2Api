@@ -4,6 +4,8 @@
 
 mod admission;
 mod inner;
+
+pub use inner::InnerParts;
 mod app;
 pub mod idempotency;
 mod media;

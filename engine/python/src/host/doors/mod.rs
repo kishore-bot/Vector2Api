@@ -4,10 +4,12 @@
 
 mod call;
 mod info;
+mod paths;
 mod web;
 mod web_answer;
 
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, Weak};
+use std::time::Duration;
 
 use v2_core::limits::Gate;
 use v2_loader::{Completer, Doors, Owned, Switch, cell_answer};
@@ -18,7 +20,8 @@ use v2_security::Caller;
 use super::auth::FixedAuth;
 
 pub(crate) use info::{Info, of as infos_of};
-pub(crate) use web::{check as check_web, routes as web_routes};
+pub(crate) use paths::{check as check_web, placed as place_web};
+pub(crate) use web::{Shared as WebShared, routes as web_routes};
 
 /// Calls from modules that run at once in one worker. A call past it is refused
 /// at once, never waited for, so a circle of calls cannot hold the worker.
@@ -27,7 +30,9 @@ const INNER_CALLS: usize = 64;
 pub(crate) struct Engine {
     app: RwLock<Option<Weak<Routes>>>,
     auth: RwLock<Option<Arc<FixedAuth>>>,
-    infos: RwLock<Vec<Info>>,
+    infos: RwLock<Arc<[Info]>>,
+    /// `request_deadline` of the app, for a call without an end of its own.
+    deadline: RwLock<Duration>,
     runtime: RwLock<Option<tokio::runtime::Handle>>,
     inner: Arc<Gate>,
 }
@@ -41,17 +46,19 @@ impl Engine {
         Self {
             app: RwLock::new(None),
             auth: RwLock::new(None),
-            infos: RwLock::new(Vec::new()),
+            infos: RwLock::new(Arc::from(Vec::new())),
+            deadline: RwLock::new(Duration::ZERO),
             runtime: RwLock::new(None),
             inner: Gate::new(INNER_CALLS),
         }
     }
 
     /// Binds the routes of the app. Called when its server is made.
-    pub(crate) fn bind(&self, app: Weak<Routes>, auth: Arc<FixedAuth>, infos: Vec<Info>) {
+    pub(crate) fn bind(&self, app: Weak<Routes>, auth: Arc<FixedAuth>, infos: Vec<Info>, deadline: Duration) {
         *self.app.write().unwrap_or_else(PoisonError::into_inner) = Some(app);
         *self.auth.write().unwrap_or_else(PoisonError::into_inner) = Some(auth);
-        *self.infos.write().unwrap_or_else(PoisonError::into_inner) = infos;
+        *self.infos.write().unwrap_or_else(PoisonError::into_inner) = infos.into();
+        *self.deadline.write().unwrap_or_else(PoisonError::into_inner) = deadline;
     }
 
     /// Gives the runtime that drives the calls. Called when the network thread starts.
@@ -65,6 +72,10 @@ impl Engine {
 
     fn caller(&self, id: u32) -> Option<Caller> {
         read(&self.auth).as_ref()?.caller(id)
+    }
+
+    fn deadline(&self) -> Duration {
+        *read(&self.deadline)
     }
 
     fn runtime(&self) -> Option<tokio::runtime::Handle> {

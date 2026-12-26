@@ -6,3 +6,8 @@ needs = []
 gives = ["ai.chat/1", "ai.stream/1", "ai.next/1", "ai.embed/1"]
 secrets = ["api_key", "embedding_api_key", "redact_key"]
 caller = true
+
+# The class that an app may ask for by type: one for each section with kind = "ai".
+[[provides]]
+type = "vector2.ai:AI"
+entry = true

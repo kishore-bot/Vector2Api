@@ -6,11 +6,12 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyType};
 use v2_config::{Config, SectionType, free_section};
 use v2_core::StartupError as CoreError;
-use v2_inject::{Kind, Provider, Scope, SourceId, TypeId, TypeInfo, Want, World};
+use v2_inject::{Kind, Offer, Provider, Scope, SourceId, TypeId, TypeInfo, Want, World};
 use v2_schema::Type;
 
 use super::build::Builder;
 use super::marks::{Flavors, PROVIDER, ProviderMark, SECTION, UNIT};
+use super::provided::Provided;
 use super::tools::{Parameter, Tools, module_of, own, type_name};
 use crate::errors::{stop, to_core};
 use crate::values::{Caller, is_class};
@@ -40,12 +41,14 @@ pub(crate) struct PyWorld<'t, 'py> {
     by_source: HashMap<usize, SourceId>,
     pub types: Vec<Bound<'py, PyAny>>,
     by_type: HashMap<usize, TypeId>,
+    /// What the modules in use provide.
+    pub provided: Vec<Provided>,
     /// The first error of Python that is not a mistake in the wiring.
     pub failed: Option<PyErr>,
 }
 
 impl<'t, 'py> PyWorld<'t, 'py> {
-    pub fn new(tools: &'t Tools<'py>, config: Config) -> Self {
+    pub fn new(tools: &'t Tools<'py>, config: Config, provided: Vec<Provided>) -> Self {
         Self {
             tools,
             config,
@@ -53,6 +56,7 @@ impl<'t, 'py> PyWorld<'t, 'py> {
             by_source: HashMap::new(),
             types: Vec::new(),
             by_type: HashMap::new(),
+            provided,
             failed: None,
         }
     }
@@ -501,6 +505,16 @@ impl World for PyWorld<'_, '_> {
     fn settings(&mut self, ty: TypeId) -> Result<Option<Provider>, CoreError> {
         let read = self.read_section(ty);
         self.keep(read)
+    }
+
+    fn offered(&mut self) -> Result<Vec<Offer>, CoreError> {
+        let offers = self.offers();
+        self.keep(offers)
+    }
+
+    fn hint(&mut self, ty: TypeId) -> Option<String> {
+        // A hint that cannot be found leaves the plain message.
+        self.why_not(ty).ok().flatten()
     }
 
     fn unseen(&mut self, ty: TypeId) -> Option<String> {

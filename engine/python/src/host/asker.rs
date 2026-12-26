@@ -7,6 +7,7 @@
 //! user only.
 
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::time::Instant;
 
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
@@ -26,18 +27,19 @@ pub(crate) struct Asker {
 }
 
 impl Asker {
-    /// Opens a handle for the caller of one request.
+    /// Opens a handle for the caller of one request. `depth` is the number of module
+    /// calls that led to it, and `until` its end; a stream has none.
     ///
     /// # Errors
     /// The worker has no room for one more request with a caller.
-    pub(crate) fn open(id: u32, caller: &Caller) -> PyResult<Self> {
+    pub(crate) fn open(id: u32, caller: &Caller, depth: u8, until: Option<Instant>) -> PyResult<Self> {
         let holder = Holder {
             caller: id,
             tenant: caller.tenant.clone(),
             user: caller.user_id.clone(),
             permissions: caller.permissions.clone(),
-            depth: 0,
-            until: None,
+            depth,
+            until,
         };
         let handle = v2_loader::open_handle(holder).ok_or_else(|| {
             PyRuntimeError::new_err(

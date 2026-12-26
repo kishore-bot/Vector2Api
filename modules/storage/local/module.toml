@@ -1,6 +1,16 @@
 [module]
 name = "local"
-about = "Files on this machine"
-state = "planned"
+about = "Files on this machine, under the project folder"
+state = "trial"
+caller = true
 needs = ["storage"]
-gives = ["storage.files/1"]
+gives = [
+    "storage.put/1", "storage.get/1", "storage.size/1", "storage.delete/1", "storage.list/1",
+    "storage.link/1", "storage.begin/1", "storage.write/1", "storage.end/1", "storage.open/1",
+    "storage.next/1", "storage.read_link/1",
+]
+
+# The class that an app may ask for by type.
+[[provides]]
+type = "vector2.storage:Storage"
+entry = true

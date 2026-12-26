@@ -1,0 +1,29 @@
+[package]
+name = "v2-storage-gcs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+v2-sdk = { path = "../../../engine/sdk" }
+v2-storage = { path = "../core", features = ["http"] }
+v2-client = { path = "../../connect/client" }
+# RS256 (RSA PKCS#1 v1.5 with SHA-256) for the service-account token and the signed link.
+ring = "0.17"
+# The base64 of the key in the service account JSON, and the JSON of the answers.
+base64 = "0.23"
+serde_json = "1"
+sha2 = "0.11"
+# One token fetch at a time.
+tokio = { version = "1", default-features = false, features = ["sync"] }
+http = "1"
+
+[dev-dependencies]
+# Makes an RSA key inside the test, so that no key is ever a file. The client links it already.
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+v2-storage = { path = "../core", features = ["fake-server"] }
+tokio = { version = "1", features = ["macros", "rt"] }

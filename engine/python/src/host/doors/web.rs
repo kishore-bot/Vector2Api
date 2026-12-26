@@ -3,69 +3,56 @@
 //! verified caller as its asker, and answers with what the service says.
 
 use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use http::Method;
 use pyo3::PyResult;
 use v2_abi::Cell;
-use v2_core::Error;
+use v2_core::{Error, Tenants};
 use v2_loader::{Holder, Set, WebRoute, close_handle, open_handle};
 use v2_runtime::{Call, Reply, Route};
 use v2_security::Authenticator;
 
-use super::web_answer::{response_of, too_large};
-use crate::errors::stop;
+use super::web_answer::response_of;
 use crate::host::auth::FixedAuth;
 use crate::host::modules;
 
+/// What the routes of the web paths share with the app's routes.
+pub(crate) struct Shared<'a> {
+    pub auth: &'a Arc<FixedAuth>,
+    /// The same counters as the app's routes, so one tenant has one set of limits.
+    pub tenants: &'a Arc<Tenants>,
+    /// `request_deadline`, for the calls a module makes back into the app.
+    pub deadline: Duration,
+}
+
 /// The routes of the web paths, for the open set. They keep the set weakly.
-pub(crate) fn routes(set: &Arc<Set>, specs: &[WebRoute], auth: &Arc<FixedAuth>) -> PyResult<Vec<Route>> {
+pub(crate) fn routes(set: &Arc<Set>, specs: &[WebRoute], shared: &Shared<'_>) -> PyResult<Vec<Route>> {
     let mut routes = Vec::with_capacity(specs.len());
     for spec in specs {
         let service = modules::target(set, &spec.service, "")?;
         let method = method_of(spec)?;
         let spec = Arc::new(spec.clone());
         let weak = Arc::downgrade(set);
-        let kept = auth.clone();
+        let kept = shared.auth.clone();
+        let deadline = shared.deadline;
         let operation = {
             let spec = spec.clone();
-            move |call: Call, _: Bytes| run(&weak, service, &spec, &kept, call)
+            move |call: Call, _: Bytes| run(&weak, service, &spec, &kept, deadline, call)
         };
-        let mut route = Route::new(method, &spec.path, operation).request(true).raw_query(true);
-        if !spec.public {
-            route = route.bearer(auth.clone());
-        }
-        routes.push(route);
+        let route = Route::new(method, &spec.path, operation)
+            .request(true)
+            .raw_query(true)
+            .max_body(spec.max_body)
+            .tenants(shared.tenants.clone());
+        routes.push(match spec.public {
+            // The module answers a missing or wrong token itself, with its own words.
+            true => route.optional_bearer(shared.auth.clone()),
+            false => route.bearer(shared.auth.clone()),
+        });
     }
     Ok(routes)
-}
-
-/// Refuses what the app cannot run: a web path that an app route has too, two
-/// module routes with one method and path, or a route that needs a caller when
-/// the app has no tokens. `app_paths` are the paths of the app's routes.
-pub(crate) fn check(specs: &[WebRoute], app_paths: &[&str], no_tokens: bool) -> PyResult<()> {
-    for (at, spec) in specs.iter().enumerate() {
-        let method = method_of(spec)?;
-        if app_paths.contains(&spec.path.as_str()) {
-            stop!(
-                "{} {} is a route of module {} and also a route of the app. Give one of them another path.",
-                method,
-                spec.path,
-                spec.service
-            );
-        }
-        if specs[..at].iter().any(|one| one.path == spec.path && one.method == spec.method) {
-            stop!("{} {} is declared more than once by the modules in use.", method, spec.path);
-        }
-        if !spec.public && no_tokens {
-            stop!(
-                "the module route {} {} needs a known caller, but the app has no tokens. Pass tokens in dev, or set public = true on the route.",
-                method,
-                spec.path
-            );
-        }
-    }
-    Ok(())
 }
 
 fn method_of(spec: &WebRoute) -> PyResult<Method> {
@@ -91,18 +78,22 @@ fn text(value: &str) -> Cell<'_> {
     Cell::text(value).unwrap_or(Cell::NULL)
 }
 
-/// Runs one module route: checks the size, builds the arguments and calls the service.
-/// The arguments are `[method, path, query, LIST of [name, value], asker, body]`.
-fn run(weak: &Weak<Set>, service: u32, spec: &WebRoute, auth: &FixedAuth, mut call: Call) -> Reply {
+/// Runs one module route: builds the arguments and calls the service. The arguments
+/// are `[method, path, query, LIST of [name, value], asker, body]`.
+fn run(
+    weak: &Weak<Set>,
+    service: u32,
+    spec: &WebRoute,
+    auth: &FixedAuth,
+    deadline: Duration,
+    mut call: Call,
+) -> Reply {
     let Some(set) = weak.upgrade() else {
         return Reply::Now(Error::Busy.into());
     };
     let Some(raw) = call.request.take() else {
         return Reply::Now(Error::Internal.into());
     };
-    if raw.body.len() > spec.max_body {
-        return Reply::Now(too_large());
-    }
     let caller = call.caller;
     let member = match caller {
         None => None,
@@ -119,8 +110,8 @@ fn run(weak: &Weak<Set>, service: u32, spec: &WebRoute, auth: &FixedAuth, mut ca
                 tenant: tenant.to_owned(),
                 user: user.to_owned(),
                 permissions: permissions.to_vec(),
-                depth: 0,
-                until: None,
+                depth: call.depth,
+                until: Some(Instant::now() + deadline),
             };
             match open_handle(holder) {
                 Some(handle) => Some(Lease(handle)),
@@ -144,7 +135,8 @@ fn run(weak: &Weak<Set>, service: u32, spec: &WebRoute, auth: &FixedAuth, mut ca
     let permission_list = Cell::list(&permissions).unwrap_or(Cell::NULL);
     let asker_items = match (&lease, member) {
         (Some(lease), Some((tenant, user, _))) => [
-            Cell::int(i64::try_from(lease.0).unwrap_or(i64::MAX)),
+            // A bit pattern, as `engine.call/1` reads it back: the top bit may be set.
+            Cell::int(lease.0 as i64),
             text(tenant),
             text(user),
             permission_list,

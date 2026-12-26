@@ -16,7 +16,7 @@ mod world;
 
 pub use graph::Graph;
 pub use plan::{From, Plan, Request, Step};
-pub use world::{Found, Kind, Provider, Scope, SourceId, TypeId, TypeInfo, Want, World};
+pub use world::{Found, Kind, Offer, Provider, Scope, SourceId, TypeId, TypeInfo, Want, World};
 
 /// A provider in the graph.
 pub type NodeId = usize;

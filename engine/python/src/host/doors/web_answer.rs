@@ -6,7 +6,6 @@ use bytes::Bytes;
 use http::header::CONTENT_TYPE;
 use http::{HeaderName, HeaderValue, StatusCode};
 use v2_abi::{Answer, Value, shape};
-use v2_core::error::error_response;
 use v2_core::{Error, Response};
 use v2_loader::{CallError, write_log};
 
@@ -81,9 +80,4 @@ fn cell_response(value: Value<'_>) -> Response {
 fn broken(reason: &str) -> Response {
     write_log(v2_abi::level::ERROR, &format!("a module route {reason}; the request was failed"));
     Error::Internal.into()
-}
-
-/// A refusal of the size of a body, in the words of the engine.
-pub(super) fn too_large() -> Response {
-    error_response(StatusCode::PAYLOAD_TOO_LARGE, "E_VALIDATION", "the body is larger than this route takes", &[])
 }

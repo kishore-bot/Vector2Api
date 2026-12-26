@@ -1,6 +1,7 @@
 [module]
 name = "storage"
-about = "One way to store files, on any provider"
-state = "planned"
+about = "One way to store files, on any provider: the rules and the services"
+state = "trial"
+library = false
 needs = []
 gives = []

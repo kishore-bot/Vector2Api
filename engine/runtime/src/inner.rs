@@ -1,11 +1,15 @@
 //! A call from a module to a route of the app (`engine.call/1`). It takes the same
-//! checks as a request from outside, in the same order, for a caller that the
-//! engine verified before. It takes no place of the tenant: the request that asks
-//! already holds one for the same tenant, and a second one could wait for it.
+//! checks as a request from outside, in the same order and from the same code, for
+//! a caller that the engine verified before.
+//!
+//! It takes no place of the tenant: the request that asks already holds one for the
+//! same tenant, and a second one could wait for it. The rates count, else a loop in
+//! a module would go around them.
 
+use bytes::Bytes;
 use http::header::CONTENT_TYPE;
 use http::{HeaderMap, HeaderValue, StatusCode};
-use v2_core::error::error_response;
+use v2_core::error::{error_response, too_many};
 use v2_core::{Error, Response};
 use v2_security::{Access, Authenticator, Caller};
 
@@ -14,34 +18,54 @@ use crate::app::App;
 use crate::request::{Call, Head};
 use crate::route::{Bearer, Route};
 
+/// The parts of the request that a module call makes from its input.
+pub struct InnerParts {
+    /// The path values in the order of the path, not encoded.
+    pub path: Vec<Box<str>>,
+    /// The query string, encoded.
+    pub query: String,
+    /// The JSON body, or nothing.
+    pub body: Vec<u8>,
+}
+
 impl App {
     /// Checks a call from a module to route `index`, as a request from outside would
-    /// be checked. `caller` is the verified caller of the request that asks, or None
-    /// for a public route. The body is run by the caller, with `App::run`.
+    /// be checked. `caller` is the verified caller of the request that asks, or None.
+    /// `parts` is asked only when the caller may use the route, so a refusal says
+    /// nothing about its parameters. The result goes to `App::run`.
     ///
-    /// The gate of the route is taken as a try, never a wait. The tenant's place is
-    /// not taken again. A route with path or query values, or a stream, is refused:
-    /// a module cannot send those yet.
+    /// The gate of the route is taken as a try, never a wait.
     ///
     /// # Errors
-    /// The same refusals as a request from outside, with the same codes.
-    pub fn admit_inner(&self, index: usize, caller: Option<Caller>) -> Result<Call, Response> {
+    /// The same refusals as a request from outside, with the same codes. A stream
+    /// route, and input that is not one object, give a 400.
+    pub fn admit_inner(
+        &self,
+        index: usize,
+        caller: Option<Caller>,
+        parts: impl FnOnce() -> Result<InnerParts, String>,
+    ) -> Result<(Call, Bytes), Response> {
         let route = self.routes.get(index).ok_or_else(|| Response::from(Error::NotFound))?;
-        if route.streams || !route.path_params.is_empty() {
-            return Err(refuse("this route has path values or streams, which a module cannot send yet"));
+        if route.streams {
+            return Err(refuse("this route is a stream, which a module cannot call"));
         }
         let (caller, access) = match (&route.auth, caller) {
             (None, _) => (None, None),
             (Some(Bearer::Fixed(auth)), Some(caller)) => (Some(caller), allowed(route, &**auth, caller)?),
+            (Some(Bearer::Fixed(_)), None) if route.optional => (None, None),
             (Some(Bearer::Fixed(_)), None) => return Err(Response::from(Error::UnknownCaller)),
             (Some(Bearer::Identity(_)), _) => {
                 return Err(refuse("a module cannot call a route that takes a live identity yet"));
             }
         };
+        if let (Some(tenants), Some(caller)) = (&route.tenants, caller) {
+            tenants.take_rate(caller.tenant).map_err(|wait| too_many(wait.0))?;
+        }
         let mut permits = [None, None];
         if let Some(gate) = &route.gate {
             permits[1] = Some(gate.enter().ok_or_else(|| Response::from(Error::Busy))?);
         }
+        let parts = parts().map_err(|message| refuse(&message))?;
         let mut headers = HeaderMap::new();
         if route.body_type.is_some() {
             headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
@@ -49,11 +73,11 @@ impl App {
         let head = Head {
             method: &route.method,
             path: &route.path,
-            query: "",
+            query: &parts.query,
             headers: &headers,
             peer: None,
         };
-        let values = values_of(route, &head, Vec::new(), None, None)?;
+        let values = values_of(route, &head, parts.path, None, None)?;
         body_type(route, &head)?;
         let adaptive_permit = pacing(route, caller, None, None)?;
         let holds = Holds {
@@ -64,7 +88,8 @@ impl App {
             adaptive_permit,
             client: None,
         };
-        Ok(assemble(index, route, &head, None, holds, values))
+        let call = assemble(index, route, &head, None, holds, values);
+        Ok((call, Bytes::from(parts.body)))
     }
 }
 

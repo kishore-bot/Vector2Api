@@ -5,7 +5,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use pyo3::exceptions::{PyImportError, PyKeyboardInterrupt, PySyntaxError, PySystemExit};
+use pyo3::exceptions::{
+    PyImportError, PyKeyboardInterrupt, PyModuleNotFoundError, PySyntaxError, PySystemExit,
+};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyCFunction, PyDict, PyTuple};
 use v2_cli::{Check, Child, Command, Gate, Named, Serve, Target, texts};
@@ -13,7 +15,7 @@ use v2_config::{Config, FLAVOR_VARIABLE};
 use v2_loader::CommandSpec;
 
 use crate::errors::{StartupError, from_core};
-use crate::host::{App, Server, seal};
+use crate::host::{App, Server, installed_root, seal};
 
 /// What a command ends with: an exit code, or a failure to print.
 type Outcome = Result<i32, Failed>;
@@ -201,11 +203,46 @@ fn set_flavor(py: Python<'_>, flavor: &str) -> PyResult<()> {
 /// Imports the app named by `target`. Errors leave nothing half loaded behind.
 fn load<'py>(py: Python<'py>, target: &Target) -> Result<Bound<'py, App>, Failed> {
     let module = if target.is_file() {
-        load_file(py, target)?
+        load_file(py, target)
     } else {
-        load_module(py, target)?
+        load_module(py, target)
     };
+    let module = module.map_err(|failed| match failed {
+        Failed::Raise(error) => not_installed(py, error),
+        said => said,
+    })?;
     find_app(&module, target)
+}
+
+/// An import of `vector2.NAME` for a module of the catalog that is not installed
+/// says how to install it. Any other error stays as it is.
+fn not_installed(py: Python<'_>, error: PyErr) -> Failed {
+    if !error.is_instance_of::<PyImportError>(py) {
+        return Failed::Raise(error);
+    }
+    let text = |key: &str| {
+        let value = error.value(py).getattr(key).ok()?;
+        value.extract::<Option<String>>().ok().flatten()
+    };
+    // `import vector2.mail` names the module that was not found; `from vector2
+    // import mail` names the package and, apart from it, what it did not have. A
+    // wrong name from an installed module is neither, and keeps its traceback.
+    let absent = error.is_instance_of::<PyModuleNotFoundError>(py);
+    let name = match text("name") {
+        Some(package) if package == "vector2" => text("name_from"),
+        Some(full) if absent => full.strip_prefix("vector2.").map(str::to_owned),
+        _ => None,
+    };
+    let known = name
+        .as_deref()
+        .and_then(v2_cli::catalog::installable)
+        .is_some_and(|module| module.state != v2_cli::catalog::State::Planned);
+    match name {
+        Some(name) if known => Failed::Say(format!(
+            "the app imports vector2.{name}, which is not installed. Run: vector2 install {name}"
+        )),
+        _ => Failed::Raise(error),
+    }
 }
 
 fn load_file<'py>(py: Python<'py>, target: &Target) -> Result<Bound<'py, PyAny>, Failed> {
@@ -477,12 +514,6 @@ fn commands_in_use(py: Python<'_>, folder: &Path, flavor: &str) -> PyResult<Vec<
         .collect();
     v2_loader::check_clashes(&pairs).map_err(StartupError::new_err)?;
     Ok(found)
-}
-
-/// The folder of the installed `vector2` package. Modules live inside it.
-fn installed_root(py: Python<'_>) -> PyResult<PathBuf> {
-    let file = py.import("vector2")?.getattr("__file__")?.extract::<String>()?;
-    Ok(Path::new(&file).parent().map_or_else(PathBuf::new, Path::to_path_buf))
 }
 
 /// `vector2 help`: the usage, and the commands of the modules in use, each word once.

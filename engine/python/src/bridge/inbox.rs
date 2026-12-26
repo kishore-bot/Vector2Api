@@ -32,6 +32,10 @@ pub(crate) struct Job {
     /// Server-sent events, when the handler streams.
     pub events: bool,
     pub essential: bool,
+    /// How many module calls lead to it.
+    pub depth: u8,
+    /// Set for a module call: the end of the request that asked.
+    pub until: Option<Instant>,
     /// When it was queued.
     pub since: Instant,
     pub reply: oneshot::Sender<Answer>,
@@ -168,6 +172,8 @@ impl Inbox {
             client: call.client,
             events: call.events,
             essential: call.essential,
+            depth: call.depth,
+            until: call.until,
             since: Instant::now(),
             reply,
         };

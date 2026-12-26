@@ -14,7 +14,8 @@ use v2_abi::Answer;
 use v2_config::{Config, EntryKind};
 use v2_loader::{KindEntry, Kinds, Loaded, Section, Set, Value, WebRoute, load_all};
 
-use super::doors::Engine;
+use super::doors::{Engine, place_web};
+use crate::declare::Provided;
 use crate::bridge::answers::{module_error, to_python};
 use crate::bridge::cells::Args;
 use crate::bridge::wake::Wake;
@@ -33,6 +34,8 @@ pub(crate) struct Plan {
     caller: bool,
     /// The `[[routes]]` of the modules in use.
     web: Vec<WebRoute>,
+    /// The `[[provides]]` of the modules in use.
+    provided: Vec<Provided>,
 }
 
 impl Plan {
@@ -62,6 +65,7 @@ impl Plan {
             .display()
             .to_string();
         let mut sections = Vec::with_capacity(names.len());
+        let mut web = Vec::new();
         for (module, name) in loaded.iter().zip(&names) {
             if !module.manifest.library {
                 // No library, so it reads no settings of its own. The entries that name
@@ -70,6 +74,8 @@ impl Plan {
                 continue;
             }
             let table = config.module_section(name);
+            let path = table.as_ref().and_then(|table| table.get("path")).map(|value| value.as_str());
+            web.extend(place_web(name, module.manifest.routes.clone(), path)?);
             let mut section = Section::from_table(table.as_ref());
             for secret in &module.manifest.secrets {
                 if let Some(value) = config.secret(name, secret).map_err(from_core)? {
@@ -99,17 +105,18 @@ impl Plan {
             sections[index].1.add_entry(&entry.entry, entry_section(config, entry, &loaded[index])?);
         }
         let kinds = kinds_of(&entries);
+        let provided = provided_of(&loaded, &names, &entries);
         for (module, (_, section)) in loaded.iter().zip(&sections) {
             module.check(section).map_err(startup)?;
         }
         let caller = loaded.iter().any(|module| module.manifest.caller);
-        let web = loaded.iter().flat_map(|module| module.manifest.routes.clone()).collect();
         Ok(Some(Self {
             loaded,
             sections,
             kinds,
             caller,
             web,
+            provided,
         }))
     }
 
@@ -118,10 +125,35 @@ impl Plan {
         self.caller
     }
 
+    /// The classes whose objects the modules in use give (`[[provides]]`).
+    pub(crate) fn provided(&self) -> &[Provided] {
+        &self.provided
+    }
+
     /// The web paths that the modules in use answer (`[[routes]]`).
     pub(crate) fn web_routes(&self) -> &[WebRoute] {
         &self.web
     }
+}
+
+/// What each module provides, with the entries that are its own: those of its
+/// kind, or for a module without a library the sections under its name.
+fn provided_of(loaded: &[Loaded], names: &[String], entries: &[EntryKind]) -> Vec<Provided> {
+    let mut found = Vec::new();
+    for (module, name) in loaded.iter().zip(names) {
+        let library = module.manifest.library;
+        for spec in &module.manifest.provides {
+            let own = entries
+                .iter()
+                .filter(|entry| entry.kind == *name || (!library && entry.section == *name));
+            found.push(Provided {
+                module: name.clone(),
+                spec: spec.clone(),
+                entries: own.map(|entry| entry.entry.clone()).collect(),
+            });
+        }
+    }
+    found
 }
 
 /// The values of one entry, with the secrets of its module.
@@ -149,7 +181,7 @@ fn kinds_of(entries: &[EntryKind]) -> Kinds {
 }
 
 /// The folder of the installed `vector2` package. Modules live inside it.
-fn installed_root(py: Python<'_>) -> PyResult<PathBuf> {
+pub(crate) fn installed_root(py: Python<'_>) -> PyResult<PathBuf> {
     let file = py.import("vector2")?.getattr("__file__")?.extract::<String>()?;
     Ok(Path::new(&file).parent().map_or_else(PathBuf::new, Path::to_path_buf))
 }

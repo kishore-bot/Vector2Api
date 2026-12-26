@@ -151,7 +151,7 @@ pub(super) async fn request(
                     head_budget.as_ref(),
                     head.headers(),
                     call.body,
-                    limits.max_body_bytes,
+                    limits.max_body_bytes.min(call.max_body),
                 );
                 timeout_at(deadline, read).await
             };

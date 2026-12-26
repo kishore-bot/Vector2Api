@@ -15,6 +15,16 @@ use super::direct::{self, Direct};
 use crate::bridge::inbox::{Inbox, operation};
 use crate::declare::Operation;
 
+/// The limits of each tenant, for all routes of the app and of its modules. Per
+/// worker: with several workers, each one counts its own tenants.
+pub(super) fn tenants(count: usize, limits: &LimitSettings) -> Arc<Tenants> {
+    let per_tenant = TenantLimits {
+        inflight: limits.tenant_inflight,
+        rate: limits.tenant_rate.map(|rate| (rate, limits.tenant_burst)),
+    };
+    Arc::new(Tenants::new(count, per_tenant))
+}
+
 /// One route for each operation. The number of a route is the number of its handler.
 ///
 /// `directs` has the module call of each operation that needs no Python.
@@ -25,16 +35,9 @@ pub(super) fn routes<'a>(
     directs: Vec<Option<Direct>>,
     inbox: &Arc<Inbox>,
     auth: Arc<FixedAuth>,
-    tenants: usize,
-    limits: &LimitSettings,
+    tenants: &Arc<Tenants>,
     counters: Option<Arc<dyn RateStore>>,
 ) -> Vec<Route> {
-    let per_tenant = TenantLimits {
-        inflight: limits.tenant_inflight,
-        rate: limits.tenant_rate.map(|rate| (rate, limits.tenant_burst)),
-    };
-    // Per worker: with several workers, each one counts its own tenants.
-    let tenants = Arc::new(Tenants::new(tenants, per_tenant));
     let mut rates = counters;
     let mut gates: HashMap<usize, Arc<Gate>> = HashMap::new();
     let mut routes = Vec::new();

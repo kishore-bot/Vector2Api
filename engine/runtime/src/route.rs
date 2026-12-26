@@ -41,6 +41,10 @@ pub struct Route {
     pub(crate) caller_rate: Option<CallerRate>,
     pub(crate) adaptive: Option<Arc<Adaptive>>,
     pub(crate) essential: bool,
+    /// The route takes a token when there is one, and answers without a caller otherwise.
+    pub(crate) optional: bool,
+    /// The most body bytes of this route, never more than the server takes.
+    pub(crate) max_body: usize,
     pub(crate) keyed: bool,
     pub(crate) streams: bool,
     pub(crate) request: bool,
@@ -78,6 +82,8 @@ impl Route {
             caller_rate: None,
             adaptive: None,
             essential: false,
+            optional: false,
+            max_body: usize::MAX,
             keyed: false,
             streams: false,
             request: false,
@@ -120,6 +126,20 @@ impl Route {
     /// Requires a bearer token that `auth` accepts.
     pub fn bearer(mut self, auth: Arc<dyn Authenticator>) -> Self {
         self.auth = Some(Bearer::Fixed(auth));
+        self
+    }
+
+    /// Takes a bearer token when the request has one that `auth` accepts, and gives
+    /// no caller otherwise. The service answers the refusal itself, such as a 401.
+    pub fn optional_bearer(mut self, auth: Arc<dyn Authenticator>) -> Self {
+        self.auth = Some(Bearer::Fixed(auth));
+        self.optional = true;
+        self
+    }
+
+    /// Takes a body of at most `most` bytes. The limit of the server still counts.
+    pub fn max_body(mut self, most: usize) -> Self {
+        self.max_body = most;
         self
     }
 

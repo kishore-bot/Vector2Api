@@ -10,8 +10,8 @@ use rustls::{ClientConfig, RootCertStore};
 
 use crate::error::{Error, Kind};
 
-/// Builds the config. HTTP/2 is offered first, then HTTP/1.1.
-pub(crate) fn config(ca_file: Option<&Path>) -> Result<Arc<ClientConfig>, Error> {
+/// Builds the config. With `h2`, HTTP/2 is offered first, then HTTP/1.1.
+pub(crate) fn config(ca_file: Option<&Path>, h2: bool) -> Result<Arc<ClientConfig>, Error> {
     let mut roots = RootCertStore::empty();
     match ca_file {
         Some(path) => {
@@ -37,6 +37,9 @@ pub(crate) fn config(ca_file: Option<&Path>) -> Result<Arc<ClientConfig>, Error>
         .map_err(|_| Error::new(Kind::Tls, "the TLS versions are not available"))?
         .with_root_certificates(roots)
         .with_no_client_auth();
-    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    if h2 {
+        config.alpn_protocols.insert(0, b"h2".to_vec());
+    }
     Ok(Arc::new(config))
 }

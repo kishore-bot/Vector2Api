@@ -1,6 +1,7 @@
 //! A request: method, URL, headers and a body in one block of bytes.
 
 use std::fmt;
+use std::time::Duration;
 
 use bytes::Bytes;
 use http::{HeaderName, HeaderValue, Method};
@@ -13,6 +14,8 @@ use crate::target::Target;
 pub const MAX_REQUEST_BODY: usize = 16 * 1024 * 1024;
 /// The most headers of one request.
 const MAX_HEADERS: usize = 64;
+/// The longest limit one request may ask for, the same as for `Options`.
+const MAX_LIMIT: Duration = Duration::from_secs(600);
 /// Headers that only the client sets: a caller that sets one is refused.
 const CLIENT_OWNED: &[&str] = &["host", "content-length", "transfer-encoding", "connection", "upgrade", "te", "trailer", "keep-alive", "proxy-connection"];
 
@@ -23,12 +26,14 @@ pub struct Request {
     url: String,
     headers: Vec<(HeaderName, HeaderValue)>,
     body: Bytes,
+    pub(crate) limit: Option<Duration>,
+    pub(crate) body_idle: Option<Duration>,
 }
 
 impl Request {
     /// A request with this method and URL. The URL is checked when it is sent.
     pub fn new(method: Method, url: impl Into<String>) -> Self {
-        Self { method, url: url.into(), headers: Vec::new(), body: Bytes::new() }
+        Self { method, url: url.into(), headers: Vec::new(), body: Bytes::new(), limit: None, body_idle: None }
     }
 
     /// A `POST` request.
@@ -69,6 +74,22 @@ impl Request {
     #[must_use]
     pub fn body(mut self, body: impl Into<Bytes>) -> Self {
         self.body = body.into();
+        self
+    }
+
+    /// The time for this request in place of the client's `first_byte` and `total`,
+    /// for a large body on a slow line. At most 600 s.
+    #[must_use]
+    pub fn limit(mut self, limit: Duration) -> Self {
+        self.limit = Some(limit.min(MAX_LIMIT));
+        self
+    }
+
+    /// For a large download: `total` then ends when the answer's head has come, and
+    /// the body is bounded only by `idle` for each wait. At most 600 s.
+    #[must_use]
+    pub fn body_idle(mut self, idle: Duration) -> Self {
+        self.body_idle = Some(idle.min(MAX_LIMIT));
         self
     }
 

@@ -1,0 +1,174 @@
+//! The uploads and streams that are open, with their owners, their limits and
+//! their idle times. One lock guards the table; it is never held across an await
+//! or a disk job, and nothing that can wait is dropped while it is held.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+// Tokio's clock, so that the idle limits can be tested with a paused clock.
+use tokio::time::Instant;
+use v2_sdk::Error;
+
+use crate::backend::{Reader, Upload};
+use crate::error::{busy, failed, no_handle};
+use crate::limits::{
+    MAX_STREAMS, MAX_STREAMS_PER_TENANT, MAX_UPLOADS, MAX_UPLOADS_PER_TENANT, STREAM_IDLE_SECONDS, UPLOAD_IDLE_SECONDS,
+};
+use crate::owner::Owner;
+
+pub type Shared = Arc<Mutex<Table>>;
+
+/// A new, empty table for one entry.
+pub fn shared() -> Shared {
+    Arc::new(Mutex::new(Table::default()))
+}
+
+/// The lock of a table. A poisoned lock still holds a consistent table: every
+/// change is a single insert or remove.
+pub fn lock(shared: &Shared) -> MutexGuard<'_, Table> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// One open upload or stream: who owns it, what it is for, and its state.
+pub struct Slot<T> {
+    pub owner: Owner,
+    pub entry: String,
+    pub body: T,
+    /// Bytes written so far, for an upload's size limit.
+    pub written: u64,
+    pub last: Instant,
+}
+
+impl<T> Slot<T> {
+    pub fn new(owner: Owner, entry: &str, body: T) -> Self {
+        Self { owner, entry: entry.to_owned(), body, written: 0, last: Instant::now() }
+    }
+}
+
+#[derive(Default)]
+pub struct Table {
+    uploads: HashMap<i64, Slot<Box<dyn Upload>>>,
+    streams: HashMap<i64, Slot<Box<dyn Reader>>>,
+    /// Uploads that a cut-short call left behind. The next sweep aborts them.
+    discarded: Vec<Box<dyn Upload>>,
+}
+
+/// How many of `owners` belong to the tenant folder `folder`. A read link has no
+/// tenant, so it is counted only in the total.
+fn per_tenant<'a>(owners: impl Iterator<Item = &'a Owner>, folder: Option<&str>) -> usize {
+    match folder {
+        Some(wanted) => owners.filter(|owner| owner.folder() == Some(wanted)).count(),
+        None => 0,
+    }
+}
+
+/// A number that no open upload or stream has: random, positive, never zero.
+fn fresh(taken: impl Fn(i64) -> bool) -> Result<i64, Error> {
+    loop {
+        let mut bytes = [0u8; 8];
+        getrandom::fill(&mut bytes).map_err(|_| failed("the system has no random numbers"))?;
+        let number = i64::from_le_bytes(bytes) & i64::MAX;
+        if number != 0 && !taken(number) {
+            return Ok(number);
+        }
+    }
+}
+
+impl Table {
+    /// Refuses when the caller would have too many uploads open.
+    pub fn room_for_upload(&self, owner: &Owner) -> Result<(), Error> {
+        let tenant = per_tenant(self.uploads.values().map(|slot| &slot.owner), owner.folder());
+        if self.uploads.len() >= MAX_UPLOADS || tenant >= MAX_UPLOADS_PER_TENANT {
+            return Err(busy());
+        }
+        Ok(())
+    }
+
+    /// Stores a new upload and returns its number. A slot that does not fit is
+    /// handed back, so the caller discards the upload.
+    pub fn insert_upload(&mut self, slot: Slot<Box<dyn Upload>>) -> Result<i64, Slot<Box<dyn Upload>>> {
+        if self.room_for_upload(&slot.owner).is_err() {
+            return Err(slot);
+        }
+        let Ok(id) = fresh(|id| self.uploads.contains_key(&id) || self.streams.contains_key(&id)) else {
+            return Err(slot);
+        };
+        self.uploads.insert(id, slot);
+        Ok(id)
+    }
+
+    /// Takes an upload out of the table for one call. Only its owner and entry may.
+    pub fn take_upload(&mut self, id: i64, who: &Option<crate::asker::Asker>, entry: &str) -> Result<Slot<Box<dyn Upload>>, Error> {
+        match self.uploads.get(&id) {
+            Some(slot) if slot.owner.admits(who) && slot.entry == entry => {}
+            _ => return Err(no_handle()),
+        }
+        self.uploads.remove(&id).ok_or_else(no_handle)
+    }
+
+    pub fn put_upload(&mut self, id: i64, slot: Slot<Box<dyn Upload>>) {
+        self.uploads.insert(id, slot);
+    }
+
+    /// Refuses when the caller would have too many streams open.
+    pub fn room_for_stream(&self, owner: &Owner) -> Result<(), Error> {
+        let tenant = per_tenant(self.streams.values().map(|slot| &slot.owner), owner.folder());
+        if self.streams.len() >= MAX_STREAMS || tenant >= MAX_STREAMS_PER_TENANT {
+            return Err(busy());
+        }
+        Ok(())
+    }
+
+    pub fn insert_stream(&mut self, slot: Slot<Box<dyn Reader>>) -> Result<i64, Error> {
+        self.room_for_stream(&slot.owner)?;
+        let id = fresh(|id| self.uploads.contains_key(&id) || self.streams.contains_key(&id))?;
+        self.streams.insert(id, slot);
+        Ok(id)
+    }
+
+    /// Takes a stream out of the table for one read. Dropping it closes the file.
+    pub fn take_stream(&mut self, id: i64, who: &Option<crate::asker::Asker>, entry: &str) -> Result<Slot<Box<dyn Reader>>, Error> {
+        match self.streams.get(&id) {
+            Some(slot) if slot.owner.admits(who) && slot.entry == entry => {}
+            _ => return Err(no_handle()),
+        }
+        self.streams.remove(&id).ok_or_else(no_handle)
+    }
+
+    pub fn put_stream(&mut self, id: i64, slot: Slot<Box<dyn Reader>>) {
+        self.streams.insert(id, slot);
+    }
+
+    /// Keeps an upload that a cut-short call must not finish. Its abort runs at the next sweep.
+    pub fn keep_discarded(&mut self, upload: Box<dyn Upload>) {
+        self.discarded.push(upload);
+    }
+
+    /// Takes every upload that is open or left behind, when the module stops.
+    pub fn drain_uploads(&mut self) -> Vec<Box<dyn Upload>> {
+        let mut all: Vec<Box<dyn Upload>> = self.uploads.drain().map(|(_, slot)| slot.body).collect();
+        all.append(&mut self.discarded);
+        all
+    }
+
+    /// Removes what has gone idle, and returns the uploads whose abort must run.
+    /// Idle streams are closed here: dropping them closes their files.
+    pub fn sweep(&mut self, now: Instant) -> Vec<Box<dyn Upload>> {
+        let upload_idle = Duration::from_secs(UPLOAD_IDLE_SECONDS);
+        let stale: Vec<i64> = self
+            .uploads
+            .iter()
+            .filter(|(_, slot)| now.duration_since(slot.last) >= upload_idle)
+            .map(|(id, _)| *id)
+            .collect();
+        let mut aborting: Vec<Box<dyn Upload>> = stale
+            .into_iter()
+            .filter_map(|id| self.uploads.remove(&id).map(|slot| slot.body))
+            .collect();
+        let stream_idle = Duration::from_secs(STREAM_IDLE_SECONDS);
+        self.streams.retain(|_, slot| now.duration_since(slot.last) < stream_idle);
+        aborting.append(&mut self.discarded);
+        aborting
+    }
+}

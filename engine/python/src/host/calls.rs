@@ -1,6 +1,7 @@
 //! Starts the handler of a request.
 
 use std::net::IpAddr;
+use std::time::Instant;
 
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::intern;
@@ -32,6 +33,8 @@ struct Input<'a> {
     args: Vec<Value>,
     data: Option<Data>,
     client: Option<Box<IpAddr>>,
+    /// How many module calls lead to this request, and its end.
+    lineage: (u8, Option<Instant>),
 }
 
 impl Server {
@@ -55,6 +58,11 @@ impl Server {
             args: job.args,
             data: job.data,
             client: job.client,
+            // A stream has no end of its own.
+            lineage: (
+                job.depth,
+                job.until.or_else(|| (!handler.operation.streams).then(|| job.since + this.deadline)),
+            ),
         };
         let mut sink = None;
         let output = if handler.operation.streams {
@@ -107,6 +115,7 @@ impl Server {
                 args.into_iter().map(Bound::unbind).collect(),
             );
             steps.caller_id = input.caller_id;
+            steps.lineage = input.lineage;
             let steps = Bound::new(py, steps)?.into_any();
             let sink = match sink {
                 Some(sink) => sink.into_any(),

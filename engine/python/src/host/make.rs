@@ -1,6 +1,7 @@
 //! Makes the values of the graph, for the application or for one request.
 
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Instant;
 
 use pyo3::exceptions::{PyRuntimeError, PyTypeError};
 use pyo3::intern;
@@ -32,6 +33,8 @@ enum Origin {
     List,
     Class(Py<PyAny>),
     Function(Py<PyAny>, How, Promise),
+    /// The class of a module, and the entry name that it is made with.
+    Entry(Py<PyAny>, Py<PyString>),
 }
 
 /// What a function said that it gives. It is checked, because the values of a
@@ -80,6 +83,10 @@ pub(crate) fn makers(
             Kind::Object | Kind::Settings => Origin::Ready(object().0),
             Kind::Class | Kind::Unit => Origin::Class(object().0),
             Kind::List => Origin::List,
+            Kind::Module => {
+                let entry = provider.label.as_deref().unwrap_or_default();
+                Origin::Entry(object().0, PyString::new(py, entry).unbind())
+            }
             Kind::Function => {
                 let (function, how) = object();
                 let gives = &world.types[provider.gives as usize];
@@ -127,6 +134,7 @@ impl Maker {
             Origin::Function(function, how, _) => {
                 (*how, invoke::call(function.bind(py), args, names)?)
             }
+            Origin::Entry(class, entry) => (How::Returns, class.bind(py).call1((entry,))?),
         })
     }
 
@@ -232,6 +240,8 @@ pub(crate) struct Steps {
     caller: Option<Py<PyAny>>,
     /// The number of the verified caller (its position in the known callers).
     pub(crate) caller_id: Option<u32>,
+    /// How many module calls lead to this request, and its end.
+    pub(crate) lineage: (u8, Option<Instant>),
     target: Option<Target>,
     /// Made at the first ask, when a module wants it. Ended with the request.
     asker: OnceLock<Py<Asker>>,
@@ -245,6 +255,7 @@ impl Steps {
             app: None,
             caller: None,
             caller_id: None,
+            lineage: (0, None),
             target: None,
             asker: OnceLock::new(),
         }
@@ -267,6 +278,7 @@ impl Steps {
             app: Some(app),
             caller,
             caller_id: None,
+            lineage: (0, None),
             target: Some(Target {
                 operation,
                 wraps,
@@ -385,7 +397,8 @@ impl Steps {
         let (Some(caller), Some(id)) = (&self.caller, self.caller_id) else {
             return Ok(None);
         };
-        let made = Py::new(py, Asker::open(id, caller.bind(py).cast::<Caller>()?.get())?)?;
+        let (depth, until) = self.lineage;
+        let made = Py::new(py, Asker::open(id, caller.bind(py).cast::<Caller>()?.get(), depth, until)?)?;
         Ok(Some(self.asker.get_or_init(|| made).clone_ref(py)))
     }
 

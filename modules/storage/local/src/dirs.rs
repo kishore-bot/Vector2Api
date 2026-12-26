@@ -1,0 +1,121 @@
+//! Opening the folders and files of the tree, one name at a time. Each name is
+//! opened inside the folder that is already open, and a symbolic link is refused.
+//! A folder that is missing is `None` on read, so a missing folder is no file.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use rustix::fs::{AtFlags, CWD, FileType, Mode, OFlags, mkdirat, openat, statat, unlinkat};
+use rustix::fd::OwnedFd;
+use rustix::io::Errno;
+use v2_sdk::Error;
+use v2_storage::error::{failed, forbidden, invalid, no_file};
+
+/// A folder that is open. Shared, so a job on the blocking pool can keep it.
+pub type Dir = Arc<OwnedFd>;
+
+fn dir_flags() -> OFlags {
+    OFlags::DIRECTORY | OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC
+}
+
+fn file_flags() -> OFlags {
+    OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC
+}
+
+/// A system error, as a message that names no path.
+pub fn disk(error: Errno) -> Error {
+    failed(format!("the disk refused a step: {error}"))
+}
+
+/// The root folder. It is the operator's choice, so a link there is followed.
+fn root(path: &Path, create: bool) -> Result<Dir, Error> {
+    if create {
+        std::fs::create_dir_all(path).map_err(|_| failed("the storage folder cannot be made"))?;
+    }
+    let text = path.to_str().ok_or_else(|| failed("the storage folder must have a name that is text"))?;
+    match openat(CWD, text, OFlags::DIRECTORY | OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty()) {
+        Ok(fd) => Ok(Arc::new(fd)),
+        Err(Errno::NOENT) if !create => Err(no_file()),
+        Err(error) => Err(disk(error)),
+    }
+}
+
+/// The folder `names` below `root`, or `None` when one of them is missing and
+/// `create` is false. With `create`, each missing folder is made.
+pub fn folder(root_path: &Path, names: &[&str], create: bool) -> Result<Option<Dir>, Error> {
+    let mut dir = match root(root_path, create) {
+        Ok(dir) => dir,
+        Err(_) if !create => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    for name in names {
+        match step(&dir, name, create)? {
+            Some(next) => dir = next,
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(dir))
+}
+
+fn step(parent: &Dir, name: &str, create: bool) -> Result<Option<Dir>, Error> {
+    match openat(&**parent, name, dir_flags(), Mode::empty()) {
+        Ok(fd) => Ok(Some(Arc::new(fd))),
+        Err(Errno::NOENT) if create => {
+            // Two first uploads may race to make the same folder: an existing one is fine.
+            match mkdirat(&**parent, name, Mode::from_raw_mode(0o700)) {
+                Ok(()) | Err(Errno::EXIST) => {}
+                Err(error) => return Err(disk(error)),
+            }
+            openat(&**parent, name, dir_flags(), Mode::empty()).map(|fd| Some(Arc::new(fd))).map_err(refused_step)
+        }
+        Err(Errno::NOENT | Errno::NOTDIR) if !create => Ok(None),
+        Err(error) => Err(refused_step(error)),
+    }
+}
+
+/// A step that failed. A link is refused by name; a file where a folder belongs is
+/// refused too, since a write cannot go through it.
+fn refused_step(error: Errno) -> Error {
+    match error {
+        Errno::LOOP => forbidden("the path leads through a link, which storage refuses"),
+        Errno::NOTDIR => invalid("a folder of this path is already a file"),
+        other => disk(other),
+    }
+}
+
+/// A regular file, opened for reading. `None` when there is no such file, or when
+/// the name is a folder or a special file (a FIFO would block a thread).
+pub fn open_file(dir: &Dir, name: &str) -> Result<Option<OwnedFd>, Error> {
+    let fd = match openat(&**dir, name, file_flags(), Mode::empty()) {
+        Ok(fd) => fd,
+        Err(Errno::NOENT | Errno::NOTDIR) => return Ok(None),
+        Err(Errno::LOOP) => return Err(forbidden("the path leads through a link, which storage refuses")),
+        Err(error) => return Err(disk(error)),
+    };
+    let stat = rustix::fs::fstat(&fd).map_err(disk)?;
+    Ok(FileType::from_raw_mode(stat.st_mode).is_file().then_some(fd))
+}
+
+/// The size of a regular file, without opening it. `None` when there is none.
+pub fn file_size(dir: &Dir, name: &str) -> Result<Option<u64>, Error> {
+    match statat(&**dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(stat) if FileType::from_raw_mode(stat.st_mode).is_file() => Ok(Some(u64::try_from(stat.st_size).unwrap_or(0))),
+        Ok(_) | Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) => Ok(None),
+        Err(error) => Err(disk(error)),
+    }
+}
+
+/// Removes a file. `false` when there was none.
+pub fn remove(dir: &Dir, name: &str) -> Result<bool, Error> {
+    match unlinkat(&**dir, name, AtFlags::empty()) {
+        Ok(()) => Ok(true),
+        Err(Errno::NOENT | Errno::NOTDIR | Errno::ISDIR) => Ok(false),
+        Err(error) => Err(disk(error)),
+    }
+}
+
+/// Opens a new file for writing. `O_EXCL` makes an existing name an error.
+pub fn create_new(dir: &Dir, name: &str) -> Result<OwnedFd, Error> {
+    let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    openat(&**dir, name, flags, Mode::from_raw_mode(0o600)).map_err(disk)
+}

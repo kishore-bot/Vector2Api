@@ -4,6 +4,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::error::LoadError;
+use crate::manifest_provides::{self, Provides};
 use crate::manifest_routes::{self, WebRoute};
 
 /// The file that describes an installed module, next to its library.
@@ -35,6 +36,8 @@ pub struct Manifest {
     pub commands: Vec<crate::manifest_commands::CommandSpec>,
     /// `[[routes]]`: web paths that a service of this module answers.
     pub routes: Vec<WebRoute>,
+    /// `[[provides]]`: classes whose objects the engine gives to who asks.
+    pub provides: Vec<Provides>,
 }
 
 /// Reads `module.toml` in `folder`. The name must be the name of the folder.
@@ -152,7 +155,9 @@ pub fn parse(text: &str, place: &str) -> Result<Manifest, LoadError> {
     }
     let commands = crate::manifest_commands::parse(&root, &gives, place)?;
     let routes = manifest_routes::parse(&root, place, &gives, library)?;
+    let provides = manifest_provides::parse(&root, place)?;
     Ok(Manifest {
+        provides,
         routes,
         commands,
         about: string("about")?.unwrap_or_default(),

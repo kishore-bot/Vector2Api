@@ -47,14 +47,17 @@ class Message:
 
 
 class Mailer:
-    """Sends mail. Create one where you need it; it holds no state of its own."""
+    """Sends mail. Ask for it by type, or create one where you need it; it holds no state."""
+
+    def __init__(self, entry: str = ""):
+        self._entry = entry
 
     async def send(self, message: Message, *, key: str | None = None) -> str:
         """Sends the message now and returns its Message-ID.
 
         With `key`, the Message-ID is derived from it, so the same key always gives the
         same id. The relay does not drop a second send of the same key: check first."""
-        reply = _engine.module_ask("mail.send/1", (message, key), str, "")
+        reply = _engine.module_ask("mail.send/1", (message, key), str, self._entry)
         if inspect.isawaitable(reply):
             reply = await reply
         return reply

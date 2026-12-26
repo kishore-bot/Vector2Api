@@ -25,6 +25,8 @@ pub(crate) struct Node {
     pub needs: Vec<Need>,
     /// Places that asked for it, such as `Orders.store`.
     pub used_by: Vec<String>,
+    /// A second name it answers to. `Some(None)`: a want without a name too.
+    pub also: Option<Option<String>>,
 }
 
 impl Node {
@@ -34,7 +36,13 @@ impl Node {
             found,
             needs: Vec::new(),
             used_by: Vec::new(),
+            also: None,
         }
+    }
+
+    /// Whether a want with this name, or without one, may mean it.
+    pub fn answers_to(&self, label: &Option<String>) -> bool {
+        self.provider.label == *label || self.also.as_ref() == Some(label)
     }
 
     /// Its name, and where to look for it.
@@ -49,8 +57,10 @@ impl Node {
         if let Some(label) = label {
             text += &format!(" named '{label}'");
         }
-        if self.found == Found::Automatic {
-            text += &format!(" at {origin}");
+        match self.found {
+            Found::Automatic => text += &format!(" at {origin}"),
+            Found::Module => text += &format!(" of {origin}"),
+            _ => {}
         }
         text
     }
@@ -76,6 +86,8 @@ pub struct Graph<'w, W> {
     pub(crate) by_source: HashMap<SourceId, NodeId>,
     /// Listed or replaced, so not found a second time in a module.
     pub(crate) excluded: HashSet<SourceId>,
+    /// The objects of the modules in use. One joins when something asks for it.
+    pub(crate) offered: Vec<NodeId>,
 }
 
 impl<'w, W: World> Graph<'w, W> {
@@ -97,6 +109,7 @@ impl<'w, W: World> Graph<'w, W> {
             modules: HashMap::new(),
             by_source: HashMap::new(),
             excluded: HashSet::new(),
+            offered: Vec::new(),
         };
         let mut listed = HashSet::new();
         for unit in &units {
@@ -117,6 +130,12 @@ impl<'w, W: World> Graph<'w, W> {
         }
         for unit in units {
             graph.join(Node::new(unit, Found::Listed));
+        }
+        for offer in graph.world.offered()? {
+            let mut node = Node::new(offer.provider, Found::Module);
+            node.also = offer.alone.then_some(None);
+            graph.offered.push(graph.nodes.len());
+            graph.nodes.push(node);
         }
         for provider in replace {
             refuse_unit(&provider)?;
@@ -172,7 +191,7 @@ impl<'w, W: World> Graph<'w, W> {
     /// Finds what the node asks for.
     fn wire(&mut self, node: NodeId) -> Result<()> {
         let provider = self.nodes[node].provider.clone();
-        if matches!(provider.kind, Kind::Object | Kind::Settings) {
+        if matches!(provider.kind, Kind::Object | Kind::Settings | Kind::Module) {
             return Ok(());
         }
         for want in self.world.wants(&provider)? {
@@ -264,6 +283,20 @@ impl<'w, W: World> Graph<'w, W> {
                 members.push(node);
             }
         }
+        // The object of a module stands back for one of the app with its type and name.
+        let app: Vec<(TypeId, Option<String>)> = members
+            .iter()
+            .map(|node| &self.nodes[*node])
+            .filter(|node| node.found != Found::Module)
+            .map(|node| (node.provider.gives, node.provider.label.clone()))
+            .collect();
+        members.retain(|node| {
+            let node = &self.nodes[*node];
+            let twin = |(gives, label): &(TypeId, Option<String>)| {
+                *gives == node.provider.gives && node.answers_to(label)
+            };
+            node.found != Found::Module || !app.iter().any(twin)
+        });
         if members.is_empty() {
             if want.optional {
                 return Ok(None);

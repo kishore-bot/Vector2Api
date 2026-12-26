@@ -11,10 +11,11 @@ impl<W: World> Graph<'_, W> {
     pub(crate) fn choose(&mut self, want: &Want, home: &str, need: &str) -> Result<Vec<NodeId>> {
         let mut fitting = Vec::new();
         for node in self.pool(want.ty, Some(home), false)? {
-            if self.nodes[node].provider.label == want.label && self.accepts(node, want.ty, need)? {
+            if self.nodes[node].answers_to(&want.label) && self.accepts(node, want.ty, need)? {
                 fitting.push(node);
             }
         }
+        self.prefer_app(&mut fitting);
         let only = |found: fn(Found) -> bool| -> Vec<NodeId> {
             let nodes = fitting.iter().copied();
             nodes
@@ -35,8 +36,17 @@ impl<W: World> Graph<'_, W> {
         Ok(fitting)
     }
 
+    /// A provider of the application wins over the object of a module.
+    pub(crate) fn prefer_app(&self, fitting: &mut Vec<NodeId>) {
+        let app = |node: &NodeId| self.nodes[*node].found != Found::Module;
+        if fitting.iter().any(app) {
+            fitting.retain(app);
+        }
+    }
+
     /// Every provider that could fit: the listed ones, then the marked ones of
-    /// the modules that `home` can see. Only those of this flavor, unless `every`.
+    /// the modules that `home` can see, then those of the installed modules in use.
+    /// Only those of this flavor, unless `every`.
     pub(crate) fn pool(
         &mut self,
         wanted: TypeId,
@@ -57,10 +67,21 @@ impl<W: World> Graph<'_, W> {
         }
         modules.push(self.world.type_info(wanted).module);
         pool.extend(self.scan(&modules)?);
+        self.add_offered(&mut pool);
         if !every {
             pool.retain(|node| self.nodes[*node].used_in(&self.flavor));
         }
         Ok(pool)
+    }
+
+    /// Adds the objects of modules that are not in `pool` yet: one that was asked
+    /// for before has joined the application.
+    pub(crate) fn add_offered(&self, pool: &mut Vec<NodeId>) {
+        for node in &self.offered {
+            if !pool.contains(node) {
+                pool.push(*node);
+            }
+        }
     }
 
     /// The marked providers of these modules. One that is imported in a second
@@ -132,7 +153,7 @@ impl<W: World> Graph<'_, W> {
             }
             let node = &self.nodes[node];
             if !node.used_in(&self.flavor) {
-                if node.provider.label == want.label {
+                if node.answers_to(&want.label) {
                     flavors.extend(node.provider.flavors.iter().flatten().cloned());
                 }
             } else if let Some(label) = &node.provider.label {
@@ -147,7 +168,11 @@ impl<W: World> Graph<'_, W> {
                 false => all.join(", "),
             }
         };
-        let text = if !flavors.is_empty() {
+        // Why a module gives none, asked only when no name of this type exists.
+        let hint = (flavors.is_empty() && names.is_empty()).then(|| self.world.hint(want.ty)).flatten();
+        let text = if let Some(hint) = hint {
+            format!("{need}, but {hint}")
+        } else if !flavors.is_empty() {
             format!(
                 "{need}, but there is no provider in the flavor '{0}'. Providers exist for: {1}. \
                  Add one for '{0}' with @provider(flavor=...).",

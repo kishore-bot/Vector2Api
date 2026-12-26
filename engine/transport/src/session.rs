@@ -200,7 +200,7 @@ impl Session {
             Ok(mut call) => {
                 permits = std::mem::take(&mut call.permits);
                 adaptive_permit = call.adaptive_permit.take();
-                if body.len() > limits.max_body_bytes {
+                if body.len() > limits.max_body_bytes.min(call.max_body) {
                     Error::BodyTooLarge.into()
                 } else if call.body == BodyRule::Forbidden && !body.is_empty() {
                     Error::BadRequest.into()

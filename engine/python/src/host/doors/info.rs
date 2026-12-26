@@ -1,24 +1,35 @@
 //! What `engine.routes/1` tells a module about each route of the app. The number of
 //! a route is its place in the operations, the same number `engine.call/1` takes.
+//! Web paths of modules have numbers after these and are not listed.
+
+use std::sync::OnceLock;
 
 use http::Method;
 use v2_loader::Owned;
+use v2_schema::{Named, Type, input_schema, schema_of};
 
 use crate::declare::Operation;
 
 /// One route of the app, as a module sees it.
-#[derive(Clone, Debug)]
 pub(crate) struct Info {
     /// `Unit.method`, as the app names the handler.
-    pub name: String,
-    pub method: String,
-    pub path: String,
+    name: String,
+    method: String,
+    path: String,
     /// The route only reads: `GET`, or `QUERY` (`@query`).
-    pub read: bool,
-    pub stream: bool,
-    pub public: bool,
+    read: bool,
+    stream: bool,
+    public: bool,
     /// The permission the caller must hold, if any.
-    pub allow: Option<String>,
+    allow: Option<String>,
+    /// The docstring of the handler.
+    about: String,
+    /// What a client sends, by the names of the handler's parameters.
+    pub(super) params: Vec<Named>,
+    /// The type of the answer, when it can be described.
+    output: Option<Type>,
+    /// The JSON Schemas of the input and the answer, made at the first ask.
+    schemas: OnceLock<(String, Option<String>)>,
 }
 
 /// The routes of the operations, in their order.
@@ -32,18 +43,25 @@ pub(crate) fn of<'a>(operations: impl Iterator<Item = &'a Operation>) -> Vec<Inf
             stream: operation.streams,
             public: operation.public,
             allow: operation.allow.clone(),
+            about: operation.about.clone(),
+            params: operation.params.clone(),
+            output: operation.output.clone(),
+            schemas: OnceLock::new(),
         })
         .collect()
 }
 
 /// The list that `engine.routes/1` answers: one `[number, name, method, path, read,
-/// stream, public, allow, about, input, output]` per route. `about`, `input` and
-/// `output` are not filled in yet, so they are empty or NULL.
-pub(crate) fn list(infos: &[Info]) -> Vec<Owned> {
+/// stream, public, allow, about, input, output]` per route. `input` is JSON Schema
+/// text; `output` is NULL for a stream and for an answer that has no schema.
+pub(super) fn list(infos: &[Info]) -> Vec<Owned> {
     infos
         .iter()
         .enumerate()
         .map(|(number, info)| {
+            let (input, output) = info
+                .schemas
+                .get_or_init(|| (input_schema(&info.params), info.output.as_ref().map(schema_of)));
             Owned::List(vec![
                 Owned::Int(i64::try_from(number).unwrap_or(i64::MAX)),
                 Owned::Text(info.name.clone()),
@@ -53,9 +71,9 @@ pub(crate) fn list(infos: &[Info]) -> Vec<Owned> {
                 Owned::Bool(info.stream),
                 Owned::Bool(info.public),
                 info.allow.clone().map_or(Owned::Null, Owned::Text),
-                Owned::Text(String::new()),
-                Owned::Null,
-                Owned::Null,
+                Owned::Text(info.about.clone()),
+                Owned::Text(input.clone()),
+                output.clone().map_or(Owned::Null, Owned::Text),
             ])
         })
         .collect()

@@ -1,0 +1,18 @@
+[package]
+name = "v2-storage-local"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+v2-sdk = { path = "../../../engine/sdk" }
+v2-storage = { path = "../core" }
+# Safe calls on file descriptors: openat, mkdirat, renameat, reads and writes.
+# Unix only, so this module does not build on Windows yet.
+rustix = { version = "1", default-features = false, features = ["fs", "alloc"] }
+getrandom = "0.4"
+bytes = "1"

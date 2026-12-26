@@ -4,9 +4,11 @@
 
 mod answer;
 mod build;
+mod describe;
 mod forms;
 mod hooks;
 mod marks;
+mod provided;
 mod shape;
 mod tools;
 mod units;
@@ -14,6 +16,7 @@ mod world;
 
 pub(crate) use forms::inputs;
 pub(crate) use hooks::{Hook, hooks_of};
+pub(crate) use provided::Provided;
 pub(crate) use tools::{Tools, type_name};
 pub(crate) use units::{Operation, Source, compile};
 pub(crate) use world::{How, PyWorld};

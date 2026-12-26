@@ -1,8 +1,10 @@
-//! The body of a response, read in pieces under the whole-request time limit. When
+//! The body of a response, read in pieces under the whole-request time limit, or
+//! under a limit for each wait when the request asked for that. When
 //! the body ends, an HTTP/1.1 connection goes back to the pool. When it is dropped
 //! early, the connection is closed, and an HTTP/2 stream is reset.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use bytes::Bytes;
 use http_body_util::BodyExt;
@@ -37,22 +39,26 @@ pub struct Body {
     incoming: Option<Incoming>,
     lease: Option<Lease>,
     deadline: Instant,
+    /// When set, each wait has this long, and `deadline` no longer counts.
+    idle: Option<Duration>,
 }
 
 impl Body {
-    pub(crate) const fn new(incoming: Incoming, lease: Lease, deadline: Instant) -> Self {
-        Self { incoming: Some(incoming), lease: Some(lease), deadline }
+    pub(crate) const fn new(incoming: Incoming, lease: Lease, deadline: Instant, idle: Option<Duration>) -> Self {
+        Self { incoming: Some(incoming), lease: Some(lease), deadline, idle }
     }
 
     /// The next piece of the body, or `None` at its end. Empty pieces are not
-    /// returned. Each wait is bounded by the whole-request time limit.
+    /// returned. Each wait is bounded by the whole-request time limit, or by the
+    /// request's `body_idle`.
     ///
     /// # Errors
     /// The time ran out, or the connection closed in the middle.
     pub async fn next_piece(&mut self) -> Result<Option<Bytes>, Error> {
         loop {
             let Some(incoming) = self.incoming.as_mut() else { return Ok(None) };
-            let frame = match timeout_at(self.deadline, incoming.frame()).await {
+            let until = self.idle.map_or(self.deadline, |idle| Instant::now() + idle);
+            let frame = match timeout_at(until, incoming.frame()).await {
                 Err(_) => return Err(Error::new(Kind::Timeout, "the response took too long").after_send()),
                 Ok(None) => {
                     self.end();

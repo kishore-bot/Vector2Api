@@ -2,6 +2,7 @@
 
 use std::net::IpAddr;
 use std::sync::Arc;
+use std::time::Instant;
 
 use bytes::Bytes;
 use http::{HeaderMap, Method};
@@ -72,6 +73,12 @@ pub struct Call {
     pub endpoint: Option<u16>,
     /// The request parts, only for a route that set `request`.
     pub request: Option<Box<RawRequest>>,
+    /// How many module calls lead to this request. A module call starts one more.
+    pub depth: u8,
+    /// Set for a module call: it ends when the request that asks ends.
+    pub until: Option<Instant>,
+    /// The most body bytes the route takes. The transport also has its own limit.
+    pub max_body: usize,
 }
 
 /// The request as a route with `request` set receives it. `App::run` fills in

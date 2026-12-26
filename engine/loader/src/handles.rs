@@ -5,9 +5,10 @@
 //! a new one, because the slot carries a generation. A handle never leaves the
 //! process: not to a client, not into a log.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Instant;
 
+use crate::doors::Switch;
 use crate::slab::Slab;
 
 /// The most requests with a handle at once in one worker.
@@ -29,32 +30,65 @@ pub struct Holder {
     pub until: Option<Instant>,
 }
 
-static HANDLES: Mutex<Slab<Holder>> = Mutex::new(Slab::new(LIMIT));
+struct Entry {
+    holder: Holder,
+    /// The calls into the app that run for this request. They end with it. A call
+    /// that has finished is gone and is dropped from here at the next one.
+    calls: Vec<Weak<Switch>>,
+}
 
-fn table() -> std::sync::MutexGuard<'static, Slab<Holder>> {
+static HANDLES: Mutex<Slab<Entry>> = Mutex::new(Slab::new(LIMIT));
+
+fn table() -> std::sync::MutexGuard<'static, Slab<Entry>> {
     HANDLES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Gives a handle for `holder`, or `None` when the worker has no room left.
 #[must_use]
 pub fn open(holder: Holder) -> Option<u64> {
-    table().insert(holder)
+    table().insert(Entry {
+        holder,
+        calls: Vec::new(),
+    })
 }
 
-/// Ends the handle. A handle that is unknown or already ended does nothing.
+/// Ends the handle, and the calls into the app that run for it. A handle that is
+/// unknown or already ended does nothing.
 pub fn close(handle: u64) {
-    drop(table().remove(handle));
+    let ended = table().remove(handle);
+    // Not locked: cancelling answers into a module.
+    for call in ended.into_iter().flat_map(|entry| entry.calls) {
+        if let Some(call) = call.upgrade() {
+            call.cancel();
+        }
+    }
+}
+
+/// Makes `call` end with the request of `handle`. False when the handle is dead.
+#[must_use]
+pub fn attach(handle: u64, call: &Arc<Switch>) -> bool {
+    let mut table = table();
+    let Some(entry) = table.get_mut(handle) else {
+        return false;
+    };
+    entry.calls.retain(|one| one.strong_count() > 0);
+    entry.calls.push(Arc::downgrade(call));
+    true
 }
 
 /// The caller of a live handle, copied out so the lock is not held while it is used.
 #[must_use]
 pub fn holder(handle: u64) -> Option<Holder> {
-    table().get(handle).cloned()
+    table().get(handle).map(|entry| entry.holder.clone())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Holder, close, holder, open};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+    use super::{Holder, attach, close, holder, open};
+    use crate::doors::Switch;
 
     fn one() -> Holder {
         Holder {
@@ -65,6 +99,20 @@ mod tests {
             depth: 0,
             until: None,
         }
+    }
+
+    #[test]
+    fn closing_a_handle_ends_the_calls_that_run_for_it() {
+        let handle = open(one()).expect("room");
+        let call = Switch::new();
+        let ended = Arc::new(AtomicBool::new(false));
+        let seen = ended.clone();
+        assert!(attach(handle, &call));
+        close(handle);
+        // The cancel came before the arm, so the action runs at once.
+        call.arm(move || seen.store(true, Relaxed));
+        assert!(ended.load(Relaxed));
+        assert!(!attach(handle, &call), "a dead handle takes no call");
     }
 
     #[test]

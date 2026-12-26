@@ -1,0 +1,22 @@
+[package]
+name = "v2-storage-s3"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+v2-sdk = { path = "../../../engine/sdk" }
+v2-storage = { path = "../core", features = ["http"] }
+v2-client = { path = "../../connect/client" }
+# Signing (SigV4) and the request method type of the client.
+sha2 = "0.11"
+hmac = "0.13"
+http = "1"
+
+[dev-dependencies]
+v2-storage = { path = "../core", features = ["fake-server"] }
+tokio = { version = "1", features = ["macros", "rt"] }
