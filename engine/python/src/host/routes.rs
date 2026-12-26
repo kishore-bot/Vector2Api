@@ -3,15 +3,18 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use bytes::Bytes;
+use http::Method;
 use v2_config::LimitSettings;
 use v2_core::limits::Gate;
 use v2_core::{TenantLimits, Tenants};
 use v2_router::QuerySchema;
-use v2_runtime::Route;
+use v2_runtime::{Call, Reply, Route};
 use v2_security::{RateStore, local_rates};
 
 use super::auth::Door;
 use super::direct::{self, Direct};
+use super::share::{self, Sharing};
 use crate::bridge::inbox::{Inbox, operation};
 use crate::declare::Operation;
 
@@ -24,6 +27,38 @@ pub(super) fn tenants(limits: &LimitSettings) -> Arc<Tenants> {
         rate: limits.tenant_rate.map(|rate| (rate, limits.tenant_burst)),
     };
     Arc::new(Tenants::dynamic(per_tenant))
+}
+
+/// Where one route is, and what it does with equal reads.
+struct At<'a> {
+    method: Method,
+    path: &'a str,
+    number: usize,
+    from: &'a Operation,
+}
+
+impl At<'_> {
+    fn route(
+        self,
+        sharing: &Option<Arc<Sharing>>,
+        run: impl Fn(Call, Bytes) -> Reply + Send + Sync + 'static,
+    ) -> Route {
+        let Self {
+            method,
+            path,
+            number,
+            from,
+        } = self;
+        let Some(sharing) = sharing else {
+            return Route::new(method, path, run);
+        };
+        let reads = matches!(from.method.as_str(), "GET" | "QUERY") && !from.streams;
+        match (from.share, reads) {
+            (true, _) => Route::new(method, path, share::read(sharing.clone(), number, run)),
+            (false, true) => Route::new(method, path, run),
+            (false, false) => Route::new(method, path, share::write(sharing.clone(), run)),
+        }
+    }
 }
 
 /// One route for each operation. The number of a route is the number of its handler.
@@ -43,11 +78,15 @@ pub(super) fn routes<'a>(
 ) -> Vec<Route> {
     let mut gates: HashMap<usize, Arc<Gate>> = HashMap::new();
     let mut routes = Vec::new();
-    for ((number, from), direct) in operations.enumerate().zip(directs) {
+    let operations: Vec<_> = operations.collect();
+    // Only an app with `share=True` counts its writes.
+    let sharing = operations.iter().any(|one| one.share).then(Arc::<Sharing>::default);
+    for ((number, from), direct) in operations.into_iter().enumerate().zip(directs) {
         let (method, path) = (from.method.clone(), &from.path);
+        let at = |method| At { method, path, number, from };
         let route = match direct {
-            Some(direct) => Route::new(method, path, direct::operation(direct)),
-            None => Route::new(method, path, operation(inbox.clone(), number)),
+            Some(direct) => at(method).route(&sharing, direct::operation(direct)),
+            None => at(method).route(&sharing, operation(inbox.clone(), number)),
         };
         let mut route = route
             .path_params(from.path_params.clone())

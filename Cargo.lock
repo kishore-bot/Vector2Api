@@ -4053,11 +4053,13 @@ name = "v2-python"
 version = "2.0.0-dev"
 dependencies = [
  "bytes",
+ "futures-util",
  "http",
  "pyo3",
  "ring",
  "rustix",
  "ryu",
+ "serde_json",
  "tokio",
  "typed-arena",
  "v2-abi",
@@ -4071,6 +4073,7 @@ dependencies = [
  "v2-schema",
  "v2-security",
  "v2-server",
+ "v2-studio-format",
  "v2-transport",
 ]
 

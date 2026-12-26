@@ -2,6 +2,7 @@
 //! Python: it reads what the developer declares, and turns requests into calls.
 
 mod bridge;
+mod checking;
 mod cli;
 mod declare;
 mod errors;

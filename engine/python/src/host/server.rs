@@ -15,6 +15,7 @@ use v2_runtime::App as Routes;
 use v2_server::Site;
 use v2_transport::Stats as Counters;
 
+use super::hooked::Hooks;
 use super::make::{Made, Maker};
 use super::net::{Net, Opened};
 use super::work::{Runnable, Running};
@@ -37,6 +38,10 @@ pub(super) struct Handler {
     pub asks: bool,
     /// It may call a contract, so the request keeps its tenant.
     pub calls: bool,
+    /// A query whose providers may wait, which get a scope that cannot write.
+    pub early: bool,
+    /// The guards and arounds of the route.
+    pub hooks: Option<Py<Hooks>>,
     /// The method, bound to its unit.
     pub call: Py<PyAny>,
 }

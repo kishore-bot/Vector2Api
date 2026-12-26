@@ -11,6 +11,7 @@ use v2_config::{Config, FLAVOR_VARIABLE, LimitSettings, Shape};
 use v2_inject::{From, Graph, Provider};
 
 use super::app::{App, SEALED};
+use super::checks::{check_borders, feature_chains, refuse_hooked_contracts};
 use super::doors::check_web;
 use super::make::makers;
 use super::modules;
@@ -18,7 +19,8 @@ use super::reach::{self, Reach};
 use super::web::Web;
 use super::work::Runnable;
 use crate::declare::{
-    Access, Features, PyWorld, Tools, caller_globals, collect_work, compile, find_givers, hooks_of,
+    Access, Chain, Features, PyWorld, Tools, UNIT, UnitMark, caller_globals, collect_work, compile,
+    find_givers, hooks_of, own, type_name,
 };
 use crate::errors::{from_core, stop};
 use crate::values::Caller;
@@ -29,6 +31,7 @@ pub(super) fn app<'py>(
     replace: Option<&Bound<'py, PyAny>>,
     tokens: Option<&Bound<'py, PyDict>>,
     config: Option<&str>,
+    (guards, around): (Option<&Bound<'py, PyAny>>, Option<&Bound<'py, PyAny>>),
 ) -> PyResult<App> {
     let py = arguments.py();
     let flavor = std::env::var(FLAVOR_VARIABLE).unwrap_or_else(|_| "dev".into());
@@ -60,11 +63,16 @@ pub(super) fn app<'py>(
         false => Shape::Modular,
     });
 
+    let apart = shape != Shape::Monolith;
+    check_borders(py, &features, &folder_of_caller(py)?, &flavor, apart)?;
+
     let tools = Tools::new(py)?;
     let installed = |name: &str| modules.as_ref().is_some_and(|plan| plan.uses(name));
     let provided = modules.as_ref().map(|plan| plan.provided().to_vec());
     let provided = provided.unwrap_or_default();
     let (mut provide, mut replace) = (listed(provide)?, listed(replace)?);
+    let everywhere = Chain::read(&tools, "App", guards, around)?;
+    let by_feature = feature_chains(&tools, &features)?;
     let access = Access::read(&tools, &provide, &replace, &units, installed("roles"))?;
     let (contracts, replaced) = find_givers(
         &tools,
@@ -74,6 +82,7 @@ pub(super) fn app<'py>(
         &mut provide,
         &mut replace,
     )?;
+    refuse_hooked_contracts(&contracts, &features, &by_feature)?;
     let mut world = PyWorld::new(&tools, config, provided, features);
     world.contracts = contracts;
     let providers = units.iter().map(|unit| world.describe(unit));
@@ -101,6 +110,31 @@ pub(super) fn app<'py>(
             provide.push(rule);
         }
     }
+    // The chain of the app and of the feature of each unit; the unit adds its own.
+    let outer: Vec<_> = providers
+        .iter()
+        .map(|unit| match unit.feature {
+            Some(feature) => everywhere.then(&by_feature[feature as usize]),
+            None => everywhere.clone(),
+        })
+        .collect();
+    // A guard and an around are made like a service: their attributes are injected.
+    let mut hooked = everywhere.clone();
+    for chain in &by_feature {
+        hooked = hooked.then(chain);
+    }
+    for unit in &units {
+        let mark: UnitMark<'py> = own(unit, UNIT)?.expect("a unit has its mark").extract()?;
+        let name = type_name(unit);
+        let chain = Chain::read(&tools, &name, Some(&mark.guards), Some(&mark.around))?;
+        hooked = hooked.then(&chain);
+    }
+    for class in hooked.guards.iter().chain(&hooked.arounds) {
+        let made = world.describe(class)?;
+        if !provide.iter().any(|other| other.source == made.source) {
+            provide.push(made);
+        }
+    }
     let units: Vec<_> = providers.iter().cloned().zip(units).collect();
 
     let (plan, operations, drafts_of_work) = {
@@ -111,7 +145,7 @@ pub(super) fn app<'py>(
         if shape == Shape::Monolith {
             graph.allow_direct();
         }
-        let drafts = compile(&tools, &mut graph, &units, modules.is_some(), &access)?;
+        let drafts = compile(&tools, &mut graph, &units, modules.is_some(), &access, &outer)?;
         let work = collect_work(&tools, &mut graph, &units, &installed)?;
         let plan = graph.finish().map_err(from_core)?;
         let finished = drafts.into_iter().map(|draft| draft.finish(&plan));

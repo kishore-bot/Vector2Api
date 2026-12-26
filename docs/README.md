@@ -6,3 +6,9 @@
 - [injection.md](injection.md): providers, scopes, cleanup, start and stop, tests.
 - [modules.md](modules.md): add and remove features.
 - [settings.md](settings.md): `vector.toml` sections, your own settings, secrets, workers, certificates.
+- [borders.md](borders.md): what one feature may import of another.
+- [check.md](check.md): `vector2 check` and its JSON.
+- [guard.md](guard.md): `@guard`, may this call go on.
+- [around.md](around.md): `@around`, before and after a handler.
+- [share.md](share.md): `@query(share=True)`.
+- [together.md](together.md): several reads at the same time.

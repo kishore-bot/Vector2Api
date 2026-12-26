@@ -14,7 +14,7 @@ use v2_security::Verified;
 
 use super::make::make_now;
 use super::server::{Handler, Output, Server, Waiting};
-use super::steps::Steps;
+use super::steps::{Scopes, Steps};
 use super::who::caller_object;
 use crate::bridge::inbox::{Answer, Job};
 use crate::bridge::invoke;
@@ -107,14 +107,21 @@ impl Server {
         sink: Option<Bound<'py, Sink>>,
     ) -> PyResult<Started<'py>> {
         let operation = &handler.operation;
-        if operation.needs.waits || handler.wraps || handler.asks || handler.calls {
+        let hooked = handler.hooks.is_some();
+        if operation.needs.waits || handler.wraps || handler.asks || handler.calls || hooked {
             let args = self.arguments(py, handler, input, &[])?;
             let mut steps = Steps::of_request(
                 handler.makers.clone(),
                 self.values.clone(),
                 input.caller.as_ref().map(|caller| caller.clone_ref(py)),
                 operation.clone(),
-                (handler.wraps, handler.asks, handler.calls),
+                Scopes {
+                    wraps: handler.wraps,
+                    asks: handler.asks,
+                    calls: handler.calls,
+                    early: handler.early,
+                    hooks: handler.hooks.as_ref().map(|hooks| hooks.clone_ref(py)),
+                },
                 handler.call.clone_ref(py),
                 args.into_iter().map(Bound::unbind).collect(),
             );

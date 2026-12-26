@@ -14,9 +14,11 @@ pub(crate) const CONTRACT: &str = "__vector_contract__";
 pub(crate) const WORK: &str = "__vector_work__";
 
 #[derive(FromPyObject)]
-pub(crate) struct UnitMark {
+pub(crate) struct UnitMark<'py> {
     pub path: Option<String>,
     pub max_inflight: Option<i64>,
+    pub guards: Bound<'py, PyAny>,
+    pub around: Bound<'py, PyAny>,
 }
 
 #[derive(FromPyObject)]
@@ -53,6 +55,7 @@ pub(crate) struct OperationMark<'py> {
     pub etag: bool,
     pub rate: Option<Bound<'py, PyAny>>,
     pub adaptive: Option<Bound<'py, PyAny>>,
+    pub share: bool,
 }
 
 #[derive(FromPyObject)]

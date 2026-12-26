@@ -10,7 +10,9 @@ import os
 import signal
 import sys
 
-from vector2.errors import DeadlineExceeded, StartupError
+from vector2._scopes import allowed, gathering, surrounded
+from vector2.errors import DeadlineExceeded, StartupError, VectorError
+from vector2.hooks import Call
 
 log = logging.getLogger("vector2")
 
@@ -59,21 +61,31 @@ async def scoped(steps, sink):
     tenant = [steps.tenant] if steps.calls else None
     before = None if tenant is None else running.set(tenant)
     try:
+        hooks = steps.hooks
+        if hooks is not None:
+            call = Call(hooks.handler, hooks.method, hooks.path, steps.caller)
+            # Before anything is made for the request.
+            await allowed(hooks.guards, call, around if steps.wraps else (), steps.tenant)
         async with contextlib.AsyncExitStack() as stack:
+            if steps.early:
+                # A query writes nothing, also not in one of its providers.
+                await _enter(stack, steps.tenant, False)
             await _make(steps, stack)
             if steps.wraps:
                 # Entered last, so it ends before the values of the request are closed.
-                for enter in around:
-                    await stack.enter_async_context(enter(steps.tenant, steps.writes))
+                await _enter(stack, steps.tenant, steps.writes)
                 # The rules of the route, in the scope and transaction of the handler.
-                if (check := steps.guard()) is not None:
+                if (check := steps.rules()) is not None:
                     await check
+            if hooks is not None:
+                for method in hooks.arounds:
+                    await stack.enter_async_context(surrounded(method, call))
             result = steps.run()
             if sink is not None:
                 return await pump(result, sink)
             return await result if steps.is_async else result
         # Only reached when a provider caught the error and stayed silent.
-        raise RuntimeError(f"a provider of {steps.name} swallowed an error. It must raise it again.")
+        raise RuntimeError(f"a provider or an @around of {steps.name} swallowed an error. It must raise it again.")
     finally:
         # The handle ends with the request, also when it is cancelled.
         if token is not None:
@@ -82,6 +94,12 @@ async def scoped(steps, sink):
         if tenant is not None:
             tenant[0] = None
             running.reset(before)
+
+
+async def _enter(stack, tenant, writes):
+    """Enters what the modules put around a handler."""
+    for enter in around:
+        await stack.enter_async_context(enter(tenant, writes))
 
 
 async def working(steps, name, seconds):
@@ -103,6 +121,12 @@ async def working(steps, name, seconds):
 async def nested(call, enter, writes, check):
     """A call of a contract. With `enter`, what `call` does has a scope of its own
     for the tenant of the request. `check` copies the answer, in dev."""
+    if writes and gathering.get():
+        call.close()
+        raise VectorError(
+            "together() takes reads: a @command of a contract has a transaction of its own, which would "
+            "stay when another call fails. Await the command alone."
+        )
     try:
         async with contextlib.AsyncExitStack() as stack:
             if enter:

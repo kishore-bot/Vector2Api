@@ -11,7 +11,9 @@ import types
 
 import pytest
 
-from vector2 import App, Caller, Inject, command, on_start, query, repo, service, unit
+from vector2 import (
+    App, Call, Caller, Inject, command, guard, on_start, provider, query, repo, service, unit,
+)
 from vector2.errors import NotFound, StartupError
 
 ADDRESS = os.environ.get("VECTOR2_TEST_DB")
@@ -247,3 +249,72 @@ async def test_a_cancelled_call_is_rolled_back(serving, monkeypatch):
     async with serving(App(Waits, Asked, module.made, config=config)) as (client, _):
         assert (await client.call("POST", "/waits/one")).status == 504
         assert (await client.call("GET", "/asked/count?name=one")).json == 0
+
+
+class Visit:
+    pass
+
+
+@provider(scope="request")
+async def visit(notes: Notes) -> Visit:
+    """A provider that writes, which a @query must not allow."""
+    await notes.create("sneaked")
+    return Visit()
+
+
+@unit
+class Peek:
+    @query(public=True)
+    async def waiting(self, visit: Inject[Visit]) -> int:
+        return 0
+
+    @query(public=True)
+    def plain(self, visit: Inject[Visit]) -> int:
+        return 0
+
+
+@pytest.mark.parametrize("path", ["/peek/waiting", "/peek/plain"])
+async def test_a_provider_of_a_query_cannot_write(serving, path):
+    app = App(Peek, Asked, provide=[visit], config=CONFIG)
+    async with serving(app) as (client, _):
+        assert (await client.call("GET", path)).status != 200
+        assert (await client.call("GET", "/asked/count?name=sneaked")).json == 0
+
+
+@guard
+class Reads:
+    notes: Notes
+
+    async def allow(self, call: Call) -> bool:
+        return not await self.notes.named("blocked")
+
+
+@guard
+class Writes:
+    notes: Notes
+
+    async def allow(self, call: Call) -> bool:
+        await self.notes.create("by a guard")
+        return True
+
+
+@unit(guards=(Reads,))
+class Read:
+    @command(public=True)
+    async def touch(self) -> int:
+        return 1
+
+
+@unit(guards=(Writes,))
+class Written:
+    @command(public=True)
+    async def touch(self) -> int:
+        return 1
+
+
+async def test_a_guard_reads_and_never_writes(serving):
+    async with serving(App(Read, Written, Asked, config=CONFIG)) as (client, _):
+        assert (await client.call("POST", "/read/touch")).status == 200
+        # The refusal of the write is an error of the engine, so the guard says it.
+        assert (await client.call("POST", "/written/touch")).status != 200
+        assert (await client.call("GET", "/asked/count?name=by%20a%20guard")).json == 0

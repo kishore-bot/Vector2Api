@@ -1,0 +1,217 @@
+//! `vector2 check`: everything that can be known without a port and without a
+//! database. It does not stop at the first thing it finds, where going on needs
+//! no guess. `--json` answers in the shape of `v2-studio-format`.
+
+use std::path::{Path, PathBuf};
+
+use pyo3::exceptions::{PyKeyboardInterrupt, PySyntaxError, PySystemExit};
+use pyo3::prelude::*;
+use v2_cli::Check;
+use v2_config::Config;
+use v2_config::rules::Finding;
+use v2_studio_format::{FORMAT, Level, Problem};
+
+use super::commands::commands_in_use;
+use super::load::load;
+use super::{Failed, Outcome, set_flavor};
+use crate::checking::{self, at, problem};
+use crate::declare::shown;
+use crate::errors::StartupError;
+use crate::host::seal;
+
+/// A problem, and its line for a terminal.
+type Found = (String, Problem);
+
+pub(super) fn check_app(py: Python<'_>, check: Check) -> Outcome {
+    seal();
+    let folder = check.target.folder();
+    let folder = std::path::absolute(&folder).unwrap_or(folder);
+    checking::start(&folder);
+    set_flavor(py, &check.flavor)?;
+    let loaded = load(py, &check.target);
+    let mut found: Vec<Found> = checking::take().into_iter().map(plain).collect();
+    let mut routes: Vec<(String, String, String)> = Vec::new();
+    // Without --json the error that ended the load is printed as always.
+    let mut ended = None;
+    match loaded {
+        Ok(app) => {
+            routes = app.call_method0("routes")?.extract()?;
+            found.extend(app.get().findings().into_iter().map(of_finding));
+        }
+        Err(Failed::Raise(error)) if error.is_instance_of::<PyKeyboardInterrupt>(py) => {
+            return Err(Failed::Raise(error));
+        }
+        Err(failed) => {
+            let listed = matches!(&failed, Failed::Raise(error) if reported(py, error));
+            if !listed {
+                match check.json {
+                    true => found.push(plain(of_failure(py, failed, &folder))),
+                    false => ended = Some(failed),
+                }
+            }
+            // The settings can be looked at although the app did not load.
+            if let Ok(config) = Config::open(&folder, &check.flavor, true) {
+                let findings = v2_config::rules::check_all(&config);
+                found.extend(findings.into_iter().map(of_finding));
+            }
+        }
+    }
+    if let Err(error) = commands_in_use(py, &folder, &check.flavor) {
+        let text = redacted(&error.value(py).to_string());
+        // The load says the same when it failed at the modules.
+        if !found.iter().any(|(_, one)| one.text == text) {
+            found.push(plain(problem("module.command", text)));
+        }
+    }
+    // What the app printed while it was imported comes first.
+    let flushed = py
+        .import("sys")
+        .and_then(|sys| sys.getattr("stdout")?.call_method0("flush"));
+    if let Err(error) = flushed {
+        error.print(py);
+    }
+    let refused = |one: &Found| one.1.level == Level::Error;
+    let errors = found.iter().filter(|one| refused(one)).count();
+    match check.json {
+        true => print_json(found.into_iter().map(|(_, one)| one).collect())?,
+        false => print_text(&routes, &found, errors, ended.is_some()),
+    }
+    match ended {
+        Some(failed) => Err(failed),
+        None => Ok(i32::from(errors > 0)),
+    }
+}
+
+/// The error that only says that the problems are listed.
+fn reported(py: Python<'_>, error: &PyErr) -> bool {
+    error.is_instance_of::<StartupError>(py) && error.value(py).to_string() == checking::REPORTED
+}
+
+/// What the settings say goes to standard output, what is wrong with the app to
+/// the error stream. `ended`: the error of the load follows, so no sum is said.
+fn print_text(routes: &[(String, String, String)], found: &[Found], errors: usize, ended: bool) {
+    for (method, path, handler) in routes {
+        println!("{method:<7} {path} -> {handler}");
+    }
+    for (line, one) in found {
+        match one.code.starts_with("setting.") {
+            true => println!("{line}"),
+            false => eprintln!("{line}"),
+        }
+    }
+    if ended {
+        return;
+    }
+    let warnings = found.len() - errors;
+    match (errors, warnings) {
+        (0, 0) => println!("ok"),
+        (0, warnings) => println!("ok, {warnings} warning(s)"),
+        (errors, _) => println!("{errors} problem(s)"),
+    }
+}
+
+/// One line, the last one. A line of the app may have no end of its own.
+fn print_json(problems: Vec<Problem>) -> Result<(), Failed> {
+    let answer = v2_studio_format::Check {
+        format: FORMAT,
+        problems,
+    };
+    let line = serde_json::to_string(&answer).map_err(|error| Failed::Say(error.to_string()))?;
+    println!("\n{line}");
+    Ok(())
+}
+
+fn plain(problem: Problem) -> Found {
+    (checking::line_of(&problem), problem)
+}
+
+/// A broken rule of a flavor. The terminal keeps the words it had.
+fn of_finding(finding: Finding) -> Found {
+    let line = finding.to_string();
+    let text = format!(
+        "{}: {} (flavor {})",
+        finding.setting, finding.message, finding.flavor
+    );
+    let mut one = problem(&format!("setting.{}", finding.rule), text);
+    if !finding.refused {
+        one.level = Level::Warning;
+    }
+    // Such as `vector.toml line 4`.
+    if let Some((file, number)) = finding.place.rsplit_once(" line ")
+        && let Ok(number) = number.parse()
+    {
+        one = at(one, file.to_owned(), number, 1);
+    }
+    (line, one)
+}
+
+fn redacted(text: &str) -> String {
+    v2_config::redact::redact(text).into_owned()
+}
+
+/// Why the app did not load, with the line of the app when the error has one.
+fn of_failure(py: Python<'_>, failed: Failed, folder: &Path) -> Problem {
+    let error = match failed {
+        Failed::Say(text) => return problem("check.load", redacted(&text)),
+        Failed::Raise(error) => error,
+    };
+    let text = redacted(&error.value(py).to_string());
+    if error.is_instance_of::<PySystemExit>(py) {
+        let text = format!("the app called exit while it was imported: {text}");
+        return problem("check.exit", text);
+    }
+    if error.is_instance_of::<PySyntaxError>(py) {
+        let value = error.value(py);
+        let file: Option<PathBuf> = value.getattr("filename").and_then(|v| v.extract()).ok();
+        let line: Option<u32> = value.getattr("lineno").and_then(|v| v.extract()).ok();
+        let column: Option<u32> = value.getattr("offset").and_then(|v| v.extract()).ok();
+        let one = problem("python.syntax", text);
+        return match file {
+            Some(file) => at(
+                one,
+                shown(&file, folder),
+                line.unwrap_or(1),
+                column.unwrap_or(1).max(1),
+            ),
+            None => one,
+        };
+    }
+    let one = match error.is_instance_of::<StartupError>(py) {
+        true => problem("startup.app", text),
+        false => {
+            let name = error.get_type(py).qualname().map(|name| name.to_string());
+            let name = name.unwrap_or_else(|_| "Error".into());
+            problem("python.error", format!("{name}: {text}"))
+        }
+    };
+    match last_line(py, &error, folder) {
+        Some((file, line)) => at(one, file, line, 1),
+        None => one,
+    }
+}
+
+/// The deepest line of the app's own files in the traceback.
+fn last_line(py: Python<'_>, error: &PyErr, folder: &Path) -> Option<(String, u32)> {
+    let mut walk = error.traceback(py).map(|trace| trace.into_any());
+    let mut found = None;
+    while let Some(current) = walk {
+        let file: Option<PathBuf> = current
+            .getattr("tb_frame")
+            .and_then(|frame| frame.getattr("f_code"))
+            .and_then(|code| code.getattr("co_filename"))
+            .and_then(|name| name.extract())
+            .ok();
+        let line: Option<u32> = current.getattr("tb_lineno").and_then(|v| v.extract()).ok();
+        if let (Some(file), Some(line)) = (file, line)
+            && file.starts_with(folder)
+            && !file.components().any(|part| part.as_os_str() == "site-packages")
+        {
+            found = Some((shown(&file, folder), line));
+        }
+        walk = current
+            .getattr("tb_next")
+            .ok()
+            .filter(|next| !next.is_none());
+    }
+    found
+}

@@ -2,6 +2,7 @@
 //! or serves it as the child of `vector2 dev`. The arguments and the dev
 //! supervisor are in the `v2-cli` crate.
 
+mod check;
 mod commands;
 mod jobs;
 mod load;
@@ -12,14 +13,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 use pyo3::exceptions::{PySyntaxError, PySystemExit};
 use pyo3::prelude::*;
 use pyo3::types::{PyCFunction, PyDict, PyTuple};
-use v2_cli::{Check, Child, Command, Gate, Serve, texts};
+use v2_cli::{Child, Command, Gate, Serve, texts};
 use v2_config::FLAVOR_VARIABLE;
 use v2_server::seats::SEAT;
 
+use self::check::check_app;
 use self::commands::{before_serving, help_text, named_command, run_dev_commands};
 use self::load::load;
 use crate::errors::StartupError;
-use crate::host::{Server, seal};
+use crate::host::Server;
 
 /// What a command ends with: an exit code, or a failure to print.
 type Outcome = Result<i32, Failed>;
@@ -216,31 +218,6 @@ fn run(py: Python<'_>, serve: Serve) -> Outcome {
         }
     }
     app.call_method1("run", (serve.host, serve.port))?;
-    Ok(0)
-}
-
-fn check_app(py: Python<'_>, check: Check) -> Outcome {
-    seal();
-    set_flavor(py, &check.flavor)?;
-    let app = load(py, &check.target)?;
-    let routes: Vec<(String, String, String)> = app.call_method0("routes")?.extract()?;
-    for (method, path, handler) in routes {
-        println!("{method:<7} {path} -> {handler}");
-    }
-    let findings = app.get().findings();
-    for finding in &findings {
-        println!("{finding}");
-    }
-    let problems = findings.iter().filter(|finding| finding.refused).count();
-    let warnings = findings.len() - problems;
-    if problems > 0 {
-        println!("{problems} problem(s)");
-        return Ok(1);
-    }
-    match warnings {
-        0 => println!("ok"),
-        _ => println!("ok, {warnings} warning(s)"),
-    }
     Ok(0)
 }
 

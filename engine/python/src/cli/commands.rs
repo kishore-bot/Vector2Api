@@ -112,7 +112,7 @@ pub(super) fn before_serving(py: Python<'_>, app: &Bound<'_, App>, serve: &Serve
 
 /// The commands of the modules in use by the app in `folder`. Empty without a
 /// vector.toml. Two modules that give one word differently are refused.
-fn commands_in_use(py: Python<'_>, folder: &Path, flavor: &str) -> PyResult<Vec<Found>> {
+pub(super) fn commands_in_use(py: Python<'_>, folder: &Path, flavor: &str) -> PyResult<Vec<Found>> {
     let mut config = Config::open(folder, flavor, true).map_err(from_core)?;
     let names = config.module_names().map_err(from_core)?;
     let root = installed_root(py)?;

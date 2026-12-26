@@ -1,0 +1,112 @@
+"""Around one handler: the guards, the arounds, and `together`. Python, because
+only Python can wait."""
+
+import asyncio
+import contextlib
+import contextvars
+import inspect
+import logging
+from collections.abc import Awaitable
+from typing import overload
+
+from vector2.errors import DeadlineExceeded, Forbidden, VectorError
+
+log = logging.getLogger("vector2")
+
+# True in the calls of `together`, where a command of a contract is refused.
+gathering = contextvars.ContextVar("vector2_gathering", default=False)
+
+
+async def allowed(guards, call, scopes, tenant):
+    """Asks every guard. Only `True` is a yes. `scopes` are what modules put around
+    a handler, for guards that reach one: they read the data of the tenant in a
+    scope that cannot write and ends before the handler's."""
+    async with contextlib.AsyncExitStack() as stack:
+        for enter in scopes:
+            await stack.enter_async_context(enter(tenant, False))
+        for allow in guards:
+            try:
+                answer = allow(call)
+                if inspect.isawaitable(answer):
+                    answer = await answer
+            except VectorError:
+                raise
+            except Exception:
+                log.exception("a guard of %s failed, so it says no", call.handler)
+                raise Forbidden("you may not do this") from None
+            if answer is not True:
+                raise Forbidden("you may not do this")
+        return
+    # Only reached when a scope kept the refusal to itself.
+    raise Forbidden("you may not do this")
+
+
+@contextlib.asynccontextmanager
+async def surrounded(method, call):
+    """One `@around`. An error of the handler stays an error, also when the
+    around catches it, so the transaction is never committed after one."""
+    failed = None
+    async with contextlib.asynccontextmanager(method)(call):
+        try:
+            yield
+        except BaseException as error:
+            failed = error
+            raise
+    if failed is not None:
+        raise failed
+
+
+@overload
+async def together[A](a: Awaitable[A], /, *, seconds: float | None = None) -> tuple[A]: ...
+@overload
+async def together[A, B](a: Awaitable[A], b: Awaitable[B], /, *, seconds: float | None = None) -> tuple[A, B]: ...
+@overload
+async def together[A, B, C](
+    a: Awaitable[A], b: Awaitable[B], c: Awaitable[C], /, *, seconds: float | None = None,
+) -> tuple[A, B, C]: ...
+@overload
+async def together[A, B, C, D](
+    a: Awaitable[A], b: Awaitable[B], c: Awaitable[C], d: Awaitable[D], /, *, seconds: float | None = None,
+) -> tuple[A, B, C, D]: ...
+@overload
+async def together[A, B, C, D, E](
+    a: Awaitable[A], b: Awaitable[B], c: Awaitable[C], d: Awaitable[D], e: Awaitable[E], /, *,
+    seconds: float | None = None,
+) -> tuple[A, B, C, D, E]: ...
+@overload
+async def together[T](*calls: Awaitable[T], seconds: float | None = None) -> tuple[T, ...]: ...
+async def together(*calls, seconds=None):
+    """Runs reads at the same time and gives their results in the order written:
+
+        price, stock = await together(self.payments.price(1), self.repo.stock(1))
+
+    The first error cancels the others and is raised as it is. `seconds` is one
+    time limit for all of them, inside the deadline of the request. It takes
+    `@query` calls of contracts and `@db` reads; a `@command` of a contract is
+    refused. In a `@command` the `@db` calls of one database run one after the
+    other, in its one transaction.
+    """
+    token = gathering.set(True)
+    limit = asyncio.timeout(seconds)
+    try:
+        async with limit:
+            async with asyncio.TaskGroup() as group:
+                tasks = [group.create_task(_result(call)) for call in calls]
+    except BaseExceptionGroup as errors:
+        # The one that failed first. The others were cancelled because of it.
+        raise errors.exceptions[0] from None
+    except TimeoutError as error:
+        if not limit.expired():
+            raise
+        raise DeadlineExceeded(f"together() took longer than {seconds}s") from error
+    finally:
+        gathering.reset(token)
+        for call in calls:
+            # One that was cancelled before it began.
+            if inspect.iscoroutine(call):
+                call.close()
+    return tuple(task.result() for task in tasks)
+
+
+async def _result(call):
+    return await call

@@ -1,0 +1,29 @@
+# vector2 check
+
+```bash
+vector2 check                      # app.py, flavor dev
+vector2 check --flavor release
+vector2 check shop.py:api --json
+```
+
+It imports the app, so run it on code that you trust. It opens no port and no
+database. It looks at the wiring, the contracts, the [borders](borders.md), the
+settings of every flavor, who may call each route, and the commands of the
+modules.
+
+It goes on after the first problem where that needs no guess: every broken border
+and setting, every wrong handler and contract. A mistake in the wiring itself
+shows one at a time. The exit code is 1 when there is an error.
+
+## --json
+
+One line, the last one on standard output, for editors and coding agents:
+
+```json
+{"format": 1, "problems": [{"code": "border.import", "level": "error",
+  "text": "orders imports features.payments.service. ...",
+  "at": {"file": "features/orders/unit.py", "line": 2, "column": 1},
+  "fix": {"text": "Put what orders needs into features.payments.api ...", "edits": []}}]}
+```
+
+`at` and `fix` are `null` when there is no line or nothing to add.

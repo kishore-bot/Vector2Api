@@ -99,7 +99,8 @@ impl Call {
                 target.call(PyTuple::new(py, copies)?, Some(&named))?
             }
         };
-        if !self.enter && self.check.is_none() {
+        // A command always goes through `nested`, which refuses it in `together`.
+        if !self.enter && self.check.is_none() && !method.writes {
             return Ok(call);
         }
         let check = self.check.as_ref().map(|check| check.clone_ref(py));

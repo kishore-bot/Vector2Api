@@ -11,6 +11,7 @@ use super::contract::{ContractSpec, check_service, contracts_in, is_contract};
 use super::feature::Features;
 use super::marks::{Flavors, PROVIDER, ROLE, RoleMark, UNIT};
 use super::tools::{Tools, module_of, own, type_name};
+use crate::checking;
 use crate::errors::stop;
 
 pub(crate) struct Giver<'py> {
@@ -199,22 +200,41 @@ pub(crate) fn find<'py>(
     provide.retain(|source| !replaced.iter().any(|class| class.is(source)));
 
     let mut found = Contracts::new();
-    for (key, (contract, mut list)) in givers {
-        if let [first, second, ..] = &list[..] {
-            stop!(
-                "two services give the contract {}: {} of {} and {} of {}. Keep one, or give \
-                 each its own flavor=.",
-                type_name(&contract),
-                type_name(&first.class),
-                module_of(&first.class),
-                type_name(&second.class),
-                module_of(&second.class)
-            );
+    // `vector2 check` says what is wrong with every contract.
+    let mut failed = false;
+    for (key, (contract, list)) in givers {
+        // The service is the line to change.
+        let written = list.first().map_or_else(|| contract.clone(), |one| one.class.clone());
+        match given(tools, contract, list) {
+            Ok(given) => {
+                found.insert(key, given);
+            }
+            Err(error) => checking::keep(&mut failed, error, &written)?,
         }
-        let giver = list.pop().expect("one was added");
-        check_service(tools, &contract, &giver.class)?;
-        let spec = Arc::new(ContractSpec::read(tools, &contract)?);
-        found.insert(key, Given { spec, giver });
     }
+    checking::stop_if(failed)?;
     Ok((found, replaced))
+}
+
+/// The one giver of one contract, checked.
+fn given<'py>(
+    tools: &Tools<'py>,
+    contract: Bound<'py, PyAny>,
+    mut list: Vec<Giver<'py>>,
+) -> PyResult<Given<'py>> {
+    if let [first, second, ..] = &list[..] {
+        stop!(
+            "two services give the contract {}: {} of {} and {} of {}. Keep one, or give \
+             each its own flavor=.",
+            type_name(&contract),
+            type_name(&first.class),
+            module_of(&first.class),
+            type_name(&second.class),
+            module_of(&second.class)
+        );
+    }
+    let giver = list.pop().expect("one was added");
+    check_service(tools, &contract, &giver.class)?;
+    let spec = Arc::new(ContractSpec::read(tools, &contract)?);
+    Ok(Given { spec, giver })
 }

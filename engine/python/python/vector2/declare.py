@@ -23,6 +23,8 @@ type Inject[T] = Annotated[T, Injected]
 class UnitMark:
     path: str | None
     max_inflight: int | None
+    guards: tuple[type, ...]
+    around: tuple[type, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +52,7 @@ class OperationMark:
     etag: bool = False
     rate: Rate | None = None
     adaptive: AdaptiveLimit | None = None
+    share: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,15 +80,21 @@ def _marking(name: str, mark: object, target):
 @overload
 def unit[T](cls: type[T], /) -> type[T]: ...
 @overload
-def unit[T](*, path: str | None = None, max_inflight: int | None = None) -> Callable[[type[T]], type[T]]: ...
-def unit(cls=None, /, *, path=None, max_inflight=None):
+def unit[T](
+    *, path: str | None = None, max_inflight: int | None = None, guards: tuple[type, ...] = (),
+    around: tuple[type, ...] = (),
+) -> Callable[[type[T]], type[T]]: ...
+def unit(cls=None, /, *, path=None, max_inflight=None, guards=(), around=()):
     """Marks a class as a unit. Its path comes from its name: `Orders` is
     `/orders`. Annotated attributes are filled in by type.
 
     `max_inflight` is how many requests it takes at the same time. More get a
     503, so a slow unit cannot use up the whole server.
+
+    `guards` and `around` are classes marked `@guard` and `@around`, for every
+    route of the unit.
     """
-    return _marking("__vector_unit__", UnitMark(path, max_inflight), cls)
+    return _marking("__vector_unit__", UnitMark(path, max_inflight, guards, around), cls)
 
 
 def provider[T: Callable](
@@ -139,9 +148,12 @@ def query[F: Callable](fn: F, /) -> F: ...
 @overload
 def query[F: Callable](
     *, path: str | None = None, public: bool = False, allow: str | None = None, essential: bool = False,
-    etag: bool = False, rate: Rate | None = None, adaptive: AdaptiveLimit | None = None,
+    etag: bool = False, rate: Rate | None = None, adaptive: AdaptiveLimit | None = None, share: bool = False,
 ) -> Callable[[F], F]: ...
-def query(fn=None, /, *, path=None, public=False, allow=None, essential=False, etag=False, rate=None, adaptive=None):
+def query(
+    fn=None, /, *, path=None, public=False, allow=None, essential=False, etag=False, rate=None, adaptive=None,
+    share=False,
+):
     """Marks a method as a read, served with GET.
 
     The path comes from the method name: `recent` in `/orders` is
@@ -152,8 +164,14 @@ def query(fn=None, /, *, path=None, public=False, allow=None, essential=False, e
     because it holds up other requests. `essential` is for a route such as a
     health check, which must work under overload. With one dataclass or list
     parameter it is served with the QUERY method, and that is the JSON body.
+
+    `share=True`: equal requests that run at the same moment are computed once.
+    Equal means the same caller, tenant, permissions and arguments. No answer is
+    kept after that.
     """
-    mark = OperationMark("GET", path, public, allow, essential=essential, etag=etag, rate=rate, adaptive=adaptive)
+    mark = OperationMark(
+        "GET", path, public, allow, essential=essential, etag=etag, rate=rate, adaptive=adaptive, share=share
+    )
     return _marking("__vector_operation__", mark, fn)
 
 

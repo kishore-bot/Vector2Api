@@ -1,6 +1,7 @@
 """Vector2API: write typed classes in Python, and a Rust engine serves them."""
 
 from vector2._engine import App, Caller, ClientAddress, Feature, Secret, Server, Stats, contract
+from vector2._scopes import together
 from vector2.declare import (
     Inject, command, on_start, on_stop, provider, query, repo, service, settings, stream, unit, versioned,
 )
@@ -8,11 +9,12 @@ from vector2.errors import (
     Conflict, DeadlineExceeded, Forbidden, Invalid, NotFound, RateLimited, StartupError, TooLarge, Unauthorized,
     Unavailable, Uncertain, VectorError,
 )
+from vector2.hooks import Call, around, guard
 from vector2.fields import AdaptiveLimit, Email, MaxLen, MinLen, Named, Pattern, Range, Rate, Schemes, Url
 
 __all__ = [
-    "AdaptiveLimit", "App", "Caller", "ClientAddress", "Conflict", "DeadlineExceeded", "Email", "Feature", "Forbidden", "Inject", "Invalid",
+    "AdaptiveLimit", "App", "Call", "Caller", "ClientAddress", "Conflict", "DeadlineExceeded", "Email", "Feature", "Forbidden", "Inject", "Invalid",
     "MaxLen", "MinLen", "Named", "NotFound", "Pattern", "Range", "Rate", "RateLimited", "Schemes", "Secret", "Server",
-    "StartupError", "Stats", "TooLarge", "Unauthorized", "Unavailable", "Uncertain", "Url", "VectorError", "command", "contract", "on_start", "on_stop", "provider",
-    "query", "repo", "service", "settings", "stream", "unit", "versioned",
+    "StartupError", "Stats", "TooLarge", "Unauthorized", "Unavailable", "Uncertain", "Url", "VectorError", "around", "command", "contract", "guard", "on_start", "on_stop", "provider",
+    "query", "repo", "service", "settings", "stream", "together", "unit", "versioned",
 ]

@@ -22,17 +22,22 @@ pub(crate) struct Feature {
     pub needs: Vec<String>,
     /// Requests at the same time, over all its units.
     pub max_inflight: Option<usize>,
+    /// `guards=` and `around=`, as written. `App` checks them.
+    pub guards: Option<Py<PyAny>>,
+    pub around: Option<Py<PyAny>>,
 }
 
 #[pymethods]
 impl Feature {
     #[new]
-    #[pyo3(signature = (*members, needs = None, max_inflight = None, name = None))]
+    #[pyo3(signature = (*members, needs = None, max_inflight = None, name = None, guards = None, around = None))]
     fn new(
         members: &Bound<'_, PyTuple>,
         needs: Option<&Bound<'_, PyAny>>,
         max_inflight: Option<i64>,
         name: Option<String>,
+        guards: Option<Py<PyAny>>,
+        around: Option<Py<PyAny>>,
     ) -> PyResult<Self> {
         let globals = caller_globals(members.py())?;
         let module: String = match globals.get_item("__name__")? {
@@ -69,6 +74,8 @@ impl Feature {
             max_inflight,
             name,
             package,
+            guards,
+            around,
         })
     }
 

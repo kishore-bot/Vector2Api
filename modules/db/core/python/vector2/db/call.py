@@ -9,6 +9,7 @@ is sent. Without a transaction it would else write in one of its own."""
 import time
 from typing import Any
 
+from vector2._scopes import gathering
 from vector2.db import build, cells, context
 from vector2.errors import Forbidden, VectorError
 
@@ -23,6 +24,8 @@ async def run(
     # `is False`: a stream has None, and a start hook or a script has no scope.
     if writer is not None and scope is not None and scope.writes is False:
         raise VectorError(f"{writer} writes, and it was called by a @query, which only reads: use @command")
+    if writer is not None and gathering.get():
+        raise VectorError(f"{writer} writes, and together() takes only reads: await it alone")
     tenant = context.tenant.get()
     if needs_tenant and tenant is None:
         raise Forbidden("this request has no tenant, so the database cannot be used for it")

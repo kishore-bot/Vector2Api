@@ -4,7 +4,7 @@ another feature), and a `@db` function that writes, with a fake engine."""
 import asyncio
 
 import pytest
-from vector2 import _engine
+from vector2 import _engine, together
 from vector2.db import call, context, steps
 from vector2.errors import VectorError
 
@@ -152,3 +152,18 @@ def test_a_query_inside_a_command_may_not_call_a_command(engine) -> None:
                 assert await context.transaction() == 1
 
     asyncio.run(main())
+
+
+def test_a_write_inside_together_is_refused_and_ends_nothing(engine) -> None:
+    async def write() -> None:
+        await call.run("", 1, False, steps.Nothing(), None, [], "Orders.add")
+
+    async def main() -> None:
+        async with context.around("a", True):
+            with pytest.raises(VectorError, match=r"together\(\) takes only reads"):
+                await together(write())
+            # Outside of it the same call works.
+            await write()
+
+    asyncio.run(main())
+    assert [service for service, _ in engine.asked] == ["db.begin/1", "db.run/1", "db.end/1"]

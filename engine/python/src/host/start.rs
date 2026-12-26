@@ -15,6 +15,7 @@ use v2_transport::{Listen, TcpPort};
 use super::app::App;
 use super::auth::{Door, FixedTokens};
 use super::direct;
+use super::hooked;
 use super::doors::{WebShared, WorkDoor, infos_of, web_routes};
 use super::modules;
 use super::routes::{routes, tenants};
@@ -109,19 +110,30 @@ pub(super) fn server<'py>(
     for (((operation, makers), &wrap), reach) in operations {
         let unit = values[app_of.units[operation.unit]].bind(py);
         let call = unit.getattr(&*operation.function)?;
-        // A route with rules is answered by Python, which asks them.
-        let guarded = operation.guard.is_some();
+        // A route with rules, guards or arounds is answered by Python.
+        let ruled = operation.rules.is_some();
+        let hooks = hooked::of(py, operation, &values)?;
+        let hooked = hooks.is_some();
         directs.push(match &tools {
-            Some(tools) if wrap && !guarded => direct::of(tools, operation, &call)?,
+            Some(tools) if wrap && !ruled && !hooked => direct::of(tools, operation, &call)?,
             _ => None,
         });
+        let waits = operation.is_async || operation.streams;
+        // A query has a body with QUERY, and is a read all the same.
+        let reads = matches!(operation.method.as_str(), "GET" | "QUERY") && !operation.streams;
+        // A query that asks a contract gets a scope too, so that a `@command`
+        // behind the contract is refused also when the unit itself has no `@db`.
+        // The same holds for a guard of a command.
+        let scope = wrap || tools.is_some() && reach.contract && (reads || hooked);
         handlers.push(Handler {
             operation: operation.clone(),
             makers: makers.clone(),
             // The rules run inside what modules put around a handler.
-            wraps: guarded || wrap && (operation.is_async || operation.streams),
-            calls: tools.is_some() && reach.contract && (operation.is_async || operation.streams),
-            asks: asks && (operation.is_async || operation.streams),
+            wraps: ruled || scope && (waits || hooked),
+            calls: tools.is_some() && reach.contract && (waits || hooked),
+            asks: asks && (waits || hooked),
+            early: scope && reads && operation.needs.waits,
+            hooks,
             call: call.unbind(),
         });
     }

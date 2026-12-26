@@ -11,6 +11,7 @@ use v2_inject::From;
 use v2_security::Verified;
 
 use super::asker::Asker;
+use super::hooked::Hooks;
 use super::make::{Made, Maker, Parts};
 use crate::bridge::invoke;
 use crate::declare::{How, Operation, Source, WorkArg, WorkMethod};
@@ -32,6 +33,23 @@ struct Target {
     calls: bool,
     /// A module in use wants the asker of this request.
     asks: bool,
+    /// A query whose providers may wait: the scope of the modules is entered
+    /// before they are made, so they can write nothing.
+    early: bool,
+    /// The guards and arounds of the route.
+    hooks: Option<Py<Hooks>>,
+}
+
+/// What `vector2._loop` does around the handler of one route.
+pub(crate) struct Scopes {
+    /// The scope of the modules is entered around the handler.
+    pub wraps: bool,
+    /// A module in use wants the asker.
+    pub asks: bool,
+    /// The request keeps its tenant for the contracts that it calls.
+    pub calls: bool,
+    pub early: bool,
+    pub hooks: Option<Py<Hooks>>,
 }
 
 /// Values that are made one after the other. `vector2._loop` does the waiting.
@@ -70,9 +88,7 @@ impl Steps {
         app: Arc<Made>,
         caller: Option<Py<PyAny>>,
         operation: Arc<Operation>,
-        // (wraps, asks, calls): what `vector2._loop` enters around the handler,
-        // whether the request keeps an asker, and whether it keeps its tenant.
-        (wraps, asks, calls): (bool, bool, bool),
+        scopes: Scopes,
         call: Py<PyAny>,
         args: Vec<Py<PyAny>>,
     ) -> Self {
@@ -85,9 +101,11 @@ impl Steps {
             lineage: (0, None),
             target: Some(Target {
                 runs: Runs::Route(operation, call, args),
-                wraps,
-                asks,
-                calls,
+                wraps: scopes.wraps,
+                asks: scopes.asks,
+                calls: scopes.calls,
+                early: scopes.early,
+                hooks: scopes.hooks,
             }),
             asker: OnceLock::new(),
         }
@@ -114,6 +132,8 @@ impl Steps {
                 wraps: true,
                 asks,
                 calls,
+                early: false,
+                hooks: None,
             }),
             asker: OnceLock::new(),
         }
@@ -199,6 +219,25 @@ impl Steps {
         self.target.as_ref().is_some_and(|target| target.wraps)
     }
 
+    /// Whether the scope is entered before the providers of the request.
+    #[getter]
+    fn early(&self) -> bool {
+        self.target.as_ref().is_some_and(|target| target.early)
+    }
+
+    /// The guards and arounds of the route, or None.
+    #[getter]
+    fn hooks(&self, py: Python<'_>) -> Option<Py<Hooks>> {
+        let hooks = self.target.as_ref()?.hooks.as_ref()?;
+        Some(hooks.clone_ref(py))
+    }
+
+    /// The verified caller, or None.
+    #[getter]
+    fn caller(&self, py: Python<'_>) -> Option<Py<PyAny>> {
+        self.caller.as_ref().map(|caller| caller.clone_ref(py))
+    }
+
     /// Whether the handler may call a contract of another feature.
     #[getter]
     fn calls(&self) -> bool {
@@ -261,11 +300,11 @@ impl Steps {
 
     /// The rules of the route, to be awaited inside `around` and before `run`.
     /// None: the route has none.
-    fn guard<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
+    fn rules<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
         let Some(Target { runs: Runs::Route(operation, _, args), .. }) = &self.target else {
             return Ok(None);
         };
-        let Some(guard) = &operation.guard else {
+        let Some(guard) = &operation.rules else {
             return Ok(None);
         };
         let rules = self.with(|parts| {

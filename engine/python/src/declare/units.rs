@@ -15,6 +15,7 @@ use v2_security::{AdaptiveLimit, RouteRate};
 
 use super::access::Access;
 use super::build::Builder;
+use super::guards::Chain;
 use super::contract::is_contract;
 use super::describe;
 use super::marks::{OPERATION, OperationMark, UNIT, UnitMark};
@@ -22,7 +23,8 @@ use super::shape::{Shape, keeps_rules};
 use super::tools::{Parameter, Tools, module_of, own, type_name};
 use super::version::{self, Versioned};
 use super::world::PyWorld;
-use crate::errors::{from_core, stop};
+use crate::checking;
+use crate::errors::{StartupError, from_core, stop};
 use crate::values::{Caller, ClientAddress, is_class};
 
 const COMMANDS: [&str; 4] = ["POST", "PUT", "PATCH", "DELETE"];
@@ -91,11 +93,15 @@ pub(crate) struct Operation {
     /// What is made for each request.
     pub needs: Request,
     /// The rules that are asked before the handler.
-    pub guard: Option<Guard>,
+    pub rules: Option<Rules>,
+    /// `guards=` and `around=`, outermost first.
+    pub hooks: Option<Chained>,
+    /// `@query(share=True)`.
+    pub share: bool,
 }
 
 /// The rules of one route, as `vector2.roles._guard` asks them.
-pub(crate) struct Guard {
+pub(crate) struct Rules {
     /// Made once by `vector2.roles._plan`.
     pub spec: Py<PyAny>,
     /// `vector2.roles._guard.check`.
@@ -105,6 +111,12 @@ pub(crate) struct Guard {
     pub body: Option<usize>,
     /// The rule objects, in the order of the spec.
     pub rules: Vec<From>,
+}
+
+/// Where the objects of the guards and arounds of one route come from.
+pub(crate) struct Chained {
+    pub guards: Vec<From>,
+    pub arounds: Vec<From>,
 }
 
 /// An operation whose needs have no place in the plan yet.
@@ -123,9 +135,26 @@ impl Draft {
                 *from = *values.next().expect("one for each that was asked");
             }
         }
-        // The rules were asked after the parameters, so the rest is theirs.
-        if let Some(guard) = &mut operation.guard {
-            guard.rules = values.copied().collect();
+        // Asked after the parameters: the rules, then the guards and arounds.
+        let mut fill = |places: &mut Vec<From>| {
+            for place in places {
+                *place = *values.next().expect("one for each that was asked");
+            }
+        };
+        if let Some(rules) = &mut operation.rules {
+            fill(&mut rules.rules);
+        }
+        if let Some(hooks) = &mut operation.hooks {
+            fill(&mut hooks.guards);
+            fill(&mut hooks.arounds);
+            let once = |from: &From| matches!(from, From::App(_));
+            if !hooks.guards.iter().chain(&hooks.arounds).all(once) {
+                stop!(
+                    "{}: a guard or an around is made once for the app, so it cannot ask for what \
+                     is made per request. It gets the caller in its Call.",
+                    operation.name
+                );
+            }
         }
         let steps = &operation.needs.steps;
         let caller = |(_, from): &(String, From)| *from == From::Caller;
@@ -153,13 +182,28 @@ pub(crate) fn compile<'py>(
     // Modules are in use, so the routes are described for them.
     describe: bool,
     access: &Access<'py>,
+    // `guards=` and `around=` of the app and of the feature of each unit.
+    outer: &[Chain<'py>],
 ) -> PyResult<Vec<Draft>> {
     let mut drafts: Vec<Draft> = Vec::new();
     let mut taken: HashMap<(Method, String), String> = HashMap::new();
+    // `vector2 check` says what is wrong with every handler, not only the first.
+    let mut failed = false;
     for (number, (provider, class)) in units.iter().enumerate() {
         let unit = own(class, UNIT)?.expect("a unit has its mark");
         let unit: UnitMark = unit.extract()?;
-        let version = version::of(class)?;
+        let read = version::of(class).and_then(|version| {
+            let (guards, around) = (Some(&unit.guards), Some(&unit.around));
+            let own_chain = Chain::read(tools, &type_name(class), guards, around)?;
+            Ok((version, outer[number].then(&own_chain)))
+        });
+        let (version, chain) = match read {
+            Ok(read) => read,
+            Err(error) => {
+                checking::keep(&mut failed, error, class)?;
+                continue;
+            }
+        };
         for name in class.dir()? {
             let name: String = name.extract()?;
             let member = tools.getattr_static.call1((class, &name))?;
@@ -169,7 +213,7 @@ pub(crate) fn compile<'py>(
             let Some(mark) = plain.getattr_opt(OPERATION)? else {
                 continue;
             };
-            let draft = Handler {
+            let handler = Handler {
                 tools,
                 class,
                 unit: &unit,
@@ -178,26 +222,36 @@ pub(crate) fn compile<'py>(
                 feature: provider.feature,
                 place: format!("{}.{name}", type_name(class)),
                 name,
-                function: member,
+                function: member.clone(),
                 mark: mark.extract()?,
                 describe,
                 access,
-            }
-            .compile(graph)?;
+                chain: &chain,
+            };
+            let draft = match handler.compile(graph) {
+                Ok(draft) => draft,
+                Err(error) => {
+                    let written = member.getattr_opt("__func__")?.unwrap_or_else(|| member.clone());
+                    checking::keep(&mut failed, error, &written)?;
+                    continue;
+                }
+            };
             let operation = &draft.operation;
             // `{id}` and `{name}` match the same requests.
             let place = (operation.method.clone(), shown(&operation.path));
             if let Some(other) = taken.insert(place, operation.name.clone()) {
-                stop!(
+                let error = StartupError::new_err(format!(
                     "{} and {other} both serve {} {}. Give one of them another path.",
-                    operation.name,
-                    operation.method,
-                    operation.path
-                );
+                    operation.name, operation.method, operation.path
+                ));
+                let written = member.getattr_opt("__func__")?.unwrap_or_else(|| member.clone());
+                checking::keep(&mut failed, error, &written)?;
+                continue;
             }
             drafts.push(draft);
         }
     }
+    checking::stop_if(failed)?;
     access.finish()?;
     Ok(drafts)
 }
@@ -205,7 +259,7 @@ pub(crate) fn compile<'py>(
 struct Handler<'a, 'py> {
     tools: &'a Tools<'py>,
     class: &'a Bound<'py, PyAny>,
-    unit: &'a UnitMark,
+    unit: &'a UnitMark<'py>,
     version: Option<&'a Versioned>,
     number: usize,
     /// The feature of the unit.
@@ -216,6 +270,7 @@ struct Handler<'a, 'py> {
     mark: OperationMark<'py>,
     describe: bool,
     access: &'a Access<'py>,
+    chain: &'a Chain<'py>,
 }
 
 impl<'py> Handler<'_, 'py> {
@@ -335,13 +390,31 @@ impl<'py> Handler<'_, 'py> {
             "GET" if body.is_some() => Method::QUERY,
             method => Method::from_bytes(method.as_bytes()).expect("checked"),
         };
+        if mark.share {
+            let client = sources.iter().any(|source| matches!(source, Source::Client));
+            if client || said.permission.as_ref().is_some_and(|name| !self.access.rules_of(name).is_empty())
+            {
+                stop!(
+                    "{place}: share=True gives one answer to many requests, so it cannot have a \
+                     rule or take the ClientAddress. Remove share=True."
+                );
+            }
+            if !self.chain.is_empty() {
+                stop!(
+                    "{place}: share=True computes once for many requests, so its guards and \
+                     arounds would run for one of them only. Remove share=True, or the guards= \
+                     and around= of App, of the feature and of the unit."
+                );
+            }
+        }
         if mark.etag && method != Method::GET {
             stop!("{place}: etag=True needs a GET route, and this one is {method}");
         }
-        let guard = match &said.permission {
-            Some(permission) => self.guard(graph, permission, &path, &ids, taken_body, &mut asked)?,
+        let rules = match &said.permission {
+            Some(permission) => self.rules(graph, permission, &path, &ids, taken_body, &mut asked)?,
             None => None,
         };
+        let hooks = self.chained(graph, &mut asked)?;
         Ok(Draft {
             operation: Operation {
                 name: place.clone(),
@@ -375,7 +448,9 @@ impl<'py> Handler<'_, 'py> {
                     .then(|| describe::output(tools, &hints, place))
                     .flatten(),
                 needs: Request::default(),
-                guard,
+                rules,
+                hooks,
+                share: mark.share,
             },
             asked,
         })
@@ -383,7 +458,7 @@ impl<'py> Handler<'_, 'py> {
 
     /// The rules of the permission: their objects are asked of the graph, and
     /// Python works out once what each one needs.
-    fn guard(
+    fn rules(
         &self,
         graph: &mut Wiring<'_, '_, 'py>,
         permission: &str,
@@ -392,7 +467,7 @@ impl<'py> Handler<'_, 'py> {
         ids: &[(String, Bound<'py, PyAny>, usize)],
         body: Option<(Bound<'py, PyAny>, usize)>,
         asked: &mut Vec<NodeId>,
-    ) -> PyResult<Option<Guard>> {
+    ) -> PyResult<Option<Rules>> {
         let rules = self.access.rules_of(permission);
         if rules.is_empty() {
             return Ok(None);
@@ -406,6 +481,7 @@ impl<'py> Handler<'_, 'py> {
         }
         let given = ids.iter().map(|(name, hint, _)| (name, hint));
         let given = PyList::new(py, given.collect::<Vec<_>>())?;
+        let count = rules.len();
         let classes = PyTuple::new(py, rules)?;
         let planned = py.import("vector2.roles._plan")?.call_method1(
             "route",
@@ -421,12 +497,34 @@ impl<'py> Handler<'_, 'py> {
         let (spec, keys): (Py<PyAny>, Vec<usize>) = planned.extract()?;
         let keys = keys.iter().map(|&at| ids[at].2).collect();
         let check = py.import("vector2.roles._guard")?.getattr("check")?;
-        Ok(Some(Guard {
+        Ok(Some(Rules {
             spec,
             check: check.unbind(),
             keys,
             body: body.map(|(_, at)| at),
-            rules: Vec::new(),
+            rules: vec![From::Caller; count],
+        }))
+    }
+
+    /// Asks the graph for the objects of the guards and arounds. `Draft::finish`
+    /// says where each one comes from.
+    fn chained(
+        &self,
+        graph: &mut Wiring<'_, '_, 'py>,
+        asked: &mut Vec<NodeId>,
+    ) -> PyResult<Option<Chained>> {
+        if self.chain.is_empty() {
+            return Ok(None);
+        }
+        for class in self.chain.guards.iter().chain(&self.chain.arounds) {
+            let name = type_name(class);
+            let want = graph.world().want(&name, class, &self.place)?;
+            let node = graph.ask(&want, &self.place, &module_of(self.class), self.feature);
+            asked.push(node.map_err(|error| raise(graph, error))?);
+        }
+        Ok(Some(Chained {
+            guards: vec![From::Caller; self.chain.guards.len()],
+            arounds: vec![From::Caller; self.chain.arounds.len()],
         }))
     }
 

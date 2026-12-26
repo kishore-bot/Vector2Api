@@ -74,15 +74,18 @@ pub(crate) struct App {
 #[pymethods]
 impl App {
     #[new]
-    #[pyo3(signature = (*units, provide = None, replace = None, tokens = None, config = None))]
+    #[pyo3(signature = (*units, provide = None, replace = None, tokens = None, config = None, guards = None, around = None))]
+    #[allow(clippy::too_many_arguments)] // The keywords of `App`.
     fn new<'py>(
         units: &Bound<'py, PyTuple>,
         provide: Option<&Bound<'py, PyAny>>,
         replace: Option<&Bound<'py, PyAny>>,
         tokens: Option<&Bound<'py, PyDict>>,
         config: Option<&str>,
+        guards: Option<&Bound<'py, PyAny>>,
+        around: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Self> {
-        read::app(units, provide, replace, tokens, config)
+        read::app(units, provide, replace, tokens, config, (guards, around))
     }
 
     /// Serves until the block ends: `async with app.serve() as server`. Port 0
