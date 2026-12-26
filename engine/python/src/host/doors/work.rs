@@ -166,6 +166,9 @@ fn identity_of(
     if !limited {
         identity = identity.of_full_account();
     }
+    if roles.is_some() {
+        identity = identity.of_work();
+    }
     Ok(Verified::new(Arc::new(identity)))
 }
 
@@ -268,6 +271,20 @@ mod tests {
             assert!(run.limited());
             assert_eq!(run.identity.cap().map(<[String]>::len), Some(run.identity.counted().len()));
         }
+    }
+
+    #[test]
+    fn a_run_with_roles_claims_nothing_and_loses_a_role_that_was_taken_away() {
+        let table = AccessTable::default();
+        let mut roles = Roles::default();
+        roles.stored();
+        roles.name("staff", &text(&["orders:read"]));
+        table.replace(roles, None);
+        let run = who(Some(&table), &["staff", "orders:read"]).expect("known");
+        assert!(run.identity.from_work() && run.identity.claims().is_empty());
+        // Ann holds no stored role any more, so neither the name nor its permission stays.
+        assert_eq!(run.identity.cap(), Some(&text(&[])[..]));
+        assert!(!who(None, &["a"]).expect("no roles").identity.from_work());
     }
 
     #[test]

@@ -16,7 +16,7 @@ use super::app::App;
 use super::auth::{Door, FixedTokens};
 use super::direct;
 use super::hooked;
-use super::doors::{WebShared, WorkDoor, infos_of, web_routes};
+use super::doors::{AccessDoor, WebShared, WorkDoor, infos_of, web_routes};
 use super::modules;
 use super::routes::{routes, tenants};
 use super::net::Net;
@@ -100,10 +100,9 @@ pub(super) fn server<'py>(
     for reach in &app_of.reach {
         wraps.push(tools.is_some() && reach.calls_modules(py, &values, &mut known)?);
     }
-    let asks = app_of
-        .modules
-        .as_ref()
-        .is_some_and(modules::Plan::wants_caller);
+    // Stored roles are changed by the caller, so their module needs the asker too.
+    let asks = app_of.stored.is_some()
+        || app_of.modules.as_ref().is_some_and(modules::Plan::wants_caller);
     let mut handlers = Vec::with_capacity(app_of.operations.len());
     let mut directs = Vec::with_capacity(app_of.operations.len());
     let operations = app_of.operations.iter().zip(&wraps).zip(&app_of.reach);
@@ -131,7 +130,8 @@ pub(super) fn server<'py>(
             // The rules run inside what modules put around a handler.
             wraps: ruled || scope && (waits || hooked),
             calls: tools.is_some() && reach.contract && (waits || hooked),
-            asks: asks && (waits || hooked),
+            // A fresh permission is asked for the asker, also before a sync handler.
+            asks: asks && (waits || hooked) || operation.rules.as_ref().is_some_and(|rules| rules.fresh),
             early: scope && reads && operation.needs.waits,
             hooks,
             call: call.unbind(),
@@ -196,6 +196,9 @@ pub(super) fn server<'py>(
             seats: Gate::new(app_of.limits.max_work),
             roles: app_of.roles.clone(),
         });
+        if let (Some(code), Some(table)) = (&app_of.stored, &app_of.roles) {
+            engine.bind_access(AccessDoor { table: table.clone(), code: code.clone() });
+        }
         let infos = infos_of(app_of.operations.iter().map(|(operation, _)| &**operation));
         engine.bind(
             Arc::downgrade(&app),

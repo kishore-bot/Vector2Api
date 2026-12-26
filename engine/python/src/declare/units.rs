@@ -111,6 +111,8 @@ pub(crate) struct Rules {
     pub body: Option<usize>,
     /// The rule objects, in the order of the spec.
     pub rules: Vec<From>,
+    /// The permission is asked in the database, so the request needs its asker.
+    pub fresh: bool,
 }
 
 /// Where the objects of the guards and arounds of one route come from.
@@ -392,7 +394,10 @@ impl<'py> Handler<'_, 'py> {
         };
         if mark.share {
             let client = sources.iter().any(|source| matches!(source, Source::Client));
-            if client || said.permission.as_ref().is_some_and(|name| !self.access.rules_of(name).is_empty())
+            let asked_again = said.permission.as_ref().map(|name| self.access.fresh(name)).transpose()?;
+            if client
+                || asked_again == Some(true)
+                || said.permission.as_ref().is_some_and(|name| !self.access.rules_of(name).is_empty())
             {
                 stop!(
                     "{place}: share=True gives one answer to many requests, so it cannot have a \
@@ -469,7 +474,8 @@ impl<'py> Handler<'_, 'py> {
         asked: &mut Vec<NodeId>,
     ) -> PyResult<Option<Rules>> {
         let rules = self.access.rules_of(permission);
-        if rules.is_empty() {
+        let fresh = self.access.fresh(permission)?;
+        if rules.is_empty() && !fresh {
             return Ok(None);
         }
         let py = self.tools.py;
@@ -492,6 +498,7 @@ impl<'py> Handler<'_, 'py> {
                 given,
                 body.as_ref().map(|(hint, _)| hint),
                 address,
+                fresh,
             ),
         )?;
         let (spec, keys): (Py<PyAny>, Vec<usize>) = planned.extract()?;
@@ -503,6 +510,7 @@ impl<'py> Handler<'_, 'py> {
             keys,
             body: body.map(|(_, at)| at),
             rules: vec![From::Caller; count],
+            fresh,
         }))
     }
 

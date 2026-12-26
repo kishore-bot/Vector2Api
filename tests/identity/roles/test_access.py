@@ -157,8 +157,6 @@ def test_an_access_that_the_app_does_not_get_is_refused():
 
 
 def test_what_is_not_built_is_refused():
-    with pytest.raises(StartupError, match="fresh"):
-        Can("orders:x", fresh=True)
     with pytest.raises(StartupError, match="stored"):
         Access(stored=object())
     with pytest.raises(StartupError, match="only"):

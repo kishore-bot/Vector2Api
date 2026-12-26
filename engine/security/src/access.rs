@@ -47,6 +47,10 @@ pub struct Roles {
     named: HashMap<Box<str>, Names>,
     /// Tenant, then user, to the permissions of their stored roles.
     members: HashMap<Box<str>, HashMap<Box<str>, Names>>,
+    /// Roles are stored: a role name kept with a job counts only while its member has it.
+    stored: bool,
+    /// Tenant, then user, to the names of the roles that are stored for them.
+    held: HashMap<Box<str>, HashMap<Box<str>, Names>>,
 }
 
 impl Roles {
@@ -58,6 +62,17 @@ impl Roles {
     pub fn member(&mut self, tenant: &str, user: &str, permissions: Names) {
         let users = self.members.entry(tenant.into()).or_default();
         users.insert(user.into(), permissions);
+    }
+
+    /// These roles are stored ones, so who holds a role is known.
+    pub fn stored(&mut self) {
+        self.stored = true;
+    }
+
+    /// The role names that are stored for this user.
+    pub fn holds(&mut self, tenant: &str, user: &str, roles: Names) {
+        let users = self.held.entry(tenant.into()).or_default();
+        users.insert(user.into(), roles);
     }
 }
 
@@ -119,10 +134,17 @@ impl AccessTable {
             return Err(Error::RolesUnknown);
         }
         let member = state.roles.members.get(tenant).and_then(|users| users.get(user));
-        let named = stored.iter().filter_map(|name| state.roles.named.get(name.as_str()));
+        let held = state.roles.held.get(tenant).and_then(|users| users.get(user));
+        // With stored roles a role that was taken away must not live on by its name.
+        let has = |role: &str| {
+            state.roles.named.contains_key(role)
+                && (!state.roles.stored || held.is_some_and(|held| held.iter().any(|one| **one == *role)))
+        };
+        let named = stored.iter().filter(|name| has(name));
+        let named = named.filter_map(|name| state.roles.named.get(name.as_str()));
         let given: Vec<&Names> = named.chain(member).collect();
         let kept = stored.iter().filter(|wanted| {
-            state.roles.named.contains_key(wanted.as_str())
+            has(wanted)
                 || given.iter().any(|names| names.iter().any(|name| **name == **wanted))
         });
         Ok(kept.cloned().collect())
@@ -226,6 +248,24 @@ mod tests {
             AccessTable::default().still("acme", "ann", &stored),
             Err(Error::RolesUnknown)
         );
+    }
+
+    #[test]
+    fn with_stored_roles_a_role_that_was_taken_away_ends_for_jobs_too() {
+        let held = |holds: bool| {
+            let mut roles = Roles::default();
+            roles.stored();
+            roles.name("staff", &text(&["orders:read"]));
+            if holds {
+                roles.holds("acme", "ann", names(&text(&["staff"])));
+                roles.member("acme", "ann", names(&text(&["orders:read"])));
+            }
+            let table = AccessTable::default();
+            table.replace(roles, None);
+            table.still("acme", "ann", &text(&["staff", "orders:read"])).unwrap()
+        };
+        assert_eq!(held(true), text(&["staff", "orders:read"]));
+        assert_eq!(held(false), Vec::<String>::new());
     }
 
     #[test]

@@ -3,6 +3,7 @@
 //! request.
 
 mod access;
+mod access_stored;
 mod answer;
 mod borders;
 mod build;
@@ -29,6 +30,7 @@ mod work_mark;
 mod world;
 
 pub(crate) use access::Access;
+pub(crate) use access_stored::StoredCode;
 pub(crate) use borders::{borders, shown};
 pub(crate) use contract::{ContractSpec, mark_contract};
 pub(crate) use feature::{Feature, Features, caller_globals};

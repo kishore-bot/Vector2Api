@@ -1,11 +1,28 @@
-# Roles and rules: who may do what. Declarations only: the engine checks the
-# roles in Rust, and the rules of the app run in Python before the handler.
-# Stored roles, fresh=True and `only` are not built: an app that asks for them
-# does not start.
+# Roles and rules: who may do what. Declarations in Python, the roles of the code
+# are checked by the engine, and the rules of the app run in Python before the
+# handler. This library holds the stored roles: an app without
+# `Access(stored=StoredRoles())` loads it and never asks it anything. `only` (which
+# rows a user may see) is not built: an app that uses it does not start.
 [module]
 name = "roles"
 about = "Roles and rules: who may do what"
 state = "trial"
-library = false
 needs = []
-gives = []
+gives = [
+    "roles.load/1", "roles.ready/1", "roles.fresh/1", "roles.add_role/1", "roles.change_role/1",
+    "roles.remove_role/1", "roles.give/1", "roles.take/1", "roles.members/1", "roles.roles/1",
+    "roles.roles_of/1", "roles.first_admin/1",
+]
+private = ["roles.load/1", "roles.ready/1"]
+# Both only for an app with stored roles.
+prepare = "roles.load/1"
+ready = "roles.ready/1"
+# The order is fixed: `src/lib.rs` reads them by their place. All optional, so an
+# app with roles of the code only needs no database.
+uses = [
+    "engine.access/1?",
+    { service = "db.load/1?", entry = "database" },
+    { service = "db.run/1?", entry = "database" },
+    { service = "db.begin/1?", entry = "database" },
+    { service = "db.end/1?", entry = "database" },
+]

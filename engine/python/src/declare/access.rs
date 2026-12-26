@@ -9,6 +9,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyType};
 use v2_security::{AccessTable, Roles, valid_permission};
 
+use super::access_stored::{self, StoredCode};
 use super::tools::{Tools, module_of, type_name};
 use crate::errors::stop;
 
@@ -34,6 +35,8 @@ pub(crate) struct Said {
 #[derive(Default)]
 pub(crate) struct Access<'py> {
     given: bool,
+    /// `refresh` of `stored=StoredRoles()`, in milliseconds.
+    stored: Option<u32>,
     roles: Vec<(String, Vec<String>)>,
     rules: Vec<RuleClass<'py>>,
     /// Every permission that the code knows, with its `Can` objects: two classes
@@ -41,6 +44,8 @@ pub(crate) struct Access<'py> {
     known: RefCell<BTreeMap<String, Vec<Bound<'py, PyAny>>>>,
     /// Permissions that a route asks for.
     used: RefCell<HashSet<String>>,
+    /// Permissions of routes that were planned without the database check.
+    planned_open: RefCell<HashSet<String>>,
 }
 
 fn is_access(value: &Bound<'_, PyAny>) -> PyResult<bool> {
@@ -110,6 +115,10 @@ impl<'py> Access<'py> {
     }
 
     fn read_object(&mut self, object: &Bound<'py, PyAny>) -> PyResult<()> {
+        self.stored = access_stored::refresh(&object.getattr("stored")?)?;
+        if self.stored.is_some() {
+            self.known.borrow_mut().entry(access_stored::MANAGE.into()).or_default();
+        }
         let mut names = HashSet::new();
         for role in object.getattr("roles")?.try_iter()? {
             let role = role?;
@@ -173,12 +182,33 @@ impl<'py> Access<'py> {
 
     /// With roles or rules every route says who may call it.
     fn strict(&self) -> bool {
-        !self.roles.is_empty() || !self.rules.is_empty()
+        self.stored.is_some() || !self.roles.is_empty() || !self.rules.is_empty()
     }
 
     /// The rule classes of the app, which become providers.
     pub fn rules(&self) -> &[RuleClass<'py>] {
         &self.rules
+    }
+
+    /// Whether the permission is asked in the database for each request: a `Can`
+    /// of it says `fresh=True`. Asked once for each route while it is planned.
+    pub fn fresh(&self, permission: &str) -> PyResult<bool> {
+        let fresh = self.marked_fresh(permission)?;
+        if !fresh {
+            self.planned_open.borrow_mut().insert(permission.into());
+        } else if self.stored.is_none() {
+            stop!("{permission:?} has fresh=True, which asks the stored roles. Give Access(stored=StoredRoles()).");
+        }
+        Ok(fresh)
+    }
+
+    fn marked_fresh(&self, permission: &str) -> PyResult<bool> {
+        for object in self.known.borrow().get(permission).into_iter().flatten() {
+            if object.getattr_opt("fresh")?.is_some_and(|fresh| fresh.is_truthy().unwrap_or(true)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The rule classes that decide about this permission.
@@ -259,6 +289,12 @@ impl<'py> Access<'py> {
                 }
             }
         }
+        // A route that named it as a text, before the app knew that it is fresh.
+        for name in self.planned_open.borrow().iter() {
+            if self.marked_fresh(name)? {
+                stop!("{name:?} has fresh=True, but a route names it as a text. Name the Can there, such as OrderCan.READ.");
+            }
+        }
         let used = self.used.borrow();
         for rule in &self.rules {
             if let Some(name) = rule.permissions.iter().find(|name| !used.contains(*name)) {
@@ -272,9 +308,21 @@ impl<'py> Access<'py> {
         Ok(())
     }
 
+    /// What the module `roles` needs of the code, with stored roles. Ask after
+    /// every route was read.
+    pub fn stored_code(&self) -> Option<StoredCode> {
+        let known = self.known.borrow().keys().cloned().collect();
+        let code = |refresh_ms| StoredCode { refresh_ms, roles: self.roles.clone(), known };
+        self.stored.map(code)
+    }
+
     /// The role table of the engine, when the app has roles. Roles of the code
     /// never get old. Rules alone need no table.
     pub fn table(&self) -> Option<AccessTable> {
+        // Stored roles: everybody is refused until their module has loaded them.
+        if self.stored.is_some() {
+            return Some(AccessTable::default());
+        }
         if self.roles.is_empty() {
             return None;
         }

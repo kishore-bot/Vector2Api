@@ -16,7 +16,7 @@ mod set_cookie;
 mod vary;
 mod writes;
 
-pub use access::{Access, AccessTable, Roles};
+pub use access::{Access, AccessTable, Roles, names};
 pub use adaptive::{Adaptive, AdaptiveLimit, AdaptivePermit, LatencySample};
 pub use auth::{Authenticator, Caller, StaticTokens, bearer_token};
 pub use cache::{KEEP, TokenCache, TokenKey, token_key};

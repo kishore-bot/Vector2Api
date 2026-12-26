@@ -25,7 +25,24 @@ caller's tenant (locked in a command), and the rules decide. The handler loads
 the row itself if it needs it. Everything fails closed: a rule that raises says
 no, and a mistake in the declarations stops the app before it serves.
 
-Not built yet, and refused: stored roles, `fresh=True`, rules with `only`.
+Roles that admins change while the app runs, per tenant:
+
+    Access(roles=[Staff, Admin], stored=StoredRoles(refresh=5))
+
+    @unit
+    class Team:
+        access: Access
+
+        @command(path="/members/{user}/{role}", allow=AccessCan.MANAGE)
+        async def give(self, user: str, role: str) -> None:
+            await self.access.give(user, role)
+
+The permissions and the roles of the code stay in the code. See `_stored.py` for
+the rules of the calls. A permission that cannot wait for the next refresh is
+`Can("orders:refund", fresh=True)`: it is asked in the database for each request,
+which costs three queries, and two more for each stored role of the caller.
+
+Not built yet, and refused: rules with `only`.
 """
 
 import inspect
@@ -36,7 +53,9 @@ from typing import ClassVar
 from vector2 import provider
 from vector2.errors import StartupError
 
-__all__ = ["SIGNED_IN", "Access", "Can", "Role", "rule"]
+from ._stored import Calls, RoleInfo, StoredRoles
+
+__all__ = ["SIGNED_IN", "Access", "AccessCan", "Can", "Role", "RoleInfo", "StoredRoles", "rule"]
 
 _ROLE_NAME = re.compile(r"[a-z][a-z0-9-]{0,63}")
 
@@ -51,15 +70,16 @@ class Can(str):
 
     __vector_can__ = True
     signed_in: bool = False
+    #: Asked in the database for each request. Needs stored roles.
+    fresh: bool = False
     # Every permission of the class, in order.
     _all: ClassVar[tuple["Can", ...]] = ()
     # The rule classes that were declared for this permission.
     _rules: list[type]
 
     def __new__(cls, name: str, *, fresh: bool = False):
-        if fresh:
-            raise StartupError(f"{str(name)!r}: fresh=True is not built yet. Remove it")
         made = super().__new__(cls, name)
+        made.fresh = fresh is True
         made._rules = []
         return made
 
@@ -71,7 +91,7 @@ class Can(str):
                 continue
             if value in found:
                 raise StartupError(f"{cls.__name__}.{name}: the permission {str(value)!r} is there twice")
-            found[value] = made = Can.__new__(cls, str(value))
+            found[value] = made = Can.__new__(cls, str(value), fresh=getattr(value, "fresh", False))
             setattr(cls, name, made)
         if not found:
             raise StartupError(f'{cls.__name__} has no permission. Add one, such as READ = "orders:read"')
@@ -145,19 +165,27 @@ def rule(*permissions: Can):
     return mark
 
 
-class Access:
+class AccessCan(Can):
+    #: Reading and changing stored roles.
+    MANAGE = "access:manage"
+
+
+class Access(Calls):
     """Everything about who may do what, in one object, given to the app:
     `App(..., provide=[Access(roles=[Staff, Admin], rules=[RefundRule])])`.
 
     With roles or rules, every route of the app names a permission, or says
     `public=True` or `allow=SIGNED_IN`. The permissions of a caller may name
-    roles, beside or instead of single permissions."""
+    roles, beside or instead of single permissions.
+
+    With `stored=StoredRoles()` the object also has the calls that change roles."""
 
     __vector_access__ = True
 
     def __init__(self, *, roles: Iterable[type[Role]] = (), rules: Iterable[type] = (), stored: object = None):
-        if stored is not None:
-            raise StartupError("Access(stored=...) is not built yet. Name the roles in the code")
+        if stored is not None and not isinstance(stored, StoredRoles):
+            raise StartupError("Access(stored=...) takes StoredRoles()")
+        self.stored = stored
         self.roles = tuple(roles)
         self.rules = tuple(rules)
         for role in self.roles:

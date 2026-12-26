@@ -8,6 +8,8 @@ use pyo3::types::{PyDict, PyTuple};
 use v2_config::{Config, EventLoop, LimitSettings, ServerSettings, Shape};
 use v2_security::AccessTable;
 
+use crate::declare::StoredCode;
+
 use super::make::Maker;
 use super::steps::Steps;
 use super::modules;
@@ -69,6 +71,8 @@ pub(crate) struct App {
     pub(super) works: Vec<Runnable>,
     /// What the roles of the code allow. None without roles and rules.
     pub(super) roles: Option<Arc<AccessTable>>,
+    /// With `Access(stored=...)`: what the code says, for the module `roles`.
+    pub(super) stored: Option<Arc<StoredCode>>,
 }
 
 #[pymethods]
@@ -146,7 +150,12 @@ impl App {
     /// `(module, service)` of each module that names a service for `kind`,
     /// "prepare" or "ready".
     fn _module_starts(&self, kind: &str) -> PyResult<Vec<(String, String)>> {
-        starts::starts(self.modules.as_ref(), kind)
+        let mut found = starts::starts(self.modules.as_ref(), kind)?;
+        // Without stored roles the module of roles has no tables and nothing to renew.
+        if self.stored.is_none() {
+            found.retain(|(module, _)| module != "roles");
+        }
+        Ok(found)
     }
 
     /// Calls the start service of one module. Awaiting it gives its answer.

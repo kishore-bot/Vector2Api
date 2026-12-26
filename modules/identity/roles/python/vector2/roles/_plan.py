@@ -11,14 +11,16 @@ from vector2 import Caller
 from vector2.errors import StartupError
 
 
-def route(where: str, permission: str, rules: tuple, path: list, body: type | None, address: str) -> tuple:
+def route(where: str, permission: str, rules: tuple, path: list, body: type | None, address: str,
+          fresh: bool = False) -> tuple:
     """`rules` are the rule classes of the permission, `path` is (name, type) for
     each path parameter of the handler, `body` the class of its body or None,
     `address` the whole path of the route, such as "/orders/{id}".
 
     Gives `(spec, keys)`: `keys` are the places in `path` of the ids that load a
     row, in the order in which `_guard.check` gets them. `spec` is
-    `(where, asks, rows)`: an ask is (rule place, rule name, places of the
+    `(where, asks, rows, fresh)`: `fresh` is the permission when it is asked in the
+    database, else None. An ask is (rule place, rule name, places of the
     values), and a row is (rule place, locked loader, unlocked loader).
     The values are: the caller, the rows, then the body."""
     models: list[type] = []
@@ -37,7 +39,7 @@ def route(where: str, permission: str, rules: tuple, path: list, body: type | No
         places = tuple(0 if kind == "caller" else 1 + models.index(model) if kind == "row" else body_at
                        for kind, model, _ in wanted)
         asks.append((at, cls.__name__, places))
-    return (where, tuple(asks), tuple(rows)), keys
+    return (where, tuple(asks), tuple(rows), permission if fresh else None), keys
 
 
 def _wanted(where: str, permission: str, cls: type, path: list, body: type | None, address: str) -> list:

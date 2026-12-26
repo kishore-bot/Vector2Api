@@ -31,6 +31,8 @@ pub struct Identity {
     cap: Option<Vec<String>>,
     /// The cap is only a ceiling: the caller is not a limited credential.
     full: bool,
+    /// Made from what was stored with background work, not from a token.
+    work: bool,
     /// `permissions` inside `cap`, worked out once so no request does it.
     counted: Option<Vec<String>>,
     /// Who counts for a rate when the user has no name, such as one fixed token.
@@ -57,6 +59,7 @@ impl Identity {
             permissions,
             cap,
             full: false,
+            work: false,
             counted,
             account: None,
             kept: OnceLock::new(),
@@ -75,6 +78,22 @@ impl Identity {
     pub fn of_full_account(mut self) -> Self {
         self.full = true;
         self
+    }
+
+    /// The names were stored with background work. They may hold what a role
+    /// gave then, so `claims` gives none of them.
+    pub fn of_work(mut self) -> Self {
+        self.work = true;
+        self
+    }
+
+    pub fn from_work(&self) -> bool {
+        self.work
+    }
+
+    /// What a token itself says, for a check that asks the roles of this moment.
+    pub fn claims(&self) -> &[String] {
+        if self.work { &[] } else { &self.permissions }
     }
 
     pub fn account(&self) -> Option<&[u8; 32]> {
@@ -216,6 +235,15 @@ mod tests {
         assert!(!identity.limited());
         assert!(identity.permits("b") && !identity.permits("a"));
         assert_eq!(identity.cap(), Some(&text(&["b"])[..]));
+    }
+
+    #[test]
+    fn stored_work_claims_nothing() {
+        let identity = Identity::new("t".into(), "u".into(), text(&["a"]), Some(text(&["a"])));
+        assert_eq!(identity.claims(), text(&["a"]));
+        let work = identity.of_work();
+        assert!(work.from_work() && work.claims().is_empty());
+        assert_eq!(work.counted(), text(&["a"]));
     }
 
     #[test]

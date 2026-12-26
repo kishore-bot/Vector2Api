@@ -3,6 +3,7 @@
 //! routes and work when its server is made, and the network thread attaches its
 //! runtime when it starts. Until then a call fails.
 
+mod access;
 mod call;
 mod info;
 mod paths;
@@ -19,6 +20,7 @@ use v2_loader::{Completer, Doors, Owned, Switch, cell_answer};
 use v2_abi::{Cell, OK};
 use v2_runtime::App as Routes;
 
+pub(crate) use access::AccessDoor;
 pub(crate) use info::{Info, of as infos_of};
 pub(crate) use paths::{check as check_web, placed as place_web};
 pub(crate) use pulse::{Recording, switched};
@@ -37,6 +39,7 @@ pub(crate) struct Engine {
     runtime: RwLock<Option<tokio::runtime::Handle>>,
     inner: Arc<Gate>,
     work: RwLock<Option<WorkDoor>>,
+    access: RwLock<Option<AccessDoor>>,
 }
 
 fn read<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
@@ -52,6 +55,7 @@ impl Engine {
             runtime: RwLock::new(None),
             inner: Gate::new(INNER_CALLS),
             work: RwLock::new(None),
+            access: RwLock::new(None),
         }
     }
 
@@ -65,6 +69,11 @@ impl Engine {
     /// Binds the marked methods of the app. Called when its server is made.
     pub(crate) fn bind_work(&self, door: WorkDoor) {
         *self.work.write().unwrap_or_else(PoisonError::into_inner) = Some(door);
+    }
+
+    /// Binds the roles of an app with stored roles. Called when its server is made.
+    pub(crate) fn bind_access(&self, door: AccessDoor) {
+        *self.access.write().unwrap_or_else(PoisonError::into_inner) = Some(door);
     }
 
     /// Gives the runtime that drives the calls. Called when the network thread starts.
@@ -90,6 +99,7 @@ impl Doors for Engine {
         match service {
             "engine.works/1" => return self.works(asker, args, done),
             "engine.work/1" => return self.work(asker, args, switch, done),
+            "engine.access/1" => return self.access(asker, args, done),
             _ => {}
         }
         if service == "engine.routes/1" {

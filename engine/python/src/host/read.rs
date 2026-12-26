@@ -233,8 +233,10 @@ pub(super) fn app<'py>(
         );
     }
     let roles = access.table().map(Arc::new);
+    let stored = access.stored_code().map(Arc::new);
     Ok(App {
         roles,
+        stored,
         config: Mutex::new(config),
         name: app.name,
         flavor,
