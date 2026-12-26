@@ -1,0 +1,6 @@
+[module]
+name = "langchain"
+about = "Bridge to LangChain and LangGraph (the one module with Python inside)"
+state = "planned"
+needs = ["ai"]
+gives = []

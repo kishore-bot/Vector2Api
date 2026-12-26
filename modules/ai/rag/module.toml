@@ -1,0 +1,6 @@
+[module]
+name = "rag"
+about = "Answers from your own documents, with sources"
+state = "planned"
+needs = ["ai", "postgres"]
+gives = []

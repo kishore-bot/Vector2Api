@@ -1,0 +1,6 @@
+[module]
+name = "ai"
+about = "One door to language models, with quota, price and limits"
+state = "planned"
+needs = []
+gives = ["ai.chat/1", "ai.embed/1"]

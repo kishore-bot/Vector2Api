@@ -1,0 +1,6 @@
+[module]
+name = "grpc"
+about = "gRPC"
+state = "planned"
+needs = []
+gives = []

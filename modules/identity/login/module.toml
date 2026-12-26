@@ -1,0 +1,6 @@
+[module]
+name = "login"
+about = "Passwords, tokens, API keys, two-step login and passkeys"
+state = "planned"
+needs = ["accounts"]
+gives = []

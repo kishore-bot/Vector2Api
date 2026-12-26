@@ -1,0 +1,6 @@
+[module]
+name = "nats"
+about = "NATS for events"
+state = "planned"
+needs = ["events"]
+gives = []

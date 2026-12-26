@@ -1,0 +1,6 @@
+[module]
+name = "csv"
+about = "Typed CSV in and out"
+state = "planned"
+needs = []
+gives = []

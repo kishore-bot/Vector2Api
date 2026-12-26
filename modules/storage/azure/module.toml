@@ -1,0 +1,6 @@
+[module]
+name = "azure"
+about = "Azure Blob Storage"
+state = "planned"
+needs = ["storage"]
+gives = ["storage.files/1"]

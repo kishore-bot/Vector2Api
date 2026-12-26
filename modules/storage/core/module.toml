@@ -1,0 +1,6 @@
+[module]
+name = "storage"
+about = "One way to store files, on any provider"
+state = "planned"
+needs = []
+gives = []

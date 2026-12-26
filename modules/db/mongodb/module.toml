@@ -1,0 +1,6 @@
+[module]
+name = "mongodb"
+about = "MongoDB"
+state = "planned"
+needs = ["db"]
+gives = ["db.execute/1"]

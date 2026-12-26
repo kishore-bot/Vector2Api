@@ -1,0 +1,6 @@
+[module]
+name = "notify"
+about = "SMS and push messages"
+state = "planned"
+needs = []
+gives = []

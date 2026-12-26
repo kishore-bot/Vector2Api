@@ -1,0 +1,6 @@
+[module]
+name = "mqtt"
+about = "MQTT"
+state = "planned"
+needs = []
+gives = []

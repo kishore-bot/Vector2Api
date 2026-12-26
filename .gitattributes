@@ -1,0 +1,2 @@
+# Sources build on Linux, so keep LF line endings on every system
+* text=auto eol=lf

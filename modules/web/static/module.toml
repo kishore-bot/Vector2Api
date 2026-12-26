@@ -1,0 +1,6 @@
+[module]
+name = "static"
+about = "Files from a folder"
+state = "planned"
+needs = []
+gives = []

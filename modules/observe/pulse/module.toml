@@ -1,0 +1,6 @@
+[module]
+name = "pulse"
+about = "What your app did: requests, errors, slow queries"
+state = "planned"
+needs = []
+gives = []

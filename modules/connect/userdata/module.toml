@@ -1,0 +1,6 @@
+[module]
+name = "userdata"
+about = "Export and erase the data of a person"
+state = "planned"
+needs = ["db.execute/1"]
+gives = []

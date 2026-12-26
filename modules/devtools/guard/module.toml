@@ -1,0 +1,6 @@
+[module]
+name = "guard"
+about = "Reviews changes made by coding agents"
+state = "planned"
+needs = []
+gives = []

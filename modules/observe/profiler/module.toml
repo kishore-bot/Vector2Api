@@ -1,0 +1,6 @@
+[module]
+name = "profiler"
+about = "Where the CPU time goes"
+state = "planned"
+needs = []
+gives = []

@@ -1,0 +1,6 @@
+[module]
+name = "payments"
+about = "Payments between agents and services"
+state = "planned"
+needs = []
+gives = []

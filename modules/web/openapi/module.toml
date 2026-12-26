@@ -1,0 +1,6 @@
+[module]
+name = "openapi"
+about = "OpenAPI description and the docs page"
+state = "planned"
+needs = []
+gives = []

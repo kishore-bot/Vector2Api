@@ -1,0 +1,6 @@
+[module]
+name = "redis"
+about = "Redis streams for events"
+state = "planned"
+needs = ["events"]
+gives = []

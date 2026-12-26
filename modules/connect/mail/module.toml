@@ -1,0 +1,6 @@
+[module]
+name = "mail"
+about = "Mail over SMTP"
+state = "planned"
+needs = []
+gives = ["mail.send/1"]

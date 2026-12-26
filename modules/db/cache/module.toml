@@ -1,0 +1,6 @@
+[module]
+part = "db.cache"
+about = "Answers kept until their table changes"
+state = "planned"
+needs = ["db"]
+gives = []

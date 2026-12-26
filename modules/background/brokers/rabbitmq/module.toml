@@ -1,0 +1,6 @@
+[module]
+name = "rabbitmq"
+about = "RabbitMQ for events"
+state = "planned"
+needs = ["events"]
+gives = []

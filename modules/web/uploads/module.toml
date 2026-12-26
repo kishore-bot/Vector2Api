@@ -1,0 +1,6 @@
+[module]
+name = "uploads"
+about = "Large files in parts"
+state = "planned"
+needs = []
+gives = []

@@ -1,0 +1,6 @@
+[module]
+name = "sql"
+about = "SQL text and transactions for every SQL database"
+state = "planned"
+needs = ["db"]
+gives = []

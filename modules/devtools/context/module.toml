@@ -1,0 +1,6 @@
+[module]
+name = "context"
+about = "Tells coding agents what exists in your app"
+state = "planned"
+needs = []
+gives = []

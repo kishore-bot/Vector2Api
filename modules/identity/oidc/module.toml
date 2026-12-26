@@ -1,0 +1,6 @@
+[module]
+name = "oidc"
+about = "Login with an outside provider"
+state = "planned"
+needs = []
+gives = []

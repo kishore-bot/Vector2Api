@@ -1,0 +1,6 @@
+[module]
+name = "testing"
+about = "Tests with injection, fakes and a test database"
+state = "planned"
+needs = []
+gives = []

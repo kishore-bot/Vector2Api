@@ -1,0 +1,6 @@
+[module]
+name = "sessions"
+about = "Sealed cookies for browser apps"
+state = "planned"
+needs = []
+gives = []

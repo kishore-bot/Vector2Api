@@ -1,0 +1,6 @@
+[module]
+name = "compression"
+about = "gzip, zstd and brotli answers"
+state = "planned"
+needs = []
+gives = []

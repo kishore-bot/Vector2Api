@@ -1,0 +1,6 @@
+[module]
+name = "a2a"
+about = "Agent to agent calls"
+state = "planned"
+needs = []
+gives = []

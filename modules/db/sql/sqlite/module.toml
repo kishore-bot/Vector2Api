@@ -1,0 +1,6 @@
+[module]
+name = "sqlite"
+about = "SQLite, a database in one file"
+state = "planned"
+needs = ["sql"]
+gives = ["db.execute/1"]

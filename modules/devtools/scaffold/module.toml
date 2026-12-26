@@ -1,0 +1,6 @@
+[module]
+name = "scaffold"
+about = "New projects and features from templates"
+state = "planned"
+needs = []
+gives = []

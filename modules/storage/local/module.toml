@@ -1,0 +1,6 @@
+[module]
+name = "local"
+about = "Files on this machine"
+state = "planned"
+needs = ["storage"]
+gives = ["storage.files/1"]

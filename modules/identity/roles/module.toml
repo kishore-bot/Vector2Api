@@ -1,0 +1,6 @@
+[module]
+name = "roles"
+about = "Roles and rules, also roles that admins add"
+state = "planned"
+needs = ["db.execute/1"]
+gives = []

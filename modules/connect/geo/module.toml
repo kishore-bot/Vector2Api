@@ -1,0 +1,6 @@
+[module]
+name = "geo"
+about = "Maps: PostGIS and OGC"
+state = "planned"
+needs = ["postgres"]
+gives = []

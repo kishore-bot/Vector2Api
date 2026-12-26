@@ -1,0 +1,6 @@
+[module]
+name = "files"
+about = "File sharing over HTTPS and WebDAV"
+state = "planned"
+needs = ["storage.files/1", "db.execute/1"]
+gives = []

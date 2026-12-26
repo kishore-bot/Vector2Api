@@ -1,0 +1,6 @@
+[module]
+name = "postgres"
+about = "PostgreSQL"
+state = "planned"
+needs = ["sql"]
+gives = ["db.execute/1"]

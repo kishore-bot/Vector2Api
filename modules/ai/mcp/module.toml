@@ -1,0 +1,6 @@
+[module]
+name = "mcp"
+about = "MCP server and client"
+state = "planned"
+needs = []
+gives = []
