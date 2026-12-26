@@ -4,6 +4,7 @@ engine reads the marks once, when the app is made, and reports every mistake."""
 import dataclasses
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import date
 from typing import Annotated, Literal, dataclass_transform, overload
 
 from vector2.fields import AdaptiveLimit, Rate
@@ -43,6 +44,14 @@ class OperationMark:
     etag: bool = False
     rate: Rate | None = None
     adaptive: AdaptiveLimit | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class VersionMark:
+    number: int
+    deprecated: date | None
+    sunset: date | None
+    before: "VersionMark | None"
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,6 +158,28 @@ def stream(fn=None, /, *, path=None, public=False, allow=None, rate=None):
     """
     mark = OperationMark("GET", path, public, allow, streams=True, rate=rate)
     return _marking("__vector_operation__", mark, fn)
+
+
+def versioned[T](
+    number: int, *, deprecated: date | None = None, sunset: date | None = None,
+) -> Callable[[type[T]], type[T]]:
+    """Gives a unit a version, so it is served under `/v2/...`:
+
+        @versioned(1, deprecated=date(2026, 6, 1), sunset=date(2027, 1, 1))
+        @unit
+        class Orders:
+
+    `deprecated` is the day the version was marked old, and `sunset` the day it
+    stops working; both are at midnight UTC. A dated version says so in the
+    `Deprecation` and `Sunset` headers, and answers 410 from the sunset day on.
+    Keep one unit class for each version.
+    """
+
+    def leave(cls: type[T]) -> type[T]:
+        before = vars(cls).get("__vector_version__")
+        return _marking("__vector_version__", VersionMark(number, deprecated, sunset, before), cls)
+
+    return leave
 
 
 def on_start(fn=None, /, *, timeout: float = 10):

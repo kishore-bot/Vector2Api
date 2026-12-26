@@ -12,14 +12,14 @@ use hyper::body::{Body, Incoming};
 use tokio::time::{Instant, timeout_at};
 use v2_core::Response;
 use v2_core::pulse::Pulse;
-use v2_runtime::{BodyRule, Call};
+use v2_runtime::{Asked, BodyRule, Call};
 
 use super::body::{TcpBody, Trailed};
 use super::finish::Finish;
 use super::read::{ReadError, header_size_fits, read_body};
 use super::requests::TcpRequests;
-use crate::Limits;
 use crate::protocol::{CallProtocol, ReadFailure};
+use crate::{Limits, finishing};
 
 /// Reads the body, asks the application and holds the places of one request.
 pub struct Exchange<'r> {
@@ -110,6 +110,7 @@ impl TcpRequests {
         head: RequestHead,
         input: Incoming,
         peer: IpAddr,
+        asked: Option<Asked>,
     ) -> http::Response<TcpBody> {
         let start = Instant::now();
         let mut exchange = Exchange {
@@ -144,7 +145,11 @@ impl TcpRequests {
         finish.result = answer.outcome.or(finish.result);
         let close = !http2 && !input.is_end_stream();
         match answer.end {
-            None => self.response(answer.response, finish, false, close),
+            None => {
+                let mut response = answer.response;
+                finishing::finish(&*self.service, asked, &mut response, deadline).await;
+                self.response(response, finish, false, close)
+            }
             Some(end) => {
                 let mut response = answer.response;
                 let trailed = Trailed::new(response.parts.take(), end, deadline);

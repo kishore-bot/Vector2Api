@@ -1,0 +1,79 @@
+//! `[cors]`, `[compression]` and the session cookie of `[security]`: read when the
+//! app is made, and given to the engine when its server is made.
+
+use std::sync::Arc;
+
+use pyo3::PyResult;
+use v2_config::{CompressionSettings, Config, CorsSettings};
+use v2_runtime::{App as Routes, Coding, Compression};
+use v2_security::{CorsRules, WriteRule};
+
+use super::encoder::{ModuleEncoder, SERVICE};
+use super::modules;
+use crate::errors::{from_core, stop};
+
+pub(super) struct Web {
+    cors: Option<CorsSettings>,
+    /// Set only when a module in use compresses.
+    compression: Option<CompressionSettings>,
+    session_cookie: Option<String>,
+}
+
+impl Web {
+    pub fn read(
+        config: &mut Config,
+        modules: Option<&modules::Plan>,
+        session_cookie: Option<String>,
+    ) -> PyResult<Self> {
+        let cors = config.cors().map_err(from_core)?;
+        let section = config.compression().map_err(from_core)?;
+        let in_use = modules.is_some_and(|plan| plan.gives(SERVICE));
+        let compression = match section {
+            Some(section) if section.enabled && !in_use => stop!(
+                "vector.toml has [compression], but no module in [modules] use compresses. Add \
+                 \"compression\" to use after `vector2 install compression`, or set enabled = false."
+            ),
+            Some(section) => section.enabled.then_some(section),
+            // In use without a section: the usual settings.
+            None => in_use.then(CompressionSettings::default),
+        };
+        Ok(Self {
+            cors,
+            compression,
+            session_cookie,
+        })
+    }
+
+    /// The app with these settings. It must have all its routes.
+    pub fn apply(&self, mut app: Routes) -> PyResult<Routes> {
+        if let Some(cookie) = &self.session_cookie {
+            let origins = self.cors.as_ref().map_or(&[][..], |cors| &cors.origins);
+            app = app.with_write_rule(WriteRule::new(cookie, origins));
+        }
+        if let Some(cors) = &self.cors {
+            let rules = CorsRules {
+                origins: cors.origins.clone(),
+                methods: cors.methods.clone().unwrap_or_else(|| app.route_methods()),
+                headers: cors.headers.clone().unwrap_or_else(|| app.route_headers()),
+                expose: cors.expose.clone(),
+                credentials: cors.credentials,
+                max_age: cors.max_age,
+            };
+            app = match app.with_cors(rules) {
+                Some(app) => app,
+                None => stop!("vector.toml [cors]: a value cannot be sent in a header"),
+            };
+        }
+        if let Some(settings) = &self.compression {
+            let encoder = ModuleEncoder::new(&modules::current()?)?;
+            let names = settings.codings.iter();
+            let codings = names.filter_map(|name| Coding::from_name(name)).collect();
+            app = app.with_compression(Compression::new(
+                settings.threshold,
+                codings,
+                Arc::new(encoder),
+            ));
+        }
+        Ok(app)
+    }
+}

@@ -290,6 +290,18 @@ impl Values {
         }
     }
 
+    /// A list of texts.
+    pub(crate) fn texts(&mut self) -> Option<Vec<String>> {
+        let Data::List(items) = self.0.next()?? else {
+            return None;
+        };
+        let text = |item| match item {
+            Data::Value(Value::Text(text)) => Some(text.into()),
+            _ => None,
+        };
+        Some(items.into_iter().filter_map(text).collect())
+    }
+
     pub(crate) fn flag(&mut self) -> Option<bool> {
         match self.next()? {
             Value::Bool(flag) => Some(flag),

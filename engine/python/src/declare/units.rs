@@ -8,6 +8,7 @@ use http::Method;
 use pyo3::prelude::*;
 use v2_inject::{From, Graph, NodeId, Plan, Provider, Request};
 use v2_router::Param;
+use v2_runtime::Version;
 use v2_schema::{Named, Slot, Type, Value};
 use v2_security::{AdaptiveLimit, RouteRate, valid_permission};
 
@@ -16,6 +17,7 @@ use super::describe;
 use super::marks::{OPERATION, OperationMark, UNIT, UnitMark};
 use super::shape::{Shape, keeps_rules};
 use super::tools::{Parameter, Tools, module_of, own, type_name};
+use super::version::{self, Versioned};
 use super::world::PyWorld;
 use crate::errors::{from_core, stop};
 use crate::values::{Caller, ClientAddress, is_class};
@@ -65,6 +67,8 @@ pub(crate) struct Operation {
     pub is_async: bool,
     pub etag: bool,
     pub client: bool,
+    /// Set for a dated version of `@versioned`.
+    pub version: Option<Version>,
     pub rate: Option<RouteRate>,
     pub adaptive: Option<AdaptiveLimit>,
     /// The number of the unit, and the name of the method.
@@ -132,6 +136,7 @@ pub(crate) fn compile<'py>(
     for (number, (_, class)) in units.iter().enumerate() {
         let unit = own(class, UNIT)?.expect("a unit has its mark");
         let unit: UnitMark = unit.extract()?;
+        let version = version::of(class)?;
         for name in class.dir()? {
             let name: String = name.extract()?;
             let member = tools.getattr_static.call1((class, &name))?;
@@ -145,6 +150,7 @@ pub(crate) fn compile<'py>(
                 tools,
                 class,
                 unit: &unit,
+                version: version.as_ref(),
                 number,
                 place: format!("{}.{name}", type_name(class)),
                 name,
@@ -174,6 +180,7 @@ struct Handler<'a, 'py> {
     tools: &'a Tools<'py>,
     class: &'a Bound<'py, PyAny>,
     unit: &'a UnitMark,
+    version: Option<&'a Versioned>,
     number: usize,
     name: String,
     place: String,
@@ -310,6 +317,7 @@ impl<'py> Handler<'_, 'py> {
                 client: sources
                     .iter()
                     .any(|source| matches!(source, Source::Client)),
+                version: self.version.and_then(|version| version.dates.clone()),
                 rate: self.rate()?,
                 adaptive: self.adaptive()?,
                 unit: self.number,
@@ -474,7 +482,11 @@ impl<'py> Handler<'_, 'py> {
         }
         let path = format!("{}/{}", base.trim_end_matches('/'), last.trim_matches('/'));
         let path = path.trim_end_matches('/');
-        Ok(if path.is_empty() { "/" } else { path }.into())
+        let path = if path.is_empty() { "/" } else { path };
+        match self.version {
+            Some(version) => version.path(&type_name(self.class), &base, path),
+            None => Ok(path.into()),
+        }
     }
 }
 

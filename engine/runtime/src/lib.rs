@@ -13,9 +13,11 @@ pub mod native;
 mod request;
 mod route;
 mod service;
+mod web;
 
 pub use app::{App, BuildError, valid_path};
 pub use idempotency::{IDEMPOTENCY_KEY, Keyed, MAX_KEY};
 pub use request::{BodyRule, Call, Head, RawRequest};
 pub use route::Route;
 pub use service::{Reply, Service};
+pub use web::{Accepted, Asked, Coding, Compression, Encoded, Encoder, PendingEncode, Version};

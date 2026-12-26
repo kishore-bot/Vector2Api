@@ -1,0 +1,18 @@
+[package]
+name = "v2-compression"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+brotli = "9.1.6"
+# The Rust backend: no system library.
+flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
+tokio = { version = "1", default-features = false, features = ["rt", "sync"] }
+v2-sdk = { path = "../../../engine/sdk", features = ["async"] }
+# Builds its own C library.
+zstd = { version = "0.14.6", default-features = false }
