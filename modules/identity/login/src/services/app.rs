@@ -111,3 +111,31 @@ pub(crate) fn delete(call: Call<Arc<State>>) -> Work {
         Ok(Reply::Nothing)
     })
 }
+
+/// `[asker, tenant, id]` to how many API keys were removed.
+pub(crate) fn remove_keys(call: Call<Arc<State>>) -> Work {
+    Box::pin(async move {
+        let (state, args) = (call.instance(), call.args()?);
+        let tenant = scope(state, args)?;
+        let removed = admin::remove_keys(state, &tenant, args.text(2)?).await.map_err(|f| said(state, &f))?;
+        Ok(Reply::Value(Val::Int(removed)))
+    })
+}
+
+/// `[asker, tenant, id]` to `[[id, name, added, last_used]...]`.
+pub(crate) fn passkeys(call: Call<Arc<State>>) -> Work {
+    Box::pin(async move {
+        let (state, args) = (call.instance(), call.args()?);
+        let tenant = scope(state, args)?;
+        let all = admin::passkeys(state, &tenant, args.text(2)?).await.map_err(|f| said(state, &f))?;
+        let rows = all.iter().map(|passkey| {
+            Val::list([
+                Val::from(passkey.id.as_str()),
+                Val::from(passkey.name.as_str()),
+                Val::Int(passkey.added),
+                Val::Int(passkey.last_used),
+            ])
+        });
+        Ok(Reply::Value(Val::list(rows)))
+    })
+}

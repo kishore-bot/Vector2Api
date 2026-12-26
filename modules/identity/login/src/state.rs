@@ -5,6 +5,7 @@ use std::sync::Arc;
 use tokio::sync::Semaphore;
 use v2_sdk::Level;
 
+use crate::ended::EndedTable;
 use crate::hashing::Hashing;
 use crate::keys::KeyTable;
 use crate::mail::Outbox;
@@ -30,6 +31,7 @@ pub struct State {
     pub(crate) sealer: Option<Sealer>,
     pub(crate) hashing: Hashing,
     pub(crate) keys: KeyTable,
+    pub(crate) ended: EndedTable,
     pub(crate) outbox: Option<Box<dyn Outbox>>,
     pub(crate) behind: Arc<Semaphore>,
     pub(crate) clock: Clock,
@@ -100,6 +102,7 @@ impl State {
             sealer: sealer(&config)?,
             hashing: Hashing::new(config.hashes_at_once),
             keys: KeyTable::default(),
+            ended: EndedTable::default(),
             behind: Arc::new(Semaphore::new(BEHIND)),
             signer,
             store,

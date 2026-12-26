@@ -39,7 +39,7 @@ async fn route(state: &Arc<State>, request: &Request<'_>) -> Result<Web, Fault> 
     match path {
         "sign-up" | "confirm" | "login" | "refresh" | "logout" | "logout-all" | "password"
         | "password/forgot" | "password/reset" | "web/refresh" | "web/logout" => session_routes::answer(state, request, path).await,
-        "me" | "keys" => account_routes::answer(state, request, path).await,
+        "me" | "keys" | "keys/all" => account_routes::answer(state, request, path).await,
         _ => factor_routes::answer(state, request, path).await,
     }
 }

@@ -4,12 +4,13 @@
 
 use crate::fault::Fault;
 use crate::flows::api_keys::renew;
+use crate::flows::ended::{ended, keep_until};
 use crate::flows::sign_up::account;
 use crate::flows::{Caller, full_account};
 use crate::rules::{password, permission, tenant, username};
 use crate::secret::Secret;
 use crate::state::State;
-use crate::store::Account;
+use crate::store::{Account, Passkey};
 
 /// The tenant to act in. A request acts in its own tenant only, and an API key
 /// cannot manage accounts.
@@ -63,6 +64,19 @@ pub(crate) async fn user(state: &State, tenant: &str, id: &str) -> Result<Accoun
     account.filter(|a| a.tenant == tenant).ok_or(Fault::NotFound)
 }
 
+/// Every API key of an account. Gives how many there were.
+pub(crate) async fn remove_keys(state: &State, tenant: &str, id: &str) -> Result<i64, Fault> {
+    let account = user(state, tenant, id).await?;
+    let removed = state.store.remove_keys(&account.id).await?;
+    renew(state).await;
+    Ok(removed)
+}
+
+pub(crate) async fn passkeys(state: &State, tenant: &str, id: &str) -> Result<Vec<Passkey>, Fault> {
+    let account = user(state, tenant, id).await?;
+    Ok(state.store.passkeys_of(&account.id).await?)
+}
+
 /// Counts for tokens issued from now on, and for API keys within 5 seconds.
 pub(crate) async fn set_permissions(
     state: &State,
@@ -78,19 +92,25 @@ pub(crate) async fn set_permissions(
     Ok(())
 }
 
-/// Off: no login, the sessions end, the keys stop.
+/// Off: no login, the sessions and access tokens end, the keys stop.
 pub(crate) async fn set_enabled(state: &State, tenant: &str, id: &str, enabled: bool) -> Result<(), Fault> {
-    if !state.store.set_enabled(tenant, id, enabled).await? {
-        return Err(Fault::NotFound);
+    if enabled {
+        if !state.store.enable(tenant, id).await? {
+            return Err(Fault::NotFound);
+        }
+    } else {
+        let epoch = state.store.disable(tenant, id, keep_until(state)).await?.ok_or(Fault::NotFound)?;
+        ended(state, id, epoch);
     }
     renew(state).await;
     Ok(())
 }
 
 pub(crate) async fn delete(state: &State, tenant: &str, id: &str) -> Result<(), Fault> {
-    if !state.store.delete_account(tenant, id).await? {
+    if !state.store.delete_account(tenant, id, keep_until(state)).await? {
         return Err(Fault::NotFound);
     }
+    ended(state, id, i64::MAX);
     renew(state).await;
     Ok(())
 }

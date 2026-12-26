@@ -14,7 +14,9 @@ use crate::store::{Added, Once, Passkey, Purpose};
 const MOST_PASSKEYS: i64 = 20;
 const MOST_WAITING: i64 = 5;
 /// The most login challenges of all callers that wait at once.
-const MOST_LOGINS: i64 = 10_000;
+pub(crate) const MOST_LOGINS: i64 = 10_000;
+/// The most of them of one address; its oldest goes first.
+pub(crate) const MOST_PER_ADDRESS: usize = 20;
 const SECONDS: i64 = 300;
 const REFUSED: Fault = Fault::Forbidden("This passkey was not accepted.");
 
@@ -42,7 +44,13 @@ fn site(state: &State) -> Site<'_> {
     Site { rp_id: &state.config.passkeys, origins: &state.config.origins }
 }
 
-async fn challenge(state: &State, user: &str, purpose: Purpose, epoch: i64, most: i64) -> Result<Challenge, Fault> {
+async fn challenge(
+    state: &State,
+    user: &str,
+    purpose: Purpose,
+    epoch: i64,
+    address: Option<&str>,
+) -> Result<Challenge, Fault> {
     let challenge = crypto::random_token::<32>()?;
     let now = state.now();
     let once = Once {
@@ -51,8 +59,13 @@ async fn challenge(state: &State, user: &str, purpose: Purpose, epoch: i64, most
         purpose,
         epoch,
         expires: now + SECONDS,
+        address: address.map(crypto::digest_hex).unwrap_or_default(),
     };
-    if !state.store.add_code(&once, most, now).await? {
+    let added = match purpose {
+        Purpose::Login => state.store.add_login_code(&once, MOST_LOGINS, MOST_PER_ADDRESS, now).await?,
+        _ => state.store.add_code(&once, MOST_WAITING, now).await?,
+    };
+    if !added {
         return Err(Fault::Unavailable("Too many passkey requests wait. Try again in a few minutes."));
     }
     Ok(Challenge { challenge, rp_id: state.config.passkeys.clone(), user_id: user.to_owned() })
@@ -69,7 +82,7 @@ pub(crate) async fn register_options(
     on(state)?;
     full_account(caller)?;
     let account = proven(state, caller, password, address).await?;
-    challenge(state, &account.id, Purpose::Register, account.epoch, MOST_WAITING).await
+    challenge(state, &account.id, Purpose::Register, account.epoch, None).await
 }
 
 pub(crate) async fn register(
@@ -83,13 +96,14 @@ pub(crate) async fn register(
     full_account(caller)?;
     let account = own(state, caller).await?;
     let name = name.trim();
-    if !(1..=64).contains(&name.chars().count()) {
-        return Err(Fault::invalid("name: 1 to 64 characters"));
+    // The name goes into a mail: no new lines.
+    if !(1..=64).contains(&name.chars().count()) || name.chars().any(char::is_control) {
+        return Err(Fault::invalid("name: 1 to 64 characters, on one line"));
     }
     let client = webauthn::decode(client_data).ok_or(REFUSED)?;
     let signed = webauthn::challenge_of(&client).ok_or(REFUSED)?;
     let once = take(state, &signed, Purpose::Register).await?;
-    once.filter(|once| once.user == account.id && once.epoch == account.epoch).ok_or(REFUSED)?;
+    let once = once.filter(|once| once.user == account.id && once.epoch == account.epoch).ok_or(REFUSED)?;
     let attestation = webauthn::decode(attestation).ok_or(REFUSED)?;
     let made = webauthn::registration(&client, &attestation, &signed, &site(state)).ok_or(REFUSED)?;
     let passkey = Passkey {
@@ -99,8 +113,11 @@ pub(crate) async fn register(
         algorithm: made.algorithm,
         public_key: crypto::hex(&made.public_key),
         counter: i64::from(made.counter),
+        added: state.now(),
+        last_used: 0,
     };
-    match state.store.add_passkey(&passkey, MOST_PASSKEYS).await? {
+    // The epoch of the challenge: a password reset since then refuses it.
+    match state.store.add_passkey(&passkey, once.epoch, MOST_PASSKEYS).await? {
         Added::Yes => Ok(passkey),
         Added::Taken => Err(Fault::Conflict("This passkey is registered already.")),
         Added::Full => Err(Fault::Conflict("A user has at most 20 passkeys.")),
@@ -124,9 +141,9 @@ pub(crate) async fn remove(state: &State, caller: &Caller, id: &str) -> Result<(
     Ok(())
 }
 
-pub(crate) async fn login_options(state: &State) -> Result<Challenge, Fault> {
+pub(crate) async fn login_options(state: &State, address: Option<&str>) -> Result<Challenge, Fault> {
     on(state)?;
-    challenge(state, "", Purpose::Login, 0, MOST_LOGINS).await
+    challenge(state, "", Purpose::Login, 0, address).await
 }
 
 /// A passkey is the whole login: no password and no code. There is nothing to
@@ -150,8 +167,10 @@ pub(crate) async fn log_in(state: &State, given: &Assertion<'_>) -> Result<Token
     let counter = webauthn::assertion(&client, &data, &signature, &signed, &site(state), &stored)
         .map(i64::from)
         .ok_or(REFUSED)?;
-    // Of two logins with one counter value, one stores it.
-    if counter != row.counter && !state.store.raise_counter(&row.id, row.counter, counter).await? {
+    // Of two logins with one counter value, one stores it. Many devices always
+    // send 0: then only the time of the last use changes. A passkey that was
+    // removed at this moment notes nothing and does not log in.
+    if !state.store.use_passkey(&row.id, row.counter, counter, state.now()).await? {
         return Err(REFUSED);
     }
     let account = state.store.account(&row.user).await?.filter(|a| a.active()).ok_or(REFUSED)?;

@@ -70,7 +70,7 @@ pub(crate) async fn start(
     let account = proven(state, caller, password, address).await?;
     let secret = zeroize::Zeroizing::new(crypto::random::<{ totp::SECRET_BYTES }>()?);
     let sealed = sealer.seal(secret.as_slice(), &belongs(&account.id))?;
-    if !state.store.start_totp(&account.id, &sealed).await? {
+    if !state.store.start_totp(&account.id, account.epoch, &sealed).await? {
         return Err(Fault::Conflict("Two-step login is on already. Turn it off first."));
     }
     Ok(NewSecret {
@@ -94,12 +94,14 @@ pub(crate) async fn confirm(
     if !gate.enter(&*state.store, state.now()).await? {
         return Err(Fault::Forbidden(FAILED_LOGIN));
     }
-    let row = state.store.totp(&account.id).await?.filter(|row| !row.enabled).ok_or(WRONG)?;
+    // A secret of an older epoch (before a reset) never turns on.
+    let row = state.store.totp(&account.id).await?.filter(|row| !row.enabled && row.epoch == account.epoch);
+    let row = row.ok_or(WRONG)?;
     let secret = open(state, &account.id, &row)?;
     let step = totp::matching_step(&secret, code.trim(), state.now(), row.last_step).ok_or(WRONG)?;
     let codes = totp::recovery_codes()?;
     let ids: Vec<String> = codes.iter().map(|c| totp::recovery_id(&account.id, c.expose())).collect();
-    if !state.store.enable_totp(&account.id, &row.sealed, step, &ids).await? {
+    if !state.store.enable_totp(&account.id, account.epoch, &row.sealed, step, &ids).await? {
         return Err(WRONG);
     }
     gate.right(&*state.store).await?;
@@ -123,5 +125,5 @@ pub(crate) async fn stop(
         }
         gate.right(&*state.store).await?;
     }
-    Ok(state.store.remove_totp(&account.id).await?)
+    Ok(state.store.remove_totp(&account.id, account.epoch).await?)
 }

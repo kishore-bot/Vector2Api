@@ -13,6 +13,8 @@ fn another_tenant_is_not_touched() {
         assert!(admin::delete(&rig.state, "other", &ann.id).await.is_err());
         assert!(admin::set_enabled(&rig.state, "other", &ann.id, false).await.is_err());
         assert!(admin::set_permissions(&rig.state, "other", &ann.id, &["x".into()]).await.is_err());
+        assert!(admin::remove_keys(&rig.state, "other", &ann.id).await.is_err());
+        assert!(admin::passkeys(&rig.state, "other", &ann.id).await.is_err());
     });
 }
 

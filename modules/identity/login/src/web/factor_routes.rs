@@ -63,7 +63,7 @@ pub(crate) async fn answer(state: &State, request: &Request<'_>, path: &str) -> 
             passkeys::remove(state, &caller, id).await?;
             Ok(Web::empty(204))
         }
-        ("POST", "passkeys/login/options") if keys => challenge(&passkeys::login_options(state).await?),
+        ("POST", "passkeys/login/options") if keys => challenge(&passkeys::login_options(state, address).await?),
         ("POST", "passkeys/login") if keys => {
             let body: bodies::PasskeyLogin = bodies::read(request)?;
             let given = passkeys::Assertion {

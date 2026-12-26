@@ -5,7 +5,8 @@ about = "Passwords, tokens, API keys, two-step login and passkeys"
 state = "trial"
 needs = ["db.run/1"]
 gives = ["identity.verify/1", "login.http/1", "login.load/1", "login.ready/1", "login.create/1",
-         "login.user/1", "login.set_permissions/1", "login.set_enabled/1", "login.delete/1"]
+         "login.user/1", "login.set_permissions/1", "login.set_enabled/1", "login.delete/1",
+         "login.remove_keys/1", "login.passkeys/1"]
 private = ["identity.verify/1", "login.http/1", "login.load/1", "login.ready/1"]
 # `mail.send/1?` first, then the four database services in the order of `Store::open`.
 uses = [
@@ -172,6 +173,14 @@ public = true
 [[routes]]
 method = "DELETE"
 path = "/auth/keys"
+service = "login.http/1"
+headers = ["origin"]
+public = true
+
+# Every API key of the caller.
+[[routes]]
+method = "DELETE"
+path = "/auth/keys/all"
 service = "login.http/1"
 headers = ["origin"]
 public = true

@@ -63,14 +63,16 @@ pub(crate) async fn create(
     let (key, digest) = api_key::issue()?;
     let row = ApiKey {
         id: crypto::random_id::<16>()?,
-        user: account.id,
+        user: account.id.clone(),
         digest,
-        tenant: account.tenant,
+        tenant: account.tenant.clone(),
         name: name.to_owned(),
         cap,
         expires,
     };
-    if !state.store.add_key(&row, api_key::MOST_PER_USER).await? {
+    // The store checks the epoch of the proof again: a password reset since then
+    // means that this key is never stored.
+    if !state.store.add_key(&row, account.epoch, api_key::MOST_PER_USER).await? {
         return Err(Fault::Conflict("A user has at most 20 keys. Remove one first."));
     }
     renew(state).await;
@@ -93,4 +95,14 @@ pub(crate) async fn remove(state: &State, caller: &Caller, id: &str) -> Result<(
     }
     renew(state).await;
     Ok(())
+}
+
+/// Every key of the caller. Gives how many there were.
+pub(crate) async fn remove_all(state: &State, caller: &Caller) -> Result<i64, Fault> {
+    on(state)?;
+    full_account(caller)?;
+    let account = own(state, caller).await?;
+    let removed = state.store.remove_keys(&account.id).await?;
+    renew(state).await;
+    Ok(removed)
 }

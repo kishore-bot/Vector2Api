@@ -2,6 +2,7 @@
 
 pub(crate) mod admin;
 pub(crate) mod api_keys;
+pub(crate) mod ended;
 pub(crate) mod gate;
 pub(crate) mod passkeys;
 pub(crate) mod reset;

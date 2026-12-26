@@ -25,6 +25,8 @@ pub(crate) struct Claims {
     pub(crate) aud: String,
     pub(crate) sub: String,
     pub(crate) tenant: String,
+    /// The epoch of the account. A token without it is refused.
+    pub(crate) epoch: i64,
     pub(crate) iat: i64,
     pub(crate) exp: i64,
     pub(crate) permissions: Vec<String>,
@@ -85,6 +87,7 @@ impl Signer {
         user: &str,
         tenant: &str,
         permissions: &[String],
+        epoch: i64,
         now: i64,
         seconds: i64,
     ) -> Result<Secret, Fault> {
@@ -94,6 +97,7 @@ impl Signer {
             aud: self.audience.clone(),
             sub: user.into(),
             tenant: tenant.into(),
+            epoch,
             iat: now,
             exp: now + seconds,
             permissions: permissions.to_vec(),

@@ -1,6 +1,9 @@
 //! Log in with a password, and change it.
 
+use v2_sdk::Level;
+
 use crate::fault::{FAILED_LOGIN, Fault};
+use crate::flows::ended::{ended, keep_until};
 use crate::flows::gate::{Gate, address_mark};
 use crate::flows::session::{self, Tokens};
 use crate::flows::{Caller, full_account, own, two_step};
@@ -106,7 +109,8 @@ pub(crate) async fn proven(
     Ok(account)
 }
 
-/// Ends every session, and starts a new one for this device.
+/// Ends every session, and starts a new one for this device. API keys stay: the
+/// answer says how many there are, so that a website can offer to remove them.
 pub(crate) async fn change_password(
     state: &State,
     caller: &Caller,
@@ -118,9 +122,18 @@ pub(crate) async fn change_password(
     password::check_policy(new.expose())?;
     let mut account = proven(state, caller, old, address).await?;
     let next = state.hashing.hash(new, state.cost()).await?;
-    if !state.store.set_password(&account.id, account.epoch, &next).await? {
+    if !state.store.set_password(&account.id, account.epoch, &next, keep_until(state)).await? {
         return Err(Fault::Conflict("The account changed at the same moment. Try again."));
     }
     account.epoch += 1;
-    session::start(state, &account).await
+    ended(state, &account.id, account.epoch);
+    let mut tokens = session::start(state, &account).await?;
+    if state.config.api_keys {
+        // The password is changed already: a count that fails is only left out.
+        match state.store.keys_of(&account.id).await {
+            Ok(keys) => tokens.api_keys = Some(keys.len()),
+            Err(error) => (state.log)(Level::Warn, &format!("login: the API keys were not counted: {error:?}")),
+        }
+    }
+    Ok(tokens)
 }

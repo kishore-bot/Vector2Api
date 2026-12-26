@@ -83,8 +83,7 @@ pub(crate) async fn answer(state: &Arc<State>, request: &Request<'_>, path: &str
         }
         "password/reset" => {
             let body: bodies::Confirm = bodies::read(request)?;
-            reset::reset(state, body.token.expose(), &body.password, address).await?;
-            Ok(Web::empty(204))
+            answers::reset(&reset::reset(state, body.token.expose(), &body.password, address).await?)
         }
         _ => Err(Fault::NotFound),
     }

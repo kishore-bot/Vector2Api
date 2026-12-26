@@ -83,7 +83,7 @@ fn the_site_the_origin_the_challenge_and_the_counter_are_checked() {
 fn a_challenge_works_once() {
     super::helpers::run(async {
         let rig = super::helpers::rig(&[]);
-        let asked = crate::flows::passkeys::login_options(&rig.state).await.expect("challenge");
+        let asked = crate::flows::passkeys::login_options(&rig.state, None).await.expect("challenge");
         let purpose = crate::store::Purpose::Login;
         let take = || crate::flows::sign_up::take(&rig.state, &asked.challenge, purpose);
         assert!(take().await.expect("taken").is_some());

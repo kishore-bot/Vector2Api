@@ -1,5 +1,6 @@
 //! "Forgot password", and the mails that are sent behind an answer.
 
+use std::fmt;
 use std::future::Future;
 use std::sync::Arc;
 
@@ -7,13 +8,15 @@ use v2_sdk::Level;
 
 use crate::crypto;
 use crate::fault::Fault;
+use crate::flows::api_keys::renew;
+use crate::flows::ended::{ended, keep_until};
 use crate::flows::gate::Gate;
 use crate::flows::sign_up::take;
 use crate::mail::Letter;
 use crate::rules::{password, username};
 use crate::secret::Secret;
 use crate::state::State;
-use crate::store::{Account, Once, Purpose};
+use crate::store::{Account, Once, Passkey, Purpose};
 
 const RESET_SECONDS: i64 = 1800;
 /// Links that work at the same time, so nobody can flood a mail box.
@@ -58,6 +61,7 @@ pub(crate) async fn send_link(state: &State, account: &Account, purpose: Purpose
         purpose,
         epoch: account.epoch,
         expires: now + seconds,
+        address: String::new(),
     };
     if !state.store.add_code(&once, MOST_LIVE, now).await? {
         return Ok(());
@@ -91,8 +95,28 @@ pub(crate) fn forgot(state: &Arc<State>, name: &str) -> Result<(), Fault> {
     Ok(())
 }
 
-/// A new password with the code of a link, which works once. Ends every session.
-pub(crate) async fn reset(state: &State, code: &str, new: &Secret, address: Option<&str>) -> Result<(), Fault> {
+/// What the person is told after a reset.
+pub(crate) struct Done {
+    pub(crate) api_keys_ended: i64,
+    /// They can still log in.
+    pub(crate) passkeys: Vec<Passkey>,
+}
+
+/// Without the passkeys: what a person has is in no log.
+impl fmt::Debug for Done {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Done").field("api_keys_ended", &self.api_keys_ended).finish_non_exhaustive()
+    }
+}
+
+/// A new password with the code of a link, which works once. Ends every session
+/// and every API key.
+pub(crate) async fn reset(
+    state: &Arc<State>,
+    code: &str,
+    new: &Secret,
+    address: Option<&str>,
+) -> Result<Done, Fault> {
     if state.config.reset_url.is_none() {
         return Err(Fault::NotFound);
     }
@@ -102,12 +126,53 @@ pub(crate) async fn reset(state: &State, code: &str, new: &Secret, address: Opti
     let account = state.store.account(&once.user).await?.filter(|a| a.enabled && a.epoch == once.epoch);
     let account = account.ok_or(BAD_LINK)?;
     let hash = state.hashing.hash(new, state.cost()).await?;
-    if !state.store.set_password(&account.id, account.epoch, &hash).await? {
-        return Err(BAD_LINK);
+    // The link came by mail, so the address is the person's: this confirms it too.
+    let changed = state.store.reset_password(&account.id, account.epoch, &hash, keep_until(state)).await?;
+    let changed = changed.ok_or(BAD_LINK)?;
+    // The reset is stored: from here on nothing turns it into a failure.
+    ended(state, &account.id, account.epoch + 1);
+    let done = Done { api_keys_ended: changed.keys_ended, passkeys: changed.passkeys };
+    // The mail is queued before anything waits: a client that hangs up here must
+    // not stop it.
+    tell(state, account.username.clone(), &done);
+    renew(state).await;
+    if Gate::clear(&*state.store, &account.username, address).await.is_err() {
+        (state.log)(Level::Warn, "login: the lock of a reset account was not opened");
     }
-    // The link came by mail, so the address is the person's.
-    if !account.confirmed {
-        state.store.set_confirmed(&account.id).await?;
+    Ok(done)
+}
+
+/// The mail after every reset, sent behind the answer. It holds no link.
+fn tell(state: &Arc<State>, to: String, done: &Done) {
+    if state.outbox.is_none() || !to.contains('@') {
+        return;
     }
-    Gate::clear(&*state.store, &account.username, address).await
+    let text = Secret::new(changed_text(done));
+    spawn_behind(state, move |state| async move {
+        let Some(outbox) = &state.outbox else {
+            return Ok(());
+        };
+        let letter = Letter { to, subject: "Your password was changed", text };
+        outbox.send(letter).await.map_err(|error| Fault::internal(format!("mail: {}", error.code())))
+    });
+}
+
+fn changed_text(done: &Done) -> String {
+    let mut text = format!(
+        "The password of your account was changed with a reset link. Every device was logged out.\nAPI keys ended: {}\n",
+        done.api_keys_ended
+    );
+    if done.passkeys.is_empty() {
+        text.push_str("No passkey is registered.\n");
+    } else {
+        text.push_str("These passkeys can still sign in. Remove each one that you do not know:\n");
+        for passkey in &done.passkeys {
+            let name: String = passkey.name.chars().filter(|c| !c.is_control()).collect();
+            text.push_str(&format!("- \"{name}\"\n"));
+        }
+    }
+    text.push_str(
+        "\nIf it was not you: somebody can read your mail. Secure your mail account first, then use \"forgot password\" on the website, remove the passkeys you do not know and turn on two-step login.\n",
+    );
+    text
 }

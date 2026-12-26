@@ -4,7 +4,7 @@ use v2_db_use::{Answer, Row};
 use v2_sdk::Error;
 
 use super::tables::*;
-use crate::store::{Account, ApiKey, Passkey, StoreError};
+use crate::store::{Account, ApiKey, Ended, Passkey, StoreError};
 
 pub(super) fn words(text: &str) -> Vec<String> {
     text.split_whitespace().map(str::to_owned).collect()
@@ -44,7 +44,13 @@ fn passkey(row: &Row) -> Result<Passkey, Error> {
         algorithm: row.get(ALGORITHM)?,
         public_key: row.get(PUBLIC_KEY)?,
         counter: row.get(COUNTER)?,
+        added: row.get(ADDED)?,
+        last_used: row.get(LAST_USED)?,
     })
+}
+
+fn ended_row(row: &Row) -> Result<Ended, Error> {
+    Ok(Ended { user: row.get(ID)?, epoch: row.get(EPOCH)?, until: row.get(UNTIL)? })
 }
 
 fn each<T>(answer: Answer, read: fn(&Row) -> Result<T, Error>) -> Result<Vec<T>, StoreError> {
@@ -61,4 +67,13 @@ pub(super) fn keys(answer: Answer) -> Result<Vec<ApiKey>, StoreError> {
 
 pub(super) fn passkeys(answer: Answer) -> Result<Vec<Passkey>, StoreError> {
     each(answer, passkey)
+}
+
+pub(super) fn ended(answer: Answer) -> Result<Vec<Ended>, StoreError> {
+    each(answer, ended_row)
+}
+
+/// The keys of one column of the rows.
+pub(super) fn ids(answer: Answer) -> Result<Vec<String>, StoreError> {
+    each(answer, |row| row.get(ID))
 }

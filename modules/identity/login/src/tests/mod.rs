@@ -6,6 +6,11 @@ mod memory;
 mod webauthn_vectors;
 
 mod admin;
+mod ends;
+mod cleaning;
+mod challenges;
+mod races;
+mod tables;
 mod keys;
 mod limited;
 mod lock;

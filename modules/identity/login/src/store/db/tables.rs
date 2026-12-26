@@ -7,13 +7,16 @@
 //! | Table | Key | Fields | Unique | Index |
 //! | --- | --- | --- | --- | --- |
 //! | `v2_users` | id | tenant, username, password, epoch, permissions, enabled, confirmed, known | username | |
-//! | `v2_sessions` | id | user_id (cascade), digest, epoch, expires | | user_id |
+//! | `v2_sessions` | id | user_id (cascade), digest, epoch, expires | | user_id; expires |
 //! | `v2_keys` | id | user_id (cascade), digest, tenant, name, cap, expires | digest | user_id |
-//! | `v2_totp` | id (the user's) | user_id (cascade), sealed, enabled, last_step | | |
+//! | `v2_totp` | id (the user's) | user_id (cascade), sealed, enabled, last_step, epoch | | |
 //! | `v2_recovery` | id (hash) | user_id (cascade) | | user_id |
-//! | `v2_passkeys` | id (hash) | user_id (cascade), name, algorithm, public_key, counter | | user_id |
-//! | `v2_codes` | id (hash) | user_id, purpose, epoch, expires, used | | user_id, purpose; expires |
+//! | `v2_passkeys` | id (hash) | user_id (cascade), name, algorithm, public_key, counter, added, last_used | | user_id |
+//! | `v2_codes` | id (hash) | user_id, purpose, epoch, expires, used, address | | user_id, purpose; address; expires |
 //! | `v2_attempts` | id (hash) | failures, locked_until, updated | | updated |
+//! | `v2_ended` | id (the user's) | epoch, until | | until |
+//!
+//! `v2_ended` has no link to the user: the row of a deleted account must stay.
 //!
 //! Permission names and the known addresses are texts with a space between them.
 
@@ -27,6 +30,7 @@ pub(super) const RECOVERY: &str = "v2_recovery";
 pub(super) const PASSKEYS: &str = "v2_passkeys";
 pub(super) const CODES: &str = "v2_codes";
 pub(super) const ATTEMPTS: &str = "v2_attempts";
+pub(super) const ENDED: &str = "v2_ended";
 
 pub(super) const ID: Col = Col::text("id");
 pub(super) const USER_ID: Col = Col::text("user_id");
@@ -52,8 +56,12 @@ pub(super) const USED: Col = Col::bool("used");
 pub(super) const FAILURES: Col = Col::int("failures");
 pub(super) const LOCKED_UNTIL: Col = Col::int("locked_until");
 pub(super) const UPDATED: Col = Col::int("updated");
+pub(super) const ADDED: Col = Col::int("added");
+pub(super) const LAST_USED: Col = Col::int("last_used");
+pub(super) const ADDRESS: Col = Col::text("address");
+pub(super) const UNTIL: Col = Col::int("until");
 
-pub(super) fn tables() -> [Table; 8] {
+pub(super) fn tables() -> [Table; 9] {
     let owned = |name| Table::new(name, Tenant::NoTenant).key(ID).link(USER_ID, USERS, OnDelete::Cascade);
     [
         Table::new(USERS, Tenant::NoTenant)
@@ -67,7 +75,7 @@ pub(super) fn tables() -> [Table; 8] {
             .column(CONFIRMED)
             .column(KNOWN)
             .unique(&[USERNAME]),
-        owned(SESSIONS).column(DIGEST).column(EPOCH).column(EXPIRES).index(&[USER_ID]),
+        owned(SESSIONS).column(DIGEST).column(EPOCH).column(EXPIRES).index(&[USER_ID]).index(&[EXPIRES]),
         owned(KEYS)
             .column(DIGEST)
             .column(TENANT)
@@ -76,9 +84,16 @@ pub(super) fn tables() -> [Table; 8] {
             .column(EXPIRES)
             .unique(&[DIGEST])
             .index(&[USER_ID]),
-        owned(TOTP).column(SEALED).column(ENABLED).column(LAST_STEP),
+        owned(TOTP).column(SEALED).column(ENABLED).column(LAST_STEP).column(EPOCH),
         owned(RECOVERY).index(&[USER_ID]),
-        owned(PASSKEYS).column(NAME).column(ALGORITHM).column(PUBLIC_KEY).column(COUNTER).index(&[USER_ID]),
+        owned(PASSKEYS)
+            .column(NAME)
+            .column(ALGORITHM)
+            .column(PUBLIC_KEY)
+            .column(COUNTER)
+            .column(ADDED)
+            .column(LAST_USED)
+            .index(&[USER_ID]),
         Table::new(CODES, Tenant::NoTenant)
             .key(ID)
             .column(USER_ID)
@@ -86,7 +101,9 @@ pub(super) fn tables() -> [Table; 8] {
             .column(EPOCH)
             .column(EXPIRES)
             .column(USED)
+            .column(ADDRESS)
             .index(&[USER_ID, PURPOSE])
+            .index(&[ADDRESS])
             .index(&[EXPIRES]),
         Table::new(ATTEMPTS, Tenant::NoTenant)
             .key(ID)
@@ -94,5 +111,6 @@ pub(super) fn tables() -> [Table; 8] {
             .column(LOCKED_UNTIL)
             .column(UPDATED)
             .index(&[UPDATED]),
+        Table::new(ENDED, Tenant::NoTenant).key(ID).column(EPOCH).column(UNTIL).index(&[UNTIL]),
     ]
 }

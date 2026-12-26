@@ -37,6 +37,11 @@ pub(crate) async fn answer(state: &State, request: &Request<'_>, path: &str) -> 
             api_keys::remove(state, &caller, id).await?;
             Ok(Web::empty(204))
         }
+        ("DELETE", "keys/all") if state.config.api_keys => {
+            let caller = caller::caller(request)?;
+            let removed = api_keys::remove_all(state, &caller).await?;
+            Web::json(200, &answers::Removed { removed })
+        }
         _ => Err(Fault::NotFound),
     }
 }

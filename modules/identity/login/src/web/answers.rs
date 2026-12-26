@@ -3,6 +3,7 @@
 use serde::Serialize;
 
 use crate::fault::Fault;
+use crate::flows::reset::Done;
 use crate::flows::session::Tokens;
 use crate::state::State;
 use crate::store::{Account, ApiKey, Passkey};
@@ -18,6 +19,9 @@ struct TokenAnswer<'a> {
     access_token: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     refresh_token: Option<&'a str>,
+    /// Only after a password change: the API keys that stay.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    api_keys: Option<usize>,
 }
 
 /// The tokens in the body, for a client that keeps them itself.
@@ -26,6 +30,7 @@ pub(crate) fn tokens_in_body(tokens: &Tokens) -> Result<Web, Fault> {
         expires_in: tokens.expires_in,
         access_token: Some(tokens.access.expose()),
         refresh_token: Some(tokens.refresh.expose()),
+        api_keys: tokens.api_keys,
     };
     Web::json(200, &shown)
 }
@@ -37,7 +42,12 @@ pub(crate) fn tokens(state: &State, request: &Request<'_>, tokens: &Tokens) -> R
     if !state.config.cookie || request.origin.is_none() {
         return tokens_in_body(tokens);
     }
-    let shown = TokenAnswer { expires_in: tokens.expires_in, access_token: None, refresh_token: None };
+    let shown = TokenAnswer {
+        expires_in: tokens.expires_in,
+        access_token: None,
+        refresh_token: None,
+        api_keys: tokens.api_keys,
+    };
     let mut web = Web::json(200, &shown)?;
     web.headers.extend(cookies::set(
         tokens.access.expose(),
@@ -96,12 +106,34 @@ pub(crate) struct CreatedKey<'a> {
 pub(crate) struct PasskeyInfo<'a> {
     id: &'a str,
     name: &'a str,
+    /// Seconds since 1970.
+    added: i64,
+    /// Seconds since 1970. 0: never used to log in.
+    last_used: i64,
 }
 
 impl<'a> PasskeyInfo<'a> {
     pub(crate) fn of(passkey: &'a Passkey) -> Self {
-        Self { id: &passkey.id, name: &passkey.name }
+        Self { id: &passkey.id, name: &passkey.name, added: passkey.added, last_used: passkey.last_used }
     }
+}
+
+#[derive(Serialize)]
+struct ResetAnswer<'a> {
+    api_keys_ended: i64,
+    /// They stay: the person checks them.
+    passkeys: Vec<PasskeyInfo<'a>>,
+}
+
+/// The answer of a password reset that was accepted.
+pub(crate) fn reset(done: &Done) -> Result<Web, Fault> {
+    let passkeys = done.passkeys.iter().map(PasskeyInfo::of).collect();
+    Web::json(200, &ResetAnswer { api_keys_ended: done.api_keys_ended, passkeys })
+}
+
+#[derive(Serialize)]
+pub(crate) struct Removed {
+    pub(crate) removed: i64,
 }
 
 #[derive(Serialize)]

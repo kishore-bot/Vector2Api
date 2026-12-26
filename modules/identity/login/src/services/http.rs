@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use v2_sdk::{Call, Error, Reply, Work};
 
+use crate::flows::ended::read_ended;
 use crate::services::background;
 use crate::state::State;
 use crate::web::{self, request::Request};
@@ -35,8 +36,12 @@ pub(crate) fn ready(call: Call<Arc<State>>) -> Work {
             state.store.account_by_name("").await.map(drop)
         };
         read.map_err(|error| failed(&format!("{error:?}")))?;
+        // A table that cannot be read says so in the log; the start goes on.
+        read_ended(&state).await;
         state.hashing.dummy(state.cost()).await.map_err(|fault| failed(fault.message()))?;
-        call.background(background::run(state))?;
+        call.background(background::ended(Arc::clone(&state)))?;
+        call.background(background::keys(Arc::clone(&state)))?;
+        call.background(background::clean(state))?;
         Ok(Reply::Nothing)
     })
 }

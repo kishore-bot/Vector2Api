@@ -63,6 +63,8 @@ pub(crate) struct Totp {
     pub(crate) enabled: bool,
     /// The newest time step that was used: no code works twice.
     pub(crate) last_step: i64,
+    /// The epoch of the account when the secret was made: only that one turns it on.
+    pub(crate) epoch: i64,
 }
 
 #[derive(Clone)]
@@ -75,6 +77,10 @@ pub(crate) struct Passkey {
     /// Hex.
     pub(crate) public_key: String,
     pub(crate) counter: i64,
+    /// Seconds since 1970.
+    pub(crate) added: i64,
+    /// Seconds since 1970. 0: never used to log in.
+    pub(crate) last_used: i64,
 }
 
 /// What a single-use code or challenge is for.
@@ -113,6 +119,26 @@ pub(crate) struct Once {
     pub(crate) purpose: Purpose,
     pub(crate) epoch: i64,
     pub(crate) expires: i64,
+    /// Hash of the address that asked for a passkey login, else "".
+    pub(crate) address: String,
+}
+
+/// An account whose sessions ended: an access token with an older epoch is
+/// refused. A deleted account has `i64::MAX`.
+#[derive(Debug, Clone)]
+pub(crate) struct Ended {
+    pub(crate) user: String,
+    /// The lowest epoch that is still good.
+    pub(crate) epoch: i64,
+    /// Seconds since 1970. After this no older access token lives.
+    pub(crate) until: i64,
+}
+
+/// What a password reset did.
+pub(crate) struct Reset {
+    pub(crate) keys_ended: i64,
+    /// They stay; the person gets them to check.
+    pub(crate) passkeys: Vec<Passkey>,
 }
 
 /// What adding a passkey did.

@@ -3,7 +3,7 @@
 use v2_db_use::{Fun, Param, Reason, Store as Database, reason};
 use v2_sdk::{Error, Uses};
 
-use super::factors as f;
+use super::keys as k;
 use super::tables::FAILURES;
 use super::{OWNER, functions_of_module, tables_of_module};
 use crate::rules::lockout::{self, Policy};
@@ -44,19 +44,19 @@ impl DbStore {
 
     pub(super) async fn counting(&self, key: &str, policy: Policy, now: i64) -> Result<bool, Error> {
         let open = [key.into(), now.into(), (now - lockout::FORGET).into()];
-        self.call(f::OPEN_ATTEMPT, &open).await?;
+        self.call(k::OPEN_ATTEMPT, &open).await?;
         // The row stays locked from the count to the commit, so attempts at the
         // same moment go one after the other and none passes the limit.
         self.database
             .transaction(async |transaction| {
                 let counted = [key.into(), now.into()];
-                if transaction.run(f::COUNT_ATTEMPT, None, &counted).await?.count()? == 0 {
+                if transaction.run(k::COUNT_ATTEMPT, None, &counted).await?.count()? == 0 {
                     return Ok(false);
                 }
-                let row = transaction.run(f::FAILURES_OF, None, &[key.into()]).await?.row()?;
+                let row = transaction.run(k::FAILURES_OF, None, &[key.into()]).await?.row()?;
                 let delay = lockout::delay(policy, row.get(FAILURES)?);
                 if delay > 0 {
-                    transaction.run(f::LOCK, None, &[key.into(), (now + delay).into()]).await?;
+                    transaction.run(k::LOCK, None, &[key.into(), (now + delay).into()]).await?;
                 }
                 Ok(true)
             })

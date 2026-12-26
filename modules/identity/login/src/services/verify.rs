@@ -9,6 +9,10 @@ use v2_sdk::{Args, Error, Reply, Val};
 use crate::rules::api_key;
 use crate::state::State;
 
+/// The most seconds that the engine may keep the answer for an access token.
+/// After that it asks again, and an ended account is refused.
+const KEPT: i64 = 5;
+
 fn refused() -> Error {
     Error::refused("E_UNAUTHENTICATED", "the token is not accepted")
 }
@@ -48,12 +52,15 @@ pub(crate) fn judge(state: &State, token: &str, at: Instant) -> Result<Reply, Er
         ])
     } else {
         let claims = state.signer.verify(token, now).ok_or_else(refused)?;
+        if state.ended.refuses(&claims.sub, claims.epoch) {
+            return Err(refused());
+        }
         Val::list([
             Val::Text(claims.tenant),
             Val::Text(claims.sub),
             texts(&claims.permissions),
             Val::Null,
-            Val::Int(claims.exp),
+            Val::Int(claims.exp.min(now + KEPT)),
         ])
     };
     Ok(Reply::Value(answer))

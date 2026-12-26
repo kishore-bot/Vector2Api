@@ -19,6 +19,17 @@
 //!
 //! The tables are described in `store/db/tables.rs`.
 //!
+//! When sessions end. A password reset, a password change, "log out everywhere",
+//! switching an account off and deleting it end its access tokens too: every
+//! worker refuses them within at most 10 seconds and the time of two reads of the
+//! database (5 until it reads the ended accounts, 5 that the engine may keep an
+//! answer, and an end that just missed a read waits for the next one). While that table cannot be read, a token ends by its own time
+//! (`access`), and the log says so. Logging out one session ends its refresh
+//! token; its access token works until it expires.
+//!
+//! A password reset also removes every API key of the account, in the same step
+//! as the new password. Passkeys stay: the answer and a mail list them.
+//!
 //! Changes from 1.0.0: passwords are hashed with argon2id (old scrypt hashes are
 //! read and renewed at the next login); the lock is in the database, by address
 //! and account, and grows; permissions are stored on the account, there is no
@@ -29,6 +40,7 @@
 //! on another host must be in `[cors] origins` as well as in `[login] origins`.
 
 mod crypto;
+mod ended;
 mod fault;
 mod flows;
 mod hashing;
@@ -77,6 +89,8 @@ impl Module for Login {
         Service::later("login.set_permissions/1", services::app::set_permissions),
         Service::later("login.set_enabled/1", services::app::set_enabled),
         Service::later("login.delete/1", services::app::delete),
+        Service::later("login.remove_keys/1", services::app::remove_keys),
+        Service::later("login.passkeys/1", services::app::passkeys),
     ];
 
     fn open(settings: Config, host: &Host) -> Result<Arc<State>, Error> {
