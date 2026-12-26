@@ -1,4 +1,4 @@
-//! The digest that makes an `Idempotency-Key` mean one request.
+//! The `Idempotency-Key` header, and the digest that makes a key mean one request.
 //!
 //! A JSON body is hashed in a canonical form: no spaces, members sorted by
 //! name, strings written the same way however they were escaped, and each
@@ -9,6 +9,46 @@
 
 use ring::digest::{Context, SHA256};
 use serde::de::IgnoredAny;
+use v2_schema::{Place, Problem};
+
+use crate::request::Head;
+
+/// The header of an idempotency key.
+pub const IDEMPOTENCY_KEY: &str = "idempotency-key";
+/// The most bytes of a key.
+pub const MAX_KEY: usize = 255;
+
+/// A request that the client may send again with the same key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Keyed {
+    /// 1 to 255 visible ASCII characters.
+    pub key: Box<str>,
+    /// Method, path and query string. Together with the body this is what
+    /// must be the same when the key comes again.
+    pub request: Box<str>,
+}
+
+pub(crate) fn idempotency_key(head: &Head<'_>) -> Result<Option<Keyed>, Problem> {
+    let mut values = head.headers.get_all(IDEMPOTENCY_KEY).iter();
+    let Some(value) = values.next() else {
+        return Ok(None);
+    };
+    let bytes = value.as_bytes();
+    if values.next().is_some()
+        || bytes.is_empty()
+        || bytes.len() > MAX_KEY
+        || !bytes.iter().all(u8::is_ascii_graphic)
+    {
+        return Err(Problem {
+            place: Place::Header,
+            field: IDEMPOTENCY_KEY.into(),
+            message: format!("must be one value of 1 to {MAX_KEY} visible ASCII characters"),
+        });
+    }
+    let key = std::str::from_utf8(bytes).expect("ASCII").into();
+    let request = format!("{} {}?{}", head.method, head.path, head.query).into();
+    Ok(Some(Keyed { key, request }))
+}
 
 /// Lists and objects inside each other. The walk calls itself for each level, so
 /// this bounds its stack, whatever a client sends.

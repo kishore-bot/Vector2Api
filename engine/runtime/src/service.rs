@@ -1,0 +1,78 @@
+//! What a transport and an application know about each other.
+
+use std::future::Future;
+use std::net::IpAddr;
+use std::pin::Pin;
+use std::sync::Arc;
+
+use bytes::Bytes;
+use v2_core::Response;
+use v2_core::pulse::{Pulse, Trace};
+use v2_security::edge::Extra;
+
+use crate::request::{Call, Head};
+
+/// An answer that is ready now, or work that has to wait.
+///
+/// Dropping the future is how a transport cancels the work.
+pub enum Reply {
+    Now(Response),
+    Later(Pin<Box<dyn Future<Output = Response> + Send>>),
+}
+
+/// What a transport needs from an application.
+pub trait Service: Send + Sync + 'static {
+    /// Select the configured HTTP representation of a framework error.
+    fn format_error(&self, response: Response) -> Response {
+        response
+    }
+
+    /// Checks the head. The refusal in `Err` is sent without reading the body.
+    fn admit(&self, head: &Head<'_>) -> Result<Call, Response>;
+    /// Checks a session upgrade before individual messages invoke the route.
+    fn check_session(&self, head: &Head<'_>) -> Result<Call, Response> {
+        self.admit(head)
+    }
+    /// Checks a head with a live trace. Services can add their own admission spans.
+    fn admit_traced(
+        &self,
+        head: &Head<'_>,
+        trace: &Arc<Trace>,
+        _admission: Option<u16>,
+    ) -> Result<Call, Response> {
+        self.admit(head).map(|mut call| {
+            call.trace = Some(trace.clone());
+            call
+        })
+    }
+    /// Headers for every answer that does not set them itself.
+    fn default_headers(&self) -> &Extra {
+        &[]
+    }
+    /// Get the optional process-local request sink used by the transport.
+    fn pulse(&self) -> Option<&Arc<Pulse>> {
+        None
+    }
+    /// Checks a head before its body is read: the route, the credentials, the
+    /// places and the rate limits. The values of the request come in `admit_late`.
+    fn admit_early(
+        &self,
+        head: &Head<'_>,
+        trace: Option<&Arc<Trace>>,
+        admission: Option<u16>,
+    ) -> Result<Call, Response>;
+    /// Reads the values of a head that `admit_early` checked, once its body is read.
+    fn admit_late(
+        &self,
+        call: Call,
+        head: &Head<'_>,
+        trace: Option<&Arc<Trace>>,
+        admission: Option<u16>,
+    ) -> Result<Call, Response>;
+    /// Whether a connection from this socket peer is a trusted proxy.
+    fn trusts_proxy(&self, _peer: IpAddr) -> bool {
+        false
+    }
+    /// Runs an admitted call. Must not block the thread.
+    fn run(&self, call: Call, body: Bytes) -> Reply;
+}

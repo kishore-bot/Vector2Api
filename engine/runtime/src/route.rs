@@ -1,0 +1,249 @@
+//! One route: what it needs before it runs, and the operation it runs.
+
+use std::sync::Arc;
+
+use bytes::Bytes;
+use http::{HeaderName, HeaderValue, Method, StatusCode};
+use v2_core::Response;
+use v2_core::limits::{Gate, Tenants};
+use v2_core::pulse::SpanKind;
+use v2_router::{Param, QuerySchema};
+use v2_schema::Type;
+use v2_security::{
+    AccessTable, Adaptive, AdaptiveLimit, Authenticator, CallerRate, CookieLogin,
+    IdentityAuthenticator, RateStore, RouteRate,
+};
+
+use crate::native::ListQuery;
+use crate::request::{BodyRule, Call};
+use crate::service::Reply;
+
+pub(crate) type Operation = Box<dyn Fn(Call, Bytes) -> Reply + Send + Sync>;
+
+pub(crate) enum Bearer {
+    Fixed(Arc<dyn Authenticator>),
+    Identity(Arc<dyn IdentityAuthenticator>),
+}
+
+pub struct Route {
+    pub(crate) method: Method,
+    pub(crate) path: Arc<str>,
+    pub(crate) auth: Option<Bearer>,
+    pub(crate) cookie: Option<Arc<CookieLogin>>,
+    pub(crate) permission: Option<Box<str>>,
+    pub(crate) access: Option<Arc<AccessTable>>,
+    pub(crate) path_params: Vec<Param>,
+    pub(crate) query: QuerySchema,
+    pub(crate) body: BodyRule,
+    pub(crate) body_type: Option<Type>,
+    pub(crate) tenants: Option<Arc<Tenants>>,
+    pub(crate) gate: Option<Arc<Gate>>,
+    pub(crate) caller_rate: Option<CallerRate>,
+    pub(crate) adaptive: Option<Arc<Adaptive>>,
+    pub(crate) essential: bool,
+    pub(crate) keyed: bool,
+    pub(crate) streams: bool,
+    pub(crate) request: bool,
+    pub(crate) raw_query: bool,
+    pub(crate) etag: bool,
+    pub(crate) client: bool,
+    pub(crate) operation: Operation,
+}
+
+impl Route {
+    /// A route that answers with a Rust closure.
+    pub fn new<F>(method: Method, path: &str, operation: F) -> Self
+    where
+        F: Fn(Call, Bytes) -> Reply + Send + Sync + 'static,
+    {
+        // A QUERY carries its query in the body (RFC 10008). A GET has none.
+        let body = if method == Method::GET {
+            BodyRule::Forbidden
+        } else {
+            BodyRule::Allowed
+        };
+        Self {
+            method,
+            path: path.into(),
+            auth: None,
+            cookie: None,
+            permission: None,
+            access: None,
+            path_params: Vec::new(),
+            query: QuerySchema::default(),
+            body,
+            body_type: None,
+            tenants: None,
+            gate: None,
+            caller_rate: None,
+            adaptive: None,
+            essential: false,
+            keyed: false,
+            streams: false,
+            request: false,
+            raw_query: false,
+            etag: false,
+            client: false,
+            operation: Box::new(operation),
+        }
+    }
+
+    /// A `GET` route in the native lane.
+    pub fn list(path: &str, list: ListQuery) -> Self {
+        Self::new(Method::GET, path, move |call, _| {
+            let _span = call
+                .trace
+                .as_ref()
+                .map(|trace| trace.span(SpanKind::Native, call.endpoint));
+            Reply::Now(list.run(&call))
+        })
+    }
+
+    /// A public route that always answers 200 with the same body, such as
+    /// `/openapi.json`. Its query string is not checked, and a body is refused.
+    pub fn fixed(
+        method: Method,
+        path: &str,
+        headers: Vec<(HeaderName, HeaderValue)>,
+        body: Bytes,
+    ) -> Self {
+        let mut route = Self::new(method, path, move |_, _| {
+            let mut response = Response::empty(StatusCode::OK).body(body.clone());
+            response.headers.clone_from(&headers);
+            Reply::Now(response)
+        })
+        .raw_query(true);
+        route.body = BodyRule::Forbidden;
+        route
+    }
+
+    /// Requires a bearer token that `auth` accepts.
+    pub fn bearer(mut self, auth: Arc<dyn Authenticator>) -> Self {
+        self.auth = Some(Bearer::Fixed(auth));
+        self
+    }
+
+    /// Requires a bearer token that yields an owned identity.
+    pub fn identity_bearer(mut self, auth: Arc<dyn IdentityAuthenticator>) -> Self {
+        self.auth = Some(Bearer::Identity(auth));
+        self
+    }
+
+    /// Also takes the token from a cookie when there is no `Authorization` header.
+    pub fn cookie(mut self, login: Arc<CookieLogin>) -> Self {
+        self.cookie = Some(login);
+        self
+    }
+
+    /// Requires the verified caller to hold this permission before dispatch.
+    pub fn allow(mut self, permission: &str) -> Self {
+        self.permission = Some(permission.into());
+        self
+    }
+
+    /// Finds what the roles of the caller allow. Without it only the names in the token count.
+    pub fn roles(mut self, table: Arc<AccessTable>) -> Self {
+        self.access = Some(table);
+        self
+    }
+
+    /// Limits for each tenant, shared by all routes that name the same one.
+    pub fn tenants(mut self, tenants: Arc<Tenants>) -> Self {
+        self.tenants = Some(tenants);
+        self
+    }
+
+    /// Requests at the same time, together with all routes of the same gate.
+    pub fn gate(mut self, gate: Arc<Gate>) -> Self {
+        self.gate = Some(gate);
+        self
+    }
+
+    /// Adds a quota for each caller or anonymous peer on this route.
+    pub fn caller_rate(mut self, rate: RouteRate, store: Arc<dyn RateStore>) -> Self {
+        self.caller_rate = Some(CallerRate::new(
+            self.method.as_str(),
+            &self.path,
+            rate,
+            store,
+        ));
+        self
+    }
+
+    /// Adds a worker-local concurrency cap that responds to the route's latency.
+    pub fn adaptive_limit(mut self, limit: AdaptiveLimit) -> Self {
+        self.adaptive = Some(Adaptive::new(limit));
+        self
+    }
+
+    /// Keeps working when the server is almost full, such as a health check.
+    pub fn essential(mut self, essential: bool) -> Self {
+        self.essential = essential;
+        self
+    }
+
+    /// Reads the `Idempotency-Key` header into `Call::key`.
+    pub fn keyed(mut self, keyed: bool) -> Self {
+        self.keyed = keyed;
+        self
+    }
+
+    /// Negotiates the event-stream representation for a streaming route.
+    pub fn streams(mut self, streams: bool) -> Self {
+        self.streams = streams;
+        self
+    }
+
+    /// Passes the request parts (method, path, query, headers, body) to the
+    /// operation. It copies the headers on each call, so only routes that need
+    /// them set it.
+    pub fn request(mut self, request: bool) -> Self {
+        self.request = request;
+        self
+    }
+
+    /// The query string is not checked against the schema. The handler reads
+    /// it from `RawRequest::query`. Used by raw routes only.
+    pub fn raw_query(mut self, raw_query: bool) -> Self {
+        self.raw_query = raw_query;
+        self
+    }
+
+    /// Answers carry an `ETag`, and a request that has it gets 304.
+    pub fn etag(mut self, etag: bool) -> Self {
+        self.etag = etag;
+        self
+    }
+
+    /// The operation reads who the client is.
+    pub fn client(mut self, client: bool) -> Self {
+        self.client = client;
+        self
+    }
+
+    /// Types of the `{name}` path parts in order. Without one, a part is text.
+    pub fn path_params(mut self, params: Vec<Param>) -> Self {
+        self.path_params = params;
+        self
+    }
+
+    pub fn query(mut self, schema: QuerySchema) -> Self {
+        self.query = schema;
+        self
+    }
+
+    /// The body is JSON of this type, or there is no body at all.
+    pub fn json_body(mut self, ty: Option<Type>) -> Self {
+        self.body = match ty {
+            Some(_) => BodyRule::Allowed,
+            None => BodyRule::Forbidden,
+        };
+        self.body_type = ty;
+        self
+    }
+
+    /// A QUERY whose body is JSON. Its answers say so in `Accept-Query`.
+    pub(crate) fn json_query(&self) -> bool {
+        self.method == Method::QUERY && self.body_type.is_some()
+    }
+}

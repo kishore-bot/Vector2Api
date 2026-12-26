@@ -1,0 +1,88 @@
+//! A request before its body is read (`Head`), and after all checks (`Call`).
+
+use std::net::IpAddr;
+use std::sync::Arc;
+
+use bytes::Bytes;
+use http::{HeaderMap, Method};
+use v2_core::limits::Permit;
+use v2_core::pulse::Trace;
+use v2_schema::{Data, Value};
+use v2_security::{Access, AdaptivePermit, Caller, Identity};
+
+use crate::idempotency::Keyed;
+
+/// Request line and headers, before any body is read.
+pub struct Head<'a> {
+    pub method: &'a Method,
+    pub path: &'a str,
+    pub query: &'a str,
+    pub headers: &'a HeaderMap,
+    /// Socket peer. Forwarding headers do not affect caller admission.
+    pub peer: Option<IpAddr>,
+}
+
+/// What a route accepts as a request body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BodyRule {
+    /// Any body byte is a bad request.
+    Forbidden,
+    /// Up to the server's body limit.
+    Allowed,
+}
+
+/// A request that passed routing, auth and validation.
+#[derive(Debug)]
+pub struct Call {
+    pub(crate) route: usize,
+    pub body: BodyRule,
+    pub caller: Option<Caller>,
+    /// Owned claims when authentication uses a live identity provider.
+    pub identity: Option<Identity>,
+    /// What the caller may do, when the routes use roles.
+    pub access: Option<Access>,
+    /// Query arguments in schema order.
+    pub args: Vec<Value>,
+    /// Who sent the request, for a route that asks: the peer, or what a trusted
+    /// proxy said. Boxed, so other requests stay small.
+    pub client: Option<Box<IpAddr>>,
+    /// The resolved client address for every route, also one that does not
+    /// ask for `client`. Anonymous session seats count per address.
+    pub address: Option<IpAddr>,
+    /// `If-None-Match`, kept for a route with an `ETag`.
+    pub(crate) if_none_match: Option<Box<str>>,
+    /// Values of the `{name}` path parts in order.
+    pub path: Vec<Value>,
+    /// The JSON body of a route with a body type.
+    pub data: Option<Data>,
+    /// The client asked for server-sent events.
+    pub events: bool,
+    /// Still served when the server has almost no room left.
+    pub essential: bool,
+    /// Places of the tenant and of the unit. The transport takes them out and
+    /// keeps them until the response has been sent.
+    pub permits: [Option<Permit>; 2],
+    /// Place in an adaptive route's gate, held until the response has been sent.
+    pub adaptive_permit: Option<AdaptivePermit>,
+    /// The `Idempotency-Key` of a route that takes one, when it was sent.
+    pub key: Option<Keyed>,
+    /// Trace context supplied by the transport when Pulse is enabled.
+    pub trace: Option<Arc<Trace>>,
+    /// Parent for spans in the operation.
+    pub endpoint: Option<u16>,
+    /// The request parts, only for a route that set `request`.
+    pub request: Option<Box<RawRequest>>,
+}
+
+/// The request as a route with `request` set receives it. `App::run` fills in
+/// the body, which it has.
+#[derive(Debug)]
+pub struct RawRequest {
+    pub method: Method,
+    pub path: Box<str>,
+    pub query: Box<str>,
+    pub headers: HeaderMap,
+    pub body: Bytes,
+    /// The decoded `{name}` and `{name:*}` values, in order. Empty when the route has none.
+    pub params: Vec<Box<str>>,
+}

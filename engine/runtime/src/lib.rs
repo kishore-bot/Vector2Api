@@ -2,11 +2,17 @@
 //! run. It does no I/O and knows nothing about the network, so any transport can
 //! drive it.
 
+mod admission;
 mod app;
 pub mod idempotency;
+mod media;
 pub mod native;
+mod request;
+mod route;
+mod service;
 
-pub use app::{
-    App, BodyRule, BuildError, Call, Head, IDEMPOTENCY_KEY, Keyed, MAX_KEY, RawRequest, Reply,
-    Route, Service,
-};
+pub use app::{App, BuildError};
+pub use idempotency::{IDEMPOTENCY_KEY, Keyed, MAX_KEY};
+pub use request::{BodyRule, Call, Head, RawRequest};
+pub use route::Route;
+pub use service::{Reply, Service};
