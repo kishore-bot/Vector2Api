@@ -2,7 +2,7 @@
 once, when it is made, and serves it from Rust. Python only declares."""
 
 import asyncio
-from collections.abc import Awaitable, Iterable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Iterable, Mapping
 from contextlib import AbstractAsyncContextManager
 
 __all__ = [
@@ -10,8 +10,11 @@ __all__ = [
     "Caller",
     "ClientAddress",
     "Feature",
+    "Flow",
+    "FlowReading",
     "ModuleError",
     "Secret",
+    "Send",
     "Server",
     "StartupError",
     "Stats",
@@ -19,6 +22,7 @@ __all__ = [
     "main",
     "module_ask",
     "module_call",
+    "module_flow",
     "redact",
 ]
 
@@ -240,6 +244,38 @@ def module_ask(service: str, args: tuple[object, ...], returns: type | None = No
 
 
 class Steps: ...
+
+
+def module_flow(service: str, args: tuple[object, ...], entry: str = "") -> AsyncIterator[object]:
+    """Opens a flow service of an installed module (texts, numbers or booleans).
+    `async for` reads it; a `@stream` annotated `Flow[str]` may return it."""
+
+class Send[T]:
+    """Injected by type: `placed: Send[OrderPlaced]`. Sends to everybody who
+    reads the `@event` type, for the tenant of the request. In a command that is
+    wrapped, the events leave after its commit."""
+
+    def __call__(self, item: T, /) -> Awaitable[None]: ...
+
+
+class Flow[T]:
+    """Injected by type: `placed: Flow[OrderPlaced]`, the events of the tenant.
+    `async for` or `aiter` makes a reader. A `@stream` may return it."""
+
+    def __aiter__(self) -> "FlowReading[T]": ...
+
+
+class FlowReading[T]:
+    """One reader of a flow. It closes when it is dropped."""
+
+    missed: int
+    """How many events it lost because it was too slow."""
+
+    def __aiter__(self) -> AsyncIterator[T]: ...
+    def __anext__(self) -> Awaitable[T]: ...
+    def close(self) -> None:
+        """Ends this reader. A read that waits gets the end."""
+
 
 
 def redact(text: str) -> str:

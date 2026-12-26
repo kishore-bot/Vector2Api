@@ -8,6 +8,7 @@ use pyo3::types::{
 
 use super::tools::{Tools, module_of, type_name};
 use crate::errors::stop;
+use crate::flows::{Flow, Sender};
 use crate::values::is_class;
 
 const USE_A_CLASS: &str = "Return a dataclass, so the fields have names and types";
@@ -20,6 +21,11 @@ impl<'py> Tools<'py> {
                 stop!("{place} needs a return type, such as -> Order, or -> None. {USE_A_CLASS}.")
             }
         }
+    }
+
+    /// The type of an `@event`, whose fields go to clients as an answer does.
+    pub fn check_value(&self, hint: &Bound<'py, PyAny>, place: &str) -> PyResult<()> {
+        self.answer(hint, place, &mut Vec::new())
     }
 
     fn answer(
@@ -54,6 +60,13 @@ impl<'py> Tools<'py> {
             }
         }
         let base = origin.as_ref().unwrap_or(hint);
+        if base.is(self.py.get_type::<Flow>()) || base.is(self.py.get_type::<Sender>()) {
+            stop!(
+                "{here} has a {}. Only a @stream returns a Flow, as its whole answer, and a Send \
+                 never travels.",
+                type_name(base)
+            );
+        }
         if base.is(&self.any) || is_class::<PyAny>(base) {
             stop!(
                 "{here} returns {}, which can be anything. {USE_A_CLASS}.",

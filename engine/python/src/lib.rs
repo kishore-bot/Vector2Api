@@ -6,6 +6,7 @@ mod checking;
 mod cli;
 mod declare;
 mod errors;
+mod flows;
 mod host;
 mod values;
 
@@ -19,11 +20,13 @@ mod _engine {
     #[pymodule_export]
     use crate::declare::{Feature, mark_contract};
     #[pymodule_export]
+    use crate::flows::{Flow, FlowReading, ModuleFlow, Scope, Sender};
+    #[pymodule_export]
     use crate::host::Contract;
     #[pymodule_export]
     use crate::errors::StartupError;
     #[pymodule_export]
-    use crate::host::{module_ask, module_call, module_drain};
+    use crate::host::{module_ask, module_call, module_drain, module_flow};
     #[pymodule_export]
     use crate::host::{App, Asker, Server, Stats, Steps};
     #[pymodule_export]

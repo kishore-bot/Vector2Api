@@ -69,6 +69,15 @@ class HookMark:
     timeout: float
 
 
+@dataclass(frozen=True, slots=True)
+class EventMark:
+    keep: int
+    latest: bool
+    shared: bool
+    local: bool
+    durable: bool
+
+
 def _marking(name: str, mark: object, target):
     def leave(target):
         setattr(target, name, mark)
@@ -263,3 +272,18 @@ def settings[T](section: str) -> Callable[[type[T]], type[T]]:
         return _marking("__vector_section__", section, dataclasses.dataclass(frozen=True)(cls))
 
     return leave
+
+
+@overload
+def event[T](cls: type[T], /) -> type[T]: ...
+@overload
+def event[T](
+    *, keep: int = 0, latest: bool = False, shared: bool = False, local: bool = False, durable: bool = False,
+) -> Callable[[type[T]], type[T]]: ...
+def event(cls=None, /, *, keep=0, latest=False, shared=False, local=False, durable=False):
+    """A dataclass whose objects are sent with `Send[T]` and read with `Flow[T]`,
+    inside one process. `keep`: how many old events a new reader gets. `latest`:
+    only the newest value, and an equal one is not sent again. `shared`: one
+    channel for everybody, else each tenant has its own. `local`: with several
+    workers, each one has its own events. `durable` is not there yet."""
+    return _marking("__vector2_event__", EventMark(keep, latest, shared, local, durable), cls)

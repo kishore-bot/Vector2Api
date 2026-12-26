@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use http::Method;
 use pyo3::prelude::*;
-use pyo3::types::{PyList, PyTuple};
+use pyo3::types::{PyBool, PyInt, PyList, PyString, PyTuple, PyType};
 use v2_inject::{From, Graph, NodeId, Plan, Provider, Request};
 use v2_router::Param;
 use v2_runtime::Version;
@@ -25,6 +25,7 @@ use super::version::{self, Versioned};
 use super::world::PyWorld;
 use crate::checking;
 use crate::errors::{StartupError, from_core, stop};
+use crate::flows::passed_type;
 use crate::values::{Caller, ClientAddress, is_class};
 
 const COMMANDS: [&str; 4] = ["POST", "PUT", "PATCH", "DELETE"];
@@ -69,6 +70,8 @@ pub(crate) struct Operation {
     pub allow: Option<String>,
     pub essential: bool,
     pub streams: bool,
+    /// A `@stream` that returns a `Flow` instead of yielding.
+    pub passes: bool,
     pub is_async: bool,
     pub etag: bool,
     pub client: bool,
@@ -299,7 +302,25 @@ impl<'py> Handler<'_, 'py> {
         }
         let names = placeholders(&path);
         let hints = tools.hints(function, place)?;
-        tools.check_answer(&hints, place)?;
+        let passed = match hints.get_item("return")? {
+            Some(hint) if streams => passed_type(tools, &hint)?,
+            _ => None,
+        };
+        let passes = passed.is_some() && !tools.is_async_generator(function)?;
+        match &passed {
+            Some(item) => {
+                let value = item.is_instance_of::<PyType>() && is_value(item);
+                if passes && !value && own(item, "__vector2_event__")?.is_none() {
+                    stop!(
+                        "{place} returns Flow[{0}]. A flow that is passed on holds an @event of the \
+                         app, or str, int or bool from a module. Loop over it and yield.",
+                        type_name(item)
+                    );
+                }
+                tools.check_value(item, place)?;
+            }
+            None => tools.check_answer(&hints, place)?,
+        }
 
         let mut path_params: Vec<Option<Param>> = vec![None; names.len()];
         let mut query_params = Vec::new();
@@ -429,6 +450,7 @@ impl<'py> Handler<'_, 'py> {
                 allow: said.permission,
                 essential: mark.essential,
                 streams,
+                passes,
                 is_async: tools.is_coroutine(function)?,
                 etag: mark.etag,
                 client: sources
@@ -548,10 +570,21 @@ impl<'py> Handler<'_, 'py> {
         if yields && !self.mark.streams {
             stop!("{place}: a handler returns one value, it cannot yield. Use @stream.");
         }
-        if self.mark.streams && !yields {
-            stop!("{place}: a @stream is an `async def` with `yield`");
+        if self.mark.streams && !yields && !self.returns_flow()? {
+            stop!(
+                "{place}: a @stream is an `async def` with `yield`, or a method that returns \
+                 Flow[T]"
+            );
         }
         Ok(())
+    }
+
+    fn returns_flow(&self) -> PyResult<bool> {
+        let hints = self.tools.hints(&self.function, &self.place)?;
+        Ok(match hints.get_item("return")? {
+            Some(hint) => passed_type(self.tools, &hint)?.is_some(),
+            None => false,
+        })
     }
 
     fn check_mark(&self) -> PyResult<()> {
@@ -722,6 +755,11 @@ fn single(parameter: &Parameter<'_>, shape: Shape, here: &str) -> PyResult<(Para
         None => param,
     };
     Ok((param, Argument { builder, default }))
+}
+
+/// What a flow of a module can pass on to a client.
+fn is_value(item: &Bound<'_, PyAny>) -> bool {
+    is_class::<PyString>(item) || is_class::<PyInt>(item) || is_class::<PyBool>(item)
 }
 
 /// The names in `/orders/{id}`.

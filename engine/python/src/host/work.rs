@@ -55,6 +55,7 @@ impl Server {
                 (this.asks_work, runnable.calls),
             );
             steps.who = who.clone();
+            steps.flows = this.flows.is_some();
             let until = Instant::now() + Duration::from_secs(seconds);
             steps.lineage = (0, Some(until));
             let steps = Bound::new(py, steps)?.into_any();

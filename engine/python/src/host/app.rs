@@ -20,7 +20,8 @@ use super::work::Runnable;
 use super::workers::{Shared, run_seat};
 use super::{read, start, starts};
 use crate::declare::{Hook, Operation};
-use crate::errors::from_core;
+use crate::errors::{from_core, stop};
+use crate::flows::Events;
 use crate::values::Caller;
 
 /// A command that only looks at an application needs no key for its secrets.
@@ -69,6 +70,8 @@ pub(crate) struct App {
     pub(super) reach: Vec<Reach>,
     /// The methods that modules run, by number.
     pub(super) works: Vec<Runnable>,
+    /// The events of `Send` and `Flow`. None when the app injects neither.
+    pub(super) flows: Option<Arc<Events>>,
     /// What the roles of the code allow. None without roles and rules.
     pub(super) roles: Option<Arc<AccessTable>>,
     /// With `Access(stored=...)`: what the code says, for the module `roles`.
@@ -116,6 +119,12 @@ impl App {
             .is_some_and(|plan| plan.web_routes().iter().any(|route| route.rate.is_some()));
         let rates = module_rates || app.operations.iter().any(|(one, _)| one.rate.is_some());
         let server = app.settings(host.map(str::to_owned), port);
+        // Before a worker starts, so the supervisor says it.
+        if let Some(events) = &app.flows
+            && let Some(why) = events.refused_with(app.server.workers.into())
+        {
+            stop!("{why}");
+        }
         // With several workers this process is either a worker or the supervisor.
         let shared = run_seat(py, app.server.workers, &server, rates)?;
         let glue = py.import("vector2._loop")?;
@@ -138,6 +147,9 @@ impl App {
 
     /// Opens the modules in use. `vector2._loop` calls it when the app starts.
     fn _open_modules(&self, py: Python<'_>) -> PyResult<()> {
+        if let Some(events) = &self.flows {
+            events.open();
+        }
         modules::open(py, self.modules.as_ref())
     }
 
@@ -183,6 +195,11 @@ impl App {
     fn _enforce(&self) -> PyResult<Vec<String>> {
         let mut config = self.config.lock().unwrap_or_else(PoisonError::into_inner);
         let warnings = v2_config::rules::enforce(&mut config).map_err(from_core)?;
+        let mut warnings = warnings;
+        warnings.extend(self.flow_findings(&config.flavor));
+        if let Some(refused) = warnings.iter().find(|one| one.refused) {
+            stop!("{}", refused.message);
+        }
         let line = |one: v2_config::rules::Finding| {
             format!("{}: {} ({})", one.setting, one.message, one.place)
         };
@@ -246,6 +263,27 @@ impl App {
     /// What breaks a rule, in every flavor that the settings name.
     pub(crate) fn findings(&self) -> Vec<v2_config::rules::Finding> {
         let config = self.config.lock().unwrap_or_else(PoisonError::into_inner);
-        v2_config::rules::check_all(&config)
+        let mut found = v2_config::rules::check_all(&config);
+        found.extend(self.flow_findings(&self.flavor));
+        found
+    }
+
+    /// Events that nobody sends or reads, and workers that cannot share them.
+    fn flow_findings(&self, flavor: &str) -> Vec<v2_config::rules::Finding> {
+        let Some(events) = &self.flows else {
+            return Vec::new();
+        };
+        let finding = |refused, message| v2_config::rules::Finding {
+            flavor: flavor.into(),
+            rule: "events",
+            refused,
+            setting: "events".into(),
+            place: "the app".into(),
+            message,
+        };
+        let mut found: Vec<_> = events.unused().map(|text| finding(false, text)).collect();
+        let workers = events.refused_with(self.server.workers.into());
+        found.extend(workers.map(|text| finding(true, text)));
+        found
     }
 }

@@ -12,3 +12,4 @@
 - [around.md](around.md): `@around`, before and after a handler.
 - [share.md](share.md): `@query(share=True)`.
 - [together.md](together.md): several reads at the same time.
+- [flow.md](flow.md): `Send`, `Flow` and `@event`, events inside the app.

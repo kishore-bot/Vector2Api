@@ -4069,6 +4069,7 @@ dependencies = [
  "v2-cli",
  "v2-config",
  "v2-core",
+ "v2-flow",
  "v2-inject",
  "v2-loader",
  "v2-router",

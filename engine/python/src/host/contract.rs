@@ -58,6 +58,8 @@ struct Call {
     nested: Py<PyAny>,
     /// The service reaches a module, so the call has a scope of its own.
     enter: bool,
+    /// The app has events, and a query may not send them.
+    events: bool,
     /// The flavor `dev`: values are copied as if the service were remote.
     check: Option<Py<Answer>>,
 }
@@ -100,7 +102,7 @@ impl Call {
             }
         };
         // A command always goes through `nested`, which refuses it in `together`.
-        if !self.enter && self.check.is_none() && !method.writes {
+        if !self.enter && !self.events && self.check.is_none() && !method.writes {
             return Ok(call);
         }
         let check = self.check.as_ref().map(|check| check.clone_ref(py));
@@ -131,6 +133,7 @@ pub(super) fn make<'py>(
     service: &Bound<'py, PyAny>,
     reached: &[Py<PyAny>],
     dev: bool,
+    events: bool,
 ) -> PyResult<Bound<'py, PyAny>> {
     let py = service.py();
     let mut enter = false;
@@ -152,6 +155,7 @@ pub(super) fn make<'py>(
             target: service.getattr(&*method.name)?.unbind(),
             nested: nested.clone().unbind(),
             enter,
+            events,
             check: dev.then(|| Py::new(py, answer)).transpose()?,
         };
         methods.set_item(&method.name, Bound::new(py, call)?)?;

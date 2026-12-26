@@ -220,6 +220,7 @@ pub(super) fn server<'py>(
         problem: app_of.server.errors == ErrorShape::Problem,
         drain: app_of.limits.drain,
         routes,
+        flows: app_of.flows.clone(),
     };
     Ok(Server::new(
         inbox,

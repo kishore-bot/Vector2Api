@@ -17,6 +17,8 @@ use v2_core::{Broken, Parts, Response};
 
 use super::encode::Encoder;
 use super::inbox::{Answer, Inbox, Message, Ticket};
+use crate::flows;
+use crate::host::Asker;
 
 /// The Python side waits when this much is buffered.
 pub(crate) const FULL: usize = 64 * 1024;
@@ -149,6 +151,17 @@ impl Sink {
     #[getter]
     fn events(&self) -> bool {
         self.events
+    }
+
+    /// Answers with the flow that the handler returned. The network thread
+    /// reads it from here on.
+    fn hand(&self, value: &Bound<'_, PyAny>, asker: Option<&Bound<'_, Asker>>) -> PyResult<()> {
+        self.check_owner()?;
+        let taken = flows::take(value, asker.map(Bound::get))?;
+        if let Some(reply) = self.unopened() {
+            let _ = reply.send(Answer::Flow(Box::new(taken), self.events));
+        }
+        Ok(())
     }
 
     /// Starts the response, if it has not started. After this a failure can

@@ -11,6 +11,7 @@ use super::delivery::{answer_value, listen, ready};
 use super::modules::{current, not_private, target};
 use crate::bridge::answers::module_error;
 use crate::bridge::cells::Args;
+use crate::flows::{ModuleFlow, Scope};
 
 /// Calls a service that answers at once, and returns the value. A later answer is
 /// an error: use `module_ask`.
@@ -30,6 +31,26 @@ pub(crate) fn module_call<'py>(
     let answer = args.with_cell(|cell| set.call_now(target, cell))?;
     let answer = answer.map_err(|error| module_error(py, error))?;
     answer_value(py, &answer, returns.as_ref())
+}
+
+/// Opens a flow service of a module. `async for` reads it, and a `@stream` that
+/// returns `Flow[T]` may give it on.
+#[pyfunction]
+#[pyo3(signature = (service, args, entry = ""))]
+pub(crate) fn module_flow(
+    py: Python<'_>,
+    service: &str,
+    args: &Bound<'_, PyTuple>,
+    entry: &str,
+) -> PyResult<ModuleFlow> {
+    let set = current()?;
+    let target = target(&set, service, entry)?;
+    not_private(&set, target, service)?;
+    let tenant = Scope::tenant_here(py)?;
+    let args = Args::read(args)?;
+    let reader = args.with_cell(|cell| set.open_flow(target, cell, tenant.as_deref()))?;
+    let reader = reader.map_err(|error| module_error(py, error))?;
+    Ok(ModuleFlow::new(reader))
 }
 
 /// Calls a service that may answer later. Awaiting it gives the value.

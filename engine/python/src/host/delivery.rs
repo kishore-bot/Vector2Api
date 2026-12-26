@@ -15,7 +15,7 @@ use crate::bridge::wake::Wake;
 
 /// Answers and log lines come on other threads; the loop reads them on its own
 /// thread through a descriptor. Registered once per loop, and removed on close.
-pub(super) fn listen(running: &Bound<'_, PyAny>) -> PyResult<()> {
+pub(crate) fn listen(running: &Bound<'_, PyAny>) -> PyResult<()> {
     let py = running.py();
     let wake = signal()?;
     let known = READER.lock().unwrap_or_else(PoisonError::into_inner);
@@ -80,6 +80,12 @@ pub(crate) fn module_drain(py: Python<'_>) -> PyResult<()> {
     if let Err(error) = write_lines(py) {
         error.write_unraisable(py, None);
     }
+    let woken = std::mem::take(&mut *SIGNALLED.lock().unwrap_or_else(PoisonError::into_inner));
+    for future in woken {
+        if let Err(error) = resolve(future.bind(py)) {
+            error.write_unraisable(py, None);
+        }
+    }
     let ready = std::mem::take(&mut *READY.lock().unwrap_or_else(PoisonError::into_inner));
     for item in ready {
         if let Err(error) = deliver(py, item) {
@@ -122,6 +128,24 @@ pub(super) fn ready(future: Py<PyAny>, answer: Answer, hint: Option<Py<PyAny>>) 
     if let Some(wake) = WAKE.get() {
         wake.signal();
     }
+}
+
+/// Futures that only have to be woken: a flow of a module has items.
+static SIGNALLED: Mutex<Vec<Py<PyAny>>> = Mutex::new(Vec::new());
+
+/// Any thread, without the GIL.
+pub(crate) fn signalled(future: Py<PyAny>) {
+    SIGNALLED.lock().unwrap_or_else(PoisonError::into_inner).push(future);
+    if let Some(wake) = WAKE.get() {
+        wake.signal();
+    }
+}
+
+fn resolve(future: &Bound<'_, PyAny>) -> PyResult<()> {
+    if !future.call_method0("done")?.is_truthy()? {
+        future.call_method1("set_result", (future.py().None(),))?;
+    }
+    Ok(())
 }
 
 /// Lines of modules are taken until `quiet`.

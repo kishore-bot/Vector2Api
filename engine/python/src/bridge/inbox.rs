@@ -19,6 +19,7 @@ use v2_security::Verified;
 use super::pipe::{self, Pipe};
 use super::wake::{Fd, Wake};
 use super::work_queue::WorkJob;
+use crate::flows::{self, Taken};
 use crate::host::verified;
 
 /// One request for a Python handler.
@@ -48,6 +49,8 @@ pub(crate) enum Answer {
     Full(Response),
     /// The items, and whether to send them as events.
     Stream(Arc<Pipe>, bool),
+    /// A flow that the network thread reads itself, and whether as events.
+    Flow(Box<Taken>, bool),
 }
 
 // A `Job` stays in place: a box would be one more allocation for each request.
@@ -349,6 +352,9 @@ pub(crate) fn operation(
             let answer = answer.await;
             if let Ok(Answer::Stream(pipe, events)) = answer {
                 return pipe::response(pipe, events, inbox, ticket);
+            }
+            if let Ok(Answer::Flow(flow, events)) = answer {
+                return flows::response(*flow, events, ticket);
             }
             ticket.finish();
             match answer {

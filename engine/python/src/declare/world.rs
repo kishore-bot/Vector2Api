@@ -6,7 +6,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyType};
 use v2_config::Config;
 use v2_core::StartupError as CoreError;
-use v2_inject::{Kind, Offer, Provider, SourceId, TypeId, TypeInfo, Want, World};
+use v2_inject::{Kind, Offer, Provider, Role, Scope, SourceId, TypeId, TypeInfo, Want, World};
 
 use super::feature::Features;
 use super::givers::Contracts;
@@ -14,6 +14,7 @@ use super::marks::{PROVIDER, ROLE, UNIT};
 use super::provided::Provided;
 use super::tools::{Parameter, Tools, module_of, own, type_name};
 use crate::errors::{stop, to_core};
+use crate::flows::FlowTypes;
 use crate::values::{Caller, is_class};
 
 /// How a provider gives its value.
@@ -47,6 +48,8 @@ pub(crate) struct PyWorld<'t, 'py> {
     pub features: Features<'py>,
     /// Who gives each contract.
     pub contracts: Contracts<'py>,
+    /// The `Send[T]` and `Flow[T]` that the app asked for.
+    pub flows: FlowTypes<'py>,
     /// The first error of Python that is not a mistake in the wiring.
     pub failed: Option<PyErr>,
 }
@@ -68,6 +71,7 @@ impl<'t, 'py> PyWorld<'t, 'py> {
             by_type: HashMap::new(),
             provided,
             contracts: Contracts::default(),
+            flows: FlowTypes::default(),
             failed: None,
         }
     }
@@ -114,6 +118,9 @@ impl<'t, 'py> PyWorld<'t, 'py> {
         if many {
             hint = tools.args(&hint)?.remove(0);
         }
+        if let Some(class) = self.flows.class_of(tools, &hint, place)? {
+            hint = class;
+        }
         if !hint.is_instance_of::<PyType>() {
             match many {
                 true => stop!(
@@ -130,6 +137,26 @@ impl<'t, 'py> PyWorld<'t, 'py> {
             many,
             optional: false,
             argument: false,
+        })
+    }
+
+    /// The provider of a `Send[T]` or `Flow[T]`: an object that exists already.
+    fn flow_provider(&mut self, ty: TypeId) -> Option<Provider> {
+        let class = self.types[ty as usize].clone();
+        let value = self.flows.value(&class)?;
+        Some(Provider {
+            source: self.source_id(&value, How::Returns),
+            name: type_name(&class),
+            kind: Kind::Object,
+            gives: ty,
+            scope: Scope::App,
+            label: None,
+            flavors: None,
+            module: module_of(&class),
+            origin: "the engine".into(),
+            waits: false,
+            role: Role::Plain,
+            feature: None,
         })
     }
 
@@ -314,6 +341,9 @@ impl World for PyWorld<'_, '_> {
     }
 
     fn settings(&mut self, ty: TypeId) -> Result<Option<Provider>, CoreError> {
+        if let Some(provider) = self.flow_provider(ty) {
+            return Ok(Some(provider));
+        }
         let read = self.read_section(ty);
         self.keep(read)
     }

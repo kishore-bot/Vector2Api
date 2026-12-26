@@ -10,6 +10,7 @@ import os
 import signal
 import sys
 
+from vector2._flows import scope as sending
 from vector2._scopes import allowed, gathering, surrounded
 from vector2.errors import DeadlineExceeded, StartupError, VectorError
 from vector2.hooks import Call
@@ -58,8 +59,14 @@ async def scoped(steps, sink):
     """Makes the values of one request, runs its handler and closes them."""
     holder = steps.asker
     token = None if holder is None else asker.set(holder)
+    ended = False
+    # The error of a commit, for the case that a provider keeps it to itself.
+    lost = []
     tenant = [steps.tenant] if steps.calls else None
     before = None if tenant is None else running.set(tenant)
+    # The events: their tenant, and what a command holds until it has committed.
+    box = steps.sending
+    outer = None if box is None else sending.set(box)
     try:
         hooks = steps.hooks
         if hooks is not None:
@@ -71,7 +78,12 @@ async def scoped(steps, sink):
                 # A query writes nothing, also not in one of its providers.
                 await _enter(stack, steps.tenant, False)
             await _make(steps, stack)
+            if box is not None:
+                # Before the modules, so it ends after them and sees their commit.
+                stack.push(box)
             if steps.wraps:
+                # Ends right after the modules. It only looks: None never stops an error.
+                stack.push(lambda kind, error, trace: None if error is None else lost.append(error))
                 # Entered last, so it ends before the values of the request are closed.
                 await _enter(stack, steps.tenant, steps.writes)
                 # The rules of the route, in the scope and transaction of the handler.
@@ -81,12 +93,28 @@ async def scoped(steps, sink):
                 for method in hooks.arounds:
                     await stack.enter_async_context(surrounded(method, call))
             result = steps.run()
-            if sink is not None:
-                return await pump(result, sink)
-            return await result if steps.is_async else result
-        # Only reached when a provider caught the error and stayed silent.
-        raise RuntimeError(f"a provider or an @around of {steps.name} swallowed an error. It must raise it again.")
+            passes = sink is not None and steps.passes
+            if sink is not None and not passes:
+                result = await pump(result, sink)
+            elif steps.is_async:
+                result = await result
+            if box is not None:
+                box.returned()
+            ended = True
+        # Only reached when a provider caught the error, of the handler or of the
+        # commit, and stayed silent. Without this a client would hear "done".
+        if not ended or lost:
+            text = f"a provider or an @around of {steps.name} swallowed an error. It must raise it again."
+            raise RuntimeError(text) from (lost[0] if lost else None)
+        if passes:
+            # After the commit, so a failed one is still an ordinary answer.
+            sink.hand(result, holder)
+            return None
+        return result
     finally:
+        if box is not None:
+            box.end()
+            sending.reset(outer)
         # The handle ends with the request, also when it is cancelled.
         if token is not None:
             asker.reset(token)
@@ -127,16 +155,29 @@ async def nested(call, enter, writes, check):
             "together() takes reads: a @command of a contract has a transaction of its own, which would "
             "stay when another call fails. Await the command alone."
         )
+    # A command of a contract commits for itself, so its events leave with it.
+    held = sending.get()
+    box = None
+    if held is not None and writes is not None and (enter or not writes):
+        box = held.inner(writes)
+    outer = None if box is None else sending.set(box)
     try:
         async with contextlib.AsyncExitStack() as stack:
+            if box is not None:
+                stack.push(box)
             if enter:
                 tenant = running.get()[0]
                 for one in around:
                     await stack.enter_async_context(one(tenant, writes))
             result = await call
+            if box is not None:
+                box.returned()
     finally:
         # A scope that could not be entered leaves the call unstarted.
         call.close()
+        if box is not None:
+            box.end()
+            sending.reset(outer)
     return result if check is None else check(result)
 
 

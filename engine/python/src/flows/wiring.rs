@@ -1,0 +1,106 @@
+//! `Send[T]` and `Flow[T]` as types of the graph. Each pair of the two and `T`
+//! gets a class of its own that only stands for it, so the graph treats it as
+//! any other type. Its value is one object for the whole app.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
+
+use pyo3::prelude::*;
+use pyo3::types::{PyDict, PyTuple, PyType};
+
+use super::event::{Event, Events};
+use super::{Flow, Sender, mark};
+use crate::declare::{Tools, type_name};
+use crate::errors::stop;
+
+/// The event types that the app asked for so far.
+#[derive(Default)]
+pub(crate) struct FlowTypes<'py> {
+    /// By the address of the event class.
+    events: HashMap<usize, Arc<Event>>,
+    order: Vec<Arc<Event>>,
+    /// The stand-in class by (is `Send`, event class).
+    classes: HashMap<(bool, usize), Bound<'py, PyAny>>,
+    /// The object by the address of the stand-in class.
+    values: HashMap<usize, Bound<'py, PyAny>>,
+}
+
+impl<'py> FlowTypes<'py> {
+    /// The stand-in class of a hint `Send[T]` or `Flow[T]`. None: another hint.
+    pub fn class_of(
+        &mut self,
+        tools: &Tools<'py>,
+        hint: &Bound<'py, PyAny>,
+        place: &str,
+    ) -> PyResult<Option<Bound<'py, PyAny>>> {
+        let py = tools.py;
+        let (send, flow) = (py.get_type::<Sender>(), py.get_type::<Flow>());
+        if hint.is(&send) || hint.is(&flow) {
+            let name = type_name(hint);
+            stop!("{place} must say what travels, such as {name}[OrderPlaced]");
+        }
+        let Some(origin) = tools.origin(hint)? else {
+            return Ok(None);
+        };
+        let sends = origin.is(&send);
+        if !sends && !origin.is(&flow) {
+            return Ok(None);
+        }
+        let item = tools.args(hint)?.remove(0);
+        let key = (sends, item.as_ptr() as usize);
+        if let Some(class) = self.classes.get(&key) {
+            return Ok(Some(class.clone()));
+        }
+        let event = match self.events.get(&key.1) {
+            Some(event) => event.clone(),
+            None => {
+                let event = mark::read(tools, &item, place)?;
+                self.events.insert(key.1, event.clone());
+                self.order.push(event.clone());
+                event
+            }
+        };
+        let word = if sends { "Send" } else { "Flow" };
+        let value = match sends {
+            true => {
+                event.sent.store(true, Relaxed);
+                Bound::new(py, Sender::new(event.clone()))?.into_any()
+            }
+            false => {
+                event.read.store(true, Relaxed);
+                Bound::new(py, Flow::new(event.clone()))?.into_any()
+            }
+        };
+        let members = PyDict::new(py);
+        members.set_item("__module__", "vector2._flows")?;
+        let class = py
+            .get_type::<PyType>()
+            .call1((format!("{word}[{}]", event.name), PyTuple::empty(py), members))?;
+        self.values.insert(class.as_ptr() as usize, value);
+        self.classes.insert(key, class.clone());
+        Ok(Some(class))
+    }
+
+    /// The object of a stand-in class.
+    pub fn value(&self, class: &Bound<'py, PyAny>) -> Option<Bound<'py, PyAny>> {
+        self.values.get(&(class.as_ptr() as usize)).cloned()
+    }
+
+    /// None: the app injects neither, and pays nothing.
+    pub fn finish(&self) -> Option<Arc<Events>> {
+        (!self.order.is_empty()).then(|| Arc::new(Events(self.order.clone())))
+    }
+}
+
+/// For a `@stream` that returns a flow: `T` of `Flow[T]`, when `hint` is one.
+pub(crate) fn passed_type<'py>(
+    tools: &Tools<'py>,
+    hint: &Bound<'py, PyAny>,
+) -> PyResult<Option<Bound<'py, PyAny>>> {
+    let flow = tools.py.get_type::<Flow>();
+    match tools.origin(hint)? {
+        Some(origin) if origin.is(&flow) => Ok(Some(tools.args(hint)?.remove(0))),
+        _ => Ok(None),
+    }
+}

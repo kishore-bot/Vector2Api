@@ -1,0 +1,28 @@
+//! `Send`, `Flow` and `@event`: typed events inside one process. The channels
+//! are `v2-flow`; Python only awaits.
+//!
+//! - [`event`]: one event type and its channel for each tenant.
+//! - [`mark`]: reads `@event` on a class.
+//! - [`wiring`]: `Send[T]` and `Flow[T]` as types that the graph provides.
+//! - [`scope`]: the tenant of a request, and what it holds until it commits.
+//! - [`send`]: what `Send[T]` is in the app.
+//! - [`read`]: what `Flow[T]` is in the app, and one reader of it.
+//! - [`answer`]: a flow that goes to a client without Python.
+//! - [`module`]: a flow that a module gives.
+
+mod answer;
+mod event;
+mod mark;
+mod module;
+mod read;
+mod scope;
+mod send;
+mod wiring;
+
+pub(crate) use answer::{Taken, response};
+pub(crate) use event::Events;
+pub(crate) use module::ModuleFlow;
+pub(crate) use read::{Flow, FlowReading, take};
+pub(crate) use scope::Scope;
+pub(crate) use send::Sender;
+pub(crate) use wiring::{FlowTypes, passed_type};

@@ -62,6 +62,11 @@ impl Asker {
         self.who.limited()
     }
 
+    /// Gives the handle to who ends it from now on. None: it has ended.
+    pub(crate) fn give(&self) -> Option<u64> {
+        self.open.swap(false, Relaxed).then_some(self.handle)
+    }
+
     /// Ends the handle. Later use of it is refused by the modules.
     pub(crate) fn end(&self) {
         if self.open.swap(false, Relaxed) {

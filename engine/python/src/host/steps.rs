@@ -15,6 +15,7 @@ use super::hooked::Hooks;
 use super::make::{Made, Maker, Parts};
 use crate::bridge::invoke;
 use crate::declare::{How, Operation, Source, WorkArg, WorkMethod};
+use crate::flows::Scope;
 
 /// What runs once the values are made.
 enum Runs {
@@ -65,6 +66,8 @@ pub(crate) struct Steps {
     /// How many module calls lead to this request, and its end.
     pub(crate) lineage: (u8, Option<Instant>),
     target: Option<Target>,
+    /// The app sends or reads events, so the request gets a `Scope`.
+    pub(crate) flows: bool,
     /// Made at the first ask, when a module wants it. Ended with the request.
     asker: OnceLock<Py<Asker>>,
 }
@@ -79,6 +82,7 @@ impl Steps {
             who: None,
             lineage: (0, None),
             target: None,
+            flows: false,
             asker: OnceLock::new(),
         }
     }
@@ -107,6 +111,7 @@ impl Steps {
                 early: scopes.early,
                 hooks: scopes.hooks,
             }),
+            flows: false,
             asker: OnceLock::new(),
         }
     }
@@ -135,6 +140,7 @@ impl Steps {
                 early: false,
                 hooks: None,
             }),
+            flows: false,
             asker: OnceLock::new(),
         }
     }
@@ -230,6 +236,26 @@ impl Steps {
     fn hooks(&self, py: Python<'_>) -> Option<Py<Hooks>> {
         let hooks = self.target.as_ref()?.hooks.as_ref()?;
         Some(hooks.clone_ref(py))
+    }
+
+    /// The scope of the events of this request. None when the app has none. A
+    /// command that is wrapped holds what it sends until it has committed.
+    #[getter]
+    fn sending(&self) -> Option<Scope> {
+        if !self.flows {
+            return None;
+        }
+        let tenant = self.who.as_ref().map(|who| who.tenant().into());
+        let writes = self.writes();
+        let wrapped = self.wraps() || self.target.as_ref().is_some_and(|one| one.hooks.is_some());
+        Some(Scope::new(tenant, writes == Some(false), writes == Some(true) && wrapped))
+    }
+
+    /// Whether the handler returns a `Flow` that becomes the answer.
+    #[getter]
+    fn passes(&self) -> bool {
+        let runs = self.target.as_ref().map(|target| &target.runs);
+        matches!(runs, Some(Runs::Route(operation, ..)) if operation.passes)
     }
 
     /// The verified caller, or None.

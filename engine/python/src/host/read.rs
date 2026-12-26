@@ -152,6 +152,7 @@ pub(super) fn app<'py>(
         let operations = finished.collect::<PyResult<Vec<_>>>()?;
         (plan, operations, work)
     };
+    let flows = world.flows.finish();
     let start = makers(&world, &plan.start, Some(&plan))?;
     let mut compiled = Vec::with_capacity(operations.len());
     for operation in operations {
@@ -255,6 +256,7 @@ pub(super) fn app<'py>(
         unit_gates,
         reach,
         works,
+        flows,
     })
 }
 

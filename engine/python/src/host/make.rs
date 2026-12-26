@@ -39,6 +39,7 @@ enum Origin {
         /// The classes that the service reaches.
         reached: Vec<Py<PyAny>>,
         dev: bool,
+        events: bool,
     },
 }
 
@@ -109,6 +110,7 @@ pub(crate) fn makers(
                 spec: world.contract_spec(provider.source),
                 reached: reach::behind(world, steps, at),
                 dev: world.config.flavor == "dev",
+                events: world.flows.finish().is_some(),
             },
             Kind::Caller => unreachable!("the caller is not made"),
         };
@@ -146,8 +148,13 @@ impl Maker {
                 (*how, invoke::call(function.bind(py), args, names)?)
             }
             Origin::Entry(class, entry) => (How::Returns, class.bind(py).call1((entry,))?),
-            Origin::Contract { spec, reached, dev } => {
-                let made = contract::make(spec, &args[0], reached, *dev)?;
+            Origin::Contract {
+                spec,
+                reached,
+                dev,
+                events,
+            } => {
+                let made = contract::make(spec, &args[0], reached, *dev, *events)?;
                 (How::Returns, made)
             }
         })

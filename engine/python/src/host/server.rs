@@ -24,6 +24,7 @@ use crate::bridge::encode::Encoder;
 use crate::bridge::inbox::{Answer, Inbox, Message};
 use crate::bridge::pipe::Sink;
 use crate::declare::Operation;
+use crate::flows::Events;
 
 /// Requests started in one turn of the asyncio loop.
 const BATCH: usize = 32;
@@ -134,6 +135,8 @@ pub(super) struct WorkSetup {
     /// The routes of an app without a port. With a port the site keeps them; the
     /// engine services hold them weakly.
     pub routes: Option<Arc<Routes>>,
+    /// The events of the app, when it injects `Send` or `Flow`.
+    pub flows: Option<Arc<Events>>,
 }
 
 /// A running server. Comes from `App.serve`.
@@ -158,6 +161,8 @@ pub(crate) struct Server {
     pub(super) works: Vec<Runnable>,
     pub(super) asks_work: bool,
     pub(super) problem: bool,
+    /// Set: each handler gets a scope with its tenant.
+    pub(super) flows: Option<Arc<Events>>,
     drain: Duration,
     /// Kept only, for `engine.call` without a port.
     _routes: Option<Arc<Routes>>,
@@ -205,6 +210,7 @@ impl Server {
             works: work.works,
             asks_work: work.asks,
             problem: work.problem,
+            flows: work.flows,
             drain: work.drain,
             _routes: work.routes,
             running: Mutex::default(),
@@ -318,6 +324,11 @@ impl Server {
     pub(crate) fn stop(&self, keep_work: bool) {
         // Dropped outside the lock of the inbox: each one answers its module.
         drop(self.inbox.close_work(!keep_work));
+        // Readers get what they hold and the end, so live streams do not hold
+        // up the drain.
+        if let Some(events) = &self.flows {
+            events.close();
+        }
         if let Some(net) = &*lock(&self.net) {
             net.stop();
         }

@@ -183,3 +183,45 @@ class Orders:
         {"file": "features/orders/unit.py", "line": 10, "column": 5},
     ]
     assert "Orders.one" in wrong[0]["text"] and "Orders.two" in wrong[1]["text"]
+
+
+def test_an_event_crosses_features_through_the_api(load):
+    event = """from dataclasses import dataclass
+
+from vector2 import event
+
+
+@event
+@dataclass
+class Placed:
+    order: int
+"""
+    sends = """from vector2 import Send, command, unit
+
+from .api import Placed
+
+
+@unit
+class Orders:
+    placed: Send[Placed]
+
+    @command(public=True)
+    async def place(self) -> int:
+        return 1
+"""
+    reads = """from vector2 import Flow, stream, unit
+
+from features.orders.api import Placed
+
+
+@unit
+class Payments:
+    placed: Flow[Placed]
+
+    @stream(public=True)
+    def live(self) -> Flow[Placed]:
+        return self.placed
+"""
+    files = {"features/orders/api.py": event, "features/orders/unit.py": sends, "features/payments/unit.py": reads}
+    app = load(files).app
+    assert not [line for line in app._enforce() if "events" in line]

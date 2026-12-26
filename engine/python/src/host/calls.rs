@@ -108,7 +108,8 @@ impl Server {
     ) -> PyResult<Started<'py>> {
         let operation = &handler.operation;
         let hooked = handler.hooks.is_some();
-        if operation.needs.waits || handler.wraps || handler.asks || handler.calls || hooked {
+        let flows = self.flows.is_some();
+        if operation.needs.waits || handler.wraps || handler.asks || handler.calls || hooked || flows || operation.passes {
             let args = self.arguments(py, handler, input, &[])?;
             let mut steps = Steps::of_request(
                 handler.makers.clone(),
@@ -126,6 +127,7 @@ impl Server {
                 args.into_iter().map(Bound::unbind).collect(),
             );
             steps.who = input.who.clone();
+            steps.flows = flows || operation.passes;
             steps.lineage = input.lineage;
             let steps = Bound::new(py, steps)?.into_any();
             let sink = match sink {
