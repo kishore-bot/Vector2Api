@@ -8,6 +8,7 @@ members = [
     "engine/security",
     "engine/runtime",
     "engine/transport",
+    "engine/server",
     "modules/protocols/graphql",
     "modules/protocols/grpc",
     "modules/web/websocket",

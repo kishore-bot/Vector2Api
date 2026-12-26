@@ -1503,6 +1503,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "v2-server"
+version = "2.0.0-dev"
+dependencies = [
+ "http",
+ "rcgen",
+ "tokio",
+ "v2-config",
+ "v2-core",
+ "v2-router",
+ "v2-runtime",
+ "v2-schema",
+ "v2-transport",
+]
+
+[[package]]
 name = "v2-transport"
 version = "2.0.0-dev"
 dependencies = [

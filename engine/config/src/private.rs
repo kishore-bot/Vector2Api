@@ -45,11 +45,14 @@ fn make_folder(path: &Path) -> io::Result<()> {
     builder.create(path)
 }
 
-/// `project/.vector/NAME`, made when missing.
-pub(crate) fn private_folder(project: &Path, name: &str) -> io::Result<PathBuf> {
+/// `project/.vector/NAME`, made when missing. Without a name, `.vector` itself.
+pub fn private_folder(project: &Path, name: &str) -> io::Result<PathBuf> {
     let home = project.join(".vector");
     check_home(&home)?;
-    let folder = home.join(name);
+    let folder = match name {
+        "" => home.clone(),
+        name => home.join(name),
+    };
     make_folder(&folder)?;
     let ignore = home.join(".gitignore");
     if !ignore.exists() {
@@ -62,7 +65,7 @@ pub(crate) fn private_folder(project: &Path, name: &str) -> io::Result<PathBuf> 
 /// Replaces `path` in one step: others see the old file or the new one, never
 /// half of it. The new file is made fresh, so a planted link is not followed,
 /// and has its mode from the first moment on.
-pub(crate) fn replace(path: &Path, text: &str, mode: u32) -> io::Result<()> {
+pub fn replace(path: &Path, text: &str, mode: u32) -> io::Result<()> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let new = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
     match fs::remove_file(&new) {

@@ -5,7 +5,6 @@
 mod addresses;
 mod both;
 mod client;
-mod dev_cert;
 mod group;
 mod h1_head;
 mod http3;
@@ -28,7 +27,6 @@ use v2_runtime::Service;
 
 pub use both::{TcpPort, serve_both};
 pub use client::{call, call_bounded};
-pub use dev_cert::{dev_certificate, dev_certificate_files};
 pub use group::{MAX_SEATS, Seat, open_group, open_tcp_group};
 pub use http3::{Http3, Listen, bind, quic_settings};
 pub use session::{Sessions, frame};

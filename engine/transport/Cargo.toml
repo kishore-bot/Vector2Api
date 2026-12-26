@@ -23,8 +23,6 @@ quinn = { version = "=0.11.12", default-features = false, features = ["ring", "r
 quinn-proto = { version = "=0.11.19", default-features = false }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 ring = "0.17"
-# The certificate of the dev flavor.
-rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
 socket2 = { version = "0.6", features = ["all"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs"] }
@@ -33,6 +31,7 @@ v2-runtime = { path = "../runtime" }
 v2-security = { path = "../security" }
 
 [dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
 v2-router = { path = "../router" }
 v2-schema = { path = "../schema" }
 tokio = { version = "1", features = ["rt-multi-thread", "signal"] }

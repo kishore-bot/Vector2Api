@@ -5,7 +5,7 @@
 //! mostly a typo.
 
 mod file;
-mod private;
+pub mod private;
 pub mod redact;
 mod rows;
 pub mod rules;
