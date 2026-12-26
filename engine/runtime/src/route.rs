@@ -38,6 +38,8 @@ pub struct Route {
     pub(crate) body: BodyRule,
     pub(crate) body_type: Option<Type>,
     pub(crate) tenants: Option<Arc<Tenants>>,
+    /// The gate of a group of routes, entered before `gate`.
+    pub(crate) outer_gate: Option<Arc<Gate>>,
     pub(crate) gate: Option<Arc<Gate>>,
     pub(crate) caller_rate: Option<CallerRate>,
     pub(crate) adaptive: Option<Arc<Adaptive>>,
@@ -80,6 +82,7 @@ impl Route {
             body,
             body_type: None,
             tenants: None,
+            outer_gate: None,
             gate: None,
             caller_rate: None,
             adaptive: None,
@@ -179,6 +182,12 @@ impl Route {
     /// Requests at the same time, together with all routes of the same gate.
     pub fn gate(mut self, gate: Arc<Gate>) -> Self {
         self.gate = Some(gate);
+        self
+    }
+
+    /// A second gate in front of `gate`, for a group that holds several of them.
+    pub fn outer_gate(mut self, gate: Arc<Gate>) -> Self {
+        self.outer_gate = Some(gate);
         self
     }
 

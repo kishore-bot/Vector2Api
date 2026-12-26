@@ -61,9 +61,11 @@ impl App {
         if let (Some(tenants), Some(caller)) = (&route.tenants, caller) {
             tenants.take_rate(caller.tenant).map_err(|wait| too_many(wait.0))?;
         }
-        let mut permits = [None, None];
-        if let Some(gate) = &route.gate {
-            permits[1] = Some(gate.enter().ok_or_else(|| Response::from(Error::Busy))?);
+        let mut permits = [None, None, None];
+        for (at, gate) in [&route.outer_gate, &route.gate].into_iter().enumerate() {
+            if let Some(gate) = gate {
+                permits[at + 1] = Some(gate.enter().ok_or_else(|| Response::from(Error::Busy))?);
+            }
         }
         let parts = parts().map_err(|message| refuse(&message))?;
         let mut headers = HeaderMap::new();

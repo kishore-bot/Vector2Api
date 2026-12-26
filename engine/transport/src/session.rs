@@ -188,7 +188,7 @@ impl Session {
         let limits = &self.limits;
         let mut record = self.service.pulse().map(Pulse::start);
         let trace = record.as_ref().map(|record| record.trace().clone());
-        let mut permits = [None, None];
+        let mut permits = [None, None, None];
         let mut adaptive_permit = None;
         let mut endpoint = None;
         let response = match check(
@@ -278,7 +278,7 @@ pub struct SessionReply {
     writing: Option<Span>,
     endpoint: Option<Span>,
     record: Option<Request>,
-    _permits: [Option<Permit>; 2],
+    _permits: [Option<Permit>; 3],
     _adaptive_permit: Option<AdaptivePermit>,
 }
 

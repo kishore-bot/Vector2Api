@@ -1,0 +1,230 @@
+//! Reads the application: its features, its wiring, its routes and its
+//! settings. A wrong one is refused with a message that says what to change.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
+
+use pyo3::prelude::*;
+use pyo3::types::{PyDict, PyTuple};
+use v2_config::{Config, FLAVOR_VARIABLE, LimitSettings, Shape};
+use v2_inject::{Graph, Provider};
+
+use super::app::{App, SEALED};
+use super::doors::check_web;
+use super::make::makers;
+use super::modules;
+use super::reach::{self, Reach};
+use super::web::Web;
+use crate::declare::{Features, PyWorld, Tools, caller_globals, compile, hooks_of};
+use crate::errors::{from_core, stop};
+use crate::values::Caller;
+
+pub(super) fn app<'py>(
+    arguments: &Bound<'py, PyTuple>,
+    provide: Option<&Bound<'py, PyAny>>,
+    replace: Option<&Bound<'py, PyAny>>,
+    tokens: Option<&Bound<'py, PyDict>>,
+    config: Option<&str>,
+) -> PyResult<App> {
+    let py = arguments.py();
+    let flavor = std::env::var(FLAVOR_VARIABLE).unwrap_or_else(|_| "dev".into());
+    let config = match config {
+        Some(text) => Config::of_text(text, &flavor),
+        None => Config::open(&folder_of_caller(py)?, &flavor, SEALED.load(Relaxed)),
+    };
+    let mut config = config.map_err(from_core)?;
+    // Before the graph: the modules add their objects to it.
+    let modules = modules::Plan::read(py, &mut config)?;
+    let tokens = read_tokens(tokens, &flavor)?;
+
+    let (features, units, services) = Features::read(arguments)?;
+    check_needs(&features, &mut config)?;
+
+    let tools = Tools::new(py)?;
+    let provided = modules.as_ref().map(|plan| plan.provided().to_vec());
+    let provided = provided.unwrap_or_default();
+    let mut world = PyWorld::new(&tools, config, provided, features);
+    let providers = units.iter().map(|unit| world.describe(unit));
+    let providers = providers.collect::<PyResult<Vec<_>>>()?;
+    let (mut provide, replace) = (
+        described(&mut world, provide)?,
+        described(&mut world, replace)?,
+    );
+    // The services that features list are part of the app, asked for or not.
+    for service in &services {
+        let service = world.describe(service)?;
+        let flavors = service.flavors.as_ref();
+        let used = flavors.is_none_or(|names| names.contains(&flavor));
+        if used && !provide.iter().any(|other| other.source == service.source) {
+            provide.push(service);
+        }
+    }
+    let units: Vec<_> = providers.iter().cloned().zip(units).collect();
+
+    let (plan, operations) = {
+        let mut graph = match Graph::new(&mut world, &flavor, providers, provide, replace) {
+            Ok(graph) => graph,
+            Err(error) => return Err(world.failed.take().unwrap_or_else(|| from_core(error))),
+        };
+        let drafts = compile(&tools, &mut graph, &units, modules.is_some())?;
+        let plan = graph.finish().map_err(from_core)?;
+        let finished = drafts.into_iter().map(|draft| draft.finish(&plan));
+        let operations = finished.collect::<PyResult<Vec<_>>>()?;
+        (plan, operations)
+    };
+    let start = makers(&world, &plan.start, Some(&plan))?;
+    let mut compiled = Vec::with_capacity(operations.len());
+    for operation in operations {
+        let steps = makers(&world, &operation.needs.steps, None)?;
+        compiled.push((Arc::new(operation), steps));
+    }
+    let mut hooks = Vec::new();
+    for (number, (_, class)) in units.iter().enumerate() {
+        hooks.extend(hooks_of(&tools, number, class)?);
+    }
+    let step_of = |unit: &Provider| {
+        let found = plan
+            .start
+            .iter()
+            .position(|step| step.provider.source == unit.source);
+        found.expect("every unit is made at the start")
+    };
+    let places: Vec<usize> = units.iter().map(|(unit, _)| step_of(unit)).collect();
+    let needs = compiled
+        .iter()
+        .map(|(operation, _)| (operation, places[operation.unit]));
+    let reach = needs
+        .map(|(operation, unit)| Reach::of(&world, &plan.start, unit, &operation.needs))
+        .collect::<PyResult<Vec<_>>>()?;
+    let loaded = reach::classes(&world, &units, &plan.start, &compiled)?;
+    let classes = PyTuple::new(py, loaded)?.unbind();
+    let unit_gates: Vec<_> = units
+        .iter()
+        // Only the units that a feature lists: a plain unit next to a feature in
+        // one file must not be refused because the feature is busy.
+        .map(|(_, class)| {
+            let feature = world.features.listing(class)?;
+            let most = world.features.list[feature as usize].get().max_inflight?;
+            Some((feature, most))
+        })
+        .collect();
+    let has_features = !world.features.list.is_empty();
+
+    let mut config = world.config;
+    let app = config.app().map_err(from_core)?;
+    let server = config.server().map_err(from_core)?;
+    let limits = config.limits(LimitSettings::default()).map_err(from_core)?;
+    let security = config.security().map_err(from_core)?;
+    let web = Web::read(&mut config, modules.as_ref(), security.session_cookie)?;
+    let shape = config
+        .shape()
+        .map_err(from_core)?
+        .unwrap_or(match has_features {
+            true => Shape::Modular,
+            false => Shape::Monolith,
+        });
+    config.refuse_unused().map_err(from_core)?;
+    if v2_config::redact::active() {
+        clean_logs(py)?;
+    }
+    if let Some(plan) = &modules {
+        let paths: Vec<_> = compiled
+            .iter()
+            .map(|(one, _)| (&one.method, one.path.as_str(), one.name.as_str()))
+            .collect();
+        check_web(plan.web_routes(), &paths, tokens.is_empty())?;
+    }
+    let closed = compiled.iter().find(|(operation, _)| !operation.public);
+    if let Some((closed, _)) = closed
+        && tokens.is_empty()
+    {
+        stop!(
+            "{} needs a known caller, but the app has no tokens. Pass tokens in dev, or set \
+                 public=True on it.",
+            closed.name
+        );
+    }
+    Ok(App {
+        config: Mutex::new(config),
+        name: app.name,
+        flavor,
+        server,
+        limits,
+        headers: security.headers,
+        web,
+        tokens,
+        start,
+        classes,
+        units: places,
+        hooks,
+        operations: compiled,
+        modules,
+        shape,
+        unit_gates,
+        reach,
+    })
+}
+
+fn described<'py>(
+    world: &mut PyWorld<'_, 'py>,
+    sources: Option<&Bound<'py, PyAny>>,
+) -> PyResult<Vec<Provider>> {
+    let Some(sources) = sources else {
+        return Ok(Vec::new());
+    };
+    let sources = sources.try_iter()?;
+    sources.map(|source| world.describe(&source?)).collect()
+}
+
+/// Every module that a feature needs is in `[modules] use`.
+fn check_needs(features: &Features<'_>, config: &mut Config) -> PyResult<()> {
+    let used = config.module_names().map_err(from_core)?;
+    for feature in &features.list {
+        let feature = feature.get();
+        if let Some(need) = feature.needs.iter().find(|need| !used.contains(need)) {
+            stop!(
+                "the feature {} needs the module {need}, which is not in use. Run: vector2 \
+                 install {need}",
+                feature.name
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Logs and tracebacks from now on pass through `redact`.
+fn clean_logs(py: Python<'_>) -> PyResult<()> {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if DONE.swap(true, Relaxed) {
+        return Ok(());
+    }
+    py.import("vector2._logs")?
+        .call_method0("install")
+        .map(drop)
+}
+
+fn read_tokens(
+    tokens: Option<&Bound<'_, PyDict>>,
+    flavor: &str,
+) -> PyResult<Vec<(String, Caller)>> {
+    let mut known = Vec::new();
+    for (token, caller) in tokens.into_iter().flatten() {
+        known.push((token.extract()?, caller.cast::<Caller>()?.get().clone()));
+    }
+    if !known.is_empty() && flavor != "dev" {
+        stop!("Remove the fixed tokens. They are for dev only.");
+    }
+    Ok(known)
+}
+
+/// The folder of the file that creates the app, wherever that is run from.
+fn folder_of_caller(py: Python<'_>) -> PyResult<PathBuf> {
+    let file = caller_globals(py)?.get_item("__file__")?;
+    let file: Option<PathBuf> = file.map(|file| file.extract()).transpose()?.flatten();
+    let folder = file
+        .as_deref()
+        .and_then(Path::parent)
+        .map(Path::to_path_buf);
+    Ok(folder.unwrap_or_default())
+}

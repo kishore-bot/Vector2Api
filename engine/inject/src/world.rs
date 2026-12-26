@@ -44,6 +44,18 @@ pub enum Scope {
     Request,
 }
 
+/// The part a provider plays in a feature. The order is unit, service, repo:
+/// each one asks the ones after it. A unit is told by its `Kind`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    /// `@provider`, an object, a setting: everybody may ask for it.
+    Plain,
+    /// `@service`: the rules of the business.
+    Service,
+    /// `@repo`: reads and writes data.
+    Repo,
+}
+
 /// How a provider came into the graph.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Found {
@@ -86,6 +98,9 @@ pub struct Provider {
     pub origin: String,
     /// Making it has to be awaited, or it is closed at the end.
     pub waits: bool,
+    pub role: Role,
+    /// The number of the feature it belongs to, as the bridge counts them.
+    pub feature: Option<u32>,
 }
 
 /// One thing that a unit, a provider or a handler asks for.

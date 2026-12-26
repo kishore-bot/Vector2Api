@@ -5,16 +5,20 @@
 mod answer;
 mod build;
 mod describe;
+mod feature;
 mod forms;
 mod hooks;
 mod marks;
 mod provided;
+mod provider;
+mod section;
 mod shape;
 mod tools;
 mod units;
 mod version;
 mod world;
 
+pub(crate) use feature::{Feature, Features, caller_globals};
 pub(crate) use forms::inputs;
 pub(crate) use hooks::{Hook, hooks_of};
 pub(crate) use provided::Provided;

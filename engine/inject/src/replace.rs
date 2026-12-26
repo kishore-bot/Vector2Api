@@ -4,7 +4,7 @@ use v2_core::refuse;
 
 use crate::NodeId;
 use crate::graph::{Graph, Node, Result};
-use crate::world::{Found, Kind, Provider, World};
+use crate::world::{Found, Kind, Provider, Role, World};
 
 impl<W: World> Graph<'_, W> {
     /// Takes the place of the one provider with its type, or that it extends,
@@ -72,6 +72,11 @@ impl<W: World> Graph<'_, W> {
         }
         // What stands in for an object of a module answers to both of its names.
         let replaced = &self.nodes[*first];
+        // A fake plays the part of the real one, or a test would hide a mistake.
+        if new.role == Role::Plain {
+            new.role = replaced.provider.role;
+        }
+        new.feature = replaced.provider.feature.or(new.feature);
         let also = match &replaced.also {
             Some(also) if replaced.provider.label == new.label => Some(also.clone()),
             Some(_) => Some(replaced.provider.label.clone()),

@@ -9,6 +9,7 @@ __all__ = [
     "App",
     "Caller",
     "ClientAddress",
+    "Feature",
     "ModuleError",
     "Secret",
     "Server",
@@ -26,8 +27,29 @@ class StartupError(Exception):
     message says what to change."""
 
 
+class Feature:
+    """A part of an app: `orders = Feature(OrdersApi, needs=("postgres",))`.
+
+    `members` are `@unit` classes, and `@service` classes when the feature has no
+    paths. Every class of the package that makes the feature belongs to it, and
+    its last part is the name (`features.orders` gives `orders`).
+    `needs` names the modules that must be in use. `max_inflight` is how many
+    requests all its units take at the same time."""
+
+    name: str
+
+    def __init__(
+        self,
+        *members: type,
+        needs: Iterable[str] = (),
+        max_inflight: int | None = None,
+        name: str | None = None,
+    ) -> None: ...
+    def __repr__(self) -> str: ...
+
+
 class App:
-    """An application made of units. Its settings come from the `vector.toml` next
+    """An application made of features and units. Its settings come from the `vector.toml` next
     to the file that makes the app; in a test, `config` is the text of that file.
 
     `provide` lists what units ask for by type: objects, classes, or functions that
@@ -39,10 +61,13 @@ class App:
     """The `name` of `[app]`."""
     flavor: str
     """The flavor in use: `VECTOR_FLAVOR`, or `dev`."""
+    shape: str
+    """`[shape] kind`: "monolith", "modular" or "services". Without it: "modular"
+    when the app has a feature, else "monolith"."""
 
     def __init__(
         self,
-        *units: type,
+        *units: type | Feature,
         provide: Iterable[object] | None = None,
         replace: Iterable[object] | None = None,
         tokens: Mapping[str, "Caller"] | None = None,

@@ -62,7 +62,7 @@ fn answer_of(app: &Routes, response: Response) -> Answer {
 }
 
 /// The permits that a call holds until its answer.
-type Held = ([Option<Permit>; 2], Permit);
+type Held = ([Option<Permit>; 3], Permit);
 
 impl Engine {
     pub(super) fn call(&self, args: &Cell<'_>, switch: &Arc<Switch>, done: Completer) {

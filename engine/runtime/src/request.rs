@@ -60,9 +60,9 @@ pub struct Call {
     pub events: bool,
     /// Still served when the server has almost no room left.
     pub essential: bool,
-    /// Places of the tenant and of the unit. The transport takes them out and
-    /// keeps them until the response has been sent.
-    pub permits: [Option<Permit>; 2],
+    /// Places of the tenant, of the group and of the route. The transport takes
+    /// them out and keeps them until the response has been sent.
+    pub permits: [Option<Permit>; 3],
     /// Place in an adaptive route's gate, held until the response has been sent.
     pub adaptive_permit: Option<AdaptivePermit>,
     /// The `Idempotency-Key` of a route that takes one, when it was sent.

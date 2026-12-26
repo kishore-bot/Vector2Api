@@ -34,6 +34,12 @@ class ProviderMark:
 
 
 @dataclass(frozen=True, slots=True)
+class RoleMark:
+    role: Literal["service", "repo"]
+    flavor: str | tuple[str, ...] | None
+
+
+@dataclass(frozen=True, slots=True)
 class OperationMark:
     method: str
     path: str | None
@@ -98,6 +104,34 @@ def provider[T: Callable](
     `flavor`: where it is used, such as `"release"` or `("dev", "uat")`.
     """
     return _marking("__vector_provider__", ProviderMark(scope, name, gives, flavor), source)
+
+
+@overload
+def service[T](cls: type[T], /) -> type[T]: ...
+@overload
+def service[T](*, flavor: str | tuple[str, ...] | None = None) -> Callable[[type[T]], type[T]]: ...
+def service(cls=None, /, *, flavor=None):
+    """Marks a class that holds the rules of the business. One is made for the
+    app when a unit or another service asks for its type, and it asks the same
+    way, with annotated attributes. It may ask services and repos.
+
+    `flavor`: where it is used, such as `"release"` or `("dev", "uat")`.
+    """
+    return _marking("__vector_role__", RoleMark("service", flavor), cls)
+
+
+@overload
+def repo[T](cls: type[T], /) -> type[T]: ...
+@overload
+def repo[T](*, flavor: str | tuple[str, ...] | None = None) -> Callable[[type[T]], type[T]]: ...
+def repo(cls=None, /, *, flavor=None):
+    """Marks a class that reads and writes data, mostly with `@db` functions.
+    It is made like a service. It is asked by units and services, and it never
+    asks a service.
+
+    `flavor`: where it is used, such as `"release"` or `("dev", "uat")`.
+    """
+    return _marking("__vector_role__", RoleMark("repo", flavor), cls)
 
 
 @overload

@@ -275,7 +275,7 @@ pub(crate) struct Holds {
     pub(crate) caller: Option<Caller>,
     pub(crate) identity: Option<Identity>,
     pub(crate) access: Option<Access>,
-    pub(crate) permits: [Option<Permit>; 2],
+    pub(crate) permits: [Option<Permit>; 3],
     pub(crate) adaptive_permit: Option<AdaptivePermit>,
     pub(crate) client: Option<IpAddr>,
 }
@@ -289,13 +289,14 @@ pub(crate) struct Values {
     pub(crate) raw_params: Vec<Box<str>>,
 }
 
-/// The places of the tenant and of the unit.
+/// The places of the tenant, of the group of routes and of the route. A refusal
+/// drops what was taken before it, which gives it back.
 pub(crate) fn places(
     route: &Route,
     caller: Option<Caller>,
     identity: Option<&Identity>,
-) -> Result<[Option<Permit>; 2], Response> {
-    let mut permits = [None, None];
+) -> Result<[Option<Permit>; 3], Response> {
+    let mut permits = [None, None, None];
     if let Some(tenants) = &route.tenants {
         let permit = match (caller, identity) {
             (Some(caller), _) => tenants.enter(caller.tenant),
@@ -304,9 +305,11 @@ pub(crate) fn places(
         };
         permits[0] = permit.map_err(|wait| too_many(wait.0))?;
     }
-    if let Some(gate) = &route.gate {
-        let permit = gate.enter().ok_or_else(|| Response::from(Error::Busy))?;
-        permits[1] = Some(permit);
+    for (at, gate) in [&route.outer_gate, &route.gate].into_iter().enumerate() {
+        if let Some(gate) = gate {
+            let permit = gate.enter().ok_or_else(|| Response::from(Error::Busy))?;
+            permits[at + 1] = Some(permit);
+        }
     }
     Ok(permits)
 }

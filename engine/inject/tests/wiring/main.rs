@@ -4,6 +4,7 @@
 mod flavors;
 mod modules;
 mod replacing;
+mod roles;
 mod world;
 
 use v2_inject::{From, Kind, Scope};
@@ -40,7 +41,7 @@ fn an_unmarked_class_is_refused_with_both_ways_to_fix_it() {
     let unit = app.unit("Orders", &[want("store", plain)]);
     assert_eq!(
         app.error(&[unit]),
-        "Orders.store needs Plain, but nothing provides it. Mark a class or function with \
+        "Orders.store needs Plain, but nothing provides it. Mark it with @service, @repo or \
          @provider, or pass provide=[...]."
     );
 }
@@ -104,14 +105,14 @@ fn a_class_gets_arguments_and_attributes() {
 }
 
 #[test]
-fn a_unit_can_need_another_unit() {
+fn nothing_asks_for_a_unit() {
     let mut app = app();
     let stock = app.ty("Stock", &[]);
     let stock_unit = app.source("Stock", Kind::Unit, stock, &[]);
     let orders = app.unit("Orders", &[want("stock", stock)]);
-    assert_eq!(
-        app.start(&[orders, stock_unit]),
-        ["Stock", "Orders stock=Stock"]
+    assert!(
+        app.error(&[orders, stock_unit])
+            .starts_with("Orders.stock needs Stock, but Stock is a unit.")
     );
 }
 

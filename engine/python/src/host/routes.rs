@@ -37,6 +37,8 @@ pub(super) fn routes<'a>(
     auth: Arc<FixedAuth>,
     tenants: &Arc<Tenants>,
     counters: Option<Arc<dyn RateStore>>,
+    // For each unit: the gate of its feature.
+    features: &[Option<Arc<Gate>>],
 ) -> Vec<Route> {
     let mut rates = counters;
     let mut gates: HashMap<usize, Arc<Gate>> = HashMap::new();
@@ -58,6 +60,10 @@ pub(super) fn routes<'a>(
             .tenants(tenants.clone());
         if let Some(version) = &from.version {
             route = route.version(version.clone());
+        }
+        // In front of the gate of the unit. A refusal there gives this place back.
+        if let Some(gate) = features.get(from.unit).and_then(Option::as_ref) {
+            route = route.outer_gate(gate.clone());
         }
         if let Some(most) = from.gate {
             let gate = gates.entry(from.unit).or_insert_with(|| Gate::new(most));

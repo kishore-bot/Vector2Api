@@ -6,7 +6,8 @@ use v2_core::{StartupError, refuse};
 
 use crate::NodeId;
 use crate::plan::Plan;
-use crate::world::{Found, Kind, Provider, Scope, SourceId, TypeId, Want, World};
+use crate::roles;
+use crate::world::{Found, Kind, Provider, Role, Scope, SourceId, TypeId, Want, World};
 
 pub(crate) type Result<T> = std::result::Result<T, StartupError>;
 
@@ -177,8 +178,10 @@ impl<'w, W: World> Graph<'w, W> {
         self.world
     }
 
-    /// Checks the order in which everything starts.
+    /// Checks the roles and the order in which everything starts.
     pub fn finish(self) -> Result<Plan> {
+        // First, or a repo that asks a service would be told of a circle.
+        roles::check(&self.nodes, &self.joined)?;
         Plan::new(self.nodes, &self.joined)
     }
 
@@ -256,6 +259,7 @@ impl<'w, W: World> Graph<'w, W> {
                 return Err(StartupError::new(text));
             }
         };
+        roles::not_a_unit(&self.nodes[node], &need, place)?;
         if scope == Scope::App && self.nodes[node].provider.scope == Scope::Request {
             refuse!(
                 "{need}, which exists only during one request, but {} is shared by all requests. \
@@ -308,6 +312,7 @@ impl<'w, W: World> Graph<'w, W> {
         }
         for member in &members {
             let member = &self.nodes[*member];
+            roles::not_a_unit(member, &need, place)?;
             if scope == Scope::App && member.provider.scope == Scope::Request {
                 refuse!(
                     "{need}: {} exists only during one request, but {} is shared by all requests.",
@@ -419,5 +424,7 @@ fn caller() -> Provider {
         module: String::new(),
         origin: String::new(),
         waits: false,
+        role: Role::Plain,
+        feature: None,
     }
 }

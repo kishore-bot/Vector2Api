@@ -175,7 +175,7 @@ impl<W: World> Graph<'_, W> {
         } else if !flavors.is_empty() {
             format!(
                 "{need}, but there is no provider in the flavor '{0}'. Providers exist for: {1}. \
-                 Add one for '{0}' with @provider(flavor=...).",
+                 Add one for '{0}' with flavor= on @provider, @service or @repo.",
                 self.flavor,
                 list(flavors)
             )
@@ -198,8 +198,8 @@ impl<W: World> Graph<'_, W> {
             )
         } else {
             format!(
-                "{need}, but nothing provides it. Mark a class or function with @provider, or \
-                 pass provide=[...]."
+                "{need}, but nothing provides it. Mark it with @service, @repo or @provider, \
+                 or pass provide=[...]."
             )
         };
         Ok(StartupError::new(text))

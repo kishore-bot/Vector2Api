@@ -4,13 +4,12 @@ use std::collections::HashMap;
 
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyType};
-use v2_config::{Config, SectionType, free_section};
+use v2_config::Config;
 use v2_core::StartupError as CoreError;
-use v2_inject::{Kind, Offer, Provider, Scope, SourceId, TypeId, TypeInfo, Want, World};
-use v2_schema::Type;
+use v2_inject::{Kind, Offer, Provider, SourceId, TypeId, TypeInfo, Want, World};
 
-use super::build::Builder;
-use super::marks::{Flavors, PROVIDER, ProviderMark, SECTION, UNIT};
+use super::feature::Features;
+use super::marks::{PROVIDER, ROLE, UNIT};
 use super::provided::Provided;
 use super::tools::{Parameter, Tools, module_of, own, type_name};
 use crate::errors::{stop, to_core};
@@ -43,13 +42,21 @@ pub(crate) struct PyWorld<'t, 'py> {
     by_type: HashMap<usize, TypeId>,
     /// What the modules in use provide.
     pub provided: Vec<Provided>,
+    /// The features of the app, for what each class belongs to.
+    pub features: Features<'py>,
     /// The first error of Python that is not a mistake in the wiring.
     pub failed: Option<PyErr>,
 }
 
 impl<'t, 'py> PyWorld<'t, 'py> {
-    pub fn new(tools: &'t Tools<'py>, config: Config, provided: Vec<Provided>) -> Self {
+    pub fn new(
+        tools: &'t Tools<'py>,
+        config: Config,
+        provided: Vec<Provided>,
+        features: Features<'py>,
+    ) -> Self {
         Self {
+            features,
             tools,
             config,
             sources: Vec::new(),
@@ -69,7 +76,7 @@ impl<'t, 'py> PyWorld<'t, 'py> {
         })
     }
 
-    fn source_id(&mut self, object: &Bound<'py, PyAny>, how: How) -> SourceId {
+    pub(super) fn source_id(&mut self, object: &Bound<'py, PyAny>, how: How) -> SourceId {
         let next = self.sources.len() as SourceId;
         *self
             .by_source
@@ -79,168 +86,6 @@ impl<'t, 'py> PyWorld<'t, 'py> {
                 self.sources.push(SourceInfo { object, how });
                 next
             })
-    }
-
-    /// A class, a function or a ready object as a provider.
-    pub fn describe(&mut self, source: &Bound<'py, PyAny>) -> PyResult<Provider> {
-        let tools = self.tools;
-        let class = source.is_instance_of::<PyType>();
-        let function = !class && tools.is_callable_source(source)?;
-        let mark = match (class, function) {
-            (true, _) => own(source, PROVIDER)?,
-            (_, true) => source.getattr_opt(PROVIDER)?,
-            _ => None,
-        };
-        let mark: Option<ProviderMark<'py>> = mark.map(|mark| mark.extract()).transpose()?;
-        let named = match class || function {
-            true => source.clone(),
-            false => source.get_type().into_any(),
-        };
-        let name: String = named.getattr("__name__")?.extract()?;
-        let mut scope = Scope::App;
-        let (mut label, mut flavors, mut gives) = (None, None, None);
-        if let Some(mark) = mark {
-            scope = match &*mark.scope {
-                "app" => Scope::App,
-                "request" => Scope::Request,
-                other => stop!("{name}: scope is 'app' or 'request', not '{other}'"),
-            };
-            if mark
-                .name
-                .as_ref()
-                .is_some_and(|name| name.trim().is_empty())
-            {
-                stop!("{name}: the name of a provider is a text, not empty");
-            }
-            label = mark.name;
-            flavors = mark.flavor.map(|flavors| match flavors {
-                Flavors::One(name) => vec![name],
-                Flavors::Many(names) => names,
-            });
-            gives = mark.gives;
-        }
-        if let Some(names) = &flavors
-            && (names.is_empty()
-                || names
-                    .iter()
-                    .any(|one| !v2_config::FLAVORS.contains(&&**one)))
-        {
-            stop!(
-                "{name}: flavor is one of {}, or a tuple of them",
-                v2_config::FLAVORS.join(", ")
-            );
-        }
-        if let Some(gives) = &gives {
-            match class {
-                true => self.check_gives(source, gives)?,
-                false => stop!(
-                    "{name}: gives= goes on a class. A function says what it gives in its return \
-                     type."
-                ),
-            }
-        }
-        let (kind, how, gives) = if class {
-            let kind = match own(source, UNIT)? {
-                Some(_) => Kind::Unit,
-                None => Kind::Class,
-            };
-            (kind, How::Returns, gives.unwrap_or_else(|| source.clone()))
-        } else if function {
-            let how = if tools.is_coroutine(source)? {
-                How::Awaited
-            } else if tools.is_async_generator(source)? {
-                How::YieldsLater
-            } else if tools.is_generator(source)? {
-                How::Yields
-            } else {
-                How::Returns
-            };
-            (Kind::Function, how, self.returned(source, &name, how)?)
-        } else {
-            (Kind::Object, How::Returns, named.clone())
-        };
-        let module = module_of(&named);
-        let line = match class {
-            true => source.getattr("__firstlineno__").ok(),
-            false => named
-                .getattr("__code__")
-                .and_then(|code| code.getattr("co_firstlineno"))
-                .ok(),
-        };
-        let line = line.map_or_else(|| "?".into(), |line| line.to_string());
-        Ok(Provider {
-            source: self.source_id(source, how),
-            name,
-            kind,
-            gives: self.type_id(&gives),
-            scope,
-            label,
-            flavors,
-            origin: format!("{module}:{line}"),
-            module,
-            waits: how != How::Returns,
-        })
-    }
-
-    /// A class that says it gives an interface must have its members. Nothing
-    /// is guessed.
-    fn check_gives(&self, class: &Bound<'py, PyAny>, gives: &Bound<'py, PyAny>) -> PyResult<()> {
-        let (name, wanted) = (type_name(class), type_name(gives));
-        if !gives.is_instance_of::<PyType>() {
-            stop!("{name}: gives is a class or a Protocol");
-        }
-        if self.tools.is_protocol(gives) {
-            let mut missing = self.tools.members_of(gives)?;
-            let hints = self.tools.hints(class, &name)?;
-            missing.retain(|member| {
-                !class.hasattr(&**member).unwrap_or(false)
-                    && !hints.contains(&**member).unwrap_or(false)
-            });
-            if !missing.is_empty() {
-                stop!(
-                    "{name} says it gives {wanted}, but has no {}. Add them, or fix gives=.",
-                    missing.join(", ")
-                );
-            }
-        } else if !self.tools.is_subclass(class, gives)? {
-            stop!("{name} says it gives {wanted}, but does not extend it.");
-        }
-        Ok(())
-    }
-
-    /// What a provider function returns, or yields.
-    fn returned(
-        &self,
-        function: &Bound<'py, PyAny>,
-        name: &str,
-        how: How,
-    ) -> PyResult<Bound<'py, PyAny>> {
-        let tools = self.tools;
-        let (wrappers, example): (&[&str], _) = match how {
-            How::Yields => (&["Iterator", "Generator"], "Iterator[Db]"),
-            How::YieldsLater => (&["AsyncIterator", "AsyncGenerator"], "AsyncIterator[Db]"),
-            _ => (&[], "Db"),
-        };
-        let mut hint = tools.hints(function, name)?.get_item("return")?;
-        if !wrappers.is_empty()
-            && let Some(whole) = hint.take()
-        {
-            for wrapper in wrappers {
-                if tools.is_origin(&whole, &tools.abc.getattr(*wrapper)?)? {
-                    hint = tools.args(&whole)?.into_iter().next();
-                }
-            }
-        }
-        let class = hint.filter(|hint| {
-            hint.is_instance_of::<PyType>() && !is_class::<pyo3::types::PyNone>(hint)
-        });
-        let Some(class) = class else {
-            stop!("{name} must say what it provides, such as `-> {example}`");
-        };
-        if is_class::<Caller>(&class) {
-            stop!("{name} cannot provide a Caller. It comes from the login.");
-        }
-        Ok(class)
     }
 
     /// Reads a hint: `Pool`, `Annotated[Pool, Named("reports")]` or `list[Check]`.
@@ -380,53 +225,6 @@ impl<'t, 'py> PyWorld<'t, 'py> {
         Ok(value.get_type().name()? != "member_descriptor")
     }
 
-    fn read_section(&mut self, ty: TypeId) -> PyResult<Option<Provider>> {
-        let class = self.types[ty as usize].clone();
-        let Some(section) = own(&class, SECTION)? else {
-            return Ok(None);
-        };
-        let (py, name) = (self.tools.py, type_name(&class));
-        let section: String = section.extract()?;
-        if !free_section(&section) {
-            stop!("{name}: '{section}' cannot be the name of a section for settings");
-        }
-        let shape = self.tools.shape(&class, &name)?;
-        let secrets = match (&shape.ty, &shape.builder) {
-            (Type::Object(fields), Builder::Object(_, builders)) => {
-                let fields = fields.iter().zip(builders);
-                let secret = fields.filter(|(_, (_, build))| matches!(build, Builder::Secret));
-                secret.map(|(field, _)| field.name.clone()).collect()
-            }
-            _ => stop!("{name}: @settings goes on a class with typed fields"),
-        };
-        let read = self.config.read(
-            &section,
-            &SectionType {
-                class: name.clone(),
-                ty: shape.ty,
-                secrets,
-            },
-        );
-        let data = read.map_err(crate::errors::from_core)?;
-        let made = match shape.builder.data(py, &data) {
-            Ok(made) => made,
-            // The class checks itself.
-            Err(error) => stop!("vector.toml [{section}]: {}", error.value(py)),
-        };
-        Ok(Some(Provider {
-            source: self.source_id(&made, How::Returns),
-            name,
-            kind: Kind::Settings,
-            gives: ty,
-            scope: Scope::App,
-            label: None,
-            flavors: None,
-            module: module_of(&class),
-            origin: format!("vector.toml [{section}]"),
-            waits: false,
-        }))
-    }
-
     fn marked_in(&mut self, module: &str) -> PyResult<Vec<Provider>> {
         let modules = self.tools.py.import("sys")?.getattr("modules")?;
         // Nothing is loaded here: a module is read when the application did it.
@@ -437,8 +235,14 @@ impl<'t, 'py> PyWorld<'t, 'py> {
         let mut found: Vec<Bound<'py, PyAny>> = Vec::new();
         for value in names.cast::<PyDict>()?.values() {
             let marked = match value.is_instance_of::<PyType>() {
-                true => own(&value, UNIT)?.is_none() && own(&value, PROVIDER)?.is_some(),
-                false => self.tools.is_function(&value)? && value.hasattr(PROVIDER)?,
+                true => {
+                    own(&value, UNIT)?.is_none()
+                        && (own(&value, PROVIDER)?.is_some() || own(&value, ROLE)?.is_some())
+                }
+                false => {
+                    self.tools.is_function(&value)?
+                        && (value.hasattr(PROVIDER)? || value.hasattr(ROLE)?)
+                }
             };
             if marked && !found.iter().any(|other| other.is(&value)) {
                 found.push(value);

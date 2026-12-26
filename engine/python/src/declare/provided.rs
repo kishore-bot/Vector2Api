@@ -5,7 +5,7 @@
 
 use pyo3::prelude::*;
 use pyo3::types::PyType;
-use v2_inject::{Kind, Offer, Provider, Scope, SourceId, TypeId};
+use v2_inject::{Kind, Offer, Provider, Role, Scope, SourceId, TypeId};
 use v2_loader::Provides;
 
 use super::tools::module_of;
@@ -105,6 +105,8 @@ impl<'py> PyWorld<'_, 'py> {
                         module: module.clone(),
                         origin: format!("the module {}", group.module),
                         waits: false,
+                        role: Role::Plain,
+                        feature: None,
                     },
                     alone,
                 });

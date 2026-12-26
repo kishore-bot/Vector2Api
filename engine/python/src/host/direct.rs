@@ -12,7 +12,7 @@ use bytes::Bytes;
 use http::header::CONTENT_TYPE;
 use http::{HeaderValue, StatusCode};
 use pyo3::prelude::*;
-use pyo3::types::PyTuple;
+use pyo3::types::{PyTuple, PyType};
 use v2_abi::Cell;
 use v2_core::error::error_response;
 use v2_core::{Error, Response};
@@ -39,15 +39,14 @@ pub(super) struct Direct {
     inputs: Vec<Input>,
 }
 
-/// Whether any method of the unit calls a module.
-pub(super) fn calls_modules(unit: &Bound<'_, PyAny>) -> PyResult<bool> {
-    let class = unit.get_type();
-    for name in class.dir()? {
-        let found = class.getattr_opt(name.cast::<pyo3::types::PyString>()?)?;
-        if let Some(found) = found
-            && found.getattr_opt(MARK)?.is_some()
-        {
-            return Ok(true);
+/// Whether any method of the class calls a module. It reads the class and its
+/// bases as the `db` module does, so no property of a foreign class runs.
+pub(super) fn calls_modules(class: &Bound<'_, PyAny>) -> PyResult<bool> {
+    for one in class.cast::<PyType>()?.mro() {
+        for value in one.getattr("__dict__")?.call_method0("values")?.try_iter()? {
+            if value?.getattr_opt(MARK)?.is_some() {
+                return Ok(true);
+            }
         }
     }
     Ok(false)

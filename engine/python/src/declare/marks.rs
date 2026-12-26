@@ -8,6 +8,7 @@ pub(crate) const OPERATION: &str = "__vector_operation__";
 pub(crate) const HOOK: &str = "__vector_hook__";
 pub(crate) const SECTION: &str = "__vector_section__";
 pub(crate) const VERSION: &str = "__vector_version__";
+pub(crate) const ROLE: &str = "__vector_role__";
 
 #[derive(FromPyObject)]
 pub(crate) struct UnitMark {
@@ -20,6 +21,14 @@ pub(crate) struct ProviderMark<'py> {
     pub scope: String,
     pub name: Option<String>,
     pub gives: Option<Bound<'py, PyAny>>,
+    pub flavor: Option<Flavors>,
+}
+
+/// `@service` and `@repo`.
+#[derive(FromPyObject)]
+pub(crate) struct RoleMark {
+    /// "service" or "repo"
+    pub role: String,
     pub flavor: Option<Flavors>,
 }
 

@@ -4,7 +4,8 @@ use std::collections::HashMap;
 
 use v2_core::StartupError;
 use v2_inject::{
-    From, Graph, Kind, NodeId, Offer, Plan, Provider, Request, Scope, SourceId, Step, TypeId,
+    From, Graph, Kind, NodeId, Offer, Plan, Provider, Request, Role, Scope,
+    SourceId, Step, TypeId,
     TypeInfo, Want, World,
 };
 
@@ -111,6 +112,8 @@ impl App {
             module: "app".into(),
             origin: format!("app:{source}"),
             waits: false,
+            role: Role::Plain,
+            feature: None,
         };
         self.sources.push((provider, wants.to_vec()));
         source
@@ -165,6 +168,10 @@ impl App {
 
     pub fn label(&mut self, source: SourceId, label: &str) {
         self.set(source, |provider| provider.label = Some(label.into()));
+    }
+
+    pub fn role(&mut self, source: SourceId, role: Role) {
+        self.set(source, |provider| provider.role = role);
     }
 
     pub fn per_request(&mut self, source: SourceId) {

@@ -36,7 +36,7 @@ fn a_flavor_without_a_provider_lists_the_others() {
     assert_eq!(
         app.error(&[unit]),
         "Pay.gateway needs Gateway, but there is no provider in the flavor 'uat'. Providers exist \
-         for: dev, release. Add one for 'uat' with @provider(flavor=...)."
+         for: dev, release. Add one for 'uat' with flavor= on @provider, @service or @repo."
     );
 }
 

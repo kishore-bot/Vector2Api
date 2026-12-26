@@ -13,6 +13,7 @@ pub mod rules;
 mod security;
 pub mod vault_cli;
 mod settings;
+mod shape;
 mod vault;
 mod web;
 
@@ -21,6 +22,7 @@ pub use modules::{EntryKind, SECTION as MODULES_SECTION};
 pub use rows::{Row, RowSource};
 pub use settings::{AppSettings, ErrorShape, EventLoop, LimitSettings, ServerSettings};
 pub use security::SecuritySettings;
+pub use shape::Shape;
 pub use vault::{FILE as SECRETS_FILE, KEY_FILE_VARIABLE, Vault};
 pub use web::{CODINGS, CompressionSettings, CorsSettings};
 
