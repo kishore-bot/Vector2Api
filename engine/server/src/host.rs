@@ -4,9 +4,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use v2_transport::{
-    Http3, Listeners, Report, Sessions, Stats, TcpOptions, TcpServer, serve_both,
-};
+use v2_transport::{Http3, Listeners, Report, Sessions, Stats, TcpOptions, TcpServer, serve_both};
 
 use crate::site::Site;
 

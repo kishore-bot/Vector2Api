@@ -123,7 +123,9 @@ pub(crate) fn compile<'py>(
         for name in class.dir()? {
             let name: String = name.extract()?;
             let member = tools.getattr_static.call1((class, &name))?;
-            let plain = member.getattr_opt("__func__")?.unwrap_or_else(|| member.clone());
+            let plain = member
+                .getattr_opt("__func__")?
+                .unwrap_or_else(|| member.clone());
             let Some(mark) = plain.getattr_opt(OPERATION)? else {
                 continue;
             };
@@ -286,7 +288,9 @@ impl<'py> Handler<'_, 'py> {
                 streams,
                 is_async: tools.is_coroutine(function)?,
                 etag: mark.etag,
-                client: sources.iter().any(|source| matches!(source, Source::Client)),
+                client: sources
+                    .iter()
+                    .any(|source| matches!(source, Source::Client)),
                 rate: self.rate()?,
                 adaptive: self.adaptive()?,
                 unit: self.number,
@@ -324,7 +328,9 @@ impl<'py> Handler<'_, 'py> {
             return Ok(());
         }
         let ty = graph.world().type_id(&wanted);
-        let found = graph.provider_of(ty, many).map(|found| found.map(String::from));
+        let found = graph
+            .provider_of(ty, many)
+            .map(|found| found.map(String::from));
         if let Some(provider) = found.map_err(|error| self.raise(graph, error))? {
             let shown = type_name(hint);
             stop!("{here} is a {shown}, which {provider} provides. Write {name}: Inject[{shown}].");
@@ -333,7 +339,11 @@ impl<'py> Handler<'_, 'py> {
     }
 
     fn raise(&self, graph: &mut Wiring<'_, '_, 'py>, error: v2_core::StartupError) -> PyErr {
-        graph.world().failed.take().unwrap_or_else(|| from_core(error))
+        graph
+            .world()
+            .failed
+            .take()
+            .unwrap_or_else(|| from_core(error))
     }
 
     fn check_function(&self) -> PyResult<()> {
@@ -468,7 +478,10 @@ fn single(parameter: &Parameter<'_>, shape: Shape, here: &str) -> PyResult<(Para
         );
     }
     let param = Param::new(&parameter.name, ty);
-    let default = parameter.default.as_ref().map(|value| value.clone().unbind());
+    let default = parameter
+        .default
+        .as_ref()
+        .map(|value| value.clone().unbind());
     // A sent value is never null, so null stands for the default.
     let param = match default {
         Some(_) => param.or(Value::Null),
@@ -513,7 +526,11 @@ fn kebab(name: &str) -> String {
         {
             out.push('-');
         }
-        out.push(if *c == '_' { '-' } else { c.to_ascii_lowercase() });
+        out.push(if *c == '_' {
+            '-'
+        } else {
+            c.to_ascii_lowercase()
+        });
     }
     out.trim_matches('-').into()
 }

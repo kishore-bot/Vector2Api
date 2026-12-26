@@ -33,12 +33,19 @@ impl Listen {
         SystemRandom::new()
             .fill(&mut bytes)
             .map_err(|_| io::Error::other("the system gave no random bytes"))?;
-        Ok(Self { listener: TcpListener::bind("127.0.0.1:0").await?, token: hex(&bytes) })
+        Ok(Self {
+            listener: TcpListener::bind("127.0.0.1:0").await?,
+            token: hex(&bytes),
+        })
     }
 
     /// What the child gets in `VARIABLE`.
     pub fn variable(&self) -> io::Result<String> {
-        Ok(format!("{}:{}", self.listener.local_addr()?.port(), self.token))
+        Ok(format!(
+            "{}:{}",
+            self.listener.local_addr()?.port(),
+            self.token
+        ))
     }
 
     /// The first connection that says the token. Other connections are closed.
@@ -56,7 +63,10 @@ impl Listen {
                 }
             }
         };
-        tokio::time::timeout(HELLO_WAIT, wanted).await.ok().flatten()
+        tokio::time::timeout(HELLO_WAIT, wanted)
+            .await
+            .ok()
+            .flatten()
     }
 }
 
@@ -135,14 +145,16 @@ pub fn wait_go(reader: &mut Reader) -> Option<Option<u16>> {
 /// Reads the rest of the link on a thread. Each `stop` and the end of the link
 /// calls `on_stop` once.
 pub fn watch_stops(mut reader: Reader, mut on_stop: impl FnMut() + Send + 'static) {
-    let _ = std::thread::Builder::new().name("vector-dev-link".into()).spawn(move || {
-        while let Some(line) = reader.line() {
-            if line.trim() == "stop" {
-                on_stop();
+    let _ = std::thread::Builder::new()
+        .name("vector-dev-link".into())
+        .spawn(move || {
+            while let Some(line) = reader.line() {
+                if line.trim() == "stop" {
+                    on_stop();
+                }
             }
-        }
-        on_stop();
-    });
+            on_stop();
+        });
 }
 
 /// Stop requests from the parent. A request that comes before the server exists
@@ -153,7 +165,9 @@ pub struct Gate<T> {
 
 impl<T> Default for Gate<T> {
     fn default() -> Self {
-        Self { state: Mutex::new((None, 0)) }
+        Self {
+            state: Mutex::new((None, 0)),
+        }
     }
 }
 

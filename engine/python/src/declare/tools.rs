@@ -118,7 +118,11 @@ impl<'py> Tools<'py> {
         Ok((!origin.is_none()).then_some(origin))
     }
 
-    pub fn is_origin(&self, hint: &Bound<'py, PyAny>, wanted: &Bound<'py, PyAny>) -> PyResult<bool> {
+    pub fn is_origin(
+        &self,
+        hint: &Bound<'py, PyAny>,
+        wanted: &Bound<'py, PyAny>,
+    ) -> PyResult<bool> {
         Ok(self.origin(hint)?.is_some_and(|origin| origin.is(wanted)))
     }
 
@@ -163,12 +167,19 @@ impl<'py> Tools<'py> {
                 default: (!default.is(&self.empty)).then_some(default),
             })
         };
-        found.call_method0("values")?.try_iter()?.map(read).collect()
+        found
+            .call_method0("values")?
+            .try_iter()?
+            .map(read)
+            .collect()
     }
 
     /// Refuses a class that cannot be made without arguments.
     pub fn takes_nothing(&self, class: &Bound<'py, PyAny>) -> PyResult<()> {
-        self.signature.call1((class,))?.call_method0("bind").map(drop)
+        self.signature
+            .call1((class,))?
+            .call_method0("bind")
+            .map(drop)
     }
 
     pub fn is_function(&self, value: &Bound<'py, PyAny>) -> PyResult<bool> {
@@ -202,7 +213,10 @@ impl<'py> Tools<'py> {
 
     pub fn members_of(&self, protocol: &Bound<'py, PyAny>) -> PyResult<Vec<String>> {
         let names = self.protocol_members.call1((protocol,))?;
-        let mut names: Vec<String> = names.try_iter()?.map(|name| name?.extract()).collect::<PyResult<_>>()?;
+        let mut names: Vec<String> = names
+            .try_iter()?
+            .map(|name| name?.extract())
+            .collect::<PyResult<_>>()?;
         names.sort_unstable();
         Ok(names)
     }
@@ -225,7 +239,10 @@ pub(crate) fn type_name(value: &Bound<'_, PyAny>) -> String {
 }
 
 /// A value from the own dictionary of a class, not from what it extends.
-pub(crate) fn own<'py>(class: &Bound<'py, PyAny>, name: &str) -> PyResult<Option<Bound<'py, PyAny>>> {
+pub(crate) fn own<'py>(
+    class: &Bound<'py, PyAny>,
+    name: &str,
+) -> PyResult<Option<Bound<'py, PyAny>>> {
     let found = class.getattr("__dict__")?.call_method1("get", (name,))?;
     Ok((!found.is_none()).then_some(found))
 }

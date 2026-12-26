@@ -21,15 +21,24 @@ impl Version {
     /// Starts the child and waits for its hello. The child keeps the terminal,
     /// so `breakpoint()` in the app works.
     pub async fn start(plan: &Plan) -> Result<Self, String> {
-        let listen = Listen::bind().await.map_err(|error| format!("cannot open the link: {error}"))?;
-        let value = listen.variable().map_err(|error| format!("cannot open the link: {error}"))?;
+        let listen = Listen::bind()
+            .await
+            .map_err(|error| format!("cannot open the link: {error}"))?;
+        let value = listen
+            .variable()
+            .map_err(|error| format!("cannot open the link: {error}"))?;
         let mut command = Command::new(&plan.python);
         command.args(["-m", "vector2", "_child"]).arg(&plan.target);
         if let Some(host) = &plan.host {
             command.arg("--host").arg(host);
         }
-        command.env(VARIABLE, value).env(FLAVOR_VARIABLE, "dev").kill_on_drop(true);
-        let mut child = command.spawn().map_err(|error| format!("cannot start {}: {error}", plan.python))?;
+        command
+            .env(VARIABLE, value)
+            .env(FLAVOR_VARIABLE, "dev")
+            .kill_on_drop(true);
+        let mut child = command
+            .spawn()
+            .map_err(|error| format!("cannot start {}: {error}", plan.python))?;
         let peer = tokio::select! {
             peer = listen.accept() => peer,
             _ = child.wait() => None,

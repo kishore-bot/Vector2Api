@@ -61,7 +61,10 @@ impl Loop {
             task_type: asyncio.getattr("Task")?.unbind(),
             task_options: PyTuple::new(py, ["loop", "eager_start"])?.unbind(),
             cancelled: asyncio.getattr("CancelledError")?.unbind(),
-            public_error: py.import("vector2.errors")?.getattr("VectorError")?.unbind(),
+            public_error: py
+                .import("vector2.errors")?
+                .getattr("VectorError")?
+                .unbind(),
             scoped: glue.getattr("scoped")?.unbind(),
             pump: glue.getattr("pump")?.unbind(),
             failed: glue.getattr("failed")?.unbind(),

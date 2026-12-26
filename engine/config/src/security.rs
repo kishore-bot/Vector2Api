@@ -12,7 +12,11 @@ impl Config {
     /// The headers that the engine adds to every answer. One that a handler
     /// sets is left as it is.
     pub fn security(&mut self) -> Result<Vec<(&'static str, String)>, StartupError> {
-        let policies = ["no-referrer", "same-origin", "strict-origin-when-cross-origin"];
+        let policies = [
+            "no-referrer",
+            "same-origin",
+            "strict-origin-when-cross-origin",
+        ];
         let fields = vec![
             optional("headers", Type::Bool, "true"),
             // Not set: one year, and none in dev. 0 is off.

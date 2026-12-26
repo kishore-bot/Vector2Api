@@ -13,6 +13,8 @@ mod watch;
 
 pub use args::{Check, Child, Command, Serve, parse};
 pub use dev::Plan;
-pub use link::{Gate, Reader, VARIABLE as LINK_VARIABLE, Writer, connect_child, wait_go, watch_stops};
+pub use link::{
+    Gate, Reader, VARIABLE as LINK_VARIABLE, Writer, connect_child, wait_go, watch_stops,
+};
 pub use target::Target;
 pub use texts::VERSION;

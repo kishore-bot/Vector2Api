@@ -2,7 +2,9 @@
 //! `dict`. Checked once, when the application is made.
 
 use pyo3::prelude::*;
-use pyo3::types::{PyByteArray, PyBytes, PyDict, PyEllipsis, PyMemoryView, PyNone, PyString, PyType};
+use pyo3::types::{
+    PyByteArray, PyBytes, PyDict, PyEllipsis, PyMemoryView, PyNone, PyString, PyType,
+};
 
 use super::tools::{Tools, module_of, type_name};
 use crate::errors::stop;
@@ -14,9 +16,9 @@ impl<'py> Tools<'py> {
     pub fn check_answer(&self, hints: &Bound<'py, PyDict>, place: &str) -> PyResult<()> {
         match hints.get_item("return")? {
             Some(hint) => self.answer(&hint, place, &mut Vec::new()),
-            None => stop!(
-                "{place} needs a return type, such as -> Order, or -> None. {USE_A_CLASS}."
-            ),
+            None => {
+                stop!("{place} needs a return type, such as -> Order, or -> None. {USE_A_CLASS}.")
+            }
         }
     }
 
@@ -46,7 +48,9 @@ impl<'py> Tools<'py> {
                 return self.answer(&value.get_item(arguments)?, here, seen);
             }
             if origin.is(&self.union) {
-                return inner.iter().try_for_each(|member| self.answer(member, here, seen));
+                return inner
+                    .iter()
+                    .try_for_each(|member| self.answer(member, here, seen));
             }
         }
         let base = origin.as_ref().unwrap_or(hint);

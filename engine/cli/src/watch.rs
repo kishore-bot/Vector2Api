@@ -24,7 +24,11 @@ impl Watcher {
     /// Takes the first snapshot now, so a change after this call is seen.
     pub fn new(folder: PathBuf) -> Self {
         let (known, _) = scan(&folder);
-        Self { folder, known, pause: PAUSE }
+        Self {
+            folder,
+            known,
+            pause: PAUSE,
+        }
     }
 
     /// Waits for a change, then until the files stay the same for a pause.
@@ -79,14 +83,18 @@ fn scan(folder: &Path) -> (Snapshot, Duration) {
     let mut folders = vec![folder.to_path_buf()];
     while let Some(dir) = folders.pop() {
         // A file or folder can disappear at any time.
-        let Ok(entries) = fs::read_dir(&dir) else { continue };
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             if skipped(&name) {
                 continue;
             }
             let path = entry.path();
-            let Ok(kind) = entry.file_type() else { continue };
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
             if kind.is_dir() {
                 if !path.join("pyvenv.cfg").exists() {
                     folders.push(path);
@@ -94,7 +102,10 @@ fn scan(folder: &Path) -> (Snapshot, Duration) {
             } else if SUFFIXES.iter().any(|suffix| name.ends_with(suffix))
                 && let Ok(meta) = entry.metadata()
             {
-                let stamp = meta.modified().ok().and_then(|at| at.duration_since(UNIX_EPOCH).ok());
+                let stamp = meta
+                    .modified()
+                    .ok()
+                    .and_then(|at| at.duration_since(UNIX_EPOCH).ok());
                 found.insert(path, (stamp.map_or(0, |at| at.as_nanos()), meta.len()));
             }
         }
@@ -114,7 +125,12 @@ fn differences(folder: &Path, before: &Snapshot, after: &Snapshot) -> Vec<String
     paths
         .into_iter()
         .filter(|path| before.get(*path) != after.get(*path))
-        .map(|path| path.strip_prefix(folder).unwrap_or(path.as_path()).display().to_string())
+        .map(|path| {
+            path.strip_prefix(folder)
+                .unwrap_or(path.as_path())
+                .display()
+                .to_string()
+        })
         .collect()
 }
 
@@ -124,9 +140,13 @@ fn forget_bytecode(file: &Path) {
     if file.extension().is_none_or(|ext| ext != "py") {
         return;
     }
-    let (Some(dir), Some(stem)) = (file.parent(), file.file_stem()) else { return };
+    let (Some(dir), Some(stem)) = (file.parent(), file.file_stem()) else {
+        return;
+    };
     let prefix = format!("{}.", stem.to_string_lossy());
-    let Ok(entries) = fs::read_dir(dir.join("__pycache__")) else { return };
+    let Ok(entries) = fs::read_dir(dir.join("__pycache__")) else {
+        return;
+    };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         if name.starts_with(&prefix) && name.ends_with(".pyc") {

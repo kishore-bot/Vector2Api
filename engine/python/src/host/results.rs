@@ -97,7 +97,9 @@ impl Server {
             return Err(error);
         }
         let name = &*handler.operation.name;
-        self.event_loop.failed.call1(py, (name, error.into_value(py)))?;
+        self.event_loop
+            .failed
+            .call1(py, (name, error.into_value(py)))?;
         Ok(())
     }
 
@@ -127,5 +129,10 @@ fn public(error: &PyErr, py: Python<'_>) -> PyResult<Response> {
     let code: String = value.getattr(intern!(py, "code"))?.extract()?;
     let status = StatusCode::from_u16(status).map_err(|e| PyValueError::new_err(e.to_string()))?;
     let message = value.str()?;
-    Ok(error_response(status, &code, &message.to_string_lossy(), &[]))
+    Ok(error_response(
+        status,
+        &code,
+        &message.to_string_lossy(),
+        &[],
+    ))
 }

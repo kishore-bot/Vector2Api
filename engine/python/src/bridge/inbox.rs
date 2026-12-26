@@ -145,11 +145,7 @@ impl Inbox {
     }
 
     /// Queues a call, or returns `None` when the queue is full.
-    fn call(
-        &self,
-        handler: usize,
-        call: Call,
-    ) -> Option<(u64, oneshot::Receiver<Answer>)> {
+    fn call(&self, handler: usize, call: Call) -> Option<(u64, oneshot::Receiver<Answer>)> {
         let (reply, answer) = oneshot::channel();
         let mut state = self.lock();
         if state.len() >= self.capacity {

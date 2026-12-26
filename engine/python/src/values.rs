@@ -52,7 +52,10 @@ impl Caller {
     }
 
     fn __repr__(&self) -> String {
-        format!("Caller(tenant={:?}, user_id={:?})", self.tenant, self.user_id)
+        format!(
+            "Caller(tenant={:?}, user_id={:?})",
+            self.tenant, self.user_id
+        )
     }
 }
 
@@ -74,7 +77,10 @@ impl ClientAddress {
     }
 
     fn __repr__(&self) -> String {
-        format!("ClientAddress(ip={:?})", self.ip.as_deref().unwrap_or("None"))
+        format!(
+            "ClientAddress(ip={:?})",
+            self.ip.as_deref().unwrap_or("None")
+        )
     }
 }
 
@@ -134,5 +140,6 @@ pub(crate) fn redact(text: &str) -> String {
 }
 
 pub(crate) fn is_class<T: pyo3::PyTypeInfo>(hint: &Bound<'_, PyAny>) -> bool {
-    hint.cast::<PyType>().is_ok_and(|ty| ty.is(hint.py().get_type::<T>()))
+    hint.cast::<PyType>()
+        .is_ok_and(|ty| ty.is(hint.py().get_type::<T>()))
 }

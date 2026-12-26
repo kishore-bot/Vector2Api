@@ -45,9 +45,20 @@ pub(super) struct Taken {
 
 impl Shared {
     fn new(given: Given) -> Self {
-        let Given { seat, udp, tcp, rates, ready } = given;
+        let Given {
+            seat,
+            udp,
+            tcp,
+            rates,
+            ready,
+        } = given;
         Self {
-            pending: Mutex::new(Some(Pending { seat, udp, tcp, rates })),
+            pending: Mutex::new(Some(Pending {
+                seat,
+                udp,
+                tcp,
+                rates,
+            })),
             ready: Mutex::new(Some(ready)),
         }
     }
@@ -55,14 +66,24 @@ impl Shared {
     /// Gives the sockets to the server. Only the first call gets them.
     pub(super) fn take(&self) -> PyResult<Taken> {
         let pending = lock(&self.pending).take();
-        let Pending { seat, udp, tcp, rates } = pending.ok_or_else(|| {
+        let Pending {
+            seat,
+            udp,
+            tcp,
+            rates,
+        } = pending.ok_or_else(|| {
             PyRuntimeError::new_err("this worker's sockets were already given to a server")
         })?;
         let rates = match rates.is_empty() {
             true => None,
             false => Some(shared_counters(&rates)?),
         };
-        Ok(Taken { seat, udp, tcp, rates })
+        Ok(Taken {
+            seat,
+            udp,
+            tcp,
+            rates,
+        })
     }
 }
 
@@ -89,7 +110,10 @@ fn shared_counters(rates: &[OwnedFd]) -> io::Result<Arc<dyn RateStore>> {
 
 #[cfg(not(target_os = "linux"))]
 fn shared_counters(_: &[OwnedFd]) -> io::Result<Arc<dyn RateStore>> {
-    Err(io::Error::new(io::ErrorKind::Unsupported, "shared rate limits need Linux"))
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "shared rate limits need Linux",
+    ))
 }
 
 /// What `[server] workers` asks for, when it is more than one.

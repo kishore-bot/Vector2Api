@@ -25,7 +25,10 @@ pub struct Plan {
 /// Serves until Ctrl+C or SIGTERM. Gives the exit code.
 pub fn run(plan: Plan) -> i32 {
     if !plan.folder.is_dir() {
-        eprintln!("error: {}", texts::no_folder(&plan.folder.display().to_string()));
+        eprintln!(
+            "error: {}",
+            texts::no_folder(&plan.folder.display().to_string())
+        );
         return 1;
     }
     let runtime = match Builder::new_current_thread().enable_all().build() {

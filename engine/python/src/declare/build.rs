@@ -39,9 +39,7 @@ impl Builder {
                 Ok(Bound::new(py, Secret::new(text.to_string()))?.into_any())
             }
             (Self::FromText(build), _) => build.bind(py).call1((plain,)),
-            (Self::Choice(members), _) => {
-                members.bind(py).get_item(plain)?.ok_or_else(mismatch)
-            }
+            (Self::Choice(members), _) => members.bind(py).get_item(plain)?.ok_or_else(mismatch),
             (Self::Union(members), _) => {
                 let kind = match value {
                     Value::Bool(_) => "bool",

@@ -113,7 +113,10 @@ impl App {
             hooks.extend(hooks_of(&tools, number, class)?);
         }
         let step_of = |unit: &Provider| {
-            let found = plan.start.iter().position(|step| step.provider.source == unit.source);
+            let found = plan
+                .start
+                .iter()
+                .position(|step| step.provider.source == unit.source);
             found.expect("every unit is made at the start")
         };
         let places = units.iter().map(|(unit, _)| step_of(unit)).collect();
@@ -176,7 +179,8 @@ impl App {
         let shared = run_seat(py, app.server.workers, &server, rates)?;
         let glue = py.import("vector2._loop")?;
         // `ready` is not used here: the fifth argument is the seat.
-        glue.call_method1("run", (slf, host, port, None::<()>, shared)).map(drop)
+        glue.call_method1("run", (slf, host, port, None::<()>, shared))
+            .map(drop)
     }
 
     /// Every route as `(method, path, handler)`.
@@ -241,7 +245,10 @@ impl App {
         shared: Option<Bound<'py, Shared>>,
     ) -> PyResult<Server> {
         let py = steps.py();
-        let taken = shared.as_ref().map(|shared| shared.get().take()).transpose()?;
+        let taken = shared
+            .as_ref()
+            .map(|shared| shared.get().take())
+            .transpose()?;
         let values = std::mem::take(&mut *steps.get().made());
         let handlers = self.operations.iter().map(|(operation, makers)| {
             let unit = values[self.units[operation.unit]].bind(py);
@@ -276,8 +283,8 @@ impl App {
         let config = self.config.lock().unwrap_or_else(PoisonError::into_inner);
         // Known limit: with several workers, `max_inflight` and the tenant limits
         // count per worker, not for the whole app. 1.0.0 has the same gap.
-        let mut site = Site::new(&config, &server, limits(&self.limits), Arc::new(app))
-            .map_err(from_core)?;
+        let mut site =
+            Site::new(&config, &server, limits(&self.limits), Arc::new(app)).map_err(from_core)?;
         if let Some(taken) = taken {
             site.listen = Listen::Shared(taken.udp, taken.seat);
             site.tcp = match taken.tcp {
@@ -321,7 +328,9 @@ fn clean_logs(py: Python<'_>) -> PyResult<()> {
     if DONE.swap(true, Relaxed) {
         return Ok(());
     }
-    py.import("vector2._logs")?.call_method0("install").map(drop)
+    py.import("vector2._logs")?
+        .call_method0("install")
+        .map(drop)
 }
 
 fn read_tokens(
@@ -342,8 +351,13 @@ fn read_tokens(
 fn folder_of_caller(py: Python<'_>) -> PyResult<PathBuf> {
     // A function of Rust has no frame, so the first one is the caller.
     let frame = py.import("sys")?.call_method1("_getframe", (0,))?;
-    let file = frame.getattr("f_globals")?.call_method1("get", ("__file__",))?;
+    let file = frame
+        .getattr("f_globals")?
+        .call_method1("get", ("__file__",))?;
     let file: Option<PathBuf> = file.extract()?;
-    let folder = file.as_deref().and_then(Path::parent).map(Path::to_path_buf);
+    let folder = file
+        .as_deref()
+        .and_then(Path::parent)
+        .map(Path::to_path_buf);
     Ok(folder.unwrap_or_default())
 }

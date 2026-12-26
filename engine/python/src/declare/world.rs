@@ -67,11 +67,14 @@ impl<'t, 'py> PyWorld<'t, 'py> {
 
     fn source_id(&mut self, object: &Bound<'py, PyAny>, how: How) -> SourceId {
         let next = self.sources.len() as SourceId;
-        *self.by_source.entry(object.as_ptr() as usize).or_insert_with(|| {
-            let object = object.clone();
-            self.sources.push(SourceInfo { object, how });
-            next
-        })
+        *self
+            .by_source
+            .entry(object.as_ptr() as usize)
+            .or_insert_with(|| {
+                let object = object.clone();
+                self.sources.push(SourceInfo { object, how });
+                next
+            })
     }
 
     /// A class, a function or a ready object as a provider.
@@ -98,7 +101,11 @@ impl<'t, 'py> PyWorld<'t, 'py> {
                 "request" => Scope::Request,
                 other => stop!("{name}: scope is 'app' or 'request', not '{other}'"),
             };
-            if mark.name.as_ref().is_some_and(|name| name.trim().is_empty()) {
+            if mark
+                .name
+                .as_ref()
+                .is_some_and(|name| name.trim().is_empty())
+            {
                 stop!("{name}: the name of a provider is a text, not empty");
             }
             label = mark.name;
@@ -109,9 +116,15 @@ impl<'t, 'py> PyWorld<'t, 'py> {
             gives = mark.gives;
         }
         if let Some(names) = &flavors
-            && (names.is_empty() || names.iter().any(|one| !v2_config::FLAVORS.contains(&&**one)))
+            && (names.is_empty()
+                || names
+                    .iter()
+                    .any(|one| !v2_config::FLAVORS.contains(&&**one)))
         {
-            stop!("{name}: flavor is one of {}, or a tuple of them", v2_config::FLAVORS.join(", "));
+            stop!(
+                "{name}: flavor is one of {}, or a tuple of them",
+                v2_config::FLAVORS.join(", ")
+            );
         }
         if let Some(gives) = &gives {
             match class {
@@ -462,7 +475,11 @@ impl World for PyWorld<'_, '_> {
         let above = class.mro();
         // The last one is `object`, which says nothing.
         let count = above.len().saturating_sub(1);
-        above.iter().take(count).map(|one| self.type_id(&one)).collect()
+        above
+            .iter()
+            .take(count)
+            .map(|one| self.type_id(&one))
+            .collect()
     }
 
     fn is_a(&mut self, provided: TypeId, wanted: TypeId) -> Result<bool, String> {

@@ -194,7 +194,10 @@ impl<'py> Tools<'py> {
             }
         }
         let origin = self.origin(hint)?;
-        if origin.as_ref().is_some_and(|origin| origin.is(&self.literal)) {
+        if origin
+            .as_ref()
+            .is_some_and(|origin| origin.is(&self.literal))
+        {
             let members = PyDict::new(self.py);
             for value in self.args(hint)? {
                 members.set_item(&value, &value)?;
@@ -212,8 +215,9 @@ impl<'py> Tools<'py> {
         if origin.as_ref().is_some_and(is_class::<PyList>) {
             let (min_len, max_len) = rules.length(MAX_ITEMS)?;
             let item = self.args(hint)?.remove(0);
-            let (item, builder) =
-                self.shape_in(&item, &format!("{here}, in the list"), inside)?.checked();
+            let (item, builder) = self
+                .shape_in(&item, &format!("{here}, in the list"), inside)?
+                .checked();
             let ty = Type::List {
                 item: Box::new(item),
                 min_len,
@@ -233,10 +237,18 @@ impl<'py> Tools<'py> {
             }
             return self.object(class, &bound, here, inside);
         }
-        stop!("{here}: {} is not supported yet. Use {SUPPORTED}.", type_name(hint))
+        stop!(
+            "{here}: {} is not supported yet. Use {SUPPORTED}.",
+            type_name(hint)
+        )
     }
 
-    fn choice(&self, members: Bound<'py, PyDict>, hint: &Bound<'py, PyAny>, here: &str) -> PyResult<Shape> {
+    fn choice(
+        &self,
+        members: Bound<'py, PyDict>,
+        hint: &Bound<'py, PyAny>,
+        here: &str,
+    ) -> PyResult<Shape> {
         let mut values = Vec::new();
         for value in members.keys() {
             if let Ok(text) = value.cast_exact::<PyString>() {
@@ -244,21 +256,30 @@ impl<'py> Tools<'py> {
             } else if value.is_exact_instance_of::<PyInt>() {
                 match value.extract() {
                     Ok(number) => values.push(Value::Int(number)),
-                    Err(_) => stop!("{here}: a value of {} does not fit in 64 bits", type_name(hint)),
+                    Err(_) => stop!(
+                        "{here}: a value of {} does not fit in 64 bits",
+                        type_name(hint)
+                    ),
                 }
             } else {
                 values.clear();
                 break;
             }
         }
-        let texts = values.iter().filter(|value| matches!(value, Value::Text(_))).count();
+        let texts = values
+            .iter()
+            .filter(|value| matches!(value, Value::Text(_)))
+            .count();
         if values.is_empty() || (texts != 0 && texts != values.len()) {
             stop!(
                 "{here}: the values of {} must be all str or all int, and not empty",
                 type_name(hint)
             );
         }
-        Ok(Shape::of(Type::Choice(values), Builder::Choice(members.unbind())))
+        Ok(Shape::of(
+            Type::Choice(values),
+            Builder::Choice(members.unbind()),
+        ))
     }
 
     fn object(
@@ -277,7 +298,11 @@ impl<'py> Tools<'py> {
         let mut fields = Vec::new();
         let mut builders = Vec::new();
         inside.push(class.clone());
-        for field in self.dataclasses.call_method1("fields", (class,))?.try_iter()? {
+        for field in self
+            .dataclasses
+            .call_method1("fields", (class,))?
+            .try_iter()?
+        {
             let field = field?;
             if !field.getattr("init")?.is_truthy()? {
                 continue;
@@ -313,7 +338,10 @@ impl<'py> Tools<'py> {
             }
         }
         for field in &fields {
-            if !parameters.iter().any(|parameter| *parameter.name == *field.name) {
+            if !parameters
+                .iter()
+                .any(|parameter| *parameter.name == *field.name)
+            {
                 stop!("{here}: {name}(...) does not take '{}'", field.name);
             }
         }
@@ -334,7 +362,11 @@ impl<'py> Tools<'py> {
     }
 
     /// The hint with the type parameters of its class filled in.
-    fn bound(&self, hint: &Bound<'py, PyAny>, bound: &Bound<'py, PyDict>) -> PyResult<Bound<'py, PyAny>> {
+    fn bound(
+        &self,
+        hint: &Bound<'py, PyAny>,
+        bound: &Bound<'py, PyDict>,
+    ) -> PyResult<Bound<'py, PyAny>> {
         if bound.is_empty() {
             return Ok(hint.clone());
         }
@@ -395,7 +427,11 @@ impl<'t, 'py> Rules<'t, 'py> {
     }
 
     fn take(&mut self, wanted: &str) -> PyResult<Option<Bound<'py, PyAny>>> {
-        let count = self.found.iter().filter(|(name, _)| *name == wanted).count();
+        let count = self
+            .found
+            .iter()
+            .filter(|(name, _)| *name == wanted)
+            .count();
         if count > 1 {
             stop!("{} has more than one {wanted}", self.here);
         }
@@ -475,11 +511,13 @@ impl<'t, 'py> Rules<'t, 'py> {
         };
         let (min_len, max_len) = self.length(longest)?;
         if max_len > MAX_TEXT_CHARS {
-            stop!(
-                "{here}: MaxLen is at most {MAX_TEXT_CHARS} characters, which is 1 MiB of UTF-8"
-            );
+            stop!("{here}: MaxLen is at most {MAX_TEXT_CHARS} characters, which is 1 MiB of UTF-8");
         }
-        let rule = TextRule::new(format, schemes.unwrap_or_default(), &pattern.unwrap_or_default());
+        let rule = TextRule::new(
+            format,
+            schemes.unwrap_or_default(),
+            &pattern.unwrap_or_default(),
+        );
         match rule {
             Ok(rule) => Ok(Type::Text {
                 min_len,
@@ -493,7 +531,11 @@ impl<'t, 'py> Rules<'t, 'py> {
     fn refuse_unused(&self, hint: &Bound<'py, PyAny>) -> PyResult<()> {
         let _ = self.tools;
         match self.found.first() {
-            Some((name, _)) => stop!("{}: {name} does not apply to {}", self.here, type_name(hint)),
+            Some((name, _)) => stop!(
+                "{}: {name} does not apply to {}",
+                self.here,
+                type_name(hint)
+            ),
             None => Ok(()),
         }
     }

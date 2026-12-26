@@ -75,18 +75,29 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         "check" => {
             let o = read(word, rest, &["--flavor"])?;
             let flavor = o.flavor.clone().unwrap_or_else(|| "dev".into());
-            Ok(Command::Check(Check { target: target_of(o.target), flavor }))
+            Ok(Command::Check(Check {
+                target: target_of(o.target),
+                flavor,
+            }))
         }
         "_child" => {
             let o = read(word, rest, &["--host"])?;
-            Ok(Command::Child(Child { target: target_of(o.target), host: o.host }))
+            Ok(Command::Child(Child {
+                target: target_of(o.target),
+                host: o.host,
+            }))
         }
         other => Err(texts::unknown_command(other)),
     }
 }
 
 fn serve(o: Options, flavor: String) -> Serve {
-    Serve { target: target_of(o.target), host: o.host, port: o.port, flavor }
+    Serve {
+        target: target_of(o.target),
+        host: o.host,
+        port: o.port,
+        flavor,
+    }
 }
 
 fn target_of(text: Option<String>) -> Target {
@@ -115,7 +126,10 @@ fn read(command: &str, rest: &[String], allowed: &[&str]) -> Result<Options, Str
         }
         let value = match inline {
             Some(value) => value,
-            None => words.next().cloned().ok_or_else(|| texts::needs_value(name))?,
+            None => words
+                .next()
+                .cloned()
+                .ok_or_else(|| texts::needs_value(name))?,
         };
         match name {
             "--host" if value.is_empty() => return Err(texts::needs_value(name)),
@@ -149,7 +163,9 @@ mod tests {
 
     #[test]
     fn dev_defaults_to_app_py_and_dev_flavor() {
-        let Ok(Command::Dev(serve)) = parse(&words("dev")) else { panic!("not dev") };
+        let Ok(Command::Dev(serve)) = parse(&words("dev")) else {
+            panic!("not dev")
+        };
         assert_eq!(serve.target.source, "app.py");
         assert_eq!(serve.flavor, "dev");
         assert_eq!(serve.port, None);
@@ -158,29 +174,64 @@ mod tests {
     #[test]
     fn run_reads_every_option() {
         let args = words("run shop/app.py:api --port 8000 --host=0.0.0.0 --flavor uat");
-        let Ok(Command::Run(serve)) = parse(&args) else { panic!("not run") };
+        let Ok(Command::Run(serve)) = parse(&args) else {
+            panic!("not run")
+        };
         assert_eq!(serve.target.name.as_deref(), Some("api"));
-        assert_eq!((serve.port, serve.host.as_deref(), serve.flavor.as_str()), (Some(8000), Some("0.0.0.0"), "uat"));
-        let Ok(Command::Run(plain)) = parse(&words("run")) else { panic!("not run") };
+        assert_eq!(
+            (serve.port, serve.host.as_deref(), serve.flavor.as_str()),
+            (Some(8000), Some("0.0.0.0"), "uat")
+        );
+        let Ok(Command::Run(plain)) = parse(&words("run")) else {
+            panic!("not run")
+        };
         assert_eq!(plain.flavor, "release");
     }
 
     #[test]
     fn check_and_child() {
-        let Ok(Command::Check(check)) = parse(&words("check --flavor release")) else { panic!("not check") };
+        let Ok(Command::Check(check)) = parse(&words("check --flavor release")) else {
+            panic!("not check")
+        };
         assert_eq!(check.flavor, "release");
-        let Ok(Command::Child(child)) = parse(&words("_child app.py --host 127.0.0.1")) else { panic!("not child") };
+        let Ok(Command::Child(child)) = parse(&words("_child app.py --host 127.0.0.1")) else {
+            panic!("not child")
+        };
         assert_eq!(child.host.as_deref(), Some("127.0.0.1"));
     }
 
     #[test]
     fn wrong_arguments_say_what_to_change() {
-        assert!(parse(&words("start")).unwrap_err().contains("unknown command start"));
-        assert!(parse(&words("dev --flavor uat")).unwrap_err().contains("unknown option --flavor for dev"));
-        assert!(parse(&words("run --port 70000")).unwrap_err().contains("0 to 65535"));
-        assert!(parse(&words("run --flavor prod")).unwrap_err().contains("dev, uat or release"));
-        assert!(parse(&words("run --port")).unwrap_err().contains("--port needs a value"));
-        assert!(parse(&words("run a.py b.py")).unwrap_err().contains("only one TARGET"));
+        assert!(
+            parse(&words("start"))
+                .unwrap_err()
+                .contains("unknown command start")
+        );
+        assert!(
+            parse(&words("dev --flavor uat"))
+                .unwrap_err()
+                .contains("unknown option --flavor for dev")
+        );
+        assert!(
+            parse(&words("run --port 70000"))
+                .unwrap_err()
+                .contains("0 to 65535")
+        );
+        assert!(
+            parse(&words("run --flavor prod"))
+                .unwrap_err()
+                .contains("dev, uat or release")
+        );
+        assert!(
+            parse(&words("run --port"))
+                .unwrap_err()
+                .contains("--port needs a value")
+        );
+        assert!(
+            parse(&words("run a.py b.py"))
+                .unwrap_err()
+                .contains("only one TARGET")
+        );
         assert!(parse(&words("--help now")).is_err());
     }
 }

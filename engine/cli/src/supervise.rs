@@ -84,7 +84,10 @@ async fn round(
     port: &mut Option<u16>,
 ) -> Result<(), Break> {
     let began = Instant::now();
-    let mut new = events.until(Version::start(plan)).await?.map_err(Break::Fail)?;
+    let mut new = events
+        .until(Version::start(plan))
+        .await?
+        .map_err(Break::Fail)?;
     let loaded = events.until(new.says("loaded")).await;
     if !matches!(loaded, Ok(Some(_))) {
         new.stop().await;

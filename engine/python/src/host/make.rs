@@ -55,7 +55,9 @@ impl Parts<'_> {
             From::Caller => self.caller,
         };
         let missing = || PyRuntimeError::new_err("a value is used before it is made");
-        found.map(|value| value.bind(py).clone()).ok_or_else(missing)
+        found
+            .map(|value| value.bind(py).clone())
+            .ok_or_else(missing)
     }
 }
 
@@ -325,19 +327,25 @@ impl Steps {
     /// The name of the handler.
     #[getter]
     fn name(&self) -> &str {
-        self.target.as_ref().map_or("the app", |target| &target.operation.name)
+        self.target
+            .as_ref()
+            .map_or("the app", |target| &target.operation.name)
     }
 
     /// Whether the result of `run` has to be awaited.
     #[getter]
     fn is_async(&self) -> bool {
-        self.target.as_ref().is_some_and(|target| target.operation.is_async)
+        self.target
+            .as_ref()
+            .is_some_and(|target| target.operation.is_async)
     }
 
     /// Calls the handler.
     fn run<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let Some(target) = &self.target else {
-            return Err(PyRuntimeError::new_err(intern!(py, "there is no handler").to_string()));
+            return Err(PyRuntimeError::new_err(
+                intern!(py, "there is no handler").to_string(),
+            ));
         };
         let args = self.with(|parts| {
             let sources = target.operation.sources.iter().zip(&target.args);

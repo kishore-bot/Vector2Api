@@ -72,6 +72,9 @@ impl Authenticator for FixedAuth {
 
     fn rate_subject(&self, caller: Id) -> Option<(&str, &str)> {
         let at = caller.id as usize;
-        Some((&self.callers.get(at)?.tenant, self.accounts.get(at)?.as_deref()?))
+        Some((
+            &self.callers.get(at)?.tenant,
+            self.accounts.get(at)?.as_deref()?,
+        ))
     }
 }

@@ -230,7 +230,12 @@ impl Config {
         })
     }
 
-    pub(crate) fn fields(&mut self, section: &str, class: &str, fields: Vec<Field>) -> Result<Values> {
+    pub(crate) fn fields(
+        &mut self,
+        section: &str,
+        class: &str,
+        fields: Vec<Field>,
+    ) -> Result<Values> {
         let ty = SectionType {
             class: class.into(),
             ty: Type::Object(fields),

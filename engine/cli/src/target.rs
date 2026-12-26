@@ -21,10 +21,17 @@ impl Target {
         let drive = bytes.len() >= 3 && bytes[1] == b':' && matches!(bytes[2], b'\\' | b'/');
         let start = if drive { 2 } else { 0 };
         let (source, name) = match text[start..].find(':') {
-            Some(at) => (&text[..start + at], Some(text[start + at + 1..].to_string())),
+            Some(at) => (
+                &text[..start + at],
+                Some(text[start + at + 1..].to_string()),
+            ),
             None => (text, None),
         };
-        Self { text: text.to_string(), source: source.to_string(), name }
+        Self {
+            text: text.to_string(),
+            source: source.to_string(),
+            name,
+        }
     }
 
     /// A `.py` file is loaded from its path. Anything else is a module name.
@@ -35,7 +42,11 @@ impl Target {
     /// Where the project is: the folder of the file, or the current folder.
     pub fn folder(&self) -> PathBuf {
         let base = std::env::current_dir().unwrap_or_default();
-        match self.is_file().then(|| std::path::Path::new(&self.source).parent()).flatten() {
+        match self
+            .is_file()
+            .then(|| std::path::Path::new(&self.source).parent())
+            .flatten()
+        {
             Some(parent) if !parent.as_os_str().is_empty() => base.join(parent),
             _ => base,
         }
