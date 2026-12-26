@@ -1,0 +1,99 @@
+//! `[agents]` of vector.toml, checked. Every refusal says what to change.
+
+use v2_sdk::{Args, Error, Settings, Val};
+
+use crate::errors::invalid;
+
+#[derive(Debug)]
+pub struct AgentsSettings {
+    /// The database entry of the stored runs (`""` is `[db]`).
+    pub(crate) database: String,
+    /// Who else than the user of a run may approve it. Empty: nobody.
+    pub(crate) approve: String,
+    pub(crate) approval_minutes: i64,
+    /// Tokens of one user and of one tenant in a day (UTC).
+    pub(crate) user_tokens: i64,
+    pub(crate) tenant_tokens: i64,
+    /// Model calls of one user in a day. A tenant has ten times as many.
+    pub(crate) user_calls: i64,
+    /// The most bytes of one tool result that the model sees.
+    pub(crate) max_result: usize,
+}
+
+fn number(key: &str, value: &Val, min: i64, max: i64) -> Result<i64, Error> {
+    match value {
+        Val::Int(number) if (min..=max).contains(number) => Ok(*number),
+        _ => Err(invalid(format!("[agents] {key} must be a whole number from {min} to {max}"))),
+    }
+}
+
+fn text(key: &str, value: Val) -> Result<String, Error> {
+    match value {
+        Val::Text(text) if !text.is_empty() && text.len() <= 256 => Ok(text),
+        _ => Err(invalid(format!("[agents] {key} must be a text of 1 to 256 bytes"))),
+    }
+}
+
+impl Default for AgentsSettings {
+    fn default() -> Self {
+        Self {
+            database: String::new(),
+            approve: String::new(),
+            approval_minutes: 10,
+            user_tokens: 200_000,
+            tenant_tokens: 2_000_000,
+            user_calls: 500,
+            max_result: 8 * 1024,
+        }
+    }
+}
+
+impl AgentsSettings {
+    pub(crate) fn from_pairs(pairs: Vec<(String, Val)>) -> Result<Self, Error> {
+        let mut made = Self::default();
+        for (key, value) in pairs {
+            if value == Val::Null {
+                continue;
+            }
+            match key.as_str() {
+                // The engine sets these two for every module.
+                "folder" | "flavor" => {}
+                "database" => made.database = text("database", value)?,
+                "approve" => made.approve = text("approve", value)?,
+                "approval_minutes" => made.approval_minutes = number("approval_minutes", &value, 1, 1440)?,
+                "user_tokens" => made.user_tokens = number("user_tokens", &value, 1000, 1_000_000_000)?,
+                "tenant_tokens" => made.tenant_tokens = number("tenant_tokens", &value, 1000, 100_000_000_000)?,
+                "user_calls" => made.user_calls = number("user_calls", &value, 1, 1_000_000)?,
+                "max_result" => {
+                    made.max_result = usize::try_from(number("max_result", &value, 256, 32 * 1024)?).unwrap_or(256);
+                }
+                other => {
+                    return Err(invalid(format!(
+                        "[agents] does not know {other}. The keys are database, approve, approval_minutes, \
+                         user_tokens, tenant_tokens, user_calls and max_result."
+                    )));
+                }
+            }
+        }
+        Ok(made)
+    }
+}
+
+impl Settings for AgentsSettings {
+    fn parse(args: Args<'_>) -> Result<Self, Error> {
+        let wrong = || invalid("[agents] must be a table of keys and values");
+        let Val::List(items) = args.to_val() else { return Err(wrong()) };
+        let mut pairs = Vec::with_capacity(items.len());
+        for item in items {
+            let pair = match item {
+                Val::List(pair) => <[Val; 2]>::try_from(pair).ok(),
+                _ => None,
+            };
+            match pair {
+                Some([Val::Text(key), value]) => pairs.push((key, value)),
+                _ => return Err(wrong()),
+            }
+        }
+        Self::from_pairs(pairs)
+    }
+}

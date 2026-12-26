@@ -3547,6 +3547,18 @@ name = "v2-abi"
 version = "2.0.0-dev"
 
 [[package]]
+name = "v2-agents"
+version = "2.0.0-dev"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "v2-db-use",
+ "v2-sdk",
+]
+
+[[package]]
 name = "v2-ai"
 version = "2.0.0-dev"
 dependencies = [

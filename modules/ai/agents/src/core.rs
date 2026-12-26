@@ -1,0 +1,211 @@
+//! The instance of the module: its settings, its book, the agents and the other
+//! modules, and the calls that go to them.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+use tokio::sync::OnceCell;
+use v2_db_use::{Store, Time};
+use v2_sdk::{Ask, Error, Host, Level, Reply, Val};
+
+use crate::book::db::DbBook;
+use crate::book::mem::MemBook;
+use crate::book::{Allowance, Book, Claim, tables};
+use crate::declare::Agent;
+use crate::errors::{invalid, odd};
+use crate::memo::Run;
+use crate::model::{Request, Said, said};
+use crate::run::Doors;
+use crate::who::{Busy, Who};
+use crate::settings::AgentsSettings;
+use crate::tool::{Target, Tool};
+
+/// The places in `uses` of module.toml.
+const ROUTES: usize = 0;
+const CALL: usize = 1;
+const WORKS: usize = 2;
+const CHAT: usize = 3;
+const RAG: usize = 4;
+const DB: usize = 5;
+
+/// The database when the app has one, else the memory of this worker.
+pub(crate) enum Books {
+    Db(DbBook),
+    Mem(MemBook),
+}
+
+macro_rules! each {
+    ($books:expr, $book:ident => $call:expr) => {
+        match $books {
+            Books::Db($book) => $call,
+            Books::Mem($book) => $call,
+        }
+    };
+}
+
+impl Book for Books {
+    async fn create(&self, tenant: &str, run: &Run, token: &str, lease: i64) -> Result<String, Error> {
+        each!(self, book => book.create(tenant, run, token, lease).await)
+    }
+
+    async fn get(&self, tenant: &str, id: &str) -> Result<Option<Run>, Error> {
+        each!(self, book => book.get(tenant, id).await)
+    }
+
+    async fn save(&self, tenant: &str, run: &Run, token: &str, lease: i64) -> Result<bool, Error> {
+        each!(self, book => book.save(tenant, run, token, lease).await)
+    }
+
+    async fn claim(&self, tenant: &str, run: &Run, claim: Claim, token: &str, lease: i64) -> Result<bool, Error> {
+        each!(self, book => book.claim(tenant, run, claim, token, lease).await)
+    }
+
+    async fn decide(&self, tenant: &str, id: &str, digest: &str, yes: bool, seconds: i64) -> Result<bool, Error> {
+        each!(self, book => book.decide(tenant, id, digest, yes, seconds).await)
+    }
+
+    async fn stop(&self, tenant: &str, id: &str, user: &str) -> Result<bool, Error> {
+        each!(self, book => book.stop(tenant, id, user).await)
+    }
+
+    async fn waiting(&self, tenant: &str, user: Option<&str>) -> Result<Vec<Run>, Error> {
+        each!(self, book => book.waiting(tenant, user).await)
+    }
+
+    async fn unfinished(&self, tenant: &str, user: &str) -> Result<Vec<Run>, Error> {
+        each!(self, book => book.unfinished(tenant, user).await)
+    }
+
+    async fn reserve(&self, tenant: &str, day: i64, allow: &Allowance<'_>, tokens: i64) -> Result<bool, Error> {
+        each!(self, book => book.reserve(tenant, day, allow, tokens).await)
+    }
+
+    async fn settle(&self, tenant: &str, day: i64, who: &str, change: i64) -> Result<(), Error> {
+        each!(self, book => book.settle(tenant, day, who, change).await)
+    }
+
+    fn forget(&self, tenant: &str, id: &str) {
+        // The database keeps its rows.
+        if let Self::Mem(book) = self {
+            book.forget(tenant, id);
+        }
+    }
+}
+
+pub struct Core {
+    pub(crate) settings: AgentsSettings,
+    pub(crate) books: Books,
+    pub(crate) busy: Busy,
+    /// Made before the port is open.
+    pub(crate) agents: OnceCell<HashMap<String, Arc<Agent>>>,
+    pub(crate) routes: Ask,
+    pub(crate) works: Ask,
+    call: Ask,
+    chat: Ask,
+    pub(crate) rag: Option<Ask>,
+    host: Host,
+    next: AtomicU64,
+}
+
+impl Core {
+    pub(crate) fn open(settings: AgentsSettings, host: &Host) -> Result<Self, Error> {
+        let uses = host.uses();
+        let database = [uses.maybe_ask(DB)?, uses.maybe_ask(DB + 1)?, uses.maybe_ask(DB + 2)?, uses.maybe_ask(DB + 3)?];
+        let books = if database.iter().all(Option::is_some) {
+            let entry = settings.database.as_str();
+            let store = Store::open(uses, DB, entry, "agents", &tables::tables(), &tables::functions())?;
+            Books::Db(DbBook { store })
+        } else if settings.database.is_empty() {
+            Books::Mem(MemBook::default())
+        } else {
+            return Err(invalid("[agents] names a database, but the app has no database module"));
+        };
+        Ok(Self {
+            books,
+            busy: Busy::default(),
+            agents: OnceCell::new(),
+            routes: uses.ask(ROUTES)?,
+            works: uses.ask(WORKS)?,
+            call: uses.ask(CALL)?,
+            chat: uses.ask(CHAT)?,
+            rag: uses.maybe_ask(RAG)?,
+            host: *host,
+            next: AtomicU64::new(0),
+            settings,
+        })
+    }
+
+    pub(crate) fn durable(&self) -> bool {
+        matches!(self.books, Books::Db(_))
+    }
+
+    /// The mark of one worker on a run it holds. No other worker makes the same.
+    pub(crate) fn token(&self) -> String {
+        format!("{}-{}-{}", std::process::id(), Time::now().0, self.next.fetch_add(1, Relaxed))
+    }
+
+    /// Never given any text of a question, an argument or a result.
+    pub(crate) fn warn(&self, message: &str) {
+        self.host.log(Level::Warn, message);
+    }
+}
+
+async fn value(ask: Ask, args: Val) -> Result<Val, Error> {
+    match ask.ask(args).await? {
+        Reply::Value(value) => Ok(value),
+        _ => Ok(Val::Null),
+    }
+}
+
+impl Doors for Core {
+    async fn chat(&self, who: &Who, request: Request) -> Result<Said, Error> {
+        let args = Val::list([who.cell.clone(), Val::from(request.profile), request.messages, request.options]);
+        let answer = value(self.chat, args).await.inspect_err(|error| {
+            self.warn(&format!("agents: ai.chat/1 failed: {}", error.code()));
+        })?;
+        said(&answer)
+    }
+
+    async fn tool(&self, who: &Who, tool: &Tool, arguments: &str) -> Result<(i64, String), Error> {
+        let answer = match &tool.target {
+            // The engine asks for the permission, the tenant and the rate here, each time.
+            Target::Route(number) => {
+                let input = Val::from(arguments.as_bytes().to_vec());
+                value(self.call, Val::list([Val::Int(*number), Val::Int(who.handle), input])).await?
+            }
+            Target::Source(source) => {
+                let rag = self.rag.ok_or_else(|| odd("rag.context/1"))?;
+                let given: serde_json::Value = serde_json::from_str(arguments).unwrap_or_default();
+                let Some(question) = given.get("question").and_then(serde_json::Value::as_str) else {
+                    return Ok((400, "Give a text `question`.".to_owned()));
+                };
+                let args = Val::list([
+                    who.cell.clone(),
+                    Val::from(question),
+                    Val::Null,
+                    Val::Float(0.2),
+                    Val::Int(5),
+                    Val::list([Val::from(source.as_str())]),
+                    Val::Null,
+                    Val::Null,
+                ]);
+                let found = value(rag, args).await?;
+                return match found {
+                    Val::List(items) => match items.into_iter().next() {
+                        Some(Val::Text(text)) => Ok((200, text)),
+                        _ => Err(odd("rag.context/1")),
+                    },
+                    _ => Err(odd("rag.context/1")),
+                };
+            }
+        };
+        match answer {
+            Val::List(items) => match items.as_slice() {
+                [Val::Int(status), Val::Bytes(body)] => Ok((*status, String::from_utf8_lossy(body).into_owned())),
+                _ => Err(odd("engine.call/1")),
+            },
+            _ => Err(odd("engine.call/1")),
+        }
+    }
+}
