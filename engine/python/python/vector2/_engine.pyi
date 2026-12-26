@@ -1,0 +1,175 @@
+"""Types of the Rust engine, `vector2._engine`. The engine reads the application
+once, when it is made, and serves it from Rust. Python only declares."""
+
+import asyncio
+from collections.abc import Awaitable, Iterable, Mapping
+from contextlib import AbstractAsyncContextManager
+
+__all__ = ["App", "Caller", "ClientAddress", "Secret", "Server", "StartupError", "Stats", "main", "redact"]
+
+
+class StartupError(Exception):
+    """The application is wired wrongly. Raised before it serves anything. The
+    message says what to change."""
+
+
+class App:
+    """An application made of units. Its settings come from the `vector.toml` next
+    to the file that makes the app; in a test, `config` is the text of that file.
+
+    `provide` lists what units ask for by type: objects, classes, or functions that
+    return or yield one. A class or function with `@provider` is found without
+    being listed. `replace` puts a fake in the place of a provider, for tests.
+    `tokens` maps bearer tokens to callers, in dev only."""
+
+    name: str
+    """The `name` of `[app]`."""
+    flavor: str
+    """The flavor in use: `VECTOR_FLAVOR`, or `dev`."""
+
+    def __init__(
+        self,
+        *units: type,
+        provide: Iterable[object] | None = None,
+        replace: Iterable[object] | None = None,
+        tokens: Mapping[str, "Caller"] | None = None,
+        config: str | None = None,
+    ) -> None:
+        """Reads and checks the application. Raises `StartupError` for any mistake."""
+
+    def serve(self, host: str | None = None, port: int | None = None) -> AbstractAsyncContextManager["Server"]:
+        """Serves until the block ends: `async with app.serve() as server`. Port 0
+        picks a free port. Without `host` and `port`, `[server]` decides."""
+
+    def run(self, host: str | None = None, port: int | None = None) -> None:
+        """Serves until SIGTERM or Ctrl+C, then finishes running requests. A second
+        signal stops at once. Ends the program with 1 when requests were cut off."""
+
+    def routes(self) -> list[tuple[str, str, str]]:
+        """Every route as `(method, path, handler)`."""
+
+    def __repr__(self) -> str: ...
+
+
+class Server:
+    """A running server. Comes from `App.serve`. The port opens with `start`."""
+
+    host: str
+    """The address the server listens on."""
+    port: int
+    """The port that is open. 0 before the start."""
+    url: str
+    """The base URL, such as `https://127.0.0.1:8443`."""
+
+    def start(self) -> None:
+        """Opens the port."""
+
+    def stop(self) -> None:
+        """Finishes running requests and takes no new ones. A second call cuts off
+        what is left."""
+
+    def finished(self) -> Awaitable[int]:
+        """Waits for the end. Gives how many requests were cut off."""
+
+    def tasks(self) -> list[asyncio.Future]:
+        """The handlers that have not finished yet."""
+
+    def queue_depth(self) -> int:
+        """Requests that wait for Python."""
+
+    def open_connections(self) -> int:
+        """The open HTTP/3 connections."""
+
+    def stats(self) -> "Stats":
+        """What the server has done so far."""
+
+    def fileno(self) -> int:
+        """The file descriptor that becomes readable when `drain` has work."""
+
+    def drain(self) -> None:
+        """Runs what has arrived. Called by the asyncio loop."""
+
+    def close(self) -> None:
+        """Ends the network thread."""
+
+
+class Stats:
+    """What a server has done so far."""
+
+    in_flight: int
+    """Requests being worked on now."""
+    served: int
+    """Requests answered since the start."""
+    shed: int
+    """Requests refused with 503 because the server was full."""
+    cancelled: int
+    """Handlers cancelled because their client left."""
+    refused_connections: int
+    """Connections refused at the start, such as over `max_connections`."""
+
+    def __repr__(self) -> str: ...
+
+
+class Caller:
+    """The verified caller. A handler receives it by asking for this type:
+    `caller: Caller`."""
+
+    tenant: str
+    """The tenant the caller belongs to."""
+    user_id: str
+    """The user inside the tenant. Empty when the token names none."""
+    permissions: tuple[str, ...]
+    """The permissions the caller holds."""
+
+    def __init__(self, tenant: str, user_id: str = "", permissions: tuple[str, ...] = ()) -> None:
+        """A caller needs a tenant, and up to 64 permission names without spaces."""
+
+    def can(self, permission: str) -> bool:
+        """Whether the caller has this permission."""
+
+    def __eq__(self, other: object) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __repr__(self) -> str: ...
+
+
+class ClientAddress:
+    """The address the request came from: `client: ClientAddress`. `ip` is None
+    without a network."""
+
+    ip: str | None
+    """The IP address of the client, or None."""
+
+    def __init__(self, ip: str | None = None) -> None: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __repr__(self) -> str: ...
+
+
+class Secret:
+    """A text that does not show itself. Only `reveal()` gives it.
+
+    In a class with `@settings` it comes from `secrets.toml`. In a request body it
+    suits a password: it appears in no log and in no answer."""
+
+    def __init__(self, value: str) -> None: ...
+
+    def reveal(self) -> str:
+        """The value. Call it only where the value is needed."""
+
+    def __eq__(self, other: object) -> bool:
+        """Compares in the same time wherever the difference is."""
+
+    __hash__: None  # type: ignore[assignment]
+
+    def __repr__(self) -> str: ...
+
+
+class Steps: ...
+
+
+def redact(text: str) -> str:
+    """`text` without the values of `secrets.toml`, for logs."""
+
+
+def main() -> int:
+    """The `vector2` command line. Gives the exit code."""

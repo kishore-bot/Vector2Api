@@ -1,0 +1,104 @@
+"""Test helpers: async tests run in their own asyncio loop, and a small HTTP/1.1
+client over TLS (standard library only). HTTP/2 and HTTP/3 are tested elsewhere."""
+
+import asyncio
+import contextlib
+import http.client
+import inspect
+import json
+import ssl
+import sys
+from dataclasses import dataclass, field
+
+import pytest
+
+
+def pytest_pyfunc_call(pyfuncitem):
+    """Runs `async def` tests in a fresh loop. pytest has no asyncio of its own."""
+    if not inspect.iscoroutinefunction(pyfuncitem.obj):
+        return None
+    names = pyfuncitem._fixtureinfo.argnames
+    kwargs = {name: pyfuncitem.funcargs[name] for name in names}
+    factory = asyncio.SelectorEventLoop if sys.platform == "win32" else None
+    asyncio.run(pyfuncitem.obj(**kwargs), loop_factory=factory)
+    return True
+
+
+# The dev flavor makes its own certificate, so the test client does not check it.
+_TLS = ssl.create_default_context()
+_TLS.check_hostname = False
+_TLS.verify_mode = ssl.CERT_NONE
+
+# The config of every test. Each test adds its own sections to it.
+TCP = "[server]\nhttp_tcp = true\n"
+
+
+@dataclass
+class Reply:
+    status: int
+    headers: dict
+    body: bytes
+
+    @property
+    def text(self) -> str:
+        return self.body.decode()
+
+    @property
+    def json(self):
+        return json.loads(self.body)
+
+    @property
+    def error(self) -> str:
+        """The error code of an answer in the vector shape."""
+        return self.json["error"]["code"]
+
+
+@dataclass
+class Client:
+    """Blocking client. Tests call it through `await client.call(...)`, which
+    runs it in a thread, so the server keeps running in the test's loop."""
+
+    port: int
+    timeout: float = 10
+    headers: dict = field(default_factory=dict)
+
+    def send(self, method, path, body=None, headers=None) -> Reply:
+        conn = http.client.HTTPSConnection("127.0.0.1", self.port, context=_TLS, timeout=self.timeout)
+        try:
+            sent = {**self.headers, **(headers or {})}
+            payload = None
+            if body is not None:
+                payload = body if isinstance(body, (bytes, str)) else json.dumps(body)
+                sent.setdefault("content-type", "application/json")
+            conn.request(method, path, payload, sent)
+            response = conn.getresponse()
+            data = response.read()
+            return Reply(response.status, {k.lower(): v for k, v in response.getheaders()}, data)
+        finally:
+            conn.close()
+
+    async def call(self, method, path, body=None, headers=None) -> Reply:
+        return await asyncio.to_thread(self.send, method, path, body, headers)
+
+    def bearer(self, token) -> dict:
+        return {"authorization": f"Bearer {token}"}
+
+    def open(self, method, path, body=None, headers=None):
+        """Sends a request and returns the connection, without waiting for the answer."""
+        conn = http.client.HTTPSConnection("127.0.0.1", self.port, context=_TLS, timeout=self.timeout)
+        payload = None if body is None else json.dumps(body)
+        conn.request(method, path, payload, {**self.headers, **(headers or {})})
+        return conn
+
+
+@pytest.fixture
+def serving():
+    """`async with serving(app) as (client, server):` serves the app on a free port.
+    The server stops when the block ends."""
+
+    @contextlib.asynccontextmanager
+    async def serve(app, **options):
+        async with app.serve(port=0, **options) as server:
+            yield Client(server.port), server
+
+    return serve
