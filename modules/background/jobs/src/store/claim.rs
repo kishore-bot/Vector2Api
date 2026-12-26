@@ -35,7 +35,7 @@ const A_MESSAGE: Arg = Arg::of("message", MESSAGE).optional();
 
 /// The columns of a claimed job.
 pub(crate) const CLAIMED: &[v2_db_use::Col] =
-    &[ID, NAME, TENANT, USER, PERMS, INPUT, BINARY, ATTEMPT, TRIES, LEFT];
+    &[ID, NAME, TENANT, USER, PERMS, LIMITED, INPUT, BINARY, ATTEMPT, TRIES, LEFT];
 
 fn take_job() -> Step {
     take(JOBS, 1)

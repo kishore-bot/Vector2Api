@@ -26,6 +26,8 @@ pub(crate) struct NewJob {
     pub(crate) tenant: String,
     pub(crate) user: String,
     pub(crate) permissions: Vec<String>,
+    /// Asked for with a limited credential, such as an API key.
+    pub(crate) limited: bool,
     pub(crate) input: Vec<u8>,
     /// Seconds before it may run.
     pub(crate) after: f64,
@@ -117,7 +119,7 @@ pub(crate) async fn add(core: &Core, transaction: Option<i64>, job: NewJob) -> R
     let after = whole(job.after);
     let turn = turn(core, transaction, &job.tenant, rank, after > 0).await?;
     let state = if after > 0 { WAITING } else { READY };
-    let values: [Param; 14] = [
+    let values: [Param; 15] = [
         id.as_str().into(),
         job.name.as_str().into(),
         job.tenant.as_str().into(),
@@ -132,6 +134,7 @@ pub(crate) async fn add(core: &Core, transaction: Option<i64>, job: NewJob) -> R
         job.tries.into(),
         dedupe.as_str().into(),
         job.scheduled.into(),
+        job.limited.into(),
     ];
     match core.run_in(transaction, ADD, &values).await {
         Ok(answer) => {

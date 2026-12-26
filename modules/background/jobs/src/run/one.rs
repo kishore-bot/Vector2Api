@@ -51,6 +51,7 @@ pub(crate) async fn one<P: Port>(
         tenant: some(&claimed.tenant),
         user: some(&claimed.user),
         permissions: claimed.permissions.clone(),
+        limited: claimed.limited,
         input: claimed.input.clone(),
         seconds: job.deadline,
         id: claimed.id.clone(),

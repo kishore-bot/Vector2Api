@@ -18,7 +18,7 @@ use super::reach::{self, Reach};
 use super::web::Web;
 use super::work::Runnable;
 use crate::declare::{
-    Features, PyWorld, Tools, caller_globals, collect_work, compile, find_givers, hooks_of,
+    Access, Features, PyWorld, Tools, caller_globals, collect_work, compile, find_givers, hooks_of,
 };
 use crate::errors::{from_core, stop};
 use crate::values::Caller;
@@ -61,9 +61,11 @@ pub(super) fn app<'py>(
     });
 
     let tools = Tools::new(py)?;
+    let installed = |name: &str| modules.as_ref().is_some_and(|plan| plan.uses(name));
     let provided = modules.as_ref().map(|plan| plan.provided().to_vec());
     let provided = provided.unwrap_or_default();
     let (mut provide, mut replace) = (listed(provide)?, listed(replace)?);
+    let access = Access::read(&tools, &provide, &replace, &units, installed("roles"))?;
     let (contracts, replaced) = find_givers(
         &tools,
         &features,
@@ -92,6 +94,13 @@ pub(super) fn app<'py>(
             provide.push(service);
         }
     }
+    // A rule is made like a service: its attributes are injected.
+    for rule in access.rules() {
+        let rule = world.describe(&rule.class)?;
+        if !provide.iter().any(|other| other.source == rule.source) {
+            provide.push(rule);
+        }
+    }
     let units: Vec<_> = providers.iter().cloned().zip(units).collect();
 
     let (plan, operations, drafts_of_work) = {
@@ -102,8 +111,7 @@ pub(super) fn app<'py>(
         if shape == Shape::Monolith {
             graph.allow_direct();
         }
-        let drafts = compile(&tools, &mut graph, &units, modules.is_some())?;
-        let installed = |name: &str| modules.as_ref().is_some_and(|plan| plan.uses(name));
+        let drafts = compile(&tools, &mut graph, &units, modules.is_some(), &access)?;
         let work = collect_work(&tools, &mut graph, &units, &installed)?;
         let plan = graph.finish().map_err(from_core)?;
         let finished = drafts.into_iter().map(|draft| draft.finish(&plan));
@@ -190,7 +198,9 @@ pub(super) fn app<'py>(
             closed.name
         );
     }
+    let roles = access.table().map(Arc::new);
     Ok(App {
+        roles,
         config: Mutex::new(config),
         name: app.name,
         flavor,

@@ -29,6 +29,8 @@ pub struct Identity {
     /// For a credential that may do less than its owner, such as an API key:
     /// only these names count, whatever the token and the roles give.
     cap: Option<Vec<String>>,
+    /// The cap is only a ceiling: the caller is not a limited credential.
+    full: bool,
     /// `permissions` inside `cap`, worked out once so no request does it.
     counted: Option<Vec<String>>,
     /// Who counts for a rate when the user has no name, such as one fixed token.
@@ -54,6 +56,7 @@ impl Identity {
             user_id,
             permissions,
             cap,
+            full: false,
             counted,
             account: None,
             kept: OnceLock::new(),
@@ -63,6 +66,14 @@ impl Identity {
     /// Counts rates and seats for this account and not for tenant and user.
     pub fn with_account(mut self, account: [u8; 32]) -> Self {
         self.account = Some(account);
+        self
+    }
+
+    /// The cap still counts for every permission, but the caller does not count as
+    /// a limited credential. For work of a full account that must not get more than
+    /// what was stored with it.
+    pub fn of_full_account(mut self) -> Self {
+        self.full = true;
         self
     }
 
@@ -90,7 +101,7 @@ impl Identity {
 
     /// A limited credential, which must not reach what belongs to the full account.
     pub fn limited(&self) -> bool {
-        self.cap.is_some()
+        self.cap.is_some() && !self.full
     }
 
     /// What `keep` put here.
@@ -196,6 +207,15 @@ mod tests {
 
         let full = Identity::new("t".into(), "u".into(), text(&["a"]), None);
         assert!(!full.limited() && full.permits("a"));
+    }
+
+    #[test]
+    fn a_full_account_keeps_its_cap_but_is_not_limited() {
+        let identity = Identity::new("t".into(), "u".into(), text(&["a", "b"]), Some(text(&["b"])))
+            .of_full_account();
+        assert!(!identity.limited());
+        assert!(identity.permits("b") && !identity.permits("a"));
+        assert_eq!(identity.cap(), Some(&text(&["b"])[..]));
     }
 
     #[test]

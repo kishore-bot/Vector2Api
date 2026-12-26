@@ -46,7 +46,8 @@ pub(crate) struct OperationMark<'py> {
     pub method: String,
     pub path: Option<String>,
     pub public: bool,
-    pub allow: Option<String>,
+    /// A permission name, `SIGNED_IN` or nothing. See `declare::access`.
+    pub allow: Option<Bound<'py, PyAny>>,
     pub streams: bool,
     pub essential: bool,
     pub etag: bool,

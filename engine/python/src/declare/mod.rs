@@ -2,6 +2,7 @@
 //! Runs once, when the application is made. Nothing here is on the path of a
 //! request.
 
+mod access;
 mod answer;
 mod build;
 mod contract;
@@ -24,6 +25,7 @@ mod work_find;
 mod work_mark;
 mod world;
 
+pub(crate) use access::Access;
 pub(crate) use contract::{ContractSpec, mark_contract};
 pub(crate) use feature::{Feature, Features, caller_globals};
 pub(crate) use forms::inputs;

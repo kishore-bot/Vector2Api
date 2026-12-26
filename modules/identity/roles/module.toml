@@ -1,6 +1,11 @@
+# Roles and rules: who may do what. Declarations only: the engine checks the
+# roles in Rust, and the rules of the app run in Python before the handler.
+# Stored roles, fresh=True and `only` are not built: an app that asks for them
+# does not start.
 [module]
 name = "roles"
-about = "Roles and rules, also roles that admins add"
-state = "planned"
-needs = ["db.run/1"]
+about = "Roles and rules: who may do what"
+state = "trial"
+library = false
+needs = []
 gives = []

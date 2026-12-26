@@ -9,7 +9,7 @@ use crate::core::Core;
 use crate::run::port::{Claim, Claimed, End, Port, WorkCall};
 use crate::state::{DEAD, DONE};
 use crate::store::claim::{AGAIN, CLAIM, CLAIM_FREE, END, FULL, GONE, LOOK, RENEW};
-use crate::store::tables::{ATTEMPT, BINARY, ID, INPUT, LEFT, NAME, PERMS, TENANT, TRIES, USER};
+use crate::store::tables::{ATTEMPT, BINARY, ID, INPUT, LEFT, LIMITED, NAME, PERMS, TENANT, TRIES, USER};
 
 fn input(row: &Row) -> Result<Vec<u8>, Error> {
     let text: String = row.get(INPUT)?;
@@ -29,6 +29,7 @@ fn claimed(row: &Row) -> Result<Claimed, Error> {
         tenant: row.get(TENANT)?,
         user: row.get(USER)?,
         permissions: permissions.split_whitespace().map(str::to_owned).collect(),
+        limited: row.get(LIMITED)?,
         input: input(row)?,
         attempt: row.get(ATTEMPT)?,
         tries: row.get(TRIES)?,
@@ -127,6 +128,7 @@ impl Port for Arc<Core> {
             Val::Int(call.seconds),
             // For `job_id()`: the engine puts it in `vector2._loop.work_id`.
             Val::Text(call.id),
+            Val::Bool(call.limited),
         ]);
         let odd = || Error::failed("bad_answer", "engine.work/1 gave no [status, body]");
         let Reply::Value(Val::List(items)) = self.engine_work()?.ask(args).await? else {

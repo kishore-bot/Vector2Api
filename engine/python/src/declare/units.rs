@@ -6,12 +6,14 @@ use std::time::Duration;
 
 use http::Method;
 use pyo3::prelude::*;
+use pyo3::types::{PyList, PyTuple};
 use v2_inject::{From, Graph, NodeId, Plan, Provider, Request};
 use v2_router::Param;
 use v2_runtime::Version;
 use v2_schema::{Named, Slot, Type, Value};
-use v2_security::{AdaptiveLimit, RouteRate, valid_permission};
+use v2_security::{AdaptiveLimit, RouteRate};
 
+use super::access::Access;
 use super::build::Builder;
 use super::contract::is_contract;
 use super::describe;
@@ -88,6 +90,21 @@ pub(crate) struct Operation {
     pub output: Option<Type>,
     /// What is made for each request.
     pub needs: Request,
+    /// The rules that are asked before the handler.
+    pub guard: Option<Guard>,
+}
+
+/// The rules of one route, as `vector2.roles._guard` asks them.
+pub(crate) struct Guard {
+    /// Made once by `vector2.roles._plan`.
+    pub spec: Py<PyAny>,
+    /// `vector2.roles._guard.check`.
+    pub check: Py<PyAny>,
+    /// The places in `sources` of the ids that load a row, and of the body.
+    pub keys: Vec<usize>,
+    pub body: Option<usize>,
+    /// The rule objects, in the order of the spec.
+    pub rules: Vec<From>,
 }
 
 /// An operation whose needs have no place in the plan yet.
@@ -105,6 +122,10 @@ impl Draft {
             if let Source::Injected(from) = source {
                 *from = *values.next().expect("one for each that was asked");
             }
+        }
+        // The rules were asked after the parameters, so the rest is theirs.
+        if let Some(guard) = &mut operation.guard {
+            guard.rules = values.copied().collect();
         }
         let steps = &operation.needs.steps;
         let caller = |(_, from): &(String, From)| *from == From::Caller;
@@ -131,6 +152,7 @@ pub(crate) fn compile<'py>(
     units: &[(Provider, Bound<'py, PyAny>)],
     // Modules are in use, so the routes are described for them.
     describe: bool,
+    access: &Access<'py>,
 ) -> PyResult<Vec<Draft>> {
     let mut drafts: Vec<Draft> = Vec::new();
     let mut taken: HashMap<(Method, String), String> = HashMap::new();
@@ -159,6 +181,7 @@ pub(crate) fn compile<'py>(
                 function: member,
                 mark: mark.extract()?,
                 describe,
+                access,
             }
             .compile(graph)?;
             let operation = &draft.operation;
@@ -175,6 +198,7 @@ pub(crate) fn compile<'py>(
             drafts.push(draft);
         }
     }
+    access.finish()?;
     Ok(drafts)
 }
 
@@ -191,6 +215,7 @@ struct Handler<'a, 'py> {
     function: Bound<'py, PyAny>,
     mark: OperationMark<'py>,
     describe: bool,
+    access: &'a Access<'py>,
 }
 
 impl<'py> Handler<'_, 'py> {
@@ -207,6 +232,7 @@ impl<'py> Handler<'_, 'py> {
         let streams = mark.streams;
         self.check_function()?;
         self.check_mark()?;
+        let said = self.access.route(place, mark.public, mark.allow.as_ref())?;
         if unit.max_inflight.is_some_and(|most| most < 1) {
             stop!("max_inflight of {} must be 1 or more", type_name(class));
         }
@@ -224,6 +250,9 @@ impl<'py> Handler<'_, 'py> {
         let mut sources = Vec::new();
         let mut asked = Vec::new();
         let mut params = Vec::new();
+        // For the rules: the name, type and place of the ids, and of the body.
+        let mut ids = Vec::new();
+        let mut taken_body = None;
         for parameter in tools.parameters(function)?.into_iter().skip(1) {
             let here = format!("{place}({})", parameter.name);
             if parameter.kind != Parameter::PLAIN {
@@ -270,6 +299,7 @@ impl<'py> Handler<'_, 'py> {
                 let (ty, builder) = shape.checked();
                 params.push(named(&parameter.name, Slot::Body, ty.clone(), true));
                 body = Some(ty);
+                taken_body = Some((hint.clone(), sources.len()));
                 sources.push(Source::Body(builder));
                 continue;
             }
@@ -281,6 +311,7 @@ impl<'py> Handler<'_, 'py> {
                 Some(at) => {
                     params.push(named(&parameter.name, Slot::Path(at), param.ty().clone(), true));
                     path_params[at] = Some(param);
+                    ids.push((parameter.name.clone(), hint.clone(), sources.len()));
                     sources.push(Source::Path(at, argument));
                 }
                 None => {
@@ -307,13 +338,17 @@ impl<'py> Handler<'_, 'py> {
         if mark.etag && method != Method::GET {
             stop!("{place}: etag=True needs a GET route, and this one is {method}");
         }
+        let guard = match &said.permission {
+            Some(permission) => self.guard(graph, permission, &path, &ids, taken_body, &mut asked)?,
+            None => None,
+        };
         Ok(Draft {
             operation: Operation {
                 name: place.clone(),
                 method,
                 path,
                 public: mark.public,
-                allow: mark.allow.clone(),
+                allow: said.permission,
                 essential: mark.essential,
                 streams,
                 is_async: tools.is_coroutine(function)?,
@@ -340,9 +375,59 @@ impl<'py> Handler<'_, 'py> {
                     .then(|| describe::output(tools, &hints, place))
                     .flatten(),
                 needs: Request::default(),
+                guard,
             },
             asked,
         })
+    }
+
+    /// The rules of the permission: their objects are asked of the graph, and
+    /// Python works out once what each one needs.
+    fn guard(
+        &self,
+        graph: &mut Wiring<'_, '_, 'py>,
+        permission: &str,
+        // The whole path of the route: it says which model `{id}` is about.
+        address: &str,
+        ids: &[(String, Bound<'py, PyAny>, usize)],
+        body: Option<(Bound<'py, PyAny>, usize)>,
+        asked: &mut Vec<NodeId>,
+    ) -> PyResult<Option<Guard>> {
+        let rules = self.access.rules_of(permission);
+        if rules.is_empty() {
+            return Ok(None);
+        }
+        let py = self.tools.py;
+        for class in &rules {
+            let name = type_name(class);
+            let want = graph.world().want(&name, class, &self.place)?;
+            let node = graph.ask(&want, &self.place, &module_of(self.class), self.feature);
+            asked.push(node.map_err(|error| raise(graph, error))?);
+        }
+        let given = ids.iter().map(|(name, hint, _)| (name, hint));
+        let given = PyList::new(py, given.collect::<Vec<_>>())?;
+        let classes = PyTuple::new(py, rules)?;
+        let planned = py.import("vector2.roles._plan")?.call_method1(
+            "route",
+            (
+                &self.place,
+                permission,
+                classes,
+                given,
+                body.as_ref().map(|(hint, _)| hint),
+                address,
+            ),
+        )?;
+        let (spec, keys): (Py<PyAny>, Vec<usize>) = planned.extract()?;
+        let keys = keys.iter().map(|&at| ids[at].2).collect();
+        let check = py.import("vector2.roles._guard")?.getattr("check")?;
+        Ok(Some(Guard {
+            spec,
+            check: check.unbind(),
+            keys,
+            body: body.map(|(_, at)| at),
+            rules: Vec::new(),
+        }))
     }
 
     fn check_function(&self) -> PyResult<()> {
@@ -371,19 +456,6 @@ impl<'py> Handler<'_, 'py> {
                 COMMANDS.join(", "),
                 mark.method
             );
-        }
-        if let Some(allow) = &mark.allow {
-            if mark.public {
-                stop!(
-                    "{place}: use either public=True or allow, because a permission needs a caller"
-                );
-            }
-            if !valid_permission(allow) {
-                stop!(
-                    "{place}: allow is a permission name up to 256 UTF-8 bytes without whitespace \
-                     or controls"
-                );
-            }
         }
         Ok(())
     }

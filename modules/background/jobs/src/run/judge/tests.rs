@@ -14,6 +14,7 @@ fn job() -> Claimed {
         tenant: "acme".into(),
         user: String::new(),
         permissions: Vec::new(),
+        limited: false,
         input: b"{}".to_vec(),
         attempt: 1,
         tries: 3,

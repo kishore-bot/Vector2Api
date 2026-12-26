@@ -24,6 +24,7 @@ struct Asked {
     tenant: String,
     user: String,
     permissions: Vec<String>,
+    limited: bool,
     transaction: Option<i64>,
     declared: Declared,
 }
@@ -44,11 +45,11 @@ fn read(args: &Args<'_>) -> Result<Asked, Error> {
         Val::List(items) => items.get(2).filter(|value| **value != Val::Null).map_or(Some(0.0), seconds),
         _ => None,
     };
-    let (tenant, user, permissions) = if args.is_null(4) {
-        (String::new(), String::new(), Vec::new())
+    let (tenant, user, permissions, limited) = if args.is_null(4) {
+        (String::new(), String::new(), Vec::new(), false)
     } else {
         let asker = args.list(4)?;
-        (asker.text(1)?.to_owned(), asker.text(2)?.to_owned(), texts(&asker, 3)?)
+        (asker.text(1)?.to_owned(), asker.text(2)?.to_owned(), texts(&asker, 3)?, asker.bool(4)?)
     };
     Ok(Asked {
         name: args.text(0)?.to_owned(),
@@ -58,6 +59,7 @@ fn read(args: &Args<'_>) -> Result<Asked, Error> {
         tenant,
         user,
         permissions,
+        limited,
         transaction: transaction(args, 5)?,
         declared: declared(args)?,
     })
@@ -123,6 +125,7 @@ async fn added(core: &Core, asked: Asked) -> Result<String, Error> {
         tenant: asked.tenant,
         user: asked.user,
         permissions: asked.permissions,
+        limited: asked.limited,
         input: asked.input,
         after: asked.after,
         key: asked.key,

@@ -14,6 +14,8 @@ pub(crate) const TENANT: Col = Col::text("tenant");
 pub(crate) const USER: Col = Col::text("user_id");
 /// The permissions at the time of asking, separated by spaces.
 pub(crate) const PERMS: Col = Col::text("permissions");
+/// Asked for with a limited credential, such as an API key: the run is limited too.
+pub(crate) const LIMITED: Col = Col::bool("limited");
 pub(crate) const INPUT: Col = Col::text("input");
 /// The input is base64 of bytes that are no text.
 pub(crate) const BINARY: Col = Col::bool("is_binary");
@@ -58,6 +60,7 @@ pub(crate) fn tables() -> [Table; 3] {
         .column(TENANT)
         .column(USER)
         .column(PERMS)
+        .column(LIMITED)
         .column(INPUT)
         .column(BINARY)
         .column(STATE)

@@ -159,8 +159,8 @@ async def works() -> dict:
     return {row[1]: row for row in rows}
 
 
-def args(number, tenant="one", user="ann", given=b"{}", seconds=30, name="job-1"):
-    return (number, tenant, user, ["shop.read"], given, seconds, name)
+def args(number, tenant="one", user="ann", given=b"{}", seconds=30, name="job-1", limited=False):
+    return (number, tenant, user, ["shop.read"], given, seconds, name, limited)
 
 
 async def run(number, **how):
@@ -266,6 +266,18 @@ async def test_an_input_that_does_not_fit_is_refused():
             await run(found["Shop.price"][0], given=b'{"name": 1}')
         with pytest.raises(Forbidden):
             await run(found["Shop.whoami"][0], tenant=None, user=None)
+
+
+@needs_fixture
+async def test_a_run_takes_eight_values_and_the_last_is_a_bool():
+    async with served():
+        found = await works()
+        given = args(found["Shop.hello"][0], limited=True)
+        status, body = await module_ask("work.work/1", given, None, "")
+        assert (status, json.loads(body)) == (200, "hello")
+        for bad in (given[:-1], (*given, False), (*given[:-1], 1)):
+            with pytest.raises(Invalid, match="limited"):
+                await module_ask("work.work/1", bad, None, "")
 
 
 @needs_fixture

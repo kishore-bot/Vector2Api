@@ -8,7 +8,7 @@ use v2_abi::{Cell, FAILED, OK, REFUSED, Value};
 use v2_core::limits::Gate;
 use v2_loader::{Completer, Owned, Switch, cell_answer, failure};
 use v2_schema::parse_json;
-use v2_security::{Identity, MAX_NAME, MAX_PERMISSIONS, Verified, valid_permission};
+use v2_security::{AccessTable, Identity, MAX_NAME, MAX_PERMISSIONS, Verified, valid_permission};
 
 use super::{Engine, read};
 use crate::bridge::inbox::Inbox;
@@ -19,6 +19,8 @@ use crate::declare::WorkInfo;
 const MOST_SECONDS: i64 = 31_536_000;
 /// The longest text of a refusal.
 const MOST_TEXT: usize = 500;
+/// The most permission names of a run when the app has roles.
+const MAX_WITH_ROLES: usize = 1024 + MAX_PERMISSIONS;
 
 /// What the app binds for these services, when its server is made.
 pub(crate) struct WorkDoor {
@@ -27,6 +29,8 @@ pub(crate) struct WorkDoor {
     /// Weak: the server owns the inbox.
     pub inbox: Weak<Inbox>,
     pub seats: Arc<Gate>,
+    /// The roles of the app, which count for work too.
+    pub roles: Option<Arc<AccessTable>>,
 }
 
 /// Why a run does not start.
@@ -44,12 +48,12 @@ fn text_or_null<'a>(cell: &'a Cell<'_>, what: &str) -> Result<Option<&'a str>, R
     }
 }
 
-fn permissions(cell: &Cell<'_>) -> Result<Vec<String>, Refused> {
-    let wrong = || refused("E_VALIDATION", format!("permissions is a LIST of up to {MAX_PERMISSIONS} names"));
+fn permissions(cell: &Cell<'_>, most: usize) -> Result<Vec<String>, Refused> {
+    let wrong = || refused("E_VALIDATION", format!("permissions is a LIST of up to {most} names"));
     let Value::List(items) = cell.get() else {
         return Err(wrong());
     };
-    if items.len() > MAX_PERMISSIONS {
+    if items.len() > most {
         return Err(wrong());
     }
     items
@@ -98,8 +102,10 @@ impl Engine {
         done.answer(cell_answer(OK, Owned::List(list.collect())));
     }
 
-    /// `[number, tenant, user, permissions, input, seconds, id]`. A run that does not
-    /// start is a refusal; one that ran answers `[status, body]`.
+    /// `[number, tenant, user, permissions, input, seconds, id, limited]`. `limited`
+    /// is true when the work was asked for with a limited credential, such as an API
+    /// key. A run that does not start is a refusal; one that ran answers
+    /// `[status, body]`.
     pub(super) fn work(&self, asker: &str, args: &Cell<'_>, switch: &Arc<Switch>, done: Completer) {
         let door = read(&self.work);
         let Some(door) = door.as_ref() else {
@@ -133,6 +139,36 @@ impl Engine {
     }
 }
 
+/// Who a run of work acts for. The permissions were stored with the job.
+///
+/// With roles only what today's roles still give counts, and never more than was
+/// stored: the list is also the cap of the identity, so a later `engine.call/1`
+/// cannot get more. That cap alone does not make the caller limited: `limited()`
+/// is what was asked with the job, so login's checks for a full account still let a
+/// full account through. Without roles a limited run is capped to the stored list,
+/// and a run that is not limited has no cap.
+fn identity_of(
+    roles: Option<&AccessTable>,
+    tenant: &str,
+    user: &str,
+    stored: Vec<String>,
+    limited: bool,
+) -> Result<Verified, Refused> {
+    let kept = match roles {
+        None => stored,
+        Some(table) => {
+            let unknown = |_| refused("E_UNAVAILABLE", "the roles cannot be read now");
+            table.still(tenant, user, &stored).map_err(unknown)?
+        }
+    };
+    let cap = (limited || roles.is_some()).then(|| kept.clone());
+    let mut identity = Identity::new(tenant.to_owned(), user.to_owned(), kept, cap);
+    if !limited {
+        identity = identity.of_full_account();
+    }
+    Ok(Verified::new(Arc::new(identity)))
+}
+
 /// Checks the arguments and takes a seat. The reply of the job is not set yet.
 fn admit(
     door: &WorkDoor,
@@ -142,14 +178,14 @@ fn admit(
     let shape = || {
         refused(
             "E_VALIDATION",
-            "engine.work takes [number, tenant, user, permissions, input, seconds, id]",
+            "engine.work takes [number, tenant, user, permissions, input, seconds, id, limited]",
         )
     };
-    let Value::List([number, tenant, user, names, input, seconds, id]) = args.get() else {
+    let Value::List([number, tenant, user, names, input, seconds, id, limited]) = args.get() else {
         return Err(shape());
     };
-    let (Value::Int(number), Value::Bytes(input), Value::Int(seconds)) =
-        (number.get(), input.get(), seconds.get())
+    let (Value::Int(number), Value::Bytes(input), Value::Int(seconds), Value::Bool(limited)) =
+        (number.get(), input.get(), seconds.get(), limited.get())
     else {
         return Err(shape());
     };
@@ -165,7 +201,12 @@ fn admit(
     }
     let tenant = text_or_null(tenant, "tenant")?;
     let user = text_or_null(user, "user")?;
-    let permissions = permissions(names)?;
+    // With roles a caller has more names than a token: what the roles add too.
+    let most = match door.roles {
+        Some(_) => MAX_WITH_ROLES,
+        None => MAX_PERMISSIONS,
+    };
+    let permissions = permissions(names, most)?;
     let name = text_or_null(id, "id")?.map(str::to_owned);
     if tenant.is_none() && info.needs_caller {
         let message = format!("{} takes a Caller, so the run needs a tenant", info.name);
@@ -184,10 +225,12 @@ fn admit(
         let message = "all seats for work are taken ([limits] max_work)";
         return Err(refused("E_UNAVAILABLE", message));
     };
-    let who = tenant.map(|tenant| {
-        let user = user.unwrap_or_default().to_owned();
-        Verified::new(Arc::new(Identity::new(tenant.to_owned(), user, permissions, None)))
-    });
+    let who = tenant
+        .map(|tenant| {
+            let user = user.unwrap_or_default();
+            identity_of(door.roles.as_deref(), tenant, user, permissions, limited)
+        })
+        .transpose()?;
     let job = WorkJob {
         id: 0,
         work,
@@ -198,4 +241,50 @@ fn admit(
         reply: WorkReply::empty(),
     };
     Ok((job, seat))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use v2_security::Roles;
+
+    use super::*;
+
+    fn text(names: &[&str]) -> Vec<String> {
+        names.iter().map(|&name| name.into()).collect()
+    }
+
+    fn who(table: Option<&AccessTable>, stored: &[&str]) -> Option<Verified> {
+        identity_of(table, "acme", "ann", text(stored), false).ok()
+    }
+
+    #[test]
+    fn a_run_of_a_limited_credential_is_limited_with_and_without_roles() {
+        let table = AccessTable::default();
+        table.replace(Roles::default(), None);
+        for roles in [None, Some(&table)] {
+            let run = identity_of(roles, "acme", "ann", text(&["a"]), true).ok().expect("known");
+            assert!(run.limited());
+            assert_eq!(run.identity.cap().map(<[String]>::len), Some(run.identity.counted().len()));
+        }
+    }
+
+    #[test]
+    fn work_never_gets_more_than_today_and_than_was_stored() {
+        let table = AccessTable::default();
+        assert!(who(Some(&table), &["orders:read"]).is_none(), "a table never loaded");
+        let mut roles = Roles::default();
+        roles.name("staff", &text(&["orders:read", "orders:write"]));
+        table.replace(roles, None);
+        let run = who(Some(&table), &["staff", "orders:read", "orders:refund"]).expect("known");
+        let names: Vec<&str> = run.permissions().collect();
+        assert_eq!(names, ["staff", "orders:read"]);
+        // Capped to that, and still a full account.
+        assert!(!run.limited());
+        assert_eq!(run.identity.cap(), Some(&text(&["staff", "orders:read"])[..]));
+        table.replace(Roles::default(), Some(Duration::ZERO));
+        assert!(who(Some(&table), &["orders:read"]).is_none(), "a table too old");
+        assert!(!who(None, &["a"]).expect("no roles").limited());
+    }
 }

@@ -69,6 +69,8 @@ fn put_job(args: &Args<'_>) -> Result<(NewJob, Option<i64>), Error> {
         tenant: optional(args, 4)?.unwrap_or_default().to_owned(),
         user: optional(args, 5)?.unwrap_or_default().to_owned(),
         permissions: texts(args, 6)?,
+        // The module runs its own jobs, so no run of the app comes from this row.
+        limited: true,
         input: args.bytes(1)?.to_vec(),
         after: after.ok_or_else(|| refused("after is a time such as \"10m\""))?,
         key: optional(args, 3)?.map(str::to_owned),

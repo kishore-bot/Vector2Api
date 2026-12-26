@@ -47,7 +47,8 @@ fn door(py: Python<'_>, app_of: &App) -> PyResult<Door> {
     let plan = app_of.modules.as_ref();
     let Some(plan) = plan.filter(|plan| !plan.auth().is_empty()) else {
         let auth = Arc::new(FixedTokens::new(py, &app_of.tokens)?);
-        return Ok(Door { auth, cookie: None });
+        let roles = app_of.roles.clone();
+        return Ok(Door { auth, cookie: None, roles });
     };
     let set = modules::current()?;
     let mut doors = Vec::with_capacity(plan.auth().len());
@@ -64,7 +65,8 @@ fn door(py: Python<'_>, app_of: &App) -> PyResult<Door> {
         })
     });
     let auth = Arc::new(ModuleAuth::new(Arc::downgrade(&set), doors));
-    Ok(Door { auth, cookie })
+    let roles = app_of.roles.clone();
+    Ok(Door { auth, cookie, roles })
 }
 
 #[allow(clippy::too_many_arguments)] // What `vector2._loop` passes, and the app.
@@ -107,14 +109,17 @@ pub(super) fn server<'py>(
     for (((operation, makers), &wrap), reach) in operations {
         let unit = values[app_of.units[operation.unit]].bind(py);
         let call = unit.getattr(&*operation.function)?;
+        // A route with rules is answered by Python, which asks them.
+        let guarded = operation.guard.is_some();
         directs.push(match &tools {
-            Some(tools) if wrap => direct::of(tools, operation, &call)?,
+            Some(tools) if wrap && !guarded => direct::of(tools, operation, &call)?,
             _ => None,
         });
         handlers.push(Handler {
             operation: operation.clone(),
             makers: makers.clone(),
-            wraps: wrap && (operation.is_async || operation.streams),
+            // The rules run inside what modules put around a handler.
+            wraps: guarded || wrap && (operation.is_async || operation.streams),
             calls: tools.is_some() && reach.contract && (operation.is_async || operation.streams),
             asks: asks && (operation.is_async || operation.streams),
             call: call.unbind(),
@@ -177,6 +182,7 @@ pub(super) fn server<'py>(
             list: works.iter().map(|one| one.method.info.clone()).collect(),
             inbox: Arc::downgrade(&inbox),
             seats: Gate::new(app_of.limits.max_work),
+            roles: app_of.roles.clone(),
         });
         let infos = infos_of(app_of.operations.iter().map(|(operation, _)| &**operation));
         engine.bind(

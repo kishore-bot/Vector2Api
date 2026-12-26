@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
 use v2_config::{Config, EventLoop, LimitSettings, ServerSettings, Shape};
+use v2_security::AccessTable;
 
 use super::make::Maker;
 use super::steps::Steps;
@@ -66,6 +67,8 @@ pub(crate) struct App {
     pub(super) reach: Vec<Reach>,
     /// The methods that modules run, by number.
     pub(super) works: Vec<Runnable>,
+    /// What the roles of the code allow. None without roles and rules.
+    pub(super) roles: Option<Arc<AccessTable>>,
 }
 
 #[pymethods]

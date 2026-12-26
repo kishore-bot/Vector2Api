@@ -108,6 +108,26 @@ impl AccessTable {
         state.until = deadline(Some(fresh));
     }
 
+    /// What of `stored` (a list of names kept with a job) this caller still has:
+    /// permissions of the stored roles of today, and what a role name in the list
+    /// gives today, with the role names themselves. Never more than `stored`, and
+    /// never a name only because it was stored, so a role that was taken away is
+    /// gone. Without fresh roles nobody gets an answer.
+    pub fn still(&self, tenant: &str, user: &str, stored: &[String]) -> Result<Vec<String>, Error> {
+        let state = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        if state.until.is_some_and(|until| Instant::now() >= until) {
+            return Err(Error::RolesUnknown);
+        }
+        let member = state.roles.members.get(tenant).and_then(|users| users.get(user));
+        let named = stored.iter().filter_map(|name| state.roles.named.get(name.as_str()));
+        let given: Vec<&Names> = named.chain(member).collect();
+        let kept = stored.iter().filter(|wanted| {
+            state.roles.named.contains_key(wanted.as_str())
+                || given.iter().any(|names| names.iter().any(|name| **name == **wanted))
+        });
+        Ok(kept.cloned().collect())
+    }
+
     /// What this caller may do. Without fresh roles nobody gets an answer: a
     /// role that was taken away must not work on because the database is down.
     pub fn of(&self, tenant: &str, user: &str, claimed: &[String]) -> Result<Access, Error> {
@@ -185,6 +205,37 @@ mod tests {
         let table = table(None);
         for (tenant, user) in [("beta", "ann"), ("acme", "bob"), ("acme", ""), ("", "ann")] {
             assert_eq!(table.of(tenant, user, &[]).unwrap().permissions, []);
+        }
+    }
+
+    #[test]
+    fn a_stored_list_keeps_only_what_the_roles_give_today() {
+        let table = table(None);
+        let stored = text(&["staff", "orders:write", "orders:refund", "orders:delete"]);
+        // Ann: her own role gives the refund. `orders:delete` is nowhere: gone.
+        assert_eq!(
+            table.still("acme", "ann", &stored).unwrap(),
+            text(&["staff", "orders:write", "orders:refund"])
+        );
+        // The same list for another tenant has only what the role name gives.
+        assert_eq!(table.still("beta", "ann", &stored).unwrap(), text(&["staff", "orders:write"]));
+        // A role that was taken away: its permissions do not live on in the list.
+        table.replace(Roles::default(), None);
+        assert_eq!(table.still("acme", "ann", &stored), Ok(Vec::new()));
+        assert_eq!(
+            AccessTable::default().still("acme", "ann", &stored),
+            Err(Error::RolesUnknown)
+        );
+    }
+
+    #[test]
+    fn a_cap_counts_after_the_roles() {
+        let table = table(None);
+        let access = table.of("acme", "ann", &text(&["staff"])).unwrap();
+        let capped = access.capped(&text(&["orders:read", "orders:delete"]));
+        assert!(capped.permits("orders:read"));
+        for name in ["staff", "orders:write", "orders:refund", "orders:delete"] {
+            assert!(!capped.permits(name), "{name}");
         }
     }
 

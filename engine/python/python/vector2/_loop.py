@@ -65,6 +65,9 @@ async def scoped(steps, sink):
                 # Entered last, so it ends before the values of the request are closed.
                 for enter in around:
                     await stack.enter_async_context(enter(steps.tenant, steps.writes))
+                # The rules of the route, in the scope and transaction of the handler.
+                if (check := steps.guard()) is not None:
+                    await check
             result = steps.run()
             if sink is not None:
                 return await pump(result, sink)

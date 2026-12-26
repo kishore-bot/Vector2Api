@@ -6,7 +6,7 @@ use std::time::Instant;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::types::PyTuple;
+use pyo3::types::{PyList, PyTuple};
 use v2_inject::From;
 use v2_security::Verified;
 
@@ -257,6 +257,35 @@ impl Steps {
             Some(Runs::Work(..)) => true,
             None => false,
         }
+    }
+
+    /// The rules of the route, to be awaited inside `around` and before `run`.
+    /// None: the route has none.
+    fn guard<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
+        let Some(Target { runs: Runs::Route(operation, _, args), .. }) = &self.target else {
+            return Ok(None);
+        };
+        let Some(guard) = &operation.guard else {
+            return Ok(None);
+        };
+        let rules = self.with(|parts| {
+            let rules = guard.rules.iter().map(|&from| parts.get(py, from));
+            rules.collect::<PyResult<Vec<_>>>()
+        })?;
+        let keys = guard.keys.iter().map(|&at| args[at].clone_ref(py));
+        let body = guard.body.map(|at| args[at].clone_ref(py));
+        guard
+            .check
+            .bind(py)
+            .call1((
+                guard.spec.clone_ref(py),
+                PyList::new(py, rules)?,
+                self.caller.as_ref().map(|caller| caller.clone_ref(py)),
+                PyList::new(py, keys)?,
+                body,
+                self.writes(),
+            ))
+            .map(Some)
     }
 
     /// Calls the handler.

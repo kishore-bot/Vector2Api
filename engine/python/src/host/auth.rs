@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use pyo3::prelude::*;
-use v2_security::{CookieLogin, Identity, IdentityAuthenticator, Refusal, TokenKey, token_key};
+use v2_security::{AccessTable, CookieLogin, Identity, IdentityAuthenticator, Refusal, TokenKey, token_key};
 
 use crate::values::Caller;
 
@@ -14,12 +14,17 @@ pub(super) struct Door {
     pub auth: Arc<dyn IdentityAuthenticator>,
     /// `[auth] cookie` of an auth module.
     pub cookie: Option<Arc<CookieLogin>>,
+    /// The roles of the app. They count on every closed route.
+    pub roles: Option<Arc<AccessTable>>,
 }
 
 impl Door {
     /// The route takes a token that the door knows.
     pub fn guard(&self, route: v2_runtime::Route) -> v2_runtime::Route {
-        let route = route.identity_bearer(self.auth.clone());
+        let mut route = route.identity_bearer(self.auth.clone());
+        if let Some(roles) = &self.roles {
+            route = route.roles(roles.clone());
+        }
         match &self.cookie {
             Some(cookie) => route.cookie(cookie.clone()),
             None => route,

@@ -10,6 +10,7 @@ pub(crate) struct Claimed {
     pub(crate) tenant: String,
     pub(crate) user: String,
     pub(crate) permissions: Vec<String>,
+    pub(crate) limited: bool,
     pub(crate) input: Vec<u8>,
     /// How often the job was claimed, from 1, with the runs that cost no try.
     pub(crate) attempt: i64,
@@ -44,6 +45,7 @@ pub(crate) struct WorkCall {
     pub(crate) tenant: Option<String>,
     pub(crate) user: Option<String>,
     pub(crate) permissions: Vec<String>,
+    pub(crate) limited: bool,
     pub(crate) input: Vec<u8>,
     pub(crate) seconds: i64,
     pub(crate) id: String,

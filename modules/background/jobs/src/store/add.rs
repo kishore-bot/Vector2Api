@@ -16,6 +16,7 @@ const A_NAME: Arg = Arg::of("name", NAME);
 const A_TENANT: Arg = Arg::of("tenant", TENANT);
 const A_USER: Arg = Arg::of("user", USER);
 const A_PERMS: Arg = Arg::of("permissions", PERMS);
+const A_LIMITED: Arg = Arg::of("limited", LIMITED);
 const A_INPUT: Arg = Arg::of("input", INPUT);
 const A_BINARY: Arg = Arg::of("binary", BINARY);
 const A_STATE: Arg = Arg::of("state", STATE);
@@ -30,7 +31,7 @@ const A_SCHEDULED: Arg = Arg::of("scheduled", SCHEDULED);
 pub(crate) fn functions() -> Vec<Function> {
     let args = [
         A_ID, A_NAME, A_TENANT, A_USER, A_PERMS, A_INPUT, A_BINARY, A_STATE, A_RANK, A_TURN, A_AFTER, A_TRIES,
-        A_DEDUPE, A_SCHEDULED,
+        A_DEDUPE, A_SCHEDULED, A_LIMITED,
     ];
     let row = put(JOBS, &[DEDUPE])
         .set(ID.set(A_ID))
@@ -38,6 +39,7 @@ pub(crate) fn functions() -> Vec<Function> {
         .set(TENANT.set(A_TENANT))
         .set(USER.set(A_USER))
         .set(PERMS.set(A_PERMS))
+        .set(LIMITED.set(A_LIMITED))
         .set(INPUT.set(A_INPUT))
         .set(BINARY.set(A_BINARY))
         .set(STATE.set(A_STATE))

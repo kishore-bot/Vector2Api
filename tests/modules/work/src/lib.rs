@@ -82,12 +82,12 @@ fn work(call: Call<State>) -> Work {
     })
 }
 
-/// `[number, tenant, user, permissions, input, seconds, id, millis]`: asks for a run
+/// `[number, tenant, user, permissions, input, seconds, id, limited, millis]`: asks for a run
 /// and gives up after `millis`. True: it gave up, so the run was cancelled.
 fn cancel(call: Call<State>) -> Work {
     Box::pin(async move {
         let Val::List(mut args) = call.args()?.to_val() else {
-            return Err(Error::refused("E_VALIDATION", "work.cancel takes eight values"));
+            return Err(Error::refused("E_VALIDATION", "work.cancel takes nine values"));
         };
         let Some(Val::Int(millis)) = args.pop() else {
             return Err(Error::refused("E_VALIDATION", "the last value is milliseconds"));
@@ -131,6 +131,7 @@ fn plain(number: i64, id: &str) -> Val {
         Val::from(b"{}".to_vec()),
         Val::from(30i64),
         Val::from(id),
+        Val::Bool(false),
     ])
 }
 
