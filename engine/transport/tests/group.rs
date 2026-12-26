@@ -9,7 +9,8 @@ use std::net::UdpSocket;
 use bytes::Bytes;
 use http::{Method, StatusCode};
 use support::{Client, Identity, LOOPBACK, Server, soon};
-use v2_core::{Reply, Response, Route};
+use v2_core::Response;
+use v2_runtime::{Reply, Route};
 use v2_transport::{Limits, Listen, Seat, open_group};
 
 /// `GET /seat` answers with the number of the server.

@@ -25,8 +25,8 @@ use tokio::sync::{oneshot, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{Instant, MissedTickBehavior, Sleep, interval, sleep, timeout};
 use tokio_rustls::{TlsAcceptor, server::TlsStream};
-use v2_core::Service;
-use v2_core::edge::add_missing;
+use v2_runtime::Service;
+use v2_security::edge::add_missing;
 
 use crate::GraphqlPlan;
 use crate::addresses::{AddressSeat, OpenAddresses};

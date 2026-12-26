@@ -6,8 +6,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
-const MAX_DURATION: Duration = Duration::from_secs(60);
-const INTERVAL: Duration = Duration::from_millis(20);
+pub const MAX_DURATION: Duration = Duration::from_secs(60);
+pub const INTERVAL: Duration = Duration::from_millis(20);
 const MAX_SAMPLES: u32 = 1024;
 const MAX_STACKS: usize = 128;
 const MAX_FRAMES: usize = 16;
@@ -126,8 +126,8 @@ fn stack_symbols(backtrace: &str) -> Vec<String> {
             let (index, symbol) = line.trim().split_once(": ")?;
             index.parse::<usize>().ok()?;
             let path = symbol.strip_prefix('<').unwrap_or(symbol);
-            let owned = ["v2_core::", "v2_db::", "_native::", "v2_transport::"];
-            (owned.iter().any(|prefix| path.starts_with(prefix))
+            let ours = path.starts_with("v2_") || path.starts_with("_native::");
+            (ours
                 && !path.starts_with("v2_core::profile::")
                 && symbol.len() <= MAX_SYMBOL_BYTES
                 && symbol.bytes().all(|byte| {
@@ -162,57 +162,5 @@ mod tests {
         );
         let many = " 0: v2_core::app::run\n".repeat(32);
         assert_eq!(stack_symbols(&many).len(), MAX_FRAMES);
-    }
-
-    #[test]
-    fn collects_runtime_stacks_only_during_a_session() {
-        use std::sync::Arc;
-
-        use bytes::Bytes;
-        use http::{HeaderMap, Method};
-
-        use crate::native::{ListQuery, MemoryTable};
-        use crate::{App, Caller, Head, Param, QuerySchema, Reply, Route, Service, StaticTokens};
-
-        let table = MemoryTable::new(&[], vec![vec![]]);
-        let list = ListQuery::new(Arc::new(table), 0);
-        let auth = StaticTokens::new(&[("demo", Caller { id: 0, tenant: 0 })]);
-        let route = Route::list("/test", list)
-            .bearer(Arc::new(auth))
-            .query(QuerySchema::new(vec![Param::int("limit", 1, 10)]));
-        let app = App::new(vec![route]).unwrap();
-        let invoke = move || {
-            let mut headers = HeaderMap::new();
-            headers.insert("authorization", "Bearer demo".parse().unwrap());
-            let head = Head {
-                method: &Method::GET,
-                path: "/test",
-                query: "limit=1",
-                headers: &headers,
-                peer: None,
-            };
-            let Reply::Now(response) = app.run(app.admit(&head).unwrap(), Bytes::new()) else {
-                panic!("expected an immediate native reply");
-            };
-            assert!(response.status.is_success());
-        };
-        assert_eq!(start(Duration::ZERO), Err(StartError::Duration));
-        assert_eq!(start(MAX_DURATION + INTERVAL), Err(StartError::Duration));
-        assert!(!is_sampling());
-        invoke();
-        assert!(stop().is_empty());
-        start(Duration::from_secs(5)).unwrap();
-        assert!(is_sampling());
-        assert_eq!(start(MAX_DURATION), Err(StartError::Busy));
-        std::thread::spawn(invoke).join().unwrap();
-        let samples = stop();
-        assert!(!is_sampling());
-        assert!(samples.iter().any(|(stack, count)| {
-            *count == 1
-                && stack
-                    .iter()
-                    .any(|frame| frame.replace(">::", "::").contains("ListQuery::run"))
-        }));
-        assert!(stop().is_empty());
     }
 }

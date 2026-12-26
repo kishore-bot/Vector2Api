@@ -8,7 +8,8 @@ use std::sync::Arc;
 use http::Method;
 use support::{Identity, LOOPBACK, until};
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
-use v2_core::{App, Reply, Response, Route};
+use v2_core::Response;
+use v2_runtime::{App, Reply, Route};
 use v2_transport::{Limits, Sessions, TcpOptions, TcpServer, Tls};
 
 fn ping() -> Route {

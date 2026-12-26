@@ -12,9 +12,10 @@ use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use support::{Client, Identity, LOOPBACK, Relay, answer, request, serve, soon, until};
 use tokio::sync::{Semaphore, mpsc};
 use v2_core::pulse::{EventKind, Outcome, Pulse, SpanKind};
-use v2_core::{
-    App, Broken, Caller, Param, Parts, QuerySchema, Reply, Response, Route, StaticTokens,
-};
+use v2_core::{Broken, Parts, Response};
+use v2_router::{Param, QuerySchema};
+use v2_runtime::{App, Reply, Route};
+use v2_security::{Caller, StaticTokens};
 use v2_transport::{Limits, Listen, Stats};
 
 fn text(body: impl Into<String>) -> Response {
@@ -745,7 +746,7 @@ async fn a_used_port_is_reported() {
         vec![made.cert.der().clone()],
         made.signing_key.serialize_der().try_into().unwrap(),
     );
-    let app = Arc::new(v2_core::App::new(vec![ping()]).unwrap());
+    let app = Arc::new(v2_runtime::App::new(vec![ping()]).unwrap());
     let error = v2_transport::Transport::serve(
         v2_transport::Http3 {
             listen: v2_transport::Listen::On(addr),

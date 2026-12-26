@@ -19,10 +19,11 @@ use socket2::{Domain, Protocol, Socket, Type};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
-use v2_core::edge::push_missing;
 use v2_core::profile::{self, Checkpoint};
 use v2_core::pulse::{Outcome, Pulse, SpanKind};
-use v2_core::{BodyRule, Error, Head, Parts, Reply, Response, Service};
+use v2_core::{Error, Parts, Response};
+use v2_runtime::{BodyRule, Head, Reply, Service};
+use v2_security::edge::push_missing;
 
 use crate::addresses::{AddressSeat, OpenAddresses};
 use crate::group::{Seat, SeatIds};

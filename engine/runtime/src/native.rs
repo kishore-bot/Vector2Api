@@ -3,10 +3,11 @@
 
 use std::sync::Arc;
 
-use crate::app::{Call, Response};
-use crate::error::Error;
-use crate::profile::{self, Checkpoint};
-use crate::{Value, json};
+use v2_core::profile::{self, Checkpoint};
+use v2_core::{Error, Response};
+use v2_schema::{Value, json};
+
+use crate::app::Call;
 
 /// Read-only rows, kept apart per tenant and stored newest first.
 pub struct MemoryTable {

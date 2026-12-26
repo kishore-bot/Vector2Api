@@ -1321,12 +1321,52 @@ version = "2.0.0-dev"
 dependencies = [
  "bytes",
  "http",
+ "ring",
+ "serde_json",
+ "v2-schema",
+]
+
+[[package]]
+name = "v2-router"
+version = "2.0.0-dev"
+dependencies = [
+ "http",
+ "v2-schema",
+]
+
+[[package]]
+name = "v2-runtime"
+version = "2.0.0-dev"
+dependencies = [
+ "bytes",
+ "http",
+ "ring",
+ "serde",
+ "serde_json",
+ "v2-core",
+ "v2-router",
+ "v2-schema",
+ "v2-security",
+]
+
+[[package]]
+name = "v2-schema"
+version = "2.0.0-dev"
+dependencies = [
  "itoa",
  "regex",
- "ring",
  "ryu",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "v2-security"
+version = "2.0.0-dev"
+dependencies = [
+ "http",
+ "ring",
+ "v2-core",
 ]
 
 [[package]]
@@ -1360,6 +1400,10 @@ dependencies = [
  "tokio-tungstenite",
  "tracing",
  "v2-core",
+ "v2-router",
+ "v2-runtime",
+ "v2-schema",
+ "v2-security",
 ]
 
 [[package]]

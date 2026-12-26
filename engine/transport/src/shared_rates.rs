@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use rustix::fs::{MemfdFlags, memfd_create};
 use rustix::time::{ClockId, clock_gettime};
-use v2_core::route_limits::{
+use v2_security::{
     RATE_SHARDS, RATE_SLOTS, RateKey, RateRefusal, RateSlot, RateStore, RouteRate, rate_shard,
     rate_update,
 };

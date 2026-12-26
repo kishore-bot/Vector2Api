@@ -11,10 +11,10 @@ use http::header::{CACHE_CONTROL, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE
 use http::{HeaderMap, HeaderValue, StatusCode, header::IF_NONE_MATCH};
 use ring::digest::{SHA256, digest};
 
-use crate::app::Response;
+use crate::Response;
 
 /// The `If-None-Match` lines of a request as one list.
-pub(crate) fn wanted(headers: &HeaderMap) -> Box<str> {
+pub fn wanted(headers: &HeaderMap) -> Box<str> {
     let lines: Vec<&str> = headers
         .get_all(IF_NONE_MATCH)
         .iter()
@@ -24,7 +24,7 @@ pub(crate) fn wanted(headers: &HeaderMap) -> Box<str> {
 }
 
 /// Tags a whole 200 answer, and empties it when the client already has it.
-pub(crate) fn apply(mut response: Response, wanted: &str) -> Response {
+pub fn apply(mut response: Response, wanted: &str) -> Response {
     if response.status != StatusCode::OK || response.parts.is_some() {
         return response;
     }

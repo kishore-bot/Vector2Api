@@ -1,0 +1,11 @@
+[package]
+name = "v2-security"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+http = "1"
+ring = "0.17"
+v2-core = { path = "../core" }

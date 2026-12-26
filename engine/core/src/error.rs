@@ -12,9 +12,9 @@ use http::StatusCode;
 use http::header::{CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER, WWW_AUTHENTICATE};
 use http::{HeaderName, HeaderValue};
 
-use crate::app::Response;
-use crate::json;
-use crate::schema::Problem;
+use v2_schema::{Problem, json};
+
+use crate::Response;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
@@ -179,7 +179,7 @@ pub fn error_response(
 }
 
 /// Format a Vector HTTP error as RFC 9457 problem details at the HTTP boundary.
-pub(crate) fn problem_details(mut response: Response) -> Response {
+pub fn problem_details(mut response: Response) -> Response {
     if !(response.status.is_client_error() || response.status.is_server_error())
         || response.parts.is_some()
     {

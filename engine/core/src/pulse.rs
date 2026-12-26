@@ -266,7 +266,7 @@ impl Trace {
         }
     }
 
-    pub(crate) fn route(&self, label: &Arc<str>) {
+    pub fn route(&self, label: &Arc<str>) {
         if label.len() <= MAX_ROUTE_BYTES
             && label
                 .bytes()
@@ -277,7 +277,7 @@ impl Trace {
         }
     }
 
-    pub(crate) fn tenant(&self, pulse: &Pulse, tenant: &impl Hash) {
+    pub fn tenant(&self, pulse: &Pulse, tenant: &impl Hash) {
         if let Ok(mut state) = self.state.try_lock() {
             state.tenant = Some(pulse.tenant_key.hash_one(tenant));
         }

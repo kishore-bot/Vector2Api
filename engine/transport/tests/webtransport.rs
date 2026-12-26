@@ -9,7 +9,9 @@ use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
 use http::{Method, StatusCode};
 use support::{Identity, LOOPBACK, until};
-use v2_core::{App, Caller, Reply, Response, Route, StaticTokens};
+use v2_core::Response;
+use v2_runtime::{App, Reply, Route};
+use v2_security::{Caller, StaticTokens};
 use v2_transport::{Limits, Tls, WebTransport};
 
 struct Cancelled(Arc<AtomicUsize>);

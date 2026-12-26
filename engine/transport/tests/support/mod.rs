@@ -16,7 +16,7 @@ use http::{HeaderMap, Request, StatusCode};
 use quinn::crypto::rustls::QuicClientConfig;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use tokio::net::UdpSocket;
-use v2_core::{App, Route};
+use v2_runtime::{App, Route};
 use v2_transport::{Http3, Limits, Listen, Running, Tls, Transport};
 
 pub const LOOPBACK: &str = "127.0.0.1:0";

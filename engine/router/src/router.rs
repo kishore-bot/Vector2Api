@@ -8,7 +8,7 @@ use http::{HeaderValue, Method};
 use crate::query::percent_decode;
 
 #[derive(Default)]
-pub(crate) struct Methods {
+pub struct Methods {
     routes: Vec<(Method, usize)>,
 }
 
@@ -21,7 +21,7 @@ impl Methods {
         true
     }
 
-    pub(crate) fn find(&self, method: &Method) -> Option<usize> {
+    pub fn find(&self, method: &Method) -> Option<usize> {
         self.routes
             .iter()
             .find(|(m, _)| m == method)
@@ -29,7 +29,7 @@ impl Methods {
     }
 
     /// Value for the `Allow` header of a 405 answer.
-    pub(crate) fn allow(&self) -> HeaderValue {
+    pub fn allow(&self) -> HeaderValue {
         let names: Vec<&str> = self.routes.iter().map(|(m, _)| m.as_str()).collect();
         HeaderValue::from_str(&names.join(", ")).expect("method names are valid header text")
     }
@@ -50,7 +50,7 @@ struct Node {
 }
 
 #[derive(Default)]
-pub(crate) struct Router {
+pub struct Router {
     exact: HashMap<Box<str>, Methods>,
     /// Fixed folders that hold a `{name:*}` route, such as `/dav` for
     /// `/dav/{path:*}`. Only these take a trailing `/` on their own path.
@@ -60,7 +60,7 @@ pub(crate) struct Router {
 
 impl Router {
     /// Returns false when the method and path are already taken.
-    pub(crate) fn add(&mut self, method: Method, pattern: &str, route: usize) -> bool {
+    pub fn add(&mut self, method: Method, pattern: &str, route: usize) -> bool {
         if !pattern.contains('{') {
             return self
                 .exact
@@ -93,7 +93,7 @@ impl Router {
 
     /// The methods of a path and the decoded `{name}` values in order. A
     /// `{name:*}` gets the rest of the path as one value, joined with `/`.
-    pub(crate) fn find(&self, path: &str) -> Option<(&Methods, Vec<Box<str>>)> {
+    pub fn find(&self, path: &str) -> Option<(&Methods, Vec<Box<str>>)> {
         if let Some(methods) = self.exact.get(path) {
             return Some((methods, Vec::new()));
         }

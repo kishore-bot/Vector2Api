@@ -1,7 +1,7 @@
 //! Minimal JSON writer. Output is compact UTF-8.
 
 use crate::Value;
-use crate::schema::{Data, Type};
+use crate::types::{Data, Type};
 
 pub fn write_value(out: &mut Vec<u8>, value: &Value) {
     match value {
@@ -18,7 +18,7 @@ pub fn write_value(out: &mut Vec<u8>, value: &Value) {
 /// that was left out gets its default, or stays out when it has none.
 pub fn write_data(out: &mut Vec<u8>, ty: &Type, data: &Data) {
     if let Type::Union(members) = ty.unwrapped() {
-        let kind = crate::schema::data_kind(data);
+        let kind = crate::types::data_kind(data);
         if let Some(member) = members.iter().find(|member| member.json_kind() == kind) {
             return write_data(out, member, data);
         }

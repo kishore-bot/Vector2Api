@@ -5,7 +5,7 @@ use std::io;
 use std::sync::Arc;
 
 use tokio::net::TcpListener;
-use v2_core::Service;
+use v2_runtime::Service;
 
 use crate::{Http3, Listen, Running, Transport};
 

@@ -20,8 +20,8 @@ use quinn::{Endpoint, EndpointConfig, Incoming, TokioRuntime, VarInt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::timeout;
-use v2_core::Service;
-use v2_core::edge::{Extra, add_missing};
+use v2_runtime::Service;
+use v2_security::edge::{Extra, add_missing};
 
 use crate::http3::{bind, quic_settings};
 use crate::session::{SessionRoute, Sessions, frame};

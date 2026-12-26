@@ -30,7 +30,7 @@ use std::time::Duration;
 
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
-use v2_core::Service;
+use v2_runtime::Service;
 
 pub use both::{TcpPort, serve_both};
 pub use client::{call, call_bounded};

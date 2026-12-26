@@ -18,11 +18,12 @@ use http::{HeaderMap, HeaderValue, Method, Request, Response, StatusCode, Versio
 use http_body_util::BodyExt;
 use hyper::body::{Body, Frame, Incoming, SizeHint};
 use tokio::time::{Instant, Sleep, sleep_until, timeout_at};
-use v2_core::edge::add_missing;
 use v2_core::limits::Permit;
 use v2_core::pulse::{Outcome, Pulse, Request as PulseRequest, Span, SpanKind, Trace};
-use v2_core::route_limits::AdaptivePermit;
-use v2_core::{BodyRule, Error, Head, Parts, Reply, Response as AppResponse, Service};
+use v2_core::{Error, Parts, Response as AppResponse};
+use v2_runtime::{BodyRule, Head, Reply, Service};
+use v2_security::AdaptivePermit;
+use v2_security::edge::add_missing;
 
 use crate::graph_http::{self, GraphqlFailure, GraphqlPlan, GraphqlResult};
 use crate::grpc::{self, GrpcMethod, GrpcPlan, GrpcStatus};
@@ -427,7 +428,7 @@ impl TcpRequests {
         head: &http::request::Parts,
         finish: &mut Finish,
         peer: IpAddr,
-    ) -> Result<v2_core::Call, AppResponse> {
+    ) -> Result<v2_runtime::Call, AppResponse> {
         let view = Head {
             method: &head.method,
             path: head.uri.path(),
@@ -467,7 +468,7 @@ impl TcpRequests {
         method: &GrpcMethod,
         finish: &mut Finish,
         peer: IpAddr,
-    ) -> Result<v2_core::Call, AppResponse> {
+    ) -> Result<v2_runtime::Call, AppResponse> {
         let (http_method, template) = method.route();
         let view = Head {
             method: http_method,
@@ -486,11 +487,11 @@ impl TcpRequests {
     /// message is decoded into the request.
     fn admit_body(
         &self,
-        call: v2_core::Call,
+        call: v2_runtime::Call,
         head: &http::request::Parts,
         finish: &mut Finish,
         peer: IpAddr,
-    ) -> Result<v2_core::Call, AppResponse> {
+    ) -> Result<v2_runtime::Call, AppResponse> {
         let view = Head {
             method: &head.method,
             path: head.uri.path(),
@@ -507,9 +508,9 @@ impl TcpRequests {
     /// The checks after a successful admission: places, shedding and seats.
     fn seat(
         &self,
-        admitted: Result<v2_core::Call, AppResponse>,
+        admitted: Result<v2_runtime::Call, AppResponse>,
         finish: &mut Finish,
-    ) -> Result<v2_core::Call, AppResponse> {
+    ) -> Result<v2_runtime::Call, AppResponse> {
         let mut call = match admitted {
             Err(refusal) => {
                 finish.refused(refusal.status);
@@ -554,7 +555,7 @@ impl TcpRequests {
 
     async fn execute(
         &self,
-        mut call: v2_core::Call,
+        mut call: v2_runtime::Call,
         body: Bytes,
         deadline: Instant,
         finish: &mut Finish,
@@ -1105,7 +1106,7 @@ mod tests {
 
     use futures_util::stream;
     use http_body_util::StreamBody;
-    use v2_core::{App, Route};
+    use v2_runtime::{App, Route};
 
     use super::*;
 

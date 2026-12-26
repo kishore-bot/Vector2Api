@@ -13,11 +13,14 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use tokio::signal::unix::{SignalKind, signal};
-use v2_core::native::{ListQuery, MemoryTable};
-use v2_core::{App, Caller, Param, QuerySchema, Route, StaticTokens, Value};
+use v2_router::{Param, QuerySchema};
+use v2_runtime::native::{ListQuery, MemoryTable};
+use v2_runtime::{App, Route};
+use v2_schema::Value;
+use v2_security::{Caller, StaticTokens};
 use v2_transport::{Http3, Limits, Listen, Tls, Transport};
 
-fn orders() -> Result<App, v2_core::BuildError> {
+fn orders() -> Result<App, v2_runtime::BuildError> {
     let rows = |tenant: &str| {
         [(2, "Two"), (1, "One")]
             .map(|(id, name)| {

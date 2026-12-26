@@ -3,7 +3,7 @@
 use http::header::{AUTHORIZATION, COOKIE, ORIGIN};
 use http::{HeaderMap, Method};
 
-use crate::error::Error;
+use v2_core::Error;
 
 const MAX_BEARER: usize = 8192;
 
@@ -76,11 +76,7 @@ pub struct CookieLogin {
 impl CookieLogin {
     /// The token of the cookie. A browser sends a cookie by itself, so every
     /// method that may write needs exactly one allowed `Origin`.
-    pub(crate) fn token<'a>(
-        &self,
-        method: &Method,
-        headers: &'a HeaderMap,
-    ) -> Result<&'a [u8], Error> {
+    pub fn token<'a>(&self, method: &Method, headers: &'a HeaderMap) -> Result<&'a [u8], Error> {
         let mut found = None;
         // HTTP/2 and HTTP/3 may send one cookie per header line.
         for line in headers.get_all(COOKIE) {
@@ -150,7 +146,7 @@ fn same_bytes(a: &[u8], b: &[u8]) -> bool {
 
 /// The token of exactly one `Authorization: Bearer` header. Two headers are
 /// refused, even when they are equal.
-pub(crate) fn bearer_token(headers: &HeaderMap) -> Option<&[u8]> {
+pub fn bearer_token(headers: &HeaderMap) -> Option<&[u8]> {
     const SCHEME: &[u8] = b"bearer ";
     let mut values = headers.get_all(AUTHORIZATION).iter();
     let value = values.next()?.as_bytes();

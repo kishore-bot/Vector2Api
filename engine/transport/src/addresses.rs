@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 
-use v2_core::route_limits::address_group;
+use v2_security::address_group;
 
 /// How many connections are open from each address.
 #[derive(Default)]

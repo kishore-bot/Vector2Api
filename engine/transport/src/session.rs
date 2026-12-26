@@ -12,8 +12,9 @@ use http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use tokio::time::timeout;
 use v2_core::limits::Permit;
 use v2_core::pulse::{Outcome, Pulse, Request, Span, SpanKind, Trace};
-use v2_core::route_limits::{AdaptivePermit, address_group};
-use v2_core::{BodyRule, Call, Error, Head, Parts, Reply, Response, Service};
+use v2_core::{Error, Parts, Response};
+use v2_runtime::{BodyRule, Call, Head, Reply, Service};
+use v2_security::{AdaptivePermit, address_group};
 
 use crate::Limits;
 
@@ -293,7 +294,8 @@ pub(crate) fn frame(status: u16, body: Bytes) -> Bytes {
 
 #[cfg(test)]
 mod tests {
-    use v2_core::{App, Network, Proxies, Route};
+    use v2_runtime::{App, Route};
+    use v2_security::{Network, Proxies};
 
     use super::*;
 

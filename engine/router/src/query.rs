@@ -3,8 +3,7 @@
 
 use std::borrow::Cow;
 
-use crate::Value;
-use crate::schema::{MAX_PROBLEMS, Place, Problem, Type, shorten};
+use v2_schema::{MAX_PROBLEMS, Place, Problem, Type, Value, shorten};
 
 /// Longest query string accepted, in bytes, before decoding. Stated in the error.
 pub const MAX_QUERY: usize = 1024;
@@ -51,7 +50,7 @@ impl Param {
         self
     }
 
-    pub(crate) fn parse(&self, place: Place, text: &str) -> Result<Value, Problem> {
+    pub fn parse(&self, place: Place, text: &str) -> Result<Value, Problem> {
         self.ty.parse_text(text).map_err(|message| Problem {
             place,
             field: self.name.to_string(),

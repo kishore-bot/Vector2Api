@@ -1,5 +1,12 @@
 [workspace]
-members = ["engine/core", "engine/transport"]
+members = [
+    "engine/schema",
+    "engine/core",
+    "engine/router",
+    "engine/security",
+    "engine/runtime",
+    "engine/transport",
+]
 resolver = "3"
 
 [workspace.package]

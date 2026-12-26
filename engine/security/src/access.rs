@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
-use crate::error::Error;
+use v2_core::Error;
 
 type Names = Arc<[Box<str>]>;
 
@@ -24,7 +24,7 @@ impl Access {
     }
 
     /// What a token says, without any roles.
-    pub(crate) fn of_names(claimed: &[String]) -> Self {
+    pub fn of_names(claimed: &[String]) -> Self {
         Self {
             permissions: claimed.iter().map(|name| name.as_str().into()).collect(),
             claimed: claimed.len(),
@@ -32,7 +32,7 @@ impl Access {
     }
 
     /// Keeps only the names that are in `cap` too.
-    pub(crate) fn capped(mut self, cap: &[String]) -> Self {
+    pub fn capped(mut self, cap: &[String]) -> Self {
         self.permissions
             .retain(|name| cap.iter().any(|allowed| **allowed == **name));
         self.claimed = 0;

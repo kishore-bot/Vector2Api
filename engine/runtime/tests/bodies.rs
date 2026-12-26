@@ -1,8 +1,9 @@
 //! JSON bodies: what fits, what does not, and how it is reported.
 
 use v2_core::error::invalid;
-use v2_core::schema::{MAX_PROBLEMS, parse_json};
-use v2_core::{Data, Field, Param, QuerySchema, Type, Value};
+use v2_router::{Param, QuerySchema};
+use v2_schema::{Data, Field, Type, Value};
+use v2_schema::{MAX_PROBLEMS, parse_json};
 
 fn text(max_len: usize) -> Type {
     let min_len = 0;

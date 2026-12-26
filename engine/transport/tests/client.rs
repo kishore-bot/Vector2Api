@@ -13,7 +13,8 @@ use http::{Method, Request};
 use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use support::{Identity, LOOPBACK, Server};
-use v2_core::{Reply, Response, Route};
+use v2_core::Response;
+use v2_runtime::{Reply, Route};
 use v2_transport::{Limits, Listen, call};
 
 /// An authority, and a server certificate for `name` that it signed.
