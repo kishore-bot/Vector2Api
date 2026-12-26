@@ -1,0 +1,32 @@
+"""The mark that `@job` leaves. The module checks the values when the app starts."""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True, slots=True)
+class JobOptions:
+    retries: int = 3
+    deadline: str | float = "30s"
+    concurrency: int = 1
+    priority: int = 0
+    every: str | float | None = None
+    cron: str | None = None
+    timezone: str = "UTC"
+    allow: str | None = None
+    aliases: tuple[str, ...] = ()
+    misfire: str = "run_once"
+    overlap: str = "skip"
+    grace: str | float = "60s"
+    max_catch_up: int = 10
+
+
+def mark(options: dict) -> Callable:
+    """`options` are the keyword arguments of `@job`; an unknown one raises here."""
+    declared = JobOptions(**options)
+
+    def leave(fn):
+        fn.__vector_work__ = ("jobs", declared)
+        return fn
+
+    return leave

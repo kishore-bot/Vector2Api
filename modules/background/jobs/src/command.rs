@@ -1,0 +1,160 @@
+//! `jobs.command/1`: `vector2 jobs ...`. `[entry, folder, words, flavor]` ->
+//! `[exit, text]`. No list shows the input of a job.
+
+use std::fmt::Write;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use v2_db_use::Time;
+use v2_sdk::{Call, Error, Reply, Val, Work};
+
+use crate::core::Core;
+use crate::external::texts;
+use crate::run;
+use crate::state::{DEAD, READY, RUNNING, WAITING, word};
+use crate::store::admin::{DROP, LIST, RETRY, RETRY_ALL};
+use crate::store::tables::{ATTEMPT, ERROR, ID, LEFT, MESSAGE, NAME, RUN_AT, STATE};
+
+/// The places of `jobs run` without `--workers` when `[jobs] workers` is 0.
+const OWN_PLACES: usize = 8;
+const SHOWN: i64 = 100;
+const BLOCK: i64 = 500;
+const USAGE: &str = "vector2 jobs run [--workers N] | list | dead | retry ID | retry-all NAME | drop ID\n\
+    Outside dev, retry, retry-all and drop need --confirm with the same ID or NAME.\n";
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Order {
+    Run(Option<usize>),
+    List,
+    Dead,
+    Retry(String),
+    RetryAll(String),
+    Drop(String),
+}
+
+/// The order of the words. The `Err` is the text for the user.
+pub(crate) fn parse(words: &[String], flavor: &str) -> Result<Order, String> {
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let (words, confirm) = match words.as_slice() {
+        [rest @ .., "--confirm", value] => (rest, Some(*value)),
+        all => (all, None),
+    };
+    let confirmed = |value: &str, order: Order| match confirm {
+        _ if flavor == "dev" => Ok(order),
+        Some(said) if said == value => Ok(order),
+        _ => Err(format!("in {flavor}, add --confirm {value}\n")),
+    };
+    match words {
+        ["run"] => Ok(Order::Run(None)),
+        ["run", "--workers", count] => match count.parse() {
+            Ok(count @ 1..=256) => Ok(Order::Run(Some(count))),
+            _ => Err("--workers takes a number from 1 to 256\n".into()),
+        },
+        ["list"] => Ok(Order::List),
+        ["dead"] => Ok(Order::Dead),
+        ["retry", id] => confirmed(id, Order::Retry((*id).to_owned())),
+        ["retry-all", name] => confirmed(name, Order::RetryAll((*name).to_owned())),
+        ["drop", id] => confirmed(id, Order::Drop((*id).to_owned())),
+        _ => Err(USAGE.into()),
+    }
+}
+
+async fn list(core: &Core, states: &[i32]) -> Result<String, Error> {
+    let states: Vec<i64> = states.iter().map(|state| i64::from(*state)).collect();
+    let dead = states == [i64::from(DEAD)];
+    let rows = core.run(LIST, &[states.into(), SHOWN.into()]).await?.rows()?;
+    let mut text = String::new();
+    for row in &rows {
+        let error: Option<String> = row.get(ERROR)?;
+        let due: Time = row.get(RUN_AT)?;
+        let due = chrono::DateTime::from_timestamp_micros(due.0).map(|at| at.format("%Y-%m-%dT%H:%M:%SZ"));
+        // Writing into a String cannot fail.
+        let _ = write!(
+            text,
+            "{}  {}  {}  tries {} left {}  due {}",
+            row.get::<String>(ID)?,
+            row.get::<String>(NAME)?,
+            word(row.get(STATE)?),
+            row.get::<i64>(ATTEMPT)?,
+            row.get::<i64>(LEFT)?,
+            due.map_or_else(String::new, |due| due.to_string()),
+        );
+        if let Some(error) = error {
+            let _ = write!(text, "  {error}");
+        }
+        if let Some(message) = row.get::<Option<String>>(MESSAGE)?.filter(|_| dead) {
+            let _ = write!(text, ": {}", message.replace('\n', " "));
+        }
+        text.push('\n');
+    }
+    if rows.is_empty() {
+        text.push_str("no jobs\n");
+    }
+    Ok(text)
+}
+
+/// Until the engine cancels the command, at a signal to stop. A process has one
+/// runner: the one that `jobs.ready/1` started, or else this command's own.
+async fn runs(core: Arc<Core>, asked: Option<usize>) -> Result<(i64, String), Error> {
+    if core.started.get().is_some() {
+        if let Some(places) = asked {
+            core.places.store(places, Ordering::Relaxed);
+        }
+        core.ended.notified().await;
+        return Ok((1, "the runner stopped; the log says why\n".into()));
+    }
+    let jobs = Arc::clone(core.registry().await?);
+    core.engine_work()?;
+    core.places.store(asked.unwrap_or(OWN_PLACES), Ordering::Relaxed);
+    run::serve(core, jobs).await;
+    Ok((0, String::new()))
+}
+
+fn changed(count: i64, done: &str, none: &str) -> (i64, String) {
+    if count > 0 { (0, format!("{done}\n")) } else { (1, format!("{none}\n")) }
+}
+
+async fn follow(core: Arc<Core>, order: Order) -> Result<(i64, String), Error> {
+    Ok(match order {
+        Order::Run(places) => runs(core, places).await?,
+        Order::List => (0, list(&core, &[WAITING, READY, RUNNING]).await?),
+        Order::Dead => (0, list(&core, &[DEAD]).await?),
+        Order::Retry(id) => {
+            let count = core.run(RETRY, &[id.into()]).await?.count()?;
+            changed(count, "the job runs again", "no dead job has this id")
+        }
+        Order::RetryAll(name) => {
+            // Only the jobs that are dead now, so a job that dies again stays.
+            let before = Time::now();
+            let mut all = 0;
+            loop {
+                let count = core.run(RETRY_ALL, &[name.as_str().into(), before.into(), BLOCK.into()]).await?.count()?;
+                all += count;
+                if count < BLOCK {
+                    break;
+                }
+            }
+            (0, format!("{all} jobs run again\n"))
+        }
+        Order::Drop(id) => {
+            let count = core.run(DROP, &[id.into()]).await?.count()?;
+            changed(count, "the job is removed", "no job with this id can be removed; a running one cannot")
+        }
+    })
+}
+
+pub(crate) fn command(call: Call<Arc<Core>>) -> Work {
+    let core = call.instance().clone();
+    let asked = call.args().and_then(|args| Ok((texts(&args, 2)?, args.text(3)?.to_owned())));
+    Box::pin(async move {
+        let (words, flavor) = asked?;
+        let (exit, text) = match parse(&words, &flavor) {
+            Ok(order) => follow(core, order).await?,
+            Err(usage) => (2, usage),
+        };
+        Ok(Reply::Value(Val::list([Val::Int(exit), Val::Text(text)])))
+    })
+}
+
+#[cfg(test)]
+mod tests;

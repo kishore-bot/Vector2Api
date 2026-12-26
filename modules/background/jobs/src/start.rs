@@ -1,0 +1,68 @@
+//! `jobs.load/1` and `jobs.ready/1`, which the engine calls at the start.
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use v2_db_use::{Reason, reason};
+use v2_sdk::{Call, Error, Reply, Work};
+
+use crate::core::Core;
+use crate::run;
+use crate::store::claim::PEEK;
+
+/// `prepare`: the tables reach the database module before anything else uses it.
+pub(crate) fn load(call: Call<Arc<Core>>) -> Work {
+    let core = call.instance().clone();
+    Box::pin(async move {
+        core.store.load().await?;
+        Ok(Reply::Nothing)
+    })
+}
+
+/// Tells the command that waits for the runner that it is gone.
+struct Ended(Arc<Core>);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        self.0.ended.notify_one();
+    }
+}
+
+/// Checks the options of every job and starts the runner of this process.
+async fn start(call: &Call<Arc<Core>>) -> Result<(), Error> {
+    let core = Arc::clone(call.instance());
+    core.store.load().await?;
+    // One cheap read, so that missing tables stop the start with what to run.
+    core.run(PEEK, &["00000000-0000-4000-8000-000000000000".into()]).await.map_err(|error| {
+        let what = match reason(&error) {
+            Reason::Busy => "the database cannot be reached; check that it runs and the [db] settings",
+            _ => "the tables cannot be read; run `vector2 migrate` to make them",
+        };
+        Error::failed("not_ready", format!("jobs: {what} ({})", error.code()))
+    })?;
+    let jobs = Arc::clone(core.registry().await?);
+    let places = core.settings.workers;
+    if places == 0 {
+        if !jobs.jobs().is_empty() {
+            core.warn("jobs: [jobs] workers is 0, so jobs are stored here and run only by `vector2 jobs run`");
+        }
+        return Ok(());
+    }
+    core.engine_work()?;
+    if core.started.set(()).is_ok() {
+        core.places.store(places, Ordering::Relaxed);
+        let ended = Ended(Arc::clone(&core));
+        call.background(async move {
+            run::serve(Arc::clone(&ended.0), jobs).await;
+        })?;
+    }
+    Ok(())
+}
+
+/// `ready`: before the port is open.
+pub(crate) fn ready(call: Call<Arc<Core>>) -> Work {
+    Box::pin(async move {
+        start(&call).await?;
+        Ok(Reply::Nothing)
+    })
+}

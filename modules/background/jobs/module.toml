@@ -1,6 +1,34 @@
 [module]
 name = "jobs"
 about = "Work that runs later, with retries and schedules"
-state = "planned"
+state = "trial"
 needs = ["db.run/1"]
-gives = ["jobs.enqueue/1"]
+gives = [
+    "jobs.open/1", "jobs.add/1", "jobs.command/1", "jobs.load/1", "jobs.ready/1",
+    "jobs.put/1", "jobs.take/1", "jobs.renew/1", "jobs.finish/1",
+]
+# For the engine and for other Rust modules only: the app may not call these.
+private = ["jobs.load/1", "jobs.ready/1", "jobs.put/1", "jobs.take/1", "jobs.renew/1", "jobs.finish/1"]
+# The verified caller: its tenant, user and permissions are stored with a job.
+caller = true
+# Called once after all modules are open, for the server and for commands.
+prepare = "jobs.load/1"
+# Called once before the port is open. It starts the runner of the process.
+ready = "jobs.ready/1"
+# The order is fixed: `src/core.rs` reads them by their place. The two engine
+# services are optional, so the module also opens without an app, as its tests do.
+uses = [
+    { service = "db.load/1", entry = "database" },
+    { service = "db.run/1", entry = "database" },
+    { service = "db.begin/1", entry = "database" },
+    { service = "db.end/1", entry = "database" },
+    "engine.works/1?",
+    "engine.work/1?",
+]
+
+[[commands]]
+name = "jobs"
+about = "Runs, lists and repairs background jobs: run, list, dead, retry, retry-all, drop"
+service = "jobs.command/1"
+# `jobs run` opens the whole app without a web port.
+serve = ["run"]

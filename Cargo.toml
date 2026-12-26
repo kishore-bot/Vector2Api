@@ -17,6 +17,7 @@ members = [
     "engine/python",
     "modules/ai/gateway",
     "modules/ai/mcp",
+    "modules/background/jobs",
     "modules/connect/client",
     "modules/connect/csv",
     "modules/connect/mail",
