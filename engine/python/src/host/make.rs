@@ -10,6 +10,7 @@ use v2_inject::{From, Kind, Plan, Step};
 
 use crate::bridge::invoke;
 use crate::declare::{How, Operation, PyWorld, Source, type_name};
+use crate::values::Caller;
 
 /// The values that exist, by number.
 pub(crate) type Made = Vec<Py<PyAny>>;
@@ -212,6 +213,7 @@ pub(crate) fn make_now(
 /// The handler that runs once the values of its request are made.
 struct Target {
     operation: Arc<Operation>,
+    wraps: bool,
     call: Py<PyAny>,
     /// What a step of the request makes is still None here.
     args: Vec<Py<PyAny>>,
@@ -244,6 +246,7 @@ impl Steps {
         app: Arc<Made>,
         caller: Option<Py<PyAny>>,
         operation: Arc<Operation>,
+        wraps: bool,
         call: Py<PyAny>,
         args: Vec<Py<PyAny>>,
     ) -> Self {
@@ -254,6 +257,7 @@ impl Steps {
             caller,
             target: Some(Target {
                 operation,
+                wraps,
                 call,
                 args,
             }),
@@ -330,6 +334,28 @@ impl Steps {
         self.target
             .as_ref()
             .map_or("the app", |target| &target.operation.name)
+    }
+
+    /// Whether `vector2._loop.around` is entered around the handler.
+    #[getter]
+    fn wraps(&self) -> bool {
+        self.target.as_ref().is_some_and(|target| target.wraps)
+    }
+
+    /// Whether the handler is a command, so it may change data.
+    #[getter]
+    fn writes(&self) -> bool {
+        let target = self.target.as_ref();
+        target.is_some_and(|target| target.operation.method != http::Method::GET)
+    }
+
+    /// The tenant of the verified caller.
+    #[getter]
+    fn tenant(&self, py: Python<'_>) -> PyResult<Option<String>> {
+        let Some(caller) = &self.caller else {
+            return Ok(None);
+        };
+        Ok(Some(caller.bind(py).cast::<Caller>()?.get().tenant.clone()))
     }
 
     /// Whether the result of `run` has to be awaited.

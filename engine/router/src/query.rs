@@ -17,6 +17,10 @@ pub struct Param {
 }
 
 impl Param {
+    pub fn ty(&self) -> &Type {
+        &self.ty
+    }
+
     /// `ty` must be a single value, not a list or an object.
     pub fn new(name: &str, ty: Type) -> Self {
         Self {

@@ -4,6 +4,7 @@
 mod app;
 mod auth;
 mod calls;
+mod direct;
 mod make;
 mod modules;
 mod net;

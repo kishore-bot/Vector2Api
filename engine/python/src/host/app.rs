@@ -16,6 +16,7 @@ use v2_transport::{Listen, TcpPort};
 
 use super::auth::FixedAuth;
 use super::make::{Maker, Steps, makers};
+use super::direct;
 use super::modules;
 use super::routes::routes;
 use super::server::{Handler, Loop, Server};
@@ -53,6 +54,8 @@ pub(crate) struct App {
     headers: Vec<(&'static str, String)>,
     tokens: Vec<(String, Caller)>,
     start: Arc<[Maker]>,
+    /// The classes of the units.
+    classes: Py<PyTuple>,
     /// The step of the start that makes each unit.
     units: Vec<usize>,
     hooks: Vec<Hook>,
@@ -73,6 +76,7 @@ impl App {
         config: Option<&str>,
     ) -> PyResult<Self> {
         let py = units.py();
+        let classes = units.clone().unbind();
         let flavor = std::env::var(FLAVOR_VARIABLE).unwrap_or_else(|_| "dev".into());
         let config = match config {
             Some(text) => Config::of_text(text, &flavor),
@@ -153,6 +157,7 @@ impl App {
             headers,
             tokens,
             start,
+            classes,
             units: places,
             hooks,
             operations: compiled,
@@ -201,8 +206,13 @@ impl App {
     }
 
     /// Opens the modules in use. `vector2._loop` calls it when the app starts.
-    fn _open_modules(&self) -> PyResult<()> {
-        modules::open(self.modules.as_ref())
+    fn _open_modules(&self, py: Python<'_>) -> PyResult<()> {
+        modules::open(py, self.modules.as_ref())
+    }
+
+    /// The classes of the units, for what modules prepare when the app starts.
+    fn _units(&self, py: Python<'_>) -> Py<PyTuple> {
+        self.classes.clone_ref(py)
     }
 
     /// Closes the modules in use. `vector2._loop` calls it when the app stops.
@@ -265,21 +275,42 @@ impl App {
             .map(|shared| shared.get().take())
             .transpose()?;
         let values = std::mem::take(&mut *steps.get().made());
-        let handlers = self.operations.iter().map(|(operation, makers)| {
+        // Without a module in use nothing can be direct, and nothing is looked up.
+        let tools = self.modules.is_some().then(|| Tools::new(py)).transpose()?;
+        let mut wraps = Vec::with_capacity(self.units.len());
+        for unit in &self.units {
+            wraps.push(tools.is_some() && direct::calls_modules(values[*unit].bind(py))?);
+        }
+        let mut handlers = Vec::with_capacity(self.operations.len());
+        let mut directs = Vec::with_capacity(self.operations.len());
+        for (operation, makers) in &self.operations {
             let unit = values[self.units[operation.unit]].bind(py);
-            Ok(Handler {
+            let call = unit.getattr(&*operation.function)?;
+            directs.push(match &tools {
+                Some(tools) if wraps[operation.unit] => direct::of(tools, operation, &call)?,
+                _ => None,
+            });
+            handlers.push(Handler {
                 operation: operation.clone(),
                 makers: makers.clone(),
-                call: unit.getattr(&*operation.function)?.unbind(),
-            })
-        });
-        let handlers = handlers.collect::<PyResult<Vec<_>>>()?;
+                wraps: wraps[operation.unit] && (operation.is_async || operation.streams),
+                call: call.unbind(),
+            });
+        }
         let inbox = Inbox::new(self.limits.max_queue)?;
         let (auth, tenants) = FixedAuth::new(&self.tokens);
         let callers = auth.objects(py)?;
         let operations = self.operations.iter().map(|(operation, _)| &**operation);
         let counters = taken.as_ref().and_then(|taken| taken.rates.clone());
-        let routes = routes(operations, &inbox, auth, tenants, &self.limits, counters);
+        let routes = routes(
+            operations,
+            directs,
+            &inbox,
+            auth,
+            tenants,
+            &self.limits,
+            counters,
+        );
         let mut headers = Vec::new();
         for (name, value) in &self.headers {
             match response_header(name, value) {

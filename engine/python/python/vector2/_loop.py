@@ -19,6 +19,13 @@ _CLEANUP = 5
 _OPEN_AFTER = 1
 _WINDOWS = sys.platform == "win32"
 
+# A module adds itself to these when it is imported; the engine imports no module.
+# Each `on_open(units)` runs at every start, when the modules are open.
+on_open = []
+# Each `around(tenant, writes)` is an async context manager. It is entered around
+# the handlers of units that call a module (see `Steps.wraps`).
+around = []
+
 
 async def _make(steps, stack):
     """Waits for the values that need it, and opens those that are closed later."""
@@ -37,6 +44,10 @@ async def scoped(steps, sink):
     """Makes the values of one request, runs its handler and closes them."""
     async with contextlib.AsyncExitStack() as stack:
         await _make(steps, stack)
+        if steps.wraps:
+            # Entered last, so it ends before the values of the request are closed.
+            for enter in around:
+                await stack.enter_async_context(enter(steps.tenant, steps.writes))
         result = steps.run()
         if sink is not None:
             return await pump(result, sink)
@@ -72,6 +83,8 @@ async def serving(app, host=None, port=None, shared=None):
         # Modules open first, so providers and start hooks can use them, and close last.
         app._open_modules()
         stack.callback(app._close_modules)
+        for prepare in on_open:
+            prepare(app._units())
         steps = app._steps()
         try:
             await _make(steps, stack)

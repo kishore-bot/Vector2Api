@@ -1,14 +1,14 @@
 //! Python values to module cells, and module answers back to Python.
 //!
 //! Arguments are read once: texts and bytes are borrowed from the Python objects,
-//! and only lists are copied. Lists may nest two levels deep, which covers a
-//! `type` argument (a list of `[name, kind, required, nullable]`). A dataclass is the
-//! list of its fields in order, and its shape is read once per class.
+//! and only lists are copied. A dataclass is the list of its fields in order, and
+//! its shape is read once per class.
 
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyBytes, PyFloat, PyInt, PyList, PyString, PyTuple, PyType};
 use pyo3::{create_exception, exceptions::PyException};
+use typed_arena::Arena;
 use v2_abi::Cell;
 
 use super::shape::shape_of;
@@ -51,9 +51,8 @@ pub(crate) struct Args<'py> {
     items: Vec<Plan>,
 }
 
-/// Lists may be nested: arguments are level 1, their lists level 2, and the values
-/// inside a level-2 list are scalars only.
-const LAST_LIST_LEVEL: usize = 2;
+/// Deeper lists are refused. This also stops on a list that contains itself.
+const MAX_DEPTH: usize = 64;
 
 impl<'py> Args<'py> {
     /// Reads a tuple of arguments.
@@ -136,11 +135,7 @@ impl<'py> Args<'py> {
     }
 
     fn list(&mut self, value: &Bound<'py, PyAny>, level: usize) -> PyResult<Plan> {
-        if level > LAST_LIST_LEVEL {
-            return Err(PyValueError::new_err(
-                "a list nests too deep for a module. Send the inner list as bytes or text.",
-            ));
-        }
+        too_deep(level)?;
         let mut children = Vec::new();
         for item in value.try_iter()? {
             children.push(self.plan(&item?, level + 1)?);
@@ -149,6 +144,7 @@ impl<'py> Args<'py> {
     }
 
     fn dataclass(&mut self, value: &Bound<'py, PyAny>, level: usize) -> PyResult<Plan> {
+        too_deep(level)?;
         let shape = shape_of(value.py(), &value.get_type())?;
         let mut children = Vec::with_capacity(shape.fields.len());
         for field in &shape.fields {
@@ -168,11 +164,7 @@ impl<'py> Args<'py> {
                 "a module takes a dataclass class as a type, and this class is not one",
             ));
         }
-        if level >= LAST_LIST_LEVEL {
-            return Err(PyValueError::new_err(
-                "a type argument nests too deep for a module",
-            ));
-        }
+        too_deep(level)?;
         let shape = shape_of(class.py(), class)?;
         let mut entries = Vec::with_capacity(shape.fields.len());
         for field in &shape.fields {
@@ -194,62 +186,26 @@ impl<'py> Args<'py> {
     /// # Errors
     /// A text or a count is too long for a cell.
     pub(crate) fn with_cell<R>(&self, use_cell: impl FnOnce(&Cell<'_>) -> R) -> PyResult<R> {
-        // Lists of two levels: the innermost are built first, then the outer ones.
-        let mut inner: Vec<Vec<Cell<'_>>> = Vec::new();
-        for item in &self.items {
-            if let Plan::List(children) = item {
-                for child in children {
-                    if let Plan::List(grand) = child {
-                        inner.push(self.scalars(grand)?);
-                    }
-                }
-            }
-        }
-        let mut middle: Vec<Vec<Cell<'_>>> = Vec::new();
-        let mut next = 0;
-        for item in &self.items {
-            if let Plan::List(children) = item {
-                middle.push(self.level(children, &inner, &mut next)?);
-            }
-        }
-        let mut next = 0;
-        let top = self.level(&self.items, &middle, &mut next)?;
-        let args = Cell::list(&top).map_err(|_| PyValueError::new_err("too many arguments"))?;
+        let arena = Arena::new();
+        let args = self.list_cell(&self.items, &arena)?;
         Ok(use_cell(&args))
     }
 
-    fn scalars<'a>(&'a self, plans: &'a [Plan]) -> PyResult<Vec<Cell<'a>>> {
-        plans
-            .iter()
-            .map(|plan| match plan {
-                Plan::Value(scalar) => self.scalar(scalar),
-                Plan::List(_) => Err(PyValueError::new_err("a list nests too deep for a module")),
-            })
-            .collect()
-    }
-
-    fn level<'a>(
+    /// The arena keeps the lists alive while the cells point to them.
+    fn list_cell<'a>(
         &'a self,
         plans: &'a [Plan],
-        arrays: &'a [Vec<Cell<'a>>],
-        next: &mut usize,
-    ) -> PyResult<Vec<Cell<'a>>> {
+        arena: &'a Arena<Vec<Cell<'a>>>,
+    ) -> PyResult<Cell<'a>> {
         let mut cells = Vec::with_capacity(plans.len());
         for plan in plans {
-            match plan {
-                Plan::Value(scalar) => cells.push(self.scalar(scalar)?),
-                Plan::List(_) => {
-                    let array = arrays
-                        .get(*next)
-                        .ok_or_else(|| PyValueError::new_err("list not built"))?;
-                    *next += 1;
-                    cells.push(
-                        Cell::list(array).map_err(|_| PyValueError::new_err("list too long"))?,
-                    );
-                }
-            }
+            cells.push(match plan {
+                Plan::Value(scalar) => self.scalar(scalar)?,
+                Plan::List(items) => self.list_cell(items, arena)?,
+            });
         }
-        Ok(cells)
+        let cells: &'a Vec<Cell<'a>> = arena.alloc(cells);
+        Cell::list(cells).map_err(|_| PyValueError::new_err("a list is too long for a module"))
     }
 
     fn scalar<'a>(&'a self, scalar: &Scalar) -> PyResult<Cell<'a>> {
@@ -272,6 +228,15 @@ impl<'py> Args<'py> {
             Src::Keep(at) => Ok(self.keep[at].cast::<PyString>()?.to_str()?),
             Src::Owned(at) => Ok(self.owned[at].as_str()),
         }
+    }
+}
+
+fn too_deep(level: usize) -> PyResult<()> {
+    match level > MAX_DEPTH {
+        true => Err(PyValueError::new_err(format!(
+            "a value nests deeper than {MAX_DEPTH} levels, which no module takes"
+        ))),
+        false => Ok(()),
     }
 }
 

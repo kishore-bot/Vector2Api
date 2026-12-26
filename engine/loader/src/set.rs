@@ -202,7 +202,7 @@ impl Set {
 
     /// Calls a service and gives its bytes, without a copy. An answer that is not
     /// bytes is an error. The future does not borrow the arguments.
-    pub fn call_bytes(self: &Arc<Self>, target: u32, args: &Cell<'_>) -> impl Future<Output = Result<Bytes, CallError>> + Send + 'static {
+    pub fn call_bytes(self: &Arc<Self>, target: u32, args: &Cell<'_>) -> impl Future<Output = Result<Bytes, CallError>> + Send + 'static + use<> {
         let call = self.call(target, args);
         async move { bytes_of(call.await?) }
     }

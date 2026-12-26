@@ -3,6 +3,7 @@
 //! through `vector2._engine`.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 
 use pyo3::exceptions::PyRuntimeError;
@@ -124,11 +125,19 @@ fn startup(error: v2_loader::LoadError) -> PyErr {
 static CURRENT: RwLock<Option<Arc<Set>>> = RwLock::new(None);
 
 /// Opens the modules of `plan` for this worker. Called when the app starts.
-pub(crate) fn open(plan: Option<&Plan>) -> PyResult<()> {
+pub(crate) fn open(py: Python<'_>, plan: Option<&Plan>) -> PyResult<()> {
     let Some(plan) = plan else {
         return Ok(());
     };
-    let set = Set::open(&plan.loaded, &plan.sections, plan.kinds.clone(), CALLS).map_err(startup)?;
+    v2_loader::set_sink(log_line);
+    listen(&py.import("asyncio")?.call_method0("get_running_loop")?)?;
+    LISTENING.store(true, Relaxed);
+    let set = Set::open(&plan.loaded, &plan.sections, plan.kinds.clone(), CALLS);
+    let set = set.map_err(|error| {
+        // Writes the lines that say why, and takes the reader away again.
+        close(py);
+        startup(error)
+    })?;
     *CURRENT.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(set));
     Ok(())
 }
@@ -137,14 +146,19 @@ pub(crate) fn open(plan: Option<&Plan>) -> PyResult<()> {
 /// the loop. Called when the app stops.
 pub(crate) fn close(py: Python<'_>) {
     let set = CURRENT.write().unwrap_or_else(PoisonError::into_inner).take();
-    drop(set);
+    // Closing waits for the threads of the modules. They never need Python.
+    py.detach(move || drop(set));
+    LISTENING.store(false, Relaxed);
+    if let Err(error) = write_lines(py) {
+        error.write_unraisable(py, None);
+    }
     let reader = READER.lock().unwrap_or_else(PoisonError::into_inner).take();
     if let (Some(reader), Some(wake)) = (reader, WAKE.get()) {
         let _ = reader.bind(py).call_method1("remove_reader", (wake.fd(),));
     }
 }
 
-fn current() -> PyResult<Arc<Set>> {
+pub(super) fn current() -> PyResult<Arc<Set>> {
     let set = CURRENT.read().unwrap_or_else(PoisonError::into_inner).clone();
     set.ok_or_else(|| {
         PyRuntimeError::new_err(
@@ -154,7 +168,7 @@ fn current() -> PyResult<Arc<Set>> {
 }
 
 /// The service of a call, or the message that says which module to install.
-fn target(set: &Set, service: &str, entry: &str) -> PyResult<u32> {
+pub(super) fn target(set: &Set, service: &str, entry: &str) -> PyResult<u32> {
     set.target(service, entry).map_err(|_| {
         let module = service.split(['.', '/']).next().unwrap_or(service);
         PyRuntimeError::new_err(format!(
@@ -196,16 +210,7 @@ pub(crate) fn module_ask<'py>(
     let set = current()?;
     let target = target(&set, service, entry)?;
     let future = running.call_method0("create_future")?;
-    let wake = signal()?;
-    // The answer comes on another thread; the loop reads it on its own thread
-    // through this descriptor. Registered once per loop, and removed on close.
-    let mut reader = READER.lock().unwrap_or_else(PoisonError::into_inner);
-    if !reader.as_ref().is_some_and(|known| known.bind(py).is(&running)) {
-        let drain = wrap_pyfunction!(module_drain, py)?;
-        running.call_method1("add_reader", (wake.fd(), drain))?;
-        *reader = Some(running.clone().unbind());
-    }
-    drop(reader);
+    listen(&running)?;
     let args = Args::read(args)?;
     let waiting = future.clone().unbind();
     let hint = returns.map(Bound::unbind);
@@ -232,12 +237,72 @@ pub(crate) fn module_ask<'py>(
     Ok(future)
 }
 
+/// Answers and log lines come on other threads; the loop reads them on its own
+/// thread through a descriptor. Registered once per loop, and removed on close.
+fn listen(running: &Bound<'_, PyAny>) -> PyResult<()> {
+    let py = running.py();
+    let wake = signal()?;
+    let known = READER.lock().unwrap_or_else(PoisonError::into_inner);
+    if known.as_ref().is_some_and(|known| known.bind(py).is(running)) {
+        return Ok(());
+    }
+    // Not locked while Python runs.
+    drop(known);
+    let drain = wrap_pyfunction!(module_drain, py)?;
+    running.call_method1("add_reader", (wake.fd(), drain))?;
+    *READER.lock().unwrap_or_else(PoisonError::into_inner) = Some(running.clone().unbind());
+    Ok(())
+}
+
+/// Lines of modules that wait for the asyncio thread. More go to standard error.
+const LINES: usize = 1000;
+static LOGGED: Mutex<Vec<(u32, String)>> = Mutex::new(Vec::new());
+static LISTENING: AtomicBool = AtomicBool::new(false);
+
+/// A line of a module, on any thread. It never waits for Python.
+fn log_line(level: u32, line: &str) {
+    if let (true, Some(wake)) = (LISTENING.load(Relaxed), WAKE.get()) {
+        let mut logged = LOGGED.lock().unwrap_or_else(PoisonError::into_inner);
+        if logged.len() < LINES {
+            logged.push((level, line.to_owned()));
+            drop(logged);
+            wake.signal();
+            return;
+        }
+    }
+    // A line can hold a value of `secrets.toml`, such as a password in an address.
+    eprintln!("{}", v2_config::redact::redact(line));
+}
+
+/// Gives the lines to the logging of Python, which hides secrets too.
+fn write_lines(py: Python<'_>) -> PyResult<()> {
+    let lines = std::mem::take(&mut *LOGGED.lock().unwrap_or_else(PoisonError::into_inner));
+    if lines.is_empty() {
+        return Ok(());
+    }
+    let log = py.import("logging")?.call_method1("getLogger", ("vector2",))?;
+    for (level, line) in lines {
+        let level = match level {
+            v2_abi::level::ERROR => 40,
+            v2_abi::level::WARN => 30,
+            v2_abi::level::INFO => 20,
+            _ => 10,
+        };
+        log.call_method1("log", (level, "%s", line))?;
+    }
+    Ok(())
+}
+
 /// Sets the futures of the answers that came. Called by the asyncio loop when the
 /// descriptor is readable. One failing item does not stop the others.
 #[pyfunction]
 pub(crate) fn module_drain(py: Python<'_>) -> PyResult<()> {
     if let Some(wake) = WAKE.get() {
         wake.clear();
+    }
+    // A broken log handler must not cost an answer.
+    if let Err(error) = write_lines(py) {
+        error.write_unraisable(py, None);
     }
     let ready = std::mem::take(&mut *READY.lock().unwrap_or_else(PoisonError::into_inner));
     for item in ready {

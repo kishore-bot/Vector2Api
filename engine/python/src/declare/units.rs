@@ -29,6 +29,10 @@ pub(crate) struct Argument {
 }
 
 impl Argument {
+    pub fn parts(&self) -> (&Builder, Option<&Py<PyAny>>) {
+        (&self.builder, self.default.as_ref())
+    }
+
     pub fn build<'py>(&self, py: Python<'py>, value: &Value) -> PyResult<Bound<'py, PyAny>> {
         match (value, &self.default) {
             (Value::Null, Some(default)) => Ok(default.bind(py).clone()),

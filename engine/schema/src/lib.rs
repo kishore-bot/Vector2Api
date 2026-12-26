@@ -6,6 +6,7 @@ mod read;
 mod text_rule;
 mod types;
 
+pub use formats::micros;
 pub use read::{parse_json, shorten};
 pub use text_rule::TextRule;
 pub use types::{Data, Field, MAX_PROBLEMS, MAX_TEXT_BYTES, Place, Problem, Type, data_kind};

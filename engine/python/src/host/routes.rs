@@ -11,15 +11,18 @@ use v2_runtime::Route;
 use v2_security::{RateStore, local_rates};
 
 use super::auth::FixedAuth;
+use super::direct::{self, Direct};
 use crate::bridge::inbox::{Inbox, operation};
 use crate::declare::Operation;
 
 /// One route for each operation. The number of a route is the number of its handler.
 ///
+/// `directs` has the module call of each operation that needs no Python.
 /// `counters` are the rate counters that the workers share. Without them each
 /// process counts its own callers.
 pub(super) fn routes<'a>(
     operations: impl Iterator<Item = &'a Operation>,
+    directs: Vec<Option<Direct>>,
     inbox: &Arc<Inbox>,
     auth: FixedAuth,
     tenants: usize,
@@ -36,9 +39,13 @@ pub(super) fn routes<'a>(
     let mut rates = counters;
     let mut gates: HashMap<usize, Arc<Gate>> = HashMap::new();
     let mut routes = Vec::new();
-    for (number, from) in operations.enumerate() {
-        let run = operation(inbox.clone(), number);
-        let mut route = Route::new(from.method.clone(), &from.path, run)
+    for ((number, from), direct) in operations.enumerate().zip(directs) {
+        let (method, path) = (from.method.clone(), &from.path);
+        let route = match direct {
+            Some(direct) => Route::new(method, path, direct::operation(direct, auth.clone())),
+            None => Route::new(method, path, operation(inbox.clone(), number)),
+        };
+        let mut route = route
             .path_params(from.path_params.clone())
             .query(QuerySchema::new(from.query_params.clone()))
             .json_body(from.body.clone())
