@@ -9,6 +9,7 @@ members = [
     "engine/router",
     "engine/security",
     "engine/runtime",
+    "engine/flow",
     "engine/sdk",
     "engine/transport",
     "engine/server",

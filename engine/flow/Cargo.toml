@@ -1,0 +1,18 @@
+[package]
+name = "v2-flow"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+# Only for the tests of thread orders: RUSTFLAGS="--cfg loom". The library uses
+# the lock of loom there, so it cannot be a dev-dependency. A normal build does
+# not compile it.
+[target.'cfg(loom)'.dependencies]
+loom = { version = "0.7.3", features = ["futures"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }
