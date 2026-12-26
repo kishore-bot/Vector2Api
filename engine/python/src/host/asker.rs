@@ -12,15 +12,11 @@ use std::time::Instant;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use v2_loader::Holder;
-
-use crate::values::Caller;
+use v2_security::Verified;
 
 #[pyclass(frozen, module = "vector2._engine")]
 pub(crate) struct Asker {
-    #[pyo3(get)]
-    tenant: String,
-    #[pyo3(get)]
-    user: String,
+    who: Verified,
     /// The handle, as the module cell carries it (a bit pattern of the number).
     handle: u64,
     open: AtomicBool,
@@ -32,12 +28,9 @@ impl Asker {
     ///
     /// # Errors
     /// The worker has no room for one more request with a caller.
-    pub(crate) fn open(id: u32, caller: &Caller, depth: u8, until: Option<Instant>) -> PyResult<Self> {
+    pub(crate) fn open(who: Verified, depth: u8, until: Option<Instant>) -> PyResult<Self> {
         let holder = Holder {
-            caller: id,
-            tenant: caller.tenant.clone(),
-            user: caller.user_id.clone(),
-            permissions: caller.permissions.clone(),
+            who: who.clone(),
             depth,
             until,
         };
@@ -47,19 +40,10 @@ impl Asker {
             )
         })?;
         Ok(Self {
-            tenant: caller.tenant.clone(),
-            user: caller.user_id.clone(),
+            who,
             handle,
             open: AtomicBool::new(true),
         })
-    }
-
-    pub(crate) fn tenant(&self) -> &str {
-        &self.tenant
-    }
-
-    pub(crate) fn user(&self) -> &str {
-        &self.user
     }
 
     /// The handle for a module cell.
@@ -67,9 +51,15 @@ impl Asker {
         self.handle
     }
 
-    /// The permissions of the caller, copied for a module cell.
-    pub(crate) fn permissions(&self) -> Vec<String> {
-        v2_loader::handle_holder(self.handle).map_or_else(Vec::new, |holder| holder.permissions)
+    /// The permissions that count, for a module cell. None after the request.
+    pub(crate) fn permissions(&self) -> impl Iterator<Item = &str> {
+        let open = self.open.load(Relaxed);
+        open.then(|| self.who.permissions()).into_iter().flatten()
+    }
+
+    /// A limited credential, such as an API key.
+    pub(crate) fn limited(&self) -> bool {
+        self.who.limited()
     }
 
     /// Ends the handle. Later use of it is refused by the modules.
@@ -82,6 +72,16 @@ impl Asker {
 
 #[pymethods]
 impl Asker {
+    #[getter]
+    pub(crate) fn tenant(&self) -> &str {
+        self.who.tenant()
+    }
+
+    #[getter]
+    pub(crate) fn user(&self) -> &str {
+        self.who.user()
+    }
+
     /// Ends the handle now. Called when the request ends; also when it is dropped.
     fn close(&self) {
         self.end();

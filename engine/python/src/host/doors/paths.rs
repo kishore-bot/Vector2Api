@@ -29,9 +29,9 @@ pub(crate) fn placed(name: &str, mut routes: Vec<WebRoute>, path: Option<Option<
 
 /// Refuses what the app cannot run: a web path that the app's router already
 /// answers, two module routes with one method and path, or a route that needs a
-/// caller when the app has no tokens. `app` is each route of the app as
+/// caller when the app has nothing that says who calls. `app` is each route of the app as
 /// `(method, path, handler)`.
-pub(crate) fn check(specs: &[WebRoute], app: &[(&Method, &str, &str)], no_tokens: bool) -> PyResult<()> {
+pub(crate) fn check(specs: &[WebRoute], app: &[(&Method, &str, &str)], no_callers: bool) -> PyResult<()> {
     if specs.is_empty() {
         return Ok(());
     }
@@ -56,10 +56,10 @@ pub(crate) fn check(specs: &[WebRoute], app: &[(&Method, &str, &str)], no_tokens
         if specs[..at].iter().any(|one| one.path == spec.path && one.method == spec.method) {
             stop!("{} {} is declared more than once by the modules in use.", spec.method, spec.path);
         }
-        if !spec.public && no_tokens {
+        if !spec.public && no_callers {
             stop!(
-                "the module route {} {} needs a known caller, but the app has no tokens. Pass tokens in \
-                 dev, or set public = true on the route.",
+                "the module route {} {} needs a known caller, but the app has no tokens and no module \
+                 that says who calls. Pass tokens in dev, or set public = true on the route.",
                 spec.method,
                 spec.path
             );

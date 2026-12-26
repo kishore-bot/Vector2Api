@@ -16,9 +16,6 @@ use v2_core::limits::Gate;
 use v2_loader::{Completer, Doors, Owned, Switch, cell_answer};
 use v2_abi::{Cell, OK};
 use v2_runtime::App as Routes;
-use v2_security::Caller;
-
-use super::auth::FixedAuth;
 
 pub(crate) use info::{Info, of as infos_of};
 pub(crate) use paths::{check as check_web, placed as place_web};
@@ -31,7 +28,6 @@ const INNER_CALLS: usize = 64;
 
 pub(crate) struct Engine {
     app: RwLock<Option<Weak<Routes>>>,
-    auth: RwLock<Option<Arc<FixedAuth>>>,
     infos: RwLock<Arc<[Info]>>,
     /// `request_deadline` of the app, for a call without an end of its own.
     deadline: RwLock<Duration>,
@@ -47,7 +43,6 @@ impl Engine {
     pub(crate) fn new() -> Self {
         Self {
             app: RwLock::new(None),
-            auth: RwLock::new(None),
             infos: RwLock::new(Arc::from(Vec::new())),
             deadline: RwLock::new(Duration::ZERO),
             runtime: RwLock::new(None),
@@ -56,9 +51,8 @@ impl Engine {
     }
 
     /// Binds the routes of the app. Called when its server is made.
-    pub(crate) fn bind(&self, app: Weak<Routes>, auth: Arc<FixedAuth>, infos: Vec<Info>, deadline: Duration) {
+    pub(crate) fn bind(&self, app: Weak<Routes>, infos: Vec<Info>, deadline: Duration) {
         *self.app.write().unwrap_or_else(PoisonError::into_inner) = Some(app);
-        *self.auth.write().unwrap_or_else(PoisonError::into_inner) = Some(auth);
         *self.infos.write().unwrap_or_else(PoisonError::into_inner) = infos.into();
         *self.deadline.write().unwrap_or_else(PoisonError::into_inner) = deadline;
     }
@@ -70,10 +64,6 @@ impl Engine {
 
     fn app(&self) -> Option<Arc<Routes>> {
         read(&self.app).as_ref()?.upgrade()
-    }
-
-    fn caller(&self, id: u32) -> Option<Caller> {
-        read(&self.auth).as_ref()?.caller(id)
     }
 
     fn deadline(&self) -> Duration {

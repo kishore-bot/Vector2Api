@@ -7,29 +7,20 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use http::Method;
-use http::header::{ALLOW, AUTHORIZATION, CONTENT_TYPE};
+use http::header::{ALLOW, CONTENT_TYPE};
 use v2_core::error::{invalid, too_many};
 use v2_core::limits::Permit;
 use v2_core::pulse::{SpanKind, Trace};
 use v2_core::{Error, Response, etag};
 use v2_schema::{MAX_PROBLEMS, Place, Problem, Value};
-use v2_security::{Access, AdaptivePermit, Caller, Identity, RateRefusal, bearer_token};
+use v2_security::{Access, AdaptivePermit, Caller, Identity, RateRefusal};
 
 use crate::app::App;
+use crate::grant::Grant;
 use crate::idempotency::{Keyed, idempotency_key};
-use crate::inner::allowed;
 use crate::media::{accept_query, is_json, wants_events};
 use crate::request::{Call, Head, RawRequest};
 use crate::route::{Bearer, Route};
-
-/// What `Service::authorize` checked for one head: the route, and the caller
-/// with its permissions. Takes no places, so it may wait for the body.
-struct Grant {
-    route: usize,
-    caller: Option<Caller>,
-    identity: Option<Identity>,
-    access: Option<Access>,
-}
 
 impl App {
     pub(crate) fn admit_head(
@@ -79,99 +70,6 @@ impl App {
         Ok((index, path))
     }
 
-    /// Checks the credentials and the permission of a route. Takes no places,
-    /// so a transport may call it before it reads the body.
-    fn grant(
-        &self,
-        index: usize,
-        head: &Head<'_>,
-        trace: Option<&Arc<Trace>>,
-        admission: Option<u16>,
-    ) -> Result<Grant, Response> {
-        let route = &self.routes[index];
-        let security = trace.map(|trace| trace.span(SpanKind::Security, admission));
-        let (caller, identity, access) = match &route.auth {
-            None => (None, None, None),
-            Some(Bearer::Fixed(auth)) if route.optional => {
-                // A public route: a right token gives the caller, anything else gives none.
-                let caller = bearer_token(head.headers).and_then(|token| auth.verify(token));
-                (caller, None, None)
-            }
-            Some(auth) => {
-                let unauthorized = || Response::from(Error::UnknownCaller);
-                // The header wins, also when it is wrong.
-                let token = match &route.cookie {
-                    Some(cookie) if !head.headers.contains_key(AUTHORIZATION) => {
-                        cookie.token(head.method, head.headers)?
-                    }
-                    _ => bearer_token(head.headers).ok_or_else(unauthorized)?,
-                };
-                match auth {
-                    Bearer::Fixed(auth) => {
-                        let caller = auth.verify(token).ok_or_else(unauthorized)?;
-                        let access = allowed(route, &**auth, caller)?;
-                        (Some(caller), None, access)
-                    }
-                    Bearer::Identity(auth) => {
-                        let identity = auth.verify(token).ok_or_else(|| {
-                            if auth.unknown(token) {
-                                Error::RolesUnknown.into()
-                            } else {
-                                unauthorized()
-                            }
-                        })?;
-                        let access = match &route.access {
-                            None => None,
-                            Some(table) => Some(table.of(
-                                &identity.tenant,
-                                &identity.user_id,
-                                &identity.permissions,
-                            )?),
-                        };
-                        let access = match &identity.cap {
-                            None => access,
-                            Some(cap) => Some(
-                                access
-                                    .unwrap_or_else(|| Access::of_names(&identity.permissions))
-                                    .capped(cap),
-                            ),
-                        };
-                        if route
-                            .permission
-                            .as_deref()
-                            .is_some_and(|name| match &access {
-                                Some(access) => !access.permits(name),
-                                None => !identity
-                                    .permissions
-                                    .iter()
-                                    .any(|permission| permission == name),
-                            })
-                        {
-                            return Err(Error::Forbidden.into());
-                        }
-                        (None, Some(identity), access)
-                    }
-                }
-            }
-        };
-        drop(security);
-        if let (Some(trace), Some(pulse)) = (trace, &self.pulse) {
-            match (caller, &identity) {
-                (Some(caller), _) => trace.tenant(pulse, &caller.tenant),
-                (_, Some(identity)) => trace.tenant(pulse, &identity.tenant),
-                _ => {}
-            }
-        }
-        // After the credentials, so a request without them still gets its 401.
-        self.check_write(head.method, head.headers)?;
-        Ok(Grant {
-            route: index,
-            caller,
-            identity,
-            access,
-        })
-    }
-
     /// The rest of admission: places, values, the body type, the rate limit and the call.
     fn values(
         &self,
@@ -190,12 +88,12 @@ impl App {
             access,
             ..
         } = grant;
-        let permits = places(route, caller, identity.as_ref())?;
+        let permits = places(route, caller, identity.as_deref())?;
         let values = values_of(route, head, path, trace, admission)?;
         body_type(route, head)?;
         let client = self.client(head);
         let adaptive_permit = if invoke {
-            pacing(route, caller, identity.as_ref(), client)?
+            pacing(route, caller, identity.as_deref(), client)?
         } else {
             None
         };
@@ -227,9 +125,9 @@ impl App {
             access,
             ..
         } = grant;
-        let permits = places(route, caller, identity.as_ref())?;
+        let permits = places(route, caller, identity.as_deref())?;
         let client = self.client(head);
-        let adaptive_permit = pacing(route, caller, identity.as_ref(), client)?;
+        let adaptive_permit = pacing(route, caller, identity.as_deref(), client)?;
         let holds = Holds {
             caller,
             identity,
@@ -276,7 +174,7 @@ impl App {
 /// What admission holds before the values of a request are read.
 pub(crate) struct Holds {
     pub(crate) caller: Option<Caller>,
-    pub(crate) identity: Option<Identity>,
+    pub(crate) identity: Option<Arc<Identity>>,
     pub(crate) access: Option<Access>,
     pub(crate) permits: [Option<Permit>; 3],
     pub(crate) adaptive_permit: Option<AdaptivePermit>,

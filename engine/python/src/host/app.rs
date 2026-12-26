@@ -7,13 +7,14 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
 use v2_config::{Config, EventLoop, LimitSettings, ServerSettings, Shape};
 
-use super::make::{Maker, Steps};
+use super::make::Maker;
+use super::steps::Steps;
 use super::modules;
 use super::reach::Reach;
 use super::server::Server;
 use super::web::Web;
 use super::workers::{Shared, run_seat};
-use super::{read, start};
+use super::{read, start, starts};
 use crate::declare::{Hook, Operation};
 use crate::errors::from_core;
 use crate::values::Caller;
@@ -96,7 +97,11 @@ impl App {
     fn run(slf: &Bound<'_, Self>, host: Option<&str>, port: Option<u16>) -> PyResult<()> {
         let py = slf.py();
         let app = slf.get();
-        let rates = app.operations.iter().any(|(one, _)| one.rate.is_some());
+        let module_rates = app
+            .modules
+            .as_ref()
+            .is_some_and(|plan| plan.web_routes().iter().any(|route| route.rate.is_some()));
+        let rates = module_rates || app.operations.iter().any(|(one, _)| one.rate.is_some());
         let server = app.settings(host.map(str::to_owned), port);
         // With several workers this process is either a worker or the supervisor.
         let shared = run_seat(py, app.server.workers, &server, rates)?;
@@ -127,6 +132,22 @@ impl App {
     /// modules prepare when the app starts.
     fn _units(&self, py: Python<'_>) -> Py<PyTuple> {
         self.classes.clone_ref(py)
+    }
+
+    /// `(module, service)` of each module that names a service for `kind`,
+    /// "prepare" or "ready".
+    fn _module_starts(&self, kind: &str) -> PyResult<Vec<(String, String)>> {
+        starts::starts(self.modules.as_ref(), kind)
+    }
+
+    /// Calls the start service of one module. Awaiting it gives its answer.
+    fn _module_start<'py>(
+        &self,
+        py: Python<'py>,
+        module: &str,
+        service: &str,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        starts::start(py, module, service)
     }
 
     /// Closes the modules in use. `vector2._loop` calls it when the app stops.

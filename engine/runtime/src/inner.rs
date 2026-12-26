@@ -6,17 +6,20 @@
 //! same tenant, and a second one could wait for it. The rates count, else a loop in
 //! a module would go around them.
 
+use std::sync::Arc;
+
 use bytes::Bytes;
 use http::header::CONTENT_TYPE;
 use http::{HeaderMap, HeaderValue, StatusCode};
 use v2_core::error::{error_response, too_many};
 use v2_core::{Error, Response};
-use v2_security::{Access, Authenticator, Caller};
+use v2_security::Identity;
 
 use crate::admission::{Holds, assemble, body_type, pacing, values_of};
 use crate::app::App;
+use crate::grant::permitted;
 use crate::request::{Call, Head};
-use crate::route::{Bearer, Route};
+use crate::route::Bearer;
 
 /// The parts of the request that a module call makes from its input.
 pub struct InnerParts {
@@ -30,7 +33,7 @@ pub struct InnerParts {
 
 impl App {
     /// Checks a call from a module to route `index`, as a request from outside would
-    /// be checked. `caller` is the verified caller of the request that asks, or None.
+    /// be checked. `identity` is the verified caller of the request that asks, or None.
     /// `parts` is asked only when the caller may use the route, so a refusal says
     /// nothing about its parameters. The result goes to `App::run`.
     ///
@@ -42,24 +45,29 @@ impl App {
     pub fn admit_inner(
         &self,
         index: usize,
-        caller: Option<Caller>,
+        identity: Option<Arc<Identity>>,
         parts: impl FnOnce() -> Result<InnerParts, String>,
     ) -> Result<(Call, Bytes), Response> {
         let route = self.routes.get(index).ok_or_else(|| Response::from(Error::NotFound))?;
         if route.streams {
             return Err(refuse("this route is a stream, which a module cannot call"));
         }
-        let (caller, access) = match (&route.auth, caller) {
+        let (identity, access) = match (&route.auth, identity) {
             (None, _) => (None, None),
-            (Some(Bearer::Fixed(auth)), Some(caller)) => (Some(caller), allowed(route, &**auth, caller)?),
-            (Some(Bearer::Fixed(_)), None) if route.optional => (None, None),
-            (Some(Bearer::Fixed(_)), None) => return Err(Response::from(Error::UnknownCaller)),
-            (Some(Bearer::Identity(_)), _) => {
-                return Err(refuse("a module cannot call a route that takes a live identity yet"));
+            (Some(Bearer::Identity(_)), Some(identity)) => {
+                let access = permitted(route, &identity)?;
+                (Some(identity), access)
+            }
+            (Some(Bearer::Identity(_)), None) if route.optional => (None, None),
+            (Some(Bearer::Identity(_)), None) => return Err(Response::from(Error::UnknownCaller)),
+            (Some(Bearer::Fixed(_)), _) => {
+                return Err(refuse("a module cannot call a route that takes a numbered caller"));
             }
         };
-        if let (Some(tenants), Some(caller)) = (&route.tenants, caller) {
-            tenants.take_rate(caller.tenant).map_err(|wait| too_many(wait.0))?;
+        if let (Some(tenants), Some(identity)) = (&route.tenants, &identity) {
+            tenants
+                .take_rate_named(&identity.tenant)
+                .map_err(|wait| too_many(wait.0))?;
         }
         let mut permits = [None, None, None];
         for (at, gate) in [&route.outer_gate, &route.gate].into_iter().enumerate() {
@@ -81,10 +89,10 @@ impl App {
         };
         let values = values_of(route, &head, parts.path, None, None)?;
         body_type(route, &head)?;
-        let adaptive_permit = pacing(route, caller, None, None)?;
+        let adaptive_permit = pacing(route, None, identity.as_deref(), None)?;
         let holds = Holds {
-            caller,
-            identity: None,
+            caller: None,
+            identity,
             access,
             permits,
             adaptive_permit,
@@ -93,25 +101,6 @@ impl App {
         let call = assemble(index, route, &head, None, holds, values);
         Ok((call, Bytes::from(parts.body)))
     }
-}
-
-/// Checks a verified caller against a route that names a permission or roles.
-/// Returns the caller's access when the route uses roles.
-pub(crate) fn allowed(route: &Route, auth: &dyn Authenticator, caller: Caller) -> Result<Option<Access>, Response> {
-    let access = match &route.access {
-        None => None,
-        Some(table) => {
-            let (tenant, user, claimed) = auth.member(caller).ok_or(Error::Forbidden)?;
-            Some(table.of(tenant, user, claimed)?)
-        }
-    };
-    if route.permission.as_deref().is_some_and(|name| match &access {
-        Some(access) => !access.permits(name),
-        None => !auth.permits(caller, name),
-    }) {
-        return Err(Response::from(Error::Forbidden));
-    }
-    Ok(access)
 }
 
 /// A refusal that the module may show: a 400 with the given words.

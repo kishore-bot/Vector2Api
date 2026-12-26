@@ -14,16 +14,18 @@ use tokio::sync::{Notify, oneshot};
 use v2_core::{Error, Response};
 use v2_runtime::{Call, Reply};
 use v2_schema::{Data, Value};
+use v2_security::Verified;
 
 use super::pipe::{self, Pipe};
 use super::wake::{Fd, Wake};
+use crate::host::verified;
 
 /// One request for a Python handler.
 pub(crate) struct Job {
     pub id: u64,
     pub handler: usize,
-    /// Index into the server's caller list.
-    pub caller: Option<usize>,
+    /// The verified caller, as it counts for this request.
+    pub who: Option<Verified>,
     pub path: Vec<Value>,
     pub args: Vec<Value>,
     pub data: Option<Data>,
@@ -165,7 +167,7 @@ impl Inbox {
         let job = Job {
             id,
             handler,
-            caller: call.caller.map(|caller| caller.id as usize),
+            who: verified(call.identity, call.access),
             path: call.path,
             args: call.args,
             data: call.data,

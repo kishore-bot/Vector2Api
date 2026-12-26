@@ -16,6 +16,8 @@ log = logging.getLogger("vector2")
 
 # How long cancelled handlers may clean up.
 _CLEANUP = 5
+# How long a module has to answer its `prepare` or `ready` service.
+_MODULE_START = 30
 # A stream without an item for so long starts its answer, so the client knows.
 _OPEN_AFTER = 1
 _WINDOWS = sys.platform == "win32"
@@ -120,6 +122,7 @@ async def serving(app, host=None, port=None, shared=None):
         # Modules open first, so providers and start hooks can use them, and close last.
         app._open_modules()
         stack.callback(app._close_modules)
+        await _started(app, "prepare")
         for prepare in on_open:
             prepare(app._units())
         steps = app._steps()
@@ -130,6 +133,9 @@ async def serving(app, host=None, port=None, shared=None):
             raise
         await stack.enter_async_context(_hooks(app._hooks(steps)))
         server = app._server(steps, loop, loop.create_future(), host, port, shared)
+        # The port is still closed. `engine.routes/1` answers; `engine.call/1` does not
+        # yet, because the network thread that runs a route starts with the port.
+        await _started(app, "ready")
         server.start()
         if shared is not None:
             shared.announce()
@@ -138,6 +144,19 @@ async def serving(app, host=None, port=None, shared=None):
             yield server
         finally:
             await _end(server, loop)
+
+
+async def _started(app, kind):
+    """Calls the services that modules name as `prepare` or `ready`, one after the
+    other, in the order in which the modules were opened."""
+    for module, service in app._module_starts(kind):
+        try:
+            async with asyncio.timeout(_MODULE_START):
+                await app._module_start(module, service)
+        except TimeoutError as error:
+            raise StartupError(f"the module {module} did not answer {service} within {_MODULE_START}s") from error
+        except Exception as error:
+            raise StartupError(f"the module {module} cannot start: {error}") from error
 
 
 async def _end(server, loop):
@@ -238,6 +257,10 @@ async def _command(app, service, entry, words, folder, flavor):
     async with contextlib.AsyncExitStack() as stack:
         app._open_modules()
         stack.callback(app._close_modules)
+        try:
+            await _started(app, "prepare")
+        except StartupError as error:
+            return 1, f"error: {error}\n"
         for prepare in on_open:
             prepare(app._units())
         try:

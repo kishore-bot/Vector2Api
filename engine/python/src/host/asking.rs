@@ -1,0 +1,83 @@
+//! `module_call` and `module_ask`: a call of a module service from Python.
+
+use std::sync::Arc;
+
+use pyo3::prelude::*;
+use pyo3::types::PyTuple;
+use v2_loader::Set;
+
+use super::cancel::Dropped;
+use super::delivery::{answer_value, listen, ready};
+use super::modules::{current, not_private, target};
+use crate::bridge::answers::module_error;
+use crate::bridge::cells::Args;
+
+/// Calls a service that answers at once, and returns the value. A later answer is
+/// an error: use `module_ask`.
+#[pyfunction]
+#[pyo3(signature = (service, args, returns = None, entry = ""))]
+pub(crate) fn module_call<'py>(
+    py: Python<'py>,
+    service: &str,
+    args: &Bound<'py, PyTuple>,
+    returns: Option<Bound<'py, PyAny>>,
+    entry: &str,
+) -> PyResult<Bound<'py, PyAny>> {
+    let set = current()?;
+    let target = target(&set, service, entry)?;
+    not_private(&set, target, service)?;
+    let args = Args::read(args)?;
+    let answer = args.with_cell(|cell| set.call_now(target, cell))?;
+    let answer = answer.map_err(|error| module_error(py, error))?;
+    answer_value(py, &answer, returns.as_ref())
+}
+
+/// Calls a service that may answer later. Awaiting it gives the value.
+#[pyfunction]
+#[pyo3(signature = (service, args, returns = None, entry = ""))]
+pub(crate) fn module_ask<'py>(
+    py: Python<'py>,
+    service: &str,
+    args: &Bound<'py, PyTuple>,
+    returns: Option<Bound<'py, PyAny>>,
+    entry: &str,
+) -> PyResult<Bound<'py, PyAny>> {
+    let running = py.import("asyncio")?.call_method0("get_running_loop")?;
+    let set = current()?;
+    let target = target(&set, service, entry)?;
+    not_private(&set, target, service)?;
+    ask(&running, &set, target, args, returns)
+}
+
+/// Starts a call of the module service `target`, and gives the future of its answer
+/// on the loop `running`.
+pub(super) fn ask<'py>(
+    running: &Bound<'py, PyAny>,
+    set: &Arc<Set>,
+    target: u32,
+    args: &Bound<'py, PyTuple>,
+    returns: Option<Bound<'py, PyAny>>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let py = running.py();
+    let future = running.call_method0("create_future")?;
+    listen(running)?;
+    let args = Args::read(args)?;
+    let waiting = future.clone().unbind();
+    let hint = returns.map(Bound::unbind);
+    let started = args.with_cell(|cell| {
+        set.call_with_cancel(
+            target,
+            cell,
+            Box::new(move |answer| {
+                ready(waiting, answer, hint);
+            }),
+        )
+    })?;
+    let cancel = started.map_err(|error| module_error(py, error))?;
+    // Cancelling the future cancels the call in the module. An answer that comes
+    // later is then dropped.
+    if let Some(cancel) = cancel {
+        future.call_method1("add_done_callback", (Py::new(py, Dropped::new(cancel))?,))?;
+    }
+    Ok(future)
+}

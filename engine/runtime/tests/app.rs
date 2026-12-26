@@ -6,9 +6,9 @@ use http::{HeaderMap, HeaderName, HeaderValue, Method};
 use v2_core::Response;
 use v2_router::{Param, QuerySchema};
 use v2_runtime::native::{ListQuery, MemoryTable};
-use v2_runtime::{App, BuildError, Call, Head, Reply, Route, Service};
+use v2_runtime::{App, BuildError, Call, Head, InnerParts, Reply, Route, Service};
 use v2_schema::{Value, json};
-use v2_security::{Authenticator, Caller, Identity, IdentityAuthenticator, StaticTokens};
+use v2_security::{Authenticator, Caller, Identity, IdentityAuthenticator, Refusal, StaticTokens};
 
 fn text(s: &str) -> Value {
     Value::Text(s.into())
@@ -148,20 +148,16 @@ fn credentials_must_be_one_known_token() {
 fn live_identity_is_owned_by_the_call_and_bearer_size_is_bounded() {
     struct Live;
     impl IdentityAuthenticator for Live {
-        fn verify(&self, token: &[u8]) -> Option<Identity> {
-            Some(Identity {
-                tenant: "blue".into(),
-                user_id: token.len().to_string(),
-                permissions: Vec::new(),
-                cap: None,
-            })
+        fn verify(&self, token: &[u8]) -> Result<Arc<Identity>, Refusal> {
+            let user = token.len().to_string();
+            Ok(Arc::new(Identity::new("blue".into(), user, Vec::new(), None)))
         }
     }
     let route = Route::new(Method::GET, "/", |call, _| {
         assert!(call.caller.is_none());
         let identity = call.identity.unwrap();
         assert_eq!(identity.tenant, "blue");
-        Reply::Now(Response::empty(http::StatusCode::OK).body(identity.user_id))
+        Reply::Now(Response::empty(http::StatusCode::OK).body(identity.user_id.clone()))
     })
     .identity_bearer(Arc::new(Live));
     let app = App::new(vec![route]).unwrap();
@@ -179,13 +175,10 @@ fn live_identity_is_owned_by_the_call_and_bearer_size_is_bounded() {
 fn permission_is_required_before_dispatch_in_both_authentication_modes() {
     struct Live;
     impl IdentityAuthenticator for Live {
-        fn verify(&self, token: &[u8]) -> Option<Identity> {
-            Some(Identity {
-                tenant: "blue".into(),
-                user_id: "user".into(),
-                permissions: vec![std::str::from_utf8(token).ok()?.into()],
-                cap: None,
-            })
+        fn verify(&self, token: &[u8]) -> Result<Arc<Identity>, Refusal> {
+            let name = std::str::from_utf8(token).map_err(|_| Refusal::Unknown)?;
+            let identity = Identity::new("blue".into(), "user".into(), vec![name.into()], None);
+            Ok(Arc::new(identity))
         }
     }
 
@@ -457,4 +450,61 @@ fn every_byte_at_every_position_is_escaped_rightly() {
             );
         }
     }
+}
+
+/// `down` cannot be judged, `bad` is not known, any other token is a caller.
+struct Words;
+
+impl IdentityAuthenticator for Words {
+    fn verify(&self, token: &[u8]) -> Result<Arc<Identity>, Refusal> {
+        match token {
+            b"down" => Err(Refusal::Unavailable),
+            b"bad" => Err(Refusal::Unknown),
+            _ => {
+                let names = vec!["read".to_owned()];
+                Ok(Arc::new(Identity::new("t".into(), "u".into(), names, None)))
+            }
+        }
+    }
+}
+
+#[test]
+fn an_optional_route_takes_no_wrong_token_and_no_guess_when_it_cannot_judge() {
+    let route = Route::new(Method::GET, "/", |call, _| {
+        let known = if call.identity.is_some() { "yes" } else { "no" };
+        Reply::Now(Response::empty(http::StatusCode::OK).body(known))
+    })
+    .identity_bearer(Arc::new(Words))
+    .optional();
+    let app = App::new(vec![route]).unwrap();
+    let ask = |headers: &[&str]| send(&app, Method::GET, "/", "", headers);
+    assert_eq!(ask(&[]).body, "no");
+    assert_eq!(ask(&["Bearer bad"]).body, "no");
+    assert_eq!(ask(&["Bearer good"]).body, "yes");
+    assert_eq!(ask(&["Bearer down"]).status, 503);
+}
+
+#[test]
+fn a_module_call_for_a_capped_caller_stays_inside_the_cap() {
+    let route = |needs| {
+        let ok = |_, _| Reply::Now(Response::empty(http::StatusCode::OK));
+        Route::new(Method::GET, needs, ok)
+            .identity_bearer(Arc::new(Words))
+            .allow(if needs == "/read" { "read" } else { "write" })
+    };
+    let app = App::new(vec![route("/read"), route("/write")]).unwrap();
+    let names = vec!["read".to_owned(), "write".to_owned()];
+    let cap = Some(vec!["read".to_owned()]);
+    let identity = Arc::new(Identity::new("t".into(), "u".into(), names, cap));
+    let parts = || {
+        Ok(InnerParts {
+            path: Vec::new(),
+            query: String::new(),
+            body: Vec::new(),
+        })
+    };
+    assert!(app.admit_inner(0, Some(identity.clone()), parts).is_ok());
+    let refused = app.admit_inner(1, Some(identity), parts).unwrap_err();
+    assert_eq!(refused.status, 403);
+    assert_eq!(app.admit_inner(0, None, parts).unwrap_err().status, 401);
 }

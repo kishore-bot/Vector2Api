@@ -210,6 +210,10 @@ mod tests {
             headers: Vec::new(),
             public: true,
             max_body: 1,
+            cookies: Vec::new(),
+            sets_cookies: false,
+            client: false,
+            rate: None,
         };
         let all = || vec![route("/metrics"), route("/healthz"), route("/readyz")];
         let paths = |text: &str, module: &str| {

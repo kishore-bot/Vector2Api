@@ -24,6 +24,8 @@ enum Owner {
     Public,
     Fixed(u32),
     Named(String),
+    /// An identity that counts by an account of its own.
+    Account([u8; 32]),
     /// An anonymous client, by its address. An IPv6 /64 is one client.
     Address(IpAddr),
 }
@@ -72,7 +74,11 @@ impl Sessions {
             (Some(caller), _) => (Owner::Fixed(caller.tenant), Owner::Fixed(caller.id)),
             (_, Some(identity)) => (
                 Owner::Named(identity.tenant.clone()),
-                Owner::Named(identity.user_id.clone()),
+                match identity.account() {
+                    // A token of its own account, such as a fixed one without a user.
+                    Some(account) => Owner::Account(*account),
+                    None => Owner::Named(identity.user_id.clone()),
+                },
             ),
             _ => match call.address {
                 Some(address) => {

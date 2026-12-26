@@ -3,24 +3,18 @@
 //! through `vector2._engine`.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
+use std::sync::{Arc, PoisonError, RwLock};
 
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyTuple};
-use pyo3::wrap_pyfunction;
-use v2_abi::Answer;
 use v2_config::{Config, EntryKind};
 use v2_loader::{KindEntry, Kinds, Loaded, Section, Set, Value, WebRoute, load_all};
 
+use super::delivery;
 use super::doors::{Engine, place_web, switched};
+use super::verify::MAX_AUTH_MODULES;
 use crate::declare::Provided;
-use crate::bridge::answers::{module_error, to_python};
-use crate::bridge::cells::Args;
-use crate::bridge::wake::Wake;
 use crate::errors::{StartupError, from_core, stop};
-use super::cancel::Dropped;
 
 /// Most calls one module runs at once, in one worker.
 const CALLS: usize = 4096;
@@ -36,6 +30,11 @@ pub(crate) struct Plan {
     web: Vec<WebRoute>,
     /// The `[[provides]]` of the modules in use.
     provided: Vec<Provided>,
+    /// The modules that say who a caller is (`[auth]`), in the order of use, each
+    /// with its service.
+    auth: Vec<(String, String)>,
+    /// The cookie of `[auth]`, when one of them names it.
+    cookie: Option<String>,
 }
 
 impl Plan {
@@ -110,7 +109,10 @@ impl Plan {
             module.check(section).map_err(startup)?;
         }
         let caller = loaded.iter().any(|module| module.manifest.caller);
+        let (auth, cookie) = auth_of(&loaded)?;
         Ok(Some(Self {
+            auth,
+            cookie,
             loaded,
             sections,
             kinds,
@@ -136,10 +138,64 @@ impl Plan {
         given.any(|name| name == service)
     }
 
+    /// The modules that say who a caller is, each with its service.
+    pub(crate) fn auth(&self) -> &[(String, String)] {
+        &self.auth
+    }
+
+    /// The cookie that holds the token too.
+    pub(crate) fn auth_cookie(&self) -> Option<&str> {
+        self.cookie.as_deref()
+    }
+
+    /// The modules that name a service for `prepare` or `ready`, in the order in
+    /// which they were opened.
+    pub(crate) fn starts(&self, set: &Set, ready: bool) -> Vec<(String, String)> {
+        let opened = set.opened_names().iter();
+        opened
+            .filter_map(|name| {
+                let module = self.loaded.iter().find(|one| one.manifest.name == *name)?;
+                let manifest = &module.manifest;
+                let service = match ready {
+                    true => &manifest.ready,
+                    false => &manifest.prepare,
+                };
+                Some((manifest.name.clone(), service.clone()?))
+            })
+            .collect()
+    }
+
     /// The web paths that the modules in use answer (`[[routes]]`).
     pub(crate) fn web_routes(&self) -> &[WebRoute] {
         &self.web
     }
+}
+
+/// The modules with `[auth]`, and the one cookie they name.
+#[allow(clippy::type_complexity)] // Read once, by `Plan::read`.
+fn auth_of(loaded: &[Loaded]) -> PyResult<(Vec<(String, String)>, Option<String>)> {
+    let mut auth = Vec::new();
+    let mut cookie: Option<(&str, &str)> = None;
+    for module in loaded {
+        let manifest = &module.manifest;
+        let Some(spec) = &manifest.auth else {
+            continue;
+        };
+        auth.push((manifest.name.clone(), spec.verify.clone()));
+        match (cookie, spec.cookie.as_deref()) {
+            (Some((first, known)), Some(name)) if known != name => stop!(
+                "the modules {first} and {} name different cookies in [auth] ({known} and {name}). \
+                 One app has one. Remove one of the modules from [modules] use.",
+                manifest.name
+            ),
+            (None, Some(name)) => cookie = Some((&manifest.name, name)),
+            _ => {}
+        }
+    }
+    if auth.len() > MAX_AUTH_MODULES {
+        stop!("at most {MAX_AUTH_MODULES} modules in [modules] use may say who a caller is.");
+    }
+    Ok((auth, cookie.map(|(_, name)| name.to_owned())))
 }
 
 /// What each module provides, with the entries that are its own: those of its
@@ -207,9 +263,9 @@ pub(crate) fn open(py: Python<'_>, plan: Option<&Plan>) -> PyResult<()> {
     let Some(plan) = plan else {
         return Ok(());
     };
-    v2_loader::set_sink(log_line);
-    listen(&py.import("asyncio")?.call_method0("get_running_loop")?)?;
-    LISTENING.store(true, Relaxed);
+    v2_loader::set_sink(delivery::log_line);
+    delivery::listen(&py.import("asyncio")?.call_method0("get_running_loop")?)?;
+    delivery::open_log();
     let set = Set::open(&plan.loaded, &plan.sections, plan.kinds.clone(), CALLS);
     let set = set.map_err(|error| {
         // Writes the lines that say why, and takes the reader away again.
@@ -230,14 +286,7 @@ pub(crate) fn close(py: Python<'_>) {
     *ENGINE.write().unwrap_or_else(PoisonError::into_inner) = None;
     // Closing waits for the threads of the modules. They never need Python.
     py.detach(move || drop(set));
-    LISTENING.store(false, Relaxed);
-    if let Err(error) = write_lines(py) {
-        error.write_unraisable(py, None);
-    }
-    let reader = READER.lock().unwrap_or_else(PoisonError::into_inner).take();
-    if let (Some(reader), Some(wake)) = (reader, WAKE.get()) {
-        let _ = reader.bind(py).call_method1("remove_reader", (wake.fd(),));
-    }
+    delivery::quiet(py);
 }
 
 /// The engine services of the open set, if any.
@@ -264,7 +313,7 @@ pub(super) fn current() -> PyResult<Arc<Set>> {
 
 /// Refuses a service that the app may not call by name. Used by `module_call` and
 /// `module_ask` only: a handler of the app that the module set up still runs.
-fn not_private(set: &Set, target: u32, service: &str) -> PyResult<()> {
+pub(super) fn not_private(set: &Set, target: u32, service: &str) -> PyResult<()> {
     if set.is_private(target) {
         return Err(PyRuntimeError::new_err(format!(
             "{service} is private to its module. Other modules may use it; the app may not call it by name."
@@ -281,196 +330,4 @@ pub(super) fn target(set: &Set, service: &str, entry: &str) -> PyResult<u32> {
             "{service} needs the module {module}. Run: vector2 install {module}"
         ))
     })
-}
-
-/// Calls a service that answers at once, and returns the value. A later answer is
-/// an error: use `module_ask`.
-#[pyfunction]
-#[pyo3(signature = (service, args, returns = None, entry = ""))]
-pub(crate) fn module_call<'py>(
-    py: Python<'py>,
-    service: &str,
-    args: &Bound<'py, PyTuple>,
-    returns: Option<Bound<'py, PyAny>>,
-    entry: &str,
-) -> PyResult<Bound<'py, PyAny>> {
-    let set = current()?;
-    let target = target(&set, service, entry)?;
-    not_private(&set, target, service)?;
-    let args = Args::read(args)?;
-    let answer = args.with_cell(|cell| set.call_now(target, cell))?;
-    let answer = answer.map_err(|error| module_error(py, error))?;
-    answer_value(py, &answer, returns.as_ref())
-}
-
-/// Calls a service that may answer later. Awaiting it gives the value.
-#[pyfunction]
-#[pyo3(signature = (service, args, returns = None, entry = ""))]
-pub(crate) fn module_ask<'py>(
-    py: Python<'py>,
-    service: &str,
-    args: &Bound<'py, PyTuple>,
-    returns: Option<Bound<'py, PyAny>>,
-    entry: &str,
-) -> PyResult<Bound<'py, PyAny>> {
-    let running = py.import("asyncio")?.call_method0("get_running_loop")?;
-    let set = current()?;
-    let target = target(&set, service, entry)?;
-    not_private(&set, target, service)?;
-    let future = running.call_method0("create_future")?;
-    listen(&running)?;
-    let args = Args::read(args)?;
-    let waiting = future.clone().unbind();
-    let hint = returns.map(Bound::unbind);
-    let started = args.with_cell(|cell| {
-        set.call_with_cancel(
-            target,
-            cell,
-            Box::new(move |answer| {
-                READY
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push(Ready {
-                        future: waiting,
-                        answer,
-                        hint,
-                    });
-                if let Some(wake) = WAKE.get() {
-                    wake.signal();
-                }
-            }),
-        )
-    })?;
-    let cancel = started.map_err(|error| module_error(py, error))?;
-    // Cancelling the future cancels the call in the module. An answer that comes
-    // later is then dropped.
-    if let Some(cancel) = cancel {
-        future.call_method1("add_done_callback", (Py::new(py, Dropped::new(cancel))?,))?;
-    }
-    Ok(future)
-}
-
-/// Answers and log lines come on other threads; the loop reads them on its own
-/// thread through a descriptor. Registered once per loop, and removed on close.
-fn listen(running: &Bound<'_, PyAny>) -> PyResult<()> {
-    let py = running.py();
-    let wake = signal()?;
-    let known = READER.lock().unwrap_or_else(PoisonError::into_inner);
-    if known.as_ref().is_some_and(|known| known.bind(py).is(running)) {
-        return Ok(());
-    }
-    // Not locked while Python runs.
-    drop(known);
-    let drain = wrap_pyfunction!(module_drain, py)?;
-    running.call_method1("add_reader", (wake.fd(), drain))?;
-    *READER.lock().unwrap_or_else(PoisonError::into_inner) = Some(running.clone().unbind());
-    Ok(())
-}
-
-/// Lines of modules that wait for the asyncio thread. More go to standard error.
-const LINES: usize = 1000;
-static LOGGED: Mutex<Vec<(u32, String)>> = Mutex::new(Vec::new());
-static LISTENING: AtomicBool = AtomicBool::new(false);
-
-/// A line of a module, on any thread. It never waits for Python.
-fn log_line(level: u32, line: &str) {
-    if let (true, Some(wake)) = (LISTENING.load(Relaxed), WAKE.get()) {
-        let mut logged = LOGGED.lock().unwrap_or_else(PoisonError::into_inner);
-        if logged.len() < LINES {
-            logged.push((level, line.to_owned()));
-            drop(logged);
-            wake.signal();
-            return;
-        }
-    }
-    // A line can hold a value of `secrets.toml`, such as a password in an address.
-    eprintln!("{}", v2_config::redact::redact(line));
-}
-
-/// Gives the lines to the logging of Python, which hides secrets too.
-fn write_lines(py: Python<'_>) -> PyResult<()> {
-    let lines = std::mem::take(&mut *LOGGED.lock().unwrap_or_else(PoisonError::into_inner));
-    if lines.is_empty() {
-        return Ok(());
-    }
-    let log = py.import("logging")?.call_method1("getLogger", ("vector2",))?;
-    for (level, line) in lines {
-        let level = match level {
-            v2_abi::level::ERROR => 40,
-            v2_abi::level::WARN => 30,
-            v2_abi::level::INFO => 20,
-            _ => 10,
-        };
-        log.call_method1("log", (level, "%s", line))?;
-    }
-    Ok(())
-}
-
-/// Sets the futures of the answers that came. Called by the asyncio loop when the
-/// descriptor is readable. One failing item does not stop the others.
-#[pyfunction]
-pub(crate) fn module_drain(py: Python<'_>) -> PyResult<()> {
-    if let Some(wake) = WAKE.get() {
-        wake.clear();
-    }
-    // A broken log handler must not cost an answer.
-    if let Err(error) = write_lines(py) {
-        error.write_unraisable(py, None);
-    }
-    let ready = std::mem::take(&mut *READY.lock().unwrap_or_else(PoisonError::into_inner));
-    for item in ready {
-        if let Err(error) = deliver(py, item) {
-            error.write_unraisable(py, None);
-        }
-    }
-    Ok(())
-}
-
-fn deliver(py: Python<'_>, item: Ready) -> PyResult<()> {
-    let future = item.future.bind(py);
-    if future.call_method0("done")?.is_truthy()? {
-        return Ok(());
-    }
-    let hint = item.hint.as_ref().map(|hint| hint.bind(py));
-    match into_value(py, item.answer, hint) {
-        Ok(value) => future.call_method1("set_result", (value,)).map(drop),
-        Err(error) => future.call_method1("set_exception", (error.value(py),)).map(drop),
-    }
-}
-
-/// An answer that came later, waiting for the asyncio thread.
-struct Ready {
-    future: Py<PyAny>,
-    answer: Answer,
-    hint: Option<Py<PyAny>>,
-}
-
-static READY: Mutex<Vec<Ready>> = Mutex::new(Vec::new());
-
-/// The loop that reads the answers, with its reader. Removed when the app closes.
-static READER: Mutex<Option<Py<PyAny>>> = Mutex::new(None);
-
-/// The descriptor that tells the asyncio thread that answers came. Made once.
-static WAKE: OnceLock<Wake> = OnceLock::new();
-
-fn signal() -> PyResult<&'static Wake> {
-    if let Some(wake) = WAKE.get() {
-        return Ok(wake);
-    }
-    let wake = Wake::new().map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
-    Ok(WAKE.get_or_init(|| wake))
-}
-
-fn into_value<'py>(py: Python<'py>, answer: Answer, hint: Option<&Bound<'py, PyAny>>) -> PyResult<Bound<'py, PyAny>> {
-    let answer = v2_loader::into_result(answer).map_err(|error| module_error(py, error))?;
-    answer_value(py, &answer, hint)
-}
-
-/// Bytes stay bytes; a cell goes to the type the caller asked for.
-fn answer_value<'py>(py: Python<'py>, answer: &Answer, hint: Option<&Bound<'py, PyAny>>) -> PyResult<Bound<'py, PyAny>> {
-    match answer.shape {
-        v2_abi::shape::BYTES => Ok(PyBytes::new(py, answer.bytes()).into_any()),
-        v2_abi::shape::CELL => to_python(py, answer.cell(), hint),
-        _ => Ok(py.None().into_bound(py)),
-    }
 }

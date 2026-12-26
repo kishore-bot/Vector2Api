@@ -1,0 +1,9 @@
+[module]
+name = "who2"
+about = "Fixture: a second module that says who a token belongs to"
+state = "trial"
+gives = ["identity.verify/1"]
+private = ["identity.verify/1"]
+
+[auth]
+verify = "identity.verify/1"

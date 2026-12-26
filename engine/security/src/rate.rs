@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 
 use ring::digest::{Context, SHA256};
 
-use crate::auth::{Caller, Identity};
+use crate::auth::Caller;
+use crate::identity::Identity;
 
 /// An exact allowance within a window starting at a caller's first request.
 #[derive(Clone, Copy, Debug)]
@@ -77,6 +78,10 @@ impl CallerRate {
                     hash.update(b"fixed");
                     hash.update(&caller.tenant.to_be_bytes());
                     hash.update(&caller.id.to_be_bytes());
+                }
+                (_, Some(identity), _) if identity.account().is_some() => {
+                    hash.update(b"account");
+                    hash.update(identity.account().map_or(&[][..], |account| account));
                 }
                 (_, Some(identity), _) => {
                     hash.update(b"identity");

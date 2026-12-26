@@ -3,6 +3,7 @@
 //! drive it.
 
 mod admission;
+mod grant;
 mod inner;
 
 pub use inner::InnerParts;

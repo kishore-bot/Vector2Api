@@ -3,6 +3,7 @@
 //! stay in the engine. A module says which service answers and which headers it sees.
 
 use toml::{Table, Value};
+use v2_security::guarded_name;
 
 use crate::error::LoadError;
 
@@ -11,6 +12,16 @@ pub const DEFAULT_MAX_BODY: usize = 1 << 20;
 
 /// Headers that a module never sees: the engine owns the credentials.
 const REFUSED_HEADERS: [&str; 2] = ["authorization", "cookie"];
+
+/// The most cookies that one route may name.
+const MAX_COOKIES: usize = 4;
+
+/// `rate = "5/minute"`: requests of one caller, or of one client address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RouteLimit {
+    pub requests: u32,
+    pub seconds: u32,
+}
 
 /// One web path that a module answers.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,9 +35,18 @@ pub struct WebRoute {
     /// True: also without a caller. A wrong token then gives the service no caller.
     pub public: bool,
     pub max_body: usize,
+    /// The cookies whose values the service gets.
+    pub cookies: Vec<String>,
+    /// The answer may set guarded cookies. True also when `cookies` is not empty.
+    pub sets_cookies: bool,
+    /// The service gets the address of the client.
+    pub client: bool,
+    pub rate: Option<RouteLimit>,
 }
 
-const KEYS: [&str; 6] = ["method", "path", "service", "headers", "public", "max_body"];
+const KEYS: [&str; 10] = [
+    "method", "path", "service", "headers", "public", "max_body", "cookies", "sets_cookies", "client", "rate",
+];
 
 /// Reads every `[[routes]]` table of `root`. A module that gives no service and
 /// has a library may not have routes that name a service it does not give.
@@ -63,7 +83,7 @@ fn one(item: &Value, number: usize, gives: &[String], fail: &impl Fn(String) -> 
         .ok_or_else(|| fail(format!("routes {number} must be a [[routes]] table")))?;
     if let Some(key) = table.keys().find(|key| !KEYS.contains(&key.as_str())) {
         return Err(fail(format!(
-            "routes {number} has {key}, which is not a route setting. Use method, path, service, headers, public or max_body."
+            "routes {number} has {key}, which is not a route setting. Use method, path, service, headers, public, max_body, cookies, sets_cookies, client or rate."
         )));
     }
     let text = |key: &str| -> Result<String, LoadError> {
@@ -99,11 +119,23 @@ fn one(item: &Value, number: usize, gives: &[String], fail: &impl Fn(String) -> 
             .collect::<Result<_, _>>()?,
         Some(_) => return Err(fail(format!("routes {number}: headers must be a list of texts"))),
     };
-    let public = match table.get("public") {
-        None => false,
-        Some(value) => value
-            .as_bool()
-            .ok_or_else(|| fail(format!("routes {number}: public must be true or false")))?,
+    let flag = |key: &str| -> Result<bool, LoadError> {
+        match table.get(key) {
+            None => Ok(false),
+            Some(value) => value
+                .as_bool()
+                .ok_or_else(|| fail(format!("routes {number}: {key} must be true or false"))),
+        }
+    };
+    let public = flag("public")?;
+    let client = flag("client")?;
+    let cookies = cookies(table, number, fail)?;
+    let sets_cookies = flag("sets_cookies")? || !cookies.is_empty();
+    let rate = match table.get("rate") {
+        None => None,
+        Some(value) => Some(value.as_str().and_then(limit).ok_or_else(|| {
+            fail(format!("routes {number}: rate must be a text such as \"5/minute\", \"5/second\" or \"5/hour\""))
+        })?),
     };
     let max_body = match table.get("max_body") {
         None => DEFAULT_MAX_BODY,
@@ -120,7 +152,44 @@ fn one(item: &Value, number: usize, gives: &[String], fail: &impl Fn(String) -> 
         headers,
         public,
         max_body,
+        cookies,
+        sets_cookies,
+        client,
+        rate,
     })
+}
+
+fn cookies(table: &Table, number: usize, fail: &impl Fn(String) -> LoadError) -> Result<Vec<String>, LoadError> {
+    let wrong = || {
+        fail(format!(
+            "routes {number}: cookies must be a list of up to {MAX_COOKIES} different names that start with __Host- or __Secure-"
+        ))
+    };
+    let Some(value) = table.get("cookies") else {
+        return Ok(Vec::new());
+    };
+    let items = value.as_array().filter(|items| items.len() <= MAX_COOKIES).ok_or_else(wrong)?;
+    let mut names: Vec<String> = Vec::with_capacity(items.len());
+    for item in items {
+        let name = item.as_str().filter(|name| guarded_name(name)).ok_or_else(wrong)?;
+        if names.iter().any(|known| known == name) {
+            return Err(wrong());
+        }
+        names.push(name.to_owned());
+    }
+    Ok(names)
+}
+
+fn limit(text: &str) -> Option<RouteLimit> {
+    let (requests, unit) = text.split_once('/')?;
+    let seconds = match unit {
+        "second" => 1,
+        "minute" => 60,
+        "hour" => 3600,
+        _ => return None,
+    };
+    let requests = requests.parse().ok().filter(|requests| *requests > 0)?;
+    Some(RouteLimit { requests, seconds })
 }
 
 #[cfg(test)]
@@ -143,6 +212,14 @@ mod tests {
         assert!(parse(&bad_header, "module.toml", &gives, true).is_err());
         let unknown = table("[[routes]]\nmethod = \"GET\"\npath = \"/x\"\nservice = \"other/1\"\n");
         assert!(parse(&unknown, "module.toml", &gives, true).is_err());
+        let more = table("[[routes]]\nmethod = \"POST\"\npath = \"/x\"\nservice = \"mcp.http/1\"\ncookies = [\"__Host-r\"]\nclient = true\nrate = \"5/minute\"\n");
+        let found = parse(&more, "module.toml", &gives, true).expect("valid");
+        assert!(found[0].sets_cookies && found[0].client);
+        assert_eq!(found[0].rate, Some(super::RouteLimit { requests: 5, seconds: 60 }));
+        for wrong in ["cookies = [\"r\"]", "cookies = [\"__Host-a\", \"__Host-a\"]", "rate = \"0/minute\"", "rate = \"5/day\"", "client = 1"] {
+            let text = format!("[[routes]]\nmethod = \"GET\"\npath = \"/x\"\nservice = \"mcp.http/1\"\n{wrong}\n");
+            assert!(parse(&table(&text), "module.toml", &gives, true).is_err(), "{wrong}");
+        }
         let no_library = table("[[routes]]\nmethod = \"GET\"\npath = \"/x\"\nservice = \"mcp.http/1\"\n");
         assert!(parse(&no_library, "module.toml", &gives, false).is_err());
     }

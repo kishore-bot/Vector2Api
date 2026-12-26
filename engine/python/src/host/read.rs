@@ -37,6 +37,16 @@ pub(super) fn app<'py>(
     // Before the graph: the modules add their objects to it.
     let modules = modules::Plan::read(py, &mut config)?;
     let tokens = read_tokens(tokens, &flavor)?;
+    let auth_module = modules.as_ref().and_then(|plan| plan.auth().first());
+    if let Some((module, _)) = auth_module
+        && !tokens.is_empty()
+    {
+        stop!(
+            "tokens= and the module {module} both say who a caller is. Remove tokens=, or remove \
+             {module} from [modules] use."
+        );
+    }
+    let has_callers = !tokens.is_empty() || auth_module.is_some();
 
     let (features, units, services) = Features::read(arguments)?;
     check_needs(&features, &mut config)?;
@@ -146,15 +156,15 @@ pub(super) fn app<'py>(
             .iter()
             .map(|(one, _)| (&one.method, one.path.as_str(), one.name.as_str()))
             .collect();
-        check_web(plan.web_routes(), &paths, tokens.is_empty())?;
+        check_web(plan.web_routes(), &paths, !has_callers)?;
     }
     let closed = compiled.iter().find(|(operation, _)| !operation.public);
     if let Some((closed, _)) = closed
-        && tokens.is_empty()
+        && !has_callers
     {
         stop!(
-            "{} needs a known caller, but the app has no tokens. Pass tokens in dev, or set \
-                 public=True on it.",
+            "{} needs a known caller, but the app has no tokens and no module that says who calls. \
+                 Pass tokens in dev, use such a module, or set public=True on it.",
             closed.name
         );
     }

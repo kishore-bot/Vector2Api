@@ -2,71 +2,35 @@
 //! website that may use it. A browser sends the cookie by itself, so without this
 //! a foreign page could write as the user.
 
-use http::header::{COOKIE, HOST, ORIGIN};
+use std::sync::Arc;
+
 use http::{HeaderMap, Method};
 
-use crate::origin::one_header;
+use crate::cookies::has_cookie;
+use crate::origin::Origins;
 
 /// The rule of 1.0.0 for `[session]`: every method but GET and HEAD that has the
 /// cookie needs exactly one `Origin`, of this server or of `[cors] origins`.
 pub struct WriteRule {
     cookie: Box<str>,
-    /// `*` names no website, so it is not kept.
-    listed: Box<[Box<str>]>,
+    origins: Arc<Origins>,
 }
 
 impl WriteRule {
     pub fn new(cookie: &str, listed: &[String]) -> Self {
         Self {
             cookie: cookie.into(),
-            listed: listed
-                .iter()
-                .filter(|origin| *origin != "*")
-                .map(|origin| origin.as_str().into())
-                .collect(),
+            origins: Arc::new(Origins::new(listed)),
         }
     }
 
     /// True when the request must be answered with 403.
     pub fn refuses(&self, method: &Method, headers: &HeaderMap) -> bool {
-        if *method == Method::GET || *method == Method::HEAD || !self.has_cookie(headers) {
+        if *method == Method::GET || *method == Method::HEAD {
             return false;
         }
-        let Some(origin) = one_header(headers, ORIGIN) else {
-            return true;
-        };
-        let origin = origin.as_bytes();
-        let mut listed = self.listed.iter();
-        if listed.any(|one| one.as_bytes().eq_ignore_ascii_case(origin)) || own_origin(origin, headers) {
-            return false;
-        }
-        // HTTP/2 and HTTP/3 send no Host header. A browser says here that the page is
-        // of this server, and a script of a page cannot set this header.
-        one_header(headers, http::HeaderName::from_static("sec-fetch-site"))
-            .is_none_or(|site| site.as_bytes() != b"same-origin")
+        has_cookie(headers, &self.cookie) && !self.origins.allows(headers)
     }
-
-    /// HTTP/2 and HTTP/3 may send one cookie per header line.
-    fn has_cookie(&self, headers: &HeaderMap) -> bool {
-        headers.get_all(COOKIE).iter().any(|line| {
-            line.as_bytes().split(|&byte| byte == b';').any(|part| {
-                let name = part.split(|&byte| byte == b'=').next().unwrap_or(part);
-                name.trim_ascii() == self.cookie.as_bytes()
-            })
-        })
-    }
-}
-
-/// `https://` and the `Host` of the request, without the usual port.
-fn own_origin(origin: &[u8], headers: &HeaderMap) -> bool {
-    let Some(host) = headers.get(HOST).map(|host| host.as_bytes()) else {
-        return false;
-    };
-    let host = host.strip_suffix(b":443").unwrap_or(host);
-    let Some((scheme, rest)) = origin.split_at_checked(b"https://".len()) else {
-        return false;
-    };
-    !host.is_empty() && scheme.eq_ignore_ascii_case(b"https://") && rest.eq_ignore_ascii_case(host)
 }
 
 #[cfg(test)]

@@ -1,0 +1,209 @@
+//! A verified caller as an owned identity, and who turns a token into one.
+
+use std::any::Any;
+use std::fmt;
+use std::sync::{Arc, OnceLock};
+
+use crate::access::Access;
+
+/// Most permission names accepted for a caller.
+pub const MAX_PERMISSIONS: usize = 64;
+
+/// Most bytes of a tenant or a user name from a part that is not the engine.
+pub const MAX_NAME: usize = 256;
+
+/// Permission names are nonempty and bounded, without whitespace or controls.
+pub fn valid_permission(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_NAME
+        && !name.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// The verified tenant, subject and permissions of one caller. It is shared by all
+/// requests of that caller behind an `Arc`.
+pub struct Identity {
+    pub tenant: String,
+    pub user_id: String,
+    /// The names in the token, before the cap. Roles are found by these.
+    permissions: Vec<String>,
+    /// For a credential that may do less than its owner, such as an API key:
+    /// only these names count, whatever the token and the roles give.
+    cap: Option<Vec<String>>,
+    /// `permissions` inside `cap`, worked out once so no request does it.
+    counted: Option<Vec<String>>,
+    /// Who counts for a rate when the user has no name, such as one fixed token.
+    account: Option<[u8; 32]>,
+    /// What the host made for this identity once, such as its Python object.
+    kept: OnceLock<Box<dyn Any + Send + Sync>>,
+}
+
+impl Identity {
+    pub fn new(
+        tenant: String,
+        user_id: String,
+        permissions: Vec<String>,
+        cap: Option<Vec<String>>,
+    ) -> Self {
+        let counted = cap.as_ref().map(|cap| {
+            let mut counted = permissions.clone();
+            counted.retain(|name| cap.contains(name));
+            counted
+        });
+        Self {
+            tenant,
+            user_id,
+            permissions,
+            cap,
+            counted,
+            account: None,
+            kept: OnceLock::new(),
+        }
+    }
+
+    /// Counts rates and seats for this account and not for tenant and user.
+    pub fn with_account(mut self, account: [u8; 32]) -> Self {
+        self.account = Some(account);
+        self
+    }
+
+    pub fn account(&self) -> Option<&[u8; 32]> {
+        self.account.as_ref()
+    }
+
+    /// The names in the token. A cap is not applied: use `counted` for that.
+    pub fn claimed(&self) -> &[String] {
+        &self.permissions
+    }
+
+    pub fn cap(&self) -> Option<&[String]> {
+        self.cap.as_deref()
+    }
+
+    /// The names that count without roles.
+    pub fn counted(&self) -> &[String] {
+        self.counted.as_deref().unwrap_or(&self.permissions)
+    }
+
+    pub fn permits(&self, permission: &str) -> bool {
+        self.counted().iter().any(|name| name == permission)
+    }
+
+    /// A limited credential, which must not reach what belongs to the full account.
+    pub fn limited(&self) -> bool {
+        self.cap.is_some()
+    }
+
+    /// What `keep` put here.
+    pub fn kept<T: Any>(&self) -> Option<&T> {
+        self.kept.get()?.downcast_ref()
+    }
+
+    /// Keeps one value with the identity. Only the first one stays.
+    pub fn keep<T: Any + Send + Sync>(&self, value: T) {
+        let _ = self.kept.set(Box::new(value));
+    }
+}
+
+impl fmt::Debug for Identity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Identity")
+            .field("tenant", &self.tenant)
+            .field("user_id", &self.user_id)
+            .field("permissions", &self.permissions)
+            .field("cap", &self.cap)
+            .finish_non_exhaustive()
+    }
+}
+
+/// An identity as it counts for one request: with the roles of the route, if any.
+#[derive(Debug, Clone)]
+pub struct Verified {
+    pub identity: Arc<Identity>,
+    pub access: Option<Arc<Access>>,
+}
+
+impl Verified {
+    pub fn new(identity: Arc<Identity>) -> Self {
+        Self {
+            identity,
+            access: None,
+        }
+    }
+
+    pub fn tenant(&self) -> &str {
+        &self.identity.tenant
+    }
+
+    pub fn user(&self) -> &str {
+        &self.identity.user_id
+    }
+
+    pub fn limited(&self) -> bool {
+        self.identity.limited()
+    }
+
+    /// The permissions that count for this request: token, roles, then cap.
+    pub fn permissions(&self) -> impl Iterator<Item = &str> {
+        let access = self.access.as_deref();
+        let roles = access.map(|access| access.permissions.iter().map(|name| &**name));
+        let token = match access {
+            Some(_) => &[][..],
+            None => self.identity.counted(),
+        };
+        roles
+            .into_iter()
+            .flatten()
+            .chain(token.iter().map(String::as_str))
+    }
+}
+
+/// Why a token gives no identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// Not a caller. The client gets a 401.
+    Unknown,
+    /// Cannot be judged now. The client gets a 503, never a 401 and never a yes.
+    Unavailable,
+}
+
+/// Turns a bearer token into an owned identity, or refuses it. It runs on the
+/// network thread of a request, so it must not wait.
+pub trait IdentityAuthenticator: Send + Sync + 'static {
+    fn verify(&self, token: &[u8]) -> Result<Arc<Identity>, Refusal>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(names: &[&str]) -> Vec<String> {
+        names.iter().map(|&name| name.into()).collect()
+    }
+
+    #[test]
+    fn a_cap_limits_what_counts_and_what_python_would_see() {
+        let identity = Identity::new(
+            "t".into(),
+            "u".into(),
+            text(&["a", "b"]),
+            Some(text(&["b", "c"])),
+        );
+        assert_eq!(identity.counted(), text(&["b"]));
+        assert!(identity.permits("b") && !identity.permits("a") && !identity.permits("c"));
+        assert!(identity.limited());
+        let who = Verified::new(Arc::new(identity));
+        assert_eq!(who.permissions().collect::<Vec<_>>(), ["b"]);
+
+        let full = Identity::new("t".into(), "u".into(), text(&["a"]), None);
+        assert!(!full.limited() && full.permits("a"));
+    }
+
+    #[test]
+    fn an_identity_keeps_one_value() {
+        let identity = Identity::new("t".into(), "u".into(), Vec::new(), None);
+        assert_eq!(identity.kept::<u8>(), None);
+        identity.keep(1_u8);
+        identity.keep(2_u8);
+        assert_eq!(identity.kept::<u8>(), Some(&1));
+    }
+}

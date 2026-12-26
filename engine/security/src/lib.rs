@@ -4,23 +4,31 @@
 mod access;
 mod adaptive;
 mod auth;
+mod cache;
+mod cookies;
 mod cors;
 pub mod edge;
+mod identity;
 mod origin;
 mod proxies;
 mod rate;
+mod set_cookie;
 mod vary;
 mod writes;
 
 pub use access::{Access, AccessTable, Roles};
 pub use adaptive::{Adaptive, AdaptiveLimit, AdaptivePermit, LatencySample};
-pub use auth::{
-    Authenticator, Caller, CookieLogin, Identity, IdentityAuthenticator, MAX_PERMISSIONS,
-    StaticTokens, bearer_token, valid_permission,
-};
+pub use auth::{Authenticator, Caller, StaticTokens, bearer_token};
+pub use cache::{KEEP, TokenCache, TokenKey, token_key};
+pub use cookies::{CookieLogin, Twice, cookie_value, guarded_name};
 pub use cors::{Cors, CorsRules, Preflight, is_preflight};
-pub use origin::{one_header, origin_allowed};
+pub use identity::{
+    Identity, IdentityAuthenticator, MAX_NAME, MAX_PERMISSIONS, Refusal, Verified,
+    valid_permission,
+};
+pub use origin::{Origins, one_header, origin_allowed};
 pub use proxies::{Network, Proxies};
 pub use rate::*;
+pub use set_cookie::check_set_cookie;
 pub use vary::add_vary;
 pub use writes::WriteRule;

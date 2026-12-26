@@ -197,6 +197,16 @@ impl Registry {
         self.providers[provider].instance.get().is_some()
     }
 
+    /// The number of `service` of the open module `module`.
+    pub(crate) fn of_module(&self, module: &str, service: &str) -> Option<u32> {
+        let at = self.targets.iter().position(|target| {
+            target.name == service
+                && self.providers[target.provider].name == module
+                && self.open(target.provider)
+        })?;
+        Some(self.number_of(at))
+    }
+
     fn fail(&self, message: String) -> u32 {
         self.errors
             .lock()

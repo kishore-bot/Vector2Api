@@ -3,11 +3,12 @@
 //! header and status the module gives is checked here; a wrong one is a 500 and a log line.
 
 use bytes::Bytes;
-use http::header::CONTENT_TYPE;
+use http::header::{CACHE_CONTROL, CONTENT_TYPE, SET_COOKIE};
 use http::{HeaderName, HeaderValue, StatusCode};
 use v2_abi::{Answer, Value, shape};
 use v2_core::{Error, Response};
 use v2_loader::{CallError, write_log};
+use v2_security::check_set_cookie;
 
 use crate::host::direct::refusal;
 
@@ -15,7 +16,7 @@ use crate::host::direct::refusal;
 const FRAMING: [&str; 4] = ["connection", "transfer-encoding", "content-length", "strict-transport-security"];
 
 /// The response for the result of a call to a service of a module.
-pub(super) fn response_of(result: Result<Answer, CallError>) -> Response {
+pub(super) fn response_of(result: Result<Answer, CallError>, sets_cookies: bool) -> Response {
     let answer = match result {
         Ok(answer) => answer,
         Err(error) => return refusal(&error),
@@ -24,13 +25,13 @@ pub(super) fn response_of(result: Result<Answer, CallError>) -> Response {
         shape::BYTES => Response::empty(StatusCode::OK)
             .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
             .body(Bytes::from_owner(answer)),
-        shape::CELL => cell_response(answer.cell()),
+        shape::CELL => cell_response(answer.cell(), sets_cookies),
         _ => broken("answered nothing"),
     }
 }
 
 /// Reads `[status, [[name, value]...], body]`.
-fn cell_response(value: Value<'_>) -> Response {
+fn cell_response(value: Value<'_>, sets_cookies: bool) -> Response {
     let Value::List(items) = value else {
         return broken("answered a value that is not a list");
     };
@@ -61,7 +62,21 @@ fn cell_response(value: Value<'_>) -> Response {
         let (Ok(name), Ok(value)) = (HeaderName::from_bytes(name.as_bytes()), HeaderValue::from_str(value)) else {
             return broken("answered a header that is not valid");
         };
+        if name == SET_COOKIE {
+            if !sets_cookies {
+                return broken("set a cookie, but its route has no cookies and not sets_cookies = true");
+            }
+            // The reason names no value of a cookie.
+            if let Err(reason) = check_set_cookie(value.to_str().unwrap_or_default()) {
+                return broken(&format!("answered {reason}"));
+            }
+        }
         response.headers.push((name, value));
+    }
+    // An answer that sets a cookie is for one browser: no cache may keep it.
+    if response.headers.iter().any(|(name, _)| name == SET_COOKIE) {
+        response.headers.retain(|(name, _)| name != CACHE_CONTROL);
+        response.headers.push((CACHE_CONTROL, HeaderValue::from_static("no-store")));
     }
     match body.get() {
         Value::Null => {}
@@ -80,4 +95,35 @@ fn cell_response(value: Value<'_>) -> Response {
 fn broken(reason: &str) -> Response {
     write_log(v2_abi::level::ERROR, &format!("a module route {reason}; the request was failed"));
     Error::Internal.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use v2_abi::Cell;
+
+    use super::*;
+
+    fn answered(headers: &[[&str; 2]], sets_cookies: bool) -> Response {
+        let pairs: Vec<[Cell<'_>; 2]> = headers
+            .iter()
+            .map(|[name, value]| [Cell::text(name).unwrap(), Cell::text(value).unwrap()])
+            .collect();
+        let rows: Vec<Cell<'_>> = pairs.iter().map(|pair| Cell::list(pair).unwrap()).collect();
+        let items = [Cell::int(200), Cell::list(&rows).unwrap(), Cell::NULL];
+        cell_response(Cell::list(&items).unwrap().get(), sets_cookies)
+    }
+
+    #[test]
+    fn a_cookie_needs_a_route_that_may_and_the_answer_is_not_stored() {
+        let cookie = ["Set-Cookie", "__Host-a=b; Secure; HttpOnly; Path=/; SameSite=Lax"];
+        let cached = ["cache-control", "public, max-age=60"];
+        assert_eq!(answered(&[cookie], false).status, StatusCode::INTERNAL_SERVER_ERROR);
+        let plain = ["set-cookie", "a=b"];
+        assert_eq!(answered(&[plain], true).status, StatusCode::INTERNAL_SERVER_ERROR);
+        let response = answered(&[cached, cookie], true);
+        assert_eq!(response.status, StatusCode::OK);
+        let caching: Vec<_> = response.headers.iter().filter(|(name, _)| name == CACHE_CONTROL).collect();
+        assert_eq!(caching.len(), 1);
+        assert_eq!(caching[0].1, "no-store");
+    }
 }

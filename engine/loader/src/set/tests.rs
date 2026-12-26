@@ -79,7 +79,8 @@ fn set_of(names: &[&'static str]) -> Set {
         Instance::open_table(name, table(name), core, &Cell::NULL).expect("opens")
     });
     let opened = opened.collect();
-    Set { registry, opened }
+    let names = names.iter().map(|name| (*name).to_owned()).collect();
+    Set { registry, opened, names }
 }
 
 /// One test, because the two halves share the count.

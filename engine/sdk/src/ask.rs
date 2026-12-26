@@ -89,6 +89,10 @@ impl AsyncHost {
         Self { table }
     }
 
+    pub(crate) fn engine(&self) -> Host {
+        self.table.host
+    }
+
     /// Asks another module and waits for its answer. An error answer of the other
     /// module comes back as `Err`. Dropping the future cancels the ask.
     pub async fn ask(&self, remote: Remote, args: Val) -> Result<Reply, Error> {

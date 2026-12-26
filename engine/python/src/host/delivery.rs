@@ -1,0 +1,170 @@
+//! What modules send on their own threads, answers and log lines, and how the
+//! asyncio thread takes it.
+
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Mutex, OnceLock, PoisonError};
+
+use pyo3::exceptions::PyRuntimeError;
+use pyo3::prelude::*;
+use pyo3::types::PyBytes;
+use pyo3::wrap_pyfunction;
+use v2_abi::Answer;
+
+use crate::bridge::answers::{module_error, to_python};
+use crate::bridge::wake::Wake;
+
+/// Answers and log lines come on other threads; the loop reads them on its own
+/// thread through a descriptor. Registered once per loop, and removed on close.
+pub(super) fn listen(running: &Bound<'_, PyAny>) -> PyResult<()> {
+    let py = running.py();
+    let wake = signal()?;
+    let known = READER.lock().unwrap_or_else(PoisonError::into_inner);
+    if known.as_ref().is_some_and(|known| known.bind(py).is(running)) {
+        return Ok(());
+    }
+    // Not locked while Python runs.
+    drop(known);
+    let drain = wrap_pyfunction!(module_drain, py)?;
+    running.call_method1("add_reader", (wake.fd(), drain))?;
+    *READER.lock().unwrap_or_else(PoisonError::into_inner) = Some(running.clone().unbind());
+    Ok(())
+}
+
+/// Lines of modules that wait for the asyncio thread. More go to standard error.
+const LINES: usize = 1000;
+static LOGGED: Mutex<Vec<(u32, String)>> = Mutex::new(Vec::new());
+static LISTENING: AtomicBool = AtomicBool::new(false);
+
+/// A line of a module, on any thread. It never waits for Python.
+pub(super) fn log_line(level: u32, line: &str) {
+    if let (true, Some(wake)) = (LISTENING.load(Relaxed), WAKE.get()) {
+        let mut logged = LOGGED.lock().unwrap_or_else(PoisonError::into_inner);
+        if logged.len() < LINES {
+            logged.push((level, line.to_owned()));
+            drop(logged);
+            wake.signal();
+            return;
+        }
+    }
+    // A line can hold a value of `secrets.toml`, such as a password in an address.
+    eprintln!("{}", v2_config::redact::redact(line));
+}
+
+/// Gives the lines to the logging of Python, which hides secrets too.
+fn write_lines(py: Python<'_>) -> PyResult<()> {
+    let lines = std::mem::take(&mut *LOGGED.lock().unwrap_or_else(PoisonError::into_inner));
+    if lines.is_empty() {
+        return Ok(());
+    }
+    let log = py.import("logging")?.call_method1("getLogger", ("vector2",))?;
+    for (level, line) in lines {
+        let level = match level {
+            v2_abi::level::ERROR => 40,
+            v2_abi::level::WARN => 30,
+            v2_abi::level::INFO => 20,
+            _ => 10,
+        };
+        log.call_method1("log", (level, "%s", line))?;
+    }
+    Ok(())
+}
+
+/// Sets the futures of the answers that came. Called by the asyncio loop when the
+/// descriptor is readable. One failing item does not stop the others.
+#[pyfunction]
+pub(crate) fn module_drain(py: Python<'_>) -> PyResult<()> {
+    if let Some(wake) = WAKE.get() {
+        wake.clear();
+    }
+    // A broken log handler must not cost an answer.
+    if let Err(error) = write_lines(py) {
+        error.write_unraisable(py, None);
+    }
+    let ready = std::mem::take(&mut *READY.lock().unwrap_or_else(PoisonError::into_inner));
+    for item in ready {
+        if let Err(error) = deliver(py, item) {
+            error.write_unraisable(py, None);
+        }
+    }
+    Ok(())
+}
+
+fn deliver(py: Python<'_>, item: Ready) -> PyResult<()> {
+    let future = item.future.bind(py);
+    if future.call_method0("done")?.is_truthy()? {
+        return Ok(());
+    }
+    let hint = item.hint.as_ref().map(|hint| hint.bind(py));
+    match into_value(py, item.answer, hint) {
+        Ok(value) => future.call_method1("set_result", (value,)).map(drop),
+        Err(error) => future.call_method1("set_exception", (error.value(py),)).map(drop),
+    }
+}
+
+/// An answer that came later, waiting for the asyncio thread.
+struct Ready {
+    future: Py<PyAny>,
+    answer: Answer,
+    hint: Option<Py<PyAny>>,
+}
+
+static READY: Mutex<Vec<Ready>> = Mutex::new(Vec::new());
+
+/// Keeps an answer for the asyncio thread, and wakes it. Any thread.
+pub(super) fn ready(future: Py<PyAny>, answer: Answer, hint: Option<Py<PyAny>>) {
+    let mut waiting = READY.lock().unwrap_or_else(PoisonError::into_inner);
+    waiting.push(Ready {
+        future,
+        answer,
+        hint,
+    });
+    drop(waiting);
+    if let Some(wake) = WAKE.get() {
+        wake.signal();
+    }
+}
+
+/// Lines of modules are taken until `quiet`.
+pub(super) fn open_log() {
+    LISTENING.store(true, Relaxed);
+}
+
+/// Writes what is left, and takes the reader away from its loop.
+pub(super) fn quiet(py: Python<'_>) {
+    LISTENING.store(false, Relaxed);
+    if let Err(error) = write_lines(py) {
+        error.write_unraisable(py, None);
+    }
+    let reader = READER.lock().unwrap_or_else(PoisonError::into_inner).take();
+    if let (Some(reader), Some(wake)) = (reader, WAKE.get()) {
+        let _ = reader.bind(py).call_method1("remove_reader", (wake.fd(),));
+    }
+}
+
+/// The loop that reads the answers, with its reader. Removed when the app closes.
+static READER: Mutex<Option<Py<PyAny>>> = Mutex::new(None);
+
+/// The descriptor that tells the asyncio thread that answers came. Made once.
+static WAKE: OnceLock<Wake> = OnceLock::new();
+
+fn signal() -> PyResult<&'static Wake> {
+    if let Some(wake) = WAKE.get() {
+        return Ok(wake);
+    }
+    let wake = Wake::new().map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
+    Ok(WAKE.get_or_init(|| wake))
+}
+
+fn into_value<'py>(py: Python<'py>, answer: Answer, hint: Option<&Bound<'py, PyAny>>) -> PyResult<Bound<'py, PyAny>> {
+    let answer = v2_loader::into_result(answer).map_err(|error| module_error(py, error))?;
+    answer_value(py, &answer, hint)
+}
+
+/// Bytes stay bytes; a cell goes to the type the caller asked for.
+pub(super) fn answer_value<'py>(py: Python<'py>, answer: &Answer, hint: Option<&Bound<'py, PyAny>>) -> PyResult<Bound<'py, PyAny>> {
+    match answer.shape {
+        v2_abi::shape::BYTES => Ok(PyBytes::new(py, answer.bytes()).into_any()),
+        v2_abi::shape::CELL => to_python(py, answer.cell(), hint),
+        _ => Ok(py.None().into_bound(py)),
+    }
+}

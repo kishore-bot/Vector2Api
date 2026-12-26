@@ -10,9 +10,12 @@ use pyo3::types::PyBool;
 use v2_core::Error;
 use v2_inject::From;
 use v2_schema::{Data, Value};
+use v2_security::Verified;
 
-use super::make::{Steps, make_now};
+use super::make::make_now;
 use super::server::{Handler, Output, Server, Waiting};
+use super::steps::Steps;
+use super::who::caller_object;
 use crate::bridge::inbox::{Answer, Job};
 use crate::bridge::invoke;
 use crate::bridge::pipe::Sink;
@@ -26,9 +29,9 @@ enum Started<'py> {
 }
 
 /// What the client sent, checked.
-struct Input<'a> {
-    caller: Option<&'a Py<PyAny>>,
-    caller_id: Option<u32>,
+struct Input {
+    caller: Option<Py<PyAny>>,
+    who: Option<Verified>,
     path: Vec<Value>,
     args: Vec<Value>,
     data: Option<Data>,
@@ -51,9 +54,10 @@ impl Server {
         }
         let (id, at) = (job.id, job.handler);
         let handler = &this.handlers[at];
+        let caller = job.who.as_ref().map(|who| caller_object(py, who));
         let input = Input {
-            caller: job.caller.and_then(|at| this.callers.get(at)),
-            caller_id: job.caller.map(|at| at as u32),
+            caller: caller.transpose()?,
+            who: job.who,
             path: job.path,
             args: job.args,
             data: job.data,
@@ -99,7 +103,7 @@ impl Server {
         &self,
         py: Python<'py>,
         handler: &Handler,
-        input: &Input<'_>,
+        input: &Input,
         sink: Option<Bound<'py, Sink>>,
     ) -> PyResult<Started<'py>> {
         let operation = &handler.operation;
@@ -108,13 +112,13 @@ impl Server {
             let mut steps = Steps::of_request(
                 handler.makers.clone(),
                 self.values.clone(),
-                input.caller.map(|caller| caller.clone_ref(py)),
+                input.caller.as_ref().map(|caller| caller.clone_ref(py)),
                 operation.clone(),
                 (handler.wraps, handler.asks, handler.calls),
                 handler.call.clone_ref(py),
                 args.into_iter().map(Bound::unbind).collect(),
             );
-            steps.caller_id = input.caller_id;
+            steps.who = input.who.clone();
             steps.lineage = input.lineage;
             let steps = Bound::new(py, steps)?.into_any();
             let sink = match sink {
@@ -125,7 +129,7 @@ impl Server {
             return self.task(invoke::call(scoped, &[steps, sink], None)?);
         }
         let run = || {
-            let made = make_now(py, &handler.makers, &self.values, input.caller)?;
+            let made = make_now(py, &handler.makers, &self.values, input.caller.as_ref())?;
             let args = self.arguments(py, handler, input, &made)?;
             let result = invoke::call(handler.call.bind(py), &args, None)?;
             if let Some(sink) = sink {
@@ -169,11 +173,11 @@ impl Server {
         &self,
         py: Python<'py>,
         handler: &Handler,
-        input: &Input<'_>,
+        input: &Input,
         made: &[Py<PyAny>],
     ) -> PyResult<Vec<Bound<'py, PyAny>>> {
         let caller = || {
-            let caller = input.caller.map(|caller| caller.bind(py).clone());
+            let caller = input.caller.as_ref().map(|caller| caller.bind(py).clone());
             caller.ok_or_else(|| PyRuntimeError::new_err("this route has no caller"))
         };
         let one = |source: &Source| match source {

@@ -134,6 +134,22 @@ impl Tenants {
 
     /// Applies limits to a verified tenant name, refusing new names at capacity.
     pub fn enter_named(&self, name: &str) -> Result<Option<Permit>, Wait> {
+        match self.slot(name)? {
+            Some(slot) => self.enter(slot),
+            None => Ok(None),
+        }
+    }
+
+    /// `take_rate` for a verified tenant name.
+    pub fn take_rate_named(&self, name: &str) -> Result<(), Wait> {
+        match self.slot(name)? {
+            Some(slot) => self.take_rate(slot),
+            None => Ok(()),
+        }
+    }
+
+    /// The place of a name in the table. None: the limits are not by name.
+    fn slot(&self, name: &str) -> Result<Option<u32>, Wait> {
         let Some(names) = &self.names else {
             return Ok(None);
         };
@@ -147,8 +163,7 @@ impl Tenants {
             }
             None => return Err(Wait(Duration::ZERO)),
         };
-        drop(names);
-        self.enter(slot)
+        Ok(Some(slot))
     }
 
     /// Takes one request of the tenant's rate and no place. A module call uses it:

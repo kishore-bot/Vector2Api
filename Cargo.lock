@@ -3646,6 +3646,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "v2-fixture-who"
+version = "2.0.0-dev"
+dependencies = [
+ "v2-sdk",
+]
+
+[[package]]
+name = "v2-fixture-who2"
+version = "2.0.0-dev"
+dependencies = [
+ "v2-sdk",
+]
+
+[[package]]
+name = "v2-fixture-wholate"
+version = "2.0.0-dev"
+dependencies = [
+ "v2-sdk",
+]
+
+[[package]]
 name = "v2-flow"
 version = "2.0.0-dev"
 dependencies = [
@@ -3740,6 +3761,7 @@ dependencies = [
  "toml",
  "typed-arena",
  "v2-abi",
+ "v2-security",
 ]
 
 [[package]]

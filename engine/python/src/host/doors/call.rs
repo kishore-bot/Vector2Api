@@ -82,13 +82,7 @@ impl Engine {
                 None => return done.answer(ended()),
             },
         };
-        let caller = match &holder {
-            None => None,
-            Some(holder) => match self.caller(holder.caller) {
-                Some(caller) => Some(caller),
-                None => return done.answer(ended()),
-            },
-        };
+        let identity = holder.as_ref().map(|holder| holder.who.identity.clone());
         let infos = read(&self.infos).clone();
         // Only the listed routes: the web paths of modules come after them.
         let found = usize::try_from(ask.number).ok().and_then(|index| Some((index, infos.get(index)?)));
@@ -118,7 +112,7 @@ impl Engine {
             let parts = split_input(&ask.input, &info.params)?;
             Ok(InnerParts { path: parts.path, query: parts.query, body: parts.body })
         };
-        let (mut call, body) = match app.admit_inner(index, caller, parts) {
+        let (mut call, body) = match app.admit_inner(index, identity, parts) {
             Ok(admitted) => admitted,
             Err(response) => return done.answer(answer_of(&app, response)),
         };

@@ -138,17 +138,19 @@ impl<'py> Args<'py> {
         )))
     }
 
-    /// The asker of a request, as the module cell: `[handle, tenant, user, permissions]`.
+    /// The asker of a request, as the module cell: `[handle, tenant, user, permissions,
+    /// limited]`.
     fn asker(&mut self, asker: &Asker) -> PyResult<Plan> {
         let mut permissions = Vec::new();
         for text in asker.permissions() {
-            permissions.push(Plan::Value(Scalar::Text(self.owned(text))));
+            permissions.push(Plan::Value(Scalar::Text(self.owned(text.to_owned()))));
         }
         Ok(Plan::List(vec![
             Plan::Value(Scalar::Int(asker.handle() as i64)),
             Plan::Value(Scalar::Text(self.owned(asker.tenant().to_owned()))),
             Plan::Value(Scalar::Text(self.owned(asker.user().to_owned()))),
             Plan::List(permissions),
+            Plan::Value(Scalar::Bool(asker.limited())),
         ]))
     }
 

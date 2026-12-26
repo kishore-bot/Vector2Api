@@ -2,8 +2,8 @@
 //! request into cells, the module gives finished JSON.
 //!
 //! The engine does not know the module. A method says it with an attribute
-//! `__vector_direct__ = (method, service, entry, number, needs_tenant)`, and the
-//! service takes `[number, NULL, tenant or NULL, time, arguments, true]`.
+//! `__vector_direct__ = (method, service, entry, number, needs_tenant, writes)`,
+//! and the service takes `[number, NULL, tenant or NULL, time, arguments, true]`.
 
 use std::sync::{Arc, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -18,9 +18,6 @@ use v2_core::error::error_response;
 use v2_core::{Error, Response};
 use v2_loader::{CallError, Kind, Set};
 use v2_runtime::{Call, Reply};
-use v2_security::Authenticator;
-
-use super::auth::FixedAuth;
 use super::modules;
 use crate::bridge::forms::{Input, Keep, Misfit};
 use crate::declare::{Operation, Tools, inputs};
@@ -72,6 +69,16 @@ pub(super) fn of(
     let (service, entry): (String, String) =
         (mark.get_item(1)?.extract()?, mark.get_item(2)?.extract()?);
     let (number, needs_tenant) = (mark.get_item(3)?.extract()?, mark.get_item(4)?.extract()?);
+    // An older mark has five items and counts as not writing.
+    let writes = mark.len() > 5 && mark.get_item(5)?.is_truthy()?;
+    let reads = matches!(operation.method.as_str(), "GET" | "QUERY") && !operation.streams;
+    if writes && reads {
+        stop!(
+            "{} is a query, but its @db function writes. Make the route a @command, or remove \
+             the write.",
+            operation.name
+        );
+    }
     if needs_tenant && operation.public {
         stop!(
             "{} is public, so it has no tenant, but it uses a model that belongs to a tenant. \
@@ -93,13 +100,12 @@ pub(super) fn of(
 }
 
 impl Direct {
-    fn run(&self, call: &Call, auth: &FixedAuth) -> Reply {
+    fn run(&self, call: &Call) -> Reply {
         let Some(set) = self.set.upgrade() else {
             return Reply::Now(Error::Busy.into());
         };
         // Only the verified caller names the tenant, never the request.
-        let member = call.caller.and_then(|caller| auth.member(caller));
-        let tenant = member.map(|(tenant, _, _)| tenant);
+        let tenant = call.identity.as_ref().map(|identity| identity.tenant.as_str());
         if self.needs_tenant && tenant.is_none() {
             let status = StatusCode::FORBIDDEN;
             return Reply::Now(error_response(status, "E_FORBIDDEN", NO_TENANT, &[]));
@@ -146,11 +152,8 @@ impl Direct {
 }
 
 /// The operation behind a direct route.
-pub(super) fn operation(
-    direct: Direct,
-    auth: Arc<FixedAuth>,
-) -> impl Fn(Call, Bytes) -> Reply + Send + Sync + 'static {
-    move |call, _| direct.run(&call, &auth)
+pub(super) fn operation(direct: Direct) -> impl Fn(Call, Bytes) -> Reply + Send + Sync + 'static {
+    move |call, _| direct.run(&call)
 }
 
 /// The answer that Python would give for the same error. See `bridge::answers`.

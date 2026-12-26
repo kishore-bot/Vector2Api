@@ -120,7 +120,6 @@ pub(crate) struct Server {
     owner: ThreadId,
     pub(super) inbox: Arc<Inbox>,
     pub(super) handlers: Vec<Handler>,
-    pub(super) callers: Vec<Py<PyAny>>,
     pub(super) values: Arc<Made>,
     pub(super) event_loop: Loop,
     /// A call that waited longer than this is refused instead of started.
@@ -150,7 +149,6 @@ impl Server {
     pub(super) fn new(
         inbox: Arc<Inbox>,
         handlers: Vec<Handler>,
-        callers: Vec<Py<PyAny>>,
         values: Made,
         event_loop: Loop,
         max_wait: Duration,
@@ -163,7 +161,6 @@ impl Server {
             owner: thread::current().id(),
             inbox,
             handlers,
-            callers,
             values: Arc::new(values),
             event_loop,
             max_wait,

@@ -1,91 +1,63 @@
-//! The callers of fixed tokens, for development and tests.
+//! The door of the app: who turns a token into a caller. It is either the fixed
+//! tokens of dev and tests, or the modules that say so in `[auth]`.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use pyo3::prelude::*;
-use ring::digest::{SHA256, digest};
-use v2_security::{Authenticator, Caller as Id, StaticTokens};
+use v2_security::{CookieLogin, Identity, IdentityAuthenticator, Refusal, TokenKey, token_key};
 
 use crate::values::Caller;
 
-pub(crate) struct FixedAuth {
-    tokens: StaticTokens,
-    callers: Vec<Caller>,
-    /// The tenant number of each caller, as the tokens gave it.
-    tenant_of: Vec<u32>,
-    /// The account of each caller for quotas. Several tokens can stand for one
-    /// person. None: the token counts on its own.
-    accounts: Vec<Option<String>>,
+/// How the closed routes of the app and of its modules check a request.
+pub(super) struct Door {
+    pub auth: Arc<dyn IdentityAuthenticator>,
+    /// `[auth] cookie` of an auth module.
+    pub cookie: Option<Arc<CookieLogin>>,
 }
 
-impl FixedAuth {
-    /// Also gives the number of tenants.
-    pub fn new(tokens: &[(String, Caller)]) -> (Self, usize) {
-        let mut tenants = HashMap::new();
-        let mut known = Vec::new();
-        let mut tenant_of = Vec::with_capacity(tokens.len());
-        for ((token, caller), id) in tokens.iter().zip(0u32..) {
-            let next = tenants.len() as u32;
-            let tenant = *tenants.entry(&caller.tenant).or_insert(next);
-            known.push((&**token, Id { id, tenant }));
-            tenant_of.push(tenant);
+impl Door {
+    /// The route takes a token that the door knows.
+    pub fn guard(&self, route: v2_runtime::Route) -> v2_runtime::Route {
+        let route = route.identity_bearer(self.auth.clone());
+        match &self.cookie {
+            Some(cookie) => route.cookie(cookie.clone()),
+            None => route,
         }
-        let auth = Self {
-            tokens: StaticTokens::new(&known),
-            callers: tokens.iter().map(|(_, caller)| caller.clone()).collect(),
-            tenant_of,
-            accounts: tokens.iter().map(|(_, caller)| account(caller)).collect(),
-        };
-        (auth, tenants.len())
-    }
-
-    /// The verified caller with this number, as the tenant checks name it.
-    pub fn caller(&self, id: u32) -> Option<Id> {
-        let tenant = *self.tenant_of.get(id as usize)?;
-        Some(Id { id, tenant })
-    }
-
-    /// The callers as Python objects, by number.
-    pub fn objects(&self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
-        let object = |caller: &Caller| Ok(Bound::new(py, caller.clone())?.into_any().unbind());
-        self.callers.iter().map(object).collect()
     }
 }
 
-/// A digest, because a user name can be long and is personal.
-fn account(caller: &Caller) -> Option<String> {
-    use std::fmt::Write;
+/// The callers of fixed tokens. The lookup is by a digest of the token, so its
+/// timing says nothing about a token.
+pub(super) struct FixedTokens(HashMap<TokenKey, Arc<Identity>>);
 
-    let hash = |id: &str| {
-        let mut text = String::with_capacity(64);
-        for byte in digest(&SHA256, id.as_bytes()).as_ref() {
-            let _ = write!(text, "{byte:02x}");
+impl FixedTokens {
+    pub fn new(py: Python<'_>, tokens: &[(String, Caller)]) -> PyResult<Self> {
+        let mut known = HashMap::with_capacity(tokens.len());
+        for (token, caller) in tokens {
+            let key = token_key(token.as_bytes());
+            let mut identity = Identity::new(
+                caller.tenant.clone(),
+                caller.user_id.clone(),
+                caller.permissions.clone(),
+                None,
+            );
+            // Without a user name each token counts on its own.
+            if caller.user_id.is_empty() {
+                identity = identity.with_account(key);
+            }
+            identity.keep(Bound::new(py, caller.clone())?.into_any().unbind());
+            known.insert(key, Arc::new(identity));
         }
-        text
-    };
-    (!caller.user_id.is_empty()).then(|| hash(&caller.user_id))
+        Ok(Self(known))
+    }
 }
 
-impl Authenticator for FixedAuth {
-    fn verify(&self, token: &[u8]) -> Option<Id> {
-        self.tokens.verify(token)
-    }
-
-    fn permits(&self, caller: Id, permission: &str) -> bool {
-        let caller = self.callers.get(caller.id as usize);
-        caller.is_some_and(|caller| caller.permissions.iter().any(|name| name == permission))
-    }
-
-    fn member(&self, caller: Id) -> Option<(&str, &str, &[String])> {
-        let caller = self.callers.get(caller.id as usize)?;
-        Some((&caller.tenant, &caller.user_id, &caller.permissions))
-    }
-
-    fn rate_subject(&self, caller: Id) -> Option<(&str, &str)> {
-        let at = caller.id as usize;
-        Some((
-            &self.callers.get(at)?.tenant,
-            self.accounts.get(at)?.as_deref()?,
-        ))
+impl IdentityAuthenticator for FixedTokens {
+    fn verify(&self, token: &[u8]) -> Result<Arc<Identity>, Refusal> {
+        if self.0.is_empty() {
+            return Err(Refusal::Unknown);
+        }
+        self.0.get(&token_key(token)).cloned().ok_or(Refusal::Unknown)
     }
 }

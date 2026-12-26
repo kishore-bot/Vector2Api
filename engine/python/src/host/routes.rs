@@ -10,19 +10,20 @@ use v2_router::QuerySchema;
 use v2_runtime::Route;
 use v2_security::{RateStore, local_rates};
 
-use super::auth::FixedAuth;
+use super::auth::Door;
 use super::direct::{self, Direct};
 use crate::bridge::inbox::{Inbox, operation};
 use crate::declare::Operation;
 
 /// The limits of each tenant, for all routes of the app and of its modules. Per
-/// worker: with several workers, each one counts its own tenants.
-pub(super) fn tenants(count: usize, limits: &LimitSettings) -> Arc<Tenants> {
+/// worker: with several workers, each one counts its own tenants. Tenants are
+/// named by the callers, so up to 4096 names have a place.
+pub(super) fn tenants(limits: &LimitSettings) -> Arc<Tenants> {
     let per_tenant = TenantLimits {
         inflight: limits.tenant_inflight,
         rate: limits.tenant_rate.map(|rate| (rate, limits.tenant_burst)),
     };
-    Arc::new(Tenants::new(count, per_tenant))
+    Arc::new(Tenants::dynamic(per_tenant))
 }
 
 /// One route for each operation. The number of a route is the number of its handler.
@@ -34,19 +35,18 @@ pub(super) fn routes<'a>(
     operations: impl Iterator<Item = &'a Operation>,
     directs: Vec<Option<Direct>>,
     inbox: &Arc<Inbox>,
-    auth: Arc<FixedAuth>,
+    door: &Door,
     tenants: &Arc<Tenants>,
-    counters: Option<Arc<dyn RateStore>>,
+    rates: &mut Option<Arc<dyn RateStore>>,
     // For each unit: the gate of its feature.
     features: &[Option<Arc<Gate>>],
 ) -> Vec<Route> {
-    let mut rates = counters;
     let mut gates: HashMap<usize, Arc<Gate>> = HashMap::new();
     let mut routes = Vec::new();
     for ((number, from), direct) in operations.enumerate().zip(directs) {
         let (method, path) = (from.method.clone(), &from.path);
         let route = match direct {
-            Some(direct) => Route::new(method, path, direct::operation(direct, auth.clone())),
+            Some(direct) => Route::new(method, path, direct::operation(direct)),
             None => Route::new(method, path, operation(inbox.clone(), number)),
         };
         let mut route = route
@@ -70,7 +70,7 @@ pub(super) fn routes<'a>(
             route = route.gate(gate.clone());
         }
         if !from.public {
-            route = route.bearer(auth.clone());
+            route = door.guard(route);
         }
         if let Some(permission) = &from.allow {
             route = route.allow(permission);

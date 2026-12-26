@@ -1,10 +1,12 @@
 //! A request before its body is read (`Head`), and after all checks (`Call`).
 
+use std::fmt;
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Instant;
 
 use bytes::Bytes;
+use http::header::{AUTHORIZATION, COOKIE, PROXY_AUTHORIZATION, SET_COOKIE};
 use http::{HeaderMap, Method};
 use v2_core::limits::Permit;
 use v2_core::pulse::Trace;
@@ -39,7 +41,7 @@ pub struct Call {
     pub body: BodyRule,
     pub caller: Option<Caller>,
     /// Owned claims when authentication uses a live identity provider.
-    pub identity: Option<Identity>,
+    pub identity: Option<Arc<Identity>>,
     /// What the caller may do, when the routes use roles.
     pub access: Option<Access>,
     /// Query arguments in schema order.
@@ -83,7 +85,6 @@ pub struct Call {
 
 /// The request as a route with `request` set receives it. `App::run` fills in
 /// the body, which it has.
-#[derive(Debug)]
 pub struct RawRequest {
     pub method: Method,
     pub path: Box<str>,
@@ -92,4 +93,46 @@ pub struct RawRequest {
     pub body: Bytes,
     /// The decoded `{name}` and `{name:*}` values, in order. Empty when the route has none.
     pub params: Vec<Box<str>>,
+}
+
+/// Without the headers that carry a credential, the query and the body.
+impl fmt::Debug for RawRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let secret = [AUTHORIZATION, COOKIE, PROXY_AUTHORIZATION, SET_COOKIE];
+        let headers: Vec<_> = self
+            .headers
+            .iter()
+            .filter(|(name, _)| !secret.contains(name))
+            .collect();
+        f.debug_struct("RawRequest")
+            .field("method", &self.method)
+            .field("path", &self.path)
+            .field("headers", &headers)
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use http::HeaderValue;
+
+    use super::*;
+
+    #[test]
+    fn no_token_or_cookie_is_in_the_debug_text() {
+        let mut headers = HeaderMap::new();
+        headers.insert(AUTHORIZATION, HeaderValue::from_static("Bearer secret-1"));
+        headers.insert(COOKIE, HeaderValue::from_static("__Host-a=secret-2"));
+        headers.insert("x-shown", HeaderValue::from_static("yes"));
+        let raw = RawRequest {
+            method: Method::GET,
+            path: "/a".into(),
+            query: "code=secret-3".into(),
+            headers,
+            body: Bytes::from_static(b"secret-4"),
+            params: Vec::new(),
+        };
+        let text = format!("{raw:?}");
+        assert!(text.contains("x-shown") && !text.contains("secret"), "{text}");
+    }
 }

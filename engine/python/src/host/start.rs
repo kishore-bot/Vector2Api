@@ -8,17 +8,19 @@ use v2_config::ErrorShape;
 use v2_core::limits::Gate;
 use v2_core::response_header;
 use v2_runtime::App as Routes;
+use v2_security::CookieLogin;
 use v2_server::{Site, limits};
 use v2_transport::{Listen, TcpPort};
 
 use super::app::App;
-use super::auth::FixedAuth;
+use super::auth::{Door, FixedTokens};
 use super::direct;
 use super::doors::{WebShared, infos_of, web_routes};
-use super::make::Steps;
 use super::modules;
 use super::routes::{routes, tenants};
 use super::server::{Handler, Loop, Server};
+use super::steps::Steps;
+use super::verify::ModuleAuth;
 use super::workers::Shared;
 use crate::bridge::inbox::Inbox;
 use crate::declare::Tools;
@@ -36,6 +38,31 @@ fn feature_gates(units: &[Option<(u32, usize)>]) -> Vec<Option<Arc<Gate>>> {
         })
     };
     units.iter().map(one).collect()
+}
+
+/// The auth modules of the app, or else its fixed tokens.
+fn door(py: Python<'_>, app_of: &App) -> PyResult<Door> {
+    let plan = app_of.modules.as_ref();
+    let Some(plan) = plan.filter(|plan| !plan.auth().is_empty()) else {
+        let auth = Arc::new(FixedTokens::new(py, &app_of.tokens)?);
+        return Ok(Door { auth, cookie: None });
+    };
+    let set = modules::current()?;
+    let mut doors = Vec::with_capacity(plan.auth().len());
+    for (module, service) in plan.auth() {
+        match set.target_of(module, service) {
+            Ok(target) => doors.push((module.as_str().into(), target)),
+            Err(error) => stop!("{error}"),
+        }
+    }
+    let cookie = plan.auth_cookie().map(|name| {
+        Arc::new(CookieLogin {
+            name: name.into(),
+            origins: app_of.web.origins(),
+        })
+    });
+    let auth = Arc::new(ModuleAuth::new(Arc::downgrade(&set), doors));
+    Ok(Door { auth, cookie })
 }
 
 #[allow(clippy::too_many_arguments)] // What `vector2._loop` passes, and the app.
@@ -91,30 +118,30 @@ pub(super) fn server<'py>(
         });
     }
     let inbox = Inbox::new(app_of.limits.max_queue)?;
-    let (auth, tenant_count) = FixedAuth::new(&app_of.tokens);
-    let tenants = tenants(tenant_count, &app_of.limits);
-    let callers = auth.objects(py)?;
-    let auth = Arc::new(auth);
+    let door = door(py, app_of)?;
+    let tenants = tenants(&app_of.limits);
     let operations = app_of.operations.iter().map(|(operation, _)| &**operation);
-    let counters = taken.as_ref().and_then(|taken| taken.rates.clone());
+    // Made at the first route with a rate, unless the workers share counters.
+    let mut rates = taken.as_ref().and_then(|taken| taken.rates.clone());
     let mut routes = routes(
         operations,
         directs,
         &inbox,
-        auth.clone(),
+        &door,
         &tenants,
-        counters,
+        &mut rates,
         &feature_gates(&app_of.unit_gates),
     );
     // The web paths of the modules in use, after the app's own routes.
     if let Some(plan) = &app_of.modules {
         let set = modules::current()?;
         let shared = WebShared {
-            auth: &auth,
+            door: &door,
             tenants: &tenants,
             deadline: app_of.limits.request_deadline,
+            origins: app_of.web.origins(),
         };
-        routes.extend(web_routes(&set, plan.web_routes(), &shared)?);
+        routes.extend(web_routes(&set, plan.web_routes(), &shared, &mut rates)?);
     }
     let mut headers = Vec::new();
     for (name, value) in &app_of.headers {
@@ -137,7 +164,6 @@ pub(super) fn server<'py>(
         let infos = infos_of(app_of.operations.iter().map(|(operation, _)| &**operation));
         engine.bind(
             Arc::downgrade(&app),
-            auth,
             infos,
             app_of.limits.request_deadline,
         );
@@ -157,7 +183,6 @@ pub(super) fn server<'py>(
     Ok(Server::new(
         inbox,
         handlers,
-        callers,
         values,
         Loop::new(event_loop, stopped)?,
         app_of.limits.max_wait,

@@ -20,6 +20,7 @@ mod instance;
 mod library;
 mod log;
 mod manifest;
+mod manifest_auth;
 mod manifest_provides;
 mod manifest_routes;
 mod manifest_commands;
@@ -44,8 +45,9 @@ pub use handles::{Holder, attach as attach_handle, close as close_handle, holder
 pub use library::{LIBRARY, Loaded, load};
 pub use log::{Sink, set_sink, write as write_log};
 pub use manifest::{FILE as MANIFEST_FILE, Manifest, read as read_manifest};
+pub use manifest_auth::AuthSpec;
 pub use manifest_provides::Provides;
-pub use manifest_routes::{DEFAULT_MAX_BODY, WebRoute};
+pub use manifest_routes::{DEFAULT_MAX_BODY, RouteLimit, WebRoute};
 pub use manifest_commands::{CommandSpec, RESERVED as ENGINE_WORDS, check_clashes};
 pub use registry::{KindEntry, Kinds};
 pub use set::{CLOSE_LIMIT, Set, load_all};

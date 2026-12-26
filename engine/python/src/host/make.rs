@@ -1,28 +1,25 @@
-//! Makes the values of the graph, for the application or for one request.
+//! The steps that make the values of the graph, for the application or for one
+//! request.
 
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::Instant;
+use std::sync::Arc;
 
 use pyo3::exceptions::{PyRuntimeError, PyTypeError};
-use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyList, PyString, PyTuple};
 use v2_inject::{From, Kind, Plan, Step};
 
-use super::asker::Asker;
 use super::{contract, reach};
 use crate::bridge::invoke;
-use crate::declare::{ContractSpec, How, Operation, PyWorld, Source, type_name};
-use crate::values::Caller;
+use crate::declare::{ContractSpec, How, PyWorld, type_name};
 
 /// The values that exist, by number.
 pub(crate) type Made = Vec<Py<PyAny>>;
 
 /// A step of the plan with the Python objects that it works on.
 pub(crate) struct Maker {
-    name: String,
+    pub(super) name: String,
     /// `Orders.store, Mailer.pool`, for messages.
-    used_by: String,
+    pub(super) used_by: String,
     source: Origin,
     names: Py<PyTuple>,
     arguments: Vec<From>,
@@ -54,14 +51,14 @@ enum Promise {
 }
 
 /// Where the parts of a value come from.
-struct Parts<'a> {
-    app: &'a [Py<PyAny>],
-    request: &'a [Py<PyAny>],
-    caller: Option<&'a Py<PyAny>>,
+pub(super) struct Parts<'a> {
+    pub app: &'a [Py<PyAny>],
+    pub request: &'a [Py<PyAny>],
+    pub caller: Option<&'a Py<PyAny>>,
 }
 
 impl Parts<'_> {
-    fn get<'py>(&self, py: Python<'py>, from: From) -> PyResult<Bound<'py, PyAny>> {
+    pub fn get<'py>(&self, py: Python<'py>, from: From) -> PyResult<Bound<'py, PyAny>> {
         let found = match from {
             From::App(at) => self.app.get(at as usize),
             From::Request(at) => self.request.get(at as usize),
@@ -135,7 +132,7 @@ pub(crate) fn makers(
 impl Maker {
     /// Calls the source. Unless it returns its value, the result has to be
     /// awaited or entered first.
-    fn begin<'py>(
+    pub(super) fn begin<'py>(
         &self,
         py: Python<'py>,
         args: &[Bound<'py, PyAny>],
@@ -156,7 +153,7 @@ impl Maker {
         })
     }
 
-    fn arguments<'py>(
+    pub(super) fn arguments<'py>(
         &self,
         py: Python<'py>,
         parts: &Parts<'_>,
@@ -165,7 +162,7 @@ impl Maker {
         arguments.map(|from| parts.get(py, *from)).collect()
     }
 
-    fn attributes<'py>(
+    pub(super) fn attributes<'py>(
         &self,
         py: Python<'py>,
         parts: &Parts<'_>,
@@ -174,7 +171,7 @@ impl Maker {
         attributes.map(|(_, from)| parts.get(py, *from)).collect()
     }
 
-    fn finish(&self, made: &Bound<'_, PyAny>, attributes: &[Bound<'_, PyAny>]) -> PyResult<()> {
+    pub(super) fn finish(&self, made: &Bound<'_, PyAny>, attributes: &[Bound<'_, PyAny>]) -> PyResult<()> {
         let py = made.py();
         for ((name, _), value) in self.attributes.iter().zip(attributes) {
             made.setattr(name.bind(py), value)?;
@@ -235,234 +232,4 @@ pub(crate) fn make_now(
         made.push(value.unbind());
     }
     Ok(made)
-}
-
-/// The handler that runs once the values of its request are made.
-struct Target {
-    operation: Arc<Operation>,
-    wraps: bool,
-    /// It may call a contract, which needs the tenant of the request.
-    calls: bool,
-    /// A module in use wants the asker of this request.
-    asks: bool,
-    call: Py<PyAny>,
-    /// What a step of the request makes is still None here.
-    args: Vec<Py<PyAny>>,
-}
-
-/// Values that are made one after the other. `vector2._loop` does the waiting.
-#[pyclass(frozen, module = "vector2._engine")]
-pub(crate) struct Steps {
-    makers: Arc<[Maker]>,
-    made: Mutex<Made>,
-    /// The values of the application, for a request.
-    app: Option<Arc<Made>>,
-    caller: Option<Py<PyAny>>,
-    /// The number of the verified caller (its position in the known callers).
-    pub(crate) caller_id: Option<u32>,
-    /// How many module calls lead to this request, and its end.
-    pub(crate) lineage: (u8, Option<Instant>),
-    target: Option<Target>,
-    /// Made at the first ask, when a module wants it. Ended with the request.
-    asker: OnceLock<Py<Asker>>,
-}
-
-impl Steps {
-    pub fn of_app(makers: Arc<[Maker]>) -> Self {
-        Self {
-            makers,
-            made: Mutex::default(),
-            app: None,
-            caller: None,
-            caller_id: None,
-            lineage: (0, None),
-            target: None,
-            asker: OnceLock::new(),
-        }
-    }
-
-    pub fn of_request(
-        makers: Arc<[Maker]>,
-        app: Arc<Made>,
-        caller: Option<Py<PyAny>>,
-        operation: Arc<Operation>,
-        // (wraps, asks, calls): what `vector2._loop` enters around the handler,
-        // whether the request keeps an asker, and whether it keeps its tenant.
-        (wraps, asks, calls): (bool, bool, bool),
-        call: Py<PyAny>,
-        args: Vec<Py<PyAny>>,
-    ) -> Self {
-        Self {
-            makers,
-            made: Mutex::default(),
-            app: Some(app),
-            caller,
-            caller_id: None,
-            lineage: (0, None),
-            target: Some(Target {
-                operation,
-                wraps,
-                asks,
-                calls,
-                call,
-                args,
-            }),
-            asker: OnceLock::new(),
-        }
-    }
-
-    pub fn made(&self) -> MutexGuard<'_, Made> {
-        self.made.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn with<T>(&self, read: impl FnOnce(&Parts<'_>) -> PyResult<T>) -> PyResult<T> {
-        let made = self.made();
-        read(&match &self.app {
-            Some(app) => Parts {
-                app,
-                request: &made,
-                caller: self.caller.as_ref(),
-            },
-            None => Parts {
-                app: &made,
-                request: &[],
-                caller: None,
-            },
-        })
-    }
-
-    fn current(&self) -> Option<&Maker> {
-        self.makers.get(self.made().len())
-    }
-}
-
-#[pymethods]
-impl Steps {
-    /// Makes values until one has to be waited for: 1 is awaited, 2 is a
-    /// generator, 3 an async generator. None: all are made.
-    fn advance<'py>(&self, py: Python<'py>) -> PyResult<Option<(u8, Bound<'py, PyAny>)>> {
-        while let Some(maker) = self.current() {
-            // Not locked while Python runs.
-            let args = self.with(|parts| maker.arguments(py, parts))?;
-            let (how, value) = maker.begin(py, &args)?;
-            if how != How::Returns {
-                return Ok(Some((how as u8, value)));
-            }
-            self.keep(&value)?;
-        }
-        Ok(None)
-    }
-
-    /// The value that was waited for.
-    fn keep(&self, value: &Bound<'_, PyAny>) -> PyResult<()> {
-        let Some(maker) = self.current() else {
-            return Err(PyRuntimeError::new_err("every value is made already"));
-        };
-        let attributes = self.with(|parts| maker.attributes(value.py(), parts))?;
-        maker.finish(value, &attributes)?;
-        self.made().push(value.clone().unbind());
-        Ok(())
-    }
-
-    /// What is being made, for an error message.
-    fn note(&self) -> String {
-        self.current().map_or_else(String::new, |maker| {
-            let users = match &*maker.used_by {
-                "" => "nothing",
-                users => users,
-            };
-            format!("while starting {}, used by {users}", maker.name)
-        })
-    }
-
-    /// The name of the handler.
-    #[getter]
-    fn name(&self) -> &str {
-        self.target
-            .as_ref()
-            .map_or("the app", |target| &target.operation.name)
-    }
-
-    /// Whether `vector2._loop.around` is entered around the handler.
-    #[getter]
-    fn wraps(&self) -> bool {
-        self.target.as_ref().is_some_and(|target| target.wraps)
-    }
-
-    /// Whether the handler may call a contract of another feature.
-    #[getter]
-    fn calls(&self) -> bool {
-        self.target.as_ref().is_some_and(|target| target.calls)
-    }
-
-    /// True: a command, so what it changes is one transaction. False: a query,
-    /// which only reads. None: a stream, which may write, each call for itself.
-    #[getter]
-    fn writes(&self) -> Option<bool> {
-        let operation = &self.target.as_ref()?.operation;
-        // A query with a body is served with the method QUERY.
-        let reads = matches!(operation.method.as_str(), "GET" | "QUERY");
-        (!operation.streams).then_some(!reads)
-    }
-
-    /// The tenant of the verified caller.
-    #[getter]
-    fn tenant(&self, py: Python<'_>) -> PyResult<Option<String>> {
-        let Some(caller) = &self.caller else {
-            return Ok(None);
-        };
-        Ok(Some(caller.bind(py).cast::<Caller>()?.get().tenant.clone()))
-    }
-
-    /// The asker of this request, made at the first ask. None when no module wants
-    /// one, or the request has no verified caller.
-    #[getter]
-    fn asker(&self, py: Python<'_>) -> PyResult<Option<Py<Asker>>> {
-        if !self.target.as_ref().is_some_and(|target| target.asks) {
-            return Ok(None);
-        }
-        if let Some(asker) = self.asker.get() {
-            return Ok(Some(asker.clone_ref(py)));
-        }
-        let (Some(caller), Some(id)) = (&self.caller, self.caller_id) else {
-            return Ok(None);
-        };
-        let (depth, until) = self.lineage;
-        let made = Py::new(py, Asker::open(id, caller.bind(py).cast::<Caller>()?.get(), depth, until)?)?;
-        Ok(Some(self.asker.get_or_init(|| made).clone_ref(py)))
-    }
-
-    /// Ends the asker of this request. Called when the request ends.
-    fn close_asker(&self) {
-        if let Some(asker) = self.asker.get() {
-            asker.get().end();
-        }
-    }
-
-    /// Whether the result of `run` has to be awaited.
-    #[getter]
-    fn is_async(&self) -> bool {
-        self.target
-            .as_ref()
-            .is_some_and(|target| target.operation.is_async)
-    }
-
-    /// Calls the handler.
-    fn run<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        let Some(target) = &self.target else {
-            return Err(PyRuntimeError::new_err(
-                intern!(py, "there is no handler").to_string(),
-            ));
-        };
-        let args = self.with(|parts| {
-            let sources = target.operation.sources.iter().zip(&target.args);
-            sources
-                .map(|(source, arg)| match source {
-                    Source::Injected(from @ From::Request(_)) => parts.get(py, *from),
-                    _ => Ok(arg.bind(py).clone()),
-                })
-                .collect::<PyResult<Vec<_>>>()
-        })?;
-        invoke::call(target.call.bind(py), &args, None)
-    }
 }

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use pyo3::PyResult;
 use v2_config::{CompressionSettings, Config, CorsSettings};
 use v2_runtime::{App as Routes, Coding, Compression};
-use v2_security::{CorsRules, WriteRule};
+use v2_security::{CorsRules, Origins, WriteRule};
 
 use super::doors::Recording;
 use super::encoder::{ModuleEncoder, SERVICE};
@@ -23,6 +23,12 @@ pub(super) struct Web {
 }
 
 impl Web {
+    /// The websites that may send a cookie: this server, and `[cors] origins`.
+    pub fn origins(&self) -> Arc<Origins> {
+        let listed = self.cors.as_ref().map_or(&[][..], |cors| &cors.origins);
+        Arc::new(Origins::new(listed))
+    }
+
     pub fn read(
         config: &mut Config,
         modules: Option<&modules::Plan>,

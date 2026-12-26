@@ -40,6 +40,8 @@ pub struct Set {
     pub(crate) registry: Arc<Registry>,
     /// In the order they were opened.
     opened: Vec<Instance>,
+    /// The names of those modules, in the same order.
+    names: Vec<String>,
 }
 
 impl Set {
@@ -78,6 +80,7 @@ impl Set {
         let mut set = Self {
             registry: registry.clone(),
             opened: Vec::new(),
+            names: Vec::new(),
         };
         let empty = Section::empty();
         for index in order {
@@ -121,6 +124,7 @@ impl Set {
             };
             registry.opened(provider, instance.pointer(), &instance.core);
             set.opened.push(instance);
+            set.names.push(name.clone());
             if let Some(message) = registry.take_error() {
                 set.close();
                 return Err(LoadError::Refused {
@@ -164,6 +168,24 @@ impl Set {
             });
         }
         Ok(found)
+    }
+
+    /// The open modules by name, in the order in which they were opened.
+    #[must_use]
+    pub fn opened_names(&self) -> &[String] {
+        &self.names
+    }
+
+    /// The number of a service of one module, when several modules may give it.
+    ///
+    /// # Errors
+    /// The module is not open, or does not give the service.
+    pub fn target_of(&self, module: &str, service: &str) -> Result<u32, LoadError> {
+        let found = self.registry.of_module(module, service);
+        found.ok_or_else(|| LoadError::Needs {
+            name: module.into(),
+            need: service.into(),
+        })
     }
 
     /// Calls a service. The future gives the answer; dropping it cancels the call.

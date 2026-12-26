@@ -41,6 +41,8 @@ pub enum Error {
     DatabaseDown,
     /// The roles of the callers could not be read for too long.
     RolesUnknown,
+    /// Who sends the token cannot be judged now.
+    CallerUnchecked,
 }
 
 impl Error {
@@ -102,6 +104,11 @@ impl Error {
                 S::SERVICE_UNAVAILABLE,
                 "E_DATABASE_DOWN",
                 "the database cannot be reached, try again",
+            ),
+            Self::CallerUnchecked => (
+                S::SERVICE_UNAVAILABLE,
+                "E_UNAVAILABLE",
+                "the caller cannot be checked now, try again",
             ),
             Self::RolesUnknown => (
                 S::SERVICE_UNAVAILABLE,

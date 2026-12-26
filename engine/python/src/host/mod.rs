@@ -3,10 +3,12 @@
 
 mod app;
 mod asker;
+mod asking;
 mod auth;
 mod calls;
 mod cancel;
 mod contract;
+mod delivery;
 mod direct;
 mod doors;
 mod encoder;
@@ -19,13 +21,20 @@ mod results;
 mod routes;
 mod server;
 mod start;
+mod starts;
+mod steps;
+mod verify;
 mod watch;
 mod web;
+mod who;
 mod workers;
 
 pub(crate) use app::{App, seal};
 pub(crate) use asker::Asker;
 pub(crate) use contract::Contract;
-pub(crate) use make::Steps;
-pub(crate) use modules::{installed_root, module_ask, module_call, module_drain};
+pub(crate) use asking::{module_ask, module_call};
+pub(crate) use delivery::module_drain;
+pub(crate) use modules::installed_root;
+pub(crate) use steps::Steps;
+pub(crate) use who::verified;
 pub(crate) use server::{Server, Stats};

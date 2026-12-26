@@ -8,6 +8,8 @@
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Instant;
 
+use v2_security::Verified;
+
 use crate::doors::Switch;
 use crate::slab::Slab;
 
@@ -15,15 +17,10 @@ use crate::slab::Slab;
 const LIMIT: usize = 1 << 16;
 
 /// The caller of a request, as the engine verified it, and how far it has gone.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Holder {
-    /// The caller as the engine verified it: its position in the known callers.
-    /// Opaque; the engine looks the caller up by this number, never by tenant and
-    /// user, because two tokens can share those.
-    pub caller: u32,
-    pub tenant: String,
-    pub user: String,
-    pub permissions: Vec<String>,
+    /// The identity, with the access of the route. Cheap to clone.
+    pub who: Verified,
     /// How many module calls lead to this one. A door refuses a circle that is too deep.
     pub depth: u8,
     /// When the request must end. None: it ends when it is closed.
@@ -87,15 +84,15 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
+    use v2_security::{Identity, Verified};
+
     use super::{Holder, attach, close, holder, open};
     use crate::doors::Switch;
 
     fn one() -> Holder {
+        let identity = Identity::new("t".into(), "u".into(), Vec::new(), None);
         Holder {
-            caller: 0,
-            tenant: "t".into(),
-            user: "u".into(),
-            permissions: Vec::new(),
+            who: Verified::new(Arc::new(identity)),
             depth: 0,
             until: None,
         }
@@ -118,12 +115,12 @@ mod tests {
     #[test]
     fn a_closed_handle_is_dead_and_its_slot_is_new_again() {
         let first = open(one()).expect("room");
-        assert_eq!(holder(first).map(|h| h.tenant), Some("t".into()));
+        assert_eq!(holder(first).map(|h| h.who.tenant().to_owned()), Some("t".into()));
         close(first);
-        assert_eq!(holder(first), None);
+        assert!(holder(first).is_none());
         let second = open(one()).expect("room");
         assert_ne!(first, second);
-        assert_eq!(holder(first), None, "an old number never fits a new request");
+        assert!(holder(first).is_none(), "an old number never fits a new request");
         close(second);
     }
 }

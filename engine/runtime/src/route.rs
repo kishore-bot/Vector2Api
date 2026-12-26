@@ -135,10 +135,10 @@ impl Route {
         self
     }
 
-    /// Takes a bearer token when the request has one that `auth` accepts, and gives
-    /// no caller otherwise. The service answers the refusal itself, such as a 401.
-    pub fn optional_bearer(mut self, auth: Arc<dyn Authenticator>) -> Self {
-        self.auth = Some(Bearer::Fixed(auth));
+    /// On a route with `identity_bearer`: takes a token when there is one that works,
+    /// and gives no caller otherwise. The service answers the refusal itself, such as
+    /// a 401. A token that cannot be judged now is still a 503.
+    pub fn optional(mut self) -> Self {
         self.optional = true;
         self
     }
