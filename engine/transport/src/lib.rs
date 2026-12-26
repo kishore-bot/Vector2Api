@@ -10,7 +10,6 @@ mod group;
 mod h1_head;
 mod http3;
 pub mod protocol;
-mod quic;
 mod session;
 #[cfg(target_os = "linux")]
 pub mod shared_rates;
