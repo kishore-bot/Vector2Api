@@ -61,6 +61,10 @@ pub struct Batch {
     pub lost: u64,
     pub records: Vec<Record>,
     pub about: About,
+    /// Requests that run now, and the memory of the process in bytes. They
+    /// follow the other values, so they are `None` from an older engine.
+    pub in_flight: Option<u64>,
+    pub memory_bytes: Option<u64>,
 }
 
 fn unknown() -> Error {
@@ -117,12 +121,26 @@ impl Batch {
     /// # Errors
     /// The engine and the module are of different versions.
     pub fn read(value: Val) -> Result<Self, Error> {
-        let [last, lost, records, about] = list(value)?;
+        let Val::List(mut values) = value else {
+            return Err(unknown());
+        };
+        // Values after the known ones are of a newer engine.
+        let mut more = values.split_off(values.len().min(4)).into_iter();
+        let [last, lost, records, about] = list(Val::List(values))?;
+        let (in_flight, memory_bytes) = match more.next() {
+            Some(now) => {
+                let [in_flight, memory] = list(now)?;
+                (maybe(in_flight, number)?, maybe(memory, number)?)
+            }
+            None => (None, None),
+        };
         Ok(Self {
             last: number(last)?,
             lost: number(lost)?,
             records: items(records, record)?,
             about: self::about(about)?,
+            in_flight,
+            memory_bytes,
         })
     }
 }
@@ -188,4 +206,30 @@ fn about(value: Val) -> Result<About, Error> {
             })
         })?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use v2_sdk::Val;
+
+    use super::Batch;
+
+    fn answer(more: Vec<Val>) -> Batch {
+        let none = || Val::List(Vec::new());
+        let zero = || Val::Int(0);
+        let about = Val::List(vec![Val::Null, zero(), zero(), zero(), none(), none()]);
+        let mut values = vec![Val::Int(7), zero(), none(), about];
+        values.extend(more);
+        Batch::read(Val::List(values)).expect("a known form")
+    }
+
+    #[test]
+    fn the_live_numbers_are_optional_and_later_values_are_left() {
+        let old = answer(Vec::new());
+        assert_eq!((old.last, old.in_flight, old.memory_bytes), (7, None, None));
+        let new = answer(vec![Val::List(vec![Val::Int(3), Val::Int(4096)])]);
+        assert_eq!((new.in_flight, new.memory_bytes), (Some(3), Some(4096)));
+        let unread = answer(vec![Val::List(vec![Val::Int(3), Val::Null]), Val::Int(1)]);
+        assert_eq!((unread.in_flight, unread.memory_bytes), (Some(3), None));
+    }
 }

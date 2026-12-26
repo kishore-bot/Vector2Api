@@ -29,6 +29,7 @@ public = true
 method = "GET"
 path = "/readyz"
 service = "pulse.http/1"
+headers = ["vector-local"]
 public = true
 
 [[commands]]

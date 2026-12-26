@@ -105,4 +105,6 @@ worker that lives for the whole app from a request: start it in `@on_start`.
 module that gives many texts, numbers or booleans. `async for` reads it, and a
 `@stream` annotated `Flow[str]` (or `int`, `bool`) may return it, so no Python
 runs for each item. The package of the module calls it, not your app.
-`AI.stream` does not use it yet: loop over it and `yield`.
+`AI.stream` is one:
+`async for piece in ai.stream("", messages)`, or return it from a `@stream`
+annotated `Flow[str]`.

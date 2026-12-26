@@ -24,6 +24,18 @@ pub(crate) fn numbers(all: &Numbers) -> String {
     )
 }
 
+/// What is true now: requests that run, and memory.
+pub(crate) fn live(in_flight: Option<u64>, memory_bytes: Option<u64>) -> String {
+    let mut text = String::new();
+    if let Some(now) = in_flight {
+        let _ = write!(text, ", {now} in flight");
+    }
+    if let Some(bytes) = memory_bytes {
+        let _ = write!(text, ", {} MB in memory", bytes >> 20);
+    }
+    text
+}
+
 /// Method and route come from the app's own declarations; nothing a client sent.
 pub(crate) fn request(one: &Brief) -> String {
     let status = one.status.map_or_else(|| "-".to_owned(), |status| status.to_string());
@@ -39,10 +51,11 @@ pub(crate) fn request(one: &Brief) -> String {
 
 pub(crate) fn report(report: &Report) -> String {
     let mut text = format!(
-        "{}: {} worker(s), slow from {} ms\nlast minute: {}, {:.1} a second\n\n",
+        "{}: {} worker(s), slow from {} ms{}\nlast minute: {}, {:.1} a second\n\n",
         report.app,
         report.workers,
         report.slow_ms,
+        live(report.in_flight, report.memory_bytes),
         numbers(&report.minute),
         report.per_second
     );

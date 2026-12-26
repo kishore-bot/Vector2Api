@@ -8,10 +8,12 @@ use serde_json::json;
 use crate::kind::Kind;
 use crate::plan::{Item, Plan, Role};
 use crate::profile::{Limits, Profile};
-use crate::provider::{self, stream::Parser, sse::Lines, Event};
+use crate::provider::{self, stream::Parser, sse::Lines, Event, Usage};
 use crate::quota::Ledger;
 use crate::redact::{Redaction, Restorer};
 use crate::secret::Secret;
+use crate::speech::Speech;
+use crate::streams::{MAX_STREAMS, Streams};
 use crate::upstream::Upstreams;
 
 fn pairs(items: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -208,4 +210,33 @@ fn settings_profiles_are_found_by_name() {
     let settings = crate::settings::GatewaySettings::from_profiles(vec![("main".to_string(), profile)]);
     assert!(settings.profile("main").is_some());
     assert!(settings.profile("other").is_none());
+}
+
+#[test]
+fn a_stream_restores_over_its_pieces_and_keeps_usage_and_stop() {
+    let key = Secret::text("0123456789abcdef0123456789abcdef");
+    let mut redaction = Redaction::new(true, false, Some(&key), "tenant-a").expect("valid key").expect("on");
+    let sent = redaction.redact("someone@example.com").expect("redact");
+    let (first, rest) = sent.split_at(4);
+    let mut speech = Speech::new(Some(redaction));
+    speech.queue.push_back(Event::Text(first.to_owned()));
+    // The start of a placeholder is held back.
+    assert_eq!(speech.next(), None);
+    speech.queue.push_back(Event::Text(rest.to_owned()));
+    speech.queue.push_back(Event::Usage(Usage { input: 7, output: 3, ..Usage::default() }));
+    speech.queue.push_back(Event::Stop("stop".into()));
+    assert_eq!(speech.next().as_deref(), Some("someone@example.com"));
+    assert_eq!(speech.next(), None);
+    assert_eq!((speech.usage.output, speech.stop.as_deref()), (3, Some("stop")));
+    assert_eq!(speech.tail(), "");
+}
+
+#[test]
+fn a_stream_that_ends_gives_its_place_back() {
+    let streams = Arc::new(Streams::default());
+    let mut held: Vec<_> = (0..MAX_STREAMS).filter_map(|_| streams.place().ok()).collect();
+    assert_eq!(held.len(), MAX_STREAMS);
+    assert!(streams.place().is_err());
+    held.pop();
+    assert!(streams.place().is_ok());
 }

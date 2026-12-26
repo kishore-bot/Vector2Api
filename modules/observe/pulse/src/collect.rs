@@ -82,6 +82,8 @@ impl Collected {
             sample_every: about.sample_every,
             slow_ms: about.slow_ms,
             lost: self.lost + about.dropped,
+            in_flight: self.latest.in_flight,
+            memory_bytes: self.latest.memory_bytes,
             bounds_ns: about.bounds_ns.clone(),
             totals: about.totals.clone(),
             minute: self.history.minute(now_ms / 1000),

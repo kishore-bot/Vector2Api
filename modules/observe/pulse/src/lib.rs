@@ -6,7 +6,7 @@
 //! sample_every = 0      # also keep one of this many good requests (0: errors and slow only)
 //! slow_ms = 100
 //! metrics = true        # GET /metrics, Prometheus text
-//! health = true         # GET /healthz and /readyz
+//! health = true         # GET /healthz (the process lives) and /readyz (the databases answer)
 //! permission = "pulse.read"
 //! ```
 //!
@@ -19,6 +19,15 @@ mod command;
 mod history;
 mod http;
 mod prometheus;
+/// The two files with which the VS Code extension reads our `--json` lines, so
+/// a test can read what this module writes.
+#[cfg(test)]
+#[path = "../../../../tools/studio/server/src/server/pulse_line.rs"]
+mod pulse_line;
+#[cfg(test)]
+#[path = "../../../../tools/studio/server/src/read.rs"]
+mod read;
+mod ready;
 mod report;
 mod snapshot;
 mod store;
@@ -56,6 +65,8 @@ pub struct State {
     engine: Ask,
     host: Host,
     collected: Mutex<Collected>,
+    /// Shared with the look, which runs beside the calls.
+    readiness: Arc<Mutex<ready::Readiness>>,
 }
 
 impl State {
@@ -81,7 +92,7 @@ impl Module for Pulse {
 
     fn open(config: Config, host: &Host) -> Result<State, Error> {
         let engine = host.uses().ask(0)?;
-        Ok(State { config, engine, host: *host, collected: Mutex::new(Collected::new(std::process::id())) })
+        Ok(State { config, engine, host: *host, collected: Mutex::new(Collected::new(std::process::id())), readiness: Arc::default() })
     }
 
     fn start(state: Arc<State>, _host: AsyncHost) -> Option<Work> {

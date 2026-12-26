@@ -1,7 +1,10 @@
 //! Pulse in the running app: `[pulse]` turns the recording on, and the engine
 //! service `engine.pulse/1` gives modules a copy of it.
 //!
-//! `[after INT, limit INT]` answers `[last, lost, records, about]`. A record is
+//! `[after INT, limit INT]` answers `[last, lost, records, about, now]`, with `now`
+//! as `[in_flight INT, memory_bytes INT or NULL]`. A third argument `true` asks
+//! only for the database entries of the app, `[entry TEXT, ...]`, which answers
+//! also when nothing is recorded: `/readyz` looks at them. A record is
 //! `[sequence, method, route, status, outcome, ended_ns, duration_ns, tenant,
 //! trace_id, parent_span, flags, spans, events]`; `about` is `[app, sample_every,
 //! slow_ms, dropped, bounds_ns, totals]`; a total is `[method, route, status,
@@ -26,6 +29,8 @@ use crate::errors::{from_core, stop};
 const MOST: usize = 4096;
 /// `[app] name`, for what modules export.
 static APP: OnceLock<String> = OnceLock::new();
+/// The entries of `[db]` that name a kind, `""` for `[db]` itself.
+static DATABASES: OnceLock<Vec<String>> = OnceLock::new();
 
 /// From a loopback address, and no sign of a proxy that stands in for somebody else.
 pub(super) fn local(address: Option<IpAddr>, headers: &HeaderMap) -> bool {
@@ -45,6 +50,10 @@ impl Recording {
     pub(crate) fn read(config: &mut Config, reader: bool) -> PyResult<Self> {
         let settings = config.pulse().map_err(from_core)?;
         let _ = APP.set(config.app().map_err(from_core)?.name);
+        // Only with the reader in use: reading the kinds marks their sections as used.
+        if reader {
+            let _ = DATABASES.set(databases(config));
+        }
         if (settings.metrics || settings.health) && !reader {
             stop!("vector.toml [pulse]: metrics and health need the module pulse. Add \"pulse\" to [modules] use.");
         }
@@ -74,6 +83,11 @@ impl Recording {
             _ => app,
         })
     }
+}
+
+fn databases(config: &mut Config) -> Vec<String> {
+    let kinds = config.entry_kinds().into_iter();
+    kinds.filter(|one| one.section == "db").map(|one| one.entry).collect()
 }
 
 /// The web paths of the module `pulse` that `[pulse]` switches on. Other modules
@@ -159,8 +173,17 @@ fn about(pulse: &Pulse) -> Owned {
 
 /// `engine.pulse/1`. A copy: no request waits for it.
 pub(super) fn answer(app: Option<Arc<Routes>>, args: &Cell<'_>, done: Completer) {
-    let Value::List([after, limit]) = args.get() else {
-        return done.answer(failure(FAILED, "args", "engine.pulse takes a list: [after, limit]"));
+    let (after, limit) = match args.get() {
+        Value::List([after, limit]) => (after, limit),
+        Value::List([_, _, ready]) if matches!(ready.get(), Value::Bool(true)) => {
+            if app.is_none() {
+                return done.answer(failure(FAILED, "unavailable", "the app is not running"));
+            }
+            let entries = DATABASES.get().into_iter().flatten();
+            let entries = entries.map(|entry| Owned::Text(entry.clone())).collect();
+            return done.answer(cell_answer(OK, Owned::List(entries)));
+        }
+        _ => return done.answer(failure(FAILED, "args", "engine.pulse takes a list: [after, limit]")),
     };
     let (Value::Int(after), Value::Int(limit)) = (after.get(), limit.get()) else {
         return done.answer(failure(FAILED, "args", "after and limit must be INT"));
@@ -175,9 +198,14 @@ pub(super) fn answer(app: Option<Arc<Routes>>, args: &Cell<'_>, done: Completer)
     let limit = usize::try_from(limit).unwrap_or(0).min(MOST);
     let batch = pulse.read(u64::try_from(after).unwrap_or(0), limit);
     let records = batch.records.iter().map(|one| record(one)).collect();
+    // New values go at the end, after those that a reader knows.
+    let now = Owned::List(vec![
+        unsigned(u64::try_from(pulse.in_flight()).unwrap_or(u64::MAX)),
+        v2_transport::resident_memory().map_or(Owned::Null, unsigned),
+    ]);
     done.answer(cell_answer(
         OK,
-        Owned::List(vec![unsigned(batch.last), unsigned(batch.lost), Owned::List(records), about(pulse)]),
+        Owned::List(vec![unsigned(batch.last), unsigned(batch.lost), Owned::List(records), about(pulse), now]),
     ));
 }
 
@@ -199,6 +227,13 @@ mod tests {
             headers.insert(name, http::HeaderValue::from_static("1.2.3.4"));
             assert!(!local(at("127.0.0.1"), &headers), "{name}");
         }
+    }
+
+    #[test]
+    fn the_databases_of_the_app_are_those_of_db_with_a_kind() {
+        let text = "[db]\nkind = \"sqlite\"\n[db.logs]\nkind = \"postgres\"\n[files]\nkind = \"local\"\n";
+        let mut config = Config::of_text(text, "dev").expect("file");
+        assert_eq!(databases(&mut config), ["", "logs"]);
     }
 
     #[test]

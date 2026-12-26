@@ -24,8 +24,16 @@ pub(crate) fn text(workers: &[Snapshot]) -> String {
     let mut times = String::from("# TYPE vector2_request_duration_seconds histogram\n");
     let mut slow = String::from("# TYPE vector2_slow_requests_total counter\n");
     let mut lost = String::from("# TYPE vector2_pulse_lost_records_total counter\n");
+    let mut running = String::from("# TYPE vector2_requests_in_flight gauge\n");
+    let mut memory = String::from("# TYPE vector2_process_resident_memory_bytes gauge\n");
     for worker in workers {
         let pid = worker.pid;
+        if let Some(now) = worker.in_flight {
+            let _ = writeln!(running, "vector2_requests_in_flight{{worker=\"{pid}\"}} {now}");
+        }
+        if let Some(bytes) = worker.memory_bytes {
+            let _ = writeln!(memory, "vector2_process_resident_memory_bytes{{worker=\"{pid}\"}} {bytes}");
+        }
         let _ = writeln!(lost, "vector2_pulse_lost_records_total{{worker=\"{pid}\"}} {}", worker.lost);
         // One series for each route: the statuses are joined into classes.
         for ((method, route), counts) in merged(worker.totals.iter()) {
@@ -49,5 +57,5 @@ pub(crate) fn text(workers: &[Snapshot]) -> String {
             let _ = writeln!(times, "vector2_request_duration_seconds_count{{{names}}} {all}");
         }
     }
-    requests + &times + &slow + &lost
+    requests + &times + &slow + &lost + &running + &memory
 }

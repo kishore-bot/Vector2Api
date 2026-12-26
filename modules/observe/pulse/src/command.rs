@@ -4,13 +4,13 @@ use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::time::Duration;
 
-use serde::Serialize;
 use v2_observe_wire::Counts;
 use v2_sdk::{Call, Reply, Val, Work};
+use v2_studio_format::{FORMAT, Pulse, RequestLine, SecondLine};
 
 use crate::State;
 use crate::report::{self, Numbers};
-use crate::snapshot::{Brief, FORMAT, Snapshot, now_ms};
+use crate::snapshot::{Brief, Snapshot, now_ms};
 use crate::store;
 use crate::text;
 
@@ -68,31 +68,8 @@ pub(crate) fn service(call: Call<State>) -> Work {
     })
 }
 
-#[derive(Serialize)]
-struct RequestLine<'a> {
-    format: u32,
-    r#type: &'static str,
-    worker: u32,
-    #[serde(flatten)]
-    request: &'a Brief,
-}
-
-#[derive(Serialize)]
-struct SecondLine {
-    format: u32,
-    r#type: &'static str,
-    time_ms: u64,
-    workers: usize,
-    per_second: f64,
-    lost: u64,
-    /// Kept requests since the line before that this view did not show.
-    missed: u64,
-    #[serde(flatten)]
-    numbers: Numbers,
-}
-
 /// What the line before saw of one worker.
-struct Seen {
+pub(crate) struct Seen {
     sequence: u64,
     written_ms: u64,
     counts: Counts,
@@ -106,7 +83,7 @@ fn all(worker: &Snapshot) -> Counts {
 
 /// The lines of one second. The first reading of a worker only marks where it is,
 /// and a file that did not change is left for the next second.
-fn frame(seen: &mut BTreeMap<u32, Seen>, workers: &[Snapshot], json: bool) -> Vec<String> {
+pub(crate) fn frame(seen: &mut BTreeMap<u32, Seen>, workers: &[Snapshot], json: bool) -> Vec<String> {
     let mut lines = Vec::new();
     let (mut delta, mut rate) = (Counts::default(), 0.0);
     let (mut missed, mut changed) = (0, workers.is_empty());
@@ -122,9 +99,8 @@ fn frame(seen: &mut BTreeMap<u32, Seen>, workers: &[Snapshot], json: bool) -> Ve
             let oldest = worker.recent.first().map_or(0, |one| one.sequence);
             missed += oldest.saturating_sub(before.sequence + 1);
             for request in worker.recent.iter().filter(|one| one.sequence > before.sequence) {
-                let line = RequestLine { format: FORMAT, r#type: "request", worker: worker.pid, request };
                 lines.push(match json {
-                    true => serde_json::to_string(&line).unwrap_or_default(),
+                    true => written(Some(request_line(worker.pid, request)), None),
                     false => text::request(request),
                 });
             }
@@ -142,22 +118,52 @@ fn frame(seen: &mut BTreeMap<u32, Seen>, workers: &[Snapshot], json: bool) -> Ve
         return lines;
     }
     let bounds = workers.first().map_or(&[][..], |one| &one.bounds_ns);
+    let numbers = Numbers::of(&delta, bounds);
     let second = SecondLine {
-        format: FORMAT,
-        r#type: "second",
         time_ms: now_ms(),
-        workers: workers.len(),
+        workers: u32::try_from(workers.len()).unwrap_or(u32::MAX),
+        requests: numbers.requests,
+        errors: numbers.errors,
+        client_errors: numbers.client_errors,
+        cancelled: numbers.cancelled,
+        slow: numbers.slow,
         per_second: rate,
+        p50_ms: numbers.p50_ms,
+        p95_ms: numbers.p95_ms,
+        p99_ms: numbers.p99_ms,
+        in_flight: report::sum(workers.iter().map(|one| one.in_flight)),
+        memory_bytes: report::sum(workers.iter().map(|one| one.memory_bytes)),
         lost: workers.iter().map(|one| one.lost).sum(),
         missed,
-        numbers: Numbers::of(&delta, bounds),
     };
     lines.push(match json {
-        true => serde_json::to_string(&second).unwrap_or_default(),
+        true => written(None, Some(second)),
         false if workers.is_empty() => NONE.trim_end().to_owned(),
-        false => format!("-- {:.1} a second: {}", second.per_second, text::numbers(&second.numbers)),
+        false => format!(
+            "-- {rate:.1} a second: {}{}",
+            text::numbers(&numbers),
+            text::live(second.in_flight, second.memory_bytes)
+        ),
     });
     lines
+}
+
+/// One line of `--json`, in the form that editors read.
+fn written(request: Option<RequestLine>, second: Option<SecondLine>) -> String {
+    serde_json::to_string(&Pulse { format: FORMAT, request, second }).unwrap_or_default()
+}
+
+fn request_line(worker: u32, one: &Brief) -> RequestLine {
+    RequestLine {
+        worker,
+        method: one.method.clone(),
+        route: one.route.clone(),
+        status: one.status,
+        time_ms: one.ms,
+        outcome: one.outcome.clone(),
+        slow: one.slow,
+        ended_ms: one.time_ms,
+    }
 }
 
 /// Writes until Ctrl+C cancels the call, or the reader of the output leaves.

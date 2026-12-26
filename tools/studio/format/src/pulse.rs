@@ -1,48 +1,88 @@
 use serde::{Deserialize, Serialize};
 
 /// One line of `vector2 pulse --follow --json`: a request, or the numbers of
-/// one second. No body, no query value, no header, no user name.
+/// one second. No body, no query value, no header, no user name. The module
+/// `pulse` writes these types and the editors read them.
 ///
 /// ```json
-/// {"format": 1, "request": {"route": "GET /orders", "status": 200, "time_ms": 3.1, "outcome": "completed"}}
+/// {"format": 1, "request": {"method": "GET", "route": "/orders", "status": 200, "time_ms": 3.1, "outcome": "completed"}}
 /// {"format": 1, "second": {"requests": 812, "errors": 0, "in_flight": 4, "p99_ms": 9.5, "lost": 0}}
 /// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Pulse {
     pub format: u32,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<RequestLine>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub second: Option<SecondLine>,
 }
 
+/// One kept request.
+///
 /// ```json
-/// {"route": "POST /orders", "status": 409, "time_ms": 1.0, "outcome": "error"}
+/// {"method": "POST", "route": "/orders", "status": 409, "time_ms": 1.0, "outcome": "completed"}
 /// ```
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RequestLine {
+    /// The process of the worker.
+    #[serde(default)]
+    pub worker: u32,
+    #[serde(default)]
+    pub method: Option<String>,
     #[serde(default)]
     pub route: Option<String>,
     #[serde(default)]
     pub status: Option<u16>,
+    /// How long the request took.
     pub time_ms: f64,
     #[serde(default)]
     pub outcome: String,
+    #[serde(default)]
+    pub slow: bool,
+    /// When it ended, in milliseconds since 1970.
+    #[serde(default)]
+    pub ended_ms: u64,
 }
 
+/// What came in since the line before, all workers together.
+///
 /// ```json
 /// {"requests": 10, "errors": 1, "in_flight": 0}
 /// ```
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SecondLine {
+    #[serde(default)]
+    pub time_ms: u64,
+    #[serde(default)]
+    pub workers: u32,
     pub requests: u64,
+    /// Answers of the server's own fault (5xx).
     #[serde(default)]
     pub errors: u64,
     #[serde(default)]
-    pub in_flight: u64,
+    pub client_errors: u64,
+    #[serde(default)]
+    pub cancelled: u64,
+    #[serde(default)]
+    pub slow: u64,
+    #[serde(default)]
+    pub per_second: f64,
+    #[serde(default)]
+    pub p50_ms: Option<f64>,
+    #[serde(default)]
+    pub p95_ms: Option<f64>,
     #[serde(default)]
     pub p99_ms: Option<f64>,
+    /// Requests that run now. `None`: the engine did not say.
+    #[serde(default)]
+    pub in_flight: Option<u64>,
+    /// Memory of the workers in RAM. `None`: it could not be read.
+    #[serde(default)]
+    pub memory_bytes: Option<u64>,
     /// Records the ring of the engine gave up before they were read.
     #[serde(default)]
     pub lost: u64,
+    /// Kept requests since the line before that this view did not show.
+    #[serde(default)]
+    pub missed: u64,
 }

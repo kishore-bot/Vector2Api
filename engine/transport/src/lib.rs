@@ -29,7 +29,7 @@ use v2_runtime::Service;
 pub use both::{TcpPort, serve_both};
 pub use client::{call, call_bounded};
 pub use group::{MAX_SEATS, Seat, open_group, open_tcp_group};
-pub use http3::{Http3, Listen, bind, quic_settings};
+pub use http3::{Http3, Listen, bind, quic_settings, resident_memory};
 pub use session::{Sessions, frame};
 pub use tcp::{Listeners, TcpOptions, TcpServer};
 pub use tls::Tls;

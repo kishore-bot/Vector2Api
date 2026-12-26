@@ -5,6 +5,7 @@ mod client;
 mod commands;
 mod messages;
 mod project;
+mod pulse_line;
 mod serving;
 mod settings;
 mod studio;

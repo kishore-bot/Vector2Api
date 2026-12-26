@@ -5,7 +5,7 @@ use v2_sdk::{Args, Call, Error, Reply, Val, Work};
 
 use crate::State;
 use crate::command::snapshots;
-use crate::prometheus;
+use crate::{prometheus, ready};
 
 fn answer(status: i64, kind: &str, body: String, more: Option<(&str, &str)>) -> Reply {
     let headers = [Some(("content-type", kind)), more];
@@ -29,7 +29,9 @@ pub(crate) fn allowed(local: bool, permissions: Option<&[&str]>, wanted: &str) -
     }
 }
 
-fn metrics(state: &State, args: Args<'_>) -> Result<Reply, Error> {
+/// Whether this caller may see what the app measures. The outer error is a
+/// broken call, the inner one the status of the refusal.
+fn caller(state: &State, args: Args<'_>) -> Result<Result<(), i64>, Error> {
     let headers = args.list(3)?;
     let mut local = false;
     for at in 0..headers.len() {
@@ -42,26 +44,53 @@ fn metrics(state: &State, args: Args<'_>) -> Result<Reply, Error> {
         let names = args.list(4)?.list(3)?;
         Some((0..names.len()).map(|at| names.text(at)).collect::<Result<Vec<_>, _>>()?)
     };
-    Ok(match allowed(local, permissions.as_deref(), &state.config.permission) {
+    Ok(allowed(local, permissions.as_deref(), &state.config.permission))
+}
+
+fn metrics(state: &State, args: Args<'_>) -> Result<Reply, Error> {
+    Ok(match caller(state, args)? {
         Ok(()) => answer(200, prometheus::CONTENT_TYPE, prometheus::text(&snapshots(state)), None),
         Err(401) => answer(401, "text/plain", "a token is needed\n".into(), Some(("www-authenticate", "Bearer"))),
         Err(status) => plain(status, "this token may not read the metrics\n"),
     })
 }
 
+/// The answer of `/readyz`. The names of the databases are for a caller who may
+/// see the numbers; anybody else reads one word.
+pub(crate) fn readiness(down: Option<&[String]>, may_see: bool) -> (i64, String) {
+    match down {
+        None => (503, "not ready\n".to_owned()),
+        Some([]) => (200, "ready\n".to_owned()),
+        Some(down) => {
+            let mut body = "not ready\n".to_owned();
+            if may_see {
+                for entry in down {
+                    body.push_str(&format!("no answer: {}\n", ready::name(entry)));
+                }
+            }
+            (503, body)
+        }
+    }
+}
+
 pub(crate) fn service(call: Call<State>) -> Work {
     Box::pin(async move {
         let state = call.instance();
-        let args = call.args()?;
-        Ok(match args.text(1)? {
-            "/healthz" => plain(200, "ok\n"),
-            // Modules opened before the server, so answering the engine means ready.
-            "/readyz" => match state.collected().serving {
-                true => plain(200, "ready\n"),
-                false => plain(503, "starting\n"),
-            },
-            "/metrics" => metrics(state, args)?,
-            _ => plain(404, "not found\n"),
-        })
+        // The arguments are borrowed, so they are read before anything waits.
+        let (path, may_see) = {
+            let args = call.args()?;
+            match args.text(1)? {
+                "/healthz" => return Ok(plain(200, "ok\n")),
+                "/metrics" => return metrics(state, args),
+                "/readyz" => ("/readyz", caller(state, args)?.is_ok()),
+                _ => ("", false),
+            }
+        };
+        if path.is_empty() {
+            return Ok(plain(404, "not found\n"));
+        }
+        let down = ready::down(&call).await;
+        let (status, body) = readiness(down.as_deref(), may_see);
+        Ok(plain(status, &body))
     })
 }

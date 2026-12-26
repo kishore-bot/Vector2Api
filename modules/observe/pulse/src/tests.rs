@@ -25,6 +25,7 @@ fn batch(routes: usize, ok: u64, records: usize) -> Batch {
             totals: (0..routes).map(total).collect(),
             ..About::default()
         },
+        ..Batch::default()
     }
 }
 
@@ -83,4 +84,99 @@ fn metrics_need_this_computer_or_the_permission() {
     assert_eq!(allowed(false, None, "pulse.read"), Err(401));
     assert_eq!(allowed(false, Some(&["orders.read"]), "pulse.read"), Err(403));
     assert_eq!(allowed(false, Some(&["pulse.read"]), "pulse.read"), Ok(()));
+}
+
+#[test]
+fn what_the_module_writes_is_what_the_extension_shows() {
+    use crate::command::frame;
+    use crate::pulse_line::{Shown, shown};
+
+    let mut collected = Collected::new(9);
+    let mut first = batch(1, 1, 0);
+    (first.in_flight, first.memory_bytes) = (Some(2), Some(3 << 20));
+    first.lost = 0;
+    collected.take(first.clone(), 1_000);
+    let mut seen = std::collections::BTreeMap::new();
+    // The first reading only marks where the worker is.
+    frame(&mut seen, &[collected.snapshot(1_000)], true);
+    let mut next = batch(1, 5, 1);
+    next.lost = 0;
+    next.records[0].sequence = 1;
+    next.records[0].duration_ns = 2_500_000;
+    next.records[0].route = Some("/orders".into());
+    next.records[0].method = Some("GET".into());
+    next.records[0].status = Some(200);
+    (next.in_flight, next.memory_bytes) = (first.in_flight, first.memory_bytes);
+    collected.take(next, 2_000);
+    let lines = frame(&mut seen, &[collected.snapshot(2_000)], true);
+    let lines: Vec<Shown> = lines.iter().map(|line| shown(line)).collect();
+    assert_eq!(
+        lines,
+        [
+            Shown::Log("200  GET /orders  2.5 ms  completed".into()),
+            // Four requests in the second; all of them below 5 ms.
+            Shown::Log("1 s: 4 requests, 0 errors, 0 slow, 2 in flight  p99 5.0 ms  3 MB".into()),
+        ]
+    );
+}
+
+#[test]
+fn live_numbers_are_summed_over_workers_and_shown_as_gauges() {
+    let (mut one, mut two) = (Collected::new(1), Collected::new(2));
+    for (worker, running) in [(&mut one, 3), (&mut two, 4)] {
+        let mut read = batch(1, 1, 0);
+        read.in_flight = Some(running);
+        worker.take(read, 1_000);
+    }
+    let workers = [one.snapshot(2_000), two.snapshot(2_000)];
+    let report = report::of(&workers, 2_000);
+    assert_eq!((report.in_flight, report.memory_bytes), (Some(7), None));
+    assert!(prometheus::text(&workers).contains("vector2_requests_in_flight{worker=\"2\"} 4"));
+}
+
+#[test]
+fn a_look_at_the_databases_is_one_at_a_time_and_kept() {
+    use std::time::{Duration, Instant};
+
+    use crate::ready::{Known, Readiness};
+
+    let (mut readiness, start) = (Readiness::default(), Instant::now());
+    assert_eq!(readiness.ask(start), Known::Look);
+    assert_eq!(readiness.ask(start), Known::Busy(None));
+    assert!(readiness.keep(start, vec!["logs".into()]));
+    assert_eq!(readiness.ask(start + Duration::from_secs(1)), Known::Fresh(vec!["logs".into()]));
+    let later = start + Duration::from_secs(6);
+    assert_eq!(readiness.ask(later), Known::Look);
+    assert_eq!(readiness.ask(later), Known::Busy(Some(vec!["logs".into()])));
+    assert!(!readiness.keep(later, vec!["logs".into()]), "nothing changed");
+    assert!(readiness.keep(later, Vec::new()));
+}
+
+#[test]
+fn only_a_caller_with_rights_reads_which_database_is_down() {
+    let readiness = crate::http::readiness;
+    let down = [String::new(), "logs".to_owned()];
+    assert_eq!(readiness(Some(&down), false), (503, "not ready\n".to_owned()));
+    assert_eq!(readiness(Some(&down), true).1, "not ready\nno answer: db\nno answer: db.logs\n");
+    assert_eq!(readiness(Some(&[]), false).0, 200);
+    assert_eq!(readiness(None, true).0, 503);
+}
+
+#[test]
+fn only_the_end_of_a_look_lets_the_next_one_start() {
+    use std::sync::{Arc, Mutex};
+    use std::time::Instant;
+
+    use crate::ready::{Known, Looking, Readiness};
+
+    let shared = Arc::new(Mutex::new(Readiness::default()));
+    let ask = || shared.lock().expect("lock").ask(Instant::now());
+    assert_eq!(ask(), Known::Look);
+    // The guard belongs to the look. A caller that leaves holds nothing.
+    let look = Looking(Arc::clone(&shared));
+    assert_eq!(ask(), Known::Busy(None));
+    assert_eq!(ask(), Known::Busy(None));
+    // A look that ends without a result, as when the module closes.
+    drop(look);
+    assert_eq!(ask(), Known::Look);
 }

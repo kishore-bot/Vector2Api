@@ -3,7 +3,7 @@ name = "ai"
 about = "One door to language models, with quota, price and limits"
 state = "trial"
 needs = []
-gives = ["ai.chat/1", "ai.stream/1", "ai.next/1", "ai.embed/1"]
+gives = ["ai.chat/1", "ai.stream/1", "ai.embed/1"]
 secrets = ["api_key", "embedding_api_key", "redact_key"]
 caller = true
 

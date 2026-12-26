@@ -4061,6 +4061,7 @@ dependencies = [
  "tokio",
  "v2-observe-wire",
  "v2-sdk",
+ "v2-studio-format",
 ]
 
 [[package]]

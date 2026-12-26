@@ -1,8 +1,8 @@
 //! The app that runs as a child: `dev` (or `run`), and its Pulse lines.
 
 use serde_json::json;
-use v2_studio_format::Pulse;
 
+use super::pulse_line::{self, Shown};
 use super::{Event, Pending, Server, messages};
 use crate::project::argv;
 use crate::read;
@@ -21,6 +21,8 @@ pub struct Serving {
     flavor: &'static str,
     restart: bool,
     pulse_answered: bool,
+    /// A line that cannot be shown was said; it is not said again.
+    pulse_complained: bool,
 }
 
 impl Serving {
@@ -160,6 +162,7 @@ impl Server {
         let number = self.serving.number;
         let events = self.events.clone();
         self.serving.pulse_answered = false;
+        self.serving.pulse_complained = false;
         let told = move |told| events.send(Event::Pulse(number, told)).is_ok();
         self.serving.pulse = Live::start(&spec, told).ok();
     }
@@ -167,11 +170,18 @@ impl Server {
     pub(super) fn pulse_told(&mut self, number: u64, told: Told) {
         match told {
             Told::Line { line, error: false } if number == self.serving.number => {
-                if let Ok(pulse) = read::answer::<Pulse>(&line) {
-                    self.serving.pulse_answered = true;
-                    if let Some(text) = pulse_text(&pulse) {
+                match pulse_line::shown(&line) {
+                    Shown::Log(text) => {
+                        self.serving.pulse_answered = true;
                         self.log("pulse", &clean::line(&text));
                     }
+                    Shown::Wrong(text) => {
+                        self.serving.pulse_answered = true;
+                        if !std::mem::replace(&mut self.serving.pulse_complained, true) {
+                            self.log("pulse", &clean::line(&text));
+                        }
+                    }
+                    Shown::Nothing => {}
                 }
             }
             Told::Line { .. } => {}
@@ -186,32 +196,6 @@ impl Server {
             }
         }
     }
-}
-
-fn pulse_text(pulse: &Pulse) -> Option<String> {
-    if let Some(request) = &pulse.request {
-        let status = request
-            .status
-            .map_or_else(|| "-".to_string(), |s| s.to_string());
-        let route = request.route.as_deref().unwrap_or("(no route)");
-        return Some(format!(
-            "{status}  {route}  {:.1} ms  {}",
-            request.time_ms, request.outcome
-        ));
-    }
-    let second = pulse.second.as_ref()?;
-    let p99 = second
-        .p99_ms
-        .map_or_else(String::new, |p| format!("  p99 {p:.1} ms"));
-    let lost = if second.lost > 0 {
-        format!("  {} records lost", second.lost)
-    } else {
-        String::new()
-    };
-    Some(format!(
-        "1 s: {} requests, {} errors, {} in flight{p99}{lost}",
-        second.requests, second.errors, second.in_flight
-    ))
 }
 
 #[cfg(test)]

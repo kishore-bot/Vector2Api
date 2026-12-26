@@ -60,12 +60,20 @@ pub(crate) struct Report {
     pub sample_every: u64,
     /// Kept requests that no reader got. The counts above do not lose any.
     pub lost: u64,
+    /// Requests that run now and the memory of all workers. `None`: not said.
+    pub in_flight: Option<u64>,
+    pub memory_bytes: Option<u64>,
     pub minute: Numbers,
     pub per_second: f64,
     /// Since the workers started, the busiest route first.
     pub routes: Vec<Route>,
     pub series: Vec<Slot>,
     pub recent: Vec<Brief>,
+}
+
+/// The sum of what the workers say; `None` when none says it.
+pub(crate) fn sum(values: impl Iterator<Item = Option<u64>>) -> Option<u64> {
+    values.flatten().reduce(u64::saturating_add)
 }
 
 /// Sums the totals of the workers by route.
@@ -106,6 +114,8 @@ pub(crate) fn of(workers: &[Snapshot], now_ms: u64) -> Report {
         slow_ms: first.map_or(0, |one| one.slow_ms),
         sample_every: first.map_or(0, |one| one.sample_every),
         lost: workers.iter().map(|one| one.lost).sum(),
+        in_flight: sum(workers.iter().map(|one| one.in_flight)),
+        memory_bytes: sum(workers.iter().map(|one| one.memory_bytes)),
         per_second: minute.requests() as f64 / seconds,
         minute: Numbers::of(&minute, bounds),
         routes,

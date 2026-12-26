@@ -19,6 +19,11 @@ pub(crate) struct Snapshot {
     pub slow_ms: u64,
     /// Records that no reader got: the ring was busy or ran over.
     pub lost: u64,
+    /// Requests that run now, and the memory of the worker, when the engine says.
+    #[serde(default)]
+    pub in_flight: Option<u64>,
+    #[serde(default)]
+    pub memory_bytes: Option<u64>,
     pub bounds_ns: Vec<u64>,
     /// Since the start of the worker, all requests.
     pub totals: Vec<Total>,

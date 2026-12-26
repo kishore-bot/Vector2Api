@@ -9,25 +9,20 @@ API are all in Rust (the module `ai`). Keys live in the vault, never here.
     vectors = await ai.embed("", ["first text", "second text"])
 
 `profile` is "" for `[ai]` in vector.toml, else the name of `[ai.NAME]`. The caller is
-read from the request at each call, so a stream read later still checks the owner.
+read from the request at each call; a stream belongs to the request that opened it.
 """
 
-import asyncio
 from array import array
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import Sequence
 from typing import TypeVar
 
-from vector2 import _engine, _loop
+from vector2 import Flow, _engine, _loop
 from vector2.ai._schema import decode, schema_text
 from vector2.ai._types import Answer, Call, Message, Result, Tool, Usage
 
 __all__ = ["AI", "Answer", "Call", "Message", "Result", "Tool", "Usage"]
 
 T = TypeVar("T")
-
-# Closes of streams that were left before their end. Kept so they run to the end.
-_closing: set[asyncio.Task] = set()
-
 
 def _options(max_output: int | None, temperature: float | None, tools: Sequence[Tool],
              calls: Sequence[Call], results: Sequence[Result], schema: str | None) -> list[tuple]:
@@ -75,36 +70,20 @@ class AI:
             return reply
         return decode(answer, reply.text)
 
-    async def stream(self, profile: str, messages: Sequence[Message], *,
-                     tools: Sequence[Tool] = (), calls: Sequence[Call] = (), results: Sequence[Result] = (),
-                     max_output: int | None = None, temperature: float | None = None) -> AsyncIterator[str]:
+    def stream(self, profile: str, messages: Sequence[Message], *,
+               tools: Sequence[Tool] = (), calls: Sequence[Call] = (), results: Sequence[Result] = (),
+               max_output: int | None = None, temperature: float | None = None) -> Flow[str]:
         """The text as it arrives, in pieces. Tool calls and usage come with `ask`, not here.
 
-        Leaving the loop early closes the stream at once."""
+        Loop over it with `async for`, or return it from a `@stream`: then no Python runs
+        for each piece. A refusal is raised at the first read. Leaving the loop closes the
+        stream."""
         args = (_loop.asker.get(), profile or self._entry, list(messages),
                 _options(max_output, temperature, tools, calls, results, None))
-        stream_id = await _engine.module_ask("ai.stream/1", args, int, "")
-        finished = False
-        try:
-            while True:
-                piece = await _engine.module_ask("ai.next/1", (_loop.asker.get(), stream_id, False), None, "")
-                if isinstance(piece, str):
-                    yield piece
-                    continue
-                finished = True
-                return
-        finally:
-            if not finished:
-                task = asyncio.ensure_future(_close(stream_id))
-                _closing.add(task)
-                task.add_done_callback(_closing.discard)
+        return _engine.module_flow("ai.stream/1", args, "")
 
     async def embed(self, profile: str, texts: Sequence[str]) -> list[list[float]]:
         """One vector for each text, in order. Vectors are lists of floats."""
         args = (_loop.asker.get(), profile or self._entry, list(texts))
         raw = await _engine.module_ask("ai.embed/1", args, None, "")
         return [array("f", bytes(item)).tolist() for item in raw]
-
-
-async def _close(stream_id: int) -> None:
-    await _engine.module_ask("ai.next/1", (_loop.asker.get(), stream_id, True), None, "")

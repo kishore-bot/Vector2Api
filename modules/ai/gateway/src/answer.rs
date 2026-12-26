@@ -25,11 +25,6 @@ pub(crate) fn number(value: impl TryInto<i64>) -> Val {
     Val::Int(value.try_into().unwrap_or(i64::MAX))
 }
 
-/// A piece of streamed text.
-pub(crate) fn text(text: String) -> Val {
-    Val::Text(text)
-}
-
 /// The vectors of an embedding call: one bytes value per text, each number as little-endian f32.
 pub(crate) fn vectors(vectors: &[Vec<f32>]) -> Val {
     Val::List(

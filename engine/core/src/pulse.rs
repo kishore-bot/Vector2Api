@@ -149,6 +149,8 @@ pub struct Pulse {
     sample_every: u64,
     slow_ns: u64,
     dropped: AtomicU64,
+    /// Requests that have started and not ended. Jobs are not counted.
+    running: AtomicUsize,
     tenant_key: RandomState,
     /// Exact numbers per route, once the routes are declared.
     tally: OnceLock<Tally>,
@@ -167,6 +169,7 @@ impl Pulse {
             sample_every,
             slow_ns: nanos(slow),
             dropped: AtomicU64::new(0),
+            running: AtomicUsize::new(0),
             tenant_key: RandomState::new(),
             tally: OnceLock::new(),
         })
@@ -195,6 +198,12 @@ impl Pulse {
         self.slow_ns
     }
 
+    /// Requests that run now.
+    #[must_use]
+    pub fn in_flight(&self) -> usize {
+        self.running.load(Relaxed)
+    }
+
     /// Records that found the ring busy and were given up.
     #[must_use]
     pub fn dropped(&self) -> u64 {
@@ -220,7 +229,9 @@ impl Pulse {
 
     /// Begin a request. Dropping its guard early records cancellation.
     pub fn start(self: &Arc<Self>) -> Request {
+        self.running.fetch_add(1, Relaxed);
         Request {
+            counted: true,
             pulse: self.clone(),
             trace: Arc::new(Trace {
                 id: NEXT_REQUEST.fetch_add(1, Relaxed),
@@ -239,7 +250,9 @@ impl Pulse {
 
     /// Begin a background job record with a declared job name.
     pub fn start_job(self: &Arc<Self>, name: &str) -> Request {
-        let request = self.start();
+        let mut request = self.start();
+        request.counted = false;
+        self.running.fetch_sub(1, Relaxed);
         if name.len() <= MAX_ROUTE_BYTES - "job/".len() {
             request.trace.route(&Arc::from(format!("job/{name}")));
         }
@@ -420,6 +433,8 @@ pub struct Request {
     memory_bytes: Option<u64>,
     in_flight: Option<usize>,
     finished: bool,
+    /// It is one of [`Pulse::in_flight`].
+    counted: bool,
 }
 
 impl Request {
@@ -531,6 +546,9 @@ impl Drop for Request {
         if !self.finished {
             self.publish(Outcome::Cancelled);
         }
+        if self.counted {
+            self.pulse.running.fetch_sub(1, Relaxed);
+        }
     }
 }
 
@@ -574,6 +592,18 @@ mod tests {
         let batch = pulse.read(0, 100);
         assert!(batch.records.len() <= 8);
         assert_eq!(batch.last + pulse.dropped(), 4000);
+    }
+
+    #[test]
+    fn in_flight_counts_requests_until_they_end_and_no_job() {
+        let pulse = Arc::new(Pulse::new(4, 0, Duration::MAX).unwrap());
+        let (one, two) = (pulse.start(), pulse.start());
+        let job = pulse.start_job("mail");
+        assert_eq!(pulse.in_flight(), 2);
+        one.finish(Some(200), Outcome::Completed);
+        drop(two);
+        drop(job);
+        assert_eq!(pulse.in_flight(), 0);
     }
 
     #[test]

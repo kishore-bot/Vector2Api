@@ -2,8 +2,8 @@
 //! quotas, prices, limits, redaction and a circuit breaker. Python only declares it
 //! (`vector2.ai`); all the work is here.
 //!
-//! Services: `ai.chat/1`, `ai.stream/1`, `ai.next/1`, `ai.embed/1`. The asker is the
-//! engine's caller cell (`[handle, tenant, user, permissions]` or NULL for a job).
+//! Services: `ai.chat/1`, `ai.stream/1` (a flow of texts), `ai.embed/1`. The asker is
+//! the engine's caller cell (`[handle, tenant, user, permissions]` or NULL for a job).
 //!
 //! Limits in this worker are counted in memory: each worker counts for itself. The
 //! durable ledger is a later part. Keys come from the vault only and never reach a
@@ -26,6 +26,7 @@ mod secret;
 mod send;
 mod service;
 mod settings;
+mod speech;
 mod stream_run;
 mod streams;
 mod upstream;
@@ -46,14 +47,12 @@ impl Module for Ai {
 
     const NAME: &'static str = "ai";
     const RELEASE: &'static str = env!("CARGO_PKG_VERSION");
-    // Streams hold a seat while they are open and their `next` calls run here too,
-    // so this is larger than the provider calls of one worker.
+    // More than the provider calls of one worker: asks wait here for their turn.
     const RUNNING: usize = 1536;
     const WAITING: usize = 512;
     const SERVICES: &'static [Service<Gateway>] = &[
         Service::later("ai.chat/1", service::chat),
-        Service::later("ai.stream/1", service::stream),
-        Service::later("ai.next/1", service::next),
+        Service::flow("ai.stream/1", service::stream),
         Service::later("ai.embed/1", service::embed),
     ];
 

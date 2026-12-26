@@ -129,21 +129,6 @@ fn results(list: &Args<'_>) -> Result<Vec<Answered>, Error> {
         .collect()
 }
 
-/// `[asker, stream, close]` for `ai.next/1`.
-pub(crate) struct NextArgs {
-    pub(crate) asker: Option<Asker>,
-    pub(crate) stream: u64,
-    pub(crate) close: bool,
-}
-
-pub(crate) fn next_args(args: &Args<'_>) -> Result<NextArgs, Error> {
-    if args.len() != 3 {
-        return Err(refused("E_VALIDATION", "the call takes asker, stream and close"));
-    }
-    let stream = u64::try_from(args.int(1)?).map_err(|_| refused("E_NOT_FOUND", "stream not found"))?;
-    Ok(NextArgs { asker: asker(args, 0)?, stream, close: args.bool(2)? })
-}
-
 /// `[asker, profile, texts]` for `ai.embed/1`.
 pub(crate) struct EmbedArgs {
     pub(crate) asker: Option<Asker>,
