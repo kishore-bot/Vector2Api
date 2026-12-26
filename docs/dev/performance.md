@@ -1,78 +1,94 @@
 # 📈 Performance
 
-> [!WARNING]
-> **The full speed comparison with Go is blocked (P47).** The numbers here come from a **short development gate on WSL2, on one machine**. They are not a final benchmark and not a claim that Vector2API is faster than Go in production.
-
-## 🧪 The P47 gate (WSL2, 22 December 2026)
-
-Source: the P47 row in [`docs/project/PHASES.md`](../project/PHASES.md). The gate used a 5 s warmup and 20 s runs. The full comparison needs a 30 s warmup and 120 s runs, so the gate is shorter than the final method.
-
-| Lane | Result | Rule |
-| --- | --- | --- |
-| 🦀 Native, in-memory | **Beats Go HTTP/3 at 1 and 64 clients.** The 8-client trials were all invalid (client-bound). | Must beat Go |
-| 🐍 Python, in-memory | Peak memory **140 to 230%** of Go | At most 125% |
-| 🐘 Python + PostgreSQL | **79 to 81%** of Go at 1 and 8 clients (slower) | Must match Go |
-
-So the gate **does not pass every rule**. Memory is over the limit in the Python and database lanes.
-
-## 📊 Throughput numbers from the project notes
-
-These figures come from the project's development notes. The P47 record does not list them, so check the source before you quote them:
-
-| Lane | Throughput |
-| --- | --- |
-| Native, in-memory | about **52k req/s** at 64 clients (Go HTTP/3 reference: about **19k**) |
-| Python, in-memory | about **33k req/s** (client count not recorded here) |
+The numbers of version 1.0.0, how they were measured, and where we lose.
 
 > [!IMPORTANT]
-> Do not write "faster than Go" without this context. The native in-memory lane is ahead of Go in the gate. The Python lane and the PostgreSQL lane are not, and the Python lanes use more memory.
+> Every number here comes from one laptop or from a shared GitHub machine. Compare the servers inside one table only. The long comparison with Go on real Linux hardware (P47) has not run yet, so do not quote these numbers as "faster than Go".
 
-## 🐍 Against FastAPI on Uvicorn (GitHub, 23 December 2026)
+## 🏁 The same todo API with Go, FastAPI and Spring Boot
 
-Source: the first run of [the trend check](#-the-trend-check-perfyml), commit `9ed269e`, on a shared 4-CPU GitHub machine. One 10 s run per cell. Requests per second:
+Four frameworks and the same contract: tasks, projects, labels, blockers, history and permissions. All servers pass the same 142 checks. Measured on 26 December 2026 with the 1.0.0 wheel that `build-wheels.yml` made from commit `775b020`. The release files come from the same workflow and the same engine code.
 
-| Route | Clients | Vector2API HTTP/3 | Vector2API HTTP/1.1 | FastAPI HTTP/1.1 |
+- One laptop (i7-11800H, WSL2). HTTP/1.1 over TLS, 32 clients with kept connections.
+- The server gets 1 or 4 CPUs, PostgreSQL 18.7 has its own 4, the load client its own 4.
+- Three rounds in another order, a new database with the same rows each time, 5 s for each cell after 2 s of warm-up, and 14 s of reads before the first cell because Java needs it.
+- 231 runs, 0 errors. Everything else on the computer used at most 0.3 of 16 CPUs.
+
+Requests per second, median of three rounds. The best of the first four columns is bold:
+
+| Work | CPUs | 1.0.0 | Go | FastAPI | Spring Boot | 1.0.0, same lock | 0.4.0 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| One task with all its parts | 1 | **28,770** | 7,639 | 1,739 | 9,113 | - | 25,013 |
+| List of 20 tasks | 1 | **14,481** | 7,414 | 904 | 5,815 | - | 13,333 |
+| Statistics | 1 | 6,554 | 6,544 | 1,715 | **10,188** | - | 6,342 |
+| Mixed, 10% writes | 1 | **8,219** | 4,397 | 1,182 | 3,665 | 3,211 | 7,321 |
+| Change a task | 1 | **2,418** | 630 | 403 | 567 | 461 | 2,320 |
+| Create a task | 1 | **1,563** | 550 | 403 | 482 | 374 | 1,495 |
+| One task with all its parts | 4 | **26,591** | 17,286 | 4,321 | 23,654 | - | 26,033 |
+| List of 20 tasks | 4 | 12,927 | 10,735 | 2,342 | **12,951** | - | 12,956 |
+| Statistics | 4 | 14,881 | 16,153 | 4,343 | **23,575** | - | 14,138 |
+| Mixed, 10% writes | 4 | **10,410** | 4,405 | 2,550 | 4,085 | 3,108 | 10,314 |
+| Change a task | 4 | **3,532** | 596 | 422 | 536 | 411 | 3,357 |
+| Create a task | 4 | **2,283** | 518 | 408 | 446 | 330 | 2,218 |
+
+One client, one CPU:
+
+| Work | 1.0.0 | Go | FastAPI | Spring Boot |
 | --- | ---: | ---: | ---: | ---: |
-| Plain JSON, Python handler | 1 | 10,146 | 743 | 6,586 |
-| Plain JSON, Python handler | 8 | 37,674 | 1,054 | 9,350 |
-| Plain JSON, Python handler | 64 | 38,586 | 959, with errors | 10,262 |
-| 20 database rows, Python handler | 1 | 2,730 | 620 | 1,875 |
-| 20 database rows, Python handler | 8 | 8,647 | 995 | 3,490 |
-| 20 database rows, Python handler | 64 | 11,538 | 938, with errors | 3,612 |
-| 20 database rows, declared route in Rust | 64 | 19,672 | 915, with errors | no such route |
+| One task with all its parts | **3,282** | 2,089 | 979 | 2,001 |
+| Create a task | 338 | **513** | 369 | 457 |
 
-- **HTTP/1.1 was much slower than FastAPI.** That version closed the connection after every answer, and refused more than 32 connections from one address. Both are fixed in 0.2.0. These numbers are from before the fix. The [next section](#-http11-after-the-keep-alive-fix-github-24-december-2026) has the new ones.
-- **HTTP/3 was faster:** 1.5 to 4 times FastAPI's requests per second. FastAPI on Uvicorn has no HTTP/3, so this compares two servers over two protocols, not the same protocol.
-- Peak memory in these runs: Vector2API with Python 42 to 53 MB, FastAPI 62 to 69 MB, `vector2-server` 8 to 18 MB.
+Median memory of the servers under load, 1 and 4 CPUs: 1.0.0 38 to 40 and 136 to 137 MB, Go 12 to 15 and 16 to 17 MB, FastAPI 66 to 67 and 240 to 243 MB, Spring Boot 237 to 254 and 303 to 327 MB.
 
-## 🔌 HTTP/1.1 after the keep-alive fix (GitHub, 24 December 2026)
+How to read it:
 
-Source: two runs of the trend check, both with the fix. Run A is commit `eee70f6` on an AMD EPYC 7763. Run B is commit `8cbc741` (the files of v0.2.0) on an Intel Xeon Platinum 8573C. Both machines are shared and have 4 CPUs. One 10 s run per cell. HTTP/1.1 over TLS, requests per second:
+- **Writes are faster because of the lock, not because of the framework.** Our app locks one project or one task. The other three lock all tasks of the tenant for each write. The column "same lock" is our app with their lock: then Go and Spring Boot are faster than we are in all three write rows, and FastAPI is faster for a create.
+- **One client that creates tasks** waits longer for us than for the other three. A write runs several statements, one after the other, and a handler in Python.
+- **Statistics** is SQL work. Spring Boot is clearly faster there, and Go is a little faster with 4 CPUs.
+- **One task and the list** are declared routes, which Rust answers without Python. The other apps run a handler. A Python handler of ours does not get this speed.
+- **With 4 CPUs** PostgreSQL uses all of its own 4 CPUs for "one task" and "list", so these rows do not show the limit of our server.
+- **Memory:** Go needs the least by far.
+- Go, FastAPI and Spring Boot use SQL written by hand, ours uses the ORM.
+- **0.4.0 and 1.0.0** run the same app with the published kind of wheel. Most of the gain is the new compiler training, below.
 
-| Route | Clients | Before the fix | Run A: Vector2API | Run A: FastAPI | Run B: Vector2API | Run B: FastAPI |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Plain JSON, Python handler | 1 | 743 | 6,152 | 4,246 | 8,081 | 6,954 |
-| Plain JSON, Python handler | 8 | 1,054 | 32,458 | 5,648 | 58,518 | 8,478 |
-| Plain JSON, Python handler | 64 | 959, with errors | 40,837 | 5,749 | 73,499 | 8,676 |
-| 20 database rows, Python handler | 1 | 620 | 2,045 | 1,372 | 2,591 | 1,755 |
-| 20 database rows, Python handler | 8 | 995 | 6,196 | 2,232 | 8,758 | 3,098 |
-| 20 database rows, Python handler | 64 | 938, with errors | 8,478 | 2,790 | 12,246 | 3,860 |
-| 20 database rows, declared route in Rust | 64 | 915, with errors | 17,242 | no such route | 26,700 | no such route |
+## ⏳ One hour without a pause
 
-Good:
+The 1.0.0 wheel served a Python handler over HTTP/3 for one hour, with eight clients that never paused, on the same laptop.
 
-- **No errors in any cell**, also with 64 clients. Before the fix, 64 clients got errors.
-- Vector2API answered more requests per second than FastAPI in every cell that both have.
-- Peak memory on HTTP/1.1: Vector2API with Python 42 to 48 MB, FastAPI 61 to 69 MB, `vector2-server` 7 to 13 MB.
+- The client checked **99,725,363 answers**, 27,701 a second, with 0 errors.
+- The server dropped, cancelled and refused nothing.
+- Memory was 47,112 KiB at the start and 47,128 KiB at the end.
+- When the clients were gone, no connection, request or task was left.
 
-Bad, or not proven:
+[P100](../project/records/P100.md) has the numbers and one finding about an open file.
 
-- **With 1 client the lead is small.** In run B, plain JSON is only 16% ahead of FastAPI.
-- **HTTP/3 is now slower than HTTP/1.1 under load.** With 64 clients in run B, plain JSON does 37,808 requests per second on HTTP/3 and 73,499 on HTTP/1.1. The declared route does 21,493 and 26,700.
-- **More clients add latency.** The database route with a Python handler has a p99 of 0.5 ms with 1 client and 7.3 ms with 64 clients (run B).
-- **With 1 client on HTTP/1.1, some time is not explained.** The average time per request is about 0.05 ms higher than the median on every Vector2API route. A few slow requests could cause this, for example when a connection closes after 1,000 requests and a new one opens. The cause is not measured.
-- **Run B is not faster code than run A.** The CPU is different, so compare Vector2API and FastAPI only inside one run. The numbers before the fix come from a third run, so that comparison is rough too.
-- The load tool shares the CPUs with the server, and each cell ran only once per run. This is a trend, not a final benchmark.
+## 🐍 Against FastAPI on GitHub's machine
+
+The [trend check](#-the-trend-check-perfyml) of 26 December 2026, commit `775b020`, AMD EPYC 7763, 4 shared CPUs. One 10 s run for each cell, 0 errors. Requests per second over TLS:
+
+| Route | Clients | Vector2API HTTP/1.1 | Vector2API HTTP/3 | FastAPI HTTP/1.1 |
+| --- | ---: | ---: | ---: | ---: |
+| Plain JSON, Python handler | 1 | 8,165 | 6,086 | 4,239 |
+| Plain JSON, Python handler | 8 | 34,173 | 22,424 | 5,702 |
+| Plain JSON, Python handler | 64 | 42,612 | 25,259 | 5,897 |
+| 20 database rows, Python handler | 1 | 2,100 | 1,998 | 1,380 |
+| 20 database rows, Python handler | 8 | 6,680 | 6,068 | 2,288 |
+| 20 database rows, Python handler | 64 | 9,056 | 8,243 | 2,783 |
+| 20 database rows, declared route in Rust | 1 | 3,376 | 2,877 | no such route |
+| 20 database rows, declared route in Rust | 8 | 11,689 | 9,618 | no such route |
+| 20 database rows, declared route in Rust | 64 | 17,262 | 13,092 | no such route |
+
+- FastAPI runs on Uvicorn with uvloop and httptools, one worker. It has no HTTP/3.
+- With one client the lead is smaller than with many. Under load, HTTP/3 is slower than HTTP/1.1.
+- Most memory: Vector2API with Python 47 to 58 MB, `vector2-server` 11 to 21 MB, FastAPI 61 to 68 MB.
+- This check uses a plain release build, without the profile-guided optimization of the published Linux wheel.
+- The load tool shares the CPUs with the server. This is a trend, not a final benchmark.
+
+## 🦀 How the engine is built
+
+- **Every wheel:** full link-time optimization, one codegen unit, no symbols.
+- **Linux x86_64:** also profile-guided optimization. The build serves real requests first, with a database, login and checked bodies, and the compiler uses what it saw. Compared with the training of 0.4.0, a request needs 2 to 15% less CPU ([P100](../project/records/P100.md)).
+- Measured and not used, because they gave too little: BOLT, a build for newer CPUs only (x86-64-v3), and a compiler for the Python code.
 
 ## 🛠️ Measure it yourself
 
@@ -189,3 +205,7 @@ process peak RSS for tracking across releases.
 | `[database] replicas`, `replica_max_lag` | Read replicas for `replica=True` queries |
 | `[pulse] sample_every`, `enabled` | Tracing sample rate (tracing costs time) |
 | `App(limits=Limits(...))` | Connection, queue and time limits (see [routing and web](routing-and-web.md)) |
+
+## 📜 Older measurements
+
+They used older versions, so they stay in the records: [P46](../project/records/P46.md) (first soak), the P47 row of the [phases](../project/PHASES.md) (short comparison with Go over HTTP/3), [P88](../project/records/P88.md) (transports), [P89](../project/records/P89.md) (TLS), [P90](../project/records/P90.md) to [P92](../project/records/P92.md) (database and Python paths).
