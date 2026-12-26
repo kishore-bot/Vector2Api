@@ -1,0 +1,159 @@
+//! The thread of an instance that has async services: one own thread with a
+//! current_thread runtime. Calls and answers travel in batches, so one wake-up
+//! serves all that arrived together, in both directions.
+//!
+//! No lock is held while the engine is called: the lock only guards the queue.
+
+use std::io;
+use std::mem;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use tokio::sync::Notify;
+use tokio::task::LocalSet;
+use v2_abi::{Answer, Done};
+
+use crate::arena::Arena;
+use crate::host::Host;
+use crate::local::Local;
+use crate::module::Module;
+
+/// A call that waits to be started on the thread of its instance.
+pub(crate) struct Queued {
+    pub(crate) ticket: u64,
+    pub(crate) index: u32,
+    pub(crate) args: Arena,
+}
+
+/// Something for the thread to do.
+pub(crate) enum Cmd {
+    Start(Queued),
+    Cancel(u64),
+    /// An answer of another module, to an ask of this instance.
+    Answer(Done),
+    Close(u64),
+}
+
+/// The queue of commands. Once `stopped`, nothing more is queued.
+struct Queue {
+    cmds: Vec<Cmd>,
+    stopped: bool,
+}
+
+/// The way in to the thread: a queue of commands and a wake-up.
+pub(crate) struct Inbox {
+    queue: Mutex<Queue>,
+    pub(crate) wake: Notify,
+    /// Calls that were admitted and not yet answered.
+    calls: AtomicUsize,
+    limit: usize,
+}
+
+impl Inbox {
+    pub(crate) fn new(limit: usize) -> Self {
+        let queue = Queue { cmds: Vec::new(), stopped: false };
+        Self { queue: Mutex::new(queue), wake: Notify::new(), calls: AtomicUsize::new(0), limit }
+    }
+
+    /// Admits one call, if fewer than `limit` are open. Each admitted call gets one
+    /// answer, and then `release` is called for it.
+    pub(crate) fn admit(&self) -> bool {
+        self.calls
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |open| (open < self.limit).then_some(open + 1))
+            .is_ok()
+    }
+
+    pub(crate) fn release(&self) {
+        self.calls.fetch_sub(1, Ordering::Relaxed);
+    }
+
+    /// Queues one command. After `stop` the command comes back, so that the caller
+    /// can answer it: an admitted call must never be lost.
+    pub(crate) fn push(&self, cmd: Cmd) -> Result<(), Cmd> {
+        {
+            let mut queue = self.lock();
+            if queue.stopped {
+                return Err(cmd);
+            }
+            queue.cmds.push(cmd);
+        }
+        self.wake.notify_one();
+        Ok(())
+    }
+
+    /// Queues answers of other modules. After `stop` they are dropped, which frees them.
+    pub(crate) fn push_answers(&self, answers: impl IntoIterator<Item = Done>) {
+        let dropped: Vec<Done> = {
+            let mut queue = self.lock();
+            if queue.stopped {
+                answers.into_iter().collect()
+            } else {
+                queue.cmds.extend(answers.into_iter().map(Cmd::Answer));
+                Vec::new()
+            }
+        };
+        drop(dropped);
+        self.wake.notify_one();
+    }
+
+    /// Takes all commands that arrived so far.
+    pub(crate) fn take(&self) -> Vec<Cmd> {
+        mem::take(&mut self.lock().cmds)
+    }
+
+    /// Stops the queue and gives back the commands that were still in it.
+    pub(crate) fn stop(&self) -> Vec<Cmd> {
+        let mut queue = self.lock();
+        queue.stopped = true;
+        mem::take(&mut queue.cmds)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Queue> {
+        // A panic elsewhere must not stop the calls of the instance.
+        self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Starts the thread of an instance. The first thing it does is answer `open`.
+pub(crate) fn spawn<M: Module>(
+    state: Option<Arc<M::Instance>>,
+    host: Host,
+    inbox: Arc<Inbox>,
+    open: Done,
+) -> io::Result<()> {
+    // Built here, so that a failure is seen by the caller, not by a thread.
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    std::thread::Builder::new().name(format!("v2-{}", M::NAME)).spawn(move || {
+        let local = Rc::new(Local::<M>::new(state, host, inbox, open));
+        let tasks = LocalSet::new();
+        let ticket = tasks.block_on(&runtime, serve(Rc::clone(&local)));
+        // Stopped tasks are dropped only here, and may still call the engine (an
+        // ask that is given up). The engine frees its table after the answer, so
+        // the answer comes when nothing is left.
+        let inside = runtime.enter();
+        drop(tasks);
+        drop(local);
+        drop(inside);
+        drop(runtime);
+        host.answer(ticket, Answer::EMPTY);
+    })?;
+    Ok(())
+}
+
+/// The loop of the thread: wait for a wake-up, handle the batch, send the answers.
+/// Ends with the ticket of `close`.
+async fn serve<M: Module>(local: Rc<Local<M>>) -> u64 {
+    local.flush();
+    loop {
+        local.inbox.wake.notified().await;
+        for cmd in local.inbox.take() {
+            local.apply(cmd);
+        }
+        local.flush();
+        if let Some(ticket) = local.last() {
+            return ticket;
+        }
+    }
+}
+

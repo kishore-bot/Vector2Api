@@ -69,6 +69,9 @@ async def serving(app, host=None, port=None, shared=None):
     if _WINDOWS and not isinstance(loop, asyncio.SelectorEventLoop):
         raise StartupError("On Windows, use asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop).")
     async with contextlib.AsyncExitStack() as stack:
+        # Modules open first, so providers and start hooks can use them, and close last.
+        app._open_modules()
+        stack.callback(app._close_modules)
         steps = app._steps()
         try:
             await _make(steps, stack)

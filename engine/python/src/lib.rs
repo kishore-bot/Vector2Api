@@ -14,7 +14,11 @@ mod _engine {
     #[pymodule_export]
     use crate::cli::main;
     #[pymodule_export]
+    use crate::bridge::cells::ModuleError;
+    #[pymodule_export]
     use crate::errors::StartupError;
+    #[pymodule_export]
+    use crate::host::{module_ask, module_call, module_drain};
     #[pymodule_export]
     use crate::host::{App, Server, Stats, Steps};
     #[pymodule_export]

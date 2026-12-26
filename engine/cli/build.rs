@@ -1,0 +1,133 @@
+//! Reads every `modules/**/module.toml` and writes `catalog.rs` into OUT_DIR.
+//! The list is sorted, so the output does not change when the file system
+//! lists the folders in another order. A broken file stops the build and says
+//! which file it is.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn main() {
+    let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap())
+        .join("..")
+        .join("..")
+        .join("modules");
+    println!("cargo:rerun-if-changed={}", root.display());
+    let mut files = Vec::new();
+    collect(&root, &root, &mut files);
+    files.sort();
+    let mut rows: Vec<(String, String)> = Vec::new();
+    for (folder, file) in &files {
+        let text = fs::read_to_string(file)
+            .unwrap_or_else(|error| panic!("cannot read {}: {error}", file.display()));
+        rows.push((sort_key(&text, file), row(&text, folder, file)));
+    }
+    rows.sort();
+    let mut out = String::from("pub static MODULES: &[Module] = &[\n");
+    for (_, line) in &rows {
+        out.push_str(line);
+    }
+    out.push_str("];\n");
+    let target = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("catalog.rs");
+    fs::write(target, out).expect("cannot write catalog.rs");
+}
+
+/// Every folder and every module.toml, so that a change of either reruns the build.
+fn collect(root: &Path, dir: &Path, files: &mut Vec<(String, PathBuf)>) {
+    println!("cargo:rerun-if-changed={}", dir.display());
+    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
+        .unwrap_or_else(|error| panic!("cannot read {}: {error}", dir.display()))
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            collect(root, &path, files);
+        } else if path.file_name().is_some_and(|name| name == "module.toml") {
+            println!("cargo:rerun-if-changed={}", path.display());
+            let folder = dir.strip_prefix(root).unwrap_or(dir);
+            let folder = folder.to_string_lossy().replace('\\', "/");
+            files.push((folder, path));
+        }
+    }
+}
+
+fn module_table(text: &str, file: &Path) -> toml::Table {
+    let table: toml::Table = text
+        .parse()
+        .unwrap_or_else(|error| panic!("{} is not valid TOML: {error}", file.display()));
+    match table.get("module").and_then(|value| value.as_table()) {
+        Some(module) => module.clone(),
+        None => panic!("{} needs a [module] table", file.display()),
+    }
+}
+
+fn sort_key(text: &str, file: &Path) -> String {
+    let module = module_table(text, file);
+    let key = module
+        .get("name")
+        .or_else(|| module.get("part"))
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+    key.to_string()
+}
+
+fn strings(module: &toml::Table, key: &str, file: &Path) -> Vec<String> {
+    let Some(value) = module.get(key) else {
+        return Vec::new();
+    };
+    let Some(items) = value.as_array() else {
+        panic!("{}: {key} must be a list of strings", file.display());
+    };
+    items
+        .iter()
+        .map(|item| {
+            item.as_str()
+                .unwrap_or_else(|| panic!("{}: {key} must be a list of strings", file.display()))
+                .to_string()
+        })
+        .collect()
+}
+
+fn row(text: &str, folder: &str, file: &Path) -> String {
+    let module = module_table(text, file);
+    let text_of = |key: &str| -> Option<String> {
+        module.get(key).map(|value| {
+            value
+                .as_str()
+                .unwrap_or_else(|| panic!("{}: {key} must be a string", file.display()))
+                .to_string()
+        })
+    };
+    let name = text_of("name");
+    let part = text_of("part");
+    if name.is_some() == part.is_some() {
+        panic!("{}: set exactly one of name or part", file.display());
+    }
+    let about = text_of("about")
+        .unwrap_or_else(|| panic!("{}: about is missing", file.display()));
+    let state = match text_of("state").as_deref() {
+        Some("planned") => "State::Planned",
+        Some("trial") => "State::Trial",
+        Some("ready") => "State::Ready",
+        _ => panic!("{}: state must be planned, trial or ready", file.display()),
+    };
+    let needs = strings(&module, "needs", file);
+    let gives = strings(&module, "gives", file);
+    let quote = |items: &[String]| -> String {
+        let inner: Vec<String> = items.iter().map(|item| format!("{item:?}")).collect();
+        format!("&[{}]", inner.join(", "))
+    };
+    let option = |value: &Option<String>| match value {
+        Some(text) => format!("Some({text:?})"),
+        None => "None".to_string(),
+    };
+    format!(
+        "    Module {{ name: {}, part: {}, about: {:?}, state: {state}, needs: {}, gives: {}, folder: {:?} }},\n",
+        option(&name),
+        option(&part),
+        about,
+        quote(&needs),
+        quote(&gives),
+        folder,
+    )
+}

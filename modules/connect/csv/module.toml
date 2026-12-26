@@ -1,6 +1,6 @@
 [module]
 name = "csv"
 about = "Typed CSV in and out"
-state = "planned"
+state = "trial"
 needs = []
-gives = []
+gives = ["csv.read/1", "csv.write/1"]

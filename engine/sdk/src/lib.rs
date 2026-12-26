@@ -1,0 +1,56 @@
+//! The safe layer for writing a module of Vector2API 2.0. A module author writes
+//! no `unsafe` code.
+//!
+//! A module is a type that implements [`Module`]: its settings, its instance, its
+//! services and how it opens. Then one line exports it:
+//!
+//! ```ignore
+//! v2_sdk::export_module!(Csv);
+//! ```
+//!
+//! Sync services answer at once, with a [`Reply`] or an [`Error`]. Async services
+//! (feature `async`) get a [`Call`], run on one own thread per instance, and may
+//! ask other modules with `call.host().ask(...)`. Every call from the engine runs
+//! inside `catch_unwind`: a panic becomes an error answer.
+
+mod answer;
+mod arena;
+mod args;
+mod entry;
+mod error;
+mod guard;
+mod host;
+mod instance;
+mod module;
+mod reply;
+mod table;
+mod value;
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(feature = "async")]
+mod ask;
+#[cfg(feature = "async")]
+mod call;
+#[cfg(feature = "async")]
+mod local;
+#[cfg(feature = "async")]
+mod worker;
+
+pub use args::Args;
+pub use error::Error;
+pub use host::{Host, Level};
+pub use module::{Module, NoSettings, Remote, Service, Settings};
+pub use reply::Reply;
+pub use table::table;
+pub use value::Val;
+
+#[cfg(feature = "async")]
+pub use ask::AsyncHost;
+#[cfg(feature = "async")]
+pub use call::{Call, Work};
+
+/// The contract types, for the rare module that must break the rules on purpose.
+#[doc(hidden)]
+pub use v2_abi as abi;

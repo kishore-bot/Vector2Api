@@ -14,7 +14,7 @@ v2-core = { path = "../core" }
 v2-schema = { path = "../schema" }
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1.1", features = ["process"] }
+rustix = { version = "1.1", features = ["process", "termios"] }
 
 [dev-dependencies]
 tempfile = "3"

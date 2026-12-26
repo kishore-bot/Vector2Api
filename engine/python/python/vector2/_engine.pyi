@@ -5,7 +5,20 @@ import asyncio
 from collections.abc import Awaitable, Iterable, Mapping
 from contextlib import AbstractAsyncContextManager
 
-__all__ = ["App", "Caller", "ClientAddress", "Secret", "Server", "StartupError", "Stats", "main", "redact"]
+__all__ = [
+    "App",
+    "Caller",
+    "ClientAddress",
+    "ModuleError",
+    "Secret",
+    "Server",
+    "StartupError",
+    "Stats",
+    "main",
+    "module_ask",
+    "module_call",
+    "redact",
+]
 
 
 class StartupError(Exception):
@@ -162,6 +175,26 @@ class Secret:
     __hash__: None  # type: ignore[assignment]
 
     def __repr__(self) -> str: ...
+
+
+class ModuleError(Exception):
+    """A module failed or refused the call. A refusal says why; other failures are
+    in the log, and this message only says where to look."""
+
+
+def module_call(service: str, args: tuple[object, ...], returns: type | None = None, entry: str = "") -> object:
+    """Calls a service of an installed module that answers at once, and returns
+    its value. `args` become cells by their type: None, bool, int, float, str,
+    bytes, lists, dataclasses (as their fields in order), and dataclass classes
+    (as `[name, type name, required]` per field). `returns` is the type of the
+    answer. A call that answers later is an error: use `module_ask`. Raises
+    `RuntimeError` when no module is open here, and names the module to install
+    when none gives the service."""
+
+
+def module_ask(service: str, args: tuple[object, ...], returns: type | None = None, entry: str = "") -> Awaitable[object]:
+    """Calls a service of an installed module that may answer later. Awaiting it
+    gives the value, or raises `ModuleError`. Needs a running asyncio loop."""
 
 
 class Steps: ...

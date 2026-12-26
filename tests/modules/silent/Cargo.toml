@@ -1,0 +1,12 @@
+[package]
+name = "v2-fixture-silent"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+v2-abi = { path = "../../../engine/abi" }

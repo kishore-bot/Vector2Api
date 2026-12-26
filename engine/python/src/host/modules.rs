@@ -1,0 +1,298 @@
+//! Modules of the running app. They are checked when the app is made, opened
+//! when it starts (in each worker), and closed when it stops. Handlers call them
+//! through `vector2._engine`.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
+
+use pyo3::exceptions::PyRuntimeError;
+use pyo3::prelude::*;
+use pyo3::types::{PyBytes, PyTuple};
+use pyo3::wrap_pyfunction;
+use v2_abi::Answer;
+use v2_config::{Config, EntryKind};
+use v2_loader::{Kinds, Loaded, Section, Set, Value, load_all};
+
+use crate::bridge::answers::{module_error, to_python};
+use crate::bridge::cells::Args;
+use crate::bridge::wake::Wake;
+use crate::errors::{StartupError, from_core, stop};
+
+/// Most calls one module runs at once, in one worker.
+const CALLS: usize = 4096;
+
+/// What the app opens. Loaded and checked when the app is made; opened later.
+pub(crate) struct Plan {
+    loaded: Vec<Loaded>,
+    sections: Vec<(String, Section)>,
+    kinds: Kinds,
+}
+
+impl Plan {
+    /// Reads `[modules]`, loads the named modules, reads their sections, entries and
+    /// secrets, and checks them. Nothing is opened here, so `vector2 check` and the
+    /// supervisor of workers use it too. None when no module is in use.
+    ///
+    /// # Errors
+    /// A module is not installed, a kind names no module in use, or a module's
+    /// library, table or settings are wrong.
+    pub(crate) fn read(py: Python<'_>, config: &mut Config) -> PyResult<Option<Self>> {
+        let names = config.module_names().map_err(from_core)?;
+        let entries = config.entry_kinds();
+        if names.is_empty() {
+            if let Some(entry) = entries.first() {
+                stop!(
+                    "[{}] has kind = \"{}\", but no module is in [modules] use. Add it to use, or remove the kind.",
+                    entry.path(),
+                    entry.kind
+                );
+            }
+            return Ok(None);
+        }
+        let loaded = load_all(&installed_root(py)?, &names).map_err(startup)?;
+        let mut sections = Vec::with_capacity(names.len());
+        for (module, name) in loaded.iter().zip(&names) {
+            let table = config.module_section(name);
+            let mut section = Section::from_table(table.as_ref());
+            for secret in &module.manifest.secrets {
+                if let Some(value) = config.secret(name, secret).map_err(from_core)? {
+                    section.set(secret, Value::Text(value));
+                }
+            }
+            sections.push((name.clone(), section));
+        }
+        for entry in &entries {
+            let Some(index) = names.iter().position(|name| *name == entry.kind) else {
+                stop!(
+                    "[{}] has kind = \"{}\", but {} is not in [modules] use. Add it to use, or remove the kind.",
+                    entry.path(),
+                    entry.kind,
+                    entry.kind
+                );
+            };
+            sections[index].1.add_entry(&entry.entry, entry_section(config, entry, &loaded[index])?);
+        }
+        let kinds = kinds_of(&entries)?;
+        for (module, (_, section)) in loaded.iter().zip(&sections) {
+            module.check(section).map_err(startup)?;
+        }
+        Ok(Some(Self {
+            loaded,
+            sections,
+            kinds,
+        }))
+    }
+}
+
+/// The values of one entry, with the secrets of its module.
+fn entry_section(config: &Config, entry: &EntryKind, module: &Loaded) -> PyResult<Section> {
+    let mut section = Section::from_table(Some(&entry.table));
+    for secret in &module.manifest.secrets {
+        if let Some(value) = config.secret(&entry.path(), secret).map_err(from_core)? {
+            section.set(secret, Value::Text(value));
+        }
+    }
+    Ok(section)
+}
+
+/// The entry names with their module. A name that two kinds use is refused.
+fn kinds_of(entries: &[EntryKind]) -> PyResult<Kinds> {
+    let mut kinds: Kinds = Vec::new();
+    for entry in entries.iter().filter(|entry| !entry.entry.is_empty()) {
+        match kinds.iter().find(|(name, _)| *name == entry.entry) {
+            Some((_, kind)) if *kind != entry.kind => {
+                stop!("the entry {} is named by two kinds, {kind} and {}. Rename one.", entry.entry, entry.kind);
+            }
+            Some(_) => {}
+            None => kinds.push((entry.entry.clone(), entry.kind.clone())),
+        }
+    }
+    Ok(kinds)
+}
+
+/// The folder of the installed `vector2` package. Modules live inside it.
+fn installed_root(py: Python<'_>) -> PyResult<PathBuf> {
+    let file = py.import("vector2")?.getattr("__file__")?.extract::<String>()?;
+    Ok(Path::new(&file).parent().map_or_else(PathBuf::new, Path::to_path_buf))
+}
+
+fn startup(error: v2_loader::LoadError) -> PyErr {
+    StartupError::new_err(error.to_string())
+}
+
+/// The set of this worker, while the app runs.
+static CURRENT: RwLock<Option<Arc<Set>>> = RwLock::new(None);
+
+/// Opens the modules of `plan` for this worker. Called when the app starts.
+pub(crate) fn open(plan: Option<&Plan>) -> PyResult<()> {
+    let Some(plan) = plan else {
+        return Ok(());
+    };
+    let set = Set::open(&plan.loaded, &plan.sections, plan.kinds.clone(), CALLS).map_err(startup)?;
+    *CURRENT.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(set));
+    Ok(())
+}
+
+/// Closes the modules of this worker, in reverse order, and removes the reader of
+/// the loop. Called when the app stops.
+pub(crate) fn close(py: Python<'_>) {
+    let set = CURRENT.write().unwrap_or_else(PoisonError::into_inner).take();
+    drop(set);
+    let reader = READER.lock().unwrap_or_else(PoisonError::into_inner).take();
+    if let (Some(reader), Some(wake)) = (reader, WAKE.get()) {
+        let _ = reader.bind(py).call_method1("remove_reader", (wake.fd(),));
+    }
+}
+
+fn current() -> PyResult<Arc<Set>> {
+    let set = CURRENT.read().unwrap_or_else(PoisonError::into_inner).clone();
+    set.ok_or_else(|| {
+        PyRuntimeError::new_err(
+            "no module is open here. Modules open when the app starts: app.run() or app.serve().",
+        )
+    })
+}
+
+/// The service of a call, or the message that says which module to install.
+fn target(set: &Set, service: &str, entry: &str) -> PyResult<u32> {
+    set.target(service, entry).map_err(|_| {
+        let module = service.split(['.', '/']).next().unwrap_or(service);
+        PyRuntimeError::new_err(format!(
+            "{service} needs the module {module}. Run: vector2 install {module}"
+        ))
+    })
+}
+
+/// Calls a service that answers at once, and returns the value. A later answer is
+/// an error: use `module_ask`.
+#[pyfunction]
+#[pyo3(signature = (service, args, returns = None, entry = ""))]
+pub(crate) fn module_call<'py>(
+    py: Python<'py>,
+    service: &str,
+    args: &Bound<'py, PyTuple>,
+    returns: Option<Bound<'py, PyAny>>,
+    entry: &str,
+) -> PyResult<Bound<'py, PyAny>> {
+    let set = current()?;
+    let target = target(&set, service, entry)?;
+    let args = Args::read(args)?;
+    let answer = args.with_cell(|cell| set.call_now(target, cell))?;
+    let answer = answer.map_err(|error| module_error(py, error))?;
+    answer_value(py, &answer, returns.as_ref())
+}
+
+/// Calls a service that may answer later. Awaiting it gives the value.
+#[pyfunction]
+#[pyo3(signature = (service, args, returns = None, entry = ""))]
+pub(crate) fn module_ask<'py>(
+    py: Python<'py>,
+    service: &str,
+    args: &Bound<'py, PyTuple>,
+    returns: Option<Bound<'py, PyAny>>,
+    entry: &str,
+) -> PyResult<Bound<'py, PyAny>> {
+    let running = py.import("asyncio")?.call_method0("get_running_loop")?;
+    let set = current()?;
+    let target = target(&set, service, entry)?;
+    let future = running.call_method0("create_future")?;
+    let wake = signal()?;
+    // The answer comes on another thread; the loop reads it on its own thread
+    // through this descriptor. Registered once per loop, and removed on close.
+    let mut reader = READER.lock().unwrap_or_else(PoisonError::into_inner);
+    if !reader.as_ref().is_some_and(|known| known.bind(py).is(&running)) {
+        let drain = wrap_pyfunction!(module_drain, py)?;
+        running.call_method1("add_reader", (wake.fd(), drain))?;
+        *reader = Some(running.clone().unbind());
+    }
+    drop(reader);
+    let args = Args::read(args)?;
+    let waiting = future.clone().unbind();
+    let hint = returns.map(Bound::unbind);
+    let started = args.with_cell(|cell| {
+        set.call_with(
+            target,
+            cell,
+            Box::new(move |answer| {
+                READY
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(Ready {
+                        future: waiting,
+                        answer,
+                        hint,
+                    });
+                if let Some(wake) = WAKE.get() {
+                    wake.signal();
+                }
+            }),
+        )
+    })?;
+    started.map_err(|error| module_error(py, error))?;
+    Ok(future)
+}
+
+/// Sets the futures of the answers that came. Called by the asyncio loop when the
+/// descriptor is readable. One failing item does not stop the others.
+#[pyfunction]
+pub(crate) fn module_drain(py: Python<'_>) -> PyResult<()> {
+    if let Some(wake) = WAKE.get() {
+        wake.clear();
+    }
+    let ready = std::mem::take(&mut *READY.lock().unwrap_or_else(PoisonError::into_inner));
+    for item in ready {
+        if let Err(error) = deliver(py, item) {
+            error.write_unraisable(py, None);
+        }
+    }
+    Ok(())
+}
+
+fn deliver(py: Python<'_>, item: Ready) -> PyResult<()> {
+    let future = item.future.bind(py);
+    if future.call_method0("done")?.is_truthy()? {
+        return Ok(());
+    }
+    let hint = item.hint.as_ref().map(|hint| hint.bind(py));
+    match into_value(py, item.answer, hint) {
+        Ok(value) => future.call_method1("set_result", (value,)).map(drop),
+        Err(error) => future.call_method1("set_exception", (error.value(py),)).map(drop),
+    }
+}
+
+/// An answer that came later, waiting for the asyncio thread.
+struct Ready {
+    future: Py<PyAny>,
+    answer: Answer,
+    hint: Option<Py<PyAny>>,
+}
+
+static READY: Mutex<Vec<Ready>> = Mutex::new(Vec::new());
+
+/// The loop that reads the answers, with its reader. Removed when the app closes.
+static READER: Mutex<Option<Py<PyAny>>> = Mutex::new(None);
+
+/// The descriptor that tells the asyncio thread that answers came. Made once.
+static WAKE: OnceLock<Wake> = OnceLock::new();
+
+fn signal() -> PyResult<&'static Wake> {
+    if let Some(wake) = WAKE.get() {
+        return Ok(wake);
+    }
+    let wake = Wake::new().map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
+    Ok(WAKE.get_or_init(|| wake))
+}
+
+fn into_value<'py>(py: Python<'py>, answer: Answer, hint: Option<&Bound<'py, PyAny>>) -> PyResult<Bound<'py, PyAny>> {
+    let answer = v2_loader::into_result(answer).map_err(|error| module_error(py, error))?;
+    answer_value(py, &answer, hint)
+}
+
+/// Bytes stay bytes; a cell goes to the type the caller asked for.
+fn answer_value<'py>(py: Python<'py>, answer: &Answer, hint: Option<&Bound<'py, PyAny>>) -> PyResult<Bound<'py, PyAny>> {
+    match answer.shape {
+        v2_abi::shape::BYTES => Ok(PyBytes::new(py, answer.bytes()).into_any()),
+        v2_abi::shape::CELL => to_python(py, answer.cell(), hint),
+        _ => Ok(py.None().into_bound(py)),
+    }
+}

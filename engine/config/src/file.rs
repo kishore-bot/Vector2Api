@@ -54,11 +54,13 @@ pub struct Config {
     pub(crate) vault: Option<Vault>,
     /// Secrets must exist, but are not opened. Most commands only look at an
     /// application, and then nobody needs the key.
-    sealed: bool,
+    pub(crate) sealed: bool,
     /// The sections that were read, in that order.
     pub(crate) used: Vec<(String, SectionType)>,
     /// `[limits]` as the code of the application sets them.
     pub(crate) limits_in_code: Option<crate::LimitSettings>,
+    /// Sections read as raw settings of a module, which no class describes.
+    pub(crate) claimed: Vec<String>,
 }
 
 impl Config {
@@ -120,6 +122,7 @@ impl Config {
             sealed,
             used: Vec::new(),
             limits_in_code: None,
+            claimed: Vec::new(),
         })
     }
 
@@ -140,6 +143,7 @@ impl Config {
             sealed: true,
             used: Vec::new(),
             limits_in_code: self.limits_in_code.clone(),
+            claimed: self.claimed.clone(),
         };
         for (section, ty) in &self.used {
             other.read(section, ty)?;
@@ -168,7 +172,7 @@ impl Config {
     }
 
     /// The values of a section for this flavor. None when no file names it.
-    fn values(&self, section: &str) -> Option<Table> {
+    pub(crate) fn values(&self, section: &str) -> Option<Table> {
         let base = self.base.get(section).and_then(Toml::as_table);
         let named = |flavor: &Toml| flavor.get(section).is_some();
         let changed = self.all_changes.get(&self.flavor).is_some_and(named);
@@ -281,7 +285,8 @@ impl Config {
             .keys()
             .chain(changed.into_iter().flat_map(Table::keys))
         {
-            if !self.used.iter().any(|(name, _)| name == section) {
+            let claimed = self.claimed.iter().any(|name| name == section);
+            if !claimed && !self.used.iter().any(|(name, _)| name == section) {
                 refuse!(
                     "{FILE} has [{section}], but nothing uses it. Remove it, or give the app a \
                      class with @settings(\"{section}\")"
@@ -289,6 +294,13 @@ impl Config {
             }
         }
         Ok(())
+    }
+
+    /// Marks a section as read by hand, so it is not refused as unused.
+    pub(crate) fn claim(&mut self, section: &str) {
+        if !self.claimed.iter().any(|name| name == section) {
+            self.claimed.push(section.into());
+        }
     }
 
     /// Secrets of this flavor that no section reads.

@@ -53,3 +53,28 @@ pub fn bad_flavor(text: &str) -> String {
 pub fn needs_value(option: &str) -> String {
     format!("{option} needs a value")
 }
+
+/// The line that says the app is ready. With `http_tcp` off only HTTP/3
+/// answers, so the line says how a browser or curl can reach it too.
+pub fn ready_line(url: &str, seconds: f64, http_tcp_off: bool) -> String {
+    let mut line = format!("ready  {url} in {seconds:.2} s");
+    if http_tcp_off {
+        line.push_str(" (HTTP/3 only; for browsers and curl set http_tcp = true in [server])");
+    }
+    line
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ready_line;
+
+    #[test]
+    fn ready_line_says_when_only_http3_answers() {
+        let plain = ready_line("https://127.0.0.1:8446", 0.08, false);
+        assert_eq!(plain, "ready  https://127.0.0.1:8446 in 0.08 s");
+        let hint = ready_line("https://127.0.0.1:8446", 0.08, true);
+        assert!(hint.starts_with(&plain));
+        assert!(hint.contains("HTTP/3 only"));
+        assert!(hint.contains("http_tcp = true in [server]"));
+    }
+}

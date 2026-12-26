@@ -3,6 +3,10 @@
 //! (`cli.rs`) imports and runs the app.
 
 mod args;
+mod args_modules;
+pub mod catalog;
+mod edit;
+pub mod modules;
 pub mod dev;
 mod link;
 mod supervise;
@@ -16,5 +20,6 @@ pub use dev::Plan;
 pub use link::{
     Gate, Reader, VARIABLE as LINK_VARIABLE, Writer, connect_child, wait_go, watch_stops,
 };
+pub use modules::{Env as ModuleEnv, Job};
 pub use target::Target;
 pub use texts::VERSION;

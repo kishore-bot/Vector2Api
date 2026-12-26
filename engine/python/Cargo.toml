@@ -19,7 +19,9 @@ tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 v2-cli = { path = "../cli" }
 v2-config = { path = "../config" }
 v2-core = { path = "../core" }
+v2-abi = { path = "../abi" }
 v2-inject = { path = "../inject" }
+v2-loader = { path = "../loader" }
 v2-router = { path = "../router" }
 v2-runtime = { path = "../runtime" }
 v2-schema = { path = "../schema" }

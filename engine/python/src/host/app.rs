@@ -16,6 +16,7 @@ use v2_transport::{Listen, TcpPort};
 
 use super::auth::FixedAuth;
 use super::make::{Maker, Steps, makers};
+use super::modules;
 use super::routes::routes;
 use super::server::{Handler, Loop, Server};
 use super::workers::{Shared, run_seat};
@@ -56,6 +57,8 @@ pub(crate) struct App {
     units: Vec<usize>,
     hooks: Vec<Hook>,
     operations: Vec<(Arc<Operation>, Arc<[Maker]>)>,
+    /// The installed modules in use, checked; opened when the app starts.
+    modules: Option<modules::Plan>,
 }
 
 #[pymethods]
@@ -122,6 +125,7 @@ impl App {
         let places = units.iter().map(|(unit, _)| step_of(unit)).collect();
 
         let mut config = world.config;
+        let modules = modules::Plan::read(py, &mut config)?;
         let app = config.app().map_err(from_core)?;
         let server = config.server().map_err(from_core)?;
         let limits = config.limits(LimitSettings::default()).map_err(from_core)?;
@@ -152,6 +156,7 @@ impl App {
             units: places,
             hooks,
             operations: compiled,
+            modules,
         })
     }
 
@@ -193,6 +198,16 @@ impl App {
 
     fn __repr__(&self) -> String {
         format!("App({}, {} routes)", self.name, self.operations.len())
+    }
+
+    /// Opens the modules in use. `vector2._loop` calls it when the app starts.
+    fn _open_modules(&self) -> PyResult<()> {
+        modules::open(self.modules.as_ref())
+    }
+
+    /// Closes the modules in use. `vector2._loop` calls it when the app stops.
+    fn _close_modules(&self, py: Python<'_>) {
+        modules::close(py);
     }
 
     /// Whether `[server] loop` asks for uvloop.

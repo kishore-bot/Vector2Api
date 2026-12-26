@@ -8,7 +8,8 @@ use std::time::Instant;
 use tokio::sync::mpsc::Receiver;
 use v2_server::Signals;
 
-use crate::dev::Plan;
+use crate::dev::{self, Plan};
+use crate::texts;
 use crate::version::Version;
 
 /// Why the loop stops waiting, or stops.
@@ -109,7 +110,9 @@ async fn round(
             if *port == Some(0) {
                 *port = port_of(&url).or(*port);
             }
-            println!("ready  {url} in {:.2} s", began.elapsed().as_secs_f64());
+            let seconds = began.elapsed().as_secs_f64();
+            let tcp_off = dev::http_tcp_off(&plan.folder);
+            println!("{}", texts::ready_line(&url, seconds, tcp_off));
         }
     }
     if let Some(current) = old.as_mut() {

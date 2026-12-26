@@ -1,0 +1,216 @@
+//! `[modules]` in `vector.toml`: which installed modules run, their settings
+//! sections, the entries that name a module by `kind`, and the secrets they read
+//! from the vault.
+
+use toml::{Table, Value as Toml};
+use v2_core::{StartupError, refuse};
+
+use crate::file::{Config, FILE};
+use crate::redact;
+
+type Result<T> = std::result::Result<T, StartupError>;
+
+/// The section that names the modules to load.
+pub const SECTION: &str = "modules";
+
+/// A section, or a sub-table of one, that names a module with `kind`. `[db]` with
+/// `kind = "postgres"` is the entry `""`; `[db.logs]` is the entry `logs`.
+#[derive(Clone)]
+pub struct EntryKind {
+    /// The top-level section, such as `db`.
+    pub section: String,
+    /// The entry name, or `""` for the section itself.
+    pub entry: String,
+    /// The module that gives the entry, such as `postgres`.
+    pub kind: String,
+    /// The values of the entry, without its sub-entries.
+    pub table: Table,
+}
+
+impl EntryKind {
+    /// The path of the entry in `vector.toml`, such as `db.logs`.
+    #[must_use]
+    pub fn path(&self) -> String {
+        if self.entry.is_empty() {
+            self.section.clone()
+        } else {
+            format!("{}.{}", self.section, self.entry)
+        }
+    }
+}
+
+impl Config {
+    /// The modules of `[modules] use`, in the order written. Nothing is loaded
+    /// when there is no section, so an app without modules pays nothing.
+    ///
+    /// # Errors
+    /// The section has a key other than `use`, or a name is not a module name.
+    pub fn module_names(&mut self) -> Result<Vec<String>> {
+        let Some(section) = self.values(SECTION) else {
+            return Ok(Vec::new());
+        };
+        self.claim(SECTION);
+        if let Some(key) = section.keys().find(|key| *key != "use") {
+            refuse!("{FILE} [modules] has {key}, but only use is known. Remove it.");
+        }
+        let Some(value) = section.get("use") else {
+            return Ok(Vec::new());
+        };
+        let Toml::Array(items) = value else {
+            refuse!("{FILE} [modules] use must be a list of names, such as [\"csv\"]");
+        };
+        let mut names: Vec<String> = Vec::with_capacity(items.len());
+        for item in items {
+            let Toml::String(name) = item else {
+                refuse!("{FILE} [modules] use must hold only names, such as \"csv\"");
+            };
+            if !is_module_name(name) {
+                refuse!("{FILE} [modules] use has {name}; a module name uses lowercase letters, digits and _");
+            }
+            if names.contains(name) {
+                refuse!("{FILE} [modules] use lists {name} twice");
+            }
+            names.push(name.clone());
+        }
+        Ok(names)
+    }
+
+    /// Every section and sub-table with a `kind`. Each one is claimed, so it is not
+    /// refused as unused; the start checks that a module is in use for each kind.
+    pub fn entry_kinds(&mut self) -> Vec<EntryKind> {
+        let mut names: std::collections::BTreeSet<String> = self.base.keys().cloned().collect();
+        let changed = self.all_changes.get(&self.flavor).and_then(Toml::as_table);
+        names.extend(changed.into_iter().flat_map(|table| table.keys().cloned()));
+        let mut found = Vec::new();
+        for section in names {
+            let Some(table) = self.values(&section) else {
+                continue;
+            };
+            if let Some(Toml::String(kind)) = table.get("kind") {
+                let own = table.iter().filter(|(_, value)| !value.is_table()).map(|(k, v)| (k.clone(), v.clone())).collect();
+                found.push(EntryKind {
+                    section: section.clone(),
+                    entry: String::new(),
+                    kind: kind.clone(),
+                    table: own,
+                });
+            }
+            for (entry, value) in &table {
+                let Toml::Table(sub) = value else {
+                    continue;
+                };
+                if let Some(Toml::String(kind)) = sub.get("kind") {
+                    found.push(EntryKind {
+                        section: section.clone(),
+                        entry: entry.clone(),
+                        kind: kind.clone(),
+                        table: sub.clone(),
+                    });
+                }
+            }
+            if found.iter().any(|one| one.section == section) {
+                self.claim(&section);
+            }
+        }
+        found
+    }
+
+    /// The settings of one module: its section with its name, such as `[csv]`.
+    /// It counts as read, so `refuse_unused` does not refuse it. None when the
+    /// file has no such section.
+    pub fn module_section(&mut self, name: &str) -> Option<Table> {
+        let values = self.values(name)?;
+        self.claim(name);
+        Some(values)
+    }
+
+    /// The values at a path such as `db` or `db.logs`.
+    fn lookup(&self, path: &str) -> Option<Table> {
+        let mut parts = path.split('.');
+        let mut table = self.values(parts.next()?)?;
+        for part in parts {
+            table = table.get(part)?.as_table()?.clone();
+        }
+        Some(table)
+    }
+
+    /// The secret `path.name` from the vault. It may not also be written in
+    /// `vector.toml`. The value is registered for redaction and never printed.
+    ///
+    /// # Errors
+    /// The secret is written in `vector.toml`, or the vault cannot be read.
+    pub fn secret(&self, path: &str, name: &str) -> Result<Option<String>> {
+        let key = format!("{path}.{name}");
+        if self.lookup(path).is_some_and(|table| table.contains_key(name)) {
+            refuse!(
+                "{FILE} has {key} in the open. Remove it, and store the secret with `vector2 \
+                 secrets set {key} --flavor {}`",
+                self.flavor
+            );
+        }
+        let Some(vault) = &self.vault else {
+            return Ok(None);
+        };
+        if !vault.has(&key) {
+            return Ok(None);
+        }
+        if self.sealed {
+            // Long enough for any limit that a secret has; nothing is read.
+            return Ok(Some("x".repeat(64)));
+        }
+        let value = vault.get(&key)?;
+        redact::hide(&value);
+        Ok(Some(value))
+    }
+}
+
+fn is_module_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    matches!(bytes.next(), Some(b'a'..=b'z'))
+        && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::file::Config;
+
+    #[test]
+    fn no_section_means_no_modules() {
+        let mut config = Config::of_text("[app]\nname = \"x\"\n", "dev").expect("valid");
+        assert!(config.module_names().expect("ok").is_empty());
+    }
+
+    #[test]
+    fn the_names_and_their_section_are_read() {
+        let text = "[modules]\nuse = [\"csv\", \"postgres\"]\n\n[csv]\nsize = 3\n";
+        let mut config = Config::of_text(text, "dev").expect("valid");
+        assert_eq!(config.module_names().expect("ok"), ["csv", "postgres"]);
+        assert!(config.module_section("csv").is_some());
+        assert!(config.refuse_unused().is_ok(), "the module section counts as read");
+    }
+
+    #[test]
+    fn a_bad_name_or_a_second_key_is_refused() {
+        let mut bad = Config::of_text("[modules]\nuse = [\"Csv\"]\n", "dev").expect("valid");
+        assert!(bad.module_names().is_err());
+        let mut extra = Config::of_text("[modules]\nuse = []\nmax = 1\n", "dev").expect("valid");
+        assert!(extra.module_names().is_err());
+    }
+
+    #[test]
+    fn entries_are_the_sections_and_sub_tables_with_a_kind() {
+        let text = "[db]\nkind = \"postgres\"\nhost = \"a\"\n\n[db.logs]\nkind = \"postgres\"\nhost = \"b\"\n";
+        let mut config = Config::of_text(text, "dev").expect("valid");
+        let entries = config.entry_kinds();
+        let names: Vec<String> = entries.iter().map(super::EntryKind::path).collect();
+        assert_eq!(names, ["db", "db.logs"]);
+        assert!(config.refuse_unused().is_ok());
+    }
+
+    #[test]
+    fn a_secret_written_in_the_file_is_refused() {
+        let text = "[db]\nkind = \"postgres\"\npassword = \"plain\"\n";
+        let config = Config::of_text(text, "dev").expect("valid");
+        assert!(config.secret("db", "password").is_err());
+    }
+}

@@ -1,0 +1,26 @@
+[package]
+name = "v2-pack"
+description = "Packs one module of Vector2API into an installable wheel (developer tool, not shipped)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+name = "v2_pack"
+path = "src/lib.rs"
+
+[[bin]]
+name = "v2-pack"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.23"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.11"
+toml = { version = "1.2", default-features = false, features = ["display", "parse", "preserve_order", "serde", "std"] }
+# Stored entries only: no compression, so no extra features are needed.
+zip = { version = "9.10", default-features = false }
+
+[dev-dependencies]
+tempfile = "3"

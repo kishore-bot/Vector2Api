@@ -1,0 +1,17 @@
+[package]
+name = "v2-loader"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytes = "1"
+libloading = "0.9.1"
+typed-arena = "2.0.2"
+toml = { version = "1.2", default-features = false, features = ["display", "parse", "serde", "std"] }
+v2-abi = { path = "../abi" }
+
+
+[dev-dependencies]
+tempfile = "3"

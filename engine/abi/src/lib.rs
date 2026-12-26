@@ -11,14 +11,17 @@
 //! - **One answer.** Each `start` gives exactly one answer: at once, or later
 //!   through one `done` with the same ticket. This also holds after `cancel`,
 //!   after a panic and while closing. So nobody has to guess who frees what.
+//! - **Arguments.** `args` and `settings` are always one `LIST` cell: the arguments
+//!   in order, or one `[key, value]` list for each setting.
 //! - **Memory.** What goes in (`*const Cell`, `Text`) is borrowed until the call
 //!   returns. What comes out (`Answer`) is owned by who gets it, and is freed with
 //!   its own `free`.
 //! - **Panics** are caught on the side where they happen, and become an [`Answer`]
 //!   with [`PANICKED`].
 //! - **Life.** `check`, then `open`, calls, `close`, and `free` after `close` has
-//!   been answered. After that answer the module does not call the host again. A
-//!   library is never unloaded.
+//!   been answered. After that answer the module does not call the host again.
+//!   Answers to its own questions ([`Module::done`]) may still come until `free`.
+//!   A library is never unloaded.
 
 use std::ffi::c_void;
 use std::marker::PhantomData;
@@ -378,7 +381,8 @@ pub struct Module {
 
     /// Checks the settings and opens nothing. `vector2 check` calls only this.
     pub check: unsafe extern "C" fn(settings: *const Cell<'_>, out: *mut Answer),
-    /// Makes an instance. It is ready when `ticket` is answered with `OK`. After
+    /// Makes an instance. It is ready when `ticket` is answered with `OK`; that
+    /// answer may come from another thread before this function returns. After
     /// another answer only `free` may follow. Null when it panicked; then `out`
     /// has the reason and no answer follows.
     pub open: unsafe extern "C" fn(
@@ -399,7 +403,8 @@ pub struct Module {
     /// Nobody waits for this ticket any more. A hint: its answer still comes.
     /// An unknown or finished ticket is ignored.
     pub cancel: unsafe extern "C" fn(instance: *mut c_void, ticket: u64),
-    /// Answers to what the module asked through [`Host::start`].
+    /// Answers to what the module asked through [`Host::start`]. `to` is the
+    /// instance.
     pub done: DoneFn,
     /// No new calls. The running ones end within a short time, then `ticket` is
     /// answered as the last thing.

@@ -5,15 +5,18 @@
 //! mostly a typo.
 
 mod file;
+mod modules;
 pub mod private;
 pub mod redact;
 mod rows;
 pub mod rules;
 mod security;
+pub mod vault_cli;
 mod settings;
 mod vault;
 
 pub use file::{Config, FILE, SectionType, free_section};
+pub use modules::{EntryKind, SECTION as MODULES_SECTION};
 pub use rows::{Row, RowSource};
 pub use settings::{AppSettings, ErrorShape, EventLoop, LimitSettings, ServerSettings};
 pub use vault::{FILE as SECRETS_FILE, KEY_FILE_VARIABLE, Vault};

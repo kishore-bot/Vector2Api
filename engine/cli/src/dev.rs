@@ -1,9 +1,10 @@
 //! `vector2 dev`: the parent process. It runs no app code itself; every version
 //! of the app runs in a child process of its own.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use tokio::runtime::Builder;
+use v2_config::Config;
 use v2_server::Signals;
 
 use crate::supervise::{Events, supervise};
@@ -63,4 +64,14 @@ async fn session(plan: &Plan) -> i32 {
             1
         }
     }
+}
+
+/// Whether `[server] http_tcp` is off in `vector.toml`. Dev always runs the
+/// `dev` flavor. A file that cannot be read gives false: the child reports that
+/// error itself, so no hint is needed here.
+pub fn http_tcp_off(folder: &Path) -> bool {
+    let Ok(mut config) = Config::open(folder, "dev", true) else {
+        return false;
+    };
+    matches!(config.server(), Ok(server) if !server.http_tcp)
 }

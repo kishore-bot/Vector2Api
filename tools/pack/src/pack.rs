@@ -1,0 +1,138 @@
+//! The whole job, in order: pick the module, collect its Python files, build its
+//! library, write the metadata and RECORD, and write the wheel. Every check that
+//! can fail on the sources runs before cargo, so a typo fails in milliseconds.
+
+use crate::build;
+use crate::layout::{self, File};
+use crate::manifest::{self, Manifest};
+use crate::metadata::{self, Metadata};
+use crate::module::{self, State};
+use crate::platform;
+use crate::record;
+use crate::version;
+use crate::wheel;
+use std::path::{Path, PathBuf};
+
+pub struct Request {
+    pub repo_root: PathBuf,
+    pub name: String,
+    pub out_dir: PathBuf,
+}
+
+/// A cdylib to build: the cargo package and the library name cargo writes.
+struct LibraryPlan {
+    package: String,
+    lib_name: String,
+}
+
+/// Packs the module and returns the path of the wheel written.
+pub fn pack(req: &Request) -> Result<PathBuf, String> {
+    validate_name(&req.name)?;
+    let modules = module::scan(&req.repo_root.join("modules"))?;
+    let target = module::find(&modules, &req.name)?;
+    match target.state {
+        Some(State::Planned) => return Err(format!("{} is planned, not built yet", req.name)),
+        Some(State::Trial | State::Ready) => {}
+        None => return Err(format!("{} has no state", req.name)),
+    }
+    let about = target.about.trim();
+    if about.is_empty() || about.contains('\n') {
+        return Err(format!(
+            "{} needs a one-line about in its module.toml",
+            target.toml_path.display()
+        ));
+    }
+    let root_manifest = req.repo_root.join("Cargo.toml");
+    let version = version::module_version(&target.dir, &root_manifest)?;
+    let needs = module::installable_needs(target, &modules)?;
+    let mut files = layout::python_files(target, &req.name)?;
+    let library = library_plan(&target.dir)?;
+    let tag = platform::compatibility_tag(library.is_some())?;
+
+    if let Some(plan) = &library {
+        build::build_library(&req.repo_root, &plan.package)?;
+        let bytes = build::read_library(&req.repo_root, &plan.lib_name)?;
+        layout::add_library(&mut files, &req.name, bytes)?;
+    }
+
+    let dist_info = metadata::dist_info_dir(&req.name, &version);
+    let meta = metadata::metadata_text(&Metadata {
+        module: &req.name,
+        version: &version,
+        about,
+        needs: &needs,
+    });
+    let license = std::fs::read(req.repo_root.join("LICENSE"))
+        .map_err(|e| format!("cannot read the repo LICENSE to copy it into the wheel: {e}"))?;
+    let info = [
+        ("METADATA", meta.into_bytes()),
+        ("WHEEL", metadata::wheel_text(&tag).into_bytes()),
+        ("licenses/LICENSE", license),
+    ];
+    for (name, bytes) in info {
+        layout::insert(
+            &mut files,
+            format!("{dist_info}/{name}"),
+            File { bytes, executable: false },
+        )?;
+    }
+    let record_path = format!("{dist_info}/RECORD");
+    let record_text = record::render(&files, &record_path);
+    layout::insert(
+        &mut files,
+        record_path,
+        File { bytes: record_text.into_bytes(), executable: false },
+    )?;
+
+    let archive = wheel::zip(&files)?;
+    let file_name = wheel::file_name(&req.name, &version, &tag);
+    wheel::write_atomic(&req.out_dir, &file_name, &archive)
+}
+
+/// The cdylib plan of the module, or `None` for a pure Python module.
+fn library_plan(module_dir: &Path) -> Result<Option<LibraryPlan>, String> {
+    let manifest_path = module_dir.join("Cargo.toml");
+    if !manifest_path.is_file() {
+        return Ok(None);
+    }
+    let Manifest { package, lib, .. } = manifest::read(&manifest_path)?;
+    let Some(lib) = lib.filter(manifest::Lib::is_cdylib) else {
+        return Ok(None);
+    };
+    let package = package
+        .and_then(|p| p.name)
+        .ok_or_else(|| format!("{} has no [package] name", manifest_path.display()))?;
+    let lib_name = lib
+        .name
+        .unwrap_or_else(|| package.replace('-', "_"));
+    Ok(Some(LibraryPlan { package, lib_name }))
+}
+
+/// Module names are lower-case letters, digits, `-` and `_`, starting with a letter.
+fn validate_name(name: &str) -> Result<(), String> {
+    let mut chars = name.chars();
+    let starts_well = chars.next().is_some_and(|c| c.is_ascii_lowercase());
+    let rest_well = chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
+    if starts_well && rest_well {
+        Ok(())
+    } else {
+        Err(format!(
+            "{name:?} is not a module name: use lower-case letters, digits, '-' and '_', starting with a letter"
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_checked() {
+        assert!(validate_name("csv").is_ok());
+        assert!(validate_name("my-mod_2").is_ok());
+        assert!(validate_name("").is_err());
+        assert!(validate_name("2csv").is_err());
+        assert!(validate_name("../csv").is_err());
+        assert!(validate_name("Csv").is_err());
+    }
+}

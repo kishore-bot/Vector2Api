@@ -58,6 +58,8 @@ pub(crate) fn main(py: Python<'_>) -> i32 {
         Command::Run(serve) => run(py, serve),
         Command::Check(check) => check_app(py, check),
         Command::Child(child) => child_process(py, child),
+        Command::Modules(job) => return modules_command(py, &job),
+        Command::Secrets(action) => return secrets_command(&action),
     };
     match outcome {
         Ok(code) => code,
@@ -66,6 +68,50 @@ pub(crate) fn main(py: Python<'_>) -> i32 {
             1
         }
         Err(Failed::Raise(error)) => raised(py, error, folder.as_deref()),
+    }
+}
+
+/// `vector2 install|remove|list|info`: the Python that runs the command is the
+/// one that gets the wheels.
+fn modules_command(py: Python<'_>, job: &v2_cli::Job) -> i32 {
+    let result = module_env(py)
+        .map_err(|error| error.to_string())
+        .and_then(|env| v2_cli::modules::run(&env, job));
+    finish_text(result)
+}
+
+fn module_env(py: Python<'_>) -> PyResult<v2_cli::ModuleEnv> {
+    let python: String = py.import("sys")?.getattr("executable")?.extract()?;
+    let file: String = py.import("vector2")?.getattr("__file__")?.extract()?;
+    let package = PathBuf::from(file).parent().map(Path::to_path_buf).unwrap_or_default();
+    Ok(v2_cli::ModuleEnv {
+        python,
+        folder: std::env::current_dir()?,
+        package,
+    })
+}
+
+/// `vector2 secrets set|list|remove`: the vault of the app folder.
+fn secrets_command(action: &v2_config::vault_cli::Action) -> i32 {
+    let result = std::env::current_dir()
+        .map_err(|error| error.to_string())
+        .and_then(|folder| v2_config::vault_cli::run(action, &folder))
+        .map(|text| {
+            if !text.is_empty() {
+                println!("{text}");
+            }
+        });
+    finish_text(result)
+}
+
+/// Prints the error of a command as `error: ...` and gives the exit code.
+fn finish_text(result: Result<(), String>) -> i32 {
+    match result {
+        Ok(()) => 0,
+        Err(text) => {
+            eprintln!("error: {text}");
+            1
+        }
     }
 }
 
@@ -79,7 +125,7 @@ fn folder_of(command: &Command) -> Option<PathBuf> {
         Command::Run(serve) | Command::Dev(serve) => Some(serve.target.folder()),
         Command::Check(check) => Some(check.target.folder()),
         Command::Child(child) => Some(child.target.folder()),
-        Command::Help | Command::Version => None,
+        Command::Help | Command::Version | Command::Modules(_) | Command::Secrets(_) => None,
     }
 }
 

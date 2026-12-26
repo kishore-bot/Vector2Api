@@ -3,8 +3,11 @@
 
 use v2_config::FLAVORS;
 
+use crate::args_modules::{parse_modules, parse_secrets};
+use crate::modules::Job;
 use crate::target::Target;
 use crate::texts;
+use v2_config::vault_cli::Action;
 
 const DEFAULT_TARGET: &str = "app.py";
 
@@ -39,6 +42,10 @@ pub enum Command {
     Dev(Serve),
     Check(Check),
     Child(Child),
+    /// `install`, `remove`, `list`, `info`: the modules of the app.
+    Modules(Job),
+    /// `secrets set|list|remove`: the vault of the app.
+    Secrets(Action),
 }
 
 #[derive(Default)]
@@ -87,6 +94,8 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
                 host: o.host,
             }))
         }
+        "install" | "remove" | "list" | "info" => Ok(Command::Modules(parse_modules(word, rest)?)),
+        "secrets" => Ok(Command::Secrets(parse_secrets(rest)?)),
         other => Err(texts::unknown_command(other)),
     }
 }

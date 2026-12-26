@@ -10,3 +10,6 @@ ring = "0.17"
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 v2-config = { path = "../config" }
 v2-server = { path = "../server" }
+
+[build-dependencies]
+toml = { version = "1.2", default-features = false, features = ["display", "parse", "preserve_order", "serde", "std"] }

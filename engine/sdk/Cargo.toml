@@ -1,0 +1,16 @@
+[package]
+name = "v2-sdk"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# Async services: one own thread per instance with a current_thread tokio
+# runtime. A sync module leaves this off and has no tokio in it.
+async = ["dep:tokio"]
+
+[dependencies]
+v2-abi = { path = "../abi" }
+tokio = { version = "1", default-features = false, features = ["rt", "sync", "time"], optional = true }

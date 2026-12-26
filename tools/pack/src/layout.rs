@@ -1,0 +1,135 @@
+//! Chooses the files of a module wheel. A module wheel may hold only its own
+//! files under `vector2/NAME/`: `vector2/__init__.py` belongs to the core package,
+//! and a second wheel's files would be overwritten on install.
+
+use crate::module::Module;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// One file of the wheel. `executable` gives mode 0755 instead of 0644.
+#[derive(Debug, Clone)]
+pub struct File {
+    pub bytes: Vec<u8>,
+    pub executable: bool,
+}
+
+/// Wheel paths (with `/`) to files. The order is the sorted order of the archive.
+pub type Files = BTreeMap<String, File>;
+
+/// The Python files of the module, plus its module.toml copy.
+pub fn python_files(module: &Module, name: &str) -> Result<Files, String> {
+    let python = module.dir.join("python");
+    let own_prefix = format!("vector2/{name}/");
+    if !python.join("vector2").join(name).is_dir() {
+        return Err(format!(
+            "{name} has no Python files: create {}/__init__.py",
+            module.dir.join("python").join("vector2").join(name).display()
+        ));
+    }
+    let mut paths = Vec::new();
+    collect(&python, &mut paths)?;
+    let mut files = Files::new();
+    for path in paths {
+        let rel = portable(&path, &python)?;
+        if rel == "vector2/__init__.py" {
+            return Err(format!(
+                "{} must not hold vector2/__init__.py: that file belongs to the core package. Remove it",
+                module.dir.display()
+            ));
+        }
+        if !rel.starts_with(&own_prefix) {
+            return Err(format!(
+                "{rel} is outside {own_prefix}: a module wheel may hold only its own files. Move it under {own_prefix}"
+            ));
+        }
+        let bytes = fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        insert(&mut files, rel, File { bytes, executable: false })?;
+    }
+    if files.is_empty() {
+        return Err(format!("{name} has no Python files: create {own_prefix}__init__.py"));
+    }
+    let toml = fs::read(&module.toml_path)
+        .map_err(|e| format!("cannot read {}: {e}", module.toml_path.display()))?;
+    insert(
+        &mut files,
+        format!("{own_prefix}module.toml"),
+        File { bytes: toml, executable: false },
+    )?;
+    Ok(files)
+}
+
+/// Adds the compiled library as `vector2/NAME/module.so`, with mode 0755.
+pub fn add_library(files: &mut Files, name: &str, bytes: Vec<u8>) -> Result<(), String> {
+    insert(
+        files,
+        format!("vector2/{name}/module.so"),
+        File { bytes, executable: true },
+    )
+}
+
+/// Adds a file, refusing a path that is already in the wheel.
+pub fn insert(files: &mut Files, path: String, file: File) -> Result<(), String> {
+    if files.contains_key(&path) {
+        return Err(format!(
+            "{path} would be in the wheel twice; remove the copy that is not the packer's"
+        ));
+    }
+    files.insert(path, file);
+    Ok(())
+}
+
+fn collect(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+    let entries = fs::read_dir(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
+    for entry in entries {
+        let path = entry
+            .map_err(|e| format!("cannot read an entry of {}: {e}", dir.display()))?
+            .path();
+        // Left behind by Python, for one version of it only.
+        if path.ends_with("__pycache__") {
+            continue;
+        }
+        if path.is_dir() {
+            collect(&path, out)?;
+        } else if path.is_file() {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+/// The path of `path` below `base`, with `/` as the separator on every OS.
+fn portable(path: &Path, base: &Path) -> Result<String, String> {
+    let rel = path
+        .strip_prefix(base)
+        .map_err(|_| format!("{} is not under {}", path.display(), base.display()))?;
+    let parts = rel
+        .components()
+        .map(|c| {
+            c.as_os_str()
+                .to_str()
+                .ok_or_else(|| format!("{} has a file name that is not UTF-8", path.display()))
+        })
+        .collect::<Result<Vec<&str>, String>>()?;
+    Ok(parts.join("/"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn portable_uses_slashes() {
+        let base = Path::new("base");
+        let path = Path::new("base").join("vector2").join("csv").join("__init__.py");
+        assert_eq!(portable(&path, base).as_deref(), Ok("vector2/csv/__init__.py"));
+    }
+
+    #[test]
+    fn insert_refuses_a_duplicate() {
+        let mut files = Files::new();
+        let file = || File { bytes: Vec::new(), executable: false };
+        assert!(insert(&mut files, "a.py".into(), file()).is_ok());
+        assert!(insert(&mut files, "a.py".into(), file()).is_err());
+    }
+}
