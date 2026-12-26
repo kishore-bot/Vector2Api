@@ -1486,6 +1486,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "v2-db"
+version = "2.0.0-dev"
+
+[[package]]
 name = "v2-graphql"
 version = "2.0.0-dev"
 dependencies = [

@@ -1,0 +1,153 @@
+//! What a driver prepares: one trip to the database, with every rule already in
+//! it. A driver never adds or drops a condition.
+
+use crate::model::{FieldId, ModelId};
+use crate::plan::{Math, Order, Sign, Sum};
+
+/// The place of a value in the list that comes with each run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Slot(pub u16);
+
+/// The value of a column in a write.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Put {
+    Slot(Slot),
+    Column(FieldId),
+    Math {
+        op: Math,
+        left: Box<Self>,
+        right: Box<Self>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Filter {
+    Compare {
+        field: FieldId,
+        sign: Sign,
+        slot: Slot,
+    },
+    /// Empty, or not empty.
+    Null {
+        field: FieldId,
+        empty: bool,
+    },
+    /// The slot holds a list. An empty list matches nothing.
+    In {
+        field: FieldId,
+        slot: Slot,
+    },
+    InRows {
+        field: FieldId,
+        model: ModelId,
+        take: FieldId,
+        filter: Box<Self>,
+    },
+    Contains {
+        field: FieldId,
+        slot: Slot,
+    },
+    StartsWith {
+        field: FieldId,
+        slot: Slot,
+    },
+    Search {
+        field: FieldId,
+        slot: Slot,
+    },
+    /// An empty list is true.
+    All(Vec<Self>),
+    /// An empty list is false.
+    Any(Vec<Self>),
+    Not(Box<Self>),
+}
+
+/// The tenant of the request must own the row that a new value points to. The
+/// driver holds that row until the end of the transaction, and answers with
+/// [`Fault::Missing`](crate::driver::Fault::Missing) when it is not there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Owned {
+    pub model: ModelId,
+    /// Which of the written fields points to it.
+    pub field: FieldId,
+    pub filter: Filter,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Op {
+    /// `limit` is always there: a read has an end. With `lock` the rows are held,
+    /// in the order of the key.
+    Select {
+        model: ModelId,
+        fields: Vec<FieldId>,
+        filter: Filter,
+        order: Vec<Order>,
+        limit: Slot,
+        lock: bool,
+    },
+    /// Locks all rows of the filter in the order of the key and gives nothing
+    /// back. It has no limit, so it never misses a row.
+    Lock {
+        model: ModelId,
+        filter: Filter,
+    },
+    /// Several numbers over the rows of `filter`; one column for each mark.
+    Counts {
+        model: ModelId,
+        filter: Filter,
+        marks: Vec<Filter>,
+    },
+    Group {
+        model: ModelId,
+        filter: Filter,
+        by: Vec<FieldId>,
+        sums: Vec<(Sum, Option<FieldId>)>,
+        order: Vec<(u16, bool)>,
+        limit: Slot,
+    },
+    /// Rows after the cursor values in `after` (one slot for each entry of
+    /// `order`, all empty for the first page).
+    Page {
+        model: ModelId,
+        fields: Vec<FieldId>,
+        filter: Filter,
+        order: Vec<Order>,
+        after: Vec<Slot>,
+        limit: Slot,
+    },
+    /// One row. `give` are the fields that come back.
+    Insert {
+        model: ModelId,
+        values: Vec<(FieldId, Put)>,
+        owned: Vec<Owned>,
+        give: Vec<FieldId>,
+    },
+    /// Many rows in one statement. Each slot holds a list, all of the same length.
+    InsertMany {
+        model: ModelId,
+        values: Vec<(FieldId, Slot)>,
+        owned: Vec<Owned>,
+        give: Vec<FieldId>,
+    },
+    /// Gives `give` of each changed row, or only their number when it is empty.
+    Update {
+        model: ModelId,
+        filter: Filter,
+        set: Vec<(FieldId, Put)>,
+        owned: Vec<Owned>,
+        give: Vec<FieldId>,
+    },
+    /// Different values for many rows in one statement. The slots hold lists of
+    /// the same length; `key` picks the row. Rows are locked in the order of the key.
+    UpdateMany {
+        model: ModelId,
+        filter: Filter,
+        key: Slot,
+        set: Vec<(FieldId, Slot)>,
+        owned: Vec<Owned>,
+    },
+    Delete {
+        model: ModelId,
+        filter: Filter,
+    },
+}

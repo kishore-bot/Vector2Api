@@ -1,0 +1,110 @@
+//! What a database module gives.
+
+use std::future::Future;
+use std::time::Duration;
+
+use crate::datum::Datum;
+use crate::model::Catalog;
+use crate::op::Op;
+
+/// Why a statement gave no result. The text is for the log, never for the client.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Fault {
+    /// No free connection in time, or the server is away. The client gets 503.
+    Unavailable(String),
+    /// A deadlock, a lock that took too long or a lost race. The whole
+    /// transaction may be run again.
+    Contended(String),
+    /// A value that must be unique is there already. The name of the rule.
+    Taken {
+        rule: String,
+    },
+    /// A row that a value points to is not there, or belongs to another tenant.
+    /// The name of the written field.
+    Missing {
+        field: String,
+    },
+    /// Other rows still point to this one.
+    InUse {
+        rule: String,
+    },
+    /// The statement took longer than its limit.
+    TooSlow,
+    /// The row does not have the form of the model.
+    Form(String),
+    /// The transaction is over. It takes no more statements.
+    Closed,
+    Broken(String),
+}
+
+/// The result of one [`Op`]. Columns are in the order that the `Op` names them.
+pub trait Rows: Send {
+    /// Rows that came back, or that were changed when nothing comes back.
+    fn count(&self) -> u64;
+    /// Rows that came back.
+    fn len(&self) -> usize;
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    /// # Errors
+    /// The value does not have the form of the column.
+    fn get(&self, row: usize, column: usize) -> Result<Datum, Fault>;
+    /// Writes the value as JSON straight from the bytes of the database.
+    ///
+    /// # Errors
+    /// The value does not have the form of the column.
+    fn write_json(&self, row: usize, column: usize, out: &mut Vec<u8>) -> Result<(), Fault>;
+}
+
+/// What a transaction may do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Begin {
+    pub writes: bool,
+    /// For every statement in it.
+    pub limit: Duration,
+}
+
+pub trait Driver: Send + Sync + 'static {
+    /// An [`Op`] made ready: a text, a filter, the kinds of its values.
+    type Prepared: Send + Sync + 'static;
+    type Rows: Rows;
+    /// One connection with an open transaction. Dropping it rolls back.
+    type Tx: Send;
+
+    /// Runs at startup, without a connection.
+    ///
+    /// # Errors
+    /// This database cannot do it. The text says what to write instead.
+    fn prepare(&self, catalog: &Catalog, op: &Op) -> Result<Self::Prepared, String>;
+
+    /// One statement on its own, with `begin.writes` false for a read.
+    fn once(
+        &self,
+        begin: Begin,
+        op: &Self::Prepared,
+        values: &[Datum],
+    ) -> impl Future<Output = Result<Self::Rows, Fault>> + Send;
+
+    fn begin(&self, begin: Begin) -> impl Future<Output = Result<Self::Tx, Fault>> + Send;
+
+    fn run(
+        &self,
+        tx: &mut Self::Tx,
+        op: &Self::Prepared,
+        values: &[Datum],
+    ) -> impl Future<Output = Result<Self::Rows, Fault>> + Send;
+
+    /// Several statements that do not need each other's results, in this order,
+    /// with as few trips as the database allows. Stops at the first fault.
+    fn run_all(
+        &self,
+        tx: &mut Self::Tx,
+        ops: &[(&Self::Prepared, &[Datum])],
+    ) -> impl Future<Output = Result<Vec<Self::Rows>, Fault>> + Send;
+
+    /// `Ok` only when the database has really stored it. After a failed statement
+    /// a server may answer COMMIT with a rollback: that is a fault.
+    fn commit(&self, tx: Self::Tx) -> impl Future<Output = Result<(), Fault>> + Send;
+
+    fn rollback(&self, tx: Self::Tx) -> impl Future<Output = Result<(), Fault>> + Send;
+}

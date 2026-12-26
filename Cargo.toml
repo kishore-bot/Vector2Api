@@ -12,6 +12,7 @@ members = [
     "engine/server",
     "engine/cli",
     "engine/python",
+    "modules/db/core",
     "modules/protocols/graphql",
     "modules/protocols/grpc",
     "modules/web/websocket",
