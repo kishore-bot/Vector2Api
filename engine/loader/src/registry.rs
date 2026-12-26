@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use v2_abi::{Module, NOT_FOUND};
 
 use crate::doors::Doors;
+use crate::flows::Flows;
 use crate::host::Core;
 use crate::waiter::SendPtr;
 
@@ -16,12 +17,19 @@ pub(crate) struct Provider {
     pub services: Vec<String>,
     /// Services that the app may not call by name (`private` in module.toml).
     pub private: Vec<String>,
+    /// Which of the services give a flow.
+    pub flows: Vec<bool>,
     pub instance: OnceLock<SendPtr>,
     /// The `Core` of the instance: its tickets and its host table.
     pub core: OnceLock<SendPtr>,
 }
 
-/// One service of one provider. A target number is the place in `Registry::targets`.
+/// Added to the number of a flow service. So one compare tells it from a service
+/// that gives one value, and a call of it as such finds nothing.
+pub(crate) const FLOW_BASE: u32 = 1 << 30;
+
+/// One service of one provider. Its number is the place in `Registry::targets`,
+/// plus [`FLOW_BASE`] for a flow service.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Target {
     pub provider: usize,
@@ -30,6 +38,8 @@ pub(crate) struct Target {
     pub name: String,
     /// Other modules may use it; the app may not call it by name.
     pub private: bool,
+    /// It gives a flow.
+    pub flow: bool,
 }
 
 /// One section that names a kind: `[db.logs] kind = "postgres"` is entry `logs`,
@@ -47,6 +57,8 @@ pub type Kinds = Vec<KindEntry>;
 pub(crate) struct Registry {
     pub providers: Vec<Provider>,
     pub targets: Vec<Target>,
+    /// The flows that are open.
+    pub flows: Flows,
     kinds: Kinds,
     /// The engine's own services. Bound once the app is ready; until then they fail.
     pub(crate) doors: OnceLock<Arc<dyn Doors>>,
@@ -68,10 +80,12 @@ impl Registry {
                         service: service as u32,
                         name: name.clone(),
                         private: one.private.contains(name),
+                        flow: one.flows.get(service).copied().unwrap_or(false),
                     })
             })
             .collect();
         Self {
+            flows: Flows::new(providers.len()),
             providers,
             targets,
             kinds,
@@ -80,15 +94,41 @@ impl Registry {
         }
     }
 
-    /// The target of `service`, from the modules that are open. An entry picks by
+    /// The service of a number, of either kind.
+    pub(crate) fn target(&self, number: u32) -> Option<&Target> {
+        self.targets.get((number & !FLOW_BASE) as usize)
+    }
+
+    /// The number of the service at `at` of the targets.
+    pub(crate) fn number_of(&self, at: usize) -> u32 {
+        let flow = self.targets.get(at).is_some_and(|target| target.flow);
+        at as u32 | if flow { FLOW_BASE } else { 0 }
+    }
+
+    /// The number of `service`, from the modules that are open, or `NOT_FOUND`. A
+    /// choice that cannot be made is kept for the open.
+    pub(crate) fn find(&self, service: &str, entry: &str) -> u32 {
+        match self.pick(service, entry, |provider| self.open(provider)) {
+            Ok(Some(at)) => self.number_of(at),
+            Ok(None) => NOT_FOUND,
+            Err(message) => self.fail(message),
+        }
+    }
+
+    /// The target of `service`, among the providers that `among` allows. An entry picks by
     /// the kinds of its name: among the sections with that name, the one whose module
     /// gives the service. Without a name, a section that names a kind decides first;
-    /// when none gives it, every open module is a candidate. Two candidates is an
-    /// error, kept for the open. Returns `NOT_FOUND` when no open module gives it.
-    pub(crate) fn find(&self, service: &str, entry: &str) -> u32 {
+    /// when none gives it, every module is a candidate. Two candidates is an
+    /// error. `None` when none of them gives it.
+    pub(crate) fn pick(
+        &self,
+        service: &str,
+        entry: &str,
+        among: impl Fn(usize) -> bool,
+    ) -> Result<Option<usize>, String> {
         let named: Vec<&KindEntry> = self.kinds.iter().filter(|kind| kind.entry == entry).collect();
         if !named.is_empty() {
-            let given: Vec<(&KindEntry, u32)> = named
+            let given: Vec<(&KindEntry, usize)> = named
                 .iter()
                 .filter_map(|kind| {
                     self.targets
@@ -96,21 +136,21 @@ impl Registry {
                         .position(|target| {
                             target.name == service
                                 && self.providers[target.provider].name == kind.module
-                                && self.open(target.provider)
+                                && among(target.provider)
                         })
-                        .map(|at| (*kind, at as u32))
+                        .map(|at| (*kind, at))
                 })
                 .collect();
             match given.as_slice() {
-                [(_, at)] => return *at,
+                [(_, at)] => return Ok(Some(*at)),
                 [(first, _), (second, _), ..] => {
-                    return self.fail(format!(
+                    return Err(format!(
                         "{service} is given by [{}] ({}) and [{}] ({}). Keep one of the sections, or give them different entry names.",
                         first.section, first.module, second.section, second.module
                     ));
                 }
                 [] if !entry.is_empty() => {
-                    return self.fail(format!(
+                    return Err(format!(
                         "{service} is not given by the module of {}. Set the kind of the entry to a module that gives it.",
                         describe(&named)
                     ));
@@ -118,20 +158,20 @@ impl Registry {
                 [] => {}
             }
         } else if !entry.is_empty() {
-            return self.fail(format!("the entry {entry} has no kind in vector.toml"));
+            return Err(format!("the entry {entry} has no kind in vector.toml"));
         }
         let mut candidates = self
             .targets
             .iter()
             .enumerate()
-            .filter(|(_, target)| target.name == service && self.open(target.provider));
+            .filter(|(_, target)| target.name == service && among(target.provider));
         match (candidates.next(), candidates.next()) {
-            (None, _) => NOT_FOUND,
-            (Some((at, _)), None) => at as u32,
+            (None, _) => Ok(None),
+            (Some((at, _)), None) => Ok(Some(at)),
             (Some((_, first)), Some((_, second))) => {
                 let modules = [first.provider, second.provider]
                     .map(|provider| self.providers[provider].name.clone());
-                self.fail(format!(
+                Err(format!(
                     "the service {service} is given by {} and {}. Name one with an entry.",
                     modules[0], modules[1]
                 ))
@@ -227,6 +267,7 @@ mod tests {
             module: table("unused"),
             services: services.iter().map(|s| (*s).to_owned()).collect(),
             private: Vec::new(),
+            flows: Vec::new(),
             instance: OnceLock::new(),
             core: OnceLock::new(),
         };

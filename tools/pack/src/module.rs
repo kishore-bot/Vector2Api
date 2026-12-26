@@ -147,7 +147,7 @@ pub fn find<'a>(modules: &'a [Module], name: &str) -> Result<&'a Module, String>
 
 /// The needs that become `Requires-Dist` lines of the wheel.
 ///
-/// A service (a need with `/`, such as `db.execute/1`) is not pinned: several
+/// A service (a need with `/`, such as `db.run/1`) is not pinned: several
 /// modules may give it and the user picks one in vector.toml. A part is linked
 /// in at build time, so it is not installed either. A need that is neither a
 /// module nor a part is an error, because it would be a typo.

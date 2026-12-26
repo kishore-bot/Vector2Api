@@ -55,6 +55,11 @@ impl Section {
         }
     }
 
+    /// The value of a key.
+    pub(crate) fn get(&self, key: &str) -> Option<&Value> {
+        self.entries.iter().find(|(name, _)| name == key).map(|(_, value)| value)
+    }
+
     /// Whether a pair with this key is there.
     #[must_use]
     pub fn has(&self, key: &str) -> bool {

@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 use v2_abi::{Answer, DoneFn};
 
+use crate::flows::To;
+
 /// A raw pointer that is only read by the side that owns it.
 #[derive(Clone, Copy)]
 pub(crate) struct SendPtr(pub *mut c_void);
@@ -28,6 +30,8 @@ pub(crate) struct Completion {
 struct Slot {
     answer: Option<Answer>,
     waker: Option<Waker>,
+    /// A thread sleeps in `wait`. Without one there is no system call to wake it.
+    sleeping: bool,
 }
 
 impl Completion {
@@ -41,12 +45,14 @@ impl Completion {
 
     /// Stores the answer, and wakes the thread or the future that waits.
     pub(crate) fn fulfil(&self, answer: Answer) {
-        let waker = {
+        let (waker, sleeping) = {
             let mut slot = self.lock();
             slot.answer = Some(answer);
-            slot.waker.take()
+            (slot.waker.take(), slot.sleeping)
         };
-        self.ready.notify_all();
+        if sleeping {
+            self.ready.notify_all();
+        }
         if let Some(waker) = waker {
             waker.wake();
         }
@@ -58,7 +64,13 @@ impl Completion {
         if let Some(answer) = slot.answer.take() {
             return Some(answer);
         }
-        slot.waker = Some(waker.clone());
+        let old = match &slot.waker {
+            Some(kept) if kept.will_wake(waker) => None,
+            _ => slot.waker.replace(waker.clone()),
+        };
+        // The drop of a waker is code of somebody else, so not under the lock.
+        drop(slot);
+        drop(old);
         None
     }
 
@@ -66,6 +78,7 @@ impl Completion {
     pub(crate) fn wait(&self, limit: Option<Duration>) -> Option<Answer> {
         let until = limit.map(|limit| Instant::now() + limit);
         let mut slot = self.lock();
+        slot.sleeping = true;
         loop {
             if let Some(answer) = slot.answer.take() {
                 return Some(answer);
@@ -116,4 +129,6 @@ pub(crate) enum Pending {
         /// The asking `Core`. It counts this ask until the answer was passed on.
         asker: SendPtr,
     },
+    /// An ask for the items of the flow with this number of the engine.
+    Next { flow: u64, to: To },
 }

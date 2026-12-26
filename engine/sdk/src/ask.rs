@@ -1,5 +1,6 @@
 //! Asks to other modules: `host.ask(remote, args).await`. The answer comes back
-//! through `done` and is matched by its ticket.
+//! through `done` and is matched by its ticket. `Ask` and `Flow` find the table
+//! of the thread here, so a module carries no handle of it around.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -16,6 +17,29 @@ use crate::module::Remote;
 use crate::reply::Reply;
 use crate::value::Val;
 
+thread_local! {
+    /// The table of the instance whose thread this is.
+    static HERE: RefCell<Option<Rc<AskTable>>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn enter(table: Rc<AskTable>) {
+    HERE.set(Some(table));
+}
+
+pub(crate) fn leave() {
+    drop(HERE.take());
+}
+
+/// The table of this thread.
+///
+/// # Errors
+/// This is not the thread of an instance.
+pub(crate) fn current() -> Result<Rc<AskTable>, Error> {
+    HERE.with_borrow(Clone::clone).ok_or_else(|| {
+        Error::failed("wrong_thread", "ask other modules from inside a service, on the thread of the module")
+    })
+}
+
 /// The asks of one instance that wait for an answer. Only the thread of the
 /// instance uses it.
 pub(crate) struct AskTable {
@@ -27,6 +51,21 @@ pub(crate) struct AskTable {
 impl AskTable {
     pub(crate) fn new(host: Host) -> Self {
         Self { host, pending: RefCell::new(HashMap::new()), next: Cell::new(1) }
+    }
+
+    /// A new ticket, and where its answer will come. Never the ticket 0.
+    pub(crate) fn wait_for(&self) -> (u64, oneshot::Receiver<Answer>) {
+        let ticket = self.next.get();
+        self.next.set(ticket.wrapping_add(1).max(1));
+        let (sender, receiver) = oneshot::channel();
+        self.pending.borrow_mut().insert(ticket, sender);
+        (ticket, receiver)
+    }
+
+    /// Nobody waits for `ticket`: an answer that still comes is dropped. Says
+    /// whether its answer had not come yet.
+    pub(crate) fn forget(&self, ticket: u64) -> bool {
+        self.pending.borrow_mut().remove(&ticket).is_some()
     }
 
     /// Gives an answer to the ask that waits for it. An unknown ticket is ignored.
@@ -55,17 +94,14 @@ impl AsyncHost {
     pub async fn ask(&self, remote: Remote, args: Val) -> Result<Reply, Error> {
         let table = &*self.table;
         let arena = Arena::new(&args).map_err(|_| Error::refused("too_long", "the arguments are too long"))?;
-        let ticket = table.next.get();
-        table.next.set(ticket.wrapping_add(1));
-        let (sender, receiver) = oneshot::channel();
-        table.pending.borrow_mut().insert(ticket, sender);
+        let (ticket, receiver) = table.wait_for();
         let guard = AskGuard { table, ticket };
 
         let mut out = MaybeUninit::<Answer>::uninit();
         let root = arena.root();
         if table.host.start(remote, root, ticket, out.as_mut_ptr()) == NOW {
             // Answered at once: no answer comes through `done`, so nothing to cancel.
-            table.pending.borrow_mut().remove(&ticket);
+            table.forget(ticket);
             // SAFETY: the engine filled `out` for a `NOW` answer.
             let answer = unsafe { out.assume_init() };
             return Reply::from_answer(&answer);
@@ -89,8 +125,7 @@ struct AskGuard<'a> {
 impl Drop for AskGuard<'_> {
     fn drop(&mut self) {
         // Still waiting: the answer has not come, so tell the engine.
-        let waiting = self.table.pending.borrow_mut().remove(&self.ticket).is_some();
-        if waiting {
+        if self.table.forget(self.ticket) {
             self.table.host.cancel(self.ticket);
         }
     }

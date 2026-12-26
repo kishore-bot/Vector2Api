@@ -39,6 +39,11 @@ impl<T> Slab<T> {
         if self.used >= self.limit {
             return None;
         }
+        Some(self.insert_over(value))
+    }
+
+    /// Gives a ticket also above the limit, for what has a limit of its own.
+    pub(crate) fn insert_over(&mut self, value: T) -> u64 {
         let index = match self.free.pop() {
             Some(index) => index,
             None => {
@@ -52,7 +57,7 @@ impl<T> Slab<T> {
         let slot = &mut self.slots[index as usize];
         slot.value = Some(value);
         self.used += 1;
-        Some(pack(slot.generation, index))
+        pack(slot.generation, index)
     }
 
     /// Takes the value out. A ticket that is unknown, finished or old gives `None`.

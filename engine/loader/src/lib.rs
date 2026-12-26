@@ -5,11 +5,15 @@
 //! steps: `load` + `check` (opens nothing; `vector2 check` and the supervisor of
 //! several workers use it), and [`Set::open`] in each worker. A library is never
 //! unloaded.
+//!
+//! A service that gives many items is read as a flow: [`Set::open_flow`], or
+//! [`Set::flow_in`] for one inside the answer of a call.
 
 mod answer;
 mod call;
 mod doors;
 mod error;
+mod flows;
 mod handles;
 mod host;
 mod instance;
@@ -22,9 +26,11 @@ mod manifest_commands;
 mod order;
 mod owned;
 mod registry;
+mod route;
 mod set;
 mod settings;
 mod slab;
+mod uses;
 mod waiter;
 
 pub use answer::{CallError, Kind, failure, into_result};
@@ -32,6 +38,8 @@ pub use call::{Call, Cancel};
 pub use doors::{BASE as ENGINE_BASE, Completer, Doors, SERVICES as ENGINE_SERVICES, Switch};
 pub use owned::{Owned, cell_answer};
 pub use error::LoadError;
+pub use flows::{Block, FlowReader, holds_flow};
+pub use uses::UseSpec;
 pub use handles::{Holder, attach as attach_handle, close as close_handle, holder as handle_holder, open as open_handle};
 pub use library::{LIBRARY, Loaded, load};
 pub use log::{Sink, set_sink, write as write_log};

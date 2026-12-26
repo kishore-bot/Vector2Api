@@ -2120,6 +2120,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "v2-fixture-flow"
+version = "2.0.0-dev"
+dependencies = [
+ "tokio",
+ "v2-sdk",
+]
+
+[[package]]
 name = "v2-fixture-good"
 version = "2.0.0-dev"
 dependencies = [
@@ -2149,6 +2157,14 @@ dependencies = [
 name = "v2-fixture-panics"
 version = "2.0.0-dev"
 dependencies = [
+ "v2-sdk",
+]
+
+[[package]]
+name = "v2-fixture-relay"
+version = "2.0.0-dev"
+dependencies = [
+ "tokio",
  "v2-sdk",
 ]
 
@@ -2364,6 +2380,7 @@ version = "2.0.0-dev"
 dependencies = [
  "tokio",
  "v2-abi",
+ "v2-flow",
 ]
 
 [[package]]

@@ -1,10 +1,10 @@
 //! What a module declares: its name, its settings, its services and how it opens.
 
-#[cfg(feature = "async")]
-use crate::call::Call;
-#[cfg(feature = "async")]
-use crate::call::Work;
 use crate::args::Args;
+#[cfg(feature = "async")]
+use crate::call::{Call, Work};
+#[cfg(feature = "async")]
+use crate::flow::Out;
 use crate::error::Error;
 use crate::host::Host;
 use crate::reply::Reply;
@@ -62,23 +62,35 @@ pub(crate) type NowFn<I> = fn(&I, Args<'_>) -> Result<Reply, Error>;
 #[cfg(feature = "async")]
 pub(crate) type LaterFn<I> = fn(Call<I>) -> Work;
 
+/// A service that gives many items. Its work sends them into the flow.
+#[cfg(feature = "async")]
+pub(crate) type FlowFn<I> = fn(Call<I>, Out) -> Work;
+
 pub(crate) enum Run<I> {
     Now(NowFn<I>),
     #[cfg(feature = "async")]
     Later(LaterFn<I>),
+    #[cfg(feature = "async")]
+    Flow(FlowFn<I>),
 }
 
 /// One service of a module. Its name is the one that other modules ask for.
 pub struct Service<I> {
     pub(crate) name: &'static str,
     pub(crate) run: Run<I>,
+    /// Items of a flow that wait for the reader.
+    #[cfg_attr(not(feature = "async"), allow(dead_code))]
+    pub(crate) buffer: usize,
 }
+
+/// The items that a flow holds when a service says nothing else.
+const BUFFER: usize = 8;
 
 impl<I> Service<I> {
     /// A sync service with name and version, for example `csv.read/1`.
     #[must_use]
     pub const fn now(name: &'static str, run: NowFn<I>) -> Self {
-        Self { name, run: Run::Now(run) }
+        Self { name, run: Run::Now(run), buffer: BUFFER }
     }
 
     /// An async service. Its work runs on the thread of the instance, and it may
@@ -86,7 +98,27 @@ impl<I> Service<I> {
     #[cfg(feature = "async")]
     #[must_use]
     pub const fn later(name: &'static str, run: LaterFn<I>) -> Self {
-        Self { name, run: Run::Later(run) }
+        Self { name, run: Run::Later(run), buffer: BUFFER }
+    }
+
+    /// A service that gives many items, such as `ai.stream/1`. `run` makes the
+    /// work; the work sends the items with [`Out::send`], which waits while the
+    /// reader is behind. When the work returns `Ok` the flow ends; when it
+    /// returns an error, the reader gets the items before it and then the error.
+    /// When the reader stops, the work is dropped at its next wait.
+    #[cfg(feature = "async")]
+    #[must_use]
+    pub const fn flow(name: &'static str, run: FlowFn<I>) -> Self {
+        Self { name, run: Run::Flow(run), buffer: BUFFER }
+    }
+
+    /// How many items of this flow may wait for the reader: 8 when not said, 256
+    /// at most. Whatever the number, they hold 1 MiB at most together; one
+    /// larger item goes through alone, up to 16 MiB.
+    #[must_use]
+    pub const fn buffer(mut self, items: usize) -> Self {
+        self.buffer = items;
+        self
     }
 
     /// The name, for example `csv.read/1`.
@@ -95,9 +127,18 @@ impl<I> Service<I> {
         self.name
     }
 
+    /// Whether the service needs the thread of the instance.
     #[cfg(feature = "async")]
-    pub(crate) fn is_later(&self) -> bool {
-        matches!(self.run, Run::Later(_))
+    pub(crate) fn needs_thread(&self) -> bool {
+        !matches!(self.run, Run::Now(_))
+    }
+
+    pub(crate) fn kind(&self) -> u32 {
+        match self.run {
+            #[cfg(feature = "async")]
+            Run::Flow(_) => v2_abi::service_kind::FLOW,
+            _ => v2_abi::service_kind::CALL,
+        }
     }
 }
 

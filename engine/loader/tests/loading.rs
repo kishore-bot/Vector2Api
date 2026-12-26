@@ -2,72 +2,15 @@
 //! cdylibs into the target folder; each test installs one into a temporary
 //! package folder, as `vector2 install` does. Not run yet: run after all coding.
 
-use std::fs;
-use std::future::Future;
-use std::path::{Path, PathBuf};
-use std::pin::pin;
+use std::path::Path;
 use std::sync::Arc;
-use std::task::{Context, Poll, Wake, Waker};
-use std::thread;
 
 use tempfile::TempDir;
 use v2_abi::{Answer, Cell, OK};
 use v2_loader::{Kind, LoadError, Loaded, Section, Set, load};
 
-/// The folder the fixtures were built into.
-fn built() -> PathBuf {
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"),
-        PathBuf::from,
-    );
-    target.join("debug")
-}
-
-#[cfg(target_os = "windows")]
-fn library_name(name: &str) -> String {
-    format!("{name}.dll")
-}
-#[cfg(target_os = "macos")]
-fn library_name(name: &str) -> String {
-    format!("lib{name}.dylib")
-}
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
-fn library_name(name: &str) -> String {
-    format!("lib{name}.so")
-}
-
-/// Installs fixture `name` into `root/name/` with a manifest. The library is copied
-/// under the name `module.so` (or `.dll`, `.dylib`), as the installer does.
-fn install(root: &Path, name: &str, manifest: &str) {
-    let folder = root.join(name);
-    fs::create_dir_all(&folder).expect("folder");
-    fs::write(folder.join("module.toml"), manifest).expect("manifest");
-    let from = built().join(library_name(name));
-    fs::copy(&from, folder.join(v2_loader::LIBRARY)).expect("the fixture is built");
-}
-
-fn manifest(name: &str) -> String {
-    format!("[module]\nname = \"{name}\"\nabout = \"fixture\"\nstate = \"trial\"\n")
-}
-
-/// Runs a future to its end on this thread.
-fn block_on<F: Future>(future: F) -> F::Output {
-    struct Parker(thread::Thread);
-    impl Wake for Parker {
-        fn wake(self: Arc<Self>) {
-            self.0.unpark();
-        }
-    }
-    let waker = Waker::from(Arc::new(Parker(thread::current())));
-    let mut context = Context::from_waker(&waker);
-    let mut future = pin!(future);
-    loop {
-        if let Poll::Ready(value) = future.as_mut().poll(&mut context) {
-            return value;
-        }
-        thread::park();
-    }
-}
+mod common;
+use common::{block_on, install, manifest};
 
 fn open_one(name: &str, root: &Path) -> (Vec<Loaded>, Arc<Set>) {
     let loaded = vec![load(root, name).expect("loads")];

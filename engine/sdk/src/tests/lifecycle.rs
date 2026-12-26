@@ -79,6 +79,8 @@ fn fake_host() -> abi::Host {
         find: fake_find,
         start: fake_start,
         cancel: fake_cancel,
+        uses: ptr::null(),
+        uses_len: 0,
     }
 }
 

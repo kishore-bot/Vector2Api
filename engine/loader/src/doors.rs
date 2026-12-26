@@ -1,6 +1,7 @@
-//! The services of the engine itself, which a module asks for by name: `engine.routes/1`
-//! and `engine.call/1`. Their numbers sit at the top of the range, so no table is
-//! searched for them. The engine binds them later, when the app is ready (`Set::bind_doors`).
+//! The services of the engine itself, which a module asks for by name. Their numbers
+//! sit at the top of the range, so no table is searched for them. `engine.routes/1`
+//! and `engine.call/1` are bound later, when the app is ready (`Set::bind_doors`);
+//! the two flow services are the loader's own.
 
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -13,10 +14,16 @@ use crate::instance::Started;
 use crate::waiter::SendPtr;
 
 /// The names of the engine services. A number is `BASE` plus the place of the name.
-pub const SERVICES: [&str; 2] = ["engine.routes/1", "engine.call/1"];
+pub const SERVICES: [&str; 4] =
+    ["engine.routes/1", "engine.call/1", "engine.flow_next/1", "engine.flow_close/1"];
 
 /// The first number of an engine service. Module services are numbered from zero.
 pub const BASE: u32 = NOT_FOUND - 16;
+
+/// The number of `engine.flow_next/1`: the place of its name above [`BASE`].
+pub(crate) const FLOW_NEXT: u32 = BASE + 2;
+/// The number of `engine.flow_close/1`.
+pub(crate) const FLOW_CLOSE: u32 = BASE + 3;
 
 /// The number of an engine service, or `None` for any other name.
 #[must_use]

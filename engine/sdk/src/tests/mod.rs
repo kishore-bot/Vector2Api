@@ -4,4 +4,6 @@
 mod answers;
 mod arena;
 mod args;
+#[cfg(feature = "async")]
+mod flows;
 mod lifecycle;

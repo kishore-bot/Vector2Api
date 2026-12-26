@@ -10,6 +10,7 @@ use v2_abi::{Answer, Cell, Module, NOW, level};
 
 use crate::answer::{CallError, Kind, into_result};
 use crate::error::LoadError;
+use crate::flows;
 use crate::host::{Core, Owner};
 use crate::library::Loaded;
 use crate::set::CLOSE_LIMIT;
@@ -117,6 +118,7 @@ impl Instance {
             }
             Err(error) => {
                 // After a failed answer only `free` may follow, and only once its asks ended.
+                flows::end_module(&core.registry, core.index());
                 if core.asks_drained(CLOSE_LIMIT) {
                     // SAFETY: the instance came from `open` and is freed once, here.
                     unsafe { (module.free)(instance) };
@@ -166,13 +168,17 @@ impl Instance {
                 return false;
             }
         }
+        // Its flows end, those it reads and those it gives. An ask that waits for
+        // an item gets its answer by this, so it does not hold up the free.
+        flows::end_module(&self.core.registry, self.core.index());
         if !self.core.asks_drained(CLOSE_LIMIT) {
             self.core.log(level::ERROR, "has asks that did not end within the limit; not freed.");
             std::mem::forget(self);
             return false;
         }
-        // SAFETY: the close was answered and no ask of this instance is open, so the
-        // module makes no more host calls.
+        // SAFETY: the close was answered and no ask of this instance is open. The
+        // module makes no more host calls; at most `free` closes a flow that the
+        // instance kept, and the core is alive until after it.
         unsafe { (self.module.free)(self.ptr) };
         drop(self);
         true

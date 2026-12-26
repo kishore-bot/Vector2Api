@@ -22,6 +22,34 @@
 //!   been answered. After that answer the module does not call the host again.
 //!   Answers to its own questions ([`Module::done`]) may still come until `free`.
 //!   A library is never unloaded.
+//!   One thing may still happen in `free`: closing a flow that the instance
+//!   kept, through [`Host::start`].
+//!
+//! **Flows** (streams). Items travel in blocks: one ask takes all that is ready.
+//! They run over `start`, `cancel` and `done` like any call.
+//!
+//! - A service of kind [`service_kind::FLOW`] gives many items. Its `start`
+//!   always returns [`NOW`], with the cell `[FLOW_TAG, number INT]`; a module
+//!   that returns [`LATER`] is refused. So nothing can go wrong between the
+//!   open and its answer. Wrong arguments come out at the first ask for items.
+//!   The number is the module's own, and freeing this answer does not close it.
+//! - [`FLOW_NEXT`] `[number INT, max INT]` answers the cell
+//!   `[LIST of items, ended BOOL]`. It waits for one item and gives all that
+//!   are ready, `max` at most. One ask at a time for each flow: a second one is
+//!   refused. After `ended`, and after an error answer, the flow is gone. A
+//!   flow that fails gives the items before the error first, and then the
+//!   error: a failure never looks like a normal end. A cancelled ask keeps its
+//!   flow, and no item is lost.
+//! - [`FLOW_CLOSE`] `[number INT]` answers [`shape::NOTHING`] and ends the
+//!   flow. An ask that waits still gets its one answer, [`CANCELLED`]. An
+//!   unknown number does nothing.
+//! - A call may give a flow inside its answer, where its caller expects one
+//!   (the body of a web answer): the answer is a list, and its last item is
+//!   `[FLOW_TAG, number INT]`. The answer owns that flow: `free` closes it, and
+//!   so must not call the host. The reader keeps the answer as long as it reads.
+//! - `[GIVEN_TAG, number INT]` in that place hands on a flow that this module
+//!   itself reads. The number is the engine's, as the module got it.
+//! - Every module ends its flows when it closes.
 
 use std::ffi::c_void;
 use std::marker::PhantomData;
@@ -29,7 +57,7 @@ use std::ptr;
 use std::slice;
 
 /// Raised by every change of a type here, until the first release.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// A module exports one function with this name: [`Entry`].
 pub const ENTRY: &str = "v2_module";
@@ -261,6 +289,17 @@ pub mod shape {
     pub const CELL: u32 = 2;
 }
 
+/// The first text of the cell that names a new flow of the module.
+pub const FLOW_TAG: &str = "flow";
+/// The first text of the cell that hands on a flow that the module reads.
+pub const GIVEN_TAG: &str = "given";
+
+/// The service number of [`Module::start`] that asks a flow for its next items.
+/// Every module takes it; one without flows refuses it.
+pub const FLOW_NEXT: u32 = u32::MAX - 1;
+/// The service number of [`Module::start`] that closes a flow.
+pub const FLOW_CLOSE: u32 = u32::MAX - 2;
+
 /// The owned result of a call.
 #[repr(C)]
 #[derive(Debug)]
@@ -360,12 +399,32 @@ pub const LATER: u32 = 1;
 /// drop them. Many at once cost one wake-up.
 pub type DoneFn = unsafe extern "C" fn(to: *mut c_void, items: *mut Done, len: usize);
 
+/// The kinds of a [`Service`].
+pub mod service_kind {
+    /// One answer for each call.
+    pub const CALL: u32 = 0;
+    /// Many items: `start` opens a flow. See the rules at the top.
+    pub const FLOW: u32 = 1;
+}
+
 /// One thing a module offers to the app, the engine and other modules.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Service {
     /// Name and version, for example `db.run/1`.
     pub name: Text,
+    /// One of [`service_kind`].
+    pub kind: u32,
+}
+
+/// One entry of `uses` in module.toml, as the engine found it at startup.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Use {
+    /// The number for [`Host::start`], or [`NOT_FOUND`] when it may be missing.
+    pub target: u32,
+    /// One of [`service_kind`].
+    pub kind: u32,
 }
 
 /// The table of a module.
@@ -452,6 +511,10 @@ pub struct Host {
         out: *mut Answer,
     ) -> u32,
     pub cancel: unsafe extern "C" fn(this: *mut c_void, ticket: u64),
+    /// The `uses` of this module, in the order of module.toml. So a module
+    /// looks nothing up by name. It lives as long as the table.
+    pub uses: *const Use,
+    pub uses_len: usize,
 }
 
 // The table is only read; `this` belongs to the engine and is made for any thread.
