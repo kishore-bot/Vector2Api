@@ -46,7 +46,8 @@ pub fn from_arg(args: &Args<'_>, index: usize) -> Result<Option<Asker>, Error> {
         return Ok(None);
     }
     let asker = args.list(index)?;
-    if asker.len() != 4 {
+    // The engine may add items at the end, such as whether the credential is limited.
+    if asker.len() < 4 {
         return Err(failed("the asker must be [handle, tenant, user, permissions]"));
     }
     let handle = asker.int(0)?;
