@@ -127,3 +127,28 @@ def test_a_stream_may_write_and_each_call_stands_alone(engine) -> None:
 def test_without_a_scope_a_function_that_writes_runs(engine) -> None:
     asyncio.run(writing_call())
     assert [service for service, _ in engine.asked] == ["db.run/1"]
+
+
+def test_a_command_inside_a_query_is_refused_before_it_begins(engine) -> None:
+    async def main() -> None:
+        async with context.around("a", False):
+            async with context.around("a", False):
+                with pytest.raises(VectorError, match="A query only reads"):
+                    async with context.around("a", True):
+                        raise AssertionError("the command ran")
+
+    asyncio.run(main())
+    assert engine.asked == []
+
+
+def test_a_query_inside_a_command_may_not_call_a_command(engine) -> None:
+    async def main() -> None:
+        async with context.around("a", True):
+            async with context.around("a", False):
+                with pytest.raises(VectorError, match="A query only reads"):
+                    async with context.around("a", True):
+                        raise AssertionError("the command ran")
+            async with context.around("a", True):
+                assert await context.transaction() == 1
+
+    asyncio.run(main())

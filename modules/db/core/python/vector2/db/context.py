@@ -10,7 +10,7 @@ scope is closed, so a task that the handler left behind gets a clear error.
 A call of another feature enters `around` again, inside the caller's. It has its own
 transaction, and its scope knows the caller's scope as its parent: a database with
 one writer (SQLite) refuses a second transaction while the parent holds one, which
-would else wait for ever."""
+would else wait for ever. Inside a query a command is refused."""
 
 from __future__ import annotations
 
@@ -32,6 +32,10 @@ log = logging.getLogger("vector2.db")
 SECOND_WRITER = (
     "this database has one writer, and the caller of this feature holds its write transaction: "
     "call the other feature before your first write, or send a durable event"
+)
+QUERY_COMMANDS = (
+    "a @query called a @command of another feature. A query only reads: "
+    "make the route a @command, or call a @query of the feature"
 )
 AFTER_END = (
     "this @db call runs after its request has ended: a task that a handler left behind cannot use the database"
@@ -174,7 +178,12 @@ async def transaction(entry: str = "") -> int | None:
 
 @contextlib.asynccontextmanager
 async def around(tenant_value: str | None, writes: bool | None) -> AsyncIterator[None]:
-    scope = Scope(writes=writes, parent=current.get())
+    parent = current.get()
+    # Refused before the call begins. Without this the command would write and commit
+    # in a transaction of its own, although the caller only reads.
+    if writes is not False and parent is not None and parent.writes is False:
+        raise VectorError(QUERY_COMMANDS)
+    scope = Scope(writes=writes, parent=parent)
     tenant_token = tenant.set(tenant_value)
     scope_token = current.set(scope)
     try:
