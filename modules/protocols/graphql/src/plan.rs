@@ -4,11 +4,9 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
 
-use bytes::{Bytes, BytesMut};
+use bytes::Bytes;
 use http::header::CONTENT_TYPE;
 use http::{HeaderMap, Method, StatusCode, Uri};
-use http_body_util::BodyExt;
-use hyper::body::Body;
 use tokio::sync::Semaphore;
 use tokio::time::{Instant, timeout_at};
 
@@ -16,7 +14,7 @@ use crate::operation_uri::{OperationUri, TargetError};
 
 const MAX_FIELDS: usize = 1024;
 const MAX_CALLS: usize = 32;
-const MAX_DOCUMENT: usize = 64 * 1024;
+pub(crate) const MAX_DOCUMENT: usize = 64 * 1024;
 const PLANNER_CONCURRENCY: usize = 4;
 
 /// Operation metadata derived from the app's fixed GraphQL schema.
@@ -373,32 +371,11 @@ pub(crate) fn is_json(headers: &HeaderMap) -> bool {
             .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("application/json"))
 }
 
-/// Read a JSON document while rejecting oversized data and request trailers.
-pub(crate) async fn read_document(
-    body: &mut (impl Body<Data = Bytes> + Unpin),
-    limit: usize,
-) -> Result<Bytes, GraphqlFailure> {
-    let capacity = limit.min(MAX_DOCUMENT);
-    let mut bytes = BytesMut::new();
-    while let Some(frame) = body.frame().await {
-        let data = frame
-            .map_err(|_| GraphqlFailure::Validation)?
-            .into_data()
-            .map_err(|_| GraphqlFailure::Validation)?;
-        if data.len() > capacity.saturating_sub(bytes.len()) {
-            return Err(GraphqlFailure::TooLarge);
-        }
-        bytes.extend_from_slice(&data);
-    }
-    Ok(bytes.freeze())
-}
-
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
 
     use http::HeaderValue;
-    use http_body_util::Full;
 
     use super::*;
 
@@ -512,8 +489,8 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn bounds_body_and_media_type_before_preflight() {
+    #[test]
+    fn only_one_json_content_type_is_json() {
         let mut headers = HeaderMap::new();
         headers.append(
             CONTENT_TYPE,
@@ -522,13 +499,6 @@ mod tests {
         assert!(is_json(&headers));
         headers.append(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         assert!(!is_json(&headers));
-        let mut body = Full::new(Bytes::from_static(b"12345"));
-        assert_eq!(
-            read_document(&mut body, 4).await,
-            Err(GraphqlFailure::TooLarge)
-        );
-        let mut body = Full::new(Bytes::from_static(b"{}"));
-        assert_eq!(read_document(&mut body, 64).await.unwrap(), "{}");
     }
 
     #[tokio::test]

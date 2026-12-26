@@ -1,0 +1,23 @@
+[package]
+name = "v2-webtransport"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytes = "1"
+h3 = { version = "=0.0.9", features = ["i-implement-a-third-party-backend-and-opt-into-breaking-changes"] }
+h3-datagram = "=0.0.3"
+h3-quinn = { version = "=0.0.12", features = ["datagram"] }
+http = "1"
+quinn = { version = "=0.11.12", default-features = false, features = ["runtime-tokio"] }
+tokio = { version = "1", features = ["io-util", "macros", "rt", "time"] }
+v2-core = { path = "../../../engine/core" }
+v2-runtime = { path = "../../../engine/runtime" }
+v2-security = { path = "../../../engine/security" }
+v2-transport = { path = "../../../engine/transport" }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+v2-kit = { path = "../../../tests/kit" }

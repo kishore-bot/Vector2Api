@@ -30,9 +30,7 @@ async fn start(identity: &Identity, limits: Limits) -> (TcpServer, SocketAddr) {
         Arc::new(Sessions::default()),
         TcpOptions {
             http: true,
-            websocket_origins: None,
-            grpc: None,
-            graphql: None,
+            ..TcpOptions::default()
         },
     )
     .unwrap();

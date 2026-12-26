@@ -61,7 +61,7 @@ impl Tls {
     /// private key, so clients believe it from any process of this server, also
     /// after a restart. Then they connect again at once instead of waiting for
     /// a timeout.
-    pub(crate) fn reset_key(&self) -> hmac::Key {
+    pub fn reset_key(&self) -> hmac::Key {
         let key = hmac::Key::new(hmac::HMAC_SHA256, self.key.secret_der());
         let derived = hmac::sign(&key, b"vector2 stateless reset");
         hmac::Key::new(hmac::HMAC_SHA256, derived.as_ref())
@@ -89,7 +89,7 @@ impl Tls {
         Ok(config)
     }
 
-    pub(crate) fn into_quic(self) -> io::Result<Arc<QuicServerConfig>> {
+    pub fn into_quic(self) -> io::Result<Arc<QuicServerConfig>> {
         QuicServerConfig::try_from(self.into_rustls(vec![b"h3".to_vec()])?)
             .map(Arc::new)
             .map_err(io::Error::other)

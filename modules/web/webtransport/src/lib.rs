@@ -22,11 +22,9 @@ use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::timeout;
 use v2_runtime::Service;
 use v2_security::edge::{Extra, add_missing};
-
-use crate::http3::{bind, quic_settings};
-use crate::session::{SessionRoute, Sessions, frame};
-use crate::websocket::origin_allowed;
-use crate::{Limits, Tls};
+use v2_security::origin_allowed;
+use v2_transport::protocol::Session;
+use v2_transport::{Limits, Sessions, Tls, bind, frame, quic_settings};
 
 const SESSION_TIME: Duration = Duration::from_secs(3600);
 const MAX_STREAMS: usize = 8;
@@ -172,9 +170,10 @@ async fn serve_connection(
             .await;
             return None;
         }
-        let route = match SessionRoute::admit(
+        let route = match Session::admit(
             service.clone(),
             &sessions,
+            &limits,
             parts.uri,
             parts.headers,
             quic.remote_address().ip(),
@@ -225,7 +224,7 @@ async fn reject(
 async fn session(
     mut conn: Connection,
     mut connect: RequestStream<Bidi, Bytes>,
-    route: Arc<SessionRoute>,
+    route: Arc<Session>,
     limits: Arc<Limits>,
 ) {
     let id = connect.id();
@@ -269,7 +268,7 @@ async fn datagrams(
     mut reader: DatagramReader<RecvDatagramHandler>,
     mut sender: DatagramSender<SendDatagramHandler, Bytes>,
     id: StreamId,
-    route: &SessionRoute,
+    route: &Session,
     limits: &Limits,
 ) {
     while let Ok(request) = reader.read_datagram().await {
@@ -278,7 +277,7 @@ async fn datagrams(
         {
             continue;
         }
-        let mut reply = route.invoke(request.into_payload(), limits).await;
+        let mut reply = route.invoke(request.into_payload()).await;
         if reply.parts.is_some() {
             reply.status = StatusCode::METHOD_NOT_ALLOWED;
             reply.body = Bytes::new();
@@ -296,12 +295,7 @@ async fn datagrams(
     }
 }
 
-async fn stream_messages(
-    stream: Bidi,
-    id: StreamId,
-    route: Arc<SessionRoute>,
-    limits: Arc<Limits>,
-) {
+async fn stream_messages(stream: Bidi, id: StreamId, route: Arc<Session>, limits: Arc<Limits>) {
     let mut stream = BufRecvStream::<_, Bytes>::new(stream);
     let handshake = async {
         Ok::<_, io::Error>(
@@ -318,7 +312,7 @@ async fn stream_messages(
     while let Ok(Ok(Some(message))) =
         timeout(limits.idle_timeout, read_message(&mut stream, max_message)).await
     {
-        let mut reply = route.invoke(message, &limits).await;
+        let mut reply = route.invoke(message).await;
         let write = async {
             let body = std::mem::take(&mut reply.body);
             write_message(&mut stream, reply.status.as_u16(), body).await?;

@@ -93,12 +93,6 @@ dependencies = [
 
 [[package]]
 name = "base64"
-version = "0.22.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
-
-[[package]]
-name = "base64"
 version = "0.23.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
@@ -518,6 +512,7 @@ dependencies = [
  "pin-project-lite",
  "smallvec",
  "tokio",
+ "want",
 ]
 
 [[package]]
@@ -546,9 +541,9 @@ dependencies = [
 
 [[package]]
 name = "itertools"
-version = "0.14.0"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b192c782037fadd9cfa75548310488aabdbf3d2da73885b31bd0abd03351285"
+checksum = "8b4baf93f58d4425749ca49a51c50ebab072c5df6994d08fed93541c331481dc"
 dependencies = [
  "either",
 ]
@@ -698,7 +693,7 @@ version = "4.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2562f7914a879222f3cd7641f89ed8f7f0d9784cd17252fb6ca092e7eab03560"
 dependencies = [
- "base64 0.23.1",
+ "base64",
  "serde_core",
 ]
 
@@ -1282,6 +1277,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
 
 [[package]]
+name = "try-lock"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
+
+[[package]]
 name = "tungstenite"
 version = "0.30.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1324,6 +1325,56 @@ dependencies = [
  "ring",
  "serde_json",
  "v2-schema",
+]
+
+[[package]]
+name = "v2-graphql"
+version = "2.0.0-dev"
+dependencies = [
+ "bytes",
+ "http",
+ "serde_json",
+ "tokio",
+ "v2-core",
+ "v2-kit",
+ "v2-runtime",
+ "v2-security",
+ "v2-transport",
+]
+
+[[package]]
+name = "v2-grpc"
+version = "2.0.0-dev"
+dependencies = [
+ "bytes",
+ "http",
+ "prost-reflect",
+ "serde_json",
+ "tokio",
+ "v2-core",
+ "v2-kit",
+ "v2-router",
+ "v2-runtime",
+ "v2-schema",
+ "v2-security",
+ "v2-transport",
+]
+
+[[package]]
+name = "v2-kit"
+version = "2.0.0-dev"
+dependencies = [
+ "bytes",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "rcgen",
+ "rustls",
+ "tokio",
+ "tokio-rustls",
+ "v2-runtime",
+ "v2-transport",
 ]
 
 [[package]]
@@ -1373,11 +1424,9 @@ dependencies = [
 name = "v2-transport"
 version = "2.0.0-dev"
 dependencies = [
- "base64 0.22.1",
  "bytes",
  "futures-util",
  "h3",
- "h3-datagram",
  "h3-quinn",
  "http",
  "http-body-util",
@@ -1385,25 +1434,67 @@ dependencies = [
  "hyper",
  "hyper-util",
  "libc",
- "log",
- "prost-reflect",
  "quinn",
  "quinn-proto",
  "rcgen",
  "ring",
  "rustix",
  "rustls",
- "serde_json",
  "socket2",
  "tokio",
  "tokio-rustls",
- "tokio-tungstenite",
  "tracing",
  "v2-core",
  "v2-router",
  "v2-runtime",
  "v2-schema",
  "v2-security",
+]
+
+[[package]]
+name = "v2-websocket"
+version = "2.0.0-dev"
+dependencies = [
+ "base64",
+ "bytes",
+ "futures-util",
+ "http",
+ "log",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "v2-core",
+ "v2-kit",
+ "v2-runtime",
+ "v2-security",
+ "v2-transport",
+]
+
+[[package]]
+name = "v2-webtransport"
+version = "2.0.0-dev"
+dependencies = [
+ "bytes",
+ "h3",
+ "h3-datagram",
+ "h3-quinn",
+ "http",
+ "quinn",
+ "tokio",
+ "v2-core",
+ "v2-kit",
+ "v2-runtime",
+ "v2-security",
+ "v2-transport",
+]
+
+[[package]]
+name = "want"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ec4cdd0dd910afe868b7ef477227d8d538b46b3075031afee8a9f2acb0a2ed0b"
+dependencies = [
+ "try-lock",
 ]
 
 [[package]]

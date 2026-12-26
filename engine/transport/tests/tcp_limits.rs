@@ -40,9 +40,7 @@ async fn start_app(identity: &Identity, limits: Limits, app: App) -> (TcpServer,
         Arc::new(Sessions::default()),
         TcpOptions {
             http: true,
-            websocket_origins: None,
-            grpc: None,
-            graphql: None,
+            ..TcpOptions::default()
         },
     )
     .unwrap();

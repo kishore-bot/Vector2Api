@@ -124,7 +124,9 @@ impl Drop for Seat {
     }
 }
 
-pub(crate) struct SessionRoute {
+/// One live connection of an admitted client. Each message runs the route once.
+pub struct Session {
+    limits: Limits,
     service: Arc<dyn Service>,
     method: Method,
     uri: Uri,
@@ -133,10 +135,13 @@ pub(crate) struct SessionRoute {
     _seat: Seat,
 }
 
-impl SessionRoute {
-    pub(crate) fn admit(
+impl Session {
+    /// Checks the opening request and takes a seat. `vector-method` names the
+    /// method of the route, and GET is the default.
+    pub fn admit(
         service: Arc<dyn Service>,
         sessions: &Arc<Sessions>,
+        limits: &Limits,
         uri: Uri,
         mut headers: HeaderMap,
         peer: IpAddr,
@@ -159,6 +164,7 @@ impl SessionRoute {
             .unwrap_or_else(|_| Err(Error::Internal.into()))?;
         let seat = sessions.enter(&call)?;
         Ok(Self {
+            limits: limits.clone(),
             service,
             method,
             uri,
@@ -169,11 +175,17 @@ impl SessionRoute {
     }
 
     /// A safe read: GET, or QUERY with its query in the body (RFC 10008).
-    pub(crate) fn is_query(&self) -> bool {
+    pub fn is_query(&self) -> bool {
         matches!(self.method, Method::GET | Method::QUERY)
     }
 
-    pub(crate) async fn invoke(&self, body: Bytes, limits: &Limits) -> SessionReply {
+    pub fn limits(&self) -> &Limits {
+        &self.limits
+    }
+
+    /// Runs the route for one message, with its own admission and record.
+    pub async fn invoke(&self, body: Bytes) -> SessionReply {
+        let limits = &self.limits;
         let mut record = self.service.pulse().map(Pulse::start);
         let trace = record.as_ref().map(|record| record.trace().clone());
         let mut permits = [None, None];
@@ -258,10 +270,11 @@ fn check(
     .unwrap_or_else(|_| Err(Error::Internal.into()))
 }
 
-pub(crate) struct SessionReply {
-    pub(crate) status: StatusCode,
-    pub(crate) body: Bytes,
-    pub(crate) parts: Option<Parts>,
+/// The answer to one message. Holds the places of the call until it is dropped.
+pub struct SessionReply {
+    pub status: StatusCode,
+    pub body: Bytes,
+    pub parts: Option<Parts>,
     writing: Option<Span>,
     endpoint: Option<Span>,
     record: Option<Request>,
@@ -270,7 +283,8 @@ pub(crate) struct SessionReply {
 }
 
 impl SessionReply {
-    pub(crate) fn complete(&mut self) {
+    /// Call it once the whole answer is sent.
+    pub fn complete(&mut self) {
         self.writing.take();
         self.endpoint.take();
         let outcome = match self.status {
@@ -285,7 +299,8 @@ impl SessionReply {
     }
 }
 
-pub(crate) fn frame(status: u16, body: Bytes) -> Bytes {
+/// A message to the client: the status in two bytes, then the body.
+pub fn frame(status: u16, body: Bytes) -> Bytes {
     let mut message = BytesMut::with_capacity(2 + body.len());
     message.put_u16(status);
     message.extend_from_slice(&body);
@@ -317,14 +332,15 @@ mod tests {
         sessions: &Arc<Sessions>,
         peer: &str,
         forwarded: Option<&str>,
-    ) -> Option<SessionRoute> {
+    ) -> Option<Session> {
         let mut headers = HeaderMap::new();
         if let Some(value) = forwarded {
             headers.insert("x-forwarded-for", value.parse().unwrap());
         }
-        SessionRoute::admit(
+        Session::admit(
             service.clone(),
             sessions,
+            &Limits::default(),
             Uri::from_static("/events"),
             headers,
             peer.parse().unwrap(),

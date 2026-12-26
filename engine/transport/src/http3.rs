@@ -104,7 +104,8 @@ impl Transport for Http3 {
     }
 }
 
-pub(crate) fn quic_settings(limits: &Limits) -> io::Result<quinn::TransportConfig> {
+/// The limits of a QUIC connection, also for a protocol with its own listener.
+pub fn quic_settings(limits: &Limits) -> io::Result<quinn::TransportConfig> {
     let mut quic = quinn::TransportConfig::default();
     quic.max_concurrent_bidi_streams(limits.max_streams_per_connection.into())
         // HTTP/3 clients need three: control and two QPACK streams.
@@ -120,7 +121,7 @@ pub(crate) fn quic_settings(limits: &Limits) -> io::Result<quinn::TransportConfi
 }
 
 /// `shared` lets other sockets of this user open the same port.
-pub(crate) fn bind(addr: SocketAddr, shared: bool) -> io::Result<UdpSocket> {
+pub fn bind(addr: SocketAddr, shared: bool) -> io::Result<UdpSocket> {
     let socket = Socket::new(Domain::for_address(addr), Type::DGRAM, Some(Protocol::UDP))?;
     // Larger buffers absorb bursts. Linux lowers the value to its own limit.
     socket.set_recv_buffer_size(4 << 20)?;

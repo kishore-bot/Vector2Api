@@ -8,10 +8,11 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bytes::Bytes;
 use futures_util::{FutureExt, SinkExt, StreamExt};
 use http::header::{
-    CONNECTION, CONTENT_LENGTH, HOST, ORIGIN, SEC_WEBSOCKET_ACCEPT, SEC_WEBSOCKET_KEY,
+    CONNECTION, CONTENT_LENGTH, HOST, SEC_WEBSOCKET_ACCEPT, SEC_WEBSOCKET_KEY,
     SEC_WEBSOCKET_VERSION, TRANSFER_ENCODING, UPGRADE,
 };
-use http::{HeaderMap, HeaderName, HeaderValue, Method, Request, Response, StatusCode, Version};
+use http::request::Parts;
+use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Version};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::time::{Instant, MissedTickBehavior, interval_at, timeout};
 use tokio_tungstenite::WebSocketStream;
@@ -22,18 +23,52 @@ use tokio_tungstenite::tungstenite::{
     protocol::{CloseFrame, Role, WebSocketConfig},
 };
 
-use crate::Limits;
-use crate::session::{SessionReply, frame};
+use v2_core::Response;
+use v2_security::{one_header, origin_allowed};
+use v2_transport::protocol::{ByteStream, Session, SessionReply, UpgradeProtocol, Work};
+use v2_transport::{Limits, frame};
 
-/// Checks the opening handshake and returns the response for an admitted upgrade.
-pub(crate) fn handshake(
-    request: &Request<()>,
+mod wire;
+
+/// WebSocket for the routes of the application. A message runs the route once.
+pub struct WebSocket {
+    /// Browsers may only connect from pages of these origins.
+    pub origins: Vec<String>,
+}
+
+impl UpgradeProtocol for WebSocket {
+    fn takes(&self, head: &Parts) -> bool {
+        has_token(&head.headers, UPGRADE, "websocket")
+    }
+
+    fn accept(&self, head: &Parts) -> Result<Vec<(HeaderName, HeaderValue)>, Response> {
+        handshake(head, &self.origins).map_err(|status| {
+            let refusal = Response::empty(status);
+            if status == StatusCode::UPGRADE_REQUIRED {
+                refusal.header(SEC_WEBSOCKET_VERSION, HeaderValue::from_static("13"))
+            } else {
+                refusal
+            }
+        })
+    }
+
+    fn run<'a>(&'a self, io: Box<dyn ByteStream>, session: Session) -> Work<'a, ()> {
+        Box::pin(async move {
+            let limits = session.limits();
+            run(wire::Wire(io), limits, |body| session.invoke(body)).await;
+        })
+    }
+}
+
+/// Checks the opening handshake and gives the headers of the 101 answer.
+fn handshake(
+    head: &Parts,
     allowed_origins: &[String],
-) -> Result<Response<()>, StatusCode> {
-    let headers = request.headers();
+) -> Result<Vec<(HeaderName, HeaderValue)>, StatusCode> {
+    let headers = &head.headers;
     let bad = StatusCode::BAD_REQUEST;
-    if request.method() != Method::GET
-        || request.version() != Version::HTTP_11
+    if head.method != Method::GET
+        || head.version != Version::HTTP_11
         || one_header(headers, HOST).is_none_or(HeaderValue::is_empty)
         || !has_token(headers, CONNECTION, "upgrade")
         || !has_token(headers, UPGRADE, "websocket")
@@ -55,30 +90,13 @@ pub(crate) fn handshake(
     {
         return Err(bad);
     }
-    Response::builder()
-        .status(StatusCode::SWITCHING_PROTOCOLS)
-        .header(CONNECTION, "Upgrade")
-        .header(UPGRADE, "websocket")
-        .header(SEC_WEBSOCKET_ACCEPT, derive_accept_key(key.as_bytes()))
-        .body(())
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
-}
-
-/// A browser sends one Origin, and it must be listed exactly. Other clients
-/// send none.
-pub(crate) fn origin_allowed(headers: &HeaderMap, allowed_origins: &[String]) -> bool {
-    if !headers.contains_key(ORIGIN) {
-        return true;
-    }
-    one_header(headers, ORIGIN)
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|origin| allowed_origins.iter().any(|allowed| allowed == origin))
-}
-
-fn one_header(headers: &HeaderMap, name: HeaderName) -> Option<&HeaderValue> {
-    let mut values = headers.get_all(name).into_iter();
-    let first = values.next()?;
-    values.next().is_none().then_some(first)
+    let accept = HeaderValue::from_str(&derive_accept_key(key.as_bytes()))
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(vec![
+        (CONNECTION, HeaderValue::from_static("Upgrade")),
+        (UPGRADE, HeaderValue::from_static("websocket")),
+        (SEC_WEBSOCKET_ACCEPT, accept),
+    ])
 }
 
 fn has_token(headers: &HeaderMap, name: HeaderName, token: &str) -> bool {
@@ -91,7 +109,7 @@ fn has_token(headers: &HeaderMap, name: HeaderName, token: &str) -> bool {
 }
 
 /// Runs an admitted socket with one active call and at most one waiting message.
-pub(crate) async fn run<T, F, Fut>(io: T, limits: &Limits, mut receive: F)
+async fn run<T, F, Fut>(io: T, limits: &Limits, mut receive: F)
 where
     T: AsyncRead + AsyncWrite + Unpin,
     F: FnMut(Bytes) -> Fut,
@@ -265,9 +283,12 @@ where
 mod tests {
     use std::future::pending;
 
+    use http::Request;
+    use http::header::ORIGIN;
+
     use super::*;
 
-    fn opening() -> Request<()> {
+    fn opening() -> Parts {
         Request::builder()
             .uri("/socket")
             .header(HOST, "example.test")
@@ -278,6 +299,8 @@ mod tests {
             .header(SEC_WEBSOCKET_KEY, "dGhlIHNhbXBsZSBub25jZQ==")
             .body(())
             .unwrap()
+            .into_parts()
+            .0
     }
 
     #[test]
@@ -285,13 +308,10 @@ mod tests {
         let allowed = ["https://example.test".to_owned()];
         let mut request = opening();
         let answer = handshake(&request, &allowed).unwrap();
-        assert_eq!(answer.status(), StatusCode::SWITCHING_PROTOCOLS);
-        assert_eq!(
-            answer.headers()[SEC_WEBSOCKET_ACCEPT],
-            "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
-        );
+        let key = HeaderValue::from_static("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
+        assert!(answer.contains(&(SEC_WEBSOCKET_ACCEPT, key)));
 
-        request.headers_mut().insert(
+        request.headers.insert(
             ORIGIN,
             HeaderValue::from_static("https://example.test.evil"),
         );
@@ -300,11 +320,11 @@ mod tests {
             StatusCode::FORBIDDEN
         );
         request
-            .headers_mut()
+            .headers
             .insert(ORIGIN, HeaderValue::from_static("https://example.test"));
         assert!(handshake(&request, &allowed).is_ok());
         request
-            .headers_mut()
+            .headers
             .append(ORIGIN, HeaderValue::from_static("https://example.test"));
         assert_eq!(
             handshake(&request, &allowed).unwrap_err(),
@@ -313,25 +333,9 @@ mod tests {
     }
 
     #[test]
-    fn only_a_listed_origin_or_none_is_allowed() {
-        let allowed = ["https://example.test".to_owned()];
-        let mut headers = HeaderMap::new();
-        assert!(origin_allowed(&headers, &allowed));
-        assert!(origin_allowed(&headers, &[]));
-        headers.insert(ORIGIN, HeaderValue::from_static("https://example.test"));
-        assert!(origin_allowed(&headers, &allowed));
-        assert!(!origin_allowed(&headers, &[]));
-        headers.insert(ORIGIN, HeaderValue::from_static("null"));
-        assert!(!origin_allowed(&headers, &allowed));
-        headers.insert(ORIGIN, HeaderValue::from_static("https://example.test"));
-        headers.append(ORIGIN, HeaderValue::from_static("https://example.test"));
-        assert!(!origin_allowed(&headers, &allowed));
-    }
-
-    #[test]
     fn handshake_denies_bad_or_duplicate_nonce_and_negotiates_version() {
         let mut request = opening();
-        request.headers_mut().append(
+        request.headers.append(
             SEC_WEBSOCKET_KEY,
             HeaderValue::from_static("dGhlIHNhbXBsZSBub25jZQ=="),
         );
@@ -339,7 +343,7 @@ mod tests {
             handshake(&request, &[]).unwrap_err(),
             StatusCode::BAD_REQUEST
         );
-        request.headers_mut().insert(
+        request.headers.insert(
             SEC_WEBSOCKET_KEY,
             HeaderValue::from_static("AAAAAAAAAAAAAAAAAAAAAA+A"),
         );
@@ -348,7 +352,7 @@ mod tests {
             StatusCode::BAD_REQUEST
         );
         request
-            .headers_mut()
+            .headers
             .insert(SEC_WEBSOCKET_VERSION, HeaderValue::from_static("12"));
         assert_eq!(
             handshake(&request, &[]).unwrap_err(),

@@ -1,18 +1,17 @@
 //! WebTransport interoperability against the optional aioquic test client.
 
-mod support;
-
 use std::fmt::Write;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
 use http::{Method, StatusCode};
-use support::{Identity, LOOPBACK, until};
 use v2_core::Response;
+use v2_kit::{certificate, until};
 use v2_runtime::{App, Reply, Route};
 use v2_security::{Caller, StaticTokens};
-use v2_transport::{Limits, Tls, WebTransport};
+use v2_transport::{Limits, Tls};
+use v2_webtransport::WebTransport;
 
 struct Cancelled(Arc<AtomicUsize>);
 
@@ -26,9 +25,9 @@ impl Drop for Cancelled {
 #[ignore = "set VECTOR_TEST_AIOQUIC to a Python executable with aioquic installed"]
 async fn independent_client_round_trip_and_disconnect() {
     let python = std::env::var_os("VECTOR_TEST_AIOQUIC").expect("set VECTOR_TEST_AIOQUIC");
-    let identity = Identity::new();
+    let (der, key) = certificate();
     let mut cert = String::new();
-    for byte in identity.cert.as_ref() {
+    for byte in der.as_ref() {
         write!(cert, "{byte:02x}").unwrap();
     }
     let started = Arc::new(AtomicUsize::new(0));
@@ -74,8 +73,8 @@ async fn independent_client_round_trip_and_disconnect() {
     ])
     .unwrap();
     let server = WebTransport::serve(
-        LOOPBACK.parse().unwrap(),
-        Tls::new(vec![identity.cert], identity.key),
+        "127.0.0.1:0".parse().unwrap(),
+        Tls::new(vec![der], key),
         Limits::default(),
         Arc::new(app),
         Arc::default(),

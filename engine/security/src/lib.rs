@@ -5,6 +5,7 @@ mod access;
 mod adaptive;
 mod auth;
 pub mod edge;
+mod origin;
 mod proxies;
 mod rate;
 
@@ -14,5 +15,6 @@ pub use auth::{
     Authenticator, Caller, CookieLogin, Identity, IdentityAuthenticator, MAX_PERMISSIONS,
     StaticTokens, bearer_token, valid_permission,
 };
+pub use origin::{one_header, origin_allowed};
 pub use proxies::{Network, Proxies};
 pub use rate::*;

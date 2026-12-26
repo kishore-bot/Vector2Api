@@ -35,6 +35,10 @@ impl Parts {
         }
     }
 
+    pub fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Bytes, Broken>>> {
+        (self.source)(cx)
+    }
+
     /// Losing this future loses no part.
     pub async fn next(&mut self) -> Option<Result<Bytes, Broken>> {
         std::future::poll_fn(|cx| (self.source)(cx)).await

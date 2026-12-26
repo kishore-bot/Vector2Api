@@ -6,6 +6,11 @@ members = [
     "engine/security",
     "engine/runtime",
     "engine/transport",
+    "modules/protocols/graphql",
+    "modules/protocols/grpc",
+    "modules/web/websocket",
+    "modules/web/webtransport",
+    "tests/kit",
 ]
 resolver = "3"
 
