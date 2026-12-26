@@ -1,0 +1,24 @@
+//! `vector.toml` and `secrets.toml`, checked once before the application starts.
+//!
+//! A section is read only through a type, so every value has a type and
+//! limits. A section or key that nothing uses is an error, because it is
+//! mostly a typo.
+
+mod file;
+mod private;
+pub mod redact;
+mod rows;
+pub mod rules;
+mod settings;
+mod vault;
+
+pub use file::{Config, FILE, SectionType, free_section};
+pub use rows::{Row, RowSource};
+pub use settings::{AppSettings, ErrorShape, EventLoop, LimitSettings, ServerSettings};
+pub use vault::{FILE as SECRETS_FILE, KEY_FILE_VARIABLE, Vault};
+
+/// The flavors of an application. Each one may change single values of
+/// `vector.toml`, and has its own secrets.
+pub const FLAVORS: [&str; 3] = ["dev", "uat", "release"];
+/// Names the flavor of this process. Set by `vector2 dev` and `vector2 run`.
+pub const FLAVOR_VARIABLE: &str = "VECTOR_FLAVOR";

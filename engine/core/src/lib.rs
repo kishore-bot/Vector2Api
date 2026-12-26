@@ -7,7 +7,9 @@ pub mod etag;
 pub mod limits;
 pub mod profile;
 pub mod pulse;
+mod startup;
 
 pub use answer::{Broken, Parts, Response, response_header};
 pub use error::Error;
 pub use limits::{Gate, TenantLimits, Tenants};
+pub use startup::StartupError;

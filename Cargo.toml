@@ -2,6 +2,7 @@
 members = [
     "engine/schema",
     "engine/core",
+    "engine/config",
     "engine/router",
     "engine/security",
     "engine/runtime",
