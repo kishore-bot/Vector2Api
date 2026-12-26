@@ -1,0 +1,60 @@
+//! `identity.verify/1`: `[token BYTES]` -> `[tenant, user, permissions, cap, until]`.
+//! It answers at once, from memory: no database, no file, no slow lock.
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use v2_sdk::{Args, Error, Reply, Val};
+
+use crate::rules::api_key;
+use crate::state::State;
+
+fn refused() -> Error {
+    Error::refused("E_UNAUTHENTICATED", "the token is not accepted")
+}
+
+fn texts(items: &[String]) -> Val {
+    Val::list(items.iter().map(|item| Val::from(item.as_str())))
+}
+
+pub(crate) fn verify(state: &Arc<State>, args: Args<'_>) -> Result<Reply, Error> {
+    let token = std::str::from_utf8(args.bytes(0)?).map_err(|_| refused())?;
+    judge(state, token, Instant::now())
+}
+
+pub(crate) fn judge(state: &State, token: &str, at: Instant) -> Result<Reply, Error> {
+    let now = state.now();
+    let answer = if token.starts_with(api_key::PREFIX) {
+        if !state.config.api_keys {
+            return Err(refused());
+        }
+        let digest = api_key::lookup(token).ok_or_else(refused)?;
+        let (entry, _) = state
+            .keys
+            .find(&digest, at)
+            .map_err(|_| Error::refused("E_UNAVAILABLE", "API keys cannot be checked now. Try again."))?
+            .ok_or_else(refused)?;
+        if entry.expires != 0 && entry.expires <= now {
+            return Err(refused());
+        }
+        Val::list([
+            Val::from(entry.tenant.as_str()),
+            Val::from(entry.user.as_str()),
+            texts(&entry.permissions),
+            texts(&entry.cap),
+            // Now: the engine does not keep the answer, so a removed key stops as
+            // soon as the table says so. The lookup costs one hash.
+            Val::Int(now),
+        ])
+    } else {
+        let claims = state.signer.verify(token, now).ok_or_else(refused)?;
+        Val::list([
+            Val::Text(claims.tenant),
+            Val::Text(claims.sub),
+            texts(&claims.permissions),
+            Val::Null,
+            Val::Int(claims.exp),
+        ])
+    };
+    Ok(Reply::Value(answer))
+}

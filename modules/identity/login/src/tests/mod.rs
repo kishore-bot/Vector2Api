@@ -1,0 +1,19 @@
+//! Tests of every rule. The store is in memory and keeps the promises of the
+//! trait; the module itself never runs on it.
+
+mod helpers;
+mod memory;
+mod webauthn_vectors;
+
+mod admin;
+mod keys;
+mod limited;
+mod lock;
+mod passkeys;
+mod reset;
+mod rules;
+mod sessions;
+mod settings;
+mod tokens;
+mod two_step;
+mod web;

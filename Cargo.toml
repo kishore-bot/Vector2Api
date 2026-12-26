@@ -29,6 +29,7 @@ members = [
     "modules/db/migrate",
     "modules/db/mongodb",
     "modules/db/neo4j",
+    "modules/identity/login",
     "modules/identity/core",
     "modules/identity/oidc",
     "modules/observe/wire",

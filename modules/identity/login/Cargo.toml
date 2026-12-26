@@ -1,0 +1,26 @@
+[package]
+name = "v2-login"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
+aws-lc-rs = "1.20"
+base64 = "0.22"
+scrypt = { version = "0.12", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", default-features = false, features = ["rt", "sync", "time"] }
+toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
+unicode-normalization = "0.1.26"
+v2-db-use = { path = "../../db/use" }
+v2-sdk = { path = "../../../engine/sdk", features = ["async"] }
+zeroize = "1.9"
+
+[dev-dependencies]
+tokio = { version = "1", default-features = false, features = ["macros", "rt", "sync", "time"] }

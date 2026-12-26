@@ -1,0 +1,6 @@
+//! The services of the module.
+
+pub(crate) mod app;
+pub(crate) mod background;
+pub(crate) mod http;
+pub(crate) mod verify;

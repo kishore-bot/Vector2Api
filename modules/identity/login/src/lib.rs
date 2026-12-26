@@ -1,0 +1,99 @@
+//! The module `login`: accounts, passwords, sessions, access and refresh tokens,
+//! API keys, two-step login, passkeys and password reset. See `module.toml`.
+//!
+//! ```toml
+//! [login]
+//! sign_up = true                 # anybody may make an account ...
+//! tenant = "acme"                # ... in this tenant
+//! permissions = ["orders:read"]  # ... with these permissions
+//! cookie = true                  # tokens in __Host- cookies, for a website
+//! origins = ["https://shop.example.com"]
+//! api_keys = true
+//! totp = true                    # needs the secret login.data
+//! passkeys = "shop.example.com"
+//! reset_url = "https://shop.example.com/reset"      # needs mail
+//! confirm_mail = true            # with confirm_url; needs mail
+//! access = "15m"
+//! refresh = "30d"
+//! ```
+//!
+//! The tables are described in `store/db/tables.rs`.
+//!
+//! Changes from 1.0.0: passwords are hashed with argon2id (old scrypt hashes are
+//! read and renewed at the next login); the lock is in the database, by address
+//! and account, and grows; permissions are stored on the account, there is no
+//! `Membership` class; reset mails are sent after the answer, without a job
+//! queue; a reset confirms the account; `DELETE` takes `?id=`; a website with
+//! cookies refreshes and logs out at `/auth/web/refresh` and `/auth/web/logout`,
+//! while `/auth/refresh` and `/auth/logout` take the token in the body. A website
+//! on another host must be in `[cors] origins` as well as in `[login] origins`.
+
+mod crypto;
+mod fault;
+mod flows;
+mod hashing;
+mod keys;
+mod mail;
+mod rules;
+mod secret;
+mod services;
+mod settings;
+mod state;
+mod store;
+#[cfg(test)]
+mod tests;
+mod web;
+
+use std::sync::Arc;
+
+use v2_sdk::{Error, Host, Level, Module, Service};
+
+pub use settings::Config;
+pub use state::State;
+
+/// The place of `mail.send/1?` and of `db.load/1` in `uses` of module.toml.
+const MAIL: usize = 0;
+const DATABASE: usize = 1;
+
+/// The module. Its settings are the section `[login]`.
+pub struct Login;
+
+impl Module for Login {
+    type Settings = Config;
+    type Instance = Arc<State>;
+
+    const NAME: &'static str = "login";
+    const RELEASE: &'static str = env!("CARGO_PKG_VERSION");
+    // Logins wait for a password hash; other requests must not wait behind them.
+    const RUNNING: usize = 256;
+    const WAITING: usize = 1024;
+    const SERVICES: &'static [Service<Arc<State>>] = &[
+        Service::now("identity.verify/1", services::verify::verify),
+        Service::later("login.http/1", services::http::http),
+        Service::later("login.load/1", services::http::load),
+        Service::later("login.ready/1", services::http::ready),
+        Service::later("login.create/1", services::app::create),
+        Service::later("login.user/1", services::app::user),
+        Service::later("login.set_permissions/1", services::app::set_permissions),
+        Service::later("login.set_enabled/1", services::app::set_enabled),
+        Service::later("login.delete/1", services::app::delete),
+    ];
+
+    fn open(settings: Config, host: &Host) -> Result<Arc<State>, Error> {
+        let uses = host.uses();
+        let outbox = uses
+            .maybe_ask(MAIL)?
+            .map(|ask| Box::new(mail::Mailer(ask)) as Box<dyn mail::Outbox>);
+        let store = Arc::new(store::db::DbStore::open(uses, DATABASE, &settings.database)?);
+        let writer = *host;
+        let log: state::Log = Arc::new(move |level, line: &str| writer.log(level, line));
+        let (state, warning) = State::new(settings, store, outbox, state::system_clock(), log)
+            .map_err(|why| Error::refused("E_VALIDATION", why))?;
+        if let Some(warning) = warning {
+            host.log(Level::Warn, warning);
+        }
+        Ok(Arc::new(state))
+    }
+}
+
+v2_sdk::export_module!(Login);
