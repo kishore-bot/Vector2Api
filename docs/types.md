@@ -1,0 +1,112 @@
+# Types
+
+Every body and every answer is a class. Use `@dataclass`. A `dict` is refused,
+because its fields have no names and no types for the engine to check.
+
+## Bodies and answers
+
+```python
+from dataclasses import dataclass, field
+from typing import Annotated
+
+from vector2 import App, Email, MaxLen, MinLen, Pattern, Range, command, unit
+
+
+@dataclass
+class NewUser:
+    name: Annotated[str, MinLen(1), MaxLen(40)]
+    age: Annotated[int, Range(min=0, max=150)]
+    email: Email
+    nick: Annotated[str, Pattern(r"[a-z0-9_]+")] | None = None
+    tags: list[str] = field(default_factory=list)
+
+
+@dataclass
+class User:
+    id: int
+    name: str
+
+
+@unit
+class Users:
+    @command(public=True)
+    def create(self, new: NewUser) -> User:
+        return User(1, new.name)
+
+
+app = App(Users)
+```
+
+```http
+POST /users/create {"name":"ann","age":30,"email":"ann@example.com"} -> 200 {"id":1,"name":"ann"}
+POST /users/create {"name":"","age":30,"email":"ann@example.com"} -> 400
+POST /users/create {"name":"ann","age":200,"email":"ann@example.com"} -> 400
+POST /users/create {"name":"ann","age":30,"email":"nope"} -> 400
+POST /users/create {"name":"ann","age":30,"email":"ann@example.com","role":"x"} -> 400
+```
+
+- A field with a default may be left out. `tags` is `[]` when the body has none.
+- A field that is `None` may be left out or sent as `null`.
+- The answer is the same kind of class. `User` becomes `{"id":1,"name":"ann"}`.
+- Answers may also be an `int`, a `str` or a list of classes. A `dict` answer
+  is refused at start.
+
+## Field rules
+
+Write a rule inside `Annotated`. The engine reads the numbers once and checks
+every request.
+
+| Rule | Type | Meaning |
+| --- | --- | --- |
+| `Range(min, max)` | `int`, `float` | Both limits are inclusive. Leave one out: `Range(min=1)`. |
+| `MinLen(n)` | `str`, list | At least `n` characters or items. |
+| `MaxLen(n)` | `str`, list | At most `n` characters or items. Without it a `str` may have 4096 characters and a list 1000 items. |
+| `Pattern(regex)` | `str` | The whole text must match the regular expression. No look-around. |
+| `Schemes("https")` | `str` | A URL with one of these schemes. |
+| `Email` | `str` | An e-mail address. |
+| `Url` | `str` | An `http` or `https` URL. |
+
+`Email` and `Url` are ready-made types: `email: Email`, `site: Url | None = None`.
+
+## What a wrong body gives back
+
+A body that breaks a rule gets 400 and `E_VALIDATION`. Each problem is one entry
+in `fields`, with the place (`body`, `path` or `query`), the field and the
+message:
+
+```json
+{"error":{"code":"E_VALIDATION","message":"the request is not valid","fields":[{"in":"body","field":"name","message":"must have at least 1 character"}]}}
+```
+
+Other cases the engine reports the same way:
+
+| Case | `field` | `message` |
+| --- | --- | --- |
+| A value of the wrong type, such as `"tags": "x"` | `tags` | `must be a list` |
+| A field the class does not have | `extra` | `is not a known field` |
+| A bad value in the path, such as `/orders/abc` | `id` | `must be a whole number` |
+| A text that is not JSON | `` (empty) | `is not valid JSON (line 1, column 11)` |
+| A `Pattern` that does not match | `code` | `does not have the expected form` |
+| An e-mail that is not valid | `mail` | `must be an e-mail address` |
+| A URL with another scheme | `site` | `must be a URL that starts with http:// or https://` |
+
+A body with another content type gets 415 `E_MEDIA_TYPE`. A command with no
+body at all gets the same 415.
+
+The rules are the same for a body, the path and the query string. A path or
+query value takes one simple type, such as `int`, `str` or `bool`. A union or a
+`Secret` is refused at start.
+
+## Refused at start
+
+These stop the app before it serves anything, with a message that names the
+method:
+
+```text
+error: Orders.recent returns dict. Return a dataclass, so the fields have names and types.
+```
+
+Other start-up checks come from the same place: a missing type hint, a default
+that breaks its own rule, or two handlers on one path.
+
+Back to [start.md](start.md) or [handlers.md](handlers.md).

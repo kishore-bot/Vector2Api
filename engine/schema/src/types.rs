@@ -286,11 +286,17 @@ fn within<T: PartialOrd + Display>(number: &T, min: &T, max: &T) -> Result<(), S
     }
 }
 
+/// `1 item`, `2 items`.
+fn counted(count: usize, unit: &str) -> String {
+    let one = unit.strip_suffix('s').filter(|_| count == 1);
+    format!("{count} {}", one.unwrap_or(unit))
+}
+
 pub(crate) fn length(len: usize, min: usize, max: usize, unit: &str) -> Result<(), String> {
     if len < min {
-        Err(format!("must have at least {min} {unit}"))
+        Err(format!("must have at least {}", counted(min, unit)))
     } else if len > max {
-        Err(format!("must have at most {max} {unit}"))
+        Err(format!("must have at most {}", counted(max, unit)))
     } else {
         Ok(())
     }

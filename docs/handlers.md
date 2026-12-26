@@ -1,0 +1,136 @@
+# Handlers
+
+A handler is a method of a unit. The decorator says how it is called.
+
+## Units and paths
+
+A unit is a class with `@unit`. Its path comes from its name in lower case, with
+dashes: `Orders` is `/orders`, `OrderItems` is `/order-items`. `@unit(path="/")`
+sets the path yourself. The method name is the last part of the path: `recent`
+in `Orders` is `/orders/recent`. A `path=` on the method replaces that part.
+
+| Decorator | Method | Use it for |
+| --- | --- | --- |
+| `@query` | GET | A read. |
+| `@command` | POST | A write. `method="PUT"`, `"PATCH"` or `"DELETE"` for others. |
+| `@stream` | GET | An `async def` with `yield`. Items go out one by one. |
+
+Use `async def` when the method waits. A plain `def` must return quickly,
+because it holds up the other requests.
+
+```python
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+
+from vector2 import App, Caller, NotFound, command, query, stream, unit
+
+
+@dataclass
+class Order:
+    id: int
+    item: str
+
+
+@dataclass
+class NewOrder:
+    item: str
+
+
+ORDERS: dict[int, Order] = {1: Order(1, "pen")}
+
+
+@unit
+class Orders:
+    @query(public=True)
+    def recent(self) -> list[Order]:
+        return list(ORDERS.values())
+
+    @query(path="/{id}", public=True)
+    def get(self, id: int) -> Order:
+        if id not in ORDERS:
+            raise NotFound(f"there is no order {id}")
+        return ORDERS[id]
+
+    @command(public=True)
+    def add(self, new: NewOrder) -> Order:
+        order = Order(len(ORDERS) + 1, new.item)
+        ORDERS[order.id] = order
+        return order
+
+    @stream(public=True)
+    async def watch(self) -> AsyncIterator[Order]:
+        for order in list(ORDERS.values()):
+            yield order
+
+
+@unit
+class Reports:
+    @query(allow="reports.read")
+    def total(self, caller: Caller) -> int:
+        return len(ORDERS)
+
+
+app = App(Orders, Reports, tokens={"dev-token": Caller("shop", "ann", ("reports.read",))})
+```
+
+```http
+GET /orders/recent -> 200 [{"id":1,"item":"pen"}]
+GET /orders/1 -> 200 {"id":1,"item":"pen"}
+GET /orders/9 -> 404 {"error":{"code":"E_NOT_FOUND","message":"there is no order 9"}}
+GET /orders/abc -> 400
+POST /orders/add {"item":"cup"} -> 200 {"id":2,"item":"cup"}
+GET /orders/watch -> 200
+GET /reports/total -> 401
+```
+
+- `get` takes `{id}` from the path. A parameter that is not in the path comes
+  from the query string, such as `?limit=5` for `limit: int = 20`.
+- `add` takes one dataclass parameter, read from the JSON body. Send
+  `Content-Type: application/json`, or get 415.
+- A dataclass parameter on a `@query` is read from a JSON body and the method
+  is QUERY. Use it for a search that is too long for a URL.
+- A stream answers with one JSON value per line. With `Accept:
+  text/event-stream` it answers with server-sent events.
+- A fixed path wins over `{id}`: `/orders/watch` is the stream, not `get`.
+
+## Public and private
+
+`public=True` needs no caller. Without it, a caller must send a bearer token,
+and the answer without one is 401. `allow="reports.read"` also asks for a
+permission: a caller without it gets 403. The handler gets the caller by asking
+for the type: `caller: Caller`.
+
+Callers come from `tokens=` in `App`. That works in `dev` only. Outside `dev`
+the app refuses to start with fixed tokens:
+
+```text
+error: Remove the fixed tokens. They are for dev only.
+```
+
+A private route with no tokens stops the app too:
+
+```text
+error: Vault.secret needs a known caller, but the app has no tokens. Pass tokens in dev, or set public=True on it.
+```
+
+## Errors
+
+Raise a `VectorError` subclass. Its message goes to the client, with the status:
+`Invalid` 400 `E_VALIDATION`, `Forbidden` 403, `NotFound` 404, `Conflict` 409,
+`Unavailable` 503. Any other exception gives 500 `E_INTERNAL` with the text
+`internal error`; the traceback goes to the log, not to the client.
+
+The engine has its own codes: 401 `E_UNAUTHORIZED`, 404 `E_NOT_FOUND` for a path
+with no route, 405 `E_METHOD`, 413 `E_TOO_LARGE` (body over `max_body_bytes`),
+415 `E_MEDIA_TYPE` (no JSON content type).
+
+The body is one shape:
+
+```json
+{"error":{"code":"E_NOT_FOUND","message":"there is no order 9"}}
+```
+
+With `errors = "problem"` in `[server]` it is RFC 9457 (`application/problem+json`).
+A body that breaks a type rule also gets `fields`; see [types.md](types.md).
+
+Back to [start.md](start.md).

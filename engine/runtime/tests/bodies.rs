@@ -110,7 +110,7 @@ fn every_problem_is_reported_with_its_place() {
     let line = r#"{"product":"a","quantity":1}"#;
     assert_eq!(
         problems(&order(), &lines("[]")),
-        ["lines: must have at least 1 items"]
+        ["lines: must have at least 1 item"]
     );
     assert_eq!(
         problems(&order(), &lines(&format!("[{line},{line},{line},{line}]"))),
