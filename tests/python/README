@@ -1,3 +1,0 @@
-Run in WSL, from the root of the repository: python -m pytest
-The engine has to be built first (see .claude/py.sh, which also runs a command:
-.claude/py.sh -m pytest -q tests/python).
