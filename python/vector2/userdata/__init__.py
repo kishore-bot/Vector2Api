@@ -9,6 +9,7 @@
     report = await self.data.erase(user_id)
 """
 
+from vector2.userdata import part as _part  # noqa: F401, registers the userdata part with the core
 from vector2.userdata.marks import Personal, PersonalKey
 from vector2.userdata.service import ErasedReport, TableCount, UserData, UserDataCan
 

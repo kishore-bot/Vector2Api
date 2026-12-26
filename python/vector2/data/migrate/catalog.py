@@ -82,6 +82,8 @@ FRAMEWORK_MODELS = (
     "vector2.authz.stored",
     "vector2.webhooks.stored",
     "vector2.login.stored",
+    "vector2.data.audit",
+    "vector2.payments.stored",
 )
 
 

@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from vector2.cli import guard_store
+from vector2.devtools.guard import store as guard_store
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Guard state requires Linux")
 
@@ -158,9 +158,11 @@ def test_concurrent_activity_is_bounded_without_losing_new_events(tmp_path):
     with ThreadPoolExecutor(max_workers=4) as worker:
         list(worker.map(record, range(16)))
     events = guard_store.activity(tmp_path)
-    assert len(events) == 128
-    assert all(event["codes"] == ["G001"] for event in events[:-16])
-    assert {event["codes"][0] for event in events[-16:]} == {f"G{i}" for i in range(100, 116)}
+    # The approval has its own quota, so the 128 checks are the only flood that is bounded here.
+    assert len(events) == 129 and events[0]["action"] == "approve"
+    checks = events[1:]
+    assert all(event["codes"] == ["G001"] for event in checks[:-16])
+    assert {event["codes"][0] for event in checks[-16:]} == {f"G{i}" for i in range(100, 116)}
     assert guard_store.rules(tmp_path) == candidate
 
 

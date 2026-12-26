@@ -21,6 +21,7 @@ import asyncio
 import base64
 import binascii
 import hashlib
+import ipaddress
 import json
 import urllib.error
 import urllib.request
@@ -150,15 +151,42 @@ def _solana_message(raw: bytes) -> bytes:
     return raw[start:]
 
 
+def _safe_url(url: str) -> bool:
+    """https, or plain http to this computer."""
+    parts = urlsplit(url)
+    if parts.scheme == "https":
+        return bool(parts.hostname)
+    if parts.scheme != "http" or not parts.hostname:
+        return False
+    if parts.hostname == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(parts.hostname).is_loopback
+    except ValueError:
+        return False
+
+
+class _SafeRedirects(urllib.request.HTTPRedirectHandler):
+    """A redirect follows the rule of the facilitator URL."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not _safe_url(newurl):
+            fp.close()
+            raise urllib.error.HTTPError(req.full_url, code, "redirect to plain http", headers, None)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 class Facilitator:
     """Calls `/verify` and `/settle`. Every failure is `Unavailable`, so the caller fails closed."""
 
     def __init__(self, url: str, *, timeout: float = 5.0):
-        parts = urlsplit(url)
-        if parts.scheme not in ("http", "https") or not parts.netloc:
-            raise ValueError("Give the facilitator as an http or https URL")
+        if not _safe_url(url):
+            raise ValueError("Give the facilitator as an https URL. Plain http is only for this computer")
         self._url = url.rstrip("/")
         self._timeout = timeout
+        # Plain http stays on this computer, so it never goes through a proxy of the environment.
+        local = (urllib.request.ProxyHandler({}),) if urlsplit(url).scheme == "http" else ()
+        self._opener = urllib.request.build_opener(_SafeRedirects(), *local)
 
     async def verify(self, body: dict) -> dict:
         return await self._post("verify", body)
@@ -181,9 +209,10 @@ class Facilitator:
             headers={"Content-Type": "application/json", "Accept": "application/json"},
         )
         try:
-            with urllib.request.urlopen(request, timeout=self._timeout) as answer:  # noqa: S310 (URL is configured)
+            with self._opener.open(request, timeout=self._timeout) as answer:
                 raw = answer.read(MAX_FACILITATOR_ANSWER + 1)
         except urllib.error.HTTPError as error:
+            error.close()
             raise Unavailable("The payment service refused the request.") from error
         if len(raw) > MAX_FACILITATOR_ANSWER:
             raise ValueError("answer too large")

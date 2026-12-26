@@ -1,4 +1,4 @@
-"""Tests for `vector2.cli.check.check_unit`: handler methods that store on `self`."""
+"""Tests for `vector2.devtools.checks.check.check_unit`: handler methods that store on `self`."""
 
 import importlib
 import linecache
@@ -7,7 +7,7 @@ import textwrap
 
 import pytest
 
-from vector2.cli.check import check_unit
+from vector2.devtools.checks.check import check_unit
 from vector2.cli.main import main
 
 

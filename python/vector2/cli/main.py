@@ -11,20 +11,20 @@ from pathlib import Path
 from vector2.config import settings as settings_file
 from vector2.cli.call import call, summarize_durations
 from vector2.api.certificate import dev_certificate, trusted_for
-from vector2.cli.check import Finding, check_unit
+from vector2.devtools.checks.check import Finding, check_unit
 from vector2.cli import database, native_build, release
-from vector2.cli.agent_perm import LEVELS, ROLES, Policy
+from vector2.devtools.guard.policy import LEVELS, ROLES, Policy
 from vector2.config.settings import FLAVOR_VARIABLE, FLAVORS
 from vector2.cli.dev import develop
 from vector2.api.docs import docs_path, is_outdated, write_docs
 from vector2.cli.doctor import any_failed, diagnose, report
 from vector2.core.errors import CliError, StartupError
 from vector2.api.explain import app_info, explain, operation_info, render_operation
-from vector2.cli.load import folder_of, load_app
-from vector2.cli.new import DEFAULT_SHAPE, SHAPES, class_name, new_project, new_unit
+from vector2.api.load import folder_of, load_app
+from vector2.devtools.scaffold.new import DEFAULT_SHAPE, SHAPES, class_name, new_project, new_unit
 from vector2.cli.shapes import FEATURE, services_project
-from vector2.cli.addons import add_addons, remove_addons, write_changes
-from vector2.cli.borders import borders_report, split_plan
+from vector2.devtools.scaffold.addons import add_addons, remove_addons, write_changes
+from vector2.devtools.checks.borders import borders_report, split_plan
 from vector2.config.vault import Vault
 from vector2.cli.venv import make_venv
 
@@ -115,13 +115,16 @@ def main(argv: list[str] | None = None) -> int:
     for stage in ("live", "preview", "activity"):
         actions.add_parser(stage, allow_abbrev=False)
     task = actions.add_parser("task", allow_abbrev=False, help="Check and run trusted snapshot tests")
-    task.add_argument("--approve-action", help="Approve the exact reviewed test snapshot once")
+    task.add_argument("--approve-action", help=argparse.SUPPRESS)  # refused: approvals come from `guard grant`
     actions.add_parser("approve", allow_abbrev=False).add_argument("digest")
+    grant = actions.add_parser("grant", allow_abbrev=False,
+                               help="List pending actions, or grant one after you type APPROVE at the terminal")
+    grant.add_argument("digest", nargs="?", metavar="DIGEST")
     pre = actions.add_parser("pre", allow_abbrev=False)
     pre.add_argument("tool")
     for field in ("unit", "contract", "name"):
         pre.add_argument("--" + field)
-    mcp.add_argument("--approve-action", help="Allow one matching ASK from vector guard pre")
+    mcp.add_argument("--approve-action", help=argparse.SUPPRESS)  # refused: approvals come from `guard grant`
     mcp.add_argument("--app", default="app.py", help="Trusted local app with the selected operation declarations")
     mcp.add_argument("--expose", action="append", default=[], metavar="UNIT.METHOD")
     mcp.add_argument("--app-origin", help="HTTPS loopback origin of the running app")
@@ -305,8 +308,8 @@ def _generate(args: argparse.Namespace) -> int:
 
 
 def _check(args: argparse.Namespace) -> int:
-    from vector2.cli.security import check_access, scan_project
-    from vector2.cli.structure import warnings_of
+    from vector2.devtools.checks.security import check_access, scan_project
+    from vector2.devtools.checks.structure import warnings_of
 
     found: list[Finding] = list(scan_project(args.target))
     if not found:
@@ -615,14 +618,14 @@ def _agent(args: argparse.Namespace) -> int:
         from vector2.cli.agent_change import command as change_command
         return change_command(Path.cwd(), args)
     if args.action == "task":
-        from vector2.cli.context.scope import command as task_command
+        from vector2.cli.task import command as task_command
         return task_command(Path.cwd(), args)
     from vector2.cli.agent_setup import command
     return command(Path.cwd(), args)
 
 
 def _decision(args: argparse.Namespace) -> int:
-    from vector2.cli.context.decide import command
+    from vector2.cli.decide import command
     return command(Path.cwd(), args)
 
 
@@ -631,12 +634,15 @@ def _mcp(args: argparse.Namespace) -> int:
     # the server would start and then fail each Guard tool call with an unclear error.
     if sys.platform != "linux":
         raise CliError("vector mcp needs Linux, because Guard runs only on Linux. Use WSL on Windows.")
+    if args.approve_action is not None:
+        raise CliError("--approve-action was removed. Approve the action at a terminal with vector guard grant, "
+                       "then retry it.")
     from vector2.cli.mcp import start
     policy = Policy(role=args.role, level=args.level, allow_tests=args.allow_tests,
                     allow_db_doctor=args.allow_db_doctor)
     app_tools = None
     if args.expose:
-        from vector2.cli.mcp_operations import AppTools
+        from vector2.devtools.mcp.operations import AppTools
 
         if not args.app_origin or not args.app_ca:
             raise CliError("Set --app-origin and --app-ca for MCP app operations.")
@@ -646,7 +652,7 @@ def _mcp(args: argparse.Namespace) -> int:
             raise CliError("Choose a trusted app file inside the project.")
         app_tools = AppTools(load_app(str(path)), args.expose, url=args.app_origin, ca=args.app_ca,
                              token=os.environ.get("VECTOR_MCP_TOKEN"), level=policy.level)
-    return start(Path.cwd(), policy, args.approve_action, app_tools=app_tools)
+    return start(Path.cwd(), policy, app_tools=app_tools)
 
 
 def _guard(args: argparse.Namespace) -> int:

@@ -2,6 +2,7 @@
 //!
 //! Every queue and count has a limit, and every wait has a deadline.
 
+mod addresses;
 mod both;
 mod client;
 mod dev_cert;
@@ -61,12 +62,17 @@ pub struct Limits {
     /// refused and counted. Each one holds a file descriptor, so the process
     /// limit must be above this too.
     pub tcp_connections: usize,
-    /// Open TCP connections from one address (an IPv6 /64 counts as one).
+    /// Open connections from one address. TCP and HTTP/3 each count their own
+    /// (an IPv6 /64 counts as one). A trusted proxy is not limited here: its
+    /// users have seats of their own.
     pub tcp_connections_per_address: usize,
     pub max_streams_per_connection: u32,
     /// Requests being worked on. More get 503 with `retry-after`.
     /// The last sixteenth is kept for essential routes.
     pub max_inflight: usize,
+    /// Live connections at once: server-sent events, WebSocket and WebTransport.
+    /// Each kind counts its own.
+    pub max_live: usize,
     /// Resident memory in bytes. Above it, only essential routes get work.
     pub max_memory: Option<u64>,
     /// Size of all request headers. More gets 431.
@@ -95,6 +101,7 @@ impl Default for Limits {
             tcp_connections_per_address: 256,
             max_streams_per_connection: 100,
             max_inflight: 1_024,
+            max_live: 64,
             max_memory: None,
             max_header_bytes: 16 * 1024,
             max_body_bytes: 1024 * 1024,

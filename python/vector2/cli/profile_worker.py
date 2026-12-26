@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from vector2 import _native
-from vector2.cli.load import load_app
+from vector2.api.load import load_app
 from vector2.config.settings import FLAVOR_VARIABLE
 from vector2.core import osfs
 from vector2.runtime.profile_metrics import Metrics

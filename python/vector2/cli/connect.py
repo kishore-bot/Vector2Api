@@ -7,7 +7,7 @@ Remote text is shown with every non-printable character escaped, so escape codes
 import asyncio
 
 from vector2.ai.connect import Connections, read_connections, safe_text
-from vector2.cli.load import folder_of
+from vector2.api.load import folder_of
 from vector2.config.settings import FILE, Config
 from vector2.core.errors import CliError, Forbidden, Unavailable
 

@@ -6,8 +6,8 @@ import sys
 import pytest
 from test_mcp_cli import session
 
-from vector2.cli.mcp_runner import run_isolated_tests
-from vector2.cli.new import new_project
+from vector2.devtools.mcp.runner import run_isolated_tests
+from vector2.devtools.scaffold.new import new_project
 
 
 @pytest.mark.parametrize("role", ["coding", "security", "performance", "release"])

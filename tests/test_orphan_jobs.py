@@ -7,7 +7,7 @@ import pytest
 
 from test_events import Accounting, Orders, Placed, effects, record, seed
 from vector2 import App, Caller, Db, command, job, job_id, listen, unit
-from vector2.cli.guard_task import _contracts
+from vector2.devtools.guard.task import _contracts
 from vector2.cli.jobs import _operate
 from vector2.core.errors import StartupError
 from vector2.data.db import open_db

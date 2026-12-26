@@ -234,7 +234,7 @@ class _Load:
             del self.state.pending[self.group]
 
     async def _fetch(self, meta):
-        from vector2.data.db import _tenant_and
+        from vector2.data.database.conditions import _tenant_and
         from vector2.data.model import quoted
 
         self.detach()

@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 from vector2.api.app import App
-from vector2.cli.load import folder_of, load_app
+from vector2.api.load import folder_of, load_app
 from vector2.config.settings import FLAVOR_VARIABLE, FLAVORS
 from vector2.core.errors import CliError, DatabaseError, VectorError
 

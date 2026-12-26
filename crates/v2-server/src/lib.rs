@@ -88,8 +88,44 @@ pub fn database_settings(
     })
 }
 
+/// The ranges of `vector2.Limits` in the Python settings: counts and sizes are
+/// at least 1, and a `tenant_rate` is above 0. Times are checked by `limits`.
+fn check_counts(spec: &Limits) -> Result<(), String> {
+    let counts = [
+        ("max_connections", Some(spec.max_connections as u64)),
+        ("tcp_connections", Some(spec.tcp_connections as u64)),
+        (
+            "tcp_connections_per_address",
+            Some(spec.tcp_connections_per_address as u64),
+        ),
+        (
+            "max_streams_per_connection",
+            Some(u64::from(spec.max_streams_per_connection)),
+        ),
+        ("max_inflight", Some(spec.max_inflight as u64)),
+        ("max_live", Some(spec.max_live as u64)),
+        ("max_memory", spec.max_memory),
+        ("tenant_inflight", spec.tenant_inflight.map(|n| n as u64)),
+        ("tenant_burst", Some(u64::from(spec.tenant_burst))),
+        ("max_header_bytes", Some(spec.max_header_bytes)),
+        ("max_body_bytes", Some(spec.max_body_bytes as u64)),
+    ];
+    for (name, value) in counts {
+        if value == Some(0) {
+            return Err(format!("Limits.{name} cannot be 0"));
+        }
+    }
+    match spec.tenant_rate {
+        Some(rate) if rate.is_nan() || rate <= 0.0 => {
+            Err(format!("Limits.tenant_rate cannot be {rate}"))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// `vector2.Limits` for the transport.
 pub fn limits(spec: &Limits) -> Result<v2_transport::Limits, String> {
+    check_counts(spec)?;
     let seconds = |name: &str, value: f64| {
         Duration::try_from_secs_f64(value).map_err(|_| format!("Limits.{name} must be 0 or more"))
     };
@@ -99,6 +135,7 @@ pub fn limits(spec: &Limits) -> Result<v2_transport::Limits, String> {
         tcp_connections_per_address: spec.tcp_connections_per_address,
         max_streams_per_connection: spec.max_streams_per_connection,
         max_inflight: spec.max_inflight,
+        max_live: spec.max_live,
         max_memory: spec.max_memory,
         max_header_bytes: spec.max_header_bytes,
         max_body_bytes: spec.max_body_bytes,
@@ -582,5 +619,29 @@ mod tests {
         let limits = limits(&manifest.limits).unwrap();
         assert_eq!(limits.max_inflight, 10);
         assert_eq!(limits.drain, Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_hand_written_limit_is_checked_like_the_python_settings() {
+        let good = manifest("").limits;
+        assert!(limits(&good).is_ok());
+        let mut bad = manifest("").limits;
+        bad.max_connections = 0;
+        assert!(limits(&bad).unwrap_err().contains("Limits.max_connections"));
+        let mut bad = manifest("").limits;
+        bad.max_body_bytes = 0;
+        assert!(limits(&bad).unwrap_err().contains("Limits.max_body_bytes"));
+        let mut bad = manifest("").limits;
+        bad.tenant_burst = 0;
+        assert!(limits(&bad).unwrap_err().contains("Limits.tenant_burst"));
+        let mut bad = manifest("").limits;
+        bad.max_memory = Some(0);
+        assert!(limits(&bad).unwrap_err().contains("Limits.max_memory"));
+        let mut bad = manifest("").limits;
+        bad.tenant_rate = Some(0.0);
+        assert!(limits(&bad).unwrap_err().contains("Limits.tenant_rate"));
+        let mut rate = manifest("").limits;
+        rate.tenant_rate = Some(2.5);
+        assert!(limits(&rate).is_ok());
     }
 }

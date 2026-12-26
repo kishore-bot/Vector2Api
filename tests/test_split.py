@@ -4,9 +4,9 @@ import sys
 
 import pytest
 
-from vector2.cli.borders import borders_report, cycles_of, Edge, split_plan
+from vector2.devtools.checks.borders import borders_report, cycles_of, Edge, split_plan
 from vector2.cli.main import main
-from vector2.cli.new import new_project, new_unit
+from vector2.devtools.scaffold.new import new_project, new_unit
 from vector2.core.errors import CliError
 
 PAYMENTS_UNIT = '''\

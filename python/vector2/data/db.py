@@ -3,17 +3,15 @@
 import asyncio
 import contextlib
 import dataclasses
-import functools
 import json
 import logging
-import re
 import time
 import uuid
 from collections.abc import AsyncIterator, Iterable
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
-from string.templatelib import Interpolation, Template
+from string.templatelib import Template
 from typing import Any, Never, overload
 
 from vector2.core import osfs
@@ -33,12 +31,35 @@ from vector2.core.errors import (
     Invalid,
     NotFound,
     StartupError,
-    Unavailable,
-    VectorError,
 )
-from vector2.data.model import Meta, Model, constraint, meta_of, quoted
+from vector2.data.database.add_many import add_rows
+from vector2.data.database.checks import (
+    ADD_ALL_LIMIT,
+    SET_MANY_LIMIT,  # noqa: F401, the docs name it
+    UNLIMITED,
+    _kind,
+    _unique_key,
+    counted,
+    in_lock_order,
+    set_many_checks,
+)
+from vector2.data.database.conditions import _need_transaction, _places, _scoped_select, _select, _tenant_and
+from vector2.data.database.errors import (
+    DatabaseDown,
+    KeyReused,  # noqa: F401, the app and the API document take it from here
+    PoolTimeout,
+    _explained,
+    _failure,
+    _standby_failure,
+)
+from vector2.data.database.idempotency import claim, remember
+from vector2.data.database.number_change import change_numbers
+from vector2.data.database.raw_sql import NO_CLASS, _plain_class, _raw_update_hint, _written
+from vector2.data.database.upsert import save_by_statement, save_in_steps
+from vector2.data.database.values import _insert_checked, _key, _new_row, _tenant_refs, _values
+from vector2.data.model import Meta, Model, meta_of, quoted
 from vector2.data.schema import create_sql
-from vector2.data.select import Change, Column, Condition, Given, Place, Select, is_tenant
+from vector2.data.select import Change, Column, Condition, Place, Select
 from vector2.data.soft import hides_deleted, marks_only
 from vector2.data.tenant import check_sql, is_unscoped, scope
 from vector2.data.texts import sql_of
@@ -47,23 +68,6 @@ from vector2.data.tx import Contended, Isolation, current, transaction
 from vector2.core.types import shape_of
 from vector2.runtime import pulse
 
-log = logging.getLogger("vector2")
-
-# Without a limit a query may give so many rows. More is an error, because a
-# table grows, and one day the answer would be too large.
-UNLIMITED = 1000
-# Rows that one `set_many` changes. Bigger dicts are split by the caller.
-SET_MANY_LIMIT = 1000
-# Rows that one `add_all` may store. Bigger lists are split by the caller.
-ADD_ALL_LIMIT = 1000
-# A save that keeps losing against others gives up.
-_SAVE_TRIES = 5
-_NOT_SAVED = "this {} could not be saved: it was changed or deleted meanwhile. Read it again"
-# Rows of one INSERT. Few sizes, so that few statements are prepared.
-ROWS_TOGETHER = (128, 64, 32, 16, 8, 7, 6, 5, 4, 3, 2, 1)
-# Conditions of one `counts`.
-MOST_COUNTS = 100
-
 _MAKERS = {
     "date": date.fromisoformat,
     "datetime": datetime.fromisoformat,
@@ -71,30 +75,6 @@ _MAKERS = {
     "decimal": Decimal,
     "json": json.loads,
 }
-
-
-KEYS = "vector2_idempotency"
-# How long a stored answer is given again.
-KEY_HOURS = 24
-
-
-class KeyReused(VectorError):
-    """The client sent an Idempotency-Key again, with another request."""
-
-    status = 422
-    code = "E_IDEMPOTENCY_KEY"
-
-
-class PoolTimeout(Unavailable):
-    """All database connections were in use for too long."""
-
-    code = "E_POOL_TIMEOUT"
-
-
-class DatabaseDown(Unavailable):
-    """The database cannot be reached, or the connection broke."""
-
-    code = "E_DATABASE_DOWN"
 
 
 @filtered
@@ -460,72 +440,14 @@ class Db:
 
     async def _save_by(self, meta: Meta, row: Any, fields: tuple[str, ...], changes: dict[str, Any]) -> Any:
         """One INSERT ... ON CONFLICT: the database decides which of the two it is."""
-        if meta.encrypted:
-            # A value is sealed for the key of its row, which is only known after the row is found.
-            return await self._save_in_steps(meta, row, fields, changes, add_first=False)
-        tenant = scope(meta)
-        given = _new_row(meta, row, tenant)
-        read = None
-        if version := meta.version_name:
-            read = given.pop(version, None)
-        values = _values(meta, given)
-        table = quoted(meta.table)
-        # Something must be set, or the row would not be returned.
-        sets = [f"{quoted(name)} = EXCLUDED.{quoted(name)}" for name in (changes or meta.unique_keys[fields][:1])]
-        where = []
-        if tenant is not None:
-            values.append(tenant)
-            where.append(f"{table}.{quoted(meta.tenant_name)} = ${len(values)}")
-        if meta.soft_name and hides_deleted():
-            where.append(f"{table}.{quoted(meta.soft_name)} IS NULL")
-        if version:
-            sets.append(f"{quoted(version)} = {table}.{quoted(version)} + 1")
-            if read is not None:
-                values.append(read)
-                where.append(f"{table}.{quoted(version)} = ${len(values)}")
-        places = ", ".join(f"${i + 1}" for i in range(len(given)))
-        sql = (
-            f"INSERT INTO {table} ({', '.join(map(quoted, given))}) VALUES ({places}) "
-            f"ON CONFLICT ({', '.join(map(quoted, fields))}) DO UPDATE SET {', '.join(sets)}"
-            f"{' WHERE ' + ' AND '.join(where) if where else ''} RETURNING {meta.names}"
-        )
-        row_tenant = given[meta.tenant_name] if meta.tenant_name else None
-        rows = await self._write_refs(meta, sql, values, _tenant_refs(meta, given), row_tenant)
-        if not rows:
-            raise Conflict(_NOT_SAVED.format(meta.cls.__name__))
-        return rows[0]
+        return await save_by_statement(self, meta, row, fields, changes)
 
     async def _save_in_steps(
         self, meta: Meta, row: Any, fields: tuple[str, ...], changes: dict[str, Any], *, add_first: bool,
     ) -> Any:
         """For databases without a safe single statement: add, or else read and
         change. The unique key of the database keeps it at one row."""
-        wanted = Select(meta.cls).where(
-            *(getattr(meta.cls, name) == getattr(row, name) for name in meta.unique_keys[fields])
-        )
-        version = meta.version_name
-        inside = self._in_transaction()
-        failed: Conflict | None = None
-        for attempt in range(_SAVE_TRIES):
-            found = None
-            if attempt or not add_first:
-                # A locking read sees what another transaction has stored meanwhile.
-                found = await self.first(wanted.lock() if inside and add_first else wanted)
-                if found is None and failed is not None and inside:
-                    break
-            try:
-                if found is None:
-                    return await self.add(dataclasses.replace(row, **{version: None}) if version else row)
-                if version and getattr(row, version) not in (None, getattr(found, version)):
-                    raise Conflict(_NOT_SAVED.format(meta.cls.__name__))
-                return await self.update(found, **changes) if changes else found
-            except Conflict as error:
-                # Inside a transaction a lost race may have ended it, so nothing more is written there.
-                # Also a refused add has ended the transaction, except on MySQL, which adds first.
-                if inside and (not add_first or getattr(error, "busy", False)):
-                    raise
-                failed = error
-        raise failed if failed else Conflict(_NOT_SAVED.format(meta.cls.__name__))
+        return await save_in_steps(self, meta, row, fields, changes, add_first=add_first)
 
     def _in_transaction(self) -> bool:
         return current() is not None
@@ -545,51 +467,7 @@ class Db:
             return await self._add_rows(rows)
 
     async def _add_rows(self, rows: list[Any]) -> list[Any]:
-        meta = meta_of(type(rows[0]))
-        tenant = scope(meta)
-        if len(rows) == 1 or meta.encrypted or any(type(row) is not meta.cls for row in rows):
-            return [await self.add(row) for row in rows]
-        found = [_new_row(meta, row, tenant) for row in rows]
-        refs: dict[str, tuple[Meta, dict[Any, None]]] = {}
-        for given in found:
-            for target, value in _tenant_refs(meta, given):
-                refs.setdefault(target.table, (target, {}))[1][value] = None
-        if not _together(meta, found, refs, tenant):
-            return [await self.add(row) for row in rows]
-        values = [_values(meta, given) for given in found]
-        if refs:
-            await self._hold(refs, tenant)
-        stored: list[Any] = []
-        while len(stored) < len(rows):
-            n = next(size for size in ROWS_TOGETHER if size <= len(rows) - len(stored))
-            part = values[len(stored):len(stored) + n]
-            sql = _insert_sql(meta.table, tuple(found[0]), meta.names, n)
-            made = await self._write(meta, sql, [value for row in part for value in row])
-            key = meta.key.name
-            if key in found[0]:
-                by_key = {getattr(row, key): row for row in made}
-                stored += [by_key[given[key]] for given in found[len(stored):len(stored) + n]]
-            else:
-                # The numbers are given in the order of VALUES. The order of RETURNING is not promised.
-                stored += sorted(made, key=lambda row: getattr(row, key))
-        return stored
-
-    async def _hold(self, refs: dict[str, tuple[Meta, dict[Any, None]]], tenant: str) -> None:
-        """Checks that these rows are in the tenant, and holds them until the
-        transaction ends, as `add` does. One statement for all of them."""
-        values: list[Any] = [tenant]
-        checks = []
-        for target, keys in refs.values():
-            values.append(list(keys))
-            checks.append(
-                f"(SELECT count(*) FROM (SELECT 1 FROM {quoted(target.table)} WHERE {quoted(target.key.name)} = "
-                f"ANY(${len(values)}) AND {quoted(target.tenant_name)} = $1 ORDER BY {quoted(target.key.name)} "
-                f'FOR SHARE) AS "held") AS "n{len(values)}"'
-            )
-        rows, _ = await self._run(f"SELECT {', '.join(checks)}", values)
-        for (target, keys), n in zip(refs.values(), rows[0].values(), strict=True):
-            if n != len(keys):
-                raise NotFound(f"there is no such {target.cls.__name__}")
+        return await add_rows(self, rows)
 
     async def update[M: Model](self, row: M, **changes: Any) -> M:
         """Changes these fields of the row and returns it as it is now. Raises
@@ -635,47 +513,7 @@ class Db:
 
         A decrement below its least value (0 unless said) changes nothing and
         raises `Conflict`. Returns the row as it is now."""
-        meta = meta_of(model)
-        tenant = scope(meta)
-        if not changes:
-            raise TypeError("say what to change: db.change(Stock, id, Stock.quantity.decrement(1))")
-        values: list[Any] = [key]
-        sets, guards = [], []
-        for change in changes:
-            if not isinstance(change, Change):
-                raise TypeError(f"{change!r} is not a change. Use Stock.quantity.decrement(1)")
-            column = change.column
-            if column.model is not model:
-                raise TypeError(f"{column!r} does not belong to {model.__name__}")
-            if column.name == meta.tenant_name:
-                raise Invalid(f"{column.name}: the tenant of {meta.cls.__name__} cannot change")
-            field = meta.columns[column.name]
-            if field.ref and meta.target(field).tenant_name:
-                raise Invalid(f"{column.name}: use db.update() to set a tenant reference")
-            name = quoted(column.name)
-            values.append(change.by)
-            by = f"${len(values)}"
-            sets.append(f"{name} = {name} {'+' if change.up else '-'} {by}")
-            if change.bound is not None:
-                values.append(change.bound)
-                if change.up:
-                    guards.append(f"{name} + {by} <= ${len(values)}")
-                else:
-                    guards.append(f"{name} - {by} >= ${len(values)}")
-        if len({change.column.name for change in changes}) != len(changes):
-            raise TypeError("change each field once")
-        if version := meta.version_name:
-            sets.append(f"{quoted(version)} = {quoted(version)} + 1")
-        where = " AND ".join([f"{quoted(meta.key.name)} = $1", *guards])
-        where += _tenant_and(meta, tenant, values)
-        sql = f"UPDATE {quoted(meta.table)} SET {', '.join(sets)} WHERE {where} RETURNING {meta.names}"
-        rows = await self._write(meta, sql, values)
-        if rows:
-            return rows[0]
-        if not await self._exists(meta, key):
-            raise NotFound(f"there is no such {model.__name__}")
-        names = " and ".join(change.column.name for change in changes if change.bound is not None)
-        raise Conflict(f"{names}: not enough left for this change")
+        return await change_numbers(self, model, key, changes)
 
     async def set_many[M: Model](
         self, model: type[M], column: Column, values: dict[object, Any], *, keep_version: bool = False
@@ -977,39 +815,10 @@ class Db:
         """The stored answer of a request with this key, or None when this
         request is the first. Then the transaction holds the key. A key stored
         before the canonical digest has the `legacy` digest, and still matches it."""
-        whole = "\x1f".join((tenant, route, key))
-        rows, _ = await self._run("SELECT pg_try_advisory_xact_lock(hashtextextended($1, 2020))", [whole])
-        if not rows[0]["pg_try_advisory_xact_lock"]:
-            raise Conflict("a request with this Idempotency-Key is still running")
-        # The key is claimed first. A row that this transaction cannot see yet,
-        # under repeatable read or serializable, is a serialization failure:
-        # the command runs again with a new snapshot and finds the answer.
-        rows, _ = await self._run(
-            f"INSERT INTO {KEYS} AS k (tenant, route, key, digest) VALUES ($1, $2, $3, $4) "
-            f"ON CONFLICT (tenant, route, key) DO UPDATE SET digest = EXCLUDED.digest, "
-            f"answer = NULL, made = now() WHERE k.made <= now() - interval '{KEY_HOURS} hours' "
-            f"RETURNING 1 AS mine",
-            [tenant, route, key, digest],
-        )
-        if rows:
-            return None  # new, or its old answer was too old
-        rows, _ = await self._run(
-            f"SELECT digest, answer FROM {KEYS} WHERE tenant = $1 AND route = $2 AND key = $3",
-            [tenant, route, key],
-        )
-        row = rows[0]
-        if row["digest"] not in (digest, legacy):
-            raise KeyReused("this Idempotency-Key was used for another request")
-        if row["answer"] is None:
-            raise Conflict("a request with this Idempotency-Key is still running")
-        json.loads(row["answer"])  # stored by us, but checked before it goes out
-        return _native.stored_json(row["answer"])
+        return await claim(self, tenant, route, key, digest, legacy)
 
     async def _remember(self, tenant: str, route: str, key: str, answer: str) -> None:
-        await self._run(
-            f"UPDATE {KEYS} SET answer = $4 WHERE tenant = $1 AND route = $2 AND key = $3",
-            [tenant, route, key, answer],
-        )
+        await remember(self, tenant, route, key, answer)
 
 
 @contextlib.asynccontextmanager
@@ -1079,334 +888,8 @@ async def _connect(settings, folder, read_only=False):
             native.close()
 
 
-def _standby_failure(kind, code, message, constraint):
-    # The monitor logs transitions, not a warning on every connection attempt.
-    if kind in ("connect", "lost"):
-        return DatabaseDown("standby unavailable, check replica health")
-    return _failure(kind, code, message, constraint)
-
-
-def _failure(kind: str, code: str | None, message: str, constraint: str | None) -> Exception:
-    """Called by the engine. Clients see the text of a `VectorError`, so the
-    reason only goes to the log."""
-    match kind:
-        case "pool_timeout":
-            return PoolTimeout("the database is busy, try again")
-        case "timeout":
-            return DeadlineExceeded("the answer took too long")
-        case "connect" | "lost":
-            log.warning("%s", message)
-            error = DatabaseDown("the database cannot be reached, try again")
-            error.add_note(message)
-            return error
-        case "ended":
-            return DatabaseError(
-                "the transaction has ended. A task that outlives its command cannot use it"
-            )
-        case "refused" if code in ("40001", "40P01"):
-            error = Contended("another request changed the same data at the same time, try again")
-            error.sqlstate = code
-            error.add_note(message)
-            return error
-        case "refused" if code == "55P03":
-            return Conflict("another request holds a lock on this data, try again")
-        case _:
-            return DatabaseError(message, code, constraint)
-
-
-def _unique_key(meta: Meta, columns: tuple[Column, ...]) -> tuple[str, ...]:
-    """The database columns of the unique key that stands on exactly these fields."""
-    if columns and all(isinstance(column, Column) and column.model is meta.cls for column in columns):
-        wanted = {column.name for column in columns}
-        for fields, declared in meta.unique_keys.items():
-            if set(declared) == wanted:
-                return fields
-    raise TypeError(
-        f"save_by needs the columns of one unique key of {meta.cls.__name__}, not {list(columns)!r}. "
-        "Declare Unique() on the field or unique=[(...)] on the model"
-    )
-
-
-def _kind(column: Column) -> str:
-    return next(field.shape.kind for field in meta_of(column.model)._read[0] if field.name == column.name)
-
-
 def _take_keys(db: "Db", settings: DatabaseSettings) -> None:
     if settings.encryption_key is not None or settings.old_encryption_keys is not None:
         from vector2.data.crypt import keys_of
 
         db._keys = keys_of(settings)
-
-
-def _plain_class(into: type | None) -> None:
-    """A row read by hand is not opened, so it must not look like an opened one."""
-    meta = vars(into).get("__vector_model__") if isinstance(into, type) else None
-    if meta is not None and meta.encrypted:
-        raise TypeError(f"db.sql cannot open the Encrypted() fields of {into.__name__}. Read them with db.all")
-
-
-def _need_transaction(what: str) -> None:
-    handle = current()
-    if handle is None or handle.tx.ended:
-        raise TypeError(
-            f"{what} needs a transaction, else the lock ends at once. "
-            "Use it in a @command or in `async with db.transaction():`"
-        )
-
-
-def _explained(error: DatabaseError, meta: Meta) -> Exception | None:
-    """What a broken rule of the table means for the client."""
-    rules, taken = explanations(meta)
-    unique = error.code == "23505"
-    for name, status, message in rules:
-        if (status == 409) == unique and error.constraint == name:
-            return Conflict(message) if unique else Invalid(message)
-    return Conflict(taken) if unique else None
-
-
-def explanations(meta: Meta) -> tuple[list[tuple[str, int, str]], str]:
-    """Each rule of the table that the client may break, as (constraint, status,
-    message), and the answer to a duplicate of another rule. A 409 rule counts
-    only for a duplicate (23505), the first that fits wins. The engine reads the
-    same list for the rows it writes without Python (`Explain` in v2-db)."""
-    rules: list[tuple[str, int, str]] = []
-    for fields, columns in meta.unique_keys.items():
-        rules.append((constraint(meta.table, fields, "key"), 409, f"this {' and '.join(columns)} is already taken"))
-    for columns in (*((name,) for name in meta.columns), *meta.unique):
-        rules.append((constraint(meta.table, columns, "key"), 409, f"this {' and '.join(columns)} is already taken"))
-    for column in meta.columns.values():
-        if column.ref:
-            rules.append((constraint(meta.table, (column.name,), "fkey"), 400,
-                          f"{column.name}: there is no such {meta.target(column).cls.__name__}"))
-        rules.append((constraint(meta.table, (column.name,), "check"), 400, f"{column.name}: the value is not allowed"))
-    return rules, f"this {meta.cls.__name__} exists already"
-
-
-def counted(select: Select[Any], conditions: tuple[Any, ...]) -> tuple[Select[Any], tuple[Condition, ...]]:
-    """The checks of `counts`, the same for every database."""
-    if select.locking:
-        raise TypeError("counts() takes no lock. Lock the rows with db.all(...)")
-    if not 1 <= len(conditions) <= MOST_COUNTS:
-        raise TypeError(f"counts() takes 1 to {MOST_COUNTS} conditions. For one number use db.count(...)")
-    return select, Select(select.model).where(*conditions).conditions
-
-
-def _select[M: Model](select: Select[M] | type[M]) -> Select[M]:
-    if not isinstance(select, Select):
-        return Select(meta_of(select).cls)
-    if select.size is not None or select.filters or select.shown or select.action is not None:
-        raise TypeError(
-            "a query with .page(), .filter() or .only() is a route, the engine serves it. "
-            "Leave them out to read the rows in code"
-        )
-    return select
-
-
-def _scoped_select[M: Model](select: Select[M], meta: Meta, tenant: str | None) -> Select[M]:
-    conditions = select.conditions
-    if meta.soft_name and hides_deleted():
-        conditions += (getattr(meta.cls, meta.soft_name) == None,)  # noqa: E711 (renders IS NULL)
-    if tenant is not None:
-        conditions += (getattr(meta.cls, meta.tenant_name) == tenant,)
-    return select if conditions is select.conditions else select._changed(conditions=conditions)
-
-
-def _tenant_and(meta: Meta, tenant: str | None, values: list[Any]) -> str:
-    sql = ""
-    if tenant is not None:
-        values.append(tenant)
-        sql = f" AND {quoted(meta.tenant_name)} = ${len(values)}"
-    if meta.soft_name and hides_deleted():
-        sql += f" AND {quoted(meta.soft_name)} IS NULL"
-    return sql
-
-
-NO_CLASS = (
-    'say which class the rows are: db.sql(t"SELECT ...", Order). Use a Model, or a @dataclass '
-    "whose fields have the names of the columns. Only a write without RETURNING needs none"
-)
-
-TENANT_HINT = (
-    "Caller.tenant works only in a page. In db.sql write the tenant as a value: "
-    "take caller: Caller in the route and write {caller.tenant}"
-)
-
-
-def set_many_checks(model: type[Model], column: Column, values: dict, keep_version: bool) -> Meta:
-    """The rules of `set_many`, the same for every database. Returns the model's meta."""
-    meta = meta_of(model)
-    if column.model is not model:
-        raise TypeError(f"{column!r} does not belong to {model.__name__}")
-    if column.name in (meta.key.name, meta.tenant_name, meta.version_name):
-        raise Invalid(f"{column.name}: set_many cannot change the key, the tenant or the version")
-    field = meta.columns[column.name]
-    if field.ref and meta.target(field).tenant_name:
-        raise Invalid(f"{column.name}: use db.update() to set a tenant reference")
-    if meta.version_name and not keep_version:
-        raise TypeError(
-            f"{meta.cls.__name__} has a version. Say keep_version=True to set these rows without "
-            "a new version, which readers that saw the old version will not notice"
-        )
-    if not values:
-        raise TypeError("say what to set: db.set_many(Item, Item.position, {id: 1})")
-    if len(values) > SET_MANY_LIMIT:
-        raise Invalid(f"set_many changes up to {SET_MANY_LIMIT} rows at a time. Split the dict")
-    return meta
-
-
-def in_lock_order(values: dict[object, Any]) -> list[tuple[object, Any]]:
-    """The same order in every call, so two calls on the same rows wait and do not deadlock."""
-    return sorted(values.items(), key=lambda item: str(item[0]))
-
-
-def _raw_update_hint(text: str) -> str:
-    """What to write instead of a raw UPDATE with SET, which the models do not check."""
-    if re.match(r"\s*UPDATE\b", text, re.IGNORECASE) and re.search(r"\bSET\b", text, re.IGNORECASE):
-        return (" A raw UPDATE with SET changes columns the models do not check. "
-                "Write db.update(row, field=value), or db.change(Model, key, Model.field.increment()).")
-    return ""
-
-
-async def counts_apart(db: Db, ref: Column, key: object, conditions: tuple[Any, ...]) -> list[int]:
-    """`counts_of` in two steps, for the other databases."""
-    await db.get(root_of(ref, "counts_of").cls, key)
-    return await db.counts(Select(ref.model).where(ref == key), *conditions)
-
-
-def _new_row(meta: Meta, row: Model, tenant: str | None) -> dict[str, Any]:
-    """The values of a new row. What the database fills in is left out."""
-    given = {}
-    for column in meta.columns.values():
-        value = getattr(row, column.name)
-        if column.name == meta.tenant_name and tenant is not None:
-            if value is not None:
-                raise Invalid(f"{column.name}: leave the tenant field empty to use the caller's tenant")
-            value = tenant
-        if value is None and column.made:
-            if column.sql_type == "uuid":
-                value = uuid.uuid7()
-            elif column.sql_type != "text":
-                continue  # the database knows it
-        given[column.name] = value
-    return given
-
-
-def _together(
-    meta: Meta, found: list[dict[str, Any]], refs: dict[str, tuple[Meta, dict[Any, None]]], tenant: str | None,
-) -> bool:
-    """Whether one INSERT can store these rows as single ones would be stored."""
-    first, key = found[0], meta.key.name
-    if not first or any(given.keys() != first.keys() for given in found):
-        return False
-    # Without one tenant for all, or when rows may point at each other, each row has its own check.
-    if refs and (tenant is None or meta.table in refs):
-        return False
-    if key in first:
-        # The answer is matched by key.
-        return all(batch.eligible(meta, given[key]) for given in found)
-    return batch.numbered(meta)
-
-
-@functools.lru_cache(maxsize=256)
-def _insert_sql(table: str, names: tuple[str, ...], returned: str, rows: int) -> str:
-    n = len(names)
-    places = ", ".join(f"({', '.join(f'${row * n + i + 1}' for i in range(n))})" for row in range(rows))
-    return f"INSERT INTO {quoted(table)} ({', '.join(map(quoted, names))}) VALUES {places} RETURNING {returned}"
-
-
-def _tenant_refs(meta: Meta, given: dict[str, Any]) -> list[tuple[Meta, Any]]:
-    """The rows of tenant models that these values point at. Each must be in the tenant."""
-    refs = []
-    for name, value in given.items():
-        column = meta.columns[name]
-        if not column.ref or value is None:
-            continue
-        target = meta.target(column)
-        if not target.tenant_name:
-            continue
-        # The key is among the values only for a new row. PostgreSQL checks a reference to the row itself.
-        key = given.get(meta.key.name)
-        if target.table == meta.table and batch.eligible(meta, value) and type(value) is type(key) and value == key:
-            continue
-        refs.append((target, value))
-    return refs
-
-
-def _insert_checked(
-    meta: Meta, given: dict[str, Any], values: list[Any], refs: list[tuple[Meta, Any]], tenant: str | None,
-) -> tuple[str, list[Any]]:
-    """An INSERT that stores the row only when every row in `refs` is in the
-    tenant. It holds them until the transaction ends, as separate checks would."""
-    params = [*values, tenant]
-    checks = []
-    for target, value in refs:
-        params.append(value)
-        checks.append(
-            f"(SELECT true FROM {quoted(target.table)} WHERE {quoted(target.key.name)} = ${len(params)} "
-            f"AND {quoted(target.tenant_name)} = ${len(values) + 1} FOR SHARE)"
-        )
-    # No casts: PostgreSQL takes the types from the columns, as it does for VALUES.
-    places = ", ".join(f"${i + 1}" for i in range(len(given)))
-    return (
-        f"INSERT INTO {quoted(meta.table)} ({', '.join(map(quoted, given))}) SELECT {places} "
-        f"WHERE {' AND '.join(checks)} RETURNING {meta.names}",
-        params,
-    )
-
-
-def _places(values: list[Any]) -> Place:
-    def place(value: Any) -> str:
-        if is_tenant(value):
-            raise TypeError(TENANT_HINT)
-        if value is Given:
-            raise TypeError("Given stands for the value of a client. It works only in .filter(name=...)")
-        values.append(value)
-        return f"${len(values)}"
-
-    return place
-
-
-def _key(row: Model, meta: Meta) -> object:
-    key = getattr(row, meta.key.name)
-    if key is None:
-        raise TypeError(f"this {meta.cls.__name__} is not stored yet. Use what db.add returns")
-    return key
-
-
-def _values(meta: Meta, given: dict[str, Any]) -> list[Any]:
-    """In the form for a statement. Lists and dataclasses become JSON."""
-    numbers = {name: i for i, name in enumerate(meta.columns)}
-    values = []
-    for name, value in given.items():
-        column = meta.columns[name]
-        if value is None and not column.nullable:
-            raise Invalid(f"{name}: is required")
-        if column.is_json and value is not None:
-            try:
-                value = meta.reader.to_json(numbers[name], value)
-            except ValueError as e:
-                raise Invalid(str(e)) from e
-        values.append(value)
-    return values
-
-
-def _written(statement: object, place: Place) -> str:
-    if not isinstance(statement, Template):
-        raise TypeError('write the SQL as a t-string: db.sql(t"SELECT ... {value}")')
-    parts = []
-    for part in statement:
-        if not isinstance(part, Interpolation):
-            parts.append(part)
-            continue
-        if part.conversion or part.format_spec:
-            raise TypeError(f"{{{part.expression}}}: a value for SQL takes no ! or :")
-        value = part.value
-        if isinstance(value, Template):
-            parts.append(_written(value, place))
-        elif isinstance(value, Column):
-            parts.append(f"{quoted(meta_of(value.model).table)}.{quoted(value.name)}")
-        elif isinstance(value, type):
-            parts.append(quoted(meta_of(value).table))
-        else:
-            parts.append(place(value))
-    return "".join(parts)

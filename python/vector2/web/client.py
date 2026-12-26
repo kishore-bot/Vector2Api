@@ -9,7 +9,6 @@ https to http is refused. Only idempotent methods are retried.
 
 import asyncio
 import http.client
-import ipaddress
 import random
 import socket
 import ssl
@@ -18,8 +17,8 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 
-from vector2.core.errors import VectorError
-from vector2.observe.trace_context import inject as inject_traceparent
+from vector2.core.outbound import OutboundError, Resolver, public_address
+from vector2.runtime.trace_context import inject as inject_traceparent
 
 ALLOWED_SCHEMES = ("http", "https")
 IDEMPOTENT = frozenset({"GET", "HEAD", "QUERY", "PUT", "DELETE", "OPTIONS"})
@@ -28,13 +27,6 @@ REDIRECT_STATUS = frozenset({301, 302, 303, 307, 308})
 # Sent only to the origin they were given for, never after a redirect to another one.
 CREDENTIALS = frozenset({"authorization", "cookie", "proxy-authorization"})
 _CHUNK = 64 * 1024
-
-
-class OutboundError(VectorError):
-    """The outside call failed, or its answer broke a rule."""
-
-    status = 502
-    code = "E_OUTBOUND"
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,23 +45,7 @@ class Response:
     body: bytes
 
 
-Resolver = Callable[..., list]
 Transport = Callable[[Target, str, Mapping[str, str], bytes | None, float, int], Response]
-
-
-# NAT64 (RFC 6052): a gateway turns these into the IPv4 address in the last 32 bits.
-_NAT64 = ipaddress.ip_network("64:ff9b::/96")
-# Deprecated ranges that `is_global` still counts as public: IPv4-compatible and site-local.
-_OLD = (ipaddress.ip_network("::/96"), ipaddress.ip_network("fec0::/10"))
-
-
-def _address(text: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
-    address = ipaddress.ip_address(text.split("%", 1)[0])
-    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
-        return address.ipv4_mapped
-    if isinstance(address, ipaddress.IPv6Address) and address in _NAT64:
-        return ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
-    return address
 
 
 def resolve_target(url: str, *, allow_private: bool = False, resolve: Resolver = socket.getaddrinfo) -> Target:
@@ -86,21 +62,9 @@ def resolve_target(url: str, *, allow_private: bool = False, resolve: Resolver =
         raise OutboundError("URLs with a user name or password are refused")
     host = parts.hostname
     port = port or (443 if parts.scheme == "https" else 80)
-    try:
-        infos = resolve(host, port, type=socket.SOCK_STREAM)
-    except (OSError, UnicodeError) as error:  # UnicodeError: a name that IDNA cannot encode
-        raise OutboundError(f"Cannot find {host}") from error
-    addresses = []
-    for info in infos:
-        text = info[4][0]
-        address = _address(text)
-        if not allow_private and (not address.is_global or any(address in old for old in _OLD)):
-            raise OutboundError(f"{host} is a private address, and calls to it are refused")
-        addresses.append(text.split("%", 1)[0])
-    if not addresses:
-        raise OutboundError(f"Cannot find {host}")
+    address = public_address(host, port, allow_private=allow_private, resolve=resolve)
     path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
-    return Target(parts.scheme, host, port, path, addresses[0])
+    return Target(parts.scheme, host, port, path, address)
 
 
 def send_once(target: Target, method: str, headers: Mapping[str, str], body: bytes | None,

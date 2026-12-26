@@ -1,11 +1,11 @@
 # 🧑‍🏫 Tutorial: a task app with login and roles
 
-You build a small backend for a team. People sign up, write tasks and see only their own. The team lead sees all of them. It uses the login, the roles, the search, the sums and the pages of version 0.4.0, and SQLite, so you need no database server.
+You build a small backend for a team. People sign up, write tasks and see only their own. The team lead sees all of them. It uses the login, the roles, the search, the sums and the pages, and SQLite, so you need no database server.
 
 Every file on this page is run by a test of this repository (`tests/test_tutorial.py`), as it stands here.
 
 > [!NOTE]
-> You need version 0.4.0. It is a pre-release: see [how to install it](upgrade-to-0-4.md#install). Read [Getting started](getting-started.md) first if you are new.
+> You need version 0.4.0 or newer: `pip install --upgrade vector2api`. Read [Getting started](getting-started.md) first if you are new.
 
 ## 1. Make the project
 
@@ -40,8 +40,7 @@ name = "tasks.db"
 from datetime import datetime
 from typing import Annotated
 
-from vector2 import Model, key, now
-from vector2.data.model import Searchable
+from vector2 import Model, Searchable, key, now
 
 
 class Task(Model, tenant=True):
@@ -131,8 +130,7 @@ Bodies and answers are always classes. The engine checks the limits before your 
 `features/tasks/unit.py`:
 
 ```python
-from vector2 import Caller, Db, Select, command, query, unit
-from vector2.data.paging import Page
+from vector2 import Caller, Db, Page, Select, command, query, unit
 
 from features.tasks.models import Task
 from features.tasks.schemas import NewTask, OwnerTotal
@@ -252,9 +250,7 @@ app = make()
 ```python
 import asyncio
 
-from vector2 import StoredRoles
-from vector2.config.settings import Config
-from vector2.data.db import open_db
+from vector2 import Config, StoredRoles, open_db
 from vector2.login.stored import MODELS
 
 from features.tasks.models import Task

@@ -14,7 +14,7 @@ import uuid
 
 import pytest
 
-from vector2.ai import sandbox
+from vector2.runtime import sandbox
 from vector2.core.errors import Invalid, Unavailable
 from vector2.core.osfs import selector_loop_factory
 
@@ -193,3 +193,10 @@ except OSError:
 """
     outcome = strict(code)
     assert outcome.ok and outcome.isolated and outcome.stdout.split() == [b"blocked"], outcome
+
+
+def test_the_documented_module_still_has_the_same_names():
+    from vector2.ai import sandbox as documented
+
+    assert {"run_python", "Outcome"} <= set(documented.__all__)
+    assert all(getattr(documented, name) is getattr(sandbox, name) for name in documented.__all__)

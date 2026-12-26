@@ -4,6 +4,7 @@
 job, so temporary failures retry with backoff. See `vector2.mail.inbound` for the gateway.
 """
 
+from vector2.mail import part as _part  # noqa: F401, registers the mail part with the core
 from vector2.mail.errors import MailInvalid, MailRejected, MailTemporary, MailTooLarge
 from vector2.mail.settings import MailSettings
 

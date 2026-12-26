@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from vector2.cli.guard_task import _KEYS_SCHEMA, _migrations
+from vector2.devtools.guard.task import _KEYS_SCHEMA, _migrations
 from vector2.cli.release_contracts import check_migrations, require_compatible
 from vector2.core.errors import CliError
 from vector2.data.migrate import history

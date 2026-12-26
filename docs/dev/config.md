@@ -109,7 +109,7 @@ Settings for your code are a class with `@settings`:
 ```python
 from typing import Literal
 
-from vector2.config.settings import settings
+from vector2 import settings
 
 
 @settings("shop")
@@ -145,8 +145,7 @@ The key file can be given with the environment variable `VECTOR_KEY_FILE`.
 In code, a secret field is a `Secret` inside a `@settings` class. It shows itself as redacted, and only `reveal()` gives the text. The value comes from the vault under the same name (`shop.api_key`):
 
 ```python
-from vector2 import Secret
-from vector2.config.settings import settings
+from vector2 import Secret, settings
 
 @settings("shop")
 class Shop:

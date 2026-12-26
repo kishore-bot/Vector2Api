@@ -4,7 +4,7 @@ from dataclasses import FrozenInstanceError
 
 import pytest
 
-from vector2.cli.agent_perm import LEVELS, ROLES, Policy
+from vector2.devtools.guard.policy import LEVELS, ROLES, Policy
 
 
 READ_CAPABILITIES = {

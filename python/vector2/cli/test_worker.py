@@ -7,7 +7,7 @@ import sys
 import tomllib
 
 from vector2 import _native
-from vector2.cli.load import folder_of, load_app
+from vector2.api.load import folder_of, load_app
 from vector2.config.settings import FILE, Config, _test_database
 from vector2.core import osfs
 from vector2.core.errors import CliError

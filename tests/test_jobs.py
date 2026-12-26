@@ -12,8 +12,8 @@ import pytest
 from vector2 import App, Caller, Contended, Db, Model, Secret, command, job, job_id, key, outside, query, unit, unscoped
 from vector2.api.docs import render
 from vector2.api.explain import explain
-from vector2.cli.guard_task import _contracts
-from vector2.cli.mcp_project import inspect_project
+from vector2.devtools.guard.task import _contracts
+from vector2.devtools.mcp.project import inspect_project
 from vector2.config.settings import Config
 from vector2.core.errors import DatabaseError, StartupError
 from vector2.data.db import open_db

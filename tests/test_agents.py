@@ -12,12 +12,12 @@ import vector2
 from vector2 import App, Caller, Flow, MaxLen, agent_flow, command, query, stream, unit
 from vector2.api.docs import render
 from vector2.api.explain import explain
-from vector2.cli import mcp_operations
-from vector2.cli.agent_perm import Policy
+from vector2.devtools.mcp import operations as mcp_operations
+from vector2.devtools.guard.policy import Policy
 from vector2.cli.dashboard_data import graph as dashboard_graph
-from vector2.cli.guard import Guard
-from vector2.cli.guard_store import activity, approve, preview
-from vector2.cli.mcp_project import inspect_project
+from vector2.devtools.guard.guard import Guard
+from vector2.devtools.guard.store import activity, approve, preview
+from vector2.devtools.mcp.project import inspect_project
 from vector2.core.errors import CliError, DeadlineExceeded, Overloaded
 
 
@@ -248,7 +248,7 @@ async def test_official_mcp_client_lists_calls_and_audits_application_permission
         "app = App(Inventory, config={}, tokens={'fixture-bound-token': Caller('first', 'actor', ('items:read',))})\n",
         encoding="utf-8",
     )
-    from vector2.cli.load import load_app
+    from vector2.api.load import load_app
 
     app = load_app(str(app_file))
     async with app.serve(**tls.files) as server:

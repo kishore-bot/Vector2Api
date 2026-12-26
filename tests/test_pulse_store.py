@@ -169,6 +169,44 @@ def test_pulse_readers_report_persistent_writer_lock(tmp_path, monkeypatch):
         assert "Check the local Pulse store" not in frame
 
 
+@pytest.mark.parametrize("code", [sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_READONLY_ROLLBACK])
+def test_a_reader_tries_again_when_a_writer_just_removed_its_journal(tmp_path, monkeypatch, code):
+    pulse_store._write(tmp_path, "0" * 32, [_record(1)], 2)
+    connect, tries = sqlite3.connect, []
+
+    def fails_once(*args, **kwargs):
+        tries.append(args)
+        if len(tries) <= failures:
+            error = sqlite3.OperationalError("a bad moment")
+            error.sqlite_errorcode = code
+            raise error
+        return connect(*args, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", fails_once)
+    failures = 1
+    assert _without_session(tmp_path) == [_record(1)] and len(tries) == 2
+    # A file that never opens is still an error, after a bounded time.
+    monkeypatch.setattr(pulse_store, "_READ_BUSY_SECONDS", 0.05)
+    failures = 10**9
+    with pytest.raises(pulse_store.PulseStoreError, match="valid Pulse database"):
+        pulse_store.read_records(tmp_path)
+
+
+def test_a_side_file_that_goes_away_while_it_is_checked_is_no_error(tmp_path, monkeypatch):
+    pulse_store._write(tmp_path, "0" * 32, [_record(1)], 2)
+    stat_of = pulse_store.os.stat
+
+    def deleted(name, *args, **kwargs):
+        if not str(name).endswith("-journal"):
+            return stat_of(name, *args, **kwargs)
+        found = list(stat_of(pulse_store._NAME, *args, **kwargs))
+        found[stat.ST_NLINK] = 0
+        return pulse_store.os.stat_result(found)
+
+    monkeypatch.setattr(pulse_store.os, "stat", deleted)
+    assert _without_session(tmp_path) == [_record(1)]
+
+
 @pytest.mark.parametrize("link", ["directory", "symbolic", "hard", "journal"])
 async def test_pulse_store_rejects_links(tmp_path, caplog, link):
     local = tmp_path / ".vector"

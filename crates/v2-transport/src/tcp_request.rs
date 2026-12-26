@@ -20,7 +20,7 @@ use hyper::body::{Body, Frame, Incoming, SizeHint};
 use tokio::time::{Instant, Sleep, sleep_until, timeout_at};
 use v2_core::edge::add_missing;
 use v2_core::limits::Permit;
-use v2_core::pulse::{Outcome, Pulse, Request as PulseRequest, Span, SpanKind};
+use v2_core::pulse::{Outcome, Pulse, Request as PulseRequest, Span, SpanKind, Trace};
 use v2_core::route_limits::AdaptivePermit;
 use v2_core::{BodyRule, Error, Head, Parts, Reply, Response as AppResponse, Service};
 
@@ -309,6 +309,11 @@ impl TcpRequests {
             if Instant::now() >= deadline {
                 return Err(GrpcStatus::DeadlineExceeded);
             }
+            // The route, the caller and the limits are admitted before the
+            // message is read, so a refused call costs no read and no decode.
+            let call = self
+                .admit_grpc(&head, method, &mut finish, peer)
+                .map_err(|error| GrpcStatus::from_http(error.status))?;
             let message = timeout_at(deadline, grpc::read_message(&mut input, max))
                 .await
                 .map_err(|_| GrpcStatus::DeadlineExceeded)??;
@@ -327,7 +332,7 @@ impl TcpRequests {
                 return Err(GrpcStatus::ResourceExhausted);
             }
             let call = self
-                .admit(&head, &mut finish, peer)
+                .admit_body(call, &head, &mut finish, peer)
                 .map_err(|error| GrpcStatus::from_http(error.status))?;
             if call.body == BodyRule::Forbidden && !input.body.is_empty() {
                 return Err(GrpcStatus::InvalidArgument);
@@ -430,21 +435,87 @@ impl TcpRequests {
             headers: &head.headers,
             peer: Some(peer),
         };
-        let trace = finish.record.as_ref().map(|record| record.trace().clone());
-        let admitted = catch_unwind(AssertUnwindSafe(|| match &trace {
+        let admitted = self.step(finish, |trace, admission| match trace {
             None => self.service.admit(&view),
+            Some(trace) => self.service.admit_traced(&view, trace, admission),
+        });
+        self.seat(admitted, finish)
+    }
+
+    /// Runs one admission step. With Pulse on, the step is an admission span.
+    fn step<T>(
+        &self,
+        finish: &Finish,
+        check: impl FnOnce(Option<&Arc<Trace>>, Option<u16>) -> Result<T, AppResponse>,
+    ) -> Result<T, AppResponse> {
+        let trace = finish.record.as_ref().map(|record| record.trace().clone());
+        catch_unwind(AssertUnwindSafe(|| match &trace {
+            None => check(None, None),
             Some(trace) => {
                 let span = trace.span(SpanKind::Admission, None);
-                self.service.admit_traced(&view, trace, span.id())
+                check(Some(trace), span.id())
             }
-        }));
+        }))
+        .unwrap_or_else(|_| Err(Error::Internal.into()))
+    }
+
+    /// Admits a gRPC call before its message is read. The route is found by
+    /// its template, since its path values come from the message.
+    fn admit_grpc(
+        &self,
+        head: &http::request::Parts,
+        method: &GrpcMethod,
+        finish: &mut Finish,
+        peer: IpAddr,
+    ) -> Result<v2_core::Call, AppResponse> {
+        let (http_method, template) = method.route();
+        let view = Head {
+            method: http_method,
+            path: template,
+            query: "",
+            headers: &head.headers,
+            peer: Some(peer),
+        };
+        let admitted = self.step(finish, |trace, admission| {
+            self.service.admit_early(&view, trace, admission)
+        });
+        self.seat(admitted, finish)
+    }
+
+    /// Reads the values of a gRPC call admitted by `admit_grpc`, once its
+    /// message is decoded into the request.
+    fn admit_body(
+        &self,
+        call: v2_core::Call,
+        head: &http::request::Parts,
+        finish: &mut Finish,
+        peer: IpAddr,
+    ) -> Result<v2_core::Call, AppResponse> {
+        let view = Head {
+            method: &head.method,
+            path: head.uri.path(),
+            query: head.uri.query().unwrap_or(""),
+            headers: &head.headers,
+            peer: Some(peer),
+        };
+        let admitted = self.step(finish, |trace, admission| {
+            self.service.admit_late(call, &view, trace, admission)
+        });
+        admitted.inspect_err(|refusal| finish.refused(refusal.status))
+    }
+
+    /// The checks after a successful admission: places, shedding and seats.
+    fn seat(
+        &self,
+        admitted: Result<v2_core::Call, AppResponse>,
+        finish: &mut Finish,
+    ) -> Result<v2_core::Call, AppResponse> {
         let mut call = match admitted {
-            Err(_) => return Err(Error::Internal.into()),
-            Ok(Err(refusal)) => {
+            Err(refusal) => {
                 finish.refused(refusal.status);
                 return Err(refusal);
             }
-            Ok(Ok(call)) => call,
+            Ok(call) => call,
         };
         finish.permits = std::mem::take(&mut call.permits);
         finish.adaptive_permit = call.adaptive_permit.take();
@@ -458,7 +529,9 @@ impl TcpRequests {
             return Err(Error::Busy.into());
         }
         if call.events {
-            let sessions = self.events.get_or_init(Arc::default);
+            let sessions = self
+                .events
+                .get_or_init(|| Arc::new(Sessions::of(&self.limits)));
             match sessions.enter(&call) {
                 Ok(seat) => finish.session = Some(seat),
                 Err(refusal) => {

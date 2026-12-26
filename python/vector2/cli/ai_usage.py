@@ -7,7 +7,7 @@ from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
 
 from vector2.ai.usage import usage_report
-from vector2.cli.load import load_app
+from vector2.api.load import load_app
 from vector2.core import osfs
 from vector2.core.errors import CliError, DatabaseError, Invalid, VectorError
 from vector2.data.db import open_db

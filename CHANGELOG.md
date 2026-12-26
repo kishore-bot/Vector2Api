@@ -2,6 +2,37 @@
 
 All notable changes to Vector2API. Versions follow the tags (`vX.Y.Z`).
 
+## 1.0.0 (not released yet)
+
+How to upgrade: [the steps](docs/dev/upgrade-to-1-0.md).
+
+### Change your code
+- Breaking: `--approve-action` of `vector mcp` and `vector guard task` is gone. A person approves a reviewed action at a terminal with `vector guard grant`. It holds for 10 minutes and one call. An `ASK` answer has `action`, the name of the action, in place of `approval`. Run `vector agent setup` again if your MCP settings have the old flag.
+- App operations that write, called through `vector mcp`, pass the same Guard steps as other tools that change something: the policy, `review_tools` (new name: `call_operation`), the live checks and the audit. A write is refused, with the reason, while the checks of the project fail.
+- `[session]`: a request that writes and has the session cookie needs an `Origin` of your own website or of `[cors] origins`, else 403. Browsers send it. A script that sends the cookie sets it. See [the session section](docs/dev/routing-and-web.md).
+- Payments: the table `payment_receipts` has two more columns. Paid calls fail, and nothing is charged, until your table has them: see [the steps](docs/dev/payments.md#-upgrade-a-payment_receipts-table). An AP2 mandate pays once, so give each one a `jti`. The facilitator URL is `https`; plain `http` is for this computer only.
+- File bridges and FTP refuse a server with a private address. For a server of your own network pass `allow_private=True`.
+- One address may call a `@webhook` route 100 times a second. Set another `rate=` if you need more, and `[proxy]` when you are behind one.
+- `.vector/` must be a real folder of yours, not a link.
+
+- HTTP/3 takes at most 256 connections from one address, as TCP does (`Limits.tcp_connections_per_address`). A proxy that `[proxy]` names is not limited.
+- Text with a zero byte for PostgreSQL answers 400, not 500. A gRPC call without permission is refused before its message is read, so its answer no longer depends on the message.
+- `vector2-server` refuses a limit of 0 in its manifest, as Python does.
+
+### New
+- `Limits(max_live=...)`: how many server-sent event, WebSocket and WebTransport clients one worker serves. It was always 64. Clients without credentials have 4 seats per address; they shared 4 in all.
+- `keep_days` of a webhook sender: receipts of handled events are removed after 30 days.
+
+### Fixed
+- A route that uses `Storage` works without a database. It answered 403.
+- `vector db migrate` makes the tables of the audit log (`audit_rows`) and of payments (`payment_receipts`) for an app that imports them.
+- A `@stream` that returns a flow that has ended answers 503. It answered 500.
+- `vector add sqlite` works.
+- `vector dashboard` and `vector pulse` sometimes said that the Pulse file is not valid, when the server wrote it at the same moment.
+
+### Documents
+- New: [All features](docs/dev/features.md), one page with a tested sample of each part, and [What stays the same](docs/dev/stability.md).
+
 ## 0.4.0 (alpha, pre-release)
 
 ### Change your code

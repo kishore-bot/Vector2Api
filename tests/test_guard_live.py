@@ -2,9 +2,9 @@
 
 import pytest
 
-from vector2.cli import mcp_project
-from vector2.cli.guard_live import MESSAGES, check_live
-from vector2.cli.new import new_project, new_unit
+from vector2.devtools.mcp import project as mcp_project
+from vector2.devtools.guard.live import MESSAGES, check_live
+from vector2.devtools.scaffold.new import new_project, new_unit
 
 
 def _write(root, files):

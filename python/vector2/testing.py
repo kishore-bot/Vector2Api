@@ -18,7 +18,7 @@ from typing import Annotated, Any, Literal, Self, TypeVar
 from vector2 import _native
 from vector2.api.app import App
 from vector2.api.certificate import dev_certificate
-from vector2.cli.call import find, target
+from vector2.api.address import find, target
 from vector2.config.settings import FILE, Source, _test_database
 from vector2.core import osfs
 from vector2.core.errors import CliError, StartupError

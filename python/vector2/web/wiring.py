@@ -4,7 +4,8 @@ Each part is added only when its section is set in vector.toml, so an app that
 has none of them keeps its operations as they are:
 
 - `[cors]`: an OPTIONS preflight for each path, and CORS headers on each answer.
-- `[session]`: the session cookie is read, and `Set-Cookie` is sent when the data changed.
+- `[session]`: the session cookie is read, and `Set-Cookie` is sent when the data changed. A request
+  that writes and has the cookie needs an `Origin` of this server or of `[cors]`, else 403.
 - `[compression]`: gzip, zstd or brotli for raw byte bodies. Pages and streams send no such bytes, so they are skipped.
 - versions (`@versioned` units): `Deprecation` and `Sunset` headers, and a 410 once a version is retired.
 
@@ -32,6 +33,7 @@ from vector2.core.versions import is_retired, version_of
 from vector2.web import compression as compress
 from vector2.web.cors import preflight_headers, simple_headers
 from vector2.web.sessions import Sessions, read_cookie
+from vector2.web.write_origin import WriteOrigins
 
 log = logging.getLogger(__name__)
 _SESSION: contextvars.ContextVar["Session | None"] = contextvars.ContextVar("vector2_session", default=None)
@@ -117,6 +119,7 @@ def wire(operations: list[Operation], web: Any, *, classes: dict[str, type], sec
     if cors is None and sessions is None and compression is None and not versions and not paid:
         return list(operations)
     served: list[Operation] = []
+    origins = WriteOrigins(web.cors.origins if web.cors.origins else frozenset()) if sessions is not None else None
     for op in operations:
         info = versions.get(op.name.rsplit(".", 1)[0])
         needs_headers = cors is not None or sessions is not None or info is not None or _paid(op)
@@ -129,7 +132,7 @@ def wire(operations: list[Operation], web: Any, *, classes: dict[str, type], sec
                 )
             served.append(op)
         elif needs_headers or compression is not None:
-            served.append(_around(op, cors, sessions, compression, info))
+            served.append(_around(op, cors, sessions, origins, compression, info))
         else:
             served.append(op)
     if cors is not None:
@@ -137,7 +140,8 @@ def wire(operations: list[Operation], web: Any, *, classes: dict[str, type], sec
     return served
 
 
-def _around(op: Operation, cors: Any, sessions: Sessions | None, compression: Any, info: Any) -> Operation:
+def _around(op: Operation, cors: Any, sessions: Sessions | None, origins: WriteOrigins | None,
+            compression: Any, info: Any) -> Operation:
     inner = op.call
     # A raw handler, and one with `request: Request`, gets the parts itself.
     takes = op.raw or op.request
@@ -151,15 +155,18 @@ def _around(op: Operation, cors: Any, sessions: Sessions | None, compression: An
         message = "this version has been retired. Use a newer version of the API"
         return Reply.json({"error": {"code": "E_RETIRED", "message": message}}, status=410)
 
-    def enter(parts: tuple, caller: Any) -> tuple[Request, Session | None]:
+    def enter(parts: tuple, caller: Any) -> tuple[Request, Session | None, Reply | None]:
+        """The request, its session, and the answer when the handler must not run."""
         request = Request.from_parts(parts, caller)
         set_request(request)
-        if sessions is None:
-            return request, None
-        data = sessions.open(read_cookie(request.header("cookie")))
-        state = Session(dict(data or {}), sessions)
-        _SESSION.set(state)
-        return request, state
+        state = None
+        if sessions is not None:
+            cookie = read_cookie(request.header("cookie"))
+            if cookie is not None and origins.refuses(request):
+                return request, None, _failure(Forbidden("this website may not do that"))
+            state = Session(dict(sessions.open(cookie) or {}), sessions)
+            _SESSION.set(state)
+        return request, state, gone() if retired() else None
 
     def leave(request: Request, state: Session | None, result: Any) -> Reply:
         reply = as_reply(result)
@@ -191,13 +198,13 @@ def _around(op: Operation, cors: Any, sessions: Sessions | None, compression: An
                     pairs.append(("content-encoding", out["Content-Encoding"]))
         return replace(reply, headers=tuple(pairs), body=body)
 
-    # A retired version answers 410 before the handler runs, so nothing is changed.
+    # A refused origin and a retired version answer before the handler runs, so nothing is changed.
     # A call that raises still gets the headers: its error becomes the answer.
     if op.fresh:
         async def run(again: Any) -> Reply:
-            request, state = enter(again.request(), again.caller)
-            if retired():
-                return leave(request, state, gone())
+            request, state, refused = enter(again.request(), again.caller)
+            if refused is not None:
+                return leave(request, state, refused)
             try:
                 result = await inner(again if takes else _Without(again))
             except Exception as error:
@@ -205,9 +212,9 @@ def _around(op: Operation, cors: Any, sessions: Sessions | None, compression: An
             return leave(request, state, result)
     elif op.is_async:
         async def run(parts: tuple, *args: Any) -> Reply:
-            request, state = enter(parts, _caller_in(args))
-            if retired():
-                return leave(request, state, gone())
+            request, state, refused = enter(parts, _caller_in(args))
+            if refused is not None:
+                return leave(request, state, refused)
             try:
                 result = await (inner(parts, *args) if takes else inner(*args))
             except Exception as error:
@@ -215,9 +222,9 @@ def _around(op: Operation, cors: Any, sessions: Sessions | None, compression: An
             return leave(request, state, result)
     else:
         def run(parts: tuple, *args: Any) -> Reply:
-            request, state = enter(parts, _caller_in(args))
-            if retired():
-                return leave(request, state, gone())
+            request, state, refused = enter(parts, _caller_in(args))
+            if refused is not None:
+                return leave(request, state, refused)
             try:
                 result = inner(parts, *args) if takes else inner(*args)
             except Exception as error:

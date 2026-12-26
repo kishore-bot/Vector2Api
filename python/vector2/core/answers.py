@@ -7,6 +7,7 @@ from collections.abc import AsyncIterable, Collection, Mapping
 from typing import Annotated, Any
 
 from vector2.core.errors import StartupError
+from vector2.core.parts import parts
 from vector2.core.reply import Reply
 from vector2.core.types import hints, type_name
 
@@ -53,19 +54,17 @@ def _check(hint: Any, here: str, seen: set[type]) -> None:
             _check(member, here, seen)
     if dataclasses.is_dataclass(base) and base not in seen:
         seen.add(base)
-        _check_view(base)
+        _check_type(base)
         fields = hints(base, here)
         for field in dataclasses.fields(base):
             _check(fields.get(field.name, Any), f"{here}: {base.__name__}.{field.name}", seen)
     return None
 
 
-def _check_view(base: type) -> None:
-    """A class with children is checked when the app starts, not at its first request."""
-    from vector2.data.view import has_relations, view_of  # noqa: PLC0415, only apps with a database need it
-
-    if has_relations(base):
-        view_of(base)
+def _check_type(base: type) -> None:
+    """A class with children is checked when the app starts, not at its first request. The parts check theirs."""
+    for part in parts():
+        part.check_type(base)
 
 
 def _own(base: type) -> bool:

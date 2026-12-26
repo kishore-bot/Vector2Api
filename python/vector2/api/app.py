@@ -30,7 +30,7 @@ from vector2.core.middleware import Middleware, apply_middleware
 from vector2.core.plan import Operation, compile_units
 from vector2.core.unit import AGENT_ROUTE_MARK, Caller
 from vector2.config.oidc import provider
-from vector2.cli.watch import Watchdog
+from vector2.runtime.watch import Watchdog
 from vector2.runtime.workers import Seat, on_signals, own_seat, supervise
 from vector2.runtime.pulse import _trace
 
@@ -63,6 +63,9 @@ class Limits:
     tcp_connections_per_address: int = 256
     max_streams_per_connection: int = 100
     max_inflight: int = 1_024
+    # Live connections at once: server-sent events, WebSocket and WebTransport. Each kind counts
+    # its own. One tenant gets a quarter of them, one caller or anonymous address a sixteenth.
+    max_live: int = 64
     max_queue: int = 4_096
     # A request that waited longer than this for Python is not started any more.
     max_wait: float = 5
@@ -283,7 +286,7 @@ class App:
         if not self._openapi:
             return served
         from vector2.api.openapi import openapi
-        from vector2.cli.export import json_bytes
+        from vector2.api.export import json_bytes
 
         try:
             # The bytes of `vector export openapi`.

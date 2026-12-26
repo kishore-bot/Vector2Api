@@ -9,7 +9,7 @@ import sys
 from uuid import UUID
 
 from vector2.core import osfs
-from vector2.cli.load import load_app
+from vector2.api.load import load_app
 from vector2.config.settings import FLAVORS, FLAVOR_VARIABLE
 from vector2.core.errors import CliError, DatabaseError, VectorError
 from vector2.data.db import open_db

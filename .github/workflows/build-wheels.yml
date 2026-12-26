@@ -156,6 +156,12 @@ jobs:
           LLVM_PROFILE_FILE="$GITHUB_WORKSPACE/pgo-raw/%p-%m.profraw" \
             "$py" -m pytest -q -p no:cacheprovider -W error --tb=short --timeout=300 \
               tests/test_web_routes.py tests/test_serve_protocols.py tests/test_file_routes.py
+          # Routes with a database, handlers, login, checked bodies and ETag. Without it the
+          # wheel is no faster for them than a build without PGO (docs/project/records/P100.md).
+          initdb="$(find /usr/lib/postgresql -type f -name initdb | sort -V | tail -n 1)"
+          test -x "$initdb"
+          LLVM_PROFILE_FILE="$GITHUB_WORKSPACE/pgo-raw/%p-%m.profraw" \
+            "$py" scripts/perf/train_engine_pgo.py --pg-bin "$(dirname "$initdb")" --work "$RUNNER_TEMP/train-app"
 
       - name: PGO 3 of 4 - merge the profiles
         if: matrix.pgo && inputs.pgo

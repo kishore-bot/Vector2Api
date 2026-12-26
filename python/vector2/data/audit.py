@@ -51,6 +51,9 @@ class AuditRow(Model, table="audit_rows", unique=[("tenant", "seq")]):
     digest: Annotated[str, MaxLen(64)]
 
 
+MODELS = (AuditRow,)
+
+
 @dataclass(frozen=True, slots=True)
 class AuditEntry:
     tenant: str

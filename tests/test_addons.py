@@ -4,7 +4,7 @@ import tomllib
 
 import pytest
 
-from vector2.cli.addons import ADDONS, add_addons
+from vector2.devtools.scaffold.addons import ADDONS, Addon, add_addons
 from vector2.cli.main import main
 from vector2.core.errors import CliError
 
@@ -85,15 +85,22 @@ def test_unknown_addon_is_refused(project, capsys):
     assert read(project, "vector.toml") == CONFIG
 
 
-def test_planned_addon_is_refused(project, capsys):
-    assert main(["add", "sqlite"]) == 1
+@pytest.fixture
+def planned(monkeypatch):
+    """An add-on that is on the list but has no code yet."""
+    monkeypatch.setitem(ADDONS, "later", Addon("P99", False))
+    return "later"
+
+
+def test_planned_addon_is_refused(project, planned, capsys):
+    assert main(["add", planned]) == 1
     assert "not built yet" in capsys.readouterr().err
     assert read(project, "vector.toml") == CONFIG
 
 
-def test_one_refusal_changes_nothing_in_a_batch(project):
+def test_one_refusal_changes_nothing_in_a_batch(project, planned):
     with pytest.raises(CliError):
-        add_addons(["grpc", "sqlite"], project)
+        add_addons(["grpc", planned], project)
     assert read(project, "pyproject.toml") == PYPROJECT
     assert read(project, "vector.toml") == CONFIG
 

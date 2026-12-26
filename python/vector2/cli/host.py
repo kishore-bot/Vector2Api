@@ -76,8 +76,8 @@ def choose(app: Any, target: str, binary: str | None, *, platform: str = sys.pla
 
 
 def _built_in_database(node: Any) -> bool:
-    """The Db that the app opens from [database], as `native_build` recognises it."""
-    return getattr(node.source, "__qualname__", "").startswith("Graph._database.")
+    """The Db that the app opens from [database]. `vector2-server` opens it without Python."""
+    return node.found == "built" and node.name == "Db"
 
 
 def find_binary(executable: str = sys.executable, environ: Any = os.environ) -> tuple[str | None, str]:

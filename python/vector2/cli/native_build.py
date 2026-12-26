@@ -40,7 +40,7 @@ MANIFEST = Path(".vector") / "native" / "app.manifest"
 
 _LIMITS = (
     "max_connections", "tcp_connections", "tcp_connections_per_address", "max_streams_per_connection",
-    "max_inflight", "max_memory", "tenant_inflight",
+    "max_inflight", "max_live", "max_memory", "tenant_inflight",
     "tenant_rate", "tenant_burst", "max_header_bytes", "max_body_bytes", "handshake_timeout",
     "idle_timeout", "request_deadline", "write_timeout", "drain",
 )
@@ -60,8 +60,8 @@ def register(subparsers: Any) -> None:
 
 
 def command(args: argparse.Namespace) -> int:
-    from vector2.cli.load import folder_of, load_app
-    from vector2.cli.structure import warnings_of
+    from vector2.api.load import folder_of, load_app
+    from vector2.devtools.checks.structure import warnings_of
     from vector2.config.rules import enforce
 
     os.environ[FLAVOR_VARIABLE] = args.flavor
@@ -188,9 +188,8 @@ def _auth(app: Any) -> dict | None:
 def _database(app: Any, warnings: list[str]) -> dict:
     config, graph = app._config, app._graph
     node = graph.pages_db
-    built_in = getattr(getattr(node, "source", None), "__qualname__", "").startswith("Graph._database.")
     settings = config.database
-    if node is None or not built_in or settings is None:
+    if node is None or node.found != "built" or settings is None:
         name = node.name if node is not None else "nothing"
         raise CliError(f"Pages run in the engine with the database of [database], but {name} provides Db here.")
     if settings.kind != "postgres":

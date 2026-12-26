@@ -19,6 +19,9 @@ pub enum Error {
         place: usize,
         message: String,
     },
+    /// A text that PostgreSQL cannot store, such as one with a zero byte. The
+    /// client sends such text, so it is a bad request, not a fault here.
+    Unstorable { place: usize, message: String },
     /// The query ran longer than the limit and was stopped.
     Timeout,
     /// PostgreSQL refused the query.
@@ -42,7 +45,9 @@ impl fmt::Display for Error {
             Self::PoolTimeout => f.write_str("no database connection became free in time"),
             Self::Connect(why) => write!(f, "cannot connect to the database: {why}"),
             Self::Lost => f.write_str("the database connection was lost"),
-            Self::Param { place, message } => write!(f, "parameter ${place}: {message}"),
+            Self::Param { place, message } | Self::Unstorable { place, message } => {
+                write!(f, "parameter ${place}: {message}")
+            }
             Self::Timeout => f.write_str("the query took too long"),
             Self::Refused { code, message, .. } => write!(f, "{message} ({code})"),
             Self::Statement => f.write_str(
@@ -82,7 +87,7 @@ impl From<tokio_postgres::Error> for Error {
     }
 }
 
-/// Python's text for 55P03 (`lock_not_available`), from `_failure` in `vector2/data/db.py`.
+/// Python's text for 55P03 (`lock_not_available`), from `_failure` in `vector2/data/database/errors.py`.
 pub const LOCKED: &str = "another request holds a lock on this data, try again";
 /// Python's text for a deadlock or a serialization failure that stays after the retries.
 pub const CONTENDED: &str = "another request changed the same data at the same time, try again";
@@ -111,6 +116,7 @@ impl From<&Error> for v2_core::Error {
             Error::Refused { code, .. } if matches!(&**code, "55P03" | "40001" | "40P01") => {
                 Self::Conflict
             }
+            Error::Unstorable { .. } => Self::BadRequest,
             Error::Param { .. }
             | Error::Refused { .. }
             | Error::Statement
@@ -132,7 +138,7 @@ pub fn answer(error: &Error) -> Response {
 }
 
 /// What a broken rule of one table means for the client, as `_explained`
-/// in `vector2/data/db.py` says it. Python writes the list once, at startup.
+/// in `vector2/data/database/errors.py` says it. Python writes the list once, at startup.
 #[derive(Debug, Clone, Default)]
 pub struct Explain {
     rules: Vec<Rule>,

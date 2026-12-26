@@ -8,6 +8,7 @@
         async def paid(self, event: StripeEvent) -> None: ...
 """
 
+from vector2.webhooks import part as _part  # noqa: F401, registers the webhooks part with the core
 from vector2.webhooks.mark import webhook
 from vector2.webhooks.senders import Delivery, GitHub, Hmac, Sender, Stripe
 from vector2.webhooks.stored import MODELS, WebhookReceipt

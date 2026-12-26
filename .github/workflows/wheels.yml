@@ -2,11 +2,15 @@ name: wheels
 
 # Builds wheels only. Nothing is published here: no upload to PyPI, no release, no tag.
 #
-# Windows wheels: the vector2/_native .pyd is Authenticode-signed when signing is
-# configured (see docs/dev/releasing.md). Without the configuration the step is
-# skipped with a notice, and the wheel is built unsigned.
+# Signing and attestation run in one job of their own, `sign`, only for the dev and prod
+# refs, in the GitHub environment `signing`. No other job can use a signing secret or ask
+# for a token, so the code of a feature branch or a pull request never runs beside them.
 #
-# Every wheel gets a build provenance attestation (no certificate needed).
+# Windows wheels: the vector2/_native .pyd is Authenticode-signed when signing is
+# configured (see docs/dev/releasing.md). Without the configuration the steps are
+# skipped with a notice, and the wheel stays unsigned.
+#
+# Every wheel of dev and prod gets a build provenance attestation (no certificate needed).
 # Verify with: gh attestation verify <wheel> --repo <owner>/<repo>
 
 on:
@@ -26,11 +30,8 @@ jobs:
   wheels:
     name: wheel ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    # id-token: OIDC login for Azure signing. attestations: write for provenance.
     permissions:
       contents: read
-      id-token: write
-      attestations: write
     strategy:
       fail-fast: false
       matrix:
@@ -63,96 +64,6 @@ jobs:
             elif command -v yum >/dev/null; then yum install -y clang-devel
             else apt-get update && apt-get install -y libclang-dev; fi
 
-      # Reads the secret and variable NAMES only. Values go through env and are never printed.
-      - name: Signing configuration
-        id: signcfg
-        if: runner.os == 'Windows'
-        shell: bash
-        env:
-          AZ_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZ_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          AZ_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-          AZ_SIGN_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
-          AZ_SIGN_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
-          AZ_SIGN_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
-          PFX_B64: ${{ secrets.WINDOWS_CODESIGN_PFX_BASE64 }}
-          PFX_PASSWORD: ${{ secrets.WINDOWS_CODESIGN_PFX_PASSWORD }}
-        run: |
-          if [ -n "$AZ_CLIENT_ID" ] && [ -n "$AZ_TENANT_ID" ] && [ -n "$AZ_SUBSCRIPTION_ID" ] \
-             && [ -n "$AZ_SIGN_ENDPOINT" ] && [ -n "$AZ_SIGN_ACCOUNT" ] && [ -n "$AZ_SIGN_PROFILE" ]; then
-            mode=azure
-          elif [ -n "$PFX_B64" ] && [ -n "$PFX_PASSWORD" ]; then
-            mode=pfx
-          else
-            mode=none
-          fi
-          echo "mode=$mode" >> "$GITHUB_OUTPUT"
-          if [ "$mode" = none ]; then
-            echo "::notice title=Authenticode signing skipped::No signing configuration is set, so the Windows wheel is unsigned. See docs/dev/releasing.md."
-          else
-            echo "::notice title=Authenticode signing::mode is $mode"
-          fi
-
-      - name: Install the wheel tool (signing only)
-        if: runner.os == 'Windows' && steps.signcfg.outputs.mode != 'none'
-        shell: bash
-        run: python -m pip install --quiet "wheel==0.45.1"
-
-      - name: Unpack the wheel (signing only)
-        if: runner.os == 'Windows' && steps.signcfg.outputs.mode != 'none'
-        shell: bash
-        run: python scripts/sign_wheel.py unpack dist/*.whl "$RUNNER_TEMP/unsigned"
-
-      - name: Azure login with OIDC (no stored secret)
-        if: runner.os == 'Windows' && steps.signcfg.outputs.mode == 'azure'
-        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
-        with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-
-      # Azure Artifact Signing (Trusted Signing). azure/trusted-signing-action now redirects here.
-      - name: Sign the .pyd with Azure Artifact Signing
-        if: runner.os == 'Windows' && steps.signcfg.outputs.mode == 'azure'
-        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
-        with:
-          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
-          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
-          certificate-profile-name: ${{ vars.AZURE_SIGNING_PROFILE }}
-          files-folder: ${{ runner.temp }}/unsigned
-          files-folder-filter: pyd
-          files-folder-recurse: "true"
-          file-digest: SHA256
-          timestamp-rfc3161: http://timestamp.acs.microsoft.com
-          timestamp-digest: SHA256
-
-      # Fallback: a PFX certificate. The file is written to RUNNER_TEMP and deleted afterwards.
-      - name: Sign the .pyd with a PFX certificate (fallback)
-        if: runner.os == 'Windows' && steps.signcfg.outputs.mode == 'pfx'
-        shell: pwsh
-        env:
-          PFX_B64: ${{ secrets.WINDOWS_CODESIGN_PFX_BASE64 }}
-          PFX_PASSWORD: ${{ secrets.WINDOWS_CODESIGN_PFX_PASSWORD }}
-        run: |
-          $pfx = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
-          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_B64))
-          try {
-            python scripts/sign_wheel.py pfx-sign (Join-Path $env:RUNNER_TEMP 'unsigned') $pfx
-            if ($LASTEXITCODE -ne 0) { throw 'pfx-sign failed' }
-          } finally {
-            Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue
-          }
-
-      - name: Check the .pyd is signed and valid, then repack (RECORD rewritten)
-        if: runner.os == 'Windows' && steps.signcfg.outputs.mode != 'none'
-        shell: bash
-        run: |
-          python scripts/sign_wheel.py check "$RUNNER_TEMP/unsigned"
-          python scripts/sign_wheel.py pack "$RUNNER_TEMP/unsigned" "$RUNNER_TEMP/signed"
-          rm -f dist/*.whl
-          cp "$RUNNER_TEMP"/signed/*.whl dist/
-          python scripts/sign_wheel.py verify dist/*.whl
-
       - name: Smoke test (import the native module from the wheel)
         shell: bash
         run: |
@@ -166,13 +77,6 @@ jobs:
           cd "$RUNNER_TEMP"
           "$py" -c "import vector2, vector2._native; print('ok', vector2.__file__)"
 
-      - name: Build provenance attestation
-        # Forks have no access to the attestation token on pull_request runs, so skip them.
-        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: dist/*.whl
-
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: wheel-${{ matrix.name }}
@@ -181,14 +85,12 @@ jobs:
 
   # The vector2-server executable as a wheel of its own (crates/v2-server/pyproject.toml),
   # installed by `vector2api[native]`. Linux only: `vector run` uses it on Linux only, and
-  # the Windows signing steps above handle .pyd files, not executables.
+  # the Windows signing steps of `sign` handle .pyd files, not executables.
   server-wheels:
     name: vector2-server wheel ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
-      id-token: write
-      attestations: write
     strategy:
       fail-fast: false
       matrix:
@@ -229,18 +131,173 @@ jobs:
           libs="$(ldd "$server")"
           if grep -qi python <<< "$libs"; then echo "vector2-server links Python"; exit 1; fi
 
-      - name: Build provenance attestation
-        # Forks have no access to the attestation token on pull_request runs, so skip them.
-        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: crates/v2-server/server-dist/*.whl
-
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: server-wheel-${{ matrix.name }}
           path: crates/v2-server/server-dist/*.whl
           if-no-files-found: error
+
+  # The only job with signing secrets and a token. It runs the code of dev or prod only, and
+  # no tests. It takes the built wheels as files.
+  sign:
+    name: sign and attest
+    needs: [wheels, server-wheels]
+    if: github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/prod'
+    runs-on: windows-latest
+    environment: signing
+    # id-token: OIDC login for Azure signing and the attestation. attestations: provenance.
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.15"
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: wheel-windows-x86_64
+          path: dist
+
+      # Reads the secret and variable NAMES only. Values go through env and are never printed.
+      - name: Signing configuration
+        id: signcfg
+        shell: bash
+        env:
+          AZ_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZ_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZ_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          AZ_SIGN_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZ_SIGN_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZ_SIGN_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+          PFX_B64: ${{ secrets.WINDOWS_CODESIGN_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.WINDOWS_CODESIGN_PFX_PASSWORD }}
+        run: |
+          if [ -n "$AZ_CLIENT_ID" ] && [ -n "$AZ_TENANT_ID" ] && [ -n "$AZ_SUBSCRIPTION_ID" ] \
+             && [ -n "$AZ_SIGN_ENDPOINT" ] && [ -n "$AZ_SIGN_ACCOUNT" ] && [ -n "$AZ_SIGN_PROFILE" ]; then
+            mode=azure
+          elif [ -n "$PFX_B64" ] && [ -n "$PFX_PASSWORD" ]; then
+            mode=pfx
+          else
+            mode=none
+          fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          if [ "$mode" = none ]; then
+            echo "::notice title=Authenticode signing skipped::No signing configuration is set, so the Windows wheel is unsigned. See docs/dev/releasing.md."
+          else
+            echo "::notice title=Authenticode signing::mode is $mode"
+          fi
+
+      - name: Install the wheel tool (signing only)
+        if: steps.signcfg.outputs.mode != 'none'
+        shell: bash
+        run: python -m pip install --quiet "wheel==0.45.1"
+
+      - name: Unpack the wheel (signing only)
+        if: steps.signcfg.outputs.mode != 'none'
+        shell: bash
+        run: python scripts/sign_wheel.py unpack dist/*.whl "$RUNNER_TEMP/unsigned"
+
+      - name: Azure login with OIDC (no stored secret)
+        if: steps.signcfg.outputs.mode == 'azure'
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # Azure Artifact Signing (Trusted Signing). azure/trusted-signing-action now redirects here.
+      - name: Sign the .pyd with Azure Artifact Signing
+        if: steps.signcfg.outputs.mode == 'azure'
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_SIGNING_PROFILE }}
+          files-folder: ${{ runner.temp }}/unsigned
+          files-folder-filter: pyd
+          files-folder-recurse: "true"
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      # Fallback: a PFX certificate. The file is written to RUNNER_TEMP and deleted afterwards.
+      - name: Sign the .pyd with a PFX certificate (fallback)
+        if: steps.signcfg.outputs.mode == 'pfx'
+        shell: pwsh
+        env:
+          PFX_B64: ${{ secrets.WINDOWS_CODESIGN_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.WINDOWS_CODESIGN_PFX_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_B64))
+          try {
+            python scripts/sign_wheel.py pfx-sign (Join-Path $env:RUNNER_TEMP 'unsigned') $pfx
+            if ($LASTEXITCODE -ne 0) { throw 'pfx-sign failed' }
+          } finally {
+            Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Check the .pyd is signed and valid, then repack (RECORD rewritten)
+        if: steps.signcfg.outputs.mode != 'none'
+        shell: bash
+        run: |
+          python scripts/sign_wheel.py check "$RUNNER_TEMP/unsigned"
+          python scripts/sign_wheel.py pack "$RUNNER_TEMP/unsigned" "$RUNNER_TEMP/signed"
+          rm -f dist/*.whl
+          cp "$RUNNER_TEMP"/signed/*.whl dist/
+          python scripts/sign_wheel.py verify dist/*.whl
+
+      # The same name, so whoever downloads the artifact gets the signed wheel.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.signcfg.outputs.mode != 'none'
+        with:
+          name: wheel-windows-x86_64
+          path: dist/*.whl
+          overwrite: true
+          if-no-files-found: error
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: "{wheel-linux,server-wheel}-*"
+          path: dist
+          merge-multiple: true
+
+      - name: Build provenance attestation
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*.whl
+
+  # Runs the signed wheel, away from the signing environment and its token.
+  signed-smoke:
+    name: import the signed wheel
+    needs: sign
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.15"
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: wheel-windows-x86_64
+          path: dist
+
+      - name: Smoke test (import the native module from the wheel)
+        shell: bash
+        run: |
+          python -m venv "$RUNNER_TEMP/smoke"
+          py="$RUNNER_TEMP/smoke/Scripts/python.exe"
+          "$py" -m pip install --quiet dist/*.whl
+          cd "$RUNNER_TEMP"
+          "$py" -c "import vector2, vector2._native; print('ok', vector2.__file__)"
 
   tests:
     name: tests ${{ matrix.os }}

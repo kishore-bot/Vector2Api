@@ -8,6 +8,7 @@
 pass `FakeSms()` or `FakePush()` in `provide=`.
 """
 
+from vector2.notify import part as _part  # noqa: F401, registers the notify part with the core
 from vector2.notify.errors import NotifyError
 from vector2.notify.push import FakePush, Push, PushMessage, PushSettings
 from vector2.notify.sms import FakeSms, Sms, SmsMessage, SmsSettings

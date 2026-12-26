@@ -1,7 +1,7 @@
 # ⬆️ Version 0.4.0: what is new, and how to upgrade
 
 > [!NOTE]
-> 0.4.0 is a **pre-release**. `pip install vector2api` still gives 0.3.0.
+> 0.4.0 was a **pre-release** of 1.0. Install [1.0](upgrade-to-1-0.md) instead. This page stays for its steps from 0.3.0.
 
 ## Install
 

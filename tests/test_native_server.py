@@ -24,7 +24,7 @@ from test_models import everything
 
 from vector2 import _native
 from vector2.api.certificate import dev_certificate
-from vector2.cli.load import load_app
+from vector2.api.load import load_app
 from vector2.cli.main import main
 from vector2.cli.native_build import FORMAT, MANIFEST, VERSION, render
 from vector2.config.settings import Config
@@ -305,7 +305,7 @@ async def hosted_memory(app_py, tls) -> dict:
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    code = ("import sys; from vector2.cli.load import load_app; "
+    code = ("import sys; from vector2.api.load import load_app; "
             "load_app(sys.argv[1]).run('127.0.0.1', int(sys.argv[2]), cert=sys.argv[3], key=sys.argv[4])")
     process = await asyncio.create_subprocess_exec(
         sys.executable, "-c", code, str(plain), str(port), tls.cert, tls.key,

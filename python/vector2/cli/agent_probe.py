@@ -8,8 +8,8 @@ import sys
 import time
 from pathlib import Path
 
-from vector2.cli import guard_store
-from vector2.cli.agent_perm import Policy
+from vector2.devtools.guard import store as guard_store
+from vector2.devtools.guard.policy import Policy
 
 
 _TIMEOUT = 15

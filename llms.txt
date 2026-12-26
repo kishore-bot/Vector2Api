@@ -1,13 +1,15 @@
 # Vector2API
 
-> Vector2API is an alpha Python backend framework with an HTTP/3 engine written in Rust (PyO3, maturin). You write typed `@unit` classes; the engine does networking, routing, validation, JSON and database work. Every route declares a permission. Agents reach the app through MCP, and the operator controls what they may do with Guard. Install it with `pip install vector2api`, or build from source on Linux or WSL. Python 3.15.
+> Vector2API is a Python backend framework with an HTTP/3 engine written in Rust (PyO3, maturin). You write typed `@unit` classes; the engine does networking, routing, validation, JSON and database work. Every route declares a permission. Agents reach the app through MCP, and the operator controls what they may do with Guard. Install it with `pip install vector2api`, or build from source on Linux or WSL. Python 3.15.
 
 ## Start here
 
 - [AI tool guide](docs/ai/README.md): rules, generated layout, copy-ready recipes, MCP and Guard flow, what not to do
 - [Getting started](docs/dev/getting-started.md): the 60-second path: install the release wheel, `vector new`, `vector dev`, first call, first route, tests
 - [Tutorial](docs/dev/tutorial.md): a complete task app with login, roles, a row rule, search, totals and a test; every file is tested
-- [Version 0.4.0](docs/dev/upgrade-to-0-4.md): install the pre-release, what is new, upgrade from 0.3.0
+- [All features](docs/dev/features.md): every part of the framework with a short tested sample
+- [Upgrade to 1.0](docs/dev/upgrade-to-1-0.md): what to change in an app of 0.4.0 or 0.3.0
+- [What stays the same](docs/dev/stability.md): the public names of 1.x, and the experimental parts
 - [Shop example](examples/shop/README.md): tenants, PostgreSQL, migrations, native routes, a contract call, tests
 - [Full text for AI tools](llms-full.txt): the AI guide and the key API reference in one file
 

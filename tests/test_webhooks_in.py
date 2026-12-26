@@ -127,7 +127,7 @@ async def test_the_signature_is_over_the_exact_bytes(target):
         assert await send("stripe", body, stripe(body, "another secret 0123456789")) == 401
         assert await send("stripe", body, []) == 401
         assert await send("stripe", body, stripe(body, at=time.time() - 301)) == 401
-        assert await send("stripe", body, stripe(body, at=time.time() + 301)) == 401
+        assert await send("stripe", body, stripe(body, at=time.time() + 400)) == 401  # a slow request comes nearer
         assert await send("stripe", body, stripe(body, OLD)) == 401
         assert LOG.handled == []
         assert await send("stripe", body, good) == 200
@@ -229,3 +229,73 @@ def test_mistakes_stop_the_app(target):
         _test_database.reset(token)
     with pytest.raises(StartupError, match="subclass"):
         webhook(sender=str)
+
+
+async def test_old_receipts_are_removed(target):
+    from datetime import UTC, datetime, timedelta
+
+    from vector2.webhooks import WebhookReceipt
+    from vector2.webhooks.pruning import ReceiptPruner
+
+    async with target.open() as db:
+        with contextlib.suppress(DatabaseError, Conflict):
+            await db.create_tables(*MODELS)
+        now = datetime.now(UTC)
+        old, kept = uuid.uuid4().hex, uuid.uuid4().hex
+        await db.add(WebhookReceipt(id=old, at=now - timedelta(days=31)))
+        await db.add(WebhookReceipt(id=kept, at=now - timedelta(days=29)))
+        assert await ReceiptPruner(db, timedelta(days=30)).prune() >= 1
+        assert await db.find(WebhookReceipt, old, fresh=True) is None
+        assert await db.find(WebhookReceipt, kept, fresh=True) is not None
+
+
+async def test_the_app_removes_old_receipts_by_itself(target, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from vector2.webhooks import WebhookReceipt, pruning
+
+    monkeypatch.setattr(pruning, "FIRST", 0)
+    name = uuid.uuid4().hex
+    async with target.open() as db:
+        with contextlib.suppress(DatabaseError, Conflict):
+            await db.create_tables(*MODELS)
+        await db.add(WebhookReceipt(id=name, at=datetime.now(UTC) - timedelta(days=41)))
+    async with serving(target, keep_days=40):
+        async with target.open() as db:
+            async with asyncio.timeout(10):
+                while await db.find(WebhookReceipt, name, fresh=True) is not None:
+                    await asyncio.sleep(0.05)
+
+
+def test_the_rate_of_a_webhook():
+    from vector2 import Access, Rate
+    from vector2.webhooks.mark import DEFAULT_RATE
+
+    @unit
+    class Rated:
+        db: Db
+
+        @webhook(path="/a", sender=GitHub)
+        async def a(self, event: Push) -> None: ...
+
+        @webhook(path="/b", sender=GitHub, rate=Rate(7))
+        async def b(self, event: Push) -> None: ...
+
+    app = App(Rated, config={"database": {"kind": "sqlite", "name": "rate.db"}}, provide=[GitHub(Secret(SECRET))])
+    rates = {operation.path: operation.rate for operation in app._served}
+    assert rates == {"/rated/a": DEFAULT_RATE, "/rated/b": Rate(7)}
+    # The rate of Access counts for a mark without one.
+    from vector2 import Access
+
+    ruled = App(Rated, config={"database": {"kind": "sqlite", "name": "rate.db"}},
+                provide=[GitHub(Secret(SECRET)), Access(rate=Rate(5))])
+    rates = {operation.path: operation.rate for operation in ruled._compiled}
+    assert rates == {"/rated/a": Rate(5), "/rated/b": Rate(7)}
+
+
+def test_keep_days_is_named_and_read_from_the_settings():
+    from vector2.config.settings import Config
+
+    assert Stripe(Secret(SECRET), None, 2048).max_bytes == 2048
+    assert Stripe(Secret(SECRET)).keep_days == 30
+    assert Config({"stripe": {"secret": SECRET, "keep_days": 90}}).read("stripe", Stripe).keep_days == 90

@@ -28,7 +28,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from urllib.parse import urlsplit
 
 from vector2.core.errors import StartupError
-from vector2.observe.trace_context import TraceContext
+from vector2.runtime.trace_context import TraceContext
 from vector2.web.client import Client, OutboundError
 from vector2.web.metrics import Sample
 

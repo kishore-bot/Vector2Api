@@ -3,7 +3,7 @@
 import tomllib
 from pathlib import Path
 
-from vector2.cli.addons import ADDONS, add_addons, remove_addons, write_changes
+from vector2.devtools.scaffold.addons import ADDONS, add_addons, remove_addons, write_changes
 
 ROOT = Path(__file__).resolve().parents[1]
 PYPROJECT = (ROOT / "pyproject.toml").read_text(encoding="utf-8")

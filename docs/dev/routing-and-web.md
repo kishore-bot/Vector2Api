@@ -160,8 +160,7 @@ class Orders:
 ### 🚦 Limits
 
 ```python
-from vector2 import App
-from vector2.api.app import Limits
+from vector2 import App, Limits
 
 app = App(Orders, limits=Limits(max_inflight=512, request_deadline=10))
 ```
@@ -175,7 +174,17 @@ Requests over a limit get **503**. A `tenant_` limit gives **429**. A request th
 | Setting | Default | Why this value |
 | --- | --- | --- |
 | `tcp_connections` | 1,024 | Open TCP connections in all. Server-sent events keep a connection open for as long as the client listens, so a page with many listeners needs room. |
-| `tcp_connections_per_address` | 256 | Open connections from one address. A reverse proxy sends all its users from its own address, so the limit must allow a proxy's pool. 256 still stops one client from taking the whole 1,024. |
+| `tcp_connections_per_address` | 256 | Open connections from one address. TCP and HTTP/3 each count their own, so one address may hold this many of each. An IPv6 /64 counts as one address. A reverse proxy sends all its users from its own address, so the limit must allow a proxy's pool. 256 still stops one client from taking the whole 1,024. A trusted proxy (`[proxy]`) is not limited here: its users are counted one by one, as below. |
+
+### Live connections
+
+Server-sent events, WebSocket and WebTransport also take seats. `max_live` (64) is how many each kind may have at once, in one worker. One tenant gets a quarter of them (16), and one caller a sixteenth (4). Without credentials, a client address is both: 4 seats. An IPv6 /64 counts as one address, and behind a trusted proxy it is the address that the proxy forwarded. Raise it for a page with many listeners:
+
+```python
+app = App(Shop, limits=Limits(max_live=800))      # 200 for a tenant, 50 for a caller
+```
+
+Over HTTP they are open requests too, so `max_inflight` must be higher. A stream of JSON lines takes no seat.
 
 With `[server] workers` above 1, every worker listens for HTTP/3, HTTP/2 and HTTP/1.1 on the same port, and the system spreads new connections over them. Each worker counts its own limits. WebSocket (`websocket_origins`) and WebTransport still need one worker.
 
@@ -236,6 +245,8 @@ vector secrets set session.key   # at least 32 characters
 ```
 
 `previous_key` still opens cookies made with the old key, so you can rotate it. Code: `vector2.web.sessions.Sessions`.
+
+A browser sends a cookie by itself, so a request that has the session cookie and may write (every method but `GET` and `HEAD`) needs one `Origin` header of your own website, or one of `[cors] origins`. Otherwise the answer is **403** and the handler does not run. `*` in `[cors]` names no website. A browser sends both headers by itself. A script or another client that sends the cookie sets `Origin` to a listed origin. Over HTTP/2 and HTTP/3 there is no `Host` header, so your own website is known by `Sec-Fetch-Site: same-origin`, which current browsers send. For older browsers, list your own origin in `[cors] origins`. A `GET` must not change anything.
 
 ## 📦 Compression
 
@@ -306,8 +317,7 @@ content_security_policy = "default-src 'none'"
 ## 🧭 The client's address
 
 ```python
-from vector2 import query, unit
-from vector2.core.unit import ClientAddress
+from vector2 import ClientAddress, query, unit
 
 
 @unit
@@ -333,7 +343,7 @@ header = "x-forwarded-for"   # or "forwarded": the one that your proxy writes
 from dataclasses import dataclass
 from typing import Annotated
 
-from vector2.core.unit import Email, Pattern, Schemes, Url
+from vector2 import Email, Pattern, Schemes, Url
 
 
 @dataclass
@@ -437,6 +447,8 @@ grpc = true
 graphql = true
 ```
 
+A gRPC call is admitted before its message is read: its route, its credentials, the permission of the route and the limits are checked first. A refused call gets its answer without its message being read or decoded. The values of the message are checked after that, once it is read.
+
 ## Route admission
 
 ```python
@@ -453,7 +465,7 @@ class Orders:
         return await self.orders.recent(caller.tenant)
 ```
 
-`Rate` supports `second`, `minute` and `hour`. Each caller's window starts with its first admission on the declared route. URL parameters and query strings share the route's allowance. The response is `429 E_RATE_LIMIT` after the allowance is used. `Retry-After` gives the remaining window in seconds, rounded up. Verified callers are keyed by tenant and subject. Fixed credentials with an empty `user_id` have individual allowances. Public routes use the socket peer's IP address and ignore forwarding headers, so clients behind the same proxy share its allowance. An IPv6 /64 network counts as one address.
+`Rate` supports `second`, `minute` and `hour`. Each caller's window starts with its first admission on the declared route. URL parameters and query strings share the route's allowance. The response is `429 E_RATE_LIMIT` after the allowance is used. `Retry-After` gives the remaining window in seconds, rounded up. Verified callers are keyed by tenant and subject. Fixed credentials with an empty `user_id` have individual allowances. Public routes use [the client's address](#-the-clients-address): behind a proxy that `[proxy].trusted` names, the one in its header, else the address of the connection. Without that setting, clients behind the same proxy share its allowance. An IPv6 /64 network counts as one address.
 
 All HTTP listeners in one app use the same counters. Linux workers share their supervisor's bounded counters, including across worker replacements. Separate server instances each have their own allowances. The table has 16 shards with 1,024 slots each: half for verified callers and half for addresses, so a flood of addresses on a public route cannot take the places of signed-in callers. It reuses expired slots and answers `503 E_OVERLOAD` when it finds no free slot or the lock stays busy. Expect that from about 6,000 callers, or 6,000 addresses, within one window, and earlier with several limited routes, because each route counts on its own. Prefer a short window on a public route. Use `rate` on queries, commands, native queries, raw routes and streams. Calls through MCP go through HTTP and count too. A tool that an agent route calls inside the app does not count, and neither does it use the route's `AdaptiveLimit`: put the `Rate` in front of the agent, or lower its `tool_calls`.
 

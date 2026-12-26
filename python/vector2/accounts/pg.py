@@ -11,6 +11,7 @@ Every table has forced row-level security keyed on the namespace that
 still sees only its own rows.
 """
 
+import asyncio
 import hashlib
 import secrets
 import time
@@ -110,7 +111,7 @@ class PgAccounts:
         """Creates an account. Raises `Conflict` when the name is taken."""
         name = normalize(username)
         passwords.check_policy(password)
-        digest = passwords.hash_password(password)
+        digest = await asyncio.to_thread(passwords.hash_password, password)
         async with self._db.transaction():
             await self._bind()
             rows, _ = await self._db._run(
@@ -130,8 +131,9 @@ class PgAccounts:
         async with self._db.transaction():
             await self._bind()
             account = await self._account(name) if name else None
-            stored = account.password_hash if account is not None else passwords.dummy_hash()
-            matches = passwords.verify_password(password if isinstance(password, str) else "", stored)
+            stored = account.password_hash if account is not None else await asyncio.to_thread(passwords.dummy_hash)
+            matches = await asyncio.to_thread(passwords.verify_password,
+                                              password if isinstance(password, str) else "", stored)
             locked = bool(name) and await self._locked(name)
             ok = account is not None and not locked and matches
             if ok:
@@ -164,13 +166,13 @@ class PgAccounts:
         async with self._db.transaction():
             await self._bind()
             account = await self._account(name)
-            stored = account.password_hash if account is not None else passwords.dummy_hash()
-            matches = passwords.verify_password(old, stored)
+            stored = account.password_hash if account is not None else await asyncio.to_thread(passwords.dummy_hash)
+            matches = await asyncio.to_thread(passwords.verify_password, old, stored)
             # A wrong old password counts toward the lockout, as a failed login does.
             locked = await self._locked(name)
             ok = account is not None and not locked and matches
             if ok:
-                await self._set_hash(name, passwords.hash_password(new))
+                await self._set_hash(name, await asyncio.to_thread(passwords.hash_password, new))
             elif account is not None and not locked:
                 await self._strike(name)
         # Raised after the commit, so a failed attempt is kept in the count.
@@ -203,7 +205,7 @@ class PgAccounts:
                 )
                 if rows and rows[0]["expires"] > self._clock() and await self._account(rows[0]["username"]):
                     name = rows[0]["username"]
-                    await self._set_hash(name, passwords.hash_password(new))
+                    await self._set_hash(name, await asyncio.to_thread(passwords.hash_password, new))
                     await self._db._run(f"DELETE FROM {STRIKES} WHERE namespace = $1 AND username = $2",
                                         [self._namespace, name])
                     done = True

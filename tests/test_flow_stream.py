@@ -344,3 +344,28 @@ async def test_a_slow_client_does_not_hold_back_the_others(tls):
     assert fast_code == 0 and '"text":"01999' in fast_body
     assert emitting < 5  # the slow client did not slow the sender
     assert bus.listeners == 0
+
+
+async def test_a_flow_that_has_ended_answers_503(tls):
+    bus, state, slow = SharedFlow(replay=2), StateFlow(Item(1)), SharedFlow(overflow="wait")
+
+    @unit
+    class Feed:
+        @stream(public=True)
+        def feed(self) -> SharedFlow[Item]:
+            return bus
+
+        @stream(public=True)
+        def state(self) -> StateFlow[Item]:
+            return state
+
+        @stream(public=True)
+        def slow(self) -> SharedFlow[Item]:
+            return slow
+
+    for flow in (bus, state, slow):
+        flow.close()
+    async with App(Feed).serve(**tls.files) as server, asyncio.timeout(20):
+        for path in ("feed", "state", "slow"):
+            _, body, head = await fetch(tls, server.port, f"/feed/{path}")
+            assert head.startswith("503 ") and "E_UNAVAILABLE" in body

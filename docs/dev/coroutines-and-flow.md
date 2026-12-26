@@ -144,8 +144,9 @@ def feed(self, caller: Caller) -> SharedFlow[Item]:
   it is slower. Use `drop_oldest` or `drop_newest` for many listeners.
 - Every listener is an open request, so `Limits.max_inflight` counts it. With the
   default of 1,024 one server takes 960 listeners and answers the next one with
-  `503`. Raise it for more. HTTP/1.1 and HTTP/2 also take at most 128
-  connections from one address.
+  `503`. Raise it for more. Server-sent events and WebSocket have their own, lower
+  limit: [`Limits.max_live`](routing-and-web.md#live-connections), 64. Each client address may open at most
+  `tcp_connections_per_address` connections (256 by default), and the same number over HTTP/3.
 - An item too big for one SSE event (64 KiB) makes `emit` raise `ValueError`
   while an SSE listener is attached. Nothing is delivered to anyone, so
   NDJSON listeners do not get it either. Send smaller items, or detach the SSE

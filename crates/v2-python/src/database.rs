@@ -601,6 +601,17 @@ fn to_python(py: Python<'_>, failure: &Py<PyAny>, error: &Error) -> PyErr {
         Error::Refused {
             code, constraint, ..
         } => ("refused", Some(code), constraint.as_ref()),
+        // The client sent text PostgreSQL cannot store: a 400, with the words of a
+        // Rust route. The cause names the parameter, for the developer only.
+        Error::Unstorable { .. } => {
+            let invalid = py
+                .import("vector2.core.errors")
+                .and_then(|module| module.getattr("Invalid"))
+                .and_then(|class| class.call1(("the request is not valid",)))
+                .map_or_else(|e| e, PyErr::from_value);
+            invalid.set_cause(py, Some(PyValueError::new_err(message)));
+            return invalid;
+        }
         Error::Param { .. } | Error::Statement | Error::Column { .. } => ("wrong", None, None),
         Error::Ended => ("ended", None, None),
     };

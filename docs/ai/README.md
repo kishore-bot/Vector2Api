@@ -18,7 +18,7 @@ Short guide for AI tools (Claude, Codex, Copilot, others). Human docs: [`docs/de
 - Use `async def` for anything that waits. A plain `def` must return quickly.
 - The server runs asyncio code on uvloop (Linux, macOS) or the standard loop (`[server] loop`, `VECTOR_LOOP`). Use the public asyncio API only, never loop internals.
 - Errors: raise `NotFound`, `Conflict`, `Invalid`, `Forbidden`, `Unavailable` from `vector2`.
-- Config goes in `vector.toml`. Typed settings use `@settings("section")` (`from vector2.config.settings import settings`).
+- Config goes in `vector.toml`. Typed settings use `@settings("section")` (`from vector2 import settings`).
 - Secrets go in the vault: `vector secrets set section.field`. Never in code or `vector.toml`.
 - Check your work: `vector check`, then `vector test`.
 - Import only from `vector2` (top level) or documented modules. Do not import private names (`_x`).
@@ -82,7 +82,7 @@ Parameters that are not a dataclass come from the path and query string. One dat
 
 Check the names with `vector explain app.py` before you rely on them.
 
-### Roles, rules and login (0.4.0)
+### Roles, rules and login
 
 ```python
 class OrderCan(Can):
@@ -121,7 +121,7 @@ app = App(Orders, SignIn, provide=[access, login])
 - `order: Order` with `{id}` in the path loads the row, in the caller's tenant. Do not load it by hand.
 - Do not write your own password, token or role code. A complete app: [tutorial](../dev/tutorial.md).
 
-### Data helpers (0.4.0)
+### Data helpers
 
 ```python
 rows = await db.group(ByState, Select(Order))                        # a dataclass with CountRows(), Sum(...), Avg(...)
@@ -192,7 +192,7 @@ currency = "EUR"
 ```python
 from typing import Literal
 
-from vector2.config.settings import settings
+from vector2 import settings
 
 @settings("shop")
 class Shop:
@@ -206,8 +206,7 @@ vector secrets set shop.api_key
 ```
 
 ```python
-from vector2 import Secret
-from vector2.config.settings import settings
+from vector2 import Secret, settings
 
 @settings("shop")
 class Shop:
@@ -326,7 +325,7 @@ Agents use the app through MCP. The operator controls the access.
 
 1. Operator: `vector agent setup claude --role coding --level read` (add `--dry-run` first). Writes project MCP config, instructions and hooks.
 2. The agent talks to `vector mcp` over stdio. It sees only the operations the operator exposed (`--expose Unit.method`).
-3. Each request is checked by Guard (`vector guard pre TOOL ...`). Hooks run `vector agent hook <client> --pre`.
+3. Each request is checked by Guard (`vector guard pre TOOL ...`). Hooks run `vector agent hook <client> --pre`. An action that needs review answers `ASK` with an `action` name. Only the operator can approve it: `vector guard grant` at a terminal, then retry once. Naming the action grants nothing, and no flag or tool accepts an approval.
 4. Before you write code: `find_code` with the task, and `decisions`. Before you change something: `who_uses`. After: `check_code` until it says `accepted`.
 5. To change code without direct file access, call `propose_change`. A task (`vector agent task`) can limit the files. `G109` means: outside the task.
 6. The operator reviews: `vector agent list`, then `vector agent apply ID` and types `APPROVE`. Or `vector agent reject ID`.
@@ -345,4 +344,4 @@ Tools Guard knows: `find_code`, `who_uses`, `decisions`, `check_code`, `project_
 - Do not expose every operation to MCP. Use `--expose` for the ones you need.
 - Do not apply proposals or run `vector db apply --approve` on your own. The operator does.
 - Do not describe a feature as built unless the code has it. Mark anything else as planned.
-- Install the framework from PyPI (`pip install vector2api`), and pin the version. It is alpha.
+- Install the framework from PyPI (`pip install vector2api`), and pin the version.

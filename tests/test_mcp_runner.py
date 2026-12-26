@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from vector2.cli import mcp_runner
-from vector2.cli.new import new_project
+from vector2.devtools.mcp import runner as mcp_runner
+from vector2.devtools.scaffold.new import new_project
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="MCP runners use Linux process groups")
 

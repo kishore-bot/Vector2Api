@@ -5,12 +5,10 @@ import base64
 import contextlib
 import re
 
-from vector2.cli.agent_perm import Policy
-from vector2.cli.guard import Guard
-from vector2.cli.mcp_operations import AppTools
-from vector2.cli.mcp_protocol import (
-    _MAX_REQUEST, _ProtocolError, _Session, _error, _json_bytes,
-)
+from vector2.devtools.guard.policy import Policy
+from vector2.devtools.guard.guard import Guard
+from vector2.devtools.mcp.operations import AppTools
+from vector2.devtools.mcp.protocol import _MAX_REQUEST, _ProtocolError, _Session, _error, _json_bytes
 from vector2.config.oidc import provider
 from vector2.core.errors import StartupError
 from vector2.core.unit import READ_METHODS, Caller
@@ -52,7 +50,7 @@ class _Modern(_Session):
                 "resultType": "complete",
                 "supportedVersions": [VERSION],
                 "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
-                "_meta": {META + "serverInfo": {"name": "Vector2API", "version": "0.4.0"}},
+                "_meta": {META + "serverInfo": {"name": "Vector2API", "version": "1.0.0"}},
                 "ttlMs": 0,
                 "cacheScope": "private",
             }

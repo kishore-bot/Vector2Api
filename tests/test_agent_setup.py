@@ -10,8 +10,9 @@ from pathlib import Path
 import pytest
 from test_dev import VECTOR
 
-from vector2.cli import agent_config, agent_hook, guard_store
-from vector2.cli.new import new_project
+from vector2.cli import agent_config, agent_hook
+from vector2.devtools.guard import store as guard_store
+from vector2.devtools.scaffold.new import new_project
 
 
 @pytest.fixture
@@ -141,6 +142,10 @@ def test_codex_does_not_create_nested_instructions(root):
     ("claude", "Bash", {"command": "vector guard approve private-marker"}, True),
     ("claude", "Bash", {"command": "vector guard \\\napprove private-marker"}, True),
     ("claude", "PowerShell", {"command": "vector mcp --approve-action=private-marker"}, True),
+    ("claude", "PowerShell", {"command": "vector guard grant private-marker"}, True),
+    ("claude", "Read", {"file_path": ".vector/guard/state.json"}, True),
+    ("claude", "Grep", {"path": "./.vector//guard", "pattern": "private-marker"}, True),
+    ("claude", "Read", {"file_path": "vector.guard.toml"}, False),
     ("codex", "apply_patch", {"command": "*** Update File: .mcp.json\n@@\n+private-marker"}, True),
     ("codex", "apply_patch", {"command": "*** Update File: app.py\n*** Move to: .codex/config.toml"}, True),
     ("codex", "apply_patch", {"command": "*** Add File: .claude/settings.local.json\n+{}"}, True),
@@ -157,6 +162,7 @@ def test_codex_does_not_create_nested_instructions(root):
     ("copilot", "create", {"path": "settings.json"}, False),
     ("copilot", "bash", {"command": "vector mcp --approve-action private-marker"}, True),
     ("copilot", "run_in_terminal", {"command": "vector guard approve private-marker"}, True),
+    ("copilot", "run_in_terminal", {"command": "vector guard grant private-marker"}, True),
     ("copilot", "send_to_terminal", {"text": "vector guard approve private-marker"}, True),
     ("copilot", "write_powershell", {"text": "vector guard `\r\napprove private-marker"}, True),
 ])

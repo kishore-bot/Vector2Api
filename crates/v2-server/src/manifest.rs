@@ -90,6 +90,10 @@ fn default_tcp_connections_per_address() -> usize {
     256
 }
 
+fn default_max_live() -> usize {
+    64
+}
+
 /// `vector2.Limits`, without the Python queue. Times are in seconds.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -102,6 +106,8 @@ pub struct Limits {
     pub tcp_connections_per_address: usize,
     pub max_streams_per_connection: u32,
     pub max_inflight: usize,
+    #[serde(default = "default_max_live")]
+    pub max_live: usize,
     #[serde(deserialize_with = "present")]
     pub max_memory: Option<u64>,
     #[serde(deserialize_with = "present")]
@@ -258,7 +264,7 @@ pub struct RowSpec {
     pub exists_params: Vec<Json>,
     /// (body field, statement, message of the 404).
     pub refs: Vec<(usize, String, String)>,
-    /// (constraint, status, message), see `vector2.data.db.explanations`.
+    /// (constraint, status, message), see `vector2.data.database.errors.explanations`.
     pub rules: Vec<(String, u16, String)>,
     pub taken: String,
     pub stale: String,
