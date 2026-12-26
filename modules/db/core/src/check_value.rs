@@ -1,0 +1,194 @@
+//! Startup checks of single values: ids exist, `Column` and `Item` stand in their
+//! place, kinds fit, and encrypted fields are not compared, searched or sorted.
+
+use crate::datum::Datum;
+use crate::error::{Error, Res};
+use crate::model::{Catalog, Field, FieldId, Kind, Model, ModelId};
+use crate::plan::{Step, Value};
+
+/// What a step is, for a row or a count that another step reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Producer {
+    /// A `get`, or an `add` with one row: one row with its fields.
+    Row,
+    /// A `count`.
+    Count,
+}
+
+/// Where a value may stand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Allow {
+    /// The model of the change, when `Column` is allowed.
+    pub column: Option<ModelId>,
+    /// `Item` is allowed: inside `add(..., each=...)` only.
+    pub item: bool,
+}
+
+impl Allow {
+    pub const NONE: Self = Self {
+        column: None,
+        item: false,
+    };
+}
+
+/// What the checks see of the plan: the catalog, the steps and the place.
+pub struct Ctx<'a> {
+    pub cat: &'a Catalog,
+    pub steps: &'a [Step],
+    /// The step being checked; the answer uses the number of steps.
+    pub index: usize,
+    /// The function and the step, for messages.
+    pub at: String,
+}
+
+impl Ctx<'_> {
+    pub fn fail(&self, message: impl Into<String>) -> Error {
+        Error::new(&self.at, message)
+    }
+
+    pub fn model(&self, id: ModelId) -> Res<&Model> {
+        self.cat
+            .models
+            .get(usize::from(id.0))
+            .ok_or_else(|| self.fail(format!("model {} does not exist", id.0)))
+    }
+
+    pub fn field(&self, model: ModelId, id: FieldId) -> Res<&Field> {
+        let owner = self.model(model)?;
+        owner.fields.get(usize::from(id.0)).ok_or_else(|| {
+            self.fail(format!(
+                "field {} does not exist on {}; use a field of that class",
+                id.0, owner.name
+            ))
+        })
+    }
+
+    /// The model of an earlier step that gives a row or a count.
+    pub fn producer(&self, step: u16, want: Producer) -> Res<ModelId> {
+        let index = usize::from(step);
+        if index >= self.index {
+            return Err(self.fail(format!(
+                "it reads step {step}, which comes later; a step can only read earlier steps"
+            )));
+        }
+        match (&self.steps[index], want) {
+            (Step::Get { model, .. }, Producer::Row) => Ok(*model),
+            (Step::Add { model, each: None, .. }, Producer::Row) => Ok(*model),
+            (Step::Count { model, .. }, Producer::Count) => Ok(*model),
+            _ => Err(self.fail(format!(
+                "step {step} does not give {}; read a get or a single add for a field, or a count for a number",
+                match want {
+                    Producer::Row => "a row",
+                    Producer::Count => "a count",
+                }
+            ))),
+        }
+    }
+}
+
+/// The shape of a value: references exist, and `Column` and `Item` are placed well.
+pub fn value(ctx: &Ctx<'_>, v: &Value, allow: Allow) -> Res<()> {
+    match v {
+        Value::Const(_) | Value::Arg { .. } | Value::Now => Ok(()),
+        Value::Row { step, field } => {
+            let model = ctx.producer(step.0, Producer::Row)?;
+            ctx.field(model, *field).map(|_| ())
+        }
+        Value::Counted(step) => ctx.producer(step.0, Producer::Count).map(|_| ()),
+        Value::Column(field) => match allow.column {
+            Some(model) => ctx.field(model, *field).map(|_| ()),
+            None => Err(ctx.fail(
+                "Column is only for the new value of a change; in a where or a check use an arg, a row or a count",
+            )),
+        },
+        Value::Item { .. } => {
+            if allow.item {
+                Ok(())
+            } else {
+                Err(ctx.fail(
+                    "Item is only for each=; write the item's field inside add(..., each=...), not here",
+                ))
+            }
+        }
+        Value::Math { left, right, .. } => {
+            // An item must stand alone; it is not put into a sum.
+            let inner = Allow {
+                column: allow.column,
+                item: false,
+            };
+            value(ctx, left, inner)?;
+            value(ctx, right, inner)
+        }
+    }
+}
+
+/// A constant must have the kind of the field. Other values are checked when run.
+pub fn fits(ctx: &Ctx<'_>, field: &Field, value: &Value) -> Res<()> {
+    let Value::Const(datum) = value else {
+        return Ok(());
+    };
+    if kind_fits(field.kind, datum) {
+        return Ok(());
+    }
+    Err(ctx.fail(format!(
+        "field \"{}\" is {}; write a {} value here, not {}",
+        field.name,
+        kind_name(field.kind),
+        kind_name(field.kind),
+        datum_name(datum)
+    )))
+}
+
+pub fn kind_fits(kind: Kind, datum: &Datum) -> bool {
+    matches!(
+        (kind, datum),
+        (_, Datum::Null)
+            | (Kind::Bool, Datum::Bool(_))
+            | (Kind::Int, Datum::Int(_))
+            | (Kind::Float, Datum::Float(_) | Datum::Int(_))
+            | (Kind::Decimal, Datum::Float(_) | Datum::Int(_) | Datum::Text(_))
+            | (Kind::Text | Kind::Uuid | Kind::Date, Datum::Text(_))
+            | (Kind::Time, Datum::Time(_))
+            | (Kind::Json, Datum::Text(_) | Datum::List(_) | Datum::Bool(_) | Datum::Int(_) | Datum::Float(_))
+    )
+}
+
+pub fn kind_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Bool => "bool",
+        Kind::Int => "int",
+        Kind::Float => "float",
+        Kind::Text => "text",
+        Kind::Date => "date",
+        Kind::Time => "time",
+        Kind::Uuid => "uuid",
+        Kind::Decimal => "decimal",
+        Kind::Json => "json",
+    }
+}
+
+fn datum_name(datum: &Datum) -> &'static str {
+    match datum {
+        Datum::Null => "None",
+        Datum::Bool(_) => "a bool",
+        Datum::Int(_) => "an int",
+        Datum::Float(_) => "a float",
+        Datum::Text(_) => "a text",
+        Datum::Bytes(_) => "bytes",
+        Datum::Time(_) => "a time",
+        Datum::List(_) => "a list",
+    }
+}
+
+/// An encrypted field cannot be compared, searched, sorted or grouped: each seal
+/// is different, so the database cannot match two of them.
+pub fn plain(ctx: &Ctx<'_>, field: &Field, what: &str) -> Res<()> {
+    if field.encrypted {
+        Err(ctx.fail(format!(
+            "field \"{}\" is encrypted, so it cannot be {what}; filter on a plain field instead",
+            field.name
+        )))
+    } else {
+        Ok(())
+    }
+}

@@ -16,6 +16,8 @@ members = [
     "engine/python",
     "modules/connect/csv",
     "modules/db/core",
+    "modules/db/sql/core",
+    "modules/db/sql/postgres",
     "modules/db/migrate",
     "modules/protocols/graphql",
     "modules/protocols/grpc",

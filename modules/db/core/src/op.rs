@@ -27,6 +27,15 @@ pub enum Filter {
         sign: Sign,
         slot: Slot,
     },
+    /// `Compare` for a nullable field, where an empty value matches an empty field:
+    /// `Equal` is `(col = $1 OR ($1 IS NULL AND col IS NULL))`, `NotEqual` is
+    /// `(col <> $1 OR ($1 IS NULL AND col IS NOT NULL))`.
+    /// Only for nullable fields; the driver must not use IS NOT DISTINCT FROM here.
+    Same {
+        field: FieldId,
+        sign: Sign,
+        slot: Slot,
+    },
     /// Empty, or not empty.
     Null {
         field: FieldId,

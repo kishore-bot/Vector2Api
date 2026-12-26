@@ -122,12 +122,58 @@ fn row(text: &str, folder: &str, file: &Path) -> String {
         None => "None".to_string(),
     };
     format!(
-        "    Module {{ name: {}, part: {}, about: {:?}, state: {state}, needs: {}, gives: {}, folder: {:?} }},\n",
+        "    Module {{ name: {}, part: {}, about: {:?}, state: {state}, needs: {}, gives: {}, folder: {:?}, commands: {} }},\n",
         option(&name),
         option(&part),
         about,
         quote(&needs),
         quote(&gives),
         folder,
+        commands(text, file),
     )
+}
+
+/// The `[[commands]]` of the module, as a list of `ModuleCommand`. The engine checks
+/// the words when it loads the module; here only the shape is read.
+fn commands(text: &str, file: &Path) -> String {
+    let root: toml::Table = text
+        .parse()
+        .unwrap_or_else(|error| panic!("{} is not valid TOML: {error}", file.display()));
+    let Some(value) = root.get("commands") else {
+        return "&[]".to_string();
+    };
+    let tables = value
+        .as_array()
+        .unwrap_or_else(|| panic!("{}: commands must be [[commands]] tables", file.display()));
+    let mut out = String::from("&[");
+    for item in tables {
+        let table = item
+            .as_table()
+            .unwrap_or_else(|| panic!("{}: each [[commands]] must be a table", file.display()));
+        let text_of = |key: &str| -> String {
+            table
+                .get(key)
+                .and_then(|value| value.as_str())
+                .unwrap_or_else(|| panic!("{}: [[commands]] needs {key} as a text", file.display()))
+                .to_string()
+        };
+        let entry = match table.get("entry").and_then(|value| value.as_str()) {
+            Some(option) => format!("Some({option:?})"),
+            None => "None".to_string(),
+        };
+        let dev: Vec<String> = table
+            .get("dev")
+            .and_then(|value| value.as_array())
+            .map(|items| items.iter().filter_map(|item| item.as_str()).map(|word| format!("{word:?}")).collect())
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "ModuleCommand {{ name: {:?}, about: {:?}, service: {:?}, entry: {entry}, dev: &[{}] }}, ",
+            text_of("name"),
+            text_of("about"),
+            text_of("service"),
+            dev.join(", "),
+        ));
+    }
+    out.push(']');
+    out
 }

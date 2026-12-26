@@ -1,0 +1,53 @@
+//! `db.command/1`. A command reads migration files and talks to the database, so
+//! it runs on its own thread with its own runtime. The thread that answers calls
+//! is never blocked, and no connection of a pool is taken or waited for.
+
+use std::sync::Arc;
+
+use v2_sdk::{Error, Level, Reply, Val};
+
+use crate::backend::{Backend, CommandError};
+use crate::cells::{list, parts, text};
+use crate::glue::Glue;
+
+const AT: &str = "db.command";
+
+impl<B: Backend> Glue<B> {
+    /// `db.command/1`: `[entry, folder, words, flavor]`. Answers `[exit, text]`.
+    ///
+    /// # Errors
+    /// The command refuses, or the database failed. The database text goes to the
+    /// host log; the client gets the shown text only.
+    pub async fn command(&self, items: &[Val]) -> Result<Reply, Error> {
+        let f = parts(items, 4, AT)?;
+        let entry = text(&f[0], AT)?.to_owned();
+        let folder = text(&f[1], AT)?.to_owned();
+        let words = list(&f[2], AT)?
+            .iter()
+            .map(|word| text(word, AT).map(str::to_owned))
+            .collect::<Result<Vec<String>, crate::error::Error>>()?;
+        let flavor = text(&f[3], AT)?.to_owned();
+        let catalog = self.catalog_of(&entry);
+        let settings = Arc::clone(&self.inner.settings);
+        let host = self.inner.host;
+        let job = tokio::task::spawn_blocking(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();
+            match runtime {
+                Ok(runtime) => runtime.block_on(B::command(&settings, &entry, &catalog, &folder, words, &flavor)),
+                Err(_) => Err(CommandError::shown("the command could not start its runtime")),
+            }
+        })
+        .await;
+        let outcome = job.map_err(|_| Error::failed("E_INTERNAL", "the database command stopped unexpectedly"))?;
+        match outcome {
+            Ok((exit, out)) => Ok(Reply::Value(Val::list([Val::Int(exit), Val::Text(out)]))),
+            Err(error) => {
+                if let Some(detail) = &error.detail {
+                    host.log(Level::Error, detail);
+                }
+                let code = if error.detail.is_some() { "E_UNAVAILABLE" } else { "E_VALIDATION" };
+                Err(Error::refused(code, &error.shown))
+            }
+        }
+    }
+}

@@ -1,0 +1,153 @@
+//! One connection, used by one request at a time. It keeps the prepared
+//! statements it made, so a repeated statement is prepared once.
+
+use std::num::NonZeroUsize;
+use std::time::Duration;
+
+use futures_util::TryStreamExt;
+use futures_util::future::join;
+use lru::LruCache;
+use tokio::task::JoinHandle;
+use tokio_postgres::{CancelToken, Client, Statement};
+use tokio_postgres_rustls::MakeRustlsConnect;
+use v2_db::datum::Datum;
+use v2_db::driver::Fault;
+
+use crate::bind::wire;
+use crate::error::fault;
+use crate::rows::PgRows;
+
+/// Prepared statements that one connection keeps.
+const STATEMENTS: NonZeroUsize = NonZeroUsize::new(256).unwrap();
+/// How long a cancel request may take before the connection is dropped.
+pub(crate) const STOP_TIMEOUT: Duration = Duration::from_secs(5);
+
+pub(crate) struct Conn {
+    client: Client,
+    cancel: CancelToken,
+    tls: MakeRustlsConnect,
+    driver: JoinHandle<()>,
+    statements: LruCache<Box<str>, Statement>,
+}
+
+impl Conn {
+    pub(crate) fn new(client: Client, driver: JoinHandle<()>, tls: MakeRustlsConnect) -> Self {
+        Self {
+            cancel: client.cancel_token(),
+            client,
+            tls,
+            driver,
+            statements: LruCache::new(STATEMENTS),
+        }
+    }
+
+    pub(crate) fn is_open(&self) -> bool {
+        !self.client.is_closed()
+    }
+
+    pub(crate) fn client(&self) -> &Client {
+        &self.client
+    }
+
+    /// The prepared statement for `sql`, made once per connection.
+    pub(crate) async fn prepare(&mut self, sql: &str) -> Result<Statement, Fault> {
+        if let Some(statement) = self.statements.get(sql) {
+            return Ok(statement.clone());
+        }
+        let statement = self.client.prepare(sql).await.map_err(|e| fault(&e))?;
+        self.statements.put(sql.into(), statement.clone());
+        Ok(statement)
+    }
+
+    /// One statement with its values. A plan that changed since its preparation
+    /// is prepared again once; the server says so before it runs anything.
+    pub(crate) async fn run(&mut self, sql: &str, values: &[Datum]) -> Result<PgRows, Fault> {
+        let known = self.statements.contains(sql);
+        let statement = self.prepare(sql).await?;
+        match exec(&self.client, &statement, values).await {
+            Err(Fault::Broken(message))
+                if known && (message.starts_with("26000") || message.starts_with("0A000")) =>
+            {
+                self.statements.pop(sql);
+                let statement = self.prepare(sql).await?;
+                exec(&self.client, &statement, values).await
+            }
+            answer => answer,
+        }
+    }
+
+    /// `control` and right behind it the statement, sent without waiting in
+    /// between. The server runs them in this order, and it runs the statement
+    /// even when `control` failed; so both answers come back.
+    pub(crate) async fn control_and_run(
+        &mut self,
+        control: &str,
+        sql: &str,
+        values: &[Datum],
+    ) -> (Result<(), Fault>, Result<PgRows, Fault>) {
+        let statement = self.prepare(sql).await;
+        let Self { client, .. } = self;
+        let first = async { client.batch_execute(control).await.map_err(|e| fault(&e)) };
+        match statement {
+            Err(error) => (first.await, Err(error)),
+            Ok(statement) => join(first, exec(client, &statement, values)).await,
+        }
+    }
+
+    /// Runs statements that take no values, such as `ROLLBACK`.
+    pub(crate) async fn batch(&self, sql: &str) -> Result<(), Fault> {
+        self.client.batch_execute(sql).await.map_err(|e| fault(&e))
+    }
+
+    /// Undoes what a request can leave behind for the next one: settings, another
+    /// role, and session locks. Prepared statements stay.
+    pub(crate) async fn reset(&self) -> Result<(), Fault> {
+        self.batch("RESET ALL; SET SESSION AUTHORIZATION DEFAULT; SELECT pg_advisory_unlock_all()")
+            .await
+    }
+
+    /// Stops what still runs and closes the connection. It is never used again,
+    /// so a late cancel request cannot hit the query of somebody else.
+    pub(crate) async fn stop(self) {
+        let Self {
+            client,
+            cancel,
+            tls,
+            mut driver,
+            statements,
+        } = self;
+        let _ = tokio::time::timeout(STOP_TIMEOUT, cancel.cancel_query(tls)).await;
+        drop((statements, client));
+        if tokio::time::timeout(STOP_TIMEOUT, &mut driver).await.is_err() {
+            driver.abort();
+        }
+    }
+}
+
+/// Binds the values to the types of the statement and runs it.
+pub(crate) async fn exec(
+    client: &Client,
+    statement: &Statement,
+    values: &[Datum],
+) -> Result<PgRows, Fault> {
+    let types = statement.params();
+    if types.len() != values.len() {
+        return Err(Fault::Broken(format!(
+            "the statement has {} places, but {} values were given",
+            types.len(),
+            values.len()
+        )));
+    }
+    let mut wires = Vec::with_capacity(values.len());
+    for (datum, ty) in values.iter().zip(types) {
+        wires.push(wire(datum, ty).map_err(Fault::Form)?);
+    }
+    let stream = client.query_raw(statement, wires).await.map_err(|e| fault(&e))?;
+    let mut stream = std::pin::pin!(stream);
+    let mut rows = Vec::new();
+    while let Some(row) = stream.try_next().await.map_err(|e| fault(&e))? {
+        rows.push(row);
+    }
+    let affected = stream.rows_affected().unwrap_or(0);
+    Ok(PgRows::new(rows, affected))
+}

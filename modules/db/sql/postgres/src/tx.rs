@@ -1,0 +1,230 @@
+//! A transaction on one leased connection. `BEGIN` travels with the first
+//! statement. After a failed statement only a rollback is sent: COMMIT is never
+//! sent, and a closed transaction takes no statement.
+
+use futures_util::future::{join, join_all};
+use v2_db::datum::Datum;
+use v2_db::driver::{Begin, Fault};
+
+use crate::conn::{Conn, exec};
+use crate::pool::Lease;
+use crate::rows::PgRows;
+use crate::statement::Prepared;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum State {
+    Open,
+    /// A statement failed, or its future was dropped before it answered. Only a
+    /// rollback follows.
+    Faulted,
+    /// Committed, rolled back, or lost. Takes nothing more.
+    Done,
+}
+
+impl State {
+    /// Before a statement is awaited. If its future is dropped half way, the
+    /// state stays here, so no COMMIT is sent for a statement nobody saw succeed.
+    fn enter(&mut self) {
+        *self = State::Faulted;
+    }
+
+    /// After every statement of a call answered without a fault.
+    fn leave(&mut self) {
+        *self = State::Open;
+    }
+}
+
+/// One open transaction. Dropped without `commit` or `rollback`, its connection
+/// is closed, and the server rolls the transaction back.
+pub struct PgTx {
+    lease: Option<Lease>,
+    /// The `BEGIN` that has not been sent yet.
+    begin: Option<String>,
+    state: State,
+}
+
+impl PgTx {
+    pub(crate) fn new(lease: Lease, begin: Begin) -> Self {
+        let access = if begin.writes { "READ WRITE" } else { "READ ONLY" };
+        // SET LOCAL lasts until the end of the transaction: it limits every statement in it.
+        let millis = begin.limit.as_millis().max(1);
+        Self {
+            lease: Some(lease),
+            begin: Some(format!(
+                "BEGIN ISOLATION LEVEL READ COMMITTED {access}; SET LOCAL statement_timeout = {millis}"
+            )),
+            state: State::Open,
+        }
+    }
+
+    fn check_open(&self) -> Result<(), Fault> {
+        match self.state {
+            State::Open => Ok(()),
+            State::Faulted => Err(Fault::Broken(
+                "an earlier statement failed; only a rollback is possible".into(),
+            )),
+            State::Done => Err(Fault::Closed),
+        }
+    }
+
+    /// A check after a statement failed (for example a missing owner): the
+    /// later commit must be refused, so the transaction is faulted.
+    pub(crate) fn mark_faulted(&mut self) {
+        if self.state == State::Open {
+            self.state.enter();
+        }
+    }
+
+
+    /// One statement. The first one also sends `BEGIN`, in the same trip.
+    pub(crate) async fn run(&mut self, prepared: &Prepared, values: &[Datum]) -> Result<PgRows, Fault> {
+        self.check_open()?;
+        self.state.enter();
+        let begin = self.begin.take();
+        let answer = match self.lease.as_mut() {
+            None => Err(Fault::Closed),
+            Some(lease) => one(lease.conn(), begin, &prepared.sql, values).await,
+        };
+        if answer.is_ok() {
+            self.state.leave();
+        }
+        answer
+    }
+
+    /// Several statements sent without waiting between them. The answer is the
+    /// first fault in the order given, and the transaction is faulted then.
+    /// The error names the statement that failed (0 for `BEGIN`).
+    pub(crate) async fn run_all(
+        &mut self,
+        ops: &[(&Prepared, &[Datum])],
+    ) -> Result<Vec<PgRows>, (usize, Fault)> {
+        self.check_open().map_err(|fault| (0, fault))?;
+        self.state.enter();
+        let begin = self.begin.take();
+        let answer = match self.lease.as_mut() {
+            None => Err((0, Fault::Closed)),
+            Some(lease) => all(lease.conn(), begin, ops).await,
+        };
+        if answer.is_ok() {
+            self.state.leave();
+        }
+        answer
+    }
+
+    /// `Ok` only after the server has run COMMIT. COMMIT is sent only when every
+    /// statement of the transaction was seen to succeed; otherwise the transaction
+    /// is rolled back and the answer is a fault. The command tag of COMMIT is not
+    /// visible in tokio-postgres, so this check does not read it.
+    pub(crate) async fn commit(mut self) -> Result<(), Fault> {
+        let faulted = self.state == State::Faulted;
+        let unsent = self.begin.take().is_some();
+        let Some(mut lease) = self.lease.take() else {
+            self.state = State::Done;
+            return Err(Fault::Closed);
+        };
+        self.state = State::Done;
+        if faulted {
+            end(&mut lease, "ROLLBACK").await?;
+            return Err(Fault::Broken(
+                "a statement failed before COMMIT; the transaction was rolled back".into(),
+            ));
+        }
+        if unsent {
+            // Nothing ran, so there is nothing to commit.
+            lease.release().await;
+            return Ok(());
+        }
+        end(&mut lease, "COMMIT").await
+    }
+
+    /// Ends the transaction without committing.
+    pub(crate) async fn rollback(mut self) -> Result<(), Fault> {
+        let unsent = self.begin.take().is_some();
+        let Some(mut lease) = self.lease.take() else {
+            self.state = State::Done;
+            return Err(Fault::Closed);
+        };
+        self.state = State::Done;
+        if unsent {
+            lease.release().await;
+            return Ok(());
+        }
+        end(&mut lease, "ROLLBACK").await
+    }
+}
+
+/// Sends the end of the transaction. The connection goes back when the answer
+/// is clean; otherwise it is closed and the fault is the answer.
+async fn end(lease: &mut Lease, sql: &str) -> Result<(), Fault> {
+    match lease.conn().batch(sql).await {
+        Ok(()) => {
+            lease.release_ref().await;
+            Ok(())
+        }
+        Err(fault) => {
+            lease.discard_ref().await;
+            Err(fault)
+        }
+    }
+}
+
+/// `BEGIN` with the statement, or the statement alone.
+async fn one(
+    conn: &mut Conn,
+    begin: Option<String>,
+    sql: &str,
+    values: &[Datum],
+) -> Result<PgRows, Fault> {
+    match begin {
+        Some(begin) => {
+            let (began, answer) = conn.control_and_run(&begin, sql, values).await;
+            began?;
+            answer
+        }
+        None => conn.run(sql, values).await,
+    }
+}
+
+/// `BEGIN` (when still unsent) and all statements, sent together.
+async fn all(
+    conn: &mut Conn,
+    begin: Option<String>,
+    ops: &[(&Prepared, &[Datum])],
+) -> Result<Vec<PgRows>, (usize, Fault)> {
+    let mut statements = Vec::with_capacity(ops.len());
+    for (index, (prepared, _)) in ops.iter().enumerate() {
+        statements.push(conn.prepare(&prepared.sql).await.map_err(|fault| (index, fault))?);
+    }
+    let conn: &Conn = conn;
+    let sent = join_all(
+        ops.iter()
+            .zip(&statements)
+            .map(|((_, values), statement)| exec(conn.client(), statement, values)),
+    );
+    let (began, answers) = match begin {
+        Some(begin) => join(conn.batch(&begin), sent).await,
+        None => (Ok(()), sent.await),
+    };
+    began.map_err(|fault| (0, fault))?;
+    let mut out = Vec::with_capacity(answers.len());
+    for (index, answer) in answers.into_iter().enumerate() {
+        out.push(answer.map_err(|fault| (index, fault))?);
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dropped_statement_future_leaves_the_transaction_faulted() {
+        // A statement is entered, and its future is dropped before it answers.
+        let mut state = State::Open;
+        state.enter();
+        assert_eq!(state, State::Faulted);
+        // Only a call that saw every statement succeed sets it back.
+        state.leave();
+        assert_eq!(state, State::Open);
+    }
+}

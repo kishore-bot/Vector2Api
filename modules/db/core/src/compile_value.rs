@@ -1,0 +1,317 @@
+//! Values and conditions of the compiler: where each value comes from, the tenant
+//! and deleted rules that every filter gets, and the owned rule of written links.
+
+use crate::compile::Build;
+use crate::datum::Datum;
+use crate::op::{Filter, Owned, Put, Slot};
+use crate::error::Res;
+use crate::model::{FieldId, Kind, ModelId};
+use crate::plan::{Cond, Math, Sign, Value};
+use crate::program::Source;
+
+impl<'a> Build<'a> {
+    /// Where the value of `value` comes from. A `Row` or a `Counted` reads an
+    /// earlier statement; an `Item` reads the list of `each=`.
+    pub fn source(&mut self, value: &Value) -> Res<Source> {
+        Ok(match value {
+            Value::Const(datum) => Source::Const(datum.clone()),
+            Value::Arg { arg, path } => Source::Arg {
+                arg: *arg,
+                path: path.clone().into_boxed_slice(),
+            },
+            Value::Now => Source::Now,
+            Value::Row { step, field } => {
+                let produced = self.produced_of(step.0)?;
+                let column = crate::program::column_of(&produced.cols, *field).ok_or_else(|| {
+                    self.fail(format!(
+                        "step {} does not give field {}; the check should have added it",
+                        step.0, field.0
+                    ))
+                })?;
+                Source::Prior {
+                    op: produced.op,
+                    column,
+                }
+            }
+            Value::Counted(step) => {
+                let produced = self.produced_of(step.0)?;
+                Source::Prior {
+                    op: produced.op,
+                    column: produced.column,
+                }
+            }
+            Value::Math { op, left, right } => Source::Math {
+                op: *op,
+                left: Box::new(self.source(left)?),
+                right: Box::new(self.source(right)?),
+            },
+            Value::Item { path } => match self.item.clone() {
+                Some(list) => Source::Items {
+                    of: Box::new(list),
+                    path: path.clone().into_boxed_slice(),
+                },
+                None => return Err(self.fail("Item is used outside each=")),
+            },
+            Value::Column(_) => return Err(self.fail("Column is used outside a change")),
+        })
+    }
+
+    pub fn slot_of(&mut self, value: &Value) -> Res<Slot> {
+        let src = self.source(value)?;
+        Ok(self.slot(src))
+    }
+
+    /// A slot for the value of a field. Once its trip has filled it, the value must
+    /// have the kind of the field.
+    pub fn field_slot(&mut self, model: ModelId, field: FieldId, value: &Value) -> Res<Slot> {
+        let kind = self.field(model, field)?.kind;
+        let slot = self.slot_of(value)?;
+        self.typed(slot, kind);
+        Ok(slot)
+    }
+
+    /// The value written into a column: a slot, the column itself, or arithmetic.
+    /// A field that refers to another model is set only from a plain value, so the
+    /// owner check always applies to it.
+    pub fn put_of(&mut self, model: ModelId, field: FieldId, value: &Value) -> Res<Put> {
+        let target = self.field(model, field)?;
+        // Decimals are text in Rust, so arithmetic on them would not be exact.
+        if target.kind == Kind::Decimal && matches!(value, Value::Math { .. }) {
+            let name = target.name.clone();
+            return Err(self.fail(format!(
+                "field \"{name}\" is a decimal; arithmetic on decimals is not exact here, so compute the value outside and send it"
+            )));
+        }
+        if target.refers.is_some() && !plain(value) {
+            let name = target.name.clone();
+            return Err(self.fail(format!(
+                "field \"{name}\" refers to another model, so set it from an argument, a constant, a row or an item"
+            )));
+        }
+        Ok(match value {
+            Value::Column(column) => Put::Column(*column),
+            Value::Math { op, left, right } => Put::Math {
+                op: *op,
+                left: Box::new(self.put_of(model, field, left)?),
+                right: Box::new(self.put_of(model, field, right)?),
+            },
+            other => Put::Slot(self.field_slot(model, field, other)?),
+        })
+    }
+
+    /// The new values of a `change` or a `save` of one model.
+    pub fn puts(&mut self, model: ModelId, set: &[(FieldId, Value)]) -> Res<Vec<(FieldId, Put)>> {
+        set.iter()
+            .map(|(field, value)| -> Res<(FieldId, Put)> { Ok((*field, self.put_of(model, *field, value)?)) })
+            .collect()
+    }
+
+    /// Counts the version up by one on every write, in the same statement.
+    pub fn bump(&mut self, model: ModelId, puts: &mut Vec<(FieldId, Put)>) -> Res<()> {
+        let Some(version) = self.model(model)?.version else {
+            return Ok(());
+        };
+        let one = self.constant(Datum::Int(1));
+        puts.push((
+            version,
+            Put::Math {
+                op: Math::Add,
+                left: Box::new(Put::Column(version)),
+                right: Box::new(Put::Slot(one)),
+            },
+        ));
+        Ok(())
+    }
+
+    /// The tenant of the request. Any filter on a tenant model uses this slot.
+    pub fn tenant_slot(&mut self) -> Slot {
+        self.tenant_used = true;
+        self.slot(Source::Tenant)
+    }
+
+    /// The rules that every statement on a model gets: the tenant, and not deleted.
+    pub fn base(&mut self, model: ModelId) -> Res<Vec<Filter>> {
+        let owner = self.model(model)?;
+        let mut out = Vec::with_capacity(2);
+        if let Some(tenant) = owner.tenant {
+            let slot = self.tenant_slot();
+            out.push(Filter::Compare {
+                field: tenant,
+                sign: Sign::Equal,
+                slot,
+            });
+        }
+        if let Some(deleted) = owner.deleted {
+            out.push(Filter::Null {
+                field: deleted,
+                empty: true,
+            });
+        }
+        Ok(out)
+    }
+
+    /// The rows of a statement: the base rules and the conditions of `where=`.
+    pub fn scope(&mut self, model: ModelId, wheres: &[Cond]) -> Res<Filter> {
+        let mut parts = self.base(model)?;
+        for cond in wheres {
+            if let Some(filter) = self.filter(cond)? {
+                parts.push(filter);
+            }
+        }
+        Ok(Filter::All(parts))
+    }
+
+    /// One condition. `None` when it is an `optional(...)` that is left out.
+    pub fn filter(&mut self, cond: &Cond) -> Res<Option<Filter>> {
+        Ok(Some(match cond {
+            Cond::Compare { field, sign, value } => {
+                if let Value::Const(Datum::Null) = value {
+                    return Ok(Some(match sign {
+                        Sign::Equal => Filter::Null {
+                            field: *field,
+                            empty: true,
+                        },
+                        Sign::NotEqual => Filter::Null {
+                            field: *field,
+                            empty: false,
+                        },
+                        _ => Filter::Any(Vec::new()),
+                    }));
+                }
+                let model = self
+                    .model_now
+                    .ok_or_else(|| self.fail("internal: a condition has no model"))?;
+                let nullable = self.field(model, *field)?.nullable;
+                let slot = self.field_slot(model, *field, value)?;
+                if nullable && matches!(sign, Sign::Equal | Sign::NotEqual) {
+                    Filter::Same {
+                        field: *field,
+                        sign: *sign,
+                        slot,
+                    }
+                } else {
+                    Filter::Compare {
+                        field: *field,
+                        sign: *sign,
+                        slot,
+                    }
+                }
+            }
+            Cond::In { field, values } => Filter::In {
+                field: *field,
+                slot: self.slot_of(values)?,
+            },
+            Cond::InRows {
+                field,
+                model,
+                take,
+                wheres,
+            } => {
+                let outer = self.model_now.replace(*model);
+                let mut parts = self.base(*model)?;
+                for inner in wheres {
+                    if let Some(filter) = self.filter(inner)? {
+                        parts.push(filter);
+                    }
+                }
+                self.model_now = outer;
+                Filter::InRows {
+                    field: *field,
+                    model: *model,
+                    take: *take,
+                    filter: Box::new(Filter::All(parts)),
+                }
+            }
+            Cond::Contains { field, value } => Filter::Contains {
+                field: *field,
+                slot: self.slot_of(value)?,
+            },
+            Cond::StartsWith { field, value } => Filter::StartsWith {
+                field: *field,
+                slot: self.slot_of(value)?,
+            },
+            Cond::Search { field, value } => Filter::Search {
+                field: *field,
+                slot: self.slot_of(value)?,
+            },
+            Cond::All(items) => {
+                let mut out = Vec::with_capacity(items.len());
+                for item in items {
+                    if let Some(filter) = self.filter(item)? {
+                        out.push(filter);
+                    }
+                }
+                Filter::All(out)
+            }
+            Cond::Any(items) => {
+                let mut out = Vec::with_capacity(items.len());
+                for item in items {
+                    if let Some(filter) = self.filter(item)? {
+                        out.push(filter);
+                    }
+                }
+                Filter::Any(out)
+            }
+            Cond::Not(inner) => match self.filter(inner)? {
+                Some(filter) => Filter::Not(Box::new(filter)),
+                None => return Err(self.fail("optional(...) cannot be inside not(...)")),
+            },
+            Cond::Given { value, part } => {
+                let index = self.given_seen;
+                self.given_seen += 1;
+                let Value::Arg { arg, path } = value else {
+                    return Err(self.fail("optional(...) checks an argument"));
+                };
+                if self.givens.len() <= index {
+                    self.givens.push((*arg, path.clone().into_boxed_slice()));
+                }
+                let bit = self.mask.checked_shr(index as u32).unwrap_or(0) & 1;
+                if bit == 1 {
+                    return Ok(None);
+                }
+                match self.filter(part)? {
+                    Some(filter) => filter,
+                    None => return Ok(None),
+                }
+            }
+        }))
+    }
+
+    /// The owned rule: a written link must point to a row of the same tenant. The
+    /// engine adds it here, so no step can leave it out.
+    pub fn owned(&mut self, written: &[(FieldId, Slot)], model: ModelId, many: bool) -> Res<Vec<Owned>> {
+        let mut out = Vec::new();
+        for (field_id, slot) in written {
+            let field = self.field(model, *field_id)?;
+            let Some(reference) = field.refers else {
+                continue;
+            };
+            let target = self.model(reference.model)?;
+            if target.tenant.is_none() {
+                continue;
+            }
+            let key = target.key;
+            let mut parts = self.base(reference.model)?;
+            parts.push(if many {
+                Filter::In { field: key, slot: *slot }
+            } else {
+                Filter::Compare {
+                    field: key,
+                    sign: Sign::Equal,
+                    slot: *slot,
+                }
+            });
+            out.push(Owned {
+                model: reference.model,
+                field: *field_id,
+                filter: Filter::All(parts),
+            });
+        }
+        Ok(out)
+    }
+}
+
+/// The values that name a plain value or a row: an argument, a constant, a row or an item.
+fn plain(value: &Value) -> bool {
+    matches!(value, Value::Arg { .. } | Value::Const(_) | Value::Row { .. } | Value::Item { .. })
+}

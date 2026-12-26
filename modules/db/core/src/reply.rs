@@ -1,0 +1,209 @@
+//! Writes the answer of a run: finished JSON, straight from the rows, or cells for
+//! Python. Written once, before the commit, so a reply error never follows a
+//! committed write.
+
+use std::sync::Arc;
+
+use crate::cursor;
+use crate::datum::Datum;
+use crate::driver::{Fault, Rows};
+use crate::failure::Failure;
+use crate::json;
+use crate::program::{Col, Reply};
+
+/// The answer of a run.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Out {
+    /// Finished JSON bytes.
+    Json(Vec<u8>),
+    /// A value, for the Python side, which reads it as a cell.
+    Cells(Datum),
+}
+
+/// What a run leaves behind: its slots and the rows of each statement.
+pub struct Done<R> {
+    pub slots: Vec<Datum>,
+    pub results: Vec<Option<R>>,
+}
+
+/// Starts the JSON buffer with room for a typical answer.
+const FIRST_BYTES: usize = 256;
+
+pub fn write<R: Rows>(reply: &Reply, done: &Done<R>, json: bool) -> Result<Out, Failure> {
+    if json {
+        let mut out = Vec::with_capacity(FIRST_BYTES);
+        write_json(reply, done, &mut out)?;
+        Ok(Out::Json(out))
+    } else {
+        Ok(Out::Cells(cells(reply, done)?))
+    }
+}
+
+fn fault(error: Fault) -> Failure {
+    Failure::Fault(error)
+}
+
+fn rows<R: Rows>(done: &Done<R>, op: usize) -> Result<&R, Failure> {
+    done.results
+        .get(op)
+        .and_then(Option::as_ref)
+        .ok_or_else(|| fault(Fault::Broken("a reply reads a statement that gave nothing".into())))
+}
+
+fn slot_value<R>(done: &Done<R>, slot: crate::op::Slot) -> Result<&Datum, Failure> {
+    done.slots
+        .get(usize::from(slot.0))
+        .ok_or_else(|| fault(Fault::Broken("a reply reads a slot that is not filled".into())))
+}
+
+/// How many rows a page asks for. The check of the page size made it a number.
+fn page_size<R>(done: &Done<R>, slot: crate::op::Slot) -> Result<usize, Failure> {
+    match slot_value(done, slot)? {
+        Datum::Int(number) => usize::try_from(*number)
+            .map_err(|_| fault(Fault::Form("the page size must be 1 or more".into()))),
+        _ => Err(fault(Fault::Form("the page size must be a whole number".into()))),
+    }
+}
+
+fn comma(out: &mut Vec<u8>, index: usize) {
+    if index > 0 {
+        out.push(b',');
+    }
+}
+
+fn write_json<R: Rows>(reply: &Reply, done: &Done<R>, out: &mut Vec<u8>) -> Result<(), Failure> {
+    match reply {
+        Reply::Nothing => out.extend_from_slice(b"null"),
+        Reply::Slot(slot) => json::datum(slot_value(done, *slot)?, out).map_err(fault)?,
+        Reply::Row { op, cols } => {
+            let found = rows(done, *op)?;
+            if found.is_empty() {
+                out.extend_from_slice(b"null");
+            } else {
+                json_object(found, 0, cols, out)?;
+            }
+        }
+        Reply::Rows { op, cols } | Reply::Groups { op, cols } => {
+            let found = rows(done, *op)?;
+            out.push(b'[');
+            for row in 0..found.len() {
+                comma(out, row);
+                json_object(found, row, cols, out)?;
+            }
+            out.push(b']');
+        }
+        Reply::Page { op, cols, size, cursor } => {
+            let found = rows(done, *op)?;
+            let shown = page_size(done, *size)?.min(found.len());
+            out.extend_from_slice(b"{\"items\":[");
+            for row in 0..shown {
+                comma(out, row);
+                json_object(found, row, cols, out)?;
+            }
+            out.extend_from_slice(b"],\"next\":");
+            if found.len() > shown && shown > 0 {
+                // The cursor is an opaque text: the JSON list of the order values, in base64url.
+                let mut values = Vec::with_capacity(FIRST_BYTES);
+                values.push(b'[');
+                for (index, column) in cursor.iter().enumerate() {
+                    comma(&mut values, index);
+                    found
+                        .write_json(shown - 1, usize::from(*column), &mut values)
+                        .map_err(fault)?;
+                }
+                values.push(b']');
+                out.push(b'"');
+                cursor::encode_into(&values, out);
+                out.push(b'"');
+            } else {
+                out.extend_from_slice(b"null");
+            }
+            out.push(b'}');
+        }
+        Reply::Object(items) => {
+            out.push(b'{');
+            for (index, (name, inner)) in items.iter().enumerate() {
+                comma(out, index);
+                out.extend_from_slice(&name.json);
+                write_json(inner, done, out)?;
+            }
+            out.push(b'}');
+        }
+    }
+    Ok(())
+}
+
+/// One row as an object: each column under its name.
+fn json_object<R: Rows>(found: &R, row: usize, cols: &[Col], out: &mut Vec<u8>) -> Result<(), Failure> {
+    out.push(b'{');
+    for (index, col) in cols.iter().enumerate() {
+        comma(out, index);
+        out.extend_from_slice(&col.name.json);
+        found
+            .write_json(row, usize::from(col.column), out)
+            .map_err(fault)?;
+    }
+    out.push(b'}');
+    Ok(())
+}
+
+fn cells<R: Rows>(reply: &Reply, done: &Done<R>) -> Result<Datum, Failure> {
+    Ok(match reply {
+        Reply::Nothing => Datum::Null,
+        Reply::Slot(slot) => slot_value(done, *slot)?.clone(),
+        Reply::Row { op, cols } => {
+            let found = rows(done, *op)?;
+            if found.is_empty() {
+                Datum::Null
+            } else {
+                row_cells(found, 0, cols)?
+            }
+        }
+        Reply::Rows { op, cols } | Reply::Groups { op, cols } => {
+            let found = rows(done, *op)?;
+            let mut out = Vec::with_capacity(found.len());
+            for row in 0..found.len() {
+                out.push(row_cells(found, row, cols)?);
+            }
+            Datum::List(out.into())
+        }
+        Reply::Page { op, cols, size, cursor } => {
+            let found = rows(done, *op)?;
+            let shown = page_size(done, *size)?.min(found.len());
+            let mut items = Vec::with_capacity(shown);
+            for row in 0..shown {
+                items.push(row_cells(found, row, cols)?);
+            }
+            let next = if found.len() > shown && shown > 0 {
+                let mut values = Vec::with_capacity(cursor.len());
+                for column in cursor.iter() {
+                    values.push(found.get(shown - 1, usize::from(*column)).map_err(fault)?);
+                }
+                let mut json_bytes = Vec::with_capacity(FIRST_BYTES);
+                json::datum(&Datum::List(values.into()), &mut json_bytes).map_err(fault)?;
+                let mut text = Vec::with_capacity(json_bytes.len() * 4 / 3 + 4);
+                cursor::encode_into(&json_bytes, &mut text);
+                Datum::Text(Arc::from(String::from_utf8_lossy(&text).as_ref()))
+            } else {
+                Datum::Null
+            };
+            Datum::List(vec![Datum::List(items.into()), next].into())
+        }
+        Reply::Object(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for (_, inner) in items.iter() {
+                out.push(cells(inner, done)?);
+            }
+            Datum::List(out.into())
+        }
+    })
+}
+
+/// One row as a list of its values, in the order of the columns.
+fn row_cells<R: Rows>(found: &R, row: usize, cols: &[Col]) -> Result<Datum, Failure> {
+    let mut values = Vec::with_capacity(cols.len());
+    for col in cols {
+        values.push(found.get(row, usize::from(col.column)).map_err(fault)?);
+    }
+    Ok(Datum::List(values.into()))
+}

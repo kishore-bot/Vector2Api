@@ -27,11 +27,25 @@ pub struct Module {
     pub part: Option<&'static str>,
     pub about: &'static str,
     pub state: State,
-    /// Module names, or services such as `db.execute/1`.
+    /// Module names, or services such as `db.run/1`.
     pub needs: &'static [&'static str],
     pub gives: &'static [&'static str],
     /// Where the module lives under `modules/`, for example `connect/csv`.
     pub folder: &'static str,
+    /// The words that `vector2 NAME` runs in an app, from its `[[commands]]`.
+    pub commands: &'static [ModuleCommand],
+}
+
+/// One `[[commands]]` table: a word of the command line and the service that runs it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModuleCommand {
+    pub name: &'static str,
+    pub about: &'static str,
+    pub service: &'static str,
+    /// The option that names the entry (`--database`), or None.
+    pub entry: Option<&'static str>,
+    /// The words that `vector2 dev` runs before each start.
+    pub dev: &'static [&'static str],
 }
 
 impl Module {

@@ -1,0 +1,181 @@
+//! Fills the slots of a run: from the arguments, the tenant, the time, and the rows
+//! that earlier statements gave. Values are shared, not copied, where the
+//! datum allows it (text and lists are reference counted).
+
+use crate::check_value::{kind_fits, kind_name};
+use crate::datum::Datum;
+use crate::failure::Failure;
+use crate::program::Check;
+use crate::driver::{Fault, Rows};
+use crate::op::Slot;
+use crate::plan::Math;
+use crate::program::Source;
+
+static NULL: Datum = Datum::Null;
+
+/// What one run knows: the arguments, the tenant (Null when none) and the time.
+pub struct Ctx<'a> {
+    pub args: &'a [Datum],
+    pub tenant: &'a Datum,
+    pub now: i64,
+}
+
+/// The value at `path` inside `value`. A missing value stays None all the way.
+pub fn walk_datum<'a>(value: &'a Datum, path: &[u16]) -> Result<&'a Datum, Fault> {
+    let mut current = value;
+    for index in path {
+        match current {
+            Datum::List(items) => {
+                current = items
+                    .get(usize::from(*index))
+                    .ok_or_else(|| Fault::Form(format!("the value has no field {index}")))?;
+            }
+            Datum::Null => return Ok(&NULL),
+            _ => return Err(Fault::Form("a value has a different form than the function expects".into())),
+        }
+    }
+    Ok(current)
+}
+
+/// The argument `arg`, then the path inside it.
+pub fn walk<'a>(args: &'a [Datum], arg: u16, path: &[u16]) -> Result<&'a Datum, Fault> {
+    let value = args
+        .get(usize::from(arg))
+        .ok_or_else(|| Fault::Broken(format!("argument {arg} is missing")))?;
+    walk_datum(value, path)
+}
+
+/// The value of one source.
+pub fn eval<R: Rows>(
+    src: &Source,
+    ctx: &Ctx<'_>,
+    slots: &[Datum],
+    results: &[Option<R>],
+) -> Result<Datum, Fault> {
+    match src {
+        Source::Const(datum) => Ok(datum.clone()),
+        Source::Arg { arg, path } => Ok(walk(ctx.args, *arg, path)?.clone()),
+        Source::Now => Ok(Datum::Time(ctx.now)),
+        Source::Tenant => Ok(ctx.tenant.clone()),
+        Source::Prior { op, column } => {
+            let rows = results
+                .get(*op)
+                .and_then(Option::as_ref)
+                .ok_or_else(|| Fault::Broken("a value reads a statement that gave nothing".into()))?;
+            if rows.is_empty() {
+                return Err(Fault::Broken("a value reads a row that is not there".into()));
+            }
+            rows.get(0, usize::from(*column))
+        }
+        Source::Math { op, left, right } => {
+            let a = eval(left, ctx, slots, results)?;
+            let b = eval(right, ctx, slots, results)?;
+            math(*op, &a, &b)
+        }
+        Source::Items { of, path } => match eval(of, ctx, slots, results)? {
+            Datum::List(items) => {
+                let mut out = Vec::with_capacity(items.len());
+                for item in items.iter() {
+                    out.push(walk_datum(item, path)?.clone());
+                }
+                Ok(Datum::List(out.into()))
+            }
+            Datum::Null => Ok(Datum::List(Vec::<Datum>::new().into())),
+            _ => Err(Fault::Form("each= needs a list of items".into())),
+        },
+        Source::Repeat { of, like } => {
+            let value = eval(of, ctx, slots, results)?;
+            let length = match slots.get(usize::from(like.0)) {
+                Some(Datum::List(items)) => items.len(),
+                Some(Datum::Null) | None => 0,
+                Some(_) => return Err(Fault::Broken("a bulk write reads a value that is not a list".into())),
+            };
+            Ok(Datum::List(vec![value; length].into()))
+        }
+    }
+}
+
+/// Fills the slots of one trip, in order.
+pub fn fill<R: Rows>(
+    fills: &[(Slot, Source)],
+    ctx: &Ctx<'_>,
+    slots: &mut [Datum],
+    results: &[Option<R>],
+) -> Result<(), Fault> {
+    for (slot, src) in fills {
+        let value = eval(src, ctx, slots, results)?;
+        if let Some(target) = slots.get_mut(usize::from(slot.0)) {
+            *target = value;
+        }
+    }
+    Ok(())
+}
+
+fn math(op: Math, a: &Datum, b: &Datum) -> Result<Datum, Fault> {
+    match (a, b) {
+        (Datum::Null, _) | (_, Datum::Null) => Ok(Datum::Null),
+        (Datum::Int(x), Datum::Int(y)) => {
+            let result = match op {
+                Math::Add => x.checked_add(*y),
+                Math::Sub => x.checked_sub(*y),
+                Math::Mul => x.checked_mul(*y),
+            };
+            result
+                .map(Datum::Int)
+                .ok_or_else(|| Fault::Form("a number is too big for an int".into()))
+        }
+        _ => {
+            let (Some(x), Some(y)) = (as_float(a), as_float(b)) else {
+                return Err(Fault::Form("arithmetic needs numbers".into()));
+            };
+            Ok(Datum::Float(match op {
+                Math::Add => x + y,
+                Math::Sub => x - y,
+                Math::Mul => x * y,
+            }))
+        }
+    }
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn as_float(value: &Datum) -> Option<f64> {
+    match value {
+        Datum::Int(number) => Some(*number as f64),
+        Datum::Float(number) => Some(*number),
+        _ => None,
+    }
+}
+
+/// The checks of a trip, after its fills and before its statements. A value must
+/// have the form of its field; a limit or a size must be a whole number in range.
+///
+/// # Errors
+/// A value is of the wrong form (a fault), or a range is broken (a refusal).
+pub fn check(checks: &[Check], slots: &[Datum]) -> Result<(), Failure> {
+    for item in checks {
+        match item {
+            Check::Kind(slot, kind) => {
+                let value = slots.get(usize::from(slot.0)).unwrap_or(&NULL);
+                if !kind_fits(*kind, value) {
+                    return Err(Failure::Fault(Fault::Form(format!(
+                        "a value does not have the form of a {} field",
+                        kind_name(*kind)
+                    ))));
+                }
+            }
+            Check::Range { slot, low, high, what } => {
+                let value = slots.get(usize::from(slot.0)).unwrap_or(&NULL);
+                match value {
+                    Datum::Int(number) if (*low..=*high).contains(number) => {}
+                    _ => {
+                        return Err(Failure::refused(
+                            "E_VALIDATION",
+                            &format!("{what} must be a whole number from {low} to {high}"),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}

@@ -8,8 +8,46 @@
 //! 3. A [`driver::Driver`] prepares each `Op` (SQL text, a MongoDB filter, ...).
 //! 4. A request only fills in values and runs what was prepared.
 
+pub mod backend;
+pub mod cells;
+pub mod cursor;
+pub mod check_catalog;
+pub mod check_plan;
+pub mod check_value;
+pub mod compile;
+pub mod compile_step;
+pub mod compile_value;
 pub mod datum;
+pub mod decimal;
+pub mod db;
+pub mod decode;
+pub mod decode_expr;
+pub mod decode_model;
+pub mod decode_step;
 pub mod driver;
+pub mod error;
+pub mod fault_name;
+pub mod failure;
+pub mod fill;
+pub mod gate;
+pub mod glue;
+pub mod glue_command;
+pub mod json;
 pub mod model;
+pub mod names;
+pub mod needed;
 pub mod op;
 pub mod plan;
+pub mod program;
+pub mod ready;
+pub mod reply;
+pub mod retry;
+pub mod runner;
+pub mod services;
+pub mod to_val;
+pub mod tx;
+
+/// The SDK, for a module that uses [`export_db`].
+pub use v2_sdk as sdk;
+
+pub use backend::Backend;

@@ -1,0 +1,107 @@
+//! What a database module gives: its name, its settings and how it opens one
+//! driver. A module is then one line: `export_db!(Module, Backend)`.
+
+use std::future::Future;
+
+use crate::driver::Driver;
+use crate::model::Catalog;
+
+/// A command that failed. `shown` may go to the client. `detail` is database text:
+/// it goes to the log of the host only.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommandError {
+    pub shown: String,
+    pub detail: Option<String>,
+}
+
+impl CommandError {
+    /// A failure whose text may be shown to the client.
+    #[must_use]
+    pub fn shown(text: impl Into<String>) -> Self {
+        Self { shown: text.into(), detail: None }
+    }
+}
+
+/// A database module, for example `postgres`. The SDK calls the functions of
+/// this trait through the macro [`export_db`]; the module author writes no `unsafe`.
+pub trait Backend: Send + Sync + 'static {
+    /// The settings of the module, read from `vector.toml` by the engine.
+    type Settings: v2_sdk::Settings + Send + Sync + 'static;
+    /// What one settings entry talks to.
+    type Driver: Driver;
+    /// The install name, for example `postgres`.
+    const NAME: &'static str;
+    /// The version of the module. It is shown in the log.
+    const RELEASE: &'static str;
+
+    /// Checks the settings without opening anything, so `vector2 check` may call it.
+    ///
+    /// # Errors
+    /// A setting is wrong. The message says what to change.
+    fn check(_settings: &Self::Settings) -> Result<(), v2_sdk::Error> {
+        Ok(())
+    }
+
+    /// Makes the driver of one settings entry. `entry` is `""` for the default one.
+    /// It must not block: it answers at once, and the connections open later.
+    ///
+    /// # Errors
+    /// The entry cannot be used. The message says what to change.
+    fn open(settings: &Self::Settings, entry: &str) -> Result<Self::Driver, v2_sdk::Error>;
+
+    /// Runs a `db` command for one entry: `words` and `flavor` as the engine gives
+    /// them, `folder` is the project folder. Answers the exit code and the text.
+    /// The module gives no database command unless it overrides this.
+    fn command(
+        _settings: &Self::Settings,
+        _entry: &str,
+        _catalog: &Catalog,
+        _folder: &str,
+        _words: Vec<String>,
+        _flavor: &str,
+    ) -> impl Future<Output = Result<(i64, String), CommandError>> {
+        std::future::ready(Err(CommandError::shown("this database has no migrations yet")))
+    }
+}
+
+/// Exports a database module: a struct named `$module` for the SDK, and the
+/// symbol that the engine looks for. `$backend` is the type that implements
+/// [`Backend`].
+///
+/// ```ignore
+/// v2_db::export_db!(PostgresModule, PostgresBackend);
+/// ```
+#[macro_export]
+macro_rules! export_db {
+    ($module:ident, $backend:ty) => {
+        /// The module, as the SDK sees it.
+        pub struct $module;
+
+        impl $crate::sdk::Module for $module {
+            type Settings = <$backend as $crate::Backend>::Settings;
+            type Instance = $crate::glue::Glue<$backend>;
+            const NAME: &'static str = <$backend as $crate::Backend>::NAME;
+            const RELEASE: &'static str = <$backend as $crate::Backend>::RELEASE;
+            const SERVICES: &'static [$crate::sdk::Service<$crate::glue::Glue<$backend>>] = &[
+                $crate::sdk::Service::now("db.load/1", $crate::services::load::<$backend>),
+                $crate::sdk::Service::later("db.run/1", $crate::services::run::<$backend>),
+                $crate::sdk::Service::later("db.begin/1", $crate::services::begin::<$backend>),
+                $crate::sdk::Service::later("db.end/1", $crate::services::end::<$backend>),
+                $crate::sdk::Service::later("db.command/1", $crate::services::command::<$backend>),
+            ];
+
+            fn check(settings: &Self::Settings) -> Result<(), $crate::sdk::Error> {
+                <$backend as $crate::Backend>::check(settings)
+            }
+
+            fn open(
+                settings: Self::Settings,
+                host: &$crate::sdk::Host,
+            ) -> Result<Self::Instance, $crate::sdk::Error> {
+                Ok($crate::glue::Glue::new(settings, *host))
+            }
+        }
+
+        $crate::sdk::export_module!($module);
+    };
+}

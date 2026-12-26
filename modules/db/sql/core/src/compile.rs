@@ -1,0 +1,84 @@
+//! Turns one `Op` into SQL for a dialect. This is the only entry point that
+//! the drivers use. It runs at startup, never on a request.
+
+use v2_db::model::Catalog;
+use v2_db::op::Op;
+
+use crate::compiled::Compiled;
+use crate::cx::Cx;
+use crate::dialect::Dialect;
+use crate::{page, read, write};
+
+/// Compiles `op` for `dialect`.
+///
+/// # Errors
+/// The op does not fit the catalog, or it uses a value in two kinds, or it
+/// leaves a slot out. The text says what to change in the plan.
+pub fn compile(catalog: &Catalog, op: &Op, dialect: &dyn Dialect) -> Result<Compiled, String> {
+    let mut cx = Cx::new(catalog, dialect);
+    let (sql, columns) = match op {
+        Op::Select {
+            model,
+            fields,
+            filter,
+            order,
+            limit,
+            lock,
+        } => read::select(&mut cx, *model, fields, filter, order, *limit, *lock)?,
+        Op::Lock { model, filter } => read::lock(&mut cx, *model, filter)?,
+        Op::Counts {
+            model,
+            filter,
+            marks,
+        } => read::counts(&mut cx, *model, filter, marks)?,
+        Op::Group {
+            model,
+            filter,
+            by,
+            sums,
+            order,
+            limit,
+        } => read::group(&mut cx, *model, filter, by, sums, order, *limit)?,
+        Op::Page {
+            model,
+            fields,
+            filter,
+            order,
+            after,
+            limit,
+        } => page::page(&mut cx, *model, fields, filter, order, after, *limit)?,
+        Op::Insert {
+            model,
+            values,
+            owned,
+            give,
+        } => write::insert(&mut cx, *model, values, owned, give)?,
+        Op::InsertMany {
+            model,
+            values,
+            owned,
+            give,
+        } => write::insert_many(&mut cx, *model, values, owned, give)?,
+        Op::Update {
+            model,
+            filter,
+            set,
+            owned,
+            give,
+        } => write::update(&mut cx, *model, filter, set, owned, give)?,
+        Op::UpdateMany {
+            model,
+            filter,
+            key,
+            set,
+            owned,
+        } => write::update_many(&mut cx, *model, filter, *key, set, owned)?,
+        Op::Delete { model, filter } => write::delete(&mut cx, *model, filter)?,
+    };
+    let binds = cx.finish()?;
+    Ok(Compiled {
+        sql,
+        binds,
+        columns,
+    })
+}

@@ -1,0 +1,161 @@
+//! `[[commands]]` of a module.toml: words that `vector2 NAME` runs in the app. A
+//! module says which of its services runs a word, which option names the entry,
+//! and which words `vector2 dev` runs before each start.
+
+use crate::error::LoadError;
+
+/// Words the engine takes itself. A module cannot use one. `args.rs` of `v2-cli`
+/// reads the same words: keep the two lists equal.
+pub const RESERVED: &[&str] = &[
+    "_child", "check", "dev", "help", "info", "install", "list", "remove", "run", "secrets",
+];
+
+/// Keys that a `[[commands]]` table may have. Any other key is refused.
+const KEYS: &[&str] = &["name", "about", "service", "entry", "dev"];
+
+/// One command of a module, as its module.toml says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandSpec {
+    /// The word on the command line, for example `db`.
+    pub name: String,
+    pub about: String,
+    /// The service that runs the word, for example `db.command/1`. A service of `gives`.
+    pub service: String,
+    /// The option that names the entry (`--database`), or None.
+    pub entry: Option<String>,
+    /// The words that `vector2 dev` runs before each start. Empty: none.
+    pub dev: Vec<String>,
+}
+
+/// Reads the `[[commands]]` tables of a module.toml. `gives` are its services.
+///
+/// # Errors
+/// A table has a wrong key or value, a word that is reserved or repeated, or a
+/// service that the module does not give.
+pub fn parse(root: &toml::Table, gives: &[String], place: &str) -> Result<Vec<CommandSpec>, LoadError> {
+    let fail = |message: String| LoadError::Manifest {
+        place: place.into(),
+        message,
+    };
+    let Some(value) = root.get("commands") else {
+        return Ok(Vec::new());
+    };
+    let tables = value
+        .as_array()
+        .ok_or_else(|| fail("commands must be [[commands]] tables".into()))?;
+    let mut found: Vec<CommandSpec> = Vec::new();
+    for item in tables {
+        let table = item
+            .as_table()
+            .ok_or_else(|| fail("each [[commands]] must be a table".into()))?;
+        if let Some(key) = table.keys().find(|key| !KEYS.contains(&key.as_str())) {
+            return Err(fail(format!("[[commands]] has the key {key}, which is not one of {}", KEYS.join(", "))));
+        }
+        let text = |key: &str| -> Result<Option<String>, LoadError> {
+            match table.get(key) {
+                None => Ok(None),
+                Some(value) => value
+                    .as_str()
+                    .map(|text| Some(text.to_owned()))
+                    .ok_or_else(|| fail(format!("commands {key} must be a text"))),
+            }
+        };
+        let name = text("name")?.ok_or_else(|| fail("a [[commands]] table has no name".into()))?;
+        let word_ok = name.starts_with(|c: char| c.is_ascii_lowercase())
+            && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+        if !word_ok {
+            return Err(fail(format!("the command {name} must be lowercase letters, digits or -, starting with a letter")));
+        }
+        if RESERVED.contains(&name.as_str()) {
+            return Err(fail(format!("the command {name} is a word of the engine. Rename it.")));
+        }
+        if found.iter().any(|seen| seen.name == name) {
+            return Err(fail(format!("the command {name} is listed twice. Keep one.")));
+        }
+        let about = text("about")?.unwrap_or_default();
+        if about.trim().is_empty() || about.contains('\n') {
+            return Err(fail(format!("the command {name} needs a one-line about")));
+        }
+        let service = text("service")?.ok_or_else(|| fail(format!("the command {name} has no service")))?;
+        if !gives.contains(&service) {
+            return Err(fail(format!("the command {name} uses {service}, which the module does not give. Add it to gives.")));
+        }
+        let entry = match text("entry")? {
+            None => None,
+            Some(option) => {
+                let well_formed = option.len() > 2 && option.starts_with("--") && !option.contains(['=', ' ']);
+                if !well_formed {
+                    return Err(fail(format!("entry {option} must be an option such as --database")));
+                }
+                Some(option)
+            }
+        };
+        let dev = match table.get("dev") {
+            None => Vec::new(),
+            Some(value) => value
+                .as_array()
+                .and_then(|items| items.iter().map(|item| item.as_str().map(str::to_owned)).collect())
+                .ok_or_else(|| fail(format!("commands dev of {name} must be a list of texts")))?,
+        };
+        found.push(CommandSpec { name, about, service, entry, dev });
+    }
+    Ok(found)
+}
+
+/// Checks that no word is given by two modules in use. `found` holds the module
+/// name and the command of each.
+///
+/// # Errors
+/// Two modules give the same word. The message names both.
+pub fn check_clashes(found: &[(&str, &CommandSpec)]) -> Result<(), String> {
+    for (at, (module, command)) in found.iter().enumerate() {
+        if let Some((other, _)) = found[..at].iter().find(|(_, seen)| seen.name == command.name) {
+            return Err(format!(
+                "the command {} is given by {other} and {module}. Remove one of the modules from use.",
+                command.name
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{check_clashes, parse};
+
+    fn read(text: &str) -> Result<Vec<super::CommandSpec>, crate::error::LoadError> {
+        let table: toml::Table = text.parse().expect("toml");
+        parse(&table, &["db.command/1".to_string()], "module.toml")
+    }
+
+    #[test]
+    fn a_command_reads_its_service_entry_and_dev_words() {
+        let text = "[[commands]]\nname = \"db\"\nabout = \"Schema\"\nservice = \"db.command/1\"\nentry = \"--database\"\ndev = [\"dev\"]\n";
+        let found = read(text).expect("valid");
+        assert_eq!(found[0].name, "db");
+        assert_eq!(found[0].entry.as_deref(), Some("--database"));
+        assert_eq!(found[0].dev, ["dev"]);
+    }
+
+    #[test]
+    fn reserved_words_missing_services_and_bad_keys_are_refused() {
+        let base = |name: &str, service: &str, extra: &str| {
+            format!("[[commands]]\nname = \"{name}\"\nabout = \"x\"\nservice = \"{service}\"\n{extra}")
+        };
+        assert!(read(&base("dev", "db.command/1", "")).is_err(), "a reserved word");
+        assert!(read(&base("db", "db.other/1", "")).is_err(), "a service that is not given");
+        assert!(read(&base("db", "db.command/1", "color = 1\n")).is_err(), "an unknown key");
+        assert!(read(&base("db", "db.command/1", "entry = \"database\"\n")).is_err(), "an entry without --");
+        let twice = format!("{}\n{}", base("db", "db.command/1", ""), base("db", "db.command/1", ""));
+        assert!(read(&twice).is_err(), "listed twice");
+    }
+
+    #[test]
+    fn two_modules_with_one_word_clash() {
+        let text = "[[commands]]\nname = \"db\"\nabout = \"x\"\nservice = \"db.command/1\"\n";
+        let one = read(text).expect("valid").remove(0);
+        let two = one.clone();
+        assert!(check_clashes(&[("postgres", &one), ("mysql", &two)]).is_err());
+        assert!(check_clashes(&[("postgres", &one)]).is_ok());
+    }
+}

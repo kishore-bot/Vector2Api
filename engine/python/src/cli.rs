@@ -5,13 +5,14 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use pyo3::exceptions::{PyImportError, PySyntaxError, PySystemExit};
+use pyo3::exceptions::{PyImportError, PyKeyboardInterrupt, PySyntaxError, PySystemExit};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyCFunction, PyDict, PyTuple};
-use v2_cli::{Check, Child, Command, Gate, Serve, Target, texts};
-use v2_config::FLAVOR_VARIABLE;
+use v2_cli::{Check, Child, Command, Gate, Named, Serve, Target, texts};
+use v2_config::{Config, FLAVOR_VARIABLE};
+use v2_loader::CommandSpec;
 
-use crate::errors::StartupError;
+use crate::errors::{StartupError, from_core};
 use crate::host::{App, Server, seal};
 
 /// What a command ends with: an exit code, or a failure to print.
@@ -52,7 +53,7 @@ pub(crate) fn main(py: Python<'_>) -> i32 {
     };
     let folder = folder_of(&command);
     let outcome = match command {
-        Command::Help => return print_text(texts::HELP),
+        Command::Help => return print_text(&help_text(py)),
         Command::Version => return print_text(&format!("{}\n", texts::version_line())),
         Command::Dev(serve) => dev(py, serve),
         Command::Run(serve) => run(py, serve),
@@ -60,6 +61,7 @@ pub(crate) fn main(py: Python<'_>) -> i32 {
         Command::Child(child) => child_process(py, child),
         Command::Modules(job) => return modules_command(py, &job),
         Command::Secrets(action) => return secrets_command(&action),
+        Command::Named(named) => named_command(py, named),
     };
     match outcome {
         Ok(code) => code,
@@ -125,6 +127,7 @@ fn folder_of(command: &Command) -> Option<PathBuf> {
         Command::Run(serve) | Command::Dev(serve) => Some(serve.target.folder()),
         Command::Check(check) => Some(check.target.folder()),
         Command::Child(child) => Some(child.target.folder()),
+        Command::Named(named) => Some(named.target.folder()),
         Command::Help | Command::Version | Command::Modules(_) | Command::Secrets(_) => None,
     }
 }
@@ -381,6 +384,16 @@ fn child_process(py: Python<'_>, child: Child) -> Outcome {
     let writer = Arc::new(Mutex::new(writer));
     set_flavor(py, "dev")?;
     let app = load(py, &child.target)?;
+    // The dev commands run before the switch. A refusal keeps the old version.
+    let folder = child.target.folder();
+    for command in commands_in_use(py, &folder, "dev")?.iter().filter(|c| !c.spec.dev.is_empty()) {
+        let words = command.spec.dev.clone();
+        let code = run_command(py, &app, command, words, &folder, "dev")?;
+        if code != 0 {
+            eprintln!("error: dev command {} failed; the old version keeps running", command.spec.name);
+            return Ok(code);
+        }
+    }
     if writer
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -432,4 +445,117 @@ fn child_process(py: Python<'_>, child: Child) -> Outcome {
 /// First stop drains the requests, the second cuts them off.
 fn stop_server(server: &Py<Server>) {
     server.get().stop();
+}
+
+/// A command that a module in use gives, read from its module.toml. The module's
+/// code is not imported to find it.
+struct Found {
+    module: String,
+    spec: CommandSpec,
+}
+
+/// The commands of the modules in use by the app in `folder`. Empty without a
+/// vector.toml. Two modules that give one word are refused.
+fn commands_in_use(py: Python<'_>, folder: &Path, flavor: &str) -> PyResult<Vec<Found>> {
+    let mut config = Config::open(folder, flavor, true).map_err(from_core)?;
+    let names = config.module_names().map_err(from_core)?;
+    let root = installed_root(py)?;
+    let mut found = Vec::new();
+    for name in &names {
+        let manifest = v2_loader::read_manifest(&root.join(name))
+            .map_err(|error| StartupError::new_err(error.to_string()))?;
+        for spec in manifest.commands {
+            found.push(Found {
+                module: manifest.name.clone(),
+                spec,
+            });
+        }
+    }
+    let pairs: Vec<(&str, &CommandSpec)> = found
+        .iter()
+        .map(|one| (one.module.as_str(), &one.spec))
+        .collect();
+    v2_loader::check_clashes(&pairs).map_err(StartupError::new_err)?;
+    Ok(found)
+}
+
+/// The folder of the installed `vector2` package. Modules live inside it.
+fn installed_root(py: Python<'_>) -> PyResult<PathBuf> {
+    let file = py.import("vector2")?.getattr("__file__")?.extract::<String>()?;
+    Ok(Path::new(&file).parent().map_or_else(PathBuf::new, Path::to_path_buf))
+}
+
+/// `vector2 help`: the usage, and the commands of the modules in use. It imports
+/// no module code, so it stays fast.
+fn help_text(py: Python<'_>) -> String {
+    let mut text = texts::HELP.to_string();
+    let folder = std::env::current_dir().unwrap_or_default();
+    let found = commands_in_use(py, &folder, "dev").unwrap_or_default();
+    if !found.is_empty() {
+        text.push_str("\nCommands of the modules in use:\n");
+        for one in &found {
+            text.push_str(&format!("  vector2 {}  {}\n", one.spec.name, one.spec.about));
+        }
+    }
+    text
+}
+
+/// `vector2 NAME words`: a command of a module in use. Without one, the catalog says
+/// which module to install; without that, the word is unknown.
+fn named_command(py: Python<'_>, named: Named) -> Outcome {
+    let folder = named.target.folder();
+    let found = commands_in_use(py, &folder, &named.flavor)?;
+    let Some(command) = found.iter().find(|one| one.spec.name == named.name) else {
+        return Err(Failed::Say(unknown_word(&named.name)));
+    };
+    set_flavor(py, &named.flavor)?;
+    let app = load(py, &named.target)?;
+    run_command(py, &app, command, named.words, &folder, &named.flavor)
+}
+
+fn unknown_word(word: &str) -> String {
+    match v2_cli::catalog::command(word) {
+        Some((module, _)) => texts::needs_module(word, module.id()),
+        None => texts::unknown_command(word),
+    }
+}
+
+/// Runs one command in the app: the entry option is taken out of the words, the
+/// modules open and the service answers. The text goes to standard output, or to
+/// standard error when the exit code is not 0. Gives the exit code.
+fn run_command(
+    py: Python<'_>,
+    app: &Bound<'_, App>,
+    command: &Found,
+    words: Vec<String>,
+    folder: &Path,
+    flavor: &str,
+) -> Outcome {
+    let (entry, rest) = v2_cli::take_entry(&words, command.spec.entry.as_deref()).map_err(Failed::Say)?;
+    let runner = py.import("vector2._loop")?;
+    let answer = runner.call_method1(
+        "run_command",
+        (
+            app,
+            command.spec.service.as_str(),
+            entry,
+            rest,
+            folder.display().to_string(),
+            flavor,
+        ),
+    );
+    let (code, text): (i64, String) = match answer {
+        Ok(answer) => answer.extract()?,
+        Err(error) if error.is_instance_of::<PyKeyboardInterrupt>(py) => {
+            eprintln!("stopped");
+            return Ok(130);
+        }
+        Err(error) => return Err(Failed::Raise(error)),
+    };
+    if code == 0 {
+        print!("{text}");
+    } else {
+        eprint!("{text}");
+    }
+    Ok(i32::try_from(code).unwrap_or(1))
 }

@@ -15,9 +15,9 @@ pub struct Manifest {
     pub about: String,
     /// `planned`, `trial` or `ready`.
     pub state: String,
-    /// Module names, or services such as `db.execute/1`.
+    /// Module names, or services such as `db.run/1`.
     pub needs: Vec<String>,
-    /// Services this module gives, such as `db.execute/1`.
+    /// Services this module gives, such as `db.run/1`.
     pub gives: Vec<String>,
     /// Names of settings that are secrets. Each one is read from the vault, under
     /// the name of its section (`db.password`), and never from `vector.toml`.
@@ -30,6 +30,8 @@ pub struct Manifest {
     /// `library = false`: a module with Python declarations only. It has no library,
     /// is never opened, and satisfies the needs that name it.
     pub library: bool,
+    /// The `[[commands]]` of the module: words that `vector2 NAME` runs in the app.
+    pub commands: Vec<crate::manifest_commands::CommandSpec>,
 }
 
 /// Reads `module.toml` in `folder`. The name must be the name of the folder.
@@ -140,7 +142,9 @@ pub fn parse(text: &str, place: &str) -> Result<Manifest, LoadError> {
             "private lists {service}, which the module does not give. Add it to gives, or remove it from private."
         )));
     }
+    let commands = crate::manifest_commands::parse(&root, &gives, place)?;
     Ok(Manifest {
+        commands,
         about: string("about")?.unwrap_or_default(),
         state,
         needs: list("needs")?,
@@ -159,10 +163,10 @@ mod tests {
 
     #[test]
     fn reads_the_fields_and_refuses_a_missing_name() {
-        let text = "[module]\nname = \"csv\"\nabout = \"Rows\"\nstate = \"ready\"\nneeds = [\"db.execute/1\"]\ngives = [\"csv.read/1\"]\n";
+        let text = "[module]\nname = \"csv\"\nabout = \"Rows\"\nstate = \"ready\"\nneeds = [\"db.run/1\"]\ngives = [\"csv.read/1\"]\n";
         let manifest = parse(text, "module.toml").expect("valid");
         assert_eq!(manifest.name, "csv");
-        assert_eq!(manifest.needs, ["db.execute/1"]);
+        assert_eq!(manifest.needs, ["db.run/1"]);
         assert_eq!(manifest.state, "ready");
         assert!(parse("[module]\nabout = \"x\"\n", "module.toml").is_err());
         assert!(parse("name = \"csv\"\n", "module.toml").is_err(), "the table is required");

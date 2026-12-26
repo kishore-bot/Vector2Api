@@ -95,12 +95,13 @@ pub trait Driver: Send + Sync + 'static {
     ) -> impl Future<Output = Result<Self::Rows, Fault>> + Send;
 
     /// Several statements that do not need each other's results, in this order,
-    /// with as few trips as the database allows. Stops at the first fault.
+    /// with as few trips as the database allows. Stops at the first fault, and says
+    /// which statement had it (its place in `ops`).
     fn run_all(
         &self,
         tx: &mut Self::Tx,
         ops: &[(&Self::Prepared, &[Datum])],
-    ) -> impl Future<Output = Result<Vec<Self::Rows>, Fault>> + Send;
+    ) -> impl Future<Output = Result<Vec<Self::Rows>, (usize, Fault)>> + Send;
 
     /// `Ok` only when the database has really stored it. After a failed statement
     /// a server may answer COMMIT with a rollback: that is a fault.

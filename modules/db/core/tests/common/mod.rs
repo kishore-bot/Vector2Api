@@ -1,0 +1,382 @@
+//! Shared test parts: a fake in-memory driver that records every statement it is
+//! given, a small block-on for the async calls, and a sample catalog with a
+//! tenant model, a second tenant model and a model without a tenant.
+
+#![allow(dead_code)]
+
+use std::future::Future;
+use std::pin::pin;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Waker};
+
+use v2_db::datum::Datum;
+use v2_db::db::{Db, Limits};
+use v2_db::driver::{Begin, Driver, Fault, Rows};
+use v2_db::failure::Failure;
+use v2_db::model::{Catalog, Field, FieldId, Kind, Made, Model, ModelId, OnDelete, Reference};
+use v2_db::op::{Filter, Op};
+use v2_db::plan::{Answer, Plan, Step, StepId, Value};
+use v2_db::reply::Out;
+use v2_db::retry::NoPause;
+
+/// The state of the fake. Clones of [`Fake`] share it, so a test keeps a handle.
+#[derive(Default)]
+pub struct Inner {
+    pub log: Mutex<Vec<Op>>,
+    pub begins: AtomicUsize,
+    pub commits: AtomicUsize,
+    pub rollbacks: AtomicUsize,
+    /// How many statements still fail with `Contended`.
+    pub contended: AtomicUsize,
+    /// The next statement fails with this fault, once.
+    pub fail_with: Mutex<Option<Fault>>,
+    /// The next update fails with this fault, once; other statements pass.
+    pub fail_update: Mutex<Option<Fault>>,
+    /// Rows that each read returns.
+    pub read_rows: AtomicUsize,
+    /// Each `begin` waits once before it answers, so a test can cancel it.
+    pub hold_begin: AtomicBool,
+    /// Each statement waits once before it answers, so a test can cancel it.
+    pub hold_run: AtomicBool,
+}
+
+/// Records every statement it is given; answers each read with the set number of rows.
+#[derive(Clone, Default)]
+pub struct Fake(pub Arc<Inner>);
+
+impl Fake {
+    pub fn reads(&self, rows: usize) {
+        self.0.read_rows.store(rows, Ordering::SeqCst);
+    }
+
+    pub fn contended(&self, times: usize) {
+        self.0.contended.store(times, Ordering::SeqCst);
+    }
+
+    pub fn fail_next(&self, fault: Fault) {
+        if let Ok(mut slot) = self.0.fail_with.lock() {
+            *slot = Some(fault);
+        }
+    }
+
+    pub fn fail_next_update(&self, fault: Fault) {
+        if let Ok(mut slot) = self.0.fail_update.lock() {
+            *slot = Some(fault);
+        }
+    }
+
+    pub fn hold_begins(&self) {
+        self.0.hold_begin.store(true, Ordering::SeqCst);
+    }
+
+    pub fn hold_statements(&self) {
+        self.0.hold_run.store(true, Ordering::SeqCst);
+    }
+
+    pub fn statements(&self) -> Vec<Op> {
+        self.0.log.lock().map(|log| log.clone()).unwrap_or_default()
+    }
+
+    pub fn begins(&self) -> usize {
+        self.0.begins.load(Ordering::SeqCst)
+    }
+
+    pub fn commits(&self) -> usize {
+        self.0.commits.load(Ordering::SeqCst)
+    }
+
+    pub fn rollbacks(&self) -> usize {
+        self.0.rollbacks.load(Ordering::SeqCst)
+    }
+
+    fn statement(&self, op: &Prepared) -> Result<FakeRows, Fault> {
+        if let Ok(mut log) = self.0.log.lock() {
+            log.push(op.0.clone());
+        }
+        let left = self.0.contended.load(Ordering::SeqCst);
+        if left > 0 {
+            self.0.contended.store(left - 1, Ordering::SeqCst);
+            return Err(Fault::Contended("the fake is busy".into()));
+        }
+        if let Ok(mut fail) = self.0.fail_with.lock()
+            && let Some(fault) = fail.take()
+        {
+            return Err(fault);
+        }
+        if matches!(op.0, Op::Update { .. })
+            && let Ok(mut fail) = self.0.fail_update.lock()
+            && let Some(fault) = fail.take()
+        {
+            return Err(fault);
+        }
+        let count = self.0.read_rows.load(Ordering::SeqCst);
+        Ok(FakeRows {
+            rows: (0..count).map(|_| vec![Datum::Int(1); 4]).collect(),
+        })
+    }
+}
+
+pub struct Prepared(pub Op);
+
+pub struct FakeRows {
+    pub rows: Vec<Vec<Datum>>,
+}
+
+impl Rows for FakeRows {
+    fn count(&self) -> u64 {
+        self.rows.len() as u64
+    }
+
+    fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    fn get(&self, row: usize, column: usize) -> Result<Datum, Fault> {
+        self.rows
+            .get(row)
+            .and_then(|found| found.get(column))
+            .cloned()
+            .ok_or_else(|| Fault::Broken("no such value in the fake".into()))
+    }
+
+    fn write_json(&self, row: usize, column: usize, out: &mut Vec<u8>) -> Result<(), Fault> {
+        let value = self.get(row, column)?;
+        v2_db::json::datum(&value, out)
+    }
+}
+
+impl Driver for Fake {
+    type Prepared = Prepared;
+    type Rows = FakeRows;
+    type Tx = ();
+
+    fn prepare(&self, _catalog: &Catalog, op: &Op) -> Result<Prepared, String> {
+        Ok(Prepared(op.clone()))
+    }
+
+    async fn once(&self, _begin: Begin, op: &Prepared, _values: &[Datum]) -> Result<FakeRows, Fault> {
+        self.statement(op)
+    }
+
+    async fn begin(&self, _begin: Begin) -> Result<(), Fault> {
+        self.0.begins.fetch_add(1, Ordering::SeqCst);
+        if self.0.hold_begin.load(Ordering::SeqCst) {
+            YieldOnce(false).await;
+        }
+        Ok(())
+    }
+
+    async fn run(&self, _tx: &mut (), op: &Prepared, _values: &[Datum]) -> Result<FakeRows, Fault> {
+        if self.0.hold_run.load(Ordering::SeqCst) {
+            YieldOnce(false).await;
+        }
+        self.statement(op)
+    }
+
+    async fn run_all(&self, _tx: &mut (), ops: &[(&Prepared, &[Datum])]) -> Result<Vec<FakeRows>, (usize, Fault)> {
+        let mut out = Vec::with_capacity(ops.len());
+        for (place, (op, _)) in ops.iter().enumerate() {
+            out.push(self.statement(op).map_err(|fault| (place, fault))?);
+        }
+        Ok(out)
+    }
+
+    async fn commit(&self, _tx: ()) -> Result<(), Fault> {
+        self.0.commits.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    async fn rollback(&self, _tx: ()) -> Result<(), Fault> {
+        self.0.rollbacks.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+/// Runs a future to its end. The fake never waits, so a plain poll loop is enough.
+pub fn block_on<F: Future>(future: F) -> F::Output {
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut future = pin!(future);
+    loop {
+        if let Poll::Ready(value) = future.as_mut().poll(&mut cx) {
+            return value;
+        }
+    }
+}
+
+/// Waits once: the first poll is pending and wakes at once, the second is ready.
+pub struct YieldOnce(pub bool);
+
+impl Future for YieldOnce {
+    type Output = ();
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        if self.0 {
+            Poll::Ready(())
+        } else {
+            self.0 = true;
+            cx.waker().wake_by_ref();
+            Poll::Pending
+        }
+    }
+}
+
+/// One poll with a no-op waker. A test uses it to stop a call in the middle, then drops it.
+pub fn poll_once<F: Future>(future: Pin<&mut F>) -> Poll<F::Output> {
+    let mut cx = Context::from_waker(Waker::noop());
+    future.poll(&mut cx)
+}
+
+pub fn field(name: &str, kind: Kind) -> Field {
+    Field {
+        name: name.into(),
+        kind,
+        nullable: false,
+        made: None,
+        default: None,
+        refers: None,
+        encrypted: false,
+        searchable: false,
+    }
+}
+
+/// The sample catalog.
+///
+/// - model 0 `Task` (tenant field 1, deleted field 7, version field 6):
+///   0 id, 1 tenant_id, 2 title, 3 position (nullable), 4 secret (encrypted),
+///   5 project_id (refers to Project), 6 version, 7 deleted_at.
+/// - model 1 `Project` (tenant field 1): 0 id, 1 tenant_id, 2 name.
+/// - model 2 `Note` (no tenant): 0 id, 1 text.
+pub fn catalog() -> Catalog {
+    let id = Field {
+        made: Some(Made::Key),
+        ..field("id", Kind::Int)
+    };
+    let task = Model {
+        name: "Task".into(),
+        table: "tasks".into(),
+        fields: vec![
+            id.clone(),
+            field("tenant_id", Kind::Int),
+            field("title", Kind::Text),
+            Field {
+                nullable: true,
+                ..field("position", Kind::Int)
+            },
+            field("secret", Kind::Text),
+            Field {
+                refers: Some(Reference {
+                    model: ModelId(1),
+                    on_delete: OnDelete::Restrict,
+                }),
+                ..field("project_id", Kind::Int)
+            },
+            field("version", Kind::Int),
+            Field {
+                nullable: true,
+                ..field("deleted_at", Kind::Time)
+            },
+        ],
+        key: FieldId(0),
+        tenant: Some(FieldId(1)),
+        deleted: Some(FieldId(7)),
+        version: Some(FieldId(6)),
+        unique: Vec::new(),
+        index: Vec::new(),
+    };
+    let project = Model {
+        name: "Project".into(),
+        table: "projects".into(),
+        fields: vec![id.clone(), field("tenant_id", Kind::Int), field("name", Kind::Text)],
+        key: FieldId(0),
+        tenant: Some(FieldId(1)),
+        deleted: None,
+        version: None,
+        unique: Vec::new(),
+        index: Vec::new(),
+    };
+    let note = Model {
+        name: "Note".into(),
+        table: "notes".into(),
+        fields: vec![id, field("text", Kind::Text), field("amount", Kind::Decimal)],
+        key: FieldId(0),
+        tenant: None,
+        deleted: None,
+        version: None,
+        unique: Vec::new(),
+        index: Vec::new(),
+    };
+    Catalog {
+        models: vec![task, project, note],
+    }
+}
+
+/// The test catalog, with `secret` encrypted. Only the check of a plan takes it;
+/// opening a database refuses encrypted fields.
+pub fn encrypted_catalog() -> Catalog {
+    let mut cat = catalog();
+    cat.models[0].fields[4].encrypted = true;
+    cat
+}
+
+pub fn arg(arg: u16) -> Value {
+    Value::Arg {
+        arg,
+        path: Vec::new(),
+    }
+}
+
+pub fn plan(name: &str, steps: Vec<Step>, answer: Answer) -> Plan {
+    Plan {
+        name: name.into(),
+        steps,
+        answer,
+    }
+}
+
+/// A plan that answers with nothing.
+pub fn quiet(name: &str, steps: Vec<Step>) -> Plan {
+    plan(name, steps, Answer::Nothing)
+}
+
+pub fn open(fake: Fake, plans: &[Plan]) -> Result<Db<Fake, NoPause>, v2_db::error::Error> {
+    Db::new(fake, NoPause, catalog(), plans, Limits::default())
+}
+
+/// A run with the time fixed, the answer as JSON.
+pub fn run(
+    db: &Db<Fake, NoPause>,
+    plan: usize,
+    tenant: Option<i64>,
+    args: &[Datum],
+) -> Result<Out, Failure> {
+    block_on(db.run(plan, None, tenant.map(Datum::Int), 1_000, args, true))
+}
+
+/// True when the filter holds `field = <some slot>` for this field, on the top
+/// level or inside a list of conditions.
+pub fn has_equal(filter: &Filter, wanted: FieldId) -> bool {
+    match filter {
+        Filter::Compare { field, sign, .. } => *field == wanted && *sign == v2_db::plan::Sign::Equal,
+        Filter::All(items) | Filter::Any(items) => items.iter().any(|item| has_equal(item, wanted)),
+        Filter::Not(inner) => has_equal(inner, wanted),
+        _ => false,
+    }
+}
+
+/// True when the filter holds the deleted rule: `field is empty`.
+pub fn has_not_deleted(filter: &Filter, wanted: FieldId) -> bool {
+    match filter {
+        Filter::Null { field, empty: true } => *field == wanted,
+        Filter::All(items) => items.iter().any(|item| has_not_deleted(item, wanted)),
+        _ => false,
+    }
+}
+
+pub fn step_row(step: u16) -> Value {
+    Value::Row {
+        step: StepId(step),
+        field: FieldId(0),
+    }
+}

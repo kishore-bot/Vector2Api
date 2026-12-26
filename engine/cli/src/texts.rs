@@ -15,6 +15,9 @@ Usage:
   vector2 check [TARGET] [--flavor FLAVOR]
       Import the app, print its routes and check the rules of every flavor.
       Importing runs the app's code: check trusted code only.
+  vector2 NAME [WORDS] [--app FILE] [--flavor FLAVOR]
+      Run a command of a module in use, for example vector2 db status. The
+      flavor is dev by default. `vector2 help` lists the commands.
   vector2 --version
   vector2 --help
 
@@ -32,6 +35,11 @@ pub fn no_folder(folder: &str) -> String {
 
 pub fn unknown_command(word: &str) -> String {
     format!("unknown command {word}. Run: vector2 --help")
+}
+
+/// A word that a module of the catalog gives, but no module in use does.
+pub fn needs_module(word: &str, module: &str) -> String {
+    format!("vector2 {word} needs the module {module}. Run: vector2 install {module}")
 }
 
 pub fn unknown_option(option: &str, command: &str) -> String {

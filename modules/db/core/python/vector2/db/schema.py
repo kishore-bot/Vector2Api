@@ -131,7 +131,8 @@ def _field(cls: type, found: dataclasses.Field, hint: Any, decl: ModelDecl) -> F
         searchable=searchable,
         unique=bool(uniques),
         across_tenants=bool(uniques) and uniques[-1].across_tenants,
-        index=indexed or bool(refs),
+        # The migration makes the index of a Ref by itself, without the tenant in front.
+        index=indexed,
         soft=soft,
     )
 

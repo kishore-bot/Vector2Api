@@ -5,6 +5,7 @@
 mod args;
 mod args_modules;
 pub mod catalog;
+pub mod commands;
 mod edit;
 pub mod modules;
 pub mod dev;
@@ -15,7 +16,8 @@ pub mod texts;
 mod version;
 mod watch;
 
-pub use args::{Check, Child, Command, Serve, parse};
+pub use args::{Check, Child, Command, Named, Serve, parse};
+pub use commands::take_entry;
 pub use dev::Plan;
 pub use link::{
     Gate, Reader, VARIABLE as LINK_VARIABLE, Writer, connect_child, wait_go, watch_stops,

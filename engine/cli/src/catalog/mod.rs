@@ -3,7 +3,7 @@
 
 pub mod model;
 
-pub use model::{Module, State};
+pub use model::{Module, ModuleCommand, State};
 
 include!(concat!(env!("OUT_DIR"), "/catalog.rs"));
 
@@ -17,7 +17,18 @@ pub fn any(id: &str) -> Option<&'static Module> {
     MODULES.iter().find(|module| module.id() == id)
 }
 
-/// Whether `id` is a service (`db.execute/1`) and not a module name.
+/// The installable module that gives the command `word`, and the command.
+pub fn command(word: &str) -> Option<(&'static Module, &'static ModuleCommand)> {
+    MODULES.iter().find_map(|module| {
+        module
+            .commands
+            .iter()
+            .find(|command| command.name == word)
+            .map(|command| (module, command))
+    })
+}
+
+/// Whether `id` is a service (`db.run/1`) and not a module name.
 pub fn is_service(id: &str) -> bool {
     id.contains('/')
 }

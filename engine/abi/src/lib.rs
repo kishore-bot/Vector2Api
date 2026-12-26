@@ -364,7 +364,7 @@ pub type DoneFn = unsafe extern "C" fn(to: *mut c_void, items: *mut Done, len: u
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Service {
-    /// Name and version, for example `db.execute/1`.
+    /// Name and version, for example `db.run/1`.
     pub name: Text,
 }
 
@@ -438,7 +438,7 @@ pub struct Host {
     pub done: DoneFn,
     /// Writes one line to the log of the app. Never put a secret in it.
     pub log: unsafe extern "C" fn(this: *mut c_void, level: u32, message: Text),
-    /// Finds a service of another module, for example `db.execute/1`. `entry` is
+    /// Finds a service of another module, for example `db.run/1`. `entry` is
     /// the name of a settings entry (`logs` in `@db("logs")`) or empty. Ask once,
     /// in `open`, and keep the number.
     pub find: unsafe extern "C" fn(this: *mut c_void, service: Text, entry: Text) -> u32,

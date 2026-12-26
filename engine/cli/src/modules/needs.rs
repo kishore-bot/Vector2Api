@@ -138,6 +138,7 @@ mod tests {
             needs,
             gives,
             folder: "test",
+            commands: &[],
         }
     }
 
@@ -148,9 +149,9 @@ mod tests {
         module("loop1", State::Ready, &["loop2"], &[]),
         module("loop2", State::Ready, &["loop1"], &[]),
         module("needs_missing", State::Ready, &["nothing_here"], &[]),
-        module("needs_db", State::Ready, &["db.execute/1"], &[]),
-        module("mongo", State::Ready, &[], &["db.execute/1"]),
-        module("neo", State::Ready, &[], &["db.execute/1"]),
+        module("needs_db", State::Ready, &["db.run/1"], &[]),
+        module("mongo", State::Ready, &[], &["db.run/1"]),
+        module("neo", State::Ready, &[], &["db.run/1"]),
         module("rag", State::Planned, &[], &[]),
         Module {
             name: None,
@@ -160,6 +161,7 @@ mod tests {
             needs: &[],
             gives: &[],
             folder: "test",
+            commands: &[],
         },
         module("needs_part", State::Ready, &["db.cache"], &[]),
     ];

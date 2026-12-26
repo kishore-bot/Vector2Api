@@ -27,6 +27,17 @@ pub struct Check {
     pub flavor: String,
 }
 
+/// `vector2 NAME [words] [--app FILE] [--flavor F]`: a word that the engine does not
+/// take. A module in use may give it; the python side looks that up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Named {
+    pub name: String,
+    /// The words after the name, as typed. The entry option is still in them.
+    pub words: Vec<String>,
+    pub target: Target,
+    pub flavor: String,
+}
+
 /// `_child`: the process that `dev` starts for one version of the app.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Child {
@@ -46,6 +57,8 @@ pub enum Command {
     Modules(Job),
     /// `secrets set|list|remove`: the vault of the app.
     Secrets(Action),
+    /// A command of a module in use, or one that the catalog has.
+    Named(Named),
 }
 
 #[derive(Default)]
@@ -67,7 +80,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         Some(extra) => Err(texts::unknown_option(extra, word)),
     };
     match word.as_str() {
-        "-h" | "--help" => only(Command::Help),
+        "-h" | "--help" | "help" => only(Command::Help),
         "-V" | "--version" => only(Command::Version),
         "dev" => {
             let o = read(word, rest, &["--host", "--port"])?;
@@ -96,8 +109,54 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         }
         "install" | "remove" | "list" | "info" => Ok(Command::Modules(parse_modules(word, rest)?)),
         "secrets" => Ok(Command::Secrets(parse_secrets(rest)?)),
-        other => Err(texts::unknown_command(other)),
+        other if other.starts_with('-') => Err(texts::unknown_command(other)),
+        other => named(other, rest),
     }
+}
+
+/// Reads `--app` and `--flavor`; every other word stays, in order.
+fn named(name: &str, rest: &[String]) -> Result<Command, String> {
+    let mut app = None;
+    let mut flavor = None;
+    let mut words = Vec::with_capacity(rest.len());
+    let mut iter = rest.iter();
+    while let Some(word) = iter.next() {
+        if let Some(value) = option_value(word, "--app", &mut iter)? {
+            app = Some(value);
+        } else if let Some(value) = option_value(word, "--flavor", &mut iter)? {
+            if !FLAVORS.contains(&value.as_str()) {
+                return Err(texts::bad_flavor(&value));
+            }
+            flavor = Some(value);
+        } else {
+            words.push(word.clone());
+        }
+    }
+    Ok(Command::Named(Named {
+        name: name.to_string(),
+        words,
+        target: target_of(app),
+        flavor: flavor.unwrap_or_else(|| "dev".into()),
+    }))
+}
+
+/// The value of `name`, as `name VALUE` or `name=VALUE`. None when `word` is another.
+fn option_value(
+    word: &str,
+    name: &str,
+    iter: &mut std::slice::Iter<'_, String>,
+) -> Result<Option<String>, String> {
+    if word == name {
+        return iter
+            .next()
+            .cloned()
+            .map(Some)
+            .ok_or_else(|| texts::needs_value(name));
+    }
+    Ok(word
+        .strip_prefix(name)
+        .and_then(|tail| tail.strip_prefix('='))
+        .map(str::to_owned))
 }
 
 fn serve(o: Options, flavor: String) -> Serve {
@@ -210,12 +269,30 @@ mod tests {
     }
 
     #[test]
+    fn an_unknown_word_is_a_named_command_with_its_words() {
+        let Ok(Command::Named(named)) = parse(&words("db status --database logs --app shop.py --flavor uat")) else {
+            panic!("not named")
+        };
+        assert_eq!(named.name, "db");
+        assert_eq!(named.words, words("status --database logs"));
+        assert_eq!(named.target.source, "shop.py");
+        assert_eq!(named.flavor, "uat");
+        let Ok(Command::Named(plain)) = parse(&words("db")) else {
+            panic!("not named")
+        };
+        assert_eq!(plain.flavor, "dev");
+    }
+
+    #[test]
+    fn engine_words_never_become_named_commands() {
+        for word in ["_child", "check", "dev", "help", "info", "install", "list", "remove", "run", "secrets"] {
+            assert!(!matches!(parse(&words(word)), Ok(Command::Named(_))), "{word} is an engine word");
+        }
+    }
+
+    #[test]
     fn wrong_arguments_say_what_to_change() {
-        assert!(
-            parse(&words("start"))
-                .unwrap_err()
-                .contains("unknown command start")
-        );
+        assert!(parse(&words("--bogus")).unwrap_err().contains("unknown command --bogus"));
         assert!(
             parse(&words("dev --flavor uat"))
                 .unwrap_err()

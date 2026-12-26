@@ -42,7 +42,7 @@ impl Host {
         unsafe { &*self.raw }
     }
 
-    /// Finds a service of another module, for example `db.execute/1`. `entry` is
+    /// Finds a service of another module, for example `db.run/1`. `entry` is
     /// the name of a settings entry, such as `logs` for `@db("logs")`, or empty.
     /// Call it once in `open`, and keep the result.
     #[must_use]

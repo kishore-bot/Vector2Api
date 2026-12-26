@@ -2137,6 +2137,7 @@ dependencies = [
  "v2-db",
  "v2-migrate",
  "v2-schema",
+ "v2-sdk",
  "v2-sql",
 ]
 
