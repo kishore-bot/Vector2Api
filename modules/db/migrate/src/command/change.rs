@@ -1,22 +1,17 @@
 //! The words that write: `generate`, `migrate`, `apply`, `dev` and `rollback`.
 //! The caller holds the migration lock.
 
-use v2_sql::Dialect;
-
-use crate::apply::{self, pending};
+use crate::database::{Database, Work};
 use crate::error::Error;
 use crate::history;
-use crate::plan::plan;
-use crate::rollback;
-use crate::snapshot::same;
 use crate::sql::Sql;
-use crate::state::schema_after;
 use crate::step::{Risk, Step, describe};
+use crate::takeover;
 use crate::{DONE, WAITS};
 
 use super::{Action, Job, Seen};
 
-pub(super) async fn run<S: Sql>(sql: &mut S, job: &Job<'_>) -> Result<(i64, String), Error> {
+pub(super) async fn run<S: Sql, D: Database>(sql: &mut S, job: &Job<'_, D>) -> Result<(i64, String), Error> {
     let Job { d, call, words, options, .. } = *job;
     let (action, dev) = (words.action, call.flavor == "dev");
     if !dev && matches!(action, Action::Generate | Action::Dev) {
@@ -33,8 +28,10 @@ pub(super) async fn run<S: Sql>(sql: &mut S, job: &Job<'_>) -> Result<(i64, Stri
     let writes = dev && matches!(action, Action::Generate | Action::Migrate | Action::Dev);
     let mut generated = false;
     if writes && seen.unrecorded(&job.target) {
-        report.push_str(&generate(job, &mut seen)?);
+        report.push_str(&generate(job, &seen)?);
         generated = true;
+        // With the new file the place of a database without a history may be another.
+        seen = job.read(sql).await?;
     } else if writes && !words.renames.is_empty() {
         return Err(Error::Usage("no new model changes to rename, check the latest migration".into()));
     }
@@ -42,7 +39,9 @@ pub(super) async fn run<S: Sql>(sql: &mut S, job: &Job<'_>) -> Result<(i64, Stri
         return Ok((DONE, report));
     }
     if action == Action::Rollback {
-        let done = rollback::locked(sql, d, &seen.revisions, words.approve.as_deref(), options).await;
+        let approve = words.approve.as_deref();
+        let work = Work { revisions: &seen.revisions, target: &job.target, approve, options };
+        let done = d.rollback(sql, work).await;
         return match done {
             Ok(done) => {
                 report.push_str(&format!("\nRolled back {} migration(s)", done.applied.len()));
@@ -64,14 +63,18 @@ pub(super) async fn run<S: Sql>(sql: &mut S, job: &Job<'_>) -> Result<(i64, Stri
         return Err(Error::Plan("models have unrecorded changes, run vector2 db generate in dev".into()));
     }
     if action == Action::Dev {
-        unsafe_is_refused(d, job, &seen)?;
+        unsafe_is_refused(job, &seen)?;
     }
     let approve = words.approve.as_deref();
-    match apply::locked(sql, d, &seen.revisions, &job.target, approve, options).await {
-        Ok(done) if done.applied.is_empty() && done.built.is_empty() && done.steps.is_empty() => {
+    let work = Work { revisions: &seen.revisions, target: &job.target, approve, options };
+    match d.apply(sql, work).await {
+        Ok(done) if done.applied.is_empty() && done.adopted == 0 && done.built.is_empty() && done.steps.is_empty() => {
             report.push_str("\nNo pending changes");
         }
         Ok(done) => {
+            if done.adopted > 0 {
+                report.push_str(&format!("\nRecorded {} migration(s) that the database already had", done.adopted));
+            }
             for name in &done.built {
                 report.push_str(&format!("\nBuilt index {name}"));
             }
@@ -102,25 +105,23 @@ pub(super) async fn run<S: Sql>(sql: &mut S, job: &Job<'_>) -> Result<(i64, Stri
 }
 
 /// Writes the revision for the changes of the models, and says what it does.
-fn generate(job: &Job<'_>, seen: &mut Seen) -> Result<String, Error> {
-    let latest = schema_after(&seen.revisions, seen.revisions.len());
-    let steps = plan(job.d, &latest, &job.target, &job.words.renames)?;
+fn generate<D: Database>(job: &Job<'_, D>, seen: &Seen) -> Result<String, Error> {
+    let steps = job.d.plan(&seen.latest(), &job.target, &job.words.renames)?;
     if job.words.action == Action::Dev && steps.iter().any(|step| step.risk != Risk::Safe) {
         return Err(refused(job, &steps));
     }
+    // No file is written for a change that would delete on a database without history.
+    takeover::refuse(job.d.takes_over(), seen.recorded, &seen.live, &job.target, steps.iter())?;
     let name = if job.words.name.is_empty() { "models" } else { job.words.name.as_str() };
     let folder = job.call.migrations();
     let revision =
         history::append(&folder, &seen.revisions, name, job.target.clone(), job.words.renames.clone())?;
-    let text = format!("\nGenerated {:04}_{}\n{}", revision.body.version, revision.body.name, describe(&steps));
-    seen.revisions.push(revision);
-    debug_assert!(same(&schema_after(&seen.revisions, seen.revisions.len()), &job.target));
-    Ok(text)
+    Ok(format!("\nGenerated {:04}_{}\n{}", revision.body.version, revision.body.name, describe(&steps)))
 }
 
 /// `vector2 dev` never runs a step that a person has to read.
-fn unsafe_is_refused(d: &dyn Dialect, job: &Job<'_>, seen: &Seen) -> Result<(), Error> {
-    let all: Vec<Step> = pending(d, &seen.revisions, seen.count)?
+fn unsafe_is_refused<D: Database>(job: &Job<'_, D>, seen: &Seen) -> Result<(), Error> {
+    let all: Vec<Step> = seen.changes(job.d)?
         .into_iter()
         .flat_map(|(_, steps)| steps)
         .collect();
@@ -130,7 +131,7 @@ fn unsafe_is_refused(d: &dyn Dialect, job: &Job<'_>, seen: &Seen) -> Result<(), 
     Ok(())
 }
 
-fn refused(job: &Job<'_>, steps: &[Step]) -> Error {
+fn refused<D: Database>(job: &Job<'_, D>, steps: &[Step]) -> Error {
     let at = job.call.at();
     Error::Plan(format!(
         "not done: these changes need a person.\n{}\nNothing was changed. Run: vector2 migrate {at} \

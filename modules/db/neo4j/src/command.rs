@@ -1,56 +1,24 @@
-//! The `db` command of Neo4j. `create` makes the missing unique rules and indexes
-//! and never changes one that exists; it says which differ from the models. `dev`
-//! is the same, and runs before each start of `vector2 dev`. `status` only shows.
-//! `migrate` (`vector2 migrate`) is `create` and also says what was not looked at,
-//! as `start --migrate` (`vector2 run --migrate`). Migration files are for PostgreSQL only.
-
-use std::time::Duration;
+//! `vector2 db create` of Neo4j: the missing unique rules and indexes. It never
+//! changes one that exists. Changes are the work of the migrations (`migrate`).
 
 use neo4rs::{Graph, Query, Row};
 use v2_db::backend::CommandError;
-use v2_db::model::Catalog;
 
-use crate::cypher::schema::{Rule, RuleKind, wanted};
-use crate::server::connect::graph;
-use crate::server::settings::Settings;
-
-/// An index of a large table takes long to fill.
-const LONG: Duration = Duration::from_secs(60 * 60);
+use crate::cypher::schema::{Rule, RuleKind};
 
 pub(crate) const CONSTRAINTS: &str = "SHOW CONSTRAINTS YIELD name, type, labelsOrTypes, properties \
      RETURN name AS c0, type AS c1, labelsOrTypes AS c2, properties AS c3";
 const INDEXES: &str = "SHOW INDEXES YIELD name, type, labelsOrTypes, properties \
      RETURN name AS c0, type AS c1, labelsOrTypes AS c2, properties AS c3";
 
-/// What the command was asked to do: true to make what is missing.
-fn makes(words: &[String]) -> Result<bool, CommandError> {
-    match words.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        ["create" | "dev" | "migrate"] | ["start", "--migrate"] => Ok(true),
-        ["status"] | ["migrate", "--plan"] => Ok(false),
-        ["generate" | "apply" | "migrate" | "rollback" | "inspect", ..] => Err(CommandError::shown(
-            "Neo4j has no migration files yet, so --approve, --rename and the words of a plan are only \
-             for PostgreSQL. Neo4j takes: vector2 migrate, vector2 db create, status, dev",
-        )),
-        _ => Err(CommandError::shown("usage: vector2 db create | vector2 db status | vector2 db dev")),
-    }
-}
-
-/// Runs one `db` command for an entry. The exit code is 1 when `create` or `dev`
-/// finds a rule or an index that differs from its model.
-pub(crate) async fn run(
-    settings: &Settings,
-    catalog: &Catalog,
-    words: &[String],
-) -> Result<(i64, String), CommandError> {
-    let make = makes(words)?;
-    let rules = wanted(catalog).map_err(CommandError::shown)?;
-    // A client of its own: the pool of the requests belongs to another runtime.
-    let graph = graph(settings, 2, LONG).map_err(CommandError::shown)?;
-    let existing = existing(&graph).await?;
+/// `vector2 db create`: the missing unique rules and indexes, for a database
+/// without migration files. The exit code is 1 when one differs from its model.
+pub(crate) async fn create(graph: &Graph, rules: &[Rule]) -> Result<(i64, String), CommandError> {
+    let existing = existing(graph).await?;
     let mut lines = Vec::new();
     let mut differs = false;
     let mut made = false;
-    for rule in &rules {
+    for rule in rules {
         let about = format!("{} on {} ({})", rule.name, rule.label, rule.properties.join(", "));
         match find(&existing, rule) {
             Found::Same => lines.push(format!("there: {about}")),
@@ -58,26 +26,25 @@ pub(crate) async fn run(
                 differs = true;
                 lines.push(format!("differs: {about}; drop it in Neo4j, then run vector2 db create"));
             }
-            Found::Missing if make => {
-                graph.run(Query::new(rule.statement())).await.map_err(|error| CommandError {
-                    shown: format!(
-                        "cannot make {about}; the data may hold the same value twice. The log says why"
-                    ),
-                    detail: Some(error.to_string()),
+            Found::Missing => {
+                graph.run(Query::new(rule.statement())).await.map_err(|error| {
+                    let text = format!("{error:?}");
+                    // The text of a double value has the value itself: not for the log.
+                    let double = text.contains("Constraint") || text.contains("IndexEntryConflict");
+                    CommandError {
+                        shown: format!("cannot make {about}; the data may hold the same value twice"),
+                        detail: (!double).then_some(text),
+                    }
                 })?;
                 made = true;
                 lines.push(format!("made: {about}"));
             }
-            Found::Missing => lines.push(format!("missing: {about}")),
         }
     }
     if made {
         graph.run(Query::new("CALL db.awaitIndexes()".to_owned())).await.map_err(unreachable_server)?;
     }
-    if make && words.first().is_some_and(|word| word == "migrate" || word == "start") {
-        lines.push("not looked at: the properties of nodes and links, which need no change here".into());
-    }
-    Ok((i64::from(make && differs), lines.join("\n") + "\n"))
+    Ok((i64::from(differs), lines.join("\n") + "\n"))
 }
 
 /// A unique rule or an index as the server has it.

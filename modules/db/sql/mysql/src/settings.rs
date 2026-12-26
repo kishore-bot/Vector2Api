@@ -79,7 +79,7 @@ const LATER: &[(&str, &str)] = &[
 
 const KNOWN: &[&str] = &[
     "kind", "host", "port", "name", "user", "password", "tls", "ca", "pool", "wait",
-    "statement_timeout", "transaction_timeout", "check", "migrate",
+    "statement_timeout", "transaction_timeout",
 ];
 
 impl Settings {
@@ -94,7 +94,7 @@ impl Settings {
             pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
         };
         for (key, _) in pairs {
-            if KNOWN.contains(&key.as_str()) {
+            if KNOWN.contains(&key.as_str()) || crate::command::KEYS.contains(&key.as_str()) {
                 continue;
             }
             if let Some((_, why)) = LATER.iter().find(|(k, _)| k == key) {

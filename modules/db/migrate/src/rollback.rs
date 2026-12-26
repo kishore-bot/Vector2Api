@@ -1,7 +1,7 @@
 //! Undoes the last applied revision, in one transaction. It is refused when it
 //! would delete stored values.
 
-use v2_sql::Dialect;
+use v2_sql::{Dialect, Postgres};
 
 use crate::apply::{Report, gate, review, token, verify};
 use crate::ddl::table_ref;
@@ -43,7 +43,7 @@ pub(crate) async fn locked<S: Sql>(
     approve: Option<&str>,
     options: &Options,
 ) -> Result<Report, Error> {
-    let count = recorded(sql, revisions).await?;
+    let count = recorded(&Postgres, sql, revisions).await?;
     if count == 0 {
         return Err(Error::Rollback("no applied migration to roll back".into()));
     }
@@ -105,7 +105,7 @@ pub(crate) async fn locked<S: Sql>(
         exec(sql, pg::DELETE_HISTORY, &[version.to_string()]).await.map(|_| ())
     })
     .await?;
-    Ok(Report { applied: vec![version], built: Vec::new(), steps: Vec::new(), review })
+    Ok(Report { applied: vec![version], adopted: 0, built: Vec::new(), steps: Vec::new(), review })
 }
 
 /// Refuses a rollback step that would delete rows, checked on the live table.

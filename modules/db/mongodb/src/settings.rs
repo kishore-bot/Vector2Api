@@ -73,6 +73,7 @@ const LATER: &[(&str, &str)] = &[
     ("allow_admin_sql", "admin SQL is not in MongoDB; remove allow_admin_sql"),
     ("encryption_key", "encrypted fields are a separate module; remove encryption_key"),
     ("old_encryption_keys", "encrypted fields are a separate module; remove it"),
+    ("migrate_lock_timeout", "a migration here locks no tables: remove migrate_lock_timeout"),
     ("cache_entries", "the cache is a separate module; remove cache_entries"),
     ("cache_bytes", "the cache is a separate module; remove cache_bytes"),
     ("cache_max_ttl", "the cache is a separate module; remove cache_max_ttl"),
@@ -98,6 +99,7 @@ impl Settings {
                 "kind" | "host" | "port" | "name" | "user" | "password" | "tls" | "ca"
                     | "pool" | "wait" | "statement_timeout" | "transaction_timeout"
                     | "long_transaction"
+                    | "check" | "migrate" | "migrate_wait" | "migrate_user" | "migrate_password"
             );
             if !known {
                 if let Some((_, why)) = LATER.iter().find(|(k, _)| k == key) {

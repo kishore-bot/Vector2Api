@@ -20,6 +20,7 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 tokio = { version = "1", features = ["time", "sync"] }
 uuid = { version = "1", features = ["v7"] }
 v2-db = { path = "../core" }
+v2-migrate = { path = "../migrate" }
 v2-sdk = { path = "../../../engine/sdk" }
 v2-schema = { path = "../../../engine/schema" }
 

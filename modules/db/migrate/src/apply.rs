@@ -5,8 +5,9 @@
 use std::collections::BTreeSet;
 
 use v2_db::fixed::DdlStep;
-use v2_sql::Dialect;
+use v2_sql::{Dialect, Postgres};
 
+use crate::database::Database;
 use crate::ddl::table_ref;
 use crate::error::Error;
 use crate::history::{Revision, digest_parts};
@@ -15,9 +16,9 @@ use crate::introspect;
 use crate::lock;
 use crate::module_steps;
 use crate::options::Options;
-use crate::plan::plan;
 use crate::postgres as pg;
-use crate::snapshot::{Snapshot, difference, same};
+use crate::plan_rename::remaining;
+use crate::snapshot::{NAMED, Snapshot, difference, same, same_text};
 use crate::sql::Sql;
 use crate::state::{Open, exec, names_of, open_indexes, recorded, schema_after, without};
 use crate::step::{Risk, Step, describe};
@@ -26,6 +27,8 @@ use crate::step::{Risk, Step, describe};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Report {
     pub applied: Vec<u32>,
+    /// Revisions that the database already had without a history: recorded only.
+    pub adopted: usize,
     /// Indexes of an earlier run that this one finished.
     pub built: Vec<String>,
     /// The module steps that ran, each with its name, digest and SQL.
@@ -64,7 +67,7 @@ pub(crate) async fn locked<S: Sql>(
     approve: Option<&str>,
     options: &Options,
 ) -> Result<Report, Error> {
-    let count = recorded(sql, revisions).await?;
+    let count = recorded(&Postgres, sql, revisions).await?;
     let open = open_indexes(sql).await?;
     let names = names_of(revisions, target);
     let current = schema_after(revisions, count);
@@ -82,7 +85,7 @@ pub(crate) async fn locked<S: Sql>(
             "the models have changes that no revision records: generate a new revision first".into(),
         ));
     }
-    let changes = pending(d, revisions, count)?;
+    let changes = pending(&Postgres, revisions, count, &schema_after(revisions, count))?;
     let pairs = as_pairs(&changes);
     let steps = module_steps::pending(sql, &options.module_steps).await?;
     let review = review_all(&pairs, &steps, options);
@@ -90,7 +93,7 @@ pub(crate) async fn locked<S: Sql>(
         || (!steps.is_empty() && !options.steps_without_yes);
     gate(approve, &plan_token(&pairs, &steps), needed, &review)?;
     if changes.is_empty() && open.is_empty() && steps.is_empty() {
-        return Ok(Report { applied: Vec::new(), built: Vec::new(), steps: Vec::new(), review });
+        return Ok(Report { applied: Vec::new(), adopted: 0, built: Vec::new(), steps: Vec::new(), review });
     }
     // The history is made in a transaction of its own, before the first revision.
     lock::transaction(sql, options, async |sql| {
@@ -152,23 +155,71 @@ pub(crate) async fn locked<S: Sql>(
         ran.push(module_steps::describe(&[*step]));
     }
     let built = open.into_iter().map(|one| one.index.name).collect();
-    Ok(Report { applied, built, steps: ran, review })
+    Ok(Report { applied, adopted: 0, built, steps: ran, review })
 }
 
 /// The pending revisions with their steps, planned from the schema of the applied ones.
-pub(crate) fn pending<'a>(
-    d: &dyn Dialect,
+pub(crate) fn pending<'a, D: Database>(
+    d: &D,
     revisions: &'a [Revision],
     count: usize,
+    base: &Snapshot,
 ) -> Result<Vec<(&'a Revision, Vec<Step>)>, Error> {
-    let mut previous = schema_after(revisions, count);
+    let mut previous = base.clone();
     let mut out = Vec::new();
     for revision in &revisions[count..] {
-        let steps = plan(d, &previous, &revision.body.schema, &revision.body.renames)?;
+        let steps = d.plan(&previous, &revision.body.schema, &revision.body.renames)?;
         previous.clone_from(&revision.body.schema);
         out.push((revision, steps));
     }
     Ok(out)
+}
+
+/// What `migrate` would run now: the one answer for the plan, its digest and the run.
+/// `count` revisions count as applied and the next starts from `base`; `live` is what
+/// the database has. A revision that stopped half way is planned from `live`.
+pub(crate) fn changes<'a, D: Database>(
+    d: &D,
+    revisions: &'a [Revision],
+    count: usize,
+    base: &Snapshot,
+    live: &Snapshot,
+    unfinished: bool,
+) -> Result<Vec<(&'a Revision, Vec<Step>)>, Error> {
+    if !unfinished || count >= revisions.len() {
+        return pending(d, revisions, count, &named_as(base, live));
+    }
+    let first = &revisions[count];
+    let renames = remaining(live, &first.body.renames);
+    // A statement of the whole revision keeps the risk it had there: the link or the
+    // unique rule of a table that this run made is still safe.
+    let whole = d.plan(&schema_after(revisions, count), &first.body.schema, &first.body.renames)?;
+    let rest = d
+        .plan(live, &first.body.schema, &renames)?
+        .into_iter()
+        .map(|step| whole.iter().find(|one| one.sql == step.sql).cloned().unwrap_or(step))
+        .collect();
+    let mut out = vec![(first, rest)];
+    out.extend(pending(d, revisions, count + 1, &first.body.schema)?);
+    Ok(out)
+}
+
+/// `base` with the names of `live` for the indexes and rules that only differ in the
+/// name a server gave them (see [`NAMED`]), so that the old one is dropped by its
+/// real name. Texts without a name stay as they are.
+pub(crate) fn named_as(base: &Snapshot, live: &Snapshot) -> Snapshot {
+    let mut out = base.clone();
+    for (table, spec) in &mut out {
+        let Some(there) = live.get(table) else { continue };
+        for (part, has) in [(&mut spec.rules, &there.rules), (&mut spec.indexes, &there.indexes)] {
+            for (key, text) in part.iter_mut() {
+                if let Some(now) = has.get(key).filter(|now| now.contains(NAMED) && same_text(now, text)) {
+                    text.clone_from(now);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The tables that this revision creates. A renamed table keeps its rights.

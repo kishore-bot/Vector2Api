@@ -17,5 +17,6 @@ getrandom = "0.4"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 tokio = { version = "1", default-features = false, features = ["rt", "time", "sync"] }
 v2-db = { path = "../core" }
+v2-migrate = { path = "../migrate" }
 v2-sdk = { path = "../../../engine/sdk" }
 v2-schema = { path = "../../../engine/schema" }

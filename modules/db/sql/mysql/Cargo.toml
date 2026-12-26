@@ -17,6 +17,7 @@ mysql_async = { version = "0.37", default-features = false, features = ["default
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 tokio = { version = "1", features = ["rt", "sync", "time"] }
 v2-db = { path = "../../core" }
+v2-migrate = { path = "../../migrate" }
 v2-sdk = { path = "../../../../engine/sdk" }
 v2-schema = { path = "../../../../engine/schema" }
 v2-sql = { path = "../core" }

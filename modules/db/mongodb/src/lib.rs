@@ -7,6 +7,7 @@ mod backend;
 mod client;
 mod clock;
 mod command;
+mod migrate;
 mod compile;
 mod cond;
 mod decimal;

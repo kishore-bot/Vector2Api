@@ -66,6 +66,7 @@ pub struct Settings {
 
 /// Keys that 1.0.0 or the PostgreSQL module have and this module does not take.
 const REFUSED: &[(&str, &str)] = &[
+    ("migrate_lock_timeout", "a migration here locks no tables: remove migrate_lock_timeout"),
     ("replicas", "read replicas are not in this module; remove replicas"),
     ("replica_max_lag", "read replicas are not in this module; remove it"),
     ("allow_admin_sql", "Neo4j has no SQL; remove allow_admin_sql"),
@@ -79,7 +80,8 @@ const REFUSED: &[(&str, &str)] = &[
 
 const KNOWN: &[&str] = &[
     "kind", "host", "port", "name", "user", "password", "tls", "ca", "pool", "wait",
-    "statement_timeout", "transaction_timeout",
+    "statement_timeout", "transaction_timeout", "check", "migrate", "migrate_wait", "migrate_user",
+    "migrate_password",
 ];
 
 impl Settings {

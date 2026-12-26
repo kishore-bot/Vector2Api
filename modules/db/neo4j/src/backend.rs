@@ -46,7 +46,12 @@ impl Neo4jSettings {
         Ok(())
     }
 
-    fn entry(&self, entry: &str) -> Result<NeoSettings, Error> {
+    /// The pairs of one entry, `""` for `[db]`.
+    pub(crate) fn pairs(&self, entry: &str) -> Option<&[(String, String)]> {
+        self.entries.iter().find(|(name, _)| name == entry).map(|(_, pairs)| pairs.as_slice())
+    }
+
+    pub(crate) fn entry(&self, entry: &str) -> Result<NeoSettings, Error> {
         let Some((_, pairs)) = self.entries.iter().find(|(name, _)| name == entry) else {
             return Err(Error::failed(
                 "unknown_entry",
@@ -78,14 +83,11 @@ impl v2_db::Backend for Neo4jBackend {
         settings: &Neo4jSettings,
         entry: &str,
         catalog: &Catalog,
-        _folder: &str,
+        folder: &str,
         words: Vec<String>,
-        _flavor: &str,
+        flavor: &str,
     ) -> Result<(i64, String), CommandError> {
-        let settings = settings
-            .entry(entry)
-            .map_err(|_| CommandError::shown(format!("the settings of the database entry \"{entry}\" are wrong or missing")))?;
-        crate::command::run(&settings, catalog, &words).await
+        crate::migrate::run(settings, entry, catalog, folder, words, flavor).await
     }
 }
 

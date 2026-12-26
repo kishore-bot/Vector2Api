@@ -1,19 +1,16 @@
-//! The `db` command of MongoDB. `create` makes the missing collections and
-//! indexes and never changes what exists; it says what differs. `dev` is the
-//! same, and runs before each start of `vector2 dev`. `status` changes nothing.
-//! `migrate` (`vector2 migrate`) is `create` and also says what was not looked at,
-//! as `start --migrate` (`vector2 run --migrate`). Migration files are for PostgreSQL only.
+//! `vector2 db create` of MongoDB: the missing collections and indexes. It never
+//! changes what exists; it says what differs. Changes are the work of the
+//! migrations (`migrate`).
 
 use mongodb::bson::Document;
 use mongodb::error::Error as MongoError;
 use mongodb::options::IndexOptions;
-use mongodb::{Client, Database, IndexModel};
+use mongodb::{Database, IndexModel};
 use v2_db::backend::CommandError;
-use v2_db::model::{Catalog, Model};
+use v2_db::model::Model;
 
-use crate::backend::MongoSettings;
 use crate::driver::STANDALONE;
-use crate::schema::{self, Index};
+use crate::schema::Index;
 
 /// What the command found and did.
 #[derive(Default)]
@@ -21,29 +18,6 @@ struct Report {
     lines: Vec<String>,
     differs: bool,
 }
-
-/// Whether the word makes what is missing.
-fn makes(words: &[String]) -> Result<bool, CommandError> {
-    let words: Vec<&str> = words.iter().map(String::as_str).collect();
-    Ok(match words.as_slice() {
-        ["create" | "dev" | "migrate"] | ["start", "--migrate"] => true,
-        ["status"] | ["migrate", "--plan"] => false,
-        ["generate" | "apply" | "migrate" | "rollback" | "inspect", ..] => {
-            return Err(CommandError::shown(
-                "MongoDB has no migration files yet, so --approve, --rename and the words of a plan are \
-                 only for PostgreSQL. MongoDB takes: vector2 migrate, vector2 db create, status, dev",
-            ));
-        }
-        _ => {
-            return Err(CommandError::shown(
-                "usage: vector2 db create | vector2 db status | vector2 db dev",
-            ));
-        }
-    })
-}
-
-/// What `migrate` must not be read as having checked.
-const NOT_LOOKED_AT: &str = "not looked at: the fields of the documents, which need no change here\n";
 
 /// The database text goes to the log; the shown text says what to check.
 fn failed(error: &MongoError) -> CommandError {
@@ -53,34 +27,15 @@ fn failed(error: &MongoError) -> CommandError {
     } else {
         "MongoDB refused the command or cannot be reached; check host, port, user, password and TLS. The log has the reason"
     };
-    CommandError { shown: shown.into(), detail: Some(detail) }
+    // The text of a double value has the value itself, which never goes to the log.
+    let detail = (!detail.contains("E11000")).then_some(detail);
+    CommandError { shown: shown.into(), detail }
 }
 
-pub(crate) async fn run(
-    settings: &MongoSettings,
-    entry: &str,
-    catalog: &Catalog,
-    words: &[String],
-) -> Result<(i64, String), CommandError> {
-    let make = makes(words)?;
-    let config = settings.entry(entry).map_err(CommandError::shown)?;
-    // Made first, so a model that cannot be stored says what to change.
-    let wanted = catalog
-        .models
-        .iter()
-        .map(|model| schema::indexes(model).map(|indexes| (model, indexes)))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(CommandError::shown)?;
-    let client: Client = crate::client::client(&config).map_err(CommandError::shown)?;
-    let answer = report(&client.database(&config.database), &wanted, make).await;
-    client.shutdown().immediate(true).await;
-    let migrating = words.first().is_some_and(|word| word == "migrate" || word == "start") && make;
-    answer.map(|(code, mut text)| {
-        if migrating {
-            text.push_str(NOT_LOOKED_AT);
-        }
-        (code, text)
-    })
+/// `vector2 db create`: the missing collections and indexes, for a database
+/// without migration files.
+pub(crate) async fn create(db: &Database, wanted: &[(&Model, Vec<Index>)]) -> Result<(i64, String), CommandError> {
+    report(db, wanted, true).await
 }
 
 async fn report(db: &Database, wanted: &[(&Model, Vec<Index>)], make: bool) -> Result<(i64, String), CommandError> {
@@ -221,16 +176,6 @@ mod tests {
     use mongodb::bson::doc;
 
     use super::*;
-
-    #[test]
-    fn only_the_three_words_are_taken() {
-        let words = |w: &str| vec![w.to_owned()];
-        assert_eq!(makes(&words("create")).ok(), Some(true));
-        assert_eq!(makes(&words("status")).ok(), Some(false));
-        assert_eq!(makes(&words("migrate")).ok(), Some(true));
-        assert!(makes(&words("apply")).is_err());
-        assert!(makes(&[]).is_err());
-    }
 
     #[test]
     fn a_unique_key_without_the_tenant_is_named() {

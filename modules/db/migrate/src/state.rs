@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::database::Database;
 use crate::error::Error;
 use crate::history::Revision;
 use crate::postgres as pg;
@@ -23,7 +24,7 @@ pub(crate) enum History {
 
 /// An index of an applied revision that is not built yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Open {
+pub struct Open {
     pub version: u32,
     pub index: OwnIndex,
 }
@@ -37,12 +38,12 @@ pub(crate) fn yes(rows: &[Vec<String>]) -> bool {
 }
 
 /// Reads the history and compares it with the files. Only reads.
-pub(crate) async fn history<S: Sql>(sql: &mut S, revisions: &[Revision]) -> Result<History, Error> {
-    // Before the first migration the history table does not exist yet: nothing is applied.
-    if !yes(&exec(sql, pg::TABLE_PRESENT, &[]).await?) {
-        return Ok(History::Known(0));
-    }
-    let rows = exec(sql, pg::READ_HISTORY, &[]).await?;
+pub(crate) async fn history<D: Database, S: Sql>(
+    d: &D,
+    sql: &mut S,
+    revisions: &[Revision],
+) -> Result<History, Error> {
+    let rows = d.history(sql).await?;
     for (row, revision) in rows.iter().zip(revisions) {
         let same = row.len() == 2
             && row[0] == revision.body.version.to_string()
@@ -59,8 +60,12 @@ pub(crate) async fn history<S: Sql>(sql: &mut S, revisions: &[Revision]) -> Resu
 
 /// The number of applied revisions, for the words that need the files and the
 /// database to agree.
-pub(crate) async fn recorded<S: Sql>(sql: &mut S, revisions: &[Revision]) -> Result<usize, Error> {
-    match history(sql, revisions).await? {
+pub(crate) async fn recorded<D: Database, S: Sql>(
+    d: &D,
+    sql: &mut S,
+    revisions: &[Revision],
+) -> Result<usize, Error> {
+    match history(d, sql, revisions).await? {
         History::Known(count) => Ok(count),
         History::Ahead(extra) => Err(Error::History(format!(
             "the database has {} applied revisions but the folder has {}: restore the missing files",

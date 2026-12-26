@@ -38,6 +38,11 @@ impl Settings for MongoSettings {
 }
 
 impl MongoSettings {
+    /// The pairs of one entry, `""` for `[db]`.
+    pub(crate) fn pairs(&self, entry: &str) -> Option<&[(String, String)]> {
+        self.entries.iter().find(|(name, _)| name == entry).map(|(_, pairs)| pairs.as_slice())
+    }
+
     /// One entry, checked; `""` is `[db]`.
     pub(crate) fn entry(&self, name: &str) -> Result<Entry, String> {
         let (_, pairs) = self
@@ -80,11 +85,11 @@ impl v2_db::Backend for MongoBackend {
         settings: &MongoSettings,
         entry: &str,
         catalog: &Catalog,
-        _folder: &str,
+        folder: &str,
         words: Vec<String>,
-        _flavor: &str,
+        flavor: &str,
     ) -> Result<(i64, String), CommandError> {
-        crate::command::run(settings, entry, catalog, &words).await
+        crate::migrate::run(settings, entry, catalog, folder, words, flavor).await
     }
 }
 

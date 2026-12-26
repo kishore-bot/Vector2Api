@@ -4,7 +4,7 @@ about = "MySQL and MariaDB"
 state = "trial"
 needs = ["db"]
 gives = ["db.load/1", "db.run/1", "db.begin/1", "db.end/1", "db.command/1"]
-secrets = ["password"]
+secrets = ["password", "migrate_password"]
 
 [[commands]]
 name = "db"

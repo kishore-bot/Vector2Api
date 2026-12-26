@@ -9,15 +9,24 @@
 
 mod advice;
 mod apply;
+mod database;
+mod postgres_db;
+mod sqlite;
+mod stepped;
+mod takeover;
 pub mod command;
 mod ddl;
 mod desired;
 mod error;
 mod history;
 mod index;
+mod indexed;
 mod introspect;
 mod lock;
 mod module_steps;
+mod mongo;
+mod mysql;
+mod neo4j;
 mod names;
 mod options;
 mod plan;
@@ -31,16 +40,20 @@ mod state;
 mod step;
 
 pub use apply::{Report, migrate};
+pub use database::{Database, Work};
+pub use state::Open;
 pub use command::{Action, CommandCall, Words, parse as parse_words, precheck, quiet_start, run as run_command};
 pub use desired::build as desired;
 pub use error::Error;
 pub use history::{Body, Revision, append, checksum, file_name, read_dir, reverse_renames};
 pub use introspect::read as live;
-pub use options::Options;
+pub use mongo::{index_entry as mongo_index, mongo};
+pub use neo4j::{neo4j, rule_entry as neo4j_rule};
+pub use options::{Options, migrate_user};
 pub use plan::plan;
 pub use rollback::rollback;
-pub use snapshot::{Snapshot, Table, difference, same};
-pub use sql::Sql;
+pub use snapshot::{NAMED, Snapshot, Table, difference, same};
+pub use sql::{Sql, beside};
 pub use step::{Breaks, Loss, OwnIndex, Risk, Step, describe};
 
 /// The exit codes of the command, as `module.toml` words them for the engine:

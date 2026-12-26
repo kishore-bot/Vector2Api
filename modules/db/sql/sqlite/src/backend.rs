@@ -37,6 +37,12 @@ impl Settings for SqliteSettings {
 }
 
 impl SqliteSettings {
+    /// The `[db]` entry of an app in `folder`, without the engine.
+    #[cfg(test)]
+    pub(crate) fn for_test(pairs: Vec<(String, String)>, folder: PathBuf) -> Self {
+        Self { entries: vec![(String::new(), pairs)], folder }
+    }
+
     /// Every entry is read, so a wrong one is refused before the engine starts.
     fn check(&self) -> Result<(), Error> {
         for (name, pairs) in &self.entries {
@@ -86,11 +92,11 @@ impl v2_db::Backend for SqliteBackend {
         settings: &SqliteSettings,
         entry: &str,
         catalog: &Catalog,
-        _folder: &str,
+        folder: &str,
         words: Vec<String>,
-        _flavor: &str,
+        flavor: &str,
     ) -> Result<(i64, String), CommandError> {
-        crate::command::run(settings, entry, catalog, &words).await
+        crate::command::run(settings, entry, catalog, folder, words, flavor).await
     }
 }
 

@@ -3942,6 +3942,7 @@ dependencies = [
  "tokio",
  "uuid",
  "v2-db",
+ "v2-migrate",
  "v2-schema",
  "v2-sdk",
 ]
@@ -3954,6 +3955,7 @@ dependencies = [
  "rustls",
  "tokio",
  "v2-db",
+ "v2-migrate",
  "v2-schema",
  "v2-sdk",
  "v2-sql",
@@ -3968,6 +3970,7 @@ dependencies = [
  "rustls",
  "tokio",
  "v2-db",
+ "v2-migrate",
  "v2-schema",
  "v2-sdk",
 ]
@@ -4173,6 +4176,7 @@ dependencies = [
  "rusqlite",
  "tokio",
  "v2-db",
+ "v2-migrate",
  "v2-schema",
  "v2-sdk",
  "v2-sql",

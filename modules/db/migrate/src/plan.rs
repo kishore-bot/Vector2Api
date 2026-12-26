@@ -14,7 +14,7 @@ use crate::ddl;
 use crate::error::Error;
 use crate::names;
 use crate::plan_column::{ColumnSpec, alter, constant};
-use crate::plan_rename::renamed;
+use crate::plan_rename::{moved, rename_steps};
 use crate::snapshot::{Snapshot, Table, differs, same_text};
 use crate::step::{Breaks, Loss, OwnIndex, Risk, Step};
 
@@ -27,7 +27,8 @@ pub fn plan(
     after: &Snapshot,
     renames: &BTreeMap<String, String>,
 ) -> Result<Vec<Step>, Error> {
-    let (old, rename_steps) = renamed(d, before, after, renames)?;
+    let (old, moves) = moved(before, after, renames)?;
+    let renamed = rename_steps(&moves, |table| ddl::table_ref(d, table), |name| d.quote(name));
     let rebuild = needs_rebuild(d, &old, after)?;
     let empty = Table::default();
     let tables: BTreeSet<&str> = old.keys().chain(after.keys()).map(String::as_str).collect();
@@ -37,7 +38,7 @@ pub fn plan(
         let target = after.get(name).unwrap_or(&empty);
         planner.table(name, previous, target, old.contains_key(name), after.contains_key(name))?;
     }
-    Ok(planner.out.order(rename_steps))
+    Ok(planner.out.order(renamed))
 }
 
 /// True when a key is dropped or a column changes its type. Then every foreign key is rebuilt.

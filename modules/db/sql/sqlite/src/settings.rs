@@ -36,6 +36,9 @@ const NOT_HERE: &[(&str, &str)] = &[
     ("pool", "SQLite uses readers = N for the reading connections: use that instead of pool"),
     ("transaction_timeout", "a transaction is limited by the engine: remove transaction_timeout"),
     ("long_transaction", "remove long_transaction: this module does not have it"),
+    ("migrate_user", "SQLite has no users: remove migrate_user"),
+    ("migrate_password", "SQLite has no users: remove migrate_password"),
+    ("migrate_lock_timeout", "SQLite locks the whole file: use migrate_wait and remove migrate_lock_timeout"),
 ];
 
 impl Config {
@@ -47,7 +50,7 @@ impl Config {
         let here = if entry.is_empty() { "[db]".to_owned() } else { format!("[db.{entry}]") };
         let get = |key: &str| pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
         for (key, _) in pairs {
-            let known = matches!(key.as_str(), "kind" | "name" | "readers" | "wait" | "statement_timeout" | "check" | "migrate");
+            let known = matches!(key.as_str(), "kind" | "name" | "readers" | "wait" | "statement_timeout" | "check" | "migrate" | "migrate_wait");
             if known {
                 continue;
             }

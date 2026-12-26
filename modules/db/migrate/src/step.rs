@@ -59,12 +59,15 @@ pub struct Step {
     pub loss: Option<Loss>,
     pub alone: Option<OwnIndex>,
     pub breaks: Option<Breaks>,
+    /// The table that SQLite makes new, on the step that drops the old one: what
+    /// hangs on it is made again.
+    pub rebuild: Option<String>,
 }
 
 impl Step {
     #[must_use]
     pub fn new(sql: String, risk: Risk, reason: &str) -> Self {
-        Self { sql, risk, reason: reason.to_owned(), loss: None, alone: None, breaks: None }
+        Self { sql, risk, reason: reason.to_owned(), loss: None, alone: None, breaks: None, rebuild: None }
     }
 
     #[must_use]

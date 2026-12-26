@@ -4,6 +4,7 @@
 
 mod backend;
 mod command;
+mod migrate;
 mod cypher;
 mod run;
 mod server;

@@ -16,10 +16,18 @@ pub struct Table {
     pub indexes: BTreeMap<String, String>,
 }
 
+/// What follows this in a text is not compared: the name that an index or a rule of
+/// MongoDB and Neo4j is made with, which a server may have chosen otherwise.
+pub const NAMED: char = '\u{1f}';
+
 /// Equal when the quotes are ignored. The database quotes a name only when it must.
 #[must_use]
 pub fn same_text(left: &str, right: &str) -> bool {
-    left.chars().filter(|c| *c != '"').eq(right.chars().filter(|c| *c != '"'))
+    let counted = |text: &str| -> String {
+        let text = text.split(NAMED).next().unwrap_or(text);
+        text.chars().filter(|c| *c != '"').collect()
+    };
+    counted(left) == counted(right)
 }
 
 /// Differs, where a missing value is different from any text.
@@ -73,7 +81,7 @@ pub fn difference(before: &Snapshot, after: &Snapshot) -> String {
                 if differs(left.get(key), right.get(key)) {
                     let was = left.get(key).map_or("absent", String::as_str);
                     let now = right.get(key).map_or("absent", String::as_str);
-                    lines.push(format!("{name}.{section}.{key}: {was} -> {now}"));
+                    lines.push(format!("{name}.{section}.{key}: {was} -> {now}").replace(NAMED, " "));
                 }
             }
         }

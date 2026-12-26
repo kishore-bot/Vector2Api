@@ -1,22 +1,21 @@
 //! The words that only read: `status`, `inspect` and `migrate --plan`.
 
-use crate::apply::{as_pairs, pending, plan_token, review_all};
+use crate::apply::{as_pairs, plan_token, review_all};
+use crate::database::Database;
 use crate::error::Error;
 use crate::module_steps;
-use crate::plan::plan;
 use crate::snapshot::{difference, same};
 use crate::sql::Sql;
-use crate::state::schema_after;
 use crate::step::{Risk, Step, describe};
 use crate::{DONE, WAITS};
 
 use super::{Action, Job};
 
-pub(super) async fn run<S: Sql>(sql: &mut S, job: &Job<'_>) -> Result<(i64, String), Error> {
+pub(super) async fn run<S: Sql, D: Database>(sql: &mut S, job: &Job<'_, D>) -> Result<(i64, String), Error> {
     let seen = job.read(sql).await?;
     let mut text = seen.header(&job.call.flavor);
     text.push_str(&seen.still_open());
-    let steps = module_steps::pending(sql, &job.options.module_steps).await?;
+    let steps = job.d.module_steps(sql, &job.options.module_steps).await?;
     if job.words.action == Action::Status {
         if let Some(drift) = seen.drift() {
             text.push_str("\nSchema drift from history:\n");
@@ -37,7 +36,7 @@ pub(super) async fn run<S: Sql>(sql: &mut S, job: &Job<'_>) -> Result<(i64, Stri
     if let Some(drift) = seen.drift() {
         return Err(Error::Drift(format!("schema drift, the database differs from its history:\n{drift}")));
     }
-    let changes = pending(job.d, &seen.revisions, seen.count)?;
+    let changes = seen.changes(job.d)?;
     let pairs = as_pairs(&changes);
     if pairs.is_empty() && steps.is_empty() {
         text.push_str("\nNo pending changes");
@@ -64,19 +63,22 @@ pub(super) async fn run<S: Sql>(sql: &mut S, job: &Job<'_>) -> Result<(i64, Stri
 
 /// What `migrate` would meet, without writing a file or a row. `3` when it would
 /// need a yes; the text then has the command.
-pub(super) async fn preview<S: Sql>(sql: &mut S, job: &Job<'_>) -> Result<(i64, String), Error> {
+pub(super) async fn preview<S: Sql, D: Database>(sql: &mut S, job: &Job<'_, D>) -> Result<(i64, String), Error> {
     let seen = job.read(sql).await?;
     if let Some(drift) = seen.drift() {
         return Ok((WAITS, format!("schema drift, the database differs from its history:\n{drift}")));
     }
-    let changes = pending(job.d, &seen.revisions, seen.count)?;
+    let changes = match seen.changes(job.d) {
+        Ok(changes) => changes,
+        Err(Error::Plan(text)) => return Ok((WAITS, text)),
+        Err(error) => return Err(error),
+    };
     let mut steps: Vec<Step> = changes.iter().flat_map(|(_, steps)| steps.clone()).collect();
     let unrecorded = seen.unrecorded(&job.target);
     if unrecorded && job.call.flavor == "dev" {
-        let latest = schema_after(&seen.revisions, seen.revisions.len());
-        steps.extend(plan(job.d, &latest, &job.target, &job.words.renames)?);
+        steps.extend(job.d.plan(&seen.latest(), &job.target, &job.words.renames)?);
     }
-    let modules = module_steps::pending(sql, &job.options.module_steps).await?;
+    let modules = job.d.module_steps(sql, &job.options.module_steps).await?;
     let quiet = modules.is_empty() || job.options.steps_without_yes;
     if quiet && steps.iter().all(|step| step.risk == Risk::Safe) {
         let mut text = format!("{}\nNothing here needs an approval", seen.header(&job.call.flavor));

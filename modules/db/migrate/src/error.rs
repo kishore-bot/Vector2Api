@@ -21,6 +21,8 @@ pub enum Error {
     Busy,
     /// A table stayed locked by others through every try.
     Locked,
+    /// The lock of this run is gone: nothing more is written.
+    LockLost,
     /// A rollback would lose data or cannot be reversed.
     Rollback(String),
     /// The database failed. The detail is for the log.
@@ -49,6 +51,10 @@ impl fmt::Display for Error {
             Self::Locked => f.write_str(
                 "a table stayed locked by other transactions, so nothing of this revision was kept: \
                  end the long transaction, or raise migrate_lock_timeout in [db], then run it again",
+            ),
+            Self::LockLost => f.write_str(
+                "the migration lock of this run is gone: its time ran out or somebody removed it. Nothing more \
+                 was written, also not the history. Run vector2 migrate again: it goes on from what the database has",
             ),
             Self::Database(_) => {
                 f.write_str(

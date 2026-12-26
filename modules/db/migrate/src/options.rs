@@ -76,3 +76,36 @@ impl Options {
         Ok(options)
     }
 }
+
+/// Who signs in for a command: `migrate_user` with its secret `migrate_password`,
+/// so that the app's user needs no right to change anything. `None`: the app's user.
+/// `local` is a server on this computer, `changes` whether the command writes.
+///
+/// # Errors
+/// A change on another computer without the password. The text says how to store it.
+pub fn migrate_user(
+    pairs: &[(String, String)],
+    entry: &str,
+    local: bool,
+    changes: bool,
+    flavor: &str,
+) -> Result<Option<(String, Option<String>)>, String> {
+    let get = |key: &str| {
+        pairs.iter().find(|(name, _)| name == key).map(|(_, value)| value.as_str()).filter(|v| !v.is_empty())
+    };
+    let Some(user) = get("migrate_user") else {
+        return Ok(None);
+    };
+    let password = get("migrate_password");
+    if password.is_none() && !local {
+        if changes {
+            let key = if entry.is_empty() { "db".to_owned() } else { format!("db.{entry}") };
+            return Err(format!(
+                "no password for migrate_user. Store it: vector2 secrets set {key}.migrate_password --flavor {flavor}"
+            ));
+        }
+        // A look needs no other user, and never its password with another name.
+        return Ok(None);
+    }
+    Ok(Some((user.to_owned(), password.map(str::to_owned))))
+}

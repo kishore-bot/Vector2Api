@@ -10,18 +10,18 @@ mod words;
 use std::path::PathBuf;
 
 use v2_db::model::Catalog;
-use v2_sql::Dialect;
 
 use crate::DONE;
+use crate::apply;
+use crate::step::Step;
+use crate::database::Database;
 use crate::error::Error;
 use crate::history::{self, Revision};
-use crate::introspect;
-use crate::lock;
 use crate::options::Options;
-use crate::postgres as pg;
 use crate::snapshot::{Snapshot, difference, same};
 use crate::sql::Sql;
-use crate::state::{Open, names_of, open_indexes, recorded, schema_after, without};
+use crate::state::{Open, names_of, recorded, schema_after, without};
+use crate::takeover;
 
 pub use words::{Action, Words, parse, precheck};
 
@@ -69,9 +69,9 @@ pub fn quiet_start(words: &Words, flavor: &str, options: &Options) -> Option<(i6
 /// # Errors
 /// The words are wrong, the schema drifted, a plan needs review, an approval is
 /// stale, or a step fails. A failing revision keeps nothing.
-pub async fn run<S: Sql>(
+pub async fn run<S: Sql, D: Database>(
     sql: &mut S,
-    d: &dyn Dialect,
+    d: &D,
     catalog: &Catalog,
     call: CommandCall,
     options: &Options,
@@ -91,10 +91,8 @@ pub async fn run<S: Sql>(
     if action == Action::Dev && nothing && !call.migrations().exists() {
         return Ok((DONE, String::new()));
     }
-    // The texts of the catalog name a table with its schema when it is not in the search
-    // path. A role with a path of its own would then see a drift that is not there.
-    sql.rows(pg::PATH, &[]).await.map_err(Error::Database)?;
-    let target = crate::desired::build(catalog, d)?;
+    d.prepare(sql).await?;
+    let target = d.desired(catalog)?;
     let job = Job { d, call: &call, words: &words, options, target };
     match action {
         Action::Start => start::run(sql, &job).await,
@@ -103,17 +101,17 @@ pub async fn run<S: Sql>(
         Action::Generate | Action::Apply | Action::Migrate | Action::Rollback | Action::Dev => {
             // Taken before anything is read, so the commit of another machine is
             // never seen as drift.
-            lock::acquire(sql, options.wait).await?;
+            d.lock(sql, options.wait).await?;
             let result = change::run(sql, &job).await;
-            lock::release(sql).await;
-            result
+            let ended = d.unlock(sql, result.is_ok()).await;
+            result.and_then(|answer| ended.map(|()| answer))
         }
     }
 }
 
 /// What every word works with.
-struct Job<'a> {
-    d: &'a dyn Dialect,
+struct Job<'a, D: Database> {
+    d: &'a D,
     call: &'a CommandCall,
     words: &'a Words,
     options: &'a Options,
@@ -123,34 +121,64 @@ struct Job<'a> {
 /// The files and the database, read once.
 struct Seen {
     revisions: Vec<Revision>,
+    /// What the history says.
+    recorded: usize,
+    /// What counts as applied: more than `recorded` when a database is taken over.
     count: usize,
+    /// The schema that the pending revisions start from.
+    base: Snapshot,
     open: Vec<Open>,
     /// Without the indexes that are still to be built.
     current: Snapshot,
     live: Snapshot,
+    /// A revision stopped half way.
+    unfinished: bool,
 }
 
-impl Job<'_> {
+impl<D: Database> Job<'_, D> {
     fn revisions(&self) -> Result<Vec<Revision>, Error> {
         history::read_dir(&self.call.migrations())
     }
 
     async fn read<S: Sql>(&self, sql: &mut S) -> Result<Seen, Error> {
         let revisions = self.revisions()?;
-        let count = recorded(sql, &revisions).await?;
-        let open = open_indexes(sql).await?;
+        let recorded = recorded(self.d, sql, &revisions).await?;
+        let open = self.d.open_indexes(sql).await?;
         let names = names_of(&revisions, &self.target);
         let waiting = |snapshot| without(snapshot, open.iter().map(|one| &one.index));
-        let current = waiting(schema_after(&revisions, count));
-        let live = waiting(introspect::read(sql, &names).await?);
-        Ok(Seen { revisions, count, open, current, live })
+        let live = waiting(self.d.live(sql, &names).await?);
+        let place = takeover::place(self.d.takes_over(), &revisions, recorded, &live);
+        // Between two revisions is where the next `migrate` goes on, not drift.
+        let unfinished = self.d.unfinished(sql).await?;
+        let current = if unfinished { live.clone() } else { waiting(place.base.clone()) };
+        Ok(Seen { revisions, recorded, count: place.count, base: place.base, open, current, live, unfinished })
     }
 }
 
 impl Seen {
+    /// What `migrate` would run.
+    fn changes<D: Database>(&self, d: &D) -> Result<Vec<(&Revision, Vec<Step>)>, Error> {
+        let changes = apply::changes(d, &self.revisions, self.count, &self.base, &self.live, self.unfinished)?;
+        let steps = changes.iter().flat_map(|(_, steps)| steps);
+        let wanted = schema_after(&self.revisions, self.revisions.len());
+        takeover::refuse(d.takes_over(), self.recorded, &self.live, &wanted, steps)?;
+        Ok(changes)
+    }
+
     fn header(&self, flavor: &str) -> String {
         let pending = self.revisions.len() - self.count;
-        format!("{flavor}: {} applied, {pending} pending", self.count)
+        let mut text = format!("{flavor}: {} applied, {pending} pending", self.recorded);
+        if self.count > self.recorded {
+            text.push_str(&format!(
+                "
+The database has the schema of revision {}: it is recorded, and nothing of it runs",
+                self.count
+            ));
+        } else if self.recorded == 0 && !self.base.is_empty() {
+            text.push_str("
+The database has tables without a history: the plan starts from what they are");
+        }
+        text
     }
 
     /// The line about the indexes that an earlier run left, or nothing.
@@ -169,5 +197,14 @@ impl Seen {
     /// The models differ from what the newest file records.
     fn unrecorded(&self, target: &Snapshot) -> bool {
         !same(&schema_after(&self.revisions, self.revisions.len()), target)
+    }
+
+    /// What the newest file records, or what the database has when there is none.
+    fn latest(&self) -> Snapshot {
+        if self.revisions.is_empty() {
+            self.base.clone()
+        } else {
+            schema_after(&self.revisions, self.revisions.len())
+        }
     }
 }

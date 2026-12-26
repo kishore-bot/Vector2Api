@@ -77,12 +77,12 @@ impl v2_db::Backend for MySqlBackend {
         settings: &MySqlSettings,
         entry: &str,
         catalog: &Catalog,
-        _folder: &str,
+        folder: &str,
         words: Vec<String>,
-        _flavor: &str,
+        flavor: &str,
     ) -> Result<(i64, String), CommandError> {
         // The entry is read with the folder and the flavor of the settings.
-        crate::command::run(settings, entry, catalog, &words).await
+        crate::command::run(settings, entry, catalog, folder, words, flavor).await
     }
 
     fn open(settings: &MySqlSettings, entry: &str) -> Result<MyDriver, Error> {
