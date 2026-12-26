@@ -1,6 +1,29 @@
+# The app offers chosen routes as tools to AI agents (MCP, Streamable HTTP).
+# Only the routes named in [mcp] tools and [mcp] writes are tools.
 [module]
 name = "mcp"
-about = "MCP server and client"
-state = "planned"
+about = "Offers chosen routes of the app as tools to AI agents over MCP"
+state = "trial"
 needs = []
-gives = []
+gives = ["mcp.http/1", "mcp.metadata/1"]
+private = ["mcp.http/1", "mcp.metadata/1"]
+uses = ["engine.routes/1", "engine.call/1"]
+caller = true
+
+# Public, so a request without a token gets this module's 401 with its
+# www-authenticate. GET and DELETE are answered 405 by the engine.
+[[routes]]
+method = "POST"
+path = "/mcp"
+service = "mcp.http/1"
+headers = ["origin", "accept", "content-type", "mcp-protocol-version", "mcp-method", "mcp-name"]
+public = true
+max_body = 262144
+
+# RFC 9728: where a client learns the authorization server of /mcp.
+[[routes]]
+method = "GET"
+path = "/.well-known/oauth-protected-resource/mcp"
+service = "mcp.metadata/1"
+headers = ["origin"]
+public = true

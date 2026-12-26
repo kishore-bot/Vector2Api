@@ -3669,6 +3669,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "v2-jsonrpc"
+version = "2.0.0-dev"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "v2-kit"
 version = "2.0.0-dev"
 dependencies = [
@@ -3708,6 +3716,19 @@ dependencies = [
  "sha2 0.11.3",
  "tokio",
  "tokio-rustls",
+ "v2-sdk",
+]
+
+[[package]]
+name = "v2-mcp"
+version = "2.0.0-dev"
+dependencies = [
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+ "tokio",
+ "toml",
+ "v2-jsonrpc",
  "v2-sdk",
 ]
 

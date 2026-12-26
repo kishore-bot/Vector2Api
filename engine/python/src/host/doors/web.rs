@@ -124,9 +124,11 @@ fn run(
     let mut pairs: Vec<[Cell<'_>; 2]> = Vec::new();
     for name in &spec.headers {
         for value in raw.headers.get_all(name.as_str()) {
-            if let Ok(value) = value.to_str() {
-                pairs.push([text(name), text(value)]);
-            }
+            // Refused, not left out: the module would take a broken `origin` for none.
+            let Ok(value) = value.to_str() else {
+                return Reply::Now(Error::BadRequest.into());
+            };
+            pairs.push([text(name), text(value)]);
         }
     }
     let rows: Vec<Cell<'_>> = pairs.iter().map(|pair| Cell::list(pair).unwrap_or(Cell::NULL)).collect();
