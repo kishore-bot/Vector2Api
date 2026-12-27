@@ -67,8 +67,10 @@ fn part(cx: &mut Ctx<'_>, model: &Model, var: &str, filter: &Filter, negated: bo
         Filter::InRows { field, model: other, take, filter } => {
             in_rows(cx, model, var, (*field, *other, *take), filter, negated)?
         }
-        Filter::Contains { field, slot } => text_test(cx, model, var, (*field, *slot), "CONTAINS")?,
-        Filter::StartsWith { field, slot } => text_test(cx, model, var, (*field, *slot), "STARTS WITH")?,
+        Filter::Contains { field, slot, fold } => text_test(cx, model, var, (*field, *slot), "CONTAINS", *fold)?,
+        Filter::StartsWith { field, slot, fold } => {
+            text_test(cx, model, var, (*field, *slot), "STARTS WITH", *fold)?
+        }
         // A search that is not where the statement starts: see `matching`.
         Filter::Search { field, slot } => {
             let fd = field_at(model, *field)?;
@@ -111,13 +113,18 @@ fn text_test(
     var: &str,
     (field, slot): (FieldId, Slot),
     word: &str,
+    fold: bool,
 ) -> Result<String, String> {
     let fd = field_at(model, field)?;
     if fd.kind != Kind::Text {
         return Err(format!("{} is not a text field, so it has no {word} test", fd.name));
     }
     let value = cx.slot(slot, Enc::Value(Kind::Text));
-    Ok(format!("{var}.{} {word} {value}", quote(&fd.name)))
+    let column = format!("{var}.{}", quote(&fd.name));
+    Ok(match fold {
+        true => format!("toLower({column}) {word} toLower({value})"),
+        false => format!("{column} {word} {value}"),
+    })
 }
 
 /// A field that can be compared: JSON is stored as text, so it cannot be.

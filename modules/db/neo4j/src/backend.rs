@@ -70,6 +70,8 @@ impl v2_db::Backend for Neo4jBackend {
     type Driver = NeoDriver;
     const NAME: &'static str = "neo4j";
     const RELEASE: &'static str = env!("CARGO_PKG_VERSION");
+    // A second claim of a key does not wait here, and this was not proven.
+    const ONCE: bool = false;
 
     fn check(settings: &Neo4jSettings) -> Result<(), Error> {
         settings.check()

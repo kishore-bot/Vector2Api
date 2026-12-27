@@ -158,7 +158,8 @@ pub(super) fn server<'py>(
         let hooked = hooks.is_some();
         let sets = sets_of(operation.allow.as_deref())?;
         directs.push(match &tools {
-            Some(tools) if wrap && !ruled && !hooked && operation.session.is_none() => {
+            // `once` claims its key in Python's transaction, so it never skips it.
+            Some(tools) if wrap && !ruled && !hooked && !operation.once && operation.session.is_none() => {
                 direct::of(tools, operation, &call, sets.as_ref().map(|sets| sets.bind(py)))?
             }
             _ => None,
@@ -174,7 +175,7 @@ pub(super) fn server<'py>(
             operation: operation.clone(),
             makers: makers.clone(),
             // The rules run inside what modules put around a handler.
-            wraps: ruled || scope && (waits || hooked),
+            wraps: ruled || operation.once || scope && (waits || hooked),
             // Also for the flows that a contract answers, which end with the request.
             calls: (tools.is_some() || app_of.flows.is_some()) && reach.contract && (waits || hooked),
             // A fresh permission is asked for the asker, also before a sync handler.
@@ -182,6 +183,7 @@ pub(super) fn server<'py>(
             early: scope && reads && operation.needs.waits,
             hooks,
             sets,
+            once: operation.once.then_some((app_of.limits.once_hours, app_of.limits.once_answer_bytes)),
             carry: carry(format!("route:{}", operation.allow.as_deref().unwrap_or_default())),
             call: call.unbind(),
         });

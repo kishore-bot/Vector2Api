@@ -40,7 +40,7 @@ fn json_cannot_be_compared() {
 
 #[test]
 fn a_text_test_and_a_search_need_the_right_field() {
-    let contains = Filter::Contains { field: TENANT, slot: Slot(0) };
+    let contains = Filter::Contains { field: TENANT, slot: Slot(0), fold: false };
     assert!(refused(&names(contains)).contains("not a text field"));
     let search = Filter::Search { field: TENANT, slot: Slot(0) };
     assert!(refused(&names(search)).contains("Searchable()"));

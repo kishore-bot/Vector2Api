@@ -198,6 +198,17 @@ fn the_file_wins_over_the_limits_in_the_code() {
 }
 
 #[test]
+fn the_limits_of_once_are_read_and_bounded() {
+    let mut config = Config::of_text("[limits]\nonce_hours = 2\nonce_answer_bytes = 100", "dev").unwrap();
+    let limits = config.limits(LimitSettings::default()).unwrap();
+    assert_eq!((limits.once_hours, limits.once_answer_bytes), (2, 100));
+    for wrong in ["once_hours = 0", "once_answer_bytes = 8388609"] {
+        let mut config = Config::of_text(&format!("[limits]\n{wrong}"), "dev").unwrap();
+        assert!(config.limits(LimitSettings::default()).is_err(), "{wrong}");
+    }
+}
+
+#[test]
 fn an_empty_limits_section_keeps_every_default() {
     let mut config = Config::of_text("", "dev").unwrap();
     let limits = config.limits(LimitSettings::default()).unwrap();

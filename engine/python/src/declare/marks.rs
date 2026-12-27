@@ -59,6 +59,7 @@ pub(crate) struct OperationMark<'py> {
     pub adaptive: Option<Bound<'py, PyAny>>,
     pub share: bool,
     pub session: bool,
+    pub once: bool,
 }
 
 #[derive(FromPyObject)]

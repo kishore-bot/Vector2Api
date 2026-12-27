@@ -239,8 +239,8 @@ async def test_a_direct_route_answers_as_python_does(serving):
 async def test_contracts_guards_and_shared_reads_keep_the_caller(serving):
     async with shop(serving) as (_, ask, _ids):
         assert await ask("GET", "/tasks/contract") == ["of-ann"]
-        assert await ask("GET", "/guarded/") == 1
-        assert await ask("GET", "/guarded/", "none") == 403
+        assert await ask("GET", "/guarded") == 1
+        assert await ask("GET", "/guarded", "none") == 403
         answers = await asyncio.gather(*(ask("GET", "/tasks/shared", who) for who in ("ann", "bob") * 8))
         assert answers == [["of-ann"], ["of-bob"]] * 8
 

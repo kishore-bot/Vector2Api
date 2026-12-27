@@ -15,6 +15,7 @@ use v2_runtime::App as Routes;
 use v2_server::Site;
 use v2_transport::Stats as Counters;
 
+use super::once::Keeping;
 use super::remote::Carry;
 use super::hooked::Hooks;
 use super::make::{Made, Maker};
@@ -47,6 +48,8 @@ pub(super) struct Handler {
     pub hooks: Option<Py<Hooks>>,
     /// The rule sets of `only` of its `allow=`; None in an app without such rules.
     pub sets: Option<Py<PyTuple>>,
+    /// `once=True`: how long its keys stay, and the largest answer.
+    pub once: Option<Keeping>,
     /// Set in a service of a split app.
     pub carry: Option<Arc<Carry>>,
     /// The method, bound to its unit.

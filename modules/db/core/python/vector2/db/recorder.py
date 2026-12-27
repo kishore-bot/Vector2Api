@@ -3,7 +3,7 @@ keeps state while an `@db` function runs at startup. The stack lets one trace
 inline another `@db` method of the same class."""
 
 import contextlib
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from typing import Any
 
 
@@ -21,9 +21,11 @@ class Recorder:
     """The steps of one trace, in written order. `iterated` is set by a list
     argument that a comprehension in `add(...)` loops over; `add` takes it."""
 
-    __slots__ = ("steps", "iterated")
+    __slots__ = ("steps", "iterated", "names")
 
-    def __init__(self) -> None:
+    def __init__(self, names: Mapping[str, Any]) -> None:
+        # The names of the file of the traced function, where `group` looks for its model.
+        self.names = names
         self.steps: list[Any] = []
         self.iterated: Any = None
 
@@ -36,8 +38,8 @@ _stack: list[Recorder] = []
 
 
 @contextlib.contextmanager
-def recording() -> Iterator[Recorder]:
-    recorder = Recorder()
+def recording(names: Mapping[str, Any]) -> Iterator[Recorder]:
+    recorder = Recorder(names)
     _stack.append(recorder)
     try:
         yield recorder

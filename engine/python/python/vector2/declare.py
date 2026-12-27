@@ -56,6 +56,7 @@ class OperationMark:
     adaptive: AdaptiveLimit | None = None
     share: bool = False
     session: bool = False
+    once: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,17 +195,21 @@ def command[F: Callable](fn: F, /) -> F: ...
 def command[F: Callable](
     *, method: Literal["POST", "PUT", "PATCH", "DELETE"] = "POST", path: str | None = None, public: bool = False,
     allow: str | None = None, essential: bool = False, rate: Rate | None = None,
-    adaptive: AdaptiveLimit | None = None,
+    adaptive: AdaptiveLimit | None = None, once: bool = False,
 ) -> Callable[[F], F]: ...
 def command(fn=None, /, *, method="POST", path=None, public=False, allow=None, essential=False, rate=None,
-            adaptive=None):
+            adaptive=None, once=False):
     """Marks a method as a write, served with POST, PUT, PATCH or DELETE.
 
     One parameter may be a dataclass or a list. It is read from the JSON body,
     and it has been checked before the method runs. The other parameters come
     from the path and the query string, as in `query`.
+
+    `once=True`: a request with an `Idempotency-Key` header runs once. The same
+    key from the same caller with the same request gets the first answer again,
+    and another request with it gets 422. It needs exactly one database.
     """
-    mark = OperationMark(method, path, public, allow, essential=essential, rate=rate, adaptive=adaptive)
+    mark = OperationMark(method, path, public, allow, essential=essential, rate=rate, adaptive=adaptive, once=once)
     return _marking("__vector_operation__", mark, fn)
 
 

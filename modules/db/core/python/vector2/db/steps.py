@@ -144,6 +144,15 @@ class Change:
 
 
 @dataclass(frozen=True, slots=True, eq=False)
+class Put:
+    """Adds the row, or leaves the one with the same values in `on` as it is."""
+
+    model: type
+    sets: tuple[tuple[str, Value], ...]
+    on: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True, eq=False)
 class Remove:
     model: type
     wheres: tuple[Cond, ...]
@@ -182,7 +191,7 @@ class Page:
     cursor: Value
 
 
-type Step = Get | Find | Count | Add | Change | Remove | Save | Check | Group | Page
+type Step = Get | Find | Count | Add | Change | Put | Remove | Save | Check | Group | Page
 
 
 # What the function returns. A step's rows answer with the fields named here.

@@ -61,7 +61,7 @@ def read(cls: type) -> Rule:
         raise StartupError(f"{where} takes one model and the caller: def only(self, row: Model, user: Caller) -> bool")
     model = hints[rows[0]]
     source.check(only, frozenset())
-    with recording() as recorder:
+    with recording(only.__globals__) as recorder:
         try:
             result = only(SelfStand(frozenset(), _refuse), **{rows[0]: model, users[0]: _User()})
         except TraceError as error:

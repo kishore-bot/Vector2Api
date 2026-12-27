@@ -13,9 +13,11 @@ use v2_core::pulse::Trace;
 use v2_security::Verified;
 
 use super::asker::Asker;
+use super::once::{Claim, Stored};
 use super::hooked::Hooks;
 use super::make::{Made, Maker, Parts};
 use super::remote::Carry;
+use crate::bridge::encode::Encoder;
 use crate::bridge::invoke;
 use crate::declare::{How, Operation, Source, WorkArg, WorkMethod};
 use crate::flows::Scope;
@@ -71,6 +73,9 @@ pub(crate) struct Steps {
     /// How many module calls lead to this request, and its end.
     pub(crate) lineage: (u8, Option<Instant>),
     target: Option<Target>,
+    /// A request with an `Idempotency-Key` on a route with `once=True`, and
+    /// what encodes its answer before the commit.
+    pub(super) once: Option<(Box<Claim>, Arc<Encoder>)>,
     /// Set in a service of a split app.
     pub(super) carry: Option<Arc<Carry>>,
     /// The record of the request, for the trace of those calls.
@@ -92,6 +97,7 @@ impl Steps {
             sets: None,
             lineage: (0, None),
             target: None,
+            once: None,
             carry: None,
             trace: None,
             flows: false,
@@ -124,6 +130,7 @@ impl Steps {
                 early: scopes.early,
                 hooks: scopes.hooks,
             }),
+            once: None,
             carry: None,
             trace: None,
             flows: false,
@@ -156,6 +163,7 @@ impl Steps {
                 early: false,
                 hooks: None,
             }),
+            once: None,
             carry: None,
             trace: None,
             flows: false,
@@ -278,6 +286,38 @@ impl Steps {
     fn passes(&self) -> bool {
         let runs = self.target.as_ref().map(|target| &target.runs);
         matches!(runs, Some(Runs::Route(operation, ..)) if operation.passes)
+    }
+
+    /// The claim of `once`, for `vector2._loop`; None without a key.
+    #[getter]
+    fn once(&self) -> Option<(usize, &str, &str, &str, &str, &str, u32)> {
+        self.once.as_ref().map(|(claim, _)| claim.parts())
+    }
+
+    /// The answer of a command with `once`, encoded now so that it is stored
+    /// before the commit. Too large: the command fails and nothing is saved.
+    fn stored(&self, py: Python<'_>, result: &Bound<'_, PyAny>) -> PyResult<Stored> {
+        let Some((claim, encoder)) = &self.once else {
+            return Err(PyRuntimeError::new_err("this request has no key"));
+        };
+        let body = encoder.encode(result)?;
+        let most = claim.keeping.1;
+        if body.len() > most {
+            let text = format!(
+                "the answer has {} bytes, and an Idempotency-Key keeps at most {most} \
+                 ([limits] once_answer_bytes), so nothing was saved",
+                body.len()
+            );
+            let error = py.import("vector2.errors")?.getattr("TooLarge")?.call1((text,))?;
+            return Err(PyErr::from_value(error));
+        }
+        Ok(Stored::new(body.into()))
+    }
+
+    /// The stored answer of the first run, as it goes out again.
+    #[allow(clippy::unused_self)] // Asked on the steps of the request.
+    fn replay(&self, body: Vec<u8>) -> Stored {
+        Stored::new(body.into())
     }
 
     /// The verified caller, or None.

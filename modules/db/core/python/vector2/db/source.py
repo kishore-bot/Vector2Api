@@ -244,7 +244,7 @@ def _allowed_callable(value: Any) -> bool:
 
     words = {words_read.find, words_read.get, words_read.count, words_read.group, words_read.page,
              words_read.desc, words_read.asc, words_write.add, words_write.change, words_write.remove,
-             words_write.save, words_write.check, words_write.optional, markers.now}
+             words_write.save, words_write.put_new, words_write.check, words_write.optional, markers.now}
     if any(value is word for word in words):
         return True
     if isinstance(value, type):

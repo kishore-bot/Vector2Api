@@ -63,13 +63,16 @@ pub enum Filter {
         take: FieldId,
         filter: Box<Self>,
     },
+    /// `fold`: without case (`case=False`).
     Contains {
         field: FieldId,
         slot: Slot,
+        fold: bool,
     },
     StartsWith {
         field: FieldId,
         slot: Slot,
+        fold: bool,
     },
     Search {
         field: FieldId,

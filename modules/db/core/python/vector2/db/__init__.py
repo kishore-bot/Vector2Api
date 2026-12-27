@@ -4,7 +4,7 @@ Each `@db` function is read once at startup (`prepare`) and becomes a plan that 
 engine runs. Its Python body never runs for a request."""
 
 from vector2 import _loop
-from vector2.db import context
+from vector2.db import context, once
 from vector2.db.cached import cached
 from vector2.db.decorator import db
 from vector2.db.load import prepare
@@ -18,7 +18,16 @@ from vector2.db.words_write import add, change, check, optional, remove, save
 
 # The engine calls `prepare(units)` at every start and enters `around` for each handler
 # that reaches a module (through its unit, a service or a repo). The engine never imports this package.
-_loop.on_open.append(prepare)
+
+
+def _prepare(units):
+    """`prepare`, with the table of `once` in each database that a command needs it in."""
+    prepare((*units, *once.classes()))
+
+
+_loop.on_open.append(_prepare)
+_loop.once_prepare.append(once.prepare)
+_loop.once_claim.append(once.claim)
 _loop.around.append(context.around)
 
 __all__ = [

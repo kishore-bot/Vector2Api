@@ -8,6 +8,7 @@ use tokio::sync::oneshot;
 use v2_core::error::error_response;
 use v2_core::{Error, Response};
 
+use super::once::Stored;
 use super::server::{Handler, Output, Server};
 use crate::bridge::inbox::Answer;
 
@@ -24,6 +25,14 @@ impl Server {
         self.end(py, &self.handlers[waiting.handler], result, waiting.output)
     }
 
+    /// The body of the answer. One of `once` is encoded already.
+    fn answer_of(&self, value: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
+        match value.cast::<Stored>() {
+            Ok(stored) => Ok(stored.get().body.to_vec()),
+            Err(_) => self.encoder.encode(value),
+        }
+    }
+
     pub(super) fn end(
         &self,
         py: Python<'_>,
@@ -32,7 +41,7 @@ impl Server {
         output: Output,
     ) -> PyResult<()> {
         match (result, output) {
-            (Ok(value), Output::Once(reply)) => match self.encoder.encode(&value) {
+            (Ok(value), Output::Once(reply)) => match self.answer_of(&value) {
                 Ok(json) => {
                     // Fails when the client has left in the meantime.
                     let _ = reply.send(Answer::Full(Response::json(json)));

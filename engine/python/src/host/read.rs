@@ -239,6 +239,17 @@ pub(super) fn app<'py>(
     let reach = needs
         .map(|(operation, unit)| Reach::of(&world, &plan.start, Some(unit), &operation.needs))
         .collect::<PyResult<Vec<_>>>()?;
+    // `once=True`: what each such command reaches, for the database module.
+    let once = compiled
+        .iter()
+        .zip(&reach)
+        .enumerate()
+        .filter(|(_, ((operation, _), _))| operation.once)
+        .map(|(number, ((operation, _), reach))| {
+            let classes = PyTuple::new(py, reach.classes(py, &world, &plan.start))?;
+            Ok((number, operation.name.clone(), classes.unbind()))
+        })
+        .collect::<PyResult<Vec<_>>>()?;
     // After the routes and the work: every rule must be asked by one of them.
     for draft in &drafts_of_work {
         if let Some(allow) = draft.allow() {
@@ -400,6 +411,7 @@ pub(super) fn app<'py>(
         shape,
         unit_gates,
         reach,
+        once,
         works,
         atlas,
         event_list,

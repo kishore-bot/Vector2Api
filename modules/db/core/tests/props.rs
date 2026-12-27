@@ -236,6 +236,7 @@ fn random_cond(rng: &mut Lcg, steps_before: usize, depth: usize) -> Cond {
         1 => Cond::Contains {
             field: FieldId(rng.index(8)),
             value: random_value(rng, steps_before),
+            fold: false,
         },
         2 => Cond::Not(Box::new(Cond::Compare {
             field: FieldId(rng.index(8)),

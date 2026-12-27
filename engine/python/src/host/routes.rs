@@ -128,6 +128,7 @@ pub(super) fn routes<'a>(
             .essential(from.essential)
             .streams(from.streams)
             .etag(from.etag)
+            .keyed(from.once)
             .client(from.client)
             .tenants(tenants.clone());
         if let Some(shape) = &from.session {

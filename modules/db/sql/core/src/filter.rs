@@ -94,15 +94,23 @@ impl Cx<'_> {
                     self.table(target, &sub)
                 )
             }
-            Filter::Contains { field, slot } => {
+            Filter::Contains { field, slot, fold } => {
                 let f = text_field(field_of(model, *field)?, "contains")?;
                 let value = self.arg(*slot, Kind::Text, false)?;
-                self.d.contains(&self.compared(alias, f), &value)
+                let column = self.compared(alias, f);
+                match fold {
+                    true => self.d.folded(&column, &value, false),
+                    false => self.d.contains(&column, &value),
+                }
             }
-            Filter::StartsWith { field, slot } => {
+            Filter::StartsWith { field, slot, fold } => {
                 let f = text_field(field_of(model, *field)?, "starts_with")?;
                 let value = self.arg(*slot, Kind::Text, false)?;
-                self.d.starts_with(&self.compared(alias, f), &value)
+                let column = self.compared(alias, f);
+                match fold {
+                    true => self.d.folded(&column, &value, true),
+                    false => self.d.starts_with(&column, &value),
+                }
             }
             Filter::Search { field, slot } => {
                 let f = text_field(field_of(model, *field)?, "search")?;

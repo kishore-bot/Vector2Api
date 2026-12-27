@@ -34,6 +34,9 @@ pub trait Backend: Send + Sync + 'static {
     const NAME: &'static str;
     /// The version of the module. It is shown in the log.
     const RELEASE: &'static str;
+    /// Whether `@command(once=True)` works: a second claim of a key waits for
+    /// the first transaction.
+    const ONCE: bool = true;
 
     /// Checks the settings without opening anything, so `vector2 check` may call it.
     ///

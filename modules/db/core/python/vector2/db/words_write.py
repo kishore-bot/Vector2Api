@@ -38,6 +38,15 @@ def add(rows: Any) -> Any:
     return RowStand(recorder.add(s.Add(model, _row(model, rows), None)), model)
 
 
+def put_new(row: Model) -> None:
+    """Adds the row unless one with its key is there, which then stays as it is. No
+    error is raised for it, so the transaction goes on; a second writer of the same
+    key waits for the first. Not exported: only `once.py` uses it."""
+    model = type(row)
+    values = _row(model, row)
+    current("put_new").add(s.Put(model, values, ("id",)))
+
+
 def _row(model: type, row: Any) -> tuple[tuple[str, Any], ...]:
     """The fields of a new row. A key, now or version field and the tenant are left out when they
     are None: the database or the server gives them. Any other None is sent as a constant None."""

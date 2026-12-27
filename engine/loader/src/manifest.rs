@@ -31,6 +31,9 @@ pub struct Manifest {
     /// `entries = true`: `[NAME]` and `[NAME.X]` are entries of the module without
     /// a `kind`.
     pub entries: bool,
+    /// `app_file = true`: the module works only with an app that reads its
+    /// `vector.toml`, because it looks into that file itself.
+    pub app_file: bool,
     /// `caller = true`: the module wants the verified caller of each request, so
     /// the app keeps an asker for each one. Off by default; costs nothing when off.
     pub caller: bool,
@@ -156,6 +159,7 @@ pub fn parse(text: &str, place: &str) -> Result<Manifest, LoadError> {
             ("secrets", !list("secrets")?.is_empty()),
             ("caller", flag("caller", false)?),
             ("entries", flag("entries", false)?),
+            ("app_file", flag("app_file", false)?),
             ("private", !private.is_empty()),
             ("uses", table.contains_key("uses")),
             ("auth", root.contains_key("auth")),
@@ -200,6 +204,7 @@ pub fn parse(text: &str, place: &str) -> Result<Manifest, LoadError> {
         gives,
         secrets: list("secrets")?,
         entries: flag("entries", false)?,
+        app_file: flag("app_file", false)?,
         caller: flag("caller", false)?,
         private,
         library,

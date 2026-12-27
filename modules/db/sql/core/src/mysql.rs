@@ -77,6 +77,15 @@ impl Dialect for MySql {
         format!("INSTR({column}, {value}) > 0")
     }
 
+    // `lower` keeps the collation of the column, which compares bytes.
+    fn folded(&self, column: &str, value: &str, start: bool) -> String {
+        let (column, value) = (format!("lower({column})"), format!("lower({value})"));
+        match start {
+            true => self.starts_with(&column, &value),
+            false => self.contains(&column, &value),
+        }
+    }
+
     fn starts_with(&self, column: &str, value: &str) -> String {
         format!("INSTR({column}, {value}) = 1")
     }

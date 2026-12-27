@@ -4,6 +4,7 @@ client over TLS (standard library only). HTTP/2 and HTTP/3 are tested elsewhere.
 import asyncio
 import contextlib
 import http.client
+import importlib.util
 import inspect
 import json
 import ssl
@@ -89,6 +90,38 @@ class Client:
         payload = None if body is None else json.dumps(body)
         conn.request(method, path, payload, {**self.headers, **(headers or {})})
         return conn
+
+
+class _Create:
+    """The one job of `vector2 db create`, as the engine gives it to `_command`."""
+
+    def __init__(self):
+        self.left = [("db.command/1", "", ["create"])]
+
+    def next(self):
+        return self.left.pop(0) if self.left else None
+
+    def done(self, code, text):
+        assert code == 0, text
+
+
+async def make_tables(app, folder):
+    """The tables of `app`, made as the command line does it."""
+    from vector2 import _loop
+
+    await _loop._command(app, _Create(), str(folder), "dev")
+
+
+def file_app(folder, config, *units):
+    """An app that reads its own `vector.toml` in `folder`, as `vector2.testing` needs it."""
+    (folder / "vector.toml").write_text(config, encoding="utf-8")
+    (folder / "make_app.py").write_text(
+        "from vector2 import App\n\n\ndef make(*units):\n    return App(*units)\n", encoding="utf-8"
+    )
+    spec = importlib.util.spec_from_file_location(f"make_app_{folder.name}", folder / "make_app.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.make(*units)
 
 
 @pytest.fixture

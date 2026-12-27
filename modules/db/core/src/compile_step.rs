@@ -595,8 +595,10 @@ fn page(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
     let Step::Page { model, wheres, order, size, cursor } = step else {
         return Err(b.fail("internal: page expected"));
     };
-    let Value::Arg { arg, path } = cursor else {
-        return Err(b.fail("the cursor must be an argument"));
+    let cursor = match cursor {
+        Value::Arg { arg, path } => Some((*arg, path)),
+        Value::Const(Datum::Null) => None,
+        _ => return Err(b.fail("the cursor must be an argument or None")),
     };
     // The key is the last order field, so the order is unique and a page never skips
     // rows that have equal values in the other fields.
@@ -609,10 +611,12 @@ fn page(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
         .iter()
         .map(|item| b.field(*model, item.field).map(|found| found.kind))
         .collect::<Res<Vec<Kind>>>()?;
-    if b.cursors.iter().any(|known| known.arg == *arg) {
-        return Err(b.fail("two pages read one cursor argument; give each page its own"));
+    if let Some((arg, _)) = cursor {
+        if b.cursors.iter().any(|known| known.arg == arg) {
+            return Err(b.fail("two pages read one cursor argument; give each page its own"));
+        }
+        b.cursors.push(crate::program::CursorSpec { arg, kinds });
     }
-    b.cursors.push(crate::program::CursorSpec { arg: *arg, kinds });
     let filter = b.scope(*model, wheres)?;
     let mut cols = b.needed[index].clone();
     for item in &order {
@@ -630,11 +634,16 @@ fn page(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
     });
     let mut after = Vec::with_capacity(order.len());
     for position in 0..order.len() {
-        let mut at = path.clone();
-        at.push(u16::try_from(position).unwrap_or(u16::MAX));
-        after.push(b.slot(Source::Arg {
-            arg: *arg,
-            path: at.into_boxed_slice(),
+        after.push(b.slot(match cursor {
+            Some((arg, path)) => {
+                let mut at = path.clone();
+                at.push(u16::try_from(position).unwrap_or(u16::MAX));
+                Source::Arg {
+                    arg,
+                    path: at.into_boxed_slice(),
+                }
+            }
+            None => Source::Const(Datum::Null),
         }));
     }
     let mut cursor_cols = Vec::with_capacity(order.len());

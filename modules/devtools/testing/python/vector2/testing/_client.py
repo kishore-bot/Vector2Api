@@ -157,8 +157,7 @@ class Client:
                 return
             await _loop._started(app, "prepare")
             app._use_rules()
-            for prepare in _loop.on_open:
-                prepare(app._units())
+            _loop.open_app(app)
             for entry in rows:
                 values = (entry, folder, ["create"], app.flavor)
                 code, text = await _engine.module_ask("db.command/1", values, None, entry)

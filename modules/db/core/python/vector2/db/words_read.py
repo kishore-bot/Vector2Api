@@ -1,12 +1,12 @@
 """The words that read: find, get, count, group, page, and desc/asc for a name.
 At startup each one records a step and returns a stand-in for its result."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any, overload
 
 from vector2.db import lower, steps as s
 from vector2.db.column import Column, Sort
-from vector2.db.conditions import Condition, SubFind
+from vector2.db.conditions import Both, Condition, Negate, Optional, SubFind
 from vector2.db.model import Model, decl_of
 from vector2.db.recorder import current
 from vector2.db.results import Page, group_spec
@@ -57,10 +57,15 @@ def count(model: type[Model], *, where: Where = ()) -> int:
     return Stand(Counted(recorder.add(step)))  # type: ignore[return-value]
 
 
-def group[R](result: type[R], *, where: Where = (), order: Order = (), limit: int | None = None) -> list[R]:
-    """Numbers for each group, as the result class says (`CountRows`, `Sum`, ...)."""
+def group[R](
+    result: type[R], *, of: type[Model] | None = None, where: Where = (), order: Order = (), limit: int | None = None
+) -> list[R]:
+    """One row for each group, as the result class says: the fields without a mark
+    are what is grouped by, the others are numbers (`CountRows`, `Sum`, ...). `of`
+    names the model when nothing else does."""
     recorder = current("group")
-    model, by, measures = group_spec(result)
+    measured, by, measures = group_spec(result)
+    model = group_model(result, of, measured, where, by, recorder.names)
     names = (*by, *(measure.name for measure in measures))
     sorts = [order] if isinstance(order, Sort) else list(order)
     places = []
@@ -77,6 +82,48 @@ def group[R](result: type[R], *, where: Where = (), order: Order = (), limit: in
         None if limit is None else plain(limit),
     )
     return GroupRef(recorder.add(step), result, names)
+
+
+def group_model(
+    result: type, of: type | None, measured: type | None, where: Any, by: tuple[str, ...], names: Mapping[str, Any]
+) -> type:
+    """The model of a group: `of=`, else that of a Sum, Avg, Min or Max, else that of
+    a column in `where=`, else the only model among `names` (those of the file of the
+    function) that has every grouped field."""
+    if of is not None:
+        decl_of(of)
+        if measured is not None and measured is not of:
+            raise TypeError(
+                f"group({result.__name__}, of={of.__name__}) measures a column of {measured.__name__}. "
+                "One group works on one model"
+            )
+        return of
+    if measured is not None:
+        return measured
+    items = (where,) if isinstance(where, Condition) else where
+    for item in items:
+        if (found := _column_model(item)) is not None:
+            return found
+    models = dict.fromkeys(
+        value for value in names.values()
+        if isinstance(value, type) and value is not Model and issubclass(value, Model)
+        and by and all(isinstance(getattr(value, name, None), Column) for name in by)
+    )
+    if len(models) == 1:
+        return next(iter(models))
+    found = ", ".join(sorted(model.__name__ for model in models)) or "none"
+    raise TypeError(
+        f"group({result.__name__}) does not say which model it groups: the models of this file with "
+        f"{', '.join(by) or 'these fields'} are {found}. Write group({result.__name__}, of=Model)"
+    )
+
+
+def _column_model(item: Any) -> type | None:
+    """The model of the first column of a condition of `where=`."""
+    while isinstance(item, Both | Negate | Optional):
+        item = item.left if isinstance(item, Both) else item.part
+    column = getattr(item, "column", None)
+    return column.model if isinstance(column, Column) else None
 
 
 def page[M: Model](model: type[M], *, where: Where = (), order: Order = (), size: int,

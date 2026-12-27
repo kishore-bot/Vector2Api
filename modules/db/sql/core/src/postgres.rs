@@ -57,6 +57,14 @@ impl Dialect for Postgres {
         format!("starts_with({column}, {value})")
     }
 
+    // `lower(column) LIKE`, so a trigram index (or a `text_pattern_ops` one, for a
+    // start) on `lower(column)` is used. `\`, `%` and `_` of the value are escaped.
+    fn folded(&self, column: &str, value: &str, start: bool) -> String {
+        let text = format!(r"replace(replace(replace(lower({value}), '\', '\\'), '%', '\%'), '_', '\_')");
+        let front = if start { "" } else { "'%' || " };
+        format!("lower({column}) LIKE {front}{text} || '%'")
+    }
+
     fn order(&self, column: &str, down: bool) -> String {
         if down {
             format!("{column} DESC NULLS FIRST")

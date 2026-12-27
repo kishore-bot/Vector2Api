@@ -152,8 +152,9 @@ fn check_step(ctx: &Ctx<'_>, step: &Step, givens: &mut usize) -> Res<()> {
             }
             check_orders(ctx, *model, order)?;
             check_page_size(ctx, size)?;
-            if !matches!(cursor, Value::Arg { .. }) {
-                return Err(ctx.fail("the cursor must be an argument, so the caller sends back the last values"));
+            // None: always the first page.
+            if !matches!(cursor, Value::Arg { .. } | Value::Const(Datum::Null)) {
+                return Err(ctx.fail("the cursor must be an argument, so the caller sends back the last values, or None"));
             }
             cv::value(ctx, cursor, Allow::NONE)
         }
@@ -232,7 +233,7 @@ fn check_cond(ctx: &Ctx<'_>, cond: &Cond, model: ModelId, given_ok: bool, givens
             scalar(ctx, ctx.field(*other, *take)?, "compared")?;
             check_wheres(ctx, *other, wheres, givens)
         }
-        Cond::Contains { field, value } | Cond::StartsWith { field, value } => {
+        Cond::Contains { field, value, .. } | Cond::StartsWith { field, value, .. } => {
             let owner = ctx.field(model, *field)?;
             plain(ctx, owner, "searched by text")?;
             if !matches!(owner.kind, Kind::Text | Kind::Uuid) {

@@ -375,13 +375,15 @@ impl<'a> Build<'a> {
                     filter: Box::new(Filter::All(parts)),
                 }
             }
-            Cond::Contains { field, value } => Filter::Contains {
+            Cond::Contains { field, value, fold } => Filter::Contains {
                 field: *field,
                 slot: self.slot_of(value)?,
+                fold: *fold,
             },
-            Cond::StartsWith { field, value } => Filter::StartsWith {
+            Cond::StartsWith { field, value, fold } => Filter::StartsWith {
                 field: *field,
                 slot: self.slot_of(value)?,
+                fold: *fold,
             },
             Cond::Search { field, value } => {
                 let slot = self.slot_of(value)?;

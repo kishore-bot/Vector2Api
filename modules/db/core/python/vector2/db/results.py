@@ -53,8 +53,9 @@ class Page[M]:
 _MEASURES = {Sum: "sum", Avg: "average", Min: "least", Max: "most"}
 
 
-def group_spec(result: type) -> tuple[type, tuple[str, ...], tuple[Measure, ...]]:
-    """The model, the group columns and the measures of a `group` result class."""
+def group_spec(result: type) -> tuple[type | None, tuple[str, ...], tuple[Measure, ...]]:
+    """The model, the group columns and the measures of a `group` result class. The
+    model is None when no Sum, Avg, Min or Max names one."""
     hints = typing.get_type_hints(result, include_extras=True)
     model: type | None = None
     by: list[str] = []
@@ -77,11 +78,8 @@ def group_spec(result: type) -> tuple[type, tuple[str, ...], tuple[Measure, ...]
             )
         model = mark.column.model
         measures.append(Measure(_MEASURES[type(mark)], found.name, mark.column.name))
-    if model is None:
-        raise TypeError(
-            f"{result.__name__} needs one Sum, Avg, Min or Max of a column, such as Sum(Order.total), "
-            "so that the model of the group is known"
-        )
+    if not by and not measures:
+        raise TypeError(f"{result.__name__} has no field: a group result names a column, or a number such as CountRows()")
     return model, tuple(by), tuple(measures)
 
 

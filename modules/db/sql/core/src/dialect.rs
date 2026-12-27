@@ -28,6 +28,10 @@ pub trait Dialect: Send + Sync {
     /// True when `column` holds `value` as text.
     fn contains(&self, column: &str, value: &str) -> String;
 
+    /// `contains`, or with `start` `starts_with`, without case. No sign in `value`
+    /// counts as a pattern.
+    fn folded(&self, column: &str, value: &str, start: bool) -> String;
+
     /// Order of one sort key, with the empty value as the LARGEST (last when it goes up).
     fn order(&self, column: &str, down: bool) -> String;
 

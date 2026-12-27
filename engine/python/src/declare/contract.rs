@@ -80,6 +80,7 @@ pub(crate) fn mark_contract<'py>(class: Bound<'py, PyAny>) -> PyResult<Bound<'py
             || mark.rate.is_some()
             || mark.adaptive.is_some()
             || mark.share
+            || mark.once
             || mark.streams
             || mark.session
             || !["GET", "POST"].contains(&&*mark.method);

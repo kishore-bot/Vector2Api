@@ -30,7 +30,7 @@ pub(crate) enum Cond {
     /// `In` with the values that the subquery with this number gives.
     InSub { key: Key, negated: bool, sub: usize },
     /// `contains` or `starts_with`.
-    Text { name: Box<str>, start: bool, negated: bool, slot: Slot },
+    Text { name: Box<str>, start: bool, fold: bool, negated: bool, slot: Slot },
     Search { name: Box<str>, slot: Slot },
 }
 

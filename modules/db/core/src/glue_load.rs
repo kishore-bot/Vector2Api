@@ -21,6 +21,8 @@ use crate::rules::{self, named_table, shows_deleted, Rules};
 use crate::seal::Keys;
 
 const AT: &str = "db.glue";
+/// The table of `vector2/db/once.py`.
+const ONCE_TABLE: &str = "vector2_idempotency_keys";
 
 impl<B: Backend> Glue<B> {
     /// `db.load/1`: `[entry, catalog, plans, owner]`, with `""` as the owner for the
@@ -69,6 +71,14 @@ impl<B: Backend> Glue<B> {
             shared
         };
         owners::names_fit(owner, &catalog)?;
+        if owner.is_empty() && !B::ONCE && catalog.models.iter().any(|model| &*model.table == ONCE_TABLE) {
+            let text = format!(
+                "@command(once=True) does not work on {}: keep the writes of such a command in PostgreSQL, \
+                 SQLite or MySQL, or remove once=True",
+                B::NAME
+            );
+            return Err(Error::refused("E_VALIDATION", text));
+        }
         let mut db = self.open_or_join(name, shared, catalog, &plans, &rules)?;
         if let Some(kept) = f.get(5) {
             for pair in list(kept, AT)? {

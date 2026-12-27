@@ -37,6 +37,14 @@ SECOND_WRITER = (
     "this database has one writer, and the caller of this feature holds its write transaction: "
     "call the other feature before your first write, or send a durable event"
 )
+ONE_DATABASE = (
+    "a command with once=True stores its key in one database, in its one transaction, and this call uses "
+    "another: keep the writes of the command in that database"
+)
+ONCE_ALONE = (
+    "a command with once=True called a @command of another feature, which commits on its own and would run "
+    "again after a failure here: keep its writes in this command, or send a durable event"
+)
 QUERY_COMMANDS = (
     "a @query called a @command of another feature. A query only reads: "
     "make the route a @command, or call a @query of the feature"
@@ -145,9 +153,13 @@ class Scope:
     open: bool = True
     failed: bool = False
     transactions: dict[str, int] = dataclasses.field(default_factory=dict)
+    # The database that holds the claim of a command with once=True.
+    once: str | None = None
 
     async def begin(self, entry: str) -> int:
         """The transaction of `entry` for this handler. The caller holds `lock`."""
+        if self.once is not None and entry != self.once:
+            raise VectorError(ONE_DATABASE)
         if entry not in self.transactions:
             transaction = await _begin(entry, self._held_above(entry))
             if transaction is None:
@@ -185,6 +197,12 @@ class Scope:
             self._rollback_all()
             raise
 
+    def retry(self) -> None:
+        """Forgets what failed, so that the handler starts its transaction again.
+        Only for the claim of `once`, when nothing else is in it."""
+        self._rollback_all()
+        self.failed = False
+
     def _rollback_all(self) -> None:
         for entry, transaction in list(self.transactions.items()):
             self.transactions.pop(entry)
@@ -220,6 +238,8 @@ async def around(tenant_value: str | None, writes: bool | None, rights: Rights |
     # in a transaction of its own, although the caller only reads.
     if writes is not False and parent is not None and parent.writes is False:
         raise VectorError(QUERY_COMMANDS)
+    if writes is not False and parent is not None and parent.once is not None:
+        raise VectorError(ONCE_ALONE)
     scope = Scope(writes=writes, parent=parent, rights=rights)
     tenant_token = tenant.set(tenant_value)
     scope_token = current.set(scope)

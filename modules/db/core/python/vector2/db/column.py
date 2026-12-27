@@ -46,11 +46,12 @@ class Column:
         """One of a list, or of a `find(Model.column, ...)` (one statement, no extra trip)."""
         return Within(self, values)
 
-    def contains(self, text: Any) -> Text:
-        return Text("contains", self, text)
+    def contains(self, text: Any, *, case: bool = True) -> Text:
+        """The column holds `text`. `case=False` searches without case."""
+        return Text(_cased("contains", case), self, text)
 
-    def starts_with(self, text: Any) -> Text:
-        return Text("starts_with", self, text)
+    def starts_with(self, text: Any, *, case: bool = True) -> Text:
+        return Text(_cased("starts_with", case), self, text)
 
     def search(self, text: Any) -> Text:
         """Words of a text column that is `Searchable()`."""
@@ -88,3 +89,10 @@ class Sort:
     column: Column | None
     name: str | None
     down: bool
+
+
+def _cased(kind: str, case: object) -> str:
+    """The kind of the condition: a plan is made once, so `case` is a fixed value."""
+    if not isinstance(case, bool):
+        raise TypeError(f"{kind}(case=...) is True or False, written in the plan, not a value of the request")
+    return kind if case else f"{kind}_nocase"

@@ -104,13 +104,16 @@ pub enum Cond {
         wheres: Vec<Self>,
     },
     /// Text in a text. Special characters of the database are plain characters.
+    /// `fold`: without case (`case=False`).
     Contains {
         field: FieldId,
         value: Value,
+        fold: bool,
     },
     StartsWith {
         field: FieldId,
         value: Value,
+        fold: bool,
     },
     Search {
         field: FieldId,

@@ -23,6 +23,8 @@ pub(crate) struct Info {
     /// A session: not listed and not callable. It keeps its number.
     pub(super) hidden: bool,
     public: bool,
+    /// `once=True`: the route takes an `Idempotency-Key`.
+    once: bool,
     /// The permission the caller must hold, if any.
     allow: Option<String>,
     /// The docstring of the handler.
@@ -46,6 +48,7 @@ pub(crate) fn of<'a>(operations: impl Iterator<Item = &'a Operation>) -> Vec<Inf
             stream: operation.streams,
             hidden: operation.session.is_some(),
             public: operation.public,
+            once: operation.once,
             allow: operation.allow.clone(),
             about: operation.about.clone(),
             params: operation.params.clone(),
@@ -59,7 +62,8 @@ pub(crate) fn of<'a>(operations: impl Iterator<Item = &'a Operation>) -> Vec<Inf
 /// stream, public, allow, about, input, output]` per route. `input` is JSON Schema
 /// text; for a stream `output` is that of one item. NULL: no schema. With `body`
 /// there is a twelfth value: the name of the parameter that is the body, or NULL.
-pub(super) fn list(infos: &[Info], body: bool) -> Vec<Owned> {
+/// With `once` the last value says whether the route takes an `Idempotency-Key`.
+pub(super) fn list(infos: &[Info], body: bool, once: bool) -> Vec<Owned> {
     infos
         .iter()
         .enumerate()
@@ -85,15 +89,18 @@ pub(super) fn list(infos: &[Info], body: bool) -> Vec<Owned> {
                 let found = info.params.iter().find(|param| matches!(param.slot, Slot::Body));
                 row.push(found.map_or(Owned::Null, |param| Owned::Text(param.name.clone())));
             }
+            if once {
+                row.push(Owned::Bool(info.once));
+            }
             Owned::List(row)
         })
         .collect()
 }
 
-/// Whether the arguments of `engine.routes/1` hold the text "body".
-pub(super) fn asks_body(args: &Cell<'_>) -> bool {
+/// Whether the arguments of `engine.routes/1` hold the text `word`: "body" or "once".
+pub(super) fn asks(args: &Cell<'_>, word: &str) -> bool {
     let Value::List(items) = args.get() else {
         return false;
     };
-    items.iter().any(|item| matches!(item.get(), Value::Text("body")))
+    items.iter().any(|item| matches!(item.get(), Value::Text(text) if text == word))
 }

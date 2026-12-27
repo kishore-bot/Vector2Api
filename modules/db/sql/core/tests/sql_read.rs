@@ -200,8 +200,8 @@ fn text_operators_are_plain_functions() {
         model: task(),
         fields: vec![FieldId(0)],
         filter: Filter::All(vec![
-            Filter::Contains { field: FieldId(2), slot: Slot(0) },
-            Filter::StartsWith { field: FieldId(2), slot: Slot(1) },
+            Filter::Contains { field: FieldId(2), slot: Slot(0), fold: false },
+            Filter::StartsWith { field: FieldId(2), slot: Slot(1), fold: false },
             Filter::Search { field: FieldId(2), slot: Slot(2) },
         ]),
         order: vec![],
@@ -215,11 +215,32 @@ fn text_operators_are_plain_functions() {
 }
 
 #[test]
+fn text_without_case_is_like_on_lower_with_the_signs_escaped() {
+    let op = Op::Select {
+        model: task(),
+        fields: vec![FieldId(0)],
+        filter: Filter::All(vec![
+            Filter::Contains { field: FieldId(2), slot: Slot(0), fold: true },
+            Filter::StartsWith { field: FieldId(2), slot: Slot(1), fold: true },
+        ]),
+        order: vec![],
+        limit: Slot(2),
+        lock: false,
+    };
+    let c = pg(&op);
+    assert!(c.sql.contains("lower(\"s1\".\"k\") LIKE '%' || replace("), "{}", c.sql);
+    assert!(c.sql.contains("lower(\"s1\".\"k\") LIKE replace("), "{}", c.sql);
+    // `\`, `%` and `_` of the value are never signs of the pattern.
+    let escaped = r"replace(replace(replace(lower($1::text), '\', '\\'), '%', '\%'), '_', '\_')";
+    assert!(c.sql.contains(escaped), "{}", c.sql);
+}
+
+#[test]
 fn contains_needs_a_text_field() {
     let op = Op::Select {
         model: task(),
         fields: vec![FieldId(0)],
-        filter: Filter::Contains { field: FieldId(3), slot: Slot(0) },
+        filter: Filter::Contains { field: FieldId(3), slot: Slot(0), fold: false },
         order: vec![],
         limit: Slot(1),
         lock: false,

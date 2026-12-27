@@ -46,6 +46,51 @@ Call them from `async def` code: `await self.titled("a")`. The words are `get`,
 `find`, `page`, `group`, `count`, `add`, `save`, `change`, `remove` and `check`.
 In a `@command` the calls of one database share one transaction.
 
+## Groups
+
+```python
+@dataclass(frozen=True, slots=True)
+class ByOwner:
+    owner_id: str                          # no mark: grouped by it
+    tasks: Annotated[int, CountRows()]     # a number for each group
+
+@db
+def owners(self) -> list[ByOwner]:
+    return group(ByOwner, of=Task)
+```
+
+The marks are `CountRows`, `Sum`, `Avg`, `Min` and `Max`. A result without a
+mark gives the values alone, each once. `group` takes `of=`, `where=`,
+`order=desc("tasks")` and `limit=`.
+
+`of=` may be left out when something else names the model: a `Sum`, `Avg`, `Min`
+or `Max` of one of its columns, a column in `where=`, or being the only model in
+the file of the function that has all the grouped fields. With none or two such
+models the start is refused and says so.
+
+## Text search
+
+```python
+@db
+def matching(self, text: str) -> list[Note]:
+    return find(Note, where=[Note.title.contains(text, case=False)], order=Note.id, limit=20)
+```
+
+`contains` and `starts_with` take the text as it is: `%`, `_`, `*` and other
+signs of a database are plain characters. With `case=False` (written in the
+function, not an argument of the request) case does not count:
+
+| Database | "Without case" means | An index that helps |
+| --- | --- | --- |
+| PostgreSQL | `lower()` of both sides, by the rules of the database's locale | `pg_trgm`: `CREATE INDEX ... USING gin (lower(title) gin_trgm_ops)`; for `starts_with` also `(lower(title) text_pattern_ops)` |
+| SQLite | **ASCII letters only**: `a` finds `A`, but `ä` does not find `Ä` | none |
+| MySQL, MariaDB | `LOWER()` of both sides, all letters; accents count | none |
+| MongoDB | a regular expression with the option `i` | none that narrows it |
+| Neo4j | `toLower()` of both sides | none |
+
+The engine does not make these indexes; you make the one of PostgreSQL in the
+database yourself. Where "none" stands, every row of the tenant is compared.
+
 ## Several databases
 
 `[db]` is the first database, `[db.NAME]` is another one. `@db("NAME")` uses it.

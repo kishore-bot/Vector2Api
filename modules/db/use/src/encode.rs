@@ -157,8 +157,12 @@ fn cond(said: &Cond) -> Val {
         Cond::InRows { field, model, take, wheres } => {
             variant("in_rows", [int(field.0), int(model.0), int(take.0), conds(wheres)])
         }
-        Cond::Contains { field, value: text } => variant("contains", [int(field.0), value(text)]),
-        Cond::StartsWith { field, value: text } => variant("starts_with", [int(field.0), value(text)]),
+        Cond::Contains { field, value: text, fold } => {
+            variant(if *fold { "contains_nocase" } else { "contains" }, [int(field.0), value(text)])
+        }
+        Cond::StartsWith { field, value: text, fold } => {
+            variant(if *fold { "starts_with_nocase" } else { "starts_with" }, [int(field.0), value(text)])
+        }
         Cond::Search { field, value: text } => variant("search", [int(field.0), value(text)]),
         Cond::All(all) => variant("all", [conds(all)]),
         Cond::Any(any) => variant("any", [conds(any)]),

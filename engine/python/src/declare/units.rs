@@ -109,6 +109,8 @@ pub(crate) struct Operation {
     pub hooks: Option<Chained>,
     /// `@query(share=True)`.
     pub share: bool,
+    /// `@command(once=True)`: a request with an `Idempotency-Key` runs once.
+    pub once: bool,
     /// Set for a `@session`.
     pub session: Option<Arc<SessionShape>>,
     /// The module with a step before and after the handler, and its options.
@@ -508,6 +510,13 @@ impl<'py> Handler<'_, 'py> {
         };
         let hooks = self.chained(graph, &mut asked)?;
         let door = self.door()?;
+        if mark.once && (mark.public || door.is_some() || streams || mark.session) {
+            stop!(
+                "{place}: once=True keeps one key for each caller, inside the transaction of a command. \
+                 A public route has no caller to own the key, and a step of a module around the \
+                 route (such as @paid) or a stream is not inside that transaction. Remove once=True."
+            );
+        }
         self.check_door_rows(door.as_ref(), said.permission.as_deref())?;
         Ok(Draft {
             operation: Operation {
@@ -548,6 +557,7 @@ impl<'py> Handler<'_, 'py> {
                 rules,
                 hooks,
                 share: mark.share,
+                once: mark.once,
                 session,
                 door,
             },

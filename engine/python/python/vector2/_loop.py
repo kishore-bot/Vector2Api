@@ -32,6 +32,10 @@ _WINDOWS = sys.platform == "win32"
 # A module adds itself to these when it is imported; the engine imports no module.
 # Each `on_open(units)` runs at every start, when the modules are open.
 on_open = []
+# `@command(once=True)`: the database module says how. `once_prepare(commands)` runs
+# before `on_open`, and `once_claim(once)` inside the transaction of the command.
+once_prepare = []
+once_claim = []
 # Each `on_serve()` runs when an app is served, after the modules said `ready`;
 # not for a command that only opens the modules.
 on_serve = []
@@ -64,6 +68,17 @@ async def _make(steps, stack):
         else:
             made = await stack.enter_async_context(contextlib.asynccontextmanager(lambda made=made: made)())
         steps.keep(made)
+
+
+def open_app(app):
+    """What modules prepare when the app starts, for the server and for a command."""
+    commands = app._once()
+    if commands and not once_prepare:
+        raise StartupError(f"{commands[0][1]} has once=True, which needs a database module. Remove once=True.")
+    for hook in once_prepare:
+        hook(commands)
+    for hook in on_open:
+        hook(app._units())
 
 
 async def scoped(steps, sink):
@@ -103,28 +118,41 @@ async def scoped(steps, sink):
             if box is not None:
                 # Before the modules, so it ends after them and sees their commit.
                 stack.push(box)
+            kept = keep = None
             if steps.wraps:
                 # Ends right after the modules. It only looks: None never stops an error.
                 stack.push(lambda kind, error, trace: None if error is None else lost.append(error))
                 # Entered last, so it ends before the values of the request are closed.
                 await _enter(stack, steps.tenant, steps.writes, rights)
-                # The rules of the route, in the scope and transaction of the handler.
-                if (check := steps.rules()) is not None:
+                if (once := steps.once) is not None:
+                    # First in the transaction: a second request with the key waits here.
+                    kept, keep = await once_claim[0](once)
+                # The rules of the route, in the scope and transaction of the handler. A
+                # request that ran before is not asked: its row may be gone by now.
+                if kept is None and (check := steps.rules()) is not None:
                     await check
-            if hooks is not None:
-                for method in hooks.arounds:
-                    await stack.enter_async_context(surrounded(method, call))
-            result = steps.run()
-            passes = sink is not None and steps.passes
-            if sink is not None and not passes:
-                result = await pump(result, sink)
+            passes = False
+            if kept is not None:
+                result = steps.replay(kept)
             else:
-                if steps.is_async:
-                    result = await result
-                # A flow of another service: its items are built here, one by one.
-                if passes and getattr(result, "remote", False):
-                    passes = False
+                if hooks is not None:
+                    for method in hooks.arounds:
+                        await stack.enter_async_context(surrounded(method, call))
+                result = steps.run()
+                passes = sink is not None and steps.passes
+                if sink is not None and not passes:
                     result = await pump(result, sink)
+                else:
+                    if steps.is_async:
+                        result = await result
+                    # A flow of another service: its items are built here, one by one.
+                    if passes and getattr(result, "remote", False):
+                        passes = False
+                        result = await pump(result, sink)
+                if keep is not None:
+                    # Encoded and stored before the commit; the same bytes go out.
+                    result = steps.stored(result)
+                    await keep(result.body)
             if box is not None:
                 box.returned()
             ended = True
@@ -269,8 +297,7 @@ async def serving(app, host=None, port=None, shared=None, listen=True):
         stack.callback(app._close_modules)
         await _started(app, "prepare")
         app._use_rules()
-        for prepare in on_open:
-            prepare(app._units())
+        open_app(app)
         steps = app._steps()
         # The providers of the app are the app's own work, when they are made and
         # when they are closed. The first pushed runs last.
@@ -470,8 +497,7 @@ async def _command(app, jobs, folder, flavor):
         # An error here stops the command: to go on would look like success.
         await _started(app, "prepare")
         app._use_rules()
-        for prepare in on_open:
-            prepare(app._units())
+        open_app(app)
         await _ask(jobs, folder, flavor)
 
 

@@ -72,6 +72,19 @@ fn the_document_names_permission_errors_and_examples() {
 }
 
 #[test]
+fn a_route_with_once_shows_the_key_and_its_refusal() {
+    let empty = json!({"type": "object", "properties": {}, "required": []});
+    let Val::List(mut fields) = row("A.b", "POST", "/b", Some("b:write"), "", &empty) else { panic!("a row") };
+    fields.push(Val::Bool(true));
+    let routes = route::read(&Val::list([Val::list(fields)])).expect("rows");
+    let made = document::make(&config(&[]).expect("config"), &routes);
+    let operation = &made["paths"]["/b"]["post"];
+    assert_eq!(operation["parameters"][0]["name"], "Idempotency-Key");
+    assert_eq!(operation["parameters"][0]["in"], "header");
+    assert!(operation["responses"]["422"].is_object() && operation["responses"]["400"].is_object());
+}
+
+#[test]
 fn a_secret_value_reaches_no_file() {
     let (config, routes) = (config(&[]).expect("config"), routes());
     let mut all = document::make(&config, &routes).to_string();

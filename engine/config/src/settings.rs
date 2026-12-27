@@ -85,6 +85,10 @@ pub struct LimitSettings {
     /// Keys of `@state` at once in one worker, and readers of one key.
     pub max_states: usize,
     pub state_readers: usize,
+    /// `@command(once=True)`: how many hours an `Idempotency-Key` is kept, and
+    /// the largest answer that is stored for one.
+    pub once_hours: u32,
+    pub once_answer_bytes: usize,
 }
 
 impl Default for LimitSettings {
@@ -115,6 +119,8 @@ impl Default for LimitSettings {
             slow_step: Duration::from_millis(100),
             max_work: 64,
             max_states: 1_024,
+            once_hours: 24,
+            once_answer_bytes: 256 * 1024,
             state_readers: 256,
         }
     }
@@ -220,6 +226,9 @@ impl Config {
             optional("slow_step", SECONDS, &time(c.slow_step)),
             optional("max_work", COUNT, &count(c.max_work)),
             optional("max_states", number(1, 1_000_000), &count(c.max_states)),
+            optional("once_hours", number(1, 8_760), &c.once_hours.to_string()),
+            // The column of the table takes 8 MiB.
+            optional("once_answer_bytes", number(1, 8 * 1024 * 1024), &count(c.once_answer_bytes)),
             optional("state_readers", number(1, 65_536), &count(c.state_readers)),
         ];
         self.limits_in_code = Some(code.clone());
@@ -250,6 +259,8 @@ impl Config {
             slow_step: v.seconds().unwrap_or(code.slow_step),
             max_work: v.number().unwrap_or(code.max_work),
             max_states: v.number().unwrap_or(code.max_states),
+            once_hours: v.number().unwrap_or(code.once_hours),
+            once_answer_bytes: v.number().unwrap_or(code.once_answer_bytes),
             state_readers: v.number().unwrap_or(code.state_readers),
         })
     }

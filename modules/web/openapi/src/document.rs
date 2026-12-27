@@ -48,7 +48,7 @@ fn content(media: &str, schema: Option<Value>, example: Option<&Value>) -> Value
     json!({ media: item })
 }
 
-fn operation(route: &Route, schemas: &mut Map<String, Value>) -> Value {
+fn operation(route: &Route, media: &str, schemas: &mut Map<String, Value>) -> Value {
     let mut named = |suffix: &str, schema: &Value| {
         let name = format!("{}.{suffix}", route.id);
         schemas.insert(name.clone(), schema.clone());
@@ -62,6 +62,11 @@ fn operation(route: &Route, schemas: &mut Map<String, Value>) -> Value {
     parameters.extend(route.query.iter().map(|(name, schema, required)| {
         json!({"name": name, "in": "query", "required": required, "schema": schema})
     }));
+    if route.once {
+        parameters.push(json!({"name": "Idempotency-Key", "in": "header", "required": false,
+            "description": "The same key with the same request gets the first answer again, and nothing runs.",
+            "schema": {"type": "string", "minLength": 1, "maxLength": 255}}));
+    }
     let success = if route.stream {
         json!({"description": "A stream of events.", "content": content("text/event-stream", None, None)})
     } else {
@@ -73,6 +78,12 @@ fn operation(route: &Route, schemas: &mut Map<String, Value>) -> Value {
         if applies(status, route) {
             responses.insert(status.to_string(), json!({"$ref": format!("#/components/responses/{name}")}));
         }
+    }
+    if route.once {
+        responses.insert("422".to_owned(), json!({"description": "The Idempotency-Key was used for another request.",
+            "content": content(media, Some(json!({"$ref": "#/components/schemas/Error"})), None)}));
+        // Also for a key that is not 1 to 255 visible characters.
+        responses.insert("400".to_owned(), json!({"$ref": "#/components/responses/Invalid"}));
     }
     let security = match route.public {
         true => json!([]),
@@ -123,8 +134,9 @@ fn error_schema(problem: bool) -> Value {
 pub(crate) fn make(config: &Config, routes: &[Route]) -> Value {
     let mut schemas = Map::new();
     let mut paths = Map::new();
+    let media = if config.problem { "application/problem+json" } else { "application/json" };
     for route in routes {
-        let made = operation(route, &mut schemas);
+        let made = operation(route, media, &mut schemas);
         let item = paths.entry(route.path.clone()).or_insert_with(|| json!({}));
         let method = route.method.to_ascii_lowercase();
         if METHODS.contains(&method.as_str()) {
@@ -134,7 +146,6 @@ pub(crate) fn make(config: &Config, routes: &[Route]) -> Value {
         }
     }
     schemas.insert("Error".into(), error_schema(config.problem));
-    let media = if config.problem { "application/problem+json" } else { "application/json" };
     let responses: Map<String, Value> = ERRORS
         .iter()
         .map(|(_, name, about)| {

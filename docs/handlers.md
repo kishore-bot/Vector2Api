@@ -93,6 +93,49 @@ GET /reports/total -> 401
   text/event-stream` it answers with server-sent events.
 - A fixed path wins over `{id}`: `/orders/watch` is the stream, not `get`.
 
+## Once: a request that may be sent again
+
+```python
+@command(once=True, allow="orders:write")
+async def place(self, new: NewOrder) -> Order:
+    return await self.create(new.item)
+```
+
+A client sends `Idempotency-Key: <1 to 255 visible ASCII characters>`. The
+command then runs once for that key:
+
+| What comes | Answer |
+| --- | --- |
+| The first request with a key | Runs, and its answer is stored. |
+| The same key and the same request | The first answer again, byte for byte. The handler, its rules and arounds do not run, and no event is sent. Guards and providers run as for every request. |
+| The same key with another path, query or body | 422 `E_IDEMPOTENCY_KEY`. |
+| No key | Runs, as without `once`. |
+| A key that is empty, too long or not ASCII | 400. |
+
+In a JSON body, spaces and the order of names do not count.
+
+- **A key belongs to one caller (tenant and user) and one route.** The same text
+  from another user is another key. `allow=` and the guards are asked for every
+  request, also for a repeated one.
+- **The key is saved with the writes.** It is a row in the database of the
+  command, written first, in the same transaction. A second request at the same
+  time waits for the first one. A command that fails, or a client that leaves,
+  leaves no row, so the key is free. If the answer of a commit is lost, send the
+  same request again: it gives the stored answer or runs.
+- The command needs **exactly one database**: PostgreSQL, SQLite or MySQL.
+  MongoDB and Neo4j are refused at the start. A call that uses a second database,
+  and a `@command` of a contract, are refused while it runs.
+- Calls of outside systems (mail, a payment provider) are not in the
+  transaction. Send a durable event for them.
+- Rows end after `[limits] once_hours` (24). An answer larger than
+  `once_answer_bytes` is a 413, and nothing is saved.
+- The table is `vector2_idempotency_keys`: `vector2 migrate` makes it, and
+  `userdata` exports and erases its rows. Old rows of a tenant are removed in
+  small parts when that tenant sends requests with a key.
+
+Refused at the start: `once=True` with `public=True`, on a route with a step of a
+module (such as `@paid`), or when the command reaches no database or two.
+
 ## Public and private
 
 `public=True` needs no caller. Without it, a caller must send a bearer token,

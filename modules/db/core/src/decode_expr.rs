@@ -116,13 +116,15 @@ pub fn cond(raw: &Val, depth: usize) -> Res<Cond> {
                 wheres: conds(&f[3], depth + 1)?,
             }
         }
-        "contains" | "starts_with" | "search" => {
+        "contains" | "starts_with" | "contains_nocase" | "starts_with_nocase" | "search" => {
             let f = parts(rest, 2, AT)?;
             let field = FieldId(id(&f[0], AT)?);
             let value = value(&f[1], depth + 1)?;
             match name {
-                "contains" => Cond::Contains { field, value },
-                "starts_with" => Cond::StartsWith { field, value },
+                "contains" => Cond::Contains { field, value, fold: false },
+                "starts_with" => Cond::StartsWith { field, value, fold: false },
+                "contains_nocase" => Cond::Contains { field, value, fold: true },
+                "starts_with_nocase" => Cond::StartsWith { field, value, fold: true },
                 _ => Cond::Search { field, value },
             }
         }

@@ -7,3 +7,6 @@ state = "trial"
 needs = []
 gives = ["testing.plan/1", "testing.call/1", "testing.request/1"]
 uses = ["engine.routes/1", "engine.call/1"]
+# It checks in vector.toml that every database is one for tests. An app made with
+# config= has none, so it is refused.
+app_file = true

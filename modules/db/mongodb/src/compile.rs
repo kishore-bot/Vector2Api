@@ -99,15 +99,17 @@ impl<'a> Compiler<'a> {
                 cmp: cmp(*sign, negated),
                 plus: *plus,
             },
-            Filter::Contains { field, slot } => Cond::Text {
+            Filter::Contains { field, slot, fold } => Cond::Text {
                 name: text(model, *field, "contains")?,
                 start: false,
+                fold: *fold,
                 negated,
                 slot: *slot,
             },
-            Filter::StartsWith { field, slot } => Cond::Text {
+            Filter::StartsWith { field, slot, fold } => Cond::Text {
                 name: text(model, *field, "starts_with")?,
                 start: true,
+                fold: *fold,
                 negated,
                 slot: *slot,
             },

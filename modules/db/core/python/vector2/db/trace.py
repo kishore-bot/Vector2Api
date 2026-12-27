@@ -49,7 +49,7 @@ def trace(function: Callable[..., Any], methods: Mapping[str, Callable[..., Any]
         hint = hints[parameter.name]
         specs.append(s.ArgSpec(parameter.name, hint))
         stands.append(make_stand(hint, _argument(index), ()))
-    with recording() as recorder:
+    with recording(function.__globals__) as recorder:
         try:
             result = _call(function, methods, tuple(stands), {}, (function.__name__,))
         except TraceError as error:
@@ -64,7 +64,7 @@ def trace(function: Callable[..., Any], methods: Mapping[str, Callable[..., Any]
                                   "annotate the return with the type of the answer", "plan-answer"))
     answer = _answer(result, where)
     _fits(hints["return"], result, where)
-    writes = any(isinstance(step, s.Add | s.Change | s.Remove | s.Save) for step in recorder.steps)
+    writes = any(isinstance(step, s.Add | s.Change | s.Put | s.Remove | s.Save) for step in recorder.steps)
     return s.Plan(function.__qualname__, tuple(specs), tuple(recorder.steps), answer, writes)
 
 

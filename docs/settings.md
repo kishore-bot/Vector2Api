@@ -115,6 +115,8 @@ drain = 10
 max_work = 64               # runs of work of modules (jobs, events) at once in one worker
 max_states = 1024           # keys of @state at once in one worker
 state_readers = 256         # readers of one key of @state
+once_hours = 24             # @command(once=True): how long an Idempotency-Key is kept
+once_answer_bytes = 262144  # and the largest answer it keeps (at most 8 MiB)
 slow_step = 0.1              # calls that block longer are logged; 0 turns this off
 ```
 

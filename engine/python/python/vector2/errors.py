@@ -3,7 +3,7 @@
 from vector2._engine import StartupError
 
 __all__ = [
-    "Conflict", "DeadlineExceeded", "Forbidden", "Invalid", "NotFound", "RateLimited", "SessionClosed", "StartupError", "TooLarge", "Unauthorized", "Unavailable", "Uncertain", "VectorError",
+    "Conflict", "DeadlineExceeded", "Forbidden", "Invalid", "KeyReused", "NotFound", "RateLimited", "SessionClosed", "StartupError", "TooLarge", "Unauthorized", "Unavailable", "Uncertain", "VectorError",
 ]
 
 
@@ -40,6 +40,13 @@ class Conflict(VectorError):
 
     status = 409
     code = "E_CONFLICT"
+
+
+class KeyReused(VectorError):
+    """This `Idempotency-Key` belongs to another request."""
+
+    status = 422
+    code = "E_IDEMPOTENCY_KEY"
 
 
 class Unavailable(VectorError):

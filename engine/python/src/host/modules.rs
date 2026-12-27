@@ -63,6 +63,15 @@ impl Plan {
         let root = installed_root(py)?;
         let mut loaded = load_all(&root, &names).map_err(startup)?;
         with_needed(&root, &mut names, &mut loaded)?;
+        if config.folder.as_os_str().is_empty()
+            && let Some(module) = loaded.iter().find(|one| one.manifest.app_file)
+        {
+            stop!(
+                "the module {} looks into the vector.toml of the app, and this app was made with config=. Leave \
+                 config= out and let the app read its file",
+                module.manifest.name
+            );
+        }
         for module in loaded.iter().filter(|one| one.manifest.entries) {
             entries.extend(config.own_entries(&module.manifest.name));
         }

@@ -15,6 +15,7 @@ use v2_core::pulse::Trace;
 use v2_security::Verified;
 
 use super::make::make_now;
+use super::once::{Claim, Sent};
 use super::server::{Handler, Output, Server, Waiting};
 use super::steps::{Scopes, Steps};
 use super::who::caller_object;
@@ -41,6 +42,8 @@ struct Input {
     client: Option<Box<IpAddr>>,
     last_event_id: Option<Box<str>>,
     session: Option<Py<Session>>,
+    /// The `Idempotency-Key` of a route with `once=True`.
+    once: Option<Box<Sent>>,
     /// How many module calls lead to this request, and its end.
     lineage: (u8, Option<Instant>),
     trace: Option<Arc<Trace>>,
@@ -69,6 +72,7 @@ impl Server {
             data: job.data,
             client: job.client,
             last_event_id: job.last_event_id,
+            once: job.once,
             trace: job.trace,
             // A stream has no end of its own.
             lineage: (
@@ -97,7 +101,7 @@ impl Server {
         } else {
             Output::Once(job.reply)
         };
-        match this.launch(py, handler, &input, sink) {
+        match this.launch(py, handler, at, &input, sink) {
             Err(error) => this.end(py, handler, Err(error), output),
             Ok(Started::Value(value)) => this.end(py, handler, Ok(value), output),
             Ok(Started::Task(task)) => {
@@ -123,6 +127,8 @@ impl Server {
         &self,
         py: Python<'py>,
         handler: &Handler,
+        // The number of the route.
+        at: usize,
         input: &Input,
         sink: Option<Bound<'py, Sink>>,
     ) -> PyResult<Started<'py>> {
@@ -146,6 +152,11 @@ impl Server {
                 handler.call.clone_ref(py),
                 args.into_iter().map(Bound::unbind).collect(),
             );
+            if let (Some(sent), Some(keeping)) = (&input.once, handler.once) {
+                // The routes and the handlers have the same numbers.
+                let claim = Claim::new(at, operation, input.who.as_ref(), sent, keeping)?;
+                steps.once = Some((Box::new(claim), self.encoder.clone()));
+            }
             steps.who = input.who.clone();
             steps.sets = handler.sets.as_ref().map(|sets| sets.clone_ref(py));
             steps.flows = flows || operation.passes;

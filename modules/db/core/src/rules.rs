@@ -161,7 +161,7 @@ fn allowed(cat: &Catalog, model: ModelId, cond: &Cond, at: &str) -> Res<()> {
     };
     match cond {
         Cond::Compare { field, value, .. } => value_of(*field, value, false),
-        Cond::Contains { field, value } | Cond::StartsWith { field, value } => value_of(*field, value, false),
+        Cond::Contains { field, value, .. } | Cond::StartsWith { field, value, .. } => value_of(*field, value, false),
         Cond::In { field, values } => value_of(*field, values, true),
         Cond::InRows { model: other, wheres, .. } => {
             wheres.iter().try_for_each(|inner| allowed(cat, *other, inner, at))

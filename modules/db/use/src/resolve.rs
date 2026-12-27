@@ -132,11 +132,11 @@ impl<'a> At<'a> {
             }
             Rule::Contains(col, value) => {
                 self.fit(*col, value, Use::Compare)?;
-                Cond::Contains { field: self.field(*col)?, value: self.value(value)? }
+                Cond::Contains { field: self.field(*col)?, value: self.value(value)?, fold: false }
             }
             Rule::StartsWith(col, value) => {
                 self.fit(*col, value, Use::Compare)?;
-                Cond::StartsWith { field: self.field(*col)?, value: self.value(value)? }
+                Cond::StartsWith { field: self.field(*col)?, value: self.value(value)?, fold: false }
             }
             Rule::All(list) => Cond::All(self.conds(list)?),
             Rule::Any(list) => Cond::Any(self.conds(list)?),

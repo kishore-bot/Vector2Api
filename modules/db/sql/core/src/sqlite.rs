@@ -63,6 +63,15 @@ impl Dialect for Sqlite {
         format!("instr({column}, {value}) > 0")
     }
 
+    // `lower` of SQLite folds ASCII letters only.
+    fn folded(&self, column: &str, value: &str, start: bool) -> String {
+        let (column, value) = (format!("lower({column})"), format!("lower({value})"));
+        match start {
+            true => self.starts_with(&column, &value),
+            false => self.contains(&column, &value),
+        }
+    }
+
     fn starts_with(&self, column: &str, value: &str) -> String {
         // The first place of the value is 1, so the value starts the column.
         format!("instr({column}, {value}) = 1")

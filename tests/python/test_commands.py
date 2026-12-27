@@ -20,6 +20,9 @@ class FakeApp:
     def _close_modules(self):
         self.events.append("close")
 
+    def _once(self):
+        return []
+
     def _use_rules(self):
         self.events.append("rules")
 

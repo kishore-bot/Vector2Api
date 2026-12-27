@@ -166,10 +166,13 @@ fn part(cond: &Cond, values: &[Datum], subs: &[Vec<Bson>]) -> Result<Part, Fault
             let found = found.iter().filter(|item| !negated || **item != Bson::Null).cloned().collect();
             among(key, found, *negated)
         }
-        Cond::Text { name, start, negated, slot: at } => match slot(values, *at)? {
+        Cond::Text { name, start, fold, negated, slot: at } => match slot(values, *at)? {
             Datum::Null => Part::Never,
             Datum::Text(text) => {
-                let pattern = doc! { "$regex": words::pattern(text, *start)? };
+                let mut pattern = doc! { "$regex": words::pattern(text, *start)? };
+                if *fold {
+                    pattern.insert("$options", "i");
+                }
                 Part::Is(if *negated {
                     doc! { "$nor": [one(name, pattern), one(name, doc! { "$eq": null })] }
                 } else {

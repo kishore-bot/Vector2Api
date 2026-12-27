@@ -21,7 +21,7 @@ use super::pipe::{self, Pipe};
 use super::wake::{Fd, Wake};
 use super::work_queue::WorkJob;
 use crate::flows::{self, Taken};
-use crate::host::{refusal, verified};
+use crate::host::{Sent, refusal, verified};
 
 /// One request for a Python handler.
 pub(crate) struct Job {
@@ -40,6 +40,8 @@ pub(crate) struct Job {
     pub essential: bool,
     /// Set for a session: the handler talks through it.
     pub session: Option<Arc<SessionLink>>,
+    /// The `Idempotency-Key` of a route with `once=True`.
+    pub once: Option<Box<Sent>>,
     /// How many module calls lead to it.
     pub depth: u8,
     /// Set for a module call: the end of the request that asked.
@@ -179,7 +181,7 @@ impl Inbox {
     }
 
     /// Queues a call, or returns `None` when the queue is full.
-    fn call(&self, handler: usize, call: Call) -> Option<(u64, oneshot::Receiver<Answer>)> {
+    fn call(&self, handler: usize, call: Call, once: Option<Box<Sent>>) -> Option<(u64, oneshot::Receiver<Answer>)> {
         let (reply, answer) = oneshot::channel();
         let mut state = self.lock();
         if state.len() >= self.capacity {
@@ -204,6 +206,7 @@ impl Inbox {
             last_event_id: call.last_event_id,
             essential: call.essential,
             session: call.session,
+            once,
             depth: call.depth,
             until: call.until,
             trace: call.trace,
@@ -349,8 +352,9 @@ pub(crate) fn operation(
     inbox: Arc<Inbox>,
     handler: usize,
 ) -> impl Fn(Call, Bytes) -> Reply + Send + Sync + 'static {
-    move |call, _| {
-        let Some((id, answer)) = inbox.call(handler, call) else {
+    move |call, body| {
+        let once = call.key.as_ref().map(|key| Sent::of(key, &body));
+        let Some((id, answer)) = inbox.call(handler, call, once) else {
             return Reply::Now(Error::Busy.into());
         };
         let mut ticket = Ticket {

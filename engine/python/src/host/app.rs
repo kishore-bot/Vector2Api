@@ -77,6 +77,8 @@ pub(crate) struct App {
     pub(super) unit_gates: Vec<Option<(u32, usize)>>,
     /// For each operation: what it reaches in the graph.
     pub(super) reach: Vec<Reach>,
+    /// Each command with `once=True`: its route number, name and what it reaches.
+    pub(super) once: Vec<(usize, String, Py<PyTuple>)>,
     /// The methods that modules run, by number.
     pub(super) works: Vec<Runnable>,
     /// What `vector2 explain` answers; made only for `explain` and `check`.
@@ -203,6 +205,12 @@ impl App {
     /// modules prepare when the app starts.
     fn _units(&self, py: Python<'_>) -> Py<PyTuple> {
         self.classes.clone_ref(py)
+    }
+
+    /// The commands with `once=True`, for the database module at each start.
+    fn _once(&self, py: Python<'_>) -> Vec<(usize, String, Py<PyTuple>)> {
+        let commands = self.once.iter();
+        commands.map(|(number, name, classes)| (*number, name.clone(), classes.clone_ref(py))).collect()
     }
 
     /// Loads the rules of `only` of this app, before the `@db` functions.

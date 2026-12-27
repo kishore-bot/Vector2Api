@@ -44,6 +44,20 @@ impl Reach {
         })
     }
 
+    /// Every class that the operation reaches: the unit, its parts and what is
+    /// made for each request. The database of `once=True` is found in them.
+    pub fn classes<'py>(
+        &self,
+        py: Python<'py>,
+        world: &PyWorld<'_, 'py>,
+        start: &[Step],
+    ) -> Vec<Bound<'py, PyAny>> {
+        let made = self.made.iter().filter_map(|&step| class_of(world, &start[step].provider));
+        let request = self.classes.iter().map(|class| class.bind(py).clone());
+        // A function may give what is no class; it has no `@db` methods.
+        made.chain(request).filter(|class| class.is_instance_of::<PyType>()).collect()
+    }
+
     /// Whether one of them has a method that calls a module. `known` keeps the
     /// answer for each value of the start.
     pub fn calls_modules(

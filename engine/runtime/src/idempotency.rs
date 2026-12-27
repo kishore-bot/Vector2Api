@@ -8,6 +8,7 @@
 //! `MAX_DEPTH`, is hashed as the bytes that were sent.
 
 use ring::digest::{Context, SHA256};
+use ring::rand::{SecureRandom, SystemRandom};
 use serde::de::IgnoredAny;
 use v2_schema::{Place, Problem};
 
@@ -74,6 +75,27 @@ pub fn request_digests(request: &str, body: &[u8]) -> Digests {
         current: format!("v2:{current}").into(),
         legacy: legacy.into(),
     }
+}
+
+/// The name of the stored claim of a key: hex SHA-256 over the parts, each with
+/// its length in front, so two lists of parts never give one text.
+#[must_use]
+pub fn claim_id(parts: &[&str]) -> String {
+    let mut context = Context::new(&SHA256);
+    for part in parts {
+        context.update(&(part.len() as u64).to_be_bytes());
+        context.update(part.as_bytes());
+    }
+    hex(context.finish().as_ref())
+}
+
+/// A random text that tells the run that claimed a key from every other one.
+/// None: the system gives no random bytes.
+#[must_use]
+pub fn claim_token() -> Option<String> {
+    let mut bytes = [0; 16];
+    SystemRandom::new().fill(&mut bytes).ok()?;
+    Some(hex(&bytes))
 }
 
 fn sha256(parts: &[&[u8]]) -> [u8; 32] {
@@ -235,6 +257,16 @@ mod tests {
 
     fn current(body: &str) -> String {
         request_digests(LINE, body.as_bytes()).current.into()
+    }
+
+    #[test]
+    fn a_claim_is_named_by_every_part_on_its_own() {
+        let id = |parts: &[&str]| super::claim_id(parts);
+        assert_eq!(id(&["acme", "u1"]), id(&["acme", "u1"]));
+        assert_ne!(id(&["acme", "u1"]), id(&["acmeu", "1"]));
+        assert_ne!(id(&["acme", "Bob"]), id(&["acme", "bob"]));
+        assert_eq!(id(&[]).len(), 64);
+        assert_ne!(super::claim_token(), super::claim_token());
     }
 
     #[test]

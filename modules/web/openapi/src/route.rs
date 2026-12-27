@@ -16,6 +16,8 @@ pub(crate) struct Route {
     pub(crate) path: String,
     pub(crate) stream: bool,
     pub(crate) public: bool,
+    /// It takes an `Idempotency-Key`.
+    pub(crate) once: bool,
     pub(crate) allow: Option<String>,
     pub(crate) doc: Doc,
     /// The path parameters in the order of the path, each with its schema.
@@ -50,10 +52,11 @@ fn flag(value: &Val) -> Option<bool> {
     }
 }
 
-/// `[number, name, method, path, read, stream, public, allow, about, input, output]`.
+/// `[number, name, method, path, read, stream, public, allow, about, input, output]`,
+/// and `once` after them, which the module asks for.
 fn route(row: &Val) -> Option<Route> {
     let Val::List(fields) = row else { return None };
-    let [_, name, method, path, _, stream, public, allow, about, input, output] = fields.as_slice() else {
+    let [_, name, method, path, _, stream, public, allow, about, input, output, more @ ..] = fields.as_slice() else {
         return None;
     };
     let (name, path) = (text(name)?, text(path)?);
@@ -91,6 +94,7 @@ fn route(row: &Val) -> Option<Route> {
         path: path.to_owned(),
         stream: flag(stream)?,
         public: flag(public)?,
+        once: more.first().and_then(flag).unwrap_or(false),
         allow: text(allow).map(str::to_owned),
         doc: docstring::read(text(about)?),
         in_path,

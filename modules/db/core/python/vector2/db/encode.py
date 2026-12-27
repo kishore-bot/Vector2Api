@@ -216,6 +216,9 @@ def _step(step: s.Step, ids: Ids) -> Any:
         return ("add", ids.of(step.model), _sets(step.sets, step.model, ids), each)
     if isinstance(step, s.Change):
         return ("change", ids.of(step.model), _conds(step.wheres, ids), _sets(step.sets, step.model, ids))
+    if isinstance(step, s.Put):
+        on = tuple(ids.field(step.model, name) for name in step.on)
+        return ("put", ids.of(step.model), _sets(step.sets, step.model, ids), on, ())
     if isinstance(step, s.Remove):
         return ("remove", ids.of(step.model), _conds(step.wheres, ids))
     if isinstance(step, s.Save):
