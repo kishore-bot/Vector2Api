@@ -6,6 +6,7 @@ use tokio::sync::OnceCell;
 use v2_db_use::Store;
 use v2_sdk::{Ask, Error, Host, Level, Reply, Val};
 
+use crate::kept::Kept;
 use crate::errors::{invalid, odd};
 use crate::provider::Providers;
 use crate::ways::Ways;
@@ -41,6 +42,8 @@ pub struct Core {
     pub(crate) mail: Option<Ask>,
     /// The providers of SMS and push that are set up.
     pub(crate) phones: Providers,
+    /// SMS and push that a test held back.
+    pub(crate) kept: Kept,
     pub(crate) hooks: Option<Hooks>,
     host: Host,
     pub(crate) started: OnceCell<()>,
@@ -64,7 +67,7 @@ impl Core {
             (Some(open), Some(send)) => Some(Hooks { open, send }),
             _ => None,
         };
-        let core = Self { store, jobs, mail, hooks, phones, settings, host: *host, started: OnceCell::new() };
+        let core = Self { store, jobs, mail, hooks, phones, kept: Kept::default(), settings, host: *host, started: OnceCell::new() };
         core.there(core.settings.ways)?;
         if (core.phones.sms.is_some() || core.phones.push.is_some()) && core.jobs.is_none() {
             return Err(invalid("add the module jobs to send SMS and push"));

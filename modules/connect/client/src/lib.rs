@@ -28,6 +28,7 @@ mod request;
 mod response;
 mod sender;
 mod target;
+mod test_guard;
 mod tls;
 
 pub use body::Body;

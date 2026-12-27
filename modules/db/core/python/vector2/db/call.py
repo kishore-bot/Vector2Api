@@ -7,7 +7,6 @@ A query only reads: a `@db` function that writes is refused in it before anythin
 is sent. Without a transaction it would else write in one of its own."""
 
 import inspect
-import time
 from typing import Any
 
 from vector2 import _engine, _rights
@@ -39,7 +38,7 @@ async def run(
     ruled = context.sent(held)
     if audited and held is not None and held.refuse is None:
         ruled = ((held.sets, held.user, held.permissions),)
-    now = time.time_ns() // 1000
+    now = _engine.time_micros()
     if scope is None or not scope.writes:
         if replica and ruled and context.read_only_chain(scope):
             ruled = (*ruled, True)

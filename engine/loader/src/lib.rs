@@ -35,6 +35,7 @@ mod set;
 mod settings;
 mod slab;
 mod stop;
+mod test;
 mod uses;
 mod waiter;
 
@@ -60,3 +61,4 @@ pub use registry::{KindEntry, Kinds};
 pub use set::{CLOSE_LIMIT, Set, load_all};
 pub use settings::{Section, Value};
 pub use stop::{STOP_LEAST, Stopped};
+pub use test::{set_test, set_test_offset, test_instant, test_now, test_offset, testing};

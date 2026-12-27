@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use rustls::ClientConfig;
+use serde_json::Value;
 use tokio::time::Instant;
 use v2_sdk::{Call, Error, Host, Level, Reply, Val, Work};
 
@@ -13,6 +14,7 @@ use crate::deliver::{self, Envelope};
 use crate::encode::has_bare_break;
 use crate::fault::Fault;
 use crate::ids;
+use crate::kept::{self, Kept};
 use crate::message::{self, Message};
 use crate::mime;
 use crate::session;
@@ -24,21 +26,31 @@ pub struct Mailer {
     pub(crate) settings: Arc<MailSettings>,
     pub(crate) tls: Option<Arc<ClientConfig>>,
     pub(crate) host: Option<Host>,
+    pub(crate) kept: Kept,
 }
 
 /// The service `mail.send/1`. Args: `[message, key TEXT or NULL]`. Answers the Message-ID.
 pub(crate) fn send(call: Call<Mailer>) -> Work {
     let mailer = call.instance().clone();
     match prepare(&call, &mailer.settings) {
-        Ok((id, envelope)) => Box::pin(async move { run(mailer, id, envelope).await }),
+        Ok((id, envelope, record)) => Box::pin(async move {
+            // Checked and built as a real one, and then kept.
+            if let Some(record) = record {
+                mailer.kept.keep(&id, record);
+                return Ok(Reply::from(Val::Text(id)));
+            }
+            run(mailer, id, envelope).await
+        }),
         Err(error) => Box::pin(async move { Err(error) }),
     }
 }
 
 /// Reads and builds the message. Nothing leaves the process in this step.
-fn prepare(call: &Call<Mailer>, settings: &MailSettings) -> Result<(String, Envelope), Error> {
+fn prepare(call: &Call<Mailer>, settings: &MailSettings) -> Result<(String, Envelope, Option<Value>), Error> {
     let (message, key) = message::read(call.args()?)?;
-    assemble(message, key, settings)
+    let record = v2_sdk::test::on().then(|| kept::record(&message, &settings.sender));
+    let (id, envelope) = assemble(message, key, settings)?;
+    Ok((id, envelope, record))
 }
 
 /// Checks the message against the settings and builds its bytes. Nothing is sent here.

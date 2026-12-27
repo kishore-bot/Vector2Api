@@ -81,6 +81,7 @@ fn fake_host() -> abi::Host {
         cancel: fake_cancel,
         uses: ptr::null(),
         uses_len: 0,
+        test: ptr::null(),
     }
 }
 

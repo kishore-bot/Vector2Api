@@ -46,7 +46,10 @@ pub struct MailSettings {
 
 impl Settings for MailSettings {
     fn parse(args: Args<'_>) -> Result<Self, Error> {
-        Self::from_pairs(pairs_of(args)?)
+        let mut pairs = pairs_of(args)?;
+        // The engine gives every module these two first. Mail needs neither.
+        pairs.retain(|(key, _)| !matches!(key.as_str(), "folder" | "flavor"));
+        Self::from_pairs(pairs)
     }
 }
 

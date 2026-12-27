@@ -71,6 +71,9 @@ impl Client {
         let deadline = started + request.limit.unwrap_or(options.total);
         let wait_for_head = request.limit.unwrap_or(options.first_byte);
         let target = Target::parse(request.url())?;
+        if v2_sdk::test::on() {
+            crate::test_guard::check(&request, &target)?;
+        }
         let host = self.inner.pool.host(&target)?;
         let permit = self.permit(&host, started, deadline).await?;
         let (mut sender, mut reused) = match host.take() {

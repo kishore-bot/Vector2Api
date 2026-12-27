@@ -2,7 +2,7 @@
 //! decimal, the words of a search, and exact sums, min and max of decimals.
 
 use std::cmp::Ordering;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 use rusqlite::functions::{Aggregate, Context, FunctionFlags};
 use rusqlite::{Connection, Error, Result};
@@ -39,7 +39,7 @@ fn clock(ctx: &Context<'_>) -> Result<Option<String>> {
     let Some(seconds) = ctx.get::<Option<i64>>(0)? else {
         return Ok(None);
     };
-    let since = SystemTime::now()
+    let since = v2_sdk::test::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| user("the clock of this computer is before 1970"))?;
     let micros = i64::try_from(since.as_micros()).map_err(|_| user("the clock is out of range"))?;

@@ -84,6 +84,14 @@ typedef struct v2_use {
     uint32_t kind;
 } v2_use;
 
+/* Set by the engine only while a test client runs the app. `on` not 0: send
+   nothing out. `offset`: microseconds that the clock of the test is moved. Both
+   are written by another thread, so read them as atomics. */
+typedef struct v2_test {
+    uint32_t on;
+    int64_t offset;
+} v2_test;
+
 typedef struct v2_host {
     v2_head head;
     void *self;
@@ -94,6 +102,8 @@ typedef struct v2_host {
     void (*cancel)(void *, uint64_t);
     const v2_use *uses;
     size_t uses_len;
+    /* Added at the end: look at head.size before you read it. NULL outside a test. */
+    const v2_test *test;
 } v2_host;
 
 typedef struct v2_module_table {

@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -105,7 +105,7 @@ impl<D: Driver> Person<D> {
             Some(field) => typed(model.field(field).kind, tenant),
             None => None,
         };
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_micros());
+        let now = v2_sdk::test::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_micros());
         let now = i64::try_from(now).unwrap_or(i64::MAX);
         match self.db.run(plan, None, tenant, now, args, true).await? {
             Out::Json(bytes) => Ok(bytes),

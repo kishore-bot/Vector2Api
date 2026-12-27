@@ -35,7 +35,7 @@ pub use sign::Signer;
 /// token counts as expired.
 #[must_use]
 pub fn unix_now() -> u64 {
-    std::time::SystemTime::now()
+    v2_sdk::test::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(u64::MAX / 2, |time| time.as_secs())
 }

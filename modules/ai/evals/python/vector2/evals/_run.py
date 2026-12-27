@@ -79,7 +79,10 @@ async def _case(client: Client, suite: Suite, case) -> tuple[str, ...]:
 
 async def run(app: App, suites: list[Suite]) -> list[Score]:
     """One after the other, on one database that starts empty."""
-    async with Client(app) as client:
+    client = Client(app)
+    # An eval measures the real model, so what the app sends is not held back.
+    client._live = True
+    async with client:
         return [
             Score(suite.name, suite.minimum, tuple([(case.name, await _case(client, suite, case))
                                                     for case in suite.cases]))

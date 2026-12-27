@@ -69,6 +69,7 @@ impl Core {
                 cancel: callbacks::cancel,
                 uses: uses.as_ptr(),
                 uses_len: uses.len(),
+                test: if crate::test::testing() { &raw const crate::test::SHARED } else { std::ptr::null() },
             },
             _uses: uses,
             tickets: Mutex::new(Slab::new(calls)),

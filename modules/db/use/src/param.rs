@@ -11,7 +11,7 @@ impl Time {
     /// The clock of this machine. A lease uses [`crate::clock`] instead.
     #[must_use]
     pub fn now() -> Self {
-        let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        let since = v2_sdk::test::now().duration_since(std::time::UNIX_EPOCH);
         Self(since.map_or(0, |past| i64::try_from(past.as_micros()).unwrap_or(i64::MAX)))
     }
 }

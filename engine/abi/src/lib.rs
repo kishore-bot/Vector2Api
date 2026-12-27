@@ -60,8 +60,11 @@ use std::ffi::c_void;
 use std::marker::PhantomData;
 use std::ptr;
 use std::slice;
+use std::sync::atomic::{AtomicI64, AtomicU32};
 
-/// Raised by every change of a type here, until the first release.
+/// Raised by every change of a type here, until the first release. One change
+/// does not raise it: a field added at the END of [`Host`]. An older module does
+/// not read it, and a newer one looks at [`Head::size`] before it reads it.
 pub const VERSION: u32 = 3;
 
 /// A module exports one function with this name: [`Entry`].
@@ -497,6 +500,18 @@ pub mod level {
 /// Returned by [`Host::find`] when no module gives the service.
 pub const NOT_FOUND: u32 = u32::MAX;
 
+/// What the engine shares with its modules while a test client runs the app. The
+/// engine alone writes it.
+#[repr(C)]
+#[derive(Debug)]
+pub struct Test {
+    /// Not 0 while the test runs. Then a module sends nothing out of the computer.
+    pub on: AtomicU32,
+    /// How far the clock of the test is from the clock of the computer, in
+    /// microseconds. 0 while `on` is 0.
+    pub offset: AtomicI64,
+}
+
 /// The table of the engine, one for each instance of a module. It lives until the
 /// instance is freed.
 #[repr(C)]
@@ -527,6 +542,8 @@ pub struct Host {
     /// looks nothing up by name. It lives as long as the table.
     pub uses: *const Use,
     pub uses_len: usize,
+    /// Null outside a test. It lives as long as the program.
+    pub test: *const Test,
 }
 
 // The table is only read; `this` belongs to the engine and is made for any thread.
