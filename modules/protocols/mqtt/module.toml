@@ -1,6 +1,32 @@
 [module]
 name = "mqtt"
-about = "MQTT"
-state = "planned"
-needs = []
-gives = []
+about = "MQTT 5: stored events out, and @on_message for messages in"
+state = "trial"
+needs = ["events", "db.run/1", "jobs.put/1"]
+gives = ["mqtt.load/1", "mqtt.ready/1"]
+# Called by the engine only.
+private = ["mqtt.load/1", "mqtt.ready/1"]
+# `secret` and `old_secret` belong to a sender, [mqtt.NAME]; `secret` and
+# `password` also to [mqtt] itself.
+secrets = ["password", "secret", "old_secret"]
+prepare = "mqtt.load/1"
+# Called once before the port is open. It starts the connection and the runner.
+ready = "mqtt.ready/1"
+# The order is fixed: the first eight are read by `brokers/core/src/run.rs`, the
+# rest by `src/app.rs`, all by their place.
+uses = [
+    { service = "db.load/1", entry = "database" },
+    { service = "db.run/1", entry = "database" },
+    { service = "db.begin/1", entry = "database" },
+    { service = "db.end/1", entry = "database" },
+    "events.open/1",
+    "events.publish/1",
+    "events.take/1",
+    "events.finish/1",
+    "jobs.open/1",
+    "jobs.put/1",
+    "jobs.take/1",
+    "jobs.finish/1",
+    "engine.works/1?",
+    "engine.work/1?",
+]

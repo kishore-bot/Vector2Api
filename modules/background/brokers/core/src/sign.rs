@@ -26,19 +26,31 @@ fn joined(parts: &[&[u8]]) -> Vec<u8> {
 }
 
 pub(crate) fn sign(secret: &str, tenant: &str, key: &str, body: &[u8]) -> String {
-    let mac = hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes());
-    hex(hmac::sign(&mac, &joined(&[tenant.as_bytes(), key.as_bytes(), body])).as_ref())
+    sign_parts(secret, &[tenant.as_bytes(), key.as_bytes(), body])
 }
 
 /// Compared in constant time.
 pub(crate) fn good(secret: &str, tenant: &str, key: &str, body: &[u8], signature: &str) -> bool {
+    good_parts(secret, &[tenant.as_bytes(), key.as_bytes(), body], signature)
+}
+
+/// The signature of any parts, each with its length before it.
+#[must_use]
+pub fn sign_parts(secret: &str, parts: &[&[u8]]) -> String {
     let mac = hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes());
-    let text = joined(&[tenant.as_bytes(), key.as_bytes(), body]);
-    unhex(signature).is_some_and(|tag| hmac::verify(&mac, &text, &tag).is_ok())
+    hex(hmac::sign(&mac, &joined(parts)).as_ref())
+}
+
+/// Compared in constant time.
+#[must_use]
+pub fn good_parts(secret: &str, parts: &[&[u8]], signature: &str) -> bool {
+    let mac = hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes());
+    unhex(signature).is_some_and(|tag| hmac::verify(&mac, &joined(parts), &tag).is_ok())
 }
 
 /// A short stable name for parts of any length, as a key of a table.
-pub(crate) fn fingerprint(parts: &[&str]) -> String {
+#[must_use]
+pub fn fingerprint(parts: &[&str]) -> String {
     let parts: Vec<&[u8]> = parts.iter().map(|part| part.as_bytes()).collect();
     hex(digest::digest(&digest::SHA256, &joined(&parts)).as_ref())
 }

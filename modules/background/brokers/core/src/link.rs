@@ -103,6 +103,12 @@ pub trait Link: 'static {
         Ok(())
     }
 
+    /// Starts to listen to `receive` and to `more`, once after the connection is
+    /// made. A broker that listens from `connect` on leaves it as it is.
+    async fn listen(&self, _more: &[String]) -> Result<(), Fault> {
+        Ok(())
+    }
+
     async fn close(self);
 }
 
@@ -124,6 +130,13 @@ pub trait Driver: 'static {
     fn check(config: &Config) -> Result<(), Error>;
 
     fn connect(config: &Config) -> impl Future<Output = Result<Self::Link, Fault>>;
+
+    /// The tenant that `tenants` gives a source. A broker with its own wildcards
+    /// matches them here.
+    #[must_use]
+    fn tenant_of<'a>(config: &'a Config, source: &str) -> Option<&'a str> {
+        config.tenant_of(source)
+    }
 }
 
 /// A name that no other process has, such as for a member of a group.

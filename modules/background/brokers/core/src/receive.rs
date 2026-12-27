@@ -1,15 +1,22 @@
 //! Receives messages, stores them and settles them at the broker.
 
-use v2_sdk::Error;
-
 use crate::accept::{self, Event};
+use crate::intake::Taken;
 use crate::link::{Driver, Link, Received};
 use crate::run::{Core, Halt, LONGEST, SHORTEST};
 
-/// Whether an error of storing says that the message itself is wrong. Anything
-/// else (a full queue, a database that is down) may work later.
-fn poison(error: &Error) -> bool {
-    ["E_VALIDATION", "E_TOO_LARGE"].contains(&error.code())
+/// The app's own way when it has one for this message, else the stored event.
+async fn take<D: Driver>(core: &Core<D>, message: &Received<<D::Link as Link>::Token>) -> Taken {
+    if let Some(intake) = core.intake.get()
+        && let Some(taken) = intake.take(core, message).await
+    {
+        return taken;
+    }
+    let found: Result<Event, &str> = accept::read(&core.config, message, D::tenant_of);
+    match found {
+        Err(why) => Taken::Never(why),
+        Ok(event) => accept::store(core, event).await.map_or_else(Taken::failed, |()| Taken::Stored),
+    }
 }
 
 /// Stores and settles one batch in its order. At the first message that must
@@ -23,23 +30,19 @@ async fn batch<D: Driver>(
 ) -> bool {
     let mut messages = messages.into_iter();
     for message in messages.by_ref() {
-        let found: Result<Event, &str> = accept::read(&core.config, &message);
-        let refused = match found {
-            Err(why) => Some(why),
-            Ok(event) => match accept::store(core, event).await {
-                Ok(()) => None,
-                Err(error) if poison(&error) => Some("events.publish/1 refused it"),
-                Err(error) => {
-                    let text = format!("a message could not be stored ({}), it comes again", error.code());
-                    core.warn_rarely("store", &text);
-                    let rest = std::iter::once(message.token).chain(messages.map(|m| m.token)).collect();
-                    if let Err(fault) = link.later(rest).await {
-                        core.warn_rarely("later", fault.text());
-                        halt.set();
-                    }
-                    return true;
+        let refused = match take(core, &message).await {
+            Taken::Stored => None,
+            Taken::Never(why) => Some(why),
+            Taken::Again(error) => {
+                let text = format!("a message could not be stored ({}), it comes again", error.code());
+                core.warn_rarely("store", &text);
+                let rest = std::iter::once(message.token).chain(messages.map(|m| m.token)).collect();
+                if let Err(fault) = link.later(rest).await {
+                    core.warn_rarely("later", fault.text());
+                    halt.set();
                 }
-            },
+                return true;
+            }
         };
         if let Some(why) = refused {
             core.warn_rarely("drop", &format!("a message from {} was dropped: {why}", message.source.escape_debug()));

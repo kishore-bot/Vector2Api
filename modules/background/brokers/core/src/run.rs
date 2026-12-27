@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::marker::PhantomData;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use tokio::sync::{OnceCell, watch};
@@ -12,6 +12,7 @@ use v2_db_use::{Param, Store, Time};
 use v2_sdk::{Ask, AsyncHost, Call, Error, Host, Level, Reply, Val, Work};
 
 use crate::inbox;
+use crate::intake::Intake;
 use crate::link::{Driver, Link};
 use crate::settings::Config;
 use crate::{receive, send};
@@ -39,11 +40,17 @@ pub struct Core<D: Driver> {
     pub(crate) finish: Ask,
     started: OnceCell<()>,
     warned: Mutex<HashMap<&'static str, Instant>>,
+    pub(crate) intake: OnceLock<Box<dyn Intake<D>>>,
     driver: PhantomData<fn() -> D>,
 }
 
 impl<D: Driver> Core<D> {
-    pub(crate) fn open(config: Config, host: &Host) -> Result<Self, Error> {
+    /// `uses` of module.toml starts with the four of the store, then
+    /// `events.open/1`, `events.publish/1`, `events.take/1` and `events.finish/1`.
+    ///
+    /// # Errors
+    /// A service of `uses` is not there.
+    pub fn open(config: Config, host: &Host) -> Result<Self, Error> {
         let uses = host.uses();
         let (tables, functions) = (inbox::tables(D::INBOX), inbox::functions(D::INBOX));
         Ok(Self {
@@ -56,15 +63,52 @@ impl<D: Driver> Core<D> {
             config,
             started: OnceCell::new(),
             warned: Mutex::default(),
+            intake: OnceLock::new(),
             driver: PhantomData,
         })
     }
 
-    pub(crate) fn warn(&self, message: &str) {
+    /// Set before [`Core::start`]; only the first one counts.
+    pub fn set_intake(&self, intake: Box<dyn Intake<D>>) {
+        let _ = self.intake.set(intake);
+    }
+
+    #[must_use]
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    /// Makes the table of ids known to the database module.
+    ///
+    /// # Errors
+    /// The database module refused it.
+    pub async fn load(&self) -> Result<(), Error> {
+        self.store.load().await
+    }
+
+    /// Runs `then` in one transaction with the mark, unless the mark is there.
+    /// `then` gets the number of the transaction and gives what it made. A second
+    /// caller with the same mark waits for the first to commit.
+    ///
+    /// # Errors
+    /// Of the database or of `then`; nothing is stored then.
+    pub async fn once(&self, mark: &str, then: impl AsyncFnOnce(i64) -> Result<String, Error>) -> Result<(), Error> {
+        let transaction = self.store.begin().await?;
+        let (_, new) = transaction.run(inbox::REMEMBER, None, &[mark.into()]).await?.put()?;
+        if !new {
+            return transaction.rollback().await;
+        }
+        let made = then(transaction.id()).await?;
+        transaction.run(inbox::LINK, None, &[mark.into(), made.into()]).await?;
+        transaction.commit().await
+    }
+
+    pub fn warn(&self, message: &str) {
         self.host.log(Level::Warn, &format!("{}: {message}", D::NAME));
     }
 
-    pub(crate) fn warn_rarely(&self, kind: &'static str, message: &str) {
+    /// At most one warning of a `kind` in half a minute.
+    pub fn warn_rarely(&self, kind: &'static str, message: &str) {
         let mut warned = self.warned.lock().unwrap_or_else(PoisonError::into_inner);
         if warned.get(kind).is_none_or(|at| at.elapsed() >= QUIET) {
             warned.insert(kind, Instant::now());
@@ -108,6 +152,21 @@ pub(crate) fn load<D: Driver>(call: Call<Arc<Core<D>>>) -> Work {
     })
 }
 
+impl<D: Driver> Core<D> {
+    fn receives(&self) -> bool {
+        !self.config.receive.is_empty() || self.intake.get().is_some_and(|intake| !intake.sources().is_empty())
+    }
+
+    /// Checks the database and starts the connection of the process. For the
+    /// `ready` service of a broker module.
+    ///
+    /// # Errors
+    /// The table is missing, or `[events]` has another database.
+    pub async fn start<T: Send + Sync + 'static>(self: &Arc<Self>, call: &Call<T>) -> Result<(), Error> {
+        start(Arc::clone(self), call).await
+    }
+}
+
 async fn serve<D: Driver>(core: &Core<D>, link: D::Link, host: &AsyncHost) {
     let halt = Halt(watch::Sender::new(false));
     let stop = host.stopping();
@@ -123,8 +182,16 @@ async fn serve<D: Driver>(core: &Core<D>, link: D::Link, host: &AsyncHost) {
         }
     };
     let receiving = async {
-        if !core.config.receive.is_empty() {
-            receive::run(core, &link, &halt).await;
+        // Also without anything to receive: a broker that keeps subscriptions
+        // removes those of an earlier version here.
+        let more = core.intake.get().map_or(&[][..], |intake| intake.sources());
+        match link.listen(more).await {
+            Ok(()) if core.receives() => receive::run(core, &link, &halt).await,
+            Ok(()) => {}
+            Err(fault) => {
+                core.warn_rarely("receive", &format!("nothing can be received: {}", fault.text()));
+                halt.set();
+            }
         }
     };
     tokio::join!(watch_stop, sending, receiving);
@@ -179,8 +246,7 @@ async fn clean<D: Driver>(core: Arc<Core<D>>, host: AsyncHost) {
     }
 }
 
-async fn start<D: Driver>(call: &Call<Arc<Core<D>>>) -> Result<(), Error> {
-    let core = Arc::clone(call.instance());
+async fn start<D: Driver, T: Send + Sync + 'static>(core: Arc<Core<D>>, call: &Call<T>) -> Result<(), Error> {
     let not_ready = |message: String| Error::failed("not_ready", format!("{}: {message}", D::NAME));
     core.store.load().await?;
     core.store.run(inbox::SEEN, None, None, &["".into()]).await.map_err(|error| {
@@ -195,7 +261,7 @@ async fn start<D: Driver>(call: &Call<Arc<Core<D>>>) -> Result<(), Error> {
         _ => return Err(not_ready("events.open/1 gave another form. Update vector2api".into())),
     }
     if core.started.set(()).is_ok() {
-        if core.config.send.is_empty() && core.config.receive.is_empty() {
+        if core.config.send.is_empty() && !core.receives() {
             core.warn("neither send nor receive is set, so it does nothing");
             return Ok(());
         }
@@ -209,7 +275,7 @@ async fn start<D: Driver>(call: &Call<Arc<Core<D>>>) -> Result<(), Error> {
 /// `ready`: before the port is open. A broker that is down does not stop the start.
 pub(crate) fn ready<D: Driver>(call: Call<Arc<Core<D>>>) -> Work {
     Box::pin(async move {
-        start(&call).await?;
+        call.instance().start(&call).await?;
         Ok(Reply::Nothing)
     })
 }

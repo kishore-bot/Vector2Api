@@ -26,6 +26,7 @@ members = [
     "modules/background/brokers/kafka",
     "modules/background/brokers/rabbitmq",
     "modules/background/brokers/redis",
+    "modules/protocols/mqtt",
     "modules/background/events",
     "modules/background/jobs",
     "modules/connect/client",

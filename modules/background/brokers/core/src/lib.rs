@@ -15,6 +15,7 @@
 
 mod accept;
 mod inbox;
+mod intake;
 mod link;
 mod module;
 mod receive;
@@ -32,6 +33,9 @@ pub fn schema(owner: &str, table: &'static str) -> Result<(), v2_sdk::Error> {
     v2_db_use::Schema::new(owner, &inbox::tables(table), &inbox::functions(table)).map(drop)
 }
 
+pub use intake::{Intake, Taken, Taking};
 pub use link::{Driver, Fault, Link, Outgoing, Received, headers, unique_name};
 pub use module::BrokerModule;
+pub use run::Core;
+pub use sign::{fingerprint, good_parts, sign_parts};
 pub use settings::{Config, Secret};
