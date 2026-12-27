@@ -50,6 +50,8 @@ pub struct Route {
     /// The most body bytes of this route, never more than the server takes.
     pub(crate) max_body: usize,
     pub(crate) keyed: bool,
+    /// The longest `Idempotency-Key` that a `keyed` route takes.
+    pub(crate) max_key: usize,
     pub(crate) streams: bool,
     /// The answer may be a body that stays open, so it needs a live seat.
     pub(crate) live_body: bool,
@@ -95,6 +97,7 @@ impl Route {
             optional: false,
             max_body: usize::MAX,
             keyed: false,
+            max_key: crate::idempotency::MAX_KEY,
             streams: false,
             live_body: false,
             body_flow: false,
@@ -247,6 +250,13 @@ impl Route {
     /// Reads the `Idempotency-Key` header into `Call::key`.
     pub fn keyed(mut self, keyed: bool) -> Self {
         self.keyed = keyed;
+        self
+    }
+
+    /// A key of a `keyed` route has at most `most` bytes, 1 to [`MAX_KEY`](crate::MAX_KEY).
+    /// A longer one is a 400.
+    pub fn max_key(mut self, most: usize) -> Self {
+        self.max_key = most.clamp(1, crate::idempotency::MAX_KEY);
         self
     }
 

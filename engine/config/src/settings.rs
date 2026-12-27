@@ -89,6 +89,8 @@ pub struct LimitSettings {
     /// the largest answer that is stored for one.
     pub once_hours: u32,
     pub once_answer_bytes: usize,
+    /// The longest `Idempotency-Key` that such a route takes, 1 to 255.
+    pub once_key: usize,
 }
 
 impl Default for LimitSettings {
@@ -121,6 +123,7 @@ impl Default for LimitSettings {
             max_states: 1_024,
             once_hours: 24,
             once_answer_bytes: 256 * 1024,
+            once_key: 255,
             state_readers: 256,
         }
     }
@@ -229,6 +232,7 @@ impl Config {
             optional("once_hours", number(1, 8_760), &c.once_hours.to_string()),
             // The column of the table takes 8 MiB.
             optional("once_answer_bytes", number(1, 8 * 1024 * 1024), &count(c.once_answer_bytes)),
+            optional("once_key", number(1, 255), &count(c.once_key)),
             optional("state_readers", number(1, 65_536), &count(c.state_readers)),
         ];
         self.limits_in_code = Some(code.clone());
@@ -261,6 +265,7 @@ impl Config {
             max_states: v.number().unwrap_or(code.max_states),
             once_hours: v.number().unwrap_or(code.once_hours),
             once_answer_bytes: v.number().unwrap_or(code.once_answer_bytes),
+            once_key: v.number().unwrap_or(code.once_key),
             state_readers: v.number().unwrap_or(code.state_readers),
         })
     }

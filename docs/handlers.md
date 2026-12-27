@@ -101,8 +101,8 @@ async def place(self, new: NewOrder) -> Order:
     return await self.create(new.item)
 ```
 
-A client sends `Idempotency-Key: <1 to 255 visible ASCII characters>`. The
-command then runs once for that key:
+A client sends `Idempotency-Key: <1 to 255 visible ASCII characters>` (a lower
+upper end: `[limits] once_key`). The command then runs once for that key:
 
 | What comes | Answer |
 | --- | --- |

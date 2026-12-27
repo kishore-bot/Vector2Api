@@ -150,6 +150,15 @@ async def test_a_bad_key_and_a_large_answer_are_refused(serving, tmp_path):
         assert await _texts(client, "one") == []
 
 
+async def test_the_longest_key_is_what_the_limits_say(serving, tmp_path):
+    async with serving(await _app(tmp_path, "[limits]\nonce_key = 200\n")) as (client, _):
+        fits = await client.call("POST", "/notes", {"text": "a"}, _with(client, "one", "x" * 200))
+        assert fits.status == 200
+        long = await client.call("POST", "/notes", {"text": "b"}, _with(client, "one", "x" * 201))
+        assert (long.status, long.error) == (400, "E_VALIDATION")
+        assert await _texts(client, "one") == ["a"]
+
+
 async def test_a_key_that_is_too_old_runs_again(serving, tmp_path):
     app = await _app(tmp_path)
     async with serving(app) as (client, _):

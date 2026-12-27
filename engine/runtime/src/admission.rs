@@ -113,6 +113,12 @@ impl App {
         let (index, _) = self.find_route(head, trace)?;
         let grant = self.grant(index, head, trace, admission)?;
         let route = &self.routes[index];
+        // A bad key is refused before the message is read.
+        if route.keyed
+            && let Err(problem) = idempotency_key(head, route.max_key)
+        {
+            return Err(invalid(&[problem]));
+        }
         let Grant {
             caller,
             identity,
@@ -244,7 +250,7 @@ pub(crate) fn values_of(
         })
     };
     let key = if route.keyed {
-        idempotency_key(head).unwrap_or_else(|problem| {
+        idempotency_key(head, route.max_key).unwrap_or_else(|problem| {
             problems.push(problem);
             None
         })

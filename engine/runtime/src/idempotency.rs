@@ -22,14 +22,15 @@ pub const MAX_KEY: usize = 255;
 /// A request that the client may send again with the same key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Keyed {
-    /// 1 to 255 visible ASCII characters.
+    /// 1 to 255 visible ASCII characters, or fewer when the route says so.
     pub key: Box<str>,
     /// Method, path and query string. Together with the body this is what
     /// must be the same when the key comes again.
     pub request: Box<str>,
 }
 
-pub(crate) fn idempotency_key(head: &Head<'_>) -> Result<Option<Keyed>, Problem> {
+/// The key of a head, when it has one of at most `most` bytes.
+pub(crate) fn idempotency_key(head: &Head<'_>, most: usize) -> Result<Option<Keyed>, Problem> {
     let mut values = head.headers.get_all(IDEMPOTENCY_KEY).iter();
     let Some(value) = values.next() else {
         return Ok(None);
@@ -37,13 +38,13 @@ pub(crate) fn idempotency_key(head: &Head<'_>) -> Result<Option<Keyed>, Problem>
     let bytes = value.as_bytes();
     if values.next().is_some()
         || bytes.is_empty()
-        || bytes.len() > MAX_KEY
+        || bytes.len() > most
         || !bytes.iter().all(u8::is_ascii_graphic)
     {
         return Err(Problem {
             place: Place::Header,
             field: IDEMPOTENCY_KEY.into(),
-            message: format!("must be one value of 1 to {MAX_KEY} visible ASCII characters"),
+            message: format!("must be one value of 1 to {most} visible ASCII characters"),
         });
     }
     let key = std::str::from_utf8(bytes).expect("ASCII").into();
@@ -251,12 +252,28 @@ impl Walk<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{hex, request_digests, sha256};
+    use http::{HeaderMap, HeaderValue, Method};
+
+    use super::{IDEMPOTENCY_KEY, hex, idempotency_key, request_digests, sha256};
+    use crate::request::Head;
 
     const LINE: &str = "POST /orders?draft=1";
 
     fn current(body: &str) -> String {
         request_digests(LINE, body.as_bytes()).current.into()
+    }
+
+    #[test]
+    fn a_key_is_no_longer_than_the_route_takes() {
+        let taken = |length: usize, most: usize| {
+            let mut headers = HeaderMap::new();
+            headers.insert(IDEMPOTENCY_KEY, HeaderValue::from_str(&"k".repeat(length)).unwrap());
+            let head = Head { method: &Method::POST, path: "/a", query: "", headers: &headers, peer: None };
+            idempotency_key(&head, most).map(|found| found.is_some())
+        };
+        assert!(taken(200, 200).unwrap());
+        assert!(taken(201, 200).unwrap_err().message.contains("1 to 200 "));
+        assert!(taken(255, 255).unwrap());
     }
 
     #[test]

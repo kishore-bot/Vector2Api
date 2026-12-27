@@ -65,7 +65,7 @@ fn operation(route: &Route, media: &str, schemas: &mut Map<String, Value>) -> Va
     if route.once {
         parameters.push(json!({"name": "Idempotency-Key", "in": "header", "required": false,
             "description": "The same key with the same request gets the first answer again, and nothing runs.",
-            "schema": {"type": "string", "minLength": 1, "maxLength": 255}}));
+            "schema": {"type": "string", "minLength": 1}}));
     }
     let success = if route.stream {
         json!({"description": "A stream of events.", "content": content("text/event-stream", None, None)})

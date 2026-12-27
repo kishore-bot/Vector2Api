@@ -202,7 +202,10 @@ fn the_limits_of_once_are_read_and_bounded() {
     let mut config = Config::of_text("[limits]\nonce_hours = 2\nonce_answer_bytes = 100", "dev").unwrap();
     let limits = config.limits(LimitSettings::default()).unwrap();
     assert_eq!((limits.once_hours, limits.once_answer_bytes), (2, 100));
-    for wrong in ["once_hours = 0", "once_answer_bytes = 8388609"] {
+    assert_eq!(limits.once_key, 255);
+    let mut config = Config::of_text("[limits]\nonce_key = 200", "dev").unwrap();
+    assert_eq!(config.limits(LimitSettings::default()).unwrap().once_key, 200);
+    for wrong in ["once_hours = 0", "once_answer_bytes = 8388609", "once_key = 0", "once_key = 256"] {
         let mut config = Config::of_text(&format!("[limits]\n{wrong}"), "dev").unwrap();
         assert!(config.limits(LimitSettings::default()).is_err(), "{wrong}");
     }

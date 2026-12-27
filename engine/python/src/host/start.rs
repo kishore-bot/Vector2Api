@@ -205,6 +205,7 @@ pub(super) fn server<'py>(
         &tenants,
         &mut rates,
         &feature_gates(&app_of.unit_gates),
+        app_of.limits.once_key,
     );
     // The web paths of the modules in use, after the app's own routes.
     if let Some(plan) = &app_of.modules {

@@ -101,6 +101,8 @@ pub(super) fn routes<'a>(
     rates: &mut Option<Arc<dyn RateStore>>,
     // For each unit: the gate of its feature.
     features: &[Option<Arc<Gate>>],
+    // `[limits] once_key`.
+    max_key: usize,
 ) -> Vec<Route> {
     let mut gates: HashMap<usize, Arc<Gate>> = HashMap::new();
     let mut routes = Vec::new();
@@ -129,6 +131,7 @@ pub(super) fn routes<'a>(
             .streams(from.streams)
             .etag(from.etag)
             .keyed(from.once)
+            .max_key(max_key)
             .client(from.client)
             .tenants(tenants.clone());
         if let Some(shape) = &from.session {
