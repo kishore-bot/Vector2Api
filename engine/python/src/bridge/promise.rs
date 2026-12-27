@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::{PyList, PyString, PyTuple, PyType};
+use pyo3::types::{PyDict, PyList, PyString, PyTuple, PyType};
 use v2_schema::json;
 
 use super::encode::Encoder;
@@ -17,7 +17,7 @@ pub(crate) enum Promise {
     Class(Arc<Class>),
     List(Box<Promise>),
     Tuple(Vec<Option<Promise>>),
-    /// The members that hold a dataclass.
+    /// The members that hold a dataclass; the others are written as they are.
     Union(Vec<Promise>),
 }
 
@@ -57,7 +57,7 @@ fn build<'py>(
     known: &mut Known<'py>,
     depth: usize,
 ) -> PyResult<Option<Promise>> {
-    let hint = real(tools, hint, env)?;
+    let hint = filled(tools, hint, env)?;
     // A generic that grows with each level has no end.
     if depth > 24 {
         crate::errors::stop!("{place}: the answer type is nested too deeply to be checked");
@@ -66,13 +66,19 @@ fn build<'py>(
     if let Some(origin) = &origin
         && origin.is(&tools.union)
     {
-        let mut members = Vec::new();
+        let (mut members, mut others) = (Vec::new(), 0);
         for member in tools.args(&hint)? {
-            members.extend(build(tools, &member, place, env, known, depth + 1)?);
+            let none = member.is_none() || is_none_type(&member);
+            match build(tools, &member, place, env, known, depth + 1)? {
+                Some(one) => members.push(one),
+                None if !none => others += 1,
+                None => {}
+            }
         }
+        // `T | None` is `T`; `T | str` must still let a text through.
         return Ok(match members.len() {
             0 => None,
-            1 => members.pop(),
+            1 if others == 0 => members.pop(),
             _ => Some(Promise::Union(members)),
         });
     }
@@ -83,6 +89,7 @@ fn build<'py>(
     let base = origin.clone().unwrap_or_else(|| hint.clone());
     let Ok(class) = base.cast::<PyType>() else { return Ok(None) };
     if tools.is_dataclass(&base)? {
+        // The type variables are filled in, so `Page[A]` and `Page[B]` differ here.
         if let Some((_, class)) = known.iter().find(|one| one.0.eq(&hint).unwrap_or(false)) {
             return Ok(Some(Promise::Class(class.clone())));
         }
@@ -92,9 +99,10 @@ fn build<'py>(
         if !args.is_empty() {
             let parameters = class.getattr("__type_params__")?.try_iter()?;
             for (parameter, argument) in parameters.zip(&args) {
-                inner.push((parameter?, real(tools, argument, env)?));
+                inner.push((parameter?, filled(tools, argument, env)?));
             }
         }
+        inherited(tools, class, &mut inner)?;
         let mut fields = Vec::new();
         for field in tools.dataclasses.call_method1("fields", (class,))?.try_iter()? {
             let name: Bound<'py, PyString> = field?.getattr("name")?.cast_into()?;
@@ -151,6 +159,47 @@ fn real<'py>(tools: &Tools<'py>, hint: &Bound<'py, PyAny>, env: &Env<'py>) -> Py
             return Ok(hint);
         }
     }
+}
+
+/// `real`, with the type variables inside it filled in too: `list[T]`.
+fn filled<'py>(tools: &Tools<'py>, hint: &Bound<'py, PyAny>, env: &Env<'py>) -> PyResult<Bound<'py, PyAny>> {
+    let hint = real(tools, hint, env)?;
+    if env.is_empty() || tools.origin(&hint)?.is_none() {
+        return Ok(hint);
+    }
+    let Some(parameters) = hint.getattr_opt("__parameters__")? else { return Ok(hint) };
+    let mut found = false;
+    let mut values = Vec::new();
+    for parameter in parameters.try_iter()? {
+        let parameter = parameter?;
+        let value = env.iter().find(|one| one.0.is(&parameter));
+        found |= value.is_some();
+        values.push(value.map_or(parameter, |one| one.1.clone()));
+    }
+    match found {
+        true => hint.get_item(PyTuple::new(tools.py, values)?),
+        false => Ok(hint),
+    }
+}
+
+/// `class Rows(Page[Row])`: what the classes above it were given.
+fn inherited<'py>(tools: &Tools<'py>, class: &Bound<'py, PyType>, env: &mut Env<'py>) -> PyResult<()> {
+    for one in class.getattr("__mro__")?.try_iter()? {
+        let namespace = one?.getattr("__dict__")?;
+        if !namespace.contains("__orig_bases__")? {
+            continue;
+        }
+        for base in namespace.get_item("__orig_bases__")?.try_iter()? {
+            let base = base?;
+            let Some(origin) = tools.origin(&base)? else { continue };
+            let Some(parameters) = origin.getattr_opt("__type_params__")? else { continue };
+            for (parameter, argument) in parameters.try_iter()?.zip(tools.args(&base)?) {
+                let argument = filled(tools, &argument, env)?;
+                env.push((parameter?, argument));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn kinds_of<'py>(tools: &Tools<'py>, hint: &Bound<'py, PyAny>, env: &Env<'py>) -> PyResult<(Option<Py<PyTuple>>, bool)> {
@@ -231,13 +280,16 @@ impl Encoder {
                 });
                 match found {
                     Some(member) => self.promised::<MAX>(out, value, member, depth)?,
-                    // A member without a dataclass, such as `str`.
-                    None if !value.hasattr("__dataclass_fields__")? => self.write_value::<MAX>(out, value, depth)?,
+                    // A member without a dataclass, such as `str`. An answer is never a
+                    // dict, which could hold anything.
+                    None if !value.hasattr("__dataclass_fields__")? && value.cast::<PyDict>().is_err() => {
+                        self.write_value::<MAX>(out, value, depth)?;
+                    }
                     None => match members.as_slice() {
                         [only @ Promise::Class(_)] => self.promised::<MAX>(out, value, only, depth)?,
                         _ => {
                             return Err(PyValueError::new_err(format!(
-                                "a {} is none of the classes that the route promises",
+                                "a {} is none of the types that the route promises",
                                 ty.name()?
                             )));
                         }
@@ -258,18 +310,27 @@ impl Encoder {
         depth: usize,
         at: impl Fn(usize) -> Option<Option<&'p Promise>>,
     ) -> PyResult<()> {
-        let items = if let Ok(list) = value.cast::<PyList>() {
-            list.to_tuple()
+        if let Ok(list) = value.cast::<PyList>() {
+            self.items::<MAX>(out, list.iter(), depth, at)
         } else if let Ok(tuple) = value.cast::<PyTuple>() {
-            tuple.clone()
+            self.items::<MAX>(out, tuple.iter(), depth, at)
         } else {
-            return Err(PyValueError::new_err(format!(
+            Err(PyValueError::new_err(format!(
                 "the route promises a list, and the method returned a {}",
                 value.get_type().name()?
-            )));
-        };
+            )))
+        }
+    }
+
+    fn items<'p, 'py, const MAX: usize>(
+        &self,
+        out: &mut Vec<u8>,
+        items: impl Iterator<Item = Bound<'py, PyAny>>,
+        depth: usize,
+        at: impl Fn(usize) -> Option<Option<&'p Promise>>,
+    ) -> PyResult<()> {
         out.push(b'[');
-        for (place, item) in items.iter().enumerate() {
+        for (place, item) in items.enumerate() {
             if place > 0 {
                 out.push(b',');
             }

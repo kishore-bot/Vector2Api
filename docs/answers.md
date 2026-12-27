@@ -10,20 +10,20 @@ once, at the start, so a request pays for it only with what it writes.
 from dataclasses import dataclass
 from typing import Annotated
 
-from vector2 import App, Created, MaxLen, MinLen, NoContent, Wrapped, command, query, repo, unit
-from vector2.db import Model, add, db, get, key
-from vector2.errors import NotFound, VectorError
-
-
-class Task(Model):
-    id: int = key()
-    title: str
-    owner_note: str | None = None
+from vector2 import App, Created, MaxLen, MinLen, Wrapped, command, service, unit
+from vector2.errors import VectorError
 
 
 @dataclass
 class NewTask:                       # DTO in
     title: Annotated[str, MinLen(1), MaxLen(200)]
+
+
+@dataclass
+class Task:                          # what the app keeps
+    id: int
+    title: str
+    owner_note: str = "only for us"
 
 
 @dataclass
@@ -39,25 +39,41 @@ class TitleTaken(VectorError):
     code = "E_TITLE_TAKEN"
 
 
-@repo
-class TaskRepo:
-    @db
-    def create(self, title: str) -> Task:
-        return add(Task(title=title))
+@service
+class TaskStore:
+    def __init__(self) -> None:
+        self.titles: list[str] = []
+
+    async def create(self, title: str) -> Task:
+        if title in self.titles:
+            raise TitleTaken("choose another title")
+        self.titles.append(title)
+        return Task(len(self.titles), title)
 
 
 @unit(path="/tasks")
 class Tasks:
-    repo: TaskRepo
+    store: TaskStore
 
-    @command(path="/", allow="tasks:write", success=Created("/tasks/{id}", message="Task added"),
+    @command(path="/", public=True, success=Created("/tasks/{id}", message="Task added"),
              errors=[TitleTaken])
     async def add(self, new: NewTask) -> TaskOut:
-        return await self.repo.create(new.title)      # gives a Task, the table
+        return await self.store.create(new.title)      # gives a Task, not a TaskOut
 
 
 app = App(Tasks, answer=Wrapped)
 ```
+
+The store may as well be a `@repo` whose `@db` function gives a table row: the
+rule is the same.
+
+```http
+POST /tasks {"title": "tea"} -> 201 {"success": true, "message": "Task added", "data": {"id": 1, "title": "tea"}}
+POST /tasks {"title": ""} -> 422
+POST /tasks {"title": "tea"} -> 409
+```
+
+`public=True` keeps the example short; a real write says `allow=`.
 
 ## DTO in
 
@@ -116,7 +132,7 @@ said once in the log. Other flavors check nothing.
 
 The plain object is the default. `answer=` puts a wrapper around it:
 
-```python
+```text
 app = App(tasks, answer=Wrapped)        # every route
 Feature(TaskApi, answer=Wrapped)        # the routes of a feature
 @unit(answer=Wrapped)                   # the routes of a unit

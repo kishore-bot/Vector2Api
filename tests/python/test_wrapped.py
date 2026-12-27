@@ -91,9 +91,13 @@ class Tasks:
 
 @unit(answer=House)
 class Houses:
+    @db
+    def put(self, title: str) -> WrappedTask:
+        return add(WrappedTask(title=title))
+
     @command(path="/", once=True, allow="w")
     async def write(self, title: str) -> str:
-        return title
+        return (await self.put(title)).title
 
 
 @unit
@@ -106,15 +110,16 @@ class Bare:
 TOKENS = {"one": Caller("acme", "u1", ("w", "tasks:read")), "low": Caller("acme", "u2")}
 
 
-def _config(folder, more: str = "") -> str:
+def _config(folder, more: str = "", modules: tuple = ()) -> str:
+    use = ", ".join(f'"{name}"' for name in ("db", "sqlite", *modules))
     return (
-        '[server]\nhttp_tcp = true\n[modules]\nuse = ["db", "sqlite"]\n'
+        f'[server]\nhttp_tcp = true\n[modules]\nuse = [{use}]\n'
         f'[db]\nkind = "sqlite"\nname = "{folder.as_posix()}/wrapped_test.db"\n{more}'
     )
 
 
-async def _app(folder, *units, more: str = "", **options) -> App:
-    config = _config(folder, more)
+async def _app(folder, *units, more: str = "", modules: tuple = (), **options) -> App:
+    config = _config(folder, more, modules)
     options.setdefault("tokens", TOKENS)
     await make_tables(App(*units, config=config, **options), folder)
     return App(*units, config=config, **options)
@@ -179,7 +184,8 @@ async def test_errors_of_a_wrapped_route_have_the_same_form(tmp_path, serving):
 
 
 async def test_the_nearest_answer_wins_and_an_own_form_keeps_its_order(tmp_path, serving):
-    app = await _app(tmp_path, Feature(Tasks, Houses, name="f", answer=Wrapped), Bare, more="[compression]\n")
+    pytest.importorskip("vector2.compression")
+    app = await _app(tmp_path, Feature(Tasks, Houses, name="f", answer=Wrapped), Bare, modules=("compression",))
     sent = {"authorization": "Bearer one", "idempotency-key": "k"}
     async with serving(app) as (client, _):
         own = await client.call("GET", "/tasks/own")
@@ -191,7 +197,8 @@ async def test_the_nearest_answer_wins_and_an_own_form_keeps_its_order(tmp_path,
     assert own.text.startswith('{"ok":true,"result":{"id":1,') and own.json["text"] == "here"
     assert packed.headers["content-encoding"] == "gzip"
     assert first.body == again.body and first.json == {"ok": True, "result": "t", "text": "OK"}
-    assert bare.json == 1
+    # A feature takes the units of its package, so `Bare` is in it too.
+    assert bare.json["data"] == 1
     assert "success" not in nowhere.json
 
 
@@ -201,7 +208,8 @@ async def test_a_module_and_the_test_client(tmp_path, serving):
     config = _config(tmp_path).replace('"sqlite"]', '"sqlite", "testing", "openapi"]')
     (tmp_path / "vector.toml").write_text(config, encoding="utf-8")
     (tmp_path / "make_app.py").write_text(
-        "from vector2 import App, Wrapped\n\n\ndef make(*units):\n    return App(*units, answer=Wrapped)\n",
+        "from vector2 import App, Caller, Wrapped\n\n\ndef make(*units):\n"
+        '    return App(*units, answer=Wrapped, tokens={"one": Caller("acme", "u1")})\n',
         encoding="utf-8",
     )
     import importlib.util

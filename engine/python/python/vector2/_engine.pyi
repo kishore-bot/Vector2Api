@@ -58,7 +58,7 @@ class Feature:
     its last part is the name (`features.orders` gives `orders`).
     `needs` names the modules that must be in use. `max_inflight` is how many
     requests all its units take at the same time. `guards` and `around` are for
-    every route of the feature."""
+    every route of the feature. `answer` is the wrapper of their answers."""
 
     name: str
 
@@ -70,6 +70,7 @@ class Feature:
         name: str | None = None,
         guards: tuple[type, ...] | None = None,
         around: tuple[type, ...] | None = None,
+        answer: type | None = None,
     ) -> None: ...
     def __repr__(self) -> str: ...
 
@@ -83,7 +84,8 @@ class App:
     being listed. `replace` puts a fake in the place of a provider, for tests.
     `tokens` maps bearer tokens to callers, in dev only.
     `guards` and `around` are classes marked `@guard` and `@around`, for every
-    route of the app."""
+    route of the app. `answer` is the wrapper around every answer and error,
+    such as `Wrapped`."""
 
     name: str
     """The `name` of `[app]`."""
@@ -102,6 +104,7 @@ class App:
         config: str | None = None,
         guards: tuple[type, ...] | None = None,
         around: tuple[type, ...] | None = None,
+        answer: type | None = None,
     ) -> None:
         """Reads and checks the application. Raises `StartupError` for any mistake."""
 

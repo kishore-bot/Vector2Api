@@ -73,12 +73,10 @@ fn operation(route: &Route, media: &str, schemas: &mut Map<String, Value>) -> Va
             "description": "The same key with the same request gets the first answer again, and nothing runs.",
             "schema": {"type": "string", "minLength": 1}}));
     }
-    let mut data = None;
     let success = if route.stream {
         json!({"description": "A stream of events.", "content": content("text/event-stream", None, None)})
     } else {
         let schema = route.answer.as_ref().map(|schema| named("Answer", schema));
-        data.clone_from(&schema);
         json!({"description": "Done.", "content": content("application/json", schema, route.doc.response.as_ref())})
     };
     let mut responses = Map::from_iter([("200".to_owned(), success)]);
@@ -128,16 +126,27 @@ fn operation(route: &Route, media: &str, schemas: &mut Map<String, Value>) -> Va
         });
     }
     if let Some(responses) = made["responses"].as_object_mut() {
-        answers::apply(responses, route, media, data, schemas);
+        answers::apply(responses, route, media, schemas, about, fields_schema());
     }
     made
 }
 
+/// What the engine says about a status of its own.
+fn about(status: &str) -> &'static str {
+    let found = ERRORS.iter().find(|one| status.parse() == Ok(one.0));
+    found.map_or("The request was refused.", |one| one.2)
+}
+
+/// The list of problems of an input that breaks a rule.
+fn fields_schema() -> Value {
+    json!({"type": "array", "items": {"type": "object", "properties": {
+        "in": {"type": "string"}, "field": {"type": "string"}, "rule": {"type": "string"},
+        "limit": {"type": "number"}, "message": {"type": "string"}}}})
+}
+
 /// The shape of every error of the engine.
 fn error_schema(problem: bool) -> Value {
-    let fields = json!({"type": "array", "items": {"type": "object", "properties": {
-        "in": {"type": "string"}, "field": {"type": "string"}, "rule": {"type": "string"},
-        "limit": {"type": "number"}, "message": {"type": "string"}}}});
+    let fields = fields_schema();
     if problem {
         return json!({"type": "object", "required": ["type", "title", "status", "detail", "code"], "properties": {
             "type": {"type": "string"}, "title": {"type": "string"}, "status": {"type": "integer"},

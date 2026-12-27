@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 import pytest
 
 from conftest import make_tables
-from vector2 import App, Caller, command, query, stream, unit
+from vector2 import App, Caller, command, query, repo, stream, unit
 from vector2.errors import StartupError
 
 if not os.environ.get("VECTOR2_TEST_ONLY_DB"):
@@ -57,14 +57,39 @@ class Tree:
 
 
 @dataclass
-class Leaf:
+class Title:
     title: str
+
+
+@dataclass
+class Leaf(Title):
     owner_note: str = SECRET
 
 
 @dataclass
 class Branch(Leaf):
     below: list[Leaf] = field(default_factory=list)
+
+
+@dataclass
+class Page[T]:
+    items: list[T]
+
+
+@dataclass
+class Holder[T]:
+    page: Page[T]
+
+
+@dataclass
+class Two:
+    tasks: Holder[TaskOut]
+    titles: Holder[Title]
+
+
+@dataclass
+class Rows(Page[TaskOut]):
+    pass
 
 
 @dataclass
@@ -102,15 +127,31 @@ class Tasks:
 
     @query(public=True)
     async def tree(self) -> Tree:
-        return Branch("top", below=[Branch("low", below=[Leaf("leaf")])])
+        return Branch("top", below=[Branch("low", below=[Branch("leaf")])])
 
     @query(public=True)
     async def maybe(self, there: bool) -> TaskOut | None:
         return Row(3, "c") if there else None
 
     @query(public=True)
-    async def subclass(self) -> Leaf:
-        return Branch("sub")
+    async def subclass(self) -> Title:
+        return Leaf("sub")
+
+    @query(public=True)
+    async def either(self, text: bool) -> TaskOut | str:
+        return "just text" if text else Row(7, "f")
+
+    @query(public=True)
+    async def hidden(self) -> TaskOut | str:
+        return {"owner_note": SECRET}
+
+    @query(public=True)
+    async def two(self) -> Two:
+        return Two(Holder(Page([Row(1, "a")])), Holder(Page([Leaf("leaf")])))
+
+    @query(public=True)
+    async def rows(self) -> Rows:
+        return Rows([Row(8, "g")])
 
     @query(public=True)
     async def pair(self) -> tuple[TaskOut, int]:
@@ -170,7 +211,8 @@ async def test_nested_classes_lists_unions_tuples_and_streams(tmp_path, serving)
     async with serving(app) as (client, _):
         answers = {
             path: await client.call("GET", f"/tasks/{path}")
-            for path in ("board", "tree", "maybe?there=true", "maybe?there=false", "subclass", "pair", "live")
+            for path in ("board", "tree", "maybe?there=true", "maybe?there=false", "subclass", "pair", "live",
+                         "either?text=true", "either?text=false", "two", "rows")
         }
     assert not [path for path, reply in answers.items() if SECRET in reply.text]
     assert answers["board"].json == {"name": "mine", "items": [{"id": 1, "title": "a"}], "first": {"id": 2, "title": "b"}}
@@ -180,12 +222,17 @@ async def test_nested_classes_lists_unions_tuples_and_streams(tmp_path, serving)
     assert (answers["maybe?there=true"].json, answers["maybe?there=false"].json) == ({"id": 3, "title": "c"}, None)
     assert answers["pair"].json == [{"id": 4, "title": "d"}, 5]
     assert json.loads(answers["live"].text) == {"id": 6, "title": "e"}
+    assert answers["subclass"].json == {"title": "sub"}
+    assert (answers["either?text=true"].json, answers["either?text=false"].json) == ("just text", {"id": 7, "title": "f"})
+    assert answers["two"].json == {"tasks": {"page": {"items": [{"id": 1, "title": "a"}]}},
+                                   "titles": {"page": {"items": [{"title": "leaf"}]}}}
+    assert answers["rows"].json == {"items": [{"id": 8, "title": "g"}]}
 
 
 async def test_a_missing_or_wrongly_typed_field_is_a_500_named_in_the_log(tmp_path, serving, caplog):
     app = await _app(tmp_path, Tasks)
     async with serving(app) as (client, _):
-        for path in ("missing", "mistyped", "dictionary"):
+        for path in ("missing", "mistyped", "dictionary", "hidden"):
             reply = await client.call("GET", f"/tasks/{path}")
             assert (reply.status, reply.error) == (500, "E_INTERNAL"), reply.text
             assert SECRET not in reply.text
@@ -205,27 +252,33 @@ async def test_the_stored_answer_of_once_has_no_secret(tmp_path, serving):
         stored = [
             row
             for (table,) in database.execute("select name from sqlite_master where type = 'table'")
-            if "once" in table
+            if "idempotency" in table
             for row in database.execute(f'select * from "{table}"')
         ]
     assert stored and SECRET not in str(stored)
 
 
-def test_a_forwarded_row_that_lacks_a_promised_field_stops_the_start(tmp_path):
+async def test_a_forwarded_row_that_lacks_a_promised_field_stops_the_start(tmp_path, serving):
     @dataclass
     class Owned:
         id: int
         owner: str
 
-    @unit
-    class Broken:
+    @repo
+    class Stored:
         @db
         def every(self) -> list[DtoTask]:
             return find(DtoTask, order=DtoTask.id, limit=1)
 
+    @unit
+    class Broken:
+        stored: Stored
+
         @query(public=True)
         async def all(self) -> list[Owned]:
-            return await self.every()
+            return await self.stored.every()
 
+    app = await _app(tmp_path, Broken, provide=[Stored])
     with pytest.raises(StartupError, match="Owned.owner"):
-        App(Broken, config=_config(tmp_path))
+        async with serving(app):
+            pass

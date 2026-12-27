@@ -2,12 +2,14 @@
 //! handler answers 200 with its JSON; this gives it the status, the headers and
 //! the form around it. It costs a route without them nothing.
 
+use std::borrow::Cow;
 use std::fmt::Write;
 use std::sync::Arc;
 
 use bytes::Bytes;
 use http::header::{CONTENT_LENGTH, CONTENT_TYPE, LOCATION};
 use http::{HeaderName, HeaderValue, StatusCode};
+use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, Visitor};
 use v2_core::{ErrorForm, Response};
 use v2_schema::Value;
 
@@ -59,6 +61,13 @@ impl AnswerForm {
         if response.status != StatusCode::OK || response.parts.is_some() || !self.shapes() {
             return;
         }
+        // Only JSON may stand inside a wrapper.
+        let json = response.headers.iter().any(|(name, value)| *name == CONTENT_TYPE && value == "application/json");
+        if let Frame::Around(..) = self.frame
+            && !json
+        {
+            return;
+        }
         if let Some(address) = self.location.as_ref().and_then(|pieces| address(pieces, path, &response.body)) {
             response.headers.push((LOCATION, address));
         }
@@ -87,9 +96,9 @@ impl AnswerForm {
 /// None when a field of the answer is missing: no header is better than a wrong one.
 fn address(pieces: &[Piece], path: &[Value], body: &[u8]) -> Option<HeaderValue> {
     let fields = pieces.iter().any(|piece| matches!(piece, Piece::Field(_)));
-    let data: serde_json::Value = match fields {
-        true => serde_json::from_slice(body).ok()?,
-        false => serde_json::Value::Null,
+    let data = match fields {
+        true => Named(pieces).deserialize(&mut serde_json::Deserializer::from_slice(body)).ok()?,
+        false => Vec::new(),
     };
     let mut out = String::new();
     for piece in pieces {
@@ -102,7 +111,7 @@ fn address(pieces: &[Piece], path: &[Value], body: &[u8]) -> Option<HeaderValue>
                 Value::Float(number) => write!(out, "{number}").ok()?,
                 Value::Null => return None,
             },
-            Piece::Field(name) => match data.get(&**name)? {
+            Piece::Field(name) => match &data.iter().find(|one| one.0 == &**name)?.1 {
                 serde_json::Value::String(text) => encode(&mut out, text),
                 serde_json::Value::Number(number) => write!(out, "{number}").ok()?,
                 serde_json::Value::Bool(flag) => write!(out, "{flag}").ok()?,
@@ -111,6 +120,43 @@ fn address(pieces: &[Piece], path: &[Value], body: &[u8]) -> Option<HeaderValue>
         }
     }
     HeaderValue::from_str(&out).ok()
+}
+
+/// Reads from the body only the fields that a `Location` names; the rest of it
+/// is passed over, not built.
+struct Named<'a>(&'a [Piece]);
+
+impl<'de, 'a> DeserializeSeed<'de> for Named<'a> {
+    type Value = Vec<(&'a str, serde_json::Value)>;
+
+    fn deserialize<D: Deserializer<'de>>(self, from: D) -> Result<Self::Value, D::Error> {
+        from.deserialize_map(self)
+    }
+}
+
+impl<'de, 'a> Visitor<'de> for Named<'a> {
+    type Value = Vec<(&'a str, serde_json::Value)>;
+
+    fn expecting(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        to.write_str("an object")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut found = Vec::new();
+        while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+            let wanted = self.0.iter().find_map(|piece| match piece {
+                Piece::Field(name) if **name == *key => Some(&**name),
+                _ => None,
+            });
+            match wanted {
+                Some(name) => found.push((name, map.next_value()?)),
+                None => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        Ok(found)
+    }
 }
 
 /// Everything but the unreserved characters of RFC 3986, so a value stays one

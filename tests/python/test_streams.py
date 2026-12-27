@@ -37,7 +37,7 @@ class Feed:
             yield Tick(n)
 
     @stream(public=True)
-    async def endless(self) -> AsyncIterator[Tick]:
+    async def endless(self) -> AsyncIterator[Blob]:
         n = 0
         while True:
             PRODUCED["count"] += 1

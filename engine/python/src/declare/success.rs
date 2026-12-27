@@ -11,9 +11,10 @@ use crate::errors::stop;
 use crate::values::is_class;
 
 /// Headers that the engine writes itself, or that another word of the route says.
-const ENGINE: [&str; 11] = [
+const ENGINE: [&str; 14] = [
     "accept-ranges", "content-encoding", "content-length", "content-range", "content-type", "date",
-    "etag", "location", "set-cookie", "vary", "x-request-id",
+    "etag", "location", "server", "set-cookie", "vary", "www-authenticate", "x-content-type-options",
+    "x-request-id",
 ];
 
 pub(crate) struct Success {
@@ -98,7 +99,8 @@ fn header(tools: &Tools<'_>, one: &Bound<'_, PyAny>, place: &str) -> PyResult<(H
         Ok(found) => found,
         Err(why) => stop!("{place}: the header '{name}' {why}. Change it in success=."),
     };
-    if ENGINE.contains(&header.as_str()) {
+    // `access-control-*` comes from `[cors]`.
+    if ENGINE.contains(&header.as_str()) || header.as_str().starts_with("access-control-") {
         stop!(
             "{place}: the engine writes the header '{name}' itself. Remove it from headers= \
              (Created(location=...) sets Location, and etag=True the ETag)."

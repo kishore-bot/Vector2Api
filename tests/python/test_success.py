@@ -75,6 +75,10 @@ class Tasks:
     async def named(self, box: str, new: Named) -> Named:
         return new
 
+    @command(path="/pairs/{first}/{second}", public=True, success=Created("/x/{second}/{first}"))
+    async def pair(self, second: str, first: str) -> None:
+        pass
+
     @command(path="/later", public=True, success=Accepted())
     async def later(self) -> Named:
         return Named("queued")
@@ -99,15 +103,16 @@ class Writes:
         return await self.put(new.title)
 
 
-def _config(folder, more: str = "") -> str:
+def _config(folder, more: str = "", modules: tuple = ()) -> str:
+    use = ", ".join(f'"{name}"' for name in ("db", "sqlite", *modules))
     return (
-        '[server]\nhttp_tcp = true\n[modules]\nuse = ["db", "sqlite"]\n'
+        f'[server]\nhttp_tcp = true\n[modules]\nuse = [{use}]\n'
         f'[db]\nkind = "sqlite"\nname = "{folder.as_posix()}/success_test.db"\n{more}'
     )
 
 
-async def _app(folder, *units, more: str = "", **options) -> App:
-    config = _config(folder, more)
+async def _app(folder, *units, more: str = "", modules: tuple = (), **options) -> App:
+    config = _config(folder, more, modules)
     await make_tables(App(*units, config=config, **options), folder)
     return App(*units, config=config, **options)
 
@@ -129,6 +134,9 @@ async def test_location_takes_path_values_and_fields_encoded(tmp_path, serving):
     async with serving(app) as (client, _):
         reply = await client.call("POST", "/tasks/lists/a%20b", {"name": "x/y ?"})
     assert reply.headers["location"] == "/lists/a%20b/tasks/x%2Fy%20%3F"
+    async with serving(app) as (client, _):
+        pair = await client.call("POST", "/tasks/pairs/1/2")
+    assert (pair.status, pair.headers["location"]) == (201, "/x/2/1")
 
 
 async def test_accepted_no_content_and_a_refusal_keeps_its_status(tmp_path, serving):
@@ -145,7 +153,8 @@ async def test_accepted_no_content_and_a_refusal_keeps_its_status(tmp_path, serv
 
 
 async def test_head_etag_share_and_compression_keep_the_headers(tmp_path, serving):
-    app = await _app(tmp_path, Tasks, more="[compression]\n")
+    pytest.importorskip("vector2.compression")
+    app = await _app(tmp_path, Tasks, modules=("compression",))
     async with serving(app) as (client, _):
         first = await client.call("GET", "/tasks/fixed")
         head = await client.call("HEAD", "/tasks/fixed")
@@ -198,7 +207,7 @@ async def test_errors_are_in_openapi_and_an_unnamed_one_is_said_once(tmp_path, s
     removed = document["paths"]["/tasks/{id}"]["delete"]["responses"]["204"]
     assert "content" not in removed
     fixed = document["paths"]["/tasks/fixed"]["get"]["responses"]["200"]
-    assert fixed["headers"]["X-Kind"]["schema"]["const"] == "fixed"
+    assert fixed["headers"]["x-kind"]["schema"]["const"] == "fixed"
 
 
 def test_explain_lists_status_and_errors_and_the_direct_route(tmp_path):

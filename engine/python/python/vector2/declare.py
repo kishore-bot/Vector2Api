@@ -195,7 +195,8 @@ def query(
     kept after that.
     """
     mark = OperationMark(
-        "GET", path, public, allow, essential=essential, etag=etag, rate=rate, adaptive=adaptive, share=share
+        "GET", path, public, allow, essential=essential, etag=etag, rate=rate, adaptive=adaptive, share=share,
+        success=success, errors=tuple(errors), answer=answer,
     )
     return _marking("__vector_operation__", mark, fn)
 

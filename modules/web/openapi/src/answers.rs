@@ -5,25 +5,28 @@ use serde_json::{Map, Value, json};
 
 use crate::route::Route;
 
-/// Rebuilds the responses that `document` made for a plain route. `answer` is
-/// the schema of the data, when it can be described.
+/// Rebuilds the responses that `document` made for a plain route.
 pub(crate) fn apply(
     responses: &mut Map<String, Value>,
     route: &Route,
     media: &str,
-    answer: Option<Value>,
     schemas: &mut Map<String, Value>,
+    // The line of a response that only points into `components`.
+    about: impl Fn(&str) -> &'static str,
+    // The `fields` of an error of the engine.
+    fields: Value,
 ) {
     let Some(told) = &route.told else { return };
     let wrapper = told.get("wrapper").filter(|one| one.is_object());
     let status = told["status"].as_u64().unwrap_or(200);
     if let Some(mut success) = responses.remove("200") {
-        if let Some(wrapper) = wrapper {
-            let data = answer.unwrap_or_else(|| json!({}));
-            let title = route.answer.as_ref().and_then(|schema| schema["title"].as_str()).unwrap_or(&route.id);
+        // A stream is never wrapped.
+        if let Some(wrapper) = wrapper.filter(|_| !route.stream) {
+            let data = route.answer.clone().unwrap_or_else(|| json!({}));
+            let title = data["title"].as_str().unwrap_or(&route.id);
             let name = format!("{}.{title}", wrapper["name"].as_str().unwrap_or("Wrapped"));
-            schemas.entry(name.clone()).or_insert_with(|| wrapped(wrapper, data));
-            success["content"] = json!({"application/json": {"schema": reference(&name)}});
+            let schema = wrapped(wrapper, data, false);
+            success["content"] = json!({"application/json": {"schema": component(schemas, name, &route.id, schema)}});
         }
         if status == 204 {
             success.as_object_mut().map(|one| one.remove("content"));
@@ -42,46 +45,47 @@ pub(crate) fn apply(
         }
         responses.insert(status.to_string(), success);
     }
-    let refusal = wrapper.map(|wrapper| {
-        let name = format!("{}.Error", wrapper["name"].as_str().unwrap_or("Wrapped"));
-        schemas.entry(name.clone()).or_insert_with(|| {
-            let error = json!({"type": "object", "required": ["code"], "properties": {
-                "code": {"type": "string"}, "fields": {"type": "array", "items": {"type": "object"}}}});
-            wrapped(wrapper, error)
-        });
-        json!({"application/json": {"schema": reference(&name)}})
-    });
     let plain = json!({media: {"schema": {"$ref": "#/components/schemas/Error"}}});
     for error in told["errors"].as_array().into_iter().flatten() {
         let status = error["status"].as_u64().unwrap_or(500).to_string();
         let code = error["code"].as_str().unwrap_or_default();
         let text = error["text"].as_str().unwrap_or_default();
         let line = format!("{code}: {text}");
-        let kept = responses.get(&status).and_then(|one| one["description"].as_str());
-        // Two declared classes may share a status; the engine's own line gives way.
-        let text = match kept {
-            Some(kept) if kept.starts_with("E_") => format!("{kept}\n\n{line}"),
-            _ => line,
+        // The engine's own line and that of another class with this status stay.
+        let text = match responses.get(&status) {
+            Some(kept) => format!("{}\n\n{line}", kept["description"].as_str().unwrap_or_else(|| about(&status))),
+            None => line,
         };
         responses.insert(status, json!({"description": text, "content": plain.clone()}));
     }
     // An error of a wrapped route has the form of the wrapper.
-    if let Some(content) = refusal {
-        for (status, response) in responses.iter_mut() {
-            if status.starts_with('4') || status.starts_with('5') {
-                let about = response["description"].as_str().unwrap_or("The request was refused.").to_owned();
-                *response = json!({"description": about, "content": content.clone()});
-            }
+    let Some(wrapper) = wrapper else { return };
+    let error = json!({"type": "object", "required": ["code"],
+        "properties": {"code": {"type": "string"}, "fields": fields}});
+    let name = format!("{}.Error", wrapper["name"].as_str().unwrap_or("Wrapped"));
+    let refusal = component(schemas, name, &route.id, wrapped(wrapper, error, true));
+    for (status, response) in responses.iter_mut() {
+        if status.starts_with('4') || status.starts_with('5') {
+            let text = response["description"].as_str().unwrap_or_else(|| about(status)).to_owned();
+            *response = json!({"description": text, "content": {"application/json": {"schema": refusal.clone()}}});
         }
     }
 }
 
-fn reference(name: &str) -> Value {
-    json!({"$ref": format!("#/components/schemas/{name}")})
+/// Puts `schema` under `name`, one for all routes that have the same. Another
+/// shape under that name gets the name of its route.
+fn component(schemas: &mut Map<String, Value>, name: String, route: &str, schema: Value) -> Value {
+    let name = match schemas.get(&name) {
+        Some(kept) if *kept != schema => format!("{route}.{name}"),
+        _ => name,
+    };
+    let reference = json!({"$ref": format!("#/components/schemas/{name}")});
+    schemas.insert(name, schema);
+    reference
 }
 
-/// The wrapper around `data`: on an error `data` stands under `error`.
-fn wrapped(wrapper: &Value, data: Value) -> Value {
+/// The wrapper around `data`; with `refused` it is the form of an error.
+fn wrapped(wrapper: &Value, data: Value, refused: bool) -> Value {
     let mut properties = Map::new();
     let mut required = Vec::new();
     for field in wrapper["order"].as_array().into_iter().flatten().filter_map(Value::as_str) {
@@ -89,7 +93,7 @@ fn wrapped(wrapper: &Value, data: Value) -> Value {
             (field, json!({"type": "boolean"}))
         } else if wrapper["message"] == field {
             (field, json!({"type": "string"}))
-        } else if data["properties"]["code"].is_object() {
+        } else if refused {
             ("error", data.clone())
         } else {
             (field, data.clone())
