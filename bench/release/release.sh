@@ -187,7 +187,7 @@ step_check() {
         "Python=$(podman run --rm --name v2-release-train "$RUN_IMAGE" python -V)" \
         "builder=$BUILD_IMAGE $(podman image inspect -f '{{.Digest}}' "$BUILD_IMAGE")" \
         "tag=$MANYLINUX" "profile=$PROFILE" "training=$SECONDS_EACH s for each scenario, $CLIENTS clients"
-    cat "$OUT/trained.txt" "$OUT/about.txt"
+    cat "$OUT/about.txt"
 }
 
 for one in $STEPS; do
