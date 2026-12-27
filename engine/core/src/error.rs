@@ -8,6 +8,9 @@
 //! "message":"must be at least 1"}`. 422 says that the request was read and
 //! breaks a rule, 400 that it could not be read.
 
+use std::hash::{BuildHasher, RandomState};
+use std::sync::LazyLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use http::StatusCode;
@@ -176,6 +179,21 @@ pub fn error_response(
     problems: &[Problem],
 ) -> Response {
     detailed_response(status, code, message, problems, None)
+}
+
+/// The header that ties a 500 to its line in the log.
+pub const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
+
+/// The answer to a fault of the app, with an id of its own for the log line.
+pub fn fault_response() -> (String, Response) {
+    static SEED: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+    static MADE: AtomicU64 = AtomicU64::new(0);
+    let id = format!("{:016x}", SEED.hash_one(MADE.fetch_add(1, Ordering::Relaxed)));
+    let mut response = Response::from(Error::Internal);
+    if let Ok(value) = HeaderValue::from_str(&id) {
+        response = response.header(REQUEST_ID, value);
+    }
+    (id, response)
 }
 
 /// [`error_response`] with the object `details`, which is JSON already.

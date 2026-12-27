@@ -103,11 +103,12 @@ impl Server {
         } else {
             Output::Once(job.reply)
         };
-        let who = handler.catches.as_ref().and(input.who.as_ref());
-        let who = who.map(|who| Box::new(who.clone()));
-        match this.launch(py, handler, at, &input, sink) {
-            Err(error) => this.end(py, handler, Err(error), output, who.as_deref()),
-            Ok(Started::Value(value)) => this.end(py, handler, Ok(value), output, who.as_deref()),
+        let launched = this.launch(py, handler, at, &input, sink);
+        // Moved, not copied: only a route with `@on_error` keeps the caller.
+        let who = input.who.filter(|_| handler.catches.is_some());
+        match launched {
+            Err(error) => this.end(py, handler, Err(error), output, who.as_ref()),
+            Ok(Started::Value(value)) => this.end(py, handler, Ok(value), output, who.as_ref()),
             Ok(Started::Task(task)) => {
                 let waiting = Waiting {
                     task: task.clone().unbind(),

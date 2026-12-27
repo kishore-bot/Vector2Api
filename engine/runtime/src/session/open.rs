@@ -41,7 +41,12 @@ impl App {
         } else if cookie {
             return Err(Error::Forbidden.into());
         }
-        let call = self.admit_head(head, None, None)?;
+        let mut call = self.admit_head(head, None, None)?;
+        // A refused upgrade gets the answer of the engine, also with `@on_error(Invalid)`:
+        // a session never starts without its values.
+        if let Some(refusal) = call.refusal.take() {
+            return Err(*refusal);
+        }
         Ok((call, rule))
     }
 

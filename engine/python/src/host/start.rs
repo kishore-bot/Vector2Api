@@ -189,7 +189,11 @@ pub(super) fn server<'py>(
         // behind the contract is refused also when the unit itself has no `@db`.
         // The same holds for a guard of a command.
         let scope = wrap || tools.is_some() && reach.contract && (reads || hooked);
-        let catches = catches::table(py, &takes, app_of.unit_features[operation.unit]);
+        // A session is open already when its handler fails: it ends by its close code.
+        let catches = match operation.session {
+            Some(_) => None,
+            None => catches::table(py, &takes, app_of.unit_features[operation.unit]),
+        };
         answered.push(catches.as_ref().is_some_and(|one| catches::takes_class(one, &invalid)));
         handlers.push(Handler {
             catches,

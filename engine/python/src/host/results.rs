@@ -5,9 +5,9 @@ use pyo3::exceptions::{PyKeyboardInterrupt, PySystemExit, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
 use tokio::sync::oneshot;
-use v2_core::error::detailed_response;
+use v2_core::error::{detailed_response, fault_response};
 use v2_schema::{Fault, MAX_PROBLEMS, Place, Problem};
-use v2_core::{Error, Response};
+use v2_core::Response;
 use v2_security::Verified;
 
 use crate::bridge::encode::Encoder;
@@ -26,7 +26,7 @@ impl Server {
         };
         let result = task.call_method0(intern!(py, "result"));
         let handler = &self.handlers[waiting.handler];
-        self.end(py, handler, result, waiting.output, waiting.who.as_deref())
+        self.end(py, handler, result, waiting.output, waiting.who.as_ref())
     }
 
     /// The body of the answer. One of `once` is encoded already.
@@ -95,14 +95,18 @@ impl Server {
             let response = public(&error, py, &self.encoder);
             let (response, broken) = match response {
                 Ok(response) => (response, None),
-                Err(broken) => (Error::Internal.into(), Some(broken)),
+                Err(broken) => {
+                    let (id, response) = fault_response();
+                    (response, Some((id, broken)))
+                }
             };
             let _ = reply.send(Answer::Full(response));
             let name = &handler.operation.name;
-            return broken.map_or(Ok(()), |broken| self.report(py, name, broken));
+            return broken.map_or(Ok(()), |(id, broken)| self.report_as(py, name, Some(&id), broken));
         }
-        let _ = reply.send(Answer::Full(Error::Internal.into()));
-        self.report(py, &handler.operation.name, error)
+        let (id, response) = fault_response();
+        let _ = reply.send(Answer::Full(response));
+        self.report_as(py, &handler.operation.name, Some(&id), error)
     }
 
     pub(super) fn is_cancelled(&self, py: Python<'_>, error: &PyErr) -> bool {
@@ -111,6 +115,11 @@ impl Server {
 
     /// Something for the log, not for the client.
     pub(super) fn report(&self, py: Python<'_>, name: &str, error: PyErr) -> PyResult<()> {
+        self.report_as(py, name, None, error)
+    }
+
+    /// [`Self::report`] with the id of the request that got a 500.
+    fn report_as(&self, py: Python<'_>, name: &str, id: Option<&str>, error: PyErr) -> PyResult<()> {
         if error.is_instance_of::<PyKeyboardInterrupt>(py)
             || error.is_instance_of::<PySystemExit>(py)
         {
@@ -118,7 +127,7 @@ impl Server {
         }
         self.event_loop
             .failed
-            .call1(py, (name, error.into_value(py)))?;
+            .call1(py, (name, error.into_value(py), id))?;
         Ok(())
     }
 

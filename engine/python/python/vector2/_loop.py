@@ -303,8 +303,12 @@ async def pump(items, sink):
         await items.aclose()
 
 
-def failed(handler, error):
-    log.error("%s failed", handler, exc_info=error)
+def failed(handler, error, request=None):
+    """`request` is the id that the client got with its 500."""
+    if request is None:
+        log.error("%s failed", handler, exc_info=error)
+    else:
+        log.error("%s failed, request %s", handler, request, exc_info=error)
 
 
 @contextlib.asynccontextmanager
@@ -388,11 +392,11 @@ async def _end(app, server, loop):
         server.stop(True)
         await server.finished()
         await _drain_work(server)
-        if tasks := server.tasks():
+        if tasks := _unended(server, loop):
             await asyncio.wait(tasks, timeout=_CLEANUP)
-        left = server.tasks()
+        left = _unended(server, loop)
     finally:
-        cut = server.tasks() if left is None else []
+        cut = _unended(server, loop) if left is None else []
         for task in cut:
             task.cancel()
         try:
@@ -408,6 +412,12 @@ async def _end(app, server, loop):
             server.close()
         if left:
             log.error("%d handlers ignored their cancellation", len(left))
+
+
+def _unended(server, loop):
+    """The handlers and the `@on_error` methods that still run: a method may hold
+    what closes after this."""
+    return server.tasks() + [task for task in _catching if task.get_loop() is loop and not task.done()]
 
 
 async def _modules_end(app, server):

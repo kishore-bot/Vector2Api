@@ -22,6 +22,10 @@ pub(crate) fn fault(error: &tokio_postgres::Error) -> Fault {
         // never read here, since it depends on the language of the server.
         return Fault::Missing { field: constraint };
     }
+    // PostgreSQL 18 names a delete that `ON DELETE RESTRICT` stops like this.
+    if *state == SqlState::RESTRICT_VIOLATION {
+        return Fault::InUse { rule: constraint };
+    }
     if *state == SqlState::T_R_SERIALIZATION_FAILURE
         || *state == SqlState::T_R_DEADLOCK_DETECTED
         || *state == SqlState::LOCK_NOT_AVAILABLE

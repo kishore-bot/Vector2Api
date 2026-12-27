@@ -81,6 +81,88 @@ A provider function that yields closes when the app stops (app scope) or when th
 request ends (request scope). The code after `yield` runs then. The `store` above
 gets `"closed"` in its log when the app stops, after the units have stopped.
 
+A request-scope provider also gets the error of the request at its `yield`, so
+it can undo what it did:
+
+```python
+@provider(scope="request")
+def held() -> Iterator[Hold]:
+    hold = Hold()
+    try:
+        yield hold
+    except PaymentDown:
+        hold.undo()
+        raise
+```
+
+Raise it again. A provider that keeps the error to itself turns the request into
+a 500: the client never hears that something was done when it was not. To change
+the answer, use [`@on_error`](errors.md#errors-that-become-answers-on_error).
+
+## Interfaces: `gives=`
+
+A class that asks for an interface, such as a `Protocol`, gets the provider that
+says it gives it:
+
+```python
+class Greeter(Protocol):
+    def hello(self) -> str: ...
+
+
+@provider(gives=Greeter)
+class English:
+    def hello(self) -> str:
+        return "hello"
+```
+
+A unit then writes `greeter: Greeter`. A class that lacks a method of the
+interface stops the start. A provider function says what it gives in its return
+type.
+
+## All of a kind: `list[T]`
+
+`dials: list[Dial]` gets every provider whose class is a `Dial`:
+
+```python
+class Dial:
+    def name(self) -> str:
+        return "?"
+
+
+@provider
+class Left(Dial):
+    def name(self) -> str:
+        return "left"
+
+
+@provider
+class Right(Dial):
+    def name(self) -> str:
+        return "right"
+
+
+@unit
+class Panel:
+    dials: list[Dial]
+```
+
+## One provider for each flavor: `flavor=`
+
+`flavor=` says where a provider is used: `flavor="release"` or
+`flavor=("dev", "uat")`. `@service` and `@repo` take it too.
+
+```python
+@provider(flavor="release", gives=Mail)
+class RealMail: ...
+
+
+@provider(flavor=("dev", "uat"), gives=Mail)
+class PrintedMail: ...
+```
+
+When the flavor in use has no provider of a type that is asked for, the app does
+not start and says which flavor.
+
 ## Start and stop
 
 `@on_start` and `@on_stop` mark an `async def` method of a unit. `on_start` runs

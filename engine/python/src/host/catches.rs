@@ -10,7 +10,8 @@ use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyType};
 use tokio::sync::oneshot;
-use v2_core::{Error, Response};
+use v2_core::error::fault_response;
+use v2_core::Response;
 use v2_security::Verified;
 
 use crate::bridge::encode::Encoder;
@@ -186,7 +187,12 @@ impl Server {
     ) -> PyResult<()> {
         let handler = &self.handlers[handler];
         let error = match invalid_of(py, &response.body) {
-            Ok(error) => error,
+            Ok(Some(error)) => error,
+            // Another 422, such as a code of a module: it goes out as it is.
+            Ok(None) => {
+                let _ = reply.send(Answer::Full(response));
+                return Ok(());
+            }
             Err(broken) => {
                 let _ = reply.send(Answer::Full(response));
                 return self.report(py, &handler.operation.name, broken);
@@ -199,10 +205,14 @@ impl Server {
     }
 }
 
-/// The `Invalid` that says what the engine was about to answer.
-fn invalid_of(py: Python<'_>, body: &[u8]) -> PyResult<PyErr> {
+/// The `Invalid` that says what the engine was about to answer. None: the answer
+/// is not about wrong input.
+fn invalid_of(py: Python<'_>, body: &[u8]) -> PyResult<Option<PyErr>> {
     let value = py.import("json")?.call_method1("loads", (body,))?;
     let error = value.get_item("error")?;
+    if error.get_item("code")?.extract::<String>()? != "E_VALIDATION" {
+        return Ok(None);
+    }
     let errors = py.import("vector2.errors")?;
     let class = errors.getattr("Problem")?;
     let fields = PyList::empty(py);
@@ -220,7 +230,7 @@ fn invalid_of(py: Python<'_>, body: &[u8]) -> PyResult<PyErr> {
     let kwargs = PyDict::new(py);
     kwargs.set_item("fields", fields)?;
     let made = errors.getattr("Invalid")?.call((error.get_item("message")?,), Some(&kwargs))?;
-    Ok(PyErr::from_value(made))
+    Ok(Some(PyErr::from_value(made)))
 }
 
 /// Where the result of one `@on_error` method goes.
@@ -288,8 +298,9 @@ impl Caught {
 
 impl Caught {
     fn failed(&self, py: Python<'_>, error: PyErr) -> PyResult<()> {
-        self.send(Error::Internal.into());
-        self.failed.call1(py, (&self.name, error.into_value(py)))?;
+        let (id, response) = fault_response();
+        self.send(response);
+        self.failed.call1(py, (&self.name, error.into_value(py), id))?;
         Ok(())
     }
 }

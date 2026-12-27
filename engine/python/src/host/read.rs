@@ -1,6 +1,7 @@
 //! Reads the application: its features, its wiring, its routes and its
 //! settings. A wrong one is refused with a message that says what to change.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -62,6 +63,9 @@ pub(super) fn app<'py>(
     let has_callers = !tokens.is_empty() || auth_module.is_some();
 
     let (features, units, services) = Features::read(arguments)?;
+    let beside = services.iter().filter(|one| features.listing(one).is_none());
+    let named = listed(provide)?;
+    let direct: HashSet<usize> = beside.chain(&named).map(|one| one.as_ptr() as usize).collect();
     // Read before the graph, which keeps the rules between features.
     let shape = config.shape().map_err(from_core)?;
     let shape = shape.unwrap_or(match features.list.is_empty() {
@@ -203,7 +207,7 @@ pub(super) fn app<'py>(
         // Docstrings and answer types: for modules, and for `explain`.
         let describe = modules.is_some() || atlas::wanted();
         let drafts = compile(&tools, &mut graph, &units, describe, &access, &outer)?;
-        let collected = collect_work(&tools, &mut graph, &units, &installed)?;
+        let collected = collect_work(&tools, &mut graph, &units, &installed, &direct)?;
         let plan = match graph.finish() {
             Ok(plan) => plan,
             Err(error) => {
@@ -524,7 +528,7 @@ fn split_contracts(world: &PyWorld<'_, '_>, start: &[Step], part: &mut Part) -> 
         part.served.push((spec, step, reach::reached(world, start, step)));
     }
     let names = part.served.iter().map(|one| &one.0.name).chain(part.asked.iter().map(|one| &one.name));
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     if let Some(twice) = names.into_iter().find(|name| !seen.insert(*name)) {
         stop!("two contracts are named {twice}. Services find a contract by its name: rename one");
     }

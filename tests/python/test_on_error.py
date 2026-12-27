@@ -171,7 +171,7 @@ async def test_details_and_headers_of_a_raised_error(serving, shape):
         assert reply.status == 404 and reply.headers["x-why"] == "gone"
         body = reply.json if shape else reply.json["error"]
         assert body["details"] == {"name": "thing", "wanted": 1}
-        reply = await client.call("GET", "/shop/bad_header")
+        reply = await client.call("GET", "/shop/bad-header")
         assert (reply.status, "set-cookie" in reply.headers) == (500, False)
         # Without `@on_error` an own exception is a 500 as before.
         assert (await client.call("GET", "/shop/pay")).status == 500
@@ -267,10 +267,103 @@ class NearFaults:
 
 
 async def test_a_feature_answers_for_its_routes_only(serving):
-    made = App(Feature(Near, NearFaults, name="near"), Shop, config=TCP, tokens=TOKENS, provide=[Faults])
+    # Two features of one file own only what they list, so `Faults` is for all.
+    near, far = Feature(Near, NearFaults, name="near"), Feature(Shop, name="far")
+    made = App(near, far, config=TCP, tokens=TOKENS, provide=[Faults])
     async with serving(made) as (client, _):
         assert (await client.call("GET", "/near/pay")).status == 403
         assert (await client.call("GET", "/shop/pay")).status == 503
+
+
+INSIDE = """from vector2 import Conflict, Feature, VectorError, on_error, query, service, unit
+
+
+@unit
+class Inside:
+    @query(public=True)
+    def it(self) -> str:
+        return "in"
+
+
+@service
+class Named:
+    @on_error(LookupError)
+    def lookup(self, error: LookupError) -> VectorError:
+        return Conflict("named in the app")
+
+
+feature = Feature(Inside, name="inside")
+"""
+
+
+@unit
+class Outside:
+    @query(public=True)
+    def it(self) -> str:
+        raise LookupError("outside")
+
+
+async def test_named_in_the_app_counts_for_all_routes(serving, tmp_path, monkeypatch):
+    # The package of the feature holds `Named`, but `App(...)` names it itself.
+    (tmp_path / "inside_of_a_feature.py").write_text(INSIDE, encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    import inside_of_a_feature as inside
+
+    async with serving(App(inside.feature, Outside, config=TCP, provide=[inside.Named])) as (client, _):
+        reply = await client.call("GET", "/outside/it")
+        assert reply.status == 409, reply.text
+
+
+async def test_a_500_has_the_id_of_its_log_line(serving, caplog):
+    async with serving(app(provide=[Faults])) as (client, _):
+        with caplog.at_level(logging.ERROR, logger="vector2"):
+            # A fault of the `@on_error` method itself.
+            reply = await client.call("GET", "/shop/over")
+            await asyncio.sleep(0.05)
+        request = reply.headers["x-request-id"]
+        assert reply.status == 500 and f"Faults.broken failed, request {request}" in caplog.text, caplog.text
+    async with serving(app()) as (client, _):
+        caplog.clear()
+        with caplog.at_level(logging.ERROR, logger="vector2"):
+            first = await client.call("GET", "/shop/over", headers={"X-Request-Id": "mine"})
+            second = await client.call("GET", "/shop/over")
+            await asyncio.sleep(0.05)
+        ids = [first.headers["x-request-id"], second.headers["x-request-id"]]
+        # The engine makes its own: what a client sends is not trusted into the log.
+        assert ids[0] != ids[1] and "mine" not in caplog.text
+        for request in ids:
+            assert f"Shop.over failed, request {request}" in caplog.text, caplog.text
+        assert first.json == {"error": {"code": "E_INTERNAL", "message": "internal error"}}
+        assert "x-request-id" not in (await client.call("GET", "/shop/missing")).headers
+
+
+@unit
+class Slow:
+    @query(public=True)
+    def fail(self) -> str:
+        raise PaymentDown("slow")
+
+
+started = []
+
+
+@service
+class SlowFaults:
+    @on_error(PaymentDown)
+    async def payment(self, error: PaymentDown) -> VectorError:
+        started.append(True)
+        await asyncio.sleep(0.3)
+        return Conflict("answered at the stop")
+
+
+async def test_a_stop_waits_for_the_method(serving):
+    started.clear()
+    async with serving(App(Slow, config=TCP, provide=[SlowFaults])) as (client, _):
+        asked = asyncio.create_task(client.call("GET", "/slow/fail"))
+        while not started:
+            await asyncio.sleep(0.01)
+    reply = await asked
+    assert (reply.status, reply.json["error"]["message"]) == (409, "answered at the stop")
 
 
 def test_two_for_one_class_in_one_place_stop_the_start():

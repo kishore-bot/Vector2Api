@@ -7,7 +7,9 @@ Every error has one shape:
 ```
 
 With `errors = "problem"` in `[server]` it is RFC 9457
-(`application/problem+json`), with `code` and, for wrong input, `fields`.
+(`application/problem+json`), with `code`, for wrong input `fields`, and
+`details` when the error has them. A dataclass that an `@on_error` method gives
+goes out as it is.
 
 ## All codes
 
@@ -104,6 +106,141 @@ FastAPI sends the refused `input` and `body` back. Vector2API never does: a
 password or a token in the request would come back in an answer, and from there
 into logs of proxies and browsers. A message names the field and the rule, not
 the value. The name of an unknown field is repeated, cut to 64 bytes.
+
+## Your own errors
+
+An error that the client may see is a subclass of `VectorError` or of one of its
+kinds. Give it a status and a code of your own:
+
+```python
+from dataclasses import dataclass
+
+from vector2 import Conflict, NotFound
+
+
+@dataclass
+class Stock:
+    left: int
+
+
+class SoldOut(Conflict):
+    code = "E_SOLD_OUT"
+
+
+raise SoldOut("sold out", details=Stock(left=0), headers={"Retry-After": "60"})
+```
+
+```http
+409 Retry-After: 60
+{"error":{"code":"E_SOLD_OUT","message":"sold out","details":{"left":0}}}
+```
+
+`details` is an object of a dataclass of your own. `headers` are checked: a name
+or value with a character that a header may not have is refused, and so are the
+headers that the engine writes itself (`Content-Length`, `Content-Type`,
+`Connection`, `Set-Cookie`, `Cookie`, `Host`, `Date`, `Sec-...` and the others of
+the connection).
+
+A wrong class stops the start: a status outside 400 to 599, a code that is not
+`E_` and capitals, digits or `_`, or a code of the table above with another
+status.
+
+## Errors that become answers: `@on_error`
+
+`@on_error` marks a method of a `@service` or `@unit` that answers an error of a
+route. It is injected like any other method.
+
+```python
+from typing import Annotated
+
+from vector2 import App, Call, Caller, Inject, Unavailable, VectorError, on_error, service
+
+
+class PaymentDown(Exception):
+    pass
+
+
+@service
+class Faults:
+    alerts: Alerts
+
+    @on_error(PaymentDown)
+    async def payment(self, error: PaymentDown, call: Call, log: Inject[Audit],
+                      caller: Caller | None) -> VectorError:
+        await self.alerts.tell("payment")
+        return Unavailable("Paying does not work right now.", headers={"Retry-After": "30"})
+
+
+app = App(Shop, provide=[Faults])
+```
+
+The method takes the error first, then by type what it needs: `call: Call` (the
+handler, the method, the path, the caller), `caller: Caller | None` and values as
+`Inject[...]`. A parameter of type `Caller` stops the start, as does anything
+injected that needs a caller: an error can happen without one.
+
+It gives back a `VectorError`. With `status=` it may give a dataclass of your own,
+which is the whole body:
+
+```python
+@on_error(KeyError, status=418)
+async def key(self, error: KeyError) -> Own:
+    return Own("no such key")
+```
+
+Where it counts:
+
+- Name its class in `App(..., provide=[Faults])` or beside the units: it counts
+  for all routes. A `Feature` that lists it: for the routes of that feature.
+  A marked method that no app takes is said with a warning at the start.
+- The most special class of the error wins. For the same class, the method of the
+  feature wins over the one of the app. Two for one class in one place stop the
+  start.
+- `@on_error(Exception)` is the last net. It leaves every `VectorError`, which has
+  its answer already. `@on_error(Conflict)` or `@on_error(VectorError)` take
+  those.
+- `@on_error(Invalid)` words wrong input, also the engine's own 422 and also for a
+  route that runs without Python: Python is asked only for the refused request.
+  `error.fields` holds the problems. A 400 and a 415 are not given to it.
+
+How it runs:
+
+- After the transaction of the request was rolled back. It may use `@db` and open
+  one of its own.
+- A fault of the app is in the log with its traceback also when a method answers
+  it. An error inside the method, or another return value, is a 500 and both are
+  in the log.
+- It never gets a cancellation or `SessionClosed`.
+- A stream: only before the first item. A session is open already and ends by its
+  close code. Jobs and listeners keep their own retries; `@on_error` does not see
+  their errors.
+- A route without Python (`@db` and `@command` on one method) asks it only for a
+  422: its 404, 409 and 503 are written by the engine.
+- A stop of the app waits for it, as for a handler.
+
+A provider with `yield` sees the error of the request at its `yield`
+([injection](injection.md#cleanup-with-yield)).
+
+## The errors of a database
+
+| What happens | Answer |
+| --- | --- |
+| A unique rule or a key is taken | 409 `E_CONFLICT`, `code is taken` |
+| A row that a value points to is not there | 404 `E_NOT_FOUND`, `shelf not found` |
+| Other rows still point to a row that is removed | 409 `E_CONFLICT` |
+| A value out of the range of its column, or a rule of the table | 422 `E_VALIDATION` |
+| A lock that took too long, a deadlock, no free connection, a slow statement | 503 `E_UNAVAILABLE` |
+
+A message names the field where the database names it, never the value, and holds
+no SQL. The 422 of a database does not name the field. The text of the database is
+in the log.
+
+## A 500 and its id
+
+A fault of the app is `500 E_INTERNAL` with the text `internal error`. The answer
+has the header `X-Request-Id`, and the log line says
+`Shop.pay failed, request 3f9a0c1d5e6b7a80` with the traceback. The engine makes
+the id itself; an `X-Request-Id` of a client is not used.
 
 ## In OpenAPI
 

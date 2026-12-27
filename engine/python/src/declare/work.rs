@@ -145,6 +145,9 @@ pub(crate) fn collect<'py>(
     graph: &mut Wiring<'_, '_, 'py>,
     units: &[(Provider, Bound<'py, PyAny>)],
     installed: &dyn Fn(&str) -> bool,
+    // Classes named in `App(...)` itself, by address: their `@on_error` methods
+    // count for all routes, also when a feature's package holds them.
+    direct: &HashSet<usize>,
 ) -> PyResult<Collected> {
     let mut drafts = Collected::default();
     let mut names = HashSet::new();
@@ -189,7 +192,11 @@ pub(crate) fn collect<'py>(
                     installed,
                 };
                 if fault {
-                    drafts.faults.push(method.compile_fault(graph, this)?);
+                    let (mut takes, draft) = method.compile_fault(graph, this)?;
+                    if direct.contains(&(class.as_ptr() as usize)) {
+                        takes.feature = None;
+                    }
+                    drafts.faults.push((takes, draft));
                     continue;
                 }
                 let draft = method.compile(graph, this)?;

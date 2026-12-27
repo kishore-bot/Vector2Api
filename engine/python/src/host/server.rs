@@ -117,7 +117,7 @@ pub(super) struct Waiting {
     pub handler: usize,
     pub output: Output,
     /// The caller, for an `@on_error` method.
-    pub who: Option<Box<Verified>>,
+    pub who: Option<Verified>,
     /// The session that the handler holds, to wake what waits for it.
     pub session: Option<Py<Session>>,
 }
