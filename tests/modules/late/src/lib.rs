@@ -1,18 +1,23 @@
 //! Fixture `late`: answers a call after the engine has cancelled it. It breaks the
 //! rule on purpose, to test that the engine ignores an answer that comes too late.
-//! `wait` answers 50 ms after it starts. `cancel` does nothing.
+//! `wait` answers 50 ms after it starts. `cancel` does nothing. It keeps every other
+//! rule: `close` is answered only after all its threads have ended, because the table
+//! of the engine may be freed right after that answer.
 
 use std::ffi::c_void;
 use std::mem::{forget, size_of};
 use std::ptr;
-use std::thread;
+use std::sync::{Mutex, PoisonError};
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use v2_abi::{Answer, Cell, Done, Head, Host, LATER, Module, Service, Text, VERSION, service_kind};
 
-/// The instance: the table of the engine, kept as a number so that threads may hold it.
+/// The instance: the table of the engine, kept as a number so that threads may hold it,
+/// and the threads that may still use it.
 struct Late {
     host: usize,
+    threads: Mutex<Vec<JoinHandle<()>>>,
 }
 
 /// Gives one answer to the engine, from any thread.
@@ -36,18 +41,21 @@ unsafe extern "C" fn check(_settings: *const Cell<'_>, out: *mut Answer) {
 
 unsafe extern "C" fn open(host: *const Host, _settings: *const Cell<'_>, ticket: u64, _out: *mut Answer) -> *mut c_void {
     let host = host as usize;
-    thread::spawn(move || unsafe { deliver(host, ticket) });
-    Box::into_raw(Box::new(Late { host })).cast()
+    // SAFETY: `close` waits for this thread, and the table lives until after `close`.
+    let opening = thread::spawn(move || unsafe { deliver(host, ticket) });
+    Box::into_raw(Box::new(Late { host, threads: Mutex::new(vec![opening]) })).cast()
 }
 
 unsafe extern "C" fn start(instance: *mut c_void, _service: u32, _args: *const Cell<'_>, ticket: u64, _out: *mut Answer) -> u32 {
     // SAFETY: the engine gives back the pointer of `open`.
-    let host = unsafe { &*instance.cast::<Late>() }.host;
-    thread::spawn(move || {
+    let late = unsafe { &*instance.cast::<Late>() };
+    let host = late.host;
+    let answering = thread::spawn(move || {
         thread::sleep(Duration::from_millis(50));
-        // SAFETY: the table lives until the instance is freed, and the test frees it later.
+        // SAFETY: `close` waits for this thread, and the table lives until after `close`.
         unsafe { deliver(host, ticket) };
     });
+    late.threads.lock().unwrap_or_else(PoisonError::into_inner).push(answering);
     LATER
 }
 
@@ -66,9 +74,14 @@ unsafe extern "C" fn stopped(instance: *mut c_void, ticket: u64) {
 
 unsafe extern "C" fn close(instance: *mut c_void, ticket: u64) {
     // SAFETY: the engine gives back the pointer of `open`.
-    let host = unsafe { &*instance.cast::<Late>() }.host;
+    let late = unsafe { &*instance.cast::<Late>() };
+    let threads = std::mem::take(&mut *late.threads.lock().unwrap_or_else(PoisonError::into_inner));
+    for thread in threads {
+        // A thread that panicked has ended too.
+        let _ = thread.join();
+    }
     // SAFETY: the table lives until the instance is freed.
-    unsafe { deliver(host, ticket) };
+    unsafe { deliver(late.host, ticket) };
 }
 
 unsafe extern "C" fn free(instance: *mut c_void) {

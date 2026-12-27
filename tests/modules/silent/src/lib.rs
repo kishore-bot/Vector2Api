@@ -5,14 +5,17 @@
 use std::ffi::c_void;
 use std::mem::{forget, size_of};
 use std::ptr;
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
+use std::thread::{self, JoinHandle};
 
 use v2_abi::{Answer, CANCELLED, Cell, Done, Head, Host, LATER, Module, Service, Text, VERSION, service_kind};
 
-/// The instance: the table of the engine, and the tickets that wait.
+/// The instance: the table of the engine, the tickets that wait, and the thread that
+/// answers `open`.
 struct Silent {
     host: usize,
     pending: Mutex<Vec<u64>>,
+    opening: Mutex<Option<JoinHandle<()>>>,
 }
 
 /// Gives one answer with `status` to the engine.
@@ -45,14 +48,15 @@ unsafe extern "C" fn check(_settings: *const Cell<'_>, out: *mut Answer) {
 
 unsafe extern "C" fn open(host: *const Host, _settings: *const Cell<'_>, ticket: u64, _out: *mut Answer) -> *mut c_void {
     let host = host as usize;
-    std::thread::spawn(move || unsafe { deliver(host, ticket, 0) });
-    Box::into_raw(Box::new(Silent { host, pending: Mutex::new(Vec::new()) })).cast()
+    // SAFETY: `close` waits for this thread, and the table lives until after `close`.
+    let opening = thread::spawn(move || unsafe { deliver(host, ticket, 0) });
+    Box::into_raw(Box::new(Silent { host, pending: Mutex::new(Vec::new()), opening: Mutex::new(Some(opening)) })).cast()
 }
 
 unsafe extern "C" fn start(instance: *mut c_void, _service: u32, _args: *const Cell<'_>, ticket: u64, _out: *mut Answer) -> u32 {
     // SAFETY: the engine gives back the pointer of `open`.
     let silent = unsafe { &*instance.cast::<Silent>() };
-    silent.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(ticket);
+    silent.pending.lock().unwrap_or_else(PoisonError::into_inner).push(ticket);
     LATER
 }
 
@@ -72,7 +76,13 @@ unsafe extern "C" fn stopped(instance: *mut c_void, ticket: u64) {
 unsafe extern "C" fn close(instance: *mut c_void, ticket: u64) {
     // SAFETY: the engine gives back the pointer of `open`.
     let silent = unsafe { &*instance.cast::<Silent>() };
-    let waiting: Vec<u64> = std::mem::take(&mut *silent.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+    // The table may be freed right after the answer to `close`, so no thread may use it then.
+    let opening = silent.opening.lock().unwrap_or_else(PoisonError::into_inner).take();
+    if let Some(opening) = opening {
+        // A thread that panicked has ended too.
+        let _ = opening.join();
+    }
+    let waiting: Vec<u64> = std::mem::take(&mut *silent.pending.lock().unwrap_or_else(PoisonError::into_inner));
     for pending in waiting {
         // SAFETY: the table lives until the instance is freed.
         unsafe { deliver(silent.host, pending, CANCELLED) };

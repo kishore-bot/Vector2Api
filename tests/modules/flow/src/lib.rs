@@ -2,6 +2,8 @@
 //! never ends, one says nothing, one is slow and one has large items. `flow.web/1`
 //! answers a flow inside its answer, and `flow.dropped/1` says how many works
 //! were stopped, so a test sees that a reader who leaves stops the work.
+//! `flow.quiets/1` says how many works of `flow.quiet/1` were made: a reader who
+//! leaves before that leaves no work to stop.
 
 use std::future::pending;
 use std::sync::Arc;
@@ -15,6 +17,7 @@ pub struct Flows;
 #[derive(Default)]
 pub struct State {
     dropped: Arc<AtomicI64>,
+    quiets: AtomicI64,
 }
 
 impl Module for Flows {
@@ -33,6 +36,7 @@ impl Module for Flows {
         Service::flow("flow.large/1", large),
         Service::later("flow.web/1", web),
         Service::now("flow.dropped/1", dropped),
+        Service::now("flow.quiets/1", quiets),
     ];
 
     fn open(_settings: NoSettings, _host: &Host) -> Result<State, Error> {
@@ -98,6 +102,7 @@ fn forever(call: Call<State>, mut out: Out) -> Work {
 fn quiet(call: Call<State>, _out: Out) -> Work {
     // Made here, not in the work: a reader may leave before the work ever ran.
     let stopped = Stopped(Arc::clone(&call.instance().dropped));
+    call.instance().quiets.fetch_add(1, Relaxed);
     Box::pin(async move {
         let _stopped = stopped;
         pending().await
@@ -143,6 +148,10 @@ fn web(call: Call<State>) -> Work {
 
 fn dropped(state: &State, _args: Args<'_>) -> Result<Reply, Error> {
     Ok(Reply::Value(Val::Int(state.dropped.load(Relaxed))))
+}
+
+fn quiets(state: &State, _args: Args<'_>) -> Result<Reply, Error> {
+    Ok(Reply::Value(Val::Int(state.quiets.load(Relaxed))))
 }
 
 v2_sdk::export_module!(Flows);

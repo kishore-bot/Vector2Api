@@ -50,20 +50,23 @@ impl App {
         block_on(self.set.call(self.target(service), &args))
     }
 
-    fn dropped(&self) -> i64 {
-        match self.call("flow.dropped/1", &[]).expect("counts").cell() {
-            Value::Int(count) => count,
-            other => panic!("{other:?}"),
+    /// Waits until the number that `service` gives is `count`.
+    fn until(&self, service: &str, count: i64, or: &str) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match self.call(service, &[]).expect("counts").cell() {
+                Value::Int(now) if now >= count => return,
+                Value::Int(_) => {}
+                other => panic!("{other:?}"),
+            }
+            assert!(Instant::now() < deadline, "{or}");
+            thread::sleep(Duration::from_millis(2));
         }
     }
 
     /// The close of a flow reaches the module's thread a moment later.
     fn until_dropped(&self, count: i64) {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while self.dropped() < count {
-            assert!(Instant::now() < deadline, "the work was not stopped");
-            thread::sleep(Duration::from_millis(2));
-        }
+        self.until("flow.dropped/1", count, "the work was not stopped");
     }
 }
 
@@ -128,6 +131,9 @@ fn a_reader_that_leaves_stops_the_work() {
     // Also while an ask waits.
     let mut quiet = app.open("flow.quiet/1", &[]);
     assert!(poll_once(&mut quiet));
+    // The work of a flow that is closed before it starts is never made, so there
+    // would be nothing to stop.
+    app.until("flow.quiets/1", 1, "the work did not start");
     drop(quiet);
     app.until_dropped(2);
 }

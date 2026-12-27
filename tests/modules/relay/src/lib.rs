@@ -134,10 +134,17 @@ fn shape(call: Call<State>) -> Work {
         while let Some(more) = shaped.next().await? {
             items.extend(more.into_iter().map(Val::Int));
         }
-        // The close of the flow reaches the other module before the answer of the ask.
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        let Reply::Value(stopped) = state.dropped.ask(Val::list([])).await? else {
-            return Err(Error::failed("test", "no count"));
+        // The close of the flow reaches the thread of the other module a moment later.
+        let mut tries = 0;
+        let stopped = loop {
+            let Reply::Value(stopped) = state.dropped.ask(Val::list([])).await? else {
+                return Err(Error::failed("test", "no count"));
+            };
+            tries += 1;
+            if !matches!(stopped, Val::Int(0)) || tries == 1000 {
+                break stopped;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
         };
         Ok(Reply::Value(Val::list([Val::List(items), stopped, Val::Bool(state.missing)])))
     })
