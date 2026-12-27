@@ -1,0 +1,18 @@
+"""Tests of an app in the test process: no port, no network.
+
+    from vector2.testing import Client, caller
+
+    async with Client(app) as client:
+        order = await client.call(Orders.place, Order("tea"), caller=caller("ada", allow=["orders:write"]))
+        assert (await client.get(f"/orders/{order.id}")).status == 401
+
+Every call passes the engine as a request does: who may enter, rates, guards,
+validation and the response model. Add `testing` to `[modules] use` for the dev
+flavor. The module never opens in `release`, and refuses an app with a database
+that is not marked for tests."""
+
+from vector2.testing._blocking import Blocking
+from vector2.testing._client import Client, Response, caller
+from vector2.testing._sent import Sent, SentEvent
+
+__all__ = ["Blocking", "Client", "Response", "Sent", "SentEvent", "caller"]

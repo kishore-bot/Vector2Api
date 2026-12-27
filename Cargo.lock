@@ -6901,6 +6901,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "v2-testing"
+version = "2.0.0-dev"
+dependencies = [
+ "http",
+ "serde_json",
+ "tempfile",
+ "v2-config",
+ "v2-router",
+ "v2-sdk",
+]
+
+[[package]]
 name = "v2-transport"
 version = "2.0.0-dev"
 dependencies = [

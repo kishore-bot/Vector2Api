@@ -1,0 +1,40 @@
+//! The module `testing`: an app runs in the test process without a port, and a
+//! test calls its routes through `engine.call/1`, so permissions, rates,
+//! guards, validation and the response model are those of a request.
+//!
+//! It never opens in `release`. It does nothing until the test client says so
+//! with the variable [`settings::RUN`]; then every database of the app must be
+//! marked for tests, or the module does not open.
+
+mod databases;
+mod input;
+mod routes;
+mod serve;
+pub mod settings;
+
+use v2_sdk::{Error, Host, Module, Service};
+
+pub use serve::State;
+pub use settings::Settings;
+
+/// The module. It has no section of its own.
+pub struct Testing;
+
+impl Module for Testing {
+    type Settings = Settings;
+    type Instance = State;
+
+    const NAME: &'static str = "testing";
+    const RELEASE: &'static str = env!("CARGO_PKG_VERSION");
+    const SERVICES: &'static [Service<State>] = &[
+        Service::now("testing.plan/1", serve::plan),
+        Service::later("testing.call/1", serve::call),
+        Service::later("testing.request/1", serve::request),
+    ];
+
+    fn open(settings: Settings, host: &Host) -> Result<State, Error> {
+        State::open(settings, host)
+    }
+}
+
+v2_sdk::export_module!(Testing);

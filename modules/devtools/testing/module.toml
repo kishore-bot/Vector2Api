@@ -1,6 +1,9 @@
+# Tests of an app without a port: routes run through engine.call/1, so who may
+# enter is checked as for a request. Never opens in release.
 [module]
 name = "testing"
-about = "Tests with injection, fakes and a test database"
-state = "planned"
+about = "Tests an app in the process, without a port: typed client, chosen caller, fresh SQLite"
+state = "trial"
 needs = []
-gives = []
+gives = ["testing.plan/1", "testing.call/1", "testing.request/1"]
+uses = ["engine.routes/1", "engine.call/1"]
