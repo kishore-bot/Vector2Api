@@ -171,7 +171,10 @@ class Money:
 ```
 
 A permission can ask for it too, for every route that has it in `allow=` (of
-the app and of modules):
+the app and of modules). The start stops when background work, or the step of a
+module around a route with another permission, asks for such a permission: the
+age of a login cannot be checked there. A check that your own code or a
+module makes by itself (such as `caller.can(...)`) does not look at the age.
 
 ```toml
 [security]
@@ -241,7 +244,9 @@ least `10s`). The old public key stays until the last token that it signed has
 ended. Nothing restarts. Only one new key can wait at a time.
 
 A key that leaked: `vector2 login rotate-key --now`. The new key signs at once
-and every older access token stops; clients get new ones with their refresh
+and every older access token stops at this app. An app with `oidc` keeps the
+leaked public key until it reads the keys again (`refresh_interval`, 5 minutes),
+and takes tokens signed with it until then: restart those apps at once; clients get new ones with their refresh
 token. Then take `login.key` and `login.previous` out of the leaked state: set a
 new `login.key` at the next deploy.
 

@@ -43,7 +43,8 @@ pub(crate) async fn run(state: &State, words: &[String]) -> (i64, String) {
             0,
             "a new key signs now. Every worker takes it within 5 seconds; older access tokens stop, \
              and clients get new ones with their refresh token. Remove login.key and login.previous \
-             when they were the leaked ones.\n"
+             when they were the leaked ones. Other apps with oidc keep the old public key up to their \
+             refresh_interval (5 minutes): restart them now.\n"
                 .into(),
         ),
         Ok(_) => {

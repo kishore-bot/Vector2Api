@@ -3,7 +3,7 @@
 //! session cookie (403).
 
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 use http::header::AUTHORIZATION;
 use v2_core::pulse::{SpanKind, Trace};
@@ -11,7 +11,7 @@ use v2_core::error::login_too_old;
 use v2_core::{Error, Response};
 use v2_security::{Access, Authenticator, Caller, Identity, Refusal, bearer_token};
 
-use crate::app::App;
+use crate::app::{App, Clock};
 use crate::request::Head;
 use crate::route::{Bearer, Route};
 
@@ -63,7 +63,7 @@ impl App {
                     Err(error) => return Err(error.into()),
                 };
                 if let Some(identity) = &identity {
-                    grant.access = permitted(route, identity)?;
+                    grant.access = permitted(route, identity, self.clock)?;
                 }
                 grant.identity = identity;
             }
@@ -95,7 +95,7 @@ fn token_of<'a>(route: &Route, head: &Head<'a>) -> Result<&'a [u8], Error> {
 
 /// Checks an identity against a route that names a permission or roles. Returns
 /// the access when the route uses roles: the token, the roles, then the cap.
-pub(crate) fn permitted(route: &Route, identity: &Identity) -> Result<Option<Access>, Response> {
+pub(crate) fn permitted(route: &Route, identity: &Identity, clock: Clock) -> Result<Option<Access>, Response> {
     let access = match &route.access {
         None => None,
         Some(table) => {
@@ -114,15 +114,16 @@ pub(crate) fn permitted(route: &Route, identity: &Identity) -> Result<Option<Acc
     }
     // Last, so that a caller who may never use the route is not asked to log in again.
     if let Some(max_age) = route.login_age
-        && !identity.logged_in_within(max_age, unix_now())
+        && !identity.logged_in_within(max_age, seconds(clock))
     {
         return Err(login_too_old(max_age));
     }
     Ok(access)
 }
 
-fn unix_now() -> i64 {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+/// Seconds since 1970.
+fn seconds(clock: Clock) -> i64 {
+    let since = clock().duration_since(UNIX_EPOCH);
     since.map_or(i64::MAX, |past| i64::try_from(past.as_secs()).unwrap_or(i64::MAX))
 }
 

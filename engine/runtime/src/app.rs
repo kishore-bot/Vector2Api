@@ -3,6 +3,7 @@
 use std::fmt;
 use std::net::IpAddr;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use bytes::Bytes;
 use http::StatusCode;
@@ -50,6 +51,9 @@ impl fmt::Display for BuildError {
 
 impl std::error::Error for BuildError {}
 
+/// The time of day. A test gives a moved one.
+pub(crate) type Clock = fn() -> SystemTime;
+
 /// An immutable set of routes, built once at startup.
 pub struct App {
     pub(crate) router: Router,
@@ -65,6 +69,8 @@ pub struct App {
     pub(crate) compression: Option<Compression>,
     pub(crate) languages: Option<Arc<Languages>>,
     pub(crate) finish_web: bool,
+    /// What the age of a login is measured with.
+    pub(crate) clock: Clock,
 }
 
 impl fmt::Debug for App {
@@ -111,6 +117,7 @@ impl App {
             compression: None,
             languages: None,
             finish_web: false,
+            clock: SystemTime::now,
         })
     }
 
@@ -158,6 +165,12 @@ impl App {
     }
 
     /// Use RFC 9457 for framework errors sent by the HTTP transports.
+    /// The clock of the app: the one that its modules have too.
+    pub fn with_clock(mut self, clock: fn() -> SystemTime) -> Self {
+        self.clock = clock;
+        self
+    }
+
     pub fn with_problem_details(mut self, enabled: bool) -> Self {
         self.problem_details = enabled;
         self

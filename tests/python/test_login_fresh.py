@@ -3,8 +3,10 @@ Needs `sqlite`, `login`, `oidc`, openssl, curl and bash."""
 
 import base64
 import json
+import os
 import subprocess
 import time
+from dataclasses import dataclass
 
 import pytest
 
@@ -134,3 +136,83 @@ async def test_a_permission_that_no_route_asks_for_is_refused(serving):
     with pytest.raises(StartupError, match="money:sned"):
         async with serving(App(Fixed, tokens={"t": Caller("acme", "ann")}, config=config)):
             pass
+
+
+@dataclass(frozen=True)
+class Options:
+    allow: str = ""
+
+
+@dataclass(frozen=True)
+class PaidOptions:
+    price: str
+    allow: str
+
+
+@unit
+class Backdoor:
+    """`money:send` is on a route, and also on a way in that knows no login time."""
+
+    @command(allow="money:send")
+    async def send(self) -> str:
+        return "sent"
+
+    async def later(self) -> str:
+        return "sent"
+
+
+@pytest.mark.skipif(not os.environ.get("VECTOR2_TEST_WORK"), reason="VECTOR2_TEST_WORK is not set")
+async def test_background_work_cannot_use_a_fresh_permission(serving):
+    Backdoor.later.__vector_work__ = ("work", Options(allow="money:send"))
+    config = '[server]\nhttp_tcp = true\n[modules]\nuse = ["work"]\n[security]\nfresh = ["money:send=5m"]\n'
+    try:
+        with pytest.raises(StartupError, match="cannot check the age"):
+            async with serving(App(Backdoor, tokens={"t": Caller("acme", "ann")}, config=config)):
+                pass
+    finally:
+        del Backdoor.later.__vector_work__
+
+
+
+@unit
+class Stepped:
+    """The route asks for one permission, the step around it for `money:send`."""
+
+    @command(allow="money:send")
+    async def send(self) -> str:
+        return "sent"
+
+    @command(allow="orders:write")
+    async def pay(self) -> str:
+        return "paid"
+
+
+PAID = """[server]
+http_tcp = true
+[modules]
+use = ["db", "sqlite", "payments"]
+[db]
+kind = "sqlite"
+name = "paid.db"
+[payments]
+network = "eip155:84532"
+asset = "0x1111111111111111111111111111111111111111"
+pay_to = "0x2222222222222222222222222222222222222222"
+token_name = "USDC"
+token_version = "2"
+decimals = 6
+facilitator = "https://facilitator.example"
+[security]
+fresh = ["money:send=5m"]
+"""
+
+
+@pytest.mark.skipif(not os.environ.get("VECTOR2_TEST_PAYMENTS"), reason="VECTOR2_TEST_PAYMENTS is not set")
+async def test_a_step_of_a_module_cannot_use_a_fresh_permission(serving):
+    Stepped.pay.__vector_door__ = ("payments", PaidOptions("0.01", "money:send"))
+    try:
+        with pytest.raises(StartupError, match="cannot check the age"):
+            async with serving(App(Stepped, tokens={"t": Caller("acme", "ann")}, config=PAID)):
+                pass
+    finally:
+        del Stepped.pay.__vector_door__
