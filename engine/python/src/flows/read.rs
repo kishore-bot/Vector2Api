@@ -1,32 +1,32 @@
-//! What `Flow[T]` is in the app, and one reader of it.
+//! What `Flow[T]` is in the app.
 //!
 //! The injected object belongs to all tenants and holds no reader. `aiter` of it
-//! makes a reader for the tenant of the request. A read takes an item only when
-//! it hands it over, so a cancelled read loses nothing.
+//! makes a reader for the tenant of the request (`reading.rs`).
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::task::{Context, Poll, Wake, Waker};
+use std::sync::Arc;
 
-use pyo3::exceptions::{PyRuntimeError, PyStopAsyncIteration, PyTypeError};
+use pyo3::exceptions::{PyRuntimeError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::types::PyType;
-use v2_flow::{Got, Reader, Refused};
+use v2_flow::{Reader, Refused};
+use v2_schema::parse_json;
 
 use super::answer::Taken;
 use super::event::{Event, Item};
 use super::module::ModuleFlow;
+use super::reading::FlowReading;
 use super::scope;
 use super::send::key;
 use crate::host::Asker;
 
 /// The most events that one look takes out of the channel.
-const BLOCK: usize = 64;
+pub(super) const BLOCK: usize = 64;
 
 /// The events of one type, of the tenant who reads them.
 #[pyclass(frozen, module = "vector2")]
 pub(crate) struct Flow {
-    event: Arc<Event>,
+    pub(super) event: Arc<Event>,
 }
 
 impl Flow {
@@ -53,7 +53,53 @@ impl Flow {
 #[pymethods]
 impl Flow {
     fn __aiter__(&self, py: Python<'_>) -> PyResult<FlowReading> {
-        Ok(FlowReading::new(self.join(py)?))
+        Ok(FlowReading::new(self.join(py)?, self.event.durable.is_some()))
+    }
+
+    /// For a durable type: a reader that goes on after the event with this id
+    /// (the `Last-Event-ID` of a client). Awaiting it reads what came since;
+    /// without an id it starts now.
+    #[pyo3(signature = (last = None))]
+    fn after<'py>(slf: &Bound<'py, Self>, last: Option<&str>) -> PyResult<Bound<'py, PyAny>> {
+        let (py, this) = (slf.py(), slf.get());
+        if this.event.durable.is_none() {
+            return Err(PyTypeError::new_err(format!(
+                "Flow[{0}].after is for stored events: write @event(durable=True) on {0}",
+                this.event.name
+            )));
+        }
+        // Joined before the stored events are read, so none falls between.
+        let reading = Bound::new(py, FlowReading::new(this.join(py)?, true))?;
+        py.import("vector2.events._live")?.call_method1(
+            "after",
+            (reading, slf, last),
+        )
+    }
+
+    /// The name and whether it belongs to no tenant, for the module.
+    #[getter]
+    fn _event(&self) -> (&str, bool) {
+        (&self.event.name, self.event.settings.shared)
+    }
+
+    /// One stored event that the module gave a place, for the readers here.
+    fn _feed(&self, py: Python<'_>, tenant: &str, place: i64, id: &str, data: &[u8]) -> PyResult<()> {
+        let event = &self.event;
+        let key = match event.settings.shared {
+            true => None,
+            false if tenant.is_empty() => return Ok(()),
+            false => Some(Arc::from(tenant)),
+        };
+        let channels = event.channels();
+        if !channels.wanted(&key) {
+            return Ok(());
+        }
+        let item = stored(py, event, place, id, data)?;
+        // A stop closed the channels: there is nobody to tell.
+        match channels.send(&key, item) {
+            Ok(()) | Err(Refused::Closed) => Ok(()),
+            Err(error) => Err(PyRuntimeError::new_err(format!("{}: {error}", event.name))),
+        }
     }
 
     fn __anext__(&self) -> PyResult<()> {
@@ -74,156 +120,21 @@ impl Flow {
     }
 }
 
-struct State {
-    reader: Option<Reader<Item, String>>,
-    ready: VecDeque<Arc<Item>>,
-    /// The future that the read waits for.
-    waiting: Option<Py<PyAny>>,
-    missed: u64,
-}
-
-/// One reader of a flow. Leaving its loop and dropping it closes it.
-#[pyclass(frozen, module = "vector2._engine")]
-pub(crate) struct FlowReading {
-    state: Mutex<State>,
-}
-
-impl FlowReading {
-    fn new(reader: Option<Reader<Item, String>>) -> Self {
-        Self {
-            state: Mutex::new(State {
-                reader,
-                ready: VecDeque::new(),
-                waiting: None,
-                missed: 0,
-            }),
-        }
-    }
-
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-impl State {
-    /// The next item, or the end (`Ready(None)`), or `Pending` with the waker
-    /// kept by the channel.
-    fn next(&mut self, waker: &Waker) -> Poll<Option<Arc<Item>>> {
-        if let Some(item) = self.ready.pop_front() {
-            return Poll::Ready(Some(item));
-        }
-        let Some(reader) = &mut self.reader else {
-            return Poll::Ready(None);
-        };
-        let mut block = Vec::new();
-        let got = reader.poll_block(&mut Context::from_waker(waker), BLOCK, &mut block);
-        self.missed = reader.missed();
-        match got {
-            Poll::Pending => Poll::Pending,
-            // A channel of events is closed, never failed.
-            Poll::Ready(got) => {
-                if !matches!(got, Ok(Got::More)) {
-                    self.reader = None;
-                }
-                self.ready.extend(block);
-                Poll::Ready(self.ready.pop_front())
-            }
-        }
-    }
-}
-
-/// Wakes a future of asyncio, from whatever thread sends.
-struct Woken {
-    event_loop: Py<PyAny>,
-    resolve: Py<PyAny>,
-    future: Py<PyAny>,
-}
-
-impl Wake for Woken {
-    fn wake(self: Arc<Self>) {
-        // None while Python shuts down.
-        Python::try_attach(|py| {
-            let arguments = (self.resolve.clone_ref(py), self.future.clone_ref(py));
-            // Fails when the loop is closed, and then nobody waits.
-            let _ = self
-                .event_loop
-                .call_method1(py, "call_soon_threadsafe", arguments);
-        });
-    }
-}
-
-#[pymethods]
-impl FlowReading {
-    fn __aiter__(slf: Py<Self>) -> Py<Self> {
-        slf
-    }
-
-    fn __anext__<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyAny>> {
-        let glue = slf.py().import("vector2._flows")?;
-        glue.call_method1("next_item", (slf,))
-    }
-
-    /// `(True, item)`, or `(False, future)` to wait for and look again.
-    fn _take<'py>(&self, py: Python<'py>) -> PyResult<(bool, Bound<'py, PyAny>)> {
-        let older = self.lock().waiting.as_ref().map(|one| one.clone_ref(py));
-        if let Some(older) = older
-            && !older.call_method0(py, "done")?.is_truthy(py)?
-        {
-            return Err(PyRuntimeError::new_err(
-                "a reader of a flow takes one read at a time. Use aiter() again for a second one.",
-            ));
-        }
-        let found = self.lock().next(Waker::noop());
-        let found = match found {
-            Poll::Ready(found) => found,
-            Poll::Pending => {
-                let running = py.import("asyncio")?.call_method0("get_running_loop")?;
-                let future = running.call_method0("create_future")?;
-                let woken = Woken {
-                    event_loop: running.unbind(),
-                    resolve: py.import("vector2._flows")?.getattr("wake")?.unbind(),
-                    future: future.clone().unbind(),
-                };
-                let waker = Waker::from(Arc::new(woken));
-                let mut state = self.lock();
-                // Looked at again with the real waker, so no send falls between.
-                match state.next(&waker) {
-                    Poll::Ready(found) => found,
-                    Poll::Pending => {
-                        let old = state.waiting.replace(future.clone().unbind());
-                        drop(state);
-                        drop(old);
-                        return Ok((false, future));
-                    }
-                }
-            }
-        };
-        match found {
-            Some(item) => Ok((true, item.object.bind(py).clone())),
-            None => Err(PyStopAsyncIteration::new_err(())),
-        }
-    }
-
-    /// How many events this reader lost because it was too slow.
-    #[getter]
-    fn missed(&self) -> u64 {
-        self.lock().missed
-    }
-
-    /// Ends this reader. A read that waits gets the end.
-    fn close(&self, py: Python<'_>) -> PyResult<()> {
-        let mut state = self.lock();
-        let reader = state.reader.take();
-        let ready = std::mem::take(&mut state.ready);
-        let waiting = state.waiting.take();
-        drop(state);
-        drop((reader, ready));
-        if let Some(future) = waiting {
-            let wake = py.import("vector2._flows")?.getattr("wake")?;
-            wake.call1((future,))?;
-        }
-        Ok(())
-    }
+/// A stored event as an item. One that no longer fits the type has no object: a
+/// client still gets its JSON, a reader in Python skips it.
+pub(super) fn stored(py: Python<'_>, event: &Event, place: i64, id: &str, data: &[u8]) -> PyResult<Item> {
+    let durable = event.durable.as_ref();
+    let durable = durable.ok_or_else(|| PyRuntimeError::new_err("not a durable event"))?;
+    let object = parse_json(&durable.input, data)
+        .ok()
+        .and_then(|parsed| durable.builder.data(py, &parsed).ok())
+        .map(Bound::unbind);
+    Ok(Item {
+        object,
+        json: bytes::Bytes::copy_from_slice(data),
+        place,
+        id: Some(id.into()),
+    })
 }
 
 /// What a `@stream` returned, for the answer: a flow gets its reader now, a
@@ -242,7 +153,8 @@ pub(crate) fn take(value: &Bound<'_, PyAny>, asker: Option<&Asker>) -> PyResult<
     }
     if let Ok(flow) = value.cast::<Flow>() {
         let reader = flow.get().join(value.py())?;
-        return Ok(Taken::new(VecDeque::new(), reader));
+        let durable = flow.get().event.durable.is_some();
+        return Ok(Taken::new(VecDeque::new(), reader, 0, durable));
     }
     let Ok(reading) = value.cast::<FlowReading>() else {
         return Err(PyTypeError::new_err(format!(
@@ -253,5 +165,5 @@ pub(crate) fn take(value: &Bound<'_, PyAny>, asker: Option<&Asker>) -> PyResult<
     let mut state = reading.get().lock();
     let reader = state.reader.take();
     let ready = std::mem::take(&mut state.ready);
-    Ok(Taken::new(ready, reader))
+    Ok(Taken::new(ready, reader, state.past, state.durable))
 }

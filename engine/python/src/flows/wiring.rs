@@ -10,6 +10,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple, PyType};
 
 use super::event::{Event, Events};
+use super::send::DurableSender;
 use super::{Flow, Sender, mark};
 use crate::declare::{Tools, type_name};
 use crate::errors::stop;
@@ -24,6 +25,10 @@ pub(crate) struct FlowTypes<'py> {
     classes: HashMap<(bool, usize), Bound<'py, PyAny>>,
     /// The object by the address of the stand-in class.
     values: HashMap<usize, Bound<'py, PyAny>>,
+    /// The module `events` is in use.
+    pub stored: bool,
+    /// The class of each durable event by its name: the name is what is stored.
+    names: HashMap<String, usize>,
 }
 
 impl<'py> FlowTypes<'py> {
@@ -55,7 +60,10 @@ impl<'py> FlowTypes<'py> {
         let event = match self.events.get(&key.1) {
             Some(event) => event.clone(),
             None => {
-                let event = mark::read(tools, &item, place)?;
+                let event = mark::read(tools, &item, place, self.stored)?;
+                if event.durable.is_some() {
+                    self.one_name(&event.name, key.1)?;
+                }
                 self.events.insert(key.1, event.clone());
                 self.order.push(event.clone());
                 event
@@ -65,11 +73,20 @@ impl<'py> FlowTypes<'py> {
         let value = match sends {
             true => {
                 event.sent.store(true, Relaxed);
-                Bound::new(py, Sender::new(event.clone()))?.into_any()
+                match event.durable {
+                    Some(_) => Bound::new(py, DurableSender::new(event.clone()))?.into_any(),
+                    None => Bound::new(py, Sender::new(event.clone()))?.into_any(),
+                }
             }
             false => {
                 event.read.store(true, Relaxed);
-                Bound::new(py, Flow::new(event.clone()))?.into_any()
+                let flow = Bound::new(py, Flow::new(event.clone()))?.into_any();
+                if event.durable.is_some() {
+                    // The part of Python that feeds the live readers.
+                    let live = py.import("vector2.events._live")?;
+                    live.call_method1("watch", (&event.name, &flow))?;
+                }
+                flow
             }
         };
         let members = PyDict::new(py);
@@ -80,6 +97,14 @@ impl<'py> FlowTypes<'py> {
         self.values.insert(class.as_ptr() as usize, value);
         self.classes.insert(key, class.clone());
         Ok(Some(class))
+    }
+
+    /// Two durable events of one name would read each other's stored events.
+    pub fn one_name(&mut self, name: &str, class: usize) -> PyResult<()> {
+        if *self.names.entry(name.to_owned()).or_insert(class) != class {
+            stop!("two durable events are named {name}. Stored events are told apart by this name: give one another.");
+        }
+        Ok(())
     }
 
     /// The object of a stand-in class.

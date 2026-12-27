@@ -84,6 +84,24 @@ impl ClientAddress {
     }
 }
 
+/// What a client of server-sent events sends when it connects again:
+/// `last: LastEventId`. `value` is None for a new one.
+#[pyclass(frozen, eq, hash, module = "vector2")]
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) struct LastEventId {
+    #[pyo3(get)]
+    pub value: Option<String>,
+}
+
+#[pymethods]
+impl LastEventId {
+    #[new]
+    #[pyo3(signature = (value = None))]
+    fn new(value: Option<String>) -> Self {
+        Self { value }
+    }
+}
+
 /// A text that does not show itself. Only `reveal()` gives it.
 ///
 /// In a class with `@settings` it comes from `secrets.toml`. In a request body

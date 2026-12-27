@@ -271,7 +271,7 @@ class Plain:
     sent: Send[int]
 
 
-@pytest.mark.parametrize(("units", "text"), [(Durable, "module events"), (Plain, "not an event")])
+@pytest.mark.parametrize(("units", "text"), [(Durable, "vector2 install events"), (Plain, "not an event")])
 def test_a_wrong_event_does_not_start(units, text):
     with pytest.raises(StartupError, match=text):
         App(units, config=TCP)

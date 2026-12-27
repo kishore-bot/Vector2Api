@@ -30,6 +30,10 @@ pub(crate) enum Taken {
     Events {
         ready: VecDeque<Arc<Item>>,
         reader: Option<Reader<Item, String>>,
+        /// Stored events up to this place were read from the table.
+        past: i64,
+        /// Stored events: a reader that fell behind is cut, never skipped.
+        durable: bool,
     },
     Module {
         source: Source,
@@ -41,8 +45,13 @@ pub(crate) enum Taken {
 }
 
 impl Taken {
-    pub(super) fn new(ready: VecDeque<Arc<Item>>, reader: Option<Reader<Item, String>>) -> Self {
-        Self::Events { ready, reader }
+    pub(super) fn new(
+        ready: VecDeque<Arc<Item>>,
+        reader: Option<Reader<Item, String>>,
+        past: i64,
+        durable: bool,
+    ) -> Self {
+        Self::Events { ready, reader, past, durable }
     }
 
     pub(super) fn module(source: Source) -> Self {
@@ -73,24 +82,29 @@ impl Taken {
     /// The next bytes for the client. `Ready(None)`: the end.
     fn poll(&mut self, cx: &mut Context<'_>, events: bool) -> Part {
         match self {
-            Self::Events { ready, reader } => {
+            Self::Events { ready, reader, past, durable } => {
                 let mut out = Vec::new();
                 for item in ready.drain(..) {
                     frame(&mut out, &item, events);
                 }
-                if out.is_empty()
+                while out.is_empty()
                     && let Some(open) = reader
                 {
                     let mut block = Vec::new();
                     match open.poll_block(cx, BLOCK, &mut block) {
                         Poll::Pending => return Poll::Pending,
                         Poll::Ready(got) => {
+                            // The client connects again with its last id.
+                            if *durable && open.missed() > 0 {
+                                *reader = None;
+                                return Poll::Ready(Some(Err(Broken)));
+                            }
                             if !matches!(got, Ok(Got::More)) {
                                 *reader = None;
                             }
                         }
                     }
-                    for item in &block {
+                    for item in block.iter().filter(|item| item.place == 0 || item.place > *past) {
                         frame(&mut out, item, events);
                     }
                 }
@@ -168,6 +182,11 @@ fn module_part(source: &mut Source, cx: &mut Context<'_>, events: bool) -> (Part
 
 fn frame(out: &mut Vec<u8>, item: &Item, events: bool) {
     if events {
+        if let Some(id) = &item.id {
+            out.extend_from_slice(b"id: ");
+            out.extend_from_slice(id.as_bytes());
+            out.push(b'\n');
+        }
         out.extend_from_slice(EVENT_PREFIX);
         out.extend_from_slice(&item.json);
         out.extend_from_slice(EVENT_END);

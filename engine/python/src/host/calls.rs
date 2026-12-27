@@ -20,7 +20,7 @@ use crate::bridge::inbox::{Answer, Job};
 use crate::bridge::invoke;
 use crate::bridge::pipe::Sink;
 use crate::declare::Source;
-use crate::values::ClientAddress;
+use crate::values::{ClientAddress, LastEventId};
 
 /// How far a handler came at once.
 pub(super) enum Started<'py> {
@@ -36,6 +36,7 @@ struct Input {
     args: Vec<Value>,
     data: Option<Data>,
     client: Option<Box<IpAddr>>,
+    last_event_id: Option<Box<str>>,
     /// How many module calls lead to this request, and its end.
     lineage: (u8, Option<Instant>),
 }
@@ -62,6 +63,7 @@ impl Server {
             args: job.args,
             data: job.data,
             client: job.client,
+            last_event_id: job.last_event_id,
             // A stream has no end of its own.
             lineage: (
                 job.depth,
@@ -197,6 +199,10 @@ impl Server {
                 Some(data) => builder.data(py, data),
                 None => Err(PyRuntimeError::new_err("this route has no body")),
             },
+            Source::LastEventId => {
+                let value = input.last_event_id.as_deref().map(str::to_owned);
+                Ok(Bound::new(py, LastEventId { value })?.into_any())
+            }
             Source::Client => {
                 let ip = input.client.as_ref().map(ToString::to_string);
                 Ok(Bound::new(py, ClientAddress { ip })?.into_any())

@@ -35,6 +35,7 @@ pub(crate) struct Job {
     pub client: Option<Box<std::net::IpAddr>>,
     /// Server-sent events, when the handler streams.
     pub events: bool,
+    pub last_event_id: Option<Box<str>>,
     pub essential: bool,
     /// How many module calls lead to it.
     pub depth: u8,
@@ -195,6 +196,7 @@ impl Inbox {
             data: call.data,
             client: call.client,
             events: call.events,
+            last_event_id: call.last_event_id,
             essential: call.essential,
             depth: call.depth,
             until: call.until,

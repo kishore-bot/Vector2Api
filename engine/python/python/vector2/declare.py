@@ -76,6 +76,7 @@ class EventMark:
     shared: bool
     local: bool
     durable: bool
+    key: str | None = None
 
 
 def _marking(name: str, mark: object, target):
@@ -279,11 +280,17 @@ def event[T](cls: type[T], /) -> type[T]: ...
 @overload
 def event[T](
     *, keep: int = 0, latest: bool = False, shared: bool = False, local: bool = False, durable: bool = False,
+    key: str | None = None,
 ) -> Callable[[type[T]], type[T]]: ...
-def event(cls=None, /, *, keep=0, latest=False, shared=False, local=False, durable=False):
+def event(cls=None, /, *, keep=0, latest=False, shared=False, local=False, durable=False, key=None):
     """A dataclass whose objects are sent with `Send[T]` and read with `Flow[T]`,
     inside one process. `keep`: how many old events a new reader gets. `latest`:
     only the newest value, and an equal one is not sent again. `shared`: one
     channel for everybody, else each tenant has its own. `local`: with several
-    workers, each one has its own events. `durable` is not there yet."""
-    return _marking("__vector2_event__", EventMark(keep, latest, shared, local, durable), cls)
+    workers, each one has its own events.
+
+    `durable`: stored with the data of the command by the module `events`, given
+    to every `@listen` at least once, and read with `Flow[T]` across workers.
+    `key`: a field; events with an equal value reach a listener one after the
+    other."""
+    return _marking("__vector2_event__", EventMark(keep, latest, shared, local, durable, key), cls)

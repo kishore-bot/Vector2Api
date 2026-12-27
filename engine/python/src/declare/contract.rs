@@ -221,7 +221,7 @@ impl ContractSpec {
     }
 }
 
-pub(super) fn travel<'py>(tools: &Tools<'py>, hint: &Bound<'py, PyAny>, here: &str) -> PyResult<Travel> {
+pub(crate) fn travel<'py>(tools: &Tools<'py>, hint: &Bound<'py, PyAny>, here: &str) -> PyResult<Travel> {
     let (ty, builder) = tools.shape(hint, here)?.checked();
     travels(tools, &builder, here)?;
     Ok((ty, builder))

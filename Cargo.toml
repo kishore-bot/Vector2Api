@@ -19,6 +19,7 @@ members = [
     "modules/ai/gateway",
     "modules/ai/mcp",
     "modules/ai/rag",
+    "modules/background/events",
     "modules/background/jobs",
     "modules/connect/client",
     "modules/connect/csv",

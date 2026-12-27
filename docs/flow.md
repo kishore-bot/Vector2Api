@@ -65,7 +65,8 @@ A `@dataclass`, checked like an answer. One event has 64 KiB of JSON at most.
 - `latest=True`: only the newest value; an equal one is not sent again.
 - `shared=True`: one channel for everybody. Without it each tenant has its own.
 - `local=True`: with several workers, each worker has its own events.
-- `durable=True`: not there yet. The app does not start.
+- `durable=True`: stored by the module `events`, for listeners and for readers
+  across workers. See [events](events.md). `key=` goes with it.
 
 ## Tenants
 
@@ -88,7 +89,7 @@ worker that lives for the whole app from a request: start it in `@on_start`.
 ## Limits
 
 - Events stay in one process. With `workers` over 1 the app does not start,
-  unless the type says `local=True`.
+  unless the type says `local=True` or `durable=True`.
 - A reader that is too slow loses the oldest events. `reader.missed` says how
   many. A sender never waits.
 - One type has 1,024 readers for each tenant, and 10,000 tenants at once. With

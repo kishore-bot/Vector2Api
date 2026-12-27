@@ -12,6 +12,7 @@ __all__ = [
     "Feature",
     "Flow",
     "FlowReading",
+    "LastEventId",
     "ModuleError",
     "Secret",
     "Send",
@@ -191,6 +192,15 @@ class Caller:
     def __repr__(self) -> str: ...
 
 
+class LastEventId:
+    """What a client of server-sent events sends when it connects again:
+    `last: LastEventId`. `value` is None for a new one."""
+
+    value: str | None
+
+    def __init__(self, value: str | None = None) -> None: ...
+
+
 class ClientAddress:
     """The address the request came from: `client: ClientAddress`. `ip` is None
     without a network."""
@@ -263,6 +273,9 @@ class Flow[T]:
     `async for` or `aiter` makes a reader. A `@stream` may return it."""
 
     def __aiter__(self) -> "FlowReading[T]": ...
+    def after(self, last: str | None = None) -> Awaitable["FlowReading[T]"]:
+        """For `@event(durable=True)`: a reader that goes on after the event with
+        this id, the `Last-Event-ID` of a client. Refused when events are missing."""
 
 
 class FlowReading[T]:
@@ -270,6 +283,9 @@ class FlowReading[T]:
 
     missed: int
     """How many events it lost because it was too slow."""
+
+    last_id: str | None
+    """For a durable type: the id of the last event it gave, for `flow.after`."""
 
     def __aiter__(self) -> AsyncIterator[T]: ...
     def __anext__(self) -> Awaitable[T]: ...

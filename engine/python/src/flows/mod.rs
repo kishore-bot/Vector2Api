@@ -6,7 +6,8 @@
 //! - [`wiring`]: `Send[T]` and `Flow[T]` as types that the graph provides.
 //! - [`scope`]: the tenant of a request, and what it holds until it commits.
 //! - [`send`]: what `Send[T]` is in the app.
-//! - [`read`]: what `Flow[T]` is in the app, and one reader of it.
+//! - [`read`]: what `Flow[T]` is in the app.
+//! - [`reading`]: one reader of it.
 //! - [`answer`]: a flow that goes to a client without Python.
 //! - [`module`]: a flow that a module gives.
 
@@ -15,6 +16,7 @@ mod event;
 mod mark;
 mod module;
 mod read;
+mod reading;
 mod scope;
 mod send;
 mod wiring;
@@ -22,7 +24,8 @@ mod wiring;
 pub(crate) use answer::{Taken, response};
 pub(crate) use event::Events;
 pub(crate) use module::ModuleFlow;
-pub(crate) use read::{Flow, FlowReading, take};
+pub(crate) use read::{Flow, take};
+pub(crate) use reading::FlowReading;
 pub(crate) use scope::Scope;
 pub(crate) use send::Sender;
 pub(crate) use wiring::{FlowTypes, passed_type};

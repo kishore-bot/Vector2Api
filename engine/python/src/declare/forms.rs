@@ -39,7 +39,7 @@ pub(crate) fn inputs(tools: &Tools<'_>, operation: &Operation) -> PyResult<Optio
                 });
                 continue;
             }
-            Source::Caller | Source::Client | Source::Injected(_) => return Ok(None),
+            Source::Caller | Source::Client | Source::LastEventId | Source::Injected(_) => return Ok(None),
         };
         let (Some(param), (builder, default)) = (found, argument.parts()) else {
             return Ok(None);

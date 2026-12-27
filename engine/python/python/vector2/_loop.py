@@ -30,6 +30,9 @@ _WINDOWS = sys.platform == "win32"
 # A module adds itself to these when it is imported; the engine imports no module.
 # Each `on_open(units)` runs at every start, when the modules are open.
 on_open = []
+# Each `on_serve()` runs when an app is served, after the modules said `ready`;
+# not for a command that only opens the modules.
+on_serve = []
 # Each `around(tenant, writes)` is an async context manager; `writes` is True for a
 # command, False for a query (it only reads) and None for a stream. It is entered around
 # the handlers of units that call a module (see `Steps.wraps`).
@@ -226,6 +229,8 @@ async def serving(app, host=None, port=None, shared=None, listen=True):
             # Before `ready`, so a module can run work and call routes from there.
             loop.add_reader(server.fileno(), server.drain)
             await _started(app, "ready")
+            for begin in on_serve:
+                begin()
             if listen:
                 server.start()
                 if shared is not None:

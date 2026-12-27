@@ -18,7 +18,7 @@ use super::marks::OPERATION;
 use super::shape::keeps_rules;
 use super::work_find::{class_of, marked};
 use super::work_mark::read_mark;
-use super::tools::{Parameter, Tools, module_of, type_name};
+use super::tools::{Parameter, Tools, module_of, own, type_name};
 use super::units::{Wiring, raise, refuse_provided};
 use crate::errors::stop;
 use crate::values::{Caller, ClientAddress, is_class};
@@ -176,6 +176,33 @@ pub(crate) fn collect<'py>(
     }
 }
 
+/// The options that the module `events` gets from the parameter of a listener:
+/// the name of its event and of the parameter.
+fn listened<'py>(
+    graph: &mut Wiring<'_, '_, 'py>,
+    hint: &Bound<'py, PyAny>,
+    parameter: &str,
+    here: &str,
+    given: usize,
+) -> PyResult<[(String, Owned); 2]> {
+    let durable = match own(hint, "__vector2_event__")? {
+        Some(mark) => mark.getattr("durable")?.is_truthy()?,
+        None => false,
+    };
+    if !durable || given > 0 {
+        stop!(
+            "{here}: a @listen method has one parameter, of a class marked with \
+             @event(durable=True)"
+        );
+    }
+    let name = type_name(hint);
+    graph.world().flows.one_name(&name, hint.as_ptr() as usize)?;
+    Ok([
+        ("event".into(), Owned::Text(name)),
+        ("param".into(), Owned::Text(parameter.into())),
+    ])
+}
+
 struct Method<'a, 'py> {
     tools: &'a Tools<'py>,
     class: &'a Bound<'py, PyAny>,
@@ -190,7 +217,7 @@ struct Method<'a, 'py> {
 impl<'py> Method<'_, 'py> {
     fn compile(self, graph: &mut Wiring<'_, '_, 'py>, this: This) -> PyResult<WorkDraft> {
         let (tools, place) = (self.tools, &self.place);
-        let (module, options) = read_mark(tools, &self.mark, place)?;
+        let (module, mut options) = read_mark(tools, &self.mark, place)?;
         if !(self.installed)(&module) {
             stop!(
                 "{place} is marked for the module {module}, which is not in use. Run: vector2 \
@@ -235,6 +262,9 @@ impl<'py> Method<'_, 'py> {
                 } else if is_class::<ClientAddress>(&hint) {
                     stop!("{here}: work has no client, so no address. Remove the parameter.");
                 } else {
+                    if module == "events" {
+                        options.extend(listened(graph, &hint, &parameter.name, &here, fields.len())?);
+                    }
                     let (ty, builder) = travel(tools, &hint, &here)?;
                     if let Some(default) = &parameter.default
                         && !keeps_rules(&ty, default)
@@ -264,6 +294,9 @@ impl<'py> Method<'_, 'py> {
                 name: PyString::intern(tools.py, &parameter.name).unbind(),
                 from,
             });
+        }
+        if module == "events" && fields.len() != 1 {
+            stop!("{place}: a @listen method has one parameter of the event type, such as paid: Paid");
         }
         let info = WorkInfo {
             name: place.clone(),

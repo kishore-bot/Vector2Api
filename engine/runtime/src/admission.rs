@@ -329,6 +329,12 @@ fn raw_request(route: &Route, head: &Head<'_>, params: Vec<Box<str>>) -> Option<
     })
 }
 
+/// The `Last-Event-ID` header, when it is a short plain text.
+fn last_event_id(headers: &http::HeaderMap) -> Option<Box<str>> {
+    let value = headers.get("last-event-id")?.to_str().ok()?;
+    (!value.is_empty() && value.len() <= 128).then(|| value.into())
+}
+
 pub(crate) fn assemble(
     index: usize,
     route: &Route,
@@ -351,6 +357,9 @@ pub(crate) fn assemble(
         path: values.path,
         data: None,
         events: route.streams && wants_events(head.headers),
+        last_event_id: (route.streams && wants_events(head.headers))
+            .then(|| last_event_id(head.headers))
+            .flatten(),
         live_body: route.live_body,
         essential: route.essential,
         permits: holds.permits,

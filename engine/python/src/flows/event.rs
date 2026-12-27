@@ -7,6 +7,9 @@ use bytes::Bytes;
 use pyo3::prelude::*;
 use pyo3::types::PyType;
 use v2_flow::{Hub, Setting};
+use v2_schema::Type;
+
+use crate::declare::Builder;
 
 /// The most bytes of one event as JSON.
 pub(crate) const ITEM_MAX: usize = 64 * 1024 - 16;
@@ -19,8 +22,23 @@ const TENANTS_KEPT: usize = 1_000;
 /// One event as it was sent: the object for Python, and its JSON for clients,
 /// written once for all of them.
 pub(crate) struct Item {
-    pub object: Py<PyAny>,
+    /// None: a stored event that no longer fits its type.
+    pub object: Option<Py<PyAny>>,
     pub json: Bytes,
+    /// The order of a stored event of a durable type; 0 for the others.
+    pub place: i64,
+    /// The id of a stored event, the `id:` of a server-sent event.
+    pub id: Option<Box<str>>,
+}
+
+/// What a `durable=True` type has besides: its events are stored by the module
+/// `events`.
+pub(crate) struct Durable {
+    /// The field of `key=`.
+    pub key: Option<String>,
+    /// How a stored event becomes an object again.
+    pub input: Type,
+    pub builder: Builder,
 }
 
 /// None is the one channel of a `shared=True` type.
@@ -62,6 +80,7 @@ impl PartialEq for Item {
 
 pub(crate) struct Event {
     pub name: String,
+    pub durable: Option<Durable>,
     pub class: Py<PyType>,
     pub settings: Settings,
     /// Somebody injects `Send` of it.
@@ -73,9 +92,10 @@ pub(crate) struct Event {
 }
 
 impl Event {
-    pub fn new(name: String, class: Py<PyType>, settings: Settings) -> Self {
+    pub fn new(name: String, class: Py<PyType>, settings: Settings, durable: Option<Durable>) -> Self {
         Self {
             name,
+            durable,
             class,
             settings,
             sent: AtomicBool::new(false),
@@ -125,7 +145,8 @@ impl Events {
 
     /// A type that somebody sends and nobody reads, or the other way round.
     pub fn unused(&self) -> impl Iterator<Item = String> {
-        self.0.iter().filter_map(|event| {
+        let inside = self.0.iter().filter(|event| event.durable.is_none());
+        inside.filter_map(|event| {
             let (sent, read) = (event.sent.load(Relaxed), event.read.load(Relaxed));
             let name = &event.name;
             match (sent, read) {
@@ -142,7 +163,9 @@ impl Events {
 
     /// What several workers cannot serve.
     pub fn refused_with(&self, workers: u64) -> Option<String> {
-        let event = self.0.iter().find(|event| !event.settings.local)?;
+        // Stored events reach every worker: the table is looked at.
+        let mut inside = self.0.iter().filter(|event| event.durable.is_none());
+        let event = inside.find(|event| !event.settings.local)?;
         (workers > 1).then(|| {
             let name = &event.name;
             format!(

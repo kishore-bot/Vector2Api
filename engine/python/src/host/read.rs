@@ -85,6 +85,7 @@ pub(super) fn app<'py>(
     refuse_hooked_contracts(&contracts, &features, &by_feature)?;
     let mut world = PyWorld::new(&tools, config, provided, features);
     world.contracts = contracts;
+    world.flows.stored = installed("events");
     let providers = units.iter().map(|unit| world.describe(unit));
     let providers = providers.collect::<PyResult<Vec<_>>>()?;
     let (mut provide, replace) = (

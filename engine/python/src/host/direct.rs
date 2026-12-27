@@ -40,6 +40,10 @@ pub(super) struct Direct {
 /// bases as the `db` module does, so no property of a foreign class runs.
 pub(super) fn calls_modules(class: &Bound<'_, PyAny>) -> PyResult<bool> {
     for one in class.cast::<PyType>()?.mro() {
+        // The class itself may say so, as `Send` of a stored event does.
+        if one.getattr("__dict__")?.contains(MARK)? {
+            return Ok(true);
+        }
         for value in one.getattr("__dict__")?.call_method0("values")?.try_iter()? {
             if value?.getattr_opt(MARK)?.is_some() {
                 return Ok(true);

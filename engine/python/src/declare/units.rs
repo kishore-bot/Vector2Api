@@ -26,7 +26,7 @@ use super::world::PyWorld;
 use crate::checking;
 use crate::errors::{StartupError, from_core, stop};
 use crate::flows::passed_type;
-use crate::values::{Caller, ClientAddress, is_class};
+use crate::values::{Caller, ClientAddress, LastEventId, is_class};
 
 const COMMANDS: [&str; 4] = ["POST", "PUT", "PATCH", "DELETE"];
 
@@ -54,6 +54,8 @@ impl Argument {
 pub(crate) enum Source {
     Caller,
     Client,
+    /// The `Last-Event-ID` header.
+    LastEventId,
     Path(usize, Argument),
     Query(usize, Argument),
     Body(Builder),
@@ -353,6 +355,10 @@ impl<'py> Handler<'_, 'py> {
                     stop!("{here}: a public handler has no caller");
                 }
                 sources.push(Source::Caller);
+                continue;
+            }
+            if is_class::<LastEventId>(&hint) {
+                sources.push(Source::LastEventId);
                 continue;
             }
             if is_class::<ClientAddress>(&hint) {
