@@ -1,0 +1,10 @@
+[module]
+name = "nlweb"
+about = "Experimental NLWeb JSON search over tenant documents"
+state = "trial"
+needs = ["rag"]
+gives = ["nlweb.paths/1", "nlweb.ask/1"]
+private = ["nlweb.paths/1", "nlweb.ask/1"]
+caller = true
+paths = "nlweb.paths/1"
+uses = ["rag.search/1"]

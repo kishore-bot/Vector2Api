@@ -1,0 +1,7 @@
+[module]
+name = "oasf"
+about = "Experimental OASF agent record export"
+state = "trial"
+needs = []
+caller = true
+gives = ["oasf.record/1"]

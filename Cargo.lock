@@ -5842,6 +5842,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "v2-a2ui"
+version = "2.0.0-dev"
+dependencies = [
+ "http",
+ "serde_json",
+ "v2-sdk",
+]
+
+[[package]]
 name = "v2-abi"
 version = "2.0.0-dev"
 
@@ -5860,6 +5869,15 @@ dependencies = [
  "v2-loader",
  "v2-sdk",
  "v2-userdata-contract",
+]
+
+[[package]]
+name = "v2-agui"
+version = "2.0.0-dev"
+dependencies = [
+ "serde",
+ "serde_json",
+ "v2-sdk",
 ]
 
 [[package]]
@@ -6560,6 +6578,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "v2-nlweb"
+version = "2.0.0-dev"
+dependencies = [
+ "serde",
+ "serde_json",
+ "v2-sdk",
+]
+
+[[package]]
 name = "v2-notify"
 version = "2.0.0-dev"
 dependencies = [
@@ -6574,6 +6601,16 @@ dependencies = [
  "v2-db-use",
  "v2-sdk",
  "v2-userdata-contract",
+]
+
+[[package]]
+name = "v2-oasf"
+version = "2.0.0-dev"
+dependencies = [
+ "chrono",
+ "http",
+ "serde_json",
+ "v2-sdk",
 ]
 
 [[package]]
@@ -7077,6 +7114,17 @@ version = "2.0.0-dev"
 dependencies = [
  "serde_json",
  "v2-db-use",
+ "v2-sdk",
+]
+
+[[package]]
+name = "v2-utcp"
+version = "2.0.0-dev"
+dependencies = [
+ "http",
+ "serde_json",
+ "tokio",
+ "v2-client",
  "v2-sdk",
 ]
 
