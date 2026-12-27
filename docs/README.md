@@ -79,6 +79,7 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 - [check.md](check.md): `vector2 check` and its JSON.
 - [format.md](format.md): `vector2 format`, layout and unused imports.
 - [testing.md](testing.md): test an app without a port, as any caller.
+- [fuzz.md](fuzz.md): call every route with made-up input and see what breaks.
 - [doctor.md](doctor.md): `vector2 audit` (known faults in packages) and `vector2 doctor`.
 - [decision.md](decision.md): why the code is as it is, and a warning when that code changed.
 - [vscode.md](vscode.md): the VS Code extension, suggestions and safe changes.
