@@ -1,4 +1,5 @@
-//! Kafka for events: the module `kafka`, on `krafka` (Rust, no librdkafka).
+//! Kafka for events: the module `kafka`, on `rdkafka`: librdkafka, the C
+//! library, built from its source and linked in.
 //!
 //! An event goes to the topic of `send` with `acks=all` and counts as sent only
 //! after that answer. Messages are read by a consumer group without auto commit:
@@ -27,16 +28,14 @@ impl Driver for Kafka {
         if !["plain", "scram-sha-256", "scram-sha-512"].contains(&config.extra("sasl", "plain")) {
             return Err(config.wrong("sasl is \"plain\", \"scram-sha-256\" or \"scram-sha-512\""));
         }
-        // Room for the request (5 s) and the wait (2 s) of the producer.
-        if config.send_timeout < 9 {
-            return Err(config.wrong("send_timeout is at least 9 seconds for Kafka"));
+        // librdkafka gets a second less, so that it can say what failed.
+        if config.send_timeout < 3 {
+            return Err(config.wrong("send_timeout is at least 3 seconds for Kafka"));
         }
         Ok(())
     }
 
     async fn connect(config: &Config) -> Result<Self::Link, Fault> {
-        // Two providers in one process would make rustls refuse to choose.
-        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         link::connect(config).await
     }
 }

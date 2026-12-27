@@ -69,7 +69,7 @@ accept = []
 tenants = []
 # secret = "..."
 max_open = 16        # unsettled messages in one process, 1 to 100
-send_timeout = 10    # seconds, 1 to 30 (Kafka: 9 or more); well below [events] lease
+send_timeout = 10    # seconds, 1 to 30 (Kafka: 3 or more); well below [events] lease
 keep_days = 7
 ```
 

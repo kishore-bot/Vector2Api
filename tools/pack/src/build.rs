@@ -16,10 +16,21 @@ pub fn library_file_name(os: &str, lib_name: &str) -> Result<String, String> {
     }
 }
 
+/// The package that builds a C library (librdkafka) from its source, and the
+/// standard it is built in. Said here, so that it does not depend on the default
+/// of the compiler.
+const C_CODE: &str = "v2-kafka";
+const C_STANDARD: &str = "-std=gnu23";
+
 /// Runs `cargo build --profile dist` for one package, from the repo root.
 /// Cargo's output goes to stderr, so stdout stays the wheel path only.
 pub fn build_library(repo_root: &Path, package: &str) -> Result<(), String> {
-    let status = Command::new("cargo")
+    let mut cargo = Command::new("cargo");
+    if package == C_CODE {
+        let flags = std::env::var("CFLAGS").unwrap_or_default();
+        cargo.env("CFLAGS", format!("{flags} {C_STANDARD}").trim_start());
+    }
+    let status = cargo
         .args(["build", "--profile", "dist", "-p", package, "--lib"])
         .current_dir(repo_root)
         .stdout(Stdio::from(std::io::stderr()))
