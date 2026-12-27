@@ -3,6 +3,7 @@
 
 use v2_config::FLAVORS;
 
+use crate::args_checks::{Audit, Doctor, parse_audit, parse_doctor};
 use crate::args_modules::{parse_modules, parse_secrets};
 use crate::args_new::{NewApp, NewFeature, Reshape, parse_new, parse_reshape};
 use crate::args_tools::{Call, Explain, parse_call, parse_explain};
@@ -68,6 +69,10 @@ pub enum Command {
     Explain(Explain),
     /// One request to a route of the app, in dev.
     Call(Call),
+    /// Known faults in the packages of the project.
+    Audit(Audit),
+    /// Whether this computer can run the app.
+    Doctor(Doctor),
     Child(Child),
     /// A process of `dev` that has imported ahead and forks the versions.
     Template(Child),
@@ -150,6 +155,8 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         "split" | "join" => Ok(Command::Reshape(parse_reshape(word, rest)?)),
         "explain" => Ok(Command::Explain(parse_explain(rest)?)),
         "call" => Ok(Command::Call(parse_call(rest)?)),
+        "audit" => Ok(Command::Audit(parse_audit(rest)?)),
+        "doctor" => Ok(Command::Doctor(parse_doctor(rest)?)),
         other if other.starts_with('-') => Err(texts::unknown_command(other)),
         other => named(other, rest),
     }
@@ -374,7 +381,7 @@ mod tests {
 
     #[test]
     fn engine_words_never_become_named_commands() {
-        for word in ["_child", "call", "check", "dev", "explain", "help", "info", "install", "join", "list", "new", "remove", "run", "secrets", "split"] {
+        for word in ["_child", "audit", "call", "check", "dev", "doctor", "explain", "help", "info", "install", "join", "list", "new", "remove", "run", "secrets", "split"] {
             assert!(!matches!(parse(&words(word)), Ok(Command::Named(_))), "{word} is an engine word");
         }
     }

@@ -29,6 +29,13 @@ Usage:
       Send one request to a route of the app, in dev only. The body comes on
       standard input, the token in VECTOR_TOKEN. Without --url the app is
       started for this one request.
+  vector2 doctor [--flavor FLAVOR] [--app FILE] [--json]
+      Whether this computer can run the app: Python, modules, port, databases,
+      certificates, disk. Changes nothing. Exit code 1 on a fault.
+  vector2 audit [--app FILE] [--save FILE | --offline FILE]
+      Known faults in the packages of the project. Sends their names and versions
+      to api.osv.dev, nothing else. Exit code 1 on a fault, 2 when it could not
+      check.
   vector2 new NAME [--shape monolith|modular|services] [--from FOLDER] [--no-install]
               [--no-container]
       A new app in the folder NAME, with one feature and .venv. FOLDER holds the

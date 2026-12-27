@@ -3,9 +3,11 @@
 //! (`cli.rs`) imports and runs the app.
 
 mod args;
+mod args_checks;
 mod args_modules;
 mod args_new;
 mod args_tools;
+mod audit;
 pub mod batch;
 pub mod catalog;
 mod choose;
@@ -15,6 +17,7 @@ pub mod modules;
 pub mod programs;
 pub mod scaffold;
 pub mod dev;
+mod doctor;
 mod link;
 mod notify;
 mod process;
@@ -27,6 +30,9 @@ mod version;
 mod watch;
 
 pub use args::{Check, Child, Command, Named, Serve, parse};
+pub use args_checks::{Audit, Doctor};
+pub use audit::audit;
+pub use doctor::{Facts, doctor};
 pub use args_new::{NewApp, NewFeature, Reshape};
 pub use args_tools::{Asked, Call, Explain};
 pub use commands::take_entry;

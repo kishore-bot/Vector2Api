@@ -13,6 +13,7 @@
 - [container.md](container.md): the container file, for Podman and Docker.
 - [format.md](format.md): `vector2 format`, layout and unused imports.
 - [testing.md](testing.md): test an app without a port, as any caller.
+- [doctor.md](doctor.md): `vector2 audit` (known faults in packages) and `vector2 doctor`.
 - [vscode.md](vscode.md): the VS Code extension, suggestions and safe changes.
 - [sessions_live.md](sessions_live.md): `@session`, live talk with a client over a WebSocket.
 - [sessions.md](sessions.md): the login of a browser in cookies, and when it ends.

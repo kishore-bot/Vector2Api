@@ -5896,13 +5896,24 @@ version = "2.0.0-dev"
 name = "v2-cli"
 version = "2.0.0-dev"
 dependencies = [
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "rcgen",
  "ring",
  "ruff_python_parser",
  "rustix",
+ "rustls",
+ "rustls-native-certs",
+ "serde_json",
+ "tempfile",
  "tokio",
+ "tokio-rustls",
  "toml 1.2.3+spec-1.1.0",
  "v2-circles",
  "v2-config",
+ "v2-core",
+ "v2-loader",
  "v2-server",
  "v2-studio-format",
 ]

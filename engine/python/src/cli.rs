@@ -83,6 +83,9 @@ pub(crate) fn main(py: Python<'_>) -> i32 {
         Command::Check(check) => check_app(py, check),
         Command::Explain(asked) => explain_app(py, asked),
         Command::Call(asked) => call_app(py, asked),
+        // Its exit codes are its own: 2 is "could not check".
+        Command::Audit(asked) => return v2_cli::audit(&asked),
+        Command::Doctor(asked) => return doctor_command(py, &asked),
         Command::Child(child) => child_process(py, child),
         #[cfg(target_os = "linux")]
         Command::Template(child) => template::template_process(py, &child),
@@ -140,6 +143,25 @@ fn module_env(py: Python<'_>) -> PyResult<v2_cli::ModuleEnv> {
         folder: std::env::current_dir()?,
         package,
     })
+}
+
+/// `vector2 doctor`: hands over what only this Python knows.
+fn doctor_command(py: Python<'_>, asked: &v2_cli::Doctor) -> i32 {
+    let facts = module_env(py).map(|env| {
+        let version = py.version_info();
+        v2_cli::Facts {
+            python: (version.major, version.minor),
+            uvloop: py.import("uvloop").map(drop).map_err(|error| error.to_string()),
+            package: env.package,
+        }
+    });
+    match facts {
+        Ok(facts) => v2_cli::doctor(asked, &facts),
+        Err(error) => {
+            error.print(py);
+            1
+        }
+    }
 }
 
 /// `vector2 secrets set|list|remove`: the vault of the app folder.
@@ -203,6 +225,8 @@ fn folder_of(command: &Command) -> Option<PathBuf> {
         Command::Reshape(asked) => Some(asked.target.folder()),
         Command::Help
         | Command::Version
+        | Command::Audit(_)
+        | Command::Doctor(_)
         | Command::New(_)
         | Command::Modules(_)
         | Command::Secrets(_) => None,
