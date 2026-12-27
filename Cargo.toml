@@ -57,6 +57,7 @@ members = [
     "modules/observe/wire",
     "modules/observe/pulse",
     "modules/observe/otel",
+    "modules/protocols/a2a",
     "modules/protocols/graphql",
     "modules/protocols/grpc",
     "modules/protocols/jsonrpc",
