@@ -218,12 +218,31 @@ fn bound(column: &Column, tenant: &Datum, row: Option<&Datum>) -> Result<Vec<u8>
     part(&mut out, column.field.as_bytes());
     match row {
         None => {}
-        Some(Datum::Text(text)) if column.uuid => part(&mut out, text.to_ascii_lowercase().as_bytes()),
+        Some(Datum::Text(text)) if column.uuid => part(&mut out, one_spelling(text).as_bytes()),
         Some(Datum::Text(text)) => part(&mut out, text.as_bytes()),
         Some(Datum::Int(number)) => part(&mut out, number.to_string().as_bytes()),
         Some(_) => return Err(Fault::Broken("an encrypted field needs the key of its row".into())),
     }
     Ok(out)
+}
+
+/// A UUID as the database gives it back: small letters and four hyphens. A client
+/// may write it without them or in braces, and PostgreSQL finds the row either way.
+fn one_spelling(text: &str) -> String {
+    let mut out = String::with_capacity(36);
+    for found in text.chars().filter(|c| !matches!(c, '-' | '{' | '}')) {
+        if !found.is_ascii_hexdigit() || out.len() >= 36 {
+            return text.to_ascii_lowercase();
+        }
+        if matches!(out.len(), 8 | 13 | 18 | 23) {
+            out.push('-');
+        }
+        out.push(found.to_ascii_lowercase());
+    }
+    match out.len() {
+        36 => out,
+        _ => text.to_ascii_lowercase(),
+    }
 }
 
 fn key(text: &str, setting: &str) -> Result<Key, String> {
