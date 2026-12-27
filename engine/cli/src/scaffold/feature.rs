@@ -78,7 +78,10 @@ pub fn new_feature(
     if !has_folder {
         files.push(("features/__init__.py".to_owned(), String::new()));
     }
-    files.extend(feature_files(name, &fields, &has));
+    files.extend(match asked.small {
+        true => small_files(name, &has),
+        false => feature_files(name, &fields, &has),
+    });
     if has.testing && !write::is_file(&root.join("conftest.py"))? {
         files.push(("conftest.py".to_owned(), templates::CONFTEST.to_owned()));
     }
@@ -122,11 +125,23 @@ pub fn new_feature(
             made.left.push(format!("then {service_line}"));
         }
     }
-    made.left.extend(notes(name, &has, &app.callers, wired));
+    // The small one has one route, open to everybody: nothing to tell.
+    if !asked.small {
+        made.left.extend(notes(name, &has, &app.callers, wired));
+    }
     if has.testing {
         made.left.push("run the new test with pytest".into());
     }
     Ok(made)
+}
+
+/// `unit.py`, `service.py` and a test of the one route.
+fn small_files(name: &str, has: &Has) -> Vec<(String, String)> {
+    let mut files = templates::feature_files(name);
+    if has.testing {
+        files.push(templates::test_file(name));
+    }
+    files
 }
 
 /// The files with their texts. Without `testing` no test is written.

@@ -131,7 +131,7 @@ fn a_link_is_never_followed() {
     assert!(new_app(&env(&root), &asked("shop", Shape::Modular), &taken()).is_err());
     fs::write(root.join("app.py"), "app = App()\n").expect("file");
     std::os::unix::fs::symlink(&outside, root.join("features")).expect("link");
-    let asked = NewFeature { name: "orders".into(), fields: Vec::new(), service: None, target: Target::parse("app.py") };
+    let asked = NewFeature { name: "orders".into(), fields: Vec::new(), small: false, service: None, target: Target::parse("app.py") };
     let app = root.join("app.py");
     let source = AppSource { file: &app, wired: Err("x".into()), callers: Callers::Module };
     assert!(new_feature(&root, &asked, &taken(), &source).is_err());
@@ -149,7 +149,7 @@ fn a_new_feature_joins_the_app_and_the_only_service() {
     let before = fs::read_to_string(&app).expect("read");
     let first = fs::read_to_string(root.join("features/greetings/unit.py")).expect("read");
     let after = format!("{before}# wired\n");
-    let asked = NewFeature { name: "orders".into(), fields: Vec::new(), service: None, target: Target::parse("app.py") };
+    let asked = NewFeature { name: "orders".into(), fields: Vec::new(), small: false, service: None, target: Target::parse("app.py") };
     let source = AppSource { file: &app, wired: Ok((before, after.clone())), callers: Callers::Module };
     new_feature(&root, &asked, &taken(), &source).expect("made");
     assert_eq!(fs::read_to_string(&app).expect("read"), after);
@@ -169,9 +169,12 @@ fn without_a_database_the_service_keeps_the_rows_and_with_one_there_is_a_table()
     let app = root.join("app.py");
     let source = AppSource { file: &app, wired: Err("x".into()), callers: Callers::Module };
     let make = |name: &str| {
-        let asked = NewFeature { name: name.into(), fields: Vec::new(), service: None, target: Target::parse("app.py") };
+        let asked = NewFeature { name: name.into(), fields: Vec::new(), small: false, service: None, target: Target::parse("app.py") };
         new_feature(&root, &asked, &taken(), &source).expect("made")
     };
+    let small = NewFeature { name: "pings".into(), fields: Vec::new(), small: true, service: None, target: Target::parse("app.py") };
+    let small = new_feature(&root, &small, &taken(), &source).expect("made");
+    assert_eq!(small.files, ["features/pings/__init__.py", "features/pings/service.py", "features/pings/unit.py"]);
     let made = make("orders");
     let has = |made: &super::Made, end: &str| made.files.iter().any(|one| one.ends_with(end));
     assert!(!has(&made, "model.py") && !has(&made, "repo.py") && has(&made, "dto.py"));
@@ -195,7 +198,7 @@ fn a_split_app_keeps_its_config_when_app_py_is_not_changed() {
     let root = root.join("shop");
     let app = root.join("app.py");
     let config = fs::read_to_string(root.join("vector.toml")).expect("read");
-    let asked = NewFeature { name: "orders".into(), fields: Vec::new(), service: None, target: Target::parse("app.py") };
+    let asked = NewFeature { name: "orders".into(), fields: Vec::new(), small: false, service: None, target: Target::parse("app.py") };
     let source = AppSource { file: &app, wired: Err("two calls".into()), callers: Callers::Module };
     let made = new_feature(&root, &asked, &taken(), &source).expect("made");
     assert_eq!(fs::read_to_string(root.join("vector.toml")).expect("read"), config);

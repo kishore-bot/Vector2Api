@@ -86,6 +86,9 @@ service keeps the rows in memory, each worker its own, and a restart empties
 them. The routes are the same. The command says how to get a table: add the
 database, delete the feature and its two places in `app.py`, and make it again.
 
+**`--small`** writes only `__init__.py`, `unit.py` and `service.py` with one
+route, and its test. `vector2 new NAME` makes its first feature like this.
+
 It adds the feature to `App(...)` in `app.py`, and in a split app to one service.
 No file of another feature is changed, and no file is written over. When
 `app.py` does not have exactly one `App(...)` call, or already uses the name, it

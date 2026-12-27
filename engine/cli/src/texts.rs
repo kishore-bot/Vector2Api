@@ -55,7 +55,7 @@ Usage:
       wheels; the public index is never asked. It also gets a Containerfile.
   vector2 new container [--app FILE]
       Containerfile and .dockerignore for an app that is there.
-  vector2 new feature NAME [FIELD:TYPE ...] [--service SERVICE] [--app FILE]
+  vector2 new feature NAME [FIELD:TYPE ...] [--small] [--service SERVICE] [--app FILE]
       A new feature in features/NAME, given to App(...). Fields: title:str price:Decimal.
   vector2 split NAME [--dry-run] [--app FILE]
   vector2 join NAME [--into SERVICE] [--dry-run] [--app FILE]

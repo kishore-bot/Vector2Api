@@ -50,7 +50,7 @@ pub(super) fn feature_command(py: Python<'_>, asked: &NewFeature) -> Outcome {
     scaffold::check_feature(&asked.name, &taken).map_err(Failed::Say)?;
     let package = module_env(py)?.package;
     // Without somebody who says who calls, the closed routes would stop the start.
-    let token = match scaffold::names_callers(&root, &package) {
+    let token = match asked.small || scaffold::names_callers(&root, &package) {
         true => None,
         false => Some(dev_token(py)?),
     };
