@@ -205,11 +205,19 @@ class Words:
     def one(self, id: int) -> Word:
         return get(Word, id)
 
+    @db
+    def new(self, text: str) -> Word:
+        return add(Word(text=text))
+
 
 @contract
 class Dictionary(Protocol):
     @query
     async def one(self, id: int) -> Word: ...
+
+    # A query that writes: Python refuses it, so a command cannot go around it.
+    @query
+    async def make(self, text: str) -> Word: ...
 
 
 @service
@@ -219,6 +227,9 @@ class DictionaryService(Dictionary):
     async def one(self, id: int) -> Word:
         return await self.words.one(id)
 
+    async def make(self, text: str) -> Word:
+        return await self.words.new(text)
+
 
 @unit(path="/words")
 class Shelf:
@@ -227,6 +238,10 @@ class Shelf:
     @query(path="/{id}", public=True)
     async def one(self, id: int) -> Word:
         return await self.dictionary.one(id)
+
+    @command(path="/{text}", public=True)
+    async def make(self, text: str) -> Word:
+        return await self.dictionary.make(text)
 
 
 def logged(function):
@@ -404,12 +419,13 @@ async def test_both_ways_answer_the_same(serving, ran, token):
 async def test_what_is_not_only_handed_on_runs_in_python(serving, ran):
     async with serving(app()) as (client, _):
         ann = client.bearer("a")
-        for path in ("constant/1", "expression/1", "unused/1", "default", "caller/1", "decorated/1", "write/pin"):
+        for path in ("constant/1", "expression/1", "unused/1", "default", "caller/1", "decorated/1"):
             ran.clear()
-            method = "POST" if path.startswith("write") else "GET"
-            answer = await client.call(method, f"/items/n/{path}", None, ann)
+            answer = await client.call("GET", f"/items/n/{path}", None, ann)
             assert (answer.status, len(ran)) == (200, 1), (path, answer.text)
         ran.clear()
+        answer = await client.call("POST", "/items/n/write/pin", None, ann)
+        assert (answer.status, len(ran)) == (200, 0), answer.text
         answer = await client.call("GET", "/items/n/reads-a-write/pin", None, ann)
         assert (answer.status, len(ran)) == (500, 1), answer.text
 
@@ -464,7 +480,7 @@ def test_explain_says_how_each_route_is_answered(tmp_path):
     )
     assert "GET /w/a/{id}: without Python" in done.stdout, done.stdout + done.stderr
     assert "GET /w/b/{id}: through Python: " in done.stdout, done.stdout
-    assert "POST /w/c: through Python: it writes" in done.stdout, done.stdout
+    assert "POST /w/c: without Python" in done.stdout, done.stdout
 
 
 @pytest.mark.parametrize("flavor", ["dev", "uat"])
@@ -486,6 +502,10 @@ async def test_a_contract_is_followed_only_where_it_checks_nothing(serving, ran,
         assert len(ran) == (1 if flavor == "dev" else 0)
         missing = await client.call("GET", "/words/9")
         assert missing.status == 404
+        ran.clear()
+        written = await client.call("POST", "/words/no")
+        assert (written.status, len(ran)) == (500, 1), written.text
+        assert (await client.call("GET", "/words/2")).status == 404
 
 
 ROWS = [

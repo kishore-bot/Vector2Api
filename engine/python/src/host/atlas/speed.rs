@@ -7,8 +7,8 @@ use super::Made;
 use super::database::Data;
 use super::nodes::Graph;
 use crate::declare::{Operation, inputs};
-use crate::host::direct::{NOT_INPUTS, WRITES, barred};
-use crate::host::forward::{self, Owners, Step};
+use crate::host::direct::{NOT_INPUTS, barred};
+use crate::host::forward::{self, Behind, Owners, Step};
 
 pub(super) fn note(
     made: &Made<'_, '_, '_>,
@@ -36,7 +36,7 @@ fn reason<'py>(
     if let Some(why) = barred(operation) {
         return Ok(Some(why.into()));
     }
-    let mut owners = Nodes { made, graph, contract: None };
+    let mut owners = Nodes { made, graph, contract: None, crossed: false };
     let (unit, function) = match owners.method(unit, &operation.function)? {
         Ok(found) => found,
         Err(why) => return Ok(Some(why)),
@@ -50,13 +50,22 @@ fn reason<'py>(
     let Some(db) = data.known(&declared) else {
         return Ok(Some("explain could not read the @db function".into()));
     };
-    if end.order.is_some() && db.writes {
-        return Ok(Some(WRITES.into()));
+    if end.order.is_some() {
+        let reads = matches!(operation.method.as_str(), "GET" | "QUERY") && !operation.streams;
+        let behind = Behind {
+            writes: db.writes,
+            tenant: db.tenant,
+            reads,
+            public: operation.public,
+            contract: owners.crossed,
+        };
+        if let Some(why) = behind.python() {
+            return Ok(Some(why.into()));
+        }
     }
-    if end.order.is_some() && db.tenant && operation.public {
-        return Ok(Some("a public route has no tenant, and the model belongs to one".into()));
-    }
-    Ok(inputs(made.world.tools, operation)?.is_none().then(|| NOT_INPUTS.into()))
+    let found = inputs(made.world.tools, operation)?;
+    let taken = found.and_then(|inputs| forward::arranged(inputs, end.order));
+    Ok(taken.is_none().then(|| NOT_INPUTS.into()))
 }
 
 struct Nodes<'a, 'm, 't, 'py> {
@@ -64,6 +73,8 @@ struct Nodes<'a, 'm, 't, 'py> {
     graph: &'a Graph<'py>,
     /// The contract that the last step went through.
     contract: Option<String>,
+    /// Any step went through a contract.
+    crossed: bool,
 }
 
 impl<'py> Owners<'py> for Nodes<'_, '_, '_, 'py> {
@@ -89,6 +100,7 @@ impl<'py> Owners<'py> for Nodes<'_, '_, '_, 'py> {
 
     fn method(&mut self, owner: usize, name: &str) -> Step<(usize, Bound<'py, PyAny>)> {
         if let Some(id) = self.contract.take() {
+            self.crossed = true;
             let last = id.rsplit('.').next().unwrap_or_default();
             let mut specs = self.made.world.contracts.values().map(|given| &given.spec);
             let method = specs

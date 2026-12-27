@@ -182,12 +182,25 @@ Back to [start.md](start.md).
 
 A route whose whole body (a docstring may stand before it) is `return await self.a.b(...)` costs no Python. The engine follows such layers, at most 8, to the `@db` method, and answers the route itself. Permission, rate, deadline and errors stay the same.
 
+This holds for a `@query` and for a `@command`. A command runs as that one plan in a transaction of its own, and the audit log names the caller. `caller.user_id` may be handed on:
+
+```python
+@command(allow="tasks:write")
+async def finish(self, id: int, version: int, caller: Caller) -> Task:
+    return await self.tasks.finish(id, version, caller.user_id)
+```
+
+One difference: when the database cannot finish a run now (two writers got in each other's way), a command without Python starts again, at most twice. Through Python it answers 503.
+
+Rules that belong to the write stand in the `@db` function, as `check(...)`. A check that compares a row that another request may change needs `get(..., lock=True)`: without it two requests at once can both pass, with or without Python.
+
 Python runs when anything more happens on the way:
 
 - a parameter is not handed on, is handed on twice, or a constant or an expression is passed;
 - a type or the answer's type differs between two layers, or the answer's class has `__post_init__`;
-- a decorator, a guard, a rule, `once=True`, a `Caller` or an injected parameter;
-- the `@db` method writes;
+- a decorator, a guard, a rule, `once=True` or an injected parameter;
+- anything of a `Caller` but its `user_id` is used, such as `caller.tenant` or the whole `caller`;
+- a `@query` reaches a `@db` method that writes (Python refuses it), or a write is reached behind a contract;
 - a contract in the flavor `dev`, which copies and checks each value, or a call to another service;
 - an object or method that was replaced on the instance.
 

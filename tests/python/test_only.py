@@ -92,6 +92,22 @@ class Api:
     def direct(self) -> list[Task]:
         return find(Task, order=Task.id, limit=50)
 
+    # A command answered without Python, and its twin that Python runs.
+    @command(path="/renamed/{id}/{title}", allow=TaskCan.MINE)
+    async def renamed(self, id: int, title: str) -> None:
+        return await self.tasks.rename(id, title)
+
+    @command(path="/python/{id}/{title}", allow=TaskCan.MINE)
+    async def renamed_too(self, id: int, title: str) -> None:
+        done = await self.tasks.rename(id, title)
+        return done
+
+    # A write and an event: more than handing on, so Python.
+    @command(path="/told/{id}/{title}", allow=TaskCan.MINE)
+    async def told(self, id: int, title: str) -> None:
+        await self.tasks.rename(id, title)
+        await self.changed(Changed(id))
+
     @query(path="/mine", allow=TaskCan.MINE)
     async def mine(self) -> list[str]:
         return [task.title for task in await self.tasks.titles()]
@@ -240,6 +256,28 @@ async def test_a_forwarded_route_keeps_the_rule(serving, monkeypatch):
             assert [task["title"] for task in await ask("GET", "/tasks/handed", who)] == [f"of-{who}"]
         assert await ask("GET", "/tasks/handed", "none") == []
     assert calls == []
+
+
+async def test_a_forwarded_write_keeps_the_rule(serving, monkeypatch):
+    calls = []
+    run = call.run
+
+    async def counted(*args, **kwargs):
+        calls.append(args)
+        return await run(*args, **kwargs)
+
+    async with shop(serving) as (_, ask, ids):
+        monkeypatch.setattr(call, "run", counted)
+        for path, ran in (("renamed", 0), ("python", 1), ("told", 1)):
+            calls.clear()
+            assert await ask("POST", f"/tasks/{path}/{ids['bob']}/taken") == 404, path
+            assert len(calls) == ran, path
+            assert await ask("GET", "/tasks/mine", "bob") == ["of-bob"], path
+            calls.clear()
+            assert await ask("POST", f"/tasks/{path}/{ids['bob']}/{path}", "bob") is None, path
+            assert len(calls) == ran, path
+            assert await ask("GET", "/tasks/mine", "bob") == [path]
+            assert await ask("POST", f"/tasks/{path}/{ids['bob']}/of-bob", "bob") is None
 
 
 async def test_a_direct_route_answers_as_python_does(serving):

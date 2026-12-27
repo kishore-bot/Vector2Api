@@ -1,5 +1,5 @@
 """Read once, at the start: whether a function only hands its parameters on, as
-`return await self.a.b(x, y)`. The engine then answers its route without running it.
+`return await self.a.b(x, caller.user_id)`. The engine then answers its route without running it.
 
 Every function here gives its result, or a text: why Python has to run. In doubt
 it is a text."""
@@ -10,10 +10,14 @@ import inspect
 import types
 import typing
 
+from vector2 import Caller
+
 _SHAPE = "its body is not only `return await self.a.b(parameters)`"
 _VARIES = inspect.CO_VARARGS | inspect.CO_VARKEYWORDS
 _KINDS = _VARIES | inspect.CO_COROUTINE | inspect.CO_GENERATOR | inspect.CO_ASYNC_GENERATOR
 _HAS_DOC = 0x4000000
+# The only attribute of a parameter that may be handed on.
+_USER = ".user_id"
 
 
 def layer(function):
@@ -33,7 +37,8 @@ def layer(function):
     if found is None or not _same(code, found):
         return f"{name}: {_SHAPE}"
     _, attribute, method, positional, named = found
-    handed = [*positional, *(value for _, value in named)]
+    # `caller.user_id` hands on the parameter `caller`; `passes` looks at its type.
+    handed = [value.removesuffix(_USER) for value in (*positional, *(value for _, value in named))]
     own = code.co_varnames[1 : code.co_argcount + code.co_kwonlyargcount]
     if len(handed) != len(own) or set(handed) != set(own):
         return f"{name} does not hand on each of its parameters once"
@@ -45,7 +50,12 @@ def _read(code):
     attributes, loaded, keywords = [], [], ()
     for one in dis.get_instructions(code):
         if one.opname == "LOAD_ATTR":
-            attributes.append(one.argval)
+            if len(attributes) < 2:
+                attributes.append(one.argval)
+            elif one.argval == "user_id" and len(loaded) > 1:
+                loaded[-1] += _USER
+            else:
+                return None
         elif one.opname.startswith("LOAD_FAST"):
             loaded.extend(one.argval if isinstance(one.argval, tuple) else (one.argval,))
         elif one.opname == "LOAD_CONST" and isinstance(one.argval, tuple):
@@ -134,7 +144,8 @@ def found_on(cls, name):
 
 
 def passes(outer, inner, positional, named):
-    """For each parameter of `inner`, the place of the one of `outer` that fills it."""
+    """For each parameter of `inner`, `(place, user)`: the parameter of `outer` that
+    fills it, and whether only its `user_id` does."""
     signature = inspect.signature(inner)
     loose = (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
     if any(one.kind in loose for one in signature.parameters.values()):
@@ -150,15 +161,25 @@ def passes(outer, inner, positional, named):
         above, below = (typing.get_type_hints(one, include_extras=True) for one in (outer, inner))
     except Exception:
         return f"the types of {inner.__qualname__} cannot be read"
+    own = outer.__code__.co_varnames[1 : outer.__code__.co_argcount + outer.__code__.co_kwonlyargcount]
+    places = []
     for target, source in zip(list(signature.parameters)[1:], handed):
-        if target not in below or source not in above or _bare(above[source]) != _bare(below[target]):
+        name = source.removesuffix(_USER)
+        user = name != source
+        if target not in below or name not in above:
             return f"{source} has another type in {inner.__qualname__}"
+        given, wanted = _bare(above[name]), _bare(below[target])
+        # Decided by the type, never by the name: a body may have a `user_id` too.
+        if user and (given is not Caller or wanted is not str):
+            return f"{source} is not the user_id of a Caller handed to a str of {inner.__qualname__}"
+        if not user and given != wanted:
+            return f"{source} has another type in {inner.__qualname__}"
+        places.append((own.index(name), user))
     if "return" not in above or above["return"] != below.get("return"):
         return f"{inner.__qualname__} answers another type"
     if _runs_code(above["return"], set()):
         return "the answer's class has code of its own, such as __post_init__"
-    own = outer.__code__.co_varnames[1 : outer.__code__.co_argcount + outer.__code__.co_kwonlyargcount]
-    return tuple(own.index(one) for one in handed)
+    return tuple(places)
 
 
 def _bare(hint):

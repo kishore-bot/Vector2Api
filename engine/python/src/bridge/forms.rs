@@ -34,6 +34,8 @@ pub(crate) enum Place {
     Path(usize),
     Query(usize),
     Body,
+    /// The `user_id` of the verified caller, never anything of the request.
+    Caller,
 }
 
 /// One argument of a call.
@@ -63,6 +65,11 @@ impl From<TooLong> for Misfit {
 type Made<'a> = Result<Cell<'a>, Misfit>;
 
 impl<'a> Keep<'a> {
+    /// Keeps a text that is made for this call.
+    pub fn text(&'a self, text: String) -> &'a str {
+        self.texts.alloc(text)
+    }
+
     pub fn list(&'a self, cells: Vec<Cell<'a>>) -> Made<'a> {
         let cells: &'a Vec<Cell<'a>> = self.lists.alloc(cells);
         Ok(Cell::list(cells)?)
@@ -97,9 +104,12 @@ impl Input {
         path: &'a [Value],
         query: &'a [Value],
         body: Option<&'a Data>,
+        user_id: Option<&'a str>,
         keep: &'a Keep<'a>,
     ) -> Made<'a> {
         let value = match self.place {
+            // Without a verified caller no value is ever made up.
+            Place::Caller => return Ok(Cell::text(user_id.ok_or(Misfit)?)?),
             Place::Path(at) => path.get(at),
             Place::Query(at) => query.get(at),
             Place::Body => return self.form.data(body.ok_or(Misfit)?, keep),

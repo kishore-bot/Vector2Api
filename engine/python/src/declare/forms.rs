@@ -39,8 +39,16 @@ pub(crate) fn inputs(tools: &Tools<'_>, operation: &Operation) -> PyResult<Optio
                 });
                 continue;
             }
-            Source::Caller
-                | Source::Client
+            // Only its `user_id` may go on: `host::forward::arranged` sees to it.
+            Source::Caller => {
+                inputs.push(Input {
+                    place: Place::Caller,
+                    form: Form::Plain,
+                    default: None,
+                });
+                continue;
+            }
+            Source::Client
                 | Source::LastEventId
                 | Source::Session
                 | Source::Injected(_) => return Ok(None),

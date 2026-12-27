@@ -5,6 +5,8 @@
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
 
+use crate::bridge::forms::{Input, Place};
+
 /// The most layers between a route and its `@db` method.
 const LIMIT: usize = 8;
 
@@ -27,7 +29,56 @@ pub(super) struct End<'py> {
     pub function: Bound<'py, PyAny>,
     /// For each of its parameters, the place of the route's parameter. None:
     /// the route is the `@db` method.
-    pub order: Option<Vec<usize>>,
+    pub order: Option<Vec<Handed>>,
+}
+
+/// The place of a parameter of the route, and whether only the `user_id` of the
+/// `Caller` there is handed on.
+pub(super) type Handed = (usize, bool);
+
+/// Why Python still runs a route that does hand on to a `@db` method.
+pub(super) struct Behind {
+    /// The `@db` method writes, or uses a model of a tenant.
+    pub writes: bool,
+    pub tenant: bool,
+    /// The route is a query, or public.
+    pub reads: bool,
+    pub public: bool,
+    /// A layer goes through a contract.
+    pub contract: bool,
+}
+
+impl Behind {
+    /// Asked by the server and by `explain` for a route with layers.
+    pub(super) fn python(&self) -> Option<&'static str> {
+        Some(if self.writes && self.reads {
+            "it is a query, but its @db function writes"
+        } else if self.writes && self.contract {
+            // Python runs a contract's query in a scope that refuses every write.
+            "it writes behind a query of a contract, which only reads"
+        } else if self.tenant && self.public {
+            "a public route has no tenant, and the model belongs to one"
+        } else {
+            return None;
+        })
+    }
+}
+
+/// The inputs of the route in the order of the `@db` method. None: Python. A
+/// `Caller` goes only as its `user_id`, and only a `Caller` has one to give.
+pub(super) fn arranged(inputs: Vec<Input>, order: Option<Vec<Handed>>) -> Option<Vec<Input>> {
+    let caller = |input: &Input| matches!(input.place, Place::Caller);
+    let Some(order) = order else {
+        return (!inputs.iter().any(caller)).then_some(inputs);
+    };
+    if order.len() != inputs.len() {
+        return None;
+    }
+    let mut held: Vec<Option<Input>> = inputs.into_iter().map(Some).collect();
+    let take = |(place, user): Handed| {
+        held.get_mut(place)?.take().filter(|input| caller(input) == user)
+    };
+    order.into_iter().map(take).collect()
 }
 
 pub(super) fn follow<'py, O: Owners<'py>>(
@@ -36,7 +87,7 @@ pub(super) fn follow<'py, O: Owners<'py>>(
     mut function: Bound<'py, PyAny>,
 ) -> Step<End<'py>> {
     let forward = function.py().import("vector2._forward")?;
-    let mut order: Option<Vec<usize>> = None;
+    let mut order: Option<Vec<Handed>> = None;
     for layers in 0..=LIMIT {
         if owners.database(&function)? {
             return Ok(Ok(End { function, order }));
@@ -63,10 +114,13 @@ pub(super) fn follow<'py, O: Owners<'py>>(
         let Ok(passed) = passed.cast::<PyTuple>() else {
             return Ok(Err(text(passed)?));
         };
-        let passed: Vec<usize> = passed.extract()?;
+        let passed: Vec<Handed> = passed.extract()?;
         order = Some(match order {
             None => passed,
-            Some(order) => passed.into_iter().map(|place| order[place]).collect(),
+            Some(order) => passed
+                .into_iter()
+                .map(|(place, user)| (order[place].0, order[place].1 || user))
+                .collect(),
         });
         (owner, function) = (next, inner);
     }

@@ -22,11 +22,11 @@ use v2_core::{Error, Response};
 use v2_loader::{CallError, Kind, Set};
 use v2_runtime::{Call, Reply};
 use v2_security::Verified;
-use super::forward::{self, Owners, Step};
+use super::forward::{self, Behind, Owners, Step};
 use super::modules;
 use super::who::verified;
 use super::contract::behind;
-use crate::bridge::forms::{Input, Keep, Misfit};
+use crate::bridge::forms::{Input, Keep, Misfit, Place};
 use crate::declare::{Operation, Tools, inputs};
 use crate::errors::stop;
 
@@ -79,8 +79,7 @@ pub(crate) fn barred(operation: &Operation) -> Option<&'static str> {
 }
 
 pub(crate) const NOT_INPUTS: &str =
-    "a parameter is not an input of the database as it is (Caller, a provider, its type or default)";
-pub(crate) const WRITES: &str = "it writes, and a command keeps its transaction in Python";
+    "a parameter is not an input of the database as it is (a whole Caller, a provider, its type or default)";
 
 /// The direct call of a handler. `None`: Python answers it.
 pub(super) fn of(
@@ -94,7 +93,8 @@ pub(super) fn of(
     else {
         return Ok(None);
     };
-    let Ok(end) = forward::follow(&mut Objects, unit, function)? else {
+    let mut objects = Objects { contract: false };
+    let Ok(end) = forward::follow(&mut objects, unit, function)? else {
         return Ok(None);
     };
     let function = end.function;
@@ -108,7 +108,14 @@ pub(super) fn of(
     if end.order.is_some() {
         // Python refuses these at the request, as it did before the route could
         // be followed: they do not stop the start.
-        if writes || needs_tenant && operation.public {
+        let behind = Behind {
+            writes,
+            tenant: needs_tenant,
+            reads,
+            public: operation.public,
+            contract: objects.contract,
+        };
+        if behind.python().is_some() {
             return Ok(None);
         }
     } else if writes && reads {
@@ -124,20 +131,10 @@ pub(super) fn of(
             operation.name
         );
     }
-    let Some(mut inputs) = inputs(tools, operation)? else {
+    let found = inputs(tools, operation)?;
+    let Some(inputs) = found.and_then(|inputs| forward::arranged(inputs, end.order)) else {
         return Ok(None);
     };
-    if let Some(order) = end.order {
-        if order.len() != inputs.len() {
-            return Ok(None);
-        }
-        let mut held: Vec<Option<Input>> = inputs.into_iter().map(Some).collect();
-        let Some(ordered) = order.iter().map(|&place| held.get_mut(place)?.take()).collect()
-        else {
-            return Ok(None);
-        };
-        inputs = ordered;
-    }
     // A write in a database with audited models sends the caller too.
     let audited = mark.len() > 6 && mark.get_item(6)?.is_truthy()?;
     let set = modules::current()?;
@@ -156,7 +153,10 @@ pub(super) fn of(
 }
 
 /// The objects that the app has made: what a test put in place of one counts.
-struct Objects;
+struct Objects {
+    /// A step went through a contract.
+    contract: bool,
+}
 
 impl<'py> Owners<'py> for Objects {
     type Owner = Bound<'py, PyAny>;
@@ -173,6 +173,7 @@ impl<'py> Owners<'py> for Objects {
     fn method(&mut self, owner: Self::Owner, name: &str) -> Step<(Self::Owner, Bound<'py, PyAny>)> {
         // A contract: its method holds the one of the service.
         if let Some(method) = behind(&owner, name)? {
+            self.contract = true;
             return method.map_or_else(
                 |why| Ok(Err(why.to_owned())),
                 |target| {
@@ -235,9 +236,17 @@ impl Direct {
         keep: &'a Keep<'a>,
     ) -> Result<impl Future<Output = Result<Bytes, CallError>> + Send + 'static + use<>, Misfit>
     {
+        // With what the roles of the app give, as Python would see the caller. Read
+        // only where the user or the rules are sent.
+        let wanted = self.rules.is_some()
+            || self.inputs.iter().any(|input| matches!(input.place, Place::Caller));
+        let who = wanted.then(|| verified(call.identity.clone(), call.access.clone())).flatten();
+        // As `caller.user_id` gives it, which is empty for a caller without a user.
+        let user_id = who.as_ref().map(|who| keep.text(who.user().to_owned()));
         let mut arguments = Vec::with_capacity(self.inputs.len());
         for input in &self.inputs {
-            arguments.push(input.cell(&call.path, &call.args, call.data.as_ref(), keep)?);
+            let (path, query, body) = (&call.path, &call.args, call.data.as_ref());
+            arguments.push(input.cell(path, query, body, user_id, keep)?);
         }
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
         let now = now.map_or(0, |since| i64::try_from(since.as_micros()).unwrap_or(i64::MAX));
@@ -254,8 +263,6 @@ impl Direct {
         let Some(sets) = &self.rules else {
             return Ok(set.call_bytes(self.service, &Cell::list(&cells[..6])?));
         };
-        // With what the roles of the app give, as Python would see the caller.
-        let who = verified(call.identity.clone(), call.access.clone());
         let user = who.as_ref().map(Verified::user).filter(|user| !user.is_empty());
         let names: Vec<&str> = who.as_ref().map_or_else(Vec::new, |who| who.permissions().collect());
         let names = names.into_iter().map(Cell::text).collect::<Result<Vec<_>, _>>()?;
