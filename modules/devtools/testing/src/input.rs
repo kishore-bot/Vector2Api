@@ -16,26 +16,81 @@ fn written(object: Map<String, Json>) -> Vec<u8> {
     Json::Object(object).to_string().into_bytes()
 }
 
-/// The properties and the required names of an input schema.
-struct Schema(Json);
+/// The properties and the required names of an input schema, and where each
+/// value is read.
+pub struct Schema {
+    input: Json,
+    places: Json,
+}
 
 impl Schema {
-    fn read(text: &str) -> Result<Self, Error> {
-        json(text.as_bytes(), "the schema of the route").map(Self)
+    /// # Errors
+    /// The engine sent no JSON.
+    pub fn read(input: &str, places: &str) -> Result<Self, Error> {
+        let input = json(input.as_bytes(), "the schema of the route")?;
+        let places = json(places.as_bytes(), "the places of the route")?;
+        Ok(Self { input, places })
     }
 
     fn has(&self, name: &str) -> bool {
-        self.0["properties"].get(name).is_some()
+        self.input["properties"].get(name).is_some()
     }
 
     fn required(&self) -> impl Iterator<Item = &str> {
-        self.0["required"].as_array().into_iter().flatten().filter_map(Json::as_str)
+        self.input["required"].as_array().into_iter().flatten().filter_map(Json::as_str)
     }
 
-    /// An object, a list or one of several: not what a path or a query holds.
+    /// An object, a list or one of several, outside the path, the query, the
+    /// headers and the cookies: what only a body holds.
     fn structured(&self, name: &str) -> bool {
-        let property = &self.0["properties"][name];
-        matches!(property["type"].as_str(), Some("object" | "array")) || property.get("anyOf").is_some()
+        let property = &self.input["properties"][name];
+        self.places.get(name).is_none()
+            && (matches!(property["type"].as_str(), Some("object" | "array")) || property.get("anyOf").is_some())
+    }
+
+    /// The schema of `name` without `| null`.
+    fn plain(&self, name: &str) -> &Json {
+        let property = &self.input["properties"][name];
+        property["anyOf"].as_array().and_then(|all| all.first()).unwrap_or(property)
+    }
+
+    fn is_list(&self, name: &str) -> bool {
+        self.places.get(name).is_some() && self.plain(name)["type"] == "array"
+    }
+
+    /// The parameter that is read from `place` under the name `wire`.
+    fn at(&self, place: &str, wire: &str) -> Option<&str> {
+        let places = self.places.as_object()?;
+        let same = |name: &str| match place {
+            "header" => name.eq_ignore_ascii_case(wire),
+            _ => name == wire,
+        };
+        let found = places.iter().find(|(_, one)| one["in"] == place && one["name"].as_str().is_some_and(same));
+        found.map(|(parameter, _)| parameter.as_str())
+    }
+
+    /// Whether `parameter` is a class of filters.
+    fn is_filter(&self, parameter: &str) -> bool {
+        let places = self.places.as_object();
+        places.is_some_and(|places| places.values().any(|one| one["of"] == parameter))
+    }
+}
+
+/// Puts `value` under `name`. A filter class is spread into its fields.
+fn put(schema: &Schema, object: &mut Map<String, Json>, name: &str, value: Json) -> Result<(), Error> {
+    if let Json::Object(fields) = &value
+        && schema.is_filter(name)
+    {
+        for (field, value) in fields {
+            if !value.is_null() && object.insert(field.clone(), value.clone()).is_some() {
+                return Err(invalid(format!("{field} is given twice")));
+            }
+        }
+        return Ok(());
+    }
+    match object.insert(name.to_owned(), value) {
+        None => Ok(()),
+        Some(_) => Err(invalid(format!("{name} is given twice"))),
     }
 }
 
@@ -45,23 +100,20 @@ impl Schema {
 ///
 /// # Errors
 /// There are more values than the route takes, or one is given twice.
-pub fn of_handler(schema: &str, names: &[String], positional: &[u8], keywords: &[u8]) -> Result<Vec<u8>, Error> {
-    let schema = Schema::read(schema)?;
+pub fn of_handler(schema: &Schema, names: &[String], positional: &[u8], keywords: &[u8]) -> Result<Vec<u8>, Error> {
     let (Json::Array(positional), Json::Object(keywords)) =
         (json(positional, "the arguments")?, json(keywords, "the keywords")?)
     else {
         return Err(invalid("the arguments are a list and the keywords an object"));
     };
-    let mut free = names.iter().filter(|name| schema.has(name));
+    let mut free = names.iter().filter(|name| schema.has(name) || schema.is_filter(name));
     let mut object = Map::new();
     for value in positional {
         let name = free.next().ok_or_else(|| invalid("more values than the route takes"))?;
-        object.insert(name.clone(), value);
+        put(schema, &mut object, name, value)?;
     }
     for (name, value) in keywords {
-        if object.insert(name.clone(), value).is_some() {
-            return Err(invalid(format!("{name} is given twice")));
-        }
+        put(schema, &mut object, &name, value)?;
     }
     Ok(written(object))
 }
@@ -85,9 +137,9 @@ fn decoded(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// A text of a path or a query, as the value that the parameter takes.
-fn value_of(schema: &Schema, name: &str, text: String) -> Json {
-    let kind = schema.0["properties"][name]["type"].as_str();
+/// A text of a path, a query or a header, as the value that `kind` takes.
+fn value_of(kind: &Json, text: String) -> Json {
+    let kind = kind["type"].as_str();
     let parsed = matches!(kind, Some("integer" | "number" | "boolean"))
         .then(|| serde_json::from_str::<Json>(&text).ok())
         .flatten()
@@ -95,25 +147,64 @@ fn value_of(schema: &Schema, name: &str, text: String) -> Json {
     parsed.unwrap_or(Json::String(text))
 }
 
-/// The input of a call by path: the path values, the query, and the body under
-/// the name of the one parameter that can be the body.
+/// Adds one text of the parameter `name`: a list takes it again and again.
+fn add(schema: &Schema, object: &mut Map<String, Json>, name: &str, text: String) -> Result<(), Error> {
+    let plain = schema.plain(name);
+    if schema.is_list(name) {
+        let value = value_of(&plain["items"], text);
+        if let Json::Array(items) = object.entry(name).or_insert_with(|| Json::Array(Vec::new())) {
+            items.push(value);
+        }
+        return Ok(());
+    }
+    let value = value_of(plain, text);
+    match object.insert(name.to_owned(), value) {
+        None => Ok(()),
+        Some(_) => Err(invalid(format!("{name} is given twice"))),
+    }
+}
+
+/// What a test sends besides the path and the body.
+#[derive(serde::Deserialize, Default)]
+struct Sent {
+    headers: Vec<(String, String)>,
+    cookies: Vec<(String, String)>,
+}
+
+/// The input of a call by path: the path values, the query, the headers and
+/// cookies, and the body under the name of the one parameter that can be the body.
 ///
 /// # Errors
-/// The query names a value twice, or it is not certain which parameter is the
-/// body.
-pub fn of_path(schema: &str, path: Vec<(String, String)>, query: &str, body: Option<&[u8]>) -> Result<Vec<u8>, Error> {
-    let schema = Schema::read(schema)?;
+/// The query names a value twice, the route does not read a header or a cookie
+/// that was given, or it is not certain which parameter is the body.
+pub fn of_path(
+    schema: &Schema,
+    path: Vec<(String, String)>,
+    query: &str,
+    body: Option<&[u8]>,
+    sent: Option<&[u8]>,
+) -> Result<Vec<u8>, Error> {
     let mut object = Map::new();
     for (name, text) in path {
-        let value = value_of(&schema, &name, text);
+        let value = value_of(schema.plain(&name), text);
         object.insert(name, value);
     }
     for pair in query.split('&').filter(|pair| !pair.is_empty()) {
         let (name, text) = pair.split_once('=').unwrap_or((pair, ""));
         let (name, text) = (decoded(name), decoded(text));
-        let value = value_of(&schema, &name, text);
-        if object.insert(name.clone(), value).is_some() {
-            return Err(invalid(format!("{name} is given twice")));
+        add(schema, &mut object, &name, text)?;
+    }
+    let sent: Sent = match sent {
+        Some(sent) => serde_json::from_slice(sent).map_err(|_| invalid("headers and cookies are texts"))?,
+        None => Sent::default(),
+    };
+    for (place, values) in [("header", sent.headers), ("cookie", sent.cookies)] {
+        for (wire, text) in values {
+            let name = schema.at(place, &wire).ok_or_else(|| {
+                invalid(format!("the route reads no {place} named {wire}. Declare it, or leave it out"))
+            })?;
+            let name = name.to_owned();
+            add(schema, &mut object, &name, text)?;
         }
     }
     if let Some(body) = body {
@@ -132,25 +223,42 @@ pub fn of_path(schema: &str, path: Vec<(String, String)>, query: &str, body: Opt
 
 #[cfg(test)]
 mod tests {
-    use super::{of_handler, of_path};
+    use super::{Schema, of_handler, of_path};
 
     const SCHEMA: &str = r#"{"properties":{"id":{"type":"integer"},"note":{"type":"string"},"order":{"type":"object"}},"required":["id","order"]}"#;
 
     #[test]
     fn the_caller_is_passed_over_and_places_follow_the_method() {
         let names = ["caller", "id", "order"].map(String::from);
-        let input = of_handler(SCHEMA, &names, br#"[7,{"a":1}]"#, br#"{"note":"x"}"#).expect("valid");
+        let schema = &Schema::read(SCHEMA, "{}").expect("JSON");
+        let input = of_handler(schema, &names, br#"[7,{"a":1}]"#, br#"{"note":"x"}"#).expect("valid");
         assert_eq!(input, br#"{"id":7,"note":"x","order":{"a":1}}"#);
-        assert!(of_handler(SCHEMA, &names, b"[7,{},1]", b"{}").is_err());
-        assert!(of_handler(SCHEMA, &names, b"[7]", br#"{"id":8}"#).is_err());
+        assert!(of_handler(schema, &names, b"[7,{},1]", b"{}").is_err());
+        assert!(of_handler(schema, &names, b"[7]", br#"{"id":8}"#).is_err());
     }
 
     #[test]
     fn a_path_call_puts_each_part_under_its_name() {
         let path = vec![("id".to_owned(), "7".to_owned())];
-        let input = of_path(SCHEMA, path, "note=a+b%21", Some(b"{}")).expect("valid");
+        let schema = &Schema::read(SCHEMA, "{}").expect("JSON");
+        let input = of_path(schema, path, "note=a+b%21", Some(b"{}"), None).expect("valid");
         assert_eq!(input, br#"{"id":7,"note":"a b!","order":{}}"#);
-        assert!(of_path(SCHEMA, Vec::new(), "note=1&note=2", None).is_err());
-        assert!(of_path(r#"{"properties":{}}"#, Vec::new(), "", Some(b"{}")).is_err());
+        assert!(of_path(schema, Vec::new(), "note=1&note=2", None, None).is_err());
+        assert!(of_path(&Schema::read(r#"{"properties":{}}"#, "{}").expect("JSON"), Vec::new(), "", Some(b"{}"), None).is_err());
+    }
+
+    #[test]
+    fn lists_headers_and_filters_go_under_their_parameters() {
+        let input = r#"{"properties":{"tag":{"type":"array","items":{"type":"integer"}},"shop":{"type":"string"},"state":{"type":"string"}}}"#;
+        let places = r#"{"tag":{"in":"query","name":"tag"},"shop":{"in":"header","name":"X-Shop"},"state":{"in":"query","name":"state","of":"filters"}}"#;
+        let schema = &Schema::read(input, places).expect("JSON");
+        let sent = br#"{"headers":[["x-shop","a"]],"cookies":[]}"#;
+        let made = of_path(schema, Vec::new(), "tag=1&tag=2", None, Some(sent)).expect("valid");
+        assert_eq!(made, br#"{"shop":"a","tag":[1,2]}"#);
+        let sent = br#"{"headers":[["X-Other","a"]],"cookies":[]}"#;
+        assert!(of_path(schema, Vec::new(), "", None, Some(sent)).is_err());
+        let names = ["filters".to_owned()];
+        let made = of_handler(schema, &names, br#"[{"state":"open"}]"#, b"{}").expect("valid");
+        assert_eq!(made, br#"{"state":"open"}"#);
     }
 }

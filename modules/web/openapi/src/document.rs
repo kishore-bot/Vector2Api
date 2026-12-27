@@ -40,7 +40,7 @@ fn applies(status: u16, route: &Route) -> bool {
 }
 
 fn takes_input(route: &Route) -> bool {
-    !route.in_path.is_empty() || !route.query.is_empty() || route.body.is_some()
+    !route.in_path.is_empty() || !route.sent.is_empty() || route.body.is_some()
 }
 
 fn content(media: &str, schema: Option<Value>, example: Option<&Value>) -> Value {
@@ -65,8 +65,8 @@ fn operation(route: &Route, media: &str, schemas: &mut Map<String, Value>) -> Va
         .iter()
         .map(|(name, schema)| json!({"name": name, "in": "path", "required": true, "schema": schema}))
         .collect();
-    parameters.extend(route.query.iter().map(|(name, schema, required)| {
-        json!({"name": name, "in": "query", "required": required, "schema": schema})
+    parameters.extend(route.sent.iter().map(|one| {
+        json!({"name": one.name, "in": one.place, "required": one.required, "schema": one.schema})
     }));
     if route.once {
         parameters.push(json!({"name": "Idempotency-Key", "in": "header", "required": false,

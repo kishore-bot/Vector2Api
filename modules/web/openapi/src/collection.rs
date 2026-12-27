@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use crate::route::Route;
+use crate::route::{Route, Sent};
 use crate::schema::sample;
 use crate::settings::Config;
 
@@ -51,4 +51,22 @@ pub(crate) fn tags(routes: &[Route]) -> Vec<(&str, Vec<&Route>)> {
         }
     }
     tags
+}
+
+/// The values of the query.
+pub(crate) fn query(route: &Route) -> impl Iterator<Item = &Sent> {
+    route.sent.iter().filter(|one| one.place == "query")
+}
+
+/// The headers and cookies of a request as header lines `(name, needed)`: all
+/// cookies are one `Cookie` header.
+pub(crate) fn headers(route: &Route) -> Vec<(&str, String, bool)> {
+    let of = |place: &'static str| route.sent.iter().filter(move |one| one.place == place);
+    let mut lines: Vec<(&str, String, bool)> =
+        of("header").map(|one| (one.name.as_str(), String::new(), one.required)).collect();
+    let cookies: Vec<String> = of("cookie").map(|one| format!("{}=", one.name)).collect();
+    if !cookies.is_empty() {
+        lines.push(("Cookie", cookies.join("; "), of("cookie").any(|one| one.required)));
+    }
+    lines
 }

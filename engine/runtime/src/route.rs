@@ -7,7 +7,7 @@ use http::{HeaderName, HeaderValue, Method, StatusCode};
 use v2_core::Response;
 use v2_core::limits::{Gate, Tenants};
 use v2_core::pulse::SpanKind;
-use v2_router::{Param, QuerySchema};
+use v2_router::{Origin, Param, QuerySchema};
 use v2_schema::Type;
 use v2_security::{
     Access, AccessTable, Adaptive, AdaptiveLimit, Authenticator, CallerRate, CookieLogin,
@@ -45,6 +45,8 @@ pub struct Route {
     pub(crate) access: Option<Arc<AccessTable>>,
     pub(crate) path_params: Vec<Param>,
     pub(crate) query: QuerySchema,
+    /// What the answers of a query depend on: the headers and cookies it reads.
+    pub(crate) vary: Option<HeaderValue>,
     pub(crate) body: BodyRule,
     pub(crate) body_type: Option<Type>,
     pub(crate) tenants: Option<Arc<Tenants>>,
@@ -110,6 +112,7 @@ impl Route {
             access: None,
             path_params: Vec::new(),
             query: QuerySchema::default(),
+            vary: None,
             body,
             body_type: None,
             tenants: None,
@@ -365,6 +368,21 @@ impl Route {
     }
 
     pub fn query(mut self, schema: QuerySchema) -> Self {
+        let reads = self.method == Method::GET || self.method == Method::QUERY;
+        if reads && schema.has_head() {
+            let mut names: Vec<&str> = Vec::new();
+            for param in schema.head() {
+                let name = match param.origin() {
+                    Origin::Header(name) => name.as_str(),
+                    _ => "cookie",
+                };
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+            // Header names are visible ASCII, so the line can be made.
+            self.vary = HeaderValue::from_str(&names.join(", ")).ok();
+        }
         self.query = schema;
         self
     }

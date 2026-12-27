@@ -38,10 +38,15 @@ impl Builder {
     /// [`Builder::data`] for a body with checks. A refusal is raised as
     /// `Invalid`, with the place of each object that refused.
     pub fn checked_data<'py>(&self, py: Python<'py>, data: &Data) -> PyResult<Bound<'py, PyAny>> {
+        self.checked_in(py, data, "body")
+    }
+
+    /// The same for another part of the request, such as a filter of the query.
+    pub fn checked_in<'py>(&self, py: Python<'py>, data: &Data, part: &str) -> PyResult<Bound<'py, PyAny>> {
         match self.build(py, data) {
             Ok(value) => Ok(value),
             Err(Stop::Fault(error)) => Err(error),
-            Err(Stop::Refused(found)) => Err(invalid(py, found)?),
+            Err(Stop::Refused(found)) => Err(invalid(py, part, found)?),
         }
     }
 
@@ -134,12 +139,12 @@ fn refuses(py: Python<'_>, error: &PyErr) -> bool {
 
 /// The answer of the engine to wrong input, as an error of the request, so that
 /// `@on_error(Invalid)` gets it.
-fn invalid(py: Python<'_>, found: Vec<(String, String)>) -> PyResult<PyErr> {
+fn invalid(py: Python<'_>, part: &str, found: Vec<(String, String)>) -> PyResult<PyErr> {
     let errors = py.import("vector2.errors")?;
     let class = errors.getattr("Problem")?;
     let fields = PyList::empty(py);
     for (field, message) in found.into_iter().take(MAX_PROBLEMS) {
-        fields.append(class.call1(("body", field, "check", message))?)?;
+        fields.append(class.call1((part, field, "check", message))?)?;
     }
     let kwargs = PyDict::new(py);
     kwargs.set_item("fields", fields)?;

@@ -9,7 +9,7 @@ use http::Method;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyInt, PyList, PyNone, PyString, PyTuple, PyType};
 use v2_inject::{From, Graph, NodeId, Plan, Provider, Request};
-use v2_router::Param;
+use v2_router::{Origin, Param};
 use v2_runtime::Version;
 use v2_loader::Owned;
 use v2_schema::{Named, Slot, Type, Value};
@@ -18,7 +18,9 @@ use v2_security::{AdaptiveLimit, RouteRate};
 use super::access::Access;
 use super::answers::Answers;
 use super::{raised, success, wrapper};
+use super::argument::Argument;
 use super::build::Builder;
+use super::placed;
 use super::guards::Chain;
 use super::contract::is_contract;
 use super::describe;
@@ -36,26 +38,6 @@ use crate::flows::passed_type;
 use crate::values::{Caller, ClientAddress, LastEventId, is_class};
 
 const COMMANDS: [&str; 4] = ["POST", "PUT", "PATCH", "DELETE"];
-
-/// A path or query parameter on its way to Python.
-pub(crate) struct Argument {
-    builder: Builder,
-    /// Used as it is, when the parameter was not sent.
-    default: Option<Py<PyAny>>,
-}
-
-impl Argument {
-    pub fn parts(&self) -> (&Builder, Option<&Py<PyAny>>) {
-        (&self.builder, self.default.as_ref())
-    }
-
-    pub fn build<'py>(&self, py: Python<'py>, value: &Value) -> PyResult<Bound<'py, PyAny>> {
-        match (value, &self.default) {
-            (Value::Null, Some(default)) => Ok(default.bind(py).clone()),
-            _ => self.builder.value(py, value),
-        }
-    }
-}
 
 /// Where an argument of a handler comes from.
 pub(crate) enum Source {
@@ -466,8 +448,18 @@ impl<'py> Handler<'_, 'py> {
                 sources.push(Source::Language(hint.unbind()));
                 continue;
             }
-            let shape = tools.shape(&hint, &here)?;
             let at = names.iter().position(|name| *name == parameter.name);
+            if let Some(marked) = tools.placed(&hint, &here)? {
+                if at.is_some() {
+                    stop!("{here} is part of the path, so it takes no Header(), Cookie() or Query()");
+                }
+                let placed = placed::compile(tools, &parameter, &hint, marked, &here)?;
+                params.extend(placed.params);
+                sources.push(Source::Query(query_params.len(), placed.argument));
+                query_params.push(placed.param);
+                continue;
+            }
+            let shape = tools.shape(&hint, &here)?;
             if shape.is_body() && at.is_none() {
                 if mark.session {
                     stop!("{here}: a session has no body. Take it as a message of the Session.");
@@ -482,7 +474,10 @@ impl<'py> Handler<'_, 'py> {
                     stop!("{here}: there is only one body. Put both parts into one dataclass.");
                 }
                 if shape.nullable || parameter.default.is_some() {
-                    stop!("{here} is the body. It is always required, so it needs no default.");
+                    stop!(
+                        "{here} is the body. It is always required, so it needs no default. For a \
+                         list or filters in the query, write Annotated[..., Query()]."
+                    );
                 }
                 let (ty, builder) = shape.checked();
                 params.push(named(&parameter.name, Slot::Body, ty.clone(), true));
@@ -516,6 +511,7 @@ impl<'py> Handler<'_, 'py> {
         if mark.session && session.is_none() {
             stop!("{place}: a @session takes `session: Session[In, Out]`. Add it.");
         }
+        unique(&params, &query_params, place)?;
         for (at, name) in names.iter().enumerate() {
             if names[..at].contains(name) {
                 stop!("{place}: {path} uses the same name twice");
@@ -948,6 +944,32 @@ fn named(name: &str, slot: Slot, ty: Type, required: bool) -> Named {
         ty,
         required,
     }
+}
+
+/// Each name that a client sends stands for one parameter, and each name of the
+/// query, each header and each cookie is read by one.
+fn unique(params: &[Named], query: &[Param], place: &str) -> PyResult<()> {
+    for (at, one) in params.iter().enumerate() {
+        if params[..at].iter().any(|other| other.name == one.name) {
+            stop!("{place}: two parameters are sent as '{}'. Rename one of them.", one.name);
+        }
+    }
+    for (at, one) in query.iter().enumerate() {
+        let header = |param: &Param| match param.origin() {
+            Origin::Header(name) => Some(name.clone()),
+            _ => None,
+        };
+        let cookie = |param: &Param| matches!(param.origin(), Origin::Cookie).then(|| param.name().to_owned());
+        for other in &query[..at] {
+            if header(one).is_some() && header(one) == header(other) {
+                stop!("{place}: two parameters read the header {}. Keep one.", other.name());
+            }
+            if cookie(one).is_some() && cookie(one) == cookie(other) {
+                stop!("{place}: two parameters read the cookie {}. Keep one.", other.name());
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A path or query parameter: one value, never null when it is sent.

@@ -369,6 +369,12 @@ impl<'py> Tools<'py> {
             let hint = hints.get_item(&key)?.expect("a field has a type");
             let hint = self.bound(&hint, bound)?;
             let place = format!("{name}.{key}");
+            if self.placed(&hint, &place)?.is_some() {
+                stop!(
+                    "{place}: Header(), Cookie() and Query() stand on a parameter of a handler, \
+                     not on a field of a class"
+                );
+            }
             let (ty, builder) = self.shape_in(&hint, &place, inside)?.checked();
             let default = self.default_of(&field)?;
             fields.push(Field {

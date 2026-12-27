@@ -27,6 +27,8 @@ pub(crate) enum Stored {
     Int(i64),
     Float(f64),
     Text(Box<str>),
+    /// A list without items, the usual default of a list in the query.
+    Empty,
 }
 
 /// Where an argument stands in the request.
@@ -87,8 +89,9 @@ impl<'a> Keep<'a> {
 }
 
 impl Stored {
-    fn cell(&self) -> Made<'_> {
+    fn cell<'a>(&'a self, keep: &'a Keep<'a>) -> Made<'a> {
         Ok(match self {
+            Self::Empty => return keep.tagged(std::iter::empty()),
             Self::Null => Cell::NULL,
             Self::Bool(flag) => Cell::bool(*flag),
             Self::Int(number) => Cell::int(*number),
@@ -102,7 +105,7 @@ impl Input {
     pub fn cell<'a>(
         &'a self,
         path: &'a [Value],
-        query: &'a [Value],
+        query: &'a [Data],
         body: Option<&'a Data>,
         user_id: Option<&'a str>,
         keep: &'a Keep<'a>,
@@ -110,12 +113,15 @@ impl Input {
         let value = match self.place {
             // Without a verified caller no value is ever made up.
             Place::Caller => return Ok(Cell::text(user_id.ok_or(Misfit)?)?),
-            Place::Path(at) => path.get(at),
-            Place::Query(at) => query.get(at),
+            Place::Path(at) => path.get(at).ok_or(Misfit)?,
+            Place::Query(at) => match query.get(at).ok_or(Misfit)? {
+                Data::Value(value) => value,
+                data => return self.form.data(data, keep),
+            },
             Place::Body => return self.form.data(body.ok_or(Misfit)?, keep),
         };
-        match (value.ok_or(Misfit)?, &self.default) {
-            (Value::Null, Some(default)) => default.cell(),
+        match (value, &self.default) {
+            (Value::Null, Some(default)) => default.cell(keep),
             (value, _) => self.form.value(value, keep),
         }
     }
@@ -161,7 +167,7 @@ impl Form {
                 keep.tagged(values.iter().zip(fields).map(|(value, (form, default))| {
                     match (value, default) {
                         (Some(value), _) => form.data(value, keep),
-                        (None, Some(default)) => default.cell(),
+                        (None, Some(default)) => default.cell(keep),
                         (None, None) => Err(Misfit),
                     }
                 }))

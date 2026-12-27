@@ -3,12 +3,15 @@ typed class, named by `guards=` and `around=` of `App`, `Feature` or `@unit`.
 The engine reads them once, when the app is made."""
 
 import weakref
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from types import MappingProxyType
 
 from vector2._engine import Caller
 
 # Every method that is marked, to say which one an app did not take.
 _marked = weakref.WeakSet()
+_NONE: Mapping[str, object] = MappingProxyType({})
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,6 +26,10 @@ class Call:
     """The path of the route, with its `{names}`."""
     caller: Caller | None
     """The verified caller. None on a public route without one."""
+    headers: Mapping[str, object] = field(default_factory=lambda: _NONE)
+    """The headers that the route declares with `Header()`, checked, by name."""
+    cookies: Mapping[str, object] = field(default_factory=lambda: _NONE)
+    """The cookies that the route declares with `Cookie()`, checked, by name."""
 
 
 def on_error(*errors: type[Exception], status: int | None = None):

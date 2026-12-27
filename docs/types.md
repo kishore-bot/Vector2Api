@@ -126,9 +126,12 @@ Other cases the engine reports the same way:
 A body with another content type gets 415 `E_MEDIA_TYPE`. A command with no
 body at all gets the same 415.
 
-The rules are the same for a body, the path and the query string. A path or
-query value takes one simple type, such as `int`, `str` or `bool`. A union or a
-`Secret` is refused at start.
+The rules are the same for a body, the path, the query string, headers and
+cookies. A path value takes one simple type, such as `int`, `str` or `bool`. A
+query value or a header may also be a list of one simple type, and `Query()`
+reads a dataclass field by field: see [where a value comes
+from](handlers.md#where-a-value-comes-from). A union is refused at start, and so
+is a `Secret` in the path or the query.
 
 ## Refused at start
 

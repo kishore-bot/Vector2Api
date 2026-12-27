@@ -21,6 +21,8 @@ pub struct Route {
     pub allow: Option<String>,
     /// JSON Schema text of the answer, when its type can be described.
     pub output: Option<String>,
+    /// JSON: where each value outside the path and the body is read.
+    pub places: String,
 }
 
 /// The path values of a call, by the names of the pattern.
@@ -36,12 +38,12 @@ fn unknown(message: String) -> Error {
     Error::refused("E_NOT_FOUND", message)
 }
 
-/// `[number, name, method, path, read, stream, public, allow, about, input, output]`.
+/// `[number, name, method, path, read, stream, public, allow, about, input, output, places]`.
 fn route(row: Val) -> Option<Route> {
     let Val::List(cells) = row else { return None };
-    let cells: [Val; 11] = cells.try_into().ok()?;
+    let cells: [Val; 12] = cells.try_into().ok()?;
     match cells {
-        [Val::Int(number), Val::Text(name), Val::Text(method), Val::Text(path), _, stream, public, allow, _, Val::Text(input), output] => {
+        [Val::Int(number), Val::Text(name), Val::Text(method), Val::Text(path), _, stream, public, allow, _, Val::Text(input), output, Val::Text(places)] => {
             let text = |value| match value {
                 Val::Text(text) => Some(text),
                 _ => None,
@@ -49,7 +51,7 @@ fn route(row: Val) -> Option<Route> {
             let yes = |value| matches!(value, Val::Bool(true));
             let (stream, public) = (yes(stream), yes(public));
             let (allow, output) = (text(allow), text(output));
-            Some(Route { number, name, method, path, input, stream, public, allow, output })
+            Some(Route { number, name, method, path, input, stream, public, allow, output, places })
         }
         _ => None,
     }

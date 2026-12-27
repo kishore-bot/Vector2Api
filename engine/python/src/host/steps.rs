@@ -66,6 +66,8 @@ pub(crate) struct Steps {
     /// The values of the application, for a request.
     app: Option<Arc<Made>>,
     caller: Option<Py<PyAny>>,
+    /// The declared headers and cookies, for guards and arounds: two dicts.
+    pub(super) sent: Option<Py<PyTuple>>,
     /// The verified caller, as it counts for this request.
     pub(crate) who: Option<Verified>,
     /// The rule sets of `only` of the route or work; None without such rules.
@@ -93,6 +95,7 @@ impl Steps {
             made: Mutex::default(),
             app: None,
             caller: None,
+            sent: None,
             who: None,
             sets: None,
             lineage: (0, None),
@@ -119,6 +122,7 @@ impl Steps {
             made: Mutex::default(),
             app: Some(app),
             caller,
+            sent: None,
             who: None,
             sets: None,
             lineage: (0, None),
@@ -152,6 +156,7 @@ impl Steps {
             made: Mutex::default(),
             app: Some(app),
             caller,
+            sent: None,
             who: None,
             sets: None,
             lineage: (0, None),
@@ -332,6 +337,15 @@ impl Steps {
     #[allow(clippy::unused_self)] // Asked on the steps of the request.
     fn replay(&self, body: Vec<u8>) -> Stored {
         Stored::new(body.into())
+    }
+
+    /// What a `Call` says after the caller: the headers and the cookies.
+    #[getter]
+    fn sent(&self, py: Python<'_>) -> Py<PyTuple> {
+        match &self.sent {
+            Some(sent) => sent.clone_ref(py),
+            None => PyTuple::empty(py).unbind(),
+        }
     }
 
     /// The verified caller, or None.

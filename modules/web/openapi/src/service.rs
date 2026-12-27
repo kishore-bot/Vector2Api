@@ -28,7 +28,7 @@ impl State {
 
     /// The routes of the app. Empty is an error, so that no empty file is made.
     pub(crate) async fn routes(&self) -> Result<Vec<Route>, Error> {
-        let answer = match self.routes.ask(Val::list([Val::from("once"), Val::from("answers")])).await? {
+        let answer = match self.routes.ask(Val::list([Val::from("once"), Val::from("answers"), Val::from("places")])).await? {
             Reply::Value(answer) => answer,
             _ => Val::Null,
         };

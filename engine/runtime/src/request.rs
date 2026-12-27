@@ -46,8 +46,8 @@ pub struct Call {
     pub identity: Option<Arc<Identity>>,
     /// What the caller may do, when the routes use roles.
     pub access: Option<Access>,
-    /// Query arguments in schema order.
-    pub args: Vec<Value>,
+    /// Query, header and cookie arguments in schema order.
+    pub args: Vec<Data>,
     /// Who sent the request, for a route that asks: the peer, or what a trusted
     /// proxy said. Boxed, so other requests stay small.
     pub client: Option<Box<IpAddr>>,

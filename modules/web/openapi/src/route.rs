@@ -22,12 +22,22 @@ pub(crate) struct Route {
     pub(crate) doc: Doc,
     /// The path parameters in the order of the path, each with its schema.
     pub(crate) in_path: Vec<(String, Value)>,
-    /// Name, schema and whether it must be sent.
-    pub(crate) query: Vec<(String, Value, bool)>,
+    /// The values of the query, of headers and of cookies.
+    pub(crate) sent: Vec<Sent>,
     pub(crate) body: Option<Value>,
     pub(crate) answer: Option<Value>,
     /// `success=`, the wrapper and `errors=`; None for a route without them.
     pub(crate) told: Option<Value>,
+}
+
+/// One value outside the path and the body.
+pub(crate) struct Sent {
+    /// `query`, `header` or `cookie`.
+    pub(crate) place: String,
+    /// As the client writes it.
+    pub(crate) name: String,
+    pub(crate) schema: Value,
+    pub(crate) required: bool,
 }
 
 /// The names in `{}` of a path.
@@ -35,7 +45,8 @@ fn placeholders(path: &str) -> Vec<&str> {
     path.split('/').filter_map(|part| part.strip_prefix('{')?.strip_suffix('}')).collect()
 }
 
-/// The engine reads an object or a list that is not in the path as the body.
+/// Without a place of its own, an object or a list that is not in the path is
+/// the body.
 fn is_body(schema: &Value) -> bool {
     matches!(schema["type"].as_str(), Some("object" | "array"))
 }
@@ -55,7 +66,7 @@ fn flag(value: &Val) -> Option<bool> {
 }
 
 /// `[number, name, method, path, read, stream, public, allow, about, input, output]`,
-/// then `once` and `answers`, which the module asks for.
+/// then `once`, `answers` and `places`, which the module asks for.
 fn route(row: &Val) -> Option<Route> {
     let Val::List(fields) = row else { return None };
     let [_, name, method, path, _, stream, public, allow, about, input, output, more @ ..] = fields.as_slice() else {
@@ -77,18 +88,26 @@ fn route(row: &Val) -> Option<Route> {
             ((*name).to_owned(), schema::clean(found))
         })
         .collect();
-    let (mut query, mut body) = (Vec::new(), None);
+    let (mut sent, mut body) = (Vec::new(), None);
+    let places: Value = more.get(2).and_then(text).and_then(|places| serde_json::from_str(places).ok()).unwrap_or_default();
     for (parameter, found) in properties {
         if names.contains(&parameter.as_str()) {
             continue;
         }
-        if is_body(found) {
+        let at = places.get(parameter);
+        if at.is_none() && is_body(found) {
             body = Some(schema::clean(found.clone()));
-        } else {
-            query.push((parameter.clone(), schema::clean(found.clone()), required.contains(&parameter.as_str())));
+            continue;
         }
+        let said = |key: &str| at.and_then(|at| at[key].as_str()).map(str::to_owned);
+        sent.push(Sent {
+            place: said("in").unwrap_or_else(|| "query".to_owned()),
+            name: said("name").unwrap_or_else(|| parameter.clone()),
+            schema: schema::clean(found.clone()),
+            required: required.contains(&parameter.as_str()),
+        });
     }
-    query.sort_by(|a, b| a.0.cmp(&b.0));
+    sent.sort_by(|a, b| (&a.place, &a.name).cmp(&(&b.place, &b.name)));
     Some(Route {
         id: name.to_owned(),
         tag: name.split('.').next().unwrap_or(name).to_owned(),
@@ -100,7 +119,7 @@ fn route(row: &Val) -> Option<Route> {
         allow: text(allow).map(str::to_owned),
         doc: docstring::read(text(about)?),
         in_path,
-        query,
+        sent,
         body,
         answer,
         told: more.get(1).and_then(text).and_then(|told| serde_json::from_str(told).ok()),

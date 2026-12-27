@@ -109,7 +109,7 @@ async def scoped(steps, sink):
     try:
         hooks = steps.hooks
         if hooks is not None:
-            call = Call(hooks.handler, hooks.method, hooks.path, steps.caller)
+            call = Call(hooks.handler, hooks.method, hooks.path, steps.caller, *steps.sent)
             # Before anything is made for the request.
             await allowed(hooks.guards, call, around if steps.wraps else (), steps.tenant, rights)
         async with contextlib.AsyncExitStack() as stack:

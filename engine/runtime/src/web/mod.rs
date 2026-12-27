@@ -11,6 +11,7 @@ use http::header::{ACCESS_CONTROL_REQUEST_METHOD, ORIGIN};
 use http::{HeaderMap, HeaderValue, Method, StatusCode};
 use v2_core::Response;
 use v2_core::error::error_response;
+use v2_router::Origin;
 use v2_security::{Cors, CorsRules, WriteRule, is_preflight, one_header};
 
 pub use accept::{Accepted, Coding};
@@ -65,6 +66,15 @@ impl App {
         let mut found = vec!["content-type".into(), "authorization".into()];
         if self.routes.iter().any(|route| route.keyed) {
             found.push("idempotency-key".into());
+        }
+        for route in &self.routes {
+            for param in route.query.head() {
+                if let Origin::Header(name) = param.origin()
+                    && !found.iter().any(|one| one == name.as_str())
+                {
+                    found.push(name.as_str().into());
+                }
+            }
         }
         found
     }

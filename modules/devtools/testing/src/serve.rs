@@ -77,7 +77,7 @@ impl State {
         if let Some(routes) = self.listed.get() {
             return Ok(routes.clone());
         }
-        let Reply::Value(answer) = self.routes.ask(Val::list([])).await? else {
+        let Reply::Value(answer) = self.routes.ask(Val::list([Val::from("places")])).await? else {
             return Err(Error::failed("routes", "engine.routes/1 gave no list. Update vector2api"));
         };
         let routes = Arc::new(Routes::read(answer)?);
@@ -127,13 +127,14 @@ pub(crate) fn call(call: Call<State>) -> Work {
         let state = call.instance();
         let routes = state.routes().await?;
         let route = routes.named(args.text(0)?)?;
-        let input = input::of_handler(&route.input, &names, args.bytes(2)?, args.bytes(3)?)?;
+        let schema = input::Schema::read(&route.input, &route.places)?;
+        let input = input::of_handler(&schema, &names, args.bytes(2)?, args.bytes(3)?)?;
         state.run(route.number, handle(&args, 4)?, input, false).await
     })
 }
 
-/// `testing.request/1`: `[method, path with query, body JSON or NULL, asker or
-/// NULL]`. Answers `[status, body]`.
+/// `testing.request/1`: `[method, path with query, body JSON or NULL, headers
+/// and cookies as JSON or NULL, asker or NULL]`. Answers `[status, body]`.
 pub(crate) fn request(call: Call<State>) -> Work {
     Box::pin(async move {
         let args = call.args()?;
@@ -143,8 +144,10 @@ pub(crate) fn request(call: Call<State>) -> Work {
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
         let (route, values) = routes.found(args.text(0)?, path)?;
         let body = (!args.is_null(2)).then(|| args.bytes(2)).transpose()?;
-        let input = input::of_path(&route.input, values, query, body)?;
-        state.run(route.number, handle(&args, 3)?, input, true).await
+        let sent = (!args.is_null(3)).then(|| args.bytes(3)).transpose()?;
+        let schema = input::Schema::read(&route.input, &route.places)?;
+        let input = input::of_path(&schema, values, query, body, sent)?;
+        state.run(route.number, handle(&args, 4)?, input, true).await
     })
 }
 

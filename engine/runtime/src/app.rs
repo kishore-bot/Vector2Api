@@ -7,6 +7,7 @@ use std::time::SystemTime;
 
 use bytes::Bytes;
 use http::StatusCode;
+use http::header::VARY;
 use http::{HeaderMap, HeaderName, HeaderValue, Method};
 use v2_core::error::{invalid, problem_details};
 use v2_core::parent::Parent;
@@ -381,7 +382,14 @@ impl Service for App {
         };
         let json_query = route.json_query();
         let version = route.version.as_deref().cloned();
-        if !json_query && sample.is_none() && tag.is_none() && version.is_none() && form.is_none() {
+        let vary = route.vary.clone();
+        if !json_query
+            && sample.is_none()
+            && tag.is_none()
+            && version.is_none()
+            && form.is_none()
+            && vary.is_none()
+        {
             return reply;
         }
         let finish = move |mut response: Response| {
@@ -398,10 +406,14 @@ impl Service for App {
             } else if let Some(form) = &form {
                 form.finish(&mut response, &path);
             }
-            let response = match &tag {
+            let mut response = match &tag {
                 Some(wanted) => etag::apply(response, wanted),
                 None => response,
             };
+            // Also on a 304, which a cache matches in the same way.
+            if let Some(vary) = &vary {
+                response.headers.push((VARY, vary.clone()));
+            }
             if json_query {
                 accept_query(response)
             } else {

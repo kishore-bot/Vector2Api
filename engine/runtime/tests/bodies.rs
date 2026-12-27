@@ -363,9 +363,18 @@ fn a_query_reads_every_single_value_also_when_nullable() {
     ] {
         for ty in [ty.clone(), Type::Nullable(Box::new(ty))] {
             let schema = QuerySchema::new(vec![Param::new("x", ty.clone())]);
-            let read = schema.parse(&format!("x={raw}"));
-            assert_eq!(read, Ok(vec![expected.clone()]), "{ty:?}");
-            assert!(schema.parse("x=????").is_err(), "{ty:?}");
+            let got = read(&schema, &format!("x={raw}"));
+            assert_eq!(got, Ok(vec![expected.clone()]), "{ty:?}");
+            assert!(read(&schema, "x=????").is_err(), "{ty:?}");
         }
     }
+}
+
+/// The values of a query string alone, without headers.
+fn read(schema: &QuerySchema, raw: &str) -> Result<Vec<Value>, Vec<v2_schema::Problem>> {
+    let values = |data| match data {
+        v2_schema::Data::Value(value) => value,
+        other => panic!("not one value: {other:?}"),
+    };
+    schema.parse(raw, &http::HeaderMap::new()).map(|all| all.into_iter().map(values).collect())
 }

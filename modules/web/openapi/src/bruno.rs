@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 
-use crate::collection::{about, body, colon_path, server, tags};
+use crate::collection::{about, body, colon_path, headers, query, server, tags};
 use crate::route::Route;
 use crate::settings::Config;
 
@@ -23,8 +23,8 @@ fn safe(name: &str) -> String {
 fn request(route: &Route, place: usize) -> Value {
     let mut params: Vec<Value> =
         route.in_path.iter().map(|(name, _)| json!({"name": name, "value": "", "type": "path"})).collect();
-    params.extend(route.query.iter().map(|(name, _, required)| {
-        json!({"name": name, "value": "", "type": "query", "disabled": !required})
+    params.extend(query(route).map(|one| {
+        json!({"name": one.name, "value": "", "type": "query", "disabled": !one.required})
     }));
     let mut http = json!({
         "method": route.method,
@@ -34,9 +34,16 @@ fn request(route: &Route, place: usize) -> Value {
     if !route.public {
         http["auth"] = json!({"type": "bearer", "token": "{{token}}"});
     }
+    let mut lines: Vec<Value> = headers(route)
+        .into_iter()
+        .map(|(name, value, needed)| json!({"name": name, "value": value, "disabled": !needed}))
+        .collect();
     if let Some(body) = body(route) {
-        http["headers"] = json!([{"name": "Content-Type", "value": "application/json"}]);
+        lines.push(json!({"name": "Content-Type", "value": "application/json"}));
         http["body"] = json!({"type": "json", "data": body});
+    }
+    if !lines.is_empty() {
+        http["headers"] = lines.into();
     }
     json!({"info": {"name": route.id, "type": "http", "seq": place}, "http": http, "docs": about(route)})
 }

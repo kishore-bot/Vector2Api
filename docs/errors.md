@@ -60,7 +60,7 @@ modules, calls of one route by another, agents and tools.
  {"in":"body","field":"age","rule":"max","limit":150,"message":"must be at most 150"}]}}
 ```
 
-`in` is `body`, `path`, `query` or `header`. `rule` is a short fixed name, so a
+`in` is `body`, `path`, `query`, `header` or `cookie`. `rule` is a short fixed name, so a
 website can show its own words. `limit` is there when a number belongs to the
 rule.
 
@@ -77,10 +77,10 @@ rule.
 | `pattern`, `email`, `url` | The text has another form. |
 | `one_of` | Not one of the allowed values. |
 | `date`, `datetime`, `uuid`, `decimal`, `base64` | Not written that way. |
-| `check` | `__post_init__` of a body class refused ([types](types.md#a-check-over-several-fields)). |
+| `check` | `__post_init__` of a body class or of a filter class of the query refused ([types](types.md#a-check-over-several-fields)). |
 | `json`, `form`, `head` | The request cannot be read. These are 400. |
 
-The path and the query string are checked first, together. The body is checked
+The path, the query string, the headers and the cookies are checked first, together. The body is checked
 when they fit. So one answer has all problems of the address, or all problems of
 the body.
 

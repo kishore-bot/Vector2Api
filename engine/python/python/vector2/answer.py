@@ -13,10 +13,16 @@ __all__ = ["Accepted", "Created", "Header", "IsSuccess", "MessageText", "NoConte
 
 @dataclass(frozen=True, slots=True)
 class Header:
-    """One fixed header of an answer: `Header("Cache-Control", "no-store")`."""
+    """A header. Of an answer, fixed, with its value:
+    `success=Ok(headers=[Header("Cache-Control", "no-store")])`.
 
-    name: str
-    value: str
+    Of a request, without a value, inside `Annotated`: the parameter comes from
+    that header, `shop: Annotated[str, Header("X-Shop")]`. Without a name it is
+    made from the parameter: `user_agent` is `User-Agent`. A `list[str]` takes
+    the header each time it is sent."""
+
+    name: str | None = None
+    value: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

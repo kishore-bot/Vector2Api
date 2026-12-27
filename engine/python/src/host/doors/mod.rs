@@ -168,8 +168,8 @@ impl Doors for Engine {
         if service == "engine.routes/1" {
             // With "body" in the arguments, each row also names the parameter
             // that is the body. Older readers ask without it and see no change.
-            let (body, once) = (info::asks(args, "body"), info::asks(args, "once"));
-            let list = info::list(&read(&self.infos), body, once, info::asks(args, "answers"));
+            let asked = ["body", "once", "answers", "places"].map(|word| info::asks(args, word));
+            let list = info::list(&read(&self.infos), asked);
             done.answer(cell_answer(OK, Owned::List(list)));
             return;
         }

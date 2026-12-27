@@ -26,6 +26,7 @@ Usage:
       no database.
   vector2 call METHOD PATH [--url URL] [--app FILE] [--json]
   vector2 call NAME [key=value ...] [--app FILE] [--json]
+                    both take --header \"Name: value\" and --cookie name=value
       Send one request to a route of the app, in dev only. The body comes on
       standard input, the token in VECTOR_TOKEN. Without --url the app is
       started for this one request.

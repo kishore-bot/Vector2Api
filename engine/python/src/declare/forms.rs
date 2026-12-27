@@ -3,7 +3,7 @@
 //! A wrong "no" costs time only, so every doubt is a "no".
 
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyFloat, PyInt, PyString, PyType};
+use pyo3::types::{PyBool, PyFloat, PyInt, PyList, PyString, PyTuple, PyType};
 use v2_schema::Type;
 
 use super::build::Builder;
@@ -158,7 +158,8 @@ fn defaults(
         // `None` here is refused above, unless the field is required.
         let default = field.getattr("default")?;
         found.push(match default.is(&tools.missing) {
-            true => None,
+            // `field(default_factory=list)` is an empty list.
+            true => field.getattr("default_factory")?.is(class.py().get_type::<PyList>()).then_some(Stored::Empty),
             false => stored(tools, &default)?,
         });
     }
@@ -178,6 +179,9 @@ fn generated(method: &Bound<'_, PyAny>) -> PyResult<bool> {
 fn stored(tools: &Tools<'_>, value: &Bound<'_, PyAny>) -> PyResult<Option<Stored>> {
     if value.is_none() {
         return Ok(Some(Stored::Null));
+    }
+    if (value.cast_exact::<PyList>().is_ok() || value.cast_exact::<PyTuple>().is_ok()) && value.len()? == 0 {
+        return Ok(Some(Stored::Empty));
     }
     if value.is_instance(&tools.enum_class)? {
         return stored(tools, &value.getattr("value")?);

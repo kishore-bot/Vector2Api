@@ -251,6 +251,7 @@ pub(super) fn server<'py>(
         app_of.limits.once_key,
         languages.as_ref(),
         &answered,
+        app_of.web.session_cookie(),
     )?;
     // The web paths of the modules in use, after the app's own routes.
     if let Some(plan) = &app_of.modules {

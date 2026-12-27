@@ -7,9 +7,10 @@ use std::time::Instant;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::types::PyBool;
+use pyo3::types::{PyBool, PyDict, PyTuple};
 use v2_core::Error;
 use v2_inject::From;
+use v2_router::Origin;
 use v2_schema::{Data, Value};
 use v2_core::pulse::Trace;
 use v2_security::Verified;
@@ -23,7 +24,7 @@ use crate::bridge::inbox::{Answer, Job, Message};
 use crate::bridge::invoke;
 use crate::bridge::pipe::Sink;
 use crate::bridge::session::Session;
-use crate::declare::Source;
+use crate::declare::{Operation, Source};
 use crate::values::{ClientAddress, LastEventId};
 
 /// How far a handler came at once.
@@ -37,7 +38,7 @@ struct Input {
     caller: Option<Py<PyAny>>,
     who: Option<Verified>,
     path: Vec<Value>,
-    args: Vec<Value>,
+    args: Vec<Data>,
     data: Option<Data>,
     client: Option<Box<IpAddr>>,
     last_event_id: Option<Box<str>>,
@@ -144,6 +145,7 @@ impl Server {
         let flows = self.flows.is_some();
         if operation.needs.waits || handler.wraps || handler.asks || handler.calls || hooked || flows || operation.passes || operation.session.is_some() {
             let args = self.arguments(py, handler, input, &[])?;
+            let sent = hooked.then(|| sent(py, operation, &args)).transpose()?.flatten();
             let mut steps = Steps::of_request(
                 handler.makers.clone(),
                 self.values.clone(),
@@ -164,6 +166,7 @@ impl Server {
                 let claim = Claim::new(at, operation, input.who.as_ref(), sent, keeping)?;
                 steps.once = Some((Box::new(claim), self.encoder.clone()));
             }
+            steps.sent = sent;
             steps.who = input.who.clone();
             steps.sets = handler.sets.as_ref().map(|sets| sets.clone_ref(py));
             steps.flows = flows || operation.passes;
@@ -233,7 +236,7 @@ impl Server {
         let one = |source: &Source| match source {
             Source::Caller | Source::Injected(From::Caller) => caller(),
             Source::Path(at, arg) => arg.build(py, &input.path[*at]),
-            Source::Query(at, arg) => arg.build(py, &input.args[*at]),
+            Source::Query(at, arg) => arg.data(py, &input.args[*at]),
             Source::Body(builder) => match &input.data {
                 Some(data) => builder.data(py, data),
                 None => Err(PyRuntimeError::new_err("this route has no body")),
@@ -268,6 +271,27 @@ impl Server {
         };
         handler.operation.sources.iter().map(one).collect()
     }
+}
+
+/// The headers and cookies that the route declares, as the handler gets them:
+/// what a guard or an around may look at. None without any.
+fn sent(py: Python<'_>, operation: &Operation, args: &[Bound<'_, PyAny>]) -> PyResult<Option<Py<PyTuple>>> {
+    let (headers, cookies) = (PyDict::new(py), PyDict::new(py));
+    for (source, value) in operation.sources.iter().zip(args) {
+        let Source::Query(at, _) = source else { continue };
+        let Some(param) = operation.query_params.get(*at) else { continue };
+        match param.origin() {
+            Origin::Header(_) => headers.set_item(param.name(), value)?,
+            Origin::Cookie => cookies.set_item(param.name(), value)?,
+            _ => {}
+        }
+    }
+    if headers.is_empty() && cookies.is_empty() {
+        return Ok(None);
+    }
+    let view = py.import("types")?.getattr("MappingProxyType")?;
+    let views = [view.call1((headers,))?, view.call1((cookies,))?];
+    Ok(Some(PyTuple::new(py, views)?.unbind()))
 }
 
 /// Called when a handler that had to wait has ended.

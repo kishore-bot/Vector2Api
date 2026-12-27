@@ -5,6 +5,9 @@ from base64 import urlsafe_b64decode
 from dataclasses import dataclass
 from typing import Annotated, Literal
 
+# One class for a header of a request and of an answer.
+from vector2.answer import Header
+
 
 @dataclass(frozen=True, slots=True)
 class Range:
@@ -66,6 +69,22 @@ Email = Annotated[str, EmailRule()]
 """An e-mail address in ASCII, at most 254 characters: `email: Email`."""
 Url = Annotated[str, Schemes("http", "https")]
 """An `http` or `https` URL, at most 2048 characters: `website: Url`."""
+
+
+@dataclass(frozen=True, slots=True)
+class Cookie:
+    """The parameter comes from a cookie:
+    `theme: Annotated[Literal["light", "dark"], Cookie("theme")] = "light"`.
+    Without a name it is that of the parameter."""
+
+    name: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Query:
+    """The parameter comes from the query string:
+    `tag: Annotated[list[str], Query()]` reads `?tag=a&tag=b`, and
+    `filters: Annotated[TaskFilter, Query()]` reads each field of a dataclass."""
 
 
 @dataclass(frozen=True, slots=True)

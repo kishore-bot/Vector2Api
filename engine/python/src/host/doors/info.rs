@@ -5,6 +5,7 @@
 use std::sync::OnceLock;
 
 use http::Method;
+use serde_json::{Value as Json, json};
 use v2_abi::{Cell, Value};
 use v2_loader::Owned;
 use v2_schema::{Named, Slot, Type, input_schema, schema_of};
@@ -66,8 +67,9 @@ pub(crate) fn of<'a>(operations: impl Iterator<Item = &'a Operation>) -> Vec<Inf
 /// text; for a stream `output` is that of one item. NULL: no schema. With `body`
 /// there is a twelfth value: the name of the parameter that is the body, or NULL.
 /// With `once` a value says whether the route takes an `Idempotency-Key`, and
-/// with `answers` the last one says what the route answers besides a 200.
-pub(super) fn list(infos: &[Info], body: bool, once: bool, answers: bool) -> Vec<Owned> {
+/// with `answers` one says what the route answers besides a 200. With `places`
+/// the last one says where the values outside the path and the body are read.
+pub(super) fn list(infos: &[Info], [body, once, answers, placed]: [bool; 4]) -> Vec<Owned> {
     infos
         .iter()
         .enumerate()
@@ -99,9 +101,30 @@ pub(super) fn list(infos: &[Info], body: bool, once: bool, answers: bool) -> Vec
             if answers {
                 row.push(info.answers.clone().map_or(Owned::Null, Owned::Text));
             }
+            if placed {
+                row.push(Owned::Text(places(&info.params)));
+            }
             Owned::List(row)
         })
         .collect()
+}
+
+/// Where each value of the query, of a header and of a cookie is read, as JSON:
+/// `{"shop": {"in": "header", "name": "X-Shop"}}`. Without it a list in the
+/// query would look like a body. A field of a filter class also says `of`, the
+/// parameter that holds it.
+fn places(params: &[Named]) -> String {
+    let found = params.iter().filter_map(|param| {
+        let found = match &param.slot {
+            Slot::Query => json!({"in": "query", "name": param.name}),
+            Slot::Filter(of) => json!({"in": "query", "name": param.name, "of": of}),
+            Slot::Header(wire) => json!({"in": "header", "name": wire}),
+            Slot::Cookie(wire) => json!({"in": "cookie", "name": wire}),
+            Slot::Path(_) | Slot::Body => return None,
+        };
+        Some((param.name.clone(), found))
+    });
+    Json::Object(found.collect()).to_string()
 }
 
 /// Whether the arguments of `engine.routes/1` hold the text `word`.
