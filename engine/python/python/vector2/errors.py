@@ -10,6 +10,11 @@ __all__ = [
 ]
 
 
+# `(status:code:class, text)` of a `check(...)` with an error class of the app, and the
+# error that was written there. Filled at the start.
+_CHECKED: dict = {}
+
+
 @dataclasses.dataclass(frozen=True, slots=True)
 class Problem:
     """One entry of `fields`: a value that was refused."""

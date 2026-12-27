@@ -338,6 +338,15 @@ pub(super) fn app<'py>(
         takes.push(taken);
         faults.push(made);
     }
+    // Said on each route: a `check` of its `@db` function may raise what one takes.
+    for (operation, _) in &mut compiled {
+        let feature = unit_features[operation.unit];
+        let scope = takes.iter().filter(|one| one.feature.is_none() || one.feature == feature);
+        let caught = scope.flat_map(|one| one.classes.iter().map(|class| class.clone_ref(py))).collect();
+        if let Some(operation) = Arc::get_mut(operation) {
+            operation.caught = caught;
+        }
+    }
     // A method that nobody reaches is said, not silently left out.
     let taken: Vec<&str> = faults.iter().map(|one| one.method.info.name.as_str()).collect();
     forgotten(py, &folder, &taken, &|class| {

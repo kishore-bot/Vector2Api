@@ -115,6 +115,8 @@ pub(crate) struct Operation {
     /// In dev: the own error classes that were raised without being named in
     /// `errors=`, so each is said once. None in other flavors.
     pub unnamed: Option<std::sync::Mutex<Vec<usize>>>,
+    /// The error classes that the `@on_error` methods of this route take.
+    pub caught: Vec<Py<PyAny>>,
     /// The `@on_success` methods that hear of this route.
     pub after: Vec<usize>,
     /// The type of the answer, or of one item of a stream: only its fields go out.
@@ -651,6 +653,7 @@ impl<'py> Handler<'_, 'py> {
                 answers,
                 promise,
                 unnamed: None,
+                caught: Vec::new(),
                 after: Vec::new(),
             },
             asked,

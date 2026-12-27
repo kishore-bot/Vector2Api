@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList, PySet, PyType};
+use pyo3::types::{PyDict, PyList, PySet, PyType, PyTuple};
 use v2_studio_format::{Explain, Function, Place, Table};
 
 use super::Made;
@@ -26,6 +26,8 @@ pub(super) struct Db {
     pub writes: bool,
     /// It uses a model that belongs to a tenant.
     pub tenant: bool,
+    /// The error classes of the app that its checks raise.
+    pub checks: Py<PyTuple>,
     pub ruled: Vec<Ruled>,
 }
 
@@ -141,6 +143,7 @@ impl<'py> Data<'py> {
             writes: false,
             tenant: false,
             ruled: Vec::new(),
+            checks: PyTuple::empty(made.world.tools.py).unbind(),
         };
         if let Err(error) = self.traced(made.world.tools.py, class, declared, &mut db) {
             self.failed.get_or_insert(error);
@@ -176,6 +179,8 @@ impl<'py> Data<'py> {
             plan = words.trace.call1((declared.getattr("function")?, same))?;
         }
         db.writes = plan.getattr("writes")?.is_truthy()?;
+        let checks = py.import("vector2.db.lower")?.call_method1("own_checks", (&plan,))?;
+        db.checks = checks.cast_into::<PyTuple>().map_err(PyErr::from)?.unbind();
         let ids = words.encode.call_method0("Ids")?;
         words.encode.call_method1("plan", (&plan, &ids))?;
         db.tenant = words.encode.call_method1("uses_tenant", (&ids,))?.is_truthy()?;

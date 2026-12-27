@@ -91,6 +91,25 @@ pub(crate) fn barred(operation: &Operation) -> Option<&'static str> {
 pub(crate) const NOT_INPUTS: &str =
     "a parameter is not an input of the database as it is (a whole Caller, a provider, its type or default)";
 
+pub(crate) const CAUGHT: &str = "an @on_error method takes an error that a check of its @db function raises";
+
+/// Whether an `@on_error` method of the route takes one of these error classes,
+/// so Python has to raise it. `Exception` leaves a `VectorError`.
+pub(crate) fn caught(py: Python<'_>, taken: &[Py<PyAny>], classes: &Bound<'_, PyAny>) -> PyResult<bool> {
+    let exception = py.get_type::<pyo3::exceptions::PyException>();
+    for class in classes.try_iter()? {
+        for above in class?.cast::<PyType>()?.mro() {
+            if above.is(&exception) {
+                break;
+            }
+            if taken.iter().any(|one| one.is(&above)) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// The direct call of a handler. `None`: Python answers it.
 pub(super) fn of(
     tools: &Tools<'_>,
@@ -144,6 +163,14 @@ pub(super) fn of(
              Remove public=True, or use a model without tenant.",
             operation.name
         );
+    }
+    if !operation.caught.is_empty() {
+        let plan = function.getattr("__vector_declared__")?.getattr("plan")?;
+        let lower = function.py().import("vector2.db.lower")?;
+        let checks = lower.call_method1("own_checks", (plan,))?;
+        if caught(tools.py, &operation.caught, &checks)? {
+            return Ok(None);
+        }
     }
     let found = inputs(tools, operation)?;
     let Some(inputs) = found.and_then(|inputs| forward::arranged(inputs, end.order)) else {
@@ -331,6 +358,15 @@ pub(super) fn operation(direct: Direct) -> impl Fn(Call, Bytes) -> Reply + Send 
 pub(crate) fn refusal(error: &CallError) -> Response {
     if error.kind != Kind::Refused {
         return fault(&format!("module call failed: {error}"));
+    }
+    // An error class of the app: `409:E_OUT_OF_STOCK:shop.OutOfStock`, checked
+    // at the start.
+    let own = error.code.split_once(':').and_then(|(status, rest)| {
+        let code = rest.split(':').next()?;
+        Some((StatusCode::from_bytes(status.as_bytes()).ok()?, code))
+    });
+    if let Some((status, code)) = own {
+        return error_response(status, code, &error.message, &[]);
     }
     let (status, code) = match &*error.code {
         "E_NOT_FOUND" => (StatusCode::NOT_FOUND, "E_NOT_FOUND"),

@@ -52,6 +52,27 @@ GET  /users/list?limit=abc                       -> 422 E_VALIDATION
 The same holds on every way in: routes with and without Python, routes of
 modules, calls of one route by another, agents and tools.
 
+## Your own code from a `check` in the database
+
+A `check(...)` of a `@db` function may raise a class of your own:
+
+```python
+from vector2.errors import VectorError
+
+
+class OutOfStock(VectorError):
+    """There is none left."""
+
+    status = 409
+    code = "E_OUT_OF_STOCK"
+```
+
+`check(item.left > 0, OutOfStock("none left"))` answers 409 with that code and
+text, with and without Python, and rolls the transaction back. In Python the
+same error is raised, so `except OutOfStock` and `@on_error(OutOfStock)` work.
+Name it in `errors=[OutOfStock]` for the OpenAPI document. The status, code and
+text are read once at the start: a `check` takes no `headers` and no `details`.
+
 ## `fields`: every problem at once
 
 ```json
@@ -237,7 +258,9 @@ How it runs:
   close code. Jobs and listeners keep their own retries; `@on_error` does not see
   their errors.
 - A route without Python (`@db` and `@command` on one method) asks it only for a
-  422: its 404, 409 and 503 are written by the engine.
+  422: its 404, 409 and 503 are written by the engine. A route whose `check(...)`
+  raises a class of your own that an `@on_error` method takes runs through
+  Python, so the method is asked.
 - A stop of the app waits for it, as for a handler.
 
 A provider with `yield` sees the error of the request at its `yield`
