@@ -87,6 +87,23 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "a measurement, not a check"]
+    fn time_of_one_shared_entry() {
+        let files = create().unwrap();
+        let fds: Vec<RawFd> = files.iter().map(AsRawFd::as_raw_fd).collect();
+        let (store, _) = open(&fds).unwrap();
+        const PROOFS: u32 = 20_000;
+        let start = Instant::now();
+        for n in 0..PROOFS {
+            let mut hash = [0; 32];
+            hash[14..18].copy_from_slice(&n.to_le_bytes());
+            hash[16..20].copy_from_slice(&n.to_le_bytes());
+            store.once(Class::Caller, &hash, 160, 100).unwrap();
+        }
+        println!("one entry in the shared replay store: {:?}", start.elapsed() / PROOFS);
+    }
+
+    #[test]
     fn two_workers_take_one_proof_once_and_share_the_nonce_key() {
         let files = create().unwrap();
         let fds: Vec<RawFd> = files.iter().map(AsRawFd::as_raw_fd).collect();

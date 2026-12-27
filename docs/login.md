@@ -371,8 +371,10 @@ is then sent as `DPoP`, so it must be bound to that key.
   bound token as a bearer token (7.2).
 
 The used proofs need up to about 50 MB and hold, per machine, roughly 6000
-requests with a proof per second (about 2500 with the nonce). When there is no
-room a request gets 503; a proof is never forgotten early.
+requests with a proof per second (about 2500 with the nonce); these two numbers
+are worked out from the size of the table, not measured. When there is no room a
+request gets 503; a proof is never forgotten early. The 401 that asks for a new
+login (`fresh=`) names `Bearer` in its challenge, also for a bound token.
 
 ## Settings
 
