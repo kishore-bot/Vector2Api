@@ -1,6 +1,7 @@
 """The C and C++ examples of `native/examples`, compiled with the compiler of the
 system, installed as modules and called by a served app."""
 
+import json
 import shutil
 import subprocess
 import sys
@@ -22,7 +23,8 @@ if sys.platform != "linux" or not (shutil.which("cc") and shutil.which("c++")):
 class Native:
     @query(path="/{name}", public=True)
     def say(self, name: str) -> str:
-        return _engine.module_call(f"{name}.say/1", (), str, "")
+        # The examples answer with JSON as bytes.
+        return json.loads(_engine.module_call(f"{name}.say/1", (), None, ""))
 
 
 @pytest.mark.parametrize("name", EXAMPLES)

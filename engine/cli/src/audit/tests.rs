@@ -55,6 +55,7 @@ fn asked(folder: &Path) -> Audit {
 /// Answers each connection with the next of `answers` (status line, body) and
 /// sends back what it was asked. An empty status: it stays silent.
 fn server(answers: Vec<(&'static str, String)>) -> (Server, CertificateDer<'static>, Receiver<String>) {
+    let silent = answers.iter().any(|(status, _)| status.is_empty());
     let key = rcgen::KeyPair::generate().expect("key");
     let cert = rcgen::CertificateParams::new(vec!["localhost".to_owned()])
         .expect("params")
@@ -99,7 +100,9 @@ fn server(answers: Vec<(&'static str, String)>) -> (Server, CertificateDer<'stat
         }
     });
     let tls = osv::trust(vec![cert.clone()]).expect("trust");
-    let server = Server { host: "localhost".into(), port, tls, time: Duration::from_secs(2) };
+    // Long, so that a busy computer fails no test; short only where silence is the test.
+    let patience = Duration::from_secs(if silent { 2 } else { 15 });
+    let server = Server { host: "localhost".into(), port, tls, time: patience };
     (server, cert, hears)
 }
 
