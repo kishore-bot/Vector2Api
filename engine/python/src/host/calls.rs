@@ -103,14 +103,17 @@ impl Server {
         } else {
             Output::Once(job.reply)
         };
+        let who = handler.catches.as_ref().and(input.who.as_ref());
+        let who = who.map(|who| Box::new(who.clone()));
         match this.launch(py, handler, at, &input, sink) {
-            Err(error) => this.end(py, handler, Err(error), output),
-            Ok(Started::Value(value)) => this.end(py, handler, Ok(value), output),
+            Err(error) => this.end(py, handler, Err(error), output, who.as_deref()),
+            Ok(Started::Value(value)) => this.end(py, handler, Ok(value), output, who.as_deref()),
             Ok(Started::Task(task)) => {
                 let waiting = Waiting {
                     task: task.clone().unbind(),
                     handler: at,
                     output,
+                    who,
                     session: input.session,
                 };
                 this.waiting().insert(id, waiting);

@@ -313,26 +313,27 @@ fn the_error_body_has_one_shape() {
 
 #[test]
 fn each_problem_names_its_rule_and_number() {
-    let rules = |ty: &Type, json: &str| -> Vec<(&str, Option<String>)> {
+    let rules = |ty: &Type, json: &str| -> Vec<(String, Option<String>)> {
         let found = parse_json(ty, json.as_bytes()).expect_err(json);
         found
             .iter()
-            .map(|one| (one.rule, one.limit.as_deref().map(str::to_owned)))
+            .map(|one| (one.rule.to_string(), one.limit.as_deref().map(str::to_owned)))
             .collect()
     };
     let some = |text: &str| Some(text.to_owned());
+    let one = |rule: &str, limit: Option<String>| [(rule.to_owned(), limit)];
     let text = Type::Text {
         min_len: 2,
         max_len: 3,
         rule: None,
     };
-    assert_eq!(rules(&text, "\"a\""), [("min_length", some("2"))]);
-    assert_eq!(rules(&text, "\"abcd\""), [("max_length", some("3"))]);
+    assert_eq!(rules(&text, "\"a\""), one("min_length", some("2")));
+    assert_eq!(rules(&text, "\"abcd\""), one("max_length", some("3")));
     let number = Type::Int { min: 1, max: 9 };
-    assert_eq!(rules(&number, "0"), [("min", some("1"))]);
-    assert_eq!(rules(&number, "10"), [("max", some("9"))]);
-    assert_eq!(rules(&number, "null"), [("type", None)]);
-    assert_eq!(rules(&Type::Uuid, "\"x\""), [("uuid", None)]);
+    assert_eq!(rules(&number, "0"), one("min", some("1")));
+    assert_eq!(rules(&number, "10"), one("max", some("9")));
+    assert_eq!(rules(&number, "null"), one("type", None));
+    assert_eq!(rules(&Type::Uuid, "\"x\""), one("uuid", None));
     // Not JSON cannot be read, which is a 400 and not a 422.
     let found = parse_json(&number, b"{").expect_err("broken");
     assert_eq!(found[0].rule, "json");

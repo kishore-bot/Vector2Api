@@ -429,7 +429,7 @@ impl Steps {
     fn is_async(&self) -> bool {
         match self.target.as_ref().map(|target| &target.runs) {
             Some(Runs::Route(operation, ..)) => operation.is_async,
-            Some(Runs::Work(..)) => true,
+            Some(Runs::Work(method, _)) => method.waits,
             None => false,
         }
     }
@@ -502,7 +502,7 @@ impl Steps {
             let mut args = Vec::with_capacity(given.len());
             for (one, given) in method.args.iter().zip(given) {
                 let value = match &one.from {
-                    WorkArg::Given(..) => match given {
+                    WorkArg::Given(..) | WorkArg::Passed(_) => match given {
                         Some(value) => value.bind(py).clone(),
                         None => continue,
                     },

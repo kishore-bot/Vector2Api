@@ -15,7 +15,7 @@ use v2_core::error::{error_response, too_many};
 use v2_core::{Error, Response};
 use v2_security::Identity;
 
-use crate::admission::{Holds, assemble, body_type, pacing, values_of};
+use crate::admission::{Holds, assemble, body_type, pacing, values_or_refusal};
 use crate::app::App;
 use crate::grant::permitted;
 use crate::request::{Call, Head};
@@ -114,7 +114,7 @@ impl App {
             headers: &headers,
             peer: None,
         };
-        let values = values_of(route, &head, parts.path, None, None)?;
+        let (values, refusal) = values_or_refusal(route, &head, parts.path, None, None)?;
         body_type(route, &head)?;
         let adaptive_permit = pacing(route, None, identity.as_deref(), None)?;
         let holds = Holds {
@@ -125,7 +125,8 @@ impl App {
             adaptive_permit,
             client: None,
         };
-        let call = assemble(index, route, &head, None, holds, values);
+        let mut call = assemble(index, route, &head, None, holds, values);
+        call.refusal = refusal;
         Ok((call, Bytes::from(parts.body)))
     }
 }

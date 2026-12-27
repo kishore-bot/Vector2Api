@@ -217,6 +217,28 @@ async def working(steps, name, seconds):
         work_id.reset(token)
 
 
+# An `@on_error` method that runs: a task that nothing else holds.
+_catching = set()
+
+
+async def caught(steps, done, seconds):
+    """Runs one `@on_error` method, in a scope of its own, and hands on what it
+    gave back or what broke."""
+    task = asyncio.current_task()
+    _catching.add(task)
+    try:
+        async with asyncio.timeout(seconds):
+            result = await scoped(steps, None)
+    except BaseException as error:
+        done.broke(error)
+        if not isinstance(error, Exception):
+            raise
+    else:
+        done.answer(result)
+    finally:
+        _catching.discard(task)
+
+
 async def nested(call, enter, writes, check, flows=False):
     """A call of a contract. With `enter`, what `call` does has a scope of its own
     for the tenant of the request. `check` copies the answer, in dev. With `flows`

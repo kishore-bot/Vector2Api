@@ -1,13 +1,16 @@
 //! Ends a call: its answer or stream, and its errors.
 
-use http::StatusCode;
+use http::{HeaderName, HeaderValue, StatusCode};
 use pyo3::exceptions::{PyKeyboardInterrupt, PySystemExit, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
 use tokio::sync::oneshot;
-use v2_core::error::error_response;
+use v2_core::error::detailed_response;
+use v2_schema::{Fault, MAX_PROBLEMS, Place, Problem};
 use v2_core::{Error, Response};
+use v2_security::Verified;
 
+use crate::bridge::encode::Encoder;
 use super::once::Stored;
 use super::server::{Handler, Output, Server};
 use crate::bridge::inbox::Answer;
@@ -22,7 +25,8 @@ impl Server {
             return Ok(());
         };
         let result = task.call_method0(intern!(py, "result"));
-        self.end(py, &self.handlers[waiting.handler], result, waiting.output)
+        let handler = &self.handlers[waiting.handler];
+        self.end(py, handler, result, waiting.output, waiting.who.as_deref())
     }
 
     /// The body of the answer. One of `once` is encoded already.
@@ -39,6 +43,8 @@ impl Server {
         handler: &Handler,
         result: PyResult<Bound<'_, PyAny>>,
         output: Output,
+        // For an `@on_error` method: kept only for a route that has one.
+        who: Option<&Verified>,
     ) -> PyResult<()> {
         match (result, output) {
             (Ok(value), Output::Once(reply)) => match self.answer_of(&value) {
@@ -47,9 +53,9 @@ impl Server {
                     let _ = reply.send(Answer::Full(Response::json(json)));
                     Ok(())
                 }
-                Err(error) => self.fail(py, handler, error, reply),
+                Err(error) => self.fail(py, handler, error, reply, who),
             },
-            (Err(error), Output::Once(reply)) => self.fail(py, handler, error, reply),
+            (Err(error), Output::Once(reply)) => self.fail(py, handler, error, reply, who),
             (Ok(_), Output::Stream(sink)) => {
                 sink.get().finish();
                 Ok(())
@@ -58,7 +64,7 @@ impl Server {
                 let sink = sink.get();
                 // Before the first item a failure is an ordinary answer.
                 if let Some(reply) = sink.unopened() {
-                    return self.fail(py, handler, error, reply);
+                    return self.fail(py, handler, error, reply, who);
                 }
                 sink.break_off();
                 if self.is_cancelled(py, &error) {
@@ -75,14 +81,18 @@ impl Server {
         handler: &Handler,
         error: PyErr,
         reply: oneshot::Sender<Answer>,
+        who: Option<&Verified>,
     ) -> PyResult<()> {
         if reply.is_closed() && self.is_cancelled(py, &error) {
             // The client left, so the cancelled task is the expected end.
             return Ok(());
         }
+        let Some((error, reply)) = self.catch(py, handler, error, reply, who)? else {
+            return Ok(());
+        };
         if error.is_instance(py, self.event_loop.public_error.bind(py)) {
             // A broken status or code must not leave the client without an answer.
-            let response = public(&error, py);
+            let response = public(&error, py, &self.encoder);
             let (response, broken) = match response {
                 Ok(response) => (response, None),
                 Err(broken) => (Error::Internal.into(), Some(broken)),
@@ -141,17 +151,73 @@ impl Server {
     }
 }
 
-/// The answer that a `VectorError` describes.
-pub(super) fn public(error: &PyErr, py: Python<'_>) -> PyResult<Response> {
+/// The answer that a `VectorError` describes, with its `fields`, `details` and
+/// headers.
+pub(super) fn public(error: &PyErr, py: Python<'_>, encoder: &Encoder) -> PyResult<Response> {
     let value = error.value(py);
     let status: u16 = value.getattr(intern!(py, "status"))?.extract()?;
     let code: String = value.getattr(intern!(py, "code"))?.extract()?;
     let status = StatusCode::from_u16(status).map_err(|e| PyValueError::new_err(e.to_string()))?;
     let message = value.str()?;
-    Ok(error_response(
+    let fields = match value.getattr_opt(intern!(py, "fields"))? {
+        Some(found) if code == "E_VALIDATION" => problems(&found)?,
+        _ => Vec::new(),
+    };
+    let details = value.getattr(intern!(py, "details"))?;
+    let details = match details.is_none() {
+        true => None,
+        false => Some(encoder.encode(&details)?),
+    };
+    let mut response = detailed_response(
         status,
         &code,
         &message.to_string_lossy(),
-        &[],
-    ))
+        &fields,
+        details.as_deref(),
+    );
+    let headers = value.getattr(intern!(py, "headers"))?;
+    if !headers.is_none() {
+        for pair in headers.call_method0(intern!(py, "items"))?.try_iter()? {
+            // Checked by `VectorError`; a wrong one is still never sent.
+            let (name, value): (String, String) = pair?.extract()?;
+            let wrong = |_| PyValueError::new_err(format!("the header {name:?} cannot be sent"));
+            let name = HeaderName::from_bytes(name.as_bytes()).map_err(|e| wrong(e.to_string()))?;
+            let value = HeaderValue::from_str(&value).map_err(|e| wrong(e.to_string()))?;
+            response = response.header(name, value);
+        }
+    }
+    Ok(response)
+}
+
+/// The `fields` that a handler gave to `Invalid`.
+fn problems(fields: &Bound<'_, PyAny>) -> PyResult<Vec<Problem>> {
+    let py = fields.py();
+    fields
+        .try_iter()?
+        .take(MAX_PROBLEMS)
+        .map(|one| {
+            let one = one?;
+            let text = |name| one.getattr(name)?.extract::<String>();
+            let place = match &*text("place")? {
+                "path" => Place::Path,
+                "query" => Place::Query,
+                "header" => Place::Header,
+                _ => Place::Body,
+            };
+            let limit = one.getattr(intern!(py, "limit"))?;
+            let number = |limit: &Bound<'_, PyAny>| -> PyResult<Box<str>> {
+                let number: f64 = limit.extract()?;
+                match number.is_finite() {
+                    true => Ok(number.to_string().into()),
+                    false => Err(PyValueError::new_err("a limit is a finite number")),
+                }
+            };
+            let fault = Fault {
+                rule: text("rule")?.into(),
+                limit: (!limit.is_none()).then(|| number(&limit)).transpose()?,
+                message: text("message")?,
+            };
+            Ok(Problem::new(place, text("field")?, fault))
+        })
+        .collect()
 }

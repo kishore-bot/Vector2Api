@@ -175,6 +175,17 @@ pub fn error_response(
     message: &str,
     problems: &[Problem],
 ) -> Response {
+    detailed_response(status, code, message, problems, None)
+}
+
+/// [`error_response`] with the object `details`, which is JSON already.
+pub fn detailed_response(
+    status: StatusCode,
+    code: &str,
+    message: &str,
+    problems: &[Problem],
+    details: Option<&[u8]>,
+) -> Response {
     let mut out = b"{\"error\":{\"code\":".to_vec();
     json::write_str(&mut out, code);
     out.extend_from_slice(b",\"message\":");
@@ -186,7 +197,7 @@ pub fn error_response(
         out.extend_from_slice(b",\"field\":");
         json::write_str(&mut out, &problem.field);
         out.extend_from_slice(b",\"rule\":");
-        json::write_str(&mut out, problem.rule);
+        json::write_str(&mut out, &problem.rule);
         if let Some(limit) = &problem.limit {
             out.extend_from_slice(b",\"limit\":");
             out.extend_from_slice(limit.as_bytes());
@@ -197,6 +208,10 @@ pub fn error_response(
     }
     if !problems.is_empty() {
         out.push(b']');
+    }
+    if let Some(details) = details {
+        out.extend_from_slice(b",\"details\":");
+        out.extend_from_slice(details);
     }
     out.extend_from_slice(b"}}");
     Response::empty(status)
@@ -231,8 +246,10 @@ pub fn problem_details(mut response: Response) -> Response {
         "detail": detail,
         "code": code,
     });
-    if let Some(fields) = error.get("fields") {
-        problem["fields"] = fields.clone();
+    for extra in ["fields", "details"] {
+        if let Some(found) = error.get(extra) {
+            problem[extra] = found.clone();
+        }
     }
     if let Ok(body) = serde_json::to_vec(&problem) {
         response.body = body.into();

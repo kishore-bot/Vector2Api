@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, PoisonError};
 
 use pyo3::prelude::*;
-use pyo3::types::PyTuple;
+use pyo3::types::{PyTuple, PyType};
 use v2_loader::Owned;
 use v2_config::{ErrorShape, ServerSettings};
 use v2_core::limits::Gate;
@@ -30,6 +30,8 @@ use super::server::{Handler, Loop, Server, WorkSetup};
 use super::steps::Steps;
 use super::verify::ModuleAuth;
 use super::work::Runnable;
+use super::catches;
+use crate::declare::Takes;
 use super::workers::{Shared, Taken};
 use crate::bridge::inbox::Inbox;
 use crate::declare::Tools;
@@ -160,6 +162,10 @@ pub(super) fn server<'py>(
     };
     let mut handlers = Vec::with_capacity(app_of.operations.len());
     let mut directs = Vec::with_capacity(app_of.operations.len());
+    let takes: Vec<&Takes> = app_of.takes.iter().collect();
+    let invalid = py.import("vector2.errors")?.getattr("Invalid")?.cast_into::<PyType>()?;
+    // The routes whose refused requests Python answers, by their number.
+    let mut answered = Vec::with_capacity(app_of.operations.len());
     let operations = app_of.operations.iter().zip(&wraps).zip(&app_of.reach);
     for (((operation, makers), &wrap), reach) in operations {
         let unit = values[app_of.units[operation.unit]].bind(py);
@@ -183,7 +189,10 @@ pub(super) fn server<'py>(
         // behind the contract is refused also when the unit itself has no `@db`.
         // The same holds for a guard of a command.
         let scope = wrap || tools.is_some() && reach.contract && (reads || hooked);
+        let catches = catches::table(py, &takes, app_of.unit_features[operation.unit]);
+        answered.push(catches.as_ref().is_some_and(|one| catches::takes_class(one, &invalid)));
         handlers.push(Handler {
+            catches,
             operation: operation.clone(),
             makers: makers.clone(),
             // The rules run inside what modules put around a handler.
@@ -220,6 +229,7 @@ pub(super) fn server<'py>(
         &feature_gates(&app_of.unit_gates),
         app_of.limits.once_key,
         languages.as_ref(),
+        &answered,
     )?;
     // The web paths of the modules in use, after the app's own routes.
     if let Some(plan) = &app_of.modules {
@@ -305,8 +315,20 @@ pub(super) fn server<'py>(
     // Its thread and runtime start now, so modules can call into the app in `ready`.
     let net = inbox.clone();
     let net = py.detach(move || Net::spawn(net))?;
+    let faults: Vec<Runnable> = app_of
+        .faults
+        .iter()
+        .map(|one| Runnable {
+            method: one.method.clone(),
+            makers: one.makers.clone(),
+            calls: one.calls,
+            sets: with_caller(None),
+            carry: carry("own".into()),
+        })
+        .collect();
     let work = WorkSetup {
         works,
+        faults,
         asks,
         problem: app_of.server.errors == ErrorShape::Problem,
         drain: app_of.limits.drain,

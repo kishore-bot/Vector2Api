@@ -4,16 +4,17 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use http::Method;
+use http::{Method, StatusCode};
 use pyo3::PyResult;
 use v2_config::LimitSettings;
 use v2_core::limits::Gate;
-use v2_core::{TenantLimits, Tenants};
+use v2_core::{Response, TenantLimits, Tenants};
 use v2_router::QuerySchema;
 use v2_runtime::{Call, Languages, Reply, Route, SessionRule};
 use v2_security::{RateStore, RouteRate, local_rates};
 
 use super::auth::Door;
+use super::verified;
 use super::doors::Around;
 use super::direct::{self, Direct};
 use super::share::{self, Sharing};
@@ -73,6 +74,32 @@ impl At<'_> {
     }
 }
 
+/// A route without Python whose module says that a value breaks a rule: the
+/// `@on_error(Invalid)` method makes the answer.
+fn asked_again(
+    inbox: &Arc<Inbox>,
+    number: usize,
+    run: &impl Fn(Call, Bytes) -> Reply,
+    call: Call,
+    body: Bytes,
+) -> Reply {
+    let (identity, access) = (call.identity.clone(), call.access.clone());
+    let inbox = inbox.clone();
+    let answer = move |response: Response| match response.status {
+        StatusCode::UNPROCESSABLE_ENTITY => inbox.refused(number, verified(identity, access), response),
+        _ => Reply::Now(response),
+    };
+    match run(call, body) {
+        Reply::Now(response) => answer(response),
+        Reply::Later(work) => Reply::Later(Box::pin(async move {
+            match answer(work.await) {
+                Reply::Now(response) => response,
+                Reply::Later(answered) => answered.await,
+            }
+        })),
+    }
+}
+
 /// The route, with the step of a module around it when the handler is marked.
 fn stepped(
     method: Method,
@@ -106,6 +133,8 @@ pub(super) fn routes<'a>(
     // `[limits] once_key`.
     max_key: usize,
     languages: Option<&Arc<Languages>>,
+    // By the number of the route: Python answers what the engine refuses.
+    answered: &[bool],
 ) -> PyResult<Vec<Route>> {
     let mut gates: HashMap<usize, Arc<Gate>> = HashMap::new();
     let mut routes = Vec::new();
@@ -131,9 +160,24 @@ pub(super) fn routes<'a>(
             at(method).route(&sharing, run, around).request(languages.varies())
         } else {
             match direct {
+                Some(direct) if answered[number] => {
+                    let run = direct::operation(direct);
+                    let inbox = inbox.clone();
+                    let run = move |call: Call, body| asked_again(&inbox, number, &run, call, body);
+                    at(method).route(&sharing, run, around)
+                }
                 Some(direct) => at(method).route(&sharing, direct::operation(direct), around),
                 None => at(method).route(&sharing, operation(inbox.clone(), number), around),
             }
+        };
+        let route = match answered[number] {
+            true => {
+                let inbox = inbox.clone();
+                route.on_refused(Arc::new(move |identity, access, response| {
+                    inbox.refused(number, verified(identity, access), response)
+                }))
+            }
+            false => route,
         };
         let mut route = route
             .path_params(from.path_params.clone())
