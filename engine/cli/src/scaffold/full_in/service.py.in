@@ -17,16 +17,15 @@ class {{One}}Service:
         return await self.repo.page(size, cursor)
 
     async def one(self, id: int) -> {{One}}Out:
-        found = await self.repo.find(id)
-        if not found:
-            raise {{One}}NotFound(f"there is no {{words}} {id}")
-        return found[0]
+        return self._found(id, await self.repo.find(id))
 
     async def change(self, id: int, new: New{{One}}) -> {{One}}Out:
-        await self.one(id)
-        await self.repo.change(id, new)
-        return await self.one(id)
+        return self._found(id, await self.repo.change(id, new))
 
     async def remove(self, id: int) -> None:
-        await self.one(id)
-        await self.repo.remove(id)
+        self._found(id, await self.repo.remove(id))
+
+    def _found(self, id: int, rows: list[{{One}}Out]) -> {{One}}Out:
+        if not rows:
+            raise {{One}}NotFound(f"there is no {{words}} {id}")
+        return rows[0]

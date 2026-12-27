@@ -58,7 +58,7 @@ fn call(indent: usize, head: &str, args: &[String], tail: &str) -> String {
         return short;
     }
     let lines: String = args.iter().map(|one| format!("{pad}    {one},\n")).collect();
-    format!("{pad}{head}\n{lines}{pad}{tail}")
+    format!("{pad}{}\n{lines}{pad}{tail}", head.trim_end())
 }
 
 fn has(fields: &[Field], base: Base) -> bool {
@@ -161,7 +161,7 @@ pub(super) fn files(plan: &Plan<'_>) -> Vec<(String, String)> {
         let inner: String = args.iter().map(|one| format!("                {one},\n")).collect();
         format!("        return add(\n            {row}(\n{inner}            )\n        )")
     };
-    let save_row = call(8, &format!("save({row}, id, "), &args, ")");
+    let change_row = call(8, &format!("change({row}, where=[{row}.id == id], "), &args, ")");
     let mut kept = vec!["id=id".to_owned(), "created=created".to_owned()];
     kept.extend(args.iter().cloned());
     let keep_row = call(8, &format!("self.rows[id] = {one}Out("), &kept, ")");
@@ -201,7 +201,7 @@ pub(super) fn files(plan: &Plan<'_>) -> Vec<(String, String)> {
                 ("new_fields", &new_fields),
                 ("out_fields", &out_fields),
                 ("add_row", &add_row),
-                ("save_row", &save_row),
+                ("change_row", &change_row),
                 ("cursor", cursor),
                 ("vector_words", vector_words),
                 ("keep_row", &keep_row),

@@ -1,5 +1,5 @@
 from vector2 import repo
-from vector2.db import add, db, find, page, remove, save
+from vector2.db import add, change, db, find, page, remove
 
 from features.{{name}}.dto import New{{One}}, {{One}}Out, {{One}}Page
 from features.{{name}}.model import {{Row}}
@@ -20,9 +20,12 @@ class {{One}}Repo:
         return find({{Row}}, into={{One}}Out, where=[{{Row}}.id == id], limit=1)
 
     @db
-    def change(self, id: int, new: New{{One}}) -> None:
-{{save_row}}
+    def change(self, id: int, new: New{{One}}) -> list[{{One}}Out]:
+{{change_row}}
+        return find({{Row}}, into={{One}}Out, where=[{{Row}}.id == id], limit=1)
 
     @db
-    def remove(self, id: int) -> None:
+    def remove(self, id: int) -> list[{{One}}Out]:
+        found = find({{Row}}, into={{One}}Out, where=[{{Row}}.id == id], limit=1)
         remove({{Row}}, where=[{{Row}}.id == id])
+        return found
