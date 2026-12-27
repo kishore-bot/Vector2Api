@@ -13,6 +13,9 @@ v2-schema = { path = "../../../engine/schema" }
 getrandom = "0.4"
 # sha256 of the schema steps of `db.fixed/1`.
 ring = "0.17"
+# The rows of a person go to `userdata` as JSON.
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
 # The timer for the pause before a retry and for the sweep; `rt` for spawn_local;
 # `sync` for the calls that wait for an equal one.
 tokio = { version = "1", default-features = false, features = ["rt", "sync", "time"] }

@@ -3,10 +3,65 @@
 The module `userdata` shows and erases what an app keeps about one user. It needs
 the modules `db` and `jobs`. Add it with `vector2 install userdata`.
 
-## Mark your own tables
+## Mark your models
 
-A module cannot read the tables of your app, so you write two methods for each
-kind of data, on a unit or a service:
+A field says whose row it is. The database module does the rest, in Rust:
+
+```python
+from vector2.db import Model, Person, Personal, Ref, key
+
+
+class Order(Model, tenant=True):
+    id: UUID = key()
+    owner: Annotated[str, Person(erase="delete")]
+
+
+class Line(Model, tenant=True):
+    id: UUID = key()
+    order_id: Annotated[UUID, Ref(Order), Person(erase="delete")]
+
+
+class Account(Model, tenant=True):
+    id: UUID = key()
+    user_id: Annotated[str | None, Person(erase="blank")]
+    email: Annotated[str | None, Personal()]
+
+
+class Invoice(Model, tenant=True):
+    id: UUID = key()
+    user_id: Annotated[str, Person(erase="keep", reason="tax law")]
+```
+
+- `Person(erase=...)` is on the field with the user id (`str`, `int` or `UUID`),
+  or on a `Ref` to a marked model: then the row belongs to who owns that row.
+- `"delete"` removes the row. `"blank"` empties this field and every
+  `Personal()` field, which all need `| None`. `"keep"` leaves the row and needs
+  `reason=`, which every report shows. There is no default.
+- Rows that are only marked as deleted (`Deleted`) are shown and really removed.
+  Rules of `only` do not count. `@cached` answers of the tables are cleared.
+  Encrypted fields are shown open to the person.
+- Every statement holds the tenant of the request and the exact user, compared
+  again in Rust. Rows that point to others go first.
+- Every database entry with models of the app is asked. A table is named
+  `db.TABLE`, or `db.ENTRY.TABLE`.
+
+The start is refused, with what to change, when:
+
+- a `Ref` to a marked model has neither `Person(...)` nor `on_delete="set_null"`;
+- rows would be deleted while rows that point to them stay;
+- `Person` references go in a circle, or one model has two different `erase=`;
+- a marked model has no tenant (`tenant=True`), as in 1.0.0: its rows of one
+  user id could belong to any tenant.
+
+A field named like a person (`user_id`, `owner_id`, `customer_id`, `email`,
+`phone`, `address` and some more) in a model without a mark, or left by
+`"blank"`, is `NOT COVERED` in every plan and a warning at the start in `dev`.
+`NotPersonal()` on the field ends it. `vector2 check` does not say it yet.
+
+## Methods: files and outside systems
+
+A mark covers the rows of your models. Files, another service or a payment
+provider need two methods for each kind of data, on a unit or a service:
 
 ```python
 from vector2.userdata import Erased, person_erase, person_export
@@ -90,6 +145,8 @@ work_seconds = 60                # the time limit of one marked method
 | notify | preferences, notices | the same | |
 | payments | payments | nothing | a record of charges |
 | uploads | files of unfinished uploads | the same | finished files belong to the app |
+
+The rows of your own models are covered by their marks, above.
 
 Not searched, because nothing names a user: stored events, webhook bodies, rag
 documents, MQTT and broker inboxes. Login attempts are counted under a hash of a

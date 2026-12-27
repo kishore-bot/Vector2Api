@@ -12,6 +12,7 @@ use crate::core::{Core, Shared};
 use crate::errors::{invalid, odd};
 use crate::flow;
 use crate::request::Request;
+use crate::retention;
 use crate::tickets::{First, Gate};
 use crate::work::{self, Method};
 
@@ -120,7 +121,14 @@ pub(crate) fn load(call: Call<Shared>) -> Work {
 /// stops the start and not a paid call.
 pub(crate) fn ready(call: Call<Shared>) -> Work {
     let core = call.instance().clone();
+    let started = if core.settings.on() && core.settings.keep_days.is_some() {
+        let (core, host) = (core.clone(), call.host().clone());
+        call.background(async move { retention::serve(core, host.stopping()).await })
+    } else {
+        Ok(())
+    };
     Box::pin(async move {
+        started?;
         let asked = Val::list([Val::from("payments")]);
         let Reply::Value(found) = core.works.ask(asked).await? else { return Err(odd("engine.works/1")) };
         if work::methods(&found, core.settings.decimals)?.is_empty() {

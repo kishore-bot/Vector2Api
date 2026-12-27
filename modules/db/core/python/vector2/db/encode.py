@@ -66,6 +66,16 @@ class Ids:
             index += 1
         return (tuple(models),)
 
+    def marks(self) -> tuple[Any, ...]:
+        """`(model, field, word, erase, reason)` of every mark of personal data; call
+        it after `catalog`."""
+        return tuple(
+            (model, place, *mark)
+            for model, spec in enumerate(self._specs)
+            for place, found in enumerate(spec.fields)
+            for mark in found.marks
+        )
+
     def _model(self, spec: ModelSpec) -> tuple[Any, ...]:
         def optional(name: str | None) -> int | None:
             return None if name is None else self.field(spec.cls, name)

@@ -10,12 +10,12 @@ from dataclasses import dataclass
 from typing import Any, Union
 
 from vector2.db.kinds import kind_and_nullable, shape_of, unwrap_hint
-from vector2.db.markers import Encrypted, Index, Ref, Searchable, SoftDelete, Unique
+from vector2.db.markers import Encrypted, Index, NotPersonal, Person, Personal, Ref, Searchable, SoftDelete, Unique
 from vector2.db.model import ModelDecl, Model, decl_of
 from vector2.errors import StartupError
 from vector2.fields import MaxLen
 
-_OUR_RULES = (Ref, Unique, Index, Searchable, Encrypted, SoftDelete)
+_OUR_RULES = (Ref, Unique, Index, Searchable, Encrypted, SoftDelete, Person, Personal, NotPersonal)
 # The most a `bytes` field may name, as `MAX_FIELD_BYTES` of the core.
 _MOST_BYTES = 8 << 20
 
@@ -41,6 +41,8 @@ class FieldSpec:
     shape: object
     # The most bytes of a `bytes` field, else 0.
     max_bytes: int
+    # The marks of personal data: (word, erase, reason), sent beside the catalog.
+    marks: tuple[tuple[str, str, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -149,7 +151,24 @@ def _field(cls: type, found: dataclasses.Field, hint: Any, decl: ModelDecl) -> F
         # A column that may be empty says so itself; the shape is of what it holds.
         shape=shape_of(unwrap_hint(hint)[0], here) if kind == "json" else None,
         max_bytes=max_bytes,
+        marks=_person_marks(here, rules),
     )
+
+
+def _person_marks(here: str, rules: list[Any]) -> tuple[tuple[str, str, str], ...]:
+    found: list[tuple[str, str, str]] = []
+    for rule in rules:
+        if isinstance(rule, Person):
+            if type(rule.erase) is not str or type(rule.reason) is not str:
+                raise StartupError(f'{here}: write Person(erase="delete"), "blank" or "keep", and reason as a text')
+            found.append(("person", rule.erase, rule.reason))
+        elif isinstance(rule, Personal):
+            found.append(("personal", "", ""))
+        elif isinstance(rule, NotPersonal):
+            found.append(("not_personal", "", ""))
+    if len({word for word, _, _ in found}) != len(found) or len(found) > 1 and any(w == "not_personal" for w, _, _ in found):
+        raise StartupError(f"{here}: keep one of Person(), Personal() and NotPersonal(), or Person() with Personal()")
+    return tuple(found)
 
 
 def _byte_limit(here: str, kind: str, rules: list[Any], default: object) -> int:

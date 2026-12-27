@@ -6,9 +6,9 @@ use v2_sdk::{Args, Error, Settings};
 
 use crate::errors::invalid;
 
-const KEYS: [&str; 13] = [
+const KEYS: [&str; 14] = [
     "database", "network", "asset", "pay_to", "token_name", "token_version", "decimals", "facilitator",
-    "facilitator_token", "max_seconds", "timeout", "work_seconds", "ap2_key",
+    "facilitator_token", "max_seconds", "timeout", "work_seconds", "ap2_key", "keep_days",
 ];
 /// Main networks (CAIP-2) that `release` takes. Every other one, so every test
 /// network and every unknown one, is refused there.
@@ -39,6 +39,8 @@ pub struct PaySettings {
     /// A PEM public key (P-256). With it every call also needs an AP2 mandate.
     pub(crate) ap2_key: String,
     pub(crate) flavor: String,
+    /// Days that a payment keeps who paid, once an erase asked. None: for ever.
+    pub(crate) keep_days: Option<i64>,
 }
 
 /// `0x` and 40 hex digits.
@@ -78,6 +80,7 @@ impl PaySettings {
                 "max_seconds" => made.max_seconds = int("payments", k, &value, 10..=3600)?,
                 "timeout" => made.timeout = int("payments", k, &value, 1..=30)? as u64,
                 "work_seconds" => made.work_seconds = int("payments", k, &value, 1..=600)?,
+                "keep_days" => made.keep_days = Some(int("payments", k, &value, 1..=36_500)?),
                 _ => return Err(unknown("payments", k, &KEYS)),
             }
         }

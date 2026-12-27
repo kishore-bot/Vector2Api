@@ -12,6 +12,7 @@
 //! - no private key is needed to receive, and `release` refuses a test network.
 
 mod person;
+mod retention;
 mod ap2;
 mod call;
 mod core;

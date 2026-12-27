@@ -1,5 +1,7 @@
 //! The places of one app: the modules that hold persons, then the methods of the
-//! app marked `@person_export` and `@person_erase`.
+//! app marked `@person_export` and `@person_erase`, then every database that
+//! holds models of the app. The database is last: a method may need its rows to
+//! find the files of a user.
 
 use std::collections::BTreeMap;
 
@@ -8,6 +10,7 @@ use v2_sdk::{Ask, Error, Reply, Uses, Val};
 use v2_userdata_contract as contract;
 use v2_userdata_contract::{Part, Removed};
 
+use crate::database::{self, Database};
 use crate::errors::{invalid, odd};
 use crate::people::People;
 
@@ -140,6 +143,7 @@ pub(crate) fn marked(works: &Val) -> Result<BTreeMap<String, Marked>, Error> {
 enum Place {
     Module(Module),
     App { name: String, marked: Marked },
+    Database(Database),
 }
 
 pub(crate) struct Holders {
@@ -150,13 +154,21 @@ pub(crate) struct Holders {
 }
 
 impl Holders {
-    pub(crate) fn new(modules: &Modules, app: BTreeMap<String, Marked>, work: Option<Ask>, seconds: i64) -> Self {
+    pub(crate) fn new(
+        modules: &Modules,
+        app: BTreeMap<String, Marked>,
+        databases: database::Found,
+        work: Option<Ask>,
+        seconds: i64,
+    ) -> Self {
         let mut notes = modules.notes.clone();
-        if app.is_empty() {
-            notes.push("NOT COVERED: no method of the app is marked, so no table of the app is in this report.".into());
+        if app.is_empty() && databases.places.is_empty() {
+            notes.push("NOT COVERED: no model and no method of the app is marked, so no table of the app is in this report.".into());
         }
+        notes.extend(databases.notes);
         let mut places: Vec<Place> = modules.held.iter().copied().map(Place::Module).collect();
         places.extend(app.into_iter().map(|(name, marked)| Place::App { name, marked }));
+        places.extend(databases.places.into_iter().map(Place::Database));
         Self { places, notes, work, seconds }
     }
 
@@ -196,6 +208,7 @@ impl People for Holders {
             .map(|place| match place {
                 Place::Module(module) => module.name.to_owned(),
                 Place::App { name, .. } => format!("app:{name}"),
+                Place::Database(database) => format!("database:{}", database.entry),
             })
             .collect()
     }
@@ -216,6 +229,7 @@ impl People for Holders {
                 let part = Part { table: name.clone(), kept: marked.keep.clone(), rows };
                 Ok((vec![part], next_of(&answer)))
             }
+            Place::Database(database) => database.export(ask).await,
         }
     }
 
@@ -233,6 +247,7 @@ impl People for Holders {
                 })?;
                 Ok((vec![Removed { table: name.clone(), count }], next_of(&answer)))
             }
+            Place::Database(database) => database.erase(ask).await,
         }
     }
 }

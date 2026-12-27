@@ -107,6 +107,11 @@ removes them.
 - No default value, and no `bytes` inside a `list[...]` field.
 - In a request body or parameter the same rule holds: `Annotated[bytes, MaxLen(n)]`.
 
+## Personal data
+
+`Person(...)`, `Personal()` and `NotPersonal()` in `Annotated` say whose rows a
+model holds, for export and erase: see [userdata.md](userdata.md).
+
 ## Encrypted fields
 
 ```python

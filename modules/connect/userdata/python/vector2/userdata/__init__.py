@@ -1,6 +1,13 @@
 """Export and erase the data of one person. Declarations only: the module
 `userdata`, in Rust, does the work.
 
+A model says whose rows it holds with a mark on a field (`vector2.db`), and the
+database module shows and erases them:
+
+    owner: Annotated[str, Person(erase="delete")]
+
+Marked methods are for files and outside systems:
+
     @person_export("orders")
     async def export_orders(self, user: str, after: str = "") -> OrdersOfUser: ...
 
@@ -18,11 +25,12 @@ The marked methods are the app's own work: they run for the tenant, with no user
 and no rights, and no rule of `only` counts for them. Filter by `user` yourself.
 """
 
-from collections.abc import Callable
+import sys
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 from vector2 import StartupError, _loop
-from vector2._engine import module_ask
+from vector2._engine import module_ask, module_call
 
 __all__ = [
     "Block",
@@ -147,3 +155,13 @@ class Userdata:
 
     # Tells the engine that this class calls a module.
     export.__vector_direct__ = None
+
+
+def _databases(units: Iterable[type]) -> None:
+    """Says at the start which databases hold models, so every one is asked."""
+    load = sys.modules.get("vector2.db.load")
+    entries = () if load is None else load.databases(units)
+    module_call("userdata.databases/1", (entries,))
+
+
+_loop.on_open.append(_databases)

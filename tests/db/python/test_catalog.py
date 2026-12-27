@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 import pytest
 from models import Project, Task
-from vector2.db import Encrypted, Model, Ref, key
+from vector2.db import Encrypted, Model, NotPersonal, Person, Personal, Ref, key
 from vector2.db import encode
 from vector2.db.schema import spec_of
 from vector2.errors import StartupError
@@ -158,3 +158,26 @@ def test_the_name_of_the_hash_column_is_taken() -> None:
 
     with pytest.raises(StartupError, match="is the hash column"):
         spec_of(Clash)
+
+
+def test_the_marks_of_personal_data_go_beside_the_catalog() -> None:
+    class Card(Model, tenant=True):
+        id: int = key()
+        owner: Annotated[str | None, Person(erase="blank")] = None
+        email: Annotated[str | None, Personal()] = None
+        phone: Annotated[str, NotPersonal()] = ""
+
+    ids = encode.Ids()
+    ids.of(Card)
+    ids.catalog()
+    words = {(mark[2], mark[3], mark[4]) for mark in ids.marks()}
+    assert words == {("person", "blank", ""), ("personal", "", ""), ("not_personal", "", "")}
+
+
+def test_two_marks_that_disagree_on_one_field_are_refused() -> None:
+    class Card(Model, tenant=True):
+        id: int = key()
+        owner: Annotated[str, Person(erase="delete"), NotPersonal()] = ""
+
+    with pytest.raises(StartupError, match="keep one"):
+        spec_of(Card)

@@ -86,7 +86,7 @@ impl<B: Backend> Glue<B> {
         };
         let mut db = self.open_or_join(name, shared, Catalog::default(), &[], &Rules::default())?;
         db.add_fixed(owner, &statements)?;
-        Ok(self.keep(name, owner, db, Some(steps), (Vec::new(), texts)))
+        Ok(self.keep(name, owner, db, Some(steps), (Vec::new(), texts), None))
     }
 
     /// The schema steps of every module of an entry, in the order of their loads,

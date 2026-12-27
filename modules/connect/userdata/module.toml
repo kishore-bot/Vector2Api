@@ -5,7 +5,7 @@ state = "trial"
 needs = ["db.run/1", "jobs.put/1"]
 gives = [
     "userdata.export/1", "userdata.plan/1", "userdata.erase/1", "userdata.status/1",
-    "userdata.load/1", "userdata.ready/1",
+    "userdata.load/1", "userdata.ready/1", "userdata.databases/1",
 ]
 # Called by the engine only.
 private = ["userdata.load/1", "userdata.ready/1"]

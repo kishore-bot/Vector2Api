@@ -71,3 +71,29 @@ fn the_table_and_functions_pass_the_checks_of_the_database_module() {
     let made = v2_db_use::Schema::new("payments", &store::tables(), &store::functions());
     assert!(made.is_ok(), "{:?}", made.err());
 }
+
+#[test]
+fn keep_days_says_until_when_and_what_is_old_enough() {
+    let day = crate::person::DAY;
+    // 2026-12-27 00:00 UTC.
+    let made = 20_814 * day;
+    assert!(crate::person::kept(10, made).contains("kept until 2027-01-06"));
+    let now = made + 10 * day;
+    assert!(made <= crate::retention::before(now, 10));
+    assert!(made > crate::retention::before(now - 1, 10));
+    let with = |value| {
+        let mut all = pairs("eip155:8453", "release", "https://f.invalid");
+        all.push(("keep_days".to_owned(), Val::Int(value)));
+        PaySettings::from_pairs(all)
+    };
+    assert!(with(3650).is_ok_and(|found| found.keep_days == Some(3650)));
+    assert!(with(0).is_err());
+}
+
+#[test]
+fn a_receipt_loses_the_payer_and_keeps_the_transaction() {
+    let receipt = wire::encode(&json!({"success": true, "transaction": "0x1", "payer": "0x33"}));
+    let left = crate::retention::without_payer(&receipt).and_then(|left| wire::decode(&left)).expect("json");
+    assert_eq!(left, json!({"success": true, "transaction": "0x1"}));
+    assert_eq!(crate::retention::without_payer("not one"), None);
+}

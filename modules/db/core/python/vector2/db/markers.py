@@ -64,6 +64,27 @@ type Deleted = Annotated[datetime | None, SoftDelete()]
 deleting the row, and reads skip the rows where it is set."""
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Person:
+    """Says whose row this is: the field holds the user id, or is a `Ref` to a row
+    of that person. `erase` says what an erase does with the row: "delete" removes
+    it, "blank" empties this field and the `Personal()` fields (all need `| None`),
+    "keep" leaves it and needs `reason`, such as reason="tax law"."""
+
+    erase: Literal["delete", "blank", "keep"]
+    reason: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class Personal:
+    """A field that `erase="blank"` empties."""
+
+
+@dataclass(frozen=True, slots=True)
+class NotPersonal:
+    """A field that only looks like it names a person: no warning for it."""
+
+
 def key() -> Any:
     """The primary key. An `int` is counted by the database, a `UUID` is made from the
     time, and a `str` must be given."""

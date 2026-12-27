@@ -16,6 +16,7 @@ use crate::datum::Datum;
 use crate::db::Db;
 use crate::driver::{Driver, Fault};
 use crate::failure::Failure;
+use crate::person::Person;
 use crate::fixed::DdlStep;
 use crate::reply::Out;
 use crate::retry::Pause;
@@ -90,6 +91,8 @@ pub(crate) struct Load<D: Driver> {
     pub(crate) ruled: Vec<Arc<str>>,
     /// The texts of fixed SQL, to look for those tables in.
     pub(crate) texts: Vec<String>,
+    /// The personal data of the app's models, ready to be shown and erased.
+    pub(crate) person: Option<Arc<Person<D>>>,
 }
 
 /// What a call needs from its database: the database, its plan and transaction numbers.

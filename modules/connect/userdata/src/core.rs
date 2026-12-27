@@ -35,9 +35,11 @@ pub struct Core {
     pub(crate) work: Option<Ask>,
     /// Set by `ready`, once the marked methods are read.
     holders: OnceLock<Holders>,
+    /// The database entries with models of the app, as the app says at its start.
+    pub(crate) databases: OnceLock<Vec<String>>,
     /// The runner of erases was started.
     pub(crate) started: OnceCell<()>,
-    host: Host,
+    pub(crate) host: Host,
 }
 
 pub(crate) type Shared = Arc<Core>;
@@ -60,6 +62,7 @@ impl Core {
             works: uses.maybe_ask(WORKS)?,
             work: uses.maybe_ask(WORK)?,
             holders: OnceLock::new(),
+            databases: OnceLock::new(),
             started: OnceCell::new(),
             settings,
             host: *host,

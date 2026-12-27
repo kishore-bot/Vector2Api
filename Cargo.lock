@@ -4953,6 +4953,8 @@ version = "2.0.0-dev"
 dependencies = [
  "getrandom 0.4.4",
  "ring",
+ "serde",
+ "serde_json",
  "tokio",
  "v2-schema",
  "v2-sdk",
@@ -5495,10 +5497,15 @@ version = "2.0.0-dev"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
+ "rusqlite",
  "serde_json",
+ "tempfile",
  "tokio",
+ "v2-abi",
  "v2-client",
+ "v2-db",
  "v2-db-use",
+ "v2-loader",
  "v2-sdk",
  "v2-userdata-contract",
 ]

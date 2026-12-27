@@ -124,6 +124,9 @@ macro_rules! export_db {
                 $crate::sdk::Service::later("db.end/1", $crate::services::end::<$backend>),
                 $crate::sdk::Service::later("db.alive/1", $crate::services::alive::<$backend>),
                 $crate::sdk::Service::later("db.command/1", $crate::services::command::<$backend>),
+                $crate::sdk::Service::later("db.person_export/1", $crate::services::person_export::<$backend>),
+                $crate::sdk::Service::later("db.person_erase/1", $crate::services::person_erase::<$backend>),
+                $crate::sdk::Service::later("db.person_notes/1", $crate::services::person_notes::<$backend>),
             ];
 
             fn check(settings: &Self::Settings) -> Result<(), $crate::sdk::Error> {

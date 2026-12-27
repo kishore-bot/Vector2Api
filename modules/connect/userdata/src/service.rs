@@ -9,6 +9,7 @@ use v2_userdata_contract::{Ask, export_reply};
 
 use crate::access::{Caller, caller};
 use crate::core::{Core, Shared};
+use crate::database;
 use crate::errors::{invalid, odd};
 use crate::holders::{self, Holders};
 use crate::people::People;
@@ -223,6 +224,20 @@ pub(crate) fn status(call: Call<Shared>) -> Work {
     })
 }
 
+/// `userdata.databases/1`: `[[entry, ..]]`, from `vector2.userdata` before the
+/// start ends: the database entries that hold models of the app. Only the first
+/// call counts.
+pub(crate) fn databases(core: &Shared, args: v2_sdk::Args<'_>) -> Result<Reply, Error> {
+    let Val::List(items) = args.to_val() else { return Err(invalid("userdata.databases takes one list")) };
+    let [Val::List(entries)] = items.as_slice() else { return Err(invalid("userdata.databases takes one list")) };
+    let entries = entries.iter().map(|entry| match entry {
+        Val::Text(entry) => Ok(entry.clone()),
+        _ => Err(invalid("a database entry is a text")),
+    });
+    let _ = core.databases.set(entries.collect::<Result<_, _>>()?);
+    Ok(Reply::Nothing)
+}
+
 pub(crate) fn load(call: Call<Shared>) -> Work {
     let core = call.instance().clone();
     Box::pin(async move {
@@ -252,7 +267,8 @@ pub(crate) fn ready(call: Call<Shared>) -> Work {
             },
             None => Default::default(),
         };
-        core.set_holders(Holders::new(&core.modules, marked, core.work, core.settings.work_seconds));
+        let databases = database::find(&core, call.host()).await?;
+        core.set_holders(Holders::new(&core.modules, marked, databases, core.work, core.settings.work_seconds));
         if core.started.set(()).is_ok() {
             let (core, host) = (core.clone(), call.host().clone());
             call.background(async move { runner::serve(core, host.stopping()).await })?;

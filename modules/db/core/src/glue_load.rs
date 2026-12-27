@@ -15,6 +15,7 @@ use crate::fixed::DdlStep;
 use crate::glue::{Glue, Load, TokioPause};
 use crate::model::Catalog;
 use crate::owners;
+use crate::person::Person;
 use crate::plan::Plan;
 use crate::rules::{self, named_table, shows_deleted, Rules};
 use crate::seal::Keys;
@@ -25,13 +26,14 @@ impl<B: Backend> Glue<B> {
     /// `db.load/1`: `[entry, catalog, plans, owner]`, with `""` as the owner for the
     /// app, and for the app as a fifth value the rules of `only`
     /// ([`crate::rules::decode`]) or NULL, and as a sixth `[[plan, seconds], ...]`
-    /// for `@cached`, each plan by its place in `plans`. Gives the plan numbers.
+    /// for `@cached`, each plan by its place in `plans`, and as a seventh the marks of
+    /// personal data ([`crate::person`]). Gives the plan numbers.
     /// It runs at startup only.
     ///
     /// # Errors
     /// The owner is loaded already, a table name is not allowed, or a plan is wrong.
     pub fn load(&self, items: &[Val]) -> Result<Reply, Error> {
-        let f = parts(items, items.len().clamp(4, 6), AT)?;
+        let f = parts(items, items.len().clamp(4, 7), AT)?;
         let name = text(&f[0], AT)?;
         let owner = text(&f[3], AT)?;
         if !owner.is_empty() {
@@ -76,7 +78,11 @@ impl<B: Backend> Glue<B> {
                     .map_err(|error| Error::refused("E_VALIDATION", error.to_string()))?;
             }
         }
-        Ok(self.keep(name, owner, db, None, (ruled, Vec::new())))
+        let person = match f.get(6) {
+            Some(raw) if owner.is_empty() => Some(Arc::new(Person::build(&db, name, raw)?)),
+            _ => None,
+        };
+        Ok(self.keep(name, owner, db, None, (ruled, Vec::new()), person))
     }
 
     /// The database of the plans of one owner: the driver of the entry when it is
@@ -119,6 +125,7 @@ impl<B: Backend> Glue<B> {
         db: Db<B::Driver, TokioPause>,
         ddl: Option<Vec<DdlStep>>,
         (ruled, texts): (Vec<Arc<str>>, Vec<String>),
+        person: Option<Arc<Person<B::Driver>>>,
     ) -> Reply {
         let count = u64::try_from(db.plan_count()).unwrap_or(u64::MAX);
         let mut state = self.lock();
@@ -134,6 +141,7 @@ impl<B: Backend> Glue<B> {
             ddl: ddl.unwrap_or_default(),
             ruled,
             texts,
+            person,
         });
         let numbers = (first..first + count).map(|number| Val::Int(i64::try_from(number).unwrap_or(i64::MAX)));
         Reply::Value(Val::list(numbers))

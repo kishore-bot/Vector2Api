@@ -51,6 +51,15 @@ pub mod needed;
 pub mod new_key;
 pub mod op;
 mod own_values;
+/// The data of a person by the marks of the models. Public for the database
+/// modules' own tests; an app reaches it through `db.person_export/1`.
+#[doc(hidden)]
+pub mod person;
+// The arguments and answers of `person_export/1`, the same file that `userdata`
+// reads them with: the contract crate needs this crate, so it cannot be a dependency.
+#[allow(dead_code)]
+#[path = "../../../connect/userdata/contract/src/wire.rs"]
+mod person_wire;
 pub mod plan;
 pub mod program;
 pub mod ready;

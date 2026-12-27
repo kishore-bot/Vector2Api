@@ -31,6 +31,11 @@ def prepare(units: Iterable[type] = ()) -> None:
         _load_entry(entry, [item for item in group if (item.database or "") == entry])
 
 
+def databases(units: Iterable[type]) -> tuple[str, ...]:
+    """The database entries that `prepare` loads for these classes."""
+    return tuple(dict.fromkeys(item.database or "" for item in _declared_of(units)))
+
+
 def _declared_of(units: Iterable[type]) -> list[Declared]:
     """The `@db` methods of these classes (units, services, repos) and of their bases, each once, in definition order."""
     found: dict[int, Declared] = {}
@@ -54,11 +59,11 @@ def _load_entry(entry: str, group: list[Declared]) -> None:
     try:
         # "" says that these are the models of the app; a module gives its own name.
         ruled = rules.arguments(ids)
-        arguments = (entry, ids.catalog(), tuple(plans), "", *ruled)
+        catalog = ids.catalog()
         # `[place in plans, seconds]` for each `@cached`; the rules stand before it.
         kept = tuple((place, item.seconds) for place, item in enumerate(group) if item.seconds is not None)
-        if kept:
-            arguments = (*arguments[:4], ruled[0] if ruled else None, kept)
+        # The marks of personal data are last: the database erases by them.
+        arguments = (entry, catalog, tuple(plans), "", ruled[0] if ruled else None, kept, ids.marks())
         numbers = _engine.module_call("db.load/1", arguments, None, entry)
     except Exception as error:
         names = ", ".join(item.function.__qualname__ for item in group)

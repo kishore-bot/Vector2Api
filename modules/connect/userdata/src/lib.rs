@@ -11,11 +11,14 @@
 //!   crash goes on, and a last walk must find nothing;
 //! - an export is answered block by block to the one who asked and is stored
 //!   nowhere;
+//! - the tables of the app's models are walked by the database module, from the
+//!   marks on their fields;
 //! - the audit row keeps who asked and the counts, never a value of the person;
 //! - no rule of `only` counts: this is the app's own work.
 
 mod access;
 mod core;
+mod database;
 mod errors;
 mod holders;
 mod people;
@@ -52,6 +55,7 @@ impl Module for Userdata {
         Service::later("userdata.status/1", service::status),
         Service::later("userdata.load/1", service::load),
         Service::later("userdata.ready/1", service::ready),
+        Service::now("userdata.databases/1", service::databases),
     ];
 
     fn open(settings: UserdataSettings, host: &Host) -> Result<Arc<Core>, Error> {

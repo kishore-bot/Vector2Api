@@ -5,6 +5,7 @@ use v2_sdk::{Args, Call, Error, Reply, Val, Work};
 
 use crate::backend::Backend;
 use crate::glue::Glue;
+use crate::person_wire;
 
 /// The arguments as owned values: one value for each argument.
 fn owned<B: Backend>(call: &Call<Glue<B>>) -> Result<Vec<Val>, Error> {
@@ -58,6 +59,44 @@ pub fn command<B: Backend>(call: Call<Glue<B>>) -> Work {
     let glue = call.instance().clone();
     let items = owned(&call);
     Box::pin(async move { glue.command(&items?).await })
+}
+
+/// `db.person_export/1`: `[tenant, user, after or NULL, entry]`. Private.
+pub fn person_export<B: Backend>(call: Call<Glue<B>>) -> Work {
+    person(call, false)
+}
+
+/// `db.person_erase/1`: the same arguments. Private.
+pub fn person_erase<B: Backend>(call: Call<Glue<B>>) -> Work {
+    person(call, true)
+}
+
+fn person<B: Backend>(call: Call<Glue<B>>, erase: bool) -> Work {
+    let glue = call.instance().clone();
+    let asked = call.args().and_then(|args| Ok((person_wire::read_args(&args)?, args.text(3)?.to_owned())));
+    Box::pin(async move {
+        let (ask, entry) = asked?;
+        match glue.person(&entry) {
+            Some(person) if erase => person.erase(&ask).await,
+            Some(person) => person.export(&ask).await,
+            // No table of the app is in this entry.
+            None if erase => Ok(person_wire::erase_reply(Vec::new(), None)),
+            None => Ok(person_wire::export_reply(Vec::new(), None)),
+        }
+    })
+}
+
+/// `db.person_notes/1`: `[entry]` -> `[[warning], [note]]`: fields that look like
+/// a person without a mark, and what else a report of this entry should say.
+pub fn person_notes<B: Backend>(call: Call<Glue<B>>) -> Work {
+    let glue = call.instance().clone();
+    let asked = call.args().and_then(|args| Ok(args.text(0)?.to_owned()));
+    Box::pin(async move {
+        let person = glue.person(&asked?);
+        let (warnings, notes) = person.as_deref().map_or_else(Default::default, |person| person.notes());
+        let texts = |found: Vec<String>| Val::list(found.into_iter().map(Val::Text));
+        Ok(Reply::Value(Val::list([texts(warnings), texts(notes)])))
+    })
 }
 
 /// `db.end/1`: `[transaction, commit]`.

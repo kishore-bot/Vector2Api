@@ -11,14 +11,23 @@ pub struct UserdataSettings {
     pub(crate) permission: String,
     /// The time limit of one marked method of the app, in seconds.
     pub(crate) work_seconds: i64,
+    /// "dev" warns at the start of what an erase would leave.
+    pub(crate) flavor: String,
 }
 
 impl UserdataSettings {
     pub(crate) fn from_pairs(pairs: Vec<(String, Val)>) -> Result<Self, Error> {
-        let mut made = Self { database: String::new(), permission: "userdata:others".into(), work_seconds: 60 };
+        let mut made = Self {
+            database: String::new(),
+            permission: "userdata:others".into(),
+            work_seconds: 60,
+            flavor: String::new(),
+        };
         for (key, value) in pairs {
             match (key.as_str(), value) {
-                (_, Val::Null) | ("folder" | "flavor", _) => {}
+                (_, Val::Null) | ("folder", _) => {}
+                ("flavor", Val::Text(text)) => made.flavor = text,
+                ("flavor", _) => {}
                 ("database", Val::Text(text)) => made.database = text,
                 ("permission", Val::Text(text)) if !text.is_empty() => made.permission = text,
                 ("work_seconds", Val::Int(found @ 1..=3600)) => made.work_seconds = found,

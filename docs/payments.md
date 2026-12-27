@@ -105,6 +105,23 @@ Rows in `v2_payments` with state `unknown` or `settling` (older than some
 minutes) need a look on the network. There are no automatic refunds. Do not
 delete rows: they are what stops a second use, and your record of charges.
 
+## Forgetting who paid
+
+A payment is a record of charges: an erase of `userdata` removes nothing. Set how
+long the names must be kept:
+
+```toml
+[payments]
+keep_days = 3650
+```
+
+An erase then notes the wish on the rows of the person, and the report says
+"kept until DATE". Once a day the noted rows that are older than `keep_days`
+(counted from the payment) lose the user, the payer, the receipt and the stored
+answer. Amounts, method and time stay, and no row is removed. Without
+`keep_days` everything stays. Run `vector2 migrate` once after an update: the
+table has the new column `forget`.
+
 ## Other settings
 
 `database` (entry of the table), `facilitator_token` (in `secrets.toml`, sent as

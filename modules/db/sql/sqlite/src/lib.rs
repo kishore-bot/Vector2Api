@@ -26,6 +26,8 @@ mod tests_modules;
 #[cfg(test)]
 mod tests_ops;
 #[cfg(test)]
+mod tests_person;
+#[cfg(test)]
 mod tests_plans;
 
 pub use backend::{SqliteBackend, SqliteSettings};

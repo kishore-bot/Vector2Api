@@ -22,6 +22,8 @@ pub(crate) const STATUS: Col = Col::int("status");
 pub(crate) const ANSWER: Col = Col::text("answer").nullable();
 pub(crate) const RECEIPT: Col = Col::text("receipt").nullable();
 pub(crate) const MADE: Col = Col::time("made");
+/// When an erase asked to forget who paid; `keep_days` says when that happens.
+pub(crate) const FORGET: Col = Col::time("forget").nullable();
 
 pub(crate) const CLAIM: Fun = Fun("claim");
 pub(crate) const ONE: Fun = Fun("one");
@@ -63,6 +65,7 @@ pub(crate) fn tables() -> [Table; 1] {
         .column(ANSWER)
         .column(RECEIPT)
         .made_now(MADE)
+        .column(FORGET)
         .unique(&[MANDATE])
         .index(&[TENANT, PERSON])
         .index(&[STATE, MADE])]
@@ -90,7 +93,8 @@ pub(crate) fn functions() -> Vec<Function> {
                 .set(STATE.set(A_STATE))
                 .set(STATUS.set(0))
                 .set(ANSWER.set(none()))
-                .set(RECEIPT.set(none())),
+                .set(RECEIPT.set(none()))
+                .set(FORGET.set(none())),
         )
         .gives(&ROW),
         Function::new(ONE, &[A_ID]).then(find(PAYMENTS).when(ID.eq(A_ID)).limit(1)).gives(&ROW),
@@ -106,5 +110,6 @@ pub(crate) fn functions() -> Vec<Function> {
             .gives_count(),
     ];
     all.extend(crate::person::functions());
+    all.extend(crate::retention::functions());
     all
 }
