@@ -52,6 +52,8 @@ impl Module for Stored {
         Service::later("roles.load/1", services::load),
         Service::later("roles.ready/1", services::ready),
         Service::later("roles.fresh/1", services::fresh),
+        Service::now("roles.authzen_paths/1", services::authzen::paths),
+        Service::later("roles.authzen/1", services::authzen::evaluate),
         Service::later("roles.add_role/1", services::add_role),
         Service::later("roles.change_role/1", services::change_role),
         Service::later("roles.remove_role/1", services::remove_role),
@@ -77,7 +79,7 @@ impl Module for Stored {
         };
         let writer = *host;
         let log: refresh::Log = Arc::new(move |line: &str| writer.log(Level::Error, line));
-        Ok(Arc::new(State::new(engine, store, settings.database, log)))
+        Ok(Arc::new(State::new(engine, store, settings.database, settings.authzen_resource, log)))
     }
 }
 

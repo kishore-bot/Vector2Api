@@ -1,6 +1,7 @@
 //! The services. Arguments start with the asker of the running request or NULL.
 //! Only its handle is read: who it is comes from the engine.
 
+pub(crate) mod authzen;
 mod leaving;
 mod person;
 
@@ -24,6 +25,7 @@ pub struct State {
     store: Option<DbStore>,
     /// The database entry of the tables, "" for `[db]`.
     database: String,
+    authzen_resource: Option<String>,
     /// Set by `roles.ready/1`. Until then every call is refused.
     code: OnceLock<Code>,
     renewal: Renewal,
@@ -38,8 +40,8 @@ struct Ready<'a> {
 }
 
 impl State {
-    pub(crate) fn new(engine: Option<Engine>, store: Option<DbStore>, database: String, log: Log) -> Self {
-        Self { engine, store, database, code: OnceLock::new(), renewal: Renewal::default(), log }
+    pub(crate) fn new(engine: Option<Engine>, store: Option<DbStore>, database: String, authzen_resource: Option<String>, log: Log) -> Self {
+        Self { engine, store, database, authzen_resource, code: OnceLock::new(), renewal: Renewal::default(), log }
     }
 
     fn ready(&self) -> Result<Ready<'_>, Fault> {

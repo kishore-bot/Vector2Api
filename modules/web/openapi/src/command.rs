@@ -6,13 +6,14 @@ use std::path::{Path, PathBuf};
 use v2_sdk::{Args, Call, Error, Reply, Val, Work};
 
 use crate::service::State;
-use crate::{bruno, document, postman};
+use crate::{asyncapi, bruno, document, postman};
 
-const USAGE: &str = "Use: vector2 api export [--openapi FILE] [--postman FILE] [--bruno FOLDER]";
+const USAGE: &str = "Use: vector2 api export [--openapi FILE] [--asyncapi FILE] [--postman FILE] [--bruno FOLDER]";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     OpenApi,
+    AsyncApi,
     Postman,
     Bruno,
 }
@@ -31,6 +32,7 @@ pub(crate) fn wanted(words: &[String]) -> Result<Vec<(Kind, String)>, String> {
         };
         let kind = match option {
             "--openapi" => Kind::OpenApi,
+            "--asyncapi" => Kind::AsyncApi,
             "--postman" => Kind::Postman,
             "--bruno" => Kind::Bruno,
             _ => return Err(USAGE.to_owned()),
@@ -66,11 +68,27 @@ fn folder(target: &Path, files: &[bruno::File]) -> Result<(), String> {
 
 async fn export(state: &State, app: &str, words: &[String]) -> Result<String, String> {
     let wanted = wanted(words)?;
-    let routes = state.routes().await.map_err(|error| error.message().to_owned())?;
+    let routes = if wanted.iter().any(|(kind, _)| *kind != Kind::AsyncApi) {
+        state.routes().await.map_err(|error| error.message().to_owned())?
+    } else {
+        Vec::new()
+    };
+    let events = if wanted.iter().any(|(kind, _)| *kind == Kind::AsyncApi) {
+        state.events().await.map_err(|error| error.message().to_owned())?
+    } else {
+        Val::Null
+    };
     let mut said = String::new();
     for (kind, name) in wanted {
         let path = PathBuf::from(app).join(&name);
         match kind {
+            Kind::AsyncApi => {
+                let events = asyncapi::events(&events)?;
+                let count = events.len();
+                write(&path, &format!("{:#}\n", asyncapi::make(&state.config, events)))?;
+                said.push_str(&format!("wrote {name} ({count} events)\n"));
+                continue;
+            }
             Kind::OpenApi => write(&path, &format!("{:#}\n", document::make(&state.config, &routes)))?,
             Kind::Postman => write(&path, &format!("{:#}\n", postman::make(&state.config, &routes)))?,
             Kind::Bruno => folder(&path, &bruno::make(&state.config, &routes))?,

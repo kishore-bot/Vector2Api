@@ -1,3 +1,4 @@
+mod authzen;
 mod leave;
 mod memory;
 mod refresh;

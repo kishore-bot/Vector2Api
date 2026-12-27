@@ -7,7 +7,7 @@ state = "trial"
 needs = []
 gives = ["openapi.json/1", "openapi.docs/1", "openapi.command/1"]
 private = ["openapi.json/1", "openapi.docs/1"]
-uses = ["engine.routes/1"]
+uses = ["engine.routes/1", "engine.events/1"]
 
 [[routes]]
 method = "GET"
@@ -26,6 +26,6 @@ max_body = 1
 # `export` needs only the routes of the app: no database is opened.
 [[commands]]
 name = "api"
-about = "Writes the API for other tools: api export --openapi FILE, --postman FILE, --bruno FOLDER"
+about = "Writes the API for other tools: api export --openapi FILE, --asyncapi FILE, --postman FILE, --bruno FOLDER"
 service = "openapi.command/1"
 serve = "routes"

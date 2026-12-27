@@ -126,8 +126,8 @@ fn the_page_runs_only_its_own_script_and_loads_nothing_else() {
 #[test]
 fn the_words_of_the_command() {
     let words = |text: &str| text.split(' ').map(str::to_owned).collect::<Vec<_>>();
-    let found = wanted(&words("export --openapi a.json --bruno=b")).expect("words");
-    assert_eq!(found, [(Kind::OpenApi, "a.json".into()), (Kind::Bruno, "b".into())]);
+    let found = wanted(&words("export --openapi a.json --bruno=b --asyncapi events.json")).expect("words");
+    assert_eq!(found, [(Kind::OpenApi, "a.json".into()), (Kind::Bruno, "b".into()), (Kind::AsyncApi, "events.json".into())]);
     for wrong in ["export", "export --postman", "export --postman --bruno", "show", "export --x y"] {
         assert!(wanted(&words(wrong)).is_err(), "{wrong}");
     }

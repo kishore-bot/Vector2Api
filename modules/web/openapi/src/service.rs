@@ -10,10 +10,12 @@ use crate::settings::Config;
 use crate::{document, page};
 
 const ROUTES: usize = 0;
+const EVENTS: usize = 1;
 
 pub struct State {
     pub(crate) config: Config,
     routes: Ask,
+    events: Ask,
     host: Host,
     /// The document, made at the first request after the app is ready.
     document: OnceCell<Arc<[u8]>>,
@@ -21,7 +23,7 @@ pub struct State {
 
 impl State {
     pub(crate) fn new(config: Config, host: &Host) -> Result<Self, Error> {
-        Ok(Self { config, routes: host.uses().ask(ROUTES)?, host: *host, document: OnceCell::new() })
+        Ok(Self { config, routes: host.uses().ask(ROUTES)?, events: host.uses().ask(EVENTS)?, host: *host, document: OnceCell::new() })
     }
 
     /// The routes of the app. Empty is an error, so that no empty file is made.
@@ -36,6 +38,13 @@ impl State {
             return Err(Error::failed("no_routes", "the engine lists no routes, so there is nothing to describe."));
         }
         Ok(routes)
+    }
+
+    pub(crate) async fn events(&self) -> Result<Val, Error> {
+        match self.events.ask(Val::list([])).await? {
+            Reply::Value(events) => Ok(events),
+            _ => Err(Error::failed("events", "engine.events/1 answered in an unknown form. Update vector2api.")),
+        }
     }
 
     async fn document(&self) -> Result<&Arc<[u8]>, Error> {
