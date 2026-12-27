@@ -13,6 +13,7 @@ mod keys;
 pub(crate) mod person;
 mod rows;
 mod sessions;
+mod signing_store;
 mod tables;
 mod users;
 
@@ -26,7 +27,7 @@ pub(crate) use self::database::DbStore;
 /// The owner of the tables.
 pub(crate) const OWNER: &str = "login";
 
-pub(crate) fn tables_of_module() -> [v2_db_use::Table; 10] {
+pub(crate) fn tables_of_module() -> [v2_db_use::Table; 11] {
     tables::tables()
 }
 
@@ -38,6 +39,7 @@ pub(crate) fn functions_of_module() -> Vec<Function> {
     all.extend(codes::functions());
     all.extend(clean::functions());
     all.extend(person::functions());
+    all.extend(signing_store::functions());
     all
 }
 

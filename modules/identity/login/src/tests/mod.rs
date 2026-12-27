@@ -18,6 +18,7 @@ mod passkeys;
 mod publish;
 mod reset;
 mod rules;
+mod rotate;
 mod sessions;
 mod settings;
 mod tokens;

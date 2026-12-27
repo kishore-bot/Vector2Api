@@ -178,3 +178,30 @@ vector2 secrets set login.key --flavor release     # paste the line above
 ```
 
 With `totp = true` also set `login.data` (`openssl rand -base64 32`).
+
+### A new key, without a stop
+
+```sh
+openssl rand -base64 32 | vector2 secrets set login.data --flavor release   # once
+vector2 db generate && vector2 migrate --flavor release
+vector2 login rotate-key --flavor release
+```
+
+`rotate-key` puts a new private key into the database, sealed with
+`login.data`. Every worker reads it within 5 seconds and publishes it; it signs
+after 330 seconds, when other servers have it too (`--in 1h` waits longer, at
+least `10s`). The old public key stays until the last token that it signed has
+ended. Nothing restarts. Only one new key can wait at a time.
+
+A key that leaked: `vector2 login rotate-key --now`. The new key signs at once
+and every older access token stops; clients get new ones with their refresh
+token. Then take `login.key` and `login.previous` out of the leaked state: set a
+new `login.key` at the next deploy.
+
+- From the first `rotate-key` on, the keys in the database sign. `login.key` is
+  still needed to start, and checks tokens until the last one of it ended.
+- Keep the database safe: whoever can delete rows of `v2_signing_keys` brings
+  `login.key` back.
+- While a worker cannot read the database it keeps the keys that it has, so it
+  learns of `--now` only afterwards.
+- Change `login.data` with `login.previous_data` as long as old rows are there.

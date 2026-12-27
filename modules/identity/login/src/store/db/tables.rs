@@ -16,6 +16,7 @@
 //! | `v2_attempts` | id (hash) | failures, locked_until, updated | | updated |
 //! | `v2_ended` | id (the user's) | epoch, until | | until |
 //! | `v2_ended_sessions` | id (the `sid` claim) | until | | until |
+//! | `v2_signing_keys` | id (the generation) | sealed, starts, alone | | |
 //!
 //! `v2_ended` has no link to the user: the row of a deleted account must stay.
 //! `v2_ended_sessions` is its own table, so many logouts never crowd out a
@@ -35,6 +36,7 @@ pub(super) const CODES: &str = "v2_codes";
 pub(super) const ATTEMPTS: &str = "v2_attempts";
 pub(super) const ENDED: &str = "v2_ended";
 pub(super) const ENDED_SESSIONS: &str = "v2_ended_sessions";
+pub(super) const SIGNING_KEYS: &str = "v2_signing_keys";
 
 pub(super) const ID: Col = Col::text("id");
 pub(super) const USER_ID: Col = Col::text("user_id");
@@ -65,8 +67,10 @@ pub(super) const ADDED: Col = Col::int("added");
 pub(super) const LAST_USED: Col = Col::int("last_used");
 pub(super) const ADDRESS: Col = Col::text("address");
 pub(super) const UNTIL: Col = Col::int("until");
+pub(super) const STARTS: Col = Col::int("starts");
+pub(super) const ALONE: Col = Col::bool("alone");
 
-pub(super) fn tables() -> [Table; 10] {
+pub(super) fn tables() -> [Table; 11] {
     let owned = |name| Table::new(name, Tenant::NoTenant).key(ID).link(USER_ID, USERS, OnDelete::Cascade);
     [
         Table::new(USERS, Tenant::NoTenant)
@@ -125,5 +129,6 @@ pub(super) fn tables() -> [Table; 10] {
             .index(&[UPDATED]),
         Table::new(ENDED, Tenant::NoTenant).key(ID).column(EPOCH).column(UNTIL).index(&[UNTIL]),
         Table::new(ENDED_SESSIONS, Tenant::NoTenant).key(ID).column(UNTIL).index(&[UNTIL]),
+        Table::new(SIGNING_KEYS, Tenant::NoTenant).key(ID).column(SEALED).column(STARTS).column(ALONE),
     ]
 }

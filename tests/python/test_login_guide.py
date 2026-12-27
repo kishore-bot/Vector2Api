@@ -116,8 +116,7 @@ def test_the_commands_for_the_signing_key_run(tmp_path):
     listed = subprocess.run([sys.executable, "-m", "vector2", "secrets", "list", "--flavor", "release"],
                             cwd=tmp_path, capture_output=True, text=True, timeout=60)
     assert "login.key" in listed.stdout, listed
-    subprocess.run([sys.executable, "-m", "vector2", "db", "generate"], cwd=tmp_path, check=True,
-                   capture_output=True, timeout=120)
-    checked = subprocess.run([sys.executable, "-m", "vector2", "migrate", "--flavor", "release"],
-                             cwd=tmp_path, capture_output=True, text=True, timeout=120)
-    assert checked.returncode == 0, checked.stderr
+    again = blocks("sh", part)[1].replace("vector2 ", f"{sys.executable} -m vector2 ")
+    ran = subprocess.run(["bash", "-c", "set -euo pipefail\n" + again], cwd=tmp_path, capture_output=True,
+                         text=True, timeout=180)
+    assert ran.returncode == 0 and "signs in 330 seconds" in ran.stdout, (ran.stdout, ran.stderr)

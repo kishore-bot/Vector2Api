@@ -62,7 +62,8 @@ pub(crate) fn answer(state: &State, request: &Request<'_>, name: &str) -> Result
     }
     match name {
         "jwks.json" => {
-            let keys = state.signer.published().filter_map(|(kid, point)| jwk(kid, point)).collect();
+            let ring = state.signer.ring();
+            let keys = ring.published(state.now()).filter_map(|key| jwk(&key.kid, &key.point)).collect();
             Web::public(&KeySet { keys }, MAX_AGE)
         }
         "oauth-authorization-server" => {

@@ -4,13 +4,14 @@
 mod accounts;
 mod factors;
 mod keys;
+mod signing;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::rules::lockout;
-use crate::store::{Account, ApiKey, Ended, EndedSession, Once, Passkey, Session, Step, Store, StoreError, Totp};
+use crate::store::{Account, ApiKey, Ended, EndedSession, Once, Passkey, Session, SigningKey, Step, Store, StoreError, Totp};
 
 /// The most rows of one table that one clean-up removes, as the database does.
 pub(super) const BLOCK: usize = 500;
@@ -34,6 +35,7 @@ pub(super) struct Data {
     pub(super) attempts: HashMap<String, Attempts>,
     pub(super) ended: HashMap<String, Ended>,
     pub(super) ended_sessions: HashMap<String, EndedSession>,
+    pub(super) signing: Vec<SigningKey>,
 }
 
 impl Data {

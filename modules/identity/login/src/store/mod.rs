@@ -1,8 +1,8 @@
 //! All that the module keeps. Every change that can race is ONE operation with a
 //! condition on the old state, so several workers and machines agree.
 //!
-//! The operations are in three traits: accounts and sessions, the lock and API
-//! keys, and the other ways in (two-step, codes, passkeys). [`db::DbStore`] keeps
+//! The operations are in four traits: accounts and sessions, the lock and API
+//! keys, the other ways in (two-step, codes, passkeys), and the signing keys. [`db::DbStore`] keeps
 //! it all in the database of the app (`db/tables.rs` describes the tables). The
 //! tests have their own store in memory that keeps the same promises; the module
 //! never runs on it.
@@ -12,6 +12,7 @@ pub(crate) mod db;
 mod factors;
 mod keys;
 mod records;
+mod signing;
 
 use std::future::Future;
 use std::pin::Pin;
@@ -21,6 +22,7 @@ use v2_sdk::Error;
 pub(crate) use accounts::AccountStore;
 pub(crate) use factors::FactorStore;
 pub(crate) use keys::KeyStore;
+pub(crate) use signing::{SigningKey, SigningStore};
 pub(crate) use records::{Account, Added, ApiKey, Ended, EndedSession, Once, Passkey, Purpose, Reset, Rotated, Session, Totp};
 
 use crate::fault::Fault;
@@ -68,7 +70,7 @@ pub(crate) type Step<'a, T> = Pin<Box<dyn Future<Output = Result<T, StoreError>>
 
 /// `bool` answers: `false` means the condition did not hold, so another call was
 /// first or the row is not there.
-pub(crate) trait Store: AccountStore + KeyStore + FactorStore + Send + Sync {
+pub(crate) trait Store: AccountStore + KeyStore + FactorStore + SigningStore + Send + Sync {
     /// Loads the tables into the database module.
     fn load(&self) -> Step<'_, ()>;
 

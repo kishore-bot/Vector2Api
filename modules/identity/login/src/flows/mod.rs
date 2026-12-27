@@ -6,6 +6,7 @@ pub(crate) mod ended;
 pub(crate) mod gate;
 pub(crate) mod passkeys;
 pub(crate) mod reset;
+pub(crate) mod rotate;
 pub(crate) mod session;
 pub(crate) mod sign_in;
 pub(crate) mod sign_up;

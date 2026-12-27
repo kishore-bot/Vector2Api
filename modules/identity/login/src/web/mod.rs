@@ -17,6 +17,7 @@ use v2_sdk::Level;
 
 use crate::fault::Fault;
 use crate::state::State;
+pub(crate) use self::well_known::MAX_AGE;
 use self::reply::Web;
 use self::request::Request;
 
