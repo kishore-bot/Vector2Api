@@ -118,6 +118,10 @@ impl TcpRequests {
         let close = head.version != Version::HTTP_2 && !incoming.is_end_stream();
         let mut response = if response.status.is_client_error() || response.status.is_server_error()
         {
+            let mut response = response;
+            if response.refusal == 0 {
+                response.refusal = finish.refusal;
+            }
             self.service.format_error(response)
         } else {
             response
@@ -220,6 +224,7 @@ impl TcpRequests {
             None => self.service.admit(&view),
             Some(trace) => self.service.admit_traced(&view, trace, admission),
         });
+        finish.refusal = admitted.as_ref().map_or(0, |call| self.service.refusal_of(call));
         self.seat(admitted, finish)
     }
 
@@ -426,6 +431,7 @@ impl TcpRequests {
             headers,
             mut body,
             mut parts,
+            refusal: _,
         } = app;
         let events = headers
             .iter()

@@ -300,7 +300,15 @@ impl Steps {
         let Some((claim, encoder)) = &self.once else {
             return Err(PyRuntimeError::new_err("this request has no key"));
         };
-        let body = encoder.encode(result)?;
+        // The fields that the route promises, so no secret gets into the table.
+        let promise = self.target.as_ref().and_then(|target| match &target.runs {
+            Runs::Route(operation, ..) => operation.promise.as_ref(),
+            Runs::Work(..) => None,
+        });
+        let body = match promise {
+            Some(promise) => encoder.encode_promised(result, promise)?,
+            None => encoder.encode(result)?,
+        };
         let most = claim.keeping.1;
         if body.len() > most {
             let text = format!(

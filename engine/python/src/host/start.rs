@@ -245,6 +245,10 @@ pub(super) fn server<'py>(
         Ok(app) => app,
         Err(error) => stop!("{error}"),
     };
+    let app = match &app_of.answer {
+        Some(form) => app.with_unrouted_form(form.clone()),
+        None => app,
+    };
     let app = app_of.web.apply(app, languages)?;
     let app = app
         .with_problem_details(app_of.server.errors == ErrorShape::Problem)

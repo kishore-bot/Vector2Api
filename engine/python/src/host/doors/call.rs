@@ -1,7 +1,9 @@
 //! `engine.call/1`: runs a route of the app for a module, as a request from outside
 //! would run. Arguments: `[number INT, handle INT or NULL, input BYTES]`, where
 //! `input` is one JSON object by the names of the handler's parameters. The answer
-//! is `[status INT, body BYTES]`, also for a refusal of the checks.
+//! is `[status INT, body BYTES]`, also for a refusal of the checks. A fourth value
+//! `true` asks for the answer as an HTTP client gets it, with the status of
+//! `success=` and the wrapper; without it a module gets the data alone.
 
 use std::future::Future;
 use std::sync::Arc;
@@ -28,15 +30,17 @@ struct Ask {
     number: i64,
     handle: Option<u64>,
     input: Vec<u8>,
+    client: bool,
 }
 
 fn parse(args: &Cell<'_>) -> Result<Ask, &'static str> {
     let Value::List(items) = args.get() else {
         return Err("engine.call takes a list: [number, handle, input]");
     };
-    let [number, handle, input] = items else {
+    let [number, handle, input, more @ ..] = items else {
         return Err("engine.call takes three values: [number, handle, input]");
     };
+    let client = more.first().is_some_and(|one| matches!(one.get(), Value::Bool(true)));
     let Value::Int(number) = number.get() else {
         return Err("the number of the route must be an INT");
     };
@@ -49,7 +53,7 @@ fn parse(args: &Cell<'_>) -> Result<Ask, &'static str> {
     let Value::Bytes(input) = input.get() else {
         return Err("the input must be BYTES: one JSON object");
     };
-    Ok(Ask { number, handle, input: input.to_vec() })
+    Ok(Ask { number, handle, input: input.to_vec(), client })
 }
 
 /// The answer for a response of the app: `[status, body]`, in the error form of the app.
@@ -74,6 +78,8 @@ pub(super) struct Target {
     pub handle: Option<u64>,
     /// The request that asks, from its handle. Never from the module's own words.
     pub holder: Option<Holder>,
+    /// The answer goes as to an HTTP client.
+    pub client: bool,
 }
 
 impl Target {
@@ -119,7 +125,7 @@ impl Engine {
         let Some(index) = index else {
             return Err(Stop::Call(failure(REFUSED, "E_NOT_FOUND", "no route has this number")));
         };
-        let target = Target { index, infos, input: ask.input, handle: ask.handle, holder };
+        let target = Target { index, infos, input: ask.input, handle: ask.handle, holder, client: ask.client };
         if target.depth() >= MAX_DEPTH {
             let message = "8 module calls already lead to this one. A route calls itself through a module.";
             let refused = error_response(StatusCode::BAD_REQUEST, "E_VALIDATION", message, &[]);
@@ -154,19 +160,39 @@ impl Engine {
         let admitted = app.admit_inner(target.index, target.identity(), || target.parts());
         let (mut call, body) = match admitted {
             Ok(admitted) => admitted,
-            Err(response) => return done.answer(answer_of(&app, response)),
+            Err(mut response) => {
+                if target.client {
+                    app.dress(target.index, &[], &mut response);
+                }
+                return done.answer(answer_of(&app, response));
+            }
         };
+        let dressed = target.client.then(|| (target.index, call.path.clone()));
         call.depth = target.depth() + 1;
         call.until = Some(until);
         // The places of the route stay with the call until its answer, as for a request.
         let held: Held = (std::mem::take(&mut call.permits), inner);
         let _context = runtime.enter();
+        let app_of = app.clone();
         match app.run(call, body) {
-            Reply::Now(response) => {
+            Reply::Now(mut response) => {
                 drop(held);
+                if let Some((index, path)) = dressed {
+                    app.dress(index, &path, &mut response);
+                }
                 done.answer(answer_of(&app, response));
             }
-            Reply::Later(work) => drive(&runtime, app, work, until, held, done, switch),
+            Reply::Later(work) => {
+                let work = async move {
+                    let mut response = work.await;
+                    if let Some((index, path)) = dressed {
+                        // The app is held by the task that runs this.
+                        app_of.dress(index, &path, &mut response);
+                    }
+                    response
+                };
+                drive(&runtime, app, work, until, held, done, switch);
+            }
         }
     }
 }

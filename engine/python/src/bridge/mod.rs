@@ -4,6 +4,7 @@
 pub(crate) mod answers;
 pub(crate) mod cells;
 pub(crate) mod encode;
+pub(crate) mod promise;
 pub(crate) mod forms;
 pub(crate) mod inbox;
 pub(crate) mod invoke;

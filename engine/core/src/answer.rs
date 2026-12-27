@@ -87,6 +87,9 @@ pub struct Response {
     pub body: Bytes,
     /// Follows `body`.
     pub parts: Option<Parts>,
+    /// Set on an error of a wrapped route: the number of the form that the last
+    /// step puts it into, 0 for none. A number, so an answer does not grow.
+    pub refusal: u16,
 }
 
 impl Response {
@@ -96,6 +99,7 @@ impl Response {
             headers: Vec::new(),
             body: Bytes::new(),
             parts: None,
+            refusal: 0,
         }
     }
 

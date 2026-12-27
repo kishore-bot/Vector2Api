@@ -18,6 +18,9 @@ in `Orders` is `/orders/recent`. A `path=` on the method replaces that part.
 Use `async def` when the method waits. A plain `def` must return quickly,
 because it holds up the other requests.
 
+The status, headers and wrapper of an answer, and the errors a route may raise,
+stand in the decorator: see [answers](answers.md).
+
 ```python
 from collections.abc import AsyncIterator
 from dataclasses import dataclass

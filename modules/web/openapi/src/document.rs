@@ -2,6 +2,7 @@
 
 use serde_json::{Map, Value, json};
 
+use crate::answers;
 use crate::route::Route;
 use crate::settings::Config;
 
@@ -67,10 +68,12 @@ fn operation(route: &Route, media: &str, schemas: &mut Map<String, Value>) -> Va
             "description": "The same key with the same request gets the first answer again, and nothing runs.",
             "schema": {"type": "string", "minLength": 1}}));
     }
+    let mut data = None;
     let success = if route.stream {
         json!({"description": "A stream of events.", "content": content("text/event-stream", None, None)})
     } else {
         let schema = route.answer.as_ref().map(|schema| named("Answer", schema));
+        data.clone_from(&schema);
         json!({"description": "Done.", "content": content("application/json", schema, route.doc.response.as_ref())})
     };
     let mut responses = Map::from_iter([("200".to_owned(), success)]);
@@ -113,6 +116,9 @@ fn operation(route: &Route, media: &str, schemas: &mut Map<String, Value>) -> Va
             "required": true,
             "content": content("application/json", Some(schema), route.doc.request.as_ref()),
         });
+    }
+    if let Some(responses) = made["responses"].as_object_mut() {
+        answers::apply(responses, route, media, data, schemas);
     }
     made
 }

@@ -59,6 +59,16 @@ impl Encoder {
         self.write::<MAX>(out, value, 0)
     }
 
+    /// A value inside a promised one, written as it is.
+    pub(super) fn write_value<const MAX: usize>(
+        &self,
+        out: &mut Vec<u8>,
+        value: &Bound<'_, PyAny>,
+        depth: usize,
+    ) -> PyResult<()> {
+        self.write::<MAX>(out, value, depth)
+    }
+
     fn write<const MAX: usize>(
         &self,
         out: &mut Vec<u8>,

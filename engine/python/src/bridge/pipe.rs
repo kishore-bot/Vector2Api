@@ -16,6 +16,7 @@ use tokio::sync::oneshot;
 use v2_core::{Broken, Parts, Response};
 
 use super::encode::Encoder;
+use super::promise::Promise;
 use super::inbox::{Answer, Inbox, Message, Ticket};
 use crate::flows;
 use crate::host::Asker;
@@ -136,6 +137,8 @@ pub(crate) fn response(
 pub(crate) struct Sink {
     owner: ThreadId,
     encoder: Arc<Encoder>,
+    /// The type of one item, when it holds a dataclass.
+    promise: Option<Arc<Promise>>,
     event_loop: Py<PyAny>,
     pipe: Arc<Pipe>,
     events: bool,
@@ -179,11 +182,17 @@ impl Sink {
         let mut out = Vec::with_capacity(256);
         if self.events {
             out.extend_from_slice(EVENT_PREFIX);
-            self.encoder
-                .encode_bounded::<{ EVENT_MAX - EVENT_END.len() }>(&mut out, item)?;
+            const MOST: usize = EVENT_MAX - EVENT_END.len();
+            match &self.promise {
+                Some(promise) => self.encoder.promised::<MOST>(&mut out, item, promise, 0)?,
+                None => self.encoder.encode_bounded::<MOST>(&mut out, item)?,
+            }
             out.extend_from_slice(EVENT_END);
         } else {
-            self.encoder.encode_into(&mut out, item)?;
+            match &self.promise {
+                Some(promise) => self.encoder.promised::<{ usize::MAX }>(&mut out, item, promise, 0)?,
+                None => self.encoder.encode_into(&mut out, item)?,
+            }
             out.push(b'\n');
         }
         self.start_response();
@@ -206,10 +215,12 @@ impl Sink {
         event_loop: Py<PyAny>,
         events: bool,
         reply: oneshot::Sender<Answer>,
+        promise: Option<Arc<Promise>>,
     ) -> Self {
         Self {
             owner: thread::current().id(),
             encoder,
+            promise,
             event_loop,
             pipe: Arc::default(),
             events,

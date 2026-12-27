@@ -26,7 +26,7 @@ use super::work::Runnable;
 use crate::checking;
 use crate::circles;
 use crate::declare::{
-    Access, Chain, Features, PyWorld, Tools, UNIT, UnitMark, caller_globals, collect_work, compile,
+    Access, Chain, Features, PyWorld, Tools, UNIT, UnitMark, app_wrapper, caller_globals, collect_work, compile,
     find_givers, hooks_of, module_of, own, type_name,
 };
 use crate::errors::{from_core, stop};
@@ -39,6 +39,7 @@ pub(super) fn app<'py>(
     tokens: Option<&Bound<'py, PyDict>>,
     config: Option<&str>,
     (guards, around): (Option<&Bound<'py, PyAny>>, Option<&Bound<'py, PyAny>>),
+    answer: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<App> {
     let py = arguments.py();
     let flavor = std::env::var(FLAVOR_VARIABLE).unwrap_or_else(|_| "dev".into());
@@ -187,6 +188,14 @@ pub(super) fn app<'py>(
             provide.push(made);
         }
     }
+    // `answer=` of the feature of each unit, or of the app.
+    let wrappers: Vec<_> = providers
+        .iter()
+        .map(|unit| {
+            let feature = unit.feature.and_then(|at| world.features.list[at as usize].get().answer.as_ref());
+            feature.map(|one| one.bind(py).clone()).or_else(|| answer.cloned())
+        })
+        .collect();
     let units: Vec<_> = providers.iter().cloned().zip(units).collect();
 
     let (plan, operations, drafts_of_work) = {
@@ -199,7 +208,7 @@ pub(super) fn app<'py>(
         }
         // Docstrings and answer types: for modules, and for `explain`.
         let describe = modules.is_some() || atlas::wanted();
-        let drafts = compile(&tools, &mut graph, &units, describe, &access, &outer)?;
+        let drafts = compile(&tools, &mut graph, &units, describe, &access, &outer, &wrappers)?;
         let work = collect_work(&tools, &mut graph, &units, &installed)?;
         let plan = match graph.finish() {
             Ok(plan) => plan,
@@ -210,7 +219,10 @@ pub(super) fn app<'py>(
             }
         };
         let finished = drafts.into_iter().map(|draft| draft.finish(&plan));
-        let operations = finished.collect::<PyResult<Vec<_>>>()?;
+        let mut operations = finished.collect::<PyResult<Vec<_>>>()?;
+        if flavor == "dev" {
+            operations.iter_mut().for_each(|one| one.unnamed = Some(Mutex::default()));
+        }
         (plan, operations, work)
     };
     if let Some(part) = &mut part {
@@ -347,6 +359,17 @@ pub(super) fn app<'py>(
     let server = config.server().map_err(from_core)?;
     let limits = config.limits(LimitSettings::default()).map_err(from_core)?;
     let security = config.security().map_err(from_core)?;
+    let unrouted = match answer {
+        Some(class) => app_wrapper(&tools, class)?,
+        None => None,
+    };
+    let wrapped = compiled.iter().filter(|(one, _)| one.answers.as_ref().is_some_and(|said| said.wrapper.is_some()));
+    if server.errors == v2_config::ErrorShape::Problem && (unrouted.is_some() || wrapped.count() > 0) {
+        stop!(
+            "errors = \"problem\" and a wrapper of the answers give two forms to one error. Remove \
+             errors from [server], or answer= from App, the features, units and routes."
+        );
+    }
     let web = Web::read(&mut config, modules.as_ref(), security.session_cookie)?;
     // Settings of features of other services are not read here.
     if part.is_none() {
@@ -402,6 +425,7 @@ pub(super) fn app<'py>(
     let roles = access.table().map(Arc::new);
     let stored = access.stored_code().map(Arc::new);
     Ok(App {
+        answer: unrouted,
         part: part.map(Arc::new),
         access: access_object,
         row_rules,

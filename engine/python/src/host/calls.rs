@@ -96,7 +96,8 @@ impl Server {
         let mut sink = None;
         let output = if handler.operation.streams {
             let event_loop = this.event_loop.event_loop.clone_ref(py);
-            let made = Sink::new(this.encoder.clone(), event_loop, job.events, job.reply);
+            let promise = handler.operation.promise.clone();
+            let made = Sink::new(this.encoder.clone(), event_loop, job.events, job.reply, promise);
             let made = Bound::new(py, made)?;
             sink = Some(made.clone());
             Output::Stream(made.unbind())

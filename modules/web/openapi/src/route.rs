@@ -26,6 +26,8 @@ pub(crate) struct Route {
     pub(crate) query: Vec<(String, Value, bool)>,
     pub(crate) body: Option<Value>,
     pub(crate) answer: Option<Value>,
+    /// `success=`, the wrapper and `errors=`; None for a route without them.
+    pub(crate) told: Option<Value>,
 }
 
 /// The names in `{}` of a path.
@@ -53,7 +55,7 @@ fn flag(value: &Val) -> Option<bool> {
 }
 
 /// `[number, name, method, path, read, stream, public, allow, about, input, output]`,
-/// and `once` after them, which the module asks for.
+/// then `once` and `answers`, which the module asks for.
 fn route(row: &Val) -> Option<Route> {
     let Val::List(fields) = row else { return None };
     let [_, name, method, path, _, stream, public, allow, about, input, output, more @ ..] = fields.as_slice() else {
@@ -101,6 +103,7 @@ fn route(row: &Val) -> Option<Route> {
         query,
         body,
         answer,
+        told: more.get(1).and_then(text).and_then(|told| serde_json::from_str(told).ok()),
     })
 }
 

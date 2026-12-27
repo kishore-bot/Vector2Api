@@ -4,6 +4,7 @@
 //!
 //! Defaults of parameters are never written: they may be secrets.
 
+mod answers;
 mod asyncapi;
 mod bruno;
 mod collection;

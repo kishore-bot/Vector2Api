@@ -14,6 +14,7 @@ use v2_security::{
     IdentityAuthenticator, RateStore, RouteRate,
 };
 
+use crate::form::AnswerForm;
 use crate::native::ListQuery;
 use crate::request::{BodyRule, Call};
 use crate::service::Reply;
@@ -59,6 +60,10 @@ pub struct Route {
     pub(crate) request: bool,
     pub(crate) raw_query: bool,
     pub(crate) etag: bool,
+    /// `success=` and the wrapper; None for a plain 200.
+    pub(crate) form: Option<Arc<AnswerForm>>,
+    /// The number of the wrapper of its errors, given by the app.
+    pub(crate) refusal: u16,
     pub(crate) client: bool,
     pub(crate) version: Option<Box<Version>>,
     pub(crate) session: Option<Arc<SessionRule>>,
@@ -104,6 +109,8 @@ impl Route {
             request: false,
             raw_query: false,
             etag: false,
+            form: None,
+            refusal: 0,
             client: false,
             version: None,
             session: None,
@@ -284,6 +291,12 @@ impl Route {
     /// Answers carry an `ETag`, and a request that has it gets 304.
     pub fn etag(mut self, etag: bool) -> Self {
         self.etag = etag;
+        self
+    }
+
+    /// The status, headers and wrapper of its answers.
+    pub fn form(mut self, form: Arc<AnswerForm>) -> Self {
+        self.form = Some(form);
         self
     }
 

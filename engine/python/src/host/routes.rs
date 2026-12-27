@@ -172,6 +172,9 @@ pub(super) fn routes<'a>(
             // who paid.
             route = door.guard(route).optional();
         }
+        if let Some(form) = from.answers.as_ref().and_then(|said| said.form()) {
+            route = route.form(form);
+        }
         if let Some(permission) = &from.allow {
             route = route.allow(permission);
         }

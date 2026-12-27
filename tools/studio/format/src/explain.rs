@@ -170,6 +170,23 @@ pub struct Route {
     /// Facts in plain words: guards, limits, cache, transaction.
     #[serde(default)]
     pub notes: Vec<String>,
+    /// The status when it works, when `success=` says another than 200.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
+    /// The error classes of `errors=`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub errors: Vec<Raised>,
+}
+
+/// One error that a route says it may raise.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Raised {
+    pub name: String,
+    pub status: u16,
+    pub code: String,
+    /// The first line of its docstring.
+    #[serde(default)]
+    pub text: String,
 }
 
 /// ```json

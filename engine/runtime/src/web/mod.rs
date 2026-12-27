@@ -157,6 +157,7 @@ impl App {
         if let Some(languages) = &self.languages {
             languages.finish(asked.language.as_ref(), response);
         }
+        self.rewrap(response);
         self.compression.as_ref()?.decide(&asked, response)
     }
 }

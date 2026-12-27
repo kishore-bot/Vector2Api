@@ -52,6 +52,8 @@ pub(crate) fn seal() {
 #[pyclass(frozen, module = "vector2")]
 pub(crate) struct App {
     pub(super) config: Mutex<Config>,
+    /// The wrapper of the app, for a path that no route serves.
+    pub(super) answer: Option<Arc<v2_core::ErrorForm>>,
     #[pyo3(get)]
     pub(super) name: String,
     #[pyo3(get)]
@@ -104,7 +106,7 @@ pub(crate) struct App {
 #[pymethods]
 impl App {
     #[new]
-    #[pyo3(signature = (*units, provide = None, replace = None, tokens = None, config = None, guards = None, around = None))]
+    #[pyo3(signature = (*units, provide = None, replace = None, tokens = None, config = None, guards = None, around = None, answer = None))]
     #[allow(clippy::too_many_arguments)] // The keywords of `App`.
     fn new<'py>(
         units: &Bound<'py, PyTuple>,
@@ -114,9 +116,10 @@ impl App {
         config: Option<&str>,
         guards: Option<&Bound<'py, PyAny>>,
         around: Option<&Bound<'py, PyAny>>,
+        answer: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Self> {
         MADE.store(true, Relaxed);
-        read::app(units, provide, replace, tokens, config, (guards, around))
+        read::app(units, provide, replace, tokens, config, (guards, around), answer)
     }
 
     /// Serves until the block ends: `async with app.serve() as server`. Port 0

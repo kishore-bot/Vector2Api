@@ -169,7 +169,7 @@ impl Doors for Engine {
             // With "body" in the arguments, each row also names the parameter
             // that is the body. Older readers ask without it and see no change.
             let (body, once) = (info::asks(args, "body"), info::asks(args, "once"));
-            let list = info::list(&read(&self.infos), body, once);
+            let list = info::list(&read(&self.infos), body, once, info::asks(args, "answers"));
             done.answer(cell_answer(OK, Owned::List(list)));
             return;
         }

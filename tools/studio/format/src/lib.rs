@@ -30,7 +30,7 @@ mod schema;
 pub use call::{Call, Header};
 pub use check::{Check, Edit, Fix, Level, Problem};
 pub use explain::{
-    Contract, Event, Explain, Feature, Function, Method, MethodKind, OpenRead, Role, Route, Table,
+    Contract, Event, Explain, Feature, Function, Method, MethodKind, OpenRead, Raised, Role, Route, Table,
     Unit, Way,
 };
 pub use pulse::{Pulse, RequestLine, SecondLine};
