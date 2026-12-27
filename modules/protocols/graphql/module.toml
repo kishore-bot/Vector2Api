@@ -1,6 +1,20 @@
+# GraphQL over HTTP, made from the routes of the app. Every field of Query and
+# Mutation runs its route through engine.call/1, so the checks are those of a
+# request from outside.
 [module]
 name = "graphql"
-about = "GraphQL"
-state = "planned"
+about = "GraphQL made from the routes of the app"
+state = "trial"
 needs = []
-gives = []
+gives = ["graphql.http/1", "graphql.paths/1", "graphql.prepare/1", "graphql.command/1"]
+private = ["graphql.http/1", "graphql.paths/1", "graphql.prepare/1"]
+uses = ["engine.routes/1", "engine.call/1"]
+caller = true
+prepare = "graphql.prepare/1"
+paths = "graphql.paths/1"
+
+# Writes the schema file (SDL). It does not open the web server.
+[[commands]]
+name = "graphql"
+about = "Writes the GraphQL schema of the app: graphql schema"
+service = "graphql.command/1"

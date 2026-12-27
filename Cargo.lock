@@ -5130,15 +5130,11 @@ dependencies = [
 name = "v2-graphql"
 version = "2.0.0-dev"
 dependencies = [
- "bytes",
- "http",
+ "futures-util",
  "serde_json",
+ "sha2 0.11.3",
  "tokio",
- "v2-core",
- "v2-kit",
- "v2-runtime",
- "v2-security",
- "v2-transport",
+ "v2-sdk",
 ]
 
 [[package]]

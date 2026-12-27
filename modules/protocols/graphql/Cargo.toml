@@ -5,16 +5,12 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
-[dependencies]
-bytes = "1"
-http = "1"
-tokio = { version = "1", features = ["rt", "sync", "time"] }
-v2-core = { path = "../../../engine/core" }
-v2-transport = { path = "../../../engine/transport" }
+[lib]
+crate-type = ["cdylib", "rlib"]
 
-[dev-dependencies]
-serde_json = "1"
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "time"] }
-v2-kit = { path = "../../../tests/kit" }
-v2-runtime = { path = "../../../engine/runtime" }
-v2-security = { path = "../../../engine/security" }
+[dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sha2 = "0.11"
+tokio = { version = "1", default-features = false, features = ["time"] }
+v2-sdk = { path = "../../../engine/sdk", features = ["async"] }
