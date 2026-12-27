@@ -16,8 +16,9 @@ use v2_schema::{Value, parse_json};
 use v2_security::edge::Extra;
 use v2_security::{Adaptive, Cors, Proxies, WriteRule, valid_permission};
 
+use crate::admission::rate_refused;
 use crate::media::accept_query;
-use crate::request::{Call, Head};
+use crate::request::{Call, Head, Waiting};
 use crate::route::Route;
 use crate::service::{Reply, Service};
 use crate::session::{SessionRule, upgrade_needed};
@@ -329,12 +330,13 @@ impl Service for App {
             Some(form) if form.needs_path() => call.path.clone(),
             _ => Vec::new(),
         };
+        let check = call.rate_check.take();
         let reply = match &route.version {
-            Some(version) if version.retired() => Reply::Now(gone_version()),
+            Some(version) if version.retired() => after(check, Reply::Now(gone_version())),
             _ => match (call.refusal.take(), &route.refused) {
                 // Refused at admission; the answer is the app's.
-                (Some(refusal), Some(refused)) => refused(call.identity.take(), call.access.take(), *refusal),
-                _ => run_route(route, call, body),
+                (Some(refusal), Some(refused)) => after(check, refused(call.identity.take(), call.access.take(), *refusal)),
+                _ => run_route(route, call, body, check),
             },
         };
         let json_query = route.json_query();
@@ -373,9 +375,9 @@ impl Service for App {
     }
 }
 
-fn run_route(route: &Route, mut call: Call, body: Bytes) -> Reply {
+fn run_route(route: &Route, mut call: Call, body: Bytes, check: Option<Waiting>) -> Reply {
     if route.session.is_some() && call.session.is_none() {
-        return Reply::Now(upgrade_needed());
+        return after(check, Reply::Now(upgrade_needed()));
     }
     if let Some(ty) = &route.body_type {
         let _validation = call
@@ -386,19 +388,47 @@ fn run_route(route: &Route, mut call: Call, body: Bytes) -> Reply {
             Ok(data) => call.data = Some(data),
             Err(problems) => {
                 let response = invalid(&problems);
-                return match &route.refused {
+                let reply = match &route.refused {
                     Some(refused) if response.status == StatusCode::UNPROCESSABLE_ENTITY => {
                         refused(call.identity.take(), call.access.take(), response)
                     }
                     _ => Reply::Now(response),
                 };
+                return after(check, reply);
             }
         }
     }
     if let Some(raw) = call.request.as_deref_mut() {
         raw.body = body.clone();
     }
-    (route.operation)(call, body)
+    let Some(check) = check else {
+        return (route.operation)(call, body);
+    };
+    // The operation runs only when the count of the rate says so.
+    let operation = route.operation.clone();
+    Reply::Later(Box::pin(async move {
+        if let Err(refusal) = check.0.await {
+            return rate_refused(refusal);
+        }
+        match operation(call, body) {
+            Reply::Now(response) => response,
+            Reply::Later(work) => work.await,
+        }
+    }))
+}
+
+/// `reply`, or the refusal of a rate that another computer counts.
+fn after(check: Option<Waiting>, reply: Reply) -> Reply {
+    let Some(check) = check else { return reply };
+    Reply::Later(Box::pin(async move {
+        if let Err(refusal) = check.0.await {
+            return rate_refused(refusal);
+        }
+        match reply {
+            Reply::Now(response) => response,
+            Reply::Later(work) => work.await,
+        }
+    }))
 }
 
 #[cfg(test)]

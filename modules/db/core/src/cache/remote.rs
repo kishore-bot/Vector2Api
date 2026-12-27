@@ -289,5 +289,4 @@ impl Cache {
 }
 
 #[cfg(test)]
-#[path = "remote_tests.rs"]
 mod tests;

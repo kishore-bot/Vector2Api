@@ -5934,6 +5934,7 @@ dependencies = [
  "v2-loader",
  "v2-server",
  "v2-studio-format",
+ "v2-valkey",
 ]
 
 [[package]]
@@ -6024,6 +6025,7 @@ dependencies = [
 name = "v2-db"
 version = "2.0.0-dev"
 dependencies = [
+ "futures-util",
  "getrandom 0.4.4",
  "ring",
  "serde",
@@ -6032,6 +6034,7 @@ dependencies = [
  "v2-personal",
  "v2-schema",
  "v2-sdk",
+ "v2-valkey",
 ]
 
 [[package]]
@@ -6767,6 +6770,7 @@ dependencies = [
  "v2-server",
  "v2-studio-format",
  "v2-transport",
+ "v2-valkey",
 ]
 
 [[package]]
@@ -6799,10 +6803,10 @@ name = "v2-redis"
 version = "2.0.0-dev"
 dependencies = [
  "redis",
- "rustls",
  "tokio",
  "v2-brokers",
  "v2-sdk",
+ "v2-valkey",
 ]
 
 [[package]]
@@ -7084,6 +7088,7 @@ dependencies = [
  "v2-runtime",
  "v2-schema",
  "v2-security",
+ "v2-valkey",
 ]
 
 [[package]]
@@ -7130,6 +7135,15 @@ dependencies = [
  "tokio",
  "v2-client",
  "v2-sdk",
+]
+
+[[package]]
+name = "v2-valkey"
+version = "2.0.0-dev"
+dependencies = [
+ "redis",
+ "rustls",
+ "tokio",
 ]
 
 [[package]]

@@ -1,5 +1,6 @@
 //! `[cache]`: read and checked when the app is made, and given to the database
-//! modules (`db.cache/1`) when they are open.
+//! modules (`db.cache/1`) when they are open; `[limits] rates = "redis"` counts
+//! on the same server.
 
 use std::sync::Arc;
 
@@ -7,11 +8,60 @@ use pyo3::prelude::*;
 use v2_abi::Cell;
 use v2_config::{Config, EntryKind};
 use v2_loader::{Loaded, Set};
+use v2_security::RateStore;
+use v2_transport::redis_rates::RedisRates;
 use v2_valkey::Settings;
 
 use crate::errors::{StartupError, from_core, stop};
 
 const SERVICE: &str = "db.cache/1";
+
+/// The pairs of `[cache]`, and what they say.
+type Server = (Vec<(String, String)>, Settings);
+
+/// The settings of `[cache]`, checked; a `ca_file` is read from the app folder.
+fn server(config: &Config, folder: &str) -> PyResult<Option<Server>> {
+    let Some(mut pairs) = config.shared_server().map_err(from_core)? else {
+        return Ok(None);
+    };
+    for (key, value) in &mut pairs {
+        if key == "ca_file" {
+            *value = std::path::Path::new(folder).join(&*value).display().to_string();
+        }
+    }
+    let settings = Settings::from_pairs(&pairs).map_err(StartupError::new_err)?;
+    Ok(Some((pairs, settings)))
+}
+
+/// `[limits] rates = "redis"`: the server that counts the rates of all machines.
+pub(crate) struct SharedRates {
+    settings: Settings,
+    flavor: String,
+}
+
+impl SharedRates {
+    /// # Errors
+    /// `[limits]` asks for a server and `[cache]` names none.
+    pub(crate) fn read(config: &mut Config, wanted: bool) -> PyResult<Option<Self>> {
+        if !wanted {
+            return Ok(None);
+        }
+        let folder = config.folder.display().to_string();
+        let Some((_, settings)) = server(config, &folder)? else {
+            stop!("[limits] rates = \"redis\" needs the server: add [cache] with kind = \"redis\", url and prefix");
+        };
+        config.claim_shared();
+        Ok(Some(Self { settings, flavor: config.flavor.clone() }))
+    }
+
+    /// The counters of the server, over those of this machine.
+    pub(crate) fn over(&self, machine: Arc<dyn RateStore>) -> PyResult<Arc<dyn RateStore>> {
+        let link = self.settings.link(Arc::new(|line: &str| eprintln!("vector2: {line}")));
+        let link = link.map_err(StartupError::new_err)?;
+        let prefix = format!("{}:{}", self.settings.prefix, self.flavor);
+        Ok(Arc::new(RedisRates::new(link, prefix, machine)))
+    }
+}
 
 pub(crate) struct SharedCache {
     pairs: Vec<(String, String)>,
@@ -28,15 +78,9 @@ impl SharedCache {
         entries: &[EntryKind],
         folder: &str,
     ) -> PyResult<Option<Self>> {
-        let Some(mut pairs) = config.shared_server().map_err(from_core)? else {
+        let Some((pairs, _)) = server(config, folder)? else {
             return Ok(None);
         };
-        for (key, value) in &mut pairs {
-            if key == "ca_file" {
-                *value = std::path::Path::new(folder).join(&*value).display().to_string();
-            }
-        }
-        Settings::from_pairs(&pairs).map_err(StartupError::new_err)?;
         if !loaded.iter().any(gives) {
             return Ok(None);
         }

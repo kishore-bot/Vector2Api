@@ -13,6 +13,7 @@ mod http3;
 mod live;
 pub mod protocol;
 mod session;
+pub mod redis_rates;
 #[cfg(target_os = "linux")]
 pub mod shared_rates;
 mod tcp;

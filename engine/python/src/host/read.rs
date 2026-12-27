@@ -18,6 +18,7 @@ use super::doors::check_web;
 use super::events_list;
 use super::make::makers;
 use super::modules;
+use super::shared_cache::SharedRates;
 use super::reach::{self, Reach};
 use super::remote::{self, Part};
 use super::personal;
@@ -424,6 +425,7 @@ pub(super) fn app<'py>(
     let app = config.app().map_err(from_core)?;
     let server = config.server().map_err(from_core)?;
     let limits = config.limits(LimitSettings::default()).map_err(from_core)?;
+    let shared_rates = SharedRates::read(&mut config, limits.shared_rates)?;
     let security = config.security().map_err(from_core)?;
     let unrouted = match answer {
         Some(class) => app_wrapper(&tools, class)?,
@@ -505,6 +507,7 @@ pub(super) fn app<'py>(
         flavor,
         server,
         limits,
+        shared_rates,
         headers: security.headers,
         web,
         tokens,

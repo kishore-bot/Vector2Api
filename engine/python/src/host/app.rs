@@ -14,6 +14,7 @@ use super::doors::infos_of;
 use super::make::Maker;
 use super::steps::Steps;
 use super::modules;
+use super::shared_cache::SharedRates;
 use super::reach::Reach;
 use super::remote::{self, Part};
 use super::server::Server;
@@ -61,6 +62,8 @@ pub(crate) struct App {
     pub(super) flavor: String,
     pub(super) server: ServerSettings,
     pub(super) limits: LimitSettings,
+    /// `[limits] rates = "redis"`.
+    pub(super) shared_rates: Option<SharedRates>,
     pub(super) headers: Vec<(&'static str, String)>,
     /// `[cors]`, `[compression]` and the session cookie.
     pub(super) web: Web,

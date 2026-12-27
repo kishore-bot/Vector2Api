@@ -1,7 +1,9 @@
 //! Opt-in rates for each caller of a route.
 
+use std::future::Future;
 use std::net::{IpAddr, Ipv6Addr};
 use std::num::NonZeroU32;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -37,9 +39,18 @@ pub enum RateRefusal {
 /// One account on one declared route. The digest keeps identities out of the store.
 pub type RateKey = [u8; 32];
 
+/// A count that needs another computer: the answer of the request waits for it.
+pub type RateCheck = Pin<Box<dyn Future<Output = Result<(), RateRefusal>> + Send>>;
+
 /// Counter store for an application, held locally or shared by worker processes.
 pub trait RateStore: Send + Sync {
     fn take(&self, key: RateKey, rate: RouteRate) -> Result<(), RateRefusal>;
+
+    /// [`RateStore::take`] for a store that may have to ask: `Ok(Some)` is a
+    /// check that must pass before the request runs. It never blocks.
+    fn ask(&self, key: RateKey, rate: RouteRate) -> Result<Option<RateCheck>, RateRefusal> {
+        self.take(key, rate).map(|()| None)
+    }
 }
 
 pub struct CallerRate {
@@ -66,7 +77,7 @@ impl CallerRate {
         subject: Option<(&str, &str)>,
         identity: Option<&Identity>,
         peer: Option<IpAddr>,
-    ) -> Result<(), RateRefusal> {
+    ) -> Result<Option<RateCheck>, RateRefusal> {
         let mut hash = self.route.clone();
         if let Some((tenant, user)) = subject {
             hash.update(b"subject");
@@ -106,7 +117,7 @@ impl CallerRate {
             .expect("SHA-256 is 32 bytes");
         let known = subject.is_some() || caller.is_some() || identity.is_some();
         key[PART_BYTE] = (key[PART_BYTE] & !1) | u8::from(known);
-        self.store.take(key, self.rate)
+        self.store.ask(key, self.rate)
     }
 }
 

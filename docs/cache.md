@@ -1,4 +1,4 @@
-# One cache for all workers and machines
+# One cache and one set of limits for all machines
 
 `@cached` keeps answers in the memory of one worker. With 8 workers on 4
 machines that is 32 copies, and a write clears only one. `[cache]` adds a second
@@ -100,3 +100,42 @@ Redis Cluster is not supported.
 | Miss | 1 or 2, and one store that nobody waits for | 1 |
 | Server taken to be away | 0 | as without `[cache]` |
 | A write | 2: the mark before the commit, the token after it | as before |
+
+## Request limits for all machines
+
+`rate=` counts for each caller (or address) in the memory of one machine, so 4
+machines allow 4 times as much. With
+
+```toml
+[limits]
+rates = "redis"
+```
+
+and `[cache]` as above, the counters are on the server and all machines count
+one allowance. The default is `rates = "local"`.
+
+A worker reserves a twentieth of the allowance at a time and counts it down by
+itself, and it remembers a refusal until the window ends. So most requests need
+no trip:
+
+| Request | Trips to Redis |
+|---|---|
+| From a reserved part, or already refused | 0 |
+| The first of a part, or the first refusal | 1 |
+
+- **Never over the limit** while the server works and keeps its counters: what
+  is reserved is counted there.
+- **Early refusal:** a part that one worker reserved and did not use is not
+  given to another. With W workers in all, a caller can be refused up to
+  (W - 1) x (part - 1) requests early, where a part is the limit divided by 20,
+  at least 1. A limit below 40 has a part of 1: exact, one trip for each request
+  that passes.
+- **Server away or too slow:** the counters of the machine decide, as without
+  `[limits] rates`. In that window a caller can get up to one more full limit on
+  each machine. Nothing is ever allowed without a limit, and nobody is refused
+  because Redis is gone. One log line.
+- **Server emptied:** the windows start again, so up to one more full limit.
+- A request that needs a trip runs after the answer of the server, at most
+  `timeout` later. A live session over its limit is closed after its upgrade,
+  not refused before it.
+- `tenant_rate` and the other numbers of `[limits]` are still for each worker.

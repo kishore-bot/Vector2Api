@@ -10,7 +10,7 @@ use v2_config::{ErrorShape, ServerSettings};
 use v2_core::limits::Gate;
 use v2_core::response_header;
 use v2_runtime::App as Routes;
-use v2_security::CookieLogin;
+use v2_security::{CookieLogin, local_rates};
 use v2_server::{Site, limits};
 use v2_transport::{Listen, TcpPort};
 
@@ -220,6 +220,9 @@ pub(super) fn server<'py>(
     let operations = app_of.operations.iter().map(|(operation, _)| &**operation);
     // Made at the first route with a rate, unless the workers share counters.
     let mut rates = taken.as_ref().and_then(|taken| taken.rates.clone());
+    if let Some(server) = &app_of.shared_rates {
+        rates = Some(server.over(rates.unwrap_or_else(local_rates))?);
+    }
     // Before the routes: a marked route without its module stops the start.
     let (steps, gated) = gated::steps(app_of)?;
     let languages = app_of.web.languages()?;

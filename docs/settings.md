@@ -187,7 +187,8 @@ url = "rediss://cache.internal:6379"
 prefix = "shop"
 ```
 
-`@cached` then has a second level on it: [cache.md](cache.md) lists the keys
+`@cached` then has a second level on it, and `[limits] rates = "redis"` counts
+the rates of routes there for all machines: [cache.md](cache.md) lists the keys
 and what is promised. The password is the secret `cache.password`. Do not give a
 settings class of your own the name `cache` with `kind = "redis"`.
 
