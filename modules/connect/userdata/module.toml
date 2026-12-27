@@ -36,6 +36,7 @@ uses = [
     "notify.person_export/1?", "notify.person_erase/1?", "notify.send/1?",
     "payments.person_export/1?", "payments.person_erase/1?", "payments.ready/1?",
     "uploads.person_export/1?", "uploads.person_erase/1?", "uploads.finished/1?",
+    "flags.person_export/1?", "flags.person_erase/1?", "flags.check/1?",
     "events.command/1?",
     "webhooks.send/1?",
 ]

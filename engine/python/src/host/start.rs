@@ -171,7 +171,7 @@ pub(super) fn server<'py>(
         let sets = sets_of(operation.allow.as_deref())?;
         // A unit that only asks a contract has nothing to wrap, and may forward.
         directs.push(match &tools {
-            Some(tools) if (wrap || reach.contract) && direct::barred(operation).is_none() => {
+            Some(tools) if !reach.flags && (wrap || reach.contract) && direct::barred(operation).is_none() => {
                 direct::of(tools, operation, &call, sets.as_ref().map(|sets| sets.bind(py)))?
             }
             _ => None,
@@ -191,7 +191,7 @@ pub(super) fn server<'py>(
             // Also for the flows that a contract answers, which end with the request.
             calls: (tools.is_some() || app_of.flows.is_some()) && reach.contract && (waits || hooked),
             // A fresh permission is asked for the asker, also before a sync handler.
-            asks: asks && (waits || hooked) || operation.rules.as_ref().is_some_and(|rules| rules.fresh),
+            asks: reach.flags || asks && (waits || hooked) || operation.rules.as_ref().is_some_and(|rules| rules.fresh),
             early: scope && reads && operation.needs.waits,
             hooks,
             sets: with_caller(sets),

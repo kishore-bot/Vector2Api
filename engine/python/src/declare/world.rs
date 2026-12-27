@@ -52,6 +52,7 @@ pub(crate) struct PyWorld<'t, 'py> {
     pub contracts: Contracts<'py>,
     /// The `Send[T]` and `Flow[T]` that the app asked for.
     pub flows: FlowTypes<'py>,
+    pub flags: bool,
     /// The first error of Python that is not a mistake in the wiring.
     pub failed: Option<PyErr>,
     /// The circles that stop the start, told with their places afterwards.
@@ -77,6 +78,7 @@ impl<'t, 'py> PyWorld<'t, 'py> {
             with_entry: HashSet::new(),
             contracts: Contracts::default(),
             flows: FlowTypes::default(),
+            flags: false,
             failed: None,
             circles: Vec::new(),
         }

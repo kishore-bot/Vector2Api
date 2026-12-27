@@ -19,6 +19,8 @@ pub(super) struct Reach {
     classes: Vec<Py<PyAny>>,
     /// A contract is among them.
     pub contract: bool,
+    /// A flag provider needs the verified asker even in a synchronous handler.
+    pub flags: bool,
 }
 
 impl Reach {
@@ -32,16 +34,28 @@ impl Reach {
         let mut next: Vec<usize> = unit.into_iter().collect();
         next.extend(needs.values.iter().filter_map(of_start));
         next.extend(needs.steps.iter().flat_map(parts));
-        let (made, contract) = walk(start, next);
+        let (made, contract) = walk(start, next.clone(), false);
         let classes = needs
             .steps
             .iter()
             .filter_map(|step| class_of(world, &step.provider).map(Bound::unbind));
-        Ok(Self {
-            made,
-            contract,
-            classes: classes.collect(),
-        })
+        let classes: Vec<_> = classes.collect();
+        let flags = if world.flags {
+            let (reachable, _) = walk(start, next, true);
+            let app = reachable.iter().filter_map(|&step| class_of(world, &start[step].provider));
+            let request = classes.iter().map(|class| class.bind(world.tools.py).clone());
+            let mut found = false;
+            for class in app.chain(request) {
+                if flags_class(&class)? {
+                    found = true;
+                    break;
+                }
+            }
+            found
+        } else {
+            false
+        };
+        Ok(Self { made, contract, classes, flags })
     }
 
     /// Every class that the operation reaches: the unit, its parts and what is
@@ -104,7 +118,7 @@ fn parts(step: &Step) -> impl Iterator<Item = usize> {
 
 /// All steps that these need, and whether a contract is among them. It does not
 /// go past a contract: the service behind it has a scope of its own.
-fn walk(start: &[Step], mut next: Vec<usize>) -> (Vec<usize>, bool) {
+fn walk(start: &[Step], mut next: Vec<usize>, enter_contracts: bool) -> (Vec<usize>, bool) {
     let mut seen = HashSet::new();
     let (mut made, mut contract) = (Vec::new(), false);
     while let Some(step) = next.pop() {
@@ -113,7 +127,9 @@ fn walk(start: &[Step], mut next: Vec<usize>) -> (Vec<usize>, bool) {
         }
         if start[step].provider.kind == Kind::Contract {
             contract = true;
-            continue;
+            if !enter_contracts {
+                continue;
+            }
         }
         made.push(step);
         next.extend(parts(&start[step]));
@@ -123,7 +139,7 @@ fn walk(start: &[Step], mut next: Vec<usize>) -> (Vec<usize>, bool) {
 
 /// The classes that the service behind a contract reaches.
 pub(super) fn behind(world: &PyWorld<'_, '_>, start: &[Step], contract: usize) -> Vec<Py<PyAny>> {
-    let (made, _) = walk(start, parts(&start[contract]).collect());
+    let (made, _) = walk(start, parts(&start[contract]).collect(), false);
     let classes = made
         .iter()
         .filter_map(|&step| class_of(world, &start[step].provider));
@@ -132,7 +148,7 @@ pub(super) fn behind(world: &PyWorld<'_, '_>, start: &[Step], contract: usize) -
 
 /// The classes that the service made at `step` of the start reaches.
 pub(super) fn reached(world: &PyWorld<'_, '_>, start: &[Step], step: usize) -> Vec<Py<PyAny>> {
-    let (made, _) = walk(start, vec![step]);
+    let (made, _) = walk(start, vec![step], false);
     let classes = made
         .iter()
         .filter_map(|&step| class_of(world, &start[step].provider));
@@ -149,6 +165,13 @@ pub(super) fn class_of<'py>(world: &PyWorld<'_, 'py>, provider: &Provider) -> Op
         Kind::Object => Some(source().get_type().into_any()),
         Kind::Settings | Kind::Caller | Kind::List | Kind::Module | Kind::Contract => None,
     }
+}
+
+pub(super) fn flags_class(class: &Bound<'_, PyAny>) -> PyResult<bool> {
+    if !class.is_instance_of::<PyType>() {
+        return Ok(false);
+    }
+    Ok(crate::declare::own(class, "__vector_flags__")?.is_some())
 }
 
 /// Every class that joined the app and may have `@db` functions, each once, the

@@ -136,6 +136,7 @@ pub(super) fn app<'py>(
     let mut world = PyWorld::new(&tools, config, provided, features);
     world.contracts = contracts;
     world.flows.stored = installed("events");
+    world.flags = installed("flags");
     let providers = units.iter().map(|unit| world.describe(unit));
     let providers = providers.collect::<PyResult<Vec<_>>>()?;
     let (mut provide, replace) = (
@@ -285,9 +286,21 @@ pub(super) fn app<'py>(
         circles::events(&world, &plan.start, methods, &classes, &folder)?;
         circles::objects(&plan.start);
     }
+    for ((operation, _), reached) in compiled.iter().zip(&reach) {
+        if reached.flags && operation.share {
+            stop!("{} reaches a flags provider. Remove share=True.", operation.name);
+        }
+    }
     let requests = compiled.iter().map(|(one, _)| &one.needs);
     let requests = requests.chain(works.iter().map(|one| &one.method.needs));
     let loaded = reach::classes(&world, &units, &plan.start, requests)?;
+    if !world.flags {
+        for class in &loaded {
+            if reach::flags_class(class)? {
+                stop!("{} declares feature flags. Add \"flags\" to [modules] use.", type_name(class));
+            }
+        }
+    }
     // Before `finish`: the events of `@state` are events of the app.
     let states = states::read(&mut world, &tools, &plan.start, &loaded)?;
     // Schemas are made only when somebody will read them.
