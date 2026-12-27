@@ -5170,6 +5170,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "v2-langchain"
+version = "2.0.0-dev"
+dependencies = [
+ "v2-sdk",
+]
+
+[[package]]
 name = "v2-loader"
 version = "2.0.0-dev"
 dependencies = [
@@ -5222,6 +5229,17 @@ dependencies = [
  "serde_json",
  "tokio",
  "v2-jsonrpc",
+ "v2-sdk",
+]
+
+[[package]]
+name = "v2-mcp-client"
+version = "2.0.0-dev"
+dependencies = [
+ "base64 0.22.1",
+ "serde_json",
+ "sha2 0.11.3",
+ "v2-client",
  "v2-sdk",
 ]
 
@@ -5324,6 +5342,17 @@ dependencies = [
  "v2-identity",
  "v2-sdk",
  "zeroize",
+]
+
+[[package]]
+name = "v2-openapi"
+version = "2.0.0-dev"
+dependencies = [
+ "base64 0.22.1",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "v2-sdk",
 ]
 
 [[package]]

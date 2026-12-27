@@ -1,0 +1,121 @@
+use serde_json::{Value, json};
+use v2_sdk::{Reply, Val};
+
+use crate::command::{Kind, wanted};
+use crate::route::{self, Route};
+use crate::settings::Config;
+use crate::{bruno, docstring, document, page, postman, schema, service};
+
+fn config(pairs: &[(&str, Val)]) -> Result<Config, v2_sdk::Error> {
+    Config::from_pairs(pairs.iter().map(|(key, value)| ((*key).to_owned(), value.clone())).collect())
+}
+
+fn row(name: &str, method: &str, path: &str, allow: Option<&str>, about: &str, input: &Value) -> Val {
+    Val::list([
+        Val::Int(0),
+        Val::from(name),
+        Val::from(method),
+        Val::from(path),
+        Val::Bool(method == "GET"),
+        Val::Bool(false),
+        Val::Bool(allow.is_none()),
+        allow.map_or(Val::Null, Val::from),
+        Val::from(about),
+        Val::from(input.to_string()),
+        Val::from(json!({"type": "object", "properties": {}, "default": "hunter2"}).to_string()),
+    ])
+}
+
+/// The input has defaults that are secrets, which the engine does not send today.
+fn routes() -> Vec<Route> {
+    let input = json!({"$schema": "x", "type": "object", "required": ["id", "order"], "properties": {
+        "id": {"type": "integer", "default": "hunter2"},
+        "full": {"type": "boolean", "default": "hunter2"},
+        "order": {"type": "object", "required": ["password"], "properties": {
+            "password": {"type": "string", "default": "hunter2", "examples": ["hunter2"]},
+            "default": {"type": "string"}}}}});
+    let about = "Changes an order.\n\nMore words.\n\nExample request:\n    {\"password\": \"hunter2\"}\n";
+    let rows = Val::list([row("Orders.change", "POST", "/orders/{id}", Some("orders:write"), about, &input)]);
+    route::read(&rows).expect("rows")
+}
+
+#[test]
+fn release_is_off_unless_the_setting_says_so() {
+    let flavor = |name: &str| ("flavor", Val::from(name));
+    assert!(config(&[flavor("dev")]).expect("dev").serve);
+    assert!(!config(&[flavor("release")]).expect("release").serve);
+    assert!(config(&[flavor("release"), ("serve", Val::Bool(true))]).expect("set").serve);
+    assert!(config(&[("nope", Val::Int(1))]).is_err());
+    assert!(config(&[("server", Val::from("ftp://x"))]).is_err());
+}
+
+#[test]
+fn parameters_go_to_path_query_and_body() {
+    let routes = routes();
+    let route = &routes[0];
+    assert_eq!(route.in_path[0].0, "id");
+    assert_eq!(route.query[0].0, "full");
+    assert!(!route.query[0].2);
+    assert!(route.body.as_ref().is_some_and(|body| body["properties"]["default"].is_object()));
+}
+
+#[test]
+fn the_document_names_permission_errors_and_examples() {
+    let made = document::make(&config(&[]).expect("config"), &routes());
+    assert_eq!(made["openapi"], "3.2.1");
+    let operation = &made["paths"]["/orders/{id}"]["post"];
+    assert_eq!(operation["operationId"], "Orders.change");
+    assert_eq!(operation["security"][0]["bearer"][0], "orders:write");
+    assert_eq!(operation["summary"], "Changes an order.");
+    assert!(operation["responses"]["403"].is_object());
+    assert!(made["components"]["schemas"]["Orders.change.Body"].is_object());
+}
+
+#[test]
+fn a_secret_value_reaches_no_file() {
+    let (config, routes) = (config(&[]).expect("config"), routes());
+    let mut all = document::make(&config, &routes).to_string();
+    all.push_str(&postman::make(&config, &routes).to_string());
+    all.extend(bruno::make(&config, &routes).into_iter().map(|(_, text)| text));
+    all.push_str(page::HTML);
+    assert!(!all.contains("hunter2"), "{all}");
+    assert!(all.contains("<secret>"));
+}
+
+#[test]
+fn an_example_that_is_no_json_is_left_out() {
+    let doc = docstring::read("A.\n\nExample:\n    token=abc\nAfter.");
+    assert!(doc.response.is_none());
+    assert_eq!(doc.description, "After.");
+    assert_eq!(schema::sample(&json!({"type": "object", "required": ["a"], "properties":
+        {"a": {"type": "integer", "minimum": 3}}})), json!({"a": 3}));
+}
+
+#[test]
+fn two_routes_with_one_name_keep_two_ids() {
+    let empty = json!({"type": "object", "properties": {}, "required": []});
+    let rows = Val::list([row("A.b", "GET", "/y", None, "", &empty), row("A.b", "GET", "/x", None, "", &empty)]);
+    let routes = route::read(&rows).expect("rows");
+    assert_eq!([&*routes[0].id, &*routes[1].id], ["A.b", "A.b_2"]);
+    assert_eq!(routes[0].path, "/x");
+}
+
+#[test]
+fn the_page_runs_only_its_own_script_and_loads_nothing_else() {
+    let policy = page::policy();
+    assert!(policy.starts_with("default-src 'none'; script-src 'sha256-"));
+    assert!(!policy.contains("unsafe"));
+    assert!(!page::HTML.contains("innerHTML") && !page::HTML.contains("src="));
+    let Reply::Value(Val::List(off)) = service::page_reply(false) else { panic!("a list") };
+    assert_eq!(off[0], Val::Int(404));
+}
+
+#[test]
+fn the_words_of_the_command() {
+    let words = |text: &str| text.split(' ').map(str::to_owned).collect::<Vec<_>>();
+    let found = wanted(&words("export --openapi a.json --bruno=b")).expect("words");
+    assert_eq!(found, [(Kind::OpenApi, "a.json".into()), (Kind::Bruno, "b".into())]);
+    for wrong in ["export", "export --postman", "export --postman --bruno", "show", "export --x y"] {
+        assert!(wanted(&words(wrong)).is_err(), "{wrong}");
+    }
+}

@@ -1,0 +1,18 @@
+# Tools of other MCP servers for the module `agents` (revision 2026-07-28,
+# Streamable HTTP). One [mcp_client.NAME] per server, with kind = "mcp_client".
+[module]
+name = "mcp_client"
+about = "Calls allowed tools of other MCP servers for agents"
+state = "trial"
+needs = []
+gives = ["mcp_client.allowed/1", "mcp_client.describe/1", "mcp_client.call/1", "mcp_client.command/1"]
+# For other modules only: the app may not call another server by name.
+private = ["mcp_client.allowed/1", "mcp_client.describe/1", "mcp_client.call/1"]
+# The bearer token of one server, under [mcp_client.NAME].
+secrets = ["token"]
+caller = true
+
+[[commands]]
+name = "mcp-tools"
+about = "Shows the tools of the MCP servers, their descriptions and the digests to agree to"
+service = "mcp_client.command/1"

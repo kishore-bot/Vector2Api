@@ -23,6 +23,11 @@ const MOST_RESULTS: usize = 200_000;
 /// The model and the tools.
 pub(crate) trait Doors {
     async fn chat(&self, who: &Who, request: Request) -> Result<Said, Error>;
+    /// The tools as they are offered to the model now. Those of another server
+    /// get their description here, or are left out.
+    async fn offered(&self, _who: &Who, tools: Vec<&Tool>) -> Vec<Tool> {
+        tools.into_iter().cloned().collect()
+    }
     /// The status and the text of one tool call.
     async fn tool(&self, who: &Who, tool: &Tool, arguments: &str) -> Result<(i64, String), Error>;
 }
@@ -120,7 +125,10 @@ impl<B: Book, D: Doors> Loop<'_, B, D> {
         }
         // Only what this user may use is offered. The engine checks again at each call.
         let offered: Vec<&Tool> = agent.tools.iter().filter(|tool| who.may(tool.allow.as_deref())).collect();
-        let request = request(agent, &offered, &run.body);
+        let Ok(offered) = timeout(left, self.doors.offered(who, offered)).await else {
+            return Ok(Some(End::Fail("The agent ran out of time (seconds).")));
+        };
+        let request = request(agent, &offered.iter().collect::<Vec<_>>(), &run.body);
         let estimate = request.input_bound.saturating_add(agent.max_output);
         let used = run.body.input.saturating_add(run.body.output);
         if used.saturating_add(estimate) > agent.max_tokens {

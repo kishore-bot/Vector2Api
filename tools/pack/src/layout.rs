@@ -21,17 +21,17 @@ pub type Files = BTreeMap<String, File>;
 pub fn python_files(module: &Module, name: &str) -> Result<Files, String> {
     let python = module.dir.join("python");
     let own_prefix = format!("vector2/{name}/");
-    // A module of programs only has no Python: its wheel holds its module.toml,
-    // which says that it is installed, and the programs.
-    let programs_only = !module.library && !module.programs.is_empty() && !python.is_dir();
-    if !programs_only && !python.join("vector2").join(name).is_dir() {
+    // A module may have no Python at all, such as `s3` or `guard`: its wheel holds
+    // its module.toml, which says that it is installed, and its library or programs.
+    let without = !python.is_dir() && (module.library || !module.programs.is_empty());
+    if !without && !python.join("vector2").join(name).is_dir() {
         return Err(format!(
             "{name} has no Python files: create {}/__init__.py",
             module.dir.join("python").join("vector2").join(name).display()
         ));
     }
     let mut paths = Vec::new();
-    if !programs_only {
+    if !without {
         collect(&python, &mut paths)?;
     }
     let mut files = Files::new();
@@ -51,7 +51,7 @@ pub fn python_files(module: &Module, name: &str) -> Result<Files, String> {
         let bytes = fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         insert(&mut files, rel, File { bytes, executable: false })?;
     }
-    if files.is_empty() && !programs_only {
+    if files.is_empty() && !without {
         return Err(format!("{name} has no Python files: create {own_prefix}__init__.py"));
     }
     let toml = fs::read(&module.toml_path)
@@ -128,6 +128,21 @@ mod tests {
         let base = Path::new("base");
         let path = Path::new("base").join("vector2").join("csv").join("__init__.py");
         assert_eq!(portable(&path, base).as_deref(), Ok("vector2/csv/__init__.py"));
+    }
+
+    #[test]
+    fn only_a_module_with_a_library_or_a_program_may_have_no_python() {
+        let dir = std::env::temp_dir().join(format!("v2-pack-layout-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a folder");
+        let toml_path = dir.join("module.toml");
+        fs::write(&toml_path, "[module]\nname = \"s3\"\nabout = \"x\"\nstate = \"trial\"\n").expect("written");
+        let mut module = crate::module::read(&toml_path).expect("valid");
+        assert!(module.library && !dir.join("python").exists());
+        let files = python_files(&module, "s3").expect("a library is enough");
+        assert_eq!(files.keys().collect::<Vec<_>>(), ["vector2/s3/module.toml"]);
+        module.library = false;
+        assert!(python_files(&module, "s3").is_err(), "nothing would be in the wheel");
+        fs::remove_dir_all(&dir).expect("removed");
     }
 
     #[test]

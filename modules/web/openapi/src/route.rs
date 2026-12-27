@@ -1,0 +1,119 @@
+//! One route as `engine.routes/1` gives it, and where each parameter goes.
+
+use serde_json::Value;
+use v2_sdk::Val;
+
+use crate::docstring::{self, Doc};
+use crate::schema;
+
+pub(crate) struct Route {
+    /// `Unit.method`, made unique: two classes may share a name.
+    pub(crate) id: String,
+    /// The unit: the part of the name before the dot.
+    pub(crate) tag: String,
+    /// Upper case.
+    pub(crate) method: String,
+    pub(crate) path: String,
+    pub(crate) stream: bool,
+    pub(crate) public: bool,
+    pub(crate) allow: Option<String>,
+    pub(crate) doc: Doc,
+    /// The path parameters in the order of the path, each with its schema.
+    pub(crate) in_path: Vec<(String, Value)>,
+    /// Name, schema and whether it must be sent.
+    pub(crate) query: Vec<(String, Value, bool)>,
+    pub(crate) body: Option<Value>,
+    pub(crate) answer: Option<Value>,
+}
+
+/// The names in `{}` of a path.
+fn placeholders(path: &str) -> Vec<&str> {
+    path.split('/').filter_map(|part| part.strip_prefix('{')?.strip_suffix('}')).collect()
+}
+
+/// The engine reads an object or a list that is not in the path as the body.
+fn is_body(schema: &Value) -> bool {
+    matches!(schema["type"].as_str(), Some("object" | "array"))
+}
+
+fn text(value: &Val) -> Option<&str> {
+    match value {
+        Val::Text(text) => Some(text),
+        _ => None,
+    }
+}
+
+fn flag(value: &Val) -> Option<bool> {
+    match value {
+        Val::Bool(flag) => Some(*flag),
+        _ => None,
+    }
+}
+
+/// `[number, name, method, path, read, stream, public, allow, about, input, output]`.
+fn route(row: &Val) -> Option<Route> {
+    let Val::List(fields) = row else { return None };
+    let [_, name, method, path, _, stream, public, allow, about, input, output] = fields.as_slice() else {
+        return None;
+    };
+    let (name, path) = (text(name)?, text(path)?);
+    let input: Value = serde_json::from_str(text(input)?).ok()?;
+    let answer = match text(output) {
+        Some(output) => Some(schema::clean(serde_json::from_str(output).ok()?)),
+        None => None,
+    };
+    let required: Vec<&str> = input["required"].as_array()?.iter().filter_map(Value::as_str).collect();
+    let properties = input["properties"].as_object()?;
+    let names = placeholders(path);
+    let in_path = names
+        .iter()
+        .map(|name| {
+            let found = properties.get(*name).cloned().unwrap_or_else(|| serde_json::json!({"type": "string"}));
+            ((*name).to_owned(), schema::clean(found))
+        })
+        .collect();
+    let (mut query, mut body) = (Vec::new(), None);
+    for (parameter, found) in properties {
+        if names.contains(&parameter.as_str()) {
+            continue;
+        }
+        if is_body(found) {
+            body = Some(schema::clean(found.clone()));
+        } else {
+            query.push((parameter.clone(), schema::clean(found.clone()), required.contains(&parameter.as_str())));
+        }
+    }
+    query.sort_by(|a, b| a.0.cmp(&b.0));
+    Some(Route {
+        id: name.to_owned(),
+        tag: name.split('.').next().unwrap_or(name).to_owned(),
+        method: text(method)?.to_owned(),
+        path: path.to_owned(),
+        stream: flag(stream)?,
+        public: flag(public)?,
+        allow: text(allow).map(str::to_owned),
+        doc: docstring::read(text(about)?),
+        in_path,
+        query,
+        body,
+        answer,
+    })
+}
+
+/// The routes of the answer of `engine.routes/1`, sorted by name, path and method,
+/// so the same app always gives the same files. None: an unknown form.
+pub(crate) fn read(answer: &Val) -> Option<Vec<Route>> {
+    let Val::List(rows) = answer else { return None };
+    let mut routes: Vec<Route> = rows.iter().map(route).collect::<Option<_>>()?;
+    routes.sort_by(|a, b| (&a.id, &a.path, &a.method).cmp(&(&b.id, &b.path, &b.method)));
+    let mut seen = std::collections::HashSet::new();
+    for route in &mut routes {
+        let name = route.id.clone();
+        let mut next = 2;
+        while !seen.insert(route.id.clone()) {
+            route.id = format!("{name}_{next}");
+            next += 1;
+        }
+    }
+    Some(routes)
+}

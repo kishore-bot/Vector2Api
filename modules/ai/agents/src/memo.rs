@@ -81,6 +81,9 @@ pub(crate) struct Body {
 
 /// The name of a tool as the declaration writes it, from the one the model sees.
 fn written(model_name: &str) -> String {
+    if let Some(remote) = model_name.strip_prefix("mcp__") {
+        return format!("mcp:{}", remote.replacen("__", ".", 1));
+    }
     match model_name.strip_prefix("rag__") {
         Some(source) => format!("rag:{source}"),
         None => model_name.replacen("__", ".", 1),

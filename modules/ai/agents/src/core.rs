@@ -30,6 +30,9 @@ const RAG: usize = 4;
 const DB: usize = 5;
 const SOURCES: usize = 9;
 const ABOUT: usize = 10;
+const MCP_ALLOWED: usize = 11;
+const MCP_DESCRIBE: usize = 12;
+const MCP_CALL: usize = 13;
 
 /// The database when the app has one, else the memory of this worker.
 pub(crate) enum Books {
@@ -116,6 +119,9 @@ pub struct Core {
     pub(crate) rag: Option<Ask>,
     pub(crate) rag_sources: Option<Ask>,
     pub(crate) about: Ask,
+    pub(crate) mcp_allowed: Option<Ask>,
+    mcp_describe: Option<Ask>,
+    mcp_call: Option<Ask>,
     /// The clean-up was started.
     pub(crate) cleaning: OnceCell<()>,
     host: Host,
@@ -146,6 +152,9 @@ impl Core {
             rag: uses.maybe_ask(RAG)?,
             rag_sources: uses.maybe_ask(SOURCES)?,
             about: uses.ask(ABOUT)?,
+            mcp_allowed: uses.maybe_ask(MCP_ALLOWED)?,
+            mcp_describe: uses.maybe_ask(MCP_DESCRIBE)?,
+            mcp_call: uses.maybe_ask(MCP_CALL)?,
             cleaning: OnceCell::new(),
             host: *host,
             next: AtomicU64::new(0),
@@ -175,6 +184,26 @@ async fn value(ask: Ask, args: Val) -> Result<Val, Error> {
     }
 }
 
+/// The tools of one server with what it says of them now: `[[name, about, schema,
+/// writes]]`. A tool that is left out is not offered. One that its server says
+/// changes something is only offered where the declaration waits for a yes.
+fn described(tools: &[(&Tool, &str)], answer: &Val) -> Vec<Tool> {
+    let Val::List(rows) = answer else { return Vec::new() };
+    rows.iter()
+        .filter_map(|row| {
+            let Val::List(fields) = row else { return None };
+            let [Val::Text(name), Val::Text(about), Val::Text(schema), Val::Bool(writes)] = fields.as_slice() else {
+                return None;
+            };
+            let (tool, _) = tools.iter().find(|(_, wanted)| wanted == name)?;
+            if *writes && !tool.writes {
+                return None;
+            }
+            Some(Tool { about: about.clone(), schema: schema.clone(), ..(*tool).clone() })
+        })
+        .collect()
+}
+
 impl Doors for Core {
     async fn chat(&self, who: &Who, request: Request) -> Result<Said, Error> {
         let args = Val::list([who.cell.clone(), Val::from(request.profile), request.messages, request.options]);
@@ -184,12 +213,54 @@ impl Doors for Core {
         said(&answer)
     }
 
+    async fn offered(&self, who: &Who, tools: Vec<&Tool>) -> Vec<Tool> {
+        let (remote, mut offered): (Vec<&Tool>, Vec<&Tool>) =
+            tools.into_iter().partition(|tool| matches!(tool.target, Target::Remote { .. }));
+        let mut made: Vec<Tool> = offered.drain(..).cloned().collect();
+        let Some(ask) = self.mcp_describe else { return made };
+        let mut servers: Vec<&str> = Vec::new();
+        for tool in &remote {
+            if let Target::Remote { server, .. } = &tool.target
+                && !servers.contains(&server.as_str())
+            {
+                servers.push(server);
+            }
+        }
+        for server in servers {
+            let of_server: Vec<(&Tool, &str)> = remote
+                .iter()
+                .filter_map(|one| match &one.target {
+                    Target::Remote { server: of, tool } if of == server => Some((*one, tool.as_str())),
+                    _ => None,
+                })
+                .collect();
+            let names = Val::list(of_server.iter().map(|(_, name)| Val::from(*name)));
+            let args = Val::list([who.cell.clone(), Val::from(server), names]);
+            match value(ask, args).await {
+                Ok(answer) => made.extend(described(&of_server, &answer)),
+                Err(error) => self.warn(&format!("agents: mcp_client.describe/1 failed: {}", error.code())),
+            }
+        }
+        made
+    }
+
     async fn tool(&self, who: &Who, tool: &Tool, arguments: &str) -> Result<(i64, String), Error> {
         let answer = match &tool.target {
             // The engine asks for the permission, the tenant and the rate here, each time.
             Target::Route(number) => {
                 let input = Val::from(arguments.as_bytes().to_vec());
                 value(self.call, Val::list([Val::Int(*number), Val::Int(who.handle), input])).await?
+            }
+            Target::Remote { server, tool } => {
+                let ask = self.mcp_call.ok_or_else(|| odd("mcp_client.call/1"))?;
+                let args = [who.cell.clone(), Val::from(server.as_str()), Val::from(tool.as_str()), Val::from(arguments)];
+                return match value(ask, Val::list(args)).await? {
+                    Val::List(items) => match items.as_slice() {
+                        [Val::Int(status), Val::Text(text)] => Ok((*status, text.clone())),
+                        _ => Err(odd("mcp_client.call/1")),
+                    },
+                    _ => Err(odd("mcp_client.call/1")),
+                };
             }
             Target::Source(source) => {
                 let rag = self.rag.ok_or_else(|| odd("rag.context/1"))?;

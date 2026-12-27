@@ -8,6 +8,8 @@ pub(crate) enum Target {
     /// The number that `engine.call/1` takes.
     Route(i64),
     Source(String),
+    /// A tool of another MCP server, through the module `mcp_client`.
+    Remote { server: String, tool: String },
 }
 
 #[derive(Clone, Debug)]
@@ -27,7 +29,8 @@ pub(crate) struct Tool {
     pub(crate) schema: String,
 }
 
-/// `Orders.get` is `Orders__get`, `rag:manuals` is `rag__manuals`.
+/// `Orders.get` is `Orders__get`, `rag:manuals` is `rag__manuals`,
+/// `mcp:tracker.search` is `mcp__tracker__search`.
 pub(crate) fn model_name(name: &str) -> String {
     let mut out = String::with_capacity(name.len() + 4);
     for one in name.chars() {

@@ -32,6 +32,9 @@ uses = [
     { service = "db.end/1?", entry = "database" },
     "rag.sources/1?",
     "engine.about/1",
+    "mcp_client.allowed/1?",
+    "mcp_client.describe/1?",
+    "mcp_client.call/1?",
 ]
 
 # The class that an app may ask for by type.

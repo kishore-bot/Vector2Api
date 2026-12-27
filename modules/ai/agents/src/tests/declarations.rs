@@ -1,6 +1,6 @@
 //! What is refused at the start, and the tables.
 
-use crate::declare::{Declared, Has, Route, agents};
+use crate::declare::{Allowed, Declared, Has, Route, agents};
 
 fn route(name: &str, read: bool) -> Route {
     Route {
@@ -30,7 +30,7 @@ fn declared(tools: &[&str]) -> Declared {
 #[test]
 fn wrong_names_and_missing_parts_are_startup_errors() {
     let routes = [route("Orders.get", true), route("Orders.cancel", false), route("Help.ask", false)];
-    let has = Has { routes: &routes, rag: false, database: true, deadline_ms: 120_000 };
+    let has = Has { routes: &routes, rag: false, database: true, deadline_ms: 120_000, remote: &[] };
     let made = agents(vec![declared(&["Orders.get", "Orders.cancel"])], &has).expect("good");
     assert_eq!(made[0].tools.iter().map(|tool| tool.ask).collect::<Vec<_>>(), [false, true]);
     for wrong in ["Orders.gett", "rag:manuals", "Help.ask"] {
@@ -51,4 +51,16 @@ fn wrong_names_and_missing_parts_are_startup_errors() {
 fn the_tables_and_functions_pass_the_checks_of_the_database_module() {
     let made = v2_db_use::Schema::new("agents", &crate::book::tables::tables(), &crate::book::tables::functions());
     assert!(made.is_ok(), "{:?}", made.err());
+}
+
+#[test]
+fn a_tool_of_another_server_needs_the_settings_and_waits_when_it_writes() {
+    let remote = [Allowed { name: "mcp:tracker.create".into(), writes: true, permission: "tracker:use".into() }];
+    let has = Has { routes: &[], rag: false, database: true, deadline_ms: 120_000, remote: &remote };
+    let made = agents(vec![declared(&["mcp:tracker.create"])], &has).expect("allowed");
+    let tool = &made[0].tools[0];
+    assert!(tool.ask && tool.writes);
+    assert_eq!(tool.model_name, "mcp__tracker__create");
+    assert_eq!(tool.allow.as_deref(), Some("tracker:use"));
+    assert!(agents(vec![declared(&["mcp:tracker.drop"])], &has).is_err());
 }

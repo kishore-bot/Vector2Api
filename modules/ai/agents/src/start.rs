@@ -8,7 +8,7 @@ use v2_sdk::{Call, Error, Reply, Val, Work};
 use crate::book::Book;
 use crate::clean;
 use crate::core::{Books, Core};
-use crate::declare::{self, Agent, Has};
+use crate::declare::{self, Agent, Allowed, Declared, Has};
 use crate::errors::{not_ready, odd};
 use crate::tool::Target;
 
@@ -35,7 +35,7 @@ async fn sources_known(core: &Core, agents: &[Agent]) -> Result<(), Error> {
     let wanted: Vec<&str> = tools
         .filter_map(|tool| match &tool.target {
             Target::Source(source) => Some(source.as_str()),
-            Target::Route(_) => None,
+            Target::Route(_) | Target::Remote { .. } => None,
         })
         .collect();
     if wanted.is_empty() {
@@ -56,6 +56,33 @@ async fn value(ask: v2_sdk::Ask, args: Val, service: &str) -> Result<Val, Error>
         Reply::Value(value) => Ok(value),
         _ => Err(odd(service)),
     }
+}
+
+/// The `mcp:` tools of the declarations that the settings allow. No server is
+/// asked here, so one that is down does not stop the app.
+async fn allowed(core: &Core, declared: &[Declared]) -> Result<Vec<Allowed>, Error> {
+    let mut found: Vec<Allowed> = Vec::new();
+    let Some(ask) = core.mcp_allowed else { return Ok(found) };
+    for name in declared.iter().flat_map(|one| &one.tools) {
+        let Some((server, tool)) = name.strip_prefix("mcp:").and_then(|named| named.split_once('.')) else {
+            continue;
+        };
+        if found.iter().any(|one| one.name == *name) {
+            continue;
+        }
+        match value(ask, Val::list([Val::from(server), Val::from(tool)]), "mcp_client.allowed/1").await? {
+            Val::Null => {}
+            Val::List(items) => match items.as_slice() {
+                [Val::Bool(writes), Val::Text(permission)] => {
+                    let permission = permission.clone();
+                    found.push(Allowed { name: name.clone(), writes: *writes, permission });
+                }
+                _ => return Err(odd("mcp_client.allowed/1")),
+            },
+            _ => return Err(odd("mcp_client.allowed/1")),
+        }
+    }
+    Ok(found)
 }
 
 /// `request_deadline` of the app, from `engine.about/1`.
@@ -83,7 +110,9 @@ async fn checked(core: &Core) -> Result<(), Error> {
     let routes = declare::routes(&routes).ok_or_else(|| odd("engine.routes/1"))?;
     let about = value(core.about, Val::list([]), "engine.about/1").await?;
     let deadline_ms = request_deadline_ms(&about)?;
-    let has = Has { routes: &routes, rag: core.rag.is_some(), database: core.durable(), deadline_ms };
+    let remote = allowed(core, &declared).await?;
+    let database = core.durable();
+    let has = Has { routes: &routes, rag: core.rag.is_some(), database, deadline_ms, remote: &remote };
     let agents = declare::agents(declared, &has).map_err(not_ready)?;
     sources_known(core, &agents).await?;
     let agents: HashMap<_, _> = agents.into_iter().map(|agent| (agent.name.clone(), Arc::new(agent))).collect();

@@ -1,0 +1,164 @@
+//! The OpenAPI 3.2 document. Names are stable: they come from the handler names.
+
+use serde_json::{Map, Value, json};
+
+use crate::route::Route;
+use crate::settings::Config;
+
+/// The newest patch of OpenAPI when this was written.
+pub(crate) const VERSION: &str = "3.2.1";
+
+/// The statuses that the engine answers with, and their names in `components`.
+const ERRORS: [(u16, &str, &str); 11] = [
+    (400, "Invalid", "The request does not fit."),
+    (401, "Unauthorized", "Send one valid bearer token."),
+    (403, "Forbidden", "The caller may not do this."),
+    (404, "NotFound", "There is no such thing."),
+    (409, "Conflict", "The request clashes with the current state."),
+    (413, "TooLarge", "The body is too large."),
+    (415, "MediaType", "Send the body as content-type application/json."),
+    (429, "TooMany", "Too many requests."),
+    (500, "Internal", "Internal error."),
+    (503, "Busy", "The server is busy, try again."),
+    (504, "Deadline", "The answer took too long."),
+];
+
+/// The methods that OpenAPI 3.2 has a field for. Others go under `additionalOperations`.
+const METHODS: [&str; 9] = ["get", "put", "post", "delete", "options", "head", "patch", "trace", "query"];
+
+fn applies(status: u16, route: &Route) -> bool {
+    match status {
+        400 => !route.in_path.is_empty() || !route.query.is_empty() || route.body.is_some(),
+        401 | 403 => !route.public,
+        404 => !route.in_path.is_empty(),
+        409 => route.method != "GET" && route.method != "QUERY",
+        413 | 415 => route.body.is_some(),
+        _ => true,
+    }
+}
+
+fn content(media: &str, schema: Option<Value>, example: Option<&Value>) -> Value {
+    let mut item = Map::new();
+    if let Some(schema) = schema {
+        item.insert("schema".into(), schema);
+    }
+    if let Some(example) = example {
+        item.insert("example".into(), example.clone());
+    }
+    json!({ media: item })
+}
+
+fn operation(route: &Route, schemas: &mut Map<String, Value>) -> Value {
+    let mut named = |suffix: &str, schema: &Value| {
+        let name = format!("{}.{suffix}", route.id);
+        schemas.insert(name.clone(), schema.clone());
+        json!({"$ref": format!("#/components/schemas/{name}")})
+    };
+    let mut parameters: Vec<Value> = route
+        .in_path
+        .iter()
+        .map(|(name, schema)| json!({"name": name, "in": "path", "required": true, "schema": schema}))
+        .collect();
+    parameters.extend(route.query.iter().map(|(name, schema, required)| {
+        json!({"name": name, "in": "query", "required": required, "schema": schema})
+    }));
+    let success = if route.stream {
+        json!({"description": "A stream of events.", "content": content("text/event-stream", None, None)})
+    } else {
+        let schema = route.answer.as_ref().map(|schema| named("Answer", schema));
+        json!({"description": "Done.", "content": content("application/json", schema, route.doc.response.as_ref())})
+    };
+    let mut responses = Map::from_iter([("200".to_owned(), success)]);
+    for (status, name, _) in ERRORS {
+        if applies(status, route) {
+            responses.insert(status.to_string(), json!({"$ref": format!("#/components/responses/{name}")}));
+        }
+    }
+    let security = match route.public {
+        true => json!([]),
+        false => json!([{"bearer": route.allow.iter().collect::<Vec<_>>()}]),
+    };
+    let mut made = json!({
+        "operationId": route.id,
+        "tags": [route.tag],
+        "security": security,
+        "responses": responses,
+    });
+    if !route.doc.summary.is_empty() {
+        made["summary"] = route.doc.summary.clone().into();
+    }
+    if !route.doc.description.is_empty() {
+        made["description"] = route.doc.description.clone().into();
+    }
+    if let Some(permission) = &route.allow {
+        made["x-permission"] = permission.clone().into();
+    }
+    if !parameters.is_empty() {
+        made["parameters"] = parameters.into();
+    }
+    if let Some(body) = &route.body {
+        let schema = named("Body", body);
+        made["requestBody"] = json!({
+            "required": true,
+            "content": content("application/json", Some(schema), route.doc.request.as_ref()),
+        });
+    }
+    made
+}
+
+/// The shape of every error of the engine.
+fn error_schema(problem: bool) -> Value {
+    let fields = json!({"type": "array", "items": {"type": "object", "properties": {
+        "in": {"type": "string"}, "field": {"type": "string"}, "message": {"type": "string"}}}});
+    if problem {
+        return json!({"type": "object", "required": ["type", "title", "status", "detail", "code"], "properties": {
+            "type": {"type": "string"}, "title": {"type": "string"}, "status": {"type": "integer"},
+            "detail": {"type": "string"}, "code": {"type": "string"}, "fields": fields}});
+    }
+    json!({"type": "object", "required": ["error"], "properties": {"error": {"type": "object",
+        "required": ["code", "message"],
+        "properties": {"code": {"type": "string"}, "message": {"type": "string"}, "fields": fields}}}})
+}
+
+pub(crate) fn make(config: &Config, routes: &[Route]) -> Value {
+    let mut schemas = Map::new();
+    let mut paths = Map::new();
+    for route in routes {
+        let made = operation(route, &mut schemas);
+        let item = paths.entry(route.path.clone()).or_insert_with(|| json!({}));
+        let method = route.method.to_ascii_lowercase();
+        if METHODS.contains(&method.as_str()) {
+            item[method] = made;
+        } else {
+            item["additionalOperations"][route.method.as_str()] = made;
+        }
+    }
+    schemas.insert("Error".into(), error_schema(config.problem));
+    let media = if config.problem { "application/problem+json" } else { "application/json" };
+    let responses: Map<String, Value> = ERRORS
+        .iter()
+        .map(|(_, name, about)| {
+            let schema = json!({"$ref": "#/components/schemas/Error"});
+            let made = json!({"description": about, "content": content(media, Some(schema), None)});
+            ((*name).to_owned(), made)
+        })
+        .collect();
+    let mut info = json!({"title": config.title, "version": config.version});
+    if !config.description.is_empty() {
+        info["description"] = config.description.clone().into();
+    }
+    let mut document = json!({
+        "openapi": VERSION,
+        "info": info,
+        "paths": paths,
+        "components": {
+            "schemas": schemas,
+            "responses": responses,
+            "securitySchemes": {"bearer": {"type": "http", "scheme": "bearer"}},
+        },
+    });
+    if !config.server.is_empty() {
+        document["servers"] = json!([{"url": config.server}]);
+    }
+    document
+}

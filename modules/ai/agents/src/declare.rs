@@ -132,6 +132,17 @@ pub(crate) struct Has<'a> {
     pub(crate) database: bool,
     /// `[limits] request_deadline`: a run is part of a request.
     pub(crate) deadline_ms: i64,
+    /// The named tools of other MCP servers that `[mcp_client]` allows.
+    pub(crate) remote: &'a [Allowed],
+}
+
+/// One `mcp:server.tool` as `mcp_client.allowed/1` answers it.
+#[derive(Debug)]
+pub(crate) struct Allowed {
+    /// As the declaration writes it.
+    pub(crate) name: String,
+    pub(crate) writes: bool,
+    pub(crate) permission: String,
 }
 
 /// The agents, or every mistake, each with what to change.
@@ -230,6 +241,26 @@ fn tool(wanted: &str, one: &Declared, has: &Has<'_>) -> Result<Tool, String> {
             allow: None,
             about: format!("Searches the documents of the source {source}."),
             schema: QUESTION.to_owned(),
+        });
+    }
+    if let Some(named) = wanted.strip_prefix("mcp:") {
+        let found = has.remote.iter().find(|one| one.name == wanted);
+        let (Some(allowed), Some((server, tool))) = (found, named.split_once('.')) else {
+            return Err(format!(
+                "{wanted} is no tool that [mcp_client] allows. Write mcp:server.tool and name the tool in \
+                 tools or writes of [mcp_client.server]."
+            ));
+        };
+        return Ok(Tool {
+            name: wanted.to_owned(),
+            model_name: model,
+            target: Target::Remote { server: server.to_owned(), tool: tool.to_owned() },
+            writes: allowed.writes,
+            ask: asks || (allowed.writes && !auto),
+            allow: Some(allowed.permission.clone()),
+            // Read at each run from the server, with its agreed digest.
+            about: String::new(),
+            schema: String::new(),
         });
     }
     if has.routes.iter().filter(|route| route.name == wanted).count() > 1 {
