@@ -29,6 +29,8 @@ pub struct Config {
     /// Seconds.
     pub(crate) access: i64,
     pub(crate) refresh: i64,
+    /// As written; [`Config::idle`] is what counts.
+    pub(crate) idle: Option<i64>,
     pub(crate) api_keys: bool,
     pub(crate) totp: bool,
     /// The host that passkeys belong to; empty: passkeys are off.
@@ -45,6 +47,16 @@ pub struct Config {
     pub(crate) hashes_at_once: usize,
     pub(crate) flavor: String,
     pub(crate) keys: Keys,
+}
+
+/// A session that is not refreshed for this long ends, when `idle` is not set.
+const IDLE: i64 = 7 * 86400;
+
+impl Config {
+    /// Seconds without a refresh after which a session ends.
+    pub(crate) fn idle(&self) -> i64 {
+        self.idle.unwrap_or_else(|| IDLE.min(self.refresh))
+    }
 }
 
 impl fmt::Debug for Config {

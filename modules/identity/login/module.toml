@@ -4,17 +4,19 @@ name = "login"
 about = "Passwords, tokens, API keys, two-step login and passkeys"
 state = "trial"
 needs = ["db.run/1"]
-gives = ["identity.verify/1", "login.http/1", "login.load/1", "login.ready/1", "login.create/1",
+gives = ["identity.verify/1", "auth.rights/1", "login.http/1", "login.load/1", "login.ready/1", "login.create/1",
          "login.user/1", "login.set_permissions/1", "login.set_enabled/1", "login.delete/1",
          "login.remove_keys/1", "login.passkeys/1"]
-private = ["identity.verify/1", "login.http/1", "login.load/1", "login.ready/1"]
-# `mail.send/1?` first, then the four database services in the order of `Store::open`.
+private = ["identity.verify/1", "auth.rights/1", "login.http/1", "login.load/1", "login.ready/1"]
+# `mail.send/1?` first, then the four database services in the order of `Store::open`,
+# then `roles.forget/1?`: without the module `roles` nothing changes.
 uses = [
     "mail.send/1?",
     { service = "db.load/1", entry = "database" },
     { service = "db.run/1", entry = "database" },
     { service = "db.begin/1", entry = "database" },
     { service = "db.end/1", entry = "database" },
+    "roles.forget/1?",
 ]
 caller = true
 secrets = ["key", "previous", "data", "previous_data"]
@@ -24,6 +26,9 @@ ready = "login.ready/1"
 [auth]
 verify = "identity.verify/1"
 cookie = "__Host-access"
+# The engine does not read this key yet (it refuses one it does not know). Until it
+# asks `auth.rights/1`, work that runs later keeps only what roles give, and in an
+# app without roles all that was stored with it. To add: rights = "auth.rights/1"
 
 [[provides]]
 type = "vector2.login:Accounts"

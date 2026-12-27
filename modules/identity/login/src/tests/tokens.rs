@@ -1,6 +1,6 @@
 //! Access tokens: the algorithm is ours, whatever the header says.
 
-use crate::rules::access::{Signer, new_key};
+use crate::rules::access::{Signer, Subject, new_key};
 use crate::secret::Secret;
 
 fn signer(key: &Secret, previous: Option<&Secret>) -> Signer {
@@ -9,7 +9,8 @@ fn signer(key: &Secret, previous: Option<&Secret>) -> Signer {
 
 fn token(signer: &Signer) -> String {
     let permissions = ["orders:read".to_owned()];
-    signer.sign("user", "acme", &permissions, 0, 1000, 60).expect("token").expose().to_owned()
+    let who = Subject { user: "user", tenant: "acme", permissions: &permissions, epoch: 0, sid: "s" };
+    signer.sign(&who, 1000, 60).expect("token").expose().to_owned()
 }
 
 fn with_header(token: &str, header: &str) -> String {

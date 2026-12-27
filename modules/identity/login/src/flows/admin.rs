@@ -92,14 +92,16 @@ pub(crate) async fn set_permissions(
     Ok(())
 }
 
-/// Off: no login, the sessions and access tokens end, the keys stop.
+/// Off: no login, the sessions and access tokens end, the keys stop, and the
+/// stored roles go; switching on again does not bring them back.
 pub(crate) async fn set_enabled(state: &State, tenant: &str, id: &str, enabled: bool) -> Result<(), Fault> {
     if enabled {
         if !state.store.enable(tenant, id).await? {
             return Err(Fault::NotFound);
         }
     } else {
-        let epoch = state.store.disable(tenant, id, keep_until(state)).await?.ok_or(Fault::NotFound)?;
+        let found = state.store.disable(tenant, id, keep_until(state), state.members.as_deref()).await?;
+        let epoch = found.ok_or(Fault::NotFound)?;
         ended(state, id, epoch);
     }
     renew(state).await;
@@ -107,7 +109,7 @@ pub(crate) async fn set_enabled(state: &State, tenant: &str, id: &str, enabled: 
 }
 
 pub(crate) async fn delete(state: &State, tenant: &str, id: &str) -> Result<(), Fault> {
-    if !state.store.delete_account(tenant, id, keep_until(state)).await? {
+    if !state.store.delete_account(tenant, id, keep_until(state), state.members.as_deref()).await? {
         return Err(Fault::NotFound);
     }
     ended(state, id, i64::MAX);

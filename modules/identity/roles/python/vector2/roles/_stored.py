@@ -98,3 +98,10 @@ class Calls:
         only while the tenant has no admin, and not in `@on_start`, which runs
         before the stored roles are loaded."""
         await ask("roles.first_admin/1", (tenant, user_id, self._name(role)))
+
+    async def forget_user(self, user_id: str, tenant: str | None = None) -> None:
+        """Takes every stored role from a user who is gone, for apps whose users come
+        from outside (with `login` this happens by itself). In a request it needs
+        `AccessCan.MANAGE` and keeps the tenant's last admin. Outside a request,
+        name the tenant; never let a client choose the values."""
+        await ask("roles.forget_user/1", (tenant, user_id))

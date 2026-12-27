@@ -96,3 +96,32 @@ fn tokens_and_hashes_are_not_printed() {
         assert!(!printed.contains("argon2"));
     });
 }
+
+#[test]
+fn a_session_ends_when_it_is_idle_and_at_the_latest_after_its_total_time() {
+    run(async {
+        let rig = rig(&[("access", "60s".into()), ("idle", "100s".into()), ("refresh", "250s".into())]);
+        rig.account("ann", &[]).await;
+        let idle = rig.log_in("ann").await;
+        assert_eq!(idle.refresh_expires_in, 100);
+        rig.pass(101);
+        assert!(session::refresh(&rig.state, idle.refresh.expose()).await.is_err(), "not used");
+        let mut tokens = rig.log_in("ann").await;
+        for _ in 0..2 {
+            rig.pass(90);
+            tokens = session::refresh(&rig.state, tokens.refresh.expose()).await.expect("in use");
+        }
+        // 70 seconds are left of the 250: no token gets more.
+        assert_eq!((tokens.expires_in, tokens.refresh_expires_in), (60, 70));
+        rig.pass(71);
+        assert!(session::refresh(&rig.state, tokens.refresh.expose()).await.is_err(), "the total time");
+    });
+}
+
+#[test]
+fn idle_must_be_longer_than_access() {
+    for (idle, good) in [("15m", false), ("16m", true), ("31d", false)] {
+        let pairs = vec![("idle".to_owned(), idle.into())];
+        assert_eq!(crate::settings::Config::from_pairs(pairs).is_ok(), good, "{idle}");
+    }
+}

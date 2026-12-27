@@ -1,6 +1,9 @@
 //! Accounts and sessions on the database.
 
 use v2_db_use::{Param, Reason, reason};
+use v2_sdk::Error;
+
+use crate::members::Memberships;
 
 use super::database::DbStore;
 use super::factors as f;
@@ -8,10 +11,26 @@ use super::rows;
 use super::sessions as s;
 use super::tables::*;
 use super::users as u;
-use crate::store::{Account, AccountStore, Ended, Reset, Session, Step};
+use crate::store::{Account, AccountStore, Ended, EndedSession, Reset, Rotated, Session, Step};
 
 fn joined(words: &[String]) -> Param {
     words.join(" ").into()
+}
+
+/// A conflict here is not "no such account": it keeps the words but not the code.
+async fn leave_roles(
+    members: Option<&dyn Memberships>,
+    tenant: &str,
+    user: &str,
+    transaction: i64,
+) -> Result<(), Error> {
+    let Some(members) = members else {
+        return Ok(());
+    };
+    members.forget(tenant, user, Some(transaction)).await.map_err(|error| match reason(&error) {
+        Reason::Conflict => Error::failed("E_ROLES", "the stored roles of the account could not be removed"),
+        _ => error,
+    })
 }
 
 impl AccountStore for DbStore {
@@ -104,18 +123,47 @@ impl AccountStore for DbStore {
         Box::pin(async move { self.done(u::ENABLE, &[id.into(), tenant.into()]).await })
     }
 
-    fn disable<'a>(&'a self, tenant: &'a str, id: &'a str, until: i64) -> Step<'a, Option<i64>> {
+    fn disable<'a>(
+        &'a self,
+        tenant: &'a str,
+        id: &'a str,
+        until: i64,
+        members: Option<&'a dyn Memberships>,
+    ) -> Step<'a, Option<i64>> {
         Box::pin(async move {
-            match self.call(u::DISABLE, &[id.into(), tenant.into(), until.into()]).await {
-                Ok(answer) => Ok(Some(answer.value()?)),
+            let done = self.database.transaction(async |transaction| {
+                let args = [id.into(), tenant.into(), until.into()];
+                let epoch: i64 = transaction.run(u::DISABLE, None, &args).await?.value()?;
+                leave_roles(members, tenant, id, transaction.id()).await?;
+                Ok(epoch)
+            });
+            match done.await {
+                Ok(epoch) => Ok(Some(epoch)),
                 Err(error) if reason(&error) == Reason::Conflict => Ok(None),
                 Err(error) => Err(error.into()),
             }
         })
     }
 
-    fn delete_account<'a>(&'a self, tenant: &'a str, id: &'a str, until: i64) -> Step<'a, bool> {
-        Box::pin(async move { self.fits(u::DELETE_USER, &[id.into(), tenant.into(), until.into()]).await })
+    fn delete_account<'a>(
+        &'a self,
+        tenant: &'a str,
+        id: &'a str,
+        until: i64,
+        members: Option<&'a dyn Memberships>,
+    ) -> Step<'a, bool> {
+        Box::pin(async move {
+            let done = self.database.transaction(async |transaction| {
+                let args = [id.into(), tenant.into(), until.into()];
+                transaction.run(u::DELETE_USER, None, &args).await?;
+                leave_roles(members, tenant, id, transaction.id()).await
+            });
+            match done.await {
+                Ok(()) => Ok(true),
+                Err(error) if reason(&error) == Reason::Conflict => Ok(false),
+                Err(error) => Err(error.into()),
+            }
+        })
     }
 
     fn add_session<'a>(&'a self, session: &'a Session) -> Step<'a, ()> {
@@ -126,6 +174,7 @@ impl AccountStore for DbStore {
                 session.digest.as_str().into(),
                 session.epoch.into(),
                 session.expires.into(),
+                session.ends.into(),
             ];
             self.call(s::ADD_SESSION, &args).await?;
             Ok(())
@@ -138,19 +187,20 @@ impl AccountStore for DbStore {
         old: &'a str,
         new: &'a str,
         now: i64,
-    ) -> Step<'a, Option<(String, i64)>> {
+        idle: i64,
+    ) -> Step<'a, Option<Rotated>> {
         Box::pin(async move {
-            let args = [id.into(), old.into(), new.into(), now.into()];
+            let args = [id.into(), old.into(), new.into(), now.into(), idle.into()];
             let found = self.call(s::ROTATE, &args).await?.rows()?;
             match found.first() {
-                Some(row) => Ok(Some((row.get(USER_ID)?, row.get(EPOCH)?))),
+                Some(row) => Ok(Some(Rotated { user: row.get(USER_ID)?, epoch: row.get(EPOCH)?, ends: row.get(ENDS_AT)? })),
                 None => Ok(None),
             }
         })
     }
 
-    fn end_session<'a>(&'a self, id: &'a str) -> Step<'a, ()> {
-        Box::pin(async move { self.count(s::END_SESSION, &[id.into()]).await.map(drop) })
+    fn end_session<'a>(&'a self, id: &'a str, sid: &'a str, until: i64) -> Step<'a, bool> {
+        Box::pin(async move { self.fits(s::END_SESSION, &[id.into(), sid.into(), until.into()]).await })
     }
 
     fn prune_sessions<'a>(&'a self, user: &'a str, now: i64) -> Step<'a, ()> {
@@ -160,6 +210,13 @@ impl AccountStore for DbStore {
     fn ended_after<'a>(&'a self, after: &'a str, now: i64, most: i64) -> Step<'a, Vec<Ended>> {
         Box::pin(async move {
             rows::ended(self.call(s::ENDED_AFTER, &[after.into(), now.into(), most.into()]).await?)
+        })
+    }
+
+    fn ended_sessions_after<'a>(&'a self, after: &'a str, now: i64, most: i64) -> Step<'a, Vec<EndedSession>> {
+        Box::pin(async move {
+            let args = [after.into(), now.into(), most.into()];
+            rows::ended_sessions(self.call(s::ENDED_SESSIONS_AFTER, &args).await?)
         })
     }
 }

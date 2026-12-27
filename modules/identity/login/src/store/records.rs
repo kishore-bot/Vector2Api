@@ -41,7 +41,26 @@ pub(crate) struct Session {
     /// Hash of the newest refresh token.
     pub(crate) digest: String,
     pub(crate) epoch: i64,
+    /// Ends here when it is not refreshed before: the idle limit.
     pub(crate) expires: i64,
+    /// The end that no refresh moves: the total limit.
+    pub(crate) ends: i64,
+}
+
+/// What a rotation found: whose session, and until when it can live at most.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Rotated {
+    pub(crate) user: String,
+    pub(crate) epoch: i64,
+    pub(crate) ends: i64,
+}
+
+/// One logged out session: its access tokens are refused until `until`.
+#[derive(Debug, Clone)]
+pub(crate) struct EndedSession {
+    /// The public name of the session, as the `sid` claim has it.
+    pub(crate) sid: String,
+    pub(crate) until: i64,
 }
 
 #[derive(Clone)]

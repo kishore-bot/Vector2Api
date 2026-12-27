@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::rules::lockout;
-use crate::store::{Account, ApiKey, Ended, Once, Passkey, Session, Step, Store, StoreError, Totp};
+use crate::store::{Account, ApiKey, Ended, EndedSession, Once, Passkey, Session, Step, Store, StoreError, Totp};
 
 /// The most rows of one table that one clean-up removes, as the database does.
 pub(super) const BLOCK: usize = 500;
@@ -33,6 +33,7 @@ pub(super) struct Data {
     pub(super) codes: HashMap<String, Once>,
     pub(super) attempts: HashMap<String, Attempts>,
     pub(super) ended: HashMap<String, Ended>,
+    pub(super) ended_sessions: HashMap<String, EndedSession>,
 }
 
 impl Data {
@@ -109,6 +110,7 @@ impl Store for Memory {
             block(&mut d.sessions, |s| s.expires <= now);
             block(&mut d.codes, |c| c.expires <= now);
             block(&mut d.ended, |e| e.until <= now);
+            block(&mut d.ended_sessions, |e| e.until <= now);
         })
     }
 

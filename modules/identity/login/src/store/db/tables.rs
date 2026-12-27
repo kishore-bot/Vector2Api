@@ -7,7 +7,7 @@
 //! | Table | Key | Fields | Unique | Index |
 //! | --- | --- | --- | --- | --- |
 //! | `v2_users` | id | tenant, username, password, epoch, permissions, enabled, confirmed, known | username | |
-//! | `v2_sessions` | id | user_id (cascade), digest, epoch, expires | | user_id; expires |
+//! | `v2_sessions` | id | user_id (cascade), digest, epoch, expires, ends | | user_id; expires |
 //! | `v2_keys` | id | user_id (cascade), digest, tenant, name, cap, expires | digest | user_id |
 //! | `v2_totp` | id (the user's) | user_id (cascade), sealed, enabled, last_step, epoch | | |
 //! | `v2_recovery` | id (hash) | user_id (cascade) | | user_id |
@@ -15,8 +15,11 @@
 //! | `v2_codes` | id (hash) | user_id, purpose, epoch, expires, used, address | | user_id, purpose; address; expires |
 //! | `v2_attempts` | id (hash) | failures, locked_until, updated | | updated |
 //! | `v2_ended` | id (the user's) | epoch, until | | until |
+//! | `v2_ended_sessions` | id (the `sid` claim) | until | | until |
 //!
 //! `v2_ended` has no link to the user: the row of a deleted account must stay.
+//! `v2_ended_sessions` is its own table, so many logouts never crowd out a
+//! password reset or an account that was switched off.
 //!
 //! Permission names and the known addresses are texts with a space between them.
 
@@ -31,6 +34,7 @@ pub(super) const PASSKEYS: &str = "v2_passkeys";
 pub(super) const CODES: &str = "v2_codes";
 pub(super) const ATTEMPTS: &str = "v2_attempts";
 pub(super) const ENDED: &str = "v2_ended";
+pub(super) const ENDED_SESSIONS: &str = "v2_ended_sessions";
 
 pub(super) const ID: Col = Col::text("id");
 pub(super) const USER_ID: Col = Col::text("user_id");
@@ -44,6 +48,7 @@ pub(super) const CONFIRMED: Col = Col::bool("confirmed");
 pub(super) const KNOWN: Col = Col::text("known");
 pub(super) const DIGEST: Col = Col::text("digest");
 pub(super) const EXPIRES: Col = Col::int("expires");
+pub(super) const ENDS_AT: Col = Col::int("ends");
 pub(super) const NAME: Col = Col::text("name");
 pub(super) const CAP: Col = Col::text("cap");
 pub(super) const SEALED: Col = Col::text("sealed");
@@ -61,7 +66,7 @@ pub(super) const LAST_USED: Col = Col::int("last_used");
 pub(super) const ADDRESS: Col = Col::text("address");
 pub(super) const UNTIL: Col = Col::int("until");
 
-pub(super) fn tables() -> [Table; 9] {
+pub(super) fn tables() -> [Table; 10] {
     let owned = |name| Table::new(name, Tenant::NoTenant).key(ID).link(USER_ID, USERS, OnDelete::Cascade);
     [
         Table::new(USERS, Tenant::NoTenant)
@@ -75,7 +80,14 @@ pub(super) fn tables() -> [Table; 9] {
             .column(CONFIRMED)
             .column(KNOWN)
             .unique(&[USERNAME]),
-        owned(SESSIONS).column(DIGEST).column(EPOCH).column(EXPIRES).index(&[USER_ID]).index(&[EXPIRES]),
+        owned(SESSIONS)
+            .column(DIGEST)
+            .column(EPOCH)
+            .column(EXPIRES)
+            // A session of before this column has ended: its next refresh is refused.
+            .column_or(ENDS_AT, 0)
+            .index(&[USER_ID])
+            .index(&[EXPIRES]),
         owned(KEYS)
             .column(DIGEST)
             .column(TENANT)
@@ -112,5 +124,6 @@ pub(super) fn tables() -> [Table; 9] {
             .column(UPDATED)
             .index(&[UPDATED]),
         Table::new(ENDED, Tenant::NoTenant).key(ID).column(EPOCH).column(UNTIL).index(&[UNTIL]),
+        Table::new(ENDED_SESSIONS, Tenant::NoTenant).key(ID).column(UNTIL).index(&[UNTIL]),
     ]
 }

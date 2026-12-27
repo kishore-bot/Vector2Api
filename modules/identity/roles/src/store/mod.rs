@@ -71,6 +71,9 @@ pub(crate) trait Store {
     /// The number that counts the changes. A missing one is a failed read.
     fn number(&self) -> Step<'_, i64>;
     fn session(&self, mode: Mode) -> Step<'_, Box<dyn Session + '_>>;
+    /// A [`Mode::Change`] session in a transaction that another module holds on
+    /// this database entry. Its `commit` does nothing: the holder commits.
+    fn join(&self, transaction: i64) -> Step<'_, Box<dyn Session + '_>>;
 }
 
 /// Every list is exact: a database that compares without case must not give the

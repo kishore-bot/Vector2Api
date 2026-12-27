@@ -16,6 +16,11 @@ impl Config {
                 "[login] cookie = true needs origins, such as origins = [\"https://shop.example.com\"]",
             ));
         }
+        // A client refreshes when its access token ends, so a shorter idle time would
+        // log out everybody who is using the app.
+        if self.idle.is_some_and(|idle| idle <= self.access || idle > self.refresh) {
+            return Err(refuse("[login] idle must be longer than access and at most refresh, such as idle = \"7d\""));
+        }
         if !self.passkeys.is_empty()
             && (self.origins.is_empty() || !self.origins.iter().all(|o| origin::belongs_to(o, &self.passkeys)))
         {

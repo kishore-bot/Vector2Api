@@ -1,7 +1,8 @@
 //! Accounts and sessions in memory.
 
 use super::{Memory, broken};
-use crate::store::{Account, AccountStore, Ended, Reset, Session, Step};
+use crate::members::Memberships;
+use crate::store::{Account, AccountStore, Ended, EndedSession, Reset, Rotated, Session, Step};
 
 impl AccountStore for Memory {
     fn add_account<'a>(&'a self, account: &'a Account) -> Step<'a, bool> {
@@ -118,19 +119,39 @@ impl AccountStore for Memory {
         })
     }
 
-    fn disable<'a>(&'a self, tenant: &'a str, id: &'a str, until: i64) -> Step<'a, Option<i64>> {
-        self.step(move |d| {
-            let a = d.accounts.get_mut(id).filter(|a| a.tenant == tenant)?;
-            a.enabled = false;
-            a.epoch += 1;
-            let next = a.epoch;
-            d.end(id, next, until);
-            Some(next)
+    fn disable<'a>(
+        &'a self,
+        tenant: &'a str,
+        id: &'a str,
+        until: i64,
+        members: Option<&'a dyn Memberships>,
+    ) -> Step<'a, Option<i64>> {
+        Box::pin(async move {
+            let next = self
+                .step(move |d| {
+                    let a = d.accounts.get_mut(id).filter(|a| a.tenant == tenant)?;
+                    a.enabled = false;
+                    a.epoch += 1;
+                    let next = a.epoch;
+                    d.end(id, next, until);
+                    Some(next)
+                })
+                .await?;
+            if let (Some(_), Some(members)) = (next, members) {
+                members.forget(tenant, id, None).await?;
+            }
+            Ok(next)
         })
     }
 
-    fn delete_account<'a>(&'a self, tenant: &'a str, id: &'a str, until: i64) -> Step<'a, bool> {
-        self.step(move |d| {
+    fn delete_account<'a>(
+        &'a self,
+        tenant: &'a str,
+        id: &'a str,
+        until: i64,
+        members: Option<&'a dyn Memberships>,
+    ) -> Step<'a, bool> {
+        let removed = self.step(move |d| {
             let found = d.accounts.get(id).is_some_and(|a| a.tenant == tenant);
             if found {
                 d.accounts.remove(id);
@@ -143,6 +164,13 @@ impl AccountStore for Memory {
                 d.end(id, i64::MAX, until);
             }
             found
+        });
+        Box::pin(async move {
+            let found = removed.await?;
+            if let (true, Some(members)) = (found, members) {
+                members.forget(tenant, id, None).await?;
+            }
+            Ok(found)
         })
     }
 
@@ -158,17 +186,23 @@ impl AccountStore for Memory {
         old: &'a str,
         new: &'a str,
         now: i64,
-    ) -> Step<'a, Option<(String, i64)>> {
+        idle: i64,
+    ) -> Step<'a, Option<Rotated>> {
         self.step(move |d| {
-            let session = d.sessions.get_mut(id).filter(|s| s.digest == old && s.expires > now)?;
+            let session = d.sessions.get_mut(id).filter(|s| s.digest == old && s.expires > now && s.ends > now)?;
             session.digest = new.to_owned();
-            Some((session.user.clone(), session.epoch))
+            session.expires = idle;
+            Some(Rotated { user: session.user.clone(), epoch: session.epoch, ends: session.ends })
         })
     }
 
-    fn end_session<'a>(&'a self, id: &'a str) -> Step<'a, ()> {
+    fn end_session<'a>(&'a self, id: &'a str, sid: &'a str, until: i64) -> Step<'a, bool> {
         self.step(move |d| {
-            d.sessions.remove(id);
+            let found = d.sessions.remove(id).is_some();
+            if found {
+                d.ended_sessions.insert(sid.to_owned(), EndedSession { sid: sid.to_owned(), until });
+            }
+            found
         })
     }
 
@@ -184,6 +218,19 @@ impl AccountStore for Memory {
             let mut found: Vec<Ended> =
                 data.ended.values().filter(|e| e.user.as_str() > after && e.until > now).cloned().collect();
             found.sort_by(|a, b| a.user.cmp(&b.user));
+            found.truncate(most as usize);
+            Ok(found)
+        })
+    }
+
+    fn ended_sessions_after<'a>(&'a self, after: &'a str, now: i64, most: i64) -> Step<'a, Vec<EndedSession>> {
+        Box::pin(async move {
+            tokio::task::yield_now().await;
+            broken(self)?;
+            let data = self.data();
+            let mut found: Vec<EndedSession> =
+                data.ended_sessions.values().filter(|e| e.sid.as_str() > after && e.until > now).cloned().collect();
+            found.sort_by(|a, b| a.sid.cmp(&b.sid));
             found.truncate(most as usize);
             Ok(found)
         })

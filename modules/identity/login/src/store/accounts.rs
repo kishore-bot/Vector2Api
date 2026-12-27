@@ -3,7 +3,8 @@
 //! Every operation that raises the epoch also writes the ended row, in the same
 //! transaction. `until` is how long that row counts.
 
-use super::{Account, Ended, Reset, Session, Step};
+use crate::members::Memberships;
+use super::{Account, Ended, EndedSession, Reset, Rotated, Session, Step};
 
 pub(crate) trait AccountStore {
     /// `false`: the name is taken.
@@ -32,18 +33,40 @@ pub(crate) trait AccountStore {
     fn enable<'a>(&'a self, tenant: &'a str, id: &'a str) -> Step<'a, bool>;
     /// Switches off and raises the epoch, which ends the sessions. Gives the new
     /// epoch; `None`: no such account.
-    fn disable<'a>(&'a self, tenant: &'a str, id: &'a str, until: i64) -> Step<'a, Option<i64>>;
+    /// The stored roles go in the same step (`members`).
+    fn disable<'a>(
+        &'a self,
+        tenant: &'a str,
+        id: &'a str,
+        until: i64,
+        members: Option<&'a dyn Memberships>,
+    ) -> Step<'a, Option<i64>>;
     /// The account with its sessions, keys, two-step data, passkeys and codes.
-    fn delete_account<'a>(&'a self, tenant: &'a str, id: &'a str, until: i64) -> Step<'a, bool>;
+    fn delete_account<'a>(
+        &'a self,
+        tenant: &'a str,
+        id: &'a str,
+        until: i64,
+        members: Option<&'a dyn Memberships>,
+    ) -> Step<'a, bool>;
 
     fn add_session<'a>(&'a self, session: &'a Session) -> Step<'a, ()>;
-    /// Puts `new` in place of `old`, if `old` is still the hash and the session
-    /// lives. Gives the user and epoch. Of two calls with one `old`, one wins.
-    fn rotate_session<'a>(&'a self, id: &'a str, old: &'a str, new: &'a str, now: i64)
-    -> Step<'a, Option<(String, i64)>>;
-    fn end_session<'a>(&'a self, id: &'a str) -> Step<'a, ()>;
+    /// Puts `new` in place of `old` and moves the idle end to `idle`, if `old` is
+    /// still the hash and the session lives. Of two calls with one `old`, one wins.
+    fn rotate_session<'a>(
+        &'a self,
+        id: &'a str,
+        old: &'a str,
+        new: &'a str,
+        now: i64,
+        idle: i64,
+    ) -> Step<'a, Option<Rotated>>;
+    /// Removes the session and, in the same transaction, notes `sid` as ended until
+    /// `until`. `false`: there was no such session, and nothing is noted.
+    fn end_session<'a>(&'a self, id: &'a str, sid: &'a str, until: i64) -> Step<'a, bool>;
     fn prune_sessions<'a>(&'a self, user: &'a str, now: i64) -> Step<'a, ()>;
 
     /// The ended accounts that still count, by user id after `after`.
     fn ended_after<'a>(&'a self, after: &'a str, now: i64, most: i64) -> Step<'a, Vec<Ended>>;
+    fn ended_sessions_after<'a>(&'a self, after: &'a str, now: i64, most: i64) -> Step<'a, Vec<EndedSession>>;
 }

@@ -9,12 +9,15 @@
 //! The roles and permissions of the code (`Access(roles=[...])`) stay in the code
 //! and are checked by the engine. This module stores more roles, per tenant, and
 //! who has which role, and gives the engine the whole table (`engine.access/1`).
+//! When `login` deletes or switches off an account, its memberships go with it
+//! (`roles.forget/1`), in the same transaction on the same database entry.
 //! Without a fresh table the engine refuses everybody: see `refresh`.
 
 mod admin;
 mod code;
 mod engine;
 mod fault;
+mod leave;
 mod refresh;
 mod rights;
 mod services;
@@ -58,6 +61,8 @@ impl Module for Stored {
         Service::later("roles.roles/1", services::roles),
         Service::later("roles.roles_of/1", services::roles_of),
         Service::later("roles.first_admin/1", services::first_admin),
+        Service::later("roles.forget/1", services::forget),
+        Service::later("roles.forget_user/1", services::forget_user),
     ];
 
     fn open(settings: Config, host: &Host) -> Result<Arc<State>, Error> {
@@ -70,7 +75,7 @@ impl Module for Stored {
         };
         let writer = *host;
         let log: refresh::Log = Arc::new(move |line: &str| writer.log(Level::Error, line));
-        Ok(Arc::new(State::new(engine, store, log)))
+        Ok(Arc::new(State::new(engine, store, settings.database, log)))
     }
 }
 

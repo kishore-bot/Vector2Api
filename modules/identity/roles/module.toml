@@ -11,9 +11,9 @@ needs = []
 gives = [
     "roles.load/1", "roles.ready/1", "roles.fresh/1", "roles.add_role/1", "roles.change_role/1",
     "roles.remove_role/1", "roles.give/1", "roles.take/1", "roles.members/1", "roles.roles/1",
-    "roles.roles_of/1", "roles.first_admin/1",
+    "roles.roles_of/1", "roles.first_admin/1", "roles.forget/1", "roles.forget_user/1",
 ]
-private = ["roles.load/1", "roles.ready/1"]
+private = ["roles.load/1", "roles.ready/1", "roles.forget/1"]
 # Both only for an app with stored roles.
 prepare = "roles.load/1"
 ready = "roles.ready/1"

@@ -90,6 +90,11 @@ impl Store for Memory {
             Ok(Box::new(session) as Box<dyn Session>)
         })
     }
+
+    /// The outer transaction is not modelled: the changes count at `commit`.
+    fn join(&self, _transaction: i64) -> Step<'_, Box<dyn Session + '_>> {
+        self.session(Mode::Change)
+    }
 }
 
 struct Open<'a> {

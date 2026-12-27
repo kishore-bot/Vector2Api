@@ -1,6 +1,8 @@
 //! The services. Arguments start with the asker of the running request or NULL.
 //! Only its handle is read: who it is comes from the engine.
 
+mod leaving;
+
 use std::sync::{Arc, OnceLock};
 
 use v2_sdk::{Args, Call, Error, Reply, Val, Work};
@@ -13,10 +15,13 @@ use crate::refresh::{Log, Renewal};
 use crate::rights::{Actor, rights};
 use crate::store::db::DbStore;
 use crate::store::{Mode, Store};
+pub(crate) use leaving::{forget, forget_user};
 
 pub struct State {
     engine: Option<Engine>,
     store: Option<DbStore>,
+    /// The database entry of the tables, "" for `[db]`.
+    database: String,
     /// Set by `roles.ready/1`. Until then every call is refused.
     code: OnceLock<Code>,
     renewal: Renewal,
@@ -31,8 +36,8 @@ struct Ready<'a> {
 }
 
 impl State {
-    pub(crate) fn new(engine: Option<Engine>, store: Option<DbStore>, log: Log) -> Self {
-        Self { engine, store, code: OnceLock::new(), renewal: Renewal::default(), log }
+    pub(crate) fn new(engine: Option<Engine>, store: Option<DbStore>, database: String, log: Log) -> Self {
+        Self { engine, store, database, code: OnceLock::new(), renewal: Renewal::default(), log }
     }
 
     fn ready(&self) -> Result<Ready<'_>, Fault> {

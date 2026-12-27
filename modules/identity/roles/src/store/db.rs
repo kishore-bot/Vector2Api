@@ -72,7 +72,7 @@ impl Store for DbStore {
                 Mode::Loose => None,
                 Mode::Change | Mode::Look => Some(self.database.begin().await?),
             };
-            let session = DbSession { database: &self.database, transaction };
+            let session = DbSession { database: &self.database, transaction, joined: None };
             // The first statement takes the lock. Nothing may be read before it.
             match mode {
                 Mode::Change => {
@@ -86,11 +86,23 @@ impl Store for DbStore {
             Ok(Box::new(session) as Box<dyn Session>)
         })
     }
+
+    fn join(&self, transaction: i64) -> Step<'_, Box<dyn Session + '_>> {
+        Box::pin(async move {
+            let session = DbSession { database: &self.database, transaction: None, joined: Some(transaction) };
+            if session.run(BUMP, &[]).await?.count()? != 1 {
+                return Err(Fault::Internal("the row of v2_access_marks is missing".into()));
+            }
+            Ok(Box::new(session) as Box<dyn Session>)
+        })
+    }
 }
 
 struct DbSession<'a> {
     database: &'a Database,
     transaction: Option<Transaction<'a>>,
+    /// The transaction of another module.
+    joined: Option<i64>,
 }
 
 fn role(row: &Row) -> Result<Role, Error> {
@@ -109,7 +121,7 @@ impl DbSession<'_> {
     async fn run(&self, fun: Fun, args: &[Param]) -> Result<Answer, Error> {
         match &self.transaction {
             Some(transaction) => transaction.run(fun, None, args).await,
-            None => self.database.run(fun, None, None, args).await,
+            None => self.database.run(fun, self.joined, None, args).await,
         }
     }
 

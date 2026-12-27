@@ -1,3 +1,4 @@
+mod leave;
 mod memory;
 mod refresh;
 mod rules;

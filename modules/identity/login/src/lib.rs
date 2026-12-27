@@ -14,18 +14,18 @@
 //! reset_url = "https://shop.example.com/reset"      # needs mail
 //! confirm_mail = true            # with confirm_url; needs mail
 //! access = "15m"
-//! refresh = "30d"
+//! idle = "7d"                    # a session not refreshed for so long ends
+//! refresh = "30d"                # the longest a session lives at all
 //! ```
 //!
 //! The tables are described in `store/db/tables.rs`.
 //!
-//! When sessions end. A password reset, a password change, "log out everywhere",
-//! switching an account off and deleting it end its access tokens too: every
+//! When sessions end. Logging out, a password reset, a password change, "log out
+//! everywhere", switching an account off and deleting it end access tokens too: every
 //! worker refuses them within at most 10 seconds and the time of two reads of the
 //! database (5 until it reads the ended accounts, 5 that the engine may keep an
 //! answer, and an end that just missed a read waits for the next one). While that table cannot be read, a token ends by its own time
-//! (`access`), and the log says so. Logging out one session ends its refresh
-//! token; its access token works until it expires.
+//! (`access`), and the log says so.
 //!
 //! A password reset also removes every API key of the account, in the same step
 //! as the new password. Passkeys stay: the answer and a mail list them.
@@ -46,6 +46,7 @@ mod flows;
 mod hashing;
 mod keys;
 mod mail;
+mod members;
 mod rules;
 mod secret;
 mod services;
@@ -63,9 +64,11 @@ use v2_sdk::{Error, Host, Level, Module, Service};
 pub use settings::Config;
 pub use state::State;
 
-/// The place of `mail.send/1?` and of `db.load/1` in `uses` of module.toml.
+/// The places of `mail.send/1?`, `db.load/1` and `roles.forget/1?` in `uses` of
+/// module.toml.
 const MAIL: usize = 0;
 const DATABASE: usize = 1;
+const ROLES: usize = 5;
 
 /// The module. Its settings are the section `[login]`.
 pub struct Login;
@@ -81,6 +84,7 @@ impl Module for Login {
     const WAITING: usize = 1024;
     const SERVICES: &'static [Service<Arc<State>>] = &[
         Service::now("identity.verify/1", services::verify::verify),
+        Service::later("auth.rights/1", services::rights::rights),
         Service::later("login.http/1", services::http::http),
         Service::later("login.load/1", services::http::load),
         Service::later("login.ready/1", services::http::ready),
@@ -99,9 +103,12 @@ impl Module for Login {
             .maybe_ask(MAIL)?
             .map(|ask| Box::new(mail::Mailer(ask)) as Box<dyn mail::Outbox>);
         let store = Arc::new(store::db::DbStore::open(uses, DATABASE, &settings.database)?);
+        let members = uses.maybe_ask(ROLES)?.map(|ask| {
+            Box::new(members::Roles { ask, entry: settings.database.clone() }) as Box<dyn members::Memberships>
+        });
         let writer = *host;
         let log: state::Log = Arc::new(move |level, line: &str| writer.log(level, line));
-        let (state, warning) = State::new(settings, store, outbox, state::system_clock(), log)
+        let (state, warning) = State::new(settings, store, outbox, members, state::system_clock(), log)
             .map_err(|why| Error::refused("E_VALIDATION", why))?;
         if let Some(warning) = warning {
             host.log(Level::Warn, warning);

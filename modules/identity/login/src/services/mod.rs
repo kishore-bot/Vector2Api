@@ -3,4 +3,5 @@
 pub(crate) mod app;
 pub(crate) mod background;
 pub(crate) mod http;
+pub(crate) mod rights;
 pub(crate) mod verify;

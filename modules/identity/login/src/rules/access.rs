@@ -27,6 +27,8 @@ pub(crate) struct Claims {
     pub(crate) tenant: String,
     /// The epoch of the account. A token without it is refused.
     pub(crate) epoch: i64,
+    /// The public name of the session, never the id that a refresh token has.
+    pub(crate) sid: String,
     pub(crate) iat: i64,
     pub(crate) exp: i64,
     pub(crate) permissions: Vec<String>,
@@ -43,6 +45,15 @@ struct Header {
 struct Public {
     kid: String,
     point: Vec<u8>,
+}
+
+/// Who a new access token is for.
+pub(crate) struct Subject<'a> {
+    pub(crate) user: &'a str,
+    pub(crate) tenant: &'a str,
+    pub(crate) permissions: &'a [String],
+    pub(crate) epoch: i64,
+    pub(crate) sid: &'a str,
 }
 
 /// The signing key, and the public halves that still verify.
@@ -82,25 +93,18 @@ impl Signer {
         Ok(Self { current: public(&key), key, previous, audience: audience.to_owned() })
     }
 
-    pub(crate) fn sign(
-        &self,
-        user: &str,
-        tenant: &str,
-        permissions: &[String],
-        epoch: i64,
-        now: i64,
-        seconds: i64,
-    ) -> Result<Secret, Fault> {
+    pub(crate) fn sign(&self, who: &Subject<'_>, now: i64, seconds: i64) -> Result<Secret, Fault> {
         let header = Header { alg: "ES256".into(), typ: "at+jwt".into(), kid: self.current.kid.clone() };
         let claims = Claims {
             iss: ISSUER.into(),
             aud: self.audience.clone(),
-            sub: user.into(),
-            tenant: tenant.into(),
-            epoch,
+            sub: who.user.into(),
+            tenant: who.tenant.into(),
+            epoch: who.epoch,
+            sid: who.sid.into(),
             iat: now,
             exp: now + seconds,
-            permissions: permissions.to_vec(),
+            permissions: who.permissions.to_vec(),
         };
         let part = |bytes: serde_json::Result<Vec<u8>>| {
             bytes.map(|b| crypto::b64(&b)).map_err(|_| Fault::internal("a token could not be written"))

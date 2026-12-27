@@ -1,9 +1,14 @@
 //! Sessions: start, the next refresh token, and the ends.
+//!
+//! A session is a row with an id that only its refresh token holds, so ending it
+//! counts at once. It ends by itself after `idle` without a refresh, and at the
+//! latest `refresh` after the login, whatever happens.
 
 use crate::crypto;
 use crate::fault::Fault;
 use crate::flows::ended::{ended, keep_until};
 use crate::flows::{Caller, full_account, own};
+use crate::rules::access::Subject;
 use crate::rules::refresh;
 use crate::secret::Secret;
 use crate::state::State;
@@ -17,15 +22,25 @@ pub(crate) struct Tokens {
     pub(crate) refresh: Secret,
     /// Seconds until the access token stops working.
     pub(crate) expires_in: i64,
+    /// Seconds until the refresh token stops working when it is not used.
+    pub(crate) refresh_expires_in: i64,
     /// After a password change: how many API keys the account still has.
     pub(crate) api_keys: Option<usize>,
 }
 
-fn tokens(state: &State, account: &Account, refresh: Secret, now: i64) -> Result<Tokens, Fault> {
-    let seconds = state.config.access;
-    let access =
-        state.signer.sign(&account.id, &account.tenant, &account.permissions, account.epoch, now, seconds)?;
-    Ok(Tokens { access, refresh, expires_in: seconds, api_keys: None })
+/// `left` is what the session still lives; no token outlives it.
+fn tokens(state: &State, account: &Account, id: &str, refresh: Secret, now: i64, left: i64) -> Result<Tokens, Fault> {
+    let seconds = state.config.access.min(left);
+    let sid = refresh::public_id(id);
+    let who = Subject {
+        user: &account.id,
+        tenant: &account.tenant,
+        permissions: &account.permissions,
+        epoch: account.epoch,
+        sid: &sid,
+    };
+    let access = state.signer.sign(&who, now, seconds)?;
+    Ok(Tokens { access, refresh, expires_in: seconds, refresh_expires_in: left, api_keys: None })
 }
 
 /// A new session. It is bound to the epoch that was read with the account, so a
@@ -35,10 +50,10 @@ pub(crate) async fn start(state: &State, account: &Account) -> Result<Tokens, Fa
     state.store.prune_sessions(&account.id, now).await?;
     let id = crypto::random_id::<16>()?;
     let (token, digest) = refresh::issue(&id)?;
-    let expires = now + state.config.refresh;
-    let session = Session { id, user: account.id.clone(), digest, epoch: account.epoch, expires };
+    let (expires, ends) = (now + state.config.idle(), now + state.config.refresh);
+    let session = Session { id: id.clone(), user: account.id.clone(), digest, epoch: account.epoch, expires, ends };
     state.store.add_session(&session).await?;
-    tokens(state, account, token, now)
+    tokens(state, account, &id, token, now, expires.min(ends) - now)
 }
 
 /// The next pair for a refresh token, which is then used up. A token that does not
@@ -47,24 +62,35 @@ pub(crate) async fn refresh(state: &State, token: &str) -> Result<Tokens, Fault>
     let (id, old) = refresh::read(token).ok_or(REFUSED)?;
     let now = state.now();
     let (next, new) = refresh::issue(id)?;
-    let Some((user, epoch)) = state.store.rotate_session(id, &old, &new, now).await? else {
-        state.store.end_session(id).await?;
+    let idle = now + state.config.idle();
+    let Some(found) = state.store.rotate_session(id, &old, &new, now, idle).await? else {
+        end(state, id).await?;
         return Err(REFUSED);
     };
-    let account = state.store.account(&user).await?;
-    match account.filter(|a| a.active() && a.epoch == epoch) {
-        Some(account) => tokens(state, &account, next, now),
+    let account = state.store.account(&found.user).await?;
+    match account.filter(|a| a.active() && a.epoch == found.epoch) {
+        Some(account) => tokens(state, &account, id, next, now, idle.min(found.ends) - now),
         None => {
-            state.store.end_session(id).await?;
+            end(state, id).await?;
             Err(REFUSED)
         }
     }
 }
 
-/// Ends the session of this token. Its access token works until it expires.
+/// Ends one session and its access token. This worker knows at once, the others
+/// after their next read of the ended sessions.
+async fn end(state: &State, id: &str) -> Result<(), Fault> {
+    let (sid, until) = (refresh::public_id(id), keep_until(state));
+    if state.store.end_session(id, &sid, until).await? {
+        state.ended.add_session(&sid, until);
+    }
+    Ok(())
+}
+
+/// Ends the session of this token, and with it its access token.
 pub(crate) async fn log_out(state: &State, token: &str) -> Result<(), Fault> {
     if let Some((id, _)) = refresh::read(token) {
-        state.store.end_session(id).await?;
+        end(state, id).await?;
     }
     Ok(())
 }

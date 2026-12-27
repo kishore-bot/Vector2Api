@@ -16,6 +16,7 @@ fn expired_sessions_go_in_blocks() {
                 digest: String::new(),
                 epoch: 0,
                 expires: START - 1,
+                ends: START - 1,
             };
             rig.store.data().sessions.insert(session.id.clone(), session);
         }

@@ -11,6 +11,7 @@ use super::memory::Memory;
 use crate::flows::session::Tokens;
 use crate::flows::{Caller, admin};
 use crate::mail::{Letter, Outbox};
+use crate::members::{Forgetting, Memberships};
 use crate::secret::Secret;
 use crate::state::State;
 use crate::store::Account;
@@ -43,10 +44,28 @@ impl Outbox for Mails {
     }
 }
 
+/// Stands for the module `roles`: keeps whose roles it was asked to remove.
+#[derive(Default, Clone)]
+pub(super) struct Forgotten(Arc<Mutex<Vec<(String, String)>>>);
+
+impl Forgotten {
+    pub(super) fn all(&self) -> Vec<(String, String)> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+}
+
+impl Memberships for Forgotten {
+    fn forget<'a>(&'a self, tenant: &'a str, user: &'a str, _transaction: Option<i64>) -> Forgetting<'a> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).push((tenant.to_owned(), user.to_owned()));
+        Box::pin(async { Ok(()) })
+    }
+}
+
 pub(super) struct Rig {
     pub(super) state: Arc<State>,
     pub(super) store: Arc<Memory>,
     pub(super) mails: Mails,
+    pub(super) forgotten: Forgotten,
     clock: Arc<AtomicI64>,
 }
 
@@ -99,17 +118,19 @@ pub(super) fn rig(change: &[(&str, Val)]) -> Rig {
     let config = crate::settings::Config::from_pairs(pairs).expect("settings");
     let store = Arc::new(Memory::default());
     let mails = Mails::default();
+    let forgotten = Forgotten::default();
     let clock = Arc::new(AtomicI64::new(START));
     let read = Arc::clone(&clock);
     let (state, _) = State::new(
         config,
         store.clone(),
         Some(Box::new(mails.clone())),
+        Some(Box::new(forgotten.clone())),
         Arc::new(move || read.load(Ordering::Relaxed)),
         Arc::new(|_, _| {}),
     )
     .expect("state");
-    Rig { state: Arc::new(state), store, mails, clock }
+    Rig { state: Arc::new(state), store, mails, forgotten, clock }
 }
 
 /// Runs a test where `spawn_local` works, and lets the spawned work end.

@@ -8,6 +8,7 @@
 - [settings.md](settings.md): `vector.toml` sections, your own settings, secrets, workers, certificates.
 - [borders.md](borders.md): what one feature may import of another.
 - [check.md](check.md): `vector2 check` and its JSON.
+- [sessions.md](sessions.md): the login of a browser in cookies, and when it ends.
 - [guard.md](guard.md): `@guard`, may this call go on.
 - [around.md](around.md): `@around`, before and after a handler.
 - [share.md](share.md): `@query(share=True)`.

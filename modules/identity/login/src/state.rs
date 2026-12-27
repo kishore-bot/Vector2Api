@@ -9,6 +9,7 @@ use crate::ended::EndedTable;
 use crate::hashing::Hashing;
 use crate::keys::KeyTable;
 use crate::mail::Outbox;
+use crate::members::Memberships;
 use crate::rules::access::{self, Signer};
 use crate::rules::password::Cost;
 use crate::rules::seal::Sealer;
@@ -33,6 +34,8 @@ pub struct State {
     pub(crate) keys: KeyTable,
     pub(crate) ended: EndedTable,
     pub(crate) outbox: Option<Box<dyn Outbox>>,
+    /// The module `roles`, when the app has it.
+    pub(crate) members: Option<Box<dyn Memberships>>,
     pub(crate) behind: Arc<Semaphore>,
     pub(crate) clock: Clock,
     pub(crate) log: Log,
@@ -91,6 +94,7 @@ impl State {
         config: Config,
         store: Arc<dyn Store>,
         outbox: Option<Box<dyn Outbox>>,
+        members: Option<Box<dyn Memberships>>,
         clock: Clock,
         log: Log,
     ) -> Result<(Self, Option<&'static str>), String> {
@@ -107,6 +111,7 @@ impl State {
             signer,
             store,
             outbox,
+            members,
             clock,
             log,
             config,

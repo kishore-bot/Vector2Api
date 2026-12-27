@@ -52,7 +52,7 @@ pub(crate) fn judge(state: &State, token: &str, at: Instant) -> Result<Reply, Er
         ])
     } else {
         let claims = state.signer.verify(token, now).ok_or_else(refused)?;
-        if state.ended.refuses(&claims.sub, claims.epoch) {
+        if state.ended.refuses(&claims.sub, claims.epoch) || state.ended.refuses_session(&claims.sid) {
             return Err(refused());
         }
         Val::list([

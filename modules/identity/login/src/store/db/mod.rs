@@ -25,7 +25,7 @@ pub(crate) use self::database::DbStore;
 /// The owner of the tables.
 pub(crate) const OWNER: &str = "login";
 
-pub(crate) fn tables_of_module() -> [v2_db_use::Table; 9] {
+pub(crate) fn tables_of_module() -> [v2_db_use::Table; 10] {
     tables::tables()
 }
 

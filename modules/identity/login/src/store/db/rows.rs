@@ -4,7 +4,7 @@ use v2_db_use::{Answer, Row};
 use v2_sdk::Error;
 
 use super::tables::*;
-use crate::store::{Account, ApiKey, Ended, Passkey, StoreError};
+use crate::store::{Account, ApiKey, Ended, EndedSession, Passkey, StoreError};
 
 pub(super) fn words(text: &str) -> Vec<String> {
     text.split_whitespace().map(str::to_owned).collect()
@@ -53,6 +53,10 @@ fn ended_row(row: &Row) -> Result<Ended, Error> {
     Ok(Ended { user: row.get(ID)?, epoch: row.get(EPOCH)?, until: row.get(UNTIL)? })
 }
 
+fn ended_session_row(row: &Row) -> Result<EndedSession, Error> {
+    Ok(EndedSession { sid: row.get(ID)?, until: row.get(UNTIL)? })
+}
+
 fn each<T>(answer: Answer, read: fn(&Row) -> Result<T, Error>) -> Result<Vec<T>, StoreError> {
     Ok(answer.rows()?.iter().map(read).collect::<Result<_, _>>()?)
 }
@@ -71,6 +75,10 @@ pub(super) fn passkeys(answer: Answer) -> Result<Vec<Passkey>, StoreError> {
 
 pub(super) fn ended(answer: Answer) -> Result<Vec<Ended>, StoreError> {
     each(answer, ended_row)
+}
+
+pub(super) fn ended_sessions(answer: Answer) -> Result<Vec<EndedSession>, StoreError> {
+    each(answer, ended_session_row)
 }
 
 /// The keys of one column of the rows.

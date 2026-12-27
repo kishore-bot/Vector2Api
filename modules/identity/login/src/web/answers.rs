@@ -53,7 +53,7 @@ pub(crate) fn tokens(state: &State, request: &Request<'_>, tokens: &Tokens) -> R
         tokens.access.expose(),
         tokens.expires_in,
         tokens.refresh.expose(),
-        state.config.refresh,
+        tokens.refresh_expires_in,
     ));
     Ok(web)
 }

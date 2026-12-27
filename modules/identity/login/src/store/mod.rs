@@ -21,7 +21,7 @@ use v2_sdk::Error;
 pub(crate) use accounts::AccountStore;
 pub(crate) use factors::FactorStore;
 pub(crate) use keys::KeyStore;
-pub(crate) use records::{Account, Added, ApiKey, Ended, Once, Passkey, Purpose, Reset, Session, Totp};
+pub(crate) use records::{Account, Added, ApiKey, Ended, EndedSession, Once, Passkey, Purpose, Reset, Rotated, Session, Totp};
 
 use crate::fault::Fault;
 
@@ -72,8 +72,8 @@ pub(crate) trait Store: AccountStore + KeyStore + FactorStore + Send + Sync {
     /// Loads the tables into the database module.
     fn load(&self) -> Step<'_, ()>;
 
-    /// Removes one block of each: expired sessions, expired codes and ended
-    /// accounts that no access token can outlive any more.
+    /// Removes one block of each: expired sessions, expired codes, and ended
+    /// accounts and sessions that no access token can outlive any more.
     fn clean(&self, now: i64) -> Step<'_, ()>;
 
     /// Removes attempts that are a day old.

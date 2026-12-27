@@ -23,10 +23,16 @@ struct Over {
     remove: Fun,
 }
 
-const OVER: [Over; 3] = [
+const OVER: [Over; 4] = [
     Over { table: SESSIONS, ends: EXPIRES, find: Fun("old_sessions"), remove: Fun("drop_old_sessions") },
     Over { table: CODES, ends: EXPIRES, find: Fun("old_codes"), remove: Fun("drop_old_codes") },
     Over { table: ENDED, ends: UNTIL, find: Fun("old_ended"), remove: Fun("drop_old_ended") },
+    Over {
+        table: ENDED_SESSIONS,
+        ends: UNTIL,
+        find: Fun("old_ended_sessions"),
+        remove: Fun("drop_old_ended_sessions"),
+    },
 ];
 
 pub(super) fn functions() -> Vec<Function> {
