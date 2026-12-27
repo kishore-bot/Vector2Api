@@ -99,7 +99,9 @@ vector2 secrets set db.encryption_key --flavor release
 ```
 
 For another database it is `db.NAME.encryption_key`. Without a key the app does
-not start. **A lost key means lost data.**
+not start. **A lost key means lost data:** nobody can open the fields without it,
+and a backup of the database does not hold it. Keep a copy of the key in a safe
+place of its own, apart from the backups of the data.
 
 Rules:
 
