@@ -11,7 +11,7 @@ use std::time::Duration;
 use v2_sdk::{Error, Host, Reply, Val};
 
 use crate::backend::Backend;
-use crate::cells::{boolean, datum, int, list, option, parts, text};
+use crate::cells::{boolean, datum, fields, ids, int, list, option, parts, text};
 use crate::datum::Datum;
 use crate::db::Db;
 use crate::driver::{Driver, Fault};
@@ -19,6 +19,7 @@ use crate::failure::Failure;
 use crate::fixed::DdlStep;
 use crate::reply::Out;
 use crate::retry::Pause;
+use crate::rules::{Caller, Rights};
 use crate::to_val;
 
 const AT: &str = "db.glue";
@@ -85,6 +86,10 @@ pub(crate) struct Load<D: Driver> {
     pub(crate) fixed: bool,
     /// The schema steps of fixed SQL.
     pub(crate) ddl: Vec<DdlStep>,
+    /// The tables that a rule of `only` is on: no fixed SQL of the entry may name one.
+    pub(crate) ruled: Vec<Arc<str>>,
+    /// The texts of fixed SQL, to look for those tables in.
+    pub(crate) texts: Vec<String>,
 }
 
 /// What a call needs from its database: the database, its plan and transaction numbers.
@@ -117,9 +122,11 @@ impl<B: Backend> Glue<B> {
     }
 
     /// `db.run/1`: `[plan, transaction or NULL, tenant or NULL, now, arguments, json]`,
-    /// and as a seventh value `true` for the finer codes of `Failure::fine_code`.
+    /// as a seventh value `true` for the finer codes of `Failure::fine_code`, and as
+    /// an eighth NULL or `[rule sets, user or NULL, permissions]`. A plan that a rule
+    /// of `only` touches is refused without the eighth.
     pub async fn run(&self, items: &[Val]) -> Result<Reply, Error> {
-        let f = parts(items, if items.len() == 7 { 7 } else { 6 }, AT)?;
+        let f = parts(items, items.len().clamp(6, 8), AT)?;
         let fine = match f.get(6) {
             Some(value) => boolean(value, AT)?,
             None => false,
@@ -135,10 +142,14 @@ impl<B: Backend> Glue<B> {
             None => None,
         };
         let now = int(&f[3], AT)?;
+        let rights = match f.get(7) {
+            Some(value) => rights(value)?,
+            None => Rights::Absent,
+        };
         let values = arguments(&f[4])?;
         let json = boolean(&f[5], AT)?;
         let (db, local_plan, local_tx) = self.route(plan, tx)?;
-        let out = db.run(local_plan, local_tx, tenant, now, &values, json).await;
+        let out = db.run_ruled(local_plan, local_tx, tenant, now, &values, json, &rights).await;
         reply(out.map_err(|failure| answer_of(failure, fine))?)
     }
 
@@ -274,6 +285,23 @@ impl<B: Backend> Glue<B> {
         let local_plan = usize::try_from(plan - load.first).unwrap_or(usize::MAX);
         Ok((Arc::clone(&load.db), local_plan, local_tx))
     }
+}
+
+/// The item of the rules: NULL, or `[rule sets, user or NULL, permissions]`.
+fn rights(raw: &Val) -> Result<Rights, Error> {
+    let Some(raw) = option(raw) else {
+        return Ok(Rights::Unruled);
+    };
+    let f = fields(raw, 3, AT)?;
+    let user = match option(&f[1]) {
+        Some(value) => Datum::Text(Arc::from(text(value, AT)?)),
+        None => Datum::Null,
+    };
+    let permissions = list(&f[2], AT)?
+        .iter()
+        .map(|item| text(item, AT).map(|word| Datum::Text(Arc::from(word))))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Rights::Caller(Caller { sets: ids(&f[0], AT)?, user, permissions: Datum::List(permissions.into()) }))
 }
 
 /// The arguments of a call: a LIST of values, one for each argument.

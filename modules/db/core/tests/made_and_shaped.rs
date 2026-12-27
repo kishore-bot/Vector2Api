@@ -157,7 +157,7 @@ fn a_counted_key_is_still_the_database_s_own() {
 fn a_statement_gets_only_its_own_values_in_order() {
     let fake = Fake::default();
     fake.reads(1);
-    let get = |from: u16| Step::Get { model: ModelId(2), key: arg(from), lock: false };
+    let get = |from: u16| Step::Get { wheres: Vec::new(), model: ModelId(2), key: arg(from), lock: false };
     let db = open(fake.clone(), &[quiet("twice", vec![get(0), get(1)])]).expect("loads");
     run(&db, 0, None, &[Datum::Int(7), Datum::Int(9)]).expect("runs");
     let values = fake.values();
@@ -256,7 +256,7 @@ fn an_answer_gives_python_the_values_and_a_client_the_document() {
     let fake = Fake::default();
     fake.reads(1);
     fake.cells(text(r#"[ "x" ]"#));
-    let get = Step::Get { model: ModelId(0), key: arg(0), lock: false };
+    let get = Step::Get { wheres: Vec::new(), model: ModelId(0), key: arg(0), lock: false };
     let rows = plan("rows", vec![get.clone()], Answer::Rows { step: StepId(0), fields: vec![("tags".into(), FieldId(3))] });
     let one = plan("one", vec![get], Answer::Value(Value::Row { step: StepId(0), field: FieldId(3) }));
     let db = open_docs(fake, &[rows, one]).expect("loads");

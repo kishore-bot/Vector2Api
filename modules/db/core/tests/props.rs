@@ -101,7 +101,7 @@ fn every_statement_on_a_tenant_model_is_guarded_on_a_grid_of_plans() {
         }];
         for wheres in [plain, with_title] {
             let steps = vec![
-                Step::Get {
+                Step::Get { wheres: Vec::new(),
                     model: ModelId(model),
                     key: arg(0),
                     lock: true,
@@ -129,13 +129,13 @@ fn every_statement_on_a_tenant_model_is_guarded_on_a_grid_of_plans() {
                     wheres: wheres.clone(),
                     set: vec![(FieldId(2), arg(1))],
                 },
-                Step::Save {
+                Step::Save { wheres: Vec::new(),
                     model: ModelId(model),
                     key: arg(0),
                     set: vec![(FieldId(2), arg(1))],
                     version: Some(arg(2)),
                 },
-                Step::Save {
+                Step::Save { wheres: Vec::new(),
                     model: ModelId(model),
                     key: arg(0),
                     set: Vec::new(),
@@ -263,7 +263,7 @@ fn random_wheres(rng: &mut Lcg, steps_before: usize) -> Vec<Cond> {
 fn random_step(rng: &mut Lcg, index: usize) -> Step {
     let model = ModelId(rng.index(3));
     match rng.pick(10) {
-        0 => Step::Get {
+        0 => Step::Get { wheres: Vec::new(),
             model,
             key: random_value(rng, index),
             lock: rng.pick(2) == 1,
@@ -293,7 +293,7 @@ fn random_step(rng: &mut Lcg, index: usize) -> Step {
             model,
             wheres: random_wheres(rng, index),
         },
-        6 => Step::Save {
+        6 => Step::Save { wheres: Vec::new(),
             model,
             key: random_value(rng, index),
             set: vec![(FieldId(rng.index(4)), random_value(rng, index))],

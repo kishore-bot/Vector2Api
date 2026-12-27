@@ -80,7 +80,7 @@ pub(crate) async fn execute(
         }
         Kind::Counts(plan) => read::counts(link, plan, values, &subs).await,
         Kind::Group(plan) => group::run(link, plan, values, &subs).await,
-        Kind::Insert(plan) => insert::run(link, plan, values).await,
+        Kind::Insert(plan) => insert::run(link, plan, values, &subs).await,
         Kind::Update(plan) => update::run(link, plan, values, &subs).await,
         Kind::UpdateMany(plan) => update_many::run(link, plan, values, &subs).await,
         Kind::Delete(plan) => delete::run(link, plan, values, &subs).await,

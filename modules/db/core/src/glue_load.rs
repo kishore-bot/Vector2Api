@@ -6,7 +6,7 @@ use std::sync::{Arc, PoisonError};
 use v2_sdk::{Error, Level, Reply, Val};
 
 use crate::backend::Backend;
-use crate::cells::{parts, text};
+use crate::cells::{option, parts, text};
 use crate::db::{Db, Limits};
 use crate::decode;
 use crate::fixed::DdlStep;
@@ -14,24 +14,36 @@ use crate::glue::{Glue, Load, TokioPause};
 use crate::model::Catalog;
 use crate::owners;
 use crate::plan::Plan;
+use crate::rules::{self, named_table, Rules};
 use crate::seal::Keys;
 
 const AT: &str = "db.glue";
 
 impl<B: Backend> Glue<B> {
     /// `db.load/1`: `[entry, catalog, plans, owner]`, with `""` as the owner for the
-    /// app. Gives the plan numbers. It runs at startup only.
+    /// app, and for the app as a fifth value the rules of `only`
+    /// ([`crate::rules::decode`]). Gives the plan numbers. It runs at startup only.
     ///
     /// # Errors
     /// The owner is loaded already, a table name is not allowed, or a plan is wrong.
     pub fn load(&self, items: &[Val]) -> Result<Reply, Error> {
-        let f = parts(items, 4, AT)?;
+        let f = parts(items, if items.len() == 5 { 5 } else { 4 }, AT)?;
         let name = text(&f[0], AT)?;
         let owner = text(&f[3], AT)?;
         if !owner.is_empty() {
             decode::tenant_said(&f[1])?;
         }
         let (catalog, plans) = decode::load(&f[1], &f[2])?;
+        let rules = match f.get(4).and_then(option) {
+            Some(raw) if owner.is_empty() => rules::decode(raw)?,
+            Some(_) => return Err(Error::refused("E_VALIDATION", "only is for the models of the app: a table of a module has no rules")),
+            None => Rules::default(),
+        };
+        let ruled: Vec<Arc<str>> = rules
+            .picked(rules.all())
+            .filter_map(|rule| catalog.models.get(usize::from(rule.model.0)))
+            .map(|model| Arc::from(&*model.table))
+            .collect();
         let _one_at_a_time = self.inner.loading.lock().unwrap_or_else(PoisonError::into_inner);
         // What the entry holds already: one database to join, and the other tables.
         let shared = {
@@ -41,14 +53,15 @@ impl<B: Backend> Glue<B> {
                 if load.owner == owner && !load.fixed {
                     return Err(Error::refused("E_CONFLICT", format!("the entry {name:?} is loaded already")));
                 }
+                fixed_names_no_ruled_table(&load.owner, &load.texts, &ruled)?;
                 owners::no_table_twice(&load.owner, load.db.catalog(), owner, &catalog)?;
                 shared = Some(Arc::clone(&load.db));
             }
             shared
         };
         owners::names_fit(owner, &catalog)?;
-        let db = self.open_or_join(name, shared, catalog, &plans)?;
-        Ok(self.keep(name, owner, db, None))
+        let db = self.open_or_join(name, shared, catalog, &plans, &rules)?;
+        Ok(self.keep(name, owner, db, None, (ruled, Vec::new())))
     }
 
     /// The database of the plans of one owner: the driver of the entry when it is
@@ -59,14 +72,15 @@ impl<B: Backend> Glue<B> {
         shared: Option<Arc<Db<B::Driver, TokioPause>>>,
         catalog: Catalog,
         plans: &[Plan],
+        rules: &Rules,
     ) -> Result<Db<B::Driver, TokioPause>, Error> {
         if let Some(other) = shared {
-            let joined = other.join(catalog, plans)?;
+            let joined = other.join_ruled(catalog, plans, rules)?;
             joined.has_keys().map_err(|text| Error::refused("bad_settings", text))?;
             return Ok(joined);
         }
         let driver = B::open(&self.inner.settings, name)?;
-        let mut db = Db::new(driver, TokioPause, catalog, plans, Limits::default())?;
+        let mut db = Db::new_ruled(driver, TokioPause, catalog, plans, rules, Limits::default())?;
         let host = self.inner.host;
         db.set_log(Arc::new(move |text: &str| host.log(Level::Error, text)));
         if let Some((current, old)) = B::encryption_keys(&self.inner.settings, name) {
@@ -79,7 +93,14 @@ impl<B: Backend> Glue<B> {
     }
 
     /// Numbers the plans and keeps them. `ddl` is given by `db.fixed/1` only.
-    pub(crate) fn keep(&self, name: &str, owner: &str, db: Db<B::Driver, TokioPause>, ddl: Option<Vec<DdlStep>>) -> Reply {
+    pub(crate) fn keep(
+        &self,
+        name: &str,
+        owner: &str,
+        db: Db<B::Driver, TokioPause>,
+        ddl: Option<Vec<DdlStep>>,
+        (ruled, texts): (Vec<Arc<str>>, Vec<String>),
+    ) -> Reply {
         let count = u64::try_from(db.plan_count()).unwrap_or(u64::MAX);
         let mut state = self.lock();
         let first = state.plans;
@@ -92,6 +113,8 @@ impl<B: Backend> Glue<B> {
             db: Arc::new(db),
             fixed: ddl.is_some(),
             ddl: ddl.unwrap_or_default(),
+            ruled,
+            texts,
         });
         let numbers = (first..first + count).map(|number| Val::Int(i64::try_from(number).unwrap_or(i64::MAX)));
         Reply::Value(Val::list(numbers))
@@ -103,4 +126,17 @@ impl<B: Backend> Glue<B> {
         let state = self.lock();
         owners::together(state.loads.iter().filter(|load| load.entry == name).map(|load| load.db.catalog()))
     }
+}
+
+/// Fixed SQL takes no condition, so it may not name a table with a rule of `only`.
+pub(crate) fn fixed_names_no_ruled_table(owner: &str, texts: &[String], ruled: &[Arc<str>]) -> Result<(), Error> {
+    for (at, sql) in texts.iter().enumerate() {
+        if let Some(table) = named_table(sql, ruled) {
+            let message = format!(
+                "statement {at} of the fixed SQL of {owner} names the table {table}, which has a rule with only; fixed SQL takes no condition"
+            );
+            return Err(Error::refused("E_VALIDATION", message));
+        }
+    }
+    Ok(())
 }

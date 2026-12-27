@@ -6,7 +6,7 @@ use v2_sdk::Val;
 use crate::cells::{boolean, datum, fields, id, ids, list, option, parts, text, variant, MAX_DEPTH};
 use crate::error::{Error, Res};
 use crate::model::{FieldId, ModelId};
-use crate::plan::{Cond, Math, Order, Refusal, Sign, StepId, Test, Value};
+use crate::plan::{CallerPart, Cond, Math, Order, Refusal, Sign, StepId, Test, Value};
 
 pub fn value(raw: &Val, depth: usize) -> Res<Value> {
     const AT: &str = "decode_value";
@@ -38,6 +38,15 @@ pub fn value(raw: &Val, depth: usize) -> Res<Value> {
         "now" => {
             parts(rest, 0, AT)?;
             Value::Now
+        }
+        "caller" => {
+            let f = parts(rest, 1, AT)?;
+            Value::Caller(match text(&f[0], AT)? {
+                "user" => CallerPart::User,
+                "tenant" => CallerPart::Tenant,
+                "permissions" => CallerPart::Permissions,
+                other => return Err(Error::new(AT, format!("unknown caller value \"{other}\"; write user, tenant or permissions"))),
+            })
         }
         "was_new" => {
             let f = parts(rest, 1, AT)?;

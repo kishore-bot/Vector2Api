@@ -39,6 +39,8 @@ pub struct Ctx<'a> {
     pub steps: &'a [Step],
     /// The step being checked; the answer uses the number of steps.
     pub index: usize,
+    /// Checking a rule of `only`: it may read the caller.
+    pub rule: bool,
     /// The function and the step, for messages.
     pub at: String,
 }
@@ -100,6 +102,8 @@ impl Ctx<'_> {
 pub fn value(ctx: &Ctx<'_>, v: &Value, allow: Allow) -> Res<()> {
     match v {
         Value::Const(_) | Value::Arg { .. } | Value::Now => Ok(()),
+        Value::Caller(_) if ctx.rule => Ok(()),
+        Value::Caller(_) => Err(ctx.fail("only a rule of only reads the caller; give the value as an argument")),
         Value::Row { step, field } => {
             let model = ctx.producer(step.0, Producer::Row)?;
             ctx.field(model, *field).map(|_| ())

@@ -51,6 +51,35 @@ In a `@command` the calls of one database share one transaction.
 `[db]` is the first database, `[db.NAME]` is another one. `@db("NAME")` uses it.
 `kind` says which database it is. No transaction spans two databases.
 
+## Rows a user may see: `only`
+
+A rule of a permission can say which rows of a model it sees. **It is not usable
+yet: an app with `only` is refused at the start** until the engine gives every way
+into the app its rule sets.
+
+```python
+@rule(TaskCan.MINE)
+class OwnTasks:
+    def only(self, task: Task, user: Caller) -> bool:
+        return task.owner_id == user.user_id
+```
+
+The rule is read once, at startup. It may use the columns of its one model,
+`user.user_id`, `user.tenant`, `user.permissions`, fixed values, `&`, `|`, `~`,
+and rows of another model: `task.project_id.in_(find(Member.project_id,
+where=[Member.user_id == user.user_id]))`. Caller values are text, so they are
+compared with text or uuid columns.
+
+- The database puts the condition into every read and write of the model. A row
+  outside it is "not found". A link to such a row is "not found" too.
+- Several rules on one model, and several rule sets, must all hold.
+- Without a user, no comparison with the caller holds.
+- `add` does not check the new row against the rule.
+- Refused at the start: a `remove` that would delete or change rows of a ruled
+  model through `on_delete`, `put` on a ruled model, and fixed SQL that names a
+  ruled table.
+- A unique value or a `restrict` link can still tell that a row exists.
+
 ## Migrations
 
 | Command | What happens |

@@ -1,6 +1,7 @@
 //! Tests of the module. `filters` is pure; `server` needs `VECTOR_TEST_MONGO`.
 
 mod filters;
+mod rules;
 mod server;
 
 use v2_db::model::{Catalog, Field, FieldId, Kind, Made, Model};

@@ -19,7 +19,7 @@ fn ops_of(plan: &Plan) -> Vec<Op> {
 }
 
 fn get(model: u16, key: Value, lock: bool) -> Step {
-    Step::Get {
+    Step::Get { wheres: Vec::new(),
         model: ModelId(model),
         key,
         lock,
@@ -269,7 +269,7 @@ fn a_repeated_lock_of_the_same_row_is_one_lock() {
 fn a_save_with_a_version_checks_the_row_before_it_writes() {
     let plan = quiet(
         "Tasks.save",
-        vec![Step::Save {
+        vec![Step::Save { wheres: Vec::new(),
             model: ModelId(0),
             key: arg(0),
             set: vec![(FieldId(2), arg(1))],

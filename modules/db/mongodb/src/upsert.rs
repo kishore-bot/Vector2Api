@@ -86,7 +86,7 @@ pub(crate) async fn run(
     let both = doc! { "$and": [find.clone(), guard] };
     let change = plan.changes.update(values)?;
     if let Some(row) = link.change_one(coll, both, change, plan.wanted.clone()).await? {
-        plan.insert.check(link, values).await?;
+        plan.insert.check(link, values, subs).await?;
         return Ok(MongoRows::documents(vec![row], Arc::clone(&plan.give)).added(false));
     }
     // A row that the tenant or deleted rule hides is never changed or given.
@@ -94,7 +94,7 @@ pub(crate) async fn run(
     if !link.find(coll, find, ask).await?.is_empty() {
         return Err(Fault::Taken { rule: plan.rule.clone() });
     }
-    match insert::run(link, &plan.insert, values).await {
+    match insert::run(link, &plan.insert, values, subs).await {
         Ok(rows) => Ok(rows.added(true)),
         Err(fault) => Err(lost_race(fault, &plan.rule, renames)),
     }

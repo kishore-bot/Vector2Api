@@ -8,7 +8,8 @@ use crate::failure::Failure;
 use crate::program::Check;
 use crate::driver::{Fault, Rows};
 use crate::op::Slot;
-use crate::plan::Math;
+use crate::plan::{CallerPart, Math};
+use crate::rules::Caller;
 use crate::program::Source;
 use crate::seal::Keys;
 use crate::{new_key, search};
@@ -22,6 +23,8 @@ pub struct Ctx<'a> {
     pub now: i64,
     /// The keys of the encrypted fields of the entry.
     pub keys: Option<&'a Keys>,
+    /// The caller of a call with rules of `only`.
+    pub caller: Option<&'a Caller>,
 }
 
 impl<'a> Ctx<'a> {
@@ -113,6 +116,15 @@ pub fn eval<R: Rows>(
         }
         Source::Now => Ok(Datum::Time(ctx.now)),
         Source::Tenant => Ok(ctx.tenant.clone()),
+        Source::Caller(part) => {
+            // A program that reads the caller is only picked for a call that gave it.
+            let caller = ctx.caller.ok_or_else(|| Fault::Broken("a rule reads a caller that the call did not give".into()))?;
+            Ok(match part {
+                CallerPart::User => caller.user.clone(),
+                CallerPart::Tenant => ctx.tenant.clone(),
+                CallerPart::Permissions => caller.permissions.clone(),
+            })
+        }
         Source::Prior { op, column } => {
             let rows = results
                 .get(*op)

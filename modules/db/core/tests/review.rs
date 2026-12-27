@@ -48,7 +48,7 @@ fn a_begin_dropped_while_waiting_gives_its_place_back() {
 #[test]
 fn a_statement_dropped_while_running_closes_its_number() {
     let fake = Fake::default();
-    let plans = [quiet("note", vec![Step::Get { model: ModelId(2), key: arg(0), lock: false }])];
+    let plans = [quiet("note", vec![Step::Get { wheres: Vec::new(), model: ModelId(2), key: arg(0), lock: false }])];
     let db = open(fake.clone(), &plans).expect("opens");
     let id = block_on(db.begin(true)).expect("begins");
     fake.hold_statements();
@@ -130,7 +130,7 @@ fn too_many_rows_is_a_validation_refusal() {
 fn a_text_for_a_time_column_is_refused_before_any_write() {
     let plans = [quiet(
         "save",
-        vec![Step::Save {
+        vec![Step::Save { wheres: Vec::new(),
             model: ModelId(0),
             key: arg(0),
             set: vec![(FieldId(7), arg(1))],

@@ -24,6 +24,7 @@ impl<'a> Build<'a> {
                 path: path.clone().into_boxed_slice(),
             },
             Value::Now => Source::Now,
+            Value::Caller(part) => Source::Caller(*part),
             Value::Row { step, field } => {
                 let produced = self.produced_of(step.0)?;
                 let column = crate::program::column_of(&produced.cols, *field).ok_or_else(|| {
@@ -318,7 +319,7 @@ impl<'a> Build<'a> {
                 // A value that may be None against a field that is never empty:
                 // `==` must find nothing, `!=` and `~(==)` every row. The plain
                 // comparison does the first; `Same` does the other two.
-                let may_be_none = !matches!(value, Value::Const(_) | Value::Now);
+                let may_be_none = !matches!(value, Value::Const(_) | Value::Now | Value::Caller(_));
                 let same = match sign {
                     Sign::Equal => nullable || (may_be_none && self.odd_not),
                     Sign::NotEqual => nullable || (may_be_none && !self.odd_not),
@@ -451,7 +452,8 @@ impl<'a> Build<'a> {
         })
     }
 
-    /// The owned rule: a written link must point to a row of the same tenant. The
+    /// The owned rule: a written link must point to a row of the same tenant that the
+    /// rules of `only` let the caller see. The
     /// engine adds it here, so no step can leave it out.
     pub fn owned(&mut self, written: &[(FieldId, Slot)], model: ModelId, many: bool) -> Res<Vec<Owned>> {
         let mut out = Vec::new();
@@ -461,7 +463,9 @@ impl<'a> Build<'a> {
                 continue;
             };
             let target = self.model(reference.model)?;
-            if target.tenant.is_none() {
+            let links = self.links;
+            let ruled = links.iter().any(|(model, _)| *model == reference.model);
+            if target.tenant.is_none() && !ruled {
                 continue;
             }
             let key = target.key;
@@ -475,6 +479,14 @@ impl<'a> Build<'a> {
                     slot: *slot,
                 }
             });
+            for (_, cond) in links.iter().filter(|(model, _)| *model == reference.model) {
+                let outer = self.model_now.replace(reference.model);
+                let odd = std::mem::replace(&mut self.odd_not, false);
+                let filter = self.filter(cond);
+                self.model_now = outer;
+                self.odd_not = odd;
+                parts.extend(filter?);
+            }
             out.push(Owned {
                 model: reference.model,
                 field: *field_id,

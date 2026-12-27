@@ -2,7 +2,7 @@
 # are checked by the engine, and the rules of the app run in Python before the
 # handler. This library holds the stored roles: an app without
 # `Access(stored=StoredRoles())` loads it and never asks it anything. `only` (which
-# rows a user may see) is not built: an app that uses it does not start.
+# rows a user may see) is read but not enforced everywhere yet: such an app does not start.
 [module]
 name = "roles"
 about = "Roles and rules: who may do what"

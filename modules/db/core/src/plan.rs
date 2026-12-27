@@ -42,6 +42,8 @@ pub enum Value {
     Clock(Option<Box<Self>>),
     /// The time of the request. The same in every step.
     Now,
+    /// A value of the caller. Only a rule of `only` holds one.
+    Caller(CallerPart),
     /// The item of the list in [`Step::Add::each`]; the path as in `Arg`.
     Item {
         path: Vec<u16>,
@@ -53,6 +55,14 @@ pub enum Value {
         left: Box<Self>,
         right: Box<Self>,
     },
+}
+
+/// What a rule may read of the caller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CallerPart {
+    User,
+    Tenant,
+    Permissions,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -145,9 +155,11 @@ pub struct Refusal {
 #[derive(Clone, Debug)]
 pub enum Step {
     /// One row by its key. A missing row is `NotFound`.
+    /// `wheres` are empty as written; rules of `only` go there.
     Get {
         model: ModelId,
         key: Value,
+        wheres: Vec<Cond>,
         lock: bool,
     },
     Find {
@@ -181,6 +193,8 @@ pub enum Step {
     Save {
         model: ModelId,
         key: Value,
+        /// As in `Get`.
+        wheres: Vec<Cond>,
         set: Vec<(FieldId, Value)>,
         version: Option<Value>,
     },

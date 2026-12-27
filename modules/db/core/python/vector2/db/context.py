@@ -20,7 +20,7 @@ import dataclasses
 import inspect
 import logging
 from collections.abc import AsyncIterator
-from contextvars import ContextVar
+from contextvars import ContextVar, Token
 from typing import Any
 
 from vector2.errors import VectorError
@@ -43,6 +43,50 @@ AFTER_END = (
 
 tenant: ContextVar[str | None] = ContextVar("vector2_db_tenant", default=None)
 current: ContextVar[Scope | None] = ContextVar("vector2_db_scope", default=None)
+NO_RIGHTS = (
+    "this app has rules with only, and this @db call does not know for whom it runs: "
+    "vector2.db.context.permit(...) was not called for it"
+)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Rights:
+    """The rule sets of `only` that count here, and the caller they count for. An
+    empty `sets` says on purpose that no rule counts."""
+
+    sets: tuple[int, ...]
+    user: str | None
+    permissions: tuple[str, ...]
+
+
+# None: nobody said. With rules loaded, a call is then an error and never unfiltered.
+rights: ContextVar[Rights | None] = ContextVar("vector2_db_rights", default=None)
+# A list, so that `require` changes it without `global`.
+_required = [False]
+
+
+def require(needed: bool) -> None:
+    """Set when rule sets are loaded (`rules.use`)."""
+    _required[0] = needed
+
+
+def permit(sets: tuple[int, ...], user: str | None, permissions: tuple[str, ...]) -> Token[Rights | None]:
+    """For the engine, before it enters `around`: the sets of the route or of the
+    called feature, with the caller. The sets of the caller of a feature stay, so
+    all conditions count. Give the token to `rights.reset` afterwards."""
+    held = rights.get()
+    if held is not None:
+        sets = tuple(dict.fromkeys((*held.sets, *sets)))
+    return rights.set(Rights(tuple(sets), user, tuple(permissions)))
+
+
+def sent(held: Rights | None) -> tuple[Any, ...] | None:
+    """The last item of `db.run/1` for a call with these rights."""
+    if held is not None:
+        return (held.sets, held.user, held.permissions)
+    if _required[0]:
+        raise VectorError(NO_RIGHTS)
+    return None
 
 
 async def ask(service: str, args: tuple[Any, ...], entry: str) -> Any:
@@ -104,6 +148,7 @@ class Scope:
     # None: a stream, where each call stands alone and may write.
     writes: bool | None
     parent: Scope | None = None
+    rights: Rights | None = None
     lock: asyncio.Lock = dataclasses.field(default_factory=asyncio.Lock)
     open: bool = True
     failed: bool = False
@@ -183,7 +228,7 @@ async def around(tenant_value: str | None, writes: bool | None) -> AsyncIterator
     # in a transaction of its own, although the caller only reads.
     if writes is not False and parent is not None and parent.writes is False:
         raise VectorError(QUERY_COMMANDS)
-    scope = Scope(writes=writes, parent=parent)
+    scope = Scope(writes=writes, parent=parent, rights=rights.get())
     tenant_token = tenant.set(tenant_value)
     scope_token = current.set(scope)
     try:

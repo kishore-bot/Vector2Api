@@ -50,7 +50,7 @@ pub(crate) fn model_of(step: &Step) -> Option<ModelId> {
 }
 
 fn get(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
-    let Step::Get { model, key, lock } = step else {
+    let Step::Get { model, key, wheres, lock } = step else {
         return Err(b.fail("internal: get expected"));
     };
     let owner = b.model(*model)?;
@@ -61,6 +61,7 @@ fn get(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
         sign: Sign::Equal,
         slot: key_slot,
     });
+    and_wheres(b, &mut parts, wheres)?;
     let filter = Filter::All(parts);
     if *lock {
         b.lock(*model, filter.clone());
@@ -87,6 +88,14 @@ fn get(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
         shape: Shape::One,
         cursor: Vec::new(),
     });
+    Ok(())
+}
+
+/// Adds the conditions of a `get` or a `save`, which only rules of `only` give.
+fn and_wheres(b: &mut Build<'_>, parts: &mut Vec<Filter>, wheres: &[crate::plan::Cond]) -> Res<()> {
+    for cond in wheres {
+        parts.extend(b.filter(cond)?);
+    }
     Ok(())
 }
 
@@ -390,7 +399,7 @@ fn remove(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
 /// that its version is the one given, and then writes. Without one, the update
 /// itself says whether the row was there.
 fn save(b: &mut Build<'_>, step: &Step) -> Res<()> {
-    let Step::Save { model, key, set, version } = step else {
+    let Step::Save { model, key, wheres, set, version } = step else {
         return Err(b.fail("internal: save expected"));
     };
     let owner = b.model(*model)?;
@@ -401,6 +410,8 @@ fn save(b: &mut Build<'_>, step: &Step) -> Res<()> {
         sign: Sign::Equal,
         slot: key_slot,
     });
+    // In the key filter and not in the version mark: a row outside is not found.
+    and_wheres(b, &mut parts, wheres)?;
     let key_filter = Filter::All(parts);
     let mut puts = b.puts(*model, set)?;
     b.bump(*model, &mut puts)?;

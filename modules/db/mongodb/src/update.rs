@@ -65,7 +65,7 @@ pub(crate) async fn run(
     values: &[Datum],
     subs: &[Vec<Bson>],
 ) -> Result<MongoRows, Fault> {
-    refs::check(link, &plan.checks, values).await?;
+    refs::check(link, &plan.checks, values, subs).await?;
     let change = plan.changes.update(values)?;
     let filter = fill::filter(&plan.filter, values, subs)?;
     let coll = plan.coll.get(link.db);

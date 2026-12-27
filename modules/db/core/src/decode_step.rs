@@ -21,6 +21,7 @@ pub fn step(raw: &Val, depth: usize) -> Res<Step> {
             Step::Get {
                 model: ModelId(id(&f[0], AT)?),
                 key: value(&f[1], depth + 1)?,
+                wheres: Vec::new(),
                 lock: boolean(&f[2], AT)?,
             }
         }
@@ -69,6 +70,7 @@ pub fn step(raw: &Val, depth: usize) -> Res<Step> {
             Step::Save {
                 model: ModelId(id(&f[0], AT)?),
                 key: value(&f[1], depth + 1)?,
+                wheres: Vec::new(),
                 set: pairs(&f[2], depth)?,
                 version: opt_value(&f[3], depth)?,
             }

@@ -44,6 +44,13 @@ class Now:
 
 
 @dataclass(frozen=True, slots=True, eq=False)
+class CallerValue:
+    """A value of the caller in a row rule: "user", "tenant" or "permissions"."""
+
+    part: str
+
+
+@dataclass(frozen=True, slots=True, eq=False)
 class Item:
     """The item of the list that `add([...])` loops over. `path` as in `Arg`."""
 
@@ -75,4 +82,4 @@ class Made:
     by: str
 
 
-type Value = Const | Arg | Row | Counted | Now | Item | ColumnOf | Math
+type Value = Const | Arg | Row | Counted | Now | Item | ColumnOf | Math | CallerValue

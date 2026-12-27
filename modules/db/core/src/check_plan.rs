@@ -30,6 +30,7 @@ pub fn check(cat: &Catalog, plan: &Plan) -> Res<usize> {
             cat,
             steps: &plan.steps,
             index,
+            rule: false,
             at: format!("{at} step {index}"),
         };
         check_step(&ctx, step, &mut givens)?;
@@ -38,6 +39,7 @@ pub fn check(cat: &Catalog, plan: &Plan) -> Res<usize> {
         cat,
         steps: &plan.steps,
         index: plan.steps.len(),
+        rule: false,
         at: format!("{at} answer"),
     };
     check_answer(&ctx, &plan.answer)?;
@@ -52,7 +54,8 @@ pub fn check(cat: &Catalog, plan: &Plan) -> Res<usize> {
 
 fn check_step(ctx: &Ctx<'_>, step: &Step, givens: &mut usize) -> Res<()> {
     match step {
-        Step::Get { model, key, .. } => {
+        Step::Get { model, key, wheres, .. } => {
+            check_wheres(ctx, *model, wheres, givens)?;
             let key_field = key_of(ctx, *model)?;
             cv::value(ctx, key, Allow::NONE)?;
             cv::fits(ctx, key_field, key)?;
@@ -79,7 +82,8 @@ fn check_step(ctx: &Ctx<'_>, step: &Step, givens: &mut usize) -> Res<()> {
             check_wheres(ctx, *model, wheres, givens)?;
             check_set(ctx, *model, set)
         }
-        Step::Save { model, key, set, version } => {
+        Step::Save { model, key, wheres, set, version } => {
+            check_wheres(ctx, *model, wheres, givens)?;
             let key_field = key_of(ctx, *model)?;
             cv::value(ctx, key, Allow::NONE)?;
             cv::fits(ctx, key_field, key)?;

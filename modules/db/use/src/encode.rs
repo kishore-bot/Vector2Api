@@ -2,7 +2,7 @@
 
 use v2_db::datum::Datum;
 use v2_db::model::{Catalog, Field, Kind, Made, Model, OnDelete};
-use v2_db::plan::{Answer, Cond, Math, Plan, Sign, Step, Test, Value};
+use v2_db::plan::{Answer, CallerPart, Cond, Math, Plan, Sign, Step, Test, Value};
 use v2_sdk::{Error, Val};
 
 use crate::schema::refused;
@@ -116,6 +116,12 @@ fn value(said: &Value) -> Val {
         Value::Inserted(step) => variant("was_new", [int(step.0)]),
         Value::Clock(plus) => variant("clock", [maybe(plus.as_deref(), value)]),
         Value::Now => variant("now", []),
+        // Only the app has rules of `only`; the database refuses this from a module.
+        Value::Caller(part) => variant("caller", [Val::from(match part {
+            CallerPart::User => "user",
+            CallerPart::Tenant => "tenant",
+            CallerPart::Permissions => "permissions",
+        })]),
         Value::Item { path } => variant("item", [list(path.iter().map(|at| int(*at)))]),
         Value::Column(field) => variant("column", [int(field.0)]),
         Value::Math { op, left, right } => {
@@ -177,7 +183,7 @@ fn pairs(set: &[(v2_db::model::FieldId, Value)]) -> Val {
 fn step(said: &Step) -> Result<Val, Error> {
     let order = |order: &[v2_db::plan::Order]| list(order.iter().map(|one| list([int(one.field.0), Val::Bool(one.down)])));
     Ok(match said {
-        Step::Get { model, key, lock } => variant("get", [int(model.0), value(key), Val::Bool(*lock)]),
+        Step::Get { model, key, lock, wheres: _ } => variant("get", [int(model.0), value(key), Val::Bool(*lock)]),
         Step::Find { model, wheres, order: by, limit, lock } => variant(
             "find",
             [int(model.0), conds(wheres), order(by), maybe(limit.as_ref(), value), Val::Bool(*lock)],

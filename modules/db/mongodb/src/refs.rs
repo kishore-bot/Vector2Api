@@ -4,6 +4,8 @@
 
 use std::collections::BTreeSet;
 
+use mongodb::bson::Bson;
+
 use v2_db::datum::Datum;
 use v2_db::driver::Fault;
 use v2_db::model::{FieldId, Model};
@@ -82,7 +84,9 @@ fn targets(check: &Check, values: &[Datum]) -> Result<BTreeSet<String>, Fault> {
 }
 
 /// Locks the rows that the links point to; a link to no row is `Missing`.
-pub(crate) async fn check(link: &mut Link<'_>, checks: &[Check], values: &[Datum]) -> Result<(), Fault> {
+/// `subs` are the values of the subqueries: a rule of `only` on the target of a
+/// link may ask for rows of another collection.
+pub(crate) async fn check(link: &mut Link<'_>, checks: &[Check], values: &[Datum], subs: &[Vec<Bson>]) -> Result<(), Fault> {
     let targets = checks.iter().map(|item| targets(item, values)).collect::<Result<Vec<_>, _>>()?;
     // All rows of all checks at once, before the first command: see `queue`.
     if let Some(turn) = link.turn.as_mut() {
@@ -97,7 +101,7 @@ pub(crate) async fn check(link: &mut Link<'_>, checks: &[Check], values: &[Datum
         if keys.is_empty() {
             continue;
         }
-        let filter = fill::filter(&item.filter, values, &[])?;
+        let filter = fill::filter(&item.filter, values, subs)?;
         if crate::read::lock(link, &item.coll, filter).await? < keys.len() as u64 {
             return Err(Fault::Missing { field: item.name.to_string() });
         }

@@ -11,7 +11,7 @@ from typing import Any
 
 from vector2.db import cells, steps as s
 from vector2.db.schema import ModelSpec, spec_of
-from vector2.db.values import Arg, ColumnOf, Const, Counted, Item, Math, Now, Row
+from vector2.db.values import Arg, CallerValue, ColumnOf, Const, Counted, Item, Math, Now, Row
 from vector2.db.values import Value as Val
 
 _SIGN = {
@@ -52,6 +52,10 @@ class Ids:
             if found.name == name:
                 return index
         raise TypeError(f"{cls.__name__} has no field {name}")
+
+    def has(self, cls: type) -> bool:
+        """Whether the catalog has the model already."""
+        return cls in self._ids
 
     def catalog(self) -> tuple[Any, ...]:
         """The models, each with its fields; made after the plans, so every Ref is in it."""
@@ -127,6 +131,8 @@ def _value(value: Val, ids: Ids) -> Any:
         return ("counted", value.step)
     if isinstance(value, Now):
         return "now"
+    if isinstance(value, CallerValue):
+        return ("caller", value.part)
     if isinstance(value, Item):
         return ("item", tuple(value.path))
     if isinstance(value, ColumnOf):
@@ -155,6 +161,11 @@ def _cond(cond: s.Cond, ids: Ids) -> Any:
     if isinstance(cond, s.Given):
         return ("given", _value(cond.arg, ids), _cond(cond.part, ids))
     raise TypeError(f"{type(cond).__name__} is not a condition")
+
+
+def condition(cond: s.Cond, ids: Ids) -> Any:
+    """One condition outside a plan, such as that of a row rule."""
+    return _cond(cond, ids)
 
 
 def _conds(conds: tuple[s.Cond, ...], ids: Ids) -> tuple[Any, ...]:

@@ -11,6 +11,7 @@ use crate::model::Catalog;
 use crate::plan::Plan;
 use crate::ready::{self, Ready};
 use crate::retry::Pause;
+use crate::rules::Rules;
 use crate::seal::Keys;
 use crate::tx::Sessions;
 
@@ -49,6 +50,8 @@ pub struct Db<D: Driver, P: Pause> {
     /// Index = the plan number that `db.load/1` gave.
     pub(crate) plans: Vec<Ready<D>>,
     pub(crate) sessions: Arc<Sessions<D::Tx>>,
+    /// The mask of each rule set of `only`; its number is its place.
+    pub(crate) rule_sets: Vec<u64>,
     pub(crate) statement: Duration,
     /// The keys of the encrypted fields. None when the entry has no key.
     pub(crate) keys: Option<Arc<Keys>>,
@@ -58,8 +61,16 @@ impl<D: Driver, P: Pause> Db<D, P> {
     /// Checks the catalog, then checks, compiles and prepares every plan. Any
     /// error names the function and the place, and the database does not start.
     pub fn new(driver: D, pause: P, catalog: Catalog, plans: &[Plan], limits: Limits) -> Res<Self> {
+        Self::new_ruled(driver, pause, catalog, plans, &Rules::default(), limits)
+    }
+
+    /// [`Db::new`] with the rules of `only`.
+    ///
+    /// # Errors
+    /// As [`Db::new`], and when a plan cannot carry a rule.
+    pub fn new_ruled(driver: D, pause: P, catalog: Catalog, plans: &[Plan], rules: &Rules, limits: Limits) -> Res<Self> {
         let driver = Arc::new(driver);
-        let compiled = compiled(&*driver, &catalog, plans)?;
+        let compiled = compiled(&*driver, &catalog, plans, rules)?;
         Ok(Self {
             driver,
             log: None,
@@ -67,6 +78,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
             catalog,
             plans: compiled,
             sessions: Arc::new(Sessions::new(limits.max_open, limits.idle)),
+            rule_sets: rules.sets.clone(),
             statement: limits.statement,
             keys: None,
         })
@@ -81,7 +93,18 @@ impl<D: Driver, P: Pause> Db<D, P> {
     where
         P: Clone,
     {
-        let compiled = compiled(&*self.driver, &catalog, plans)?;
+        self.join_ruled(catalog, plans, &Rules::default())
+    }
+
+    /// [`Db::join`] with the rules of `only`.
+    ///
+    /// # Errors
+    /// As [`Db::new_ruled`].
+    pub fn join_ruled(&self, catalog: Catalog, plans: &[Plan], rules: &Rules) -> Res<Self>
+    where
+        P: Clone,
+    {
+        let compiled = compiled(&*self.driver, &catalog, plans, rules)?;
         Ok(Self {
             driver: Arc::clone(&self.driver),
             log: self.log.clone(),
@@ -89,6 +112,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
             catalog,
             plans: compiled,
             sessions: Arc::clone(&self.sessions),
+            rule_sets: rules.sets.clone(),
             statement: self.statement,
             keys: self.keys.clone(),
         })
@@ -170,8 +194,10 @@ impl<D: Driver, P: Pause> Db<D, P> {
 }
 
 /// Checks the catalog, then checks, compiles and prepares every plan.
-fn compiled<D: Driver>(driver: &D, catalog: &Catalog, plans: &[Plan]) -> Res<Vec<Ready<D>>> {
+fn compiled<D: Driver>(driver: &D, catalog: &Catalog, plans: &[Plan], rules: &Rules) -> Res<Vec<Ready<D>>> {
     check_catalog::check(catalog)?;
     driver.joined(catalog).map_err(|why| Error::new("database", why))?;
-    plans.iter().map(|plan| ready::build(driver, catalog, plan)).collect()
+    rules.check(catalog)?;
+    let mut room = ready::MAX_PROGRAMS;
+    plans.iter().map(|plan| ready::build(driver, catalog, plan, rules, &mut room)).collect()
 }

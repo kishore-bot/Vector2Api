@@ -13,7 +13,7 @@ use crate::json;
 use crate::seal::Column;
 use crate::shape::Shape;
 use crate::model::FieldId;
-use crate::plan::{Math, Refusal, Sign};
+use crate::plan::{CallerPart, Math, Refusal, Sign};
 
 /// The most statements one plan variant may have.
 pub const MAX_OPS: usize = 512;
@@ -121,6 +121,8 @@ pub enum Source {
     },
     Now,
     Tenant,
+    /// A value of the caller, for the rules of `only`.
+    Caller(CallerPart),
     /// The value of a column in the first row that a statement gave.
     Prior {
         op: usize,

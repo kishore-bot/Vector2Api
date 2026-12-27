@@ -30,9 +30,11 @@ async def run(
     if needs_tenant and tenant is None:
         raise Forbidden("this request has no tenant, so the database cannot be used for it")
     arguments = tuple(cells.argument(value) for value in values)
+    # The rule sets and the caller: the database never runs a ruled plan without them.
+    ruled = context.sent(scope.rights if scope is not None else context.rights.get())
     now = time.time_ns() // 1000
     if scope is None or not scope.writes:
-        reply = await context.ask("db.run/1", (number, None, tenant, now, arguments, False), entry)
+        reply = await context.ask("db.run/1", (number, None, tenant, now, arguments, False, False, ruled), entry)
     else:
         async with scope.lock:
             # The handler may have ended while this task waited for the lock.
@@ -40,7 +42,7 @@ async def run(
                 raise RuntimeError(context.AFTER_END)
             try:
                 transaction = await scope.begin(entry)
-                reply = await context.ask("db.run/1", (number, transaction, tenant, now, arguments, False), entry)
+                reply = await context.ask("db.run/1", (number, transaction, tenant, now, arguments, False, False, ruled), entry)
             except BaseException:
                 scope.failed = True
                 raise

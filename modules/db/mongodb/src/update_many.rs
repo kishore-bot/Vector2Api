@@ -100,7 +100,7 @@ pub(crate) async fn run(
                 .ok_or_else(|| Fault::Broken("the lists of one update differ in length".into()))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    refs::check(link, &plan.checks, values).await?;
+    refs::check(link, &plan.checks, values, subs).await?;
     let base = fill::filter(&plan.filter, values, subs)?;
     let mut seen = HashSet::with_capacity(keys.len());
     let mut statements = Vec::with_capacity(keys.len());

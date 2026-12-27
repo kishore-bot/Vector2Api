@@ -90,7 +90,7 @@ fn comparing_kinds_that_do_not_mix_is_refused_at_startup() {
 #[test]
 fn a_missing_row_is_named_by_its_model() {
     let fake = Fake::default();
-    let plans = [quiet("get", vec![Step::Get { model: ModelId(0), key: arg(0), lock: false }])];
+    let plans = [quiet("get", vec![Step::Get { wheres: Vec::new(), model: ModelId(0), key: arg(0), lock: false }])];
     let db = open(fake.clone(), &plans).expect("opens");
     fake.fail_next(Fault::Missing { field: "id".into() });
     let (code, message) = refused_with(run(&db, 0, Some(1), &[Datum::Int(1)]));
@@ -102,7 +102,7 @@ fn a_missing_row_is_named_by_its_model() {
 fn a_missing_link_is_named_by_its_field() {
     let fake = Fake::default();
     let set = vec![(FieldId(5), arg(1))];
-    let plans = [quiet("save", vec![Step::Save { model: ModelId(0), key: arg(0), set, version: None }])];
+    let plans = [quiet("save", vec![Step::Save { wheres: Vec::new(), model: ModelId(0), key: arg(0), set, version: None }])];
     let db = open(fake.clone(), &plans).expect("opens");
     fake.fail_next_update(Fault::Missing { field: "project_id".into() });
     let (code, message) = refused_with(run(&db, 0, Some(1), &[Datum::Int(1), Datum::Int(9)]));
@@ -117,7 +117,7 @@ fn a_taken_value_is_named_by_its_fields_and_logged() {
     let mut cat = catalog();
     cat.models[0].unique.push(Unique { fields: vec![FieldId(2)], across_tenants: false });
     let set = vec![(FieldId(2), arg(1))];
-    let plans = [quiet("save", vec![Step::Save { model: ModelId(0), key: arg(0), set, version: None }])];
+    let plans = [quiet("save", vec![Step::Save { wheres: Vec::new(), model: ModelId(0), key: arg(0), set, version: None }])];
     let mut db = Db::new(fake.clone(), NoPause, cat, &plans, Limits::default()).expect("opens");
     let lines = Arc::new(Mutex::new(Vec::<String>::new()));
     let sink = lines.clone();
@@ -139,7 +139,7 @@ fn a_taken_value_is_named_by_its_fields_and_logged() {
 fn a_broken_link_never_shows_the_name_of_the_constraint() {
     let fake = Fake::default();
     let set = vec![(FieldId(5), arg(1))];
-    let plans = [quiet("save", vec![Step::Save { model: ModelId(0), key: arg(0), set, version: None }])];
+    let plans = [quiet("save", vec![Step::Save { wheres: Vec::new(), model: ModelId(0), key: arg(0), set, version: None }])];
     let db = open(fake.clone(), &plans).expect("opens");
     for (rule, shown) in [
         ("tasks_project_id_fkey", "project_id not found"),
@@ -157,7 +157,7 @@ fn a_broken_link_never_shows_the_name_of_the_constraint() {
 fn an_end_while_busy_is_marked_and_rolled_back_after_the_statement() {
     let fake = Fake::default();
     fake.reads(1);
-    let plans = [quiet("get", vec![Step::Get { model: ModelId(0), key: arg(0), lock: false }])];
+    let plans = [quiet("get", vec![Step::Get { wheres: Vec::new(), model: ModelId(0), key: arg(0), lock: false }])];
     let db = open(fake.clone(), &plans).expect("opens");
     let id = block_on(db.begin(true)).expect("begins");
     fake.hold_statements();
@@ -180,7 +180,7 @@ fn an_end_while_busy_is_marked_and_rolled_back_after_the_statement() {
 fn a_commit_while_busy_is_an_error_and_rolls_back() {
     let fake = Fake::default();
     fake.reads(1);
-    let plans = [quiet("get", vec![Step::Get { model: ModelId(0), key: arg(0), lock: false }])];
+    let plans = [quiet("get", vec![Step::Get { wheres: Vec::new(), model: ModelId(0), key: arg(0), lock: false }])];
     let db = open(fake.clone(), &plans).expect("opens");
     let id = block_on(db.begin(true)).expect("begins");
     fake.hold_statements();

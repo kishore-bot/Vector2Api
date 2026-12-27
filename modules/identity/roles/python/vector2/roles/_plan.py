@@ -36,6 +36,8 @@ def route(where: str, permission: str, rules: tuple, path: list, body: type | No
                 rows.append((at, *_attach(where, cls, model, path[key][1])))
     body_at = 1 + len(models)
     for at, (cls, wanted) in enumerate(zip(rules, wanted_of)):
+        if not hasattr(cls, "allow"):
+            continue
         places = tuple(0 if kind == "caller" else 1 + models.index(model) if kind == "row" else body_at
                        for kind, model, _ in wanted)
         asks.append((at, cls.__name__, places))
@@ -44,9 +46,10 @@ def route(where: str, permission: str, rules: tuple, path: list, body: type | No
 
 def _wanted(where: str, permission: str, cls: type, path: list, body: type | None, address: str) -> list:
     """`(kind, model, place in path)` for each parameter of `allow`."""
-    if hasattr(cls, "only"):
-        raise StartupError(f"{cls.__name__}: `only` is not built yet. Use `allow`, or a condition in the query")
     allow = inspect.getattr_static(cls, "allow", None)
+    # A rule with `only` alone is in the plans of the database: nothing to ask.
+    if allow is None and hasattr(cls, "only"):
+        return []
     if not inspect.isfunction(allow):
         raise StartupError(f"{cls.__name__} needs a method allow(self, user: Caller, ...) -> bool")
     hints = typing.get_type_hints(allow)

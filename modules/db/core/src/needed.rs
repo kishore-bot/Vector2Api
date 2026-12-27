@@ -46,7 +46,10 @@ pub fn fields(plan: &Plan) -> Vec<Vec<FieldId>> {
 
 fn step_values<'a>(step: &'a Step, out: &mut Vec<&'a Value>) {
     match step {
-        Step::Get { key, .. } => out.push(key),
+        Step::Get { key, wheres, .. } => {
+            out.push(key);
+            conds(wheres, out);
+        }
         Step::Find { wheres, limit, .. } | Step::Group { wheres, limit, .. } => {
             conds(wheres, out);
             out.extend(limit.iter());
@@ -60,8 +63,9 @@ fn step_values<'a>(step: &'a Step, out: &mut Vec<&'a Value>) {
             conds(wheres, out);
             out.extend(set.iter().map(|(_, value)| value));
         }
-        Step::Save { key, set, version, .. } => {
+        Step::Save { key, wheres, set, version, .. } => {
             out.push(key);
+            conds(wheres, out);
             out.extend(set.iter().map(|(_, value)| value));
             out.extend(version.iter());
         }
@@ -155,6 +159,7 @@ fn row_refs(value: &Value, need: &mut [Vec<FieldId>]) {
         | Value::Arg { .. }
         | Value::Counted(_)
         | Value::Now
+        | Value::Caller(_)
         | Value::Item { .. }
         | Value::Column(_) => {}
     }

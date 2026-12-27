@@ -68,7 +68,7 @@ fn rows(step: u16) -> Answer {
 fn plans() -> Vec<Plan> {
     let model = ModelId(0);
     let add = Step::Add { model, values: vec![(FieldId(1), arg(0))], each: None };
-    let get = Step::Get { model, key: Value::Row { step: StepId(0), field: FieldId(0) }, lock: false };
+    let get = Step::Get { wheres: Vec::new(), model, key: Value::Row { step: StepId(0), field: FieldId(0) }, lock: false };
     let many = Step::Add { model, values: vec![(FieldId(1), Value::Item { path: Vec::new() })], each: Some(arg(0)) };
     let page = Step::Page {
         model,

@@ -1,17 +1,29 @@
-//! A plan made ready for requests: every variant compiled, the first one prepared
-//! by the driver at startup, the others on their first use.
+//! A plan made ready for requests: every variant compiled, the first of each
+//! prepared by the driver at startup, the others on their first use.
+//!
+//! The variants stand in blocks of `1 << givens` programs, one for each way the
+//! `optional(...)` can be. Block 0 has no rule of `only`. A plan that a rule
+//! touches has one more block for each rule set, and for each union of sets, and
+//! one more for a call without the caller.
 
 use std::sync::OnceLock;
 
 use crate::datum::Datum;
 use crate::driver::{Driver, Fault};
-use crate::op::Op;
-use crate::own_values::Statement;
 use crate::error::{Error, Res};
 use crate::fill::walk;
 use crate::model::Catalog;
+use crate::op::Op;
+use crate::own_values::Statement;
 use crate::plan::Plan;
 use crate::program::Program;
+use crate::restrict::{restrict, Restricted};
+use crate::rules::{Rights, Rules, READS_TENANT};
+
+/// The most programs of one load: the plans of one owner on one entry.
+pub const MAX_PROGRAMS: usize = 4_096;
+/// The most different rule sets (and unions of them) that one plan may meet.
+pub const MAX_RULE_BLOCKS: usize = 64;
 
 /// One compiled variant, with the driver's prepared form of each statement.
 pub struct Variant<D: Driver> {
@@ -22,12 +34,25 @@ pub struct Variant<D: Driver> {
     pub prepared: Box<[OnceLock<D::Prepared>]>,
 }
 
+/// The variants of one set of rules.
+struct Block {
+    mask: u64,
+    /// The values of the caller that the rules read.
+    reads: u8,
+    start: usize,
+    /// For a call that lacks one of them. Set when `reads` is not 0.
+    nobody: Option<usize>,
+}
+
 pub struct Ready<D: Driver> {
     pub name: Box<str>,
     /// The `optional(...)` conditions: the argument and its path. Bit k of the
     /// variant number is set when the k-th of them is None.
     pub givens: Box<[(u16, Box<[u16]>)]>,
     pub variants: Box<[Variant<D>]>,
+    /// The rules that touch the plan; 0 for a plan that no rule changes.
+    relevant: u64,
+    blocks: Box<[Block]>,
 }
 
 impl<D: Driver> Variant<D> {
@@ -38,40 +63,90 @@ impl<D: Driver> Variant<D> {
     }
 }
 
-/// Checks the plan, compiles each variant and prepares the first.
-pub fn build<D: Driver>(driver: &D, cat: &Catalog, plan: &Plan) -> Res<Ready<D>> {
-    let given_count = crate::check_plan::check(cat, plan)?;
-    let needed = crate::needed::fields(plan);
-    let (first, givens) = crate::compile::compile(cat, plan, &needed, 0)?;
-    if givens.len() != given_count {
-        return Err(Error::new(
-            format!("compile_plan: plan \"{}\"", plan.name),
-            "internal: the number of optional(...) conditions does not match the check",
-        ));
-    }
-    let mut variants = Vec::with_capacity(1 << givens.len());
-    variants.push(Variant::new(first));
-    for mask in 1..(1_u64 << givens.len()) {
-        let (program, _) = crate::compile::compile(cat, plan, &needed, mask)?;
-        variants.push(Variant::new(program));
-    }
-    let first = &variants[0];
-    for (index, statement) in first.statements.iter().enumerate() {
-        let prepared = driver.prepare(cat, &statement.op).map_err(|message| {
-            Error::new(
-                format!("prepare: plan \"{}\"", plan.name),
-                format!("{message} (statement {index}: {})", describe(&statement.op)),
-            )
-        })?;
-        if let Some(cell) = first.prepared.get(index) {
-            let _ = cell.set(prepared);
+/// Every mask that a call of one or more sets can ask for.
+fn masks(rules: &Rules, relevant: u64) -> Option<Vec<u64>> {
+    let mut found: Vec<u64> = Vec::new();
+    for set in &rules.sets {
+        let set = set & relevant;
+        if set == 0 {
+            continue;
         }
+        let mut next = vec![set];
+        next.extend(found.iter().map(|known| known | set));
+        for mask in next {
+            if !found.contains(&mask) {
+                found.push(mask);
+            }
+        }
+        if found.len() > MAX_RULE_BLOCKS {
+            return None;
+        }
+    }
+    Some(found)
+}
+
+/// Checks the plan, compiles each variant and prepares the first of each block.
+/// `room` is how many programs the load may still make.
+pub fn build<D: Driver>(driver: &D, cat: &Catalog, plan: &Plan, rules: &Rules, room: &mut usize) -> Res<Ready<D>> {
+    let fail = |at: &str, message: String| Error::new(format!("{at}: plan \"{}\"", plan.name), message);
+    let given_count = crate::check_plan::check(cat, plan)?;
+    // With every rule at once: what any set cannot carry is refused here.
+    let relevant = restrict(cat, plan, rules, rules.all(), false).map_err(|why| fail("only", why))?.applied;
+    let masks = masks(rules, relevant).ok_or_else(|| {
+        fail("only", format!("more than {MAX_RULE_BLOCKS} different sets of rules meet it; use fewer permissions with only, or split the function"))
+    })?;
+    let mut variants: Vec<Variant<D>> = Vec::new();
+    let mut givens = Vec::new();
+    let mut block = |mask: u64, nobody: bool, variants: &mut Vec<Variant<D>>| -> Res<usize> {
+        let Restricted { plan: ruled, links, .. } =
+            restrict(cat, plan, rules, mask, nobody).map_err(|why| fail("only", why))?;
+        let needed = crate::needed::fields(&ruled);
+        let start = variants.len();
+        let count = 1_usize << given_count;
+        *room = room.checked_sub(count).ok_or_else(|| {
+            fail("compile_plan", format!("more than {MAX_PROGRAMS} programs in this database; use fewer rule sets or optional(...)"))
+        })?;
+        for optional in 0..count as u64 {
+            let (program, found) = crate::compile::compile_linked(cat, &ruled, &needed, optional, &links)?;
+            if optional == 0 {
+                if found.len() != given_count {
+                    return Err(fail("compile_plan", "internal: the number of optional(...) conditions does not match the check".into()));
+                }
+                givens = found;
+            }
+            variants.push(Variant::new(program));
+        }
+        prepare(driver, cat, &variants[start]).map_err(|why| fail("prepare", why))?;
+        Ok(start)
+    };
+    block(0, false, &mut variants)?;
+    let mut blocks = Vec::with_capacity(masks.len());
+    for mask in masks {
+        let reads = rules.reads_of(mask);
+        let start = block(mask, false, &mut variants)?;
+        let nobody = if reads == 0 { None } else { Some(block(mask, true, &mut variants)?) };
+        blocks.push(Block { mask, reads, start, nobody });
     }
     Ok(Ready {
         name: plan.name.clone(),
         givens: givens.into_boxed_slice(),
         variants: variants.into_boxed_slice(),
+        relevant,
+        blocks: blocks.into_boxed_slice(),
     })
+}
+
+/// Prepares every statement of a variant now, so a driver refuses at startup.
+fn prepare<D: Driver>(driver: &D, cat: &Catalog, variant: &Variant<D>) -> Result<(), String> {
+    for (index, statement) in variant.statements.iter().enumerate() {
+        let prepared = driver
+            .prepare(cat, &statement.op)
+            .map_err(|message| format!("{message} (statement {index}: {})", describe(&statement.op)))?;
+        if let Some(cell) = variant.prepared.get(index) {
+            let _ = cell.set(prepared);
+        }
+    }
+    Ok(())
 }
 
 impl<D: Driver> Ready<D> {
@@ -79,14 +154,12 @@ impl<D: Driver> Ready<D> {
     pub(crate) fn of_program(driver: &D, program: Program) -> Result<Self, String> {
         let name = program.name.clone();
         let variant = Variant::new(program);
-        for (cell, statement) in variant.prepared.iter().zip(&variant.statements) {
-            // A fixed statement reads no table of a catalog.
-            let _ = cell.set(driver.prepare(&Catalog::default(), &statement.op)?);
-        }
-        Ok(Self { name, givens: Box::default(), variants: Box::new([variant]) })
+        // A fixed statement reads no table of a catalog.
+        prepare(driver, &Catalog::default(), &variant)?;
+        Ok(Self { name, givens: Box::default(), variants: Box::new([variant]), relevant: 0, blocks: Box::default() })
     }
 
-    /// The variant for these arguments: which optional arguments are None.
+    /// The place in a block for these arguments: which optional arguments are None.
     pub fn variant_for(&self, args: &[Datum]) -> Result<usize, Fault> {
         let mut mask = 0_usize;
         for (bit, (arg, path)) in self.givens.iter().enumerate() {
@@ -95,6 +168,46 @@ impl<D: Driver> Ready<D> {
             }
         }
         Ok(mask)
+    }
+
+    /// The variant for these arguments and this caller. `sets` is the mask of
+    /// each rule set of the database. A plan that rules touch is never run for a
+    /// call whose rules are unknown: that is an error.
+    pub fn pick(&self, args: &[Datum], sets: &[u64], rights: &Rights, tenant: &Datum) -> Result<usize, Fault> {
+        let broken = |why: &str| Fault::Broken(format!("{}: {why}", self.name));
+        let given = self.variant_for(args)?;
+        let start = match rights {
+            Rights::Unruled => 0,
+            Rights::Absent if self.relevant == 0 => 0,
+            Rights::Absent => return Err(broken("this call gave no item for the rules, and rules of only count for it")),
+            Rights::Caller(caller) => {
+                let mut asked = 0;
+                for number in &caller.sets {
+                    asked |= sets.get(usize::from(*number)).ok_or_else(|| broken("unknown rule set"))?;
+                }
+                match asked & self.relevant {
+                    0 => 0,
+                    mask => {
+                        let block = self
+                            .blocks
+                            .iter()
+                            .find(|block| block.mask == mask)
+                            .ok_or_else(|| broken("the plan was not compiled for these rule sets"))?;
+                        let no_user = !matches!(&caller.user, Datum::Text(user) if !user.is_empty());
+                        // Without a user nothing of the caller counts, also not an empty
+                        // list of permissions: `~in_(user.permissions)` would give every row.
+                        let missing = (block.reads != 0 && no_user)
+                            || (block.reads & READS_TENANT != 0 && tenant.is_null());
+                        match (missing, block.nobody) {
+                            (false, _) => block.start,
+                            (true, Some(nobody)) => nobody,
+                            (true, None) => return Err(broken("no variant for a call without the caller")),
+                        }
+                    }
+                }
+            }
+        };
+        Ok(start + given)
     }
 
     /// The variant with that number, or a broken call.

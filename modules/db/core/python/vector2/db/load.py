@@ -8,7 +8,7 @@ of their bases are loaded. A refusal names the function."""
 from collections.abc import Iterable
 from typing import Any
 
-from vector2.db import decorator, encode, trace
+from vector2.db import decorator, encode, rules, trace
 from vector2.db.decorator import DIRECT_ATTR, Declared, hint_of
 from vector2.errors import StartupError
 
@@ -53,7 +53,8 @@ def _load_entry(entry: str, group: list[Declared]) -> None:
         tenanted.append(encode.uses_tenant(ids))
     try:
         # "" says that these are the models of the app; a module gives its own name.
-        arguments = (entry, ids.catalog(), tuple(plans), "")
+        ruled = rules.arguments(ids)
+        arguments = (entry, ids.catalog(), tuple(plans), "", *ruled)
         numbers = _engine.module_call("db.load/1", arguments, None, entry)
     except Exception as error:
         names = ", ".join(item.function.__qualname__ for item in group)

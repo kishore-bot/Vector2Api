@@ -210,7 +210,7 @@ impl<'a> At<'a> {
             self.number(limit, "the limit")?;
         }
         Ok(match &said.action {
-            Action::Get(key) => Step::Get { model, key: self.value(key)?, lock: said.lock },
+            Action::Get(key) => Step::Get { model, key: self.value(key)?, wheres: Vec::new(), lock: said.lock },
             Action::Find => {
                 let limit = said.limit.as_ref().map(|limit| self.value(limit)).transpose()?;
                 Step::Find { model, wheres, order, limit, lock: said.lock }

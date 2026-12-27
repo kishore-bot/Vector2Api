@@ -10,7 +10,7 @@ use crate::op::{Filter, Op, Put, Slot};
 use crate::error::{Error, Res};
 use crate::failure::Failure;
 use crate::model::{Catalog, FieldId, ModelId};
-use crate::plan::{Answer, Plan, Refusal};
+use crate::plan::{Answer, Cond, Plan, Refusal};
 use crate::program::{Expect, Gate, Need, Program, Reply, Source, Trip, DEFAULT_ROWS, MAX_OPS, MAX_SLOTS};
 
 /// One `optional(...)`: the argument and the path to its value.
@@ -79,6 +79,8 @@ pub struct Build<'a> {
     pub last_write: Vec<Option<usize>>,
     /// The open `Counts` of each model, which further counts can join.
     pub counts: Vec<Option<usize>>,
+    /// The conditions of `only` on rows that a written link points to.
+    pub links: &'a [(ModelId, Cond)],
     /// The list of an `add(..., each=...)` while its values are read.
     pub item: Option<Source>,
     pub tenant_used: bool,
@@ -109,6 +111,7 @@ impl<'a> Build<'a> {
             produced: vec![None; plan.steps.len()],
             last_write: vec![None; cat.models.len()],
             counts: vec![None; cat.models.len()],
+            links: &[],
             item: None,
             tenant_used: false,
             odd_not: false,
@@ -203,7 +206,7 @@ impl<'a> Build<'a> {
             | Source::NoNulls { of } => self.reads_open(of),
             Source::Seal { of, key, .. } | Source::Open { of, key, .. } => self.reads_open(of) || self.reads_open(key),
             // `NewKey` reads only slots that are filled before it is.
-            Source::Const(_) | Source::Slot(_) | Source::Arg { .. } | Source::Now | Source::Tenant | Source::NewKey { .. } => false,
+            Source::Const(_) | Source::Slot(_) | Source::Arg { .. } | Source::Now | Source::Tenant | Source::Caller(_) | Source::NewKey { .. } => false,
         }
     }
 
@@ -376,10 +379,22 @@ pub fn slots_of(puts: &[(FieldId, Put)]) -> Vec<(FieldId, Slot)> {
 
 /// Compiles one variant of the plan: the `mask` says which `optional(...)` are left out.
 pub fn compile(cat: &Catalog, plan: &Plan, needed: &[Vec<FieldId>], mask: u64) -> Res<Compiled> {
+    compile_linked(cat, plan, needed, mask, &[])
+}
+
+/// [`compile`] with the conditions of `only` on the targets of written links.
+pub fn compile_linked(
+    cat: &Catalog,
+    plan: &Plan,
+    needed: &[Vec<FieldId>],
+    mask: u64,
+    links: &[(ModelId, Cond)],
+) -> Res<Compiled> {
     let mut needed = needed.to_vec();
     crate::needed::with_keys(cat, plan, &mut needed);
     let needed = needed.as_slice();
     let mut build = Build::new(cat, plan, needed, mask);
+    build.links = links;
     for (index, step) in plan.steps.iter().enumerate() {
         crate::compile_step::step(&mut build, index, step)?;
     }

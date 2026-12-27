@@ -10,6 +10,8 @@ use crate::decode_model::kind;
 use crate::fixed::{DdlStep, Statement};
 use crate::fixed_text;
 use crate::glue::Glue;
+use crate::glue_load::fixed_names_no_ruled_table;
+use crate::rules::Rules;
 use crate::model::Catalog;
 
 const AT: &str = "db.fixed";
@@ -64,6 +66,7 @@ impl<B: Backend> Glue<B> {
             return Err(Error::refused("E_VALIDATION", format!("schema step {at} has the name {:?} again", twice.name)));
         }
         let _one_at_a_time = self.inner.loading.lock().unwrap_or_else(PoisonError::into_inner);
+        let texts: Vec<String> = statements.iter().map(|statement| statement.sql.clone()).collect();
         let shared = {
             let state = self.lock();
             let on_entry = || state.loads.iter().filter(|load| load.entry == name);
@@ -73,11 +76,14 @@ impl<B: Backend> Glue<B> {
             if on_entry().filter(|load| load.fixed).count() >= MOST_OWNERS {
                 return Err(Error::refused("E_CONFLICT", format!("more than {MOST_OWNERS} modules with fixed SQL")));
             }
+            for load in on_entry() {
+                fixed_names_no_ruled_table(owner, &texts, &load.ruled)?;
+            }
             on_entry().next().map(|load| Arc::clone(&load.db))
         };
-        let mut db = self.open_or_join(name, shared, Catalog::default(), &[])?;
+        let mut db = self.open_or_join(name, shared, Catalog::default(), &[], &Rules::default())?;
         db.add_fixed(owner, &statements)?;
-        Ok(self.keep(name, owner, db, Some(steps)))
+        Ok(self.keep(name, owner, db, Some(steps), (Vec::new(), texts)))
     }
 
     /// The schema steps of every module of an entry, in the order of their loads,

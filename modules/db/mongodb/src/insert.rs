@@ -125,8 +125,8 @@ impl Insert {
     }
 
     /// The links of the new row: looked up and locked.
-    pub(crate) async fn check(&self, link: &mut Link<'_>, values: &[Datum]) -> Result<(), Fault> {
-        refs::check(link, &self.checks, values).await
+    pub(crate) async fn check(&self, link: &mut Link<'_>, values: &[Datum], subs: &[Vec<Bson>]) -> Result<(), Fault> {
+        refs::check(link, &self.checks, values, subs).await
     }
 
     /// The next `count` numbers of the int key. The counter stands outside the
@@ -195,9 +195,14 @@ pub(crate) fn words_of(value: &Datum) -> Bson {
     }
 }
 
-pub(crate) async fn run(link: &mut Link<'_>, plan: &Insert, values: &[Datum]) -> Result<MongoRows, Fault> {
+pub(crate) async fn run(
+    link: &mut Link<'_>,
+    plan: &Insert,
+    values: &[Datum],
+    subs: &[Vec<Bson>],
+) -> Result<MongoRows, Fault> {
     let rows = plan.rows(values)?;
-    plan.check(link, values).await?;
+    plan.check(link, values, subs).await?;
 
     let mut missing = 0_i64;
     for column in plan.columns.iter().filter(|c| c.make && c.key.kind == Kind::Int) {

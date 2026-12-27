@@ -18,6 +18,7 @@ use crate::program::Program;
 use crate::ready::Ready;
 use crate::reply::{self, Done, Out};
 use crate::retry::{backoff, Pause};
+use crate::rules::Rights;
 
 /// Most runs of one call, the first one included.
 const ATTEMPTS: u32 = 3;
@@ -40,16 +41,31 @@ impl<D: Driver, P: Pause> Db<D, P> {
         args: &[Datum],
         json: bool,
     ) -> Result<Out, Failure> {
+        self.run_ruled(plan, tx, tenant, now, args, json, &Rights::Absent).await
+    }
+
+    /// [`Db::run`] with the rule sets and the caller of the call.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn run_ruled(
+        &self,
+        plan: usize,
+        tx: Option<u64>,
+        tenant: Option<Datum>,
+        now: i64,
+        args: &[Datum],
+        json: bool,
+        rights: &Rights,
+    ) -> Result<Out, Failure> {
         let ready = self
             .plans
             .get(plan)
             .ok_or_else(|| Failure::Fault(Fault::Broken(format!("there is no plan {plan}"))))?;
-        let number = ready.variant_for(args)?;
+        let tenant = tenant.unwrap_or(Datum::Null);
+        let number = ready.pick(args, &self.rule_sets, rights, &tenant)?;
         let program = &ready.variant(number)?.program;
         // A page's cursor text is read back into its values before anything runs.
         let decoded = cursor::apply(&program.cursors, args)?;
         let args = decoded.as_deref().unwrap_or(args);
-        let tenant = tenant.unwrap_or(Datum::Null);
         if program.tenant && tenant.is_null() {
             return Err(Failure::refused(
                 "E_FORBIDDEN",
@@ -61,6 +77,10 @@ impl<D: Driver, P: Pause> Db<D, P> {
             tenant: &tenant,
             now,
             keys: self.keys.as_deref(),
+            caller: match rights {
+                Rights::Caller(caller) => Some(caller),
+                Rights::Absent | Rights::Unruled => None,
+            },
         };
         match tx {
             Some(id) => self.in_transaction(ready, number, id, &ctx, json).await,
