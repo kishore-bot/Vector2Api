@@ -4,9 +4,12 @@ nonce. Needs `sqlite`, `login` and `testing`."""
 
 import asyncio
 import os
+import re
+import shutil
 import signal
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -15,6 +18,8 @@ from test_login_guide import free_port, wait_for
 
 pytest.importorskip("vector2.login")
 testing = pytest.importorskip("vector2.testing")
+
+from vector2.errors import StartupError  # noqa: E402
 
 PASSWORD = "correct horse battery"
 PUBLIC = "https://api.test"
@@ -233,3 +238,76 @@ async def test_two_workers_take_one_proof_once(tmp_path):
     finally:
         os.killpg(server.pid, signal.SIGTERM)
         server.wait(timeout=30)
+
+
+CLIENT = """
+import { newKey, send } from "./dpop.mjs";
+const API = process.argv[2];
+const key = await newKey();
+const account = { username: "ann", password: "correct horse battery" };
+const signed = await send(key, `${API}/auth/sign-up`, { method: "POST", body: account });
+const tokens = await signed.json();
+const mine = await send(key, `${API}/orders/mine`, { token: tokens.access_token });
+const body = { refresh_token: tokens.refresh_token };
+const next = await send(key, `${API}/auth/refresh`, { method: "POST", body });
+const other = await send(await newKey(), `${API}/orders/mine`, { token: tokens.access_token });
+console.log(signed.status, tokens.token_type, mine.status, next.status, other.status);
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+async def test_the_javascript_client_of_the_page_works(tmp_path, serving):
+    page = (Path(__file__).resolve().parents[2] / "docs" / "login.md").read_text(encoding="utf-8")
+    (tmp_path / "dpop.mjs").write_text(re.search(r"^```js\n(.*?)^```", page, re.M | re.S)[1], encoding="utf-8")
+    (tmp_path / "client.mjs").write_text(CLIENT, encoding="utf-8")
+    text = config(tmp_path, "required", security="dpop_nonce = true")
+    app = await made(tmp_path, text.replace(f'dpop_origins = ["{PUBLIC}"]\n', ""))
+    async with serving(app) as (client, _):
+        # The dev certificate is its own authority.
+        done = await asyncio.to_thread(
+            subprocess.run, ["node", "client.mjs", f"https://localhost:{client.port}"], cwd=tmp_path,
+            env={**os.environ, "NODE_TLS_REJECT_UNAUTHORIZED": "0"}, capture_output=True, text=True, timeout=60)
+    assert done.stdout.split() == ["200", "DPoP", "200", "200", "401"], done.stdout + done.stderr
+
+
+async def test_a_release_app_without_an_address_does_not_start(tmp_path, monkeypatch):
+    text = config(tmp_path, "optional").replace(f'dpop_origins = ["{PUBLIC}"]\n', "")
+    monkeypatch.setenv("VECTOR_FLAVOR", "release")
+    namespace: dict = {}
+    exec(ORDERS.replace("app = App(Orders)\n", ""), namespace)
+    with pytest.raises(StartupError, match="dpop_origins"):
+        file_app(tmp_path, text, namespace["Orders"])
+
+
+@pytest.mark.skipif(shutil.which("openssl") is None, reason="needs openssl")
+def test_a_second_app_with_oidc_checks_the_same(tmp_path):
+    pytest.importorskip("vector2.oidc")
+    from test_login_two_apps import Pair
+
+    def login(text):
+        return text.replace("[login]\n", '[login]\ndpop = "optional"\n')
+
+    def trust(text):
+        return text.replace("[oidc]\n", '[oidc]\ndpop = "optional"\n')
+
+    owner, thief = testing.DpopKey(), testing.DpopKey()
+    with Pair(tmp_path, login, trust) as pair:
+        issuer, other = Client(pair.login_port), Client(pair.trust_port)
+        url = f"https://localhost:{pair.login_port}/auth/sign-up"
+        headers = {"dpop": owner.proof("POST", url)}
+        answer = issuer.send("POST", "/auth/sign-up", {"username": "ann", "password": PASSWORD}, headers)
+        assert answer.status == 200 and answer.json["token_type"] == "DPoP", answer.text
+        token = answer.json["access_token"]
+        url = f"https://localhost:{pair.trust_port}/orders/mine"
+
+        def mine(headers):
+            return other.send("GET", "/orders/mine", None, headers)
+
+        def proven(key):
+            return {"authorization": f"DPoP {token}", "dpop": key.proof("GET", url, token=token)}
+
+        good = proven(owner)
+        assert mine(good).status == 200, mine(proven(owner)).text
+        assert mine(good).status == 401, "the same proof again"
+        refused(mine(proven(thief)), "invalid_token")
+        refused(mine({"authorization": f"Bearer {token}"}), "invalid_token")

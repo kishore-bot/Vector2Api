@@ -84,6 +84,14 @@ openssl x509 -req -in certs/login.csr -CA certs/ca.pem -CAkey certs/ca.key -CAcr
   -days 30 -extfile certs/names -out certs/login.pem
 ```
 
+## Bound tokens (DPoP)
+
+With `dpop = "optional"` or `"required"` under `[oidc]` the app takes tokens that
+the provider bound to a key of the client (`cnf.jkt`, RFC 9449) with a proof of
+that key, and with `required` only those. With `off`, the default, such a token
+is refused. Set `[security] dpop_origins` to the addresses that clients use. The
+checks are those of [login.md](login.md#a-stolen-token-is-worthless-dpop).
+
 ## What the second app cannot know
 
 - A logout, a new password or a switched-off account at the first app: the
