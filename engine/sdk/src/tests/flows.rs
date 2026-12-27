@@ -121,6 +121,7 @@ impl Engine {
             cancel: fake_cancel,
             uses: ptr::null(),
             uses_len: 0,
+            test: ptr::null(),
         });
         let empty = Arena::new(&Val::List(Vec::new())).unwrap();
         let mut out = MaybeUninit::<Answer>::uninit();

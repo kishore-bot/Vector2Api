@@ -23,6 +23,7 @@ __all__ = [
     "main",
     "module_ask",
     "module_call",
+    "test_run",
     "module_flow",
     "remote_asker",
     "remote_asker_end",
@@ -353,3 +354,6 @@ class Served:
     def finish(self, failed: bool) -> None: ...
 
 def remote_served(traceparent: str, name: str) -> Served: ...
+
+
+def test_run(on: bool) -> None: ...

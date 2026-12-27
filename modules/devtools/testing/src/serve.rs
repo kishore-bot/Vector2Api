@@ -10,6 +10,7 @@ use serde_json::json;
 use crate::databases::{self, File};
 use crate::input;
 use crate::routes::Routes;
+use crate::sent::Keepers;
 use crate::settings::{FUZZ, OUTER_NET, RUN, Settings, closed_network};
 
 const ROUTES: usize = 0;
@@ -24,6 +25,7 @@ pub struct State {
     routes: Ask,
     call: Ask,
     listed: OnceLock<Arc<Routes>>,
+    pub(crate) keepers: Keepers,
 }
 
 impl State {
@@ -55,10 +57,12 @@ impl State {
         };
         let uses = host.uses();
         let fuzz = fuzz.is_some() && files.is_some();
-        Ok(Self { settings, files, fuzz, routes: uses.ask(ROUTES)?, call: uses.ask(CALL)?, listed: OnceLock::new() })
+        let (routes, call) = (uses.ask(ROUTES)?, uses.ask(CALL)?);
+        let keepers = Keepers::open(uses)?;
+        Ok(Self { settings, files, fuzz, routes, call, listed: OnceLock::new(), keepers })
     }
 
-    fn files(&self) -> Result<&[File], Error> {
+    pub(crate) fn files(&self) -> Result<&[File], Error> {
         self.files.as_deref().ok_or_else(|| {
             Error::refused("E_FORBIDDEN", "only the test client may use this: vector2.testing.Client")
         })

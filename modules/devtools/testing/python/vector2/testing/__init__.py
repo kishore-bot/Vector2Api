@@ -13,6 +13,23 @@ that is not marked for tests."""
 
 from vector2.testing._blocking import Blocking
 from vector2.testing._client import Client, Response, caller
-from vector2.testing._sent import Sent, SentEvent
+from vector2.testing._jobs import JobFailed, JobRun, SentJob
+from vector2.testing._reply import Reply
+from vector2.testing._sent import Sent, SentAttachment, SentCall, SentEvent, SentMail, SentMessage
 
-__all__ = ["Blocking", "Client", "Response", "Sent", "SentEvent", "caller"]
+__all__ = [
+    "Blocking",
+    "Client",
+    "JobFailed",
+    "JobRun",
+    "Reply",
+    "Response",
+    "Sent",
+    "SentAttachment",
+    "SentCall",
+    "SentEvent",
+    "SentJob",
+    "SentMail",
+    "SentMessage",
+    "caller",
+]

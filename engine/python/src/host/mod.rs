@@ -48,6 +48,7 @@ pub(crate) use atlas::want as want_atlas;
 pub(crate) use asker::Asker;
 pub(crate) use contract::Contract;
 pub(crate) use asking::{module_ask, module_call, module_flow};
+pub(crate) use modules::test_run;
 pub(crate) use delivery::{listen, module_drain, signalled};
 pub(crate) use remote::{remote_asker, remote_asker_end, remote_scope, remote_served};
 pub(crate) use direct::refusal;

@@ -5,6 +5,7 @@ use v2_sdk::Error;
 
 use crate::core::Core;
 use crate::db::Rows;
+use crate::kept::Keeper;
 use crate::provider::{Message, Outcome, Provider, Way};
 use crate::queue::{Ended, RETRIES, Taken};
 
@@ -71,5 +72,9 @@ pub(crate) async fn run(core: &Core, way: Way, taken: &Taken) -> Ended {
         return ("dead", "bad_job".to_owned());
     };
     let rows = Rows { core, tenant: &taken.tenant };
+    if v2_sdk::test::on() {
+        let keeper = Keeper { kept: &core.kept, way: way.name() };
+        return deliver(&rows, &keeper, id, taken.attempt).await;
+    }
     deliver(&rows, provider.as_ref(), id, taken.attempt).await
 }

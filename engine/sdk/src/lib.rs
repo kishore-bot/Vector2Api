@@ -30,6 +30,7 @@ mod module;
 mod reply;
 pub mod settings;
 mod table;
+pub mod test;
 mod value;
 
 #[cfg(test)]

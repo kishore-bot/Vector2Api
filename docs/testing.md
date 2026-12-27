@@ -66,9 +66,6 @@ async def test_the_clock():
         ...
 ```
 
-Mail that your code sends through an injected `Mailer` can be kept this way. A
-`Mailer()` that your code makes itself is not replaced and really sends.
-
 ## Databases
 
 Every database of the app must be marked for tests: the word `test` in the name
@@ -83,14 +80,51 @@ new: what one test writes, the next one sees.
 
 ## What was sent
 
+While a client runs, nothing leaves the computer. A mail is checked and built and
+then kept, also from a `Mailer()` that your code makes itself. An SMS or a push of
+`notify` is kept. A call of `vector2.http` gets the answer that the test gives.
+
 ```python
-await client.call(Orders.place, Order("tea"), caller=ada)
-assert [one.name for one in await client.sent.events()] == ["Placed"]
+from vector2.testing import Client, Reply
+
+async with Client(app) as client:
+    await client.answer("GET", "https://api.example.org/v1/latest", Reply(json=Rates("eur", 7)))
+    await client.call(Orders.place, Order("tea"), caller=ada)
+
+    assert [one.to for one in await client.sent.mails()] == [("ada@example.com",)]
+    assert (await client.sent.calls())[0].status == 200
+    assert [one.name for one in await client.sent.events()] == ["Placed"]
 ```
 
-`client.sent.events()` gives the stored events of this client, of all tenants. It
-needs the module `events`. In a test that is not `async`: `client.events()`.
-Mails, jobs and calls to other servers cannot be read back.
+- `answer` takes the whole address. `Reply(json=..., status=..., body=...)`. A call
+  without an answer fails with `Unavailable`; the text is the line to write.
+- `sent.mails()`, `.calls()`, `.jobs()`, `.messages()` and `.events()` give typed
+  classes, also in a test that is not `async` (`client.mails()`).
+- `messages()` and the webhooks go out through jobs of their module, which run on
+  their own: give them a moment.
+
+Every other module that changes something on another computer (webhooks,
+payments, AI models, storage) is stopped: a POST, PUT, PATCH or DELETE that would
+leave this computer fails. A GET or HEAD still goes, so that sign-in keys can be
+read at the start. Brokers (NATS, Kafka, Redis, MQTT), `remote` services and a
+library of your own are not held back: point them at this computer.
+
+## Jobs
+
+In a client no job runs on its own, and no schedule. The test says when:
+
+```python
+await client.call(Orders.place, Order("tea"), caller=ada)
+waiting = await client.sent.jobs()
+assert waiting[0].name == "Orders.pack"
+assert waiting[0].argument(Orders.pack, "order") == Order("tea")
+await client.run_jobs()
+```
+
+`run_jobs` runs what is due now, one after the other, also the jobs that these
+put in, and the schedules that are due. It gives a `JobRun` for each. When one
+does not end well it raises `JobFailed` with the class of its error; the text
+and the traceback are in the log, as for every job.
 
 ## pytest
 

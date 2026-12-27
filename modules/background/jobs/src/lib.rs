@@ -48,6 +48,7 @@ mod settings;
 mod start;
 mod state;
 mod store;
+mod test;
 
 use std::sync::Arc;
 
@@ -87,6 +88,8 @@ impl Module for Jobs {
         Service::later("jobs.saga_start/1", saga::ask::saga_start),
         Service::later("jobs.person_export/1", person::export),
         Service::later("jobs.person_erase/1", person::erase),
+        Service::later("jobs.test_list/1", test::test_list),
+        Service::later("jobs.test_run/1", test::test_run),
     ];
 
     fn open(settings: JobSettings, host: &Host) -> Result<Arc<Core>, Error> {

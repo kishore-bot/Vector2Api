@@ -13,6 +13,7 @@ pub mod judge;
 pub mod maker;
 mod routes;
 pub mod runner;
+mod sent;
 mod serve;
 pub mod settings;
 mod values;
@@ -37,6 +38,9 @@ impl Module for Testing {
         Service::later("testing.request/1", serve::request),
         Service::later("testing.fuzz_routes/1", serve::fuzz_routes),
         Service::later("testing.fuzz_run/1", serve::fuzz_run),
+        Service::later("testing.sent/1", sent::sent),
+        Service::later("testing.answer/1", sent::answer),
+        Service::later("testing.run_jobs/1", sent::run_jobs),
     ];
 
     fn open(settings: Settings, host: &Host) -> Result<State, Error> {

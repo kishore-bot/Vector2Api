@@ -19,6 +19,8 @@ static const size_t layout[] = {
     AT(v2_module_table, close), AT(v2_module_table, free),
     LAYOUT(v2_host), AT(v2_host, head), AT(v2_host, self), AT(v2_host, done), AT(v2_host, log),
     AT(v2_host, find), AT(v2_host, start), AT(v2_host, cancel), AT(v2_host, uses), AT(v2_host, uses_len),
+    AT(v2_host, test),
+    LAYOUT(v2_test), AT(v2_test, on), AT(v2_test, offset),
 };
 static const uint32_t constants[] = {
     V2_VERSION, V2_NULL, V2_BOOL, V2_INT, V2_FLOAT, V2_TEXT, V2_BYTES, V2_LIST,

@@ -14,6 +14,11 @@ use v2_sdk::Error;
 
 pub(crate) use target::check_base;
 
+/// The whole address of a call, as a real one would ask it.
+pub(crate) fn address(base: &str, path: &str) -> Result<String, Error> {
+    target::initial(base, path).map(|uri| uri.to_string())
+}
+
 const MAX_RESPONSE: usize = 16 * 1024 * 1024;
 const MAX_HEADERS_BYTES: usize = 64 * 1024;
 const RETRY_CAP: Duration = Duration::from_secs(5);

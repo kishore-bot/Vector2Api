@@ -56,6 +56,19 @@ class Blocking:
         """`client.sent.events()`, waited for."""
         return self._waited(self._client.sent.events)(quiet=quiet)
 
+    def mails(self):
+        """`client.sent.mails()`, waited for."""
+        return self._waited(self._client.sent.mails)()
+
+    def calls(self):
+        return self._waited(self._client.sent.calls)()
+
+    def jobs(self):
+        return self._waited(self._client.sent.jobs)()
+
+    def messages(self):
+        return self._waited(self._client.sent.messages)()
+
     def _waited(self, method):
         def waited(*args, **kwargs):
             done = self._loop.create_future()

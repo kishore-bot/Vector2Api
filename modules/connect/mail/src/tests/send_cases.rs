@@ -69,6 +69,7 @@ fn send_to(
             settings: Arc::new(settings),
             tls,
             host: None,
+            kept: Default::default(),
         };
         let result = run(mailer, id, envelope).await;
         let seen = relay.await.expect("the fake relay ends");

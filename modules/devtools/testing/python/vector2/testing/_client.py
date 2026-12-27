@@ -9,6 +9,7 @@ import enum
 import inspect
 import json
 import os
+import sys
 from collections.abc import Callable, Iterable
 from datetime import date, time
 from decimal import Decimal
@@ -16,6 +17,8 @@ from uuid import UUID
 
 from vector2 import _engine, _loop, errors
 from vector2._engine import App, Caller, Secret
+from vector2.testing._jobs import JobFailed, JobRun
+from vector2.testing._reply import Reply
 from vector2.testing._sent import Sent
 from vector2.testing._typed import returned
 
@@ -126,17 +129,49 @@ class Client:
         # A broken rule of the flavor stops the start before anything changes.
         for warning in self.app._enforce():
             _loop.log.warning(warning)
-        await self._prepare()
-        serving = _loop.serving(self.app, listen=False)
-        with _marked("open"):
-            await serving.__aenter__()
+        # From here on the modules keep what they would send. It stops with the
+        # client, also when the start fails.
+        _engine.test_run(True)
+        try:
+            await self._prepare()
+            serving = _loop.serving(self.app, listen=False)
+            with _marked("open"):
+                await serving.__aenter__()
+        except BaseException:
+            _engine.test_run(False)
+            raise
         self._serving = serving
-        await self.sent._start()
+        try:
+            await self.sent._start()
+        except BaseException:
+            await self.__aexit__(*sys.exc_info())
+            raise
         return self
 
     async def __aexit__(self, *error):
         serving, self._serving = self._serving, None
-        return await serving.__aexit__(*error)
+        try:
+            return await serving.__aexit__(*error)
+        finally:
+            _engine.test_run(False)
+
+    async def answer(self, method: str, url: str, reply: Reply):
+        """What the call `method url` of `vector2.http` gets in this test. `url`
+        is the whole address. A later answer for the same call replaces it."""
+        body = reply.body
+        if body is None:
+            body = b"" if reply.json is None else _json(reply.json)
+        values = (method.upper(), url, reply.status, body)
+        await _engine.module_ask("testing.answer/1", values, None, "")
+
+    async def run_jobs(self) -> list[JobRun]:
+        """Runs the jobs that are due now, one after the other, also those that
+        they put in. `JobFailed` when one does not end well."""
+        found = json.loads(await _engine.module_ask("testing.run_jobs/1", (), None, ""))
+        runs = [JobRun(*one) for one in found]
+        if any(one.outcome != "done" for one in runs):
+            raise JobFailed(runs)
+        return runs
 
     async def _prepare(self):
         """Before the app starts: the module has checked the databases when it

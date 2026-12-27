@@ -43,6 +43,8 @@ pub(crate) enum Start {
 pub(crate) unsafe fn open<M: Module>(raw: *const abi::Host, settings: *const Cell<'_>, ticket: u64) -> *mut c_void {
     // SAFETY: promised by the caller.
     let host = unsafe { Host::from_raw(raw) };
+    // SAFETY: the same table; the engine gives a `test` that lives with the program.
+    unsafe { crate::test::learn(raw) };
     let (state, answer) = open_state::<M>(settings, host);
     let done = Done { ticket, answer };
     #[cfg(feature = "async")]

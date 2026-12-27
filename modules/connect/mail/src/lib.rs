@@ -24,6 +24,7 @@ mod deliver;
 mod encode;
 mod fault;
 mod ids;
+mod kept;
 mod kinds;
 mod message;
 mod mime;
@@ -55,7 +56,10 @@ impl Module for Mail {
 
     const NAME: &'static str = "mail";
     const RELEASE: &'static str = env!("CARGO_PKG_VERSION");
-    const SERVICES: &'static [Service<Mailer>] = &[Service::later("mail.send/1", send)];
+    const SERVICES: &'static [Service<Mailer>] = &[
+        Service::later("mail.send/1", send),
+        Service::later("mail.sent/1", kept::sent),
+    ];
 
     fn open(settings: MailSettings, host: &Host) -> Result<Mailer, Error> {
         // A plain connection has no TLS setup at all; the others load the roots once here.
@@ -67,6 +71,7 @@ impl Module for Mail {
             settings: Arc::new(settings),
             tls: config,
             host: Some(*host),
+            kept: kept::Kept::default(),
         })
     }
 }
