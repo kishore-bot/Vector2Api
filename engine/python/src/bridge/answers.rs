@@ -170,9 +170,8 @@ fn refusal(py: Python<'_>, code: &str, message: &str) -> PyErr {
     if code.contains(':') {
         let again = py
             .import("vector2.errors")
-            .and_then(|module| module.getattr("_CHECKED"))
-            .and_then(|known| known.get_item((code, message)))
-            .and_then(|written| py.import("copy")?.call_method1("copy", (written,)));
+            .and_then(|module| module.getattr("_again"))
+            .and_then(|again| again.call1((code, message)));
         return match again {
             Ok(exception) => PyErr::from_value(exception),
             Err(error) => error,

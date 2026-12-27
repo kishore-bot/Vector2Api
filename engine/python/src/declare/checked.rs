@@ -35,6 +35,18 @@ impl Builder {
         }
     }
 
+    /// Whether a `Secret` is somewhere inside.
+    pub fn has_secret(&self) -> bool {
+        match self {
+            Self::Secret => true,
+            Self::Object(_, fields, ..) => fields.iter().any(|(_, one)| one.has_secret()),
+            Self::List(one) | Self::Many(one) => one.has_secret(),
+            Self::Tuple(places) => places.iter().any(Self::has_secret),
+            Self::Union(members) => members.iter().any(|(_, one)| one.has_secret()),
+            Self::Plain | Self::FromText(_) | Self::Choice(_) => false,
+        }
+    }
+
     /// [`Builder::data`] for a body with checks. A refusal is raised as
     /// `Invalid`, with the place of each object that refused.
     pub fn checked_data<'py>(&self, py: Python<'py>, data: &Data) -> PyResult<Bound<'py, PyAny>> {

@@ -10,6 +10,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
 use v2_config::{Config, FLAVOR_VARIABLE, LimitSettings, Shape};
 use v2_inject::{From, Graph, Kind, Provider, Step};
+use v2_router::Origin;
 
 use super::app::{App, SEALED};
 use super::atlas;
@@ -18,6 +19,7 @@ use super::checks::{check_borders, feature_chains, refuse_hooked_contracts};
 use super::doors::check_web;
 use super::events_list;
 use super::make::makers;
+use super::make::Maker;
 use super::modules;
 use super::reach::{self, Reach};
 use super::remote::{self, Part};
@@ -29,7 +31,7 @@ use crate::checking;
 use crate::circles;
 use crate::declare::{
     answers_tables, check_error_classes, forgotten, Access, After, Chain, Collected, Features, PyWorld, Tools, UNIT, UnitMark, WorkArg,
-    Naming, WorkDraft, app_wrapper, caller_globals, collect_after, collect_work, compile, forgotten_after,
+    Naming, WorkDraft, Operation, app_wrapper, caller_globals, collect_after, collect_work, compile, forgotten_after,
     find_givers, hooks_of, module_of, own, type_name,
 };
 use crate::errors::{from_core, stop};
@@ -449,10 +451,8 @@ pub(super) fn app<'py>(
     let dpop = dpop::asked(&mut config, &security)?;
     let unrouted = match answer {
         Some(class) => {
-            tools.names.naming.set(Naming::read(json_names, "App")?);
-            let made = app_wrapper(&tools, class);
-            tools.names.naming.set(Naming::Internal);
-            made?
+            tools.names.route.set(Naming::read(json_names, "App")?);
+            tools.edge(|| app_wrapper(&tools, class))?
         }
         None => None,
     };
@@ -463,6 +463,8 @@ pub(super) fn app<'py>(
              errors from [server], or answer= from App, the features, units and routes."
         );
     }
+    let logins = [modules.as_ref().and_then(|plan| plan.auth_cookie()), security.session_cookie.as_deref()];
+    refuse_login_cookies(&compiled, logins)?;
     let web = Web::read(&mut config, modules.as_ref(), security.session_cookie)?;
     if checking::active() {
         answers_tables(py, &units, compiled.iter().map(|(one, _)| &**one), apart)?;
@@ -679,4 +681,22 @@ fn folder_of_caller(py: Python<'_>) -> PyResult<PathBuf> {
         .and_then(Path::parent)
         .map(Path::to_path_buf);
     Ok(folder.unwrap_or_default())
+}
+
+/// A handler that read the cookie of the login could give it away, or believe it
+/// without the checks of the engine. Asked here, so `vector2 check` says it too.
+fn refuse_login_cookies(compiled: &[(Arc<Operation>, Arc<[Maker]>)], logins: [Option<&str>; 2]) -> PyResult<()> {
+    for (operation, _) in compiled {
+        for param in &operation.query_params {
+            if matches!(param.origin(), Origin::Cookie) && logins.contains(&Some(param.name())) {
+                stop!(
+                    "{}: the cookie {} holds the login of the app, which the engine checks itself. Take \
+                     `caller: Caller`, or give the cookie another name.",
+                    operation.name,
+                    param.name()
+                );
+            }
+        }
+    }
+    Ok(())
 }

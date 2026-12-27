@@ -19,6 +19,8 @@ pub struct QuerySchema {
     params: Vec<Param>,
     /// Some parameter is a header or a cookie.
     head: bool,
+    /// Some parameter is a filter class.
+    grouped: bool,
     /// How many values are collected: one for each parameter, one for each
     /// field of a filter class.
     cells: usize,
@@ -28,7 +30,8 @@ impl QuerySchema {
     pub fn new(params: Vec<Param>) -> Self {
         let head = params.iter().any(|one| matches!(one.origin, Origin::Header(_) | Origin::Cookie));
         let cells = params.iter().map(width).sum();
-        Self { params, head, cells }
+        let grouped = params.iter().any(|one| matches!(one.origin, Origin::Group(_)));
+        Self { params, head, grouped, cells }
     }
 
     /// The header and cookie parameters.
@@ -75,6 +78,15 @@ impl QuerySchema {
                 at += width(param);
             }
         }
+        // Without a filter class each cell is an argument, in the same place.
+        if !self.grouped {
+            let args = cells
+                .into_iter()
+                .zip(&self.params)
+                .map(|(cell, param)| finish(param, cell, place(param), &mut problems))
+                .collect();
+            return done(args, problems);
+        }
         let mut cells = cells.into_iter();
         let mut args = Vec::with_capacity(self.params.len());
         for param in &self.params {
@@ -89,22 +101,10 @@ impl QuerySchema {
                     });
                     Data::Object(fields.collect())
                 }
-                origin => {
-                    let place = match origin {
-                        Origin::Header(_) => Place::Header,
-                        Origin::Cookie => Place::Cookie,
-                        _ => Place::Query,
-                    };
-                    finish(param, cells.next().flatten(), place, &mut problems)
-                }
+                _ => finish(param, cells.next().flatten(), place(param), &mut problems),
             });
         }
-        problems.truncate(MAX_PROBLEMS);
-        if problems.is_empty() {
-            Ok(args)
-        } else {
-            Err(problems)
-        }
+        done(args, problems)
     }
 
     /// The parameter that a name of the query belongs to, and its cell.
@@ -123,6 +123,24 @@ impl QuerySchema {
             at += width(param);
         }
         None
+    }
+}
+
+/// Where the problems of a parameter are.
+fn place(param: &Param) -> Place {
+    match param.origin {
+        Origin::Header(_) => Place::Header,
+        Origin::Cookie => Place::Cookie,
+        _ => Place::Query,
+    }
+}
+
+fn done(args: Vec<Data>, mut problems: Vec<Problem>) -> Result<Vec<Data>, Vec<Problem>> {
+    problems.truncate(MAX_PROBLEMS);
+    if problems.is_empty() {
+        Ok(args)
+    } else {
+        Err(problems)
     }
 }
 

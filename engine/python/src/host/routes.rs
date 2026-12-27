@@ -9,7 +9,7 @@ use pyo3::PyResult;
 use v2_config::LimitSettings;
 use v2_core::limits::Gate;
 use v2_core::{Response, TenantLimits, Tenants};
-use v2_router::{Origin, QuerySchema};
+use v2_router::QuerySchema;
 use v2_runtime::{Call, Languages, Reply, Route, SessionRule};
 use v2_security::{RateStore, RouteRate, local_rates};
 
@@ -135,8 +135,6 @@ pub(super) fn routes<'a>(
     languages: Option<&Arc<Languages>>,
     // By the number of the route: Python answers what the engine refuses.
     answered: &[bool],
-    // `[security] session_cookie`, which no handler reads.
-    session_cookie: Option<&str>,
 ) -> PyResult<Vec<Route>> {
     let mut gates: HashMap<usize, Arc<Gate>> = HashMap::new();
     let mut routes = Vec::new();
@@ -147,19 +145,6 @@ pub(super) fn routes<'a>(
         operations.into_iter().enumerate().zip(directs).zip(steps)
     {
         let (method, path) = (from.method.clone(), &from.path);
-        let login = door.cookie.as_ref().map(|login| &*login.name);
-        for param in &from.query_params {
-            if matches!(param.origin(), Origin::Cookie)
-                && [login, session_cookie].contains(&Some(param.name()))
-            {
-                stop!(
-                    "{}: the cookie {} holds the login of the app, which the engine checks itself. \
-                     Take `caller: Caller`, or give the cookie another name.",
-                    from.name,
-                    param.name()
-                );
-            }
-        }
         let at = |method| At { method, path, number, from };
         let gated = step.is_some();
         let (around, max_body, rate) = match step {

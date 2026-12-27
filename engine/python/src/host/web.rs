@@ -65,10 +65,6 @@ impl Web {
         Ok(None)
     }
 
-    pub fn session_cookie(&self) -> Option<&str> {
-        self.session_cookie.as_deref()
-    }
-
     /// The app with these settings. It must have all its routes.
     pub fn apply(&self, app: Routes, languages: Option<Arc<Languages>>) -> PyResult<Routes> {
         let mut app = self.pulse.apply(app)?;

@@ -15,6 +15,16 @@ __all__ = [
 _CHECKED: dict = {}
 
 
+def _again(code: str, message: str) -> "VectorError":
+    """A new error like the one that was written in a `check`. Its `__init__` does
+    not run again: it may take other words than the message."""
+    written = _CHECKED[code, message]
+    made = BaseException.__new__(type(written))
+    made.args = written.args
+    made.__dict__.update(written.__dict__)
+    return made
+
+
 @dataclasses.dataclass(frozen=True, slots=True)
 class Problem:
     """One entry of `fields`: a value that was refused."""

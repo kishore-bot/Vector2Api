@@ -27,6 +27,17 @@ class TooMany(VectorError):
     code = "E_TOO_MANY"
 
 
+class Sold(VectorError):
+    """Its own words are not those of its `__init__`."""
+
+    status = 409
+    code = "E_SOLD"
+
+    def __init__(self, item):
+        super().__init__(f"{item} is sold")
+        self.item = item
+
+
 class Full(Conflict):
     """A class that keeps the code of its base."""
 
@@ -55,6 +66,7 @@ class Stock:
         check(item.left < 100, TooMany("ask for less"))
         check(item.left != 7, Full("it is full"))
         check(item.left != 8, Forbidden("not yours"))
+        check(item.left != 9, Sold("tea"))
         return item
 
     @query(path="/python/{id}", public=True)
@@ -111,6 +123,7 @@ WANTED = {
     100: (429, "E_TOO_MANY", "ask for less"),
     7: (409, "E_CONFLICT", "it is full"),
     8: (403, "E_FORBIDDEN", "not yours"),
+    9: (409, "E_SOLD", "tea is sold"),
 }
 
 

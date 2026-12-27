@@ -144,7 +144,8 @@ POST /users/create {"first_name":"Ann","e-mail":"a@b"} -> 422
 - Python names stay everywhere else: jobs, events, calls between services,
   messages of a `@session`, the dataclass of an `@on_error(status=)` answer, and
   in a test with `client.call`. `client.get` and `client.post` speak as a client
-  does.
+  does. `client.call` renames by key alone, so it can be wrong when one Python
+  name has two names outside on one route.
 - The names are made at the start. A route without Python stays without Python:
   its answer gets the new keys in one pass over the bytes. When one Python name
   is renamed in one class of an answer and not in another, that route runs in

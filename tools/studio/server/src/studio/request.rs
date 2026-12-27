@@ -113,7 +113,7 @@ pub fn build(route: &Route, values: &BTreeMap<String, String>) -> Result<Request
                     None => {}
                 },
             },
-            In::Header | In::Unknown => {}
+            In::Header | In::Cookie | In::Unknown => {}
         }
     }
     if !query.is_empty() {

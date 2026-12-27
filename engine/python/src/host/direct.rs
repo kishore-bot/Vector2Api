@@ -48,7 +48,7 @@ pub(super) struct Direct {
     rules: Option<Box<[i64]>>,
     replica: bool,
     /// The keys of the module's JSON that are written otherwise outside.
-    renames: Box<[(Box<str>, Box<str>)]>,
+    renames: Arc<[(Box<str>, Box<str>)]>,
 }
 
 /// Whether any method of the class calls a module. It reads the class and its

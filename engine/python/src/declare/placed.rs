@@ -158,6 +158,10 @@ pub(super) fn compile<'py>(
     if matches!(shape.ty, Type::Tuple(_) | Type::Union(_)) {
         stop!("{here}: {word} takes one type, such as str or int, or a list of one");
     }
+    // Headers and cookies are not logged; addresses are.
+    if matches!(marked.mark, Mark::Query) && shape.builder.has_secret() {
+        stop!("{here} is a Secret. Addresses end up in logs, so take it in the body.");
+    }
     if let Type::List { item, max_len, .. } = &mut shape.ty {
         if matches!(marked.mark, Mark::Cookie(_)) {
             stop!("{here}: a cookie has one value. Write str, int or another single type.");
@@ -291,7 +295,7 @@ fn filter<'py>(
     }
     for (key, builder) in &builders {
         // A secret would end up in the logs of addresses.
-        if matches!(builder, Builder::Secret) {
+        if builder.has_secret() {
             let place = format!("{here}, field {}", key.bind(tools.py));
             stop!("{place} is a Secret. Addresses end up in logs, so take it in the body.");
         }

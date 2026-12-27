@@ -280,7 +280,7 @@ pub(crate) fn compile<'py>(
             };
             let said = unit.json_names.as_deref().or(names_of[number].as_deref());
             let naming = Naming::read(said, &format!("{}.{name}", type_name(class)))?;
-            tools.names.naming.set(naming);
+            tools.names.route.set(naming);
             tools.names.seen.take();
             let handler = Handler {
                 tools,
@@ -298,9 +298,7 @@ pub(crate) fn compile<'py>(
                 chain: &chain,
                 wrapper: wrappers[number].as_ref(),
             };
-            let compiled = handler.compile(graph);
-            tools.names.naming.set(Naming::Internal);
-            let draft = match compiled {
+            let draft = match handler.compile(graph) {
                 Ok(draft) => draft,
                 Err(error) => {
                     let written = member.getattr_opt("__func__")?.unwrap_or_else(|| member.clone());
@@ -426,9 +424,7 @@ impl<'py> Handler<'_, 'py> {
                     stop!("{here}: there is one session. Remove the second Session.");
                 }
                 // Messages of a session keep the Python names.
-                let naming = tools.names.naming.replace(Naming::Internal);
                 session = Some(Arc::new(tools.session_shape(&hint, &here)?));
-                tools.names.naming.set(naming);
                 sources.push(Source::Session);
                 continue;
             }
@@ -471,13 +467,13 @@ impl<'py> Handler<'_, 'py> {
                 if at.is_some() {
                     stop!("{here} is part of the path, so it takes no Header(), Cookie() or Query()");
                 }
-                let placed = placed::compile(tools, &parameter, &hint, marked, &here)?;
+                let placed = tools.edge(|| placed::compile(tools, &parameter, &hint, marked, &here))?;
                 params.extend(placed.params);
                 sources.push(Source::Query(query_params.len(), placed.argument));
                 query_params.push(placed.param);
                 continue;
             }
-            let shape = tools.shape(&hint, &here)?;
+            let shape = tools.edge(|| tools.shape(&hint, &here))?;
             if shape.is_body() && at.is_none() {
                 if mark.session {
                     stop!("{here}: a session has no body. Take it as a message of the Session.");
@@ -509,7 +505,7 @@ impl<'py> Handler<'_, 'py> {
             }
             let outside = match at {
                 Some(_) => parameter.name.clone(),
-                None => tools.outside(&parameter.name, Some(&hint), &here)?,
+                None => tools.edge(|| tools.outside(&parameter.name, Some(&hint), &here))?,
             };
             let (param, argument) = single(&parameter, &outside, shape, &here)?;
             match at {
@@ -586,7 +582,7 @@ impl<'py> Handler<'_, 'py> {
         self.check_door_rows(door.as_ref(), said.permission.as_deref())?;
         let answers = match streams || mark.session {
             true => None,
-            false => self.answers(&names, &hints)?,
+            false => tools.edge(|| self.answers(&names, &hints))?,
         };
         // Of a stream the type is `AsyncIterator[T]`: the promise is that of `T`.
         let promised = match hints.get_item("return")? {
@@ -600,7 +596,7 @@ impl<'py> Handler<'_, 'py> {
         // What goes in is named by now: the answer is collected apart.
         let taken = tools.names.seen.take();
         let promise = match promised {
-            Some(hint) if !mark.session => Promise::of(tools, &hint, place)?.map(Arc::new),
+            Some(hint) if !mark.session => tools.edge(|| Promise::of(tools, &hint, place))?.map(Arc::new),
             _ => None,
         };
         let answered = tools.names.seen.replace(taken);
@@ -638,8 +634,8 @@ impl<'py> Handler<'_, 'py> {
                 },
                 output: match streams {
                     _ if !self.describe || mark.session => None,
-                    true => describe::item(tools, &hints, place),
-                    false => describe::output(tools, &hints, place),
+                    true => tools.edge(|| describe::item(tools, &hints, place)),
+                    false => tools.edge(|| describe::output(tools, &hints, place)),
                 },
                 sent_names,
                 answer_names: Renames::of(&answered),

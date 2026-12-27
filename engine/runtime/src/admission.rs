@@ -323,7 +323,7 @@ fn with_head(request: &str, schema: &QuerySchema, headers: &HeaderMap) -> Box<st
         match param.origin() {
             Origin::Header(name) => {
                 for value in headers.get_all(name) {
-                    let _ = write!(said, "\n{name}: {value:?}");
+                    let _ = write!(said, "\n{name}: {}", value.as_bytes().escape_ascii());
                 }
             }
             _ => {

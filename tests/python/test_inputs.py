@@ -12,7 +12,7 @@ from typing import Annotated, Literal
 import pytest
 
 from vector2 import (
-    App, Caller, Cookie, Header, MaxLen, MinLen, Query, Range, command, guard, query, unit,
+    App, Caller, Cookie, Header, MaxLen, MinLen, Query, Range, Secret, command, guard, query, unit,
 )
 from vector2.errors import Invalid, StartupError
 
@@ -47,6 +47,11 @@ class Seen:
     theme: str
     tag: list[int]
     trace: list[str]
+
+
+@dataclass
+class Secrets:
+    keys: list[Secret] = field(default_factory=list)
 
 
 @guard
@@ -202,6 +207,9 @@ async def test_a_guard_sees_the_declared_headers(serving):
         (Annotated[list[list[str]], Query()], ..., "single values"),
         (Annotated[TaskFilter, Query()], TaskFilter(), "always built"),
         (Annotated[TaskFilter, Header("X")], ..., "Query()"),
+        (Annotated[Secret, Query()], ..., "is a Secret"),
+        (Annotated[list[Secret], Query()], ..., "is a Secret"),
+        (Annotated[Secrets, Query()], ..., "is a Secret"),
     ],
     ids=str,
 )
@@ -427,3 +435,31 @@ class Seen:
 
 app = App(Seen)
 '''
+
+
+@pytest.mark.parametrize("words", [("serve",), ("check",)], ids=str)
+async def test_the_cookie_of_the_sessions_is_not_read(tmp_path, words):
+    config = TCP + '[security]\nsession_cookie = "sid"\n'
+
+    async def get(self, sid: Annotated[str, Cookie("sid")]) -> str:
+        return sid
+
+    @unit
+    class Bad:
+        pass
+
+    Bad.get = query(public=True)(get)
+    if words == ("serve",):
+        with pytest.raises(StartupError, match="holds the login"):
+            async with App(Bad, config=config).serve(port=0):
+                pass
+        return
+    (tmp_path / "vector.toml").write_text(config, encoding="utf-8")
+    (tmp_path / "app.py").write_text(
+        "from typing import Annotated\n\nfrom vector2 import App, Cookie, query, unit\n\n\n@unit\nclass Bad:\n"
+        '    @query(public=True)\n    def get(self, sid: Annotated[str, Cookie("sid")]) -> str:\n        return sid\n'
+        "\n\napp = App(Bad)\n",
+        encoding="utf-8",
+    )
+    done = subprocess.run([sys.executable, "-m", "vector2", "check"], cwd=tmp_path, capture_output=True, text=True)
+    assert done.returncode != 0 and "holds the login" in done.stdout + done.stderr, done.stdout + done.stderr

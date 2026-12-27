@@ -191,7 +191,8 @@ GET /tasks/find?label=a&label=b -> 422
 `client.get(path, headers={"X-Shop": "tea"}, cookies={"theme": "dark"})`, and
 `client.call` takes them by the names of the parameters. A list value sends the
 header once for each item. `vector2 call GET /tasks/find --header "X-Shop: tea"
---cookie theme=dark`.
+--cookie theme=dark`. With the name of a handler, `key=value` goes into the path
+or the query, under the name outside; a header or a cookie needs its option.
 
 ## Once: a request that may be sent again
 

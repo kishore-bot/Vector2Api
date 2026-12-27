@@ -34,7 +34,11 @@ impl Naming {
 /// The names of the handler that is read now, and what was renamed for it.
 #[derive(Default)]
 pub(crate) struct Names {
+    /// What counts for the read that runs now. `Internal` but inside `edge`, so
+    /// nothing else that is read meanwhile, such as settings, is renamed.
     pub naming: Cell<Naming>,
+    /// What the route that is compiled says.
+    pub route: Cell<Naming>,
     /// `(Python name, name outside)` of every field and parameter that was named.
     pub seen: RefCell<Vec<(String, String)>>,
 }
@@ -88,6 +92,14 @@ fn camel(name: &str) -> String {
 }
 
 impl<'py> Tools<'py> {
+    /// Reads something of the request or the answer, with the names of the route.
+    pub(crate) fn edge<T>(&self, read: impl FnOnce() -> T) -> T {
+        let before = self.names.naming.replace(self.names.route.get());
+        let made = read();
+        self.names.naming.set(before);
+        made
+    }
+
     /// The name outside of the Python name `key` with the type `hint`, by the
     /// naming that counts now.
     pub(super) fn outside(&self, key: &str, hint: Option<&Bound<'py, PyAny>>, here: &str) -> PyResult<String> {

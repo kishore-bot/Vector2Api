@@ -12,7 +12,7 @@ from typing import Annotated
 
 import pytest
 
-from vector2 import App, Feature, Json, MinLen, Query, Wrapped, command, query, stream, unit
+from vector2 import App, Feature, Inject, Json, MinLen, Query, Wrapped, command, provider, query, settings, stream, unit
 from vector2.errors import StartupError
 
 from conftest import TCP, file_app, make_tables
@@ -155,6 +155,29 @@ async def test_the_test_client_speaks_python(tmp_path):
         assert reply.json == GOT, reply.body
 
 
+@settings("shop")
+class Shop:
+    page_size: int = 3
+
+
+@provider
+class Pager:
+    shop: Shop
+
+
+@unit(path="/paged")
+class Paged:
+    @query(public=True)
+    def size(self, pager: Inject[Pager]) -> int:
+        return pager.shop.page_size
+
+
+async def test_settings_keep_their_names(serving):
+    app = App(Paged, provide=[Pager], json_names="camel", config=TCP + "[shop]\npage_size = 7\n")
+    async with serving(app) as (client, _):
+        assert (await client.call("GET", "/paged/size")).json == 7
+
+
 @dataclass
 class Twice:
     a_b: int
@@ -180,8 +203,15 @@ async def test_refused_at_the_start(hint, names, said):
             pass
 
 
-DIRECT = '''from vector2 import App, Query, command, query, unit
-from vector2.db import Model, add, db, find, get, key
+DIRECT = '''from dataclasses import dataclass
+
+from vector2 import App, command, query, unit
+from vector2.db import Model, Page, add, db, find, key, page
+
+
+@dataclass
+class Short:
+    first_name: str
 
 
 class Row(Model, table="names_row"):
@@ -207,6 +237,26 @@ class Rows:
         found = await self.direct(min_count)
         return [*found]
 
+    @db
+    @query(path="/short")
+    def short(self) -> list[Short]:
+        return find(Row, order=Row.id, into=Short)
+
+    @query(path="/short-python")
+    async def short_python(self) -> list[Short]:
+        found = await self.short()
+        return [*found]
+
+    @db
+    @query(path="/paged")
+    def paged(self, cursor: str | None = None) -> Page[Row]:
+        return page(Row, order=Row.id, size=1, cursor=cursor)
+
+    @query(path="/paged-python")
+    async def paged_python(self, cursor: str | None = None) -> Page[Row]:
+        found = await self.paged(cursor)
+        return Page(items=found.items, next=found.next)
+
 
 app = App(Rows, json_names="camel", config="""[server]
 http_tcp = true
@@ -223,7 +273,8 @@ async def test_without_python_the_same_names(tmp_path, serving):
     database = (tmp_path / "names_test.db").as_posix()
     source = DIRECT.replace("DATABASE", database).replace('@command(path="/add")', '@command(path="/add", public=True)')
     source = source.replace('@query(path="/direct")', '@query(path="/direct", public=True)')
-    source = source.replace('@query(path="/python")', '@query(path="/python", public=True)')
+    for path in ("python", "short", "short-python", "paged", "paged-python"):
+        source = source.replace(f'@query(path="/{path}")', f'@query(path="/{path}", public=True)')
     (tmp_path / "named.py").write_text(source, encoding="utf-8")
     done = subprocess.run(
         [sys.executable, "-m", "vector2", "explain", "named.py:app"], cwd=tmp_path, capture_output=True, text=True
@@ -243,3 +294,8 @@ async def test_without_python_the_same_names(tmp_path, serving):
         two = await client.call("GET", "/rows/python?minCount=1")
         assert one.status == 200 and one.body == two.body, (one.text, two.text)
         assert one.json == [made.json]
+        for path, wanted in (("short", [{"firstName": "Ann"}]), ("paged", {"items": [made.json], "next": None})):
+            one = await client.call("GET", f"/rows/{path}")
+            two = await client.call("GET", f"/rows/{path}-python")
+            assert one.status == 200 and one.body == two.body, (path, one.text, two.text)
+            assert one.json == wanted, one.text
