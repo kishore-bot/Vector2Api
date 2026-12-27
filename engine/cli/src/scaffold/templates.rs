@@ -151,14 +151,21 @@ A Vector2API app: typed Python classes, served by a Rust engine.
   file and line.
 - `vector2 format`: layout and unused imports. It comes from a module:
   `vector2 install format --from FOLDER`.
-- `vector2 dev` serves the app. `vector2 new feature NAME` adds a feature.
+- `vector2 dev` serves the app.
+- `vector2 new feature NAME [FIELD:TYPE ...]` adds a working feature with its tests
+  (`title:str price:Decimal`; `--small` for one route).
 
 `check` and `explain` import the app, so they run its code.
 
 ## Borders
 - A feature is a folder in `features/`. It imports only `features.OTHER.api` of another
   feature, never its service, unit or tables.
-- Direction: unit, then service, then repo. `core/` never imports a feature.
+- One file for each job: `unit.py` (paths, who may call), `dto.py` (what comes in and
+  goes out), `service.py` (rules), `repo.py` (`@db`), `model.py` (tables, private),
+  `errors.py`. A file that grows may become a folder of the same name.
+- Direction: unit, then service, then repo, then model. `dto.py` imports none of them,
+  `unit.py` never imports `model.py` or answers with a table. `core/` never imports a
+  feature.
 - A call into another feature goes through a `@contract` in its `api.py`.
 
 ## Rules

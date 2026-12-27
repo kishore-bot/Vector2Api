@@ -102,7 +102,7 @@ curl -k https://127.0.0.1:8443/greetings/hello
 | Command | What it does |
 | --- | --- |
 | `vector2 new NAME` | Makes a new app. See [tools.md](tools.md). |
-| `vector2 new feature NAME` | Adds a feature to the app of this folder. |
+| `vector2 new feature NAME [FIELD:TYPE ...]` | Adds a working feature to the app of this folder: add, list, one, change, remove, and its tests. See [tools.md](tools.md#new-feature). |
 | `vector2 new container` | Adds a container file for Podman and Docker. See [container.md](container.md). |
 | `vector2 split NAME` / `join NAME` | Gives a feature its own service, or takes it back. |
 | `vector2 dev` | Serves the app in the `dev` flavor. It starts again after each change of a `.py` or `.toml` file. A mistake in the code keeps the old version running. |
