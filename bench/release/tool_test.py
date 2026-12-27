@@ -57,7 +57,7 @@ class ToolTest(unittest.TestCase):
         lines, good = tool.trained(REPO, names, ["postgres"], ["db", "postgres", "csv"])
         self.assertTrue(good)
         self.assertIn("db: no library", lines)
-        self.assertIn("csv: not trained (built without profile data)", lines)
+        self.assertIn("csv: no counts (built without profile data)", lines)
         _, good = tool.trained(REPO, names, ["sqlite"], ["sqlite"])
         self.assertFalse(good)
         _, good = tool.trained(REPO, [], [], [])

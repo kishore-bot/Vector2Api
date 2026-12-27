@@ -9,8 +9,11 @@ python -m venv /tmp/venv
 cp -r /release/app /tmp/app
 mkdir /tmp/app/certs
 cd /tmp/app
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj /CN=localhost \
-    -addext subjectAltName=DNS:localhost -addext basicConstraints=critical,CA:FALSE \
+# A config of our own: the usual one marks the certificate as a CA, which the load client
+# (rustls) refuses for a server.
+printf '%s\n' '[req]' 'distinguished_name=name' 'x509_extensions=server' 'prompt=no' '[name]' 'CN=localhost' \
+    '[server]' 'subjectAltName=DNS:localhost' 'basicConstraints=critical,CA:FALSE' >/tmp/cert.cnf
+openssl req -x509 -config /tmp/cert.cnf -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 \
     -keyout certs/server.key -out certs/server.pem 2>/dev/null
 
 # What the set-up runs does not count as work of a server.

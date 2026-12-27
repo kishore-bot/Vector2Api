@@ -89,18 +89,26 @@ impl Connection {
         }
     }
 
+    /// False when the server has closed the kept connection: then nothing is sent on it,
+    /// and the caller opens a new one.
+    pub async fn ready(&mut self) -> bool {
+        match self {
+            Self::Http1(sender) => sender.ready().await.is_ok(),
+            Self::Http2(sender) => sender.ready().await.is_ok(),
+            Self::Http3(_) => true,
+        }
+    }
+
     /// Sends one request and reads the whole answer. `request` has the path only.
     pub async fn send(&mut self, mut request: Request<Bytes>) -> Result<Response<Bytes>> {
         let path = request.uri().to_string();
         match self {
             Self::Http1(sender) => {
                 request.headers_mut().insert(http::header::HOST, "localhost".parse()?);
-                sender.ready().await?;
                 collect(sender.send_request(request.map(Full::new)).await?).await
             }
             Self::Http2(sender) => {
                 *request.uri_mut() = format!("https://localhost{path}").parse()?;
-                sender.ready().await?;
                 collect(sender.send_request(request.map(Full::new)).await?).await
             }
             Self::Http3(quic) => {

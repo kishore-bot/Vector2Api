@@ -88,14 +88,16 @@ def trained(src: Path, names: list[str], app: list[str], wanted: list[str]) -> t
     """One line for each library, and whether all that must be trained are."""
     known = catalog(src)
     engine = any(has_crate(names, one) for one in ENGINE_CRATES)
-    lines, good = [f"engine: {'trained' if engine else 'NOT trained'}"], engine
+    # "has counts" is all that a profile can show: LLVM is silent about a function that
+    # the trained build does not find again. Only a measurement shows the gain.
+    lines, good = [f"engine: {'has training counts' if engine else 'NO training counts'}"], engine
     for name in wanted:
         library = crate(*known[name])
         if library is None:
             lines.append(f"{name}: no library")
             continue
         yes = has_crate(names, library)
-        lines.append(f"{name}: {'trained' if yes else 'not trained (built without profile data)'}")
+        lines.append(f"{name}: {'has training counts' if yes else 'no counts (built without profile data)'}")
         # A module that the training app loads and that left no counts is a fault.
         good = good and (yes or name not in app)
     return lines, good

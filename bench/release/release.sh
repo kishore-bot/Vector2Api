@@ -64,7 +64,7 @@ builder_up=
 builder() { # arguments of build.sh
     if [ -z "$builder_up" ]; then
         podman rm -f v2-release-build >/dev/null 2>&1 || true
-        podman run -d --name v2-release-build -v "$W/src:/src" -v "$TOOLS:/tools" -v "$W:/work" \
+        podman run -d --name v2-release-build 9>&- -v "$W/src:/src" -v "$TOOLS:/tools" -v "$W:/work" \
             -e JOBS="${JOBS:-6}" -e MANYLINUX="$MANYLINUX" "$BUILD_IMAGE" sleep infinity >/dev/null
         podman exec v2-release-build bash /src/bench/release/build.sh setup
         builder_up=1
@@ -110,7 +110,7 @@ step_train() {
     mkdir -p "$W/raw" "$W/sock"
     podman rm -f -v v2-release-db v2-release-train >/dev/null 2>&1 || true
     # No network and no port: the app reaches PostgreSQL by its socket.
-    podman run -d --name v2-release-db --network none -v "$W/sock:/var/run/postgresql" -e POSTGRES_USER=vector \
+    podman run -d --name v2-release-db 9>&- --network none -v "$W/sock:/var/run/postgresql" -e POSTGRES_USER=vector \
         -e POSTGRES_DB=vector -e POSTGRES_HOST_AUTH_METHOD=trust "$PG_IMAGE" >/dev/null
     local ready=
     for _ in $(seq 120); do

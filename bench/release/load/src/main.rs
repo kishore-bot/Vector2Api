@@ -70,6 +70,7 @@ async fn run(args: &[String]) -> Result<bool> {
 
 /// One request that must succeed.
 async fn ask(connection: &mut Connection, request: http::Request<bytes::Bytes>, status: u16) -> Result<Value> {
+    connection.ready().await;
     let answer = connection.send(request).await?;
     Want { status: http::StatusCode::from_u16(status)?, text: "" }
         .check_status(answer.status())
@@ -89,6 +90,7 @@ async fn prepare(target: &Target) -> Result<Data> {
     };
     let account = json!({"username": "trainer", "password": "training only: a long pass phrase"});
     let sign_up = request(Method::POST, "/auth/sign-up", "", Some(account.to_string().into()))?;
+    connection.ready().await;
     let answer = connection.send(sign_up).await?;
     let tokens: Value = serde_json::from_slice(answer.body())?;
     let token = tokens["access_token"]
@@ -122,6 +124,9 @@ async fn drive(
             let mut n = client;
             while Instant::now() < end {
                 let (request, want) = step(scenario, n, &data)?;
+                if !connection.ready().await {
+                    connection = Connection::open(&target, protocol).await?;
+                }
                 let answer = tokio::time::timeout(Duration::from_secs(60), connection.send(request));
                 let failed = match answer.await {
                     Ok(Ok(answer)) => want.check(&answer).err(),

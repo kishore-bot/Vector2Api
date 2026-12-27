@@ -24,5 +24,6 @@ name = "drafts.db"
 
 [login]
 sign_up = true
+access = "2h"                   # a long training must not outlive its token
 tenant = "training"
 permissions = ["orders:read", "orders:write"]

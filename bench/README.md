@@ -23,7 +23,7 @@ Without `STEP` all run. A finished part is skipped, so after a stop (or a time l
 the same command again. A new commit starts a new work folder.
 
 **OUT_FOLDER** gets the wheels, `about.txt` (commit, rustc, LLVM, Python, builder image,
-SHA-256 of each wheel), `trained.txt` (which library was trained) and `deps/` (uvloop, which
+SHA-256 of each wheel), `trained.txt` (which library has training counts) and `deps/` (uvloop, which
 is not ours). It must be empty or made by this script.
 
 **It needs:** Podman; Git; Python 3.11 or newer; a folder `TOOLS` (default
