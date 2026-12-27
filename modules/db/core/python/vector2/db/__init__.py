@@ -28,6 +28,8 @@ def _prepare(units):
 _loop.on_open.append(_prepare)
 _loop.once_prepare.append(once.prepare)
 _loop.once_claim.append(once.claim)
+_loop.on_serve.append(once.start_sweeping)
+_loop.on_end.append(once.stop_sweeping)
 _loop.around.append(context.around)
 
 __all__ = [

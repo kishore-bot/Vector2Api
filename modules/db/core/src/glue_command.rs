@@ -3,6 +3,7 @@
 //! is never blocked, and no connection of a pool is taken or waited for.
 
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use v2_sdk::{Error, Level, Reply, Val};
 
@@ -30,6 +31,12 @@ impl<B: Backend> Glue<B> {
         // The same for every database, so the core runs it itself.
         if words.first().is_some_and(|word| word == "turn-key") {
             return self.turn_keys(&entry).await;
+        }
+        // Asked by the served app, for the rows of `once` of every tenant.
+        if let [word, hours] = words.as_slice()
+            && word == "sweep-once"
+        {
+            return self.sweep_once(&entry, hours).await;
         }
         let catalog = self.catalog_of(&entry);
         let ddl = self.ddl_of(&entry);
@@ -60,6 +67,21 @@ impl<B: Backend> Glue<B> {
                 Err(Error::refused(code, &error.shown))
             }
         }
+    }
+
+    async fn sweep_once(&self, entry: &str, hours: &str) -> Result<Reply, Error> {
+        let hours: i64 = hours.parse().map_err(|_| Error::refused("E_VALIDATION", "sweep-once takes the hours"))?;
+        let databases: Vec<_> =
+            self.lock().loads.iter().filter(|load| load.entry == entry && !load.fixed).map(|load| Arc::clone(&load.db)).collect();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let now = now.map_or(0, |since| i64::try_from(since.as_micros()).unwrap_or(i64::MAX));
+        let before = now.saturating_sub(hours.saturating_mul(3_600_000_000));
+        let mut removed = 0;
+        for db in databases {
+            removed += db.sweep_once(now, before).await?;
+        }
+        let out = format!("{removed} old idempotency keys removed");
+        Ok(Reply::Value(Val::list([Val::Int(0), Val::Text(out)])))
     }
 
     /// `vector2 db turn-key`: every owner of the entry seals its values again.

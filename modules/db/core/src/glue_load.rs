@@ -19,10 +19,9 @@ use crate::person::Person;
 use crate::plan::Plan;
 use crate::rules::{self, named_table, shows_deleted, Rules};
 use crate::seal::Keys;
+use crate::sweep_once::ONCE_TABLE;
 
 const AT: &str = "db.glue";
-/// The table of `vector2/db/once.py`.
-const ONCE_TABLE: &str = "vector2_idempotency_keys";
 
 impl<B: Backend> Glue<B> {
     /// `db.load/1`: `[entry, catalog, plans, owner]`, with `""` as the owner for the

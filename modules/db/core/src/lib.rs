@@ -74,6 +74,7 @@ pub mod services;
 pub mod shape;
 pub mod to_val;
 pub mod tx;
+pub mod sweep_once;
 mod turn;
 
 /// The SDK, for a module that uses [`export_db`].

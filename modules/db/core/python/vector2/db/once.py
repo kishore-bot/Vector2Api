@@ -11,20 +11,17 @@ answer was lost."""
 import asyncio
 import functools
 import logging
-import time
+import random
 from collections.abc import Awaitable, Callable, Iterable
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
-from vector2 import _rights
 from vector2.db import context, load
 from vector2.db.decorator import db
 from vector2.db.markers import Index, Person, key, now
 from vector2.db.model import Model
-from vector2.db.results import Max
-from vector2.db.words_read import asc, get, group
-from vector2.db.words_write import change, put_new, remove
+from vector2.db.words_read import get
+from vector2.db.words_write import change, put_new
 from vector2.errors import Invalid, KeyReused, StartupError, Unavailable
 from vector2.fields import MaxLen
 
@@ -33,11 +30,9 @@ log = logging.getLogger("vector2.db")
 TABLE = "vector2_idempotency_keys"
 # The most bytes of the column. `[limits] once_answer_bytes` is below it.
 _MOST = 8 * 1024 * 1024
-# Old rows are removed this often for each tenant, this many at once.
-_SWEEP_SECONDS = 60.0
-_SWEEP_ROWS = 50
-_SWEEP_PARTS = 20
-_TENANTS = 4096
+# As `SWEEP_PERIOD` of the module, and the wait before the first round.
+_SWEEP_SECONDS = 600.0
+_FIRST_SWEEP = 60.0
 _TRIES = 3
 
 
@@ -53,14 +48,6 @@ class IdempotencyKey(Model, tenant=True, table=TABLE):
     token: str
     answer: Annotated[bytes, MaxLen(_MOST)]
     made: Annotated[datetime, Index()] = now()
-
-
-@dataclass(frozen=True, slots=True)
-class Old:
-    """A row that the sweep removes."""
-
-    id: str
-    made: Annotated[datetime, Max(IdempotencyKey.made)]
 
 
 @functools.cache
@@ -82,30 +69,21 @@ def _rows(entry: str) -> type:
         def keep(self, id: str, answer: Annotated[bytes, MaxLen(_MOST)]) -> None:
             change(IdempotencyKey, where=[IdempotencyKey.id == id], answer=answer)
 
-        @mark
-        def old(self, before: datetime) -> list[Old]:
-            # The ids only: an answer may be large.
-            return group(Old, where=[IdempotencyKey.made < before], order=asc("made"), limit=_SWEEP_ROWS)
-
-        @mark
-        def drop(self, ids: list[str], before: datetime) -> None:
-            # The age again: a row may have been claimed anew since it was read.
-            remove(IdempotencyKey, where=[IdempotencyKey.id.in_(ids), IdempotencyKey.made < before])
-
     return IdempotencyRows
 
 
 # The database of each command with once=True, by the number of its route.
 _entries: dict[int, str] = {}
-# When each (database, tenant) was last swept.
-_swept: dict[tuple[str, str | None], float] = {}
-_sweeps: set[asyncio.Task[None]] = set()
+# `[limits] once_hours`, and the task of the sweep while an app is served.
+_hours = [24]
+_sweeper: list[asyncio.Task[None]] = []
 
 
-def prepare(commands: Iterable[tuple[int, str, tuple[type, ...]]]) -> None:
+def prepare(commands: Iterable[tuple[int, str, tuple[type, ...]]], hours: int = 24) -> None:
     """Finds the one database of each command, before the plans are loaded.
     `commands`: `(route, name, classes that the command reaches)`."""
     _entries.clear()
+    _hours[0] = hours
     for number, name, classes in commands:
         entries = load.databases(classes)
         if len(entries) != 1:
@@ -149,7 +127,6 @@ async def claim(once: tuple[Any, ...]) -> tuple[bytes | None, Keep]:
 
     async def keep(answer: bytes) -> None:
         await rows.keep(row_id, answer)
-        _sweep_later(entry, hours)
 
     if row.token == token:
         return None, keep
@@ -161,32 +138,31 @@ async def claim(once: tuple[Any, ...]) -> tuple[bytes | None, Keep]:
     return row.answer, keep
 
 
-def _sweep_later(entry: str, hours: int) -> None:
-    """Removes old rows of this tenant now and then, outside the command's transaction."""
-    place = (entry, context.tenant.get())
-    at = time.monotonic()
-    if at - _swept.get(place, -_SWEEP_SECONDS) < _SWEEP_SECONDS:
-        return
-    if len(_swept) >= _TENANTS:
-        _swept.clear()
-    _swept[place] = at
-    task = asyncio.create_task(_sweep(entry, place[1], hours))
-    _sweeps.add(task)
-    task.add_done_callback(_sweeps.discard)
+def start_sweeping() -> None:
+    """At every start of a served app: the old rows of every tenant are removed now
+    and then. The database lets one worker do it in each period."""
+    stop_sweeping()
+    if _entries:
+        _sweeper.append(asyncio.get_running_loop().create_task(_sweep_for_ever()))
 
 
-async def _sweep(entry: str, tenant: str | None, hours: int) -> None:
-    context.current.set(None)
-    context.tenant.set(tenant)
-    before = datetime.now(UTC) - timedelta(hours=hours)
-    rows = _rows(entry)()
-    try:
-        with _rights.owned():
-            for _ in range(_SWEEP_PARTS):
-                old = await rows.old(before)
-                if old:
-                    await rows.drop([row.id for row in old], before)
-                if len(old) < _SWEEP_ROWS:
-                    return
-    except Exception:
-        log.warning("old idempotency keys could not be removed; the next sweep tries again", exc_info=True)
+def stop_sweeping() -> None:
+    while _sweeper:
+        _sweeper.pop().cancel()
+
+
+async def _sweep_for_ever() -> None:
+    # Not at once, and not in every worker at the same moment.
+    await asyncio.sleep(random.uniform(_FIRST_SWEEP, 2 * _FIRST_SWEEP))
+    while True:
+        await sweep()
+        await asyncio.sleep(_SWEEP_SECONDS)
+
+
+async def sweep() -> None:
+    """One round over every database that holds keys."""
+    for entry in dict.fromkeys(_entries.values()):
+        try:
+            await context.ask("db.command/1", (entry, "", ("sweep-once", str(_hours[0])), ""), entry)
+        except Exception:
+            log.warning("old idempotency keys could not be removed; the next round tries again", exc_info=True)

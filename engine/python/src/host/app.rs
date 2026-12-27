@@ -213,6 +213,12 @@ impl App {
         commands.map(|(number, name, classes)| (*number, name.clone(), classes.clone_ref(py))).collect()
     }
 
+    /// `[limits] once_hours`, for the sweep of the database module.
+    #[getter(_once_hours)]
+    fn once_hours(&self) -> u32 {
+        self.limits.once_hours
+    }
+
     /// Loads the rules of `only` of this app, before the `@db` functions.
     /// `vector2._loop` calls it at each start.
     fn _use_rules(&self, py: Python<'_>) -> PyResult<()> {

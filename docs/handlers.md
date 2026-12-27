@@ -130,8 +130,8 @@ In a JSON body, spaces and the order of names do not count.
 - Rows end after `[limits] once_hours` (24). An answer larger than
   `once_answer_bytes` is a 413, and nothing is saved.
 - The table is `vector2_idempotency_keys`: `vector2 migrate` makes it, and
-  `userdata` exports and erases its rows. Old rows of a tenant are removed in
-  small parts when that tenant sends requests with a key.
+  `userdata` exports and erases its rows. A served app removes old rows of every
+  tenant in small parts, every ten minutes; one worker does it at a time.
 
 Refused at the start: `once=True` with `public=True`, on a route with a step of a
 module (such as `@paid`), or when the command reaches no database or two.

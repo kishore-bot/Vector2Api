@@ -70,6 +70,12 @@ pub(crate) fn lock(
 
 /// One number for each mark: the rows of `filter` that also match the mark.
 /// Every mark counts the same rows, in one statement.
+///
+/// The marks are also in `WHERE`, so that an index finds the rows and not every
+/// row of the tenant is read: one mark is only there, several stand there with
+/// `OR` and each counts its own with `FILTER`. `WHERE` and `FILTER` both keep
+/// only what is true, so an empty column counts as before. A mark without a
+/// condition counts every row of `filter`, so then there is no `OR`.
 pub(crate) fn counts(
     cx: &mut Cx<'_>,
     model_id: ModelId,
@@ -78,14 +84,28 @@ pub(crate) fn counts(
 ) -> Result<(String, Vec<Column>), String> {
     let model = cx.model(model_id)?;
     let alias = cx.scope();
-    let base = cx.filter(model, &alias, filter)?;
+    let mut base = cx.filter(model, &alias, filter)?;
+    let narrows = marks.iter().all(|mark| !matches!(mark, Filter::All(list) if list.is_empty()));
     let mut parts = Vec::with_capacity(marks.len().max(1));
-    if marks.is_empty() {
+    let mut either = Vec::new();
+    if let [mark] = marks {
         parts.push("count(*)".to_owned());
+        if narrows {
+            base = format!("({base}) AND ({})", cx.filter(model, &alias, mark)?);
+        }
+    } else if marks.is_empty() {
+        parts.push("count(*)".to_owned());
+    } else {
+        for mark in marks {
+            let cond = cx.filter(model, &alias, mark)?;
+            parts.push(cx.d.count_when(&cond));
+            if narrows {
+                either.push(format!("({cond})"));
+            }
+        }
     }
-    for mark in marks {
-        let cond = cx.filter(model, &alias, mark)?;
-        parts.push(cx.d.count_when(&cond));
+    if !either.is_empty() {
+        base = format!("({base}) AND ({})", either.join(" OR "));
     }
     let columns = vec![Column::Number(Kind::Int); parts.len()];
     let sql = format!(

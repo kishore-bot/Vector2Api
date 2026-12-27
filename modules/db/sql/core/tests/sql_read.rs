@@ -77,9 +77,36 @@ fn counts_share_one_statement_with_filter_marks() {
         c.sql,
         "SELECT count(*) FILTER (WHERE \"s1\".\"id\" > $2::bigint), \
          count(*) FILTER (WHERE \"s1\".\"val\" IS NULL) \
-         FROM \"tasks\" AS \"s1\" WHERE \"s1\".\"tenant\" = $1::uuid"
+         FROM \"tasks\" AS \"s1\" WHERE (\"s1\".\"tenant\" = $1::uuid) AND \
+         ((\"s1\".\"id\" > $2::bigint) OR (\"s1\".\"val\" IS NULL))"
     );
     assert_eq!(c.columns, vec![Column::Number(Kind::Int), Column::Number(Kind::Int)]);
+}
+
+#[test]
+fn one_count_puts_its_condition_into_where() {
+    let op = Op::Counts {
+        model: task(),
+        filter: eq(1, 0),
+        marks: vec![Filter::Null { field: FieldId(3), empty: true }],
+    };
+    let c = pg(&op);
+    assert_eq!(
+        c.sql,
+        "SELECT count(*) FROM \"tasks\" AS \"s1\" \
+         WHERE (\"s1\".\"tenant\" = $1::uuid) AND (\"s1\".\"val\" IS NULL)"
+    );
+}
+
+#[test]
+fn a_count_without_a_condition_keeps_every_row_of_the_others() {
+    let op = Op::Counts {
+        model: task(),
+        filter: eq(1, 0),
+        marks: vec![Filter::All(vec![]), Filter::Null { field: FieldId(3), empty: true }],
+    };
+    let c = pg(&op);
+    assert!(c.sql.ends_with("FROM \"tasks\" AS \"s1\" WHERE \"s1\".\"tenant\" = $1::uuid"), "{}", c.sql);
 }
 
 #[test]

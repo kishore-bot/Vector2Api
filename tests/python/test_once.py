@@ -23,7 +23,7 @@ from vector2.errors import NotFound, StartupError
 if not os.environ.get("VECTOR2_TEST_ONLY_DB"):
     pytest.skip("VECTOR2_TEST_ONLY_DB is not set", allow_module_level=True)
 
-from vector2.db import Model, add, db, find, key  # noqa: E402
+from vector2.db import Model, add, db, find, key, once  # noqa: E402
 
 TOKENS = {
     "one": Caller("acme", "u1", ("notes:write",)),
@@ -296,6 +296,23 @@ class Both:
     @command(once=True)
     async def write(self) -> int:
         return 1
+
+
+async def test_the_sweep_removes_old_keys_of_every_tenant(serving, tmp_path):
+    app = await _app(tmp_path)
+    async with serving(app) as (client, _):
+        for token in ("one", "far"):
+            await client.call("POST", "/notes", {"text": token}, _with(client, token, "old"))
+    with contextlib.closing(sqlite3.connect(tmp_path / "once_test.db")) as file, file:
+        file.execute("update vector2_idempotency_keys set made = '2000-01-01T00:00:00.000000Z'")
+    async with serving(App(Notes, tokens=TOKENS, config=_config(tmp_path))) as (client, _):
+        await client.call("POST", "/notes", {"text": "new"}, _with(client, "one", "fresh"))
+        await once.sweep()
+        await once.sweep()
+    with contextlib.closing(sqlite3.connect(tmp_path / "once_test.db")) as file:
+        left = file.execute("select route, user_id from vector2_idempotency_keys order by route").fetchall()
+    # The lease row, which has no route, and the new key.
+    assert left == [("", ""), ("POST /notes", "u1")]
 
 
 def test_a_command_over_two_databases_is_refused_at_start(tmp_path):

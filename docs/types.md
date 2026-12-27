@@ -46,7 +46,8 @@ POST /users/create {"name":"ann","age":30,"email":"ann@example.com","role":"x"} 
 ```
 
 - A field with a default may be left out. `tags` is `[]` when the body has none.
-- A field that is `None` may be left out or sent as `null`.
+- A `| None` field may be sent as `null`. It may be left out only when it has a
+  default: write `nick: str | None = None`. Without one it is required.
 - The answer is the same kind of class. `User` becomes `{"id":1,"name":"ann"}`.
 - Answers may also be an `int`, a `str` or a list of classes. A `dict` answer
   is refused at start.

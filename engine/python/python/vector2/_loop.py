@@ -39,6 +39,8 @@ once_claim = []
 # Each `on_serve()` runs when an app is served, after the modules said `ready`;
 # not for a command that only opens the modules.
 on_serve = []
+# Each `on_end()` runs when a served app stops, before the modules close.
+on_end = []
 # Each `around(tenant, writes, rights)` is an async context manager; `writes` is True
 # for a command, False for a query (it only reads) and None for a stream. `rights` are
 # the `vector2._rights.Rights` of what runs, None in an app without rules with `only`.
@@ -76,7 +78,7 @@ def open_app(app):
     if commands and not once_prepare:
         raise StartupError(f"{commands[0][1]} has once=True, which needs a database module. Remove once=True.")
     for hook in once_prepare:
-        hook(commands)
+        hook(commands, app._once_hours)
     for hook in on_open:
         hook(app._units())
 
@@ -333,6 +335,8 @@ async def serving(app, host=None, port=None, shared=None, listen=True):
                     shared.announce()
             yield server
         finally:
+            for end in on_end:
+                end()
             try:
                 await _end(app, server, loop)
             finally:
