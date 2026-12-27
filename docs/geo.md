@@ -120,14 +120,12 @@ are `core` and `geojson`.
 
 - **`only`:** a table with a rule of `only` cannot be a layer. The statements of
   a module take no condition, so the start stops and names the table.
-- **Soft delete:** set `deleted`. The start refuses a table with `deleted_at`
-  and no `deleted`; a `Deleted` field of another name cannot be seen, so name it.
+- **Soft delete:** set `deleted`. A model with a `Deleted` field, whatever its
+  name, stops the start until the layer names it, and the message says which.
 - Do not list an `Encrypted` field in `properties`: it would show the sealed
   text.
 - A polygon that crosses itself passes the checks, and PostGIS may then refuse
   searches that meet it.
-- A word or a page clears the `@cached` answers of its table, even when it only
-  reads ([database.md](database.md#the-cache)).
 - No CRS other than CRS84 (part 2), no filters (part 3), no writes through OGC,
   no HTML pages.
 

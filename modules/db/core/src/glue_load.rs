@@ -16,7 +16,7 @@ use crate::glue::{Glue, Load, TokioPause};
 use crate::model::Catalog;
 use crate::owners;
 use crate::plan::Plan;
-use crate::rules::{self, named_table, Rules};
+use crate::rules::{self, named_table, shows_deleted, Rules};
 use crate::seal::Keys;
 
 const AT: &str = "db.glue";
@@ -58,6 +58,9 @@ impl<B: Backend> Glue<B> {
                     return Err(Error::refused("E_CONFLICT", format!("the entry {name:?} is loaded already")));
                 }
                 fixed_names_no_ruled_table(&load.owner, &load.texts, &ruled)?;
+                if load.owner != owner {
+                    fixed_hides_deleted(&load.owner, &load.texts, &catalog)?;
+                }
                 owners::no_table_twice(&load.owner, load.db.catalog(), owner, &catalog)?;
                 shared = Some(Arc::clone(&load.db));
             }
@@ -148,6 +151,22 @@ impl<B: Backend> Glue<B> {
         let state = self.lock();
         owners::together(state.loads.iter().filter(|load| load.entry == name).map(|load| load.db.catalog()))
     }
+}
+
+/// Reads of `@db` leave out rows that are only marked as deleted. Fixed SQL does it
+/// itself, so a text that names such a table must name the column too.
+pub(crate) fn fixed_hides_deleted(owner: &str, texts: &[String], catalog: &Catalog) -> Result<(), Error> {
+    for (at, sql) in texts.iter().enumerate() {
+        if let Some((model, column)) = shows_deleted(sql, catalog) {
+            let message = format!(
+                "statement {at} of the fixed SQL of {owner} would show deleted rows: {} marks them in {column}, which the \
+                 statement does not name. Give the module this column (for [geo.NAME]: deleted = \"{column}\")",
+                model.name
+            );
+            return Err(Error::refused("E_VALIDATION", message));
+        }
+    }
+    Ok(())
 }
 
 /// Fixed SQL takes no condition, so it may not name a table with a rule of `only`.

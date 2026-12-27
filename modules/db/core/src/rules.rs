@@ -12,7 +12,7 @@ use crate::datum::Datum;
 use crate::decode_expr::cond as decode_cond;
 use crate::error::{Error, Res};
 use crate::cells::{fields, id, ids, list, text};
-use crate::model::{Catalog, FieldId, Kind, ModelId};
+use crate::model::{Catalog, FieldId, Kind, Model, ModelId};
 use crate::plan::{CallerPart, Cond, Value};
 
 /// A set of rules is a mask of this many bits.
@@ -215,4 +215,15 @@ pub(crate) fn words(text: &str) -> impl Iterator<Item = &str> {
 #[must_use]
 pub fn named_table<'t>(sql: &str, tables: &'t [Arc<str>]) -> Option<&'t str> {
     tables.iter().map(AsRef::as_ref).find(|table| words(sql).any(|word| word.eq_ignore_ascii_case(table)))
+}
+
+/// The first model whose table `sql` names without the column that marks a row as
+/// deleted, and that column.
+#[must_use]
+pub fn shows_deleted<'c>(sql: &str, catalog: &'c Catalog) -> Option<(&'c Model, &'c str)> {
+    let names = |wanted: &str| words(sql).any(|word| word.eq_ignore_ascii_case(wanted));
+    catalog.models.iter().find_map(|model| {
+        let column = &*model.field(model.deleted?).name;
+        (names(&model.table) && !names(column)).then_some((model, column))
+    })
 }

@@ -231,6 +231,17 @@ fn too_many_sets_and_too_many_programs_are_refused() {
 }
 
 #[test]
+fn fixed_sql_that_would_show_deleted_rows_is_found() {
+    // `Task` marks them in `deleted_at`.
+    let catalog = common::catalog();
+    let table = &*catalog.models[0].table;
+    let shown = |sql: &str| v2_db::rules::shows_deleted(sql, &catalog).map(|(model, column)| (&*model.name, column));
+    assert_eq!(shown(&format!("SELECT 1 FROM {table}")), Some(("Task", "deleted_at")));
+    assert_eq!(shown(&format!("SELECT 1 FROM \"{table}\" AS t WHERE t.\"deleted_at\" IS NULL")), None);
+    assert_eq!(shown("SELECT 1 FROM something_else"), None);
+}
+
+#[test]
 fn fixed_sql_that_names_a_ruled_table_is_found() {
     let tables: Vec<Arc<str>> = vec![Arc::from("task")];
     for sql in ["SELECT * FROM task", "SELECT * FROM \"Task\" WHERE 1", "DELETE FROM public.task"] {

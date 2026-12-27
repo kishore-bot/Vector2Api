@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use crate::cache::{Cache, Set};
+use crate::fixed_text;
 use crate::model::{Catalog, ModelId, OnDelete};
 use crate::op::{Filter, Op, Owned};
 use crate::program::Program;
@@ -63,6 +64,8 @@ fn owned(found: &mut Found, items: &[Owned]) {
 
 fn statement(found: &mut Found, op: &Op) {
     match op {
+        // A search of a module must not empty the cache; what may write, does.
+        Op::Fixed { sql, .. } if fixed_text::only_reads(sql) => {}
         Op::Fixed { sql, .. } => {
             for word in words(sql) {
                 once(&mut found.words, word.to_lowercase());
@@ -181,6 +184,17 @@ mod tests {
     use super::*;
     use crate::cache::DEFAULT_BYTES;
     use crate::program::Reply;
+
+    #[test]
+    fn a_search_of_a_module_moves_no_table() {
+        let mut found = Found::default();
+        let fixed = |sql: &str| Op::Fixed { sql: sql.into(), params: Vec::new(), columns: 1, writes: false };
+        statement(&mut found, &fixed("SELECT ST_Distance(a, b) FROM parks"));
+        assert!(found.words.is_empty());
+        // Nobody knows what this function does.
+        statement(&mut found, &fixed("SELECT tidy(a) FROM parks"));
+        assert!(found.words.iter().any(|word| word == "parks"));
+    }
 
     #[test]
     fn fixed_sql_moves_every_table_that_it_names_and_what_those_cascade_to() {

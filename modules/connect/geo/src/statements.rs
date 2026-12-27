@@ -106,6 +106,8 @@ mod tests {
                 assert!(text.contains(r#"t."tenant_id" = :tenant"#), "{text}");
                 let read = fixed_text::read(&text, true).unwrap_or_else(|why| panic!("{why}: {text}"));
                 assert_eq!(read.writes, !reads, "{text}");
+                // Else a search would empty `@cached` of its table.
+                assert_eq!(fixed_text::only_reads(&text), reads, "{text}");
             }
         }
         for text in [sql::COLUMNS, sql::POSTGIS] {

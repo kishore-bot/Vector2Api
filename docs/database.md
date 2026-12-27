@@ -183,7 +183,7 @@ the caller. Another tenant, or another user under `only`, never gets it.
 **What clears it.** Every write of this app to a table that the function reads:
 `add`, `change`, `save`, `remove`, `put`, `take`, the writes of modules, and the
 rows that `on_delete` changes in the database. Fixed SQL of a module that names
-such a table clears it too, even when it only reads. A call inside a
+such a table clears it too, unless every function in it is known to only read. A call inside a
 `@command` that has its own transaction neither reads the cache nor fills it.
 
 When the end of a commit is not known (the connection was lost, or the request

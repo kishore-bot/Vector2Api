@@ -152,6 +152,72 @@ pub fn read(sql: &str, tenant: bool) -> Result<Text, String> {
     Ok(Text { sql: out, params, writes: first != "SELECT" })
 }
 
+/// Words that may stand before a bracket and call nothing.
+const NO_CALL: [&str; 26] = [
+    "ALL", "AND", "ANY", "AS", "BY", "CASE", "ELSE", "EXCEPT", "EXISTS", "FROM", "IN", "INTERSECT", "JOIN", "LATERAL",
+    "LIMIT", "NOT", "OFFSET", "ON", "OR", "OVER", "SELECT", "SOME", "THEN", "UNION", "WHEN", "WHERE",
+];
+/// Functions of PostgreSQL that cannot write. Those of PostGIS start with `ST_`.
+const PURE: [&str; 38] = [
+    "ABS", "ARRAY_AGG", "AVG", "CEIL", "COALESCE", "COUNT", "EXP", "FLOOR", "FORMAT_TYPE", "GREATEST", "JSONB_AGG",
+    "JSONB_BUILD_ARRAY", "JSONB_BUILD_OBJECT", "LEAST", "LEFT", "LENGTH", "LN", "LOWER", "MAX", "MIN", "NOW", "NULLIF",
+    "PLAINTO_TSQUERY", "RANK", "ROUND", "ROW_NUMBER", "SQRT", "STRING_AGG", "SUBSTRING", "SUM", "TO_JSONB",
+    "TO_REGCLASS", "TO_TSVECTOR", "TRIM", "TS_RANK", "TS_RANK_CD", "UPPER", "WEBSEARCH_TO_TSQUERY",
+];
+
+/// Whether a text that [`read`] took surely changes no row, so that a run of it
+/// leaves the kept answers of `@cached` alone. A `SELECT` alone says nothing: it
+/// may call a function that writes. So every call must be a known one, and what
+/// is not known counts as a write.
+#[must_use]
+pub fn only_reads(sql: &str) -> bool {
+    // Comments are rare in such a text, and no proof is needed for them.
+    if sql.contains("--") || sql.contains("/*") {
+        return false;
+    }
+    let mut rest = sql.trim_start();
+    // The word before the place, in large letters; "" when there is none, and
+    // `?` when it can name any function: in quotes, or after a dot.
+    let mut word = String::new();
+    let mut dot = false;
+    let mut first = true;
+    while let Some(c) = rest.chars().next() {
+        if c.is_alphanumeric() || c == '_' {
+            let end = rest.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(rest.len());
+            word = rest[..end].to_ascii_uppercase();
+            rest = &rest[end..];
+            // `SELECT .. INTO` makes a table.
+            if (std::mem::take(&mut first) && word != "SELECT") || word == "INTO" {
+                return false;
+            }
+            if std::mem::take(&mut dot) {
+                word = "?".into();
+            }
+            continue;
+        }
+        rest = &rest[c.len_utf8()..];
+        if c == '\'' || c == '"' {
+            let Some(end) = rest.find(c) else { return false };
+            rest = &rest[end + 1..];
+            word = "?".into();
+            dot = false;
+        } else if c == '(' {
+            let known = word.is_empty()
+                || word.starts_with("ST_")
+                || NO_CALL.contains(&word.as_str())
+                || PURE.contains(&word.as_str());
+            if !known {
+                return false;
+            }
+            word.clear();
+        } else if !c.is_whitespace() {
+            word.clear();
+            dot = c == '.';
+        }
+    }
+    !first
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,6 +263,35 @@ mod tests {
             assert!(ddl("a", sql).is_err(), "{sql}");
         }
         assert!(ddl("a b", "CREATE TABLE t ()").is_err());
+    }
+
+    #[test]
+    fn a_text_only_reads_when_every_call_is_a_known_one() {
+        for sql in [
+            "SELECT * FROM parks WHERE id = $1",
+            "SELECT t.\"id\"::text, ST_AsGeoJSON(t.\"shape\", 9) FROM \"parks\" AS t WHERE (t.a = $1 OR t.b IN ($2, $3))",
+            "SELECT n.id FROM (SELECT count(*) AS id FROM parks) AS n",
+            "SELECT 'delete_all(' FROM parks",
+        ] {
+            assert!(only_reads(sql), "{sql}");
+        }
+        for sql in [
+            "UPDATE parks SET a = 1",
+            "WITH gone AS (DELETE FROM parks RETURNING id) SELECT id FROM gone",
+            "SELECT delete_all()",
+            "SELECT delete_all ()",
+            "SELECT \"count\"(1)",
+            "SELECT mine.count(1)",
+            "SELECT mine . \"count\" (1)",
+            "SELECT nextval('s')",
+            "SELECT * INTO copy FROM parks",
+            "SELECT * INTO\"copy\" FROM parks",
+            "SELECT 1 /* ' */ , delete_all() /* ' */",
+            "SELECT \u{17f}t_run()",
+            "",
+        ] {
+            assert!(!only_reads(sql), "{sql}");
+        }
     }
 
     #[test]

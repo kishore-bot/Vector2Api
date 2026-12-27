@@ -10,7 +10,7 @@ use crate::decode_model::kind;
 use crate::fixed::{DdlStep, Statement};
 use crate::fixed_text;
 use crate::glue::Glue;
-use crate::glue_load::fixed_names_no_ruled_table;
+use crate::glue_load::{fixed_hides_deleted, fixed_names_no_ruled_table};
 use crate::rules::Rules;
 use crate::model::Catalog;
 
@@ -78,6 +78,9 @@ impl<B: Backend> Glue<B> {
             }
             for load in on_entry() {
                 fixed_names_no_ruled_table(owner, &texts, &load.ruled)?;
+                if load.owner != owner {
+                    fixed_hides_deleted(owner, &texts, load.db.catalog())?;
+                }
             }
             on_entry().next().map(|load| Arc::clone(&load.db))
         };
