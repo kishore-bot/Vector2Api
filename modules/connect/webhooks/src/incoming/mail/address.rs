@@ -70,7 +70,7 @@ pub(super) fn list(line: &str, most: usize) -> Vec<Address> {
             continue;
         } else if letter == '<' && plain && !angle {
             angle = true;
-            // A second `<...>` in one item: the first one counts.
+            // A second `<...>` in one item joins the outer text, which is no address.
             if item.angle.is_none() {
                 item.angle = Some(String::new());
                 continue;
