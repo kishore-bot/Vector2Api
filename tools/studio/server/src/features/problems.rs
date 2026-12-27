@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde_json::{Value, json};
-use v2_studio_format::{Level, Problem};
+use v2_studio_format::{Fix, Level, Problem};
 
 use crate::lsp::documents::{Documents, position};
 use crate::lsp::uri;
@@ -27,6 +27,23 @@ fn range(text: Option<&str>, problem: &Problem) -> Value {
     json!({"start": start, "end": end})
 }
 
+/// What the hover shows: the text, why it is bad, and every way out.
+fn message(problem: &Problem) -> String {
+    let mut message = problem.text.clone();
+    if let Some(why) = &problem.why {
+        message = format!("{message}\nWhy: {why}");
+    }
+    if problem.ideas.is_empty()
+        && let Some(fix) = &problem.fix
+    {
+        message = format!("{message}\n{}", fix.text);
+    }
+    for (number, idea) in problem.ideas.iter().enumerate() {
+        message = format!("{message}\n{}. {}", number + 1, idea.text);
+    }
+    message
+}
+
 /// By address. A problem without a usable file goes to `vector.toml`.
 pub fn diagnostics(
     root: &Path,
@@ -46,10 +63,7 @@ pub fn diagnostics(
             Level::Warning => 2,
             Level::Info => 3,
         };
-        let message = match &problem.fix {
-            Some(fix) => format!("{}\n{}", problem.text, fix.text),
-            None => problem.text.clone(),
-        };
+        let message = message(problem);
         all.entry(address).or_default().push(json!({
             "range": range(text.as_deref(), problem),
             "severity": severity,
@@ -76,35 +90,46 @@ pub fn actions(
     };
     let mut all = Vec::new();
     for problem in problems {
-        let (Some(at), Some(fix)) = (&problem.at, &problem.fix) else {
+        let Some(at) = &problem.at else {
             continue;
         };
         let line = at.line.saturating_sub(1);
         let here = inside(root, &at.file).is_some_and(|path| uri::same(&path, &shown));
-        if !here || line < from || line > to || fix.edits.is_empty() {
+        if !here || line < from || line > to {
             continue;
         }
-        let mut changes: BTreeMap<String, Vec<Value>> = BTreeMap::new();
-        let complete = fix.edits.iter().all(|edit| {
-            let unsaved = inside(root, &edit.file).is_none_or(|path| documents.unsaved(&path));
-            let Some((target, text)) = file(root, documents, &edit.file).filter(|_| !unsaved)
-            else {
-                return false;
-            };
-            changes.entry(target).or_default().push(json!({
-                "range": {
-                    "start": position(text.as_deref(), edit.line, edit.column),
-                    "end": position(text.as_deref(), edit.end_line, edit.end_column),
-                },
-                "newText": edit.new_text,
-            }));
-            true
-        });
-        if complete {
-            all.push(json!({"title": fix.text, "kind": "quickfix", "edit": {"changes": changes}}));
-        }
+        // The ideas, the best first; `fix` for a problem without them.
+        let ways: Vec<&Fix> = match problem.ideas.is_empty() {
+            true => problem.fix.iter().collect(),
+            false => problem.ideas.iter().collect(),
+        };
+        all.extend(ways.into_iter().filter_map(|fix| action(root, documents, fix)));
     }
     all
+}
+
+/// One quick fix. None: it has no edit, or one that may not be made.
+fn action(root: &Path, documents: &Documents, fix: &Fix) -> Option<Value> {
+    if fix.edits.is_empty() {
+        return None;
+    }
+    let mut changes: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    let complete = fix.edits.iter().all(|edit| {
+        let unsaved = inside(root, &edit.file).is_none_or(|path| documents.unsaved(&path));
+        let Some((target, text)) = file(root, documents, &edit.file).filter(|_| !unsaved)
+        else {
+            return false;
+        };
+        changes.entry(target).or_default().push(json!({
+            "range": {
+                "start": position(text.as_deref(), edit.line, edit.column),
+                "end": position(text.as_deref(), edit.end_line, edit.end_column),
+            },
+            "newText": edit.new_text,
+        }));
+        true
+    });
+    complete.then(|| json!({"title": fix.text, "kind": "quickfix", "edit": {"changes": changes}}))
 }
 
 #[cfg(test)]
@@ -138,5 +163,23 @@ mod tests {
         let mut changed = Documents::default();
         changed.set(address.clone(), "new line\nabc\n".into());
         assert!(actions(&root, &changed, &check.problems, &address, (0, 0)).is_empty());
+    }
+
+    #[test]
+    fn ideas_are_shown_and_those_with_edits_are_quick_fixes() {
+        let root = std::env::temp_dir().join(format!("v2-studio-ideas-{}", std::process::id()));
+        std::fs::create_dir_all(&root).expect("folder");
+        std::fs::write(root.join("app.py"), "abc\n").expect("file");
+        let text = r#"{"format":1,"problems":[{"level":"warning","text":"a","why":"bad",
+          "at":{"file":"app.py","line":1,"column":1},"ideas":[{"text":"first"},{"text":"second","edits":[
+            {"file":"app.py","line":1,"column":1,"end_line":1,"end_column":2,"new_text":"x"}]}]}]}"#;
+        let check: Check = serde_json::from_str(&text.replace('\n', " ")).expect("sample");
+        let documents = Documents::default();
+        let address = uri::from_path(&root.join("app.py"));
+        let shown = diagnostics(&root, &documents, &check.problems);
+        assert_eq!(shown[&address][0]["message"], "a\nWhy: bad\n1. first\n2. second");
+        let fixes = actions(&root, &documents, &check.problems, &address, (0, 0));
+        assert_eq!(fixes.len(), 1);
+        assert_eq!(fixes[0]["title"], "second");
     }
 }

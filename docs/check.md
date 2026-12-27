@@ -26,4 +26,5 @@ One line, the last one on standard output, for editors and coding agents:
   "fix": {"text": "Put what orders needs into features.payments.api ...", "edits": []}}]}
 ```
 
-`at` and `fix` are `null` when there is no line or nothing to add.
+`at` and `fix` are `null` when there is no line or nothing to add. A problem may
+also have `why` and `ideas`, ways out with the best first ([circles](circles.md)).

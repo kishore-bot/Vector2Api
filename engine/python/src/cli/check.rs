@@ -8,6 +8,7 @@ use pyo3::exceptions::{PyKeyboardInterrupt, PySyntaxError, PySystemExit};
 use pyo3::prelude::*;
 use v2_cli::Check;
 use v2_config::Config;
+use v2_config::private::{private_folder, replace};
 use v2_config::rules::Finding;
 use v2_studio_format::{FORMAT, Level, Problem};
 
@@ -15,6 +16,7 @@ use super::commands::commands_in_use;
 use super::load::load;
 use super::{Failed, Outcome, set_flavor};
 use crate::checking::{self, at, problem};
+use crate::circles::import_circle;
 use crate::declare::shown;
 use crate::errors::StartupError;
 use crate::host::seal;
@@ -33,6 +35,8 @@ pub(super) fn check_app(py: Python<'_>, check: Check) -> Outcome {
     let mut routes: Vec<(String, String, String)> = Vec::new();
     // Without --json the error that ended the load is printed as always.
     let mut ended = None;
+    // Then it is not in `found`, but the answer that is kept has it too.
+    let mut unprinted = None;
     match loaded {
         Ok(app) => {
             routes = app.call_method0("routes")?.extract()?;
@@ -45,8 +49,16 @@ pub(super) fn check_app(py: Python<'_>, check: Check) -> Outcome {
             let listed = matches!(&failed, Failed::Raise(error) if reported(py, error));
             if !listed {
                 match check.json {
-                    true => found.push(plain(of_failure(py, failed, &folder))),
-                    false => ended = Some(failed),
+                    true => found.push(plain(of_failure(py, &failed, &folder))),
+                    false => {
+                        let one = plain(of_failure(py, &failed, &folder));
+                        // The path of a circle is not in the traceback's words.
+                        if one.1.code.starts_with("circle.") {
+                            eprintln!("{}", one.0);
+                        }
+                        unprinted = Some(one);
+                        ended = Some(failed);
+                    }
                 }
             }
             // The settings can be looked at although the app did not load.
@@ -72,8 +84,14 @@ pub(super) fn check_app(py: Python<'_>, check: Check) -> Outcome {
     }
     let refused = |one: &Found| one.1.level == Level::Error;
     let errors = found.iter().filter(|one| refused(one)).count();
+    let answer = answer(found.iter().chain(&unprinted))?;
+    keep(&folder, &answer);
+    if check.graph {
+        println!("{}", checking::mermaid());
+    }
     match check.json {
-        true => print_json(found.into_iter().map(|(_, one)| one).collect())?,
+        // One line, the last one. A line of the app may have no end of its own.
+        true => println!("\n{answer}"),
         false => print_text(&routes, &found, errors, ended.is_some()),
     }
     match ended {
@@ -110,15 +128,23 @@ fn print_text(routes: &[(String, String, String)], found: &[Found], errors: usiz
     }
 }
 
-/// One line, the last one. A line of the app may have no end of its own.
-fn print_json(problems: Vec<Problem>) -> Result<(), Failed> {
+/// The problems as `--json` says them.
+fn answer<'a>(found: impl Iterator<Item = &'a Found>) -> Result<String, Failed> {
     let answer = v2_studio_format::Check {
         format: FORMAT,
-        problems,
+        problems: found.map(|(_, one)| one.clone()).collect(),
     };
-    let line = serde_json::to_string(&answer).map_err(|error| Failed::Say(error.to_string()))?;
-    println!("\n{line}");
-    Ok(())
+    serde_json::to_string(&answer).map_err(|error| Failed::Say(error.to_string()))
+}
+
+/// Leaves the answer in `.vector/`, where the tool for coding agents reads it.
+/// A project that cannot be written to is checked all the same.
+fn keep(folder: &Path, answer: &str) {
+    let kept = private_folder(folder, "")
+        .and_then(|home| replace(&home.join("check.json"), answer, 0o600));
+    if let Err(error) = kept {
+        eprintln!("warning: the problems are not kept for coding agents: {error}");
+    }
 }
 
 fn plain(problem: Problem) -> Found {
@@ -150,11 +176,14 @@ fn redacted(text: &str) -> String {
 }
 
 /// Why the app did not load, with the line of the app when the error has one.
-fn of_failure(py: Python<'_>, failed: Failed, folder: &Path) -> Problem {
+fn of_failure(py: Python<'_>, failed: &Failed, folder: &Path) -> Problem {
     let error = match failed {
-        Failed::Say(text) => return problem("check.load", redacted(&text)),
+        Failed::Say(text) => return problem("check.load", redacted(text)),
         Failed::Raise(error) => error,
     };
+    if let Some(circle) = import_circle(py, error, folder) {
+        return circle;
+    }
     let text = redacted(&error.value(py).to_string());
     if error.is_instance_of::<PySystemExit>(py) {
         let text = format!("the app called exit while it was imported: {text}");
@@ -184,7 +213,7 @@ fn of_failure(py: Python<'_>, failed: Failed, folder: &Path) -> Problem {
             problem("python.error", format!("{name}: {text}"))
         }
     };
-    match last_line(py, &error, folder) {
+    match last_line(py, error, folder) {
         Some((file, line)) => at(one, file, line, 1),
         None => one,
     }

@@ -13,6 +13,7 @@ use v2_studio_format::Problem;
 
 use super::feature::Features;
 use crate::checking::{at, problem, with_fix};
+use crate::circles::{self, Imports};
 
 /// A feature, or `core/`, with its folder.
 struct Folder {
@@ -48,9 +49,12 @@ pub(crate) fn borders(
     }
     let ast = py.import("ast")?;
     let mut found = Vec::new();
+    let mut files = Vec::with_capacity(sources.len());
     for source in &sources {
-        read(&ast, source, &areas, root, apart, &mut found)?;
+        read(&ast, source, &areas, root, apart, &mut found, &mut files)?;
     }
+    // Warnings. They are told here and never stop the start.
+    circles::warn(circles::imports(&files, root));
     Ok(found)
 }
 
@@ -172,6 +176,7 @@ fn read(
     root: &Path,
     apart: bool,
     found: &mut Vec<Problem>,
+    files: &mut Vec<Imports>,
 ) -> PyResult<()> {
     let home = match source.core {
         true => Home::Core,
@@ -195,6 +200,11 @@ fn read(
             return Ok(());
         }
     };
+    files.push(Imports {
+        module: source.module.clone(),
+        file: file.clone(),
+        found: run_at_import(ast, &tree, source)?,
+    });
     let lines: Vec<&[u8]> = bytes.split(|byte| *byte == b'\n').collect();
     let (plain, from) = (ast.getattr("Import")?, ast.getattr("ImportFrom")?);
     let is_package = source.path.file_name().is_some_and(|name| name == "__init__.py");
@@ -232,6 +242,32 @@ fn read(
         }
     }
     Ok(())
+}
+
+/// The imports that run with the file, for the circles among the files.
+fn run_at_import<'py>(
+    ast: &Bound<'py, PyModule>,
+    tree: &Bound<'py, PyAny>,
+    source: &Source,
+) -> PyResult<Vec<(u32, String, Option<String>)>> {
+    let from = ast.getattr("ImportFrom")?;
+    let is_package = source.path.file_name().is_some_and(|name| name == "__init__.py");
+    let mut found = Vec::new();
+    for node in circles::running(ast, tree)? {
+        let line: u32 = node.getattr("lineno")?.extract()?;
+        let base = match node.is_instance(&from)? {
+            true => Some(base_of(&node, &source.module, is_package)?),
+            false => None,
+        };
+        for alias in node.getattr("names")?.try_iter()? {
+            let name: String = alias?.getattr("name")?.extract()?;
+            found.push(match &base {
+                Some(base) => (line, base.clone(), Some(name)),
+                None => (line, name, None),
+            });
+        }
+    }
+    Ok(found)
 }
 
 /// The module that `from ... import` names, with the dots worked out.

@@ -4,8 +4,10 @@
 use std::path::Path;
 
 use pyo3::prelude::*;
+use v2_studio_format::Level;
 
 use crate::checking;
+use crate::circles;
 use crate::declare::{Chain, Contracts, Feature, Features, Tools, borders};
 use crate::errors::stop;
 
@@ -27,10 +29,13 @@ pub(super) fn check_borders(
         found.into_iter().for_each(checking::report);
         return Ok(());
     }
-    if found.is_empty() {
+    // A warning never stops.
+    let (errors, warnings): (Vec<_>, Vec<_>) = found.into_iter().partition(|one| one.level == Level::Error);
+    circles::warn(warnings);
+    if errors.is_empty() {
         return Ok(());
     }
-    let lines: Vec<String> = found.iter().map(checking::line_of).collect();
+    let lines: Vec<String> = errors.iter().map(checking::line_of).collect();
     stop!(
         "the borders between features are broken:\n{}",
         lines.join("\n")

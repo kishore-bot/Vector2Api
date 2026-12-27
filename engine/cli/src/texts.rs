@@ -14,10 +14,11 @@ Usage:
       Serve the app as vector.toml says. FLAVOR is release (the default), uat or dev.
       Outside dev it first looks at each database and does not start when one is
       behind. --migrate applies the safe changes first.
-  vector2 check [TARGET] [--flavor FLAVOR] [--json]
+  vector2 check [TARGET] [--flavor FLAVOR] [--json] [--graph]
       Import the app, print its routes, and say what is wrong: wiring, contracts,
       borders between features, settings of every flavor. No port, no database.
       --json answers in one line for editors and coding agents.
+      --graph prints what needs what as a Mermaid graph, circles marked.
       Importing runs the app's code: check trusted code only.
   vector2 NAME [WORDS] [--app FILE] [--flavor FLAVOR]
       Run a command of a module in use, for example vector2 db status. The

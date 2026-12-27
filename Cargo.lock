@@ -4862,12 +4862,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "v2-circles"
+version = "2.0.0-dev"
+
+[[package]]
 name = "v2-cli"
 version = "2.0.0-dev"
 dependencies = [
  "ring",
  "tokio",
  "toml",
+ "v2-circles",
  "v2-config",
  "v2-server",
 ]
@@ -5198,6 +5203,7 @@ dependencies = [
 name = "v2-inject"
 version = "2.0.0-dev"
 dependencies = [
+ "v2-circles",
  "v2-core",
 ]
 
@@ -5273,6 +5279,7 @@ dependencies = [
  "toml",
  "typed-arena",
  "v2-abi",
+ "v2-circles",
  "v2-security",
 ]
 
@@ -5543,6 +5550,7 @@ dependencies = [
  "toml",
  "typed-arena",
  "v2-abi",
+ "v2-circles",
  "v2-cli",
  "v2-config",
  "v2-core",

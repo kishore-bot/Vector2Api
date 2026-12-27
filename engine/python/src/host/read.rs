@@ -20,6 +20,8 @@ use super::remote::{self, Part};
 use super::states;
 use super::web::Web;
 use super::work::Runnable;
+use crate::checking;
+use crate::circles;
 use crate::declare::{
     Access, Chain, Features, PyWorld, Tools, UNIT, UnitMark, caller_globals, collect_work, compile,
     find_givers, hooks_of, module_of, own, type_name,
@@ -70,7 +72,14 @@ pub(super) fn app<'py>(
     }
     check_needs(&features, &mut config, part.as_ref())?;
     let apart = shape != Shape::Monolith;
-    check_borders(py, &features, &folder_of_caller(py)?, &flavor, apart)?;
+    let folder = folder_of_caller(py)?;
+    // Warnings about circles are for the developer only.
+    let looking = flavor == "dev" || checking::active();
+    if looking && shape == Shape::Services {
+        circles::services(&features, &config.services().map_err(from_core)?, &folder)?;
+    }
+    check_borders(py, &features, &folder, &flavor, apart)?;
+    circles::models(py, &folder, looking)?;
 
     let tools = Tools::new(py)?;
     let installed = |name: &str| modules.as_ref().is_some_and(|plan| plan.uses(name));
@@ -181,7 +190,14 @@ pub(super) fn app<'py>(
         }
         let drafts = compile(&tools, &mut graph, &units, modules.is_some(), &access, &outer)?;
         let work = collect_work(&tools, &mut graph, &units, &installed)?;
-        let plan = graph.finish().map_err(from_core)?;
+        let plan = match graph.finish() {
+            Ok(plan) => plan,
+            Err(error) => {
+                let classes = circles::classes(world.sources.iter().map(|one| &one.object));
+                circles::refuse(std::mem::take(&mut world.circles), &classes, &folder)?;
+                return Err(from_core(error));
+            }
+        };
         let finished = drafts.into_iter().map(|draft| draft.finish(&plan));
         let operations = finished.collect::<PyResult<Vec<_>>>()?;
         (plan, operations, work)
@@ -240,6 +256,12 @@ pub(super) fn app<'py>(
             sets: None,
             carry: None,
         });
+    }
+    if looking {
+        let classes = circles::classes(world.sources.iter().map(|one| &one.object));
+        let methods = works.iter().map(|one| &*one.method);
+        circles::events(&world, &plan.start, methods, &classes, &folder)?;
+        circles::objects(&plan.start);
     }
     let requests = compiled.iter().map(|(one, _)| &one.needs);
     let requests = requests.chain(works.iter().map(|one| &one.method.needs));

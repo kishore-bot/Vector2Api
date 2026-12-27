@@ -21,6 +21,7 @@ typed-arena = "2.0.2"
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 # The sections of vector.toml, for the mounts of module routes.
 toml = { version = "1.2", default-features = false, features = ["parse", "preserve_order", "serde", "std"] }
+v2-circles = { path = "../circles" }
 v2-cli = { path = "../cli" }
 v2-config = { path = "../config" }
 v2-core = { path = "../core" }

@@ -57,6 +57,8 @@ impl Finding {
             text: escape(&self.text),
             at: Some(Place { file: escape(&self.file), line: self.line, column: 1 }),
             fix: Some(Fix { text: self.rule.fix.to_owned(), edits: Vec::new() }),
+            why: None,
+            ideas: Vec::new(),
         }
     }
 

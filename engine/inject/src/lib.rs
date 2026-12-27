@@ -10,6 +10,7 @@
 
 mod borders;
 mod choose;
+mod circles;
 mod graph;
 pub mod imports;
 mod plan;

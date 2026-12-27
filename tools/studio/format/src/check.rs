@@ -10,7 +10,8 @@ use crate::Place;
 ///   "at": {"file": "features/orders/service.py", "line": 3, "column": 1},
 ///   "fix": {"text": "Import from api", "edits": [{"file": "features/orders/service.py",
 ///     "line": 3, "column": 1, "end_line": 3, "end_column": 40,
-///     "new_text": "from features.payments.api import Payments"}]}}]}
+///     "new_text": "from features.payments.api import Payments"}]},
+///   "why": "one line", "ideas": [{"text": "the best way out"}]}]}
 /// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Check {
@@ -33,6 +34,12 @@ pub struct Problem {
     pub at: Option<Place>,
     #[serde(default)]
     pub fix: Option<Fix>,
+    /// Why it is bad, in one line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+    /// The ways out, the best first. `fix` is the first of them for older readers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ideas: Vec<Fix>,
 }
 
 /// ```json

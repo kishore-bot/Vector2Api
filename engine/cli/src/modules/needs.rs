@@ -2,6 +2,8 @@
 //! order they must be installed. A plain function over a catalog, so the
 //! rules can be tested with a small catalog of their own.
 
+use v2_circles::{Graph, Kind, Sure};
+
 use crate::catalog::{Module, State, is_service};
 
 /// The modules to have after the install, needs first. `present` are the names
@@ -41,13 +43,8 @@ impl<'a> Walk<'a, '_> {
         if self.done.iter().any(|seen| seen.id() == id) {
             return Ok(());
         }
-        if let Some(at) = self.stack.iter().position(|seen| seen.id() == id) {
-            let mut chain: Vec<&str> = self.stack[at..].iter().map(|m| m.id()).collect();
-            chain.push(id);
-            return Err(format!(
-                "circular needs: {}. Remove one of these needs from modules/*/module.toml",
-                chain.join(" -> ")
-            ));
+        if self.stack.iter().any(|seen| seen.id() == id) {
+            return Err(self.circle(id));
         }
         if module.state == State::Planned && !self.is_present(module) {
             return Err(format!("{id} is not built yet (planned). Nothing was changed"));
@@ -72,6 +69,45 @@ impl<'a> Walk<'a, '_> {
         self.stack.pop();
         self.done.push(module);
         Ok(())
+    }
+
+    /// The shortest circle of needs in the catalog that has this module.
+    fn circle(&self, id: &str) -> String {
+        let mut graph = Graph::default();
+        for module in self.catalog {
+            graph.node(module.id());
+        }
+        for module in self.catalog {
+            let from = graph.node(module.id());
+            for need in module.needs {
+                for other in self.givers(need) {
+                    let to = graph.node(other.id());
+                    graph.edge(from, to, Sure::Always, format!("{} needs {need}", module.id()));
+                }
+            }
+        }
+        let found = graph.found(Kind::Needs);
+        let found = found.iter().find(|one| one.steps.iter().any(|step| step.from == id));
+        let path = found.map_or_else(|| id.to_owned(), |one| one.path());
+        let idea = found.and_then(|one| one.ideas().pop()).unwrap_or_default();
+        format!("circular needs: {path}. Remove one of these needs from modules/*/module.toml. {idea}")
+    }
+
+    /// The module of this name, or the only one that gives this service.
+    fn givers(&self, need: &str) -> Vec<&'a Module> {
+        let mut found: Vec<&'a Module> = self
+            .catalog
+            .iter()
+            .filter(|one| match is_service(need) {
+                true => one.name.is_some() && one.gives.contains(&need),
+                false => one.id() == need,
+            })
+            .collect();
+        // With several givers the developer chooses, so none of them is sure.
+        if found.len() > 1 {
+            found.clear();
+        }
+        found
     }
 
     fn module(&mut self, by: &Module, need: &str) -> Result<(), String> {

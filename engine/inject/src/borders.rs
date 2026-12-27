@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 
+use v2_circles::{Graph, Kind as Circle, Sure};
 use v2_core::refuse;
 
 use crate::NodeId;
@@ -150,54 +151,25 @@ impl<W: World> Walk<'_, W> {
     }
 
     fn refuse_circle(self) -> Result<()> {
-        let mut done = HashSet::new();
-        let starts: Vec<u32> = self.uses.iter().map(|one| one.from).collect();
-        for start in starts {
-            let Some(path) = circle(&self.uses, start, &mut Vec::new(), &mut done) else {
-                continue;
-            };
-            let mut names = vec![self.world.feature_name(self.uses[path[0]].from)];
-            let mut lines = Vec::new();
-            for &at in &path {
-                names.push(self.world.feature_name(self.uses[at].to));
-                lines.push(self.uses[at].what.clone());
-            }
-            refuse!(
-                "the features need each other in a circle: {}. {}. Send a durable event one way \
-                 instead of a call, or merge the features.",
-                names.join(" -> "),
-                lines.join("; ")
-            );
+        let Some(last) = self.uses.iter().map(|one| one.from.max(one.to)).max() else {
+            return Ok(());
+        };
+        let mut graph = Graph::default();
+        for feature in 0..=last {
+            graph.add(&self.world.feature_name(feature));
         }
-        Ok(())
-    }
-}
-
-/// The uses that lead from a feature back to one on the way to it.
-fn circle(
-    uses: &[Uses],
-    feature: u32,
-    path: &mut Vec<usize>,
-    done: &mut HashSet<u32>,
-) -> Option<Vec<usize>> {
-    if let Some(start) = path.iter().position(|&at| uses[at].from == feature) {
-        return Some(path[start..].to_vec());
-    }
-    if done.contains(&feature) {
-        return None;
-    }
-    for (at, _) in uses
-        .iter()
-        .enumerate()
-        .filter(|(_, one)| one.from == feature)
-    {
-        path.push(at);
-        let found = circle(uses, uses[at].to, path, done);
-        path.pop();
-        if found.is_some() {
-            return found;
+        for one in &self.uses {
+            graph.edge(one.from as usize, one.to as usize, Sure::Always, one.what.clone());
         }
+        let found = graph.found(Circle::Features);
+        let Some(first) = found.first() else {
+            return Ok(());
+        };
+        let (path, lines) = (first.path(), first.lines());
+        found.into_iter().for_each(|one| self.world.circle(one));
+        refuse!(
+            "the features need each other in a circle: {path}. {lines}. Send a durable event one \
+             way instead of a call, or merge the features."
+        );
     }
-    done.insert(feature);
-    None
 }

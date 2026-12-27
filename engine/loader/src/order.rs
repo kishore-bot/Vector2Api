@@ -3,6 +3,8 @@
 //! a library is never opened, so it is not in the order; a need that names it is met.
 //! The modules that give the services of `uses` come first too.
 
+use v2_circles::{Graph, Kind, Sure};
+
 use crate::error::LoadError;
 use crate::library::Loaded;
 
@@ -79,15 +81,40 @@ pub(crate) fn open_order(modules: &[Loaded], uses: &[Vec<usize>]) -> Result<Vec<
                 order.push(at);
             }
             None => {
-                let names = libraries
-                    .iter()
-                    .copied()
-                    .filter(|&at| !opened[at])
-                    .map(|at| modules[at].manifest.name.clone())
-                    .collect();
-                return Err(LoadError::Cycle { names });
+                let names: Vec<&str> = modules.iter().map(|one| &*one.manifest.name).collect();
+                return Err(LoadError::Cycle { names: circle(&names, &needs_of) });
             }
         }
     }
     Ok(order)
+}
+
+/// The shortest circle among the needs, as the names of the path: the first one
+/// stands at the end again.
+fn circle(names: &[&str], needs_of: &[Vec<usize>]) -> Vec<String> {
+    let mut graph = Graph::default();
+    for name in names {
+        graph.add(name);
+    }
+    for (from, needs) in needs_of.iter().enumerate() {
+        for &to in needs {
+            graph.edge(from, to, Sure::Always, format!("{} needs {}", names[from], names[to]));
+        }
+    }
+    let found = graph.found(Kind::Modules);
+    let steps = found.first().map(|one| &one.steps[..]).unwrap_or_default();
+    let mut path: Vec<String> = steps.iter().map(|step| step.from.clone()).collect();
+    path.extend(path.first().cloned());
+    path
+}
+
+#[cfg(test)]
+mod tests {
+    use super::circle;
+
+    #[test]
+    fn the_needs_of_a_circle_show_its_path() {
+        let needs = [vec![1], vec![2], vec![1], vec![]];
+        assert_eq!(circle(&["a", "b", "c", "d"], &needs), ["b", "c", "b"]);
+    }
 }

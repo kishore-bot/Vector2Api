@@ -74,7 +74,8 @@ impl fmt::Display for LoadError {
             }
             Self::Cycle { names } => write!(
                 f,
-                "the modules need each other in a circle: {}. Remove one of the needs.",
+                "the modules need each other in a circle: {}. No module of it can be opened first. \
+                 Remove one of the needs, or move what they both use into a third module.",
                 names.join(" -> ")
             ),
             Self::Ambiguous { service, modules } => write!(

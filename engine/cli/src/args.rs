@@ -31,6 +31,8 @@ pub struct Check {
     pub flavor: String,
     /// One line of JSON for editors and coding agents.
     pub json: bool,
+    /// Print what needs what as a Mermaid graph, circles marked.
+    pub graph: bool,
 }
 
 /// `vector2 NAME [words] [--app FILE] [--flavor F]`: a word that the engine does not
@@ -76,6 +78,7 @@ struct Options {
     service: Option<String>,
     migrate: bool,
     json: bool,
+    graph: bool,
 }
 
 /// Reads `args` (without the program name). Returns the message to print when
@@ -102,12 +105,13 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             Ok(Command::Run(serve(o, flavor)))
         }
         "check" => {
-            let o = read(word, rest, &["--flavor", "--json"])?;
+            let o = read(word, rest, &["--flavor", "--json", "--graph"])?;
             let flavor = o.flavor.clone().unwrap_or_else(|| "dev".into());
             Ok(Command::Check(Check {
                 target: target_of(o.target),
                 flavor,
                 json: o.json,
+                graph: o.graph,
             }))
         }
         "_child" => {
@@ -205,12 +209,13 @@ fn read(command: &str, rest: &[String], allowed: &[&str]) -> Result<Options, Str
             return Err(texts::unknown_option(name, command));
         }
         // Options without a value: the next word is not their value.
-        if name == "--migrate" || name == "--json" {
+        if name == "--migrate" || name == "--json" || name == "--graph" {
             if inline.is_some() {
                 return Err(format!("{name} takes no value. Write {name}"));
             }
             found.migrate |= name == "--migrate";
             found.json |= name == "--json";
+            found.graph |= name == "--graph";
             continue;
         }
         let value = match inline {
@@ -304,8 +309,12 @@ mod tests {
         let Ok(Command::Check(check)) = parse(&words("check --json shop.py")) else {
             panic!("not check")
         };
-        assert!(check.json);
+        assert!(check.json && !check.graph);
         assert_eq!(check.target.source, "shop.py");
+        let Ok(Command::Check(check)) = parse(&words("check --graph")) else {
+            panic!("not check")
+        };
+        assert!(check.graph);
         assert!(parse(&words("check --json=1")).is_err());
         let Ok(Command::Child(child)) = parse(&words("_child app.py --host 127.0.0.1")) else {
             panic!("not child")

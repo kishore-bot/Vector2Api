@@ -20,7 +20,7 @@ pub struct Project {
 /// Name, what it does, and its arguments with `true` for a needed one.
 type Tool = (&'static str, &'static str, &'static [(&'static str, &'static str, bool)]);
 
-const TOOLS: [Tool; 7] = [
+const TOOLS: [Tool; 8] = [
     ("map", "Features, routes, contracts, tables, events and jobs, with file and line.",
      &[("feature", "Only this feature", false)]),
     ("find", "What exists for a task, by the words of its name or meaning.",
@@ -29,6 +29,8 @@ const TOOLS: [Tool; 7] = [
      &[("name", "Such as `PaymentService`", true)]),
     ("rules", "The rules your change is checked against.", &[]),
     ("check", "Check your change now. Says what is refused and what a person must allow.", &[]),
+    ("problems", "What the last `vector2 check` found, with why and the ways out, such as circles.",
+     &[("code", "Only codes that start so, such as `circle.`", false)]),
     ("decisions", "Why the project is as it is.", &[("words", "Only those with these words", false)]),
     ("decide", "Write one decision into docs/decisions. The only thing this server writes.",
      &[("title", "One line", true), ("why", "The reason", true),
@@ -71,6 +73,7 @@ pub fn call(project: &Project, name: &str, arguments: &Value) -> Option<Result<S
         "who_uses" => uses(project, text("name")),
         "rules" => Ok(rules_of(project)),
         "check" => check(project),
+        "problems" => problems(project, text("code")),
         "decisions" => Ok(decisions::list(&project.root, text("words"))),
         _ => decisions::write(&project.root, text("title"), text("why"), text("replaces")),
     };
@@ -154,6 +157,52 @@ fn rules_of(project: &Project) -> String {
         out.push(format!("forbidden imports: {}", own.forbidden_imports.join(", ")));
     }
     out.push("features reach each other only through api.py; core/ imports no feature".into());
+    out.join("\n")
+}
+
+/// The answer of the last `vector2 check`, which leaves it in `.vector/`. This
+/// server does not run it, because that runs the code of the app.
+fn problems(project: &Project, code: &str) -> Result<String, String> {
+    let again = "Run: vector2 check, then ask again";
+    let path = project.root.join(".vector/check.json");
+    let answer = std::fs::read(path).map_err(|_| format!("no check has run yet. {again}"))?;
+    let answer: Value = serde_json::from_slice(&answer).map_err(|error| format!("{error}. {again}"))?;
+    Ok(told(&answer, code))
+}
+
+/// One problem after the other, the ways out numbered, the best first.
+pub(crate) fn told(answer: &Value, code: &str) -> String {
+    let problems = answer["problems"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let mut out = Vec::new();
+    for problem in problems {
+        let word = |key: &str| problem[key].as_str().unwrap_or("");
+        if !word("code").starts_with(code) {
+            continue;
+        }
+        let at = &problem["at"];
+        let at = match at["file"].as_str() {
+            Some(file) => format!(" {}:{}", escape(file), at["line"]),
+            None => String::new(),
+        };
+        out.push(format!("{} {}{at}: {}", word("level"), word("code"), escape(word("text"))));
+        if !word("why").is_empty() {
+            out.push(format!("  why: {}", escape(word("why"))));
+        }
+        let ideas = problem["ideas"].as_array().map(Vec::as_slice).unwrap_or_default();
+        for (number, idea) in ideas.iter().enumerate() {
+            let text = escape(idea["text"].as_str().unwrap_or(""));
+            out.push(format!("  {}. {text}", number + 1));
+        }
+        if ideas.is_empty()
+            && let Some(fix) = problem["fix"]["text"].as_str()
+        {
+            out.push(format!("  fix: {}", escape(fix)));
+        }
+    }
+    if out.is_empty() {
+        out.push("the last check found nothing of this".to_owned());
+    }
+    out.push("This is the last `vector2 check`; run it again after a change.".to_owned());
     out.join("\n")
 }
 

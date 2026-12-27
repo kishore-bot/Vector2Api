@@ -6,6 +6,7 @@ use v2_core::{StartupError, refuse};
 
 use crate::NodeId;
 use crate::borders::{self, Ask};
+use crate::circles;
 use crate::plan::Plan;
 use crate::roles;
 use crate::world::{Found, Kind, Provider, Role, Scope, SourceId, TypeId, Want, World};
@@ -217,7 +218,13 @@ impl<'w, W: World> Graph<'w, W> {
         // First, or these mistakes would be told as a circle of objects.
         roles::check(&self.nodes, &self.joined)?;
         borders::check(self.world, &self.nodes, &self.joined, &self.asks, self.apart)?;
-        Plan::new(self.nodes, &self.joined)
+        let found = circles::objects(&self.nodes, &self.joined);
+        if let Some(first) = found.first() {
+            let path = first.path();
+            found.into_iter().for_each(|one| self.world.circle(one));
+            refuse!("these need each other in a circle: {path}. Move the shared part into a third one.");
+        }
+        Ok(Plan::new(self.nodes, &self.joined))
     }
 
     pub(crate) fn join(&mut self, node: Node) -> NodeId {

@@ -151,6 +151,10 @@ pub trait World {
         Ok(None)
     }
 
+    /// A circle that stops the start, told before the error, so it can be shown
+    /// with its places and ideas.
+    fn circle(&mut self, _found: v2_circles::Found) {}
+
     /// The name of a feature, for messages.
     fn feature_name(&mut self, feature: u32) -> String {
         feature.to_string()

@@ -3,6 +3,7 @@
 
 mod bridge;
 mod checking;
+mod circles;
 mod cli;
 mod declare;
 mod errors;

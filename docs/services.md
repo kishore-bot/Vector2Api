@@ -110,8 +110,9 @@ max_inflight = 64              # calls at once for each other service
   that runs without the port.
 - A call that arrived from another service never counts as a full account.
 - A service runs with `[server] workers = 1`; start more copies instead.
-- A circle of calls between services is not found at the start. The limit of 8
-  calls in a row ends it.
+- Services whose features need each other are a warning in `dev` and in `vector2
+  check` ([circles](circles.md)). A method that calls back is not seen; the limit
+  of 8 calls in a row ends it.
 - The services of one app trust each other about who the caller is: a service that
   is broken into can name any user in the calls that its `needs` allows. Keep its
   key as you keep a password.

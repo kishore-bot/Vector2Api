@@ -11,6 +11,7 @@ libloading = "0.9.1"
 typed-arena = "2.0.2"
 toml = { version = "1.2", default-features = false, features = ["display", "parse", "serde", "std"] }
 v2-abi = { path = "../abi" }
+v2-circles = { path = "../circles" }
 v2-security = { path = "../security" }
 
 

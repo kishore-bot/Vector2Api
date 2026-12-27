@@ -52,6 +52,8 @@ pub(crate) struct PyWorld<'t, 'py> {
     pub flows: FlowTypes<'py>,
     /// The first error of Python that is not a mistake in the wiring.
     pub failed: Option<PyErr>,
+    /// The circles that stop the start, told with their places afterwards.
+    pub circles: Vec<v2_circles::Found>,
 }
 
 impl<'t, 'py> PyWorld<'t, 'py> {
@@ -73,6 +75,7 @@ impl<'t, 'py> PyWorld<'t, 'py> {
             contracts: Contracts::default(),
             flows: FlowTypes::default(),
             failed: None,
+            circles: Vec::new(),
         }
     }
 
@@ -363,6 +366,10 @@ impl World for PyWorld<'_, '_> {
 
     fn contracts_of(&mut self, provider: &Provider) -> Vec<String> {
         self.contract_names(provider)
+    }
+
+    fn circle(&mut self, found: v2_circles::Found) {
+        self.circles.push(found);
     }
 
     fn offered(&mut self) -> Result<Vec<Offer>, CoreError> {

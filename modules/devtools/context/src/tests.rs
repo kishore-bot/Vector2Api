@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use v2_devtools_core::python;
 
 use crate::tools::Project;
-use crate::{decisions, index, protocol, search};
+use crate::{decisions, index, protocol, search, tools};
 
 fn ask(message: Value) -> Option<Value> {
     let project = Project { root: "/nowhere".into(), home: "/nowhere".into() };
@@ -24,7 +24,7 @@ fn both_eras_of_the_protocol() {
     let answer = ask(modern("server/discover")).expect("answer");
     assert_eq!(answer["result"]["resultType"], "complete");
     let answer = ask(modern("tools/list")).expect("answer");
-    assert_eq!(answer["result"]["tools"].as_array().map(Vec::len), Some(7));
+    assert_eq!(answer["result"]["tools"].as_array().map(Vec::len), Some(8));
     let old = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
         "params": { "protocolVersion": "2025-06-18" } });
     assert_eq!(ask(old).expect("answer")["result"]["protocolVersion"], "2025-06-18");
@@ -48,6 +48,17 @@ fn routes_are_read_and_found_by_meaning() {
     assert_eq!(route.feature, "orders");
     assert_eq!(search::best(&items, "list purchases", 3).len(), 2);
     assert!(search::best(&items, "weather", 3).is_empty());
+}
+
+#[test]
+fn problems_are_told_with_why_and_the_ways_out() {
+    let answer = json!({ "format": 1, "problems": [
+        { "code": "circle.events", "level": "warning", "text": "A -> A", "why": "never ends",
+          "at": { "file": "a.py", "line": 3, "column": 1 }, "ideas": [{ "text": "best" }, { "text": "next" }] },
+        { "code": "setting.cors", "level": "warning", "text": "open" }] });
+    let told = tools::told(&answer, "circle.");
+    assert!(told.starts_with("warning circle.events a.py:3: A -> A\n  why: never ends\n  1. best\n  2. next\n"));
+    assert!(!told.contains("setting.cors"), "{told}");
 }
 
 #[test]

@@ -1,10 +1,8 @@
 //! The finished graph: what is made, in which order, and from what.
 
-use v2_core::refuse;
-
 use crate::NodeId;
-use crate::graph::{CALLER, Node, Result};
-use crate::world::{Found, Kind, Provider, Scope};
+use crate::graph::{CALLER, Node};
+use crate::world::{Found, Provider, Scope};
 
 /// Where a value comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,25 +45,25 @@ pub struct Plan {
 }
 
 impl Plan {
-    pub(crate) fn new(nodes: Vec<Node>, joined: &[NodeId]) -> Result<Self> {
+    pub(crate) fn new(nodes: Vec<Node>, joined: &[NodeId]) -> Self {
         let mut plan = Self {
             start: Vec::new(),
             places: vec![None; nodes.len()],
             nodes,
         };
-        for node in in_order(&plan.nodes, joined)? {
+        for node in in_order(&plan.nodes, joined) {
             if plan.nodes[node].provider.scope == Scope::App {
                 let step = plan.step(node, &[]);
                 plan.places[node] = Some(plan.start.len() as u32);
                 plan.start.push(step);
             }
         }
-        Ok(plan)
+        plan
     }
 
     /// The steps for a handler that asked for these.
     pub fn request(&self, asked: &[NodeId]) -> Request {
-        let order = in_order(&self.nodes, asked).expect("checked for circles at the start");
+        let order = in_order(&self.nodes, asked);
         let made: Vec<NodeId> = order
             .into_iter()
             .filter(|node| *node != CALLER && self.places[*node].is_none())
@@ -123,45 +121,23 @@ impl Plan {
     }
 }
 
-/// Everything that these need, then themselves. Refuses circles.
-pub(crate) fn in_order(nodes: &[Node], wanted: &[NodeId]) -> Result<Vec<NodeId>> {
-    fn visit(
-        nodes: &[Node],
-        node: NodeId,
-        path: &mut Vec<NodeId>,
-        done: &mut [bool],
-        order: &mut Vec<NodeId>,
-    ) -> Result<()> {
-        if done[node] {
-            return Ok(());
+/// Everything that these need, then themselves. `Graph::finish` has refused
+/// circles before.
+pub(crate) fn in_order(nodes: &[Node], wanted: &[NodeId]) -> Vec<NodeId> {
+    fn visit(nodes: &[Node], node: NodeId, done: &mut [bool], order: &mut Vec<NodeId>) {
+        if std::mem::replace(&mut done[node], true) {
+            return;
         }
-        if let Some(start) = path.iter().position(|one| *one == node) {
-            // A list is only a step in between. Its name says nothing.
-            let circle = path[start..].iter().chain([&node]);
-            let names: Vec<&str> = circle
-                .map(|one| &nodes[*one].provider)
-                .filter(|provider| provider.kind != Kind::List)
-                .map(|provider| &*provider.name)
-                .collect();
-            refuse!(
-                "these need each other in a circle: {}. Move the shared part into a third one.",
-                names.join(" -> ")
-            );
-        }
-        path.push(node);
         for need in &nodes[node].needs {
-            visit(nodes, need.node, path, done, order)?;
+            visit(nodes, need.node, done, order);
         }
-        path.pop();
-        done[node] = true;
         order.push(node);
-        Ok(())
     }
 
     let mut order = Vec::new();
     let mut done = vec![false; nodes.len()];
     for node in wanted {
-        visit(nodes, *node, &mut Vec::new(), &mut done, &mut order)?;
+        visit(nodes, *node, &mut done, &mut order);
     }
-    Ok(order)
+    order
 }

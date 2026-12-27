@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use pyo3::prelude::*;
+use v2_circles::{Graph, Kind};
 use v2_studio_format::{Fix, Level, Place, Problem};
 
 use crate::declare::place_of;
@@ -14,6 +15,8 @@ use crate::errors::StartupError;
 /// Set once, by `vector2 check`, before the app is imported.
 static CHECKING: AtomicBool = AtomicBool::new(false);
 static FOUND: Mutex<Vec<Problem>> = Mutex::new(Vec::new());
+/// What needs what, for `vector2 check --graph`.
+static GRAPHS: Mutex<Vec<(Kind, Graph)>> = Mutex::new(Vec::new());
 
 fn found() -> MutexGuard<'static, Vec<Problem>> {
     FOUND.lock().unwrap_or_else(PoisonError::into_inner)
@@ -35,6 +38,17 @@ pub(crate) fn report(problem: Problem) {
 
 pub(crate) fn take() -> Vec<Problem> {
     std::mem::take(&mut *found())
+}
+
+/// Kept only while the app is looked at.
+pub(crate) fn graph(kind: Kind, graph: Graph) {
+    if active() {
+        GRAPHS.lock().unwrap_or_else(PoisonError::into_inner).push((kind, graph));
+    }
+}
+
+pub(crate) fn mermaid() -> String {
+    v2_circles::mermaid(&GRAPHS.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
 /// The folder of the app, which places are written from.
@@ -82,6 +96,8 @@ pub(crate) fn problem(code: &str, text: String) -> Problem {
         text,
         at: None,
         fix: None,
+        why: None,
+        ideas: Vec::new(),
     }
 }
 
@@ -109,7 +125,13 @@ pub(crate) fn line_of(problem: &Problem) -> String {
     let place = problem.at.as_ref().map_or_else(String::new, |place| {
         format!("{}:{}: ", place.file, place.line)
     });
-    let fix = problem.fix.as_ref();
-    let fix = fix.map_or_else(String::new, |fix| format!(". {}", fix.text));
-    format!("{place}{level}: {}{fix}", problem.text)
+    let text = &problem.text;
+    if problem.ideas.is_empty() {
+        let fix = problem.fix.as_ref();
+        let fix = fix.map_or_else(String::new, |fix| format!(". {}", fix.text));
+        return format!("{place}{level}: {text}{fix}");
+    }
+    let why = problem.why.as_deref().unwrap_or_default();
+    let ideas: String = problem.ideas.iter().map(|idea| format!("\n  idea: {}", idea.text)).collect();
+    format!("{place}{level}: {text}\n  why: {why}{ideas}")
 }
