@@ -227,7 +227,7 @@ async def test_a_route_without_python_reads_only_the_promised_columns_with_into(
     assert cut.json == [{"id": 1, "title": "a"}]
 
 
-async def test_a_db_route_that_promises_less_than_its_query_gives_stops_the_start(tmp_path, serving):
+async def test_a_db_route_that_promises_less_than_its_query_gives_stops_the_start(tmp_path):
     @unit
     class Less:
         @db
@@ -235,10 +235,8 @@ async def test_a_db_route_that_promises_less_than_its_query_gives_stops_the_star
         def all(self) -> list[TaskOut]:
             return find(DtoTask, order=DtoTask.id, limit=10)
 
-    app = await _app(tmp_path, Less)
     with pytest.raises(StartupError, match="its answer is"):
-        async with serving(app):
-            pass
+        await _app(tmp_path, Less)
 
 
 async def test_nested_classes_lists_unions_tuples_and_streams(tmp_path, serving):
