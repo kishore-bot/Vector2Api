@@ -25,12 +25,12 @@ impl Refused {
     }
 
     pub(crate) fn body(&self) -> Vec<u8> {
-        format!(
-            r#"{{"errors":[{{"message":{},"extensions":{{"code":"{}"}}}}]}}"#,
-            quoted(&self.message),
-            self.code
-        )
-        .into_bytes()
+        format!(r#"{{"errors":{}}}"#, self.errors()).into_bytes()
+    }
+
+    /// The list of errors, as the `payload` of an `error` message.
+    pub(crate) fn errors(&self) -> String {
+        format!(r#"[{{"message":{},"extensions":{{"code":"{}"}}}}]"#, quoted(&self.message), self.code)
     }
 }
 
@@ -55,6 +55,17 @@ pub(crate) struct Problem {
 impl Problem {
     pub(crate) fn new(code: &str, message: &str) -> Self {
         Self { code: code.into(), message: message.into(), fields: None }
+    }
+
+    /// The list of errors of one field that could not be opened or went on to fail.
+    pub(crate) fn errors(&self, key: &str) -> String {
+        let fields = self.fields.as_ref().map_or_else(String::new, |fields| format!(r#","fields":{fields}"#));
+        format!(
+            r#"[{{"message":{},"path":[{}],"extensions":{{"code":{}{fields}}}}}]"#,
+            quoted(&self.message),
+            quoted(key),
+            quoted(&self.code),
+        )
     }
 
     pub(crate) fn internal() -> Self {

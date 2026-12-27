@@ -151,6 +151,7 @@ pub(crate) struct Schema {
     pub operations: Vec<Operation>,
     pub query: TypeId,
     pub mutation: Option<TypeId>,
+    pub subscription: Option<TypeId>,
     /// The types before this number are those of GraphQL itself.
     pub own: TypeId,
     /// `__schema` and `__type`, which no list of fields shows.

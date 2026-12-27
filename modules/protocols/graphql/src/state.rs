@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-use v2_sdk::{Args, Ask, Call, Error, Host, Level, Reply, Val, Work};
+use v2_sdk::{Args, Ask, Call, Error, Host, Level, Reader, Reply, Val, Work};
 
 use crate::known::{self, Known};
 use crate::run::cache::Cache;
@@ -12,6 +12,9 @@ use crate::settings::Config;
 
 const ROUTES: usize = 0;
 const CALL: usize = 1;
+const OPEN: usize = 2;
+const SESSION_NEXT: usize = 3;
+const SESSION_SEND: usize = 4;
 
 /// The plan of the app.
 pub(crate) struct Ready {
@@ -24,6 +27,10 @@ pub struct State {
     pub(crate) host: Host,
     routes: Ask,
     pub(crate) call: Ask,
+    /// `engine.open/1`: a stream route as a flow.
+    pub(crate) open: Reader,
+    pub(crate) next: Ask,
+    pub(crate) send: Ask,
     pub(crate) cache: Cache,
     /// Set by `prepare`. `Err` says why GraphQL cannot be served.
     pub(crate) ready: OnceLock<Result<Arc<Ready>, String>>,
@@ -32,7 +39,17 @@ pub struct State {
 impl State {
     pub(crate) fn new(config: Config, host: &Host) -> Result<Self, Error> {
         let uses = host.uses();
-        Ok(Self { config, host: *host, routes: uses.ask(ROUTES)?, call: uses.ask(CALL)?, cache: Cache::default(), ready: OnceLock::new() })
+        Ok(Self {
+            config,
+            host: *host,
+            routes: uses.ask(ROUTES)?,
+            call: uses.ask(CALL)?,
+            open: uses.reader(OPEN)?,
+            next: uses.ask(SESSION_NEXT)?,
+            send: uses.ask(SESSION_SEND)?,
+            cache: Cache::default(),
+            ready: OnceLock::new(),
+        })
     }
 
     /// The routes of the app as `engine.routes/1` lists them.

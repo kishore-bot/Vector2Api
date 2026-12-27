@@ -4,6 +4,8 @@
 use http::Method;
 use pyo3::PyResult;
 use toml::{Table, Value};
+#[cfg(test)]
+use v2_loader::SessionSpec;
 use v2_loader::WebRoute;
 
 use crate::errors::stop;
@@ -12,11 +14,12 @@ use crate::errors::stop;
 /// vector.toml. A route with `mount` hangs under each path that names it. Other
 /// routes move to the `path` of the section, when they all have one path; a
 /// module whose routes have several paths keeps them, and `path` is its own
-/// setting.
+/// setting. A session keeps its path: it is another door than the routes.
 pub(crate) fn placed(name: &str, routes: Vec<WebRoute>, section: Option<&Table>) -> PyResult<Vec<WebRoute>> {
     let mut found = Vec::with_capacity(routes.len());
     let (mounted, mut plain): (Vec<_>, Vec<_>) = routes.into_iter().partition(|route| route.mount.is_some());
     let path = section.and_then(|table| table.get("path"));
+    let sessions: Vec<_> = plain.extract_if(.., |route| route.session.is_some()).collect();
     let one_path = plain.first().is_some_and(|first| plain.iter().all(|route| route.path == first.path));
     if let Some(path) = path.filter(|_| one_path) {
         let path = literal(name, "path", path)?;
@@ -25,6 +28,7 @@ pub(crate) fn placed(name: &str, routes: Vec<WebRoute>, section: Option<&Table>)
         }
     }
     found.append(&mut plain);
+    found.extend(sessions);
     for route in mounted {
         let key = route.mount.clone().unwrap_or_default();
         let Some(section) = section else { continue };
@@ -182,6 +186,11 @@ mod tests {
         let want = [("/a/{f:*}", ""), ("/a/docs/{f:*}", "docs"), ("/a", ""), ("/a/docs", "docs")];
         assert_eq!(found, want);
         assert!(placed("m", vec![route("/{f:*}")], None).expect("placed").is_empty());
+
+        let alone = |session| WebRoute { mount: None, session, ..route("/live") };
+        let spec = SessionSpec { allow: None, text: true, binary: true, max_message: None, protocols: Vec::new() };
+        let path = |one: WebRoute| placed("m", vec![one], Some(&section)).expect("placed")[0].path.clone();
+        assert_eq!((path(alone(None)), path(alone(Some(spec)))), ("/a".to_owned(), "/live".to_owned()));
     }
 
     #[test]

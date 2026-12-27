@@ -208,3 +208,45 @@ fn no_refusal_suggests_a_name() {
     let Refusal::Invalid(why) = refused(&Config::default(), "{ordersOn(id:1){id}}") else { panic!("invalid") };
     assert!(!why.contains("ordersOne") && !why.to_lowercase().contains("did you mean"), "{why}");
 }
+
+fn live() -> Schema {
+    let id = r#"{"type":"object","properties":{"id":{"type":"integer"}},"required":["id"]}"#;
+    let mut ticks = route(1, "Orders.changes", "GET", id, Some(ORDER));
+    ticks.stream = true;
+    let mut raw = route(2, "Orders.raw", "GET", NONE, None);
+    raw.stream = true;
+    schema::build(&[route(0, "Orders.one", "GET", id, Some(ORDER)), ticks, raw]).expect("a schema").0
+}
+
+fn subscribed(text: &str) -> Result<Plan, Refusal> {
+    let config = Config::default();
+    let document = lang::parse(text, config.max_tokens)?;
+    plan::plan(&live(), &config, &document, None, &HashMap::new())
+}
+
+#[test]
+fn a_stream_route_is_a_field_of_subscription() {
+    let text = sdl::write(&live());
+    // The item of the engine's schema, or any JSON without one.
+    assert!(text.contains("type Subscription {"), "{text}");
+    assert!(text.contains("ordersChanges(id: Long!): OrdersChanges"), "{text}");
+    assert!(text.contains("ordersRaw: JSON"), "{text}");
+    assert!(!sdl::write(&shop()).contains("Subscription"));
+    let plan = subscribed("subscription{ordersChanges(id:1){id total}}").expect("a plan");
+    assert_eq!(plan.kind, OperationKind::Subscription);
+    assert_eq!(plan.roots[0].args, r#"{"id":1}"#);
+}
+
+#[test]
+fn a_subscription_has_one_field_of_a_route() {
+    for text in [
+        "subscription{a:ordersChanges(id:1){id} b:ordersChanges(id:2){id}}",
+        "subscription{ordersChanges(id:1){id} ordersRaw}",
+        "subscription{__typename}",
+        "subscription{ordersRaw @skip(if:true)}",
+        "subscription{ordersOne(id:1){id}}",
+        "{ordersRaw}",
+    ] {
+        assert!(matches!(subscribed(text), Err(Refusal::Invalid(_))), "{text}");
+    }
+}

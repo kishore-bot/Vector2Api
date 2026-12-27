@@ -7,6 +7,7 @@ use serde_json::value::RawValue;
 
 use super::exec::Outcome;
 use super::problem::{Problem, Refused};
+use crate::lang::OperationKind;
 use crate::plan::{Node, Plan, quoted};
 use crate::schema::{Kind, Schema, TypeRef};
 use crate::settings::Config;
@@ -181,7 +182,7 @@ impl<'a> Writer<'a> {
 }
 
 /// The body of the answer.
-pub(super) fn answer(
+pub(crate) fn answer(
     schema: &Schema,
     config: &Config,
     plan: &Plan,
@@ -197,8 +198,9 @@ pub(super) fn answer(
         full: false,
     };
     let kind = match plan.kind {
-        crate::lang::OperationKind::Mutation => schema.mutation.unwrap_or(schema.query),
-        _ => schema.query,
+        OperationKind::Query => schema.query,
+        OperationKind::Mutation => schema.mutation.unwrap_or(schema.query),
+        OperationKind::Subscription => schema.subscription.unwrap_or(schema.query),
     };
     writer.text("{");
     let mut first = true;

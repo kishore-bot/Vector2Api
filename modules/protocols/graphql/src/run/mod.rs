@@ -8,8 +8,8 @@
 pub(crate) mod cache;
 mod exec;
 mod introspect;
-mod project;
-mod request;
+pub(crate) mod project;
+pub(crate) mod request;
 #[cfg(test)]
 mod tests;
 pub(crate) mod problem;
@@ -63,7 +63,7 @@ fn answer(status: u16, body: Vec<u8>) -> Reply {
     Reply::Value(Val::list([Val::Int(i64::from(status)), Val::list(headers), Val::from(body)]))
 }
 
-fn unfit(refusal: Refusal) -> Refused {
+pub(crate) fn unfit(refusal: Refusal) -> Refused {
     match refusal {
         Refusal::Invalid(message) => Refused::new(422, "E_VALIDATION", message),
         other => other.into(),
@@ -80,18 +80,36 @@ fn allowed_over_get(ready: &Ready, plan: &Plan) -> Result<(), Refused> {
     }
 }
 
+pub(crate) use exec::not_run;
+
+/// Runs a query or a mutation that is planned, and cuts its answer. The same for
+/// HTTP and for a socket.
+pub(crate) async fn execute(
+    state: &State,
+    ready: &Ready,
+    handle: &Val,
+    plan: &Plan,
+    until: Instant,
+) -> Result<Vec<u8>, Refused> {
+    let outcomes = exec::run(state, ready, handle, plan, until).await;
+    project::answer(&ready.schema, &state.config, plan, &outcomes)
+}
+
 async fn serve(state: &State, ready: Arc<Ready>, incoming: Incoming<'_>) -> Result<Vec<u8>, Refused> {
     let until = Instant::now() + Duration::from_secs(state.config.time_limit);
     let asked = request::read(&incoming, &ready.known, &state.config, &state.cache)?;
     let name = asked.operation_name.as_deref();
     // A document that was read but does not fit the schema is a 422.
     let plan = plan::plan(&ready.schema, &state.config, &asked.document, name, &asked.variables).map_err(unfit)?;
+    if plan.kind == OperationKind::Subscription {
+        let why = format!("a subscription needs a WebSocket at {}", crate::ws::PATH);
+        return Err(Refused::new(400, "E_VALIDATION", why));
+    }
     // HEAD is answered by the GET route, so everything but POST is a read.
     if incoming.method != "POST" {
         allowed_over_get(&ready, &plan)?;
     }
-    let outcomes = exec::run(state, &ready, &incoming.handle, &plan, until).await;
-    project::answer(&ready.schema, &state.config, &plan, &outcomes)
+    execute(state, &ready, &incoming.handle, &plan, until).await
 }
 
 /// `graphql.http/1`.

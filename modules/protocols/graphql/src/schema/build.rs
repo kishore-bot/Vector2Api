@@ -1,5 +1,5 @@
-//! The schema from the routes of the app. A read is a field of `Query`, every
-//! other route a field of `Mutation`. Root fields are nullable, so one refused
+//! The schema from the routes of the app. A `@stream` route is a field of
+//! `Subscription`, a read a field of `Query`, every other route of `Mutation`. Root fields are nullable, so one refused
 //! route does not take the answers of the others with it.
 
 use std::collections::HashMap;
@@ -71,14 +71,13 @@ pub(crate) fn build(routes: &[Route]) -> Result<(Schema, Vec<String>), String> {
     schema.own = schema.types.len();
     schema.query = schema.add("Query", Kind::Object(Vec::new()))?;
     let mutation = schema.add("Mutation", Kind::Object(Vec::new()))?;
-    // Taken, so no route type gets the name.
     let subscription = schema.add("Subscription", Kind::Object(Vec::new()))?;
     let mut seen: HashMap<String, &str> = HashMap::new();
     let mut reads = Vec::new();
     let mut writes = Vec::new();
+    let mut streams = Vec::new();
     let mut left_out = Vec::new();
-    // A stream is a subscription, which is not offered.
-    for route in routes.iter().filter(|route| !route.stream) {
+    for route in routes {
         let name = field_name(&route.name);
         if !is_name(&name) {
             left_out.push(route.name.clone());
@@ -103,9 +102,10 @@ pub(crate) fn build(routes: &[Route]) -> Result<(Schema, Vec<String>), String> {
         let operation = Some(schema.operations.len());
         schema.operations.push(Operation { route: route.number, get: route.method == "GET" });
         let field = Field { name, about: route.about.clone(), ty, args, operation };
-        match route.read {
-            true => reads.push(field),
-            false => writes.push(field),
+        match (route.stream, route.read) {
+            (true, _) => streams.push(field),
+            (false, true) => reads.push(field),
+            (false, false) => writes.push(field),
         }
     }
     if reads.is_empty() {
@@ -119,8 +119,9 @@ pub(crate) fn build(routes: &[Route]) -> Result<(Schema, Vec<String>), String> {
         });
     }
     schema.mutation = (!writes.is_empty()).then_some(mutation);
+    schema.subscription = (!streams.is_empty()).then_some(subscription);
     schema.types[schema.query].kind = Kind::Object(reads);
     schema.types[mutation].kind = Kind::Object(writes);
-    schema.types[subscription].kind = Kind::Object(Vec::new());
+    schema.types[subscription].kind = Kind::Object(streams);
     Ok((schema, left_out))
 }

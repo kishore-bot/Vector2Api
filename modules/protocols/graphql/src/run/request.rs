@@ -13,13 +13,13 @@ use crate::known::{Known, hash};
 use crate::lang::Document;
 use crate::settings::Config;
 
-pub(super) struct Asked {
+pub(crate) struct Asked {
     pub document: Arc<Document>,
     pub operation_name: Option<String>,
     pub variables: HashMap<String, Box<RawValue>>,
 }
 
-type Members = HashMap<String, Box<RawValue>>;
+pub(crate) type Members = HashMap<String, Box<RawValue>>;
 
 fn text(members: &Members, name: &str) -> Result<Option<String>, Refused> {
     match members.get(name).map(|raw| raw.get()) {
@@ -130,9 +130,15 @@ pub(super) fn read(
         "POST" => of_body(incoming)?,
         _ => of_query(incoming.query)?,
     };
+    of_members(&members, known, config, cache)
+}
+
+/// The request of members that are read already, such as the payload of a
+/// `subscribe` message.
+pub(crate) fn of_members(members: &Members, known: &Known, config: &Config, cache: &Cache) -> Result<Asked, Refused> {
     Ok(Asked {
-        document: document(&members, known, config, cache)?,
-        operation_name: text(&members, "operationName")?,
-        variables: object(&members, "variables")?,
+        document: document(members, known, config, cache)?,
+        operation_name: text(members, "operationName")?,
+        variables: object(members, "variables")?,
     })
 }

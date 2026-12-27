@@ -1,14 +1,14 @@
-# GraphQL over HTTP, made from the routes of the app. Every field of Query and
-# Mutation runs its route through engine.call/1, so the checks are those of a
-# request from outside.
+# GraphQL over HTTP and WebSocket, made from the routes of the app. Every field
+# runs its route through engine.call/1 or engine.open/1, so the checks are those
+# of a request from outside.
 [module]
 name = "graphql"
 about = "GraphQL made from the routes of the app"
 state = "trial"
 needs = []
-gives = ["graphql.http/1", "graphql.paths/1", "graphql.prepare/1", "graphql.command/1"]
-private = ["graphql.http/1", "graphql.paths/1", "graphql.prepare/1"]
-uses = ["engine.routes/1", "engine.call/1"]
+gives = ["graphql.http/1", "graphql.paths/1", "graphql.prepare/1", "graphql.command/1", "graphql.session/1"]
+private = ["graphql.http/1", "graphql.paths/1", "graphql.prepare/1", "graphql.session/1"]
+uses = ["engine.routes/1", "engine.call/1", "engine.open/1", "engine.session_next/1", "engine.session_send/1"]
 caller = true
 prepare = "graphql.prepare/1"
 paths = "graphql.paths/1"
@@ -18,3 +18,12 @@ paths = "graphql.paths/1"
 name = "graphql"
 about = "Writes the GraphQL schema of the app: graphql schema"
 service = "graphql.command/1"
+
+# The sockets of `graphql-transport-ws`. `public`, as the HTTP paths are: each
+# subscription and each query passes the checks of its own route.
+[[sessions]]
+path = "/graphql/ws"
+service = "graphql.session/1"
+public = true
+messages = "both"
+protocols = ["graphql-transport-ws"]

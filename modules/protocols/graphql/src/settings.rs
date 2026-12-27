@@ -38,6 +38,14 @@ pub struct Config {
     pub max_answer: usize,
     /// Seconds for all routes of one document.
     pub time_limit: u64,
+    /// The most operations of one socket that run at once.
+    pub max_subscriptions: usize,
+    /// The most bytes of one message of a client on a socket.
+    pub max_message: usize,
+    /// Seconds a client has to send `connection_init`.
+    pub init_timeout: u64,
+    /// Seconds one subscription runs before it has to be opened again.
+    pub max_subscription_time: u64,
 }
 
 impl Default for Config {
@@ -62,6 +70,10 @@ impl Default for Config {
             parallel: 8,
             max_answer: 4 << 20,
             time_limit: 30,
+            max_subscriptions: 10,
+            max_message: 128 * 1024,
+            init_timeout: 10,
+            max_subscription_time: 3600,
         }
     }
 }
@@ -117,6 +129,11 @@ impl Config {
                 "parallel" => config.parallel = count(name, &value, 32)?,
                 "max_answer" => config.max_answer = count(name, &value, 64 << 20)?,
                 "time_limit" => config.time_limit = count(name, &value, 3600)? as u64,
+                // Each subscription takes one of the 256 streams of a worker.
+                "max_subscriptions" => config.max_subscriptions = count(name, &value, 64)?,
+                "max_message" => config.max_message = count(name, &value, 4 << 20)?,
+                "init_timeout" => config.init_timeout = count(name, &value, 300)? as u64,
+                "max_subscription_time" => config.max_subscription_time = count(name, &value, 86_400)? as u64,
                 _ => {
                     return Err(settings::unknown(
                         "graphql",
@@ -125,6 +142,7 @@ impl Config {
                             "path", "introspection", "schema", "documents", "only_known", "max_document",
                             "max_tokens", "max_depth", "max_fields", "max_fragments", "max_cost", "list_cost",
                             "page_arguments", "max_calls", "parallel", "max_answer", "time_limit",
+                            "max_subscriptions", "max_message", "init_timeout", "max_subscription_time",
                         ],
                     ));
                 }

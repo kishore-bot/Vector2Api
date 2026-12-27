@@ -7,7 +7,7 @@ use std::sync::Arc;
 use futures_util::StreamExt;
 use futures_util::stream;
 use tokio::time::{Instant, timeout_at};
-use v2_sdk::{Level, Reply, Val};
+use v2_sdk::{Error, Level, Reply, Val};
 
 use super::problem::{Problem, of_route};
 use crate::lang::OperationKind;
@@ -48,14 +48,19 @@ async fn call(state: &State, handle: Val, wanted: Wanted<'_>, until: Instant) ->
             _ => Err(Problem::internal()),
         },
         Ok(_) => Err(Problem::internal()),
-        Err(error) => Err(match error.code() {
-            "E_FORBIDDEN" => Problem::new("E_FORBIDDEN", "not permitted"),
-            "E_UNAVAILABLE" => Problem::new("E_OVERLOAD", "the server is busy, try again"),
-            code => {
-                state.host.log(Level::Error, &format!("graphql: a route could not be run: {code}"));
-                Problem::internal()
-            }
-        }),
+        Err(error) => Err(not_run(state, &error)),
+    }
+}
+
+/// What a client hears when the engine did not run a route.
+pub(crate) fn not_run(state: &State, error: &Error) -> Problem {
+    match error.code() {
+        "E_FORBIDDEN" => Problem::new("E_FORBIDDEN", "not permitted"),
+        "E_UNAVAILABLE" => Problem::new("E_OVERLOAD", "the server is busy, try again"),
+        code => {
+            state.host.log(Level::Error, &format!("graphql: a route could not be run: {code}"));
+            Problem::internal()
+        }
     }
 }
 

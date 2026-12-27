@@ -68,6 +68,7 @@ fn of_schema<'a>(schema: &'a Schema, name: &str) -> Given<'a> {
         "types" => Given::Many((0..schema.types.len()).filter(|&id| listed(schema, id)).map(Item::Named).collect()),
         "queryType" => Given::One(Item::Named(schema.query)),
         "mutationType" => schema.mutation.map_or(Given::Null, |id| Given::One(Item::Named(id))),
+        "subscriptionType" => schema.subscription.map_or(Given::Null, |id| Given::One(Item::Named(id))),
         "directives" => Given::Many(schema.directives.iter().map(Item::Directive).collect()),
         _ => Given::Null,
     }

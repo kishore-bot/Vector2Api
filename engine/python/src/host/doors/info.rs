@@ -56,7 +56,7 @@ pub(crate) fn of<'a>(operations: impl Iterator<Item = &'a Operation>) -> Vec<Inf
 
 /// The list that `engine.routes/1` answers: one `[number, name, method, path, read,
 /// stream, public, allow, about, input, output]` per route. `input` is JSON Schema
-/// text; `output` is NULL for a stream and for an answer that has no schema.
+/// text; for a stream `output` is that of one item. NULL: no schema.
 pub(super) fn list(infos: &[Info]) -> Vec<Owned> {
     infos
         .iter()

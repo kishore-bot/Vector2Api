@@ -3,6 +3,7 @@
 
 mod collect;
 mod cost;
+mod subscription;
 mod values;
 
 pub(crate) use collect::plan;

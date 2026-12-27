@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use serde_json::value::RawValue;
 
 use super::values::Variables;
-use super::{Node, Plan, cost};
+use super::{Node, Plan, cost, subscription};
 use crate::lang::{
     Directive, Document, FieldSelection, Operation, OperationKind, Refusal, Selection,
 };
@@ -262,7 +262,7 @@ pub(crate) fn plan(
     let parent = match operation.kind {
         OperationKind::Query => schema.query,
         OperationKind::Mutation => schema.mutation.ok_or_else(|| invalid("the app has no mutations"))?,
-        OperationKind::Subscription => return Err(invalid("subscriptions are not offered")),
+        OperationKind::Subscription => schema.subscription.ok_or_else(|| invalid("the app has no subscriptions"))?,
     };
     let found = reached(document);
     if let Some(unused) = document.fragments.iter().find(|one| !found.contains(one.name.as_str())) {
@@ -274,6 +274,9 @@ pub(crate) fn plan(
     walk.selections(parent, &operation.selections, true, 0, false, &mut roots)?;
     if let Some(unused) = walk.variables.unused() {
         return Err(invalid(format!("the variable ${unused} is not used")));
+    }
+    if operation.kind == OperationKind::Subscription {
+        subscription::one_root(&roots)?;
     }
     cost::check(&roots, config)?;
     Ok(Plan { kind: operation.kind, roots })

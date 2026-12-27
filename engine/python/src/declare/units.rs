@@ -539,9 +539,11 @@ impl<'py> Handler<'_, 'py> {
                     true => describe::about(tools.py, function)?,
                     false => String::new(),
                 },
-                output: (self.describe && !streams && !mark.session)
-                    .then(|| describe::output(tools, &hints, place))
-                    .flatten(),
+                output: match streams {
+                    _ if !self.describe || mark.session => None,
+                    true => describe::item(tools, &hints, place),
+                    false => describe::output(tools, &hints, place),
+                },
                 needs: Request::default(),
                 rules,
                 hooks,
