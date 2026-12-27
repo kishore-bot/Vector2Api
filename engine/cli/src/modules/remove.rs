@@ -10,7 +10,7 @@ use super::installer::{self, Tool};
 use super::scan;
 use crate::catalog;
 use crate::edit::file;
-use crate::edit::project::{self, DEPENDENCIES, USE};
+use crate::edit::project::{self, DEPENDENCIES, DEV_USE, USE};
 
 pub fn remove(env: &Env, names: &[String]) -> Result<(), String> {
     if names.is_empty() {
@@ -39,6 +39,7 @@ pub fn remove(env: &Env, names: &[String]) -> Result<(), String> {
     let cfg_text = file::read_optional(&env.config())?;
     let py_new = without(py_text.as_deref(), &targets, &DEPENDENCIES, |name, value| is_dep_of(value, name))?;
     let cfg_new = without(cfg_text.as_deref(), &targets, &USE, |name, value| value == name)?;
+    let cfg_new = without(cfg_new.as_deref(), &targets, &DEV_USE, |name, value| value == name)?;
     let tool = installer::detect();
     let dists: Vec<String> = targets.iter().filter(|n| env.installed(n)).map(|n| dist_of(n)).collect();
     if !dists.is_empty() {

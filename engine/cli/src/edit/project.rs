@@ -12,12 +12,18 @@ pub const MARK: &str = "# added by vector2 install";
 /// deletes such a file again.
 pub const CREATED: &str = "# Created by vector2 install. Removing its last module deletes this file.";
 
-pub const DEPENDENCIES: Spot = Spot {
+pub const DEPENDENCIES: Spot<'static> = Spot {
     table: "project",
     key: "dependencies",
 };
-pub const USE: Spot = Spot {
+pub const USE: Spot<'static> = Spot {
     table: "modules",
+    key: "use",
+};
+
+/// A flavor's own list of modules stands in for `use`, so it changes with it.
+pub const DEV_USE: Spot<'static> = Spot {
+    table: "flavors.dev.modules",
     key: "use",
 };
 

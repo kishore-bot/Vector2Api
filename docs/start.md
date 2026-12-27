@@ -9,7 +9,21 @@ writes the answers.
 Nothing is published yet, so there is no public install command. Until the first
 release, the engine is built from the repository.
 
-## A first app
+## A new app
+
+```bash
+vector2 new shop
+cd shop
+vector2 check
+vector2 dev
+```
+
+It makes a small app with one feature in `features/greetings/`, `vector.toml`,
+`.gitignore`, `AGENTS.md` for coding agents and `.venv`. When `new` installed
+wheels into `.venv` (`--from`), run `.venv/bin/vector2` there. More in
+[tools.md](tools.md).
+
+## A first app by hand
 
 Make a folder `hello` with two files.
 
@@ -87,6 +101,9 @@ curl -k https://127.0.0.1:8443/greetings/hello
 
 | Command | What it does |
 | --- | --- |
+| `vector2 new NAME` | Makes a new app. See [tools.md](tools.md). |
+| `vector2 new feature NAME` | Adds a feature to the app of this folder. |
+| `vector2 split NAME` / `join NAME` | Gives a feature its own service, or takes it back. |
 | `vector2 dev` | Serves the app in the `dev` flavor. It starts again after each change of a `.py` or `.toml` file. A mistake in the code keeps the old version running. |
 | `vector2 run` | Serves the app as `vector.toml` says. The flavor is `release` unless you pass `--flavor`. Stops on SIGTERM or Ctrl+C after the running requests end and the modules have stored their own work, within `[limits] drain`. A second signal stops at once. |
 | `vector2 check` | Imports the app, prints its routes and checks the rules of every flavor. It exits with 1 when a rule is broken. Importing runs your code, so check only code you trust. |

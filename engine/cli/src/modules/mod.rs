@@ -3,7 +3,7 @@
 
 mod env;
 mod install;
-mod installer;
+pub(crate) mod installer;
 mod job;
 mod listing;
 mod needs;

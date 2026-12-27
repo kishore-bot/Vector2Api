@@ -4,6 +4,7 @@
 
 mod args;
 mod args_modules;
+mod args_new;
 mod args_tools;
 pub mod batch;
 pub mod catalog;
@@ -11,6 +12,7 @@ pub mod commands;
 mod edit;
 pub mod modules;
 pub mod programs;
+pub mod scaffold;
 pub mod dev;
 mod link;
 mod supervise;
@@ -20,6 +22,7 @@ mod version;
 mod watch;
 
 pub use args::{Check, Child, Command, Named, Serve, parse};
+pub use args_new::{NewApp, NewFeature, Reshape};
 pub use args_tools::{Asked, Call, Explain};
 pub use commands::take_entry;
 pub use dev::Plan;

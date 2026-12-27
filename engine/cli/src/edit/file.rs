@@ -2,7 +2,7 @@
 //! then replaces the old one, so a crash never leaves half a file.
 
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
 use std::path::Path;
 
 /// The text of the file, or `None` when it does not exist.
@@ -21,7 +21,13 @@ pub fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
     let mut temp = path.as_os_str().to_owned();
     temp.push(".vector2-tmp");
     let temp = Path::new(&temp);
-    if let Err(error) = fs::write(temp, text.as_bytes()) {
+    let _ = fs::remove_file(temp);
+    let made = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(temp)
+        .and_then(|mut file| file.write_all(text.as_bytes()));
+    if let Err(error) = made {
         let _ = fs::remove_file(temp);
         return Err(format!("cannot write {}: {error}", path.display()));
     }

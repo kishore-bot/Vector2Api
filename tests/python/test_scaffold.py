@@ -1,0 +1,80 @@
+"""`vector2 new`, `new feature`, `split` and `join`: the app that is made passes
+`vector2 check` without a warning in every shape. No wheel is installed
+(`--no-install`); the app runs with the Python of the tests."""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import vector2
+
+PACKAGE = Path(vector2.__file__).parent
+# Without it a split app passes `check`, but is not put into `[modules] use`.
+REMOTE = (PACKAGE / "remote" / "module.toml").is_file()
+
+
+def vector(folder, *words, code=0):
+    done = subprocess.run(
+        [sys.executable, "-m", "vector2", *words], cwd=folder, capture_output=True, text=True, timeout=120
+    )
+    assert done.returncode == code, done.stdout + done.stderr
+    return done.stdout + done.stderr
+
+
+def clean(app):
+    """`check --json` says no error and no warning. A public route is only told."""
+    lines = vector(app, "check", "--json").splitlines()
+    answer = json.loads(next(line for line in reversed(lines) if line.startswith('{"format"')))
+    bad = [one for one in answer["problems"] if one["level"] in ("error", "warning")]
+    assert not bad, bad
+
+
+@pytest.mark.parametrize("shape", ["monolith", "modular", "services"])
+def test_a_new_app_and_a_new_feature_pass_check(tmp_path, shape):
+    vector(tmp_path, "new", "shop", "--shape", shape, "--no-install")
+    app = tmp_path / "shop"
+    assert (app / "AGENTS.md").is_file() and not (app / ".venv").exists()
+    assert ".venv/" in (app / ".gitignore").read_text()
+    clean(app)
+    first = (app / "features" / "greetings" / "unit.py").read_text()
+    vector(app, "new", "feature", "order_items")
+    assert "app = App(greetings, order_items)" in (app / "app.py").read_text()
+    assert (app / "features" / "greetings" / "unit.py").read_text() == first
+    clean(app)
+
+
+def test_nothing_is_overwritten_and_no_bad_name_passes(tmp_path):
+    (tmp_path / "shop").mkdir()
+    (tmp_path / "shop" / "mine.txt").write_text("mine")
+    vector(tmp_path, "new", "shop", "--no-install", code=1)
+    assert [one.name for one in (tmp_path / "shop").iterdir()] == ["mine.txt"]
+    for name in ["..", "a/b", "class", "json", "vector2", 'a"b']:
+        vector(tmp_path, "new", name, "--no-install", code=1)
+    assert [one.name for one in tmp_path.iterdir()] == ["shop"]
+
+
+def test_split_and_join_change_only_the_config(tmp_path):
+    vector(tmp_path, "new", "shop", "--no-install")
+    app = tmp_path / "shop"
+    vector(app, "new", "feature", "orders")
+    config = app / "vector.toml"
+    config.write_text("# keep me\n" + config.read_text())
+    before = config.read_text()
+
+    vector(app, "split", "orders", "--dry-run")
+    assert config.read_text() == before and not (app / "plans").exists()
+
+    vector(app, "split", "orders")
+    text = config.read_text()
+    assert "# keep me" in text and "[services.orders]" in text and "[services.main]" in text
+    assert (app / "plans" / "split-orders.md").is_file()
+    assert ("remote" in text) == REMOTE
+    clean(app)
+
+    vector(app, "join", "orders")
+    text = config.read_text()
+    assert "# keep me" in text and 'kind = "modular"' in text and "[services" not in text
+    clean(app)

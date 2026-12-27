@@ -28,6 +28,15 @@ Usage:
       Send one request to a route of the app, in dev only. The body comes on
       standard input, the token in VECTOR_TOKEN. Without --url the app is
       started for this one request.
+  vector2 new NAME [--shape monolith|modular|services] [--from FOLDER] [--no-install]
+      A new app in the folder NAME, with one feature and .venv. FOLDER holds the
+      wheels; the public index is never asked.
+  vector2 new feature NAME [--service SERVICE] [--app FILE]
+      A new feature in features/NAME, given to App(...).
+  vector2 split NAME [--dry-run] [--app FILE]
+  vector2 join NAME [--into SERVICE] [--dry-run] [--app FILE]
+      Give a feature its own service, or take it back. Only vector.toml changes,
+      and a plan for the data is written. Both import the app.
   vector2 NAME [WORDS] [--app FILE] [--flavor FLAVOR]
       Run a command of a module in use, for example vector2 db status. The
       flavor is dev by default. `vector2 help` lists the commands.

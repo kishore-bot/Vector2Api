@@ -9,7 +9,8 @@ use super::installer::{self, Tool, UV_HINT};
 use super::needs;
 use crate::catalog::{self, Module};
 use crate::edit::file;
-use crate::edit::project::{self, DEPENDENCIES, USE};
+use crate::edit::project::{self, DEPENDENCIES, DEV_USE, USE};
+use crate::edit::spot::locate;
 
 pub fn install(env: &Env, names: &[String], from: Option<&Path>) -> Result<(), String> {
     if names.is_empty() {
@@ -143,7 +144,14 @@ fn edit_files(
     let mut cfg = cfg_text.clone();
     for module in to_use {
         let Some(name) = module.name else { continue };
-        cfg = Some(project::add(cfg.as_deref(), &USE, name)?);
+        let mut text = project::add(cfg.as_deref(), &USE, name)?;
+        // A list of dev of its own would hide the new module in dev.
+        if let Some(own) = locate(&text, &DEV_USE)?
+            && !own.array.elems.iter().any(|one| one.value == name)
+        {
+            text = project::add(Some(&text), &DEV_USE, name)?;
+        }
+        cfg = Some(text);
     }
     let changed_py = py != py_text;
     let changed_cfg = cfg != cfg_text;

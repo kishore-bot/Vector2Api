@@ -12,8 +12,8 @@ use crate::error::LoadError;
 /// Words the engine takes itself. A module cannot use one. `args.rs` of `v2-cli`
 /// reads the same words: keep the two lists equal.
 pub const RESERVED: &[&str] = &[
-    "_child", "call", "check", "dev", "explain", "help", "info", "install", "list", "remove",
-    "run", "secrets",
+    "_child", "call", "check", "dev", "explain", "help", "info", "install", "join", "list", "new",
+    "remove", "run", "secrets", "split",
 ];
 
 /// Keys that a `[[commands]]` table may have. Any other key is refused.

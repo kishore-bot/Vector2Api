@@ -6,9 +6,9 @@ use super::text::{Line, lines, slice};
 
 /// Where a key lives: its table and its name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Spot {
-    pub table: &'static str,
-    pub key: &'static str,
+pub struct Spot<'a> {
+    pub table: &'a str,
+    pub key: &'a str,
 }
 
 /// Where the key was found: the table line, the key line and the array.
@@ -37,7 +37,7 @@ pub fn body_of(text: &str, header: &Line) -> Vec<Line> {
 }
 
 /// Finds the key and its array. `Ok(None)` when the table or the key is missing.
-pub fn locate(text: &str, spot: &Spot) -> Result<Option<Found>, String> {
+pub fn locate(text: &str, spot: &Spot<'_>) -> Result<Option<Found>, String> {
     let Some(header) = header_of(text, spot.table) else {
         return Ok(None);
     };

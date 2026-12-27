@@ -4,6 +4,7 @@
 use v2_config::FLAVORS;
 
 use crate::args_modules::{parse_modules, parse_secrets};
+use crate::args_new::{NewApp, NewFeature, Reshape, parse_new, parse_reshape};
 use crate::args_tools::{Call, Explain, parse_call, parse_explain};
 use crate::modules::Job;
 use crate::target::Target;
@@ -66,6 +67,12 @@ pub enum Command {
     /// One request to a route of the app, in dev.
     Call(Call),
     Child(Child),
+    /// A new app in a new folder.
+    New(NewApp),
+    /// A new feature in the app of this folder.
+    NewFeature(NewFeature),
+    /// `split` and `join`: another shape for one feature.
+    Reshape(Reshape),
     /// `install`, `remove`, `list`, `info`: the modules of the app.
     Modules(Job),
     /// `secrets set|list|remove`: the vault of the app.
@@ -128,6 +135,8 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         }
         "install" | "remove" | "list" | "info" => Ok(Command::Modules(parse_modules(word, rest)?)),
         "secrets" => Ok(Command::Secrets(parse_secrets(rest)?)),
+        "new" => parse_new(rest),
+        "split" | "join" => Ok(Command::Reshape(parse_reshape(word, rest)?)),
         "explain" => Ok(Command::Explain(parse_explain(rest)?)),
         "call" => Ok(Command::Call(parse_call(rest)?)),
         other if other.starts_with('-') => Err(texts::unknown_command(other)),
@@ -346,7 +355,7 @@ mod tests {
 
     #[test]
     fn engine_words_never_become_named_commands() {
-        for word in ["_child", "call", "check", "dev", "explain", "help", "info", "install", "list", "remove", "run", "secrets"] {
+        for word in ["_child", "call", "check", "dev", "explain", "help", "info", "install", "join", "list", "new", "remove", "run", "secrets", "split"] {
             assert!(!matches!(parse(&words(word)), Ok(Command::Named(_))), "{word} is an engine word");
         }
     }

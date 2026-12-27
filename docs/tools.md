@@ -1,4 +1,73 @@
-# vector2 explain and vector2 call
+# vector2 new, split, join, explain and call
+
+## new: an app that starts
+
+```bash
+vector2 new shop                          # shape modular
+vector2 new shop --shape services --from dist
+vector2 new shop --no-install             # only the files, no network
+```
+
+The folder `shop` must not be there, or be empty. It gets `vector.toml`,
+`app.py`, `features/greetings/`, `pyproject.toml`, `.gitignore` and `AGENTS.md`.
+The app is the same in every shape; only `vector.toml` differs.
+
+- **The name** is a plain name of small letters, digits, `_` and `-`: no path,
+  no word of Python, no module of its standard library.
+- **`.venv`** is made with uv, or with pip after a warning. Nothing is published
+  yet, so the wheels come only from the folder of `--from` (the engine, its
+  modules and `uvloop`). The public index is never asked. Without `--from` the
+  `.venv` stays empty and the command says what is left.
+- **A test** (`test_greetings.py`, with `vector2.testing`) is written only when
+  the module `testing` can be had: it is in the folder of `--from`, or
+  installed. It is then in use in the flavor `dev` only.
+- **Shape `services`** needs the module `remote` for `vector2 dev` and `run`
+  (not for `check`). It is put into use only when it can be had; else run
+  `vector2 install remote --from FOLDER`.
+- **After `--from`** the wheels are in `.venv`: run `.venv/bin/vector2`
+  (`.venv\Scripts\vector2` on Windows), not the `vector2` that made the app.
+- `vector.toml` names no flavor but `dev`. `uat` and `release` need certificates
+  first ([settings](settings.md)).
+
+## new feature
+
+```bash
+vector2 new feature orders
+vector2 new feature orders --service billing    # in an app with several services
+```
+
+It writes `features/orders/` (`__init__.py`, `unit.py`, `service.py`), adds the
+feature to `App(...)` in `app.py`, and in a split app to one service. No file of
+another feature is changed. When `app.py` does not have exactly one `App(...)`
+call, or already uses the name, it is left alone and the command says what to add.
+
+## split and join
+
+```bash
+vector2 split orders --dry-run     # shows the change of vector.toml
+vector2 split orders               # orders becomes a service of its own
+vector2 join orders --into main    # and back
+```
+
+`split` gives a feature its own `[services.NAME]`; the first time, the other
+features go into `[services.main]`. It adds the module `remote` to the modules in
+use when it is installed, and else says how to install it. `join` moves the feature into another service (`--into` when there is more
+than one). When one service would be left, the app is `modular` again.
+
+Only `vector.toml` changes, and comments stay. A plan for the data is written to
+`plans/`: which tables each service owns, who reads them, and what to do by hand.
+**No data is moved and no migration runs.** Both commands import the app, so run
+them on code that you trust.
+
+`split` refuses, before it writes, what would stop the split app:
+
+- a monolith (make it `modular` and clean for `vector2 check` first);
+- `[server] workers` above 1;
+- a feature that asks a contract of another without naming it in `needs=`;
+- an event that crosses services without `durable=True`, or without a broker in
+  `[events] forward`;
+- `[flavors.F.services]` or `[flavors.F.shape]`, and ways of writing the file
+  that it cannot change safely.
 
 ## explain: what the app is made of
 

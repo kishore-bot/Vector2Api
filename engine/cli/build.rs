@@ -136,8 +136,10 @@ fn row(text: &str, folder: &str, file: &Path) -> String {
 }
 
 /// The words of `vector2`, as `RESERVED` of the loader and `args.rs` have them.
-const ENGINE_WORDS: [&str; 10] =
-    ["_child", "check", "dev", "help", "info", "install", "list", "remove", "run", "secrets"];
+const ENGINE_WORDS: [&str; 15] = [
+    "_child", "call", "check", "dev", "explain", "help", "info", "install", "join", "list", "new",
+    "remove", "run", "secrets", "split",
+];
 
 /// The text of `key` in every table of `list`.
 fn words_of(text: &str, list: &str, key: &str, file: &Path) -> Vec<String> {
