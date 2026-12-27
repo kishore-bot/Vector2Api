@@ -130,3 +130,10 @@ fn check_fails_on_a_broken_rule_and_passes_a_good_file() {
     let (out, failed) = run(&ConfigAction::Check { flavor: Some(flavor("release")), json: false }, good.path()).unwrap();
     assert!(failed && out.contains("server.cert"), "{out}");
 }
+
+#[test]
+fn a_table_that_a_flavor_gives_again_says_so() {
+    let folder = app("[db.logs]\nhost = \"a\"\nport = 1\n[flavors.uat.db.logs]\nhost = \"b\"\n");
+    let out = text(&folder, &ConfigAction::Show { flavor: flavor("uat") });
+    assert!(out.contains("logs.port = not set  (not set: the flavor replaces the table that holds it)"), "{out}");
+}

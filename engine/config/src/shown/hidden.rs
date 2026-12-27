@@ -7,15 +7,12 @@ use serde_json::Value as Json;
 use crate::redact::{self, REDACTED};
 
 /// Words of a name that make its text a secret.
-const WORDS: [&str; 15] = [
-    "apikey", "auth", "authorization", "cookie", "credential", "credentials", "dsn", "key", "keys",
-    "pass", "passwd", "password", "pwd", "secret", "secrets",
-];
-/// The ends of a word that do the same, such as `dbpassword` or `access_token`.
-const ENDS: [&str; 6] = ["apikey", "passwd", "password", "secret", "token", "tokens"];
-/// Even a number or a flag under these words is kept back. A number under `key`
-/// or `tokens` is a limit.
-const ALWAYS: [&str; 4] = ["passwd", "password", "pwd", "secret"];
+const WORDS: [&str; 10] =
+    ["auth", "authorization", "cookie", "credential", "credentials", "dsn", "keys", "pass", "passwd", "pwd"];
+/// The ends of a word that do the same, such as `secretKey` or `access_token`.
+const ENDS: [&str; 3] = ["key", "token", "tokens"];
+/// A word that holds one of these is a secret, also as a number or a flag.
+const ALWAYS: [&str; 4] = ["passphrase", "passwd", "password", "secret"];
 /// Settings of the engine with such a word that hold no secret: a length, the path
 /// of a file and the name of a cookie.
 const OPEN: [&str; 3] = ["limits.once_key", "server.key", "security.session_cookie"];
@@ -28,12 +25,22 @@ fn words(path: &str) -> impl Iterator<Item = String> {
     path.split(['.', '_', '-', ' ']).map(str::to_ascii_lowercase)
 }
 
-fn secret_text_name(path: &str) -> bool {
-    words(path).any(|word| WORDS.contains(&word.as_str()) || ENDS.iter().any(|end| word.ends_with(end)))
+fn holds_always(word: &str) -> bool {
+    word == "pwd" || ALWAYS.iter().any(|part| word.contains(part))
 }
 
+fn secret_text_name(path: &str) -> bool {
+    words(path).any(|word| {
+        holds_always(&word) || WORDS.contains(&word.as_str()) || ENDS.iter().any(|end| word.ends_with(end))
+    })
+}
+
+/// A number under `keys` or `tokens` is a limit; under `key` or `token` it may be the
+/// secret itself.
 fn secret_number_name(path: &str) -> bool {
-    words(path).any(|word| ALWAYS.iter().any(|end| word.ends_with(end)))
+    words(path).any(|word| {
+        holds_always(&word) || word == "pass" || word.ends_with("key") || word.ends_with("token")
+    })
 }
 
 /// `scheme://user:password@host`, `user:password@host`, `...?token=...` and the like.
@@ -100,10 +107,13 @@ mod tests {
         for path in [
             "db.password", "db.logs.passwd", "mail.smtp_pwd", "shop.api_key", "shop.apikey", "shop.client_secret",
             "shop.access_token", "db.encryption_key", "db.dsn", "webhooks.x.signing_keys", "s.headers.Authorization",
+            "s.passphrase", "s.secretKey", "s.accessKey", "s.privateKey", "s.client_secret_old",
         ] {
             assert_eq!(shown(path, &json!("hunter2hunter2")), "<REDACTED>", "{path}");
         }
-        assert_eq!(shown("db.password", &json!(12345)), "<REDACTED>");
+        for path in ["db.password", "shop.api_key", "shop.access_token", "shop.apikey", "shop.smtp_pass", "shop.passphrase", "shop.privateKey"] {
+            assert_eq!(shown(path, &json!(12345678)), "<REDACTED>", "{path}");
+        }
         assert_eq!(shown("shop.secret", &json!(["a-value", "b-value"])), "<REDACTED>");
     }
 

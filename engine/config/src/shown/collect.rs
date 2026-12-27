@@ -56,6 +56,10 @@ impl Setting {
             };
             return (Some(value.clone()), place);
         }
+        // In the file and not in use: the flavor gave the whole table again.
+        if self.file.is_some() {
+            return (Some(Json::Null), "not set: the flavor replaces the table that holds it".into());
+        }
         match &self.default {
             Some(value) => (Some(value.clone()), "default".into()),
             None => (Some(Json::Null), "not in the files".into()),
