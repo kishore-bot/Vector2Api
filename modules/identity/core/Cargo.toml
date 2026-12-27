@@ -8,6 +8,8 @@ publish.workspace = true
 # Signed tokens of an outside provider: verify, fetch the keys, check the claims.
 # Linked in by the modules that need it. All cryptography is aws-lc-rs.
 [dependencies]
+# Only for the form of a key thumbprint.
+v2-dpop = { path = "../../../engine/dpop" }
 # Only for the time, which a test may move.
 v2-sdk = { path = "../../../engine/sdk" }
 aws-lc-rs = "1.20"

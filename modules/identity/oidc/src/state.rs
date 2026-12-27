@@ -10,10 +10,12 @@ use v2_identity::{Gate, KeyStore, Refresher, Signer, Source, Verifier};
 use v2_sdk::{Error, Host, Level};
 
 use crate::login::{Login, LoginState, Secret};
-use crate::settings::{ClientKey, Config, Provider, refuse};
+use crate::settings::{ClientKey, Config, Dpop, Provider, refuse};
 
 pub struct State {
     pub(crate) api: Gate,
+    /// `dpop` of each issuer.
+    pub(crate) dpop: Vec<(String, Dpop)>,
     /// `None` when no provider has a login.
     pub(crate) login: Option<LoginState>,
     pub(crate) host: Host,
@@ -82,6 +84,7 @@ impl State {
         };
         let refresher = Refresher::start(jobs, move |why| host.log(Level::Warn, &format!("oidc: {why}")))
             .map_err(|why| Error::failed("oidc", why.0))?;
-        Ok(Self { api: Gate::new(api), login, host, _refresher: refresher })
+        let dpop = config.providers.iter().map(|one| (one.issuer.clone(), one.dpop)).collect();
+        Ok(Self { api: Gate::new(api), dpop, login, host, _refresher: refresher })
     }
 }

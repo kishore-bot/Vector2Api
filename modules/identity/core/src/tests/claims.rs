@@ -122,3 +122,15 @@ fn claim_names_fixed_tenant_and_tenant_list() {
     listed.tenant = TenantRule::Claim { name: ClaimName::flat("tenant"), only: vec!["red".into()] };
     assert!(check(&listed, &super::helpers::claims()).is_none());
 }
+
+#[test]
+fn a_bound_token_says_its_key_and_a_broken_binding_refuses_it() {
+    let key = "0ZcOCORZNYy-DWpqq30jZyJGHTN0d2HglBV3uiguA4I";
+    let found = check(&policy(), &with("cnf", json!({"jkt": key}))).expect("accepted");
+    assert_eq!(found.key.as_deref(), Some(key));
+    // Another way of binding is not ours to check.
+    assert_eq!(check(&policy(), &with("cnf", json!({"x5t#S256": "a"}))).expect("accepted").key, None);
+    for bad in [json!("jkt"), json!({"jkt": 1}), json!({"jkt": ""}), json!({"jkt": "short"})] {
+        assert!(check(&policy(), &with("cnf", bad.clone())).is_none(), "{bad}");
+    }
+}
