@@ -272,6 +272,7 @@ async def test_without_python_the_same(tmp_path, serving):
     )
     assert "GET /items/direct: without Python" in done.stdout, done.stdout + done.stderr
     assert "GET /items/python: through Python" in done.stdout, done.stdout
+    assert "GET /items/filtered: without Python" in done.stdout, done.stdout
     sys.path.insert(0, str(tmp_path))
     try:
         import shown
@@ -297,6 +298,10 @@ async def test_without_python_the_same(tmp_path, serving):
             assert one.headers.get("vary") == two.headers.get("vary")
         one = await client.call("GET", "/items/direct?size=1&size=5", headers={**ANN, "x-shop": "tea"})
         assert [item["size"] for item in one.json] == [1, 5]
+        for path in ("", "?name=cup", "?name=tea&size=5", "?name=tea&size=1&size=2", "?size=x", "?nope=1"):
+            one = await client.call("GET", f"/items/filtered{path}", headers=ANN)
+            two = await client.call("GET", f"/items/filtered-python{path}", headers=ANN)
+            assert (one.status, one.body) == (two.status, two.body), (path, one.text, two.text)
         # The header is part of what `@cached` keeps.
         for shop, sizes in (("tea", [1, 5]), ("cup", [2]), ("tea", [1, 5])):
             reply = await client.call("GET", "/items/kept", headers={**ANN, "x-shop": shop})
@@ -310,10 +315,17 @@ async def test_without_python_the_same(tmp_path, serving):
         assert (other.status, other.error) == (422, "E_IDEMPOTENCY_KEY"), other.text
 
 
-APP = '''from typing import Annotated
+APP = '''from dataclasses import dataclass, field
+from typing import Annotated
 
 from vector2 import App, Caller, Cookie, Header, Query, Range, command, query, unit
 from vector2.db import Model, add, cached, db, find, key
+
+
+@dataclass
+class Wanted:
+    name: str = "tea"
+    size: list[int] = field(default_factory=list)
 
 
 class Item(Model, table="inputs_item"):
@@ -349,6 +361,16 @@ class Items:
         found = await self.direct(shop, size, least)
         return [*found]
 
+    @db
+    @query(path="/filtered", public=False)
+    def filtered(self, filters: Annotated[Wanted, Query()]) -> list[Item]:
+        return find(Item, where=[Item.name == filters.name, Item.size >= 0], order=Item.size)
+
+    @query(path="/filtered-python")
+    async def filtered_python(self, filters: Annotated[Wanted, Query()]) -> list[Item]:
+        found = await self.filtered(filters)
+        return [*found]
+
     @cached(seconds=60)
     @db
     def of_shop(self, shop: str) -> list[Item]:
@@ -375,4 +397,33 @@ use = ["db", "sqlite"]
 kind = "sqlite"
 name = "DATABASE"
 """)
+'''
+
+
+def test_vector2_call_sends_headers_and_cookies(tmp_path):
+    (tmp_path / "called.py").write_text(CALLED, encoding="utf-8")
+    words = ["-m", "vector2", "call", "GET", "/seen", "--app", "called.py:app",
+             "--header", "X-Shop: tea", "--header", "X-Shop: cup", "--cookie", "theme=dark"]
+    done = subprocess.run(
+        [sys.executable, *words], cwd=tmp_path, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert '["tea","cup","dark"]' in done.stdout, done.stdout + done.stderr
+
+
+CALLED = '''from typing import Annotated
+
+from vector2 import App, Cookie, Header, query, unit
+
+
+@unit(path="/")
+class Seen:
+    @query(path="/seen", public=True)
+    def seen(
+        self, shop: Annotated[list[str], Header("X-Shop")], theme: Annotated[str, Cookie("theme")]
+    ) -> list[str]:
+        return [*shop, theme]
+
+
+app = App(Seen)
 '''
