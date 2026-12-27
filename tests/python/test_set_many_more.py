@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 import pytest
 
+from conftest import own_database
 from vector2 import App, Caller, _loop, command, query, unit
 
 if not os.environ.get("VECTOR2_TEST_ONLY_DB"):
@@ -16,7 +17,7 @@ if not os.environ.get("VECTOR2_TEST_ONLY_DB"):
 
 from vector2.db import Model, add, db, find, key, set_many, version  # noqa: E402
 
-ADDRESS = os.environ.get("VECTOR2_TEST_DB")
+ADDRESS, LINES = own_database("v2_set_many_more_test")
 
 
 class Slot(Model, tenant=True, audit=True, table="sm_slot"):
@@ -67,7 +68,7 @@ async def test_each_changed_row_has_its_entry_and_a_refused_call_none(serving, t
     sql("drop schema public cascade")
     sql("create schema public")
     config = (f'[server]\nhttp_tcp = true\n[modules]\nuse = ["db", "postgres"]\n'
-              f'[db]\n{os.environ["VECTOR2_TEST_DB_CONFIG"]}\n')
+              f'[db]\n{LINES}\n')
 
     def app() -> App:
         return App(Slots, config=config, tokens={"ana": Caller("one", "ana")})

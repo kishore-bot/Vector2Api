@@ -7,7 +7,8 @@ use bytes::Bytes;
 use http::header::{CACHE_CONTROL, CONTENT_TYPE, SET_COOKIE};
 use http::{HeaderName, HeaderValue, StatusCode};
 use v2_abi::{Answer, Cell, Value, shape};
-use v2_core::{Error, Parts, Response};
+use v2_core::error::fault_response;
+use v2_core::{Parts, Response};
 use v2_loader::{CallError, write_log};
 use v2_security::check_set_cookie;
 
@@ -154,8 +155,10 @@ pub(super) fn failed(error: &CallError) -> Response {
 
 /// A module's wrong answer: the log gets the reason, the client gets a plain 500.
 fn broken(reason: &str) -> Response {
-    write_log(v2_abi::level::ERROR, &format!("a module route {reason}; the request was failed"));
-    Error::Internal.into()
+    let (id, response) = fault_response();
+    let said = format!("a module route {reason}; the request was failed, request {id}");
+    write_log(v2_abi::level::ERROR, &said);
+    response
 }
 
 #[cfg(test)]

@@ -217,6 +217,28 @@ async def working(steps, name, seconds):
         work_id.reset(token)
 
 
+# An `@on_error` method that runs: a task that nothing else holds.
+_catching = set()
+
+
+async def caught(steps, done, seconds):
+    """Runs one `@on_error` method, in a scope of its own, and hands on what it
+    gave back or what broke."""
+    task = asyncio.current_task()
+    _catching.add(task)
+    try:
+        async with asyncio.timeout(seconds):
+            result = await scoped(steps, None)
+    except BaseException as error:
+        done.broke(error)
+        if not isinstance(error, Exception):
+            raise
+    else:
+        done.answer(result)
+    finally:
+        _catching.discard(task)
+
+
 async def nested(call, enter, writes, check, flows=False):
     """A call of a contract. With `enter`, what `call` does has a scope of its own
     for the tenant of the request. `check` copies the answer, in dev. With `flows`
@@ -281,8 +303,12 @@ async def pump(items, sink):
         await items.aclose()
 
 
-def failed(handler, error):
-    log.error("%s failed", handler, exc_info=error)
+def failed(handler, error, request=None):
+    """`request` is the id that the client got with its 500."""
+    if request is None:
+        log.error("%s failed", handler, exc_info=error)
+    else:
+        log.error("%s failed, request %s", handler, request, exc_info=error)
 
 
 @contextlib.asynccontextmanager
@@ -366,11 +392,11 @@ async def _end(app, server, loop):
         server.stop(True)
         await server.finished()
         await _drain_work(server)
-        if tasks := server.tasks():
+        if tasks := _unended(server, loop):
             await asyncio.wait(tasks, timeout=_CLEANUP)
-        left = server.tasks()
+        left = _unended(server, loop)
     finally:
-        cut = server.tasks() if left is None else []
+        cut = _unended(server, loop) if left is None else []
         for task in cut:
             task.cancel()
         try:
@@ -386,6 +412,12 @@ async def _end(app, server, loop):
             server.close()
         if left:
             log.error("%d handlers ignored their cancellation", len(left))
+
+
+def _unended(server, loop):
+    """The handlers and the `@on_error` methods that still run: a method may hold
+    what closes after this."""
+    return server.tasks() + [task for task in _catching if task.get_loop() is loop and not task.done()]
 
 
 async def _modules_end(app, server):

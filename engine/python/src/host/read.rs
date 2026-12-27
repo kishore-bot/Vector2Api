@@ -1,6 +1,7 @@
 //! Reads the application: its features, its wiring, its routes and its
 //! settings. A wrong one is refused with a message that says what to change.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -26,7 +27,7 @@ use super::work::Runnable;
 use crate::checking;
 use crate::circles;
 use crate::declare::{
-    Access, Chain, Features, PyWorld, Tools, UNIT, UnitMark, caller_globals, collect_work, compile,
+    check_error_classes, forgotten, Access, Chain, Collected, Features, PyWorld, Tools, WorkArg, WorkDraft, UNIT, UnitMark, caller_globals, collect_work, compile,
     find_givers, hooks_of, module_of, own, type_name,
 };
 use crate::errors::{from_core, stop};
@@ -62,6 +63,9 @@ pub(super) fn app<'py>(
     let has_callers = !tokens.is_empty() || auth_module.is_some();
 
     let (features, units, services) = Features::read(arguments)?;
+    let beside = services.iter().filter(|one| features.listing(one).is_none());
+    let named = listed(provide)?;
+    let direct: HashSet<usize> = beside.chain(&named).map(|one| one.as_ptr() as usize).collect();
     // Read before the graph, which keeps the rules between features.
     let shape = config.shape().map_err(from_core)?;
     let shape = shape.unwrap_or(match features.list.is_empty() {
@@ -88,6 +92,8 @@ pub(super) fn app<'py>(
     }
     circles::models(py, &folder, looking)?;
 
+    // An error class that would answer wrongly is refused before anything runs.
+    check_error_classes(py)?;
     let tools = Tools::new(py)?;
     let installed = |name: &str| modules.as_ref().is_some_and(|plan| plan.uses(name));
     let provided = modules.as_ref().map(|plan| plan.provided().to_vec());
@@ -189,7 +195,8 @@ pub(super) fn app<'py>(
     }
     let units: Vec<_> = providers.iter().cloned().zip(units).collect();
 
-    let (plan, operations, drafts_of_work) = {
+    let unit_features: Vec<_> = units.iter().map(|(unit, _)| unit.feature).collect();
+    let (plan, operations, collected) = {
         let mut graph = match Graph::new(&mut world, &flavor, providers, provide, replace) {
             Ok(graph) => graph,
             Err(error) => return Err(world.failed.take().unwrap_or_else(|| from_core(error))),
@@ -200,7 +207,7 @@ pub(super) fn app<'py>(
         // Docstrings and answer types: for modules, and for `explain`.
         let describe = modules.is_some() || atlas::wanted();
         let drafts = compile(&tools, &mut graph, &units, describe, &access, &outer)?;
-        let work = collect_work(&tools, &mut graph, &units, &installed)?;
+        let collected = collect_work(&tools, &mut graph, &units, &installed, &direct)?;
         let plan = match graph.finish() {
             Ok(plan) => plan,
             Err(error) => {
@@ -211,7 +218,7 @@ pub(super) fn app<'py>(
         };
         let finished = drafts.into_iter().map(|draft| draft.finish(&plan));
         let operations = finished.collect::<PyResult<Vec<_>>>()?;
-        (plan, operations, work)
+        (plan, operations, collected)
     };
     if let Some(part) = &mut part {
         split_contracts(&world, &plan.start, part)?;
@@ -252,6 +259,7 @@ pub(super) fn app<'py>(
         })
         .collect::<PyResult<Vec<_>>>()?;
     // After the routes and the work: every rule must be asked by one of them.
+    let Collected { works: drafts_of_work, faults: drafts_of_faults } = collected;
     for draft in &drafts_of_work {
         if let Some(allow) = draft.allow() {
             access.work(allow.bind(py))?;
@@ -262,8 +270,7 @@ pub(super) fn app<'py>(
         access.finish()?;
     }
     let (access_object, row_rules) = access.row_rules()?;
-    let mut works = Vec::with_capacity(drafts_of_work.len());
-    for draft in drafts_of_work {
+    let runnable = |draft: WorkDraft| -> PyResult<Runnable> {
         let method = draft.finish(&plan, |unit| places[unit]);
         let this = match method.this {
             From::App(step) => Some(step as usize),
@@ -271,18 +278,47 @@ pub(super) fn app<'py>(
         };
         let calls = Reach::of(&world, &plan.start, this, &method.needs)?.contract;
         let makers = makers(&world, &method.needs.steps, None)?;
-        works.push(Runnable {
+        Ok(Runnable {
             method: Arc::new(method),
             makers,
             calls,
             sets: None,
             carry: None,
-        });
+        })
+    };
+    let works = drafts_of_work.into_iter().map(runnable).collect::<PyResult<Vec<_>>>()?;
+    let mut takes = Vec::with_capacity(drafts_of_faults.len());
+    let mut faults = Vec::with_capacity(drafts_of_faults.len());
+    for (taken, draft) in drafts_of_faults {
+        let made = runnable(draft)?;
+        // The engine answers without a caller too, so nothing may depend on one.
+        if made.method.info.needs_caller {
+            let takes_it = made.method.args.iter().any(|one| matches!(one.from, WorkArg::Injected(From::Caller)));
+            let needed = made.method.needs.steps.iter().any(|step| {
+                let parts = step.arguments.iter().chain(&step.attributes);
+                parts.into_iter().any(|(_, from)| *from == From::Caller)
+            });
+            if takes_it || needed {
+                stop!(
+                    "{} needs a caller through what it injects. An error can happen without \
+                     one: take caller: Caller | None instead.",
+                    made.method.info.name
+                );
+            }
+        }
+        takes.push(taken);
+        faults.push(made);
     }
+    // A method that nobody reaches is said, not silently left out.
+    let taken: Vec<&str> = faults.iter().map(|one| one.method.info.name.as_str()).collect();
+    forgotten(py, &folder, &taken, &|class| {
+        let feature = world.features.of(class, &module_of(class));
+        part.as_ref().zip(feature).is_some_and(|(part, at)| !part.has(&world.features.list[at as usize].get().name))
+    })?;
     let drafts_info: Vec<_> = works.iter().map(|one| one.method.info.clone()).collect();
     if looking {
         let classes = circles::classes(world.sources.iter().map(|one| &one.object));
-        let methods = works.iter().map(|one| &*one.method);
+        let methods = works.iter().chain(&faults).map(|one| &*one.method);
         circles::events(&world, &plan.start, methods, &classes, &folder)?;
         circles::objects(&plan.start);
     }
@@ -292,7 +328,7 @@ pub(super) fn app<'py>(
         }
     }
     let requests = compiled.iter().map(|(one, _)| &one.needs);
-    let requests = requests.chain(works.iter().map(|one| &one.method.needs));
+    let requests = requests.chain(works.iter().chain(&faults).map(|one| &one.method.needs));
     let loaded = reach::classes(&world, &units, &plan.start, requests)?;
     if !world.flags {
         for class in &loaded {
@@ -426,6 +462,9 @@ pub(super) fn app<'py>(
         reach,
         once,
         works,
+        takes,
+        faults,
+        unit_features,
         atlas,
         event_list,
         flows,
@@ -491,7 +530,7 @@ fn split_contracts(world: &PyWorld<'_, '_>, start: &[Step], part: &mut Part) -> 
         part.served.push((spec, step, reach::reached(world, start, step)));
     }
     let names = part.served.iter().map(|one| &one.0.name).chain(part.asked.iter().map(|one| &one.name));
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     if let Some(twice) = names.into_iter().find(|name| !seen.insert(*name)) {
         stop!("two contracts are named {twice}. Services find a contract by its name: rename one");
     }

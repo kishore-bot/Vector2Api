@@ -8,6 +8,7 @@ use std::time::Instant;
 use bytes::Bytes;
 use http::header::{AUTHORIZATION, COOKIE, PROXY_AUTHORIZATION, SET_COOKIE};
 use http::{HeaderMap, Method};
+use v2_core::Response;
 use v2_core::limits::Permit;
 use v2_core::pulse::Trace;
 use v2_schema::{Data, Value};
@@ -87,6 +88,8 @@ pub struct Call {
     pub until: Option<Instant>,
     /// The most body bytes the route takes. The transport also has its own limit.
     pub max_body: usize,
+    /// The 422 of a route that words refused requests itself.
+    pub(crate) refusal: Option<Box<Response>>,
     /// Set by the transport that opened a session: the handler talks through it.
     pub session: Option<Arc<SessionLink>>,
 }

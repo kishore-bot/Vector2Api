@@ -23,7 +23,8 @@ pub(crate) enum Builder {
     Tuple(Vec<Builder>),
     /// A class and its fields in order. Called with the fields that were sent,
     /// so the class applies its own defaults.
-    Object(Py<PyAny>, Vec<(Py<PyString>, Builder)>),
+    /// The flag: the class has a `__post_init__`, which may refuse the values.
+    Object(Py<PyAny>, Vec<(Py<PyString>, Builder)>, bool),
     /// One for each member of a union, with the JSON kind it reads.
     Union(Vec<(&'static str, Builder)>),
 }
@@ -73,7 +74,7 @@ impl Builder {
                 let items = items.iter().zip(places).map(|(item, build)| build.data(py, item));
                 Ok(PyTuple::new(py, items.collect::<PyResult<Vec<_>>>()?)?.into_any())
             }
-            (Data::Object(values), Self::Object(class, fields)) => {
+            (Data::Object(values), Self::Object(class, fields, _)) => {
                 let arguments = PyDict::new(py);
                 for (value, (name, build)) in values.iter().zip(fields) {
                     if let Some(value) = value {
@@ -88,7 +89,7 @@ impl Builder {
 }
 
 /// The builder of the union member that reads this JSON kind.
-fn member<'a>(members: &'a [(&'static str, Builder)], kind: &str) -> PyResult<&'a Builder> {
+pub(super) fn member<'a>(members: &'a [(&'static str, Builder)], kind: &str) -> PyResult<&'a Builder> {
     let found = members.iter().find(|(member, _)| *member == kind);
     found.map(|(_, build)| build).ok_or_else(mismatch)
 }

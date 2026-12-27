@@ -10,8 +10,8 @@ use v2_core::pulse::SpanKind;
 use v2_router::{Param, QuerySchema};
 use v2_schema::Type;
 use v2_security::{
-    AccessTable, Adaptive, AdaptiveLimit, Authenticator, CallerRate, CookieLogin,
-    IdentityAuthenticator, RateStore, RouteRate,
+    Access, AccessTable, Adaptive, AdaptiveLimit, Authenticator, CallerRate, CookieLogin,
+    Identity, IdentityAuthenticator, RateStore, RouteRate,
 };
 
 use crate::native::ListQuery;
@@ -21,6 +21,12 @@ use crate::session::SessionRule;
 use crate::web::Version;
 
 pub(crate) type Operation = Box<dyn Fn(Call, Bytes) -> Reply + Send + Sync>;
+
+/// Makes another answer to a request that was refused with 422, for an app that
+/// words such answers itself. It gets who asks, and the answer of the engine.
+pub type Refused = Arc<
+    dyn Fn(Option<Arc<Identity>>, Option<Access>, Response) -> Reply + Send + Sync,
+>;
 
 pub(crate) enum Bearer {
     Fixed(Arc<dyn Authenticator>),
@@ -63,9 +69,17 @@ pub struct Route {
     pub(crate) version: Option<Box<Version>>,
     pub(crate) session: Option<Arc<SessionRule>>,
     pub(crate) operation: Operation,
+    /// None: a refused request gets the answer of the engine.
+    pub(crate) refused: Option<Refused>,
 }
 
 impl Route {
+    /// Who answers when the request of this route is refused with 422.
+    pub fn on_refused(mut self, refused: Refused) -> Self {
+        self.refused = Some(refused);
+        self
+    }
+
     /// A route that answers with a Rust closure.
     pub fn new<F>(method: Method, path: &str, operation: F) -> Self
     where
@@ -108,6 +122,7 @@ impl Route {
             version: None,
             session: None,
             operation: Box::new(operation),
+            refused: None,
         }
     }
 

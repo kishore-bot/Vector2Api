@@ -7,6 +7,7 @@ mod atlas;
 mod asking;
 mod auth;
 mod calls;
+mod catches;
 mod checks;
 mod cancel;
 mod contract;

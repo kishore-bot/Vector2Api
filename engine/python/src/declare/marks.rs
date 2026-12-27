@@ -10,6 +10,8 @@ pub(crate) const SECTION: &str = "__vector_section__";
 pub(crate) const VERSION: &str = "__vector_version__";
 pub(crate) const ROLE: &str = "__vector_role__";
 pub(crate) const CONTRACT: &str = "__vector_contract__";
+/// `(classes, status)` of `@on_error`.
+pub(crate) const ON_ERROR: &str = "__vector_on_error__";
 /// `(module, options)` on a method that a module runs ("work").
 pub(crate) const WORK: &str = "__vector_work__";
 /// `(module, options)`: the module has a step before and after this handler.

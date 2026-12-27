@@ -14,9 +14,10 @@ use v2_schema::{Field, Named, Slot, Type, input_schema};
 use super::build::Builder;
 use super::contract::travel;
 use super::describe;
+use super::faults::{Passed, Takes, refuse_twice};
 use super::marks::OPERATION;
 use super::shape::keeps_rules;
-use super::work_find::{class_of, marked};
+use super::work_find::{Marked, class_of, marked};
 use super::work_mark::read_mark;
 use super::tools::{Parameter, Tools, module_of, own, type_name};
 use super::units::{Wiring, raise, refuse_provided};
@@ -46,6 +47,8 @@ pub(crate) enum WorkArg {
     Given(usize, Builder),
     Caller,
     Injected(From),
+    /// What the engine gives to an `@on_error` method.
+    Passed(Passed),
 }
 
 /// One parameter, by its name: it is passed by name.
@@ -64,23 +67,29 @@ pub(crate) struct WorkMethod {
     pub args: Vec<Given>,
     /// What is made for each run.
     pub needs: Request,
+    /// The method is an `async def`, so its result is awaited.
+    pub waits: bool,
 }
 
-enum This {
+pub(super) enum This {
     Unit(usize),
     Node,
 }
 
 /// A method whose needs have no place in the plan yet.
 pub(crate) struct WorkDraft {
-    method: WorkMethod,
-    this: This,
-    asked: Vec<NodeId>,
+    pub(super) method: WorkMethod,
+    pub(super) this: This,
+    pub(super) asked: Vec<NodeId>,
     /// `allow=` of the mark, as it was written: a `Can` or a name.
-    allow: Option<Py<PyAny>>,
+    pub(super) allow: Option<Py<PyAny>>,
 }
 
 impl WorkDraft {
+    pub fn name(&self) -> &str {
+        &self.method.info.name
+    }
+
     pub fn allow(&self) -> Option<&Py<PyAny>> {
         self.allow.as_ref()
     }
@@ -109,7 +118,7 @@ impl WorkDraft {
             || method.args.iter().any(|one| match &one.from {
                 WorkArg::Caller => true,
                 WorkArg::Injected(from) => caller(from),
-                WorkArg::Given(..) => false,
+                WorkArg::Given(..) | WorkArg::Passed(_) => false,
             });
         if needs_caller {
             let info = Arc::get_mut(&mut method.info).expect("not shared yet");
@@ -117,6 +126,15 @@ impl WorkDraft {
         }
         method
     }
+}
+
+/// The marked methods of an app.
+#[derive(Default)]
+pub(crate) struct Collected {
+    /// Run by their modules.
+    pub works: Vec<WorkDraft>,
+    /// The `@on_error` methods.
+    pub faults: Vec<(Takes, WorkDraft)>,
 }
 
 /// Every marked method of the units and services of the graph. A service that
@@ -127,14 +145,18 @@ pub(crate) fn collect<'py>(
     graph: &mut Wiring<'_, '_, 'py>,
     units: &[(Provider, Bound<'py, PyAny>)],
     installed: &dyn Fn(&str) -> bool,
-) -> PyResult<Vec<WorkDraft>> {
-    let mut drafts: Vec<WorkDraft> = Vec::new();
+    // Classes named in `App(...)` itself, by address: their `@on_error` methods
+    // count for all routes, also when a feature's package holds them.
+    direct: &HashSet<usize>,
+) -> PyResult<Collected> {
+    let mut drafts = Collected::default();
     let mut names = HashSet::new();
     let mut classes = HashSet::new();
     let mut seen = 0;
     loop {
         let new: Vec<Provider> = graph.joined().skip(seen).cloned().collect();
         if new.is_empty() {
+            refuse_twice(tools.py, &drafts.faults)?;
             return Ok(drafts);
         }
         seen += new.len();
@@ -145,7 +167,7 @@ pub(crate) fn collect<'py>(
             if !class.is_instance_of::<PyType>() || !classes.insert(class.as_ptr() as usize) {
                 continue;
             }
-            for (name, member, mark) in marked(&class)? {
+            for Marked { name, member, mark, fault } in marked(&class)? {
                 let place = format!("{}.{name}", type_name(&class));
                 let unit = units.iter().position(|(one, _)| one.source == provider.source);
                 let this = match unit {
@@ -169,6 +191,14 @@ pub(crate) fn collect<'py>(
                     mark,
                     installed,
                 };
+                if fault {
+                    let (mut takes, draft) = method.compile_fault(graph, this)?;
+                    if direct.contains(&(class.as_ptr() as usize)) {
+                        takes.feature = None;
+                    }
+                    drafts.faults.push((takes, draft));
+                    continue;
+                }
                 let draft = method.compile(graph, this)?;
                 if !names.insert(draft.method.info.name.clone()) {
                     stop!(
@@ -176,7 +206,7 @@ pub(crate) fn collect<'py>(
                         draft.method.info.name
                     );
                 }
-                drafts.push(draft);
+                drafts.works.push(draft);
             }
         }
     }
@@ -209,14 +239,14 @@ fn listened<'py>(
     ])
 }
 
-struct Method<'a, 'py> {
-    tools: &'a Tools<'py>,
+pub(super) struct Method<'a, 'py> {
+    pub(super) tools: &'a Tools<'py>,
     class: &'a Bound<'py, PyAny>,
-    provider: &'a Provider,
-    name: String,
-    place: String,
+    pub(super) provider: &'a Provider,
+    pub(super) name: String,
+    pub(super) place: String,
     member: Bound<'py, PyAny>,
-    mark: Bound<'py, PyAny>,
+    pub(super) mark: Bound<'py, PyAny>,
     installed: &'a dyn Fn(&str) -> bool,
 }
 
@@ -233,7 +263,7 @@ impl<'py> Method<'_, 'py> {
         let options_object = self.mark.get_item(1)?;
         let allow = options_object.getattr_opt("allow")?.filter(|allow| !allow.is_none());
         let allow = allow.map(Bound::unbind);
-        let function = self.function()?;
+        let function = self.function(true)?;
         let mut asked = Vec::new();
         if matches!(this, This::Node) {
             let want = Want {
@@ -323,6 +353,7 @@ impl<'py> Method<'_, 'py> {
                 this: From::Caller,
                 args,
                 needs: Request::default(),
+                waits: true,
             },
             this,
             asked,
@@ -330,14 +361,14 @@ impl<'py> Method<'_, 'py> {
         })
     }
 
-    fn ask(&self, graph: &mut Wiring<'_, '_, 'py>, want: &Want, place: &str) -> PyResult<NodeId> {
+    pub(super) fn ask(&self, graph: &mut Wiring<'_, '_, 'py>, want: &Want, place: &str) -> PyResult<NodeId> {
         let node = graph.ask(want, place, &module_of(self.class), self.provider.feature);
         node.map_err(|error| raise(graph, error))
     }
 
     /// The `async def` behind the member. A decorator that uses `functools.wraps`
     /// is unwrapped, so it keeps its parameters.
-    fn function(&self) -> PyResult<Bound<'py, PyAny>> {
+    pub(super) fn function(&self, waits: bool) -> PyResult<Bound<'py, PyAny>> {
         let (tools, place) = (self.tools, &self.place);
         if self.member.getattr_opt("__func__")?.is_some() {
             stop!("{place}: mark a normal method, not a static or class method");
@@ -350,7 +381,7 @@ impl<'py> Method<'_, 'py> {
         }
         let inspect = tools.py.import("inspect")?;
         let function = inspect.call_method1("unwrap", (&self.member,))?;
-        if !tools.is_function(&function)? || !tools.is_coroutine(&function)? {
+        if !tools.is_function(&function)? || waits && !tools.is_coroutine(&function)? {
             stop!("{place}: a marked method is an `async def` method");
         }
         Ok(function)

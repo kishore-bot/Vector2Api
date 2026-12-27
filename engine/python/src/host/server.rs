@@ -15,15 +15,17 @@ use v2_runtime::App as Routes;
 use v2_server::Site;
 use v2_transport::Stats as Counters;
 
+use v2_security::Verified;
 use super::once::Keeping;
 use super::remote::Carry;
 use super::hooked::Hooks;
 use super::make::{Made, Maker};
 use super::net::{Net, Opened};
+use super::catches::Catches;
 use super::work::{Runnable, Running};
 use super::watch::Watchdog;
 use crate::bridge::encode::Encoder;
-use crate::bridge::inbox::{Answer, Inbox, Message};
+use crate::bridge::inbox::{Refusal, Answer, Inbox, Message};
 use crate::bridge::pipe::Sink;
 use crate::bridge::session::Session;
 use crate::declare::Operation;
@@ -54,6 +56,8 @@ pub(super) struct Handler {
     pub carry: Option<Arc<Carry>>,
     /// The method, bound to its unit.
     pub call: Py<PyAny>,
+    /// The `@on_error` methods for this route. None: it has none.
+    pub catches: Option<Catches>,
 }
 
 /// What the engine needs of asyncio and of `vector2._loop`.
@@ -71,6 +75,8 @@ pub(super) struct Loop {
     /// `scoped` with the id and the time limit of a run of work.
     pub working: Py<PyAny>,
     pub pump: Py<PyAny>,
+    /// Runs an `@on_error` method and gives its result to a `Caught`.
+    pub caught: Py<PyAny>,
     /// Called as `failed(handler_name, exception)`.
     pub failed: Py<PyAny>,
 }
@@ -93,6 +99,7 @@ impl Loop {
             scoped: glue.getattr("scoped")?.unbind(),
             working: glue.getattr("working")?.unbind(),
             pump: glue.getattr("pump")?.unbind(),
+            caught: glue.getattr("caught")?.unbind(),
             failed: glue.getattr("failed")?.unbind(),
         })
     }
@@ -109,6 +116,8 @@ pub(super) struct Waiting {
     pub task: Py<PyAny>,
     pub handler: usize,
     pub output: Output,
+    /// The caller, for an `@on_error` method.
+    pub who: Option<Verified>,
     /// The session that the handler holds, to wake what waits for it.
     pub session: Option<Py<Session>>,
 }
@@ -137,6 +146,8 @@ type AllWaiting = HashMap<u64, Waiting, BuildHasherDefault<ById>>;
 pub(super) struct WorkSetup {
     /// The place of a method is its number.
     pub works: Vec<Runnable>,
+    /// The `@on_error` methods, run as work is.
+    pub faults: Vec<Runnable>,
     /// A module in use wants the asker of a run.
     pub asks: bool,
     /// `[server] errors = "problem"`.
@@ -176,6 +187,7 @@ pub(crate) struct Server {
     pub(super) encoder: Arc<Encoder>,
     waiting: Mutex<AllWaiting>,
     pub(super) works: Vec<Runnable>,
+    pub(super) faults: Vec<Runnable>,
     pub(super) asks_work: bool,
     pub(super) problem: bool,
     /// Set: each handler gets a scope with its tenant.
@@ -227,6 +239,7 @@ impl Server {
             encoder: Arc::default(),
             waiting: Mutex::default(),
             works: work.works,
+            faults: work.faults,
             asks_work: work.asks,
             problem: work.problem,
             flows: work.flows,
@@ -324,6 +337,10 @@ impl Server {
         for message in this.inbox.take(BATCH) {
             let outcome = match message {
                 Message::Call(job) => Self::begin(slf, job),
+                Message::Refused(refused) => {
+                    let Refusal { handler, who, response, reply } = *refused;
+                    this.refused(py, handler, who.as_ref(), response, reply)
+                }
                 Message::Cancel(id) => this.cancel(py, id),
                 Message::Room(id) => this.has_room(py, id),
                 Message::Stopped(cut_off) => this.stopped(py, cut_off),

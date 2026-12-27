@@ -39,5 +39,7 @@ mod _engine {
     #[pymodule_export]
     use crate::bridge::typed::{TypedJson, typed_json};
     #[pymodule_export]
+    use crate::declare::error_extras;
+    #[pymodule_export]
     use crate::values::{Caller, ClientAddress, LastEventId, Secret, redact};
 }

@@ -6,6 +6,7 @@ use std::net::IpAddr;
 use std::sync::Arc;
 
 use bytes::Bytes;
+use http::StatusCode;
 use http::Method;
 use http::header::{ALLOW, CONTENT_TYPE};
 use v2_core::error::{invalid, too_many};
@@ -87,7 +88,7 @@ impl App {
             ..
         } = grant;
         let permits = places(route, caller, identity.as_deref())?;
-        let values = values_of(route, head, path, trace, admission)?;
+        let (values, refusal) = values_or_refusal(route, head, path, trace, admission)?;
         body_type(route, head)?;
         let client = self.client(head);
         let adaptive_permit = pacing(route, caller, identity.as_deref(), client)?;
@@ -99,7 +100,9 @@ impl App {
             adaptive_permit,
             client,
         };
-        Ok(assemble(index, route, head, trace, holds, values))
+        let mut call = assemble(index, route, head, trace, holds, values);
+        call.refusal = refusal;
+        Ok(call)
     }
 
     /// The first half of a gRPC call's admission, before its message is read. The
@@ -161,8 +164,9 @@ impl App {
             return self.admit_head(head, trace, admission);
         }
         let route = &self.routes[index];
-        let values = values_of(route, head, path, trace, admission)?;
+        let (values, refusal) = values_or_refusal(route, head, path, trace, admission)?;
         body_type(route, head)?;
+        call.refusal = refusal;
         call.path = values.path;
         call.args = values.args;
         call.key = values.key;
@@ -213,6 +217,24 @@ pub(crate) fn places(
         }
     }
     Ok(permits)
+}
+
+/// [`values_of`]. A route that words refused requests itself gets the refusal
+/// to hand on, with no values, instead of an answer at once.
+pub(crate) fn values_or_refusal(
+    route: &Route,
+    head: &Head<'_>,
+    path: Vec<Box<str>>,
+    trace: Option<&Arc<Trace>>,
+    admission: Option<u16>,
+) -> Result<(Values, Option<Box<Response>>), Response> {
+    match values_of(route, head, path, trace, admission) {
+        Ok(values) => Ok((values, None)),
+        Err(refusal) if route.refused.is_some() && refusal.status == StatusCode::UNPROCESSABLE_ENTITY => {
+            Ok((Values::default(), Some(Box::new(refusal))))
+        }
+        Err(refusal) => Err(refusal),
+    }
 }
 
 /// The path, query and idempotency values, or the problems with them.
@@ -371,6 +393,7 @@ pub(crate) fn assemble(
         depth: 0,
         until: None,
         max_body: route.max_body,
+        refusal: None,
         session: None,
     }
 }

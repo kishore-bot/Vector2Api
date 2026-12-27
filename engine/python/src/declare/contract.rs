@@ -453,7 +453,7 @@ fn travels(tools: &Tools<'_>, builder: &Builder, here: &str) -> PyResult<()> {
         Builder::Union(members) => members
             .iter()
             .try_for_each(|(_, member)| travels(tools, member, here)),
-        Builder::Object(class, fields) => {
+        Builder::Object(class, fields, _) => {
             let class = class.bind(tools.py);
             let all = tools.dataclasses.call_method1("fields", (class,))?;
             if all.len()? != fields.len() {

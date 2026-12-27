@@ -2,12 +2,16 @@
 client over TLS (standard library only). HTTP/2 and HTTP/3 are tested elsewhere."""
 
 import asyncio
+import atexit
 import contextlib
 import http.client
 import importlib.util
 import inspect
 import json
+import os
+import re
 import ssl
+import subprocess
 import sys
 from dataclasses import dataclass, field
 
@@ -29,6 +33,23 @@ def pytest_pyfunc_call(pyfuncitem):
 _TLS = ssl.create_default_context()
 _TLS.check_hostname = False
 _TLS.verify_mode = ssl.CERT_NONE
+
+
+def own_database(name: str) -> tuple[str | None, str | None]:
+    """A new PostgreSQL database for one test file of this process, beside the shared
+    one, so that files that run side by side do not empty each other's tables. It is
+    dropped at the end. Gives its address for `psql` and its lines for `[db]`; None
+    without VECTOR2_TEST_DB."""
+    shared = os.environ.get("VECTOR2_TEST_DB")
+    if not shared:
+        return None, None
+    name = f"{name}_{os.getpid()}"
+    psql = ["psql", shared, "-v", "ON_ERROR_STOP=1", "-qc"]
+    subprocess.run([*psql, f"create database {name}"], check=True, capture_output=True)
+    atexit.register(subprocess.run, [*psql, f"drop database if exists {name} with (force)"], capture_output=True)
+    lines = re.sub(r'(?m)^name = "[^"]*"', f'name = "{name}"', os.environ["VECTOR2_TEST_DB_CONFIG"])
+    return re.sub(r"dbname=\S+", f"dbname={name}", shared), lines
+
 
 # The config of every test. Each test adds its own sections to it.
 TCP = "[server]\nhttp_tcp = true\n"

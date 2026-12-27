@@ -77,6 +77,16 @@ pub(crate) enum Message {
     CancelWork(u64),
     /// The app stops and the runs that are left are cut off.
     CancelAllWork,
+    /// A request the engine refused, for an `@on_error(Invalid)` method.
+    Refused(Box<Refusal>),
+}
+
+pub(crate) struct Refusal {
+    pub handler: usize,
+    pub who: Option<Verified>,
+    /// What is sent when no method makes another answer.
+    pub response: Response,
+    pub reply: oneshot::Sender<Answer>,
 }
 
 #[derive(Default)]
@@ -352,6 +362,24 @@ impl Drop for Ticket {
         if !self.answered {
             self.inbox.cancel(self.id);
         }
+    }
+}
+
+impl Inbox {
+    /// Asks Python for the answer to a request that the engine refused. A full
+    /// queue sends the refusal as it is.
+    pub(crate) fn refused(&self, handler: usize, who: Option<Verified>, response: Response) -> Reply {
+        if self.lock().len() >= self.capacity {
+            return Reply::Now(response);
+        }
+        let (reply, answer) = oneshot::channel();
+        self.push(Message::Refused(Box::new(Refusal { handler, who, response, reply })));
+        Reply::Later(Box::pin(async move {
+            match answer.await {
+                Ok(Answer::Full(response)) => response,
+                _ => Error::Internal.into(),
+            }
+        }))
     }
 }
 

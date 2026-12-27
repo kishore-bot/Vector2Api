@@ -2,9 +2,13 @@
 typed class, named by `guards=` and `around=` of `App`, `Feature` or `@unit`.
 The engine reads them once, when the app is made."""
 
+import weakref
 from dataclasses import dataclass
 
 from vector2._engine import Caller
+
+# Every method that is marked, to say which one an app did not take.
+_marked = weakref.WeakSet()
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,6 +23,32 @@ class Call:
     """The path of the route, with its `{names}`."""
     caller: Caller | None
     """The verified caller. None on a public route without one."""
+
+
+def on_error(*errors: type[Exception], status: int | None = None):
+    """Marks a method of a `@unit` or `@service` that answers these errors:
+
+        @service
+        class Faults:
+            alerts: Alerts
+
+            @on_error(PaymentDown)
+            async def payment(self, error: PaymentDown, call: Call, log: Inject[Audit]) -> VectorError:
+                return Unavailable("Paying does not work right now.", headers={"Retry-After": "30"})
+
+    After `self` comes the error; then by type `Call`, `Caller | None` or
+    `Inject[...]`. It gives back a `VectorError`, or with `status=` a dataclass
+    of your own. A service is part of the app when `App(..., provide=[Faults])`
+    or a `Feature` names it. In a feature it counts for the routes of that
+    feature, else for all.
+    """
+
+    def mark(method):
+        method.__vector_on_error__ = (errors, status)
+        _marked.add(method)
+        return method
+
+    return mark
 
 
 def guard[T](cls: type[T], /) -> type[T]:
