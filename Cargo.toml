@@ -111,6 +111,7 @@ members = [
     "tests/modules/stopper",
     "tests/modules/body",
     "tests/modules/echo",
+    "bench/release/load",
     "tools/pack",
     "tools/studio/format",
     "tools/studio/server",
