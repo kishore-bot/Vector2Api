@@ -152,13 +152,23 @@ status.
 route. It is injected like any other method.
 
 ```python
-from typing import Annotated
-
-from vector2 import App, Call, Caller, Inject, Unavailable, VectorError, on_error, service
+from vector2 import App, Call, Caller, Inject, Unavailable, VectorError, on_error, provider, query, service, unit
 
 
 class PaymentDown(Exception):
     pass
+
+
+@service
+class Alerts:
+    def __init__(self) -> None:
+        self.told: list[str] = []
+
+
+@provider(scope="request")
+class Audit:
+    def __init__(self, alerts: Alerts) -> None:
+        self.alerts = alerts
 
 
 @service
@@ -168,11 +178,22 @@ class Faults:
     @on_error(PaymentDown)
     async def payment(self, error: PaymentDown, call: Call, log: Inject[Audit],
                       caller: Caller | None) -> VectorError:
-        await self.alerts.tell("payment")
+        log.alerts.told.append(call.handler)
         return Unavailable("Paying does not work right now.", headers={"Retry-After": "30"})
 
 
+@unit
+class Shop:
+    @query(public=True)
+    def pay(self) -> str:
+        raise PaymentDown("no bank")
+
+
 app = App(Shop, provide=[Faults])
+```
+
+```http
+GET /shop/pay -> 503 {"error":{"code":"E_UNAVAILABLE","message":"Paying does not work right now."}}
 ```
 
 The method takes the error first, then by type what it needs: `call: Call` (the

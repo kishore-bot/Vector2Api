@@ -27,7 +27,7 @@ use super::work::Runnable;
 use crate::checking;
 use crate::circles;
 use crate::declare::{
-    Access, Chain, Collected, Features, PyWorld, Tools, WorkArg, WorkDraft, UNIT, UnitMark, caller_globals, collect_work, compile,
+    check_error_classes, forgotten, Access, Chain, Collected, Features, PyWorld, Tools, WorkArg, WorkDraft, UNIT, UnitMark, caller_globals, collect_work, compile,
     find_givers, hooks_of, module_of, own, type_name,
 };
 use crate::errors::{from_core, stop};
@@ -93,7 +93,7 @@ pub(super) fn app<'py>(
     circles::models(py, &folder, looking)?;
 
     // An error class that would answer wrongly is refused before anything runs.
-    py.import("vector2.errors")?.call_method0("_check_classes")?;
+    check_error_classes(py)?;
     let tools = Tools::new(py)?;
     let installed = |name: &str| modules.as_ref().is_some_and(|plan| plan.uses(name));
     let provided = modules.as_ref().map(|plan| plan.provided().to_vec());
@@ -312,7 +312,7 @@ pub(super) fn app<'py>(
     // A method that nobody reaches is said, not silently left out.
     let of_units = units.iter().map(|(_, class)| module_of(class)).collect::<Vec<_>>();
     let taken: Vec<&str> = faults.iter().map(|one| one.method.info.name.as_str()).collect();
-    py.import("vector2.hooks")?.call_method1("_forgotten", (of_units, taken))?;
+    forgotten(py, &of_units, &taken)?;
     let drafts_info: Vec<_> = works.iter().map(|one| one.method.info.clone()).collect();
     if looking {
         let classes = circles::classes(world.sources.iter().map(|one| &one.object));

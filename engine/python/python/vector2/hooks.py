@@ -2,7 +2,6 @@
 typed class, named by `guards=` and `around=` of `App`, `Feature` or `@unit`.
 The engine reads them once, when the app is made."""
 
-import logging
 import weakref
 from dataclasses import dataclass
 
@@ -50,18 +49,6 @@ def on_error(*errors: type[Exception], status: int | None = None):
         return method
 
     return mark
-
-
-def _forgotten(modules, taken):
-    """Says which `@on_error` methods of these modules are not part of the app.
-    `taken` are the names of those that are."""
-    for method in list(_marked):
-        name = method.__qualname__
-        if method.__module__ in modules and "<locals>" not in name and name not in taken:
-            owner = name.partition(".")[0]
-            logging.getLogger("vector2").warning(
-                "%s is marked @on_error, but %s is not part of this app: name it in App(..., provide=[%s]) "
-                "or in its Feature.", name, owner, owner)
 
 
 def guard[T](cls: type[T], /) -> type[T]:
