@@ -113,7 +113,30 @@ impl Plan {
         if bytes > MAX_TEXT {
             return Err(refused("E_VALIDATION", "the messages and results are larger than 256 KiB"));
         }
+        self.check_turns()?;
         self.check_tools()
+    }
+
+    /// Every call has its result before the next message, and no result comes without
+    /// its call. A provider refuses anything else, with a text that says little.
+    fn check_turns(&self) -> Result<(), Error> {
+        let mut open: Vec<&str> = Vec::new();
+        for item in &self.items {
+            match item {
+                Item::Results(results) => {
+                    for answer in results {
+                        let Some(at) = open.iter().position(|id| *id == answer.id) else {
+                            return Err(refused("E_VALIDATION", "a tool result must follow the call that it answers"));
+                        };
+                        open.swap_remove(at);
+                    }
+                }
+                Item::Text { .. } | Item::Calls(_) if !open.is_empty() => return Err(unanswered()),
+                Item::Text { .. } => {}
+                Item::Calls(calls) => open.extend(calls.iter().map(|call| call.id.as_str())),
+            }
+        }
+        if open.is_empty() { Ok(()) } else { Err(unanswered()) }
     }
 
     fn check_tools(&self) -> Result<(), Error> {
@@ -139,6 +162,10 @@ impl Plan {
         }
         Ok(())
     }
+}
+
+fn unanswered() -> Error {
+    refused("E_VALIDATION", "give the result of every tool call before the next message")
 }
 
 /// Text with no zero byte, and its length in bytes.

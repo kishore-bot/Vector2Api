@@ -18,14 +18,32 @@ from typing import TypeVar
 
 from vector2 import Flow, _engine, _loop
 from vector2.ai._schema import decode, schema_text
-from vector2.ai._types import Answer, Call, Message, Result, Tool, Usage
+from vector2.ai._types import Answer, Call, Calls, Message, Result, Results, Tool, Usage
 
-__all__ = ["AI", "Answer", "Call", "Message", "Result", "Tool", "Usage"]
+__all__ = ["AI", "Answer", "Call", "Calls", "Message", "Result", "Results", "Tool", "Usage"]
 
 T = TypeVar("T")
 
+type Said = Message | Calls | Results
+"""One entry of a conversation."""
+
+
+def _cells(messages: Sequence[Said]) -> list:
+    """The conversation as the module reads it, in its order."""
+    cells: list = []
+    for said in messages:
+        match said:
+            case Calls():
+                cells.append(("calls", list(said.calls)))
+            case Results():
+                cells.append(("results", list(said.results)))
+            case _:
+                cells.append(said)
+    return cells
+
+
 def _options(max_output: int | None, temperature: float | None, tools: Sequence[Tool],
-             calls: Sequence[Call], results: Sequence[Result], schema: str | None) -> list[tuple]:
+             schema: str | None) -> list[tuple]:
     options: list[tuple] = []
     if max_output is not None:
         options.append(("max_output", int(max_output)))
@@ -33,10 +51,6 @@ def _options(max_output: int | None, temperature: float | None, tools: Sequence[
         options.append(("temperature", float(temperature)))
     if tools:
         options.append(("tools", list(tools)))
-    if calls:
-        options.append(("calls", list(calls)))
-    if results:
-        options.append(("results", list(results)))
     if schema is not None:
         options.append(("schema", schema))
     return options
@@ -56,30 +70,33 @@ class AI:
     def __init__(self, entry: str = ""):
         self._entry = entry
 
-    async def ask(self, profile: str, messages: Sequence[Message], *,
-                  tools: Sequence[Tool] = (), calls: Sequence[Call] = (), results: Sequence[Result] = (),
+    async def ask(self, profile: str, messages: Sequence[Said], *,
+                  tools: Sequence[Tool] = (),
                   max_output: int | None = None, temperature: float | None = None,
                   answer: type[T] | None = None) -> Answer | T:
-        """One whole answer. With `answer` (a dataclass), the model is asked for JSON of that shape, and the result is that dataclass."""
+        """One whole answer. With `answer` (a dataclass), the model is asked for JSON of that shape, and the result is that dataclass.
+
+        After the answer proposed calls, go on with the same list and `Calls(reply.calls)`, `Results([...])`
+        and any later messages after it."""
         schema = None if answer is None else schema_text(answer)
-        args = (_loop.asker.get(), profile or self._entry, list(messages),
-                _options(max_output, temperature, tools, calls, results, schema))
+        args = (_loop.asker.get(), profile or self._entry, _cells(messages),
+                _options(max_output, temperature, tools, schema))
         raw = await _engine.module_ask("ai.chat/1", args, None, "")
         reply = _answer(raw)
         if answer is None:
             return reply
         return decode(answer, reply.text)
 
-    def stream(self, profile: str, messages: Sequence[Message], *,
-               tools: Sequence[Tool] = (), calls: Sequence[Call] = (), results: Sequence[Result] = (),
+    def stream(self, profile: str, messages: Sequence[Said], *,
+               tools: Sequence[Tool] = (),
                max_output: int | None = None, temperature: float | None = None) -> Flow[str]:
         """The text as it arrives, in pieces. Tool calls and usage come with `ask`, not here.
 
         Loop over it with `async for`, or return it from a `@stream`: then no Python runs
         for each piece. A refusal is raised at the first read. Leaving the loop closes the
         stream."""
-        args = (_loop.asker.get(), profile or self._entry, list(messages),
-                _options(max_output, temperature, tools, calls, results, None))
+        args = (_loop.asker.get(), profile or self._entry, _cells(messages),
+                _options(max_output, temperature, tools, None))
         return _engine.module_flow("ai.stream/1", args, "")
 
     async def embed(self, profile: str, texts: Sequence[str]) -> list[list[float]]:

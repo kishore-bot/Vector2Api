@@ -27,5 +27,5 @@ async def ask(self, body: Question) -> Answer:
   before each call of it. These are not the stored approvals of the module `agents`.
 - Do not name routes that approve something.
 - Model calls count against the quota and limits of `[ai]`.
-- Only async methods (`ainvoke`, `astream` gives the whole answer at once). Messages are plain text. A text message
-  cannot follow a tool call in one history. Text beside a tool call is not sent back to the model.
+- Only async methods (`ainvoke`, `astream` gives the whole answer at once). Messages are plain text, in any
+  order, so a graph with a memory goes on after tool calls. Every tool call needs its result before the next message.

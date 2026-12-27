@@ -47,7 +47,7 @@ fn three(a: &str, b: &str, c: &str) -> Val {
 pub(crate) fn request(agent: &Agent, offered: &[&Tool], body: &Body) -> Request {
     let system = format!("{}{RULE}", agent.instruct);
     let message = |role: &str, text: &str| Val::list([Val::from(role), Val::from(text), Val::Bool(false)]);
-    let messages = Val::list([message("system", &system), message("user", &body.question)]);
+    let mut messages = vec![message("system", &system), message("user", &body.question)];
     let mut options = vec![pair("max_output", Val::Int(agent.max_output))];
     if !offered.is_empty() {
         let tools = offered.iter().map(|tool| three(&tool.model_name, &tool.about, &tool.schema));
@@ -57,10 +57,11 @@ pub(crate) fn request(agent: &Agent, offered: &[&Tool], body: &Body) -> Request 
         // "null" marks arguments that were refused; a provider takes an object only.
         let replayed = |call: &Proposed| if call.arguments == "null" { "{}" } else { call.arguments.as_str() }.to_owned();
         let calls = turn.calls.iter().map(|call| three(&call.id, &call.name, &replayed(call)));
-        options.push(pair("calls", Val::list(calls)));
+        messages.push(pair("calls", Val::list(calls)));
         let results = turn.results.iter().map(|one| three(&one.id, &one.name, &one.text));
-        options.push(pair("results", Val::list(results)));
+        messages.push(pair("results", Val::list(results)));
     }
+    let messages = Val::list(messages);
     let options = Val::list(options);
     let input_bound = i64::try_from(size(&messages) + size(&options)).unwrap_or(i64::MAX);
     Request { profile: agent.profile.clone(), messages, options, input_bound }

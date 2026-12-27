@@ -1,8 +1,10 @@
 //! Reads the arguments of the services. Lists here are plain: the engine sends a
 //! Python list, tuple or dataclass as one LIST of its items, with no tag.
 //!
-//! `ai.chat/1` `[asker, profile, messages, options]`; `messages` is a LIST of
-//! `[role, text, cache]`; `options` is a LIST of `[name, value]`.
+//! `ai.chat/1` `[asker, profile, messages, options]`; `messages` is the conversation
+//! in its real order, a LIST of `[role, text, cache]`, `["calls", LIST of
+//! [id, name, arguments]]` and `["results", LIST of [id, name, text]]`; `options` is a
+//! LIST of `[name, value]`.
 
 use v2_sdk::{Args, Error};
 
@@ -57,12 +59,21 @@ fn messages(list: &Args<'_>) -> Result<Plan, Error> {
     let mut plan = Plan::default();
     for index in 0..list.len() {
         let item = list.list(index)?;
-        if item.len() != 3 {
-            return Err(refused("E_VALIDATION", "each message is [role, text, cache]"));
-        }
-        let role = Role::parse(item.text(0)?)
-            .ok_or_else(|| refused("E_VALIDATION", "a message role must be system, user or assistant"))?;
-        plan.items.push(Item::Text { role, text: item.text(1)?.to_owned(), cache: item.bool(2)? });
+        plan.items.push(match (item.len(), item.text(0)?) {
+            (2, "calls") => Item::Calls(calls(&item.list(1)?)?),
+            (2, "results") => Item::Results(results(&item.list(1)?)?),
+            (3, role) => {
+                let role = Role::parse(role)
+                    .ok_or_else(|| refused("E_VALIDATION", "a message role must be system, user or assistant"))?;
+                Item::Text { role, text: item.text(1)?.to_owned(), cache: item.bool(2)? }
+            }
+            _ => {
+                return Err(refused(
+                    "E_VALIDATION",
+                    "each message is [role, text, cache], [\"calls\", list] or [\"results\", list]",
+                ));
+            }
+        });
     }
     Ok(plan)
 }
@@ -85,8 +96,6 @@ fn options(list: &Args<'_>, plan: &mut Plan) -> Result<(), Error> {
             "temperature" => plan.temperature = Some(option.float(1)?),
             "schema" => plan.schema = Some(option.text(1)?.to_owned()),
             "tools" => plan.tools = tools(&option.list(1)?)?,
-            "calls" => plan.items.push(Item::Calls(calls(&option.list(1)?)?)),
-            "results" => plan.items.push(Item::Results(results(&option.list(1)?)?)),
             _ => return Err(refused("E_VALIDATION", format!("unknown option {name}"))),
         }
     }

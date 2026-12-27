@@ -19,40 +19,32 @@ def _text(message) -> str:
     return message.content
 
 
-def _history(messages) -> tuple[list, list]:
-    """`(texts, turns)`. The gateway takes all text messages first and then the
-    tool turns, so a text after a tool turn cannot be said and is refused."""
-    texts: list[tuple] = []
-    turns: list[tuple] = []
+def _history(messages) -> list[tuple]:
+    """The conversation as `ai.chat/1` reads it, in its order."""
+    said: list[tuple] = []
     calls: dict[str, str] = {}
-    results: list[tuple] = []
-
-    def close() -> None:
-        if results:
-            turns.append(("results", list(results)))
-            results.clear()
-
     for message in messages:
         if isinstance(message, ToolMessage):
             name = calls.get(message.tool_call_id)
             if name is None:
                 raise ValueError("a tool message answers no tool call of the history")
-            results.append((message.tool_call_id, name, _text(message)))
-        elif isinstance(message, AIMessage) and message.tool_calls:
-            # Text beside tool calls is not replayed.
-            close()
-            made = [(call["id"], call["name"], json.dumps(call["args"])) for call in message.tool_calls]
-            calls.update((ident, name) for ident, name, _ in made)
-            turns.append(("calls", made))
-        else:
-            role = next((role for kind, role in _ROLES if isinstance(message, kind)), None)
-            if role is None:
-                raise ValueError("the gateway takes system, user, assistant and tool messages")
-            if turns:
-                raise ValueError("the gateway cannot take a text message after a tool call. Start a new history.")
-            texts.append((role, _text(message), False))
-    close()
-    return texts, turns
+            result = (message.tool_call_id, name, _text(message))
+            if said and said[-1][0] == "results":
+                said[-1][1].append(result)
+            else:
+                said.append(("results", [result]))
+            continue
+        role = next((role for kind, role in _ROLES if isinstance(message, kind)), None)
+        if role is None:
+            raise ValueError("the gateway takes system, user, assistant and tool messages")
+        made = message.tool_calls if isinstance(message, AIMessage) else []
+        text = _text(message)
+        if text or not made:
+            said.append((role, text, False))
+        if made:
+            calls.update((call["id"], call["name"]) for call in made)
+            said.append(("calls", [(call["id"], call["name"], json.dumps(call["args"])) for call in made]))
+    return said
 
 
 class GatewayChat(BaseChatModel):
@@ -80,14 +72,14 @@ class GatewayChat(BaseChatModel):
     async def _agenerate(self, messages, stop=None, run_manager=None, gateway_tools=(), **kwargs):
         if stop or kwargs:
             raise ValueError("set the limits of the model in [ai]: stop and other options are not taken")
-        texts, options = _history(messages)
+        options: list[tuple] = []
         if self.max_output is not None:
             options.append(("max_output", self.max_output))
         if self.temperature is not None:
             options.append(("temperature", float(self.temperature)))
         if gateway_tools:
             options.append(("tools", list(gateway_tools)))
-        args = (_loop.asker.get(), self.profile, texts, options)
+        args = (_loop.asker.get(), self.profile, _history(messages), options)
         text, calls, usage, stopped = await _engine.module_ask("ai.chat/1", args, None, "")
         answer = AIMessage(
             content=text,

@@ -1,11 +1,12 @@
 """The typed values of the AI gateway. Plain dataclasses; the engine passes them as lists of their fields, in order."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
 from vector2.ai._schema import schema_text
 
-__all__ = ["Call", "Message", "Result", "Tool", "Usage", "Answer"]
+__all__ = ["Call", "Calls", "Message", "Result", "Results", "Tool", "Usage", "Answer"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +48,21 @@ class Result:
     id: str
     name: str
     text: str
+
+
+@dataclass(frozen=True, slots=True)
+class Calls:
+    """The calls that the model proposed in one answer, at their place in the conversation.
+    `Results` for all of them must come next."""
+
+    calls: Sequence[Call]
+
+
+@dataclass(frozen=True, slots=True)
+class Results:
+    """The results of the calls just before."""
+
+    results: Sequence[Result]
 
 
 @dataclass(frozen=True, slots=True)

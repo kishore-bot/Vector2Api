@@ -56,21 +56,29 @@ fn schema(text: &str) -> Result<Value, Error> {
     serde_json::from_str(text).map_err(|_| refused("E_VALIDATION", "a schema must be JSON Schema text"))
 }
 
-/// The OpenAI messages of the plan. Replayed calls are one assistant turn, and each result is one `tool` message.
+/// The OpenAI messages of the plan. Replayed calls are one assistant turn, together with the text that the
+/// assistant said before them, and each result is one `tool` message.
 fn messages(plan: &Plan) -> Vec<Value> {
-    let mut out = Vec::new();
+    let mut out: Vec<Value> = Vec::new();
     for item in &plan.items {
         match item {
             Item::Text { role, text, .. } => out.push(json!({"role": role_name(*role), "content": text})),
-            Item::Calls(calls) => out.push(json!({
-                "role": "assistant",
-                "content": null,
-                "tool_calls": calls.iter().map(|call| json!({
-                    "id": call.id,
-                    "type": "function",
-                    "function": {"name": call.name, "arguments": call.arguments},
-                })).collect::<Vec<_>>(),
-            })),
+            Item::Calls(calls) => {
+                let calls: Vec<Value> = calls
+                    .iter()
+                    .map(|call| json!({
+                        "id": call.id,
+                        "type": "function",
+                        "function": {"name": call.name, "arguments": call.arguments},
+                    }))
+                    .collect();
+                match out.last_mut() {
+                    Some(said) if said["role"] == "assistant" && said.get("tool_calls").is_none() => {
+                        said["tool_calls"] = Value::Array(calls);
+                    }
+                    _ => out.push(json!({"role": "assistant", "content": null, "tool_calls": calls})),
+                }
+            }
             Item::Results(results) => {
                 for answer in results {
                     out.push(json!({"role": "tool", "tool_call_id": answer.id, "content": answer.text}));

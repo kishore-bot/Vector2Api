@@ -6,7 +6,7 @@ use std::sync::Arc;
 use serde_json::json;
 
 use crate::kind::Kind;
-use crate::plan::{Item, Plan, Role};
+use crate::plan::{Answered, Call, Item, Plan, Role};
 use crate::profile::{Limits, Profile};
 use crate::provider::{self, stream::Parser, sse::Lines, Event, Usage};
 use crate::quota::Ledger;
@@ -286,4 +286,63 @@ fn an_escape_before_a_value_is_no_part_of_it() {
     let typed = redaction.redact(r"\\nina@example.com").expect("redact");
     assert_eq!(redaction.restore(&typed), r"\\nina@example.com");
     assert!(typed.starts_with(r"\\[EMAIL_"), "{typed}");
+}
+
+fn said(role: Role, text: &str) -> Item {
+    Item::Text { role, text: text.into(), cache: false }
+}
+
+fn called(id: &str) -> Item {
+    Item::Calls(vec![Call { id: id.into(), name: "lookup".into(), arguments: "{}".into() }])
+}
+
+fn answered(id: &str) -> Item {
+    Item::Results(vec![Answered { id: id.into(), name: "lookup".into(), text: "found".into() }])
+}
+
+/// The second question of a user, after an answer that used a tool.
+fn second_question() -> Plan {
+    let items = vec![
+        said(Role::User, "first"),
+        said(Role::Assistant, "I look."),
+        called("c1"),
+        answered("c1"),
+        said(Role::Assistant, "Found."),
+        said(Role::User, "second"),
+    ];
+    Plan { items, ..Plan::default() }
+}
+
+#[test]
+fn a_message_may_follow_a_tool_turn() {
+    assert!(second_question().check().is_ok());
+}
+
+#[test]
+fn every_call_has_its_result_before_the_next_message() {
+    let plan = |items: Vec<Item>| Plan { items, ..Plan::default() }.check();
+    let user = || said(Role::User, "go");
+    assert!(plan(vec![user(), called("c1"), answered("c1")]).is_ok());
+    assert!(plan(vec![user(), called("c1")]).is_err(), "no result");
+    assert!(plan(vec![user(), called("c1"), user(), answered("c1")]).is_err(), "a message between");
+    assert!(plan(vec![user(), answered("c1")]).is_err(), "no call");
+    assert!(plan(vec![user(), called("c1"), answered("c2")]).is_err(), "another call");
+    assert!(plan(vec![user(), called("c1"), answered("c1"), answered("c1")]).is_err(), "answered twice");
+}
+
+#[test]
+fn every_provider_gets_the_conversation_in_its_order() {
+    for (name, list) in [("openai", "messages"), ("anthropic", "messages"), ("gemini", "contents")] {
+        let mut keys = base_pairs();
+        keys[0].1 = name;
+        let profile = Profile::parse("", &pairs(&keys)).expect("a good profile");
+        let built = provider::build_chat(&profile.chat, &second_question(), 100, false).expect("built");
+        let body: serde_json::Value = serde_json::from_slice(&built.body).expect("JSON");
+        let sent = body[list].as_array().expect("a list");
+        // The text beside the call and the call are one turn, for every provider.
+        assert_eq!(sent.len(), 5, "{name}");
+        assert!(sent[4].to_string().contains("second"), "{name}");
+        assert!(sent[1].to_string().contains("I look.") && sent[1].to_string().contains("lookup"), "{name}");
+        assert!(sent[2].to_string().contains("found"), "{name}");
+    }
 }
