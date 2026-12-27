@@ -21,6 +21,7 @@ mod declare;
 mod decide;
 mod errors;
 mod memo;
+mod memory;
 mod model;
 mod quote;
 mod run;
@@ -60,6 +61,10 @@ impl Module for Agents {
         Service::later("agents.stop/1", service::stop),
         Service::later("agents.unfinished/1", service::unfinished),
         Service::later("agents.forget/1", service::forget),
+        Service::later("agents.remember/1", memory::service::remember),
+        Service::later("agents.notes/1", memory::service::list),
+        Service::later("agents.forget_note/1", memory::service::forget),
+        Service::later("agents.forget_notes/1", memory::service::forget_all),
         Service::later("agents.load/1", start::load),
         Service::later("agents.ready/1", start::ready),
         Service::later("agents.person_export/1", person::export),

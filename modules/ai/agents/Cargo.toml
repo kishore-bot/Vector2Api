@@ -16,3 +16,10 @@ tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 v2-db-use = { path = "../../db/use" }
 v2-sdk = { path = "../../../engine/sdk", features = ["async"] }
 v2-userdata-contract = { path = "../../connect/userdata/contract" }
+
+[dev-dependencies]
+# The test of the notes reads and writes the file of the database.
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
+tempfile = "3"
+v2-abi = { path = "../../../engine/abi" }
+v2-loader = { path = "../../../engine/loader" }

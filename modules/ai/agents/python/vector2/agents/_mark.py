@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import get_type_hints
 
 from vector2 import Inject, StartupError, _engine, _loop, command
-from vector2.agents._types import Agent, AgentQuestion, Step, Usage, Waiting
+from vector2.agents._types import Agent, AgentQuestion, Memory, Step, Usage, Waiting
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,6 +25,7 @@ class AgentOptions:
     seconds: int
     max_tokens: int
     max_output: int
+    memory: int
 
 
 def answer_of(cell: list) -> Agent:
@@ -88,6 +89,7 @@ def agent[F: Callable](
     instruct: str, *, tools: Sequence[str] = (), profile: str = "", ask: Sequence[str] = (),
     auto: Sequence[str] = (), max_rounds: int = 6, seconds: int = 25, max_tokens: int = 50_000,
     max_output: int = 1024, path: str | None = None, allow: str | None = None,
+    memory: Memory | None = None,
 ) -> Callable[[F], F]:
     """An agent with the rights of the user who asks.
 
@@ -97,15 +99,20 @@ def agent[F: Callable](
     `max_rounds` (1 to 16), `seconds` (1 to 600) and `max_tokens` end a run.
     Keep `seconds` under `[limits] request_deadline` (30 s by default): the request
     ends there, and the run then waits in `unfinished()` for `resume`.
+    `memory=Memory()` gives a run the notes of its user; "memory:remember" in `tools`
+    lets it keep one, after a yes unless it is in `auto`.
     """
     def decorate(fn: F) -> F:
         from vector2.agents import Agents
 
         _check_method(fn)
         where = fn.__qualname__
+        if memory is not None and (not isinstance(memory, Memory) or not 1 <= memory.recall <= 50):
+            raise StartupError(f"{where}: write memory=Memory(), with recall from 1 to 50")
         options = AgentOptions(
             where, instruct, profile, _names(tools, "tools", where), _names(ask, "ask", where),
             _names(auto, "auto", where), max_rounds, seconds, max_tokens, max_output,
+            0 if memory is None else memory.recall,
         )
         name = where
 

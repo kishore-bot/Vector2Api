@@ -1,11 +1,12 @@
 """The typed values of the module `agents`."""
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Annotated, Literal
 
 from vector2 import MaxLen
 
-__all__ = ["Agent", "AgentQuestion", "State", "Step", "Usage", "Waiting"]
+__all__ = ["Agent", "AgentQuestion", "Memory", "Note", "State", "Step", "Usage", "Waiting"]
 
 State = Literal["running", "waiting", "approved", "declined", "done", "stopped", "failed"]
 
@@ -47,6 +48,24 @@ class Agent:
     steps: tuple[Step, ...]
     usage: Usage
     waiting: Waiting | None
+
+
+@dataclass(frozen=True, slots=True)
+class Memory:
+    """`@agent(..., memory=Memory())`: a run is given the newest `recall` notes (1 to 50)
+    of its user, as data."""
+
+    recall: int = 20
+
+
+@dataclass(frozen=True, slots=True)
+class Note:
+    """One note that is kept about a user."""
+
+    id: str
+    text: str
+    created: datetime
+    expires: datetime
 
 
 @dataclass(frozen=True, slots=True)

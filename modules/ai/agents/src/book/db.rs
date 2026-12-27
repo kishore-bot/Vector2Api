@@ -135,7 +135,7 @@ impl Book for DbBook {
         let back = -keep;
         let runs = self.clean_block(OLD_RUNS, DROP_OLD_RUNS, back.into(), most).await?;
         let spend = self.clean_block(OLD_SPEND, DROP_OLD_SPEND, before_day.into(), most).await?;
-        Ok(runs.max(spend))
+        Ok(runs.max(spend).max(self.clean_notes(most).await?))
     }
 
     async fn reserve(&self, tenant: &str, day: i64, allow: &Allowance<'_>, tokens: i64) -> Result<bool, Error> {

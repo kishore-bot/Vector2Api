@@ -3,6 +3,7 @@
 
 use v2_sdk::Val;
 
+use crate::memory;
 use crate::tool::{Target, Tool, model_name};
 
 /// The limits of the gateway for one tool.
@@ -22,6 +23,8 @@ pub(crate) struct Agent {
     pub(crate) seconds: i64,
     pub(crate) max_tokens: i64,
     pub(crate) max_output: i64,
+    /// How many of the newest notes of the user a run is given; 0 is no memory.
+    pub(crate) memory: i64,
 }
 
 /// What a declaration says, before its tools are looked up.
@@ -39,6 +42,7 @@ pub(crate) struct Declared {
     pub(crate) seconds: i64,
     pub(crate) max_tokens: i64,
     pub(crate) max_output: i64,
+    pub(crate) memory: i64,
 }
 
 /// One route as `engine.routes/1` gives it.
@@ -117,6 +121,7 @@ pub(crate) fn declared(answer: &Val) -> Option<Vec<Declared>> {
                 "seconds" => made.seconds = number(value)?,
                 "max_tokens" => made.max_tokens = number(value)?,
                 "max_output" => made.max_output = number(value)?,
+                "memory" => made.memory = number(value)?,
                 _ => return None,
             }
         }
@@ -166,6 +171,12 @@ pub(crate) fn agents(all: Vec<Declared>, has: &Has<'_>) -> Result<Vec<Agent>, St
                 wrong.push(format!("{name}: {key} must be from {least} to {most}."));
             }
         }
+        if !(0..=memory::MOST_RECALL).contains(&one.memory) {
+            wrong.push(format!("{name}: Memory(recall=) must be from 1 to {}.", memory::MOST_RECALL));
+        }
+        if one.memory > 0 && !has.database {
+            wrong.push(format!("{name} has memory, which needs a database. Add [db] and the database module."));
+        }
         if one.seconds.saturating_mul(1000) > has.deadline_ms {
             wrong.push(format!(
                 "{name}: seconds = {} is over [limits] request_deadline ({} ms), so the request ends first. Lower \
@@ -213,6 +224,7 @@ pub(crate) fn agents(all: Vec<Declared>, has: &Has<'_>) -> Result<Vec<Agent>, St
             seconds: one.seconds,
             max_tokens: one.max_tokens,
             max_output: one.max_output,
+            memory: one.memory,
         });
     }
     if wrong.is_empty() { Ok(made) } else { Err(wrong.join(" ")) }
@@ -227,6 +239,12 @@ fn tool(wanted: &str, one: &Declared, has: &Has<'_>) -> Result<Tool, String> {
     let auto = one.auto.iter().any(|name| name == wanted);
     if asks && auto {
         return Err(format!("{wanted} is in ask and in auto. Keep one."));
+    }
+    if wanted == memory::TOOL {
+        if one.memory == 0 {
+            return Err(format!("{wanted} needs memory=Memory() in @agent."));
+        }
+        return Ok(memory::tool(asks, auto));
     }
     if let Some(source) = wanted.strip_prefix("rag:") {
         if !has.rag {

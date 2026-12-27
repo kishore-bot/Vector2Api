@@ -3,6 +3,7 @@
 use v2_sdk::{Args, Error, Settings, Val};
 
 use crate::errors::invalid;
+use crate::memory::{Limits, MOST_DAYS};
 
 #[derive(Debug)]
 pub struct AgentsSettings {
@@ -20,6 +21,9 @@ pub struct AgentsSettings {
     pub(crate) max_result: usize,
     /// How long a stored run stays after its last change, in seconds.
     pub(crate) keep: i64,
+    /// The most notes of one user, and how long a note lives without `days`.
+    pub(crate) memory_notes: i64,
+    pub(crate) memory_days: i64,
 }
 
 const DAY: i64 = 86_400;
@@ -73,11 +77,17 @@ impl Default for AgentsSettings {
             user_calls: 500,
             max_result: 8 * 1024,
             keep: 30 * DAY,
+            memory_notes: 1000,
+            memory_days: 90,
         }
     }
 }
 
 impl AgentsSettings {
+    pub(crate) fn memory(&self) -> Limits {
+        Limits { notes: self.memory_notes, days: self.memory_days }
+    }
+
     pub(crate) fn from_pairs(pairs: Vec<(String, Val)>) -> Result<Self, Error> {
         let mut made = Self::default();
         for (key, value) in pairs {
@@ -88,6 +98,8 @@ impl AgentsSettings {
                 // The engine sets these two for every module.
                 "folder" | "flavor" => {}
                 "keep" => made.keep = keep(&value)?,
+                "memory_notes" => made.memory_notes = number("memory_notes", &value, 1, 1000)?,
+                "memory_days" => made.memory_days = number("memory_days", &value, 1, MOST_DAYS)?,
                 "database" => made.database = text("database", value)?,
                 "approve" => made.approve = text("approve", value)?,
                 "approval_minutes" => made.approval_minutes = number("approval_minutes", &value, 1, 1440)?,
@@ -100,7 +112,7 @@ impl AgentsSettings {
                 other => {
                     return Err(invalid(format!(
                         "[agents] does not know {other}. The keys are database, approve, approval_minutes, \
-                         user_tokens, tenant_tokens, user_calls, max_result and keep."
+                         user_tokens, tenant_tokens, user_calls, max_result, keep, memory_notes and memory_days."
                     )));
                 }
             }

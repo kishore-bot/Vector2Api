@@ -9,6 +9,7 @@ pub(crate) mod tables;
 use v2_sdk::Error;
 
 use crate::memo::Run;
+use crate::memory::book::Notes;
 
 /// Why a run goes on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,7 +30,7 @@ pub(crate) struct Allowance<'a> {
     pub(crate) calls: i64,
 }
 
-pub(crate) trait Book {
+pub(crate) trait Book: Notes {
     /// Stores a new running run and gives its id.
     async fn create(&self, tenant: &str, run: &Run, token: &str, lease: i64) -> Result<String, Error>;
     async fn get(&self, tenant: &str, id: &str) -> Result<Option<Run>, Error>;

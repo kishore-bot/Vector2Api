@@ -9,11 +9,14 @@ use crate::book::tables::{
     AGENT, BODY, CALLS, DAY, ID, MADE, RUNS, SPEND, STATE, TENANT, TOKENS, USER, WHO,
 };
 use crate::core::{Books, Core};
+use crate::memory::tables::{EXPIRES, NOTES, TEXT};
 
 const RUNS_OF: Fun = Fun("runs_of_person");
 const SPEND_OF: Fun = Fun("spend_of_person");
 const DROP_RUNS: Fun = Fun("drop_runs_of_person");
 const DROP_SPEND: Fun = Fun("drop_spend_of_person");
+const NOTES_OF: Fun = Fun("notes_of_person");
+const DROP_NOTES: Fun = Fun("drop_notes_of_person");
 
 const A_TENANT: Arg = Arg::of("tenant", TENANT);
 const A_USER: Arg = Arg::of("user", USER);
@@ -54,9 +57,22 @@ const SOURCES: &[Source] = &[
         named: spender,
         shown: &[Shown::Int(DAY), Shown::Int(TOKENS), Shown::Int(CALLS)],
     },
+    Source {
+        table: "agent notes",
+        kept: "",
+        page: NOTES_OF,
+        drop: Some(DROP_NOTES),
+        other: None,
+        scoped: false,
+        key: ID,
+        tenant: Some(TENANT),
+        user: USER,
+        named: same,
+        shown: &[Shown::Text(TEXT), Shown::Time(MADE), Shown::Time(EXPIRES)],
+    },
 ];
 
-pub(crate) fn functions() -> [Function; 4] {
+pub(crate) fn functions() -> [Function; 6] {
     let runs: &[Col] = &[ID, TENANT, USER, AGENT, STATE, BODY, MADE];
     let spend: &[Col] = &[ID, TENANT, WHO, DAY, TOKENS, CALLS];
     let drop = |fun, table| {
@@ -69,6 +85,10 @@ pub(crate) fn functions() -> [Function; 4] {
         Function::new(SPEND_OF, &[A_TENANT, A_WHO, A_CURSOR])
             .then(page(SPEND, PART, A_CURSOR).when(TENANT.eq(A_TENANT)).when(WHO.eq(A_WHO)).by(ID.asc()))
             .gives(spend),
+        Function::new(NOTES_OF, &[A_TENANT, A_USER, A_CURSOR])
+            .then(page(NOTES, PART, A_CURSOR).when(TENANT.eq(A_TENANT)).when(USER.eq(A_USER)).by(ID.asc()))
+            .gives(&[ID, TENANT, USER, TEXT, MADE, EXPIRES]),
+        drop(DROP_NOTES, NOTES),
         drop(DROP_RUNS, RUNS),
         drop(DROP_SPEND, SPEND),
     ]

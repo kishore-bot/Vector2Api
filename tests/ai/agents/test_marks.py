@@ -14,7 +14,7 @@ if str(_AGENTS) not in vector2.__path__:
     sys.modules.pop("vector2.agents", None)
 
 from vector2 import StartupError  # noqa: E402
-from vector2.agents import Agent, agent  # noqa: E402
+from vector2.agents import Agent, Memory, agent  # noqa: E402
 
 
 def test_a_body_with_code_is_refused():
@@ -23,6 +23,26 @@ def test_a_body_with_code_is_refused():
 
     with pytest.raises(StartupError, match="empty body"):
         agent("Help.")(ask)
+
+
+def test_memory_is_a_typed_class_and_off_without_it():
+    class Help:
+        @agent("Help.", memory=Memory(recall=5))
+        async def ask(self, question: str) -> Agent:
+            ...
+
+        @agent("Help.")
+        async def plain(self, question: str) -> Agent:
+            ...
+
+    assert Help._agent_ask.__vector_work__[1].memory == 5
+    assert Help._agent_plain.__vector_work__[1].memory == 0
+
+    async def ask(self, question: str) -> Agent:
+        ...
+
+    with pytest.raises(StartupError, match="recall"):
+        agent("Help.", memory=Memory(recall=0))(ask)
 
 
 def test_one_text_is_not_a_list_of_tools():

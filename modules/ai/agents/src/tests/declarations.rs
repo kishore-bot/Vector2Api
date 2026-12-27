@@ -64,3 +64,17 @@ fn a_tool_of_another_server_needs_the_settings_and_waits_when_it_writes() {
     assert_eq!(tool.allow.as_deref(), Some("tracker:use"));
     assert!(agents(vec![declared(&["mcp:tracker.drop"])], &has).is_err());
 }
+
+#[test]
+fn memory_needs_a_database_and_its_tool_needs_memory() {
+    let has = Has { routes: &[], rag: false, database: true, deadline_ms: 120_000, remote: &[] };
+    let why = agents(vec![declared(&["memory:remember"])], &has).expect_err("no memory declared");
+    assert!(why.contains("memory=Memory()"), "{why}");
+    let with = |memory| Declared { memory, ..declared(&["memory:remember"]) };
+    let made = agents(vec![with(20)], &has).expect("good");
+    assert!(made[0].memory == 20 && made[0].tools[0].ask && made[0].tools[0].writes);
+    assert!(agents(vec![with(51)], &has).is_err());
+    let none = Has { database: false, ..has };
+    let why = agents(vec![Declared { memory: 5, ..declared(&[]) }], &none).expect_err("no database");
+    assert!(why.contains("database"), "{why}");
+}

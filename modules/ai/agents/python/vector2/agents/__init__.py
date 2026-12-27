@@ -21,19 +21,28 @@ arguments. Do not name the routes that approve as tools.
 Declarations only. The loop, the checks, the limits and the storage are in Rust.
 """
 
+from datetime import UTC, datetime, timedelta
+
 from vector2 import _engine, _loop
 from vector2.agents._mark import agent, answer_of
-from vector2.agents._types import Agent, State, Step, Usage, Waiting
+from vector2.agents._types import Agent, Memory, Note, State, Step, Usage, Waiting
 
-__all__ = ["Agent", "Agents", "State", "Step", "Usage", "Waiting", "agent"]
+__all__ = ["Agent", "Agents", "Memory", "Note", "State", "Step", "Usage", "Waiting", "agent"]
 
 
 async def _ask(service: str, *args: object) -> object:
     return await _engine.module_ask(service, (_loop.asker.get(), *args), None, "")
 
 
+def _note(cell: list) -> Note:
+    """`[id, text, made, expires]`, the times in microseconds since 1970."""
+    note, text, made, expires = cell
+    start = datetime(1970, 1, 1, tzinfo=UTC)
+    return Note(note, text, start + timedelta(microseconds=made), start + timedelta(microseconds=expires))
+
+
 class Agents:
-    """The runs of the caller, injected by the app as a typed attribute or parameter."""
+    """The runs and notes of the caller, injected by the app as a typed attribute or parameter."""
 
     async def get(self, run: str) -> Agent:
         return answer_of(await _ask("agents.get/1", run))
@@ -71,3 +80,20 @@ class Agents:
     async def stop(self, run: str) -> bool:
         """Ends a run of the caller. A tool that runs now is not undone."""
         return await _ask("agents.stop/1", run)
+
+    async def remember(self, text: str, days: int | None = None) -> Note:
+        """Keeps a note about the caller, of at most 2048 bytes, for `days` (1 to 365,
+        else `[agents] memory_days`). Passwords, keys and tokens are refused."""
+        return _note(await _ask("agents.remember/1", text, days))
+
+    async def notes(self) -> list[Note]:
+        """Every note of the caller, the newest first."""
+        return [_note(cell) for cell in await _ask("agents.notes/1")]
+
+    async def forget_note(self, note: str) -> bool:
+        """Removes one note of the caller. False: the caller has no such note."""
+        return await _ask("agents.forget_note/1", note)
+
+    async def forget_notes(self) -> int:
+        """Removes every note of the caller and says how many."""
+        return await _ask("agents.forget_notes/1")

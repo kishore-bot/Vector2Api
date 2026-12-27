@@ -10,6 +10,7 @@ use crate::clean;
 use crate::core::{Books, Core};
 use crate::declare::{self, Agent, Allowed, Declared, Has};
 use crate::errors::{not_ready, odd};
+use crate::memory::book::Notes;
 use crate::tool::Target;
 
 /// `prepare`: the tables reach the database module. `vector2 migrate` needs them.
@@ -35,7 +36,7 @@ async fn sources_known(core: &Core, agents: &[Agent]) -> Result<(), Error> {
     let wanted: Vec<&str> = tools
         .filter_map(|tool| match &tool.target {
             Target::Source(source) => Some(source.as_str()),
-            Target::Route(_) | Target::Remote { .. } => None,
+            Target::Route(_) | Target::Remote { .. } | Target::Remember => None,
         })
         .collect();
     if wanted.is_empty() {
@@ -115,6 +116,13 @@ async fn checked(core: &Core) -> Result<(), Error> {
     let has = Has { routes: &routes, rag: core.rag.is_some(), database, deadline_ms, remote: &remote };
     let agents = declare::agents(declared, &has).map_err(not_ready)?;
     sources_known(core, &agents).await?;
+    // As above, for the table of the notes: also without an agent with memory, since
+    // the clean-up, `userdata` and the note services use it.
+    if let Books::Db(book) = &core.books {
+        book.notes("agents:start", "x", 1).await.map_err(|error| {
+            not_ready(format!("the notes cannot be read; run `vector2 migrate` to make them ({})", error.code()))
+        })?;
+    }
     let agents: HashMap<_, _> = agents.into_iter().map(|agent| (agent.name.clone(), Arc::new(agent))).collect();
     // A second `ready` keeps the first list.
     let _ = core.agents.set(agents);

@@ -2,6 +2,7 @@
 
 mod approvals;
 mod declarations;
+mod memory;
 mod old;
 mod limits;
 
@@ -25,6 +26,8 @@ pub(super) struct Fake {
     pub(super) says: RefCell<VecDeque<Said>>,
     /// The tools offered at each model call.
     pub(super) offered: RefCell<Vec<Val>>,
+    /// The messages of each model call.
+    pub(super) asked: RefCell<Vec<Val>>,
     /// The calls that reached a route.
     pub(super) ran: RefCell<Vec<(String, String)>>,
     pub(super) data: RefCell<String>,
@@ -34,6 +37,7 @@ pub(super) struct Fake {
 
 impl Doors for Fake {
     async fn chat(&self, _who: &Who, request: Request) -> Result<Said, Error> {
+        self.asked.borrow_mut().push(request.messages);
         self.offered.borrow_mut().push(request.options);
         if self.hangs.get() {
             std::future::pending::<()>().await;
@@ -84,6 +88,7 @@ pub(super) fn agent() -> Agent {
         seconds: 30,
         max_tokens: 100_000,
         max_output: 100,
+        memory: 0,
     }
 }
 

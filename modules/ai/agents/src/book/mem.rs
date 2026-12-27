@@ -10,6 +10,7 @@ use v2_sdk::Error;
 use super::{Allowance, Book, Claim};
 use crate::errors::conflict;
 use crate::memo::{Run, State};
+use crate::memory::held::Held;
 
 /// The most runs and spend rows kept at once.
 const MOST: usize = 65_536;
@@ -34,6 +35,7 @@ pub(crate) struct MemBook {
     pages: Mutex<Pages>,
     /// Tests move the clock instead of waiting.
     ahead: Mutex<Duration>,
+    pub(crate) held: Held,
 }
 
 fn after(seconds: i64) -> Duration {

@@ -8,6 +8,7 @@ needs = ["ai"]
 gives = [
     "agents.run/1", "agents.resume/1", "agents.decide/1", "agents.get/1", "agents.waiting/1",
     "agents.stop/1", "agents.unfinished/1", "agents.forget/1",
+    "agents.remember/1", "agents.notes/1", "agents.forget_note/1", "agents.forget_notes/1",
     "agents.load/1", "agents.ready/1",
     "agents.person_export/1", "agents.person_erase/1",
 ]

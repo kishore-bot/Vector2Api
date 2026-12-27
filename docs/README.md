@@ -31,6 +31,7 @@
 - [services.md](services.md): one code base as several services, calls between them, certificates.
 - [static.md](static.md), [uploads.md](uploads.md), [files.md](files.md): files to and from clients.
 - [openapi.md](openapi.md): the description of your API.
+- [agent-memory.md](agent-memory.md): agents that remember notes about their user.
 - [a2a.md](a2a.md): your agents for other agents (A2A), and asking theirs.
 - [grpc.md](grpc.md): your routes over gRPC.
 - [graphql.md](graphql.md): your routes over GraphQL.

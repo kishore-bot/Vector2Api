@@ -3,6 +3,7 @@
 use v2_sdk::Val;
 
 use super::*;
+use crate::memory::tables::{DROP_OLD_NOTES, OLD_NOTES};
 use crate::book::{Book, tables};
 use crate::memo::State;
 use crate::start::unknown_source;
@@ -52,7 +53,8 @@ fn old_runs_go_and_a_living_lease_keeps_one() {
 #[test]
 fn every_function_but_the_clean_up_names_the_tenant() {
     let clean = [tables::OLD_RUNS, tables::DROP_OLD_RUNS, tables::OLD_SPEND, tables::DROP_OLD_SPEND];
-    let names: Vec<String> = clean.iter().map(|fun| format!("{:?}", fun.0)).collect();
+    let clean = clean.into_iter().chain([OLD_NOTES, DROP_OLD_NOTES]);
+    let names: Vec<String> = clean.map(|fun| format!("{:?}", fun.0)).collect();
     for function in tables::functions() {
         let text = format!("{function:?}");
         // The ids of these two come from a page that names the tenant and the user.

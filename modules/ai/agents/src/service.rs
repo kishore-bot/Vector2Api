@@ -12,7 +12,7 @@ use crate::memo::Run;
 use crate::run::Loop;
 use crate::who::Who;
 
-type Shared = Arc<Core>;
+pub(crate) type Shared = Arc<Core>;
 
 /// `[handle, tenant, user, permissions, limited]`, or NULL outside a caller.
 pub(crate) fn who(args: &Args<'_>) -> Result<Who, Error> {
@@ -50,7 +50,7 @@ fn agent(core: &Core, name: &str) -> Result<Arc<Agent>, Error> {
 }
 
 /// Reads the arguments now, and runs the future that `run` makes of them.
-fn serve<T: 'static>(
+pub(crate) fn serve<T: 'static>(
     call: Call<Shared>,
     count: usize,
     read: impl FnOnce(&Args<'_>) -> Result<T, Error>,
@@ -69,7 +69,7 @@ fn serve<T: 'static>(
     })
 }
 
-fn text(args: &Args<'_>, at: usize) -> Result<String, Error> {
+pub(crate) fn text(args: &Args<'_>, at: usize) -> Result<String, Error> {
     args.text(at).map(str::to_owned)
 }
 

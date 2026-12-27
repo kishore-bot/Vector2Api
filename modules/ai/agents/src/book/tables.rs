@@ -68,7 +68,7 @@ const MOST: Arg = Arg::int("most");
 /// What a read of a run gives.
 pub(crate) const COLUMNS: [Col; 6] = [ID, USER, AGENT, STATE, DIGEST, BODY];
 
-pub(crate) fn tables() -> [Table; 2] {
+pub(crate) fn tables() -> [Table; 3] {
     let runs = Table::new(RUNS, Tenant::NoTenant)
         .key(ID)
         .column(TENANT)
@@ -94,7 +94,7 @@ pub(crate) fn tables() -> [Table; 2] {
         .column(CALLS)
         .unique(&[TENANT, WHO, DAY])
         .index(&[DAY]);
-    [runs, spend]
+    [runs, spend, crate::memory::tables::table()]
 }
 
 pub(crate) fn functions() -> Vec<Function> {
@@ -287,5 +287,6 @@ pub(crate) fn functions() -> Vec<Function> {
             .gives_count(),
     ];
     all.extend(crate::person::functions());
+    all.extend(crate::memory::tables::functions());
     all
 }

@@ -8,6 +8,8 @@ pub(crate) enum Target {
     /// The number that `engine.call/1` takes.
     Route(i64),
     Source(String),
+    /// `memory:remember`: a note of the user (`crate::memory`).
+    Remember,
     /// A tool of another MCP server, through the module `mcp_client`.
     Remote { server: String, tool: String },
 }

@@ -5,6 +5,7 @@ use v2_sdk::{Error, Val};
 use crate::declare::Agent;
 use crate::errors::odd;
 use crate::memo::{Body, Proposed};
+use crate::memory;
 use crate::quote::RULE;
 use crate::tool::Tool;
 
@@ -44,10 +45,15 @@ fn three(a: &str, b: &str, c: &str) -> Val {
     Val::list([Val::from(a), Val::from(b), Val::from(c)])
 }
 
-pub(crate) fn request(agent: &Agent, offered: &[&Tool], body: &Body) -> Request {
-    let system = format!("{}{RULE}", agent.instruct);
+/// `notes` is the message of the memory, of an agent that has one.
+pub(crate) fn request(agent: &Agent, offered: &[&Tool], body: &Body, notes: Option<&str>) -> Request {
+    let remembers = if agent.memory > 0 { memory::RULE } else { "" };
+    let system = format!("{}{RULE}{remembers}", agent.instruct);
     let message = |role: &str, text: &str| Val::list([Val::from(role), Val::from(text), Val::Bool(false)]);
-    let mut messages = vec![message("system", &system), message("user", &body.question)];
+    let mut messages = vec![message("system", &system)];
+    // Data in a message of its own, never part of the instruction.
+    messages.extend(notes.map(|notes| message("user", notes)));
+    messages.push(message("user", &body.question));
     let mut options = vec![pair("max_output", Val::Int(agent.max_output))];
     if !offered.is_empty() {
         let tools = offered.iter().map(|tool| three(&tool.model_name, &tool.about, &tool.schema));

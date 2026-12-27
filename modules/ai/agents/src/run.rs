@@ -11,10 +11,11 @@ use v2_sdk::Error;
 use crate::book::{Allowance, Book};
 use crate::declare::Agent;
 use crate::memo::{Answered, Run, State, Step, Turn};
+use crate::memory;
 use crate::model::{Request, Said, request};
 use crate::quote;
 use crate::settings::AgentsSettings;
-use crate::tool::{Tool, is_object};
+use crate::tool::{Target, Tool, is_object};
 use crate::who::{Busy, Who};
 
 /// The most bytes of all tool results of one run.
@@ -74,11 +75,20 @@ impl<B: Book, D: Doors> Loop<'_, B, D> {
     ) -> Result<Run, Error> {
         let ends = Instant::now() + Duration::from_secs(u64::try_from(agent.seconds).unwrap_or(1));
         let lease = agent.seconds + 30;
+        // Read once for each go and never stored in the run, so a forgotten note is
+        // not given again. An agent without memory reads nothing.
+        let notes = match agent.memory {
+            0 => None,
+            most => {
+                let found = self.book.notes(&who.tenant, &who.user, most).await?;
+                memory::prompt(&found, self.settings.max_result)
+            }
+        };
         loop {
             let step = if run.pending().is_some() {
                 self.call(who, agent, &mut run, token, &mut said, ends).await?
             } else {
-                self.ask(who, agent, &mut run, token, ends).await?
+                self.ask(who, agent, &mut run, token, ends, notes.as_deref()).await?
             };
             match step {
                 Some(End::Leave) => break,
@@ -111,6 +121,7 @@ impl<B: Book, D: Doors> Loop<'_, B, D> {
         run: &mut Run,
         token: &str,
         ends: Instant,
+        notes: Option<&str>,
     ) -> Result<Option<End>, Error> {
         if i64::try_from(run.body.turns.len()).unwrap_or(i64::MAX) >= agent.max_rounds {
             return Ok(Some(End::Fail("The agent reached its limit of rounds (max_rounds).")));
@@ -128,7 +139,7 @@ impl<B: Book, D: Doors> Loop<'_, B, D> {
         let Ok(offered) = timeout(left, self.doors.offered(who, offered)).await else {
             return Ok(Some(End::Fail("The agent ran out of time (seconds).")));
         };
-        let request = request(agent, &offered.iter().collect::<Vec<_>>(), &run.body);
+        let request = request(agent, &offered.iter().collect::<Vec<_>>(), &run.body, notes);
         let estimate = request.input_bound.saturating_add(agent.max_output);
         let used = run.body.input.saturating_add(run.body.output);
         if used.saturating_add(estimate) > agent.max_tokens {
@@ -271,7 +282,13 @@ impl<B: Book, D: Doors> Loop<'_, B, D> {
         }
         let ran = {
             let _held = self.busy.enter(who);
-            timeout(left, self.doors.tool(who, tool, &call.arguments)).await
+            timeout(left, async {
+                match tool.target {
+                    Target::Remember => memory::call(self.book, who, self.settings.memory(), &call.arguments).await,
+                    _ => self.doors.tool(who, tool, &call.arguments).await,
+                }
+            })
+            .await
         };
         let most = self.settings.max_result;
         let (status, text) = match ran {

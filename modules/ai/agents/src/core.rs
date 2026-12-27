@@ -262,6 +262,8 @@ impl Doors for Core {
                     _ => Err(odd("mcp_client.call/1")),
                 };
             }
+            // The loop stores a note itself (`memory::call`).
+            Target::Remember => return Err(odd("memory:remember")),
             Target::Source(source) => {
                 let rag = self.rag.ok_or_else(|| odd("rag.context/1"))?;
                 let given: serde_json::Value = serde_json::from_str(arguments).unwrap_or_default();
