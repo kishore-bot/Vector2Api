@@ -74,6 +74,8 @@ pub(crate) fn barred(operation: &Operation) -> Option<&'static str> {
         "guards or an around run in Python"
     } else if operation.once {
         "once=True claims its key in Python's transaction"
+    } else if !operation.after.is_empty() {
+        "an @on_success method takes its answer"
     } else if operation.session.is_some() || operation.streams {
         "a session or a stream"
     } else {

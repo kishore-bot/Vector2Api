@@ -26,7 +26,8 @@ use super::work::Runnable;
 use crate::checking;
 use crate::circles;
 use crate::declare::{
-    Access, Chain, Features, PyWorld, Tools, UNIT, UnitMark, app_wrapper, caller_globals, collect_work, compile,
+    Access, After, Chain, Features, PyWorld, Tools, UNIT, UnitMark, WorkArg, app_wrapper, caller_globals, collect_after,
+    forgotten_after, collect_work, compile,
     find_givers, hooks_of, module_of, own, type_name,
 };
 use crate::errors::{from_core, stop};
@@ -198,7 +199,7 @@ pub(super) fn app<'py>(
         .collect();
     let units: Vec<_> = providers.iter().cloned().zip(units).collect();
 
-    let (plan, operations, drafts_of_work) = {
+    let (plan, operations, drafts_of_work, drafts_of_after) = {
         let mut graph = match Graph::new(&mut world, &flavor, providers, provide, replace) {
             Ok(graph) => graph,
             Err(error) => return Err(world.failed.take().unwrap_or_else(|| from_core(error))),
@@ -210,6 +211,7 @@ pub(super) fn app<'py>(
         let describe = modules.is_some() || atlas::wanted();
         let drafts = compile(&tools, &mut graph, &units, describe, &access, &outer, &wrappers)?;
         let work = collect_work(&tools, &mut graph, &units, &installed)?;
+        let after = collect_after(&tools, &mut graph, &units, &drafts)?;
         let plan = match graph.finish() {
             Ok(plan) => plan,
             Err(error) => {
@@ -223,7 +225,10 @@ pub(super) fn app<'py>(
         if flavor == "dev" {
             operations.iter_mut().for_each(|one| one.unnamed = Some(Mutex::default()));
         }
-        (plan, operations, work)
+        for (number, one) in after.iter().enumerate() {
+            one.routes.iter().for_each(|&route| operations[route].after.push(number));
+        }
+        (plan, operations, work, after)
     };
     if let Some(part) = &mut part {
         split_contracts(&world, &plan.start, part)?;
@@ -291,6 +296,31 @@ pub(super) fn app<'py>(
             carry: None,
         });
     }
+    let afters = drafts_of_after
+        .into_iter()
+        .map(|After { draft, public, .. }| {
+            let method = draft.finish(&plan, |unit| places[unit]);
+            if public && method.info.needs_caller {
+                let takes_it = method.args.iter().any(|one| matches!(one.from, WorkArg::Caller));
+                let why = if takes_it { "takes caller: Caller" } else { "injects what needs a caller" };
+                stop!(
+                    "{} {why}, but it hears of a public route, which has none. Take caller: \
+                     Caller | None instead.",
+                    method.info.name
+                );
+            }
+            let this = match method.this {
+                From::App(step) => Some(step as usize),
+                _ => None,
+            };
+            let calls = Reach::of(&world, &plan.start, this, &method.needs)?.contract;
+            let makers = makers(&world, &method.needs.steps, None)?;
+            Ok(Runnable { method: Arc::new(method), makers, calls, sets: None, carry: None })
+        })
+        .collect::<PyResult<Vec<Runnable>>>()?;
+    let of_units: Vec<_> = units.iter().map(|(_, class)| module_of(class)).collect();
+    let taken: Vec<&str> = afters.iter().map(|one| one.method.info.name.as_str()).collect();
+    forgotten_after(py, &of_units, &taken)?;
     let drafts_info: Vec<_> = works.iter().map(|one| one.method.info.clone()).collect();
     if looking {
         let classes = circles::classes(world.sources.iter().map(|one| &one.object));
@@ -304,7 +334,7 @@ pub(super) fn app<'py>(
         }
     }
     let requests = compiled.iter().map(|(one, _)| &one.needs);
-    let requests = requests.chain(works.iter().map(|one| &one.method.needs));
+    let requests = requests.chain(works.iter().chain(&afters).map(|one| &one.method.needs));
     let loaded = reach::classes(&world, &units, &plan.start, requests)?;
     if !world.flags {
         for class in &loaded {
@@ -450,6 +480,7 @@ pub(super) fn app<'py>(
         reach,
         once,
         works,
+        afters,
         atlas,
         event_list,
         flows,

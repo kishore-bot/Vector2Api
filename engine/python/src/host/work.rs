@@ -181,7 +181,7 @@ fn arguments<'py>(
             Some(Some(data)) => builder.data(py, data).map(|value| Some(value.unbind())),
             _ => Ok(None),
         },
-        WorkArg::Caller | WorkArg::Injected(_) => Ok(None),
+        WorkArg::Caller | WorkArg::Injected(_) | WorkArg::Handed(_) => Ok(None),
     };
     method.args.iter().map(|given| one(&given.from)).collect()
 }

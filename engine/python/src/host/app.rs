@@ -82,6 +82,8 @@ pub(crate) struct App {
     /// Each command with `once=True`: its route number, name and what it reaches.
     pub(super) once: Vec<(usize, String, Py<PyTuple>)>,
     /// The methods that modules run, by number.
+    /// The `@on_success` methods.
+    pub(super) afters: Vec<Runnable>,
     pub(super) works: Vec<Runnable>,
     /// What `vector2 explain` answers; made only for `explain` and `check`.
     pub(crate) atlas: Option<Box<v2_studio_format::Explain>>,

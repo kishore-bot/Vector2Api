@@ -104,14 +104,18 @@ impl Server {
         } else {
             Output::Once(job.reply)
         };
-        match this.launch(py, handler, at, &input, sink) {
-            Err(error) => this.end(py, handler, Err(error), output),
-            Ok(Started::Value(value)) => this.end(py, handler, Ok(value), output),
+        let launched = this.launch(py, handler, at, &input, sink);
+        // Moved, not copied: only a route with `@on_success` keeps the caller.
+        let who = input.who.filter(|_| !handler.after.is_empty());
+        match launched {
+            Err(error) => this.end(py, handler, Err(error), output, who.as_ref()),
+            Ok(Started::Value(value)) => this.end(py, handler, Ok(value), output, who.as_ref()),
             Ok(Started::Task(task)) => {
                 let waiting = Waiting {
                     task: task.clone().unbind(),
                     handler: at,
                     output,
+                    who,
                     session: input.session,
                 };
                 this.waiting().insert(id, waiting);

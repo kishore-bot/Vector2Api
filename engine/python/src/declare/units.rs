@@ -125,6 +125,8 @@ pub(crate) struct Operation {
     /// In dev: the own error classes that were raised without being named in
     /// `errors=`, so each is said once. None in other flavors.
     pub unnamed: Option<std::sync::Mutex<Vec<usize>>>,
+    /// The `@on_success` methods that hear of this route.
+    pub after: Vec<usize>,
     /// The type of the answer, or of one item of a stream: only its fields go out.
     pub promise: Option<Arc<Promise>>,
 }
@@ -170,7 +172,7 @@ impl Operation {
 
 /// An operation whose needs have no place in the plan yet.
 pub(crate) struct Draft {
-    operation: Operation,
+    pub(super) operation: Operation,
     asked: Vec<NodeId>,
 }
 
@@ -619,6 +621,7 @@ impl<'py> Handler<'_, 'py> {
                 answers,
                 promise,
                 unnamed: None,
+                after: Vec::new(),
             },
             asked,
         })

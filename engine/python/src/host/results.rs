@@ -8,6 +8,7 @@ use pyo3::types::PyTypeMethods;
 use tokio::sync::oneshot;
 use v2_core::error::error_response;
 use v2_core::{Error, Response};
+use v2_security::Verified;
 
 use super::once::Stored;
 use super::server::{Handler, Output, Server};
@@ -23,7 +24,8 @@ impl Server {
             return Ok(());
         };
         let result = task.call_method0(intern!(py, "result"));
-        self.end(py, &self.handlers[waiting.handler], result, waiting.output)
+        let handler = &self.handlers[waiting.handler];
+        self.end(py, handler, result, waiting.output, waiting.who.as_ref())
     }
 
     /// The body of the answer. One of `once` is encoded already.
@@ -43,13 +45,25 @@ impl Server {
         handler: &Handler,
         result: PyResult<Bound<'_, PyAny>>,
         output: Output,
+        // Kept only for a route with `@on_success`.
+        who: Option<&Verified>,
     ) -> PyResult<()> {
         match (result, output) {
             (Ok(value), Output::Once(reply)) => match self.answer_of(handler, &value) {
                 Ok(json) => {
                     // Fails when the client has left in the meantime.
                     let _ = reply.send(Answer::Full(Response::json(json)));
-                    Ok(())
+                    if handler.after.is_empty() {
+                        return Ok(());
+                    }
+                    // A repeated `once=True` request ran nothing, so none hears of it.
+                    match value.cast::<Stored>() {
+                        Err(_) => self.succeed(py, handler, &value, who),
+                        Ok(stored) => match &stored.get().first {
+                            Some(first) => self.succeed(py, handler, first.bind(py), who),
+                            None => Ok(()),
+                        },
+                    }
                 }
                 Err(error) => self.fail(py, handler, error, reply),
             },
@@ -110,8 +124,12 @@ impl Server {
             return;
         }
         let class = error.get_type(py);
-        // The engine's own classes are in the description already.
-        if class.module().is_ok_and(|module| module.to_string_lossy() == "vector2.errors") {
+        // The engine's own classes, also those of its modules, are not the app's.
+        let own = |module: Bound<'_, pyo3::types::PyString>| {
+            let module = module.to_string_lossy();
+            module == "vector2" || module.starts_with("vector2.")
+        };
+        if class.module().is_ok_and(own) {
             return;
         }
         let address = class.as_ptr() as usize;

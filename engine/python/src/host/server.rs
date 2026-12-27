@@ -13,6 +13,7 @@ use pyo3::types::PyTuple;
 use tokio::sync::oneshot;
 use v2_runtime::App as Routes;
 use v2_server::Site;
+use v2_security::Verified;
 use v2_transport::Stats as Counters;
 
 use super::once::Keeping;
@@ -54,6 +55,8 @@ pub(super) struct Handler {
     pub carry: Option<Arc<Carry>>,
     /// The method, bound to its unit.
     pub call: Py<PyAny>,
+    /// The places in `Server::afters` of its `@on_success` methods.
+    pub after: Box<[usize]>,
 }
 
 /// What the engine needs of asyncio and of `vector2._loop`.
@@ -71,6 +74,8 @@ pub(super) struct Loop {
     /// `scoped` with the id and the time limit of a run of work.
     pub working: Py<PyAny>,
     pub pump: Py<PyAny>,
+    /// Starts an `@on_success` method.
+    pub after: Py<PyAny>,
     /// Called as `failed(handler_name, exception)`.
     pub failed: Py<PyAny>,
 }
@@ -93,6 +98,7 @@ impl Loop {
             scoped: glue.getattr("scoped")?.unbind(),
             working: glue.getattr("working")?.unbind(),
             pump: glue.getattr("pump")?.unbind(),
+            after: glue.getattr("after")?.unbind(),
             failed: glue.getattr("failed")?.unbind(),
         })
     }
@@ -109,6 +115,8 @@ pub(super) struct Waiting {
     pub task: Py<PyAny>,
     pub handler: usize,
     pub output: Output,
+    /// The caller, for an `@on_success` method.
+    pub who: Option<Verified>,
     /// The session that the handler holds, to wake what waits for it.
     pub session: Option<Py<Session>>,
 }
@@ -137,6 +145,8 @@ type AllWaiting = HashMap<u64, Waiting, BuildHasherDefault<ById>>;
 pub(super) struct WorkSetup {
     /// The place of a method is its number.
     pub works: Vec<Runnable>,
+    /// The `@on_success` methods, run as work is.
+    pub afters: Vec<Runnable>,
     /// A module in use wants the asker of a run.
     pub asks: bool,
     /// `[server] errors = "problem"`.
@@ -176,6 +186,7 @@ pub(crate) struct Server {
     pub(super) encoder: Arc<Encoder>,
     waiting: Mutex<AllWaiting>,
     pub(super) works: Vec<Runnable>,
+    pub(super) afters: Vec<Runnable>,
     pub(super) asks_work: bool,
     pub(super) problem: bool,
     /// Set: each handler gets a scope with its tenant.
@@ -227,6 +238,7 @@ impl Server {
             encoder: Arc::default(),
             waiting: Mutex::default(),
             works: work.works,
+            afters: work.afters,
             asks_work: work.asks,
             problem: work.problem,
             flows: work.flows,

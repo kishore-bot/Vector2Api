@@ -169,6 +169,22 @@ class Tasks:
     async def dictionary(self) -> TaskOut:
         return {"id": 1, "title": "x", "owner_note": SECRET}
 
+    @query(public=True)
+    async def nothing(self) -> None:
+        return Row(9, "h")
+
+    @query(public=True)
+    async def names(self) -> list[str]:
+        return ["a", Row(10, "i")]
+
+    @query(public=True)
+    async def inside(self) -> TaskOut:
+        return TaskOut(1, Row(11, "j"))
+
+    @query(public=True)
+    async def number(self) -> int | None:
+        return {"owner_note": SECRET}
+
     @stream(public=True)
     async def live(self) -> AsyncIterator[TaskOut]:
         yield Row(6, "e")
@@ -265,8 +281,9 @@ async def test_nested_classes_lists_unions_tuples_and_streams(tmp_path, serving)
 async def test_a_missing_or_wrongly_typed_field_is_a_500_named_in_the_log(tmp_path, serving, caplog):
     app = await _app(tmp_path, Tasks)
     async with serving(app) as (client, _):
-        for path in ("missing", "mistyped", "dictionary", "hidden"):
+        for path in ("missing", "mistyped", "dictionary", "hidden", "nothing", "names", "inside", "number"):
             reply = await client.call("GET", f"/tasks/{path}")
+            assert reply.status == 500, (path, reply.text)
             assert (reply.status, reply.error) == (500, "E_INTERNAL"), reply.text
             assert SECRET not in reply.text
     log = "\n".join(f"{record.message} {record.exc_info and record.exc_info[1]}" for record in caplog.records)

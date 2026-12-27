@@ -128,6 +128,42 @@ OpenAPI (status, code and the first line of the docstring), in
 the flavor `dev`, an own error class that a route raises without naming it is
 said once in the log. Other flavors check nothing.
 
+## After the answer: `@on_success`
+
+A method of a unit or a service that hears of a route once it has answered:
+
+```python
+@service
+class Followers:
+    mailer: Mailer
+
+    @on_success(Tasks.add)
+    async def added(self, task: Task, call: Call, caller: Caller | None, log: Inject[Audit]) -> None:
+        await self.mailer.tell(task.title)
+```
+
+- The first parameter is **what the method returned**, here the `Task` with all
+  its fields, not the `TaskOut` that went out. The others are given by type:
+  `call: Call`, `caller: Caller` (`Caller | None` for a public route) and
+  `Inject[...]`. The service's own attributes are filled in as always.
+- It runs **after the commit and after the answer was handed to the network**,
+  so it cannot change the answer and the client does not wait for it. It has a
+  scope and a transaction of its own.
+- Nothing runs for an error, a refused request, a stream or a session, and a
+  repeated `once=True` request. With `share=True` it runs once for the requests
+  that shared one run.
+- An error in it is logged and nothing else: no `@on_error`, no retry. It has
+  the time of `[limits] request_deadline`, at most 1000 run at once (more are
+  dropped, and the log says so), and a stop waits for them as long as
+  `[limits] drain` allows.
+- **It may be lost** when the process dies. Work that must happen belongs in a
+  [`@job`](batches.md) or a durable [event](events.md).
+- A service that only has such methods is named in `App(..., provide=[Followers])`
+  or in its `Feature`; the log says so when it is not. In a feature it hears only
+  of the routes of that feature.
+- A route with a listener is answered by Python, also when it could be answered
+  by the database alone; `vector2 explain` says why.
+
 ## A wrapper around every answer
 
 The plain object is the default. `answer=` puts a wrapper around it:

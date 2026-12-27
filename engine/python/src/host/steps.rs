@@ -319,7 +319,13 @@ impl Steps {
             let error = py.import("vector2.errors")?.getattr("TooLarge")?.call1((text,))?;
             return Err(PyErr::from_value(error));
         }
-        Ok(Stored::new(body.into()))
+        let mut stored = Stored::new(body.into());
+        let heard = self.target.as_ref().is_some_and(|target| match &target.runs {
+            Runs::Route(operation, ..) => !operation.after.is_empty(),
+            Runs::Work(..) => false,
+        });
+        stored.first = heard.then(|| result.clone().unbind());
+        Ok(stored)
     }
 
     /// The stored answer of the first run, as it goes out again.
@@ -510,7 +516,7 @@ impl Steps {
             let mut args = Vec::with_capacity(given.len());
             for (one, given) in method.args.iter().zip(given) {
                 let value = match &one.from {
-                    WorkArg::Given(..) => match given {
+                    WorkArg::Given(..) | WorkArg::Handed(_) => match given {
                         Some(value) => value.bind(py).clone(),
                         None => continue,
                     },

@@ -61,13 +61,6 @@ impl AnswerForm {
         if response.status != StatusCode::OK || response.parts.is_some() || !self.shapes() {
             return;
         }
-        // Only JSON may stand inside a wrapper.
-        let json = response.headers.iter().any(|(name, value)| *name == CONTENT_TYPE && value == "application/json");
-        if let Frame::Around(..) = self.frame
-            && !json
-        {
-            return;
-        }
         if let Some(address) = self.location.as_ref().and_then(|pieces| address(pieces, path, &response.body)) {
             response.headers.push((LOCATION, address));
         }
@@ -81,7 +74,8 @@ impl AnswerForm {
                 response.body = Bytes::new();
                 response.headers.retain(|(name, _)| *name != CONTENT_TYPE && *name != CONTENT_LENGTH);
             }
-            Frame::Around(before, after) => {
+            // Only JSON may stand inside a wrapper.
+            Frame::Around(before, after) if is_json(response) => {
                 let mut out = Vec::with_capacity(before.len() + response.body.len() + after.len());
                 out.extend_from_slice(before);
                 out.extend_from_slice(&response.body);
@@ -89,8 +83,13 @@ impl AnswerForm {
                 response.body = out.into();
                 response.headers.retain(|(name, _)| *name != CONTENT_LENGTH);
             }
+            Frame::Around(..) => {}
         }
     }
+}
+
+fn is_json(response: &Response) -> bool {
+    response.headers.iter().any(|(name, value)| *name == CONTENT_TYPE && value == "application/json")
 }
 
 /// None when a field of the answer is missing: no header is better than a wrong one.
