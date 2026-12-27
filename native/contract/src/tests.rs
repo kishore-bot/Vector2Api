@@ -3,7 +3,7 @@ use std::mem::{align_of, offset_of, size_of};
 use std::ptr;
 use std::slice;
 
-use v2_abi::{Answer, Cell, Done, Head, Host, Module, Service, Text, Use, Value};
+use v2_abi::{Answer, Cell, Done, Head, Host, Module, Service, Test, Text, Use, Value};
 
 unsafe extern "C" {
     fn fixture_layout(len: *mut usize) -> *const usize;
@@ -56,7 +56,8 @@ fn c_layout_and_numbers_match_rust() {
         offset_of!(Module, close), offset_of!(Module, free),
         size_of::<Host>(), align_of::<Host>(), offset_of!(Host, head), offset_of!(Host, this), offset_of!(Host, done),
         offset_of!(Host, log), offset_of!(Host, find), offset_of!(Host, start), offset_of!(Host, cancel),
-        offset_of!(Host, uses), offset_of!(Host, uses_len),
+        offset_of!(Host, uses), offset_of!(Host, uses_len), offset_of!(Host, test),
+        size_of::<Test>(), align_of::<Test>(), offset_of!(Test, on), offset_of!(Test, offset),
     ];
     let constants = [
         v2_abi::VERSION, v2_abi::kind::NULL, v2_abi::kind::BOOL, v2_abi::kind::INT,
@@ -122,7 +123,7 @@ fn the_c_and_cpp_examples_answer_open_a_call_and_shutdown() {
         let mut seen = Vec::<Done>::new();
         let host = Host {
             head: Head::of::<Host>(), this: (&raw mut seen).cast(), done, log, find,
-            start, cancel, uses: ptr::null(), uses_len: 0,
+            start, cancel, uses: ptr::null(), uses_len: 0, test: ptr::null(),
         };
         let mut answer = Answer::EMPTY;
         let args = Cell::list(&[]).expect("empty list");
@@ -222,7 +223,7 @@ fn c_calls_the_functions_of_the_host_as_rust_declares_them() {
     let mut seen = Vec::<String>::new();
     let host = Host {
         head: Head::of::<Host>(), this: (&raw mut seen).cast(), done, log: seen_log, find: seen_find,
-        start: seen_start, cancel: seen_cancel, uses: ptr::null(), uses_len: 0,
+        start: seen_start, cancel: seen_cancel, uses: ptr::null(), uses_len: 0, test: ptr::null(),
     };
     // SAFETY: the host and its list live for the call.
     unsafe { fixture_call_host(&host) };

@@ -7,6 +7,7 @@ pub(crate) mod blocks;
 pub(crate) mod claim;
 pub(crate) mod sagas;
 pub(crate) mod tables;
+pub(crate) mod test;
 pub(crate) mod upkeep;
 
 use v2_db_use::{Function, Table};
@@ -28,5 +29,6 @@ pub(crate) fn functions() -> Vec<Function> {
     all.extend(blocks::functions());
     all.extend(sagas::functions());
     all.extend(crate::person::functions());
+    all.extend(test::functions());
     all
 }

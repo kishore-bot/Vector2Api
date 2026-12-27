@@ -23,6 +23,10 @@ __all__ = [
     "main",
     "module_ask",
     "module_call",
+    "test_clock",
+    "test_clock_offset",
+    "test_run",
+    "time_micros",
     "module_flow",
     "remote_asker",
     "remote_asker_end",
@@ -353,3 +357,9 @@ class Served:
     def finish(self, failed: bool) -> None: ...
 
 def remote_served(traceparent: str, name: str) -> Served: ...
+
+
+def test_run(on: bool) -> None: ...
+def test_clock(offset: int) -> bool: ...
+def test_clock_offset() -> int: ...
+def time_micros() -> int: ...

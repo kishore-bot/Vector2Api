@@ -34,7 +34,7 @@ const STALE_AFTER: i64 = 3600 * 1_000_000;
 
 /// The places of each name. A name that runs less at once now keeps the rows of
 /// more places; the claim looks only at the first ones.
-async fn slots(core: &Core, jobs: &Registry) -> Result<(), Error> {
+pub(crate) async fn slots(core: &Core, jobs: &Registry) -> Result<(), Error> {
     for job in jobs.jobs() {
         for number in 0..job.concurrency {
             core.run(SLOT, &[job.name.as_str().into(), number.into()]).await?;

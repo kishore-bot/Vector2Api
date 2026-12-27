@@ -18,6 +18,11 @@ def returned(function, value):
     return value if "return" not in hints else _build(hints["return"], value)
 
 
+def built(hint, value):
+    """A plain JSON value as the type `hint`."""
+    return _build(hint, value)
+
+
 def _unsupported(hint) -> TypeError:
     return TypeError(f"client.call cannot build {hint!r}. Call by path with client.get or client.post")
 

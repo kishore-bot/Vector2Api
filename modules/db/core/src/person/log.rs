@@ -1,7 +1,7 @@
 //! The last source of an export and of an erase with audited models: the entries
 //! of the person in the audit log.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 use serde::Deserialize;
 use v2_sdk::{Error, Reply};
@@ -28,7 +28,7 @@ struct Count {
 
 impl<D: Driver> Person<D> {
     async fn log_run<T: for<'a> Deserialize<'a>>(&self, plan: usize, args: &[Datum]) -> Result<Vec<T>, Error> {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_micros());
+        let now = v2_sdk::test::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_micros());
         let now = i64::try_from(now).unwrap_or(i64::MAX);
         let odd = || Error::failed("E_INTERNAL", "the audit log came back in another form");
         match self.db.run(plan, None, None, now, args, true).await? {

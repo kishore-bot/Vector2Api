@@ -43,7 +43,7 @@ pub struct State {
 
 pub(crate) fn system_clock() -> Clock {
     Arc::new(|| {
-        let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        let since = v2_sdk::test::now().duration_since(std::time::UNIX_EPOCH);
         since.map_or(0, |past| i64::try_from(past.as_secs()).unwrap_or(i64::MAX))
     })
 }

@@ -5950,6 +5950,7 @@ dependencies = [
  "rustls-pki-types",
  "tokio",
  "tokio-rustls",
+ "v2-sdk",
 ]
 
 [[package]]
@@ -6306,6 +6307,7 @@ version = "2.0.0-dev"
 dependencies = [
  "bytes",
  "http",
+ "serde_json",
  "tokio",
  "v2-client",
  "v2-sdk",
@@ -6321,6 +6323,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "v2-client",
+ "v2-sdk",
  "zeroize",
 ]
 
@@ -6456,6 +6459,7 @@ dependencies = [
  "getrandom 0.4.4",
  "rustls",
  "rustls-native-certs",
+ "serde_json",
  "sha2 0.11.3",
  "tokio",
  "tokio-rustls",

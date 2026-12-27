@@ -11,7 +11,7 @@
 //! when no rules are sent.
 
 use std::sync::{Arc, Weak};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 use bytes::Bytes;
 use http::header::CONTENT_TYPE;
@@ -257,7 +257,7 @@ impl Direct {
             let (path, query, body) = (&call.path, &call.args, call.data.as_ref());
             arguments.push(input.cell(path, query, body, user_id, keep)?);
         }
-        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let now = v2_loader::test_now().duration_since(UNIX_EPOCH);
         let now = now.map_or(0, |since| i64::try_from(since.as_micros()).unwrap_or(i64::MAX));
         let mut cells = [
             Cell::int(self.number),

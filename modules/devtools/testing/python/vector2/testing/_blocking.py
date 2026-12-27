@@ -48,6 +48,10 @@ class Blocking:
                 raise
             ready.set_exception(error)
 
+    @property
+    def clock(self):
+        return self._client.clock
+
     def __getattr__(self, name: str):
         """`call`, `get`, `post` and the others of the client, waited for."""
         return self._waited(getattr(self._client, name))
@@ -55,6 +59,19 @@ class Blocking:
     def events(self, *, quiet: float = 0.5):
         """`client.sent.events()`, waited for."""
         return self._waited(self._client.sent.events)(quiet=quiet)
+
+    def mails(self):
+        """`client.sent.mails()`, waited for."""
+        return self._waited(self._client.sent.mails)()
+
+    def calls(self):
+        return self._waited(self._client.sent.calls)()
+
+    def jobs(self):
+        return self._waited(self._client.sent.jobs)()
+
+    def messages(self):
+        return self._waited(self._client.sent.messages)()
 
     def _waited(self, method):
         def waited(*args, **kwargs):

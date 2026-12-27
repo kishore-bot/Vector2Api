@@ -70,6 +70,20 @@ pub fn alive<B: Backend>(call: Call<Glue<B>>) -> Work {
     Box::pin(async move { glue.alive(&items?).await })
 }
 
+/// `db.test_database/1`: `[step, entry, name, flavor]`. Private, for `testing`.
+pub fn test_database<B: Backend>(call: Call<Glue<B>>) -> Work {
+    let glue = call.instance().clone();
+    let asked = call.args().and_then(|args| {
+        let text = |at| args.text(at).map(str::to_owned);
+        Ok([text(0)?, text(1)?, text(2)?, text(3)?])
+    });
+    Box::pin(async move {
+        let [step, entry, name, flavor] = asked?;
+        B::test_database(&glue.inner.settings, &step, &entry, &name, &flavor).await?;
+        Ok(Reply::Nothing)
+    })
+}
+
 /// `db.command/1`: `[entry, folder, words, flavor]`. Answers `[exit, text]`.
 pub fn command<B: Backend>(call: Call<Glue<B>>) -> Work {
     let glue = call.instance().clone();

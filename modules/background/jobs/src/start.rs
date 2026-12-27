@@ -50,6 +50,11 @@ async fn start(call: &Call<Arc<Core>>) -> Result<(), Error> {
         Error::failed("not_ready", format!("jobs: {what} ({})", error.code()))
     })?;
     let jobs = Arc::clone(core.registry().await?);
+    // In a test the jobs wait for `run_jobs`.
+    if v2_sdk::test::on() {
+        core.engine_work()?;
+        return Ok(());
+    }
     let places = core.settings.workers;
     if places == 0 {
         if !jobs.jobs().is_empty() {

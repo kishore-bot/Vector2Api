@@ -405,6 +405,7 @@ fn open_set(py: Python<'_>, plan: &Plan, loaded: &[Loaded]) -> PyResult<()> {
     v2_loader::set_sink(delivery::log_line);
     delivery::listen(&py.import("asyncio")?.call_method0("get_running_loop")?)?;
     delivery::open_log();
+    v2_loader::set_test(super::testing::asked() && plan.uses("testing"));
     let set = Set::open(loaded, &plan.sections, plan.kinds.clone(), CALLS);
     let set = set.map_err(|error| {
         // Writes the lines that say why, and takes the reader away again.
@@ -453,6 +454,7 @@ pub(crate) fn close(py: Python<'_>) {
     drop(STOPPED.lock().unwrap_or_else(PoisonError::into_inner).take());
     // Closing waits for the threads of the modules. They never need Python.
     py.detach(move || drop(set));
+    v2_loader::set_test(false);
     delivery::quiet(py);
 }
 

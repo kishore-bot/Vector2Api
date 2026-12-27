@@ -63,7 +63,10 @@ async fn look(core: &Core, job: &Job, schedule: &Schedule, machine: i64) -> Resu
     let stored: String = row.get(SPEC)?;
     let next: Time = row.get(NEXT_AT)?;
     // Both the new row and the one that was there hold the clock of this call.
-    let now = row.get::<Option<Time>>(SEEN)?.map_or(machine, |seen| seen.0);
+    // In a test the clock of this machine is the moved one, and a database on a
+    // server does not move with it.
+    let seen = row.get::<Option<Time>>(SEEN)?.filter(|_| !v2_sdk::test::on());
+    let now = seen.map_or(machine, |seen| seen.0);
     if stored != schedule.spec {
         let fresh = schedule.next_after(now).ok_or_else(none)?;
         let args = [name.into(), stored.into(), schedule.spec.as_str().into(), Time(fresh).into()];

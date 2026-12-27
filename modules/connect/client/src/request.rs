@@ -64,6 +64,10 @@ impl Request {
         Ok(self)
     }
 
+    pub(crate) fn method(&self) -> &Method {
+        &self.method
+    }
+
     /// The URL as given. Checked when the request is sent.
     #[must_use]
     pub fn url(&self) -> &str {

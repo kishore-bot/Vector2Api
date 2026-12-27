@@ -13,9 +13,10 @@ import functools
 import logging
 import random
 from collections.abc import Awaitable, Callable, Iterable
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Annotated, Any
 
+from vector2.clock import Clock
 from vector2.db import context
 from vector2.db.decorator import db
 from vector2.db.load import databases
@@ -131,7 +132,7 @@ async def claim(once: tuple[Any, ...]) -> tuple[bytes | None, Keep]:
 
     if row.token == token:
         return None, keep
-    if row.made < datetime.now(UTC) - timedelta(hours=hours):
+    if row.made < Clock().now() - timedelta(hours=hours):
         await rows.renew(row_id, digest, token)
         return None, keep
     if row.digest != digest:
