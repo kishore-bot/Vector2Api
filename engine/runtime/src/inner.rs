@@ -82,7 +82,7 @@ impl App {
         let (identity, access) = match (&route.auth, identity) {
             (None, _) => (None, None),
             (Some(Bearer::Identity(_)), Some(identity)) => {
-                let access = permitted(route, &identity)?;
+                let access = permitted(route, &identity, self.clock)?;
                 (Some(identity), access)
             }
             (Some(Bearer::Identity(_)), None) if route.optional => (None, None),

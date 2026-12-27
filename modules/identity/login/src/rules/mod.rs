@@ -10,6 +10,7 @@ pub(crate) mod origin;
 pub(crate) mod password;
 pub(crate) mod permission;
 pub(crate) mod refresh;
+pub(crate) mod ring;
 pub(crate) mod seal;
 pub(crate) mod tenant;
 pub(crate) mod totp;

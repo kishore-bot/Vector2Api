@@ -97,6 +97,15 @@ pub(super) fn list(items: &[&str]) -> Val {
 
 /// Everything switched on; `change` adds or replaces settings.
 pub(super) fn rig(change: &[(&str, Val)]) -> Rig {
+    worker(change, Arc::default(), Arc::new(AtomicI64::new(START)))
+}
+
+/// Another worker of the same app: the same database and the same clock.
+pub(super) fn second(first: &Rig, change: &[(&str, Val)]) -> Rig {
+    worker(change, first.store.clone(), first.clock.clone())
+}
+
+fn worker(change: &[(&str, Val)], store: Arc<Memory>, clock: Arc<AtomicI64>) -> Rig {
     let mut pairs: Vec<(String, Val)> = [
         ("flavor", Val::from("dev")),
         ("sign_up", Val::Bool(true)),
@@ -116,10 +125,8 @@ pub(super) fn rig(change: &[(&str, Val)]) -> Rig {
         pairs.push(((*key).to_owned(), value.clone()));
     }
     let config = crate::settings::Config::from_pairs(pairs).expect("settings");
-    let store = Arc::new(Memory::default());
     let mails = Mails::default();
     let forgotten = Forgotten::default();
-    let clock = Arc::new(AtomicI64::new(START));
     let read = Arc::clone(&clock);
     let (state, _) = State::new(
         config,

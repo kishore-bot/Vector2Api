@@ -8,7 +8,7 @@ use crate::secret::Secret;
 /// The keys that a developer writes. Secrets come from the vault.
 const KEYS: &[&str] = &[
     "sign_up", "cookie", "api_keys", "totp", "confirm_mail", "tenant", "permissions", "origins", "access", "refresh",
-    "idle",
+    "idle", "publish", "issuer",
     "passkeys", "reset_url", "confirm_url", "name", "database", "argon_memory_kib", "argon_rounds", "hashes_at_once",
 ];
 
@@ -65,6 +65,8 @@ impl Config {
             reset_url: None,
             confirm_url: None,
             name: "vector2".into(),
+            publish: true,
+            issuer: None,
             database: String::new(),
             argon_memory_kib: crate::rules::password::MEMORY_KIB,
             argon_rounds: crate::rules::password::ROUNDS,
@@ -91,6 +93,8 @@ impl Config {
             "reset_url" => self.reset_url = Some(text(key, value)?),
             "confirm_url" => self.confirm_url = Some(text(key, value)?),
             "name" => self.name = text(key, value)?,
+            "publish" => self.publish = flag(key, &value)?,
+            "issuer" => self.issuer = Some(text(key, value)?),
             "database" => self.database = text(key, value)?,
             "argon_memory_kib" => self.argon_memory_kib = number(key, &value, 19 * 1024, 1024 * 1024)?,
             "argon_rounds" => self.argon_rounds = number(key, &value, 2, 10)?,

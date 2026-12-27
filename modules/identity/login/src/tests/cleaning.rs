@@ -11,6 +11,7 @@ fn expired_sessions_go_in_blocks() {
         let rig = rig(&[]);
         for at in 0..BLOCK + 10 {
             let session = Session {
+                authenticated: 0,
                 id: at.to_string(),
                 user: "gone".into(),
                 digest: String::new(),

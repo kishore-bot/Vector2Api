@@ -31,6 +31,13 @@ impl Web {
         Self { status, headers, body }
     }
 
+    /// The one kind of answer that may be kept by anybody: what is public.
+    pub(crate) fn public(value: &impl Serialize, max_age: u32) -> Result<Self, Fault> {
+        let mut web = Self::json(200, value)?;
+        web.headers[0].1 = format!("public, max-age={max_age}");
+        Ok(web)
+    }
+
     pub(crate) fn empty(status: u16) -> Self {
         Self::new(status, None)
     }

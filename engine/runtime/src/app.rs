@@ -3,6 +3,7 @@
 use std::fmt;
 use std::net::IpAddr;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use bytes::Bytes;
 use http::StatusCode;
@@ -50,6 +51,9 @@ impl fmt::Display for BuildError {
 
 impl std::error::Error for BuildError {}
 
+/// The time of day. A test gives a moved one.
+pub(crate) type Clock = fn() -> SystemTime;
+
 /// An immutable set of routes, built once at startup.
 pub struct App {
     pub(crate) router: Router,
@@ -69,6 +73,8 @@ pub struct App {
     forms: Vec<Arc<ErrorForm>>,
     /// The number of the wrapper of the app, for a path with no route.
     pub(crate) unrouted: u16,
+    /// What the age of a login is measured with.
+    pub(crate) clock: Clock,
 }
 
 impl fmt::Debug for App {
@@ -88,6 +94,7 @@ impl App {
                 .permission
                 .as_deref()
                 .is_some_and(|permission| route.auth.is_none() || !valid_permission(permission))
+                || (route.login_age.is_some() && route.auth.is_none())
             {
                 return Err(BuildError::BadPermission(
                     route.method.clone(),
@@ -124,6 +131,7 @@ impl App {
             finish_web,
             forms,
             unrouted: 0,
+            clock: SystemTime::now,
         })
     }
 
@@ -196,6 +204,12 @@ impl App {
         if let Some(form) = form {
             form.apply(response);
         }
+    }
+
+    /// The clock of the app: the one that its modules have too.
+    pub fn with_clock(mut self, clock: fn() -> SystemTime) -> Self {
+        self.clock = clock;
+        self
     }
 
     /// Use RFC 9457 for framework errors sent by the HTTP transports.

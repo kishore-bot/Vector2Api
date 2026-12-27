@@ -68,16 +68,17 @@ fn signer(config: &Config) -> Result<(Signer, Option<&'static str>), String> {
             ));
         }
     };
-    let signer = Signer::new(key, config.keys.previous.as_ref(), &config.name)
+    let signer = Signer::new(key, config.keys.previous.as_ref(), config.access, &config.name, config.issuer.as_deref())
         .map_err(|name| format!("the secret {name} is not a P-256 private key in PKCS#8, base64"))?;
     Ok((signer, warning))
 }
 
+/// For TOTP secrets and for the signing keys of `rotate-key`.
 fn sealer(config: &Config) -> Result<Option<Sealer>, String> {
-    if !config.totp {
-        return Ok(None);
-    }
     let Some(data) = &config.keys.data else {
+        if !config.totp {
+            return Ok(None);
+        }
         return Err(format!(
             "[login] totp = true needs a key: `vector2 secrets set login.data --flavor {}`. Make one with `openssl rand -base64 32`",
             config.flavor

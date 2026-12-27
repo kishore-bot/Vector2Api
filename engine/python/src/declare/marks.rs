@@ -68,6 +68,8 @@ pub(crate) struct OperationMark<'py> {
     pub errors: Bound<'py, PyAny>,
     /// The wrapper, `Plain` or nothing: then the unit, feature or app says it.
     pub answer: Option<Bound<'py, PyAny>>,
+    /// `fresh="5m"`: the most seconds since the login, as text.
+    pub fresh: Option<String>,
 }
 
 #[derive(FromPyObject)]

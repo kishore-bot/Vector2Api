@@ -33,6 +33,9 @@ pub struct Identity {
     full: bool,
     /// Made from what was stored with background work, not from a token.
     work: bool,
+    /// When the person last proved who they are (`auth_time`), in seconds since
+    /// 1970. `None`: not known, so never recent.
+    authenticated: Option<i64>,
     /// `permissions` inside `cap`, worked out once so no request does it.
     counted: Option<Vec<String>>,
     /// Who counts for a rate when the user has no name, such as one fixed token.
@@ -60,10 +63,27 @@ impl Identity {
             cap,
             full: false,
             work: false,
+            authenticated: None,
             counted,
             account: None,
             kept: OnceLock::new(),
         }
+    }
+
+    /// The time of the login that the token stands for.
+    pub fn with_authenticated(mut self, at: Option<i64>) -> Self {
+        self.authenticated = at;
+        self
+    }
+
+    /// Whether the login was at most `max_age` seconds before `now`. A time far
+    /// ahead of `now` is not believed.
+    pub fn logged_in_within(&self, max_age: u32, now: i64) -> bool {
+        const AHEAD: i64 = 60;
+        self.authenticated.is_some_and(|at| {
+            let age = now.saturating_sub(at);
+            (-AHEAD..=i64::from(max_age)).contains(&age)
+        })
     }
 
     /// Counts rates and seats for this account and not for tenant and user.
@@ -235,6 +255,17 @@ mod tests {
         assert!(!identity.limited());
         assert!(identity.permits("b") && !identity.permits("a"));
         assert_eq!(identity.cap(), Some(&text(&["b"])[..]));
+    }
+
+    #[test]
+    fn only_a_recent_login_is_recent() {
+        let identity = |at| Identity::new("t".into(), "u".into(), Vec::new(), None).with_authenticated(at);
+        assert!(identity(Some(100)).logged_in_within(300, 400));
+        assert!(!identity(Some(100)).logged_in_within(300, 401));
+        assert!(identity(Some(460)).logged_in_within(300, 400), "a clock a little ahead");
+        assert!(!identity(Some(461)).logged_in_within(300, 400));
+        assert!(!identity(Some(i64::MIN)).logged_in_within(u32::MAX, i64::MAX));
+        assert!(!identity(None).logged_in_within(u32::MAX, 0), "unknown is never recent");
     }
 
     #[test]

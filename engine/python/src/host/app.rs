@@ -62,6 +62,8 @@ pub(crate) struct App {
     pub(super) server: ServerSettings,
     pub(super) limits: LimitSettings,
     pub(super) headers: Vec<(&'static str, String)>,
+    /// `[security] fresh`.
+    pub(super) fresh: Vec<(String, u32)>,
     /// `[cors]`, `[compression]` and the session cookie.
     pub(super) web: Web,
     pub(super) tokens: Vec<(String, Caller)>,

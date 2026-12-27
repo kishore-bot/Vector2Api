@@ -113,7 +113,8 @@ impl IdentityAuthenticator for ModuleAuth {
     }
 }
 
-/// Reads `[tenant, user, permissions, cap or NULL, until]`.
+/// Reads `[tenant, user, permissions, cap or NULL, until]`, and as a sixth value
+/// the time of the login (`auth_time`) or NULL.
 pub(super) fn read(answer: &Answer, now: SystemTime) -> Result<Found, &'static str> {
     if answer.shape != shape::CELL {
         return Err("the answer is not a list");
@@ -122,8 +123,21 @@ pub(super) fn read(answer: &Answer, now: SystemTime) -> Result<Found, &'static s
 }
 
 fn read_value(value: Value<'_>, now: SystemTime) -> Result<Found, &'static str> {
-    let Value::List([tenant, user, permissions, cap, until]) = value else {
-        return Err("the answer is not [tenant, user, permissions, cap, until]");
+    let shape = "the answer is not [tenant, user, permissions, cap, until] with maybe the login time";
+    let Value::List(items) = value else {
+        return Err(shape);
+    };
+    let [tenant, user, permissions, cap, until, more @ ..] = items else {
+        return Err(shape);
+    };
+    let authenticated = match more {
+        [] => None,
+        [at] => match at.get() {
+            Value::Null => None,
+            Value::Int(at) => Some(at),
+            _ => return Err("the time of the login is not a number of seconds"),
+        },
+        _ => return Err(shape),
     };
     let tenant = name(tenant.get()).ok_or("the tenant is not a text of 1 to 256 bytes")?;
     let user = name(user.get()).ok_or("the user is not a text of 1 to 256 bytes")?;
@@ -141,7 +155,7 @@ fn read_value(value: Value<'_>, now: SystemTime) -> Result<Found, &'static str> 
     let since = now.duration_since(UNIX_EPOCH).map_err(|_| "the clock is before 1970")?;
     let until = Duration::from_secs(u64::try_from(until).unwrap_or(0));
     let left = until.saturating_sub(since);
-    Ok((Identity::new(tenant, user, permissions, cap), left))
+    Ok((Identity::new(tenant, user, permissions, cap).with_authenticated(authenticated), left))
 }
 
 fn name(value: Value<'_>) -> Option<String> {

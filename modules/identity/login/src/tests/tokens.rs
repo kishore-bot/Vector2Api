@@ -4,12 +4,12 @@ use crate::rules::access::{Signer, Subject, new_key};
 use crate::secret::Secret;
 
 fn signer(key: &Secret, previous: Option<&Secret>) -> Signer {
-    Signer::new(key, previous, "shop").expect("signer")
+    Signer::new(key, previous, 900, "shop", None).expect("signer")
 }
 
 fn token(signer: &Signer) -> String {
     let permissions = ["orders:read".to_owned()];
-    let who = Subject { user: "user", tenant: "acme", permissions: &permissions, epoch: 0, sid: "s" };
+    let who = Subject { user: "user", tenant: "acme", permissions: &permissions, epoch: 0, sid: "s", authenticated: None };
     signer.sign(&who, 1000, 60).expect("token").expose().to_owned()
 }
 

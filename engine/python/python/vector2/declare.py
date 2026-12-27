@@ -65,6 +65,7 @@ class OperationMark:
     success: Success | None = None
     errors: tuple[type, ...] = ()
     answer: type | None = None
+    fresh: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,10 +175,11 @@ def query[F: Callable](
     *, path: str | None = None, public: bool = False, allow: str | None = None, essential: bool = False,
     etag: bool = False, rate: Rate | None = None, adaptive: AdaptiveLimit | None = None, share: bool = False,
     success: Success | None = None, errors: tuple[type, ...] | list[type] = (), answer: type | None = None,
+    fresh: str | None = None,
 ) -> Callable[[F], F]: ...
 def query(
     fn=None, /, *, path=None, public=False, allow=None, essential=False, etag=False, rate=None, adaptive=None,
-    share=False, success=None, errors=(), answer=None,
+    share=False, success=None, errors=(), answer=None, fresh=None,
 ):
     """Marks a method as a read, served with GET.
 
@@ -196,7 +198,7 @@ def query(
     """
     mark = OperationMark(
         "GET", path, public, allow, essential=essential, etag=etag, rate=rate, adaptive=adaptive, share=share,
-        success=success, errors=tuple(errors), answer=answer,
+        success=success, errors=tuple(errors), answer=answer, fresh=fresh,
     )
     return _marking("__vector_operation__", mark, fn)
 
@@ -209,9 +211,11 @@ def command[F: Callable](
     allow: str | None = None, essential: bool = False, rate: Rate | None = None,
     adaptive: AdaptiveLimit | None = None, once: bool = False, success: Success | None = None,
     errors: tuple[type, ...] | list[type] = (), answer: type | None = None,
+    fresh: str | None = None,
 ) -> Callable[[F], F]: ...
 def command(fn=None, /, *, method="POST", path=None, public=False, allow=None, essential=False, rate=None,
-            adaptive=None, once=False, success=None, errors=(), answer=None):
+            adaptive=None, once=False, success=None, errors=(), answer=None,
+            fresh=None):
     """Marks a method as a write, served with POST, PUT, PATCH or DELETE.
 
     One parameter may be a dataclass or a list. It is read from the JSON body,
@@ -223,10 +227,13 @@ def command(fn=None, /, *, method="POST", path=None, public=False, allow=None, e
     and another request with it gets 422. It needs exactly one database.
 
     `success`, `errors` and `answer` are as in `query`: `success=Created(...)`.
+
+    `fresh="5m"`: the caller logged in at most that long ago, else 401
+    `insufficient_user_authentication` and the client logs in again.
     """
     mark = OperationMark(
         method, path, public, allow, essential=essential, rate=rate, adaptive=adaptive, once=once,
-        success=success, errors=tuple(errors), answer=answer,
+        success=success, errors=tuple(errors), answer=answer, fresh=fresh,
     )
     return _marking("__vector_operation__", mark, fn)
 

@@ -6,7 +6,7 @@ state = "trial"
 needs = ["db.run/1"]
 gives = ["identity.verify/1", "auth.rights/1", "login.http/1", "login.load/1", "login.ready/1", "login.create/1",
          "login.user/1", "login.set_permissions/1", "login.set_enabled/1", "login.delete/1",
-         "login.remove_keys/1", "login.passkeys/1",
+         "login.remove_keys/1", "login.passkeys/1", "login.command/1",
          "login.person_export/1", "login.person_erase/1"]
 # The person services are for the module `userdata`.
 private = ["identity.verify/1", "auth.rights/1", "login.http/1", "login.load/1", "login.ready/1",
@@ -26,6 +26,11 @@ secrets = ["key", "previous", "data", "previous_data"]
 prepare = "login.load/1"
 ready = "login.ready/1"
 
+[[commands]]
+name = "login"
+about = "rotate-key: a new signing key without a stop"
+service = "login.command/1"
+
 [auth]
 verify = "identity.verify/1"
 cookie = "__Host-access"
@@ -40,6 +45,20 @@ type = "vector2.login:Accounts"
 # is switched off in vector.toml answers 404. An id is in the query (?id=...),
 # because a module path has no {id}. Only the routes under /auth/web take a cookie:
 # the engine refuses a write with `cookies` from a client without `Origin`.
+
+# The public keys and where they are, for other servers (RFC 7517, RFC 8414).
+# 404 with `publish = false`; the second one also without `issuer`.
+[[routes]]
+method = "GET"
+path = "/.well-known/jwks.json"
+service = "login.http/1"
+public = true
+
+[[routes]]
+method = "GET"
+path = "/.well-known/oauth-authorization-server"
+service = "login.http/1"
+public = true
 
 [[routes]]
 method = "POST"

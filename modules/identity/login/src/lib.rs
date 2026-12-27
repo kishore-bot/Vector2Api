@@ -16,6 +16,8 @@
 //! access = "15m"
 //! idle = "7d"                    # a session not refreshed for so long ends
 //! refresh = "30d"                # the longest a session lives at all
+//! issuer = "https://login.example.com"   # the public address, and the `iss`
+//! publish = true                 # public keys under /.well-known/
 //! ```
 //!
 //! The tables are described in `store/db/tables.rs`.
@@ -88,6 +90,7 @@ impl Module for Login {
         Service::later("login.http/1", services::http::http),
         Service::later("login.load/1", services::http::load),
         Service::later("login.ready/1", services::http::ready),
+        Service::later("login.command/1", services::command::command),
         Service::later("login.create/1", services::app::create),
         Service::later("login.user/1", services::app::user),
         Service::later("login.set_permissions/1", services::app::set_permissions),

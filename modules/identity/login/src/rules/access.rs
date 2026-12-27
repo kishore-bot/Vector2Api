@@ -1,10 +1,10 @@
 //! Access tokens: JWTs signed with ES256. The algorithm is fixed; the header only
-//! names one of our own two keys, and every other header is refused.
+//! names one of our own keys, and every other header is refused.
+
+use std::sync::{Arc, PoisonError, RwLock};
 
 use aws_lc_rs::rand::SystemRandom;
-use aws_lc_rs::signature::{
-    ECDSA_P256_SHA256_FIXED, ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair as _, UnparsedPublicKey,
-};
+use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED, ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, UnparsedPublicKey};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
@@ -12,12 +12,12 @@ use zeroize::Zeroizing;
 
 use crate::crypto;
 use crate::fault::Fault;
+use crate::rules::ring::{Change, Key, Ring, SKEW};
 use crate::secret::Secret;
 
+/// The `iss` of an app without `[login] issuer`.
 pub(crate) const ISSUER: &str = "vector2-login";
 const MOST_TOKEN: usize = 16 * 1024;
-/// How far the clock of another machine may be ahead.
-const SKEW: i64 = 60;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct Claims {
@@ -31,6 +31,9 @@ pub(crate) struct Claims {
     pub(crate) sid: String,
     pub(crate) iat: i64,
     pub(crate) exp: i64,
+    /// When the person logged in. A refresh keeps it (step-up, RFC 9470).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) auth_time: Option<i64>,
     pub(crate) permissions: Vec<String>,
 }
 
@@ -42,11 +45,6 @@ struct Header {
     kid: String,
 }
 
-struct Public {
-    kid: String,
-    point: Vec<u8>,
-}
-
 /// Who a new access token is for.
 pub(crate) struct Subject<'a> {
     pub(crate) user: &'a str,
@@ -54,25 +52,26 @@ pub(crate) struct Subject<'a> {
     pub(crate) permissions: &'a [String],
     pub(crate) epoch: i64,
     pub(crate) sid: &'a str,
+    pub(crate) authenticated: Option<i64>,
 }
 
-/// The signing key, and the public halves that still verify.
+/// The keys of the settings, and the ring over them and the changes.
 pub(crate) struct Signer {
-    key: EcdsaKeyPair,
-    current: Public,
-    previous: Option<Public>,
+    settings: Vec<Arc<Key>>,
+    ring: RwLock<Arc<Ring>>,
+    access: i64,
     audience: String,
+    issuer: String,
 }
 
-fn load(text: &str) -> Option<EcdsaKeyPair> {
+fn load(text: &str) -> Option<Key> {
     let pkcs8 = Zeroizing::new(STANDARD.decode(text.trim()).ok()?);
-    EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &pkcs8).ok()
+    Key::from_pkcs8(&pkcs8)
 }
 
-fn public(key: &EcdsaKeyPair) -> Public {
-    let point = key.public_key().as_ref().to_vec();
-    let kid = crypto::hex(&crypto::sha256(&point)[..8]);
-    Public { kid, point }
+/// The bytes of a secret that holds a key.
+pub(crate) fn decode(text: &str) -> Option<Vec<u8>> {
+    STANDARD.decode(text.trim()).ok()
 }
 
 /// A new private key, PKCS#8 as base64.
@@ -83,20 +82,40 @@ pub(crate) fn new_key() -> Result<Secret, Fault> {
 }
 
 impl Signer {
-    /// `Err` names the secret that is wrong, never its value.
-    pub(crate) fn new(key: &Secret, previous: Option<&Secret>, audience: &str) -> Result<Self, &'static str> {
-        let key = load(key.expose()).ok_or("login.key")?;
-        let previous = match previous {
-            Some(old) => Some(public(&load(old.expose()).ok_or("login.previous")?)),
-            None => None,
-        };
-        Ok(Self { current: public(&key), key, previous, audience: audience.to_owned() })
+    /// `Err` names the secret that is wrong, never its value. `access`: the life
+    /// of a token in seconds.
+    pub(crate) fn new(
+        key: &Secret,
+        previous: Option<&Secret>,
+        access: i64,
+        audience: &str,
+        issuer: Option<&str>,
+    ) -> Result<Self, &'static str> {
+        let mut settings = vec![Arc::new(load(key.expose()).ok_or("login.key")?)];
+        if let Some(old) = previous {
+            settings.push(Arc::new(load(old.expose()).ok_or("login.previous")?.public_only()));
+        }
+        let ring = RwLock::new(Arc::new(Ring::new(&settings, &[], access)));
+        let issuer = issuer.unwrap_or(ISSUER).to_owned();
+        Ok(Self { settings, ring, access, audience: audience.to_owned(), issuer })
+    }
+
+    /// Takes the changes of the key, by generation.
+    pub(crate) fn rotated(&self, changes: &[Change]) {
+        let next = Arc::new(Ring::new(&self.settings, changes, self.access));
+        *self.ring.write().unwrap_or_else(PoisonError::into_inner) = next;
+    }
+
+    pub(crate) fn ring(&self) -> Arc<Ring> {
+        self.ring.read().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     pub(crate) fn sign(&self, who: &Subject<'_>, now: i64, seconds: i64) -> Result<Secret, Fault> {
-        let header = Header { alg: "ES256".into(), typ: "at+jwt".into(), kid: self.current.kid.clone() };
+        let ring = self.ring();
+        let (kid, key) = ring.signing(now).ok_or_else(|| Fault::internal("there is no key that signs now"))?;
+        let header = Header { alg: "ES256".into(), typ: "at+jwt".into(), kid: kid.to_owned() };
         let claims = Claims {
-            iss: ISSUER.into(),
+            iss: self.issuer.clone(),
             aud: self.audience.clone(),
             sub: who.user.into(),
             tenant: who.tenant.into(),
@@ -104,14 +123,14 @@ impl Signer {
             sid: who.sid.into(),
             iat: now,
             exp: now + seconds,
+            auth_time: who.authenticated,
             permissions: who.permissions.to_vec(),
         };
         let part = |bytes: serde_json::Result<Vec<u8>>| {
             bytes.map(|b| crypto::b64(&b)).map_err(|_| Fault::internal("a token could not be written"))
         };
         let signed = format!("{}.{}", part(serde_json::to_vec(&header))?, part(serde_json::to_vec(&claims))?);
-        let signature = self
-            .key
+        let signature = key
             .sign(&SystemRandom::new(), signed.as_bytes())
             .map_err(|_| Fault::internal("signing failed"))?;
         Ok(Secret::new(format!("{signed}.{}", crypto::b64(signature.as_ref()))))
@@ -128,15 +147,13 @@ impl Signer {
         if header.alg != "ES256" || header.typ != "at+jwt" {
             return None;
         }
-        let key = [Some(&self.current), self.previous.as_ref()]
-            .into_iter()
-            .flatten()
-            .find(|key| key.kid == header.kid)?;
+        let ring = self.ring();
+        let key = ring.checking(&header.kid, now)?;
         UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, &key.point)
             .verify(signed.as_bytes(), &crypto::unb64(signature)?)
             .ok()?;
         let claims: Claims = serde_json::from_slice(&crypto::unb64(claims)?).ok()?;
-        let good = claims.iss == ISSUER
+        let good = claims.iss == self.issuer
             && claims.aud == self.audience
             && claims.exp > now
             && claims.iat <= now + SKEW;

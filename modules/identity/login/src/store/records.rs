@@ -45,6 +45,8 @@ pub(crate) struct Session {
     pub(crate) expires: i64,
     /// The end that no refresh moves: the total limit.
     pub(crate) ends: i64,
+    /// When the person proved who they are. No refresh moves it. 0: not known.
+    pub(crate) authenticated: i64,
 }
 
 /// What a rotation found: whose session, and until when it can live at most.
@@ -53,6 +55,7 @@ pub(crate) struct Rotated {
     pub(crate) user: String,
     pub(crate) epoch: i64,
     pub(crate) ends: i64,
+    pub(crate) authenticated: i64,
 }
 
 /// One logged out session: its access tokens are refused until `until`.

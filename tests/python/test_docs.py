@@ -41,6 +41,9 @@ def with_tcp(text):
 def examples():
     found = []
     for page in sorted(DOCS.glob("*.md")):
+        # test_login_guide.py runs these as written, with real servers.
+        if page.name in ("login.md", "oidc.md"):
+            continue
         blocks = list(FENCE.finditer(page.read_text(encoding="utf-8")))
         for index, block in enumerate(blocks):
             kind, body = block.group(1), block.group(2)

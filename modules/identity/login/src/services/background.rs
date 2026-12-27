@@ -1,6 +1,6 @@
 //! Work on the module's thread. Each task is one loop of its own, so a slow one
-//! never holds another back: the ended accounts and the API keys are read every
-//! 5 seconds, and what is over is removed. All end when the module closes.
+//! never holds another back: the ended accounts, the API keys and the signing keys
+//! are read every 5 seconds, and what is over is removed. All end when the module closes.
 
 use std::sync::Arc;
 
@@ -8,6 +8,7 @@ use v2_sdk::Level;
 
 use crate::flows::api_keys::renew;
 use crate::flows::ended::read_ended;
+use crate::flows::rotate;
 use crate::keys::{RENEW, STALE};
 use crate::state::State;
 
@@ -29,6 +30,18 @@ pub(crate) async fn keys(state: Arc<State>) {
         tokio::time::sleep(RENEW).await;
         if tokio::time::timeout(STALE, renew(&state)).await.is_err() {
             (state.log)(Level::Error, "login: reading the API keys takes too long");
+        }
+    }
+}
+
+/// The changes of the signing key, so that a new one is known before it signs.
+pub(crate) async fn signing(state: Arc<State>) {
+    loop {
+        tokio::time::sleep(RENEW).await;
+        match tokio::time::timeout(STALE, rotate::read(&state)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(why)) => (state.log)(Level::Error, &format!("login: the signing keys were not read: {why}")),
+            Err(_) => (state.log)(Level::Error, "login: reading the signing keys takes too long"),
         }
     }
 }

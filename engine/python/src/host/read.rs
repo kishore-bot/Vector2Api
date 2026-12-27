@@ -506,6 +506,7 @@ pub(super) fn app<'py>(
         server,
         limits,
         headers: security.headers,
+        fresh: security.fresh,
         web,
         tokens,
         start,

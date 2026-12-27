@@ -94,6 +94,21 @@ fn door(py: Python<'_>, app_of: &App) -> PyResult<Door> {
     Ok(Door { auth, cookie, roles, origins: app_of.web.origins() })
 }
 
+/// A way to a method with this permission that does not go through the age check
+/// of a route: background work, and the step of a module whose route asks for
+/// another permission or none.
+fn unchecked<'a>(app_of: &'a App, permission: &str) -> Option<&'a str> {
+    let named = |options: &[(String, Owned)]| {
+        options.iter().any(|(key, value)| key == "allow" && matches!(value, Owned::Text(text) if text == permission))
+    };
+    let step = app_of.operations.iter().map(|(operation, _)| &**operation).find(|operation| {
+        let door = operation.door.as_ref().is_some_and(|gated| named(&gated.options));
+        door && operation.allow.as_deref() != Some(permission)
+    });
+    let work = app_of.works.iter().find(|work| named(&work.method.info.options));
+    step.map(|operation| operation.name.as_str()).or_else(|| work.map(|work| work.method.info.name.as_str()))
+}
+
 /// `vector2.roles._plan.sets(access, permission)`, when the app has rules with `only`.
 fn row_sets(py: Python<'_>, app_of: &App, permission: Option<&str>) -> PyResult<Option<Py<PyTuple>>> {
     let Some(access) = app_of.access.as_ref().filter(|_| app_of.row_rules) else {
@@ -256,6 +271,24 @@ pub(super) fn server<'py>(
             Err(why) => stop!("vector.toml [security]: {name} {why}"),
         }
     }
+    // `[security] fresh`: every route with that permission, also one of a module.
+    for (name, seconds) in &app_of.fresh {
+        let mut found = false;
+        for route in &mut routes {
+            found |= route.fresh_for(name, *seconds);
+        }
+        // A way in that the engine does not check for age must not stay open.
+        if let Some(other) = unchecked(app_of, name) {
+            stop!(
+                "vector.toml [security]: fresh names {name:?}, and {other} asks for it in a way that cannot \
+                 check the age of a login. Give it another permission, or call it through a route with allow="
+            );
+        }
+        // A service of a split app has only its own routes.
+        if !found && app_of.part.is_none() {
+            stop!("vector.toml [security]: fresh names {name:?}, which no route asks for with allow=");
+        }
+    }
     let app = match Routes::new(routes) {
         Ok(app) => app,
         Err(error) => stop!("{error}"),
@@ -266,6 +299,7 @@ pub(super) fn server<'py>(
     };
     let app = app_of.web.apply(app, languages)?;
     let app = app
+        .with_clock(v2_loader::test_now)
         .with_problem_details(app_of.server.errors == ErrorShape::Problem)
         .with_headers(headers);
     let app = Arc::new(app);
