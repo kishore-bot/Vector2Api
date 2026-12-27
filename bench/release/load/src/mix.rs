@@ -110,9 +110,9 @@ pub fn step(scenario: Scenario, n: u64, data: &Data) -> Result<(Request<Bytes>, 
     let text = |value: Value| Some(Bytes::from(value.to_string()));
     let (mut request, status, find) = match scenario {
         Scenario::One => (request(Method::GET, &format!("/orders/{id}"), token, None)?, 200, "customer"),
-        Scenario::List => (request(Method::GET, "/orders/?size=50", token, None)?, 200, "items"),
+        Scenario::List => (request(Method::GET, "/orders?size=50", token, None)?, 200, "items"),
         Scenario::Mine => (request(Method::GET, "/orders/mine?size=20", token, None)?, 200, "items"),
-        Scenario::Create => (request(Method::POST, "/orders/", token, text(order(n)))?, 201, "id"),
+        Scenario::Create => (request(Method::POST, "/orders", token, text(order(n)))?, 201, "id"),
         Scenario::Change => (
             request(Method::PUT, &format!("/orders/{id}"), token, text(order(n)))?,
             200,
@@ -130,7 +130,7 @@ pub fn step(scenario: Scenario, n: u64, data: &Data) -> Result<(Request<Bytes>, 
             "customer",
         ),
         Scenario::Invalid => (
-            request(Method::POST, "/orders/", token, text(json!({"customer": "", "total": -1,
+            request(Method::POST, "/orders", token, text(json!({"customer": "", "total": -1,
                 "priority": 9, "note": "x"})))?,
             422,
             "E_VALIDATION",
@@ -138,9 +138,9 @@ pub fn step(scenario: Scenario, n: u64, data: &Data) -> Result<(Request<Bytes>, 
         Scenario::Draft => {
             if n.is_multiple_of(5) {
                 let body = text(json!({"title": format!("Draft {n}"), "text": "Call back next week."}));
-                (request(Method::POST, "/drafts/", token, body)?, 201, "id")
+                (request(Method::POST, "/drafts", token, body)?, 201, "id")
             } else {
-                (request(Method::GET, "/drafts/?size=20", token, None)?, 200, "items")
+                (request(Method::GET, "/drafts?size=20", token, None)?, 200, "items")
             }
         }
     };

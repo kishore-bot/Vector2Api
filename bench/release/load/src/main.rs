@@ -98,7 +98,7 @@ async fn prepare(target: &Target) -> Result<Data> {
     let mut orders = Vec::new();
     for n in 0..SEEDED {
         let body = mix::order(n).to_string().into();
-        let row = ask(&mut connection, request(Method::POST, "/orders/", &token, Some(body))?, 201).await?;
+        let row = ask(&mut connection, request(Method::POST, "/orders", &token, Some(body))?, 201).await?;
         orders.push(row["id"].as_u64().ok_or("an added order has no id")?);
     }
     Ok(Data { token, orders, sheet: mix::sheet() })
