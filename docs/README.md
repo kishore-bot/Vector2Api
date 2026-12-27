@@ -35,3 +35,5 @@
 - [geo.md](geo.md): shapes in PostGIS, search by place, and OGC API Features.
 - [payments.md](payments.md): agents pay for a call (x402 and AP2).
 - [userdata.md](userdata.md): export and erase the data of one person.
+- [dashboard.md](dashboard.md): Pulse in the terminal.
+- [profiler.md](profiler.md): where the CPU time of a worker goes.

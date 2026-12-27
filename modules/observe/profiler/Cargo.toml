@@ -1,0 +1,17 @@
+[package]
+name = "v2-profiler"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Runs `python -m profiling.sampling` on a worker and writes the report. It opens
+# no port, so only the user of this computer reaches it.
+[[bin]]
+name = "v2-profiler"
+path = "src/main.rs"
+
+[dependencies]
+rustix = { version = "1", features = ["fs", "process"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

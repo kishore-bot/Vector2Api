@@ -45,6 +45,8 @@ members = [
     "modules/devtools/core",
     "modules/devtools/format",
     "modules/devtools/guard",
+    "modules/observe/dashboard",
+    "modules/observe/profiler",
     "modules/db/use",
     "modules/db/sql/core",
     "modules/db/sql/postgres",
