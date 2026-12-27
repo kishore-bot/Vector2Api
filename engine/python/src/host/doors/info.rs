@@ -33,6 +33,9 @@ pub(crate) struct Info {
     pub(super) params: Vec<Named>,
     /// The type of the answer, when it can be described.
     output: Option<Type>,
+    /// The route answers HTML, text, a file, bytes or a redirect: no module may
+    /// call it as a tool, only an HTTP client gets such an answer.
+    pub(super) raw: bool,
     /// `success=`, the wrapper and `errors=`, as JSON.
     answers: Option<String>,
     /// The JSON Schemas of the input and the answer, made at the first ask.
@@ -55,6 +58,7 @@ pub(crate) fn of<'a>(operations: impl Iterator<Item = &'a Operation>) -> Vec<Inf
             about: operation.about.clone(),
             params: operation.params.clone(),
             output: operation.output.clone(),
+            raw: operation.out.as_ref().is_some_and(|out| !out.only_reply()),
             answers: operation.answers.as_ref().map(|answers| answers.told()),
             schemas: OnceLock::new(),
         })
@@ -87,7 +91,9 @@ pub(super) fn list(infos: &[Info], body: bool, once: bool, answers: bool) -> Vec
                 info.allow.clone().map_or(Owned::Null, Owned::Text),
                 Owned::Text(info.about.clone()),
                 Owned::Text(input.clone()),
-                output.clone().map_or(Owned::Null, Owned::Text),
+                // Only a reader of `answers` (the API description) takes the JSON
+                // side of a route that may also answer something else.
+                output.clone().filter(|_| answers || !info.raw).map_or(Owned::Null, Owned::Text),
             ];
             if body {
                 let found = info.params.iter().find(|param| matches!(param.slot, Slot::Body));

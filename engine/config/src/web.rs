@@ -153,7 +153,7 @@ impl Config {
 }
 
 /// The origin in its one form: lower case, no path, no trailing slash.
-fn valid_origin(origin: &str) -> Result<String> {
+pub(crate) fn valid_origin(origin: &str) -> Result<String> {
     let lower = origin.to_ascii_lowercase();
     let plain = origin.bytes().all(|b| b.is_ascii_graphic() && b != b'*');
     let rest = lower

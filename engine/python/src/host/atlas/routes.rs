@@ -100,6 +100,16 @@ fn notes(operation: &Operation, graph: &Graph<'_>) -> Vec<String> {
     if let Some(door) = &operation.door {
         notes.push(format!("a step of the module {} before and after", door.module));
     }
+    if let Some(out) = &operation.out {
+        let mut kinds = out.content();
+        if out.redirect {
+            kinds.push("a redirect".into());
+        }
+        if out.reply {
+            kinds.push("JSON with headers or cookies of a Reply".into());
+        }
+        notes.push(format!("also answers {}", kinds.join(", ")));
+    }
     for (set, note) in [
         (operation.essential, "essential: not shed under load"),
         (operation.etag, "etag"),

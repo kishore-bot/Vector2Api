@@ -14,6 +14,7 @@ use v2_security::Verified;
 use crate::bridge::encode::Encoder;
 use crate::declare::check_header;
 use super::once::Stored;
+use super::out;
 use super::server::{Handler, Output, Server};
 use crate::bridge::inbox::Answer;
 
@@ -31,15 +32,22 @@ impl Server {
         self.end(py, handler, result, waiting.output, waiting.who.as_ref())
     }
 
-    /// The body of the answer. One of `once` is encoded already.
-    fn answer_of(&self, handler: &Handler, value: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
-        match value.cast::<Stored>() {
-            Ok(stored) => Ok(stored.get().body.to_vec()),
-            Err(_) => match &handler.operation.promise {
-                Some(promise) => self.encoder.encode_promised(value, promise),
-                None => self.encoder.encode(value),
-            },
+    /// The answer. One of `once` is encoded already.
+    fn answer_of(&self, handler: &Handler, value: &Bound<'_, PyAny>) -> PyResult<Answer> {
+        if let Ok(stored) = value.cast::<Stored>() {
+            return Ok(Answer::Full(Response::json(stored.get().body.to_vec())));
         }
+        let promise = handler.operation.promise.as_deref();
+        if let Some(spec) = &handler.operation.out
+            && let Some(answer) = out::answer(spec, &self.rules, &self.encoder, promise, value)?
+        {
+            return Ok(answer);
+        }
+        let json = match promise {
+            Some(promise) => self.encoder.encode_promised(value, promise),
+            None => self.encoder.encode(value),
+        }?;
+        Ok(Answer::Full(Response::json(json)))
     }
 
     pub(super) fn end(
@@ -53,15 +61,15 @@ impl Server {
     ) -> PyResult<()> {
         match (result, output) {
             (Ok(value), Output::Once(reply)) => match self.answer_of(handler, &value) {
-                Ok(json) => {
+                Ok(answer) => {
                     // Fails when the client has left in the meantime.
-                    let _ = reply.send(Answer::Full(Response::json(json)));
+                    let _ = reply.send(answer);
                     if handler.after.is_empty() {
                         return Ok(());
                     }
                     // A repeated `once=True` request ran nothing, so none hears of it.
                     match value.cast::<Stored>() {
-                        Err(_) => self.succeed(py, handler, &value, who),
+                        Err(_) => self.succeed(py, handler, &out::heard(handler, value)?, who),
                         Ok(stored) => match &stored.get().first {
                             Some(first) => self.succeed(py, handler, first.bind(py), who),
                             None => Ok(()),

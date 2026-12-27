@@ -28,6 +28,7 @@ mod make;
 mod modules;
 mod net;
 mod once;
+mod out;
 mod personal;
 mod reach;
 mod remote;
@@ -61,6 +62,7 @@ pub(crate) use remote::{remote_asker, remote_asker_end, remote_scope, remote_ser
 pub(crate) use direct::refusal;
 pub(crate) use modules::installed_root;
 pub(crate) use once::Sent;
+pub(crate) use out::{FileAsk, FileOut};
 pub(crate) use steps::Steps;
 pub(crate) use who::verified;
 pub(crate) use server::{Server, Stats};

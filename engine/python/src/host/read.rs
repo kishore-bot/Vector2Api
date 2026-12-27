@@ -440,6 +440,12 @@ pub(super) fn app<'py>(
              errors from [server], or answer= from App, the features, units and routes."
         );
     }
+    let answered = config.answers().map_err(from_core)?;
+    let answers = Arc::new(super::out::Rules {
+        folders: answered.folders,
+        redirects: answered.redirects,
+        session_cookie: security.session_cookie.clone(),
+    });
     let web = Web::read(&mut config, modules.as_ref(), security.session_cookie)?;
     if checking::active() {
         answers_tables(py, &units, compiled.iter().map(|(one, _)| &**one), apart)?;
@@ -514,6 +520,7 @@ pub(super) fn app<'py>(
         fresh: security.fresh,
         dpop,
         web,
+        answers,
         tokens,
         start,
         classes,

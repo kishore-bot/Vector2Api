@@ -72,6 +72,7 @@ pub(crate) struct App {
     pub(super) dpop: Option<dpop::Asked>,
     /// `[cors]`, `[compression]` and the session cookie.
     pub(super) web: Web,
+    pub(super) answers: Arc<super::out::Rules>,
     pub(super) tokens: Vec<(String, Caller)>,
     pub(super) start: Arc<[Maker]>,
     /// The classes that may have `@db` functions, the units first.

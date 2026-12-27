@@ -41,4 +41,4 @@ v2-valkey = { path = "../valkey" }
 v2-transport = { path = "../transport" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { version = "1", features = ["event", "process"] }
+rustix = { version = "1", features = ["event", "fs", "process"] }

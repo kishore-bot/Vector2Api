@@ -93,7 +93,11 @@ impl State {
 
     /// `client`: the answer as an HTTP client gets it, else the data alone.
     async fn run(&self, number: i64, handle: Val, input: Vec<u8>, client: bool) -> Result<Reply, Error> {
-        self.call.ask(Val::list([Val::Int(number), handle, Val::Bytes(input), Val::Bool(client)])).await
+        self.ask(number, handle, input, Val::Bool(client)).await
+    }
+
+    async fn ask(&self, number: i64, handle: Val, input: Vec<u8>, how: Val) -> Result<Reply, Error> {
+        self.call.ask(Val::list([Val::Int(number), handle, Val::Bytes(input), how])).await
     }
 }
 
@@ -178,6 +182,6 @@ pub(crate) fn fuzz_run(call: Call<State>) -> Work {
         let args = call.args()?;
         let state = call.instance();
         state.fuzzing()?;
-        state.run(args.int(0)?, handle(&args, 2)?, args.bytes(1)?.to_vec(), false).await
+        state.ask(args.int(0)?, handle(&args, 2)?, args.bytes(1)?.to_vec(), Val::from("fuzz")).await
     })
 }

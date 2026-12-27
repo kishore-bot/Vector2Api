@@ -17,6 +17,7 @@ use v2_security::{AdaptiveLimit, RouteRate};
 
 use super::access::Access;
 use super::answers::Answers;
+use super::out::Out;
 use super::{raised, success, wrapper};
 use super::build::Builder;
 use super::guards::Chain;
@@ -133,6 +134,8 @@ pub(crate) struct Operation {
     pub after: Vec<usize>,
     /// The type of the answer, or of one item of a stream: only its fields go out.
     pub promise: Option<Arc<Promise>>,
+    /// Set when the route may answer something that is not JSON.
+    pub out: Option<Arc<Out>>,
 }
 
 /// What `__vector_door__` says.
@@ -372,6 +375,14 @@ impl<'py> Handler<'_, 'py> {
         }
         let names = placeholders(&path);
         let hints = tools.hints(function, place)?;
+        // What is not JSON leaves the type here, so the rest of this sees only JSON.
+        let out = match streams || mark.session {
+            true => None,
+            false => super::out::split(tools, &hints, place)?.map(Arc::new),
+        };
+        if let Some(out) = &out {
+            out.check(place, mark.share, mark.once, mark.etag)?;
+        }
         let passed = match hints.get_item("return")? {
             Some(hint) if streams => passed_type(tools, &hint)?,
             _ => None,
@@ -568,8 +579,14 @@ impl<'py> Handler<'_, 'py> {
         self.check_door_rows(door.as_ref(), said.permission.as_deref())?;
         let answers = match streams || mark.session {
             true => None,
-            false => self.answers(&names, &hints)?,
+            false => self.answers(&names, &hints, out.as_deref())?,
         };
+        if let (Some(out), Some(said)) = (&out, &answers)
+            && !out.reply
+            && said.success.status == http::StatusCode::NO_CONTENT
+        {
+            stop!("{place}: success=NoContent() has no body. Remove it, or return None.");
+        }
         // Of a stream the type is `AsyncIterator[T]`: the promise is that of `T`.
         let promised = match hints.get_item("return")? {
             Some(hint) if streams => match tools.origin(&hint)? {
@@ -628,6 +645,7 @@ impl<'py> Handler<'_, 'py> {
                 door,
                 answers,
                 promise,
+                out,
                 unnamed: None,
                 after: Vec::new(),
             },
@@ -636,7 +654,12 @@ impl<'py> Handler<'_, 'py> {
     }
 
     /// What the route says about its answers. The nearest `answer=` wins.
-    fn answers(&self, names: &[String], hints: &Bound<'py, PyDict>) -> PyResult<Option<Arc<Answers>>> {
+    fn answers(
+        &self,
+        names: &[String],
+        hints: &Bound<'py, PyDict>,
+        out: Option<&Out>,
+    ) -> PyResult<Option<Arc<Answers>>> {
         let (tools, place, mark) = (self.tools, &self.place, &self.mark);
         let wrapper = mark.answer.as_ref().or(self.unit.answer.as_ref()).or(self.wrapper);
         let wrapper = match wrapper {
@@ -644,12 +667,14 @@ impl<'py> Handler<'_, 'py> {
             None => None,
         };
         let errors = raised::read(&mark.errors, place)?;
-        if mark.success.is_none() && wrapper.is_none() && errors.is_empty() {
+        if mark.success.is_none() && wrapper.is_none() && errors.is_empty() && out.is_none() {
             return Ok(None);
         }
         let named = success::Names { path: names, answer: hints.get_item("return")? };
         let success = success::read(tools, mark.success.as_ref(), &named, place)?;
-        Ok(Some(Arc::new(Answers { success, wrapper, errors })))
+        let content = out.map(Out::content).unwrap_or_default();
+        let redirect = out.is_some_and(|out| out.redirect);
+        Ok(Some(Arc::new(Answers { success, wrapper, errors, content, redirect })))
     }
 
     fn asks_rules(&self, permission: Option<&str>) -> PyResult<bool> {

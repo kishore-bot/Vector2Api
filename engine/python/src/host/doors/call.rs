@@ -31,6 +31,8 @@ struct Ask {
     handle: Option<u64>,
     input: Vec<u8>,
     client: bool,
+    /// The fuzz run of the module `testing`: the data alone, of any route.
+    fuzz: bool,
 }
 
 fn parse(args: &Cell<'_>) -> Result<Ask, &'static str> {
@@ -41,6 +43,7 @@ fn parse(args: &Cell<'_>) -> Result<Ask, &'static str> {
         return Err("engine.call takes three values: [number, handle, input]");
     };
     let client = more.first().is_some_and(|one| matches!(one.get(), Value::Bool(true)));
+    let fuzz = more.first().is_some_and(|one| matches!(one.get(), Value::Text("fuzz")));
     let Value::Int(number) = number.get() else {
         return Err("the number of the route must be an INT");
     };
@@ -53,7 +56,7 @@ fn parse(args: &Cell<'_>) -> Result<Ask, &'static str> {
     let Value::Bytes(input) = input.get() else {
         return Err("the input must be BYTES: one JSON object");
     };
-    Ok(Ask { number, handle, input: input.to_vec(), client })
+    Ok(Ask { number, handle, input: input.to_vec(), client, fuzz })
 }
 
 /// The answer for a response of the app: `[status, body]`, in the error form of the app.
@@ -125,6 +128,12 @@ impl Engine {
         let Some(index) = index else {
             return Err(Stop::Call(failure(REFUSED, "E_NOT_FOUND", "no route has this number")));
         };
+        // As an HTTP client gets it (the test client) it may be called.
+        if !ask.client && !ask.fuzz && infos[index].raw {
+            let message = "this route answers HTML, text, bytes, a file or a redirect, which only an HTTP \
+                           client takes. It cannot be a tool or be called by a module: return a DTO.";
+            return Err(Stop::Call(failure(REFUSED, "E_VALIDATION", message)));
+        }
         let target = Target { index, infos, input: ask.input, handle: ask.handle, holder, client: ask.client };
         if target.depth() >= MAX_DEPTH {
             let message = "8 module calls already lead to this one. A route calls itself through a module.";

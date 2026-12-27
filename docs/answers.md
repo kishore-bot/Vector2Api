@@ -80,6 +80,9 @@ POST /tasks {"title": "tea"} -> 409
 A parameter with a dataclass is the JSON body. It is checked before the method
 runs. See [types](types.md).
 
+Answers that are not JSON, and headers or cookies made at run time, are on
+[files_out](files_out.md).
+
 ## DTO out
 
 The return type is a promise: **only its fields leave the app.** A method may

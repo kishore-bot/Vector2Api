@@ -16,6 +16,7 @@ use v2_server::Site;
 use v2_security::Verified;
 use v2_transport::Stats as Counters;
 
+use super::out;
 use super::once::Keeping;
 use super::remote::Carry;
 use super::hooked::Hooks;
@@ -192,6 +193,8 @@ pub(crate) struct Server {
     /// A step that holds up the loop for longer is reported. Zero is off.
     slow_step: Duration,
     pub(super) encoder: Arc<Encoder>,
+    /// What `[answers]` says, for the answers that are not JSON.
+    pub(super) rules: Arc<out::Rules>,
     waiting: Mutex<AllWaiting>,
     pub(super) works: Vec<Runnable>,
     pub(super) faults: Vec<Runnable>,
@@ -245,6 +248,7 @@ impl Server {
             patience: work.patience.as_secs_f64(),
             slow_step,
             encoder: Arc::default(),
+            rules: Arc::default(),
             waiting: Mutex::default(),
             works: work.works,
             faults: work.faults,

@@ -21,7 +21,7 @@ use super::pipe::{self, Pipe};
 use super::wake::{Fd, Wake};
 use super::work_queue::WorkJob;
 use crate::flows::{self, Taken};
-use crate::host::{Sent, refusal, verified};
+use crate::host::{FileAsk, FileOut, Sent, refusal, verified};
 
 /// One request for a Python handler.
 pub(crate) struct Job {
@@ -60,6 +60,8 @@ pub(crate) enum Answer {
     Stream(Arc<Pipe>, bool),
     /// A flow that the network thread reads itself, and whether as events.
     Flow(Box<Taken>, bool),
+    /// A file that the network side opens and sends.
+    File(Box<FileOut>),
 }
 
 // A `Job` stays in place: a box would be one more allocation for each request.
@@ -404,6 +406,8 @@ pub(crate) fn localized_operation(
             (languages.clone(), language)
         });
         let tag = spoken.as_ref().map(|(languages, language)| languages.tag(*language));
+        // Only a route with a File asks for its headers.
+        let file_ask = call.request.as_deref().and_then(FileAsk::of);
         let Some((id, answer)) = inbox.call(handler, call, once, tag) else {
             return Reply::Now(Error::Busy.into());
         };
@@ -427,6 +431,10 @@ pub(crate) fn localized_operation(
                 Ok(Answer::Full(response)) => {
                     ticket.finish();
                     response
+                }
+                Ok(Answer::File(file)) => {
+                    ticket.finish();
+                    file.serve(file_ask.unwrap_or_default()).await
                 }
                 // The Python side is gone, for example after its loop has closed.
                 _ => {

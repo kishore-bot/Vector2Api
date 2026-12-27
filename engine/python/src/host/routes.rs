@@ -216,6 +216,10 @@ pub(super) fn routes<'a>(
             // who paid.
             route = door.guard(route).optional();
         }
+        if from.out.as_ref().is_some_and(|out| out.file) {
+            // The file is opened by what the request asks for, and a large one stays open.
+            route = route.request(true).live_body();
+        }
         if let Some(form) = from.answers.as_ref().and_then(|said| said.form()) {
             route = route.form(form);
         }

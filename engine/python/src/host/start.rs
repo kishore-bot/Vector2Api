@@ -401,7 +401,7 @@ pub(super) fn server<'py>(
         flows: app_of.flows.clone(),
         states,
     };
-    Ok(Server::new(
+    let mut made = Server::new(
         inbox,
         handlers,
         values,
@@ -413,7 +413,9 @@ pub(super) fn server<'py>(
         app_of.limits.slow_step,
         net,
         work,
-    ))
+    );
+    made.rules = app_of.answers.clone();
+    Ok(made)
 }
 
 /// What the port serves. Reads the certificate, so it is only made for a port.
