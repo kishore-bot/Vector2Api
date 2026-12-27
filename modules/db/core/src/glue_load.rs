@@ -9,6 +9,7 @@ use crate::backend::Backend;
 use crate::cache::{self, Cache};
 use crate::cells::{fields, int, list, option, parts, text};
 use crate::db::{Db, Limits};
+use crate::driver::Driver;
 use crate::decode;
 use crate::fixed::DdlStep;
 use crate::glue::{Glue, Load, TokioPause};
@@ -93,7 +94,8 @@ impl<B: Backend> Glue<B> {
         let driver = B::open(&self.inner.settings, name)?;
         let bytes = cache::budget(B::cache_bytes(&self.inner.settings, name).as_deref())
             .map_err(|text| Error::refused("bad_settings", format!("the database entry {name:?}: {text}")))?;
-        let mut db = Db::new_ruled(driver, TokioPause, catalog, plans, rules, Limits::default())?;
+        let limits = Limits { statement: driver.statement(), ..Limits::default() };
+        let mut db = Db::new_ruled(driver, TokioPause, catalog, plans, rules, limits)?;
         db.set_cache_bytes(bytes);
         let host = self.inner.host;
         db.set_log(Arc::new(move |text: &str| host.log(Level::Error, text)));

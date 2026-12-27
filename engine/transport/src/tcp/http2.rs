@@ -26,6 +26,8 @@ use super::body::{BodyFailure, TcpBody};
 use super::io::{WriteDeadline, replay};
 
 const H2_FRAME: u32 = 16 * 1024;
+/// Of a public client. A connection of a peer has the limit of its listener: one
+/// peer carries the calls of many users.
 const H2_STREAMS: u32 = 32;
 const H2_SEND_BUFFER: usize = 64 * 1024;
 const H2_PART: usize = 16 * 1024;
@@ -47,6 +49,10 @@ pub(super) async fn h2_connection(mut tls: TlsStream<TcpStream>, state: Arc<Stat
         },
         false => None,
     };
+    let streams = match state.peers_only {
+        true => limits.max_streams_per_connection,
+        false => limits.max_streams_per_connection.min(H2_STREAMS),
+    };
     // Replay the fixed-size HTTP/2 connection preface for Hyper's validation.
     // Before the HTTP/2 keep-alive starts, the peer must send the preface in time.
     let mut prefix = [0; 24];
@@ -64,7 +70,7 @@ pub(super) async fn h2_connection(mut tls: TlsStream<TcpStream>, state: Arc<Stat
         .keep_alive_interval(half_idle)
         .keep_alive_timeout(half_idle)
         .adaptive_window(false)
-        .max_concurrent_streams(limits.max_streams_per_connection.min(H2_STREAMS))
+        .max_concurrent_streams(streams)
         .max_frame_size(H2_FRAME)
         .max_header_list_size(u32::try_from(limits.max_header_bytes).unwrap_or(u32::MAX))
         .header_table_size(H2_TABLE)

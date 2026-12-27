@@ -47,7 +47,7 @@ impl Folder {
     }
 
     fn certificate(&self, name: &str) -> CertificateDer<'static> {
-        let file = self.0.join(".vector/services").join(format!("{name}.crt"));
+        let file = self.0.join(".vector/services/dev").join(format!("{name}.crt"));
         CertificateDer::from_pem_file(file).unwrap()
     }
 }

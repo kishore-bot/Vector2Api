@@ -40,11 +40,14 @@ fn work(changed: &[(&str, Val)], parameters: &[(&str, &str)]) -> Val {
 const GOOD: [(&str, &str); 2] = [("event", "object"), ("delivery", "object")];
 
 fn settings(sender: Option<&[(&str, &str)]>) -> HookSettings {
+    named("stripe", sender.map(|given| given.iter().map(|(key, value)| pair(key, Val::from(*value))).collect()))
+}
+
+fn named(name: &str, sender: Option<Vec<Val>>) -> HookSettings {
     let mut pairs = vec![("flavor".to_owned(), Val::from("prod"))];
     if let Some(sender) = sender {
-        let given = Val::list(sender.iter().map(|(key, value)| pair(key, Val::from(*value))));
-        pairs.push(("stripe".to_owned(), Val::from("kind = \"webhooks\"")));
-        pairs.push(("entries".to_owned(), Val::list([pair("stripe", given)])));
+        pairs.push((name.to_owned(), Val::from("kind = \"webhooks\"")));
+        pairs.push(("entries".to_owned(), Val::list([pair(name, Val::list(sender))])));
     }
     HookSettings::from_pairs(pairs).unwrap()
 }
@@ -74,6 +77,35 @@ fn every_mistake_stops_the_start_and_says_what_to_change() {
     assert!(refusal(vec![path], Some(secret)).contains("path"));
     let header = work(&[("scheme", Val::from("hmac")), ("signature_header", Val::from("Authorization"))], &GOOD);
     assert!(refusal(vec![header], Some(secret)).contains("authorization"));
+}
+
+/// Else a call that somebody caught on one path would pass on the other.
+#[test]
+fn one_secret_opens_one_path_only() {
+    let second = work(&[("path", Val::from("/other"))], &GOOD);
+    let refused = refusal(vec![work(&[], &GOOD), second], Some(&[("secret", "0123456789abcdef")]));
+    assert!(refused.contains("a sender of its own"), "{refused}");
+    // A `Stored` sender has a secret for each row, not for each path.
+    let stored = |path| {
+        let named = [("path", Val::from(path)), ("sender", Val::from("stored")), ("scheme", Val::from("stored"))];
+        work(&named, &GOOD)
+    };
+    let declared = read(Val::list([stored("/a"), stored("/b")])).unwrap();
+    assert!(Plan::build(declared, &settings(None)).is_ok());
+}
+
+#[test]
+fn a_stored_sender_has_limits_but_no_secret_of_the_app() {
+    let stored = [("sender", Val::from("stored")), ("scheme", Val::from("stored"))];
+    let plan = |given: Vec<Val>| {
+        let declared = read(Val::list([work(&stored, &GOOD)])).unwrap();
+        Plan::build(declared, &named("stored", Some(given)))
+    };
+    let made = plan(vec![pair("tolerance", Val::Int(60)), pair("max_bytes", Val::Int(2048))]).unwrap();
+    let hook = made.get("/stripe").unwrap();
+    assert_eq!((hook.tolerance, hook.max_body), (60, 2048));
+    assert!(plan(vec![pair("secret", Val::from("0123456789abcdef"))]).is_err());
+    assert!(plan(vec![pair("tenant", Val::from("acme"))]).is_err());
 }
 
 #[test]

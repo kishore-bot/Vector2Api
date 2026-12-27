@@ -57,7 +57,7 @@ Both sides show a certificate (TLS 1.3, HTTP/2). Each call also carries a
 statement signed with the key of the caller's certificate: the service, the
 method, a hash of the arguments, the tenant, the user, the permissions, the
 permission of the route and what is left of the deadline. It lives for seconds,
-and a `@command` runs once for one statement. The token of the client never
+and a process runs a `@command` once for one statement. The token of the client never
 leaves the first service.
 
 The row rule `only` counts in the other service as in the first one: the name
@@ -76,7 +76,8 @@ failures in a row an address rests for two seconds. With several addresses the
 less busy of two random ones gets the call. Errors of the method arrive as the
 same classes. At most 8 calls can follow one another.
 
-On the first call of each connection both sides compare the contract. A removed
+On the first call of each connection the caller compares the contract of the
+other side with its own. A removed
 or changed method, argument or field is refused with its name. An optional
 argument added by the service that is called is fine. An optional field added to
 an answer is refused too: deploy the caller first.
@@ -93,7 +94,8 @@ that one is not checked.
 
 ```toml
 [remote]
-# certs = ".vector/services"   # the folder with ca.crt and this service's pair
+# certs = ".vector/services/release"   # the folder with ca.crt and this service's
+                                      # pair; without it: .vector/services/FLAVOR
 host = "0.0.0.0"               # the address of the listener for services
 max_message = 1048576          # bytes of one call and of one answer
 max_inflight = 64              # calls at once for each other service

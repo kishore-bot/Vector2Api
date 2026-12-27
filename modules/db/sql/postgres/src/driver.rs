@@ -21,6 +21,7 @@ const ALIVE_LIMIT: Duration = Duration::from_secs(10);
 /// The PostgreSQL driver of one `[db]` entry, with its own pool.
 pub struct PgDriver {
     pool: Pool,
+    statement: Duration,
 }
 
 impl PgDriver {
@@ -29,6 +30,7 @@ impl PgDriver {
     pub fn new(settings: &Settings) -> Result<Self, String> {
         Ok(Self {
             pool: Pool::new(settings)?,
+            statement: settings.statement,
         })
     }
 }
@@ -68,6 +70,10 @@ impl Driver for PgDriver {
     type Prepared = Prepared;
     type Rows = PgRows;
     type Tx = PgTx;
+
+    fn statement(&self) -> Duration {
+        self.statement
+    }
 
     async fn alive(&self) -> Result<(), Fault> {
         let mut lease = self.pool.lease().await?;

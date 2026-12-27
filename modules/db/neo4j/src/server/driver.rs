@@ -62,6 +62,10 @@ impl Driver for NeoDriver {
     type Rows = NeoRows;
     type Tx = NeoTx;
 
+    fn statement(&self) -> Duration {
+        self.statement
+    }
+
     async fn alive(&self) -> Result<(), Fault> {
         let answer = tokio::time::timeout(self.wait + self.statement, async {
             let mut stream = self.graph.execute_read(neo4rs::query("RETURN 1")).await?;

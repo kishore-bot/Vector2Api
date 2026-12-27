@@ -62,6 +62,10 @@ impl Driver for SqliteDriver {
     type Rows = SqliteRows;
     type Tx = SqliteTx;
 
+    fn statement(&self) -> Duration {
+        self.statement
+    }
+
     fn one_writer(&self) -> bool {
         true
     }

@@ -67,7 +67,8 @@ health = true
 
 A refusal before the module runs (a body over the limit, too many calls of one
 tenant) is a plain HTTP status without `grpc-status`. A rate that counts per client
-address counts all callers without a token together over gRPC.
+address counts all callers without a token together over gRPC. One gRPC call counts
+twice for the rate of its tenant: once at the door, once for the route.
 
 A server stream takes a place of `max_live` until it ends; a unary call takes
 none. In one worker 512 unary calls and 256 streams run at once.

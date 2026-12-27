@@ -105,6 +105,9 @@ GitHub signs neither the delivery id nor the event name. So the body is also
 remembered: the same body is handled once. Do not decide anything important by
 `delivery.kind` of a GitHub call.
 
+Each path has a sender of its own (`Stored` may have several paths). For a second
+endpoint at Stripe write `class Second(Stripe): pass` and give it its own secret.
+
 For another sender declare it. A method in the class is refused.
 
 ```python
@@ -132,4 +135,5 @@ added = await hooks.add_sender("main shop", tenant="acme")
 ```
 
 The tenant of the call is the one of that sender. `secret=` takes a secret that
-the other system made (`whsec_...`).
+the other system made (`whsec_...`). `[webhooks.stored]` with `kind = "webhooks"`
+takes `tolerance` and `max_bytes`, and no secret or tenant.

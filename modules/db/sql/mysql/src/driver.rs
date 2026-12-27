@@ -21,6 +21,7 @@ pub struct MyDriver {
     pub(crate) pool: Pool,
     /// How long a transaction may stay open.
     pub(crate) transaction: Duration,
+    pub(crate) statement: Duration,
 }
 
 impl MyDriver {
@@ -33,6 +34,7 @@ impl MyDriver {
         Ok(Self {
             pool: Pool::new(&settings)?,
             transaction: settings.transaction,
+            statement: settings.statement,
         })
     }
 }
@@ -41,6 +43,10 @@ impl Driver for MyDriver {
     type Prepared = Prepared;
     type Rows = MyRows;
     type Tx = MyTx;
+
+    fn statement(&self) -> Duration {
+        self.statement
+    }
 
     async fn alive(&self) -> Result<(), Fault> {
         let mut conn = self.pool.lease().await?;

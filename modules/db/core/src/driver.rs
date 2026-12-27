@@ -85,6 +85,11 @@ pub trait Driver: Send + Sync + 'static {
         false
     }
 
+    /// The longest one statement may take: `statement_timeout` of the entry. It is
+    /// the limit of every [`Begin`], and as long the cache waits for a commit whose
+    /// end nobody knows.
+    fn statement(&self) -> Duration;
+
     /// True when a second write transaction waits until the first one ends, so a
     /// handler must not open one while its caller holds one.
     fn one_writer(&self) -> bool {

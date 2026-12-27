@@ -104,7 +104,8 @@ fn limits(state: &State) -> Limits {
         max_inflight: state.config.max_inflight * peers,
         // Every peer is one address or a few, and carries many users.
         tcp_connections_per_address: 256,
-        max_streams_per_connection: 100,
+        // A peer with one connection reaches its whole share; one more describes.
+        max_streams_per_connection: u32::try_from(state.config.max_inflight).unwrap_or(u32::MAX).saturating_add(1),
         // Each call has what is left of the deadline of the first request.
         request_deadline: Duration::from_secs(3600),
         ..Limits::default()

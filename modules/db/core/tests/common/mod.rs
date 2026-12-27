@@ -10,6 +10,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
+use std::time::Duration;
 
 use v2_db::datum::Datum;
 use v2_db::db::{Db, Limits};
@@ -181,6 +182,10 @@ impl Driver for Fake {
     type Prepared = Prepared;
     type Rows = FakeRows;
     type Tx = ();
+
+    fn statement(&self) -> Duration {
+        Duration::from_secs(30)
+    }
 
     async fn alive(&self) -> Result<(), Fault> {
         Ok(())

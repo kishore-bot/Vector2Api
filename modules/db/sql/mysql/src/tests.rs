@@ -171,6 +171,7 @@ async fn writes_keep_to_their_tenant_and_their_rules() {
     let driver = MyDriver {
         pool: Pool::new(&settings).unwrap(),
         transaction: Duration::from_secs(30),
+        statement: settings.statement,
     };
     let owners = driver.prepare(&catalog, &add_owners()).unwrap();
     let add = driver.prepare(&catalog, &add_task()).unwrap();

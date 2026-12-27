@@ -56,6 +56,13 @@ class OwnTasks:
 
 A class may have `allow` and `only`. The row that `allow` gets is filtered too.
 
+Name every rule in the one `Access`, and write the member in `allow=`
+(`allow=TaskCan.MINE`), not its text:
+
+```python
+access = Access(roles=[Member, Lead], rules=[OpenTask, OwnTasks])
+```
+
 `only` counts for the permission of `allow=`, for the whole call: guards,
 `@around`, providers, the handler and the contracts that it calls. A `@job` with
 `allow=` reads as the user who asked for it. Work never asks the `allow` method

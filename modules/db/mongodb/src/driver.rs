@@ -119,6 +119,10 @@ impl Driver for MongoDriver {
     type Rows = MongoRows;
     type Tx = MongoTx;
 
+    fn statement(&self) -> Duration {
+        self.settings.statement
+    }
+
     async fn alive(&self) -> Result<(), Fault> {
         let _permit = self.permit().await?;
         let db = self.database()?;

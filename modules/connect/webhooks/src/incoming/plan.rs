@@ -41,12 +41,26 @@ impl Plan {
 
     pub(crate) fn build(declared: Vec<Declared>, settings: &HookSettings) -> Result<Self, String> {
         let mut hooks = HashMap::with_capacity(declared.len());
+        let mut senders = HashMap::with_capacity(declared.len());
         for one in declared {
             let hook = hook(one, settings)?;
             let path = hook.declared.path.clone();
             if let Some(first) = hooks.insert(path.clone(), hook) {
                 let first: Hook = first;
                 return Err(format!("webhooks: two methods have the path {path}, one is {}", first.declared.name));
+            }
+            let hook = &hooks[&path];
+            // An event is taken once for each path, so a call that somebody caught
+            // on one path would pass on the other with the same secret. A `Stored`
+            // sender has a row, and so a secret, of its own.
+            if matches!(hook.source, Source::Fixed { .. })
+                && let Some(first) = senders.insert(hook.declared.sender.clone(), hook.declared.name.clone())
+            {
+                return Err(format!(
+                    "webhooks: {first} and {} have the sender {}, so one signed call would count for both. Give \
+                     each path a sender of its own, such as `class Second(Stripe): pass`, with its own secret",
+                    hook.declared.name, hook.declared.sender
+                ));
             }
         }
         Ok(Self(hooks))
@@ -55,7 +69,18 @@ impl Plan {
 
 fn hook(declared: Declared, settings: &HookSettings) -> Result<Hook, String> {
     if matches!(declared.scheme, Scheme::Stored) {
-        return Ok(Hook { declared, source: Source::Stored, tolerance: TOLERANCE, max_body: MAX_BODY });
+        let (mut tolerance, mut max_body) = (TOLERANCE, MAX_BODY);
+        if let Some(sender) = settings.sender(&declared.sender) {
+            if sender.secret.is_some() || sender.old_secret.is_some() || !sender.tenant.is_empty() {
+                return Err(format!(
+                    "webhooks: remove secret, old_secret and tenant of [webhooks.{}]: each sender of {} has its own \
+                     in the database",
+                    declared.sender, declared.name
+                ));
+            }
+            (tolerance, max_body) = (sender.tolerance, sender.max_bytes);
+        }
+        return Ok(Hook { declared, source: Source::Stored, tolerance, max_body });
     }
     let name = declared.sender.clone();
     let flavor = &settings.flavor;
