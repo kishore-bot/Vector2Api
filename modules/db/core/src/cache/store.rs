@@ -127,6 +127,14 @@ impl Lead {
         Self { cache: Arc::clone(cache), key, stamp, flight: None }
     }
 
+    /// The stamp as it is now, before the database is read: what the shared
+    /// server said may have moved a table since the call began.
+    pub(super) fn restamp(&mut self, stamp: Option<u64>) {
+        if let Some(stamp) = stamp {
+            self.stamp = stamp;
+        }
+    }
+
     /// Gives the answer to the waiters and keeps it, unless a table moved since
     /// `stamp` (`still` is the stamp now) or it is over a limit.
     pub(super) fn answered(self, out: &Out, share: Option<Vec<u8>>, until: Instant, still: Option<u64>) {

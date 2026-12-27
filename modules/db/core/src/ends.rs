@@ -44,12 +44,17 @@ impl<D: Driver, P: Pause> Db<D, P> {
             return Ok(());
         };
         if commit && !poisoned {
+            self.cache.mark(&mut writes).await;
             writes.committing();
             let done = self.driver.commit(tx).await;
             writes.ended(&done);
+            drop(writes);
+            self.cache.send().await;
             return done.map_err(|fault| self.log_fault(fault));
         }
         let _ = self.driver.rollback(tx).await;
+        drop(writes);
+        self.cache.send().await;
         if commit {
             Err(Failure::Fault(Fault::Broken(
                 "a statement failed in this transaction, so it was rolled back; nothing was saved".into(),

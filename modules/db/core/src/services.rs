@@ -33,6 +33,21 @@ pub fn fixed<B: Backend>(glue: &Glue<B>, args: Args<'_>) -> Result<Reply, Error>
     }
 }
 
+/// `db.cache/1`: `[pairs of [cache], flavor, [[entry, database]]]`. Private: the
+/// engine asks it at the start of an app with `[cache]`.
+pub fn cache<B: Backend>(glue: &Glue<B>, args: Args<'_>) -> Result<Reply, Error> {
+    match args.to_val() {
+        Val::List(items) => glue.cache_server(&items),
+        _ => Err(Error::failed("E_INTERNAL", "the arguments must be one list")),
+    }
+}
+
+/// `db.cache_counts/1`: `[]`. `[hits, misses, fallbacks]` of this worker, or
+/// NULL without `[cache]`. Private, for `pulse`.
+pub fn cache_counts<B: Backend>(glue: &Glue<B>, _args: Args<'_>) -> Result<Reply, Error> {
+    Ok(glue.cache_counts())
+}
+
 /// `db.run/1`: `[plan, transaction or NULL, tenant or NULL, now, arguments, json]`.
 pub fn run<B: Backend>(call: Call<Glue<B>>) -> Work {
     let glue = call.instance().clone();
@@ -107,7 +122,14 @@ fn person<B: Backend>(call: Call<Glue<B>>, erase: bool) -> Work {
     Box::pin(async move {
         let (ask, entry) = asked?;
         match glue.person(&entry) {
-            Some(person) if erase => person.erase(&ask).await,
+            Some(person) if erase => {
+                let done = person.erase(&ask).await;
+                // The kept answers hold the data too, on the shared server.
+                for cache in glue.caches_of(&entry) {
+                    cache.purge().await;
+                }
+                done
+            }
             Some(person) => person.export(&ask).await,
             // No table of the app is in this entry.
             None if erase => Ok(person_wire::erase_reply(Vec::new(), None)),

@@ -36,6 +36,7 @@ v2-schema = { path = "../schema" }
 v2-security = { path = "../security" }
 v2-server = { path = "../server" }
 v2-studio-format = { path = "../../tools/studio/format" }
+v2-valkey = { path = "../valkey" }
 v2-transport = { path = "../transport" }
 
 [target.'cfg(target_os = "linux")'.dependencies]

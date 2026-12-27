@@ -4,10 +4,11 @@
 //! numbers, so a cancelled call moves them too.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::cache::remote::Seen;
 use crate::cache::Cache;
 use crate::driver::Fault;
 use crate::failure::Failure;
@@ -17,10 +18,25 @@ const ALL: &str = "";
 
 #[derive(Default)]
 pub(crate) struct Table {
+    /// Its name on the shared server too.
+    pub(super) name: Arc<str>,
+    /// What this worker knows of it on the shared server.
+    pub(super) seen: Mutex<Seen>,
+    /// Another worker writes it just now: nothing of it is kept or given.
+    pub(super) busy: AtomicBool,
+    /// A write of this worker that the server has not been told of.
+    pub(super) owed: AtomicBool,
     moved: AtomicU64,
     /// Until this time of the cache no answer of this table is kept or given: a
     /// write with an unknown end may still arrive.
     frozen: AtomicU64,
+}
+
+impl Table {
+    /// Another worker changed it: every kept answer of it goes.
+    pub(super) fn moved_elsewhere(&self) {
+        self.moved.fetch_add(1, Ordering::SeqCst);
+    }
 }
 
 /// The numbers by name. It is only asked at the start and by maintenance; a
@@ -34,7 +50,18 @@ impl Tables {
         if let Some(found) = known.get(name) {
             return Arc::clone(found);
         }
-        Arc::clone(known.entry(name.into()).or_default())
+        let made = Arc::new(Table { name: name.into(), ..Table::default() });
+        Arc::clone(known.entry(name.into()).or_insert(made))
+    }
+
+    /// Every table, for a message that says to look again.
+    pub(super) fn named(&self, names: &str) -> Vec<Arc<Table>> {
+        let known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        names.split('\n').filter_map(|name| known.get(name).cloned()).collect()
+    }
+
+    pub(super) fn every(&self) -> Vec<Arc<Table>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).values().cloned().collect()
     }
 }
 
@@ -61,23 +88,25 @@ impl Cache {
         // so whoever sees the new number also sees the freeze.
         let sum = tables.iter().fold(0_u64, |sum, table| sum.wrapping_add(table.moved.load(Ordering::SeqCst)));
         let now = micros(self.born, now);
-        tables.iter().all(|table| table.frozen.load(Ordering::SeqCst) <= now).then_some(sum)
+        let free = |table: &Arc<Table>| table.frozen.load(Ordering::SeqCst) <= now && !table.busy.load(Ordering::SeqCst);
+        tables.iter().all(free).then_some(sum)
     }
 
     /// The guard of a write to `tables`. It costs nothing for an empty set.
-    pub(crate) fn writing(&self, tables: &Set) -> Writes {
+    pub(crate) fn writing(self: &Arc<Self>, tables: &Set) -> Writes {
         let mut writes = self.untouched();
         writes.add(tables);
         writes
     }
 
     /// The guard of a transaction before its first statement.
-    pub(crate) fn untouched(&self) -> Writes {
-        Writes { born: self.born, lasts: self.unsure, sets: Vec::new(), unsure: false }
+    pub(crate) fn untouched(self: &Arc<Self>) -> Writes {
+        let cache = Arc::clone(self);
+        Writes { born: self.born, lasts: self.unsure, sets: Vec::new(), unsure: false, cache, mark: 0 }
     }
 
     /// The guard of maintenance, which may change anything.
-    pub(crate) fn writing_all(&self) -> Writes {
+    pub(crate) fn writing_all(self: &Arc<Self>) -> Writes {
         let all: Set = Arc::new([self.all()]);
         self.writing(&all)
     }
@@ -95,6 +124,9 @@ pub(crate) struct Writes {
     /// The sets of the plans that ran, each once.
     sets: Vec<Set>,
     unsure: bool,
+    cache: Arc<Cache>,
+    /// The name of this write on the shared server while it commits; 0 is none.
+    pub(super) mark: u64,
 }
 
 impl Writes {
@@ -102,6 +134,17 @@ impl Writes {
         if !tables.is_empty() && !self.sets.iter().any(|known| Arc::ptr_eq(known, tables)) {
             self.sets.push(Arc::clone(tables));
         }
+    }
+
+    /// Each table of the write, once.
+    pub(super) fn tables(&self) -> Vec<Arc<Table>> {
+        let mut found: Vec<Arc<Table>> = Vec::new();
+        for table in self.sets.iter().flat_map(|set| set.iter()) {
+            if !found.iter().any(|known| Arc::ptr_eq(known, table)) {
+                found.push(Arc::clone(table));
+            }
+        }
+        found
     }
 
     /// Call before a commit, or before a statement that commits by itself. From
@@ -137,6 +180,11 @@ impl Drop for Writes {
             for table in self.sets.iter().flat_map(|set| set.iter()) {
                 table.frozen.fetch_max(until, Ordering::SeqCst);
             }
+        }
+        // Before the numbers move: whoever sees them also sees that the server
+        // does not know of this write yet, and does not ask it.
+        if self.cache.remote.get().is_some() {
+            self.cache.owe(&self.tables(), self.unsure.then_some(self.lasts), self.mark);
         }
         for table in self.sets.iter().flat_map(|set| set.iter()) {
             table.moved.fetch_add(1, Ordering::SeqCst);

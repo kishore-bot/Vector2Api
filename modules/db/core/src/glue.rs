@@ -5,12 +5,13 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use v2_sdk::{Error, Host, Reply, Val};
 
 use crate::backend::Backend;
+use crate::cache::Shared;
 use crate::cells::{boolean, datum, fields, ids, int, list, option, parts, text};
 use crate::datum::Datum;
 use crate::db::Db;
@@ -58,6 +59,8 @@ pub(crate) struct Inner<B: Backend> {
     /// Held over one whole `db.load/1`, so an entry gets one driver only. No
     /// request takes it.
     pub(crate) loading: Mutex<()>,
+    /// The server of `[cache]`, from `db.cache/1`.
+    pub(crate) shared: OnceLock<Arc<Shared>>,
 }
 
 pub(crate) struct State<D: Driver> {
@@ -118,6 +121,7 @@ impl<B: Backend> Glue<B> {
                 host,
                 state: Mutex::new(state),
                 loading: Mutex::new(()),
+                shared: OnceLock::new(),
             }),
         }
     }

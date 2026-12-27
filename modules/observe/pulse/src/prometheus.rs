@@ -26,6 +26,15 @@ pub(crate) fn text(workers: &[Snapshot]) -> String {
     let mut lost = String::from("# TYPE vector2_pulse_lost_records_total counter\n");
     let mut running = String::from("# TYPE vector2_requests_in_flight gauge\n");
     let mut memory = String::from("# TYPE vector2_process_resident_memory_bytes gauge\n");
+    let mut cache = String::new();
+    for (place, name) in ["hits", "misses", "fallbacks"].iter().enumerate() {
+        for (worker, counts) in workers.iter().filter_map(|one| Some((one, one.cache?))) {
+            if !cache.contains(&format!("vector2_cache_{name}_total counter")) {
+                let _ = writeln!(cache, "# TYPE vector2_cache_{name}_total counter");
+            }
+            let _ = writeln!(cache, "vector2_cache_{name}_total{{worker=\"{}\"}} {}", worker.pid, counts[place]);
+        }
+    }
     for worker in workers {
         let pid = worker.pid;
         if let Some(now) = worker.in_flight {
@@ -57,5 +66,5 @@ pub(crate) fn text(workers: &[Snapshot]) -> String {
             let _ = writeln!(times, "vector2_request_duration_seconds_count{{{names}}} {all}");
         }
     }
-    requests + &times + &slow + &lost + &running + &memory
+    requests + &times + &slow + &lost + &running + &memory + &cache
 }

@@ -90,6 +90,10 @@ impl Config {
             let Some(table) = self.values(&section) else {
                 continue;
             };
+            // `[cache] kind = "redis"` is the shared server, not the module `redis`.
+            if section == SHARED && is_shared(&table) {
+                continue;
+            }
             if let Some(Toml::String(kind)) = table.get("kind") {
                 let own = table.iter().filter(|(_, value)| !value.is_table()).map(|(k, v)| (k.clone(), v.clone())).collect();
                 found.push(EntryKind {
@@ -126,6 +130,39 @@ impl Config {
         let values = self.values(name)?;
         self.claim(name);
         Some(values)
+    }
+
+    /// The keys of `[cache]`, when it names a Redis or Valkey server, with the
+    /// password of the vault. Reading it claims nothing: see [`Config::claim_shared`].
+    ///
+    /// # Errors
+    /// The password is written in `vector.toml`, or a value is a list or a table.
+    pub fn shared_server(&self) -> Result<Option<Vec<(String, String)>>> {
+        let Some(table) = self.values(SHARED).filter(is_shared) else {
+            return Ok(None);
+        };
+        let mut pairs = Vec::with_capacity(table.len() + 1);
+        for (key, value) in &table {
+            let text = match value {
+                Toml::String(text) => text.clone(),
+                Toml::Integer(number) => number.to_string(),
+                Toml::Float(number) => number.to_string(),
+                Toml::Boolean(flag) => flag.to_string(),
+                _ => refuse!("{FILE} [{SHARED}] {key} must be one value"),
+            };
+            if key != "password" {
+                pairs.push((key.clone(), text));
+            }
+        }
+        if let Some(password) = self.secret(SHARED, "password")? {
+            pairs.push(("password".into(), password));
+        }
+        Ok(Some(pairs))
+    }
+
+    /// Something uses `[cache]`, so it is not refused as unused.
+    pub fn claim_shared(&mut self) {
+        self.claim(SHARED);
     }
 
     /// The entries of a module whose own section needs no `kind`: `[ai]` and each
@@ -196,6 +233,13 @@ impl Config {
     }
 }
 
+/// The section of the server that workers and machines share.
+const SHARED: &str = "cache";
+
+fn is_shared(table: &Table) -> bool {
+    matches!(table.get("kind").and_then(Toml::as_str), Some("redis" | "valkey"))
+}
+
 fn is_module_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     matches!(bytes.next(), Some(b'a'..=b'z'))
@@ -237,6 +281,20 @@ mod tests {
         let names: Vec<String> = entries.iter().map(super::EntryKind::path).collect();
         assert_eq!(names, ["db", "db.logs"]);
         assert!(config.refuse_unused().is_ok());
+    }
+
+    #[test]
+    fn the_shared_server_is_no_module_and_keeps_its_password_in_the_vault() {
+        let text = "[cache]\nkind = \"redis\"\nhost = \"a\"\nport = 1\n";
+        let mut config = Config::of_text(text, "dev").expect("valid");
+        assert!(config.entry_kinds().is_empty());
+        let pairs = config.shared_server().expect("ok").expect("there");
+        assert!(pairs.contains(&("port".to_owned(), "1".to_owned())));
+        assert!(config.refuse_unused().is_err(), "nothing claimed it yet");
+        config.claim_shared();
+        assert!(config.refuse_unused().is_ok());
+        let open = "[cache]\nkind = \"redis\"\npassword = \"plain\"\n";
+        assert!(Config::of_text(open, "dev").expect("valid").shared_server().is_err());
     }
 
     #[test]

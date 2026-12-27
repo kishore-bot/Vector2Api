@@ -63,6 +63,8 @@ pub(crate) struct Report {
     /// Requests that run now and the memory of all workers. `None`: not said.
     pub in_flight: Option<u64>,
     pub memory_bytes: Option<u64>,
+    /// Hits, misses and fallbacks of the shared cache, of all workers.
+    pub cache: Option<[u64; 3]>,
     pub minute: Numbers,
     pub per_second: f64,
     /// Since the workers started, the busiest route first.
@@ -116,6 +118,7 @@ pub(crate) fn of(workers: &[Snapshot], now_ms: u64) -> Report {
         lost: workers.iter().map(|one| one.lost).sum(),
         in_flight: sum(workers.iter().map(|one| one.in_flight)),
         memory_bytes: sum(workers.iter().map(|one| one.memory_bytes)),
+        cache: workers.iter().filter_map(|one| one.cache).reduce(|a, b| [a[0] + b[0], a[1] + b[1], a[2] + b[2]]),
         per_second: minute.requests() as f64 / seconds,
         minute: Numbers::of(&minute, bounds),
         routes,

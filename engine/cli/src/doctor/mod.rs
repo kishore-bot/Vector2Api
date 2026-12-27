@@ -51,7 +51,7 @@ fn examine(asked: &Doctor, facts: &Facts) -> Report {
     }
     system::limits(&mut report, &folder);
     let read = settings(&folder, &asked.flavor);
-    let (server, used, entries) = match read {
+    let (server, used, entries, cache) = match read {
         Ok(read) => {
             let text = match folder.join(v2_config::FILE).is_file() {
                 true => "readable; `vector2 check` looks at every setting",
@@ -72,6 +72,9 @@ fn examine(asked: &Doctor, facts: &Facts) -> Report {
     network::port(&mut report, &server);
     certificates(&mut report, &folder, &asked.flavor, &server);
     network::databases(&mut report, &folder, &entries, network::WAIT);
+    if let Some(pairs) = cache {
+        network::cache(&mut report, &pairs, network::WAIT);
+    }
     for entry in &entries {
         if let Some(ca) = entry.table.get("ca").and_then(toml::Value::as_str) {
             let name = format!("certificate of {}", entry.path());
@@ -81,7 +84,8 @@ fn examine(asked: &Doctor, facts: &Facts) -> Report {
     report
 }
 
-type Settings = (ServerSettings, Vec<String>, Vec<EntryKind>);
+/// The server, the modules in use, the database entries and `[cache]`.
+type Settings = (ServerSettings, Vec<String>, Vec<EntryKind>, Option<Vec<(String, String)>>);
 
 fn settings(folder: &Path, flavor: &str) -> Result<Settings, String> {
     let text = |error: v2_core::StartupError| error.to_string();
@@ -89,7 +93,8 @@ fn settings(folder: &Path, flavor: &str) -> Result<Settings, String> {
     let mut config = Config::open(folder, flavor, true).map_err(text)?;
     let server = config.server().map_err(text)?;
     let used = config.module_names().map_err(text)?;
-    Ok((server, used, config.entry_kinds()))
+    let cache = config.shared_server().map_err(text)?;
+    Ok((server, used, config.entry_kinds(), cache))
 }
 
 fn certificates(report: &mut Report, folder: &Path, flavor: &str, server: &ServerSettings) {

@@ -12,6 +12,7 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 - [types.md](types.md): typed bodies and answers, field rules, wrong bodies.
 - [errors.md](errors.md): all error codes, 400 against 422, `fields`.
 - [database.md](database.md): models, `@db`, migrations, bytes and encrypted fields.
+- [cache.md](cache.md): one `@cached` cache for all workers and machines (Redis, Valkey).
 - [injection.md](injection.md): providers, scopes, cleanup, start and stop, tests.
 - [settings.md](settings.md): `vector.toml` sections, your own settings, secrets, workers, certificates.
 - [modules.md](modules.md): add and remove features.

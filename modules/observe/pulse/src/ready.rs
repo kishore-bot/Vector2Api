@@ -135,6 +135,23 @@ pub(crate) async fn look(call: &Call<State>) -> Option<Found> {
     }
 }
 
+/// The entries of `[db]` that the engine names, or `None` before the server runs.
+pub(crate) async fn entries(engine: Ask) -> Option<Vec<String>> {
+    let asked = Val::list([Val::from(0_i64), Val::from(0_i64), Val::Bool(true)]);
+    match engine.ask(asked).await {
+        Ok(Reply::Value(Val::List(entries))) => Some(
+            entries
+                .into_iter()
+                .filter_map(|entry| match entry {
+                    Val::Text(entry) => Some(entry),
+                    _ => None,
+                })
+                .collect(),
+        ),
+        _ => None,
+    }
+}
+
 /// How one database did in a look.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Answer {
@@ -174,23 +191,6 @@ impl Look {
         }
     }
 
-    /// The entries that the engine names, or `None` before the server runs.
-    async fn entries(&self) -> Option<Vec<String>> {
-        let asked = Val::list([Val::from(0_i64), Val::from(0_i64), Val::Bool(true)]);
-        match self.engine.ask(asked).await {
-            Ok(Reply::Value(Val::List(entries))) => Some(
-                entries
-                    .into_iter()
-                    .filter_map(|entry| match entry {
-                        Val::Text(entry) => Some(entry),
-                        _ => None,
-                    })
-                    .collect(),
-            ),
-            _ => None,
-        }
-    }
-
     /// Two tries at most; the second only after a miss.
     async fn answer(&self, database: v2_sdk::Remote, entry: &str) -> Answer {
         for attempt in 0..2 {
@@ -207,7 +207,7 @@ impl Look {
     }
 
     async fn run(&self) -> Option<Found> {
-        let mut entries = self.entries().await?;
+        let mut entries = entries(self.engine).await?;
         // A `[db]` without a kind is not named: ask for it, and an app without a
         // database has no such service.
         let unnamed = entries.is_empty();

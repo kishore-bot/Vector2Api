@@ -34,6 +34,7 @@ mod results;
 mod routes;
 mod server;
 mod share;
+mod shared_cache;
 mod start;
 mod starts;
 mod states;

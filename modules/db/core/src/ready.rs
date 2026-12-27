@@ -40,6 +40,7 @@ pub struct Variant<D: Driver> {
     pub(crate) together: Option<Together<D>>,
     /// In a program that writes: the reads behind the last write of a trip.
     pub(crate) tails: Box<[Together<D>]>,
+    print: OnceLock<[u8; 32]>,
 }
 
 /// The variants of one set of rules.
@@ -68,12 +69,23 @@ pub struct Ready<D: Driver> {
 }
 
 impl<D: Driver> Variant<D> {
+    /// The name of the statements and the reply of a variant, the same in every
+    /// process of the same release: the shared cache is keyed by it.
+    pub(crate) fn print(&self) -> &[u8; 32] {
+        self.print.get_or_init(|| {
+            let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
+            hash.update(env!("CARGO_PKG_VERSION").as_bytes());
+            hash.update(format!("{:?}", self.program).as_bytes());
+            hash.finish().as_ref().try_into().unwrap_or_default()
+        })
+    }
+
     pub(crate) fn new(program: Program) -> Self {
         let prepared = (0..program.ops.len()).map(|_| OnceLock::new()).collect();
         let statements = program.ops.iter().map(Statement::new).collect();
         let together = Together::of(&program);
         let tails = Together::tails(&program);
-        Self { program, statements, prepared, together, tails }
+        Self { program, statements, prepared, together, tails, print: OnceLock::new() }
     }
 }
 

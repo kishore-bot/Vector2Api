@@ -15,6 +15,7 @@
 //! `vector2 pulse` and `/metrics` read the files of all workers.
 
 mod collect;
+mod counts;
 mod command;
 mod history;
 mod http;
@@ -103,9 +104,9 @@ impl Module for Pulse {
         Ok(State { config, engine, host: *host, collected: Mutex::new(Collected::new(std::process::id())), readiness: Arc::default() })
     }
 
-    fn start(state: Arc<State>, _host: AsyncHost) -> Option<Work> {
+    fn start(state: Arc<State>, host: AsyncHost) -> Option<Work> {
         Some(Box::pin(async move {
-            collect::run(&state).await;
+            collect::run(&state, &host).await;
             Ok(Reply::Nothing)
         }))
     }

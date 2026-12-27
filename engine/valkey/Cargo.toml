@@ -1,0 +1,12 @@
+[package]
+name = "v2-valkey"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The same library and features as the Redis broker.
+redis = { version = "1.8", default-features = false, features = ["tokio-rustls-comp", "streams"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "aws_lc_rs"] }
+tokio = { version = "1", default-features = false, features = ["rt", "sync", "time"] }

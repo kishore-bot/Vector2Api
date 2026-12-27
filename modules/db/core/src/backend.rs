@@ -162,6 +162,8 @@ macro_rules! export_db {
             const SERVICES: &'static [$crate::sdk::Service<$crate::glue::Glue<$backend>>] = &[
                 $crate::sdk::Service::now("db.load/1", $crate::services::load::<$backend>),
                 $crate::sdk::Service::now("db.fixed/1", $crate::services::fixed::<$backend>),
+                $crate::sdk::Service::now("db.cache/1", $crate::services::cache::<$backend>),
+                $crate::sdk::Service::now("db.cache_counts/1", $crate::services::cache_counts::<$backend>),
                 $crate::sdk::Service::later("db.run/1", $crate::services::run::<$backend>),
                 $crate::sdk::Service::later("db.begin/1", $crate::services::begin::<$backend>),
                 $crate::sdk::Service::later("db.end/1", $crate::services::end::<$backend>),

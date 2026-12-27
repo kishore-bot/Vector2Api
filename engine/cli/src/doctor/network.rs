@@ -84,6 +84,21 @@ pub(super) fn databases(report: &mut Report, folder: &Path, entries: &[EntryKind
     }
 }
 
+/// The server of `[cache]`. The doctor opens no secret, so no login is tried.
+pub(super) fn cache(report: &mut Report, pairs: &[(String, String)], wait: Duration) {
+    let fix = "Start the server, or correct url, host or port in [cache]";
+    match v2_valkey::Settings::from_pairs(pairs) {
+        Err(error) => report.fault("cache", error, "Correct [cache]"),
+        Ok(settings) => {
+            let at = format!("{}:{}", settings.host, settings.port);
+            match reach(&settings.host, settings.port, wait) {
+                Ok(()) => report.ok("cache", format!("{at} is reachable (login not tried)")),
+                Err(why) => report.fault("cache", format!("{at} is not reachable: {why}"), fix),
+            }
+        }
+    }
+}
+
 /// Connects to any address of the host within `wait`, the name lookup included.
 fn reach(host: &str, port: u16, wait: Duration) -> Result<(), String> {
     let runtime = tokio::runtime::Builder::new_current_thread()

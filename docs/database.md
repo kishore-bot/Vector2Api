@@ -376,3 +376,7 @@ cache_bytes = 67108864   # the default, 64 MiB; 0 switches the cache off
 
 Equal calls that miss at the same moment ask the database once. When that one
 fails or is cancelled, each of the others asks for itself.
+
+**More than one worker or machine:** `[cache]` in `vector.toml` shares the
+answers through Redis or Valkey and tells all workers of each write. What it
+promises, and how old an answer can then be, is in [cache.md](cache.md).

@@ -29,6 +29,10 @@ impl<D: Driver, P: Pause> Db<D, P> {
     ) -> Result<Out, Failure> {
         let cache = &self.cache;
         let reads = &ready.tables.reads;
+        // With `[cache]`: what other machines wrote, asked at most every `check`.
+        if cache.budget > 0 {
+            cache.fresh(reads).await;
+        }
         let mut began = v2_sdk::test::instant();
         let stamp = cache.stamp(reads, began);
         let Some(mut stamp) = stamp.filter(|_| cache.budget > 0) else {
@@ -48,7 +52,8 @@ impl<D: Driver, P: Pause> Db<D, P> {
             return self.alone(ready, variant, ctx, json).await;
         }
         let key: Arc<[u8]> = key.into();
-        let lead = match cache.find(&key, stamp, began) {
+        let call = Arc::clone(&key);
+        let mut lead = match cache.find(&key, stamp, began) {
             Found::Kept(out) => return Ok(Out::clone(&out)),
             Found::Run(lead) => lead,
             Found::Wait(mut seen) => {
@@ -66,10 +71,28 @@ impl<D: Driver, P: Pause> Db<D, P> {
                 Lead::alone(cache, key, stamp)
             }
         };
-        let out = self.alone(ready, variant, ctx, json).await?;
         // Counted from before the read, so no answer is older than `seconds`.
-        let until = began + Duration::from_secs(u64::from(keep.seconds));
+        let mut until = began + Duration::from_secs(u64::from(keep.seconds));
+        // The second level. The number of the plan is local to this process and
+        // stands first in the key; its statements name it everywhere.
+        let mut server = None;
+        if cache.has_server()
+            && let Some(name) = cache.server_name(variant.print(), call.get(size_of::<u64>()..).unwrap_or_default())
+        {
+            let mut look = cache.look(reads, Some(&name)).await;
+            lead.restamp(cache.stamp(reads, v2_sdk::test::instant()));
+            if let Some((out, ends)) = look.found.take() {
+                until = until.min(ends);
+                lead.answered(&out, key::share(ctx.tenant), until, cache.stamp(reads, v2_sdk::test::instant()));
+                return Ok(out);
+            }
+            server = Some((name, look));
+        }
+        let out = self.alone(ready, variant, ctx, json).await?;
         lead.answered(&out, key::share(ctx.tenant), until, cache.stamp(reads, v2_sdk::test::instant()));
+        if let Some((name, look)) = server {
+            cache.keep_on_server(name, look, &out, until);
+        }
         Ok(out)
     }
 }

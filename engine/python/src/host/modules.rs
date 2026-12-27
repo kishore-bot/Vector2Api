@@ -11,6 +11,7 @@ use v2_config::{Config, EntryKind};
 use v2_loader::{DoorSpec, KindEntry, Kinds, Loaded, Section, Set, Stopped, Value, WebRoute, load_all};
 
 use super::delivery;
+use super::shared_cache::SharedCache;
 use super::doors::{Engine, place_web, switched};
 use super::verify::MAX_AUTH_MODULES;
 use crate::declare::Provided;
@@ -37,6 +38,8 @@ pub(crate) struct Plan {
     rights: Vec<(String, String)>,
     /// The cookie of `[auth]`, when one of them names it.
     cookie: Option<String>,
+    /// `[cache]`, for the database modules.
+    cache: Option<SharedCache>,
 }
 
 impl Plan {
@@ -138,7 +141,9 @@ impl Plan {
             Some((one.manifest.name.clone(), service))
         });
         let rights = rights.collect();
+        let cache = SharedCache::read(config, &loaded, &entries, &app_folder)?;
         Ok(Some(Self {
+            cache,
             rights,
             auth,
             cookie,
@@ -415,7 +420,14 @@ fn open_set(py: Python<'_>, plan: &Plan, loaded: &[Loaded]) -> PyResult<()> {
     let engine = Arc::new(Engine::new());
     set.bind_doors(engine.clone());
     *ENGINE.write().unwrap_or_else(PoisonError::into_inner) = Some(engine);
-    *CURRENT.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(set));
+    let set = Arc::new(set);
+    *CURRENT.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&set));
+    if let Some(cache) = &plan.cache
+        && let Err(error) = cache.give(&set, loaded)
+    {
+        close(py);
+        return Err(error);
+    }
     Ok(())
 }
 

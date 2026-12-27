@@ -8,10 +8,7 @@ use redis::aio::MultiplexedConnection;
 use redis::streams::{
     StreamAutoClaimOptions, StreamAutoClaimReply, StreamId, StreamMaxlen, StreamReadOptions, StreamReadReply,
 };
-use redis::{
-    AsyncCommands, AsyncConnectionConfig, Client, ConnectionAddr, IntoConnectionInfo, RedisConnectionInfo,
-    RedisError, TlsCertificates,
-};
+use redis::{AsyncCommands, AsyncConnectionConfig, Client, RedisError};
 use v2_brokers::{Config, Fault, Link, Outgoing, Received, headers, unique_name};
 
 /// The longest one `receive` waits for messages.
@@ -53,25 +50,9 @@ fn fault(error: &RedisError) -> Fault {
 
 fn client(config: &Config, server: &str) -> Option<Client> {
     let (host, port) = server.rsplit_once(':')?;
-    let host = host.trim_start_matches('[').trim_end_matches(']').to_owned();
-    let port = port.parse().ok()?;
-    let address = if config.tls {
-        ConnectionAddr::TcpTls { host, port, insecure: false, tls_params: None }
-    } else {
-        ConnectionAddr::Tcp(host, port)
-    };
-    let mut login = RedisConnectionInfo::default();
-    if let (Some(user), Some(password)) = (&config.user, &config.password) {
-        login = login.set_username(user).set_password(password.expose());
-    }
-    let info = address.into_connection_info().ok()?.set_redis_settings(login);
-    match &config.ca_file {
-        Some(path) if config.tls => {
-            let root_cert = Some(std::fs::read(path).ok()?);
-            Client::build_with_tls(info, TlsCertificates { client_tls: None, root_cert }).ok()
-        }
-        _ => Client::open(info).ok(),
-    }
+    let both = config.user.as_deref().zip(config.password.as_ref());
+    let login = v2_valkey::Login { user: both.map(|(user, _)| user), password: both.map(|(_, password)| password.expose()) };
+    v2_valkey::client(host, port.parse().ok()?, config.tls, &login, config.ca_file.as_deref())
 }
 
 pub(crate) async fn connect(config: &Config) -> Result<RedisLink, Fault> {

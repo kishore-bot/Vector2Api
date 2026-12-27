@@ -24,6 +24,10 @@ pub(crate) struct Snapshot {
     pub in_flight: Option<u64>,
     #[serde(default)]
     pub memory_bytes: Option<u64>,
+    /// The shared cache of this worker: hits, misses, and calls that went on
+    /// without its server. `None` without `[cache]`.
+    #[serde(default)]
+    pub cache: Option<[u64; 3]>,
     pub bounds_ns: Vec<u64>,
     /// Since the start of the worker, all requests.
     pub totals: Vec<Total>,
