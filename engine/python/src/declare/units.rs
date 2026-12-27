@@ -18,6 +18,8 @@ use v2_security::{AdaptiveLimit, RouteRate};
 use super::access::Access;
 use super::answers::Answers;
 use super::naming::{Naming, Renames};
+use super::out::Out;
+use super::form_in::FormBody;
 use super::{raised, success, wrapper};
 use super::argument::Argument;
 use super::build::Builder;
@@ -56,6 +58,8 @@ pub(crate) enum Source {
     /// The `Session` of a `@session`.
     Session,
     Injected(From),
+    /// The object of a form class.
+    Form(Arc<FormBody>),
 }
 
 /// One handler, ready to be served.
@@ -121,6 +125,8 @@ pub(crate) struct Operation {
     pub after: Vec<usize>,
     /// The type of the answer, or of one item of a stream: only its fields go out.
     pub promise: Option<Arc<Promise>>,
+    /// Set when the route may answer something that is not JSON.
+    pub out: Option<Arc<Out>>,
 }
 
 /// What `__vector_door__` says.
@@ -367,6 +373,14 @@ impl<'py> Handler<'_, 'py> {
         }
         let names = placeholders(&path);
         let hints = tools.hints(function, place)?;
+        // What is not JSON leaves the type here, so the rest of this sees only JSON.
+        let out = match streams || mark.session {
+            true => None,
+            false => super::out::split(tools, &hints, place)?.map(Arc::new),
+        };
+        if let Some(out) = &out {
+            out.check(place, mark.share, mark.once, mark.etag)?;
+        }
         let passed = match hints.get_item("return")? {
             Some(hint) if streams => passed_type(tools, &hint)?,
             _ => None,
@@ -462,6 +476,19 @@ impl<'py> Handler<'_, 'py> {
                 sources.push(Source::Language(hint.unbind()));
                 continue;
             }
+            if let Some(form) = tools.edge(|| super::form_in::read(tools, &hint, &here))? {
+                if mark.session || streams || mark.share || mark.once {
+                    stop!("{here} is a form, which goes with a @command without once= and share= only.");
+                }
+                if mark.method == "GET" {
+                    stop!("{here} is a form, which is sent with a @command, not a @query.");
+                }
+                if body.is_some() || sources.iter().any(|one| matches!(one, Source::Form(_))) {
+                    stop!("{here}: there is only one body. Put both parts into one form class.");
+                }
+                sources.push(Source::Form(Arc::new(form)));
+                continue;
+            }
             let at = names.iter().position(|name| *name == parameter.name);
             if let Some(marked) = tools.placed(&hint, &here)? {
                 if at.is_some() {
@@ -484,7 +511,7 @@ impl<'py> Handler<'_, 'py> {
                          @command."
                     );
                 }
-                if body.is_some() {
+                if body.is_some() || sources.iter().any(|one| matches!(one, Source::Form(_))) {
                     stop!("{here}: there is only one body. Put both parts into one dataclass.");
                 }
                 if shape.nullable || parameter.default.is_some() {
@@ -572,6 +599,13 @@ impl<'py> Handler<'_, 'py> {
         };
         let hooks = self.chained(graph, &mut asked)?;
         let door = self.door()?;
+        let form = sources.iter().find_map(|one| match one {
+            Source::Form(form) => Some(form.clone()),
+            _ => None,
+        });
+        if let (Some(_), Some(door)) = (&form, &door) {
+            stop!("{place}: a route with a step of the module {} cannot take a form.", door.module);
+        }
         if mark.once && (mark.public || door.is_some() || streams || mark.session) {
             stop!(
                 "{place}: once=True keeps one key for each caller, inside the transaction of a command. \
@@ -582,9 +616,21 @@ impl<'py> Handler<'_, 'py> {
         self.check_door_rows(door.as_ref(), said.permission.as_deref())?;
         let answers = match streams || mark.session {
             true => None,
-            false => tools.edge(|| self.answers(&names, &hints))?,
+            false => tools.edge(|| self.answers(&names, &hints, out.as_deref(), form.as_deref()))?,
         };
+        if let (Some(out), Some(said)) = (&out, &answers)
+            && !out.reply
+            && said.success.status == http::StatusCode::NO_CONTENT
+        {
+            stop!("{place}: success=NoContent() has no body. Remove it, or return None.");
+        }
         // Of a stream the type is `AsyncIterator[T]`: the promise is that of `T`.
+        if let (Some(out), Some(said)) = (&out, &answers)
+            && (out.file || out.redirect)
+            && matches!(said.success.status, http::StatusCode::CREATED | http::StatusCode::ACCEPTED)
+        {
+            stop!("{place}: a File and a Redirect have statuses of their own. Remove Created or Accepted.");
+        }
         let promised = match hints.get_item("return")? {
             Some(hint) if streams => match tools.origin(&hint)? {
                 Some(_) => tools.args(&hint)?.into_iter().next(),
@@ -648,6 +694,7 @@ impl<'py> Handler<'_, 'py> {
                 door,
                 answers,
                 promise,
+                out,
                 unnamed: None,
                 caught: Vec::new(),
                 after: Vec::new(),
@@ -657,7 +704,13 @@ impl<'py> Handler<'_, 'py> {
     }
 
     /// What the route says about its answers. The nearest `answer=` wins.
-    fn answers(&self, names: &[String], hints: &Bound<'py, PyDict>) -> PyResult<Option<Arc<Answers>>> {
+    fn answers(
+        &self,
+        names: &[String],
+        hints: &Bound<'py, PyDict>,
+        out: Option<&Out>,
+        form: Option<&FormBody>,
+    ) -> PyResult<Option<Arc<Answers>>> {
         let (tools, place, mark) = (self.tools, &self.place, &self.mark);
         let wrapper = mark.answer.as_ref().or(self.unit.answer.as_ref()).or(self.wrapper);
         let wrapper = match wrapper {
@@ -665,12 +718,15 @@ impl<'py> Handler<'_, 'py> {
             None => None,
         };
         let errors = raised::read(&mark.errors, place)?;
-        if mark.success.is_none() && wrapper.is_none() && errors.is_empty() {
+        if mark.success.is_none() && wrapper.is_none() && errors.is_empty() && out.is_none() && form.is_none() {
             return Ok(None);
         }
         let named = success::Names { path: names, answer: hints.get_item("return")? };
         let success = success::read(tools, mark.success.as_ref(), &named, place)?;
-        Ok(Some(Arc::new(Answers { success, wrapper, errors })))
+        let content = out.map(Out::content).unwrap_or_default();
+        let redirect = out.is_some_and(|out| out.redirect);
+        let form = form.map(FormBody::schema);
+        Ok(Some(Arc::new(Answers { success, wrapper, errors, content, redirect, form })))
     }
 
     fn asks_rules(&self, permission: Option<&str>) -> PyResult<bool> {

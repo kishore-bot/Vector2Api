@@ -77,6 +77,8 @@ pub(crate) fn barred(operation: &Operation) -> Option<&'static str> {
         "guards or an around run in Python"
     } else if operation.answer_names.clash {
         "one name of its answer is renamed in one class and not in another"
+    } else if operation.out.is_some() {
+        "the answer is not JSON"
     } else if operation.once {
         "once=True claims its key in Python's transaction"
     } else if !operation.after.is_empty() {

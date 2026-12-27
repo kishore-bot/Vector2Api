@@ -58,13 +58,21 @@ impl AnswerForm {
     /// The answer that worked, as the client gets it. An error gets the wrapper
     /// later, after its message was translated.
     pub(crate) fn finish(&self, response: &mut Response, path: &[Value]) {
-        if response.status != StatusCode::OK || response.parts.is_some() || !self.shapes() {
+        // 201 and 202: a `Reply` chose its status, which then stays.
+        let chosen = matches!(response.status, StatusCode::CREATED | StatusCode::ACCEPTED);
+        if (response.status != StatusCode::OK && !chosen) || response.parts.is_some() || !self.shapes() {
+            // A file (whole, a part of it or not changed) and a redirect keep their
+            // status and body, and still get the fixed headers: `Cache-Control:
+            // no-store` must not depend on the size of a file.
+            if !response.status.is_client_error() && !response.status.is_server_error() {
+                response.headers.extend(self.headers.iter().cloned());
+            }
             return;
         }
         if let Some(address) = self.location.as_ref().and_then(|pieces| address(pieces, path, &response.body)) {
             response.headers.push((LOCATION, address));
         }
-        if let Some(status) = self.status {
+        if let Some(status) = self.status.filter(|_| !chosen) {
             response.status = status;
         }
         response.headers.extend(self.headers.iter().cloned());

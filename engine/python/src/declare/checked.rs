@@ -104,6 +104,15 @@ impl Builder {
     }
 }
 
+/// What `__post_init__` of a form class raised, as the 422 of a form.
+pub(crate) fn check_refusal(py: Python<'_>, checks: bool, error: PyErr) -> PyErr {
+    if !(checks && refuses(py, &error)) {
+        return error;
+    }
+    let found = vec![(String::new(), error.value(py).to_string())];
+    invalid(py, "form", found).unwrap_or_else(|failed| failed)
+}
+
 /// Every item, also after one that refused, so that all are told at once.
 fn all<'a, 'py>(
     items: impl Iterator<Item = (&'a Builder, &'a Data)>,

@@ -31,6 +31,20 @@ pub(crate) fn apply(
         if status == 204 {
             success.as_object_mut().map(|one| one.remove("content"));
         }
+        // Answers that are not JSON, by their media types.
+        let json_too = route.answer.as_ref().is_some_and(|answer| answer["type"] != "null");
+        let others: Vec<&str> = told["content"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        if !others.is_empty() {
+            let mut content = match success["content"].as_object() {
+                Some(content) if json_too => content.clone(),
+                _ => Map::new(),
+            };
+            for media in &others {
+                let format = if media.starts_with("text/") { "text" } else { "binary" };
+                content.insert((*media).to_owned(), json!({"schema": {"type": "string", "format": format}}));
+            }
+            success["content"] = content.into();
+        }
         let mut headers = Map::new();
         for header in told["headers"].as_array().into_iter().flatten() {
             if let Some(name) = header[0].as_str() {
@@ -43,7 +57,16 @@ pub(crate) fn apply(
         if !headers.is_empty() {
             success["headers"] = headers.into();
         }
-        responses.insert(status.to_string(), success);
+        // A route that only redirects has no answer of its own.
+        if told["redirect"] != true || json_too || !others.is_empty() {
+            responses.insert(status.to_string(), success);
+        }
+    }
+    if told["redirect"] == true {
+        responses.insert("303".to_owned(), json!({
+            "description": "Sent on to another address. 307 or 308 when the method says so.",
+            "headers": {"Location": {"schema": {"type": "string"}}},
+        }));
     }
     let plain = json!({media: {"schema": {"$ref": "#/components/schemas/Error"}}});
     for error in told["errors"].as_array().into_iter().flatten() {

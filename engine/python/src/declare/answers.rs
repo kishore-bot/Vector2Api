@@ -13,6 +13,12 @@ pub(crate) struct Answers {
     pub success: Success,
     pub wrapper: Option<Wrapper>,
     pub errors: Vec<Raised>,
+    /// The media types of answers that are not JSON.
+    pub content: Vec<String>,
+    /// The method may answer a `Redirect`.
+    pub redirect: bool,
+    /// The schema of the form that the route takes.
+    pub form: Option<serde_json::Value>,
 }
 
 impl Answers {
@@ -68,6 +74,15 @@ impl Answers {
             "location": success.location.is_some(),
             "errors": errors,
         });
+        if !self.content.is_empty() {
+            told["content"] = serde_json::json!(self.content);
+        }
+        if self.redirect {
+            told["redirect"] = serde_json::json!(true);
+        }
+        if let Some(form) = &self.form {
+            told["form"] = form.clone();
+        }
         if let Some(wrapper) = &self.wrapper {
             let field = |role| {
                 wrapper.fields.iter().find(|one| one.1 == role).map(|one| one.0.clone())

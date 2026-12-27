@@ -15,6 +15,8 @@ use v2_schema::{Data, Value};
 use v2_core::pulse::Trace;
 use v2_security::Verified;
 
+use super::form_in::Filled;
+use super::form_in_build;
 use super::make::make_now;
 use super::once::{Claim, Sent};
 use super::server::{Handler, Output, Server, Waiting};
@@ -46,6 +48,7 @@ struct Input {
     session: Option<Py<Session>>,
     /// The `Idempotency-Key` of a route with `once=True`.
     once: Option<Box<Sent>>,
+    form: Option<Box<Filled>>,
     /// How many module calls lead to this request, and its end.
     lineage: (u8, Option<Instant>),
     trace: Option<Arc<Trace>>,
@@ -76,6 +79,7 @@ impl Server {
             last_event_id: job.last_event_id,
             language: job.language,
             once: job.once,
+            form: job.form,
             trace: job.trace,
             // A stream has no end of its own.
             lineage: (
@@ -244,6 +248,10 @@ impl Server {
             Source::CheckedBody(builder) => match &input.data {
                 Some(data) => builder.checked_data(py, data),
                 None => Err(PyRuntimeError::new_err("this route has no body")),
+            },
+            Source::Form(form) => match &input.form {
+                Some(filled) => form_in_build::build(py, form, filled),
+                None => Err(PyRuntimeError::new_err("this route has no form")),
             },
             Source::Session => match &input.session {
                 Some(session) => Ok(session.bind(py).clone().into_any()),

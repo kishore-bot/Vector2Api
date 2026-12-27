@@ -31,6 +31,8 @@ pub struct Call {
     pub headers: Vec<(String, String)>,
     /// Each `--cookie` as its name and value.
     pub cookies: Vec<(String, String)>,
+    /// `--form name=value` or `name=@file`, in the order given.
+    pub form: Vec<String>,
     pub url: Option<String>,
     pub target: Target,
     pub flavor: String,
@@ -46,6 +48,7 @@ struct Found {
     words: Vec<String>,
     headers: Vec<(String, String)>,
     cookies: Vec<(String, String)>,
+    form: Vec<String>,
 }
 
 fn read(command: &str, rest: &[String]) -> Result<Found, String> {
@@ -84,6 +87,11 @@ fn read(command: &str, rest: &[String]) -> Result<Found, String> {
                     found.cookies.push((name.to_owned(), value.to_owned()));
                 }
             }
+            continue;
+        }
+        if name == "--form" && command == "call" {
+            let value = inline.or_else(|| words.next().cloned());
+            found.form.push(value.filter(|value| value.contains('=')).ok_or_else(|| texts::needs_value(name))?);
             continue;
         }
         let slot = match name {
@@ -172,6 +180,7 @@ pub fn parse_call(rest: &[String]) -> Result<Call, String> {
         asked,
         headers: found.headers,
         cookies: found.cookies,
+        form: found.form,
         url: found.url,
         target: target(found.app),
         flavor: found.flavor.unwrap_or_else(|| "dev".into()),

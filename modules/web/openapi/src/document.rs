@@ -125,6 +125,16 @@ fn operation(route: &Route, media: &str, schemas: &mut Map<String, Value>) -> Va
             "content": content("application/json", Some(schema), route.doc.request.as_ref()),
         });
     }
+    if let Some(form) = route.told.as_ref().and_then(|told| told.get("form")) {
+        let schema = form["schema"].clone();
+        let mut types = serde_json::Map::new();
+        // A file can only be sent in parts.
+        if form["files"] != true {
+            types.insert("application/x-www-form-urlencoded".to_owned(), json!({"schema": schema}));
+        }
+        types.insert("multipart/form-data".to_owned(), json!({"schema": schema}));
+        made["requestBody"] = json!({"required": true, "content": types});
+    }
     if let Some(responses) = made["responses"].as_object_mut() {
         answers::apply(responses, route, media, schemas, about, fields_schema());
     }

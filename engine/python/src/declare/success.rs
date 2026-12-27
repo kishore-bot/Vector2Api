@@ -11,7 +11,7 @@ use crate::errors::stop;
 use crate::values::is_class;
 
 /// Headers that the engine writes itself, or that another word of the route says.
-const ENGINE: [&str; 14] = [
+pub(super) const ENGINE: [&str; 14] = [
     "accept-ranges", "content-encoding", "content-length", "content-range", "content-type", "date",
     "etag", "location", "server", "set-cookie", "vary", "www-authenticate", "x-content-type-options",
     "x-request-id",

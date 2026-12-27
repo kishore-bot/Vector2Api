@@ -9,6 +9,8 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 - [start.md](start.md): install, a first app, the commands and flavors.
 - [handlers.md](handlers.md): units, queries, commands, streams, paths, errors.
 - [answers.md](answers.md): what a route answers: success, only the promised fields, errors, a wrapper.
+- [forms.md](forms.md): forms and files that come in.
+- [files_out.md](files_out.md): answers that are not JSON: HTML, text, bytes, files, redirects, headers and cookies.
 - [types.md](types.md): typed bodies and answers, field rules, wrong bodies.
 - [errors.md](errors.md): all error codes, 400 against 422, `fields`.
 - [database.md](database.md): models, `@db`, migrations, bytes and encrypted fields.

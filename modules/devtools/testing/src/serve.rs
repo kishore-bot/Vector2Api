@@ -93,7 +93,11 @@ impl State {
 
     /// `client`: the answer as an HTTP client gets it, else the data alone.
     async fn run(&self, number: i64, handle: Val, input: Vec<u8>, client: bool) -> Result<Reply, Error> {
-        self.call.ask(Val::list([Val::Int(number), handle, Val::Bytes(input), Val::Bool(client)])).await
+        self.ask(number, handle, input, Val::Bool(client)).await
+    }
+
+    async fn ask(&self, number: i64, handle: Val, input: Vec<u8>, how: Val) -> Result<Reply, Error> {
+        self.call.ask(Val::list([Val::Int(number), handle, Val::Bytes(input), how])).await
     }
 }
 
@@ -143,8 +147,9 @@ pub(crate) fn call(call: Call<State>) -> Work {
     })
 }
 
-/// `testing.request/1`: `[method, path with query, body JSON or NULL, headers
-/// and cookies as JSON or NULL, asker or NULL]`. Answers `[status, body]`.
+/// `testing.request/1`: `[method, path with query, body or NULL, headers and
+/// cookies as JSON or NULL, asker or NULL, content type or NULL]`. With a content
+/// type the body is a form, else JSON. Answers `[status, body]`.
 pub(crate) fn request(call: Call<State>) -> Work {
     Box::pin(async move {
         let args = call.args()?;
@@ -156,8 +161,15 @@ pub(crate) fn request(call: Call<State>) -> Work {
         let body = (!args.is_null(2)).then(|| args.bytes(2)).transpose()?;
         let sent = (!args.is_null(3)).then(|| args.bytes(3)).transpose()?;
         let schema = input::Schema::read(&route.input, &route.places)?;
-        let input = input::of_path(&schema, values, query, body, sent)?;
-        state.run(route.number, handle(&args, 4)?, input, true).await
+        if args.is_null(5) {
+            let input = input::of_path(&schema, values, query, body, sent)?;
+            return state.run(route.number, handle(&args, 4)?, input, true).await;
+        }
+        let input = input::of_path(&schema, values, query, None, sent)?;
+        let form = [Val::Bool(true), Val::from(args.text(5)?), Val::Bytes(body.unwrap_or_default().to_vec())];
+        let mut asked = vec![Val::Int(route.number), handle(&args, 4)?, Val::Bytes(input)];
+        asked.extend(form);
+        state.call.ask(Val::list(asked)).await
     })
 }
 
@@ -191,6 +203,6 @@ pub(crate) fn fuzz_run(call: Call<State>) -> Work {
         let args = call.args()?;
         let state = call.instance();
         state.fuzzing()?;
-        state.run(args.int(0)?, handle(&args, 2)?, args.bytes(1)?.to_vec(), false).await
+        state.ask(args.int(0)?, handle(&args, 2)?, args.bytes(1)?.to_vec(), Val::from("fuzz")).await
     })
 }

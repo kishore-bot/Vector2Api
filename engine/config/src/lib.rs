@@ -4,6 +4,7 @@
 //! limits. A section or key that nothing uses is an error, because it is
 //! mostly a typo.
 
+mod answers;
 mod file;
 mod modules;
 mod pulse;
@@ -19,6 +20,7 @@ mod shape;
 mod vault;
 mod web;
 
+pub use answers::AnswerSettings;
 pub use file::{Config, FILE, SectionType, free_section};
 pub use modules::{EntryKind, SECTION as MODULES_SECTION};
 pub use rows::{Row, RowSource};

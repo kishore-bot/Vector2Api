@@ -8,10 +8,12 @@ import dataclasses
 import enum
 import inspect
 import json
+import secrets
 import sys
 from collections.abc import Callable, Iterable, Mapping
 from datetime import date, time
 from decimal import Decimal
+from urllib.parse import urlencode
 from uuid import UUID
 
 from vector2 import _engine, _loop, errors
@@ -81,6 +83,25 @@ def _plain(value):
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         return {field.name: getattr(value, field.name) for field in dataclasses.fields(value) if field.init}
     raise TypeError(f"a test cannot send a {type(value).__name__}; pass plain values or a dataclass")
+
+
+def _form(fields: dict, files: dict) -> tuple[str, bytes]:
+    """The content type and body of a form, as a browser writes it."""
+    pairs = [(name, one) for name, value in fields.items() for one in (value if isinstance(value, list) else [value])]
+    if not files:
+        return "application/x-www-form-urlencoded", urlencode(pairs).encode()
+    boundary = secrets.token_hex(16)
+    written = lambda text: text.replace('"', "%22").replace("\r", "%0D").replace("\n", "%0A")
+    parts = [(name, None, str(value).encode()) for name, value in pairs]
+    for name, value in files.items():
+        parts += [(name, one[0], one[1]) for one in (value if isinstance(value, list) else [value])]
+    body = b""
+    for name, filename, data in parts:
+        head = f'--{boundary}\r\nContent-Disposition: form-data; name="{written(name)}"'
+        if filename is not None:
+            head += f'; filename="{written(filename)}"'
+        body += head.encode() + b"\r\n\r\n" + data + b"\r\n"
+    return f"multipart/form-data; boundary={boundary}", body + f"--{boundary}--\r\n".encode()
 
 
 def _json(value) -> bytes:
@@ -182,7 +203,7 @@ class Client:
             raise JobFailed(runs)
         return runs
 
-    async def _send(self, service: str, values: tuple, caller: Caller | None) -> Response:
+    async def _send(self, service: str, values: tuple, caller: Caller | None, *more) -> Response:
         if self._serving is None:
             raise RuntimeError("use the client inside `async with Client(app) as client:`")
         asker = None
@@ -190,7 +211,7 @@ class Client:
             # The handle that the engine gives to a module for a verified caller.
             asker = _engine.remote_asker(caller.tenant, caller.user_id, list(caller.permissions), -1.0, 0)
         try:
-            status, body = await _engine.module_ask(service, (*values, asker), None, "")
+            status, body = await _engine.module_ask(service, (*values, asker, *more), None, "")
         finally:
             if asker is not None:
                 _engine.remote_asker_end(asker)
@@ -211,18 +232,25 @@ class Client:
         return returned(function, response.json)
 
     async def request(
-        self, method: str, path: str, *, json=None, caller: Caller | None = None,
+        self, method: str, path: str, *, json=None, form=None, files=None, caller: Caller | None = None,
         headers: Mapping | None = None, cookies: Mapping | None = None,
     ) -> Response:
         """One route by method and path, with its query. A refusal is a Response.
 
-        `headers` and `cookies` are those that the route declares with `Header()`
-        and `Cookie()`; a list sends a header once for each item."""
+        `form` is name -> text or list of texts; `files` is name -> (file name,
+        bytes) or a list of them, and makes the form multipart. `headers` and
+        `cookies` are those that the route declares with `Header()` and
+        `Cookie()`; a list sends a header once for each item."""
         sent = None
         if headers or cookies:
             sent = _json({"headers": _texts(headers), "cookies": _texts(cookies)})
-        values = (method, path, None if json is None else _json(json), sent)
-        return await self._send("testing.request/1", values, caller)
+        if form is None and files is None:
+            values = (method, path, None if json is None else _json(json), sent)
+            return await self._send("testing.request/1", values, caller, None)
+        if json is not None:
+            raise TypeError("a request has json= or a form, not both")
+        kind, body = _form(form or {}, files or {})
+        return await self._send("testing.request/1", (method, path, body, sent), caller, kind)
 
     async def get(
         self, path: str, *, caller: Caller | None = None, headers: Mapping | None = None,
@@ -231,22 +259,28 @@ class Client:
         return await self.request("GET", path, caller=caller, headers=headers, cookies=cookies)
 
     async def post(
-        self, path: str, *, json=None, caller: Caller | None = None, headers: Mapping | None = None,
-        cookies: Mapping | None = None,
+        self, path: str, *, json=None, form=None, files=None, caller: Caller | None = None,
+        headers: Mapping | None = None, cookies: Mapping | None = None,
     ) -> Response:
-        return await self.request("POST", path, json=json, caller=caller, headers=headers, cookies=cookies)
+        return await self.request(
+            "POST", path, json=json, form=form, files=files, caller=caller, headers=headers, cookies=cookies
+        )
 
     async def put(
-        self, path: str, *, json=None, caller: Caller | None = None, headers: Mapping | None = None,
-        cookies: Mapping | None = None,
+        self, path: str, *, json=None, form=None, files=None, caller: Caller | None = None,
+        headers: Mapping | None = None, cookies: Mapping | None = None,
     ) -> Response:
-        return await self.request("PUT", path, json=json, caller=caller, headers=headers, cookies=cookies)
+        return await self.request(
+            "PUT", path, json=json, form=form, files=files, caller=caller, headers=headers, cookies=cookies
+        )
 
     async def patch(
-        self, path: str, *, json=None, caller: Caller | None = None, headers: Mapping | None = None,
-        cookies: Mapping | None = None,
+        self, path: str, *, json=None, form=None, files=None, caller: Caller | None = None,
+        headers: Mapping | None = None, cookies: Mapping | None = None,
     ) -> Response:
-        return await self.request("PATCH", path, json=json, caller=caller, headers=headers, cookies=cookies)
+        return await self.request(
+            "PATCH", path, json=json, form=form, files=files, caller=caller, headers=headers, cookies=cookies
+        )
 
     async def delete(
         self, path: str, *, caller: Caller | None = None, headers: Mapping | None = None,

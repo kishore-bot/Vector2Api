@@ -232,6 +232,7 @@ pub(super) fn server<'py>(
     }
     let inbox = Inbox::new(app_of.limits.max_queue)?;
     let door = door(py, app_of)?;
+    let login_cookie = door.cookie.as_ref().map(|cookie| cookie.name.to_string());
     let tenants = tenants(&app_of.limits);
     let operations = app_of.operations.iter().map(|(operation, _)| &**operation);
     // Made at the first route with a rate, unless the workers share counters.
@@ -254,6 +255,7 @@ pub(super) fn server<'py>(
         app_of.limits.once_key,
         languages.as_ref(),
         &answered,
+        app_of.limits.max_body_bytes,
     )?;
     // The web paths of the modules in use, after the app's own routes.
     if let Some(plan) = &app_of.modules {
@@ -401,7 +403,7 @@ pub(super) fn server<'py>(
         flows: app_of.flows.clone(),
         states,
     };
-    Ok(Server::new(
+    let mut made = Server::new(
         inbox,
         handlers,
         values,
@@ -413,7 +415,11 @@ pub(super) fn server<'py>(
         app_of.limits.slow_step,
         net,
         work,
-    ))
+    );
+    let mut rules = (*app_of.answers).clone();
+    rules.login_cookie = login_cookie;
+    made.rules = Arc::new(rules);
+    Ok(made)
 }
 
 /// What the port serves. Reads the certificate, so it is only made for a port.

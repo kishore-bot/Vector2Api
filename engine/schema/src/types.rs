@@ -89,6 +89,8 @@ pub enum Place {
     Body,
     Header,
     Cookie,
+    /// A field of a form.
+    Form,
 }
 
 impl Place {
@@ -99,6 +101,7 @@ impl Place {
             Self::Body => "body",
             Self::Header => "header",
             Self::Cookie => "cookie",
+            Self::Form => "form",
         }
     }
 }

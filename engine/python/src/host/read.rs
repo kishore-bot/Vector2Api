@@ -467,6 +467,13 @@ pub(super) fn app<'py>(
     }
     let logins = [modules.as_ref().and_then(|plan| plan.auth_cookie()), security.session_cookie.as_deref()];
     refuse_login_cookies(&compiled, logins)?;
+    let answered = config.answers().map_err(from_core)?;
+    let answers = Arc::new(super::out::Rules {
+        folders: answered.folders,
+        redirects: answered.redirects,
+        session_cookie: security.session_cookie.clone(),
+        login_cookie: None,
+    });
     let web = Web::read(&mut config, modules.as_ref(), security.session_cookie)?;
     if checking::active() {
         answers_tables(py, &units, compiled.iter().map(|(one, _)| &**one), apart)?;
@@ -541,6 +548,7 @@ pub(super) fn app<'py>(
         fresh: security.fresh,
         dpop,
         web,
+        answers,
         tokens,
         start,
         classes,

@@ -50,6 +50,7 @@ pub(crate) fn inputs(tools: &Tools<'_>, operation: &Operation) -> PyResult<Optio
             }
             Source::Client
                 | Source::CheckedBody(_)
+                | Source::Form(_)
                 | Source::LastEventId
                 | Source::Language(_)
                 | Source::Session

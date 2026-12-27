@@ -37,6 +37,8 @@ mod _engine {
     #[pymodule_export]
     use crate::host::{App, Asker, Server, Stats, Steps};
     #[pymodule_export]
+    use crate::host::{UploadBody, upload_save};
+    #[pymodule_export]
     use crate::bridge::session::Session;
     #[pymodule_export]
     use crate::bridge::typed::{TypedJson, typed_json};

@@ -5,6 +5,7 @@
 //! With VECTOR2_DPOP_KEY, the file of a key, each request carries a DPoP proof.
 
 mod dpop;
+mod form;
 mod request;
 
 use std::io::{IsTerminal as _, Read as _};
@@ -85,9 +86,13 @@ fn answer(py: Python<'_>, asked: &Call) -> Result<Answer, Failed> {
     };
     // Only now, and not for a read: a pipe that nobody closes would keep a
     // `GET` waiting.
-    let body = match method.as_str() {
-        "GET" | "HEAD" => Vec::new(),
-        _ => py.detach(input).map_err(Failed::Say)?,
+    let (content_type, body) = match method.as_str() {
+        "GET" | "HEAD" => (None, Vec::new()),
+        _ if !asked.form.is_empty() => {
+            let (kind, body) = form::built(&asked.form, MOST_BODY).map_err(Failed::Say)?;
+            (Some(kind), body)
+        }
+        _ => (None, py.detach(input).map_err(Failed::Say)?),
     };
     let ca = certificate(&folder)?;
     let key = std::env::var_os(dpop::KEY).filter(|file| !file.is_empty());
@@ -97,7 +102,7 @@ fn answer(py: Python<'_>, asked: &Call) -> Result<Answer, Failed> {
     if !cookies.is_empty() {
         headers.push(("cookie".to_owned(), cookies.join("; ")));
     }
-    let request = Request { method, path, body, token, ca, key, headers };
+    let request = Request { method, path, content_type, body, token, ca, key, headers };
     match (&asked.url, app) {
         (Some(url), _) => py.detach(|| send(url, &request)).map_err(Failed::Say),
         (None, Some(app)) => served(py, &app, request),
