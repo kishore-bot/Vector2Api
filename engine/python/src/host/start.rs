@@ -208,6 +208,7 @@ pub(super) fn server<'py>(
     let mut rates = taken.as_ref().and_then(|taken| taken.rates.clone());
     // Before the routes: a marked route without its module stops the start.
     let (steps, gated) = gated::steps(app_of)?;
+    let languages = app_of.web.languages()?;
     let mut routes = routes(
         operations,
         directs,
@@ -218,7 +219,8 @@ pub(super) fn server<'py>(
         &mut rates,
         &feature_gates(&app_of.unit_gates),
         app_of.limits.once_key,
-    );
+        languages.as_ref(),
+    )?;
     // The web paths of the modules in use, after the app's own routes.
     if let Some(plan) = &app_of.modules {
         let set = modules::current()?;
@@ -243,7 +245,7 @@ pub(super) fn server<'py>(
         Ok(app) => app,
         Err(error) => stop!("{error}"),
     };
-    let app = app_of.web.apply(app)?;
+    let app = app_of.web.apply(app, languages)?;
     let app = app
         .with_problem_details(app_of.server.errors == ErrorShape::Problem)
         .with_headers(headers);

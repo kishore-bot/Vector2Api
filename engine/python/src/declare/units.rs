@@ -60,6 +60,8 @@ pub(crate) enum Source {
     Client,
     /// The `Last-Event-ID` header.
     LastEventId,
+    /// The optional languages module supplies the negotiated tag.
+    Language(Py<PyAny>),
     Path(usize, Argument),
     Query(usize, Argument),
     Body(Builder),
@@ -145,6 +147,10 @@ pub(crate) struct Chained {
 }
 
 impl Operation {
+    pub fn takes_language(&self) -> bool {
+        self.sources.iter().any(|source| matches!(source, Source::Language(_)))
+    }
+
     /// A stream or a session: it lasts as long as its client, so it has no
     /// deadline, no answer to share and no transaction around it.
     pub fn live(&self) -> bool {
@@ -203,6 +209,15 @@ impl Draft {
         }
         Ok(operation)
     }
+}
+
+// Import the optional package only when its class is already a handler hint.
+fn language_type(hint: &Bound<'_, PyAny>) -> PyResult<bool> {
+    if !hint.is_instance_of::<PyType>() || module_of(hint) != "vector2.languages" {
+        return Ok(false);
+    }
+    let language = hint.py().import("vector2.languages")?.getattr("Language")?;
+    Ok(hint.is(&language))
 }
 
 pub(super) type Wiring<'w, 't, 'py> = Graph<'w, PyWorld<'t, 'py>>;
@@ -419,6 +434,16 @@ impl<'py> Handler<'_, 'py> {
             }
             if is_class::<ClientAddress>(&hint) {
                 sources.push(Source::Client);
+                continue;
+            }
+            if language_type(&hint)? {
+                if mark.share {
+                    stop!("{place}: a Language can differ between requests. Remove share=True.");
+                }
+                if mark.once {
+                    stop!("{place}: once=True can replay an answer in another language. Remove once=True.");
+                }
+                sources.push(Source::Language(hint.unbind()));
                 continue;
             }
             let shape = tools.shape(&hint, &here)?;

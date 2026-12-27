@@ -1,22 +1,22 @@
-//! `[cors]`, `[compression]` and the session cookie of `[security]`: read when the
-//! app is made, and given to the engine when its server is made.
+//! Web settings are read when the app is made and applied when its server starts.
 
 use std::sync::Arc;
 
 use pyo3::PyResult;
 use v2_config::{CompressionSettings, Config, CorsSettings};
-use v2_runtime::{App as Routes, Coding, Compression};
+use v2_runtime::{App as Routes, Coding, Compression, Languages};
 use v2_security::{CorsRules, Origins, WriteRule};
 
 use super::doors::Recording;
 use super::encoder::{ModuleEncoder, SERVICE};
-use super::modules;
+use super::{languages, modules};
 use crate::errors::{from_core, stop};
 
 pub(super) struct Web {
     cors: Option<CorsSettings>,
     /// Set only when a module in use compresses.
     compression: Option<CompressionSettings>,
+    languages: bool,
     session_cookie: Option<String>,
     /// `[pulse]`.
     pulse: Recording,
@@ -47,16 +47,26 @@ impl Web {
             None => in_use.then(CompressionSettings::default),
         };
         let pulse = Recording::read(config, modules.is_some_and(|plan| plan.gives("pulse.read/1")))?;
+        let languages = modules.is_some_and(|plan| plan.gives(languages::INFO));
         Ok(Self {
             cors,
             compression,
+            languages,
             session_cookie,
             pulse,
         })
     }
 
+    /// The catalog shared by the route arguments and the HTTP response policy.
+    pub fn languages(&self) -> PyResult<Option<Arc<Languages>>> {
+        if self.languages {
+            return languages::opened(&modules::current()?).map(Some);
+        }
+        Ok(None)
+    }
+
     /// The app with these settings. It must have all its routes.
-    pub fn apply(&self, app: Routes) -> PyResult<Routes> {
+    pub fn apply(&self, app: Routes, languages: Option<Arc<Languages>>) -> PyResult<Routes> {
         let mut app = self.pulse.apply(app)?;
         if let Some(cookie) = &self.session_cookie {
             let origins = self.cors.as_ref().map_or(&[][..], |cors| &cors.origins);
@@ -85,6 +95,9 @@ impl Web {
                 codings,
                 Arc::new(encoder),
             ));
+        }
+        if let Some(languages) = languages {
+            app = app.with_languages(languages);
         }
         Ok(app)
     }

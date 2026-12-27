@@ -1,9 +1,11 @@
-//! What `[cors]`, `[compression]` and the session cookie add to a request. All of
-//! it is decided at startup; an app without these settings pays one check.
+//! Web settings decided at startup. An app without answer processing pays one check.
 
 mod accept;
 mod compress;
+mod languages;
 mod version;
+
+use std::sync::Arc;
 
 use http::header::{ACCESS_CONTROL_REQUEST_METHOD, ORIGIN};
 use http::{HeaderMap, HeaderValue, Method, StatusCode};
@@ -13,6 +15,7 @@ use v2_security::{Cors, CorsRules, WriteRule, is_preflight, one_header};
 
 pub use accept::{Accepted, Coding};
 pub use compress::{Compression, Encoded, Encoder, PendingEncode};
+pub use languages::{LanguageCatalog, Languages};
 pub use version::Version;
 pub(crate) use version::gone as gone_version;
 
@@ -29,6 +32,8 @@ pub struct Asked {
     pub(crate) origin: Option<HeaderValue>,
     /// Read only with `[compression]`.
     pub(crate) accept: Accepted,
+    /// `Accept-Language`, read only with several languages.
+    language: Option<HeaderValue>,
     pub(crate) head: bool,
     preflight: bool,
 }
@@ -68,6 +73,7 @@ impl App {
     /// value cannot be a header.
     pub fn with_cors(mut self, rules: CorsRules) -> Option<Self> {
         self.cors = Some(Cors::new(rules)?);
+        self.finish_web = true;
         Some(self)
     }
 
@@ -80,6 +86,14 @@ impl App {
     /// Compress answers that gain from it.
     pub fn with_compression(mut self, compression: Compression) -> Self {
         self.compression = Some(compression);
+        self.finish_web = true;
+        self
+    }
+
+    /// Select a language for HTTP answers and localize configured error messages.
+    pub fn with_languages(mut self, languages: Arc<Languages>) -> Self {
+        self.languages = Some(languages);
+        self.finish_web = true;
         self
     }
 
@@ -113,7 +127,7 @@ impl App {
     }
 
     pub(crate) fn asked_of(&self, method: &Method, headers: &HeaderMap) -> Option<Asked> {
-        if self.cors.is_none() && self.compression.is_none() {
+        if !self.finish_web {
             return None;
         }
         let origin = match self.cors {
@@ -130,6 +144,7 @@ impl App {
         Some(Asked {
             origin,
             accept,
+            language: self.languages.as_ref().and_then(|languages| languages.wanted(headers)),
             head: *method == Method::HEAD,
             preflight: self.cors.is_some() && is_preflight(method, headers),
         })
@@ -138,6 +153,9 @@ impl App {
     pub(crate) fn finish_answer(&self, asked: Asked, response: &mut Response) -> Option<PendingEncode> {
         if let Some(cors) = &self.cors {
             cors.answer(asked.origin.as_ref(), &mut response.headers);
+        }
+        if let Some(languages) = &self.languages {
+            languages.finish(asked.language.as_ref(), response);
         }
         self.compression.as_ref()?.decide(&asked, response)
     }

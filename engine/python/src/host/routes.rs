@@ -5,19 +5,21 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use http::Method;
+use pyo3::PyResult;
 use v2_config::LimitSettings;
 use v2_core::limits::Gate;
 use v2_core::{TenantLimits, Tenants};
 use v2_router::QuerySchema;
-use v2_runtime::{Call, Reply, Route, SessionRule};
+use v2_runtime::{Call, Languages, Reply, Route, SessionRule};
 use v2_security::{RateStore, RouteRate, local_rates};
 
 use super::auth::Door;
 use super::doors::Around;
 use super::direct::{self, Direct};
 use super::share::{self, Sharing};
-use crate::bridge::inbox::{Inbox, operation};
+use crate::bridge::inbox::{Inbox, localized_operation, operation};
 use crate::declare::Operation;
+use crate::errors::stop;
 
 /// The limits of each tenant, for all routes of the app and of its modules. Per
 /// worker: with several workers, each one counts its own tenants. Tenants are
@@ -103,7 +105,8 @@ pub(super) fn routes<'a>(
     features: &[Option<Arc<Gate>>],
     // `[limits] once_key`.
     max_key: usize,
-) -> Vec<Route> {
+    languages: Option<&Arc<Languages>>,
+) -> PyResult<Vec<Route>> {
     let mut gates: HashMap<usize, Arc<Gate>> = HashMap::new();
     let mut routes = Vec::new();
     let operations: Vec<_> = operations.collect();
@@ -119,9 +122,18 @@ pub(super) fn routes<'a>(
             Some(step) => (Some(step.around), step.max_body, step.rate),
             None => (None, None, None),
         };
-        let route = match direct {
-            Some(direct) => at(method).route(&sharing, direct::operation(direct), around),
-            None => at(method).route(&sharing, operation(inbox.clone(), number), around),
+        let route = if from.takes_language() {
+            let Some(languages) = languages else {
+                stop!("{} takes a Language. Add \"languages\" to [modules] use in vector.toml.", from.name);
+            };
+            let run = localized_operation(inbox.clone(), number, Some(languages.clone()));
+            // One language never reads the headers.
+            at(method).route(&sharing, run, around).request(languages.varies())
+        } else {
+            match direct {
+                Some(direct) => at(method).route(&sharing, direct::operation(direct), around),
+                None => at(method).route(&sharing, operation(inbox.clone(), number), around),
+            }
         };
         let mut route = route
             .path_params(from.path_params.clone())
@@ -175,5 +187,5 @@ pub(super) fn routes<'a>(
         }
         routes.push(route);
     }
-    routes
+    Ok(routes)
 }

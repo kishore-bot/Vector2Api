@@ -50,6 +50,7 @@ pub(crate) fn inputs(tools: &Tools<'_>, operation: &Operation) -> PyResult<Optio
             }
             Source::Client
                 | Source::LastEventId
+                | Source::Language(_)
                 | Source::Session
                 | Source::Injected(_) => return Ok(None),
         };

@@ -1,0 +1,6 @@
+[module]
+name = "languages"
+about = "Messages and HTTP errors in the language of the request"
+state = "trial"
+needs = []
+gives = ["languages.info/1", "languages.choose/1", "languages.error/1", "languages.text/1"]

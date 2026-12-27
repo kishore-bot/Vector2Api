@@ -29,4 +29,4 @@ pub use session::{
     Frame, Incoming, Received, Sent, SessionEvent, SessionInput, SessionLimits, SessionLink,
     SessionRule,
 };
-pub use web::{Accepted, Asked, Coding, Compression, Encoded, Encoder, PendingEncode, Version};
+pub use web::{Accepted, Asked, Coding, Compression, Encoded, Encoder, LanguageCatalog, Languages, PendingEncode, Version};

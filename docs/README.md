@@ -30,6 +30,7 @@
 - [brokers.md](brokers.md): messages from and to Kafka, NATS, RabbitMQ and others.
 - [mqtt.md](mqtt.md): `@on_message` for messages of devices, and events out over MQTT 5.
 - [services.md](services.md): one code base as several services, calls between them, certificates.
+- [languages.md](languages.md): texts and errors in the language of the client.
 - [static.md](static.md), [uploads.md](uploads.md), [files.md](files.md): files to and from clients.
 - [openapi.md](openapi.md): the description of your API.
 - [agent-memory.md](agent-memory.md): agents that remember notes about their user.

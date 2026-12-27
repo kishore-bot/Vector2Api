@@ -6361,6 +6361,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "v2-languages"
+version = "2.0.0-dev"
+dependencies = [
+ "toml 1.2.3+spec-1.1.0",
+ "v2-sdk",
+]
+
+[[package]]
 name = "v2-loader"
 version = "2.0.0-dev"
 dependencies = [

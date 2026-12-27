@@ -13,7 +13,7 @@ use bytes::Bytes;
 use tokio::sync::{Notify, oneshot};
 use v2_core::pulse::Trace;
 use v2_core::{Error, Response};
-use v2_runtime::{Call, Reply, SessionLink};
+use v2_runtime::{Call, Languages, Reply, SessionLink};
 use v2_schema::{Data, Value};
 use v2_security::Verified;
 
@@ -37,6 +37,7 @@ pub(crate) struct Job {
     /// Server-sent events, when the handler streams.
     pub events: bool,
     pub last_event_id: Option<Box<str>>,
+    pub language: Option<Arc<str>>,
     pub essential: bool,
     /// Set for a session: the handler talks through it.
     pub session: Option<Arc<SessionLink>>,
@@ -181,7 +182,13 @@ impl Inbox {
     }
 
     /// Queues a call, or returns `None` when the queue is full.
-    fn call(&self, handler: usize, call: Call, once: Option<Box<Sent>>) -> Option<(u64, oneshot::Receiver<Answer>)> {
+    fn call(
+        &self,
+        handler: usize,
+        call: Call,
+        once: Option<Box<Sent>>,
+        language: Option<Arc<str>>,
+    ) -> Option<(u64, oneshot::Receiver<Answer>)> {
         let (reply, answer) = oneshot::channel();
         let mut state = self.lock();
         if state.len() >= self.capacity {
@@ -204,6 +211,7 @@ impl Inbox {
             client: call.client,
             events: call.events,
             last_event_id: call.last_event_id,
+            language,
             essential: call.essential,
             session: call.session,
             once,
@@ -352,9 +360,23 @@ pub(crate) fn operation(
     inbox: Arc<Inbox>,
     handler: usize,
 ) -> impl Fn(Call, Bytes) -> Reply + Send + Sync + 'static {
+    localized_operation(inbox, handler, None)
+}
+
+/// The operation behind a Python route that may take its language.
+pub(crate) fn localized_operation(
+    inbox: Arc<Inbox>,
+    handler: usize,
+    languages: Option<Arc<Languages>>,
+) -> impl Fn(Call, Bytes) -> Reply + Send + Sync + 'static {
     move |call, body| {
         let once = call.key.as_ref().map(|key| Sent::of(key, &body));
-        let Some((id, answer)) = inbox.call(handler, call, once) else {
+        let spoken = languages.as_ref().map(|languages| {
+            let language = call.request.as_deref().map_or(0, |request| languages.chosen(&request.headers));
+            (languages.clone(), language)
+        });
+        let tag = spoken.as_ref().map(|(languages, language)| languages.tag(*language));
+        let Some((id, answer)) = inbox.call(handler, call, once, tag) else {
             return Reply::Now(Error::Busy.into());
         };
         let mut ticket = Ticket {
@@ -364,23 +386,30 @@ pub(crate) fn operation(
         };
         let inbox = inbox.clone();
         Reply::Later(Box::pin(async move {
-            let answer = answer.await;
-            if let Ok(Answer::Stream(pipe, events)) = answer {
-                return pipe::response(pipe, events, inbox, ticket);
-            }
-            if let Ok(Answer::Flow(mut flow, events)) = answer {
-                if let Some(error) = flow.refused().await {
-                    ticket.finish();
-                    return refusal(&error);
+            let mut response = match answer.await {
+                Ok(Answer::Stream(pipe, events)) => pipe::response(pipe, events, inbox, ticket),
+                Ok(Answer::Flow(mut flow, events)) => {
+                    if let Some(error) = flow.refused().await {
+                        ticket.finish();
+                        refusal(&error)
+                    } else {
+                        flows::response(*flow, events, ticket)
+                    }
                 }
-                return flows::response(*flow, events, ticket);
-            }
-            ticket.finish();
-            match answer {
-                Ok(Answer::Full(response)) => response,
+                Ok(Answer::Full(response)) => {
+                    ticket.finish();
+                    response
+                }
                 // The Python side is gone, for example after its loop has closed.
-                _ => Error::Internal.into(),
+                _ => {
+                    ticket.finish();
+                    Error::Internal.into()
+                }
+            };
+            if let Some((languages, language)) = spoken {
+                languages.label(language, &mut response);
             }
+            response
         }))
     }
 }

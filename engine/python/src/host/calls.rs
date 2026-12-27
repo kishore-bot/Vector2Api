@@ -41,6 +41,7 @@ struct Input {
     data: Option<Data>,
     client: Option<Box<IpAddr>>,
     last_event_id: Option<Box<str>>,
+    language: Option<Arc<str>>,
     session: Option<Py<Session>>,
     /// The `Idempotency-Key` of a route with `once=True`.
     once: Option<Box<Sent>>,
@@ -72,6 +73,7 @@ impl Server {
             data: job.data,
             client: job.client,
             last_event_id: job.last_event_id,
+            language: job.language,
             once: job.once,
             trace: job.trace,
             // A stream has no end of its own.
@@ -238,6 +240,12 @@ impl Server {
             Source::LastEventId => {
                 let value = input.last_event_id.as_deref().map(str::to_owned);
                 Ok(Bound::new(py, LastEventId { value })?.into_any())
+            }
+            Source::Language(class) => {
+                let tag = input.language.as_deref().ok_or_else(|| {
+                    PyRuntimeError::new_err("this route has no configured language")
+                })?;
+                class.bind(py).call1((tag,))
             }
             Source::Client => {
                 let ip = input.client.as_ref().map(ToString::to_string);

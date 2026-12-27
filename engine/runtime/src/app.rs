@@ -20,7 +20,7 @@ use crate::request::{Call, Head};
 use crate::route::Route;
 use crate::service::{Reply, Service};
 use crate::session::{SessionRule, upgrade_needed};
-use crate::web::{Asked, Compression, PendingEncode, gone_version};
+use crate::web::{Asked, Compression, Languages, PendingEncode, gone_version};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BuildError {
@@ -62,6 +62,8 @@ pub struct App {
     pub(crate) cors: Option<Cors>,
     pub(crate) writes: Option<WriteRule>,
     pub(crate) compression: Option<Compression>,
+    pub(crate) languages: Option<Arc<Languages>>,
+    pub(crate) finish_web: bool,
 }
 
 impl fmt::Debug for App {
@@ -105,6 +107,8 @@ impl App {
             cors: None,
             writes: None,
             compression: None,
+            languages: None,
+            finish_web: false,
         })
     }
 

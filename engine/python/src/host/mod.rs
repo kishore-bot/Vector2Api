@@ -18,6 +18,7 @@ mod encoder;
 mod events_list;
 mod gated;
 mod hooked;
+mod languages;
 mod made_paths;
 mod make;
 mod modules;
