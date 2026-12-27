@@ -72,6 +72,11 @@ features/orders/
   two permissions.
 - **Tests** run on a database with `test` in its name only, and empty it.
 
+**Without a database module** there is no `model.py` and no `repo.py`: the
+service keeps the rows in memory, each worker its own, and a restart empties
+them. The routes are the same. The command says how to get a table: add the
+database, delete the feature and its two places in `app.py`, and make it again.
+
 It adds the feature to `App(...)` in `app.py`, and in a split app to one service.
 No file of another feature is changed, and no file is written over. When
 `app.py` does not have exactly one `App(...)` call, or already uses the name, it

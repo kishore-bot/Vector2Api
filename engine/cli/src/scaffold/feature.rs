@@ -118,9 +118,7 @@ pub fn new_feature(
             made.left.push(format!("then {service_line}"));
         }
     }
-    if has.database {
-        made.left.extend(notes(name, &has, &app.callers, wired));
-    }
+    made.left.extend(notes(name, &has, &app.callers, wired));
     if has.testing {
         made.left.push("run the new test with pytest".into());
     }
@@ -129,15 +127,13 @@ pub fn new_feature(
 
 /// The files with their texts. Without `testing` no test is written.
 fn feature_files(name: &str, has: &Has) -> Vec<(String, String)> {
-    if !has.database {
-        let mut files = templates::feature_files(name);
-        if has.testing {
-            files.push(templates::test_file(name));
-        }
-        return files;
-    }
     let fields = [Field::title()];
-    let plan = Plan { name, fields: &fields, tenants: has.tenants };
+    let plan = Plan {
+        name,
+        fields: &fields,
+        database: has.database,
+        tenants: has.database && has.tenants,
+    };
     let mut files = full::files(&plan);
     if !has.testing {
         files.retain(|(path, _)| !path.ends_with(&format!("/test_{name}.py")));
@@ -159,7 +155,13 @@ fn notes(name: &str, has: &Has, callers: &Callers, wired: bool) -> Vec<String> {
         ),
         Callers::Tokens => format!("add {permissions} to a token of tokens= in app.py"),
     }];
-    if has.tenants {
+    if !has.database {
+        out.push(format!(
+            "no database module is in use, so the rows are kept in memory. For a table: vector2 \
+             install sqlite --from FOLDER, add [db] with kind = \"sqlite\" and name = \"app.db\", \
+             then delete features/{name} and its two places in app.py and make it again"
+        ));
+    } else if has.tenants {
         out.push("the table has tenant=True, as other tables of the app do".into());
     }
     if has.testing && has.unmarked {

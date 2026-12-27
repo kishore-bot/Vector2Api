@@ -10,6 +10,7 @@ const DTO: &str = include_str!("full_in/dto.py.in");
 const ERRORS: &str = include_str!("full_in/errors.py.in");
 const REPO: &str = include_str!("full_in/repo.py.in");
 const SERVICE: &str = include_str!("full_in/service.py.in");
+const SERVICE_MEMORY: &str = include_str!("full_in/service_memory.py.in");
 const UNIT: &str = include_str!("full_in/unit.py.in");
 const TEST: &str = include_str!("full_in/test.py.in");
 
@@ -17,6 +18,9 @@ const TEST: &str = include_str!("full_in/test.py.in");
 pub(super) struct Plan<'a> {
     pub name: &'a str,
     pub fields: &'a [Field],
+    /// A database module is in use. Else the service keeps the rows.
+    pub database: bool,
+    /// Only with a database: a table of the app says `tenant=True`.
     pub tenants: bool,
 }
 
@@ -160,6 +164,14 @@ pub(super) fn files(plan: &Plan<'_>) -> Vec<(String, String)> {
         format!("        return add(\n            {row}(\n{inner}            )\n        )")
     };
     let save_row = call(8, &format!("save({row}, id, "), &args, ")");
+    let mut kept = vec!["id=id".to_owned(), "created=created".to_owned()];
+    kept.extend(args.iter().cloned());
+    let keep_row = call(8, &format!("self.rows[id] = {one}Out("), &kept, ")");
+    // A cursor of rows in memory is a number, and the engine checks it.
+    let (cursor, vector_words) = match plan.database {
+        true => ("str | None", "Range, "),
+        false => ("Annotated[str, Pattern(\"[0-9]{1,18}\")] | None", "Pattern, Range, "),
+    };
     let other_tenant = match plan.tenants {
         true => "    other = caller(\"eve\", tenant=\"other\", allow=[*ADA.permissions])\n    \
                  assert client.get(f\"/{{name}}/{one.id}\", caller=other).status == 404\n",
@@ -192,8 +204,9 @@ pub(super) fn files(plan: &Plan<'_>) -> Vec<(String, String)> {
                 ("out_fields", &out_fields),
                 ("add_row", &add_row),
                 ("save_row", &save_row),
-                ("cursor", "str | None"),
-                ("vector_words", "Range, "),
+                ("cursor", cursor),
+                ("vector_words", vector_words),
+                ("keep_row", &keep_row),
                 ("values", &values),
                 ("first", &all[0].name),
                 ("other_tenant", &other_tenant),
@@ -201,14 +214,20 @@ pub(super) fn files(plan: &Plan<'_>) -> Vec<(String, String)> {
         )
     };
     let file = |file: &str, text: String| (format!("features/{name}/{file}"), text);
-    vec![
+    let mut out = vec![
         file("__init__.py", filled(INIT, "")),
-        file("model.py", filled(MODEL, &imports)),
         file("dto.py", filled(DTO, &dto_imports)),
         file("errors.py", filled(ERRORS, "")),
-        file("repo.py", filled(REPO, "")),
-        file("service.py", filled(SERVICE, "")),
-        file("unit.py", filled(UNIT, "")),
-        file(&format!("test_{name}.py"), filled(TEST, &test_imports)),
-    ]
+    ];
+    match plan.database {
+        true => out.extend([
+            file("model.py", filled(MODEL, &imports)),
+            file("repo.py", filled(REPO, "")),
+            file("service.py", filled(SERVICE, "")),
+        ]),
+        false => out.push(file("service.py", filled(SERVICE_MEMORY, ""))),
+    }
+    out.push(file("unit.py", filled(UNIT, "")));
+    out.push(file(&format!("test_{name}.py"), filled(TEST, &test_imports)));
+    out
 }

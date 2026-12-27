@@ -1,0 +1,41 @@
+from datetime import UTC, datetime
+
+from vector2 import service
+
+from features.{{name}}.dto import New{{One}}, {{One}}Out, {{One}}Page
+from features.{{name}}.errors import {{One}}NotFound
+
+
+@service
+class {{One}}Service:
+    """Keeps the rows in memory: each worker its own, and a restart empties them."""
+
+    def __init__(self) -> None:
+        self.rows: dict[int, {{One}}Out] = {}
+        self.last = 0
+
+    async def add(self, new: New{{One}}) -> {{One}}Out:
+        self.last += 1
+        return self._keep(self.last, datetime.now(UTC), new)
+
+    async def page(self, size: int, cursor: str | None) -> {{One}}Page:
+        after = int(cursor or 0)
+        found = [one for one in self.rows.values() if one.id > after]
+        more = len(found) > size
+        return {{One}}Page(found[:size], str(found[size - 1].id) if more else None)
+
+    async def one(self, id: int) -> {{One}}Out:
+        if id not in self.rows:
+            raise {{One}}NotFound(f"there is no {{words}} {id}")
+        return self.rows[id]
+
+    async def change(self, id: int, new: New{{One}}) -> {{One}}Out:
+        return self._keep(id, (await self.one(id)).created, new)
+
+    async def remove(self, id: int) -> None:
+        await self.one(id)
+        del self.rows[id]
+
+    def _keep(self, id: int, created: datetime, new: New{{One}}) -> {{One}}Out:
+{{keep_row}}
+        return self.rows[id]

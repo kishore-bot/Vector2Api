@@ -162,6 +162,33 @@ fn a_new_feature_joins_the_app_and_the_only_service() {
 }
 
 #[test]
+fn without_a_database_the_service_keeps_the_rows_and_with_one_there_is_a_table() {
+    let root = folder("kinds");
+    new_app(&env(&root), &asked("shop", Shape::Modular), &taken()).expect("made");
+    let root = root.join("shop");
+    let app = root.join("app.py");
+    let source = AppSource { file: &app, wired: Err("x".into()), callers: Callers::Module };
+    let make = |name: &str| {
+        let asked = NewFeature { name: name.into(), service: None, target: Target::parse("app.py") };
+        new_feature(&root, &asked, &taken(), &source).expect("made")
+    };
+    let made = make("orders");
+    let has = |made: &super::Made, end: &str| made.files.iter().any(|one| one.ends_with(end));
+    assert!(!has(&made, "model.py") && !has(&made, "repo.py") && has(&made, "dto.py"));
+    assert!(made.left.iter().any(|line| line.contains("kept in memory")), "{:?}", made.left);
+    let config = fs::read_to_string(root.join("vector.toml")).expect("read");
+    fs::write(root.join("vector.toml"), format!("{config}[modules]\nuse = [\"postgres\"]\n")).expect("file");
+    let made = make("categories");
+    assert!(has(&made, "model.py") && has(&made, "repo.py"), "{:?}", made.files);
+    for file in made.files.iter().filter(|one| one.ends_with(".py")) {
+        parses(file, &fs::read_to_string(root.join(file)).expect("written"));
+    }
+    let model = fs::read_to_string(root.join("features/categories/model.py")).expect("read");
+    assert!(model.contains("class Category(Model):\n"), "{model}");
+    let _ = fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+#[test]
 fn a_split_app_keeps_its_config_when_app_py_is_not_changed() {
     let root = folder("unwired");
     new_app(&env(&root), &asked("shop", Shape::Services), &taken()).expect("made");
