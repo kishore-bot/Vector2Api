@@ -36,6 +36,8 @@ Usage:
       What each setting of the app in this folder is, and where it comes from.
       No app start, no network, no secret is printed. check: the rules of each
       flavor, exit code 1 on a broken one.
+  vector2 secrets init [--flavor FLAVOR]
+      Make the key of a flavor, once, before its first secret. Keep a copy.
   vector2 secrets set|remove NAME [--flavor FLAVOR]
   vector2 secrets list|services [--flavor FLAVOR]
       The encrypted secrets of the app in this folder. The flavor is dev by

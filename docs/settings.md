@@ -209,6 +209,22 @@ class MailSettings:
 has its own key in `.vector/keys/`, which must not be committed. A server reads
 its key from the file named by `VECTOR_KEY_FILE`.
 
+In a new app, make the key of a flavor once, before its first secret:
+
+```bash
+vector2 secrets init --flavor dev
+```
+
+```text
+made the key for dev: /home/you/shop/.vector/keys/dev.key
+Keep a copy in a safe place: without it the secrets of dev are lost. Never commit it
+```
+
+`.vector/` gets its own `.gitignore`, so Git does not see the key. `init` never
+writes over a key, and it makes none when `secrets.toml` already holds values of
+that flavor: a new key could not open them, so copy the key from a colleague or
+the server.
+
 Store a value with this command. It asks for the value and does not show it:
 
 ```bash
@@ -220,7 +236,7 @@ stored mail.password for dev in secrets.toml
 ```
 
 `vector2 secrets list` shows the names, never the values. `vector2 secrets
-remove mail.password` takes one out. Without `--flavor` all three use `dev`.
+remove mail.password` takes one out. Without `--flavor` each of them uses `dev`.
 
 A missing secret stops the app before it serves, with the command to run:
 

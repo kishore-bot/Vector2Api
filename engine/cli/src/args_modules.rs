@@ -46,10 +46,10 @@ pub fn parse_modules(word: &str, rest: &[String]) -> Result<Job, String> {
     }
 }
 
-/// `secrets set|list|remove [NAME] [--flavor F]`. The default flavor is dev.
+/// `secrets init|set|list|remove [NAME] [--flavor F]`. The default flavor is dev.
 pub fn parse_secrets(rest: &[String]) -> Result<Action, String> {
     let Some((action, rest)) = rest.split_first() else {
-        return Err("name a secrets action: set, list, remove or services. Example: vector2 secrets set mail.password --flavor dev".into());
+        return Err("name a secrets action: init, set, list, remove or services. Example: vector2 secrets set mail.password --flavor dev".into());
     };
     let mut name = None;
     let mut flavor = "dev".to_string();
@@ -69,13 +69,14 @@ pub fn parse_secrets(rest: &[String]) -> Result<Action, String> {
         return Err(texts::bad_flavor(&flavor));
     }
     match (action.as_str(), name) {
+        ("init", None) => Ok(Action::Init { flavor }),
         ("set", Some(name)) => Ok(Action::Set { name, flavor }),
         ("remove", Some(name)) => Ok(Action::Remove { name, flavor }),
         ("list", None) => Ok(Action::List { flavor }),
         ("services", None) => Ok(Action::Services { flavor }),
         ("set" | "remove", None) => Err(format!("secrets {action} needs a NAME, for example: vector2 secrets {action} mail.password")),
-        ("list", Some(_)) => Err("secrets list takes no NAME".into()),
-        _ => Err(format!("unknown secrets action {action}. Use set, list, remove or services")),
+        ("list" | "init", Some(_)) => Err(format!("secrets {action} takes no NAME")),
+        _ => Err(format!("unknown secrets action {action}. Use init, set, list, remove or services")),
     }
 }
 
@@ -123,6 +124,9 @@ mod tests {
             parse_secrets(&words("list --flavor uat")).unwrap(),
             Action::List { flavor: "uat".into() }
         );
+        assert_eq!(parse_secrets(&words("init")).unwrap(), Action::Init { flavor: "dev".into() });
+        assert_eq!(parse_secrets(&words("init --flavor=uat")).unwrap(), Action::Init { flavor: "uat".into() });
+        assert!(parse_secrets(&words("init mail.password")).is_err());
         assert!(parse_secrets(&words("set")).is_err());
         assert!(parse_secrets(&words("list mail.password")).is_err());
         assert!(parse_secrets(&words("set a --flavor prod")).is_err());

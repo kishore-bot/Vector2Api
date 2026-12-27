@@ -1,4 +1,4 @@
-//! `vector2 secrets`: set, list and remove the secrets of one flavor.
+//! `vector2 secrets`: make the key of a flavor, then set, list and remove its secrets.
 //!
 //! It uses the vault of `vault.rs`: the names are in `secrets.toml`, the values
 //! are sealed, and the key of the flavor is in `.vector/keys/`. Only names are
@@ -15,6 +15,8 @@ use crate::{FLAVORS, SECRETS_FILE, Vault};
 /// One action of `vector2 secrets`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
+    /// Makes the key of the flavor, once.
+    Init { flavor: String },
     Set { name: String, flavor: String },
     List { flavor: String },
     Remove { name: String, flavor: String },
@@ -27,6 +29,7 @@ pub enum Action {
 /// success (it may be empty), or the message for `error: ...`.
 pub fn run(action: &Action, folder: &Path) -> Result<String, String> {
     match action {
+        Action::Init { flavor } => init(folder, flavor),
         Action::Set { name, flavor } => set(folder, name, flavor),
         Action::List { flavor } => list(folder, flavor),
         Action::Remove { name, flavor } => remove(folder, name, flavor),
@@ -41,16 +44,34 @@ fn set(folder: &Path, name: &str, flavor: &str) -> Result<String, String> {
     let vault = open(folder, flavor)?;
     let key = vault.key_file();
     if !key.exists() {
-        return Err(format!(
-            "the key for {flavor} is missing: {}. Put the key that your team uses there, then run \
-             this again. Nothing was changed",
-            key.display()
-        ));
+        return Err(no_key(&vault, flavor));
     }
     let prompt = format!("{name} for {flavor}: ");
     let value = terminal::read_value(&prompt)
         .map_err(|error| format!("cannot read the value: {error}. Nothing was changed"))?;
     store(folder, name, flavor, &value)
+}
+
+/// Why nothing can be stored yet, with what to do. A new key is offered only while
+/// the flavor has no secret: it could not open the values that are there.
+fn no_key(vault: &Vault, flavor: &str) -> String {
+    let path = vault.key_file();
+    let todo = match vault.names().next() {
+        None => format!("Make it with `vector2 secrets init --flavor {flavor}`"),
+        Some(_) => format!("{SECRETS_FILE} has secrets for {flavor}, so put the key that your team uses there"),
+    };
+    format!("the key for {flavor} is missing: {}. {todo}, then run this again. Nothing was changed", path.display())
+}
+
+/// Says where the key is, never what it is.
+fn init(folder: &Path, flavor: &str) -> Result<String, String> {
+    check_flavor(flavor)?;
+    let path = open(folder, flavor)?.init().map_err(|error| error.to_string())?;
+    Ok(format!(
+        "made the key for {flavor}: {}\nKeep a copy in a safe place: without it the secrets of {flavor} are lost. \
+         Never commit it",
+        path.display()
+    ))
 }
 
 /// Seals `value` under `name` in the vault of `flavor`. Split from `set`, so
@@ -104,7 +125,7 @@ fn check_name(name: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_flavor, check_name, list, remove, store};
+    use super::{Action, check_flavor, check_name, list, remove, run, set, store};
     use crate::Vault;
 
     #[test]
@@ -154,6 +175,55 @@ mod tests {
         assert_eq!(list(folder.path(), "dev").unwrap(), "mail.password");
         remove(folder.path(), "mail.password", "dev").unwrap();
         assert_eq!(list(folder.path(), "dev").unwrap(), "");
+    }
+
+    fn init_dev(folder: &std::path::Path) -> Result<String, String> {
+        run(&Action::Init { flavor: "dev".into() }, folder)
+    }
+
+    #[test]
+    fn init_makes_the_key_and_says_where_not_what() {
+        let folder = tempfile::tempdir().unwrap();
+        let text = init_dev(folder.path()).unwrap();
+        let path = folder.path().join(".vector/keys/dev.key");
+        let key = std::fs::read_to_string(&path).unwrap();
+        let secret = key.trim().rsplit(':').next().unwrap();
+        assert!(text.contains(&path.display().to_string()) && text.contains("Never commit"), "{text}");
+        assert!(!text.contains(secret), "{text}");
+        // Git does not see it, also without a .gitignore of the project.
+        assert_eq!(std::fs::read_to_string(folder.path().join(".vector/.gitignore")).unwrap(), "*\n");
+        store(folder.path(), "mail.password", "dev", "a-long-test-value").unwrap();
+    }
+
+    #[test]
+    fn init_never_writes_over_a_key() {
+        let folder = tempfile::tempdir().unwrap();
+        init_dev(folder.path()).unwrap();
+        let path = folder.path().join(".vector/keys/dev.key");
+        let before = std::fs::read(&path).unwrap();
+        let message = init_dev(folder.path()).unwrap_err();
+        assert!(message.contains("exists already"), "{message}");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn init_makes_no_key_beside_the_values_of_another_one() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("secrets.toml"), "[dev]\n\"mail.password\" = \"v2:00:AAAA\"\n").unwrap();
+        let message = init_dev(folder.path()).unwrap_err();
+        assert!(message.contains("Copy the key"), "{message}");
+        assert!(!folder.path().join(".vector/keys/dev.key").exists());
+        let message = set(folder.path(), "mail.other", "dev").unwrap_err();
+        assert!(message.contains("your team") && !message.contains("secrets init"), "{message}");
+    }
+
+    #[test]
+    fn set_without_any_secret_names_init() {
+        let folder = tempfile::tempdir().unwrap();
+        // The values of another flavor do not count.
+        std::fs::write(folder.path().join("secrets.toml"), "[uat]\n\"mail.password\" = \"v2:00:AAAA\"\n").unwrap();
+        let message = set(folder.path(), "mail.password", "dev").unwrap_err();
+        assert!(message.contains("vector2 secrets init --flavor dev"), "{message}");
     }
 
     #[test]
