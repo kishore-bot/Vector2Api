@@ -13,6 +13,7 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 - [injection.md](injection.md): providers, scopes, cleanup, start and stop, tests.
 - [settings.md](settings.md): `vector.toml` sections, your own settings, secrets, workers, certificates.
 - [modules.md](modules.md): add and remove features.
+- [native-extensions.md](native-extensions.md): write a module in C or C++.
 
 ## 🌐 Web
 

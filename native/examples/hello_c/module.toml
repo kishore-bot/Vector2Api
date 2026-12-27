@@ -1,0 +1,5 @@
+[module]
+name = "hello_c"
+about = "Small C extension"
+state = "trial"
+gives = ["hello_c.say/1"]

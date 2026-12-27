@@ -6524,6 +6524,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "v2-native-contract"
+version = "2.0.0-dev"
+dependencies = [
+ "cc",
+ "v2-abi",
+ "v2-loader",
+]
+
+[[package]]
 name = "v2-nats"
 version = "2.0.0-dev"
 dependencies = [
