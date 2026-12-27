@@ -93,8 +93,11 @@ fn header(tools: &Tools<'_>, one: &Bound<'_, PyAny>, place: &str) -> PyResult<(H
     if !one.get_type().is(&tools.py.import("vector2.answer")?.getattr("Header")?) {
         stop!("{place}: headers= is a list of Header(name, value), and {} is not one", one.repr()?);
     }
-    let name: String = one.getattr("name")?.extract()?;
-    let value: String = one.getattr("value")?.extract()?;
+    let name: Option<String> = one.getattr("name")?.extract()?;
+    let value: Option<String> = one.getattr("value")?.extract()?;
+    let (Some(name), Some(value)) = (name, value) else {
+        stop!("{place}: a header of an answer needs its name and its value: Header(\"X-Kind\", \"fixed\")");
+    };
     let (header, value) = match v2_core::response_header(&name, &value) {
         Ok(found) => found,
         Err(why) => stop!("{place}: the header '{name}' {why}. Change it in success=."),

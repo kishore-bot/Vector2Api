@@ -22,10 +22,15 @@ pub enum Asked {
     Handler { name: String, values: Vec<(String, String)> },
 }
 
-/// `call (METHOD PATH | NAME [key=value...]) [--url URL] [--app FILE] [--flavor F] [--json]`.
+/// `call (METHOD PATH | NAME [key=value...]) [--header "Name: value"] [--cookie name=value]
+/// [--url URL] [--app FILE] [--flavor F] [--json]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Call {
     pub asked: Asked,
+    /// Each `--header` as its name and value, in the order written.
+    pub headers: Vec<(String, String)>,
+    /// Each `--cookie` as its name and value.
+    pub cookies: Vec<(String, String)>,
     pub url: Option<String>,
     pub target: Target,
     pub flavor: String,
@@ -39,6 +44,8 @@ struct Found {
     url: Option<String>,
     json: bool,
     words: Vec<String>,
+    headers: Vec<(String, String)>,
+    cookies: Vec<(String, String)>,
 }
 
 fn read(command: &str, rest: &[String]) -> Result<Found, String> {
@@ -62,6 +69,23 @@ fn read(command: &str, rest: &[String]) -> Result<Found, String> {
                         the variable VECTOR_TOKEN"
                 .into());
         }
+        if command == "call" && (name == "--header" || name == "--cookie") {
+            let value = match inline {
+                Some(value) => value,
+                None => words.next().cloned().ok_or_else(|| texts::needs_value(name))?,
+            };
+            match name {
+                "--header" => found.headers.push(header(&value)?),
+                _ => {
+                    let (name, value) = value.split_once('=').ok_or("write --cookie name=value")?;
+                    if name.starts_with("__Host-") || name.starts_with("__Secure-") {
+                        return Err("--cookie cannot set a login cookie. Put the token in VECTOR_TOKEN".into());
+                    }
+                    found.cookies.push((name.to_owned(), value.to_owned()));
+                }
+            }
+            continue;
+        }
         let slot = match name {
             "--app" => &mut found.app,
             "--flavor" => &mut found.flavor,
@@ -83,6 +107,19 @@ fn read(command: &str, rest: &[String]) -> Result<Found, String> {
         return Err(texts::bad_flavor(flavor));
     }
     Ok(found)
+}
+
+/// `Name: value`. A credential is never written on a command line.
+fn header(text: &str) -> Result<(String, String), String> {
+    let (name, value) = text.split_once(':').ok_or("write --header \"Name: value\"")?;
+    let (name, value) = (name.trim(), value.trim());
+    if ["authorization", "proxy-authorization", "cookie", "dpop"].contains(&&*name.to_ascii_lowercase()) {
+        return Err(format!(
+            "--header cannot set {name}: a command line is seen by others. Put the token in the \
+             variable VECTOR_TOKEN, and another cookie in --cookie name=value"
+        ));
+    }
+    Ok((name.to_owned(), value.to_owned()))
 }
 
 fn target(text: Option<String>) -> Target {
@@ -133,6 +170,8 @@ pub fn parse_call(rest: &[String]) -> Result<Call, String> {
     };
     Ok(Call {
         asked,
+        headers: found.headers,
+        cookies: found.cookies,
         url: found.url,
         target: target(found.app),
         flavor: found.flavor.unwrap_or_else(|| "dev".into()),
@@ -163,6 +202,12 @@ mod tests {
         assert_eq!(call.asked, Asked::Route { method: "POST".into(), path: "/a".into() });
         let call = parse_call(&words("Orders.get id=1")).expect("ok");
         assert_eq!(call.asked, Asked::Handler { name: "Orders.get".into(), values: vec![("id".into(), "1".into())] });
+        let typed = ["GET", "/a", "--header", "X-Shop: a b", "--cookie=theme=dark"].map(String::from);
+        let call = parse_call(&typed).expect("ok");
+        assert_eq!(call.headers, [("X-Shop".to_owned(), "a b".to_owned())]);
+        assert_eq!(call.cookies, [("theme".to_owned(), "dark".to_owned())]);
+        let token = ["GET", "/a", "--header", "Authorization: x"].map(String::from);
+        assert!(parse_call(&token).unwrap_err().contains("VECTOR_TOKEN"));
         assert!(parse_call(&words("GET a")).is_err());
         assert!(parse_call(&words("Orders.get 1")).is_err());
         assert!(parse_call(&words("GET /a --token t")).unwrap_err().contains("VECTOR_TOKEN"));

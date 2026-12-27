@@ -8,3 +8,4 @@ publish.workspace = true
 [dependencies]
 http = "1"
 v2-schema = { path = "../schema" }
+v2-security = { path = "../security" }

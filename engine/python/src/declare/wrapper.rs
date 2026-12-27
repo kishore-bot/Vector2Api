@@ -80,7 +80,8 @@ pub(crate) fn read<'py>(tools: &Tools<'py>, class: &Bound<'py, PyAny>, place: &s
         if fields.iter().any(|one| one.1 == role) {
             stop!("{place}: {name}.{field}: the wrapper has two fields of one kind");
         }
-        fields.push((field, role));
+        let outside = tools.outside(&field, hints.get_item(&field)?.as_ref(), place)?;
+        fields.push((outside, role));
     }
     if !fields.iter().any(|one| one.1 == Role::Data) {
         stop!("{place}: the wrapper {name} has no field of its type T, which holds the answer");

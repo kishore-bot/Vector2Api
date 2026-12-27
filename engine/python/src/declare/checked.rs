@@ -27,7 +27,7 @@ impl Builder {
     /// the start.
     pub fn has_checks(&self) -> bool {
         match self {
-            Self::Object(_, fields, checks) => *checks || fields.iter().any(|(_, one)| one.has_checks()),
+            Self::Object(_, fields, checks, _) => *checks || fields.iter().any(|(_, one)| one.has_checks()),
             Self::List(one) | Self::Many(one) => one.has_checks(),
             Self::Tuple(places) => places.iter().any(Self::has_checks),
             Self::Union(members) => members.iter().any(|(_, one)| one.has_checks()),
@@ -35,13 +35,30 @@ impl Builder {
         }
     }
 
+    /// Whether a `Secret` is somewhere inside.
+    pub fn has_secret(&self) -> bool {
+        match self {
+            Self::Secret => true,
+            Self::Object(_, fields, ..) => fields.iter().any(|(_, one)| one.has_secret()),
+            Self::List(one) | Self::Many(one) => one.has_secret(),
+            Self::Tuple(places) => places.iter().any(Self::has_secret),
+            Self::Union(members) => members.iter().any(|(_, one)| one.has_secret()),
+            Self::Plain | Self::FromText(_) | Self::Choice(_) => false,
+        }
+    }
+
     /// [`Builder::data`] for a body with checks. A refusal is raised as
     /// `Invalid`, with the place of each object that refused.
     pub fn checked_data<'py>(&self, py: Python<'py>, data: &Data) -> PyResult<Bound<'py, PyAny>> {
+        self.checked_in(py, data, "body")
+    }
+
+    /// The same for another part of the request, such as a filter of the query.
+    pub fn checked_in<'py>(&self, py: Python<'py>, data: &Data, part: &str) -> PyResult<Bound<'py, PyAny>> {
         match self.build(py, data) {
             Ok(value) => Ok(value),
             Err(Stop::Fault(error)) => Err(error),
-            Err(Stop::Refused(found)) => Err(invalid(py, found)?),
+            Err(Stop::Refused(found)) => Err(invalid(py, part, found)?),
         }
     }
 
@@ -61,16 +78,15 @@ impl Builder {
                 let made = all(places.iter().zip(items.iter()), py)?;
                 Ok(PyTuple::new(py, made)?.into_any())
             }
-            (Data::Object(values), Self::Object(class, fields, checks)) => {
+            (Data::Object(values), Self::Object(class, fields, checks, said)) => {
                 let arguments = PyDict::new(py);
                 let mut refused = Vec::new();
-                for (value, (name, one)) in values.iter().zip(fields) {
+                for ((value, (name, one)), said) in values.iter().zip(fields).zip(said.iter()) {
                     let Some(value) = value else { continue };
                     match one.build(py, value) {
                         Ok(made) => arguments.set_item(name, made)?,
                         Err(Stop::Refused(found)) => {
-                            let name = name.bind(py).to_string_lossy();
-                            refused.extend(found.into_iter().map(|(at, text)| (join(&name, &at), text)));
+                            refused.extend(found.into_iter().map(|(at, text)| (join(said, &at), text)));
                         }
                         Err(fault) => return Err(fault),
                     }
@@ -134,12 +150,12 @@ fn refuses(py: Python<'_>, error: &PyErr) -> bool {
 
 /// The answer of the engine to wrong input, as an error of the request, so that
 /// `@on_error(Invalid)` gets it.
-fn invalid(py: Python<'_>, found: Vec<(String, String)>) -> PyResult<PyErr> {
+fn invalid(py: Python<'_>, part: &str, found: Vec<(String, String)>) -> PyResult<PyErr> {
     let errors = py.import("vector2.errors")?;
     let class = errors.getattr("Problem")?;
     let fields = PyList::empty(py);
     for (field, message) in found.into_iter().take(MAX_PROBLEMS) {
-        fields.append(class.call1(("body", field, "check", message))?)?;
+        fields.append(class.call1((part, field, "check", message))?)?;
     }
     let kwargs = PyDict::new(py);
     kwargs.set_item("fields", fields)?;

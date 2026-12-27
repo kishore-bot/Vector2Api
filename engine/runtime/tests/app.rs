@@ -297,36 +297,45 @@ fn bad_queries_are_refused() {
     }
 }
 
+/// The values of a query string alone, without headers.
+fn read(schema: &QuerySchema, raw: &str) -> Result<Vec<Value>, Vec<v2_schema::Problem>> {
+    let values = |data| match data {
+        v2_schema::Data::Value(value) => value,
+        other => panic!("not one value: {other:?}"),
+    };
+    schema.parse(raw, &http::HeaderMap::new()).map(|all| all.into_iter().map(values).collect())
+}
+
 #[test]
 fn schema_handles_required_text_and_order() {
     let schema = QuerySchema::new(vec![Param::text("q", 4), Param::int("n", -5, 5)]);
     assert_eq!(
-        schema.parse("n=-5&q=a%2Bb").unwrap(),
+        read(&schema, "n=-5&q=a%2Bb").unwrap(),
         [text("a+b"), Value::Int(-5)]
     );
-    assert!(schema.parse("n=1").is_err(), "q is required");
-    assert!(schema.parse("n=1&q=12345").is_err(), "q is too long");
+    assert!(read(&schema, "n=1").is_err(), "q is required");
+    assert!(read(&schema, "n=1&q=12345").is_err(), "q is too long");
 }
 
 #[test]
 fn query_plus_is_a_space_and_path_plus_stays() {
     let schema = QuerySchema::new(vec![Param::text("q", 8), Param::int("n", -5, 5)]);
     assert_eq!(
-        schema.parse("n=1&q=a+b").unwrap(),
+        read(&schema, "n=1&q=a+b").unwrap(),
         [text("a b"), Value::Int(1)],
         "a plus in a query value is a space"
     );
     assert_eq!(
-        schema.parse("n=1&q=a+%2B+b").unwrap(),
+        read(&schema, "n=1&q=a+%2B+b").unwrap(),
         [text("a + b"), Value::Int(1)],
         "%2B is a real plus"
     );
     assert_eq!(
-        schema.parse("n=1&q=%2B").unwrap(),
+        read(&schema, "n=1&q=%2B").unwrap(),
         [text("+"), Value::Int(1)]
     );
     assert!(
-        schema.parse("n=1&q+x=1").is_err(),
+        read(&schema, "n=1&q+x=1").is_err(),
         "a plus in a name is a space, so the name is unknown"
     );
     let app = App::new(vec![Route::new(Method::GET, "/items/{name}", |call, _| {
@@ -347,12 +356,12 @@ fn query_plus_is_a_space_and_path_plus_stays() {
 fn text_limits_count_characters() {
     let schema = QuerySchema::new(vec![Param::text("q", 3)]);
     assert_eq!(
-        schema.parse("q=%C3%A9%C3%A8%C3%A0").unwrap(),
+        read(&schema, "q=%C3%A9%C3%A8%C3%A0").unwrap(),
         [text("\u{e9}\u{e8}\u{e0}")],
         "three characters of two bytes each fit a limit of three"
     );
     assert!(
-        schema.parse("q=%C3%A9%C3%A8%C3%A0x").is_err(),
+        read(&schema, "q=%C3%A9%C3%A8%C3%A0x").is_err(),
         "four characters"
     );
 }
@@ -510,6 +519,7 @@ fn a_module_call_for_a_capped_caller_stays_inside_the_cap() {
             path: Vec::new(),
             query: String::new(),
             body: Vec::new(),
+            headers: Vec::new(),
         })
     };
     assert!(app.admit_inner(0, Some(identity.clone()), parts).is_ok());
@@ -533,6 +543,7 @@ fn a_stream_is_opened_only_as_a_stream_and_under_the_checks_of_a_call() {
             path: Vec::new(),
             query: String::new(),
             body: Vec::new(),
+            headers: Vec::new(),
         })
     };
     let who = |names: &[&str]| {
@@ -584,7 +595,7 @@ fn a_fresh_route_asks_for_a_recent_login_from_a_request_and_from_a_module() {
     }
     assert_eq!(send(&app, Method::GET, "/", "", &[]).status, 401);
 
-    let parts = || Ok(InnerParts { path: Vec::new(), query: String::new(), body: Vec::new() });
+    let parts = || Ok(InnerParts { path: Vec::new(), query: String::new(), body: Vec::new(), headers: Vec::new() });
     let aged = |token: &[u8]| Aged.verify(token).unwrap();
     assert!(app.admit_inner(0, Some(aged(b"10")), parts).is_ok());
     assert_eq!(app.admit_inner(0, Some(aged(b"400")), parts).unwrap_err().status, 401);

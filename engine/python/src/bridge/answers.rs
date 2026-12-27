@@ -166,6 +166,17 @@ fn untyped<'py>(py: Python<'py>, value: Value<'_>) -> PyResult<Bound<'py, PyAny>
 /// The engine's own error classes, by the code of a refusal. Any other code is
 /// `Invalid`, so the client gets a 422 and not a crash.
 fn refusal(py: Python<'_>, code: &str, message: &str) -> PyErr {
+    // `409:E_OUT_OF_STOCK:shop.OutOfStock`: the error of that `check`.
+    if code.contains(':') {
+        let again = py
+            .import("vector2.errors")
+            .and_then(|module| module.getattr("_again"))
+            .and_then(|again| again.call1((code, message)));
+        return match again {
+            Ok(exception) => PyErr::from_value(exception),
+            Err(error) => error,
+        };
+    }
     let class = match code {
         "E_NOT_FOUND" => "NotFound",
         "E_CONFLICT" => "Conflict",

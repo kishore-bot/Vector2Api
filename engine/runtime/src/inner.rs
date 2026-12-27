@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use http::header::CONTENT_TYPE;
-use http::{HeaderMap, HeaderValue, StatusCode};
+use http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use v2_core::error::{error_response, too_many};
 use v2_core::{Error, Response};
 use v2_security::Identity;
@@ -29,6 +29,8 @@ pub struct InnerParts {
     pub query: String,
     /// The JSON body, or nothing.
     pub body: Vec<u8>,
+    /// Header names and values, for a route that reads headers or cookies.
+    pub headers: Vec<(String, String)>,
 }
 
 impl App {
@@ -106,6 +108,13 @@ impl App {
         let mut headers = HeaderMap::new();
         if route.body_type.is_some() {
             headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        }
+        for (name, value) in &parts.headers {
+            let read = (HeaderName::from_bytes(name.as_bytes()), HeaderValue::from_bytes(value.as_bytes()));
+            let (Ok(name), Ok(value)) = read else {
+                return Err(refuse(&format!("the value for {name} cannot stand in a header")));
+            };
+            headers.append(name, value);
         }
         let head = Head {
             method: &route.method,

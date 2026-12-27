@@ -7,7 +7,7 @@ use super::Made;
 use super::database::Data;
 use super::nodes::Graph;
 use crate::declare::{Operation, inputs};
-use crate::host::direct::{NOT_INPUTS, barred};
+use crate::host::direct::{CAUGHT, NOT_INPUTS, barred, caught};
 use crate::host::forward::{self, Behind, Owners, Step};
 
 pub(super) fn note(
@@ -50,6 +50,10 @@ fn reason<'py>(
     let Some(db) = data.known(&declared) else {
         return Ok(Some("explain could not read the @db function".into()));
     };
+    let py = made.world.tools.py;
+    if !operation.caught.is_empty() && caught(py, &operation.caught, db.checks.bind(py))? {
+        return Ok(Some(CAUGHT.into()));
+    }
     if end.order.is_some() {
         let reads = matches!(operation.method.as_str(), "GET" | "QUERY") && !operation.streams;
         let behind = Behind {

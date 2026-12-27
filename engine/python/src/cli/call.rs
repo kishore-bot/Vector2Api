@@ -92,7 +92,12 @@ fn answer(py: Python<'_>, asked: &Call) -> Result<Answer, Failed> {
     let ca = certificate(&folder)?;
     let key = std::env::var_os(dpop::KEY).filter(|file| !file.is_empty());
     let key = key.map(|file| dpop::key(Path::new(&file)).map_err(Failed::Say)).transpose()?;
-    let request = Request { method, path, body, token, ca, key };
+    let cookies: Vec<String> = asked.cookies.iter().map(|(name, value)| format!("{name}={value}")).collect();
+    let mut headers = asked.headers.clone();
+    if !cookies.is_empty() {
+        headers.push(("cookie".to_owned(), cookies.join("; ")));
+    }
+    let request = Request { method, path, body, token, ca, key, headers };
     match (&asked.url, app) {
         (Some(url), _) => py.detach(|| send(url, &request)).map_err(Failed::Say),
         (None, Some(app)) => served(py, &app, request),

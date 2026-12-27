@@ -94,7 +94,7 @@ impl Target {
     /// The request parts of the input, by the parameters of the route.
     pub(super) fn parts(&self) -> Result<InnerParts, String> {
         let parts = split_input(&self.input, &self.infos[self.index].params)?;
-        Ok(InnerParts { path: parts.path, query: parts.query, body: parts.body })
+        Ok(InnerParts { path: parts.path, query: parts.query, body: parts.body, headers: parts.headers })
     }
 }
 

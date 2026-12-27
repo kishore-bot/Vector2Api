@@ -3,76 +3,48 @@
 
 use std::borrow::Cow;
 
-use v2_schema::{Fault, MAX_PROBLEMS, Place, Problem, Type, Value, shorten};
+use http::HeaderMap;
+use v2_schema::{Data, Fault, MAX_PROBLEMS, Place, Problem, shorten};
+
+use crate::cells::{finish, take};
+use crate::head;
+use crate::param::{Origin, Param};
 
 /// Longest query string accepted, in bytes, before decoding. Stated in the error.
 pub const MAX_QUERY: usize = 1024;
-
-/// One value in a path or a query string.
-#[derive(Debug, Clone)]
-pub struct Param {
-    name: Box<str>,
-    ty: Type,
-    default: Option<Value>,
-}
-
-impl Param {
-    pub fn ty(&self) -> &Type {
-        &self.ty
-    }
-
-    /// `ty` must be a single value, not a list or an object.
-    pub fn new(name: &str, ty: Type) -> Self {
-        Self {
-            name: name.into(),
-            ty,
-            default: None,
-        }
-    }
-
-    /// An integer from `min` to `max`, written without leading zeros.
-    pub fn int(name: &str, min: i64, max: i64) -> Self {
-        Self::new(name, Type::Int { min, max })
-    }
-
-    /// UTF-8 text of at most `max_len` characters.
-    pub fn text(name: &str, max_len: usize) -> Self {
-        let min_len = 0;
-        Self::new(
-            name,
-            Type::Text {
-                min_len,
-                max_len,
-                rule: None,
-            },
-        )
-    }
-
-    /// Makes the parameter optional. Without a default it is required.
-    pub fn or(mut self, default: Value) -> Self {
-        self.default = Some(default);
-        self
-    }
-
-    pub fn parse(&self, place: Place, text: &str) -> Result<Value, Problem> {
-        self.ty
-            .parse_text(text)
-            .map_err(|fault| Problem::new(place, self.name.to_string(), fault))
-    }
-}
 
 /// Ordered parameters. Parsed arguments come back in the same order.
 #[derive(Debug, Clone, Default)]
 pub struct QuerySchema {
     params: Vec<Param>,
+    /// Some parameter is a header or a cookie.
+    head: bool,
+    /// Some parameter is a filter class.
+    grouped: bool,
+    /// How many values are collected: one for each parameter, one for each
+    /// field of a filter class.
+    cells: usize,
 }
 
 impl QuerySchema {
     pub fn new(params: Vec<Param>) -> Self {
-        Self { params }
+        let head = params.iter().any(|one| matches!(one.origin, Origin::Header(_) | Origin::Cookie));
+        let cells = params.iter().map(width).sum();
+        let grouped = params.iter().any(|one| matches!(one.origin, Origin::Group(_)));
+        Self { params, head, grouped, cells }
     }
 
-    pub fn parse(&self, raw: &str) -> Result<Vec<Value>, Vec<Problem>> {
+    /// The header and cookie parameters.
+    pub fn head(&self) -> impl Iterator<Item = &Param> {
+        let params = if self.head { &self.params[..] } else { &[] };
+        params.iter().filter(|one| matches!(one.origin, Origin::Header(_) | Origin::Cookie))
+    }
+
+    pub fn has_head(&self) -> bool {
+        self.head
+    }
+
+    pub fn parse(&self, raw: &str, headers: &HeaderMap) -> Result<Vec<Data>, Vec<Problem>> {
         let problem = |field: &str, rule: &'static str, message: &str| {
             Problem::new(Place::Query, field, Fault::new(rule, message))
         };
@@ -84,7 +56,7 @@ impl QuerySchema {
             )]);
         }
         let mut problems = Vec::new();
-        let mut args: Vec<Option<Value>> = vec![None; self.params.len()];
+        let mut cells: Vec<Option<Data>> = vec![None; self.cells];
         for pair in raw.split('&').filter(|_| !raw.is_empty()) {
             let decoded = pair
                 .split_once('=')
@@ -93,39 +65,89 @@ impl QuerySchema {
                 let message = "is not written as name=value&name=value";
                 return Err(vec![problem("", "form", message)]);
             };
-            let Some(index) = self.params.iter().position(|p| *p.name == *name) else {
+            let Some((param, at)) = self.named(&name) else {
                 problems.push(problem(&shorten(&name), "unknown", "is not a known parameter"));
                 continue;
             };
-            if args[index].is_some() {
-                problems.push(problem(&name, "duplicate", "is given twice"));
-                continue;
+            take(param, &mut cells[at], Place::Query, &value, &mut problems);
+        }
+        if self.head {
+            let mut at = 0;
+            for param in &self.params {
+                head::read(param, &mut cells[at], headers, &mut problems);
+                at += width(param);
             }
-            args[index] = Some(
-                self.params[index]
-                    .parse(Place::Query, &value)
-                    .unwrap_or_else(|p| {
-                        problems.push(p);
-                        Value::Null
-                    }),
-            );
         }
-        let args = args
-            .into_iter()
-            .zip(&self.params)
-            .map(|(arg, param)| {
-                arg.or_else(|| param.default.clone()).unwrap_or_else(|| {
-                    problems.push(problem(&param.name, "required", "is required"));
-                    Value::Null
-                })
-            })
-            .collect();
-        problems.truncate(MAX_PROBLEMS);
-        if problems.is_empty() {
-            Ok(args)
-        } else {
-            Err(problems)
+        // Without a filter class each cell is an argument, in the same place.
+        if !self.grouped {
+            let args = cells
+                .into_iter()
+                .zip(&self.params)
+                .map(|(cell, param)| finish(param, cell, place(param), &mut problems))
+                .collect();
+            return done(args, problems);
         }
+        let mut cells = cells.into_iter();
+        let mut args = Vec::with_capacity(self.params.len());
+        for param in &self.params {
+            args.push(match &param.origin {
+                Origin::Group(members) => {
+                    let fields = members.iter().map(|member| {
+                        let found = cells.next().flatten();
+                        match found {
+                            None if !member.required() => None,
+                            found => Some(finish(member, found, Place::Query, &mut problems)),
+                        }
+                    });
+                    Data::Object(fields.collect())
+                }
+                _ => finish(param, cells.next().flatten(), place(param), &mut problems),
+            });
+        }
+        done(args, problems)
+    }
+
+    /// The parameter that a name of the query belongs to, and its cell.
+    fn named(&self, name: &str) -> Option<(&Param, usize)> {
+        let mut at = 0;
+        for param in &self.params {
+            match &param.origin {
+                Origin::Query if *param.name == *name => return Some((param, at)),
+                Origin::Group(members) => {
+                    if let Some(found) = members.iter().position(|one| *one.name == *name) {
+                        return Some((&members[found], at + found));
+                    }
+                }
+                _ => {}
+            }
+            at += width(param);
+        }
+        None
+    }
+}
+
+/// Where the problems of a parameter are.
+fn place(param: &Param) -> Place {
+    match param.origin {
+        Origin::Header(_) => Place::Header,
+        Origin::Cookie => Place::Cookie,
+        _ => Place::Query,
+    }
+}
+
+fn done(args: Vec<Data>, mut problems: Vec<Problem>) -> Result<Vec<Data>, Vec<Problem>> {
+    problems.truncate(MAX_PROBLEMS);
+    if problems.is_empty() {
+        Ok(args)
+    } else {
+        Err(problems)
+    }
+}
+
+fn width(param: &Param) -> usize {
+    match &param.origin {
+        Origin::Group(members) => members.len(),
+        _ => 1,
     }
 }
 

@@ -176,8 +176,8 @@ pub fn form(route: &Route, identities: &[String], url: &str, can_call: Result<()
             In::Path => "path",
             In::Query => "query",
             In::Body => "body",
-            In::Header | In::Unknown => {
-                html.raw("<p class=\"notice\">The header ")
+            In::Header | In::Cookie | In::Unknown => {
+                html.raw("<p class=\"notice\">The header or cookie ")
                     .text(&param.name);
                 html.raw(" cannot be sent from this page.</p>");
                 continue;

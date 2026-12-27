@@ -12,12 +12,17 @@ from vector2.errors import (
     Unavailable, Uncertain, VectorError,
 )
 from vector2.hooks import Call, around, guard, on_error
-from vector2.fields import AdaptiveLimit, Email, MaxLen, MinLen, Named, Pattern, Range, Rate, Schemes, Url
+from vector2.fields import (
+    AdaptiveLimit, Cookie, Email, Json, MaxLen, MinLen, Named, Pattern, Query, Range, Rate, Schemes, Url,
+)
 
 __all__ = [
-    "on_success", "Accepted", "Created", "Header", "IsSuccess", "MessageText", "NoContent", "Ok", "Plain", "Wrapped",
-    "AdaptiveLimit", "App", "Call", "Caller", "ClientAddress", "Conflict", "DeadlineExceeded", "Email", "Feature", "Flow", "Forbidden", "Inject", "Invalid", "LastEventId",
-    "MaxLen", "MinLen", "Named", "NotFound", "Pattern", "Problem", "Range", "Rate", "RateLimited", "Schemes", "Secret", "Send", "Server", "Session", "SessionClosed",
-    "StartupError", "Stats", "TooLarge", "Unauthorized", "Unavailable", "Uncertain", "Url", "VectorError", "around", "command", "contract", "event", "guard", "on_error", "on_start", "on_stop", "provider",
-    "query", "repo", "service", "session", "settings", "state", "stream", "together", "unit", "versioned",
+    "Accepted", "AdaptiveLimit", "App", "Call", "Caller", "ClientAddress", "Conflict", "Cookie", "Created",
+    "DeadlineExceeded", "Email", "Feature", "Flow", "Forbidden", "Header", "Inject", "Invalid", "IsSuccess", "Json",
+    "LastEventId", "MaxLen", "MessageText", "MinLen", "Named", "NoContent", "NotFound", "Ok", "Pattern",
+    "Plain", "Problem", "Query", "Range", "Rate", "RateLimited", "Schemes", "Secret", "Send", "Server",
+    "Session", "SessionClosed", "StartupError", "Stats", "TooLarge", "Unauthorized", "Unavailable",
+    "Uncertain", "Url", "VectorError", "Wrapped", "around", "command", "contract", "event", "guard",
+    "on_error", "on_start", "on_stop", "on_success", "provider", "query", "repo", "service", "session",
+    "settings", "state", "stream", "together", "unit", "versioned",
 ]

@@ -9,7 +9,7 @@ import enum
 import inspect
 import json
 import sys
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from datetime import date, time
 from decimal import Decimal
 from uuid import UUID
@@ -85,6 +85,16 @@ def _plain(value):
 
 def _json(value) -> bytes:
     return json.dumps(value, default=_plain, allow_nan=False, separators=(",", ":")).encode()
+
+
+def _texts(values: Mapping | None) -> list:
+    """`(name, text)` pairs, one for each value that would be sent."""
+    pairs = []
+    for name, value in (values or {}).items():
+        for one in value if isinstance(value, (list, tuple)) else (value,):
+            one = _plain(one) if not isinstance(one, (str, int, float)) else one
+            pairs.append((name, ("true" if one else "false") if isinstance(one, bool) else str(one)))
+    return pairs
 
 
 class Client:
@@ -200,22 +210,46 @@ class Client:
             _raise(response)
         return returned(function, response.json)
 
-    async def request(self, method: str, path: str, *, json=None, caller: Caller | None = None) -> Response:
-        """One route by method and path, with its query. A refusal is a Response."""
-        values = (method, path, None if json is None else _json(json))
+    async def request(
+        self, method: str, path: str, *, json=None, caller: Caller | None = None,
+        headers: Mapping | None = None, cookies: Mapping | None = None,
+    ) -> Response:
+        """One route by method and path, with its query. A refusal is a Response.
+
+        `headers` and `cookies` are those that the route declares with `Header()`
+        and `Cookie()`; a list sends a header once for each item."""
+        sent = None
+        if headers or cookies:
+            sent = _json({"headers": _texts(headers), "cookies": _texts(cookies)})
+        values = (method, path, None if json is None else _json(json), sent)
         return await self._send("testing.request/1", values, caller)
 
-    async def get(self, path: str, *, caller: Caller | None = None) -> Response:
-        return await self.request("GET", path, caller=caller)
+    async def get(
+        self, path: str, *, caller: Caller | None = None, headers: Mapping | None = None,
+        cookies: Mapping | None = None,
+    ) -> Response:
+        return await self.request("GET", path, caller=caller, headers=headers, cookies=cookies)
 
-    async def post(self, path: str, *, json=None, caller: Caller | None = None) -> Response:
-        return await self.request("POST", path, json=json, caller=caller)
+    async def post(
+        self, path: str, *, json=None, caller: Caller | None = None, headers: Mapping | None = None,
+        cookies: Mapping | None = None,
+    ) -> Response:
+        return await self.request("POST", path, json=json, caller=caller, headers=headers, cookies=cookies)
 
-    async def put(self, path: str, *, json=None, caller: Caller | None = None) -> Response:
-        return await self.request("PUT", path, json=json, caller=caller)
+    async def put(
+        self, path: str, *, json=None, caller: Caller | None = None, headers: Mapping | None = None,
+        cookies: Mapping | None = None,
+    ) -> Response:
+        return await self.request("PUT", path, json=json, caller=caller, headers=headers, cookies=cookies)
 
-    async def patch(self, path: str, *, json=None, caller: Caller | None = None) -> Response:
-        return await self.request("PATCH", path, json=json, caller=caller)
+    async def patch(
+        self, path: str, *, json=None, caller: Caller | None = None, headers: Mapping | None = None,
+        cookies: Mapping | None = None,
+    ) -> Response:
+        return await self.request("PATCH", path, json=json, caller=caller, headers=headers, cookies=cookies)
 
-    async def delete(self, path: str, *, caller: Caller | None = None) -> Response:
-        return await self.request("DELETE", path, caller=caller)
+    async def delete(
+        self, path: str, *, caller: Caller | None = None, headers: Mapping | None = None,
+        cookies: Mapping | None = None,
+    ) -> Response:
+        return await self.request("DELETE", path, caller=caller, headers=headers, cookies=cookies)

@@ -2,19 +2,21 @@
 //! credentials (401), permission (403), places (429, 503), values (400), body
 //! type (415), rate (429).
 
+use std::fmt::Write as _;
 use std::net::IpAddr;
 use std::sync::Arc;
 
 use bytes::Bytes;
 use http::StatusCode;
-use http::Method;
+use http::{HeaderMap, Method};
 use http::header::{ALLOW, CONTENT_TYPE};
 use v2_core::error::{invalid, too_many};
 use v2_core::limits::Permit;
 use v2_core::pulse::{SpanKind, Trace};
 use v2_core::{Error, Response, etag};
-use v2_schema::{Fault, MAX_PROBLEMS, Place, Problem, Value};
-use v2_security::{Access, AdaptivePermit, Caller, Identity, RateCheck, RateRefusal};
+use v2_router::{Origin, QuerySchema};
+use v2_schema::{Data, Fault, MAX_PROBLEMS, Place, Problem, Value};
+use v2_security::{Access, AdaptivePermit, Caller, Identity, RateCheck, RateRefusal, cookie_value};
 
 use crate::app::App;
 use crate::grant::Grant;
@@ -207,7 +209,7 @@ pub(crate) struct Holds {
 #[derive(Default)]
 pub(crate) struct Values {
     pub(crate) path: Vec<Value>,
-    pub(crate) args: Vec<Value>,
+    pub(crate) args: Vec<Data>,
     pub(crate) key: Option<Keyed>,
     pub(crate) raw_params: Vec<Box<str>>,
 }
@@ -284,16 +286,24 @@ pub(crate) fn values_of(
     let args = if route.raw_query {
         Vec::new()
     } else {
-        route.query.parse(head.query).unwrap_or_else(|found| {
+        route.query.parse(head.query, head.headers).unwrap_or_else(|found| {
             problems.extend(found);
             Vec::new()
         })
     };
     let key = if route.keyed {
-        idempotency_key(head, route.max_key).unwrap_or_else(|problem| {
+        let mut key = idempotency_key(head, route.max_key).unwrap_or_else(|problem| {
             problems.push(problem);
             None
-        })
+        });
+        // A header that the handler reads is part of the request: the same key
+        // with another value is another request.
+        if let Some(key) = &mut key
+            && route.query.has_head()
+        {
+            key.request = with_head(&key.request, &route.query, head.headers);
+        }
+        key
     } else {
         None
     };
@@ -307,6 +317,25 @@ pub(crate) fn values_of(
         key,
         raw_params,
     })
+}
+
+/// The request line with the headers and cookies that the route declares.
+fn with_head(request: &str, schema: &QuerySchema, headers: &HeaderMap) -> Box<str> {
+    let mut said = String::from(request);
+    for param in schema.head() {
+        match param.origin() {
+            Origin::Header(name) => {
+                for value in headers.get_all(name) {
+                    let _ = write!(said, "\n{name}: {}", value.as_bytes().escape_ascii());
+                }
+            }
+            _ => {
+                let value = cookie_value(headers, param.name());
+                let _ = write!(said, "\ncookie {}: {value:?}", param.name());
+            }
+        }
+    }
+    said.into()
 }
 
 /// A JSON body must have a JSON content type. QUERY says so in its answer (RFC 10008).

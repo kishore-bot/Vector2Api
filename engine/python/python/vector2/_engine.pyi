@@ -75,6 +75,7 @@ class Feature:
         guards: tuple[type, ...] | None = None,
         around: tuple[type, ...] | None = None,
         answer: type | None = None,
+        json_names: str | None = None,
     ) -> None: ...
     def __repr__(self) -> str: ...
 
@@ -109,6 +110,7 @@ class App:
         guards: tuple[type, ...] | None = None,
         around: tuple[type, ...] | None = None,
         answer: type | None = None,
+        json_names: str | None = None,
     ) -> None:
         """Reads and checks the application. Raises `StartupError` for any mistake."""
 

@@ -14,6 +14,7 @@ pub enum In {
     Path,
     Query,
     Header,
+    Cookie,
     Body,
     #[serde(other)]
     Unknown,

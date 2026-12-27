@@ -30,7 +30,7 @@ pub(crate) struct Job {
     /// The verified caller, as it counts for this request.
     pub who: Option<Verified>,
     pub path: Vec<Value>,
-    pub args: Vec<Value>,
+    pub args: Vec<Data>,
     pub data: Option<Data>,
     /// The address the request came from.
     pub client: Option<Box<std::net::IpAddr>>,

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use v2_core::profile::{self, Checkpoint};
 use v2_core::{Error, Response};
-use v2_schema::{Value, json};
+use v2_schema::{Data, Value, json};
 
 use crate::request::Call;
 
@@ -61,7 +61,8 @@ impl ListQuery {
     pub fn run(&self, call: &Call) -> Response {
         profile::checkpoint(Checkpoint::MemoryQuery);
         // A route without a caller or a limit is a wiring mistake. Fail closed.
-        let (Some(caller), Some(Value::Int(limit))) = (call.caller, call.args.get(self.limit_arg))
+        let (Some(caller), Some(Data::Value(Value::Int(limit)))) =
+            (call.caller, call.args.get(self.limit_arg))
         else {
             return Error::Internal.into();
         };

@@ -6865,6 +6865,7 @@ version = "2.0.0-dev"
 dependencies = [
  "http",
  "v2-schema",
+ "v2-security",
 ]
 
 [[package]]
@@ -7066,6 +7067,7 @@ dependencies = [
  "tempfile",
  "v2-config",
  "v2-router",
+ "v2-schema",
  "v2-sdk",
 ]
 

@@ -52,8 +52,10 @@ async with Client(app) as client:
   with roles, list the role and the permissions that it should give. Modules see
   such a caller as a limited credential, like an API key.
 
-A call does not go over HTTP. There are no headers, cookies, CORS, client address
-or idempotency keys, and no token is verified. Test those against a server:
+A call does not go over HTTP. `headers=` and `cookies=` of `client.get` and the
+others send those that the route declares with `Header()` and `Cookie()`, checked
+as from outside; another name is refused. There are no other headers, no CORS,
+client address or idempotency keys, and no token is verified. Test those against a server:
 `async with app.serve(port=0)`. Streams and sessions cannot be called. The app
 starts as always: with closed routes it needs its auth module or `tokens=`.
 

@@ -172,11 +172,17 @@ pub(super) fn routes<'py>(
         }
         open_reads(&handler, operation.allow.as_deref(), &at, &reached, explain);
         let input = operation.params.iter().map(|param| Param {
-            name: param.name.clone(),
+            // What the client writes: a header and a cookie have names of their own.
+            name: match &param.slot {
+                Slot::Header(wire) | Slot::Cookie(wire) => wire.to_string(),
+                _ => param.name.clone(),
+            },
             place: match param.slot {
                 Slot::Path(_) => In::Path,
-                Slot::Query => In::Query,
+                Slot::Query | Slot::Filter(_) => In::Query,
                 Slot::Body => In::Body,
+                Slot::Header(_) => In::Header,
+                Slot::Cookie(_) => In::Cookie,
             },
             schema: schema(&param.ty),
             required: param.required,

@@ -5,6 +5,7 @@ use pyo3::exceptions::PyNameError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyTuple, PyType};
 
+use super::naming::Names;
 use crate::errors::stop;
 
 pub(crate) struct Tools<'py> {
@@ -42,6 +43,8 @@ pub(crate) struct Tools<'py> {
     pub fields: Bound<'py, PyModule>,
     /// `vector2.declare`
     pub declare: Bound<'py, PyModule>,
+    /// How the handler that is read now names its JSON.
+    pub names: Names,
 }
 
 pub(crate) struct Parameter<'py> {
@@ -68,6 +71,7 @@ impl<'py> Tools<'py> {
         let dataclasses = py.import("dataclasses")?;
         Ok(Self {
             py,
+            names: Names::default(),
             get_type_hints: typing.getattr("get_type_hints")?,
             get_origin: typing.getattr("get_origin")?,
             get_args: typing.getattr("get_args")?,

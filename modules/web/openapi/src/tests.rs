@@ -54,8 +54,8 @@ fn parameters_go_to_path_query_and_body() {
     let routes = routes();
     let route = &routes[0];
     assert_eq!(route.in_path[0].0, "id");
-    assert_eq!(route.query[0].0, "full");
-    assert!(!route.query[0].2);
+    assert_eq!((&*route.sent[0].place, &*route.sent[0].name), ("query", "full"));
+    assert!(!route.sent[0].required);
     assert!(route.body.as_ref().is_some_and(|body| body["properties"]["default"].is_object()));
 }
 

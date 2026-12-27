@@ -28,6 +28,8 @@ pub(super) struct Request {
     pub ca: PathBuf,
     /// Set: the request carries a DPoP proof of this key.
     pub key: Option<ClientKey>,
+    /// Those of `--header` and `--cookie`.
+    pub headers: Vec<(String, String)>,
 }
 
 fn encoded(text: &str, keep_slash: bool) -> String {
@@ -121,6 +123,9 @@ fn build(url: &str, request: &Request, nonce: Option<&str>) -> Result<http::Requ
         let token = request.token.as_deref();
         let proof = dpop::proof(key, &request.method, &uri.to_string(), token, nonce)?;
         builder = builder.header("dpop", proof);
+    }
+    for (name, value) in &request.headers {
+        builder = builder.header(name.as_str(), value.as_str());
     }
     if !request.body.is_empty() {
         builder = builder.header(CONTENT_TYPE, "application/json");

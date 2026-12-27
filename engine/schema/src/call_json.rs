@@ -10,12 +10,18 @@ use serde_json::value::RawValue;
 use crate::Type;
 
 /// Where one parameter of a handler goes in a request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Slot {
     /// A path value, by its place among the path values.
     Path(usize),
     Query,
+    /// A field of a filter class: a query value of the parameter of this name.
+    Filter(Box<str>),
     Body,
+    /// The header of this name.
+    Header(Box<str>),
+    /// The cookie of this name.
+    Cookie(Box<str>),
 }
 
 /// One parameter of a handler that a client sends.
@@ -37,6 +43,8 @@ pub struct Split {
     pub query: String,
     /// The body as it was written, or nothing when the route has none.
     pub body: Vec<u8>,
+    /// Header names and values. A cookie is a `cookie` header of its own.
+    pub headers: Vec<(String, String)>,
 }
 
 /// The members of the top object in their order, so a name written twice is seen.
@@ -90,42 +98,68 @@ pub fn split(input: &[u8], params: &[Named]) -> Result<Split, String> {
     let mut path: Vec<Box<str>> = vec![Box::default(); paths];
     let mut query = String::new();
     let mut body = Vec::new();
+    let mut headers = Vec::new();
     for param in params {
         let found = members.iter().find(|(name, _)| *name == param.name);
-        // null stands for a query value that is left out, so its default counts.
+        // null stands for a query, header or cookie value that is left out, so its
+        // default counts.
+        let read = !matches!(param.slot, Slot::Path(_) | Slot::Body);
         let value = found
             .map(|(_, value)| value.get())
-            .filter(|text| param.slot != Slot::Query || param.required || *text != "null");
+            .filter(|text| !read || param.required || *text != "null");
         let Some(value) = value else {
-            if param.slot == Slot::Query {
-                // A required one is named by the check of the query.
+            if read {
+                // A required one is named by the check of the request.
                 continue;
             }
             return Err(format!("{} is missing", param.name));
         };
-        match param.slot {
+        match &param.slot {
             Slot::Path(at) => {
                 let text = text_of(&param.name, value)?;
                 // A request from outside has no empty path value either.
                 if text.is_empty() {
                     return Err(format!("{} is empty, but it is part of the path", param.name));
                 }
-                if let Some(place) = path.get_mut(at) {
+                if let Some(place) = path.get_mut(*at) {
                     *place = text.into();
                 }
             }
-            Slot::Query => {
-                if !query.is_empty() {
-                    query.push('&');
+            Slot::Query | Slot::Filter(_) => {
+                for text in texts_of(param, value)? {
+                    if !query.is_empty() {
+                        query.push('&');
+                    }
+                    encode(&mut query, &param.name);
+                    query.push('=');
+                    encode(&mut query, &text);
                 }
-                encode(&mut query, &param.name);
-                query.push('=');
-                encode(&mut query, &text_of(&param.name, value)?);
+            }
+            Slot::Header(name) => {
+                let texts = texts_of(param, value)?;
+                headers.extend(texts.into_iter().map(|text| (name.to_string(), text)));
+            }
+            Slot::Cookie(name) => {
+                let text = text_of(&param.name, value)?;
+                if text.contains(';') {
+                    return Err(format!("{} goes in a cookie, which cannot hold ';'", param.name));
+                }
+                headers.push(("cookie".into(), format!("{name}={text}")));
             }
             Slot::Body => body = value.as_bytes().to_vec(),
         }
     }
-    Ok(Split { path, query, body })
+    Ok(Split { path, query, body, headers })
+}
+
+/// One text for a single value, and one for each item of a list.
+fn texts_of(param: &Named, value: &str) -> Result<Vec<String>, String> {
+    if !matches!(param.ty.unwrapped(), Type::List { .. }) {
+        return Ok(vec![text_of(&param.name, value)?]);
+    }
+    let items: Vec<&RawValue> = serde_json::from_str(value)
+        .map_err(|_| format!("{} must be a list", param.name))?;
+    items.iter().map(|item| text_of(&param.name, item.get())).collect()
 }
 
 /// The text that a path or a query would carry. A number keeps every digit.

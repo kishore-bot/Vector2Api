@@ -7,6 +7,7 @@ import typing
 from collections.abc import Iterable
 from typing import Any
 
+from vector2 import errors
 from vector2.db import conditions as c
 from vector2.db import steps as s
 from vector2.db.column import Arith, Column, Sort
@@ -17,8 +18,9 @@ from vector2.db.standins import ListStand, RecordStand, Stand, _hints, plain, un
 from vector2.db.values import Arg, ColumnOf, Math
 from vector2.errors import Conflict, Forbidden, Invalid, NotFound, Unavailable, VectorError
 
-# What a module can refuse with. Any other code would reach the client as a 422.
-_KNOWN = {(found.status, found.code) for found in (Conflict, Forbidden, Invalid, NotFound, Unavailable)}
+# Raised as they are: the engine knows their codes. Any other class goes with
+# its status, or it would reach the client as a 422.
+_BASES = (Conflict, Forbidden, Invalid, NotFound, Unavailable)
 
 
 def where(word: str, model: type, items: Any) -> tuple[s.Cond, ...]:
@@ -203,18 +205,34 @@ def _same_order(stand: object, hint: Any, here: str) -> None:
 
 
 def refusal(error: Any) -> s.Refusal:
-    """The class code and the text of a vector2 error, as a `check` gives them."""
+    """The code and the text of an error, as a `check` gives them. A class of your
+    own goes as `status:code:class`, which the engine reads back: the answer has
+    its status and code, and in Python the same error is raised again."""
     if not isinstance(error, VectorError):
         raise TypeError("check(cond, Error(...)) needs an error class of vector2, such as Conflict('...')")
-    if (error.status, error.code) not in _KNOWN:
-        raise TypeError(
-            f"check(cond, {type(error).__name__}(...)) has the code {error.code}, which the engine cannot answer for a "
-            "plan. Use Invalid, Forbidden, NotFound, Conflict or Unavailable, or a class that keeps their status and code"
-        )
+    kind = type(error)
     message = error.args[0] if error.args else ""
     if not isinstance(message, str) or not message:
         raise TypeError("check(cond, Error('text')) needs a constant text for the client, and it cannot be empty")
-    return s.Refusal(type(error).code, message)
+    if kind in _BASES:
+        return s.Refusal(kind.code, message)
+    if error.headers is not None or error.details is not None:
+        raise TypeError(
+            f"check(cond, {kind.__name__}(...)) keeps a constant status, code and text. Leave out headers and details"
+        )
+    # The app has checked status and code of every error class when it was made.
+    coded = f"{kind.status}:{kind.code}:{kind.__module__}.{kind.__qualname__}"
+    errors._CHECKED[coded, message] = error
+    return s.Refusal(coded, message)
+
+
+def own_checks(plan: Any) -> tuple[type, ...]:
+    """The classes of its own that the checks of a plan raise."""
+    return tuple(
+        type(errors._CHECKED[step.refusal.code, step.refusal.message])
+        for step in plan.steps
+        if isinstance(step, s.Check) and ":" in step.refusal.code
+    )
 
 
 def _tenant_of(model: type) -> str | None:

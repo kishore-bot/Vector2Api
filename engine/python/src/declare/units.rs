@@ -9,7 +9,7 @@ use http::Method;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyInt, PyList, PyNone, PyString, PyTuple, PyType};
 use v2_inject::{From, Graph, NodeId, Plan, Provider, Request};
-use v2_router::Param;
+use v2_router::{Origin, Param};
 use v2_runtime::Version;
 use v2_loader::Owned;
 use v2_schema::{Named, Slot, Type, Value};
@@ -17,8 +17,11 @@ use v2_security::{AdaptiveLimit, RouteRate};
 
 use super::access::Access;
 use super::answers::Answers;
+use super::naming::{Naming, Renames};
 use super::{raised, success, wrapper};
+use super::argument::Argument;
 use super::build::Builder;
+use super::placed;
 use super::guards::Chain;
 use super::contract::is_contract;
 use super::describe;
@@ -36,26 +39,6 @@ use crate::flows::passed_type;
 use crate::values::{Caller, ClientAddress, LastEventId, is_class};
 
 const COMMANDS: [&str; 4] = ["POST", "PUT", "PATCH", "DELETE"];
-
-/// A path or query parameter on its way to Python.
-pub(crate) struct Argument {
-    builder: Builder,
-    /// Used as it is, when the parameter was not sent.
-    default: Option<Py<PyAny>>,
-}
-
-impl Argument {
-    pub fn parts(&self) -> (&Builder, Option<&Py<PyAny>>) {
-        (&self.builder, self.default.as_ref())
-    }
-
-    pub fn build<'py>(&self, py: Python<'py>, value: &Value) -> PyResult<Bound<'py, PyAny>> {
-        match (value, &self.default) {
-            (Value::Null, Some(default)) => Ok(default.bind(py).clone()),
-            _ => self.builder.value(py, value),
-        }
-    }
-}
 
 /// Where an argument of a handler comes from.
 pub(crate) enum Source {
@@ -107,6 +90,9 @@ pub(crate) struct Operation {
     pub sources: Vec<Source>,
     /// What a client sends, by the names of the parameters.
     pub params: Vec<Named>,
+    /// The names that are others outside, of what goes in and of the answer.
+    pub sent_names: Renames,
+    pub answer_names: Renames,
     /// The docstring and the type of the answer. Empty without modules in use.
     pub about: String,
     pub output: Option<Type>,
@@ -129,6 +115,8 @@ pub(crate) struct Operation {
     /// In dev: the own error classes that were raised without being named in
     /// `errors=`, so each is said once. None in other flavors.
     pub unnamed: Option<std::sync::Mutex<Vec<usize>>>,
+    /// The error classes that the `@on_error` methods of this route take.
+    pub caught: Vec<Py<PyAny>>,
     /// The `@on_success` methods that hear of this route.
     pub after: Vec<usize>,
     /// The type of the answer, or of one item of a stream: only its fields go out.
@@ -239,6 +227,7 @@ fn language_type(hint: &Bound<'_, PyAny>) -> PyResult<bool> {
 pub(super) type Wiring<'w, 't, 'py> = Graph<'w, PyWorld<'t, 'py>>;
 
 /// Every operation of the units, in order.
+#[allow(clippy::too_many_arguments)] // One list for each thing that a unit inherits.
 pub(crate) fn compile<'py>(
     tools: &Tools<'py>,
     graph: &mut Wiring<'_, '_, 'py>,
@@ -250,6 +239,8 @@ pub(crate) fn compile<'py>(
     outer: &[Chain<'py>],
     // `answer=` of the feature of each unit, or of the app.
     wrappers: &[Option<Bound<'py, PyAny>>],
+    // `json_names=` of the feature of each unit, or of the app.
+    names_of: &[Option<String>],
 ) -> PyResult<Vec<Draft>> {
     let mut drafts: Vec<Draft> = Vec::new();
     let mut taken: HashMap<(Method, String), String> = HashMap::new();
@@ -287,6 +278,10 @@ pub(crate) fn compile<'py>(
                 }
                 continue;
             };
+            let said = unit.json_names.as_deref().or(names_of[number].as_deref());
+            let naming = Naming::read(said, &format!("{}.{name}", type_name(class)))?;
+            tools.names.route.set(naming);
+            tools.names.seen.take();
             let handler = Handler {
                 tools,
                 class,
@@ -428,6 +423,7 @@ impl<'py> Handler<'_, 'py> {
                 if session.is_some() {
                     stop!("{here}: there is one session. Remove the second Session.");
                 }
+                // Messages of a session keep the Python names.
                 session = Some(Arc::new(tools.session_shape(&hint, &here)?));
                 sources.push(Source::Session);
                 continue;
@@ -466,8 +462,18 @@ impl<'py> Handler<'_, 'py> {
                 sources.push(Source::Language(hint.unbind()));
                 continue;
             }
-            let shape = tools.shape(&hint, &here)?;
             let at = names.iter().position(|name| *name == parameter.name);
+            if let Some(marked) = tools.placed(&hint, &here)? {
+                if at.is_some() {
+                    stop!("{here} is part of the path, so it takes no Header(), Cookie() or Query()");
+                }
+                let placed = tools.edge(|| placed::compile(tools, &parameter, &hint, marked, &here))?;
+                params.extend(placed.params);
+                sources.push(Source::Query(query_params.len(), placed.argument));
+                query_params.push(placed.param);
+                continue;
+            }
+            let shape = tools.edge(|| tools.shape(&hint, &here))?;
             if shape.is_body() && at.is_none() {
                 if mark.session {
                     stop!("{here}: a session has no body. Take it as a message of the Session.");
@@ -482,7 +488,10 @@ impl<'py> Handler<'_, 'py> {
                     stop!("{here}: there is only one body. Put both parts into one dataclass.");
                 }
                 if shape.nullable || parameter.default.is_some() {
-                    stop!("{here} is the body. It is always required, so it needs no default.");
+                    stop!(
+                        "{here} is the body. It is always required, so it needs no default. For a \
+                         list or filters in the query, write Annotated[..., Query()]."
+                    );
                 }
                 let (ty, builder) = shape.checked();
                 params.push(named(&parameter.name, Slot::Body, ty.clone(), true));
@@ -494,7 +503,11 @@ impl<'py> Handler<'_, 'py> {
                 });
                 continue;
             }
-            let (param, argument) = single(&parameter, shape, &here)?;
+            let outside = match at {
+                Some(_) => parameter.name.clone(),
+                None => tools.edge(|| tools.outside(&parameter.name, Some(&hint), &here))?,
+            };
+            let (param, argument) = single(&parameter, &outside, shape, &here)?;
             match at {
                 Some(_) if argument.default.is_some() => {
                     stop!("{here} is part of the path and cannot have a default")
@@ -507,7 +520,7 @@ impl<'py> Handler<'_, 'py> {
                 }
                 None => {
                     let required = argument.default.is_none();
-                    params.push(named(&parameter.name, Slot::Query, param.ty().clone(), required));
+                    params.push(named(&outside, Slot::Query, param.ty().clone(), required));
                     sources.push(Source::Query(query_params.len(), argument));
                     query_params.push(param);
                 }
@@ -516,6 +529,7 @@ impl<'py> Handler<'_, 'py> {
         if mark.session && session.is_none() {
             stop!("{place}: a @session takes `session: Session[In, Out]`. Add it.");
         }
+        unique(&params, &query_params, place)?;
         for (at, name) in names.iter().enumerate() {
             if names[..at].contains(name) {
                 stop!("{place}: {path} uses the same name twice");
@@ -568,7 +582,7 @@ impl<'py> Handler<'_, 'py> {
         self.check_door_rows(door.as_ref(), said.permission.as_deref())?;
         let answers = match streams || mark.session {
             true => None,
-            false => self.answers(&names, &hints)?,
+            false => tools.edge(|| self.answers(&names, &hints))?,
         };
         // Of a stream the type is `AsyncIterator[T]`: the promise is that of `T`.
         let promised = match hints.get_item("return")? {
@@ -579,10 +593,14 @@ impl<'py> Handler<'_, 'py> {
             Some(hint) if !mark.session => Some(hint),
             _ => None,
         };
+        // What goes in is named by now: the answer is collected apart.
+        let taken = tools.names.seen.take();
         let promise = match promised {
-            Some(hint) => Promise::of(tools, &hint, place)?.map(Arc::new),
-            None => None,
+            Some(hint) if !mark.session => tools.edge(|| Promise::of(tools, &hint, place))?.map(Arc::new),
+            _ => None,
         };
+        let answered = tools.names.seen.replace(taken);
+        let sent_names = Renames::of(&tools.names.seen.borrow());
         Ok(Draft {
             operation: Operation {
                 name: place.clone(),
@@ -616,9 +634,11 @@ impl<'py> Handler<'_, 'py> {
                 },
                 output: match streams {
                     _ if !self.describe || mark.session => None,
-                    true => describe::item(tools, &hints, place),
-                    false => describe::output(tools, &hints, place),
+                    true => tools.edge(|| describe::item(tools, &hints, place)),
+                    false => tools.edge(|| describe::output(tools, &hints, place)),
                 },
+                sent_names,
+                answer_names: Renames::of(&answered),
                 needs: Request::default(),
                 rules,
                 hooks,
@@ -629,6 +649,7 @@ impl<'py> Handler<'_, 'py> {
                 answers,
                 promise,
                 unnamed: None,
+                caught: Vec::new(),
                 after: Vec::new(),
             },
             asked,
@@ -950,8 +971,34 @@ fn named(name: &str, slot: Slot, ty: Type, required: bool) -> Named {
     }
 }
 
+/// Each name that a client sends stands for one parameter, and each name of the
+/// query, each header and each cookie is read by one.
+fn unique(params: &[Named], query: &[Param], place: &str) -> PyResult<()> {
+    for (at, one) in params.iter().enumerate() {
+        if params[..at].iter().any(|other| other.name == one.name) {
+            stop!("{place}: two parameters are sent as '{}'. Rename one of them.", one.name);
+        }
+    }
+    for (at, one) in query.iter().enumerate() {
+        let header = |param: &Param| match param.origin() {
+            Origin::Header(name) => Some(name.clone()),
+            _ => None,
+        };
+        let cookie = |param: &Param| matches!(param.origin(), Origin::Cookie).then(|| param.name().to_owned());
+        for other in &query[..at] {
+            if header(one).is_some() && header(one) == header(other) {
+                stop!("{place}: two parameters read the header {}. Keep one.", other.name());
+            }
+            if cookie(one).is_some() && cookie(one) == cookie(other) {
+                stop!("{place}: two parameters read the cookie {}. Keep one.", other.name());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// A path or query parameter: one value, never null when it is sent.
-fn single(parameter: &Parameter<'_>, shape: Shape, here: &str) -> PyResult<(Param, Argument)> {
+fn single(parameter: &Parameter<'_>, name: &str, shape: Shape, here: &str) -> PyResult<(Param, Argument)> {
     if shape.is_body() {
         stop!("{here} is part of the path and must be a single value");
     }
@@ -976,7 +1023,7 @@ fn single(parameter: &Parameter<'_>, shape: Shape, here: &str) -> PyResult<(Para
             default.repr()?
         );
     }
-    let param = Param::new(&parameter.name, ty);
+    let param = Param::new(name, ty);
     let default = parameter
         .default
         .as_ref()

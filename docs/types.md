@@ -100,6 +100,57 @@ keeps its own status. Every other exception is a 500, and the traceback is in th
 log. It is for the body of a route; a session message and the arguments of a
 job are not answered this way. A route with such a class always runs in Python.
 
+## Other names in JSON
+
+Python writes `first_name`, many clients write `firstName`. Say it once:
+
+```python
+from dataclasses import dataclass
+from typing import Annotated
+
+from vector2 import App, Json, command, unit
+
+
+@dataclass
+class NewUser:
+    first_name: str
+    mail: Annotated[str, Json("e-mail")]
+
+
+@unit
+class Users:
+    @command(public=True)
+    def create(self, new: NewUser) -> NewUser:
+        return new
+
+
+app = App(Users, json_names="camel")
+```
+
+```http
+POST /users/create {"firstName":"Ann","e-mail":"a@b"} -> 200 {"firstName":"Ann","e-mail":"a@b"}
+POST /users/create {"first_name":"Ann","e-mail":"a@b"} -> 422
+```
+
+- `json_names="camel"` stands on `App`, `Feature` or `@unit`; the nearest wins,
+  and `"python"` turns it off again. `Json("name")` on a field wins over it, and
+  counts also without it.
+- It counts for bodies and answers, also nested classes, pages, a wrapper of
+  `answer=`, the items of a stream, the problems in `fields` and the OpenAPI
+  document.
+- Names of the query are named the same way (`page_size` is `?pageSize=`, and
+  so are the fields of a filter class). Path, header and cookie names are not.
+- Two names that become one are refused at the start.
+- Python names stay everywhere else: jobs, events, calls between services,
+  messages of a `@session`, the dataclass of an `@on_error(status=)` answer, and
+  in a test with `client.call`. `client.get` and `client.post` speak as a client
+  does. `client.call` renames by key alone, so it can be wrong when one Python
+  name has two names outside on one route.
+- The names are made at the start. A route without Python stays without Python:
+  its answer gets the new keys in one pass over the bytes. When one Python name
+  is renamed in one class of an answer and not in another, that route runs in
+  Python.
+
 ## What a wrong body gives back
 
 A body that breaks a rule gets 422 and `E_VALIDATION`. Each problem is one entry
@@ -126,9 +177,12 @@ Other cases the engine reports the same way:
 A body with another content type gets 415 `E_MEDIA_TYPE`. A command with no
 body at all gets the same 415.
 
-The rules are the same for a body, the path and the query string. A path or
-query value takes one simple type, such as `int`, `str` or `bool`. A union or a
-`Secret` is refused at start.
+The rules are the same for a body, the path, the query string, headers and
+cookies. A path value takes one simple type, such as `int`, `str` or `bool`. A
+query value or a header may also be a list of one simple type, and `Query()`
+reads a dataclass field by field: see [where a value comes
+from](handlers.md#where-a-value-comes-from). A union is refused at start, and so
+is a `Secret` in the path or the query.
 
 ## Refused at start
 

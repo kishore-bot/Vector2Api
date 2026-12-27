@@ -41,6 +41,17 @@ pub fn curl(route: &Route, base: &str, certificate: Option<&str>, windows: bool)
         };
         text.push_str(&format!(" -H \"Authorization: Bearer {name}\""));
     }
+    for param in route.input.iter().filter(|p| p.required) {
+        match param.place {
+            In::Header => {
+                text.push_str(&format!(" -H {}", quote(&format!("{}: value", param.name), windows)));
+            }
+            In::Cookie => {
+                text.push_str(&format!(" --cookie {}", quote(&format!("{}=value", param.name), windows)));
+            }
+            _ => {}
+        }
+    }
     if let Some(body) = route.input.iter().find(|p| p.place == In::Body) {
         text.push_str(" -H 'content-type: application/json' --data ");
         text.push_str(&quote(&sample(&body.schema).to_string(), windows));

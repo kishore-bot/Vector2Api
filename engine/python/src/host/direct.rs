@@ -23,6 +23,7 @@ use v2_core::error::{error_response, fault_response};
 use v2_core::{Error, Response};
 use v2_loader::{CallError, Kind, Set};
 use v2_runtime::{Call, Reply};
+use v2_schema::json::rename_keys;
 use v2_security::Verified;
 use super::forward::{self, Behind, Owners, Step};
 use super::modules;
@@ -46,6 +47,8 @@ pub(super) struct Direct {
     /// The rule sets of the route; None in an app without rules with `only`.
     rules: Option<Box<[i64]>>,
     replica: bool,
+    /// The keys of the module's JSON that are written otherwise outside.
+    renames: Arc<[(Box<str>, Box<str>)]>,
 }
 
 /// Whether any method of the class calls a module. It reads the class and its
@@ -72,6 +75,8 @@ pub(crate) fn barred(operation: &Operation) -> Option<&'static str> {
         "a rule is asked in Python"
     } else if operation.hooks.is_some() {
         "guards or an around run in Python"
+    } else if operation.answer_names.clash {
+        "one name of its answer is renamed in one class and not in another"
     } else if operation.once {
         "once=True claims its key in Python's transaction"
     } else if !operation.after.is_empty() {
@@ -85,6 +90,25 @@ pub(crate) fn barred(operation: &Operation) -> Option<&'static str> {
 
 pub(crate) const NOT_INPUTS: &str =
     "a parameter is not an input of the database as it is (a whole Caller, a provider, its type or default)";
+
+pub(crate) const CAUGHT: &str = "an @on_error method takes an error that a check of its @db function raises";
+
+/// Whether an `@on_error` method of the route takes one of these error classes,
+/// so Python has to raise it. `Exception` leaves a `VectorError`.
+pub(crate) fn caught(py: Python<'_>, taken: &[Py<PyAny>], classes: &Bound<'_, PyAny>) -> PyResult<bool> {
+    let exception = py.get_type::<pyo3::exceptions::PyException>();
+    for class in classes.try_iter()? {
+        for above in class?.cast::<PyType>()?.mro() {
+            if above.is(&exception) {
+                break;
+            }
+            if taken.iter().any(|one| one.is(&above)) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
 
 /// The direct call of a handler. `None`: Python answers it.
 pub(super) fn of(
@@ -140,6 +164,14 @@ pub(super) fn of(
             operation.name
         );
     }
+    if !operation.caught.is_empty() {
+        let plan = function.getattr("__vector_declared__")?.getattr("plan")?;
+        let lower = function.py().import("vector2.db.lower")?;
+        let checks = lower.call_method1("own_checks", (plan,))?;
+        if caught(tools.py, &operation.caught, &checks)? {
+            return Ok(None);
+        }
+    }
     let found = inputs(tools, operation)?;
     let Some(inputs) = found.and_then(|inputs| forward::arranged(inputs, end.order)) else {
         return Ok(None);
@@ -153,6 +185,7 @@ pub(super) fn of(
         number,
         needs_tenant,
         inputs,
+        renames: operation.answer_names.pairs.clone().into(),
         // A module step may have written before this operation runs.
         replica: replica && reads && operation.door.is_none() && service == "db.run/1",
         rules: sets
@@ -225,6 +258,8 @@ impl Direct {
             return Reply::Now(error_response(status, "E_FORBIDDEN", NO_TENANT, &[]));
         }
         let keep = Keep::default();
+        // Empty for most routes: then the bytes of the module go out as they are.
+        let renames = (!self.renames.is_empty()).then(|| self.renames.clone());
         let answer = match self.start::<REPLICA>(&set, call, tenant, &keep) {
             Ok(answer) => answer,
             // Only a value that is too long for a cell.
@@ -234,7 +269,10 @@ impl Direct {
             match answer.await {
                 Ok(json) => Response::empty(StatusCode::OK)
                     .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
-                    .body(json),
+                    .body(match &renames {
+                        Some(names) => rename_keys(&json, names).into(),
+                        None => json,
+                    }),
                 Err(error) => refusal(&error),
             }
         }))
@@ -320,6 +358,15 @@ pub(super) fn operation(direct: Direct) -> impl Fn(Call, Bytes) -> Reply + Send 
 pub(crate) fn refusal(error: &CallError) -> Response {
     if error.kind != Kind::Refused {
         return fault(&format!("module call failed: {error}"));
+    }
+    // An error class of the app: `409:E_OUT_OF_STOCK:shop.OutOfStock`, checked
+    // at the start.
+    let own = error.code.split_once(':').and_then(|(status, rest)| {
+        let code = rest.split(':').next()?;
+        Some((StatusCode::from_bytes(status.as_bytes()).ok()?, code))
+    });
+    if let Some((status, code)) = own {
+        return error_response(status, code, &error.message, &[]);
     }
     let (status, code) = match &*error.code {
         "E_NOT_FOUND" => (StatusCode::NOT_FOUND, "E_NOT_FOUND"),

@@ -110,6 +110,12 @@ Each name in `location` is a part of the route's path, or a field of the answer
 that is an `int`, `str`, `bool` or `UUID` and never `None`. Values are encoded
 for a URL.
 
+The names of the fields in an answer are those of the class, unless `Json()` or
+`json_names="camel"` says others: see
+[types](types.md#other-names-in-json). `Header(name, value)` below is a header of
+an answer; `Header("X-Shop")` on a parameter reads one of a request (see
+[handlers](handlers.md#where-a-value-comes-from)).
+
 Each takes `headers=[Header("Cache-Control", "no-store")]`: fixed values, checked
 at the start. Headers that the engine writes itself, such as `Content-Type`,
 `ETag` or `Set-Cookie`, are refused.

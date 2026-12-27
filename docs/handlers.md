@@ -90,11 +90,109 @@ GET /reports/total -> 401
   from the query string, such as `?limit=5` for `limit: int = 20`.
 - `add` takes one dataclass parameter, read from the JSON body. Send
   `Content-Type: application/json`, or get 415.
-- A dataclass parameter on a `@query` is read from a JSON body and the method
-  is QUERY. Use it for a search that is too long for a URL.
+- A dataclass or list parameter on a `@query` is read from a JSON body and the
+  method is QUERY. Use it for a search that is too long for a URL. With
+  `Query()` it is read from the query: see [where a value comes
+  from](#where-a-value-comes-from).
 - A stream answers with one JSON value per line. With `Accept:
   text/event-stream` it answers with server-sent events.
 - A fixed path wins over `{id}`: `/orders/watch` is the stream, not `get`.
+
+## Where a value comes from
+
+| Written | The value comes from |
+| --- | --- |
+| `id: int` with `{id}` in the path | the path |
+| `limit: int = 20` | the query: `?limit=5` |
+| `tag: Annotated[list[str], Query()]` | the query, repeated: `?tag=a&tag=b` |
+| `filters: Annotated[TaskFilter, Query()]` | the query, one name for each field of the dataclass |
+| `shop: Annotated[str, Header("X-Shop")]` | the header `X-Shop` |
+| `theme: Annotated[str, Cookie("theme")] = "light"` | the cookie `theme` |
+| `new: NewOrder`, `tags: list[str]` (no `Query()`) | the JSON body |
+| `caller: Caller` | the verified token |
+| `client: ClientAddress`, `language: Language`, `last: LastEventId` | the connection and its headers |
+| `cart: Inject[Cart]` | a provider of the app, never the client |
+
+Everything from the client is checked in Rust before the method runs, and a
+route answered without Python checks and hands it on the same way.
+
+```python
+from dataclasses import dataclass, field
+from typing import Annotated, Literal
+
+from vector2 import App, Cookie, Header, MinLen, Query, Range, query, unit
+
+
+@dataclass
+class TaskFilter:
+    state: Literal["open", "done"] = "open"
+    owner: Annotated[str, MinLen(2)] | None = None
+    size: Annotated[int, Range(1, 100)] = 20
+    label: list[str] = field(default_factory=list)
+
+
+@unit
+class Tasks:
+    @query(public=True)
+    def find(
+        self,
+        filters: Annotated[TaskFilter, Query()],
+        shop: Annotated[str, Header("X-Shop")],
+        theme: Annotated[Literal["light", "dark"], Cookie("theme")] = "light",
+    ) -> list[str]:
+        return [shop, theme, filters.state, *filters.label]
+
+
+app = App(Tasks)
+```
+
+```http
+GET /tasks/find?label=a&label=b -> 422
+```
+
+(`X-Shop` is missing there.)
+
+### Headers and cookies
+
+- The same types, rules, defaults and `| None` (with `= None`) as a query value.
+- `Header()` without a name takes it from the parameter: `user_agent` is
+  `User-Agent`. Header names are not case sensitive; cookie names are.
+- `list[str]` takes a header each time it is sent, at most 100. A line with
+  commas stays one value. A cookie has one value; quotes around it are removed,
+  and nothing else is decoded.
+- A header or cookie that is sent twice where one value is taken is a 422, rule
+  `duplicate`. Problems say `"in": "header"` or `"in": "cookie"`.
+- A `@query` that reads them answers with `Vary`, so a cache does not give one
+  shop the answer of another.
+- They are part of what `once=True` compares, of what `share=True` joins, and of
+  what a `@cached` function behind the route gets as arguments.
+- With `[cors]` and no `headers =` there, the declared headers are allowed in a
+  preflight. With `headers =`, add them to your list.
+- A guard and an around see them as `call.headers["X-Shop"]` and
+  `call.cookies["theme"]`, only those that the route declares.
+- Some names are refused at the start, each with the word to use instead:
+  `Authorization`, `Cookie`, `DPoP`, `Idempotency-Key`, `Last-Event-ID`, the
+  forwarding headers, `If-None-Match`, `Accept-Language`, the headers of the body
+  and of the connection, cookies that start with `__Host-` or `__Secure-`, and
+  `[security] session_cookie`.
+
+### Lists and filter classes in the query
+
+- Without `Query()` a list or a dataclass on a `@query` is the JSON body and the
+  method is QUERY. With it, the values are in the query and the method is GET.
+- A list has at most 100 items; `MaxLen` may say fewer. Without a default it is
+  required; `= []`, `= ()` or `| None = None` make it optional.
+- The fields of a filter class are single values or lists, with their own rules
+  and defaults. `__post_init__` checks several fields together (422).
+- A query string has at most 1024 bytes, which also limits a list.
+
+### In tests and on the command line
+
+`client.get(path, headers={"X-Shop": "tea"}, cookies={"theme": "dark"})`, and
+`client.call` takes them by the names of the parameters. A list value sends the
+header once for each item. `vector2 call GET /tasks/find --header "X-Shop: tea"
+--cookie theme=dark`. With the name of a handler, `key=value` goes into the path
+or the query, under the name outside; a header or a cookie needs its option.
 
 ## Once: a request that may be sent again
 
