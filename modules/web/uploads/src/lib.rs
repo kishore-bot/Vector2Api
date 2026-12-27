@@ -13,6 +13,7 @@ mod body;
 mod caller;
 mod date;
 mod layout;
+mod person;
 mod service;
 mod settings;
 mod slots;
@@ -62,6 +63,8 @@ impl Module for Uploads {
     const SERVICES: &'static [Service<Arc<State>>] = &[
         Service::later("uploads.http/1", service::http),
         Service::later("uploads.finished/1", service::finished),
+        Service::later("uploads.person_export/1", person::export),
+        Service::later("uploads.person_erase/1", person::erase),
     ];
 
     fn open(config: Config, host: &Host) -> Result<Arc<State>, Error> {

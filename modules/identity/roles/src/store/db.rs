@@ -25,6 +25,13 @@ impl DbStore {
     }
 }
 
+impl DbStore {
+    /// The open tables, for the module `userdata`.
+    pub(crate) fn database(&self) -> &Database {
+        &self.database
+    }
+}
+
 /// What `Schema::new` checks, for a test.
 #[cfg(test)]
 pub(crate) fn schema_parts() -> ([v2_db_use::Table; 5], Vec<v2_db_use::Function>) {

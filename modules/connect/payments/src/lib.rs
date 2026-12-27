@@ -11,6 +11,7 @@
 //! - a settlement that nobody confirmed is never asked for again;
 //! - no private key is needed to receive, and `release` refuses a test network.
 
+mod person;
 mod ap2;
 mod call;
 mod core;
@@ -52,6 +53,8 @@ impl Module for Payments {
         Service::later("payments.after/1", service::after),
         Service::later("payments.load/1", service::load),
         Service::later("payments.ready/1", service::ready),
+        Service::later("payments.person_export/1", person::export),
+        Service::later("payments.person_erase/1", person::erase),
     ];
 
     fn open(settings: PaySettings, host: &Host) -> Result<Arc<Core>, Error> {

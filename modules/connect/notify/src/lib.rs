@@ -16,6 +16,7 @@ mod core;
 mod db;
 mod errors;
 mod mail;
+mod person;
 mod send;
 mod service;
 mod settings;
@@ -46,6 +47,8 @@ impl Module for Notify {
         Service::later("notify.read/1", service::read),
         Service::later("notify.load/1", service::load),
         Service::later("notify.ready/1", service::ready),
+        Service::later("notify.person_export/1", person::export),
+        Service::later("notify.person_erase/1", person::erase),
     ];
 
     fn open(settings: NotifySettings, host: &Host) -> Result<Arc<Core>, Error> {

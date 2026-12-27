@@ -9,9 +9,10 @@ gives = [
     "agents.run/1", "agents.resume/1", "agents.decide/1", "agents.get/1", "agents.waiting/1",
     "agents.stop/1", "agents.unfinished/1", "agents.forget/1",
     "agents.load/1", "agents.ready/1",
+    "agents.person_export/1", "agents.person_erase/1",
 ]
 # Called by the engine only.
-private = ["agents.load/1", "agents.ready/1"]
+private = ["agents.load/1", "agents.ready/1", "agents.person_export/1", "agents.person_erase/1"]
 # The tenant, the user and the rights come from the verified caller.
 caller = true
 # Called once after all modules are open, for the server and for commands.

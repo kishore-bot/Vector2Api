@@ -10,6 +10,7 @@ mod factors;
 mod guard;
 mod key_store;
 mod keys;
+pub(crate) mod person;
 mod rows;
 mod sessions;
 mod tables;
@@ -36,10 +37,15 @@ pub(crate) fn functions_of_module() -> Vec<Function> {
     all.extend(factors::functions());
     all.extend(codes::functions());
     all.extend(clean::functions());
+    all.extend(person::functions());
     all
 }
 
 impl Store for DbStore {
+    fn database(&self) -> Option<&v2_db_use::Store> {
+        Some(&self.database)
+    }
+
     fn load(&self) -> Step<'_, ()> {
         Box::pin(async { Ok(self.database.load().await?) })
     }

@@ -1,6 +1,45 @@
 [module]
 name = "userdata"
 about = "Export and erase the data of a person"
-state = "planned"
-needs = ["db.run/1"]
-gives = []
+state = "trial"
+needs = ["db.run/1", "jobs.put/1"]
+gives = [
+    "userdata.export/1", "userdata.plan/1", "userdata.erase/1", "userdata.status/1",
+    "userdata.load/1", "userdata.ready/1",
+]
+# Called by the engine only.
+private = ["userdata.load/1", "userdata.ready/1"]
+# Who asks, and the tenant, come from the verified caller.
+caller = true
+prepare = "userdata.load/1"
+ready = "userdata.ready/1"
+# The order is fixed: `src/core.rs` and `src/holders.rs` read them by their place.
+# After `engine.work/1`, three services for each module that holds persons: its
+# export, its erase and one that shows that it is in use.
+uses = [
+    { service = "db.load/1", entry = "database" },
+    { service = "db.run/1", entry = "database" },
+    { service = "db.begin/1", entry = "database" },
+    { service = "db.end/1", entry = "database" },
+    "jobs.open/1",
+    "jobs.put/1",
+    "jobs.take/1",
+    "jobs.renew/1",
+    "jobs.finish/1",
+    "engine.works/1?",
+    "engine.work/1?",
+    "login.person_export/1?", "login.person_erase/1?", "login.user/1?",
+    "roles.person_export/1?", "roles.person_erase/1?", "roles.roles_of/1?",
+    "jobs.person_export/1?", "jobs.person_erase/1?", "jobs.add/1?",
+    "agents.person_export/1?", "agents.person_erase/1?", "agents.get/1?",
+    "rag.person_export/1?", "rag.person_erase/1?", "rag.put/1?",
+    "notify.person_export/1?", "notify.person_erase/1?", "notify.send/1?",
+    "payments.person_export/1?", "payments.person_erase/1?", "payments.ready/1?",
+    "uploads.person_export/1?", "uploads.person_erase/1?", "uploads.finished/1?",
+    "events.command/1?",
+    "webhooks.send/1?",
+]
+
+# The class that an app may ask for by type.
+[[provides]]
+type = "vector2.userdata:Userdata"

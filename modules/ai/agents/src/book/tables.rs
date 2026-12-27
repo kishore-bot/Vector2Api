@@ -108,7 +108,7 @@ pub(crate) fn functions() -> Vec<Function> {
             .set(TOKEN.set(A_TOKEN))
             .set(LEASE.set(clock_plus(SECONDS)))
     };
-    vec![
+    let mut all = vec![
         Function::new(CREATE, &[A_TENANT, A_USER, A_AGENT, A_TOKEN, SECONDS, A_BODY])
             .then(
                 add(RUNS)
@@ -285,5 +285,7 @@ pub(crate) fn functions() -> Vec<Function> {
         Function::new(DROP_OLD_SPEND, &[IDS, BEFORE_DAY])
             .then(remove(SPEND).when(ID.among(IDS)).when(DAY.lt(BEFORE_DAY)))
             .gives_count(),
-    ]
+    ];
+    all.extend(crate::person::functions());
+    all
 }

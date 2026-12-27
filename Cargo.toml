@@ -34,6 +34,8 @@ members = [
     "modules/connect/mail",
     "modules/connect/webhooks",
     "modules/connect/notify",
+    "modules/connect/userdata",
+    "modules/connect/userdata/contract",
     "modules/connect/payments",
     "modules/db/core",
     "modules/devtools/context",

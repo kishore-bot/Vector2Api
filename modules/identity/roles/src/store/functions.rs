@@ -32,10 +32,10 @@ pub(super) const PERMISSION: Col = Col::text("permission");
 pub(super) const USER: Col = Col::text("user_id");
 pub(super) const ROLE: Col = Col::text("role");
 pub(super) const FIXED: Col = Col::bool("fixed");
-const AT: Col = Col::time("at");
-const ACTOR: Col = Col::text("actor");
-const ACTION: Col = Col::text("action");
-const DETAIL: Col = Col::text("detail");
+pub(super) const AT: Col = Col::time("at");
+pub(super) const ACTOR: Col = Col::text("actor");
+pub(super) const ACTION: Col = Col::text("action");
+pub(super) const DETAIL: Col = Col::text("detail");
 
 pub(super) const NUMBER_OF: Fun = Fun("number");
 pub(super) const LOCKED_NUMBER: Fun = Fun("locked number");
@@ -104,7 +104,7 @@ pub(super) fn functions() -> Vec<Function> {
     let grant = [ROLE_ID, TENANT, PERMISSION];
     let member = [TENANT, USER, ROLE, FIXED];
     let part = |table: &'static str, key: Col| page(table, PART, CURSOR).by(key.asc());
-    vec![
+    let mut all = vec![
         Function::new(NUMBER_OF, &[]).then(get(MARKS, ALL)).gives(&[NUMBER]),
         Function::new(LOCKED_NUMBER, &[]).then(get(MARKS, ALL).lock()).gives(&[NUMBER]),
         Function::new(BUMP, &[])
@@ -152,5 +152,7 @@ pub(super) fn functions() -> Vec<Function> {
                 .set(ROLE.set(WHO))
                 .set(DETAIL.set(GIVES)),
         ),
-    ]
+    ];
+    all.extend(super::person::functions());
+    all
 }

@@ -3,9 +3,9 @@ name = "uploads"
 about = "Large files in parts that go on after a cut (tus 1.0)"
 state = "trial"
 needs = ["storage"]
-gives = ["uploads.http/1", "uploads.finished/1"]
+gives = ["uploads.http/1", "uploads.finished/1", "uploads.person_export/1", "uploads.person_erase/1"]
 # Called by the engine only.
-private = ["uploads.http/1"]
+private = ["uploads.http/1", "uploads.person_export/1", "uploads.person_erase/1"]
 # Whose upload it is comes from the verified caller.
 caller = true
 # The order is fixed: `src/store.rs` reads them by their place.

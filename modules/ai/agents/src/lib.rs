@@ -13,6 +13,7 @@
 //!   tenant;
 //! - whatever cannot be checked is refused.
 
+mod person;
 mod book;
 mod clean;
 mod core;
@@ -61,6 +62,8 @@ impl Module for Agents {
         Service::later("agents.forget/1", service::forget),
         Service::later("agents.load/1", start::load),
         Service::later("agents.ready/1", start::ready),
+        Service::later("agents.person_export/1", person::export),
+        Service::later("agents.person_erase/1", person::erase),
     ];
 
     fn open(settings: AgentsSettings, host: &Host) -> Result<Arc<Core>, Error> {

@@ -27,5 +27,6 @@ pub(crate) fn functions() -> Vec<Function> {
     all.extend(batches::functions());
     all.extend(blocks::functions());
     all.extend(sagas::functions());
+    all.extend(crate::person::functions());
     all
 }

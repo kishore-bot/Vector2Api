@@ -16,6 +16,7 @@ tokio = { version = "1", default-features = false, features = ["macros", "rt", "
 v2-client = { path = "../client" }
 v2-db-use = { path = "../../db/use" }
 v2-sdk = { path = "../../../engine/sdk", features = ["async"] }
+v2-userdata-contract = { path = "../userdata/contract" }
 
 [dev-dependencies]
 tokio = { version = "1", default-features = false, features = ["macros", "rt", "sync", "time"] }

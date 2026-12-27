@@ -93,6 +93,8 @@ impl Module for Login {
         Service::later("login.set_permissions/1", services::app::set_permissions),
         Service::later("login.set_enabled/1", services::app::set_enabled),
         Service::later("login.delete/1", services::app::delete),
+        Service::later("login.person_export/1", services::person::person_export),
+        Service::later("login.person_erase/1", services::person::person_erase),
         Service::later("login.remove_keys/1", services::app::remove_keys),
         Service::later("login.passkeys/1", services::app::passkeys),
     ];

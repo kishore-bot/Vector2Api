@@ -22,7 +22,7 @@ const A_MODEL: Arg = Arg::of("model", MODEL);
 const A_DIMENSIONS: Arg = Arg::of("dimensions", DIMENSIONS);
 
 pub(crate) fn functions() -> Vec<Function> {
-    vec![
+    let mut all = vec![
         Function::new(QUEUE, &[A_DOCUMENT, A_VERSION, A_SOURCE, A_DAY, A_USER, A_BODY])
             .then(
                 put(PENDING, &[DOCUMENT, VERSION])
@@ -57,7 +57,9 @@ pub(crate) fn functions() -> Vec<Function> {
         Function::new(SPACE_OF, &[A_NAME])
             .then(find(SPACE).when(NAME.eq(A_NAME)).limit(1))
             .gives(&[MODEL, DIMENSIONS]),
-    ]
+    ];
+    all.extend(crate::person::functions());
+    all
 }
 
 #[cfg(test)]

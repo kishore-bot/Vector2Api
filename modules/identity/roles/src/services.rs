@@ -2,6 +2,7 @@
 //! Only its handle is read: who it is comes from the engine.
 
 mod leaving;
+mod person;
 
 use std::sync::{Arc, OnceLock};
 
@@ -16,6 +17,7 @@ use crate::rights::{Actor, rights};
 use crate::store::db::DbStore;
 use crate::store::{Mode, Store};
 pub(crate) use leaving::{forget, forget_user};
+pub(crate) use person::{person_erase, person_export};
 
 pub struct State {
     engine: Option<Engine>,

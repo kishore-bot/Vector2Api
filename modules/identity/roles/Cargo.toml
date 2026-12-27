@@ -12,6 +12,7 @@ crate-type = ["cdylib", "rlib"]
 aws-lc-rs = "1.20"
 tokio = { version = "1", default-features = false, features = ["rt", "sync", "time"] }
 v2-db-use = { path = "../../db/use" }
+v2-userdata-contract = { path = "../../connect/userdata/contract" }
 v2-sdk = { path = "../../../engine/sdk", features = ["async"] }
 
 [dev-dependencies]

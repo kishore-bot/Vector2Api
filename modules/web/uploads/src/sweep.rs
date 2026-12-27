@@ -19,7 +19,7 @@ const SYSTEM: &str = "\u{1}uploads";
 const LOOK_BACK: u64 = 14 * 24;
 
 /// An asker that the module makes itself, to reach the files of `tenant`.
-fn asker(tenant: &str) -> Val {
+pub(crate) fn asker(tenant: &str) -> Val {
     Val::list([Val::Int(0), Val::from(tenant), Val::from(""), Val::list([])])
 }
 
@@ -34,7 +34,7 @@ pub(crate) async fn note(files: &impl Files, who: &Caller, id: &str, expires: u6
 }
 
 /// A file that another worker removed first is no failure.
-fn gone_is_fine(result: Result<(), Error>) -> Result<(), Error> {
+pub(crate) fn gone_is_fine(result: Result<(), Error>) -> Result<(), Error> {
     match result {
         Err(error) if error.code() == "E_NOT_FOUND" => Ok(()),
         other => other,

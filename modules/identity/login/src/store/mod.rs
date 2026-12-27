@@ -78,4 +78,9 @@ pub(crate) trait Store: AccountStore + KeyStore + FactorStore + Send + Sync {
 
     /// Removes attempts that are a day old.
     fn clean_attempts(&self, now: i64) -> Step<'_, ()>;
+
+    /// The open tables, for the module `userdata`; None for a store in memory.
+    fn database(&self) -> Option<&v2_db_use::Store> {
+        None
+    }
 }

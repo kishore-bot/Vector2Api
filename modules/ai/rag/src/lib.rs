@@ -12,6 +12,7 @@
 //!   instruction, and never to a log;
 //! - a source of an answer counts only when the answer cites it.
 
+mod person;
 mod answer;
 mod chunk;
 mod cite;
@@ -57,6 +58,8 @@ impl Module for Rag {
         Service::now("rag.sources/1", service::sources),
         Service::later("rag.load/1", start::load),
         Service::later("rag.ready/1", start::ready),
+        Service::later("rag.person_export/1", person::export),
+        Service::later("rag.person_erase/1", person::erase),
     ];
 
     fn open(settings: RagSettings, host: &Host) -> Result<Arc<Core>, Error> {

@@ -2,8 +2,8 @@
 
 use v2_db_use::{Arg, Col, Fun, Function, Table, Tenant, change, count, find, put, remove};
 
-const PREFS: &str = "v2_notify_prefs";
-const NOTICES: &str = "v2_notify_notices";
+pub(crate) const PREFS: &str = "v2_notify_prefs";
+pub(crate) const NOTICES: &str = "v2_notify_notices";
 
 pub(crate) const TENANT: Col = Col::text("tenant");
 pub(crate) const ID: Col = Col::uuid("id");
@@ -62,7 +62,7 @@ pub(crate) fn tables() -> [Table; 2] {
 }
 
 pub(crate) fn functions() -> Vec<Function> {
-    vec![
+    let mut all = vec![
         Function::new(CHOOSE, &[A_ID, A_USER, A_KIND, A_WAYS])
             .then(
                 put(PREFS, &[USER, KIND])
@@ -104,7 +104,9 @@ pub(crate) fn functions() -> Vec<Function> {
         Function::new(CLEAN, &[A_USER, A_TIME])
             .then(remove(NOTICES).when(USER.eq(A_USER)).when(MADE.lt(A_TIME)))
             .gives_count(),
-    ]
+    ];
+    all.extend(crate::person::functions());
+    all
 }
 
 #[cfg(test)]

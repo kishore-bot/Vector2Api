@@ -7,9 +7,10 @@ gives = [
     "jobs.open/1", "jobs.add/1", "jobs.check/1", "jobs.command/1", "jobs.load/1", "jobs.ready/1",
     "jobs.put/1", "jobs.take/1", "jobs.renew/1", "jobs.finish/1",
     "jobs.batch/1", "jobs.batch_progress/1", "jobs.batch_cancel/1", "jobs.saga_start/1",
+    "jobs.person_export/1", "jobs.person_erase/1",
 ]
 # For the engine and for other Rust modules only: the app may not call these.
-private = ["jobs.check/1", "jobs.load/1", "jobs.ready/1", "jobs.put/1", "jobs.take/1", "jobs.renew/1", "jobs.finish/1"]
+private = ["jobs.check/1", "jobs.load/1", "jobs.ready/1", "jobs.put/1", "jobs.take/1", "jobs.renew/1", "jobs.finish/1", "jobs.person_export/1", "jobs.person_erase/1"]
 # The verified caller: its tenant, user and permissions are stored with a job.
 caller = true
 # Called once after all modules are open, for the server and for commands.

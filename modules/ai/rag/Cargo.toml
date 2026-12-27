@@ -14,6 +14,7 @@ sha2 = "0.11"
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 v2-db-use = { path = "../../db/use" }
 v2-sdk = { path = "../../../engine/sdk", features = ["async"] }
+v2-userdata-contract = { path = "../../connect/userdata/contract" }
 
 [dev-dependencies]
 # Checks the fixed SQL as the database module does.

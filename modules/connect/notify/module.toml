@@ -5,10 +5,11 @@ state = "trial"
 needs = ["db.run/1"]
 gives = [
     "notify.open/1", "notify.send/1", "notify.choose/1", "notify.choice/1", "notify.inbox/1",
-    "notify.read/1", "notify.load/1", "notify.ready/1",
+    "notify.read/1", "notify.load/1", "notify.ready/1", "notify.person_export/1", "notify.person_erase/1",
 ]
 # Called by the engine only.
-private = ["notify.load/1", "notify.ready/1"]
+# The person services are for the module `userdata`.
+private = ["notify.load/1", "notify.ready/1", "notify.person_export/1", "notify.person_erase/1"]
 # The tenant comes from the verified caller.
 caller = true
 prepare = "notify.load/1"

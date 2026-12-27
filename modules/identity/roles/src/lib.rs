@@ -63,6 +63,8 @@ impl Module for Stored {
         Service::later("roles.first_admin/1", services::first_admin),
         Service::later("roles.forget/1", services::forget),
         Service::later("roles.forget_user/1", services::forget_user),
+        Service::later("roles.person_export/1", services::person_export),
+        Service::later("roles.person_erase/1", services::person_erase),
     ];
 
     fn open(settings: Config, host: &Host) -> Result<Arc<State>, Error> {

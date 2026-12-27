@@ -69,7 +69,7 @@ pub(crate) fn tables() -> [Table; 1] {
 }
 
 pub(crate) fn functions() -> Vec<Function> {
-    vec![
+    let mut all = vec![
         // Without an update a payment that is there stays, and is not new.
         Function::new(
             CLAIM,
@@ -104,5 +104,7 @@ pub(crate) fn functions() -> Vec<Function> {
         Function::new(MARK, &[A_ID, A_STATE, A_RECEIPT])
             .then(change(PAYMENTS).when(ID.eq(A_ID)).set(STATE.set(A_STATE)).set(RECEIPT.set(A_RECEIPT)))
             .gives_count(),
-    ]
+    ];
+    all.extend(crate::person::functions());
+    all
 }

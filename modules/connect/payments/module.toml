@@ -3,9 +3,9 @@ name = "payments"
 about = "Agents pay for a call: x402 (HTTP 402) and AP2 mandates"
 state = "trial"
 needs = ["db.run/1"]
-gives = ["payments.before/1", "payments.after/1", "payments.load/1", "payments.ready/1"]
+gives = ["payments.before/1", "payments.after/1", "payments.load/1", "payments.ready/1", "payments.person_export/1", "payments.person_erase/1"]
 # Called by the engine only.
-private = ["payments.before/1", "payments.after/1", "payments.load/1", "payments.ready/1"]
+private = ["payments.before/1", "payments.after/1", "payments.load/1", "payments.ready/1", "payments.person_export/1", "payments.person_erase/1"]
 # A key that the facilitator may ask for. No key of a wallet is ever needed.
 secrets = ["facilitator_token"]
 prepare = "payments.load/1"

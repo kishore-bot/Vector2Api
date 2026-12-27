@@ -2,6 +2,7 @@
 
 pub(crate) mod db;
 mod functions;
+pub(crate) mod person;
 
 use std::future::Future;
 use std::pin::Pin;

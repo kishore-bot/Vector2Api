@@ -11,7 +11,7 @@ use crate::store::db::DbStore;
 
 /// The store, for an app that keeps roles in it. `None`: there are no stored
 /// roles, so there is nothing to forget.
-async fn kept(state: &State) -> Result<Option<&DbStore>, Fault> {
+pub(super) async fn kept(state: &State) -> Result<Option<&DbStore>, Fault> {
     let (Some(engine), Some(store)) = (&state.engine, &state.store) else {
         return Ok(None);
     };
