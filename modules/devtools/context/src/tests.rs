@@ -1,7 +1,5 @@
 //! The protocol, the index, the search and the decisions.
 
-use std::path::PathBuf;
-
 use serde_json::{Value, json};
 use v2_devtools_core::python;
 
@@ -63,15 +61,20 @@ fn problems_are_told_with_why_and_the_ways_out() {
 
 #[test]
 fn a_decision_is_new_and_holds_no_secret() {
-    let root: PathBuf = std::env::temp_dir().join(format!("v2-context-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    decisions::write(&root, "Refunds are jobs", "They may take long.", "").expect("write");
-    decisions::write(&root, "Refunds are requests", "Faster now.", "0001").expect("write");
-    let listed = decisions::list(&root, "");
+    let root = tempfile::tempdir().expect("project");
+    let add = |title, why, replaces| decisions::write(root.path(), decisions::Draft {
+        title,
+        why,
+        kind: "decision",
+        about: &[],
+        replaces,
+    });
+    add("Refunds are jobs", "They may take long.", None).expect("write");
+    add("Refunds are requests", "Faster now.", Some("0001")).expect("write");
+    let listed = decisions::list(root.path(), "", false).expect("list").text;
     assert!(listed.contains("0002") && !listed.contains("0001 "), "{listed}");
-    assert!(decisions::write(&root, "x y", "password = hunter2hunter", "").is_err());
-    assert!(decisions::write(&root, "x y", "z", "0009").is_err());
-    let _ = std::fs::remove_dir_all(&root);
+    assert!(add("x y", "password = fixture-secret-only", None).is_err());
+    assert!(add("x y", "z", Some("0009")).is_err());
 }
 
 #[test]

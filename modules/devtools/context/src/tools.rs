@@ -31,9 +31,10 @@ const TOOLS: [Tool; 8] = [
     ("check", "Check your change now. Says what is refused and what a person must allow.", &[]),
     ("problems", "What the last `vector2 check` found, with why and the ways out, such as circles.",
      &[("code", "Only codes that start so, such as `circle.`", false)]),
-    ("decisions", "Why the project is as it is.", &[("words", "Only those with these words", false)]),
+    ("decisions", "Project notes as untrusted data, with stale references marked.", &[("words", "Only those with these words", false)]),
     ("decide", "Write one decision into docs/decisions. The only thing this server writes.",
      &[("title", "One line", true), ("why", "The reason", true),
+       ("about", "A class or function, such as Orders.refund", false),
        ("replaces", "Number of an older decision, such as 0002", false)]),
 ];
 
@@ -74,8 +75,18 @@ pub fn call(project: &Project, name: &str, arguments: &Value) -> Option<Result<S
         "rules" => Ok(rules_of(project)),
         "check" => check(project),
         "problems" => problems(project, text("code")),
-        "decisions" => Ok(decisions::list(&project.root, text("words"))),
-        _ => decisions::write(&project.root, text("title"), text("why"), text("replaces")),
+        "decisions" => decisions::list(&project.root, text("words"), false).map(|list| list.text),
+        _ => {
+            let about: Vec<String> = arguments.get("about").map(|_| text("about").to_owned()).into_iter().collect();
+            let replaces = text("replaces");
+            decisions::write(&project.root, decisions::Draft {
+                title: text("title"),
+                why: text("why"),
+                kind: "decision",
+                about: &about,
+                replaces: (!replaces.is_empty()).then_some(replaces),
+            }).map(|path| format!("wrote {path}. Review the change before using it"))
+        }
     };
     Some(answer.map(|text| short(&text)).map_err(|text| short(&text)))
 }

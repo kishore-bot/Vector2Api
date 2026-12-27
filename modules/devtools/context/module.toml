@@ -13,3 +13,8 @@ library = false
 name = "context"
 about = "MCP server for coding agents, over standard input and output"
 program = "v2-context"
+
+[[programs]]
+name = "decision"
+about = "Add, list or confirm project decisions"
+program = "v2-decision"

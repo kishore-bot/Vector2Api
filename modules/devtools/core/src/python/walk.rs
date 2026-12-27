@@ -131,12 +131,13 @@ impl Walker<'_> {
         }
     }
 
-    fn open_decl(&mut self, name: &str, class: bool, line: u32, marks: Vec<Mark>, fields: Vec<String>) {
+    fn open_decl(&mut self, name: &str, class: bool, line: u32, source: TextRange, marks: Vec<Mark>, fields: Vec<String>) {
         let outer = self.open.last().map(|&at| format!("{}.", self.found.decls[at].name));
         let decl = Decl {
             name: format!("{}{name}", outer.unwrap_or_default()),
             class,
             line,
+            source: source.start().to_usize()..source.end().to_usize(),
             marks,
             fields,
             ..Decl::default()
@@ -175,7 +176,9 @@ impl<'a> Visitor<'a> for Walker<'_> {
                         _ => None,
                     })
                     .collect();
-                self.open_decl(class.name.as_str(), true, line, marks, fields);
+                let range = class.range();
+                let start = class.decorator_list.first().map_or(range.start(), |mark| mark.range().start());
+                self.open_decl(class.name.as_str(), true, line, TextRange::new(start, range.end()), marks, fields);
             }
             Stmt::FunctionDef(function) => {
                 let marks = function.decorator_list.iter();
@@ -183,7 +186,9 @@ impl<'a> Visitor<'a> for Walker<'_> {
                 let line = self.line(function.name.range());
                 let fields =
                     function.parameters.iter().map(|one| one.name().as_str().to_owned()).collect();
-                self.open_decl(function.name.as_str(), false, line, marks, fields);
+                let range = function.range();
+                let start = function.decorator_list.first().map_or(range.start(), |mark| mark.range().start());
+                self.open_decl(function.name.as_str(), false, line, TextRange::new(start, range.end()), marks, fields);
                 let p = &function.parameters;
                 for one in p.posonlyargs.iter().chain(p.args.iter()).chain(p.kwonlyargs.iter()) {
                     if let Some(default) = &one.default {

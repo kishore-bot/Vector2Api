@@ -39,6 +39,8 @@ pub struct Decl {
     pub class: bool,
     pub line: u32,
     pub marks: Vec<Mark>,
+    /// Byte range of the declaration including its decorators.
+    pub source: std::ops::Range<usize>,
     /// Parameters, or annotated attributes of a class.
     pub fields: Vec<String>,
     /// How often `tenant` or `tenant_id` is named inside.

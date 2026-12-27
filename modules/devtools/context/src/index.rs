@@ -1,7 +1,7 @@
 //! What the project holds, read from the files that git knows or could add.
 //! Nothing is imported, so it works when the app does not start.
 
-use std::io;
+use std::io::{self, Read};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -31,7 +31,7 @@ pub struct Index {
 
 /// Every Python file of the project with its text. A link, or a path that leads
 /// out of the project, is not read.
-fn sources(root: &Path, mut each: impl FnMut(&str, &str)) -> io::Result<Vec<String>> {
+pub(crate) fn sources(root: &Path, mut each: impl FnMut(&str, &str)) -> io::Result<(Vec<String>, bool)> {
     let listed = git::run(root, &["ls-files", "-z", "--cached", "--others", "--exclude-standard"])?;
     let real = root.canonicalize()?;
     let start = Instant::now();
@@ -40,7 +40,7 @@ fn sources(root: &Path, mut each: impl FnMut(&str, &str)) -> io::Result<Vec<Stri
     for (count, path) in paths.enumerate() {
         if count >= MOST_FILES || start.elapsed() > MOST_TIME {
             notes.push("the project is large: not every file was read".to_owned());
-            break;
+            return Ok((notes, false));
         }
         let Ok(path) = std::str::from_utf8(path) else { continue };
         let full = root.join(path);
@@ -49,11 +49,14 @@ fn sources(root: &Path, mut each: impl FnMut(&str, &str)) -> io::Result<Vec<Stri
         if !plain || !full.canonicalize().is_ok_and(|full| full.starts_with(&real)) {
             continue;
         }
-        if let Ok(text) = std::fs::read_to_string(&full) {
+        let mut text = String::new();
+        if std::fs::File::open(&full).and_then(|file| file.take(MOST_READ as u64 + 1).read_to_string(&mut text)).is_ok()
+            && text.len() <= MOST_READ
+        {
             each(path, &text);
         }
     }
-    Ok(notes)
+    Ok((notes, true))
 }
 
 pub fn feature_of(path: &str) -> &str {
@@ -156,7 +159,7 @@ pub fn items(path: &str, module: &python::Module, out: &mut Vec<Item>) {
 pub fn read(root: &Path) -> io::Result<Index> {
     let mut found = Vec::new();
     let mut broken = Vec::new();
-    let mut notes = sources(root, |path, text| {
+    let (mut notes, _) = sources(root, |path, text| {
         if rules::is_test(path) {
             return;
         }
@@ -183,7 +186,7 @@ fn names(line: &str, word: &str) -> bool {
 pub fn uses(root: &Path, name: &str) -> io::Result<Vec<String>> {
     let word = name.rsplit('.').next().unwrap_or(name);
     let mut found = Vec::new();
-    let notes = sources(root, |path, text| {
+    let (notes, _) = sources(root, |path, text| {
         for (at, line) in text.lines().enumerate() {
             let line = line.trim();
             let declares = ["def ", "async def ", "class "]
