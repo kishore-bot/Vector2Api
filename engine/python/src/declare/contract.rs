@@ -135,7 +135,30 @@ pub(crate) fn is_contract(class: &Bound<'_, PyAny>) -> PyResult<bool> {
     Ok(class.is_instance_of::<PyType>() && own(class, CONTRACT)?.is_some())
 }
 
+/// A method of a contract as `vector2 explain` says it.
+pub(crate) struct Signature<'a> {
+    pub name: &'a str,
+    pub writes: bool,
+    /// `(name, type, required)`
+    pub values: Vec<(&'a str, &'a Type, bool)>,
+    pub answer: Option<&'a Type>,
+}
+
 impl ContractSpec {
+    /// The methods, for `vector2 explain`.
+    pub fn signatures(&self) -> impl Iterator<Item = Signature<'_>> {
+        self.methods.iter().map(|method| Signature {
+            name: &method.name,
+            writes: method.writes,
+            values: method
+                .values
+                .iter()
+                .map(|value| (value.name.as_str(), &value.travel.0, !value.optional))
+                .collect(),
+            answer: method.answer.as_ref().map(|answer| &answer.0),
+        })
+    }
+
     /// Reads a contract. Every value must be able to travel, in every flavor.
     pub fn read<'py>(tools: &Tools<'py>, class: &Bound<'py, PyAny>) -> PyResult<Self> {
         let name = type_name(class);

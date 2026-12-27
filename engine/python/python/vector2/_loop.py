@@ -442,6 +442,19 @@ def run(app, host=None, port=None, ready=None, shared=None):
             sys.exit(1)
 
 
+def run_once(app, send):
+    """Serves the app on a free port of this computer for one request, as
+    `vector2 call` does: `send` gets the address and runs beside the loop."""
+    for warning in app._enforce():
+        log.warning(warning)
+
+    async def main():
+        async with serving(app, "127.0.0.1", 0) as server:
+            await asyncio.to_thread(send, server.url)
+
+    asyncio.run(main(), loop_factory=loop_factory(app))
+
+
 def run_command(app, jobs, folder, flavor):
     """Runs the commands of modules that `jobs` gives, as `vector2 NAME` does. The
     modules open once, as the server opens them (settings, secrets, `on_open`), but
@@ -451,8 +464,6 @@ def run_command(app, jobs, folder, flavor):
 
 
 async def _command(app, jobs, folder, flavor):
-    from vector2._engine import module_ask
-
     async with contextlib.AsyncExitStack() as stack:
         app._open_modules()
         stack.callback(app._close_modules)
@@ -461,13 +472,35 @@ async def _command(app, jobs, folder, flavor):
         app._use_rules()
         for prepare in on_open:
             prepare(app._units())
-        while (job := jobs.next()) is not None:
-            service, entry, words = job
-            try:
-                code, text = await module_ask(service, (entry, folder, words, flavor), None, entry)
-            except Exception as error:
-                code, text = 1, f"error: {error}\n"
-            jobs.done(code, text)
+        await _ask(jobs, folder, flavor)
+
+
+def run_routes(app, jobs, folder, flavor, modules):
+    """Runs the commands that `jobs` gives with only `modules` open (`serve =
+    "routes"`): they see the routes of the app, and no database is opened, no
+    provider made and no start hook run."""
+    asyncio.run(_routes(app, jobs, folder, flavor, modules), loop_factory=loop_factory(app))
+
+
+async def _routes(app, jobs, folder, flavor, modules):
+    async with contextlib.AsyncExitStack() as stack:
+        app._open_only(modules)
+        stack.callback(app._close_modules)
+        await _started(app, "prepare")
+        await _ask(jobs, folder, flavor)
+
+
+async def _ask(jobs, folder, flavor):
+    """Runs the commands of `jobs`, one after the other, with the open modules."""
+    from vector2._engine import module_ask
+
+    while (job := jobs.next()) is not None:
+        service, entry, words = job
+        try:
+            code, text = await module_ask(service, (entry, folder, words, flavor), None, entry)
+        except Exception as error:
+            code, text = 1, f"error: {error}\n"
+        jobs.done(code, text)
 
 
 def run_served(app, jobs, folder, flavor):

@@ -25,7 +25,7 @@ mod state_run;
 mod wiring;
 
 pub(crate) use answer::{Taken, parts, response};
-pub(crate) use event::Events;
+pub(crate) use event::{Event, Events};
 pub(crate) use module::ModuleFlow;
 pub(crate) use read::{Flow, take};
 pub(crate) use reading::FlowReading;

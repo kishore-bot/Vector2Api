@@ -46,4 +46,4 @@ vector2 api export --bruno shop-bruno
 Paths are relative to the app folder. `--postman` writes one collection file. `--bruno` writes a folder, which Bruno
 opens as a collection; choose the environment `local`. Tokens are empty variables: fill them in the tool.
 
-The export opens the app without a web port, so it needs what a start needs, such as a database.
+The export needs only the routes: it opens no database, makes no provider and runs no start hook.

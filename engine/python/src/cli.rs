@@ -2,8 +2,10 @@
 //! or serves it as the child of `vector2 dev`. The arguments and the dev
 //! supervisor are in the `v2-cli` crate.
 
+mod call;
 mod check;
 mod commands;
+mod explain;
 mod jobs;
 mod load;
 
@@ -18,8 +20,10 @@ use v2_cli::{Child, Command, Gate, Serve, Target, texts};
 use v2_config::FLAVOR_VARIABLE;
 use v2_server::seats::SEAT;
 
+use self::call::call_app;
 use self::check::check_app;
 use self::commands::{before_serving, help_text, named_command, run_dev_commands};
+use self::explain::explain_app;
 use self::load::load;
 use crate::checking;
 use crate::circles::import_circle;
@@ -73,6 +77,8 @@ pub(crate) fn main(py: Python<'_>) -> i32 {
         Command::Dev(serve) => dev(py, serve),
         Command::Run(serve) => run(py, serve),
         Command::Check(check) => check_app(py, check),
+        Command::Explain(asked) => explain_app(py, asked),
+        Command::Call(asked) => call_app(py, asked),
         Command::Child(child) => child_process(py, child),
         Command::Modules(job) => return modules_command(py, &job),
         Command::Secrets(action) => return secrets_command(&action),
@@ -176,6 +182,8 @@ fn folder_of(command: &Command) -> Option<PathBuf> {
     match command {
         Command::Run(serve) | Command::Dev(serve) => Some(serve.target.folder()),
         Command::Check(check) => Some(check.target.folder()),
+        Command::Explain(asked) => Some(asked.target.folder()),
+        Command::Call(asked) => Some(asked.target.folder()),
         Command::Child(child) => Some(child.target.folder()),
         Command::Named(named) => Some(named.target.folder()),
         Command::Help | Command::Version | Command::Modules(_) | Command::Secrets(_) => None,

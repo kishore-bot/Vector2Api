@@ -5,8 +5,9 @@
 use std::sync::OnceLock;
 
 use http::Method;
+use v2_abi::{Cell, Value};
 use v2_loader::Owned;
-use v2_schema::{Named, Type, input_schema, schema_of};
+use v2_schema::{Named, Slot, Type, input_schema, schema_of};
 
 use crate::declare::Operation;
 
@@ -56,8 +57,9 @@ pub(crate) fn of<'a>(operations: impl Iterator<Item = &'a Operation>) -> Vec<Inf
 
 /// The list that `engine.routes/1` answers: one `[number, name, method, path, read,
 /// stream, public, allow, about, input, output]` per route. `input` is JSON Schema
-/// text; for a stream `output` is that of one item. NULL: no schema.
-pub(super) fn list(infos: &[Info]) -> Vec<Owned> {
+/// text; for a stream `output` is that of one item. NULL: no schema. With `body`
+/// there is a twelfth value: the name of the parameter that is the body, or NULL.
+pub(super) fn list(infos: &[Info], body: bool) -> Vec<Owned> {
     infos
         .iter()
         .enumerate()
@@ -66,7 +68,7 @@ pub(super) fn list(infos: &[Info]) -> Vec<Owned> {
             let (input, output) = info
                 .schemas
                 .get_or_init(|| (input_schema(&info.params), info.output.as_ref().map(schema_of)));
-            Owned::List(vec![
+            let mut row = vec![
                 Owned::Int(i64::try_from(number).unwrap_or(i64::MAX)),
                 Owned::Text(info.name.clone()),
                 Owned::Text(info.method.clone()),
@@ -78,7 +80,20 @@ pub(super) fn list(infos: &[Info]) -> Vec<Owned> {
                 Owned::Text(info.about.clone()),
                 Owned::Text(input.clone()),
                 output.clone().map_or(Owned::Null, Owned::Text),
-            ])
+            ];
+            if body {
+                let found = info.params.iter().find(|param| matches!(param.slot, Slot::Body));
+                row.push(found.map_or(Owned::Null, |param| Owned::Text(param.name.clone())));
+            }
+            Owned::List(row)
         })
         .collect()
+}
+
+/// Whether the arguments of `engine.routes/1` hold the text "body".
+pub(super) fn asks_body(args: &Cell<'_>) -> bool {
+    let Value::List(items) = args.get() else {
+        return false;
+    };
+    items.iter().any(|item| matches!(item.get(), Value::Text("body")))
 }

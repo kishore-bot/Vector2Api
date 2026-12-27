@@ -9,6 +9,7 @@
 - [settings.md](settings.md): `vector.toml` sections, your own settings, secrets, workers, certificates.
 - [borders.md](borders.md): what one feature may import of another.
 - [check.md](check.md): `vector2 check` and its JSON.
+- [tools.md](tools.md): `vector2 explain` and `vector2 call`.
 - [format.md](format.md): `vector2 format`, layout and unused imports.
 - [testing.md](testing.md): test an app without a port, as any caller.
 - [vscode.md](vscode.md): the VS Code extension, suggestions and safe changes.

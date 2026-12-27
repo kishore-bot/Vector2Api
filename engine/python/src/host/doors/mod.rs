@@ -1,5 +1,5 @@
 //! The engine's own services for modules: `engine.routes/1`, `engine.call/1`,
-//! `engine.open/1` and
+//! `engine.open/1`, `engine.events/1` and
 //! `engine.works/1`, `engine.work/1`. One `Engine` per open set. The app binds its
 //! routes and work when its server is made, and the network thread attaches its
 //! runtime when it starts. Until then a call fails.
@@ -62,6 +62,8 @@ pub(crate) struct Engine {
     /// The marked methods, known before `prepare`; they run once `work` is bound.
     listed: RwLock<Option<Arc<[Arc<WorkInfo>]>>>,
     about: RwLock<Option<About>>,
+    /// The rows of `engine.events/1`, bound with the routes.
+    events: RwLock<Vec<Owned>>,
     access: RwLock<Option<AccessDoor>>,
 }
 
@@ -81,6 +83,7 @@ impl Engine {
             work: RwLock::new(None),
             listed: RwLock::new(None),
             about: RwLock::new(None),
+            events: RwLock::new(Vec::new()),
             access: RwLock::new(None),
         }
     }
@@ -102,6 +105,11 @@ impl Engine {
     /// make its paths from the methods that are marked for it.
     pub(crate) fn bind_works(&self, works: Arc<[Arc<WorkInfo>]>) {
         *self.listed.write().unwrap_or_else(PoisonError::into_inner) = Some(works);
+    }
+
+    /// Binds what `engine.events/1` lists, with the routes.
+    pub(crate) fn bind_events(&self, events: Vec<Owned>) {
+        *self.events.write().unwrap_or_else(PoisonError::into_inner) = events;
     }
 
     /// Binds what modules may know of the app. Called when its server is made.
@@ -153,8 +161,14 @@ impl Doors for Engine {
             "engine.access/1" => return self.access(asker, args, done),
             _ => {}
         }
+        if service == "engine.events/1" {
+            done.answer(cell_answer(OK, Owned::List(read(&self.events).clone())));
+            return;
+        }
         if service == "engine.routes/1" {
-            let list = info::list(&read(&self.infos));
+            // With "body" in the arguments, each row also names the parameter
+            // that is the body. Older readers ask without it and see no change.
+            let list = info::list(&read(&self.infos), info::asks_body(args));
             done.answer(cell_answer(OK, Owned::List(list)));
             return;
         }

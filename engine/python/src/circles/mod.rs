@@ -24,6 +24,7 @@ pub(crate) use events::events;
 pub(crate) use imports::{Imports, imports, running};
 pub(crate) use load::import_circle;
 pub(crate) use models::{field_line, models, read as read_models};
+pub(crate) use reading::{Uses, class_of, uses};
 pub(crate) use services::services;
 
 /// What each value of the start takes, for `check --graph`.

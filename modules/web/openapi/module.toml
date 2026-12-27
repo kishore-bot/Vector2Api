@@ -23,9 +23,9 @@ service = "openapi.docs/1"
 public = true
 max_body = 1
 
-# `export` opens the whole app without a web port: only then are the routes known.
+# `export` needs only the routes of the app: no database is opened.
 [[commands]]
 name = "api"
 about = "Writes the API for other tools: api export --openapi FILE, --postman FILE, --bruno FOLDER"
 service = "openapi.command/1"
-serve = ["export"]
+serve = "routes"

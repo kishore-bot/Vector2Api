@@ -4,6 +4,7 @@
 use v2_config::FLAVORS;
 
 use crate::args_modules::{parse_modules, parse_secrets};
+use crate::args_tools::{Call, Explain, parse_call, parse_explain};
 use crate::modules::Job;
 use crate::target::Target;
 use crate::texts;
@@ -60,6 +61,10 @@ pub enum Command {
     Run(Serve),
     Dev(Serve),
     Check(Check),
+    /// What the app is made of.
+    Explain(Explain),
+    /// One request to a route of the app, in dev.
+    Call(Call),
     Child(Child),
     /// `install`, `remove`, `list`, `info`: the modules of the app.
     Modules(Job),
@@ -123,6 +128,8 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         }
         "install" | "remove" | "list" | "info" => Ok(Command::Modules(parse_modules(word, rest)?)),
         "secrets" => Ok(Command::Secrets(parse_secrets(rest)?)),
+        "explain" => Ok(Command::Explain(parse_explain(rest)?)),
+        "call" => Ok(Command::Call(parse_call(rest)?)),
         other if other.starts_with('-') => Err(texts::unknown_command(other)),
         other => named(other, rest),
     }
@@ -339,7 +346,7 @@ mod tests {
 
     #[test]
     fn engine_words_never_become_named_commands() {
-        for word in ["_child", "check", "dev", "help", "info", "install", "list", "remove", "run", "secrets"] {
+        for word in ["_child", "call", "check", "dev", "explain", "help", "info", "install", "list", "remove", "run", "secrets"] {
             assert!(!matches!(parse(&words(word)), Ok(Command::Named(_))), "{word} is an engine word");
         }
     }

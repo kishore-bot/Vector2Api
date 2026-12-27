@@ -72,6 +72,10 @@ pub(crate) struct App {
     pub(super) reach: Vec<Reach>,
     /// The methods that modules run, by number.
     pub(super) works: Vec<Runnable>,
+    /// What `vector2 explain` answers; made only for `explain` and `check`.
+    pub(crate) atlas: Option<Box<v2_studio_format::Explain>>,
+    /// Every event of the app. Empty when nobody asks for the list.
+    pub(super) event_list: Vec<super::events_list::EventInfo>,
     /// The events of `Send` and `Flow`. None when the app injects neither.
     pub(super) flows: Option<Arc<Events>>,
     /// The `@state` methods, by the step of the start that makes their object.
@@ -176,10 +180,14 @@ impl App {
             events.open();
         }
         modules::open(py, self.modules.as_ref())?;
-        if let Some(engine) = modules::engine() {
-            engine.bind_infos(infos_of(self.operations.iter().map(|(operation, _)| &**operation)));
-            engine.bind_works(self.works.iter().map(|one| one.method.info.clone()).collect());
-        }
+        self.bind_listed();
+        Ok(())
+    }
+
+    /// Opens only these modules, with the lists of the app bound.
+    fn _open_only(&self, py: Python<'_>, names: Vec<String>) -> PyResult<()> {
+        modules::open_only(py, self.modules.as_ref(), &names)?;
+        self.bind_listed();
         Ok(())
     }
 
@@ -321,6 +329,16 @@ impl App {
 }
 
 impl App {
+    /// What `engine.routes/1`, `engine.works/1` and `engine.events/1` answer.
+    fn bind_listed(&self) {
+        let Some(engine) = modules::engine() else {
+            return;
+        };
+        engine.bind_infos(infos_of(self.operations.iter().map(|(operation, _)| &**operation)));
+        engine.bind_works(self.works.iter().map(|one| one.method.info.clone()).collect());
+        engine.bind_events(super::events_list::rows(&self.event_list));
+    }
+
     /// The `[server]` settings, with the host and port of the call on top.
     pub(super) fn settings(&self, host: Option<String>, port: Option<u16>) -> ServerSettings {
         let mut server = self.server.clone();

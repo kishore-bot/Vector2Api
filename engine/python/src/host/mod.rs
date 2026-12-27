@@ -3,6 +3,7 @@
 
 mod app;
 mod asker;
+mod atlas;
 mod asking;
 mod auth;
 mod calls;
@@ -13,6 +14,7 @@ mod delivery;
 mod direct;
 mod doors;
 mod encoder;
+mod events_list;
 mod gated;
 mod hooked;
 mod made_paths;
@@ -39,6 +41,7 @@ mod work;
 mod workers;
 
 pub(crate) use app::{App, seal};
+pub(crate) use atlas::want as want_atlas;
 pub(crate) use asker::Asker;
 pub(crate) use contract::Contract;
 pub(crate) use asking::{module_ask, module_call, module_flow};

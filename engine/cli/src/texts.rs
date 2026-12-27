@@ -20,6 +20,14 @@ Usage:
       --json answers in one line for editors and coding agents.
       --graph prints what needs what as a Mermaid graph, circles marked.
       Importing runs the app's code: check trusted code only.
+  vector2 explain [TARGET] [--flavor FLAVOR] [--json]
+      What the app is made of, every way into it and who may enter. No port,
+      no database.
+  vector2 call METHOD PATH [--url URL] [--app FILE] [--json]
+  vector2 call NAME [key=value ...] [--app FILE] [--json]
+      Send one request to a route of the app, in dev only. The body comes on
+      standard input, the token in VECTOR_TOKEN. Without --url the app is
+      started for this one request.
   vector2 NAME [WORDS] [--app FILE] [--flavor FLAVOR]
       Run a command of a module in use, for example vector2 db status. The
       flavor is dev by default. `vector2 help` lists the commands.

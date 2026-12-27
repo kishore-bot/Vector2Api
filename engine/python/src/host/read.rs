@@ -11,8 +11,10 @@ use v2_config::{Config, FLAVOR_VARIABLE, LimitSettings, Shape};
 use v2_inject::{From, Graph, Kind, Provider, Step};
 
 use super::app::{App, SEALED};
+use super::atlas;
 use super::checks::{check_borders, feature_chains, refuse_hooked_contracts};
 use super::doors::check_web;
+use super::events_list;
 use super::make::makers;
 use super::modules;
 use super::reach::{self, Reach};
@@ -193,7 +195,9 @@ pub(super) fn app<'py>(
         if shape == Shape::Monolith {
             graph.allow_direct();
         }
-        let drafts = compile(&tools, &mut graph, &units, modules.is_some(), &access, &outer)?;
+        // Docstrings and answer types: for modules, and for `explain`.
+        let describe = modules.is_some() || atlas::wanted();
+        let drafts = compile(&tools, &mut graph, &units, describe, &access, &outer)?;
         let work = collect_work(&tools, &mut graph, &units, &installed)?;
         let plan = match graph.finish() {
             Ok(plan) => plan,
@@ -262,6 +266,7 @@ pub(super) fn app<'py>(
             carry: None,
         });
     }
+    let drafts_info: Vec<_> = works.iter().map(|one| one.method.info.clone()).collect();
     if looking {
         let classes = circles::classes(world.sources.iter().map(|one| &one.object));
         let methods = works.iter().map(|one| &*one.method);
@@ -273,6 +278,33 @@ pub(super) fn app<'py>(
     let loaded = reach::classes(&world, &units, &plan.start, requests)?;
     // Before `finish`: the events of `@state` are events of the app.
     let states = states::read(&mut world, &tools, &plan.start, &loaded)?;
+    // Schemas are made only when somebody will read them.
+    let listed = modules.as_ref().is_some_and(|plan| plan.asks("engine.events/1"));
+    let event_list = match listed {
+        true => {
+            let works = drafts_info.iter().map(|info| &**info);
+            events_list::of(py, &tools, world.flows.types(), works)
+        }
+        false => Vec::new(),
+    };
+    let atlas = atlas::wanted().then(|| {
+        let name = world.config.app().map(|app| app.name).unwrap_or_default();
+        let receivers = modules.as_ref().map(|plan| plan.receivers(&mut world.config));
+        let made = atlas::Made {
+            world: &world,
+            start: &plan.start,
+            units: &units,
+            operations: &compiled,
+            works: &works,
+            modules: modules.as_ref(),
+            access: access_object.as_ref().filter(|_| row_rules).map(|one| one.bind(py)),
+            shape,
+            folder: &folder,
+            name,
+            receivers: receivers.unwrap_or_default(),
+        };
+        Box::new(atlas::build(&made))
+    });
     let flows = world.flows.finish();
     let classes = PyTuple::new(py, loaded)?.unbind();
     let unit_gates: Vec<_> = units
@@ -368,6 +400,8 @@ pub(super) fn app<'py>(
         unit_gates,
         reach,
         works,
+        atlas,
+        event_list,
         flows,
         states,
     })

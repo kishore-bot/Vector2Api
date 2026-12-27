@@ -4,6 +4,7 @@
 
 mod args;
 mod args_modules;
+mod args_tools;
 pub mod batch;
 pub mod catalog;
 pub mod commands;
@@ -19,6 +20,7 @@ mod version;
 mod watch;
 
 pub use args::{Check, Child, Command, Named, Serve, parse};
+pub use args_tools::{Asked, Call, Explain};
 pub use commands::take_entry;
 pub use dev::Plan;
 pub use link::{

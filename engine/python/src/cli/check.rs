@@ -19,13 +19,16 @@ use crate::checking::{self, at, problem};
 use crate::circles::import_circle;
 use crate::declare::shown;
 use crate::errors::StartupError;
-use crate::host::seal;
+use crate::host::{seal, want_atlas};
+
+mod entries;
 
 /// A problem, and its line for a terminal.
 type Found = (String, Problem);
 
 pub(super) fn check_app(py: Python<'_>, check: Check) -> Outcome {
     seal();
+    want_atlas();
     let folder = check.target.folder();
     let folder = std::path::absolute(&folder).unwrap_or(folder);
     checking::start(&folder);
@@ -41,6 +44,9 @@ pub(super) fn check_app(py: Python<'_>, check: Check) -> Outcome {
         Ok(app) => {
             routes = app.call_method0("routes")?.extract()?;
             found.extend(app.get().findings().into_iter().map(of_finding));
+            if let Some(atlas) = &app.get().atlas {
+                found.extend(entries::of(atlas));
+            }
         }
         Err(Failed::Raise(error)) if error.is_instance_of::<PyKeyboardInterrupt>(py) => {
             return Err(Failed::Raise(error));
@@ -120,7 +126,8 @@ fn print_text(routes: &[(String, String, String)], found: &[Found], errors: usiz
     if ended {
         return;
     }
-    let warnings = found.len() - errors;
+    // What is only told, such as a public route, is no warning.
+    let warnings = found.iter().filter(|(_, one)| one.level == Level::Warning).count();
     match (errors, warnings) {
         (0, 0) => println!("ok"),
         (0, warnings) => println!("ok, {warnings} warning(s)"),
@@ -171,12 +178,12 @@ fn of_finding(finding: Finding) -> Found {
     (line, one)
 }
 
-fn redacted(text: &str) -> String {
+pub(super) fn redacted(text: &str) -> String {
     v2_config::redact::redact(text).into_owned()
 }
 
 /// Why the app did not load, with the line of the app when the error has one.
-fn of_failure(py: Python<'_>, failed: &Failed, folder: &Path) -> Problem {
+pub(super) fn of_failure(py: Python<'_>, failed: &Failed, folder: &Path) -> Problem {
     let error = match failed {
         Failed::Say(text) => return problem("check.load", redacted(text)),
         Failed::Raise(error) => error,

@@ -217,6 +217,19 @@ impl Plan {
         found.manifest.door.as_ref()
     }
 
+    /// The brokers whose section says `receive`: what others publish there
+    /// comes in as events.
+    pub(crate) fn receivers(&self, config: &mut Config) -> Vec<String> {
+        let brokers = self.loaded.iter().filter(|one| {
+            one.manifest.uses.iter().any(|used| used.service == "events.take/1")
+        });
+        let names = brokers.map(|one| one.manifest.name.clone());
+        let received = |name: &String| {
+            config.module_section(name).is_some_and(|section| section.contains_key("receive"))
+        };
+        names.filter(received).collect()
+    }
+
     /// `(module, service, gives)` of each module that makes paths at the start.
     pub(super) fn path_services(&self) -> impl Iterator<Item = (&str, &str, &[String])> {
         self.loaded.iter().filter_map(|one| {
@@ -229,6 +242,12 @@ impl Plan {
     /// The web paths that the modules in use answer (`[[routes]]`).
     pub(crate) fn web_routes(&self) -> &[WebRoute] {
         &self.web
+    }
+
+    /// Whether a module in use says that it asks this service.
+    pub(crate) fn asks(&self, service: &str) -> bool {
+        let used = self.loaded.iter().flat_map(|one| &one.manifest.uses);
+        used.into_iter().any(|one| one.service == service)
     }
 }
 
@@ -324,10 +343,24 @@ pub(crate) fn open(py: Python<'_>, plan: Option<&Plan>) -> PyResult<()> {
     let Some(plan) = plan else {
         return Ok(());
     };
+    open_set(py, plan, &plan.loaded)
+}
+
+/// Opens only the modules of these names, for a command that needs nothing but
+/// the routes (`serve = "routes"`). No other module starts, so no database.
+pub(crate) fn open_only(py: Python<'_>, plan: Option<&Plan>, names: &[String]) -> PyResult<()> {
+    let Some(plan) = plan else {
+        return Ok(());
+    };
+    let loaded = load_all(&installed_root(py)?, names).map_err(startup)?;
+    open_set(py, plan, &loaded)
+}
+
+fn open_set(py: Python<'_>, plan: &Plan, loaded: &[Loaded]) -> PyResult<()> {
     v2_loader::set_sink(delivery::log_line);
     delivery::listen(&py.import("asyncio")?.call_method0("get_running_loop")?)?;
     delivery::open_log();
-    let set = Set::open(&plan.loaded, &plan.sections, plan.kinds.clone(), CALLS);
+    let set = Set::open(loaded, &plan.sections, plan.kinds.clone(), CALLS);
     let set = set.map_err(|error| {
         // Writes the lines that say why, and takes the reader away again.
         close(py);

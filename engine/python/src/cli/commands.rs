@@ -43,21 +43,34 @@ impl Jobs {
     }
 }
 
+/// How much of the app a command of a module opens.
+enum How {
+    /// The modules, as the server opens them.
+    Modules,
+    /// The whole app without a web port (`serve` of the command).
+    Served,
+    /// Only this module, which needs only the routes (`serve = "routes"`).
+    Routes(String),
+}
+
 /// Opens the modules once and runs the jobs of the batch. Gives the exit code.
-/// `served`: in the whole app without a web port (`serve` of the command).
 fn run_batch(
     py: Python<'_>,
     app: &Bound<'_, App>,
     batch: Batch,
     folder: &Path,
     flavor: &str,
-    served: bool,
+    how: How,
 ) -> Outcome {
     let jobs = Py::new(py, Jobs(Mutex::new(batch)))?;
     let runner = py.import("vector2._loop")?;
     let folder = folder.display().to_string();
-    let how = if served { "run_served" } else { "run_command" };
-    match runner.call_method1(how, (app, &jobs, folder, flavor)) {
+    let ran = match how {
+        How::Modules => runner.call_method1("run_command", (app, &jobs, folder, flavor)),
+        How::Served => runner.call_method1("run_served", (app, &jobs, folder, flavor)),
+        How::Routes(module) => runner.call_method1("run_routes", (app, &jobs, folder, flavor, vec![module])),
+    };
+    match ran {
         Ok(_) => {}
         Err(error) if error.is_instance_of::<PyKeyboardInterrupt>(py) => {
             eprintln!("stopped");
@@ -77,7 +90,7 @@ pub(super) fn run_dev_commands(py: Python<'_>, app: &Bound<'_, App>, folder: &Pa
     if batch.is_empty() {
         return Ok(0);
     }
-    let code = run_batch(py, app, batch, folder, "dev", false)?;
+    let code = run_batch(py, app, batch, folder, "dev", How::Modules)?;
     if code != 0 {
         eprintln!("error: a dev command failed; the old version keeps running");
     }
@@ -103,7 +116,7 @@ pub(super) fn before_serving(py: Python<'_>, app: &Bound<'_, App>, serve: &Serve
     }
     // A broken rule of the flavor stops the start before anything is changed.
     app.call_method0("_enforce")?;
-    let code = run_batch(py, app, batch, &folder, &serve.flavor, false)?;
+    let code = run_batch(py, app, batch, &folder, &serve.flavor, How::Modules)?;
     if code != 0 {
         eprintln!("error: not started");
     }
@@ -172,9 +185,14 @@ pub(super) fn named_command(py: Python<'_>, named: Named) -> Outcome {
     let first = rest.first();
     let served = first.is_some_and(|word| serves(&found, &named.name, &entries, given, word));
     let batch = named_jobs(&found, &named.name, &entries, given, rest).map_err(Failed::Say)?;
+    let how = match served {
+        _ if command.spec.routes => How::Routes(command.module.clone()),
+        true => How::Served,
+        false => How::Modules,
+    };
     set_flavor(py, &named.flavor)?;
     let app = load(py, &named.target)?;
-    run_batch(py, &app, batch, &folder, &named.flavor, served)
+    run_batch(py, &app, batch, &folder, &named.flavor, how)
 }
 
 /// Whether the module that runs this word says `serve` for its first word. A

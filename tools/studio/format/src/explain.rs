@@ -37,6 +37,12 @@ pub struct Explain {
     pub events: Vec<Event>,
     #[serde(default)]
     pub functions: Vec<Function>,
+    /// Every way into the app, the routes included, with who may enter.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ways: Vec<Way>,
+    /// Routes and work that see every row of a model that has a rule of `only`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open_reads: Vec<OpenRead>,
 }
 
 /// ```json
@@ -211,4 +217,54 @@ pub struct Function {
     pub tables: Vec<String>,
     #[serde(default)]
     pub writes: bool,
+}
+
+/// One way into the app. `kind` is `route`, `stream`, `session`, `webhook`,
+/// `message` (MQTT), `broker`, `path` (a web path of a module), `remote` (another
+/// service of a split app) or the name of the module of another mark.
+///
+/// ```json
+/// {"kind": "webhook", "name": "POST /stripe", "handler": "orders.Orders.paid",
+///  "sender": "stripe", "who": "calls signed by stripe"}
+/// ```
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Way {
+    pub kind: String,
+    pub name: String,
+    #[serde(default)]
+    pub handler: Option<String>,
+    /// Open to everybody, because the app or the module says so.
+    #[serde(default)]
+    pub public: bool,
+    #[serde(default)]
+    pub permission: Option<String>,
+    /// The class that checks the signature of another system.
+    #[serde(default)]
+    pub sender: Option<String>,
+    /// Who may enter, in plain words.
+    #[serde(default)]
+    pub who: String,
+    #[serde(default)]
+    pub at: Option<Place>,
+}
+
+/// `entry` reads `model`, which has a rule of `only` for `permissions`, and names
+/// none of them in `allow=`: it sees every row of the tenant.
+///
+/// ```json
+/// {"entry": "tasks.Tasks.all", "model": "Task", "table": "tasks",
+///  "permissions": ["tasks:mine"], "through": "tasks.TaskRepo.all"}
+/// ```
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct OpenRead {
+    pub entry: String,
+    pub model: String,
+    pub table: String,
+    #[serde(default)]
+    pub permissions: Vec<String>,
+    /// The `@db` function that reads it.
+    #[serde(default)]
+    pub through: String,
+    #[serde(default)]
+    pub at: Option<Place>,
 }

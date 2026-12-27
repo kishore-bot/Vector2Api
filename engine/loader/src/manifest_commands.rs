@@ -12,7 +12,8 @@ use crate::error::LoadError;
 /// Words the engine takes itself. A module cannot use one. `args.rs` of `v2-cli`
 /// reads the same words: keep the two lists equal.
 pub const RESERVED: &[&str] = &[
-    "_child", "check", "dev", "help", "info", "install", "list", "remove", "run", "secrets",
+    "_child", "call", "check", "dev", "explain", "help", "info", "install", "list", "remove",
+    "run", "secrets",
 ];
 
 /// Keys that a `[[commands]]` table may have. Any other key is refused.
@@ -54,6 +55,9 @@ pub struct CommandSpec {
     /// `ready` and work, without a web port, until the command answers or a signal
     /// comes. Other words run as usual.
     pub serve: Vec<String>,
+    /// `serve = "routes"`: every word needs only the routes of the app. Only this
+    /// module is opened: no providers, no start hooks, no database.
+    pub routes: bool,
 }
 
 /// Reads the `[[commands]]` tables of a module.toml. `gives` are its services.
@@ -141,8 +145,12 @@ pub fn parse(root: &toml::Table, gives: &[String], place: &str) -> Result<Vec<Co
         if let Some(option) = one.iter().find(|option| !option.starts_with("--")) {
             return Err(fail(format!("commands one of {name} holds {option}, which is not an option")));
         }
-        let serve = list("serve")?;
-        if table.contains_key("serve") {
+        let routes = table.get("serve").and_then(toml::Value::as_str) == Some("routes");
+        if routes && entry.is_some() {
+            return Err(fail(format!("the command {name} has serve = \"routes\" and entry. The routes belong to no entry: remove one.")));
+        }
+        let serve = if routes { Vec::new() } else { list("serve")? };
+        if !routes && table.contains_key("serve") {
             if serve.is_empty() {
                 return Err(fail(format!("commands serve of {name} is empty. Name the words, or remove serve.")));
             }
@@ -158,6 +166,7 @@ pub fn parse(root: &toml::Table, gives: &[String], place: &str) -> Result<Vec<Co
         }
         found.push(CommandSpec {
             serve,
+            routes,
             dev: list("dev")?,
             words: list("words")?,
             preview: list("preview")?,
@@ -194,7 +203,8 @@ pub fn check_clashes(found: &[(&str, &CommandSpec)]) -> Result<(), String> {
             && first.entry == command.entry
             && first.each == command.each
             && first.one == command.one
-            && first.serve == command.serve;
+            && first.serve == command.serve
+            && first.routes == command.routes;
         if !alike {
             return Err(format!(
                 "the command {} is given by {first_module} and {module} with another service or entry option. Remove one of the modules from use.",

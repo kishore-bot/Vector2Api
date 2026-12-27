@@ -29,26 +29,26 @@ pub(super) struct Job {
 
 /// What a method uses: `self.x` and `self.x.m` as (None, x) and (x, m), `p` and
 /// `p.m` of a parameter as ("@p", ""/m).
-pub(super) struct Used {
-    pub(super) base: Option<String>,
-    pub(super) name: String,
+pub(crate) struct Used {
+    pub(crate) base: Option<String>,
+    pub(crate) name: String,
     /// Whether it is called right there.
     pub(super) called: bool,
 }
 
 /// `target.later(..)` and the like: the target may be a job.
-pub(super) struct Queued {
+pub(crate) struct Queued {
     target: (Option<String>, String),
     /// Whether it was `.start`, which only a step of a saga has.
     start: bool,
     /// What it is when the target is no job: an ordinary use.
-    other: (Option<String>, String),
+    pub(crate) other: (Option<String>, String),
 }
 
 #[derive(Default)]
-pub(super) struct Uses {
-    pub(super) plain: Vec<Used>,
-    pub(super) queued: Vec<Queued>,
+pub(crate) struct Uses {
+    pub(crate) plain: Vec<Used>,
+    pub(crate) queued: Vec<Queued>,
 }
 
 pub(super) struct Reach<'a, 'w, 't, 'py> {
@@ -303,7 +303,7 @@ impl<'py> Source<'_, 'py> {
 
 /// The uses of the method `name` of a class; None when its source cannot be read.
 /// `parameters`: the names whose uses are wanted too.
-pub(super) fn uses(class: &Bound<'_, PyAny>, name: &str, parameters: &[String]) -> PyResult<Option<Uses>> {
+pub(crate) fn uses(class: &Bound<'_, PyAny>, name: &str, parameters: &[String]) -> PyResult<Option<Uses>> {
     let py = class.py();
     let Ok(member) = class.getattr(name) else {
         return Ok(None);
@@ -371,7 +371,7 @@ pub(super) fn uses(class: &Bound<'_, PyAny>, name: &str, parameters: &[String]) 
 }
 
 /// The class whose methods the value of a step has.
-pub(super) fn class_of<'py>(world: &PyWorld<'_, 'py>, provider: &Provider) -> Option<Bound<'py, PyAny>> {
+pub(crate) fn class_of<'py>(world: &PyWorld<'_, 'py>, provider: &Provider) -> Option<Bound<'py, PyAny>> {
     let source = || world.sources[provider.source as usize].object.clone();
     match provider.kind {
         Kind::Unit | Kind::Class => Some(source()),
