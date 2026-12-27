@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -290,3 +291,61 @@ def test_the_tables_of_modules_are_made_and_every_entry_gets_its_own(tmp_path):
     # The project got no file of a migration.
     assert sorted(one.name for one in tmp_path.iterdir() if one.name != "__pycache__") == ["vector.toml", "work_app.py"]
     assert os.listdir(tempfile.gettempdir()) and not [n for n in os.listdir(tempfile.gettempdir()) if n.startswith("v2-test-tables-")]
+
+
+TIME_APP = '''
+from datetime import datetime
+
+from vector2 import App, Caller, command, unit
+from vector2.db import Model, add, db, key, now
+from vector2.jobs import job
+
+RAN: list = []
+
+
+class Stamp(Model):
+    id: int = key()
+    text: str
+    made: datetime = now()
+
+
+@unit(path="/")
+class Times:
+    @db
+    def add_one(self, text: str) -> Stamp:
+        return add(Stamp(text=text))
+
+    @command(public=True)
+    async def write(self, text: str) -> Stamp:
+        return await self.add_one(text)
+
+    @job(every="1h")
+    async def hourly(self) -> None:
+        RAN.append("hourly")
+
+
+def make(**more):
+    return App(Times, tokens={"none": Caller("test")}, **more)
+'''
+
+
+def test_schedules_and_made_times_follow_the_clock_on_postgres(tmp_path):
+    settings = f'[modules]\nuse = ["db", "postgres", "testing", "jobs"]\n[db]\n{CONFIG}\n'
+    (tmp_path / "vector.toml").write_text(settings, encoding="utf-8")
+    (tmp_path / "time_app.py").write_text(TIME_APP, encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("time_app", tmp_path / "time_app.py")
+    app = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = app
+    spec.loader.exec_module(app)
+
+    async def main():
+        async with Client(app.make) as client:
+            await client.run_jobs()
+            client.clock.move(hours=2)
+            assert [one.name for one in await client.run_jobs()] == ["Times.hourly"]
+            client.clock.move(hours=2)
+            assert [one.name for one in await client.run_jobs()] == ["Times.hourly"]
+            made = (await client.call(app.Times.write, "x")).made
+            assert timedelta(hours=3) < made - datetime.now(UTC) < timedelta(hours=5), made
+
+    asyncio.run(main())

@@ -138,7 +138,8 @@ fn listed(row: &Row) -> Result<Value, Error> {
 }
 
 async fn list(core: &Core) -> Result<Vec<Value>, Error> {
-    core.run(LISTED, &[]).await?.rows()?.iter().map(listed).collect()
+    // Read from the newest, so that a full table hides only old ones; told oldest first.
+    core.run(LISTED, &[]).await?.rows()?.iter().rev().map(listed).collect()
 }
 
 fn answer(rows: Vec<Value>) -> Reply {

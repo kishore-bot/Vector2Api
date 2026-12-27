@@ -110,6 +110,8 @@ class Client:
         self._serving = None
         self.sent = Sent()
         self.clock = MovedClock()
+        # `vector2 eval` sets it: the real model is asked, and tools send for real.
+        self._live = False
 
     async def __aenter__(self):
         # A broken rule of the flavor stops the start before anything changes.
@@ -117,9 +119,9 @@ class Client:
             _loop.log.warning(warning)
         # From here on the modules keep what they would send. It stops with the
         # client, also when the start fails.
-        _engine.test_run(True)
+        _engine.test_run(not self._live)
         try:
-            await self._databases.prepare()
+            await self._databases.prepare(servers=not self._live)
             serving = _loop.serving(self.app, listen=False)
             with marked("open"):
                 await serving.__aenter__()

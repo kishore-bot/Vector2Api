@@ -47,17 +47,18 @@ class Databases:
         # (entry, name) of the server databases that this client made.
         self._made: list[tuple[str, str]] = []
 
-    async def prepare(self):
+    async def prepare(self, servers: bool = True):
         """Before the app starts: the module has checked the databases when it
         opened, and the databases and tables that are new are made. Nothing of
-        the app has run by then. An app without the module stops here."""
-        async with self._opened() as (folder, files, servers):
+        the app has run by then. An app without the module stops here. With
+        `servers` False a server database is used as it is."""
+        async with self._opened() as (folder, files, found):
             if not self._fresh:
                 return
-            if not servers:
+            if not servers or not found:
                 await self._tables(folder, files)
                 return
-            for entry, base in servers:
+            for entry, base in found:
                 await self._make(entry, base)
         # Opened again: the modules now name the new databases.
         async with self._opened() as (folder, files, _):
