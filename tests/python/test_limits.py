@@ -63,9 +63,9 @@ async def test_call_that_waits_too_long_is_refused_before_it_starts(serving):
             client.call("GET", "/narrow/slow?n=1"),
             client.call("GET", "/narrow/slow?n=2"),
         )
-    assert first.status == 200
-    assert second.status == 503
-    assert STARTED == [1], "the refused call must not start"
+    # Either one may arrive first.
+    assert sorted([first.status, second.status]) == [200, 503]
+    assert len(STARTED) == 1, "the refused call must not start"
 
 
 @dataclass

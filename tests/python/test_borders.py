@@ -179,8 +179,8 @@ class Orders:
     done = check(project(tmp_path, {"features/orders/unit.py": wrong}), "--json")
     wrong = [one for one in problems(done) if one["code"] == "startup.app"]
     assert [one["at"] for one in wrong] == [
-        {"file": "features/orders/unit.py", "line": 6, "column": 5},
-        {"file": "features/orders/unit.py", "line": 10, "column": 5},
+        {"file": "features/orders/unit.py", "line": 7, "column": 5},
+        {"file": "features/orders/unit.py", "line": 11, "column": 5},
     ]
     assert "Orders.one" in wrong[0]["text"] and "Orders.two" in wrong[1]["text"]
 

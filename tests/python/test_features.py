@@ -162,7 +162,20 @@ def test_an_unknown_shape_names_the_three():
         App(Health, config=TCP + '[shape]\nkind = "micro"\n')
 
 
-hold = asyncio.Event()
+class Hold:
+    """An event for each test: one that waited belongs to the loop of its test."""
+
+    def clear(self) -> None:
+        self.event = asyncio.Event()
+
+    def set(self) -> None:
+        self.event.set()
+
+    async def wait(self) -> None:
+        await self.event.wait()
+
+
+hold = Hold()
 
 
 @unit

@@ -428,25 +428,23 @@ async def test_a_flow_of_a_contract_ends_with_its_caller(serving):
             await asyncio.wait_for(anext(KEPT.pop()), 1)
 
 
-@contract
-class Writing(Protocol):
-    @command
-    async def placed(self) -> Flow[Placed]: ...
-
-
-@service
-class WritingService(Writing):
-    events: Flow[Placed]
-
-    async def placed(self) -> Flow[Placed]:
-        return self.events
-
-
-@unit
-class Writes:
-    feed: Writing
-
-
 def test_a_command_of_a_contract_answers_no_flow():
+    # Inside the test: a wrong contract of this module would stop every app here.
+    @contract
+    class Writing(Protocol):
+        @command
+        async def placed(self) -> Flow[Placed]: ...
+
+    @service
+    class WritingService(Writing):
+        events: Flow[Placed]
+
+        async def placed(self) -> Flow[Placed]:
+            return self.events
+
+    @unit
+    class Writes:
+        feed: Writing
+
     with pytest.raises(StartupError, match="only reads"):
-        App(Writes, config=TCP)
+        App(Writes, provide=[WritingService], config=TCP)

@@ -2,6 +2,7 @@
 and VECTOR2_TEST_STORAGE set; otherwise it is skipped."""
 
 import os
+from dataclasses import dataclass
 
 import pytest
 
@@ -17,12 +18,23 @@ CONFIG = TCP + '[modules]\nuse = ["local"]\n[storage]\nkind = "local"\n'
 TEXT = b"0123456789" * 20_000
 
 
+@dataclass
+class Seen:
+    whole: bool
+    part: str
+    size: int
+    type: str
+    etag: bool
+    names: list[str]
+    missing: str
+
+
 @unit
 class Files:
     files: Storage
 
     @command
-    async def run(self) -> dict:
+    async def run(self) -> Seen:
         ref = await self.files.put("a/big.txt", TEXT)
         await self.files.put("a/small.csv", b"x")
         whole = b"".join([piece async for piece in self.files.open(ref)])
@@ -39,15 +51,7 @@ class Files:
                 pass
         except Exception as error:
             missing = type(error).__name__
-        return {
-            "whole": whole == TEXT,
-            "part": part.decode(),
-            "size": info.size,
-            "type": info.type,
-            "etag": bool(info.etag),
-            "names": names,
-            "missing": missing,
-        }
+        return Seen(whole == TEXT, part.decode(), info.size, info.type, bool(info.etag), names, missing)
 
 
 async def test_open_range_early_end_info_and_list(serving):

@@ -80,7 +80,7 @@ def test_a_condition_is_not_a_result() -> None:
 
 
 def test_a_column_by_itself_sorts_upwards() -> None:
-    assert order("find", Task, Task.id) == order("find", Task, [Task.id.asc()])
+    assert repr(order("find", Task, Task.id)) == repr(order("find", Task, [Task.id.asc()]))
 
 
 def test_find_of_a_column_refuses_limit() -> None:

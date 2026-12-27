@@ -20,7 +20,7 @@ _FOLDER = str(_ROOT / "modules" / "connect" / "geo" / "python" / "vector2")
 if importlib.util.find_spec("vector2.geo") is None and _FOLDER not in vector2.__path__:
     vector2.__path__.append(_FOLDER)
 
-from vector2 import App, Caller, command, unit  # noqa: E402
+from vector2 import App, Caller, _loop, command, unit  # noqa: E402
 from vector2.db import Model, add, db, key  # noqa: E402
 from vector2.geo import Geo, Line, Point  # noqa: E402
 
@@ -38,7 +38,7 @@ class GeoPark(Model, tenant=True):
     name: str
 
 
-@unit
+@unit(path="/")
 class Parks:
     geo: Geo
 
@@ -87,6 +87,21 @@ def _ask(port: int, method: str, path: str, token: str | None, body: object = No
         connection.close()
 
 
+class _Migrate:
+    """The one job of `vector2 migrate`, as the engine gives it to `_command`."""
+
+    jobs = [("db.command/1", "", ["migrate"])]
+
+    def __init__(self) -> None:
+        self.left = list(self.jobs)
+
+    def next(self):
+        return self.left.pop(0) if self.left else None
+
+    def done(self, code: int, text: str) -> None:
+        assert code == 0, text
+
+
 async def _whole_way(app: App) -> None:
     async with app.serve(port=0) as server:
         async def ask(method, path, token, body=None):
@@ -94,7 +109,7 @@ async def _whole_way(app: App) -> None:
 
         ids = []
         for at in range(3):
-            status, park = await ask("POST", "/parks", "acme", {"name": f"p{at}", "lon": 10 + at, "lat": 50})
+            status, park = await ask("POST", f"/parks?name=p{at}&lon={10 + at}&lat=50", "acme")
             assert status == 200, park
             ids.append(park)
         items = "/ogc/collections/parks/items"
@@ -121,11 +136,13 @@ async def _whole_way(app: App) -> None:
 
         assert (await ask("GET", items + "?bbox=1,2,3,4)%3BDROP%20TABLE%20geo_parks", "acme"))[0] == 400
         assert (await ask("GET", items + "?filter=1%3D1", "acme"))[0] == 400
-        assert (await ask("POST", "/broken", "acme", {"park": ids[0]}))[0] == 400
+        assert (await ask("POST", f"/broken?park={ids[0]}", "acme"))[0] == 400
 
 
 @pytest.mark.skipif(not DATABASE, reason="VECTOR2_TEST_GEO_DB is not set")
 def test_shapes_of_one_tenant(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     factory = asyncio.SelectorEventLoop if sys.platform == "win32" else None
+    # `vector2 migrate`, in this process: `migrate = "start"` counts for `vector2 run`.
+    asyncio.run(_loop._command(_app(tmp_path), _Migrate(), str(tmp_path), "dev"), loop_factory=factory)
     asyncio.run(_whole_way(_app(tmp_path)), loop_factory=factory)

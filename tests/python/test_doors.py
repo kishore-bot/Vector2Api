@@ -23,6 +23,8 @@ http_tcp = true
 use = ["door"]
 """
 TOKENS = {"a": Caller("one", "ann")}
+Cell = int | str | bool | None
+Row = list[Cell]
 
 
 @unit
@@ -32,12 +34,12 @@ class Shop:
         return "pong"
 
     @query
-    async def listed(self) -> list:
+    async def listed(self) -> list[Row]:
         # The routes as the engine gives them to the module: one list for each route.
         return await module_ask("door.routes/1", (), None, "")
 
     @query
-    async def through_module(self, number: int) -> list:
+    async def through_module(self, number: int) -> list[Cell]:
         # NULL handle: a route that needs a caller is refused as the engine refuses it.
         return await module_ask("door.call/1", (number, None, b""), None, "")
 
@@ -48,7 +50,7 @@ def app():
 
 async def test_routes_lists_the_app_routes(serving):
     async with serving(app()) as (client, _):
-        reply = await client.call("GET", "/listed", headers=client.bearer("a"))
+        reply = await client.call("GET", "/shop/listed", headers=client.bearer("a"))
         assert reply.status == 200
         names = [row[1] for row in reply.json]
         assert "Shop.ping" in names
@@ -71,11 +73,11 @@ async def test_a_wrong_token_on_a_module_route_is_refused(serving):
 
 async def test_engine_call_without_a_handle_refuses_a_closed_route(serving):
     async with serving(app()) as (client, _):
-        reply = await client.call("GET", "/ping", headers=client.bearer("a"))
+        reply = await client.call("GET", "/shop/ping", headers=client.bearer("a"))
         assert reply.status == 200
         # Route 0 is Shop.ping, which is closed: without a handle the engine says 401.
-        listed = await client.call("GET", "/listed", headers=client.bearer("a"))
+        listed = await client.call("GET", "/shop/listed", headers=client.bearer("a"))
         closed = [row[0] for row in listed.json if row[1] == "Shop.ping"][0]
-        answer = await client.call("GET", f"/through_module?number={closed}", headers=client.bearer("a"))
+        answer = await client.call("GET", f"/shop/through-module?number={closed}", headers=client.bearer("a"))
         assert answer.status == 200
         assert answer.json[0] == 401

@@ -83,6 +83,10 @@ impl Config {
         names.extend(changed.into_iter().flat_map(|table| table.keys().cloned()));
         let mut found = Vec::new();
         for section in names {
+            // `[shape] kind` and such are the engine's own words, not a module.
+            if crate::file::RESERVED.contains(&section.as_str()) {
+                continue;
+            }
             let Some(table) = self.values(&section) else {
                 continue;
             };
@@ -122,6 +126,34 @@ impl Config {
         let values = self.values(name)?;
         self.claim(name);
         Some(values)
+    }
+
+    /// The entries of a module whose own section needs no `kind`: `[ai]` and each
+    /// `[ai.NAME]`. Those with a `kind` are in `entry_kinds` already.
+    pub fn own_entries(&mut self, name: &str) -> Vec<EntryKind> {
+        let Some(table) = self.values(name) else {
+            return Vec::new();
+        };
+        self.claim(name);
+        let made = |entry: &str, table: Table| EntryKind {
+            section: name.to_owned(),
+            entry: entry.to_owned(),
+            kind: name.to_owned(),
+            table,
+        };
+        let mut found = Vec::new();
+        let own: Table = table.iter().filter(|(_, value)| !value.is_table()).map(|(k, v)| (k.clone(), v.clone())).collect();
+        if !own.is_empty() && !own.contains_key("kind") {
+            found.push(made("", own));
+        }
+        for (entry, value) in &table {
+            if let Toml::Table(sub) = value
+                && !sub.contains_key("kind")
+            {
+                found.push(made(entry, sub.clone()));
+            }
+        }
+        found
     }
 
     /// The values at a path such as `db` or `db.logs`.
@@ -205,6 +237,16 @@ mod tests {
         let names: Vec<String> = entries.iter().map(super::EntryKind::path).collect();
         assert_eq!(names, ["db", "db.logs"]);
         assert!(config.refuse_unused().is_ok());
+    }
+
+    #[test]
+    fn the_shape_is_no_entry_and_a_module_may_have_entries_of_its_own() {
+        let text = "[shape]\nkind = \"modular\"\n[ai]\nmodel = \"a\"\n[ai.fast]\nmodel = \"b\"\n[ai.old]\nkind = \"ai\"\n";
+        let mut config = Config::of_text(text, "dev").expect("valid");
+        let path = super::EntryKind::path;
+        assert_eq!(config.entry_kinds().iter().map(path).collect::<Vec<_>>(), ["ai.old"]);
+        assert_eq!(config.own_entries("ai").iter().map(path).collect::<Vec<_>>(), ["ai", "ai.fast"]);
+        assert!(config.own_entries("none").is_empty());
     }
 
     #[test]

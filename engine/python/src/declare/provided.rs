@@ -27,6 +27,8 @@ struct Group<'py> {
     class: Bound<'py, PyAny>,
     module: String,
     names: Vec<String>,
+    /// Its objects stand for entries.
+    entry: bool,
 }
 
 /// The class, if the application imported it.
@@ -65,6 +67,7 @@ impl<'py> PyWorld<'_, 'py> {
                     class,
                     module: provided.module.clone(),
                     names: Vec::new(),
+                    entry: provided.spec.entry,
                 });
                 groups.len() - 1
             });
@@ -89,6 +92,9 @@ impl<'py> PyWorld<'_, 'py> {
             for entry in group.names {
                 // Each entry is an object of its own, so each has its own number.
                 let source = self.sources.len() as SourceId;
+                if group.entry {
+                    self.with_entry.insert(source);
+                }
                 self.sources.push(SourceInfo {
                     object: group.class.clone(),
                     how: How::Returns,

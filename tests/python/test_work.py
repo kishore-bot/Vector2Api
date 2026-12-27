@@ -58,7 +58,7 @@ SLOW = 30
 
 
 @contextlib.asynccontextmanager
-async def scope(tenant, writes):
+async def scope(tenant, writes, rights):
     """Stands for the transaction of a database module."""
     try:
         yield
@@ -214,7 +214,7 @@ def test_an_input_that_cannot_travel_is_refused():
 async def test_a_module_sees_its_works_with_options_and_schema():
     async with served():
         found = await works()
-        number, name, options, schema, _ = found["Mailer.send"]
+        number, name, options, schema, *_ = found["Mailer.send"]
         assert dict(options) == {"at_ready": False, "retries": 3}
         assert set(json.loads(schema)["properties"]) == {"item", "times"}
         assert json.loads(found["Shop.whoami"][3])["properties"].keys() == {"note"}
@@ -383,7 +383,7 @@ async def test_the_work_of_another_module_cannot_be_run():
         async def theirs(self) -> None: ...
 
     config = CONFIG.replace('["work"]', '["work", "door"]')
-    async with App(Mixed, config=config).serve(port=0):
+    async with App(Mixed, config=config, tokens={"a": Caller("acme", "ann")}).serve(port=0):
         # The only method, so it has number 0.
         with pytest.raises(Forbidden):
             await run(0)

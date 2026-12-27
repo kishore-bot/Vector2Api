@@ -115,8 +115,9 @@ async def test_a_call_takes_the_parameters_by_name_and_the_caller_of_the_asker(s
 async def test_a_web_path_of_a_module_has_no_number(serving):
     async with serving(app()) as (client, _):
         past = len(await rows(client))
-        found = await acted(client, past, {})
-        assert found.status != 200
+        address = f"/shop/act?number={past}&given=%7B%7D"
+        reply = await client.call("GET", address, headers=client.bearer("a"))
+        assert (reply.status, reply.error) == (404, "E_NOT_FOUND")
 
 
 async def test_a_circle_through_a_handler_stops_at_eight(serving):

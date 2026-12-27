@@ -41,7 +41,7 @@ class Shop:
 @unit
 class Plain:
     @query(public=True)
-    async def about(self) -> list:
+    async def about(self) -> list[int | str]:
         return await module_ask("stopper.about/1", (), None, "")
 
 

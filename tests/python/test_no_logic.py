@@ -1,6 +1,6 @@
 """The rule that Python holds no request logic. Read from the source, so it
 holds for every change: the package imports only `vector2`, `uvloop` and the
-standard library, and every function outside `_loop.py`, `_scopes.py`, `_flows.py`, `_state.py`, `_session.py` and `_logs.py` only
+standard library, and every function outside `_loop.py`, `_scopes.py`, `_flows.py`, `_state.py`, `_remote.py`, `_rights.py`, `_session.py` and `_logs.py` only
 declares (no branches, no loops, no `await`, no `async def`)."""
 
 import ast
@@ -10,7 +10,7 @@ from pathlib import Path
 import vector2
 
 PACKAGE = Path(vector2.__file__).parent
-GLUE = {"_loop.py", "_logs.py", "_scopes.py", "_flows.py", "_session.py", "_state.py"}
+GLUE = {"_loop.py", "_logs.py", "_scopes.py", "_flows.py", "_remote.py", "_rights.py", "_session.py", "_state.py"}
 ALLOWED_IMPORTS = {"vector2", "uvloop"} | set(sys.stdlib_module_names)
 # A declaration may build small values, but never decide anything at run time.
 FORBIDDEN = (

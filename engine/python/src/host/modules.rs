@@ -48,8 +48,8 @@ impl Plan {
     /// A module is not installed, a kind names no module in use, or a module's
     /// library, table or settings are wrong.
     pub(crate) fn read(py: Python<'_>, config: &mut Config) -> PyResult<Option<Self>> {
-        let names = config.module_names().map_err(from_core)?;
-        let entries = config.entry_kinds();
+        let mut names = config.module_names().map_err(from_core)?;
+        let mut entries = config.entry_kinds();
         if names.is_empty() {
             if let Some(entry) = entries.first() {
                 stop!(
@@ -60,8 +60,19 @@ impl Plan {
             }
             return Ok(None);
         }
-        let loaded = load_all(&installed_root(py)?, &names).map_err(startup)?;
-        let app_folder = std::path::absolute(&config.folder)
+        let root = installed_root(py)?;
+        let mut loaded = load_all(&root, &names).map_err(startup)?;
+        with_needed(&root, &mut names, &mut loaded)?;
+        for module in loaded.iter().filter(|one| one.manifest.entries) {
+            entries.extend(config.own_entries(&module.manifest.name));
+        }
+        // An app that is made without a file has no folder of its own: then the
+        // folder where the program runs.
+        let own = match config.folder.as_os_str().is_empty() {
+            true => Path::new("."),
+            false => &config.folder,
+        };
+        let app_folder = std::path::absolute(own)
             .unwrap_or_else(|_| config.folder.clone())
             .display()
             .to_string();
@@ -76,8 +87,10 @@ impl Plan {
             }
             let table = config.module_section(name);
             web.extend(place_web(name, switched(config, name, module.manifest.routes.clone())?, table.as_ref())?);
+            // The values of such a section stand in its entries.
+            let table = table.filter(|_| !module.manifest.entries);
             let mut section = Section::from_table(table.as_ref());
-            for secret in &module.manifest.secrets {
+            for secret in module.manifest.secrets.iter().filter(|_| !module.manifest.entries) {
                 if let Some(value) = config.secret(name, secret).map_err(from_core)? {
                     section.set(secret, Value::Text(value));
                 }
@@ -326,6 +339,29 @@ fn kinds_of(entries: &[EntryKind]) -> Kinds {
 pub(crate) fn installed_root(py: Python<'_>) -> PyResult<PathBuf> {
     let file = py.import("vector2")?.getattr("__file__")?.extract::<String>()?;
     Ok(Path::new(&file).parent().map_or_else(PathBuf::new, Path::to_path_buf))
+}
+
+/// Adds the modules without a library that others need by name, such as `db` for
+/// `postgres`. Nothing of them is opened, so nobody has to list them.
+fn with_needed(root: &Path, names: &mut Vec<String>, loaded: &mut Vec<Loaded>) -> PyResult<()> {
+    let mut at = 0;
+    while at < loaded.len() {
+        for need in loaded[at].manifest.needs.clone() {
+            if need.contains('/') || names.contains(&need) {
+                continue;
+            }
+            // Not there, or with a library: the loader says what to do.
+            let Ok(manifest) = v2_loader::read_manifest(&root.join(&need)) else {
+                continue;
+            };
+            if !manifest.library {
+                loaded.extend(load_all(root, std::slice::from_ref(&need)).map_err(startup)?);
+                names.push(need);
+            }
+        }
+        at += 1;
+    }
+    Ok(())
 }
 
 fn startup(error: v2_loader::LoadError) -> PyErr {

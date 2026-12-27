@@ -13,7 +13,7 @@ use crate::{FLAVORS, redact};
 
 pub const FILE: &str = "vector.toml";
 /// Read by the engine itself, never through a class of the application.
-const RESERVED: [&str; 10] = [
+pub(crate) const RESERVED: [&str; 10] = [
     "app",
     "compression",
     "cors",

@@ -249,7 +249,7 @@ def test_events_that_may_send_each_other_are_a_warning(tmp_path, back, circles):
     # `charge` sends `Paid`, not `Placed`, although its unit also sends `Placed`.
     assert len(found(done, "circle.events")) == circles, done.stdout
     if circles:
-        only(done, "circle.events", "warning", "Placed -> Paid -> Placed")
+        only(done, "circle.events", "warning", "Paid -> Placed -> Paid")
     assert done.returncode == 0, done.stderr
 
 

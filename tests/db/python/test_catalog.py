@@ -35,7 +35,7 @@ def test_task_catalog_entry_matches_the_field_order() -> None:
         None,
         7,
         (),
-        ((1,), (1, 4)),
+        ((1, 4),),
     )
 
 
@@ -95,12 +95,12 @@ def test_literal_choices_are_refused_until_the_catalog_has_them() -> None:
         spec_of(Choice)
 
 
-def test_a_limit_is_refused_until_the_catalog_has_it() -> None:
+def test_a_limit_of_a_text_is_no_column_rule() -> None:
     class Limited(Model):
         id: int = key()
         name: Annotated[str, MaxLen(80)]
 
-    with pytest.raises(StartupError, match="is not a column rule in the catalog yet"):
+    with pytest.raises(StartupError, match="MaxLen is a column rule for bytes only"):
         spec_of(Limited)
 
 
@@ -126,7 +126,7 @@ def test_a_ref_to_a_model_of_another_key_kind_is_refused() -> None:
 
 
 def test_index_marker_on_a_project_column() -> None:
-    assert spec_of(Project).index == ((2,),)
+    assert spec_of(Project).index == (("name",),)
 
 
 def test_bytes_need_a_size_limit() -> None:
@@ -163,6 +163,7 @@ def test_the_name_of_the_hash_column_is_taken() -> None:
 def test_the_marks_of_personal_data_go_beside_the_catalog() -> None:
     class Card(Model, tenant=True):
         id: int = key()
+        tenant_id: str
         owner: Annotated[str | None, Person(erase="blank")] = None
         email: Annotated[str | None, Personal()] = None
         phone: Annotated[str, NotPersonal()] = ""
@@ -177,6 +178,7 @@ def test_the_marks_of_personal_data_go_beside_the_catalog() -> None:
 def test_two_marks_that_disagree_on_one_field_are_refused() -> None:
     class Card(Model, tenant=True):
         id: int = key()
+        tenant_id: str
         owner: Annotated[str, Person(erase="delete"), NotPersonal()] = ""
 
     with pytest.raises(StartupError, match="keep one"):

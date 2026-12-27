@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import os
+import ssl
 import urllib.error
 import urllib.request
 import uuid
@@ -21,12 +22,17 @@ DATABASE = os.environ.get("VECTOR2_TEST_RAG_DB")
 pytestmark = pytest.mark.skipif(not DATABASE, reason="VECTOR2_TEST_RAG_DB is not set")
 
 
+# The dev certificate is self-signed.
+_TLS = ssl.create_default_context()
+_TLS.check_hostname, _TLS.verify_mode = False, ssl.CERT_NONE
+
+
 def _post(url: str, token: str | None, body: object) -> tuple[int, object]:
     request = urllib.request.Request(url, json.dumps(body).encode(), {"content-type": "application/json"})
     if token:
         request.add_header("authorization", f"Bearer {token}")
     try:
-        with urllib.request.urlopen(request, timeout=30) as reply:
+        with urllib.request.urlopen(request, timeout=30, context=_TLS) as reply:
             return reply.status, json.load(reply)
     except urllib.error.HTTPError as error:
         return error.code, json.load(error)

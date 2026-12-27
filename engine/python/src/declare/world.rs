@@ -1,6 +1,6 @@
 //! Describes the classes and functions of the application to the graph.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyType};
@@ -44,6 +44,8 @@ pub(crate) struct PyWorld<'t, 'py> {
     by_type: HashMap<usize, TypeId>,
     /// What the modules in use provide.
     pub provided: Vec<Provided>,
+    /// The objects of modules that stand for an entry: they take its name.
+    pub with_entry: HashSet<SourceId>,
     /// The features of the app, for what each class belongs to.
     pub features: Features<'py>,
     /// Who gives each contract.
@@ -72,6 +74,7 @@ impl<'t, 'py> PyWorld<'t, 'py> {
             types: Vec::new(),
             by_type: HashMap::new(),
             provided,
+            with_entry: HashSet::new(),
             contracts: Contracts::default(),
             flows: FlowTypes::default(),
             failed: None,

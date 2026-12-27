@@ -90,7 +90,7 @@ pub(crate) fn load(call: Call<Arc<State>>) -> Work {
         let state = call.instance();
         let Some(store) = &state.store else {
             let message = "Access(stored=...) needs a database: add db and a database module to [modules] use";
-            return Err(Error::failed("not_ready", message));
+            return Err(Error::refused("E_UNAVAILABLE", message));
         };
         store.load().await.map_err(|fault| not_ready(&fault))?;
         Ok(Reply::Nothing)

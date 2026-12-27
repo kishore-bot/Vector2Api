@@ -33,7 +33,7 @@ class Clock:
         return "real"
 
 
-@unit
+@unit(path="/")
 class Notes:
     clock: Clock
 

@@ -180,7 +180,16 @@ impl<'py> Features<'py> {
         let mut at = 0;
         for argument in arguments.iter() {
             if !argument.is_instance_of::<Feature>() {
-                units.push(argument);
+                // A @service beside the units is part of the app, as in a feature.
+                // Anything else goes with the units, which says what is wrong with it.
+                let role: Option<RoleMark> = match argument.is_instance_of::<PyType>() {
+                    true => own(&argument, ROLE)?.map(|mark| mark.extract()).transpose()?,
+                    false => None,
+                };
+                match role.is_some() && own(&argument, UNIT)?.is_none() {
+                    true => services.push(argument),
+                    false => units.push(argument),
+                }
                 continue;
             }
             let feature = features.list[at].clone();

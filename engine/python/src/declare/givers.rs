@@ -35,6 +35,8 @@ struct Search<'a, 't, 'py> {
     flavor: &'a str,
     seen: HashSet<usize>,
     found: Vec<Bound<'py, PyAny>>,
+    /// The modules where the units stand: an app without features has only these.
+    beside: HashSet<String>,
 }
 
 impl<'py> Search<'_, '_, 'py> {
@@ -62,9 +64,10 @@ impl<'py> Search<'_, '_, 'py> {
         Ok(())
     }
 
-    /// The services in the loaded modules of the packages of the features.
+    /// The services in the loaded modules of the packages of the features, and
+    /// beside the units.
     fn loaded(&mut self) -> PyResult<()> {
-        if self.features.list.is_empty() {
+        if self.features.list.is_empty() && self.beside.is_empty() {
             return Ok(());
         }
         let modules = self.tools.py.import("sys")?.getattr("modules")?;
@@ -73,7 +76,7 @@ impl<'py> Search<'_, '_, 'py> {
             let Ok(name) = name.extract::<String>() else {
                 continue;
             };
-            if !self.features.holds(&name) {
+            if !self.features.holds(&name) && !self.beside.contains(&name) {
                 continue;
             }
             let Ok(names) = module.getattr("__dict__") else {
@@ -126,6 +129,7 @@ pub(crate) fn find<'py>(
     features: &Features<'py>,
     flavor: &str,
     services: &[Bound<'py, PyAny>],
+    units: &[Bound<'py, PyAny>],
     provide: &mut Vec<Bound<'py, PyAny>>,
     replace: &mut Vec<Bound<'py, PyAny>>,
 ) -> PyResult<(Contracts<'py>, Vec<Bound<'py, PyAny>>)> {
@@ -139,6 +143,7 @@ pub(crate) fn find<'py>(
             .map(|one| class_of(one).as_ptr() as usize)
             .collect(),
         found: Vec::new(),
+        beside: units.iter().map(module_of).collect(),
     };
     for service in services {
         search.add(service, false)?;

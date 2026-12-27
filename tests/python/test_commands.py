@@ -1,5 +1,5 @@
 """The coroutine of `vector2 NAME` (`vector2._loop._command`), with a fake
-`module_ask`. Written, not run: the owner runs the tests after all code is written."""
+`module_ask`."""
 
 import asyncio
 
@@ -19,6 +19,9 @@ class FakeApp:
 
     def _close_modules(self):
         self.events.append("close")
+
+    def _use_rules(self):
+        self.events.append("rules")
 
     def _units(self):
         return ()
@@ -57,7 +60,7 @@ def test_each_job_gets_four_arguments_and_the_modules_open_once(monkeypatch):
         ("db.command/1", ("logs", "/shop", ["status"], "dev"), None, "logs"),
     ]
     assert jobs.answers == [(0, "done\n"), (0, "done\n")]
-    assert app.events == ["open", "close"]
+    assert [one for one in app.events if one != "rules"] == ["open", "close"]
 
 
 def test_a_failure_becomes_exit_1_and_the_modules_still_close(monkeypatch):
@@ -72,7 +75,7 @@ def test_a_failure_becomes_exit_1_and_the_modules_still_close(monkeypatch):
     code, text = jobs.answers[0]
     assert code == 1
     assert text.startswith("error: ")
-    assert app.events == ["open", "close"]
+    assert [one for one in app.events if one != "rules"] == ["open", "close"]
 
 
 class UnpreparedApp(FakeApp):
@@ -91,4 +94,4 @@ def test_a_module_that_cannot_prepare_stops_the_command_and_nothing_runs():
     with pytest.raises(StartupError, match="jobs cannot start: the table is not allowed"):
         asyncio.run(_loop._command(app, jobs, "/shop", "release"))
     assert jobs.answers == []
-    assert app.events == ["open", "close"]
+    assert [one for one in app.events if one != "rules"] == ["open", "close"]

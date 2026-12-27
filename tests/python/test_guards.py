@@ -158,19 +158,18 @@ def test_a_guard_needs_allow():
         App(Door, guards=(Empty,), config=TCP)
 
 
-@contract
-class Prices(Protocol):
-    @query
-    async def price(self) -> int: ...
-
-
-@service
-class PriceService(Prices):
-    async def price(self) -> int:
-        return 1
-
-
 def test_a_feature_with_a_guard_cannot_give_a_contract():
+    # Inside the test: the other features here are of this module too.
+    @contract
+    class Prices(Protocol):
+        @query
+        async def price(self) -> int: ...
+
+    @service
+    class PriceService(Prices):
+        async def price(self) -> int:
+            return 1
+
     feature = Feature(Door, PriceService, name="shop", guards=(Open,))
     with pytest.raises(StartupError, match="would pass them by"):
         App(feature, config=TCP)

@@ -28,6 +28,9 @@ pub struct Manifest {
     /// Names of settings that are secrets. Each one is read from the vault, under
     /// the name of its section (`db.password`), and never from `vector.toml`.
     pub secrets: Vec<String>,
+    /// `entries = true`: `[NAME]` and `[NAME.X]` are entries of the module without
+    /// a `kind`.
+    pub entries: bool,
     /// `caller = true`: the module wants the verified caller of each request, so
     /// the app keeps an asker for each one. Off by default; costs nothing when off.
     pub caller: bool,
@@ -152,6 +155,7 @@ pub fn parse(text: &str, place: &str) -> Result<Manifest, LoadError> {
             ("gives", !gives.is_empty()),
             ("secrets", !list("secrets")?.is_empty()),
             ("caller", flag("caller", false)?),
+            ("entries", flag("entries", false)?),
             ("private", !private.is_empty()),
             ("uses", table.contains_key("uses")),
             ("auth", root.contains_key("auth")),
@@ -195,6 +199,7 @@ pub fn parse(text: &str, place: &str) -> Result<Manifest, LoadError> {
         needs: list("needs")?,
         gives,
         secrets: list("secrets")?,
+        entries: flag("entries", false)?,
         caller: flag("caller", false)?,
         private,
         library,

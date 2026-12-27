@@ -60,8 +60,10 @@ a function that makes the app:
 def make(**more):
     return App(Orders, **more)
 
-async with Client(make, replace=[FakeClock]) as client:
-    ...
+
+async def test_the_clock():
+    async with Client(make, replace=[FakeClock]) as client:
+        ...
 ```
 
 Mail that your code sends through an injected `Mailer` can be kept this way. A

@@ -9,7 +9,8 @@ mod terminal;
 
 use std::path::Path;
 
-use crate::{FLAVORS, SECRETS_FILE, Vault, free_section};
+use crate::vault::secret_name;
+use crate::{FLAVORS, SECRETS_FILE, Vault};
 
 /// One action of `vector2 secrets`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,17 +91,15 @@ fn check_flavor(flavor: &str) -> Result<(), String> {
     ))
 }
 
-/// The same rule as `Vault::set`: `section.field`, where each word is a name a
-/// class may read, or `server` or `app`.
+/// The same rule as `Vault::set`.
 fn check_name(name: &str) -> Result<(), String> {
-    let word = |text: &str| free_section(text) || text == "server" || text == "app";
-    match name.split_once('.') {
-        Some((section, field)) if word(section) && word(field) => Ok(()),
-        _ => Err(format!(
-            "{name:?} is not a secret name. Write it as section.field, for example: \
-             mail.password"
-        )),
+    if secret_name(name) {
+        return Ok(());
     }
+    Err(format!(
+        "{name:?} is not a secret name. Write it as section.field, for example mail.password, \
+         or section.entry.field, for example db.logs.password"
+    ))
 }
 
 #[cfg(test)]
@@ -113,7 +112,10 @@ mod tests {
         assert!(check_name("mail.password").is_ok());
         assert!(check_name("shop.api_key").is_ok());
         assert!(check_name("password").is_err());
-        assert!(check_name("a.b.c").is_err());
+        assert!(check_name("db.logs.password").is_ok());
+        assert!(check_name("webhooks.my-shop.secret").is_ok());
+        assert!(check_name("a.b.c.d").is_err());
+        assert!(check_name("a..c").is_err());
         assert!(check_name("mail.").is_err());
         assert!(check_name(".password").is_err());
         assert!(check_name("security.password").is_err());

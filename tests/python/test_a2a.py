@@ -8,6 +8,7 @@ import json
 import os
 import threading
 import time
+import ssl
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -106,9 +107,14 @@ def request(url: str, token: str | None, method: str, params: dict, version: str
     return made
 
 
+# The dev certificate is self-signed.
+_TLS = ssl.create_default_context()
+_TLS.check_hostname, _TLS.verify_mode = False, ssl.CERT_NONE
+
+
 def post(url: str, token: str | None, method: str, params: dict, version: str | None = "1.0"):
     try:
-        with urllib.request.urlopen(request(url, token, method, params, version), timeout=30) as reply:
+        with urllib.request.urlopen(request(url, token, method, params, version), timeout=30, context=_TLS) as reply:
             return reply.status, json.load(reply)
     except urllib.error.HTTPError as error:
         return error.code, None
@@ -170,7 +176,7 @@ async def test_an_old_version_is_refused():
 async def test_the_card_is_public_and_shows_nothing_of_the_inside():
     async with served() as (url, _):
         def card():
-            with urllib.request.urlopen(url + "/.well-known/agent-card.json", timeout=30) as reply:
+            with urllib.request.urlopen(url + "/.well-known/agent-card.json", timeout=30, context=_TLS) as reply:
                 return reply.read().decode()
 
         text = await asyncio.to_thread(card)
@@ -188,7 +194,7 @@ async def test_a_client_that_leaves_a_stream_stops_the_run():
         before = len(RAN)
 
         def leave():
-            with urllib.request.urlopen(request(url, "ann", "SendStreamingMessage", message()), timeout=30) as reply:
+            with urllib.request.urlopen(request(url, "ann", "SendStreamingMessage", message()), timeout=30, context=_TLS) as reply:
                 reply.readline()
 
         await asyncio.to_thread(leave)

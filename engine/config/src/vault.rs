@@ -41,6 +41,20 @@ pub struct Vault {
     all: BTreeMap<String, BTreeMap<String, String>>,
 }
 
+/// `section.field`, or `section.entry.field` for a named entry such as `[db.logs]`.
+/// The section and the field are names that a class may read, or `server` or `app`.
+pub(crate) fn secret_name(name: &str) -> bool {
+    let word = |text: &str| crate::file::free_section(text) || text == "server" || text == "app";
+    let entry = |text: &str| {
+        !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    };
+    match name.split('.').collect::<Vec<_>>()[..] {
+        [section, field] => word(section) && word(field),
+        [section, one, field] => word(section) && entry(one) && word(field),
+        _ => false,
+    }
+}
+
 impl Vault {
     /// Reads the names. Needs no key.
     pub fn open(folder: &Path, flavor: &str) -> Result<Self> {
@@ -112,13 +126,8 @@ impl Vault {
     }
 
     pub fn set(&mut self, name: &str, value: &str) -> Result<()> {
-        let word =
-            |text: &str| crate::file::free_section(text) || text == "server" || text == "app";
-        if !name
-            .split_once('.')
-            .is_some_and(|(a, b)| word(a) && word(b))
-        {
-            refuse!("write '{name}' as section.field, for example: shop.api_key");
+        if !secret_name(name) {
+            refuse!("write '{name}' as section.field, for example: shop.api_key, or db.logs.password for [db.logs]");
         }
         if value.is_empty() {
             refuse!("the value is empty. Nothing was changed");

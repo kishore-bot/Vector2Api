@@ -302,7 +302,7 @@ embedding_base_url = \"http://127.0.0.1:9\"
 model = \"fake-embed\"
 dimensions = 256
 sources = [\"manuals\", \"rules\"]"
-    migrate rag '"db", "postgres", "ai", "rag"' "$rag_settings" '
+    migrate rag '"db", "postgres", "ai", "rag", "jobs"' "$rag_settings" '
 from vector2 import App
 from library import TOKENS, Library
 app = App(Library, tokens=TOKENS)'

@@ -31,8 +31,9 @@ enum Origin {
     List,
     Class(Py<PyAny>),
     Function(Py<PyAny>, How, Promise),
-    /// The class of a module, and the entry name that it is made with.
-    Entry(Py<PyAny>, Py<PyString>),
+    /// The class of a module, and the name of the entry that it is made for. None:
+    /// a class without entries, which takes no argument.
+    Entry(Py<PyAny>, Option<Py<PyString>>),
     /// Stands for a contract. Made from the service, which is its one argument.
     Contract {
         spec: Arc<ContractSpec>,
@@ -90,8 +91,9 @@ pub(crate) fn makers(
             Kind::Class | Kind::Unit => Origin::Class(object().0),
             Kind::List => Origin::List,
             Kind::Module => {
-                let entry = provider.label.as_deref().unwrap_or_default();
-                Origin::Entry(object().0, PyString::new(py, entry).unbind())
+                let name = provider.label.as_deref().unwrap_or_default();
+                let entry = world.with_entry.contains(&provider.source).then(|| PyString::new(py, name).unbind());
+                Origin::Entry(object().0, entry)
             }
             Kind::Function => {
                 let (function, how) = object();
@@ -152,7 +154,8 @@ impl Maker {
             Origin::Function(function, how, _) => {
                 (*how, invoke::call(function.bind(py), args, names)?)
             }
-            Origin::Entry(class, entry) => (How::Returns, class.bind(py).call1((entry,))?),
+            Origin::Entry(class, None) => (How::Returns, class.bind(py).call0()?),
+            Origin::Entry(class, Some(entry)) => (How::Returns, class.bind(py).call1((entry,))?),
             Origin::Contract {
                 spec,
                 reached,

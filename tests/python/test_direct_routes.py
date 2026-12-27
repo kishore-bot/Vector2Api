@@ -72,50 +72,46 @@ class Checked(NewItem):
         self.name = self.name.upper()
 
 
-def _add(new):
-    return add(Item(name=new.name, price=new.price, weight=new.weight, code=new.code, day=new.day, at=new.at))
-
-
 @unit(path="/items")
 class Items:
     @db
-    @command("/direct")
+    @command(path="/direct")
     def create(self, new: NewItem) -> Item:
-        return _add(new)
+        return add(Item(name=new.name, price=new.price, weight=new.weight, code=new.code, day=new.day, at=new.at))
 
-    @command("/python")
+    @command(path="/python")
     async def create_too(self, new: NewItem) -> Item:
         return await self.create(new)
 
     @db
-    @command("/checked")
+    @command(path="/checked")
     def create_checked(self, new: Checked) -> Item:
-        return _add(new)
+        return add(Item(name=new.name, price=new.price, weight=new.weight, code=new.code, day=new.day, at=new.at))
 
     @db
-    @query("/direct/{id}")
+    @query(path="/direct/{id}")
     def one(self, id: int) -> Item:
         return get(Item, id)
 
-    @query("/python/{id}")
+    @query(path="/python/{id}")
     async def one_too(self, id: int) -> Item:
         return await self.one(id)
 
     @db
-    @query("/direct")
+    @query(path="/direct")
     def by_code(self, code: uuid.UUID, limit: int = 20) -> list[Item]:
         return find(Item, where=[Item.code == code], order=Item.id, limit=limit)
 
-    @query("/python")
+    @query(path="/python")
     async def by_code_too(self, code: uuid.UUID, limit: int = 20) -> list[Item]:
         return await self.by_code(code, limit)
 
     @db("logs")
-    @query("/logs/{id}")
+    @query(path="/logs/{id}")
     def in_logs(self, id: int) -> str:
         return get(Item, id).name
 
-    @command("/half")
+    @command(path="/half")
     async def half(self, new: NewItem) -> Item:
         await self.create(new)
         raise NotFound("stop after the first write")

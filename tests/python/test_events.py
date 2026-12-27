@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 import pytest
 
-from vector2 import App, Flow, Send, command, event, service, stream, unit
+from vector2 import App, Caller, Flow, Send, command, event, service, stream, unit
 from vector2.errors import Conflict, StartupError
 
 if not os.environ.get("VECTOR2_TEST_EVENTS"):
@@ -26,7 +26,7 @@ use = ["postgres", "events"]
 [events]
 poll = "100ms"
 """
-TOKENS = {"a": "acme", "b": "other"}
+TOKENS = {"a": Caller("acme", "ann"), "b": Caller("other", "bob")}
 SEEN: list = []
 
 

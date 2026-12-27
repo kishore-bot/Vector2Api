@@ -1,6 +1,6 @@
 """Runs the examples of docs/*.md, so the pages stay true to the engine.
 
-Every fenced `toml` block must parse. A `python` block with `App(` is a complete
+Every fenced `toml` block must parse. A `python` block with `app = App(` is a complete
 example: it is written to a folder, with the `toml` block just before it (or a
 TCP-only config), imported, and served on a free port. A `http` block right
 after it lists the calls to make, one per line:
@@ -48,7 +48,7 @@ def examples():
                 tomllib.loads(body)
             elif kind == "python":
                 ast.parse(body)
-                if "App(" not in body:
+                if not re.search(r"^app = App\(", body, re.M):
                     continue
                 before = blocks[index - 1] if index else None
                 toml = before.group(2) if before and before.group(1) == "toml" else ""
@@ -96,6 +96,8 @@ def test_example(page, code, toml, calls, tmp_path, monkeypatch):
     (tmp_path / "app.py").write_text(code, encoding="utf-8")
     spec = importlib.util.spec_from_file_location("docs_example", tmp_path / "app.py")
     module = importlib.util.module_from_spec(spec)
+    # As an import does it: the engine looks for providers in the loaded modules.
+    monkeypatch.setitem(sys.modules, "docs_example", module)
     spec.loader.exec_module(module)
     factory = asyncio.SelectorEventLoop if sys.platform == "win32" else None
     asyncio.run(call_all(module.app, calls), loop_factory=factory)

@@ -6,8 +6,10 @@ needs = []
 gives = ["ai.chat/1", "ai.stream/1", "ai.embed/1"]
 secrets = ["api_key", "embedding_api_key", "redact_key"]
 caller = true
+# [ai] and [ai.NAME] are entries of this module, without a kind.
+entries = true
 
-# The class that an app may ask for by type: one for each section with kind = "ai".
+# The class that an app may ask for by type: one for [ai] and each [ai.NAME].
 [[provides]]
 type = "vector2.ai:AI"
 entry = true

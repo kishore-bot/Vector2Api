@@ -66,7 +66,7 @@ async def test_wrong_names_fail_where_the_job_is_asked_for():
         with pytest.raises(Exception, match="needs order"):
             await Shop().receipt.later()
         # A positional value would be taken for the Caller.
-        with pytest.raises(Exception, match="cannot pass caller"):
+        with pytest.raises(Exception, match="Pass each by its name"):
             await Shop().mine.later("x")
 
 
@@ -74,7 +74,7 @@ async def test_wrong_names_fail_where_the_job_is_asked_for():
 async def test_later_is_refused_in_a_query():
     async with served():
         # The scope of a query, which the engine enters for a route.
-        async with context.around(None, False):
+        async with context.around(None, False, None):
             with pytest.raises(RuntimeError, match="@query"):
                 await Shop().look()
 
@@ -83,10 +83,10 @@ async def test_later_is_refused_in_a_query():
 async def test_a_job_is_stored_with_the_transaction_of_the_command_or_not_at_all():
     async with served():
         with pytest.raises(LookupError):
-            async with context.around(None, True):
+            async with context.around(None, True, None):
                 await Shop().receipt.later("undone")
                 raise LookupError
-        async with context.around(None, True):
+        async with context.around(None, True, None):
             await Shop().receipt.later("done")
         await until(lambda: any(seen[0] == "done" for seen in SEEN))
         await asyncio.sleep(0.5)

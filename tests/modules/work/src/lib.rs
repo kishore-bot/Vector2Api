@@ -107,16 +107,15 @@ fn listed(list: Val) -> Vec<(i64, String, bool)> {
     };
     let one = |item: Val| {
         let Val::List(parts) = item else { return None };
-        let Ok([Val::Int(number), Val::Text(name), Val::List(options), _, _]) =
-            <[Val; 5]>::try_from(parts)
-        else {
+        // More values may follow in a later engine.
+        let [Val::Int(number), Val::Text(name), Val::List(options), ..] = &parts[..] else {
             return None;
         };
         let at_ready = options.iter().any(|option| {
             matches!(option, Val::List(pair)
                 if matches!(&pair[..], [Val::Text(key), Val::Bool(true)] if key == "at_ready"))
         });
-        Some((number, name, at_ready))
+        Some((*number, name.clone(), at_ready))
     };
     items.into_iter().filter_map(one).collect()
 }

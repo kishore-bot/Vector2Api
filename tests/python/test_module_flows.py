@@ -13,6 +13,7 @@ if not os.environ.get("VECTOR2_TEST_FLOW"):
 from vector2 import App, Flow, query, stream, unit  # noqa: E402
 from vector2._engine import ModuleError, module_call  # noqa: E402
 from vector2._engine import module_flow  # noqa: E402
+from vector2.errors import Conflict  # noqa: E402
 from conftest import TCP  # noqa: E402
 
 CONFIG = TCP + '[modules]\nuse = ["flow"]\n'
@@ -47,7 +48,7 @@ class Broken:
         try:
             async for number in module_flow("flow.fail/1", (2,)):
                 got.append(number)
-        except ModuleError:
+        except Conflict:
             got.append(-1)
         return got
 

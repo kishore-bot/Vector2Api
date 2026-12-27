@@ -101,6 +101,7 @@ pub(super) fn app<'py>(
         &features,
         &flavor,
         &services,
+        &units,
         &mut provide,
         &mut replace,
     )?;
