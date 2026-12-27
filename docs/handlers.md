@@ -177,3 +177,18 @@ With `errors = "problem"` in `[server]` it is RFC 9457 (`application/problem+jso
 A body that breaks a type rule also gets `fields`; see [types.md](types.md).
 
 Back to [start.md](start.md).
+
+## A route that only hands on
+
+A route whose whole body (a docstring may stand before it) is `return await self.a.b(...)` costs no Python. The engine follows such layers, at most 8, to the `@db` method, and answers the route itself. Permission, rate, deadline and errors stay the same.
+
+Python runs when anything more happens on the way:
+
+- a parameter is not handed on, is handed on twice, or a constant or an expression is passed;
+- a type or the answer's type differs between two layers, or the answer's class has `__post_init__`;
+- a decorator, a guard, a rule, `once=True`, a `Caller` or an injected parameter;
+- the `@db` method writes;
+- a contract in the flavor `dev`, which copies and checks each value, or a call to another service;
+- an object or method that was replaced on the instance.
+
+`vector2 explain` says for each route `without Python` or `through Python:` and the reason.

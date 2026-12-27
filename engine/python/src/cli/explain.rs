@@ -73,6 +73,14 @@ fn text(explain: &Explain) -> String {
         let at = way.at.as_ref().map_or(String::new(), |at| format!("  ({}:{})", at.file, at.line));
         line(format!("  {:<8} {}{handler}\n           {}{at}", way.kind, way.name, way.who));
     }
+    if !explain.routes.is_empty() {
+        line("\nroutes:".into());
+        for route in &explain.routes {
+            // The first note says whether Python runs for it.
+            let speed = route.notes.first().map_or("", String::as_str);
+            line(format!("  {} {}: {speed}", route.method, route.path));
+        }
+    }
     if !explain.tables.is_empty() {
         line("\ntables:".into());
         for table in &explain.tables {

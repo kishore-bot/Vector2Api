@@ -65,6 +65,13 @@ def _declare(function: Callable[..., Any], database: str | None) -> Any:
         signature=inspect.signature(function),
     )
 
+    # Read once: binding the signature at each call costs more than the call.
+    parameters = list(declared.signature.parameters.values())[1:]
+    plain = all(one.kind is inspect.Parameter.POSITIONAL_OR_KEYWORD for one in declared.signature.parameters.values())
+    most = len(parameters)
+    defaults = tuple(one.default for one in parameters if one.default is not inspect.Parameter.empty)
+    least = most - len(defaults)
+
     @functools.wraps(function)
     async def method(self: Any, *args: Any, **kwargs: Any) -> Any:
         if declared.number is None:
@@ -72,9 +79,14 @@ def _declare(function: Callable[..., Any], database: str | None) -> Any:
                 f"{function.__qualname__} is not loaded: it must be a method of a unit, service or repo of the app, "
                 "and the app must have started"
             )
-        bound = declared.signature.bind(self, *args, **kwargs)
-        bound.apply_defaults()
-        values = list(bound.arguments.values())[1:]
+        given = len(args)
+        if plain and not kwargs and least <= given <= most:
+            values = [*args, *defaults[given - least :]]
+        else:
+            # Names, or a call that does not fit: Python's own binding and message.
+            bound = declared.signature.bind(self, *args, **kwargs)
+            bound.apply_defaults()
+            values = list(bound.arguments.values())[1:]
         return await call.run(
             database or "", declared.number, declared.needs_tenant, declared.plan.answer, declared.hint, values,
             declared.writer,

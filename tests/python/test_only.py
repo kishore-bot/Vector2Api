@@ -20,7 +20,7 @@ DB = os.environ.get("VECTOR2_TEST_ONLY_DB")
 if not DB:
     pytest.skip("VECTOR2_TEST_ONLY_DB is not set", allow_module_level=True)
 
-from vector2.db import db, find  # noqa: E402
+from vector2.db import call, db, find  # noqa: E402
 import only_data  # noqa: E402
 from only_data import Board, Task, Tasks  # noqa: E402
 from vector2.jobs import job  # noqa: E402
@@ -95,6 +95,10 @@ class Api:
     @query(path="/mine", allow=TaskCan.MINE)
     async def mine(self) -> list[str]:
         return [task.title for task in await self.tasks.titles()]
+
+    @query(path="/handed", allow=TaskCan.MINE)
+    async def handed(self) -> list[Task]:
+        return await self.tasks.titles()
 
     @query(path="/all", allow=TaskCan.ALL)
     async def every(self) -> list[str]:
@@ -226,6 +230,16 @@ async def test_each_write_touches_only_own_rows(serving):
         assert await ask("POST", f"/tasks/edit/{other}?task=mine") == 404
         assert await ask("POST", f"/tasks/edit/{ids['ann']}?task=locked") == "locked"
         assert await ask("POST", f"/tasks/edit/{ids['ann']}?task=again") == 403
+
+
+async def test_a_forwarded_route_keeps_the_rule(serving, monkeypatch):
+    calls = []
+    async with shop(serving) as (_, ask, _ids):
+        monkeypatch.setattr(call, "run", lambda *args: calls.append(args))
+        for who in ("ann", "bob"):
+            assert [task["title"] for task in await ask("GET", "/tasks/handed", who)] == [f"of-{who}"]
+        assert await ask("GET", "/tasks/handed", "none") == []
+    assert calls == []
 
 
 async def test_a_direct_route_answers_as_python_does(serving):

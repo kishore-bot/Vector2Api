@@ -157,9 +157,9 @@ pub(super) fn server<'py>(
         let hooks = hooked::of(py, operation, &values)?;
         let hooked = hooks.is_some();
         let sets = sets_of(operation.allow.as_deref())?;
+        // A unit that only asks a contract has nothing to wrap, and may forward.
         directs.push(match &tools {
-            // `once` claims its key in Python's transaction, so it never skips it.
-            Some(tools) if wrap && !ruled && !hooked && !operation.once && operation.session.is_none() => {
+            Some(tools) if (wrap || reach.contract) && direct::barred(operation).is_none() => {
                 direct::of(tools, operation, &call, sets.as_ref().map(|sets| sets.bind(py)))?
             }
             _ => None,

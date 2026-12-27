@@ -81,7 +81,8 @@ class Items:
 
     @command(path="/python")
     async def create_too(self, new: NewItem) -> Item:
-        return await self.create(new)
+        made = await self.create(new)
+        return made
 
     @db
     @command(path="/checked")
@@ -95,7 +96,8 @@ class Items:
 
     @query(path="/python/{id}")
     async def one_too(self, id: int) -> Item:
-        return await self.one(id)
+        found = await self.one(id)
+        return found
 
     @db
     @query(path="/direct")
@@ -104,7 +106,8 @@ class Items:
 
     @query(path="/python")
     async def by_code_too(self, code: uuid.UUID, limit: int = 20) -> list[Item]:
-        return await self.by_code(code, limit)
+        found = await self.by_code(code, limit)
+        return found
 
     @db("logs")
     @query(path="/logs/{id}")

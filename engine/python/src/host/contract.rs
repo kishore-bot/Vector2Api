@@ -134,6 +134,30 @@ impl Call {
     }
 }
 
+/// The method of the service behind `object.name`, when `object` stands for a
+/// contract and the call only hands on. None: `object` is no contract.
+pub(super) fn behind<'py>(
+    object: &Bound<'py, PyAny>,
+    name: &str,
+) -> PyResult<Option<Result<Bound<'py, PyAny>, &'static str>>> {
+    if object.cast::<Contract>().is_err() {
+        return Ok(None);
+    }
+    let held = object.getattr(name)?;
+    let Ok(call) = held.cast::<Call>() else {
+        return Ok(Some(Err("a call to another service, or a method that is replaced")));
+    };
+    let call = call.get();
+    let method = &call.spec.methods[call.at];
+    Ok(Some(if method.writes || method.flows {
+        Err("the contract's method is a command or a flow")
+    } else if call.check.is_some() {
+        Err("in the flavor dev the contract copies and checks each value")
+    } else {
+        Ok(call.target.bind(object.py()).clone())
+    }))
+}
+
 /// Copies what a method answered, after its scope has ended.
 #[pyclass(frozen)]
 struct Answer {

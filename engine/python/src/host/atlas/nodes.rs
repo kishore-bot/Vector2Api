@@ -19,7 +19,7 @@ pub(super) struct Node<'py> {
     /// contract followed to its service.
     pub uses: Vec<(String, usize)>,
     /// The same as written: a contract stays the contract.
-    asks: Vec<usize>,
+    pub asks: Vec<usize>,
     /// What `Send[T]` or `Flow[T]` is: the event, and whether it sends.
     pub event: Option<(String, bool)>,
     pub contract: bool,

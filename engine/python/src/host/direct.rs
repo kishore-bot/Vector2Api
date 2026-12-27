@@ -21,8 +21,10 @@ use v2_core::{Error, Response};
 use v2_loader::{CallError, Kind, Set};
 use v2_runtime::{Call, Reply};
 use v2_security::Verified;
+use super::forward::{self, Owners, Step};
 use super::modules;
 use super::who::verified;
+use super::contract::behind;
 use crate::bridge::forms::{Input, Keep, Misfit};
 use crate::declare::{Operation, Tools, inputs};
 use crate::errors::stop;
@@ -59,6 +61,26 @@ pub(super) fn calls_modules(class: &Bound<'_, PyAny>) -> PyResult<bool> {
     Ok(false)
 }
 
+/// Why no route of this kind can be answered without Python, whatever its body
+/// is. The server and `explain` ask the same.
+pub(crate) fn barred(operation: &Operation) -> Option<&'static str> {
+    Some(if operation.rules.is_some() {
+        "a rule is asked in Python"
+    } else if operation.hooks.is_some() {
+        "guards or an around run in Python"
+    } else if operation.once {
+        "once=True claims its key in Python's transaction"
+    } else if operation.session.is_some() || operation.streams {
+        "a session or a stream"
+    } else {
+        return None;
+    })
+}
+
+pub(crate) const NOT_INPUTS: &str =
+    "a parameter is not an input of the database as it is (Caller, a provider, its type or default)";
+pub(crate) const WRITES: &str = "it writes, and a command keeps its transaction in Python";
+
 /// The direct call of a handler. `None`: Python answers it.
 pub(super) fn of(
     tools: &Tools<'_>,
@@ -66,41 +88,55 @@ pub(super) fn of(
     handler: &Bound<'_, PyAny>,
     sets: Option<&Bound<'_, PyTuple>>,
 ) -> PyResult<Option<Direct>> {
-    let Some(function) = handler.getattr_opt("__func__")? else {
+    let (Some(function), Some(unit)) =
+        (handler.getattr_opt("__func__")?, handler.getattr_opt("__self__")?)
+    else {
         return Ok(None);
     };
-    // `None` marks a class that calls modules, without a direct form (`@job`).
-    let Some(mark) = function.getattr_opt(MARK)?.filter(|mark| !mark.is_none()) else {
+    let Ok(end) = forward::follow(&mut Objects, unit, function)? else {
         return Ok(None);
     };
-    let mark = mark.cast_into::<PyTuple>()?;
-    // A decorator on top copies the attributes. It has to run, so Python answers.
-    if !mark.get_item(0)?.is(&function) {
-        return Ok(None);
-    }
+    let function = end.function;
+    let mark = function.getattr(MARK)?.cast_into::<PyTuple>()?;
     let (service, entry): (String, String) =
         (mark.get_item(1)?.extract()?, mark.get_item(2)?.extract()?);
     let (number, needs_tenant) = (mark.get_item(3)?.extract()?, mark.get_item(4)?.extract()?);
     // An older mark has five items and counts as not writing.
     let writes = mark.len() > 5 && mark.get_item(5)?.is_truthy()?;
     let reads = matches!(operation.method.as_str(), "GET" | "QUERY") && !operation.streams;
-    if writes && reads {
+    if end.order.is_some() {
+        // Python refuses these at the request, as it did before the route could
+        // be followed: they do not stop the start.
+        if writes || needs_tenant && operation.public {
+            return Ok(None);
+        }
+    } else if writes && reads {
         stop!(
             "{} is a query, but its @db function writes. Make the route a @command, or remove \
              the write.",
             operation.name
         );
-    }
-    if needs_tenant && operation.public {
+    } else if needs_tenant && operation.public {
         stop!(
             "{} is public, so it has no tenant, but it uses a model that belongs to a tenant. \
              Remove public=True, or use a model without tenant.",
             operation.name
         );
     }
-    let Some(inputs) = inputs(tools, operation)? else {
+    let Some(mut inputs) = inputs(tools, operation)? else {
         return Ok(None);
     };
+    if let Some(order) = end.order {
+        if order.len() != inputs.len() {
+            return Ok(None);
+        }
+        let mut held: Vec<Option<Input>> = inputs.into_iter().map(Some).collect();
+        let Some(ordered) = order.iter().map(|&place| held.get_mut(place)?.take()).collect()
+        else {
+            return Ok(None);
+        };
+        inputs = ordered;
+    }
     let set = modules::current()?;
     Ok(Some(Direct {
         service: modules::target(&set, &service, &entry)?,
@@ -110,6 +146,52 @@ pub(super) fn of(
         inputs,
         rules: sets.map(|sets| sets.extract::<Vec<i64>>()).transpose()?.map(Vec::into_boxed_slice),
     }))
+}
+
+/// The objects that the app has made: what a test put in place of one counts.
+struct Objects;
+
+impl<'py> Owners<'py> for Objects {
+    type Owner = Bound<'py, PyAny>;
+
+    fn part(&mut self, owner: &Self::Owner, attribute: &str) -> Step<Self::Owner> {
+        let forward = owner.py().import("vector2._forward")?;
+        let found = forward.call_method1("part", (owner, attribute))?;
+        match found.cast::<PyTuple>() {
+            Ok(one) => Ok(Ok(one.get_item(0)?)),
+            Err(_) => Ok(Err(forward::text(found)?)),
+        }
+    }
+
+    fn method(&mut self, owner: Self::Owner, name: &str) -> Step<(Self::Owner, Bound<'py, PyAny>)> {
+        // A contract: its method holds the one of the service.
+        if let Some(method) = behind(&owner, name)? {
+            return method.map_or_else(
+                |why| Ok(Err(why.to_owned())),
+                |target| {
+                    Ok(match (target.getattr_opt("__self__")?, target.getattr_opt("__func__")?) {
+                        (Some(service), Some(function)) => Ok((service, function)),
+                        _ => Err(format!("the service's {name} is not a plain method")),
+                    })
+                },
+            );
+        }
+        let forward = owner.py().import("vector2._forward")?;
+        let found = forward.call_method1("method", (&owner, name))?;
+        Ok(match found.extract::<String>() {
+            Ok(why) => Err(why),
+            Err(_) => Ok((owner, found)),
+        })
+    }
+
+    fn database(&self, function: &Bound<'py, PyAny>) -> PyResult<bool> {
+        // `None` marks a class that calls modules, without a direct form
+        // (`@job`). A decorator on top copies the attributes: it has to run.
+        let Some(mark) = function.getattr_opt(MARK)?.filter(|mark| !mark.is_none()) else {
+            return Ok(false);
+        };
+        Ok(mark.cast_into::<PyTuple>()?.get_item(0)?.is(function))
+    }
 }
 
 impl Direct {

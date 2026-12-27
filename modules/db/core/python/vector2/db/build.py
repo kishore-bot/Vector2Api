@@ -27,13 +27,13 @@ def result(answer: s.Answer, cell: Any, hint: Any) -> Any:
     if isinstance(answer, s.Rows):
         if answer.single:
             return _build(answer.model, answer.fields, cell)
-        return [_build(answer.model, answer.fields, item) for item in cell]
+        return _all(answer.model, answer.fields, cell)
     if isinstance(answer, s.Paged):
-        items = [_build(answer.model, answer.fields, item) for item in cell[0]]
+        items = _all(answer.model, answer.fields, cell[0])
         return Page(items=items, next=cell[1])
     if isinstance(answer, s.Grouped):
         cls = typing.get_args(hint)[0] if typing.get_origin(hint) is list else hint
-        return [_build(cls, answer.names, item) for item in cell]
+        return _all(cls, answer.names, cell)
     if isinstance(answer, s.Object):
         hints = _hints(answer.cls)
         values = {name: result(part, item, hints[name]) for (name, part), item in zip(answer.parts, cell)}
@@ -90,6 +90,13 @@ def _fields(cls: type, names: tuple[str, ...]) -> tuple[tuple[str, Maker | None]
 @functools.cache
 def _hints(cls: type) -> dict[str, Any]:
     return typing.get_type_hints(cls, include_extras=True)
+
+
+def _all(cls: type, names: tuple[str, ...], rows: Any) -> list[Any]:
+    """One dataclass for each row. What no column needs to change is handed over as it is."""
+    if any(make is not None for _, make in _fields(cls, names)):
+        return [_build(cls, names, item) for item in rows]
+    return [cls(**dict(zip(names, item, strict=True))) for item in rows]
 
 
 def _build(cls: type, names: tuple[str, ...], cell: Any) -> Any:

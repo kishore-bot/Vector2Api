@@ -10,6 +10,7 @@ import dataclasses
 import datetime
 import decimal
 import enum
+import functools
 import uuid
 from typing import Any
 
@@ -53,13 +54,22 @@ def datum(value: object) -> Any:
     raise TypeError(f"{type(value).__name__} cannot be a value of a plan. Use a number, text, date, bool or None")
 
 
+@functools.cache
+def _names(cls: type) -> tuple[str, ...]:
+    return tuple(found.name for found in dataclasses.fields(cls))
+
+
 def argument(value: object) -> Any:
     """A value of the request as a cell. A record is ("list", its fields in order) and a
     list is ("list", its items); both at every depth."""
-    if value is None:
-        return None
+    # The usual kinds first. Only the exact types: a subclass, such as an enum, goes the long way.
+    kind = type(value)
+    if kind is str or value is None or kind is bool or kind is float or kind is bytes:
+        return value
+    if kind is int and _INT_MIN <= value <= _INT_MAX:
+        return value
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        return ("list", *(argument(getattr(value, found.name)) for found in dataclasses.fields(value)))
+        return ("list", *(argument(getattr(value, name)) for name in _names(kind)))
     if isinstance(value, list | tuple):
         return ("list", *(argument(item) for item in value))
     return datum(value)

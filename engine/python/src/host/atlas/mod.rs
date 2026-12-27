@@ -7,6 +7,7 @@ mod events;
 mod nodes;
 mod routes;
 mod schema;
+mod speed;
 mod walk;
 mod ways;
 

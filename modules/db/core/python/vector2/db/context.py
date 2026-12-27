@@ -18,11 +18,9 @@ would else wait for ever. Inside a query a command is refused."""
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import dataclasses
 import inspect
 import logging
-from collections.abc import AsyncIterator
 from contextvars import ContextVar, Token
 from typing import Any
 
@@ -183,6 +181,9 @@ class Scope:
     async def finish(self, commit: bool) -> None:
         """Ends every transaction of the handler. A commit after a failed call is a fault."""
         self.open = False
+        # A query or a stream never began a transaction: there is nothing to end or to wait for.
+        if not self.writes:
+            return
         if not commit:
             self._rollback_all()
             return
@@ -231,25 +232,29 @@ async def transaction(entry: str = "") -> int | None:
             raise
 
 
-@contextlib.asynccontextmanager
-async def around(tenant_value: str | None, writes: bool | None, rights: Rights | None) -> AsyncIterator[None]:
-    parent = current.get()
-    # Refused before the call begins. Without this the command would write and commit
-    # in a transaction of its own, although the caller only reads.
-    if writes is not False and parent is not None and parent.writes is False:
-        raise VectorError(QUERY_COMMANDS)
-    if writes is not False and parent is not None and parent.once is not None:
-        raise VectorError(ONCE_ALONE)
-    scope = Scope(writes=writes, parent=parent, rights=rights)
-    tenant_token = tenant.set(tenant_value)
-    scope_token = current.set(scope)
-    try:
-        yield
-    except BaseException:
-        await scope.finish(commit=False)
-        raise
-    else:
-        await scope.finish(commit=True)
-    finally:
-        current.reset(scope_token)
-        tenant.reset(tenant_token)
+class around:
+    """The scope of one handler. A class: a generator for each request costs more."""
+
+    __slots__ = ("_rights", "_scope", "_scope_token", "_tenant", "_tenant_token", "_writes")
+
+    def __init__(self, tenant_value: str | None, writes: bool | None, rights: Rights | None) -> None:
+        self._tenant, self._writes, self._rights = tenant_value, writes, rights
+
+    async def __aenter__(self) -> None:
+        parent = current.get()
+        # Refused before the call begins. Without this the command would write and commit
+        # in a transaction of its own, although the caller only reads.
+        if self._writes is not False and parent is not None and parent.writes is False:
+            raise VectorError(QUERY_COMMANDS)
+        if self._writes is not False and parent is not None and parent.once is not None:
+            raise VectorError(ONCE_ALONE)
+        self._scope = Scope(writes=self._writes, parent=parent, rights=self._rights)
+        self._tenant_token = tenant.set(self._tenant)
+        self._scope_token = current.set(self._scope)
+
+    async def __aexit__(self, kind: type[BaseException] | None, error: BaseException | None, trace: object) -> None:
+        try:
+            await self._scope.finish(commit=kind is None)
+        finally:
+            current.reset(self._scope_token)
+            tenant.reset(self._tenant_token)

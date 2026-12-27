@@ -6,10 +6,11 @@ without Python never comes here. The clock is read per call, never in a plan.
 A query only reads: a `@db` function that writes is refused in it before anything
 is sent. Without a transaction it would else write in one of its own."""
 
+import inspect
 import time
 from typing import Any
 
-from vector2 import _rights
+from vector2 import _engine, _rights
 from vector2._engine import ModuleError
 from vector2._scopes import gathering
 from vector2.db import build, cells, context
@@ -31,14 +32,17 @@ async def run(
     tenant = context.tenant.get()
     if needs_tenant and tenant is None:
         raise Forbidden("this request has no tenant, so the database cannot be used for it")
-    arguments = tuple(cells.argument(value) for value in values)
+    arguments = tuple(map(cells.argument, values))
     held = scope.rights if scope is not None else _rights.held()
     # The rule sets and the caller: the database never runs a ruled plan without them.
     ruled = context.sent(held)
     now = time.time_ns() // 1000
     if scope is None or not scope.writes:
         try:
-            reply = await context.ask("db.run/1", (number, None, tenant, now, arguments, False, False, *ruled), entry)
+            # `context.ask` written out: one coroutine less for each read.
+            reply = _engine.module_ask("db.run/1", (number, None, tenant, now, arguments, False, False, *ruled), None, entry)
+            if inspect.isawaitable(reply):
+                reply = await reply
         except ModuleError as error:
             # The database refuses a ruled plan without the item as an internal
             # failure; every other refusal stays what it is.

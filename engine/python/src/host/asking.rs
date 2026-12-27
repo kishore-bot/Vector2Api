@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
+use pyo3::intern;
 use pyo3::prelude::*;
+use pyo3::sync::PyOnceLock;
 use pyo3::types::PyTuple;
 use v2_loader::Set;
 
@@ -63,7 +65,9 @@ pub(crate) fn module_ask<'py>(
     returns: Option<Bound<'py, PyAny>>,
     entry: &str,
 ) -> PyResult<Bound<'py, PyAny>> {
-    let running = py.import("asyncio")?.call_method0("get_running_loop")?;
+    // Kept: the import and the lookup were made at every `@db` call.
+    static LOOP: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
+    let running = LOOP.import(py, "asyncio", "get_running_loop")?.call0()?;
     let set = current()?;
     let target = target(&set, service, entry)?;
     not_private(&set, target, service)?;
@@ -80,7 +84,7 @@ pub(super) fn ask<'py>(
     returns: Option<Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyAny>> {
     let py = running.py();
-    let future = running.call_method0("create_future")?;
+    let future = running.call_method0(intern!(py, "create_future"))?;
     listen(running)?;
     let args = Args::read(args)?;
     let waiting = future.clone().unbind();
@@ -98,7 +102,7 @@ pub(super) fn ask<'py>(
     // Cancelling the future cancels the call in the module. An answer that comes
     // later is then dropped.
     if let Some(cancel) = cancel {
-        future.call_method1("add_done_callback", (Py::new(py, Dropped::new(cancel))?,))?;
+        future.call_method1(intern!(py, "add_done_callback"), (Py::new(py, Dropped::new(cancel))?,))?;
     }
     Ok(future)
 }

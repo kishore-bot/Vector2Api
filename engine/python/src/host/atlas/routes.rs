@@ -209,7 +209,11 @@ pub(super) fn routes<'py>(
             output: operation.output.as_ref().map(schema),
             tables: reached.tables(),
             events: sent,
-            notes: notes(operation, graph),
+            notes: {
+                let mut all = vec![super::speed::note(made, graph, walk.data, operation, unit)?];
+                all.extend(notes(operation, graph));
+                all
+            },
         });
     }
     Ok(())

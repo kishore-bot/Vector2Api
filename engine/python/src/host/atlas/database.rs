@@ -24,6 +24,8 @@ pub(super) struct Db {
     pub at: Place,
     pub tables: Vec<String>,
     pub writes: bool,
+    /// It uses a model that belongs to a tenant.
+    pub tenant: bool,
     pub ruled: Vec<Ruled>,
 }
 
@@ -72,6 +74,12 @@ impl<'py> Data<'py> {
             }
         }
         Ok(data)
+    }
+
+    /// What was read of a `Declared` object. None: it could not be read.
+    pub fn known(&self, declared: &Bound<'py, PyAny>) -> Option<Rc<Db>> {
+        let found = self.read.get(&(declared.as_ptr() as usize))?;
+        self.failed.is_none().then(|| found.clone())
     }
 
     /// The rules of `only`, read without loading them into the database module.
@@ -131,6 +139,7 @@ impl<'py> Data<'py> {
             at: place(made, &function).unwrap_or_default(),
             tables: Vec::new(),
             writes: false,
+            tenant: false,
             ruled: Vec::new(),
         };
         if let Err(error) = self.traced(made.world.tools.py, class, declared, &mut db) {
@@ -169,6 +178,7 @@ impl<'py> Data<'py> {
         db.writes = plan.getattr("writes")?.is_truthy()?;
         let ids = words.encode.call_method0("Ids")?;
         words.encode.call_method1("plan", (&plan, &ids))?;
+        db.tenant = words.encode.call_method1("uses_tenant", (&ids,))?.is_truthy()?;
         let mut tables = BTreeSet::new();
         for model in ids.getattr("seen")?.cast_into::<PySet>().map_err(PyErr::from)?.iter() {
             tables.insert(table_of(&model)?);
