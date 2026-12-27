@@ -18,10 +18,14 @@ pub struct NewApp {
     pub no_container: bool,
 }
 
-/// `new feature NAME [--service SERVICE] [--app FILE]`.
+/// `new feature NAME [FIELD:TYPE...] [--small] [--service SERVICE] [--app FILE]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewFeature {
     pub name: String,
+    /// `name:type` words. None: the feature has a `title`.
+    pub fields: Vec<String>,
+    /// Only `unit.py` and `service.py`.
+    pub small: bool,
     /// The service of a split app that gets the feature.
     pub service: Option<String>,
     pub target: Target,
@@ -108,9 +112,22 @@ fn target(text: Option<String>) -> Target {
 /// The words after `new`.
 pub(crate) fn parse_new(rest: &[String]) -> Result<crate::Command, String> {
     if rest.first().is_some_and(|word| word == "feature") {
-        let mut found = read("new feature", &rest[1..], &[], &["--service", "--app"])?;
+        let mut found = read("new feature", &rest[1..], &["--small"], &["--service", "--app"])?;
+        let usage = "vector2 new feature orders title:str price:Decimal";
+        let [name, fields @ ..] = found.words.as_slice() else {
+            return Err(format!("give the name of the feature: {usage}"));
+        };
+        if let Some(word) = fields.iter().find(|word| !word.contains(':')) {
+            return Err(format!("{word:?} is no field. Write it as name:type: {usage}"));
+        }
+        let small = found.flags.contains(&"--small");
+        if small && !fields.is_empty() {
+            return Err("--small has no table and no classes for fields. Leave one of them out".into());
+        }
         return Ok(crate::Command::NewFeature(NewFeature {
-            name: one_name(&found.words, "vector2 new feature orders")?,
+            name: name.clone(),
+            fields: fields.to_vec(),
+            small,
             service: found.take("--service"),
             target: target(found.take("--app")),
         }));
@@ -177,6 +194,18 @@ mod tests {
             panic!("not a feature")
         };
         assert_eq!((feature.name.as_str(), feature.service.as_deref()), ("orders", Some("a")));
+        let Ok(Command::NewFeature(with)) = parse_new(&words("feature a price:Decimal b:int|None"))
+        else {
+            panic!("not a feature")
+        };
+        assert_eq!(with.fields, ["price:Decimal", "b:int|None"]);
+        let Ok(Command::NewFeature(small)) = parse_new(&words("feature a --small")) else {
+            panic!("not a feature")
+        };
+        assert!(small.small && !with.small);
+        assert!(parse_new(&words("feature a b:int --small")).is_err());
+        assert!(parse_new(&words("feature")).is_err());
+        assert!(parse_new(&words("feature a b")).is_err());
         assert!(parse_new(&words("")).is_err());
         assert!(parse_new(&words("a b")).is_err());
         assert!(parse_new(&words("a --shape micro")).is_err());

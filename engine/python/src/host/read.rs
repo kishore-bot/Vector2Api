@@ -27,7 +27,7 @@ use super::work::Runnable;
 use crate::checking;
 use crate::circles;
 use crate::declare::{
-    check_error_classes, forgotten, Access, After, Chain, Collected, Features, PyWorld, Tools, UNIT, UnitMark, WorkArg,
+    answers_tables, check_error_classes, forgotten, Access, After, Chain, Collected, Features, PyWorld, Tools, UNIT, UnitMark, WorkArg,
     WorkDraft, app_wrapper, caller_globals, collect_after, collect_work, compile, forgotten_after,
     find_givers, hooks_of, module_of, own, type_name,
 };
@@ -437,6 +437,9 @@ pub(super) fn app<'py>(
         );
     }
     let web = Web::read(&mut config, modules.as_ref(), security.session_cookie)?;
+    if checking::active() {
+        answers_tables(py, &units, compiled.iter().map(|(one, _)| &**one), apart)?;
+    }
     // Settings of features of other services are not read here.
     if part.is_none() {
         config.refuse_unused().map_err(from_core)?;

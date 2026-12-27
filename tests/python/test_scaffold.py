@@ -41,7 +41,7 @@ def test_a_new_app_and_a_new_feature_pass_check(tmp_path, shape):
     clean(app)
     first = (app / "features" / "greetings" / "unit.py").read_text()
     vector(app, "new", "feature", "order_items")
-    assert "app = App(greetings, order_items)" in (app / "app.py").read_text()
+    assert "app = App(greetings, order_items, tokens=" in (app / "app.py").read_text()
     assert (app / "features" / "greetings" / "unit.py").read_text() == first
     clean(app)
 
@@ -75,6 +75,104 @@ def test_nothing_is_overwritten_and_no_bad_name_passes(tmp_path):
     for name in ["..", "a/b", "class", "json", "vector2", 'a"b']:
         vector(tmp_path, "new", name, "--no-install", code=1)
     assert [one.name for one in tmp_path.iterdir()] == ["shop"]
+
+
+# The database modules and the test client, when the build of the tests has them.
+FULL = all((PACKAGE / name / "module.toml").is_file() for name in ["db", "sqlite", "testing"])
+EVERY_TYPE = (
+    "title:str count:int ratio:float paid:bool data:bytes day:date at:datetime ref:UUID price:Decimal "
+    "tags:list[str] days:list[date] note:str|None price_old:Decimal|None names:list[str]|None "
+    # Words of SQL and names that a class or a table may use itself.
+    "order:int group:str table:str index:int user:str select:str"
+).split()
+DATABASE = """
+[modules]
+use = ["db", "sqlite"]
+[db]
+kind = "sqlite"
+name = "app.db"
+[flavors.dev.db]
+name = "app_test.db"
+"""
+
+
+def with_database(tmp_path, tenants):
+    vector(tmp_path, "new", "shop", "--no-install", "--no-container")
+    app = tmp_path / "shop"
+    config = (app / "vector.toml").read_text().replace('use = ["testing"]', 'use = ["db", "sqlite", "testing"]')
+    (app / "vector.toml").write_text(config + DATABASE)
+    if tenants:
+        (app / "core").mkdir()
+        (app / "core" / "tables.py").write_text(
+            "from vector2.db import Model, key\n\n\n"
+            "class Account(Model, tenant=True):\n    id: int = key()\n    tenant_id: str\n"
+        )
+    return app
+
+
+def made_tests_pass(app):
+    done = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "vector2.testing.plugin"],
+        cwd=app, capture_output=True, text=True, timeout=120,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+@pytest.mark.skipif(not FULL, reason="db, sqlite and testing are not installed")
+@pytest.mark.parametrize("tenants", [False, True])
+@pytest.mark.parametrize("fields", [[], EVERY_TYPE], ids=["title", "every type"])
+def test_a_made_feature_with_a_database_passes_check_and_its_tests(tmp_path, tenants, fields):
+    app = with_database(tmp_path, tenants)
+    vector(app, "new", "feature", "categories", *fields)
+    model = (app / "features" / "categories" / "model.py").read_text()
+    assert ("tenant=True" in model) == tenants
+    clean(app)
+    made_tests_pass(app)
+
+
+def test_a_made_feature_without_a_database_passes_check_and_its_tests(tmp_path):
+    vector(tmp_path, "new", "shop", "--no-install")
+    app = tmp_path / "shop"
+    vector(app, "new", "feature", "orders", *EVERY_TYPE)
+    vector(app, "new", "feature", "pings", "--small")
+    assert not (app / "features" / "orders" / "model.py").exists()
+    assert not (app / "features" / "pings" / "dto.py").exists()
+    clean(app)
+    if (PACKAGE / "testing" / "module.toml").is_file():
+        made_tests_pass(app)
+
+
+def test_a_wired_app_py_still_compiles_with_its_docstring_and_future_import(tmp_path):
+    vector(tmp_path, "new", "shop", "--no-install")
+    app = tmp_path / "shop"
+    (app / "app.py").write_text(
+        '"""The app."""\n\nfrom __future__ import annotations\n\nfrom vector2 import App, Wrapped\n\n'
+        "from features.greetings import greetings\n\napp = App(greetings, answer=Wrapped)\n"
+    )
+    vector(app, "new", "feature", "orders")
+    text = (app / "app.py").read_text()
+    compile(text, "app.py", "exec")
+    assert text.startswith('"""The app."""')
+    clean(app)
+
+
+def found(app):
+    lines = vector(app, "check", "--json").splitlines()
+    answer = json.loads(next(line for line in reversed(lines) if line.startswith('{"format"')))
+    return [(one["code"], one["level"]) for one in answer["problems"] if one["code"].startswith("border.")]
+
+
+@pytest.mark.skipif(not FULL, reason="db, sqlite and testing are not installed")
+@pytest.mark.parametrize(("shape", "level"), [("modular", "warning"), ("monolith", "info")])
+def test_check_says_a_wrong_direction_and_a_table_as_an_answer(tmp_path, shape, level):
+    app = with_database(tmp_path, False)
+    config = (app / "vector.toml").read_text()
+    (app / "vector.toml").write_text(config.replace('kind = "modular"', f'kind = "{shape}"'))
+    vector(app, "new", "feature", "orders")
+    unit = app / "features" / "orders" / "unit.py"
+    text = unit.read_text().replace("def one(self, id: int) -> OrderOut", "def one(self, id: int) -> Order")
+    unit.write_text("from features.orders.model import Order\n" + text)
+    assert sorted(found(app)) == [("border.direction", level), ("border.table", level)]
 
 
 def test_split_and_join_change_only_the_config(tmp_path):

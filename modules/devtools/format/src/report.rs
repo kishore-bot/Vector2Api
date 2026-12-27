@@ -77,7 +77,7 @@ pub fn said(about: &About<'_>, done: &Done, into: &mut Vec<Problem>) {
         found.fix = Some(advice("Remove the variable", file, text, &one.changes));
         into.push(found);
     }
-    let data = file.split('/').any(|part| matches!(part.trim_end_matches(".py"), "models" | "schemas"));
+    let data = file.split('/').any(|part| matches!(part.trim_end_matches(".py"), "model" | "models" | "dto" | "schemas"));
     for one in ruff::say(text, data, &|name| project.reads(name)) {
         let mut found = problem(one.code, Level::Warning, file, one.text);
         place(&mut found, text, one.start);

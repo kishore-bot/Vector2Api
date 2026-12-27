@@ -9,15 +9,15 @@ use super::facts::{Facts, FeatureFacts, Link};
 use super::names::{Taken, check_feature, check_project};
 use super::new::new_app;
 use super::reshape::{join, reshape, split, verify};
-use super::{AppSource, Shape, Spots, new_feature, templates, wire};
+use super::{AppSource, Callers, Shape, Spots, new_feature, templates, wire};
 use crate::modules::Env;
 use crate::{NewApp, NewFeature, Reshape, Target};
 
-fn words(list: &[&str]) -> Vec<String> {
+pub(super) fn words(list: &[&str]) -> Vec<String> {
     list.iter().map(|word| (*word).to_owned()).collect()
 }
 
-fn taken() -> Taken {
+pub(super) fn taken() -> Taken {
     Taken {
         keywords: words(&["class", "def", "import", "None", "True", "match"]),
         library: words(&["json", "os", "test", "email"]),
@@ -25,14 +25,14 @@ fn taken() -> Taken {
     }
 }
 
-fn folder(name: &str) -> PathBuf {
+pub(super) fn folder(name: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!("v2-scaffold-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&path);
     fs::create_dir_all(&path).expect("a folder for the test");
     path
 }
 
-fn env(folder: &Path) -> Env {
+pub(super) fn env(folder: &Path) -> Env {
     Env {
         python: "/no/such/python".into(),
         folder: folder.to_path_buf(),
@@ -40,11 +40,11 @@ fn env(folder: &Path) -> Env {
     }
 }
 
-fn asked(name: &str, shape: Shape) -> NewApp {
+pub(super) fn asked(name: &str, shape: Shape) -> NewApp {
     NewApp { name: name.into(), shape, from: None, no_install: true, no_container: true }
 }
 
-fn parses(path: &str, text: &str) {
+pub(super) fn parses(path: &str, text: &str) {
     assert!(parse_module(text).is_ok(), "{path} is not Python:\n{text}");
 }
 
@@ -131,9 +131,9 @@ fn a_link_is_never_followed() {
     assert!(new_app(&env(&root), &asked("shop", Shape::Modular), &taken()).is_err());
     fs::write(root.join("app.py"), "app = App()\n").expect("file");
     std::os::unix::fs::symlink(&outside, root.join("features")).expect("link");
-    let asked = NewFeature { name: "orders".into(), service: None, target: Target::parse("app.py") };
+    let asked = NewFeature { name: "orders".into(), fields: Vec::new(), small: false, service: None, target: Target::parse("app.py") };
     let app = root.join("app.py");
-    let source = AppSource { file: &app, wired: Err("x".into()) };
+    let source = AppSource { file: &app, wired: Err("x".into()), callers: Callers::Module };
     assert!(new_feature(&root, &asked, &taken(), &source).is_err());
     assert_eq!(fs::read_dir(&outside).expect("read").count(), 0);
     let _ = fs::remove_dir_all(&root);
@@ -149,8 +149,8 @@ fn a_new_feature_joins_the_app_and_the_only_service() {
     let before = fs::read_to_string(&app).expect("read");
     let first = fs::read_to_string(root.join("features/greetings/unit.py")).expect("read");
     let after = format!("{before}# wired\n");
-    let asked = NewFeature { name: "orders".into(), service: None, target: Target::parse("app.py") };
-    let source = AppSource { file: &app, wired: Ok((before, after.clone())) };
+    let asked = NewFeature { name: "orders".into(), fields: Vec::new(), small: false, service: None, target: Target::parse("app.py") };
+    let source = AppSource { file: &app, wired: Ok((before, after.clone())), callers: Callers::Module };
     new_feature(&root, &asked, &taken(), &source).expect("made");
     assert_eq!(fs::read_to_string(&app).expect("read"), after);
     let config = fs::read_to_string(root.join("vector.toml")).expect("read");
@@ -168,8 +168,8 @@ fn a_split_app_keeps_its_config_when_app_py_is_not_changed() {
     let root = root.join("shop");
     let app = root.join("app.py");
     let config = fs::read_to_string(root.join("vector.toml")).expect("read");
-    let asked = NewFeature { name: "orders".into(), service: None, target: Target::parse("app.py") };
-    let source = AppSource { file: &app, wired: Err("two calls".into()) };
+    let asked = NewFeature { name: "orders".into(), fields: Vec::new(), small: false, service: None, target: Target::parse("app.py") };
+    let source = AppSource { file: &app, wired: Err("two calls".into()), callers: Callers::Module };
     let made = new_feature(&root, &asked, &taken(), &source).expect("made");
     assert_eq!(fs::read_to_string(root.join("vector.toml")).expect("read"), config);
     assert!(made.left.iter().any(|line| line.contains("[services.NAME]")), "{:?}", made.left);
@@ -185,15 +185,16 @@ fn app_py_gets_the_import_and_the_argument() {
         first_keyword: Some(at("tokens")),
         close: at("{})") + 2,
         after_imports: Some(at("import a\n") + "import a".len()),
+        ..Spots::of(at("{})") + 2)
     };
-    let out = wire(text, &spots, "b").expect("wired");
+    let out = wire(text, &spots, "b", None).expect("wired");
     assert!(out.contains("from features.a import a\nfrom features.b import b\n"), "{out}");
     assert!(out.contains("app = App(a, b, tokens={})"), "{out}");
-    let spots = Spots { after_arguments: None, first_keyword: None, close: 10, after_imports: None };
-    assert_eq!(wire("app = App()\n", &spots, "b").expect("wired"), "from features.b import b\napp = App(b)\n");
+    let spots = Spots::of(10);
+    assert_eq!(wire("app = App()\n", &spots, "b", None).expect("wired"), "from features.b import b\napp = App(b)\n");
     let lines = "app = App(\n    a,\n)\n";
-    let spots = Spots { after_arguments: Some(16), first_keyword: None, close: 18, after_imports: None };
-    let out = wire(lines, &spots, "b").expect("wired");
+    let spots = Spots { after_arguments: Some(16), ..Spots::of(18) };
+    let out = wire(lines, &spots, "b", None).expect("wired");
     assert!(out.ends_with("app = App(\n    a,\n    b,\n)\n"), "{out}");
     parses("app.py", &out);
 }

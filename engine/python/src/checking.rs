@@ -54,6 +54,11 @@ pub(crate) fn mermaid() -> String {
 /// The folder of the app, which places are written from.
 static FOLDER: OnceLock<PathBuf> = OnceLock::new();
 
+/// Where `object` is written: file, line and column.
+pub(crate) fn place(object: &Bound<'_, PyAny>) -> Option<(String, u32, u32)> {
+    place_of(object, FOLDER.get()?)
+}
+
 /// The text of the error that ends a load whose problems are reported already.
 pub(crate) const REPORTED: &str = "the app has the problems that are listed";
 
@@ -71,7 +76,7 @@ pub(crate) fn keep(
     }
     let text = v2_config::redact::redact(&error.value(py).to_string()).into_owned();
     let mut one = problem("startup.app", text);
-    if let Some((file, line, column)) = FOLDER.get().and_then(|folder| place_of(object, folder)) {
+    if let Some((file, line, column)) = place(object) {
         one = at(one, file, line, column);
     }
     report(one);

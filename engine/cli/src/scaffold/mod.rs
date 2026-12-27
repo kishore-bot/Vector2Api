@@ -9,6 +9,9 @@ mod container_add;
 mod diff;
 mod facts;
 mod feature;
+mod fields;
+mod full;
+mod look;
 mod names;
 mod new;
 mod plan;
@@ -21,13 +24,16 @@ mod write;
 #[cfg(test)]
 mod container_tests;
 #[cfg(test)]
+mod feature_tests;
+#[cfg(test)]
 mod tests;
 
 pub use app_py::{Spots, wire};
 pub use container::{Program, Setup, commands, installed_program};
 pub use container_add::{Added, new_container};
 pub use facts::{Facts, FeatureFacts, Link};
-pub use feature::{AppSource, new_feature};
+pub use feature::{AppSource, Callers, new_feature};
+pub use look::names_callers;
 pub use names::{Taken, check_feature, check_project};
 pub use new::{Made, new_app};
 pub use reshape::reshape;

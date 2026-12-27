@@ -1,0 +1,17 @@
+from dataclasses import dataclass
+{{imports}}
+
+@dataclass
+class New{{One}}:
+{{new_fields}}
+
+@dataclass
+class {{One}}Out:
+    id: int
+{{out_fields}}    created: datetime
+
+
+@dataclass
+class {{One}}Page:
+    items: list[{{One}}Out]
+    next: str | None

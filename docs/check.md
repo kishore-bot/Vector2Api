@@ -11,6 +11,9 @@ database. It looks at the wiring, the contracts, the [borders](borders.md), the
 settings of every flavor, who may call each route, and the commands of the
 modules.
 
+It also says a wrong order of the files of a feature and a table that a route
+answers with ([borders](borders.md#the-order-inside-a-feature)).
+
 It goes on after the first problem where that needs no guess: every broken border
 and setting, every wrong handler and contract. A mistake in the wiring itself
 shows one at a time. The exit code is 1 when there is an error.
