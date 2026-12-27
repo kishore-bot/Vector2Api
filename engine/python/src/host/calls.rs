@@ -237,6 +237,10 @@ impl Server {
                 Some(data) => builder.data(py, data),
                 None => Err(PyRuntimeError::new_err("this route has no body")),
             },
+            Source::CheckedBody(builder) => match &input.data {
+                Some(data) => builder.checked_data(py, data),
+                None => Err(PyRuntimeError::new_err("this route has no body")),
+            },
             Source::Session => match &input.session {
                 Some(session) => Ok(session.bind(py).clone().into_any()),
                 None => Err(PyRuntimeError::new_err("this route has no session")),

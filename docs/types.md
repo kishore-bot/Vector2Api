@@ -69,6 +69,34 @@ every request.
 
 `Email` and `Url` are ready-made types: `email: Email`, `site: Url | None = None`.
 
+## A check over several fields
+
+Write it in `__post_init__` of the class. Raise `ValueError` or `Invalid`:
+
+```python
+from dataclasses import dataclass
+
+
+@dataclass
+class Span:
+    low: int
+    high: int
+
+    def __post_init__(self) -> None:
+        if self.low > self.high:
+            raise ValueError("low is above high")
+```
+
+The client gets 422, with one entry of `fields` for each object that refused:
+`field` is the place of the object (`span`, `more[1]`, empty for the whole
+body), `rule` is `check`, and `message` is the text of the error. So write no
+value of the request into it that must not come back.
+
+It runs when every field fits its type and rules. A class is not built when a
+class inside it refused. Every other exception is a 500, and the traceback is in
+the log. It is for the body of a route; a session message and the arguments of a
+job are not answered this way. A route with such a class always runs in Python.
+
 ## What a wrong body gives back
 
 A body that breaks a rule gets 422 and `E_VALIDATION`. Each problem is one entry

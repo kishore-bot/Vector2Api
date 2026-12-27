@@ -7,6 +7,7 @@ mod access_stored;
 mod answer;
 mod borders;
 mod build;
+mod checked;
 mod contract;
 mod describe;
 mod faults;

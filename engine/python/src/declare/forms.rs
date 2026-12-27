@@ -49,6 +49,7 @@ pub(crate) fn inputs(tools: &Tools<'_>, operation: &Operation) -> PyResult<Optio
                 continue;
             }
             Source::Client
+                | Source::CheckedBody(_)
                 | Source::LastEventId
                 | Source::Language(_)
                 | Source::Session
@@ -96,7 +97,8 @@ fn form(tools: &Tools<'_>, ty: &Type, builder: &Builder) -> PyResult<Option<Form
             }
             Some(Form::Union(members))
         }
-        (Type::Object(types), Builder::Object(class, builders)) => {
+        // A class with `__post_init__` is built in Python, so that its check runs.
+        (Type::Object(types), Builder::Object(class, builders, false)) => {
             let Some(defaults) = defaults(tools, class.bind(tools.py), types.len())? else {
                 return Ok(None);
             };

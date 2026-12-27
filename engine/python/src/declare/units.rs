@@ -65,6 +65,8 @@ pub(crate) enum Source {
     Path(usize, Argument),
     Query(usize, Argument),
     Body(Builder),
+    /// A body that holds a class with `__post_init__`.
+    CheckedBody(Builder),
     /// The `Session` of a `@session`.
     Session,
     Injected(From),
@@ -468,7 +470,10 @@ impl<'py> Handler<'_, 'py> {
                 params.push(named(&parameter.name, Slot::Body, ty.clone(), true));
                 body = Some(ty);
                 taken_body = Some((hint.clone(), sources.len()));
-                sources.push(Source::Body(builder));
+                sources.push(match builder.has_checks() {
+                    true => Source::CheckedBody(builder),
+                    false => Source::Body(builder),
+                });
                 continue;
             }
             let (param, argument) = single(&parameter, shape, &here)?;

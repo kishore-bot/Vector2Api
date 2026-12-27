@@ -77,6 +77,7 @@ rule.
 | `pattern`, `email`, `url` | The text has another form. |
 | `one_of` | Not one of the allowed values. |
 | `date`, `datetime`, `uuid`, `decimal`, `base64` | Not written that way. |
+| `check` | `__post_init__` of a body class refused ([types](types.md#a-check-over-several-fields)). |
 | `json`, `form`, `head` | The request cannot be read. These are 400. |
 
 The path and the query string are checked first, together. The body is checked

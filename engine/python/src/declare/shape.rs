@@ -403,7 +403,8 @@ impl<'py> Tools<'py> {
                 stop!("{here}: {name}(...) does not take '{}'", field.name);
             }
         }
-        let builder = Builder::Object(class.clone().unbind(), builders);
+        let checks = class.hasattr("__post_init__")?;
+        let builder = Builder::Object(class.clone().unbind(), builders, checks);
         Ok(Shape::of(Type::Object(fields), builder))
     }
 
