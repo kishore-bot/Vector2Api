@@ -27,7 +27,17 @@ pub struct RouteLimit {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebRoute {
     pub method: String,
+    /// The last part may be `{name:*}`, which takes the rest of the path.
     pub path: String,
+    /// `mount = "KEY"`: the route hangs under the path that the key `KEY` of the
+    /// module's section names, and under the one of each `[module.NAME]`.
+    pub mount: Option<String>,
+    /// `body = "flow"`: the service reads the body in pieces with `engine.body/1`.
+    pub body_flow: bool,
+    /// The name of that `[module.NAME]`; "" for the section. Set at startup.
+    pub entry: String,
+    /// The module of the route. Set at startup.
+    pub module: String,
     /// The service that answers, for example `mcp.http/1`. A service of the module.
     pub service: String,
     /// Lowercase names of the headers that the service gets, in the order given.
@@ -44,8 +54,9 @@ pub struct WebRoute {
     pub rate: Option<RouteLimit>,
 }
 
-const KEYS: [&str; 10] = [
+const KEYS: [&str; 12] = [
     "method", "path", "service", "headers", "public", "max_body", "cookies", "sets_cookies", "client", "rate",
+    "mount", "body",
 ];
 
 /// Reads every `[[routes]]` table of `root`. A module that gives no service and
@@ -83,7 +94,7 @@ fn one(item: &Value, number: usize, gives: &[String], fail: &impl Fn(String) -> 
         .ok_or_else(|| fail(format!("routes {number} must be a [[routes]] table")))?;
     if let Some(key) = table.keys().find(|key| !KEYS.contains(&key.as_str())) {
         return Err(fail(format!(
-            "routes {number} has {key}, which is not a route setting. Use method, path, service, headers, public, max_body, cookies, sets_cookies, client or rate."
+            "routes {number} has {key}, which is not a route setting. Use method, path, service, headers, public, max_body, cookies, sets_cookies, client, rate, mount or body."
         )));
     }
     let text = |key: &str| -> Result<String, LoadError> {
@@ -96,9 +107,15 @@ fn one(item: &Value, number: usize, gives: &[String], fail: &impl Fn(String) -> 
     let method = text("method")?.to_ascii_uppercase();
     let path = text("path")?;
     let service = text("service")?;
-    if !path.starts_with('/') || path.contains(['{', '}', '?', '#']) {
-        return Err(fail(format!("routes {number}: path {path} must start with / and have no {{ }}, ? or #")));
+    if !path_ok(&path) {
+        return Err(fail(format!(
+            "routes {number}: path {path} must start with / and have no {{ }}, ? or #. Only its last part may be {{name:*}}"
+        )));
     }
+    let mount = match table.get("mount") {
+        None => None,
+        Some(_) => Some(text("mount")?),
+    };
     if service.starts_with("engine.") || !gives.contains(&service) {
         return Err(fail(format!(
             "routes {number}: service {service} is not given by this module. Add it to gives, or name another service."
@@ -127,6 +144,15 @@ fn one(item: &Value, number: usize, gives: &[String], fail: &impl Fn(String) -> 
                 .ok_or_else(|| fail(format!("routes {number}: {key} must be true or false"))),
         }
     };
+    let body_flow = match table.get("body") {
+        None => false,
+        Some(value) if value.as_str() == Some("flow") && method != "GET" && method != "HEAD" => true,
+        Some(_) => {
+            return Err(fail(format!(
+                "routes {number}: body may only be \"flow\", on a route that takes a body"
+            )));
+        }
+    };
     let public = flag("public")?;
     let client = flag("client")?;
     let cookies = cookies(table, number, fail)?;
@@ -148,6 +174,10 @@ fn one(item: &Value, number: usize, gives: &[String], fail: &impl Fn(String) -> 
     Ok(WebRoute {
         method,
         path,
+        mount,
+        body_flow,
+        entry: String::new(),
+        module: String::new(),
         service,
         headers,
         public,
@@ -157,6 +187,21 @@ fn one(item: &Value, number: usize, gives: &[String], fail: &impl Fn(String) -> 
         client,
         rate,
     })
+}
+
+/// Starts with `/`, and `{...}` only as a last part `{name:*}`.
+fn path_ok(path: &str) -> bool {
+    let fixed = match path.rsplit_once('/') {
+        Some((head, last)) if last.starts_with('{') && last.ends_with(":*}") => {
+            let name = &last[1..last.len() - 3];
+            if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+                return false;
+            }
+            head
+        }
+        _ => path,
+    };
+    path.starts_with('/') && !fixed.contains(['{', '}', '?', '#'])
 }
 
 fn cookies(table: &Table, number: usize, fail: &impl Fn(String) -> LoadError) -> Result<Vec<String>, LoadError> {
@@ -220,6 +265,14 @@ mod tests {
             let text = format!("[[routes]]\nmethod = \"GET\"\npath = \"/x\"\nservice = \"mcp.http/1\"\n{wrong}\n");
             assert!(parse(&table(&text), "module.toml", &gives, true).is_err(), "{wrong}");
         }
+        for (path, good) in [("/a/{rest:*}", true), ("/{f:*}", true), ("/a/{id}", false), ("/{f:*}/a", false), ("/{:*}", false)] {
+            let text = format!("[[routes]]\nmethod = \"GET\"\npath = \"{path}\"\nservice = \"mcp.http/1\"\n");
+            assert_eq!(parse(&table(&text), "module.toml", &gives, true).is_ok(), good, "{path}");
+        }
+        let route = "[[routes]]\npath = \"/x\"\nservice = \"mcp.http/1\"\nbody = \"flow\"\nmount = \"path\"\n";
+        let post = parse(&table(&format!("{route}method = \"POST\"\n")), "module.toml", &gives, true).expect("valid");
+        assert!(post[0].body_flow && post[0].mount.as_deref() == Some("path"));
+        assert!(parse(&table(&format!("{route}method = \"GET\"\n")), "module.toml", &gives, true).is_err());
         let no_library = table("[[routes]]\nmethod = \"GET\"\npath = \"/x\"\nservice = \"mcp.http/1\"\n");
         assert!(parse(&no_library, "module.toml", &gives, false).is_err());
     }

@@ -134,3 +134,29 @@ pub fn link<B: Backend>(call: Call<Storage<B>>) -> Work {
         Err(error) => refuse(error),
     }
 }
+
+/// `storage.used/1`: `[entry, asker]` -> INT, the bytes of all files of the tenant.
+pub fn used<B: Backend>(call: Call<Storage<B>>) -> Work {
+    let storage = call.instance().clone();
+    let read = call.args().and_then(|args| head(&args));
+    match read {
+        Ok((entry, who)) => done(async move { Ok(Reply::Value(int(storage.used(&who, &entry).await?))) }),
+        Err(error) => refuse(error),
+    }
+}
+
+/// `storage.link_stat/1`: `[entry, link]` -> `[size INT, type TEXT, etag TEXT or
+/// NULL]`. No asker: the link is the permission. A missing file is `E_NOT_FOUND`.
+pub fn link_stat<B: Backend>(call: Call<Storage<B>>) -> Work {
+    let storage = call.instance().clone();
+    let read = call.args().and_then(|args| Ok((args.text(0)?.to_owned(), args.text(1)?.to_owned())));
+    match read {
+        Ok((entry, text)) => done(async move {
+            let (found, path) = storage.link_stat(&entry, &text).await?;
+            let etag = found.etag.map_or(Val::Null, Val::Text);
+            let kind = Val::Text(mime::of(&path).to_owned());
+            Ok(Reply::Value(Val::List(vec![int(found.size), kind, etag])))
+        }),
+        Err(error) => refuse(error),
+    }
+}

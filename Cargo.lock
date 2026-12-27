@@ -3954,6 +3954,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "v2-files"
+version = "2.0.0-dev"
+dependencies = [
+ "getrandom 0.4.4",
+ "percent-encoding",
+ "tokio",
+ "v2-sdk",
+]
+
+[[package]]
 name = "v2-fixture-body"
 version = "2.0.0-dev"
 dependencies = [
@@ -4415,6 +4425,7 @@ dependencies = [
  "ryu",
  "serde_json",
  "tokio",
+ "toml",
  "typed-arena",
  "v2-abi",
  "v2-cli",
@@ -4471,6 +4482,7 @@ dependencies = [
  "ring",
  "serde",
  "serde_json",
+ "tokio",
  "v2-core",
  "v2-router",
  "v2-schema",
@@ -4541,6 +4553,16 @@ dependencies = [
  "v2-schema",
  "v2-sdk",
  "v2-sql",
+]
+
+[[package]]
+name = "v2-static"
+version = "2.0.0-dev"
+dependencies = [
+ "rustix",
+ "tokio",
+ "toml",
+ "v2-sdk",
 ]
 
 [[package]]
@@ -4658,6 +4680,17 @@ dependencies = [
  "v2-runtime",
  "v2-schema",
  "v2-security",
+]
+
+[[package]]
+name = "v2-uploads"
+version = "2.0.0-dev"
+dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.4.4",
+ "sha2 0.11.3",
+ "tokio",
+ "v2-sdk",
 ]
 
 [[package]]

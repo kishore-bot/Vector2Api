@@ -1,6 +1,230 @@
 [module]
 name = "files"
 about = "File sharing over HTTPS and WebDAV"
-state = "planned"
-needs = ["storage.files/1", "db.run/1"]
-gives = []
+state = "trial"
+needs = ["storage"]
+gives = ["files.link/1", "files.dav/1", "files.ready/1", "files.quota/1"]
+# Called by the engine only.
+private = ["files.link/1", "files.dav/1", "files.ready/1", "files.quota/1"]
+caller = true
+ready = "files.ready/1"
+# The order is fixed: `src/store.rs` reads them by their place.
+uses = [
+    { service = "storage.get/1", entry = "storage" },
+    { service = "storage.delete/1", entry = "storage" },
+    { service = "storage.stat/1", entry = "storage" },
+    { service = "storage.list/1", entry = "storage" },
+    { service = "storage.begin/1", entry = "storage" },
+    { service = "storage.write/1", entry = "storage" },
+    { service = "storage.end/1", entry = "storage" },
+    { service = "storage.open/1", entry = "storage" },
+    { service = "storage.read_link/1", entry = "storage" },
+    { service = "storage.link_stat/1", entry = "storage" },
+    { service = "storage.used/1", entry = "storage" },
+    { service = "storage.sizes/1", entry = "storage" },
+    "engine.about/1",
+    "engine.body/1",
+]
+
+# Signed links and share links, at the `link_prefix` of storage, which stays
+# "/files". Public: the signature is the permission.
+[[routes]]
+method = "GET"
+path = "/files"
+service = "files.link/1"
+headers = ["range", "if-range"]
+public = true
+client = true
+rate = "600/minute"
+max_body = 1
+
+[[routes]]
+method = "GET"
+path = "/files/share"
+service = "files.link/1"
+headers = ["range", "if-range"]
+public = true
+client = true
+rate = "600/minute"
+max_body = 1
+
+# WebDAV, only when `[files] dav` names its path. HEAD is answered by GET.
+[[routes]]
+method = "OPTIONS"
+path = "/"
+mount = "dav"
+service = "files.dav/1"
+headers = ["depth", "destination", "overwrite", "if", "lock-token", "timeout", "range", "host"]
+max_body = 65536
+
+[[routes]]
+method = "OPTIONS"
+path = "/{path:*}"
+mount = "dav"
+service = "files.dav/1"
+headers = ["depth", "destination", "overwrite", "if", "lock-token", "timeout", "range", "host"]
+max_body = 65536
+
+[[routes]]
+method = "GET"
+path = "/"
+mount = "dav"
+service = "files.dav/1"
+headers = ["depth", "destination", "overwrite", "if", "lock-token", "timeout", "range", "host"]
+max_body = 1
+
+[[routes]]
+method = "GET"
+path = "/{path:*}"
+mount = "dav"
+service = "files.dav/1"
+headers = ["depth", "destination", "overwrite", "if", "lock-token", "timeout", "range", "host"]
+max_body = 1
+
+[[routes]]
+method = "PUT"
+path = "/"
+mount = "dav"
+service = "files.dav/1"
+headers = ["depth", "destination", "overwrite", "if", "lock-token", "timeout", "range", "host"]
+# Read as it arrives; the quota and the limit of storage bound it.
+body = "flow"
+max_body = 8589934592
+
+[[routes]]
+method = "PUT"
+path = "/{path:*}"
+mount = "dav"
+service = "files.dav/1"
+headers = ["depth", "destination", "overwrite", "if", "lock-token", "timeout", "range", "host"]
+# Read as it arrives; the quota and the limit of storage bound it.
+body = "flow"
+max_body = 8589934592
+
+[[routes]]
+method = "DELETE"
+path = "/"
+mount = "dav"
+service = "files.dav/1"
+headers = ["depth", "destination", "overwrite", "if", "lock-token", "timeout", "range", "host"]
+max_body = 65536
+
+[[routes]]
+method = "DELETE"
+path = "/{path:*}"
+mount = "dav"
+service = "files.dav/1"
+headers = ["depth", "destination", "overwrite", "if", "lock-token", "timeout", "range", "host"]
+max_body = 65536
+
+[[routes]]
+method = "PROPFIND"
+path = "/"
+mount = "dav"
+service = "files.dav/1"
+headers = ["depth", "destination", "overwrite", "if", "lock-token", "timeout", "range", "host"]
+max_body = 65536
+
+[[routes]]
+method = "PROPFIND"
+path = "/{path:*}"
+mount = "dav"
+service = "files.dav/1"
+headers = ["depth", "destination", "overwrite", "if", "lock-token", "timeout", "range", "host"]
+max_body = 65536
+
+[[routes]]
+method = "PROPPATCH"
+path = "/"
+mount = "dav"
+service = "files.dav/1"
+headers = ["depth", "destination", "overwrite", "if", "lock-token", "timeout", "range", "host"]
+max_body = 65536
+
+[[routes]]
+method = "PROPPATCH"
+path = "/{path:*}"
+mount = "dav"
+service = "files.dav/1"
+headers = ["depth", "destination", "overwrite", "if", "lock-token", "timeout", "range", "host"]
+max_body = 65536
+
+[[routes]]
+method = "MKCOL"
+path = "/"
+mount = "dav"
+service = "files.dav/1"
+headers = ["depth", "destination", "overwrite", "if", "lock-token", "timeout", "range", "host"]
+max_body = 65536
+
+[[routes]]
+method = "MKCOL"
+path = "/{path:*}"
+mount = "dav"
+service = "files.dav/1"
+headers = ["depth", "destination", "overwrite", "if", "lock-token", "timeout", "range", "host"]
+max_body = 65536
+
+[[routes]]
+method = "MOVE"
+path = "/"
+mount = "dav"
+service = "files.dav/1"
+headers = ["depth", "destination", "overwrite", "if", "lock-token", "timeout", "range", "host"]
+max_body = 65536
+
+[[routes]]
+method = "MOVE"
+path = "/{path:*}"
+mount = "dav"
+service = "files.dav/1"
+headers = ["depth", "destination", "overwrite", "if", "lock-token", "timeout", "range", "host"]
+max_body = 65536
+
+[[routes]]
+method = "COPY"
+path = "/"
+mount = "dav"
+service = "files.dav/1"
+headers = ["depth", "destination", "overwrite", "if", "lock-token", "timeout", "range", "host"]
+max_body = 65536
+
+[[routes]]
+method = "COPY"
+path = "/{path:*}"
+mount = "dav"
+service = "files.dav/1"
+headers = ["depth", "destination", "overwrite", "if", "lock-token", "timeout", "range", "host"]
+max_body = 65536
+
+[[routes]]
+method = "LOCK"
+path = "/"
+mount = "dav"
+service = "files.dav/1"
+headers = ["depth", "destination", "overwrite", "if", "lock-token", "timeout", "range", "host"]
+max_body = 65536
+
+[[routes]]
+method = "LOCK"
+path = "/{path:*}"
+mount = "dav"
+service = "files.dav/1"
+headers = ["depth", "destination", "overwrite", "if", "lock-token", "timeout", "range", "host"]
+max_body = 65536
+
+[[routes]]
+method = "UNLOCK"
+path = "/"
+mount = "dav"
+service = "files.dav/1"
+headers = ["depth", "destination", "overwrite", "if", "lock-token", "timeout", "range", "host"]
+max_body = 65536
+
+[[routes]]
+method = "UNLOCK"
+path = "/{path:*}"
+mount = "dav"
+service = "files.dav/1"
+headers = ["depth", "destination", "overwrite", "if", "lock-token", "timeout", "range", "host"]
+max_body = 65536

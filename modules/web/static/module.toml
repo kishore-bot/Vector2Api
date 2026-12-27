@@ -1,6 +1,19 @@
 [module]
 name = "static"
 about = "Files from a folder"
-state = "planned"
+state = "trial"
 needs = []
-gives = []
+gives = ["static.http/1"]
+private = ["static.http/1"]
+
+# Below the `path` of `[static]` and of each `[static.NAME]`. HEAD is answered by
+# the same route. Public: the developer names the folder.
+[[routes]]
+method = "GET"
+path = "/{file:*}"
+mount = "path"
+service = "static.http/1"
+headers = ["if-none-match", "if-range", "range", "accept-encoding"]
+public = true
+client = true
+max_body = 1

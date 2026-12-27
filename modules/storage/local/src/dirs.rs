@@ -124,6 +124,18 @@ pub fn remove(dir: &Dir, name: &str) -> Result<bool, Error> {
     }
 }
 
+/// Removes the folders of `names` that are empty, the deepest first. The first
+/// one, the folder of the tenant, stays. A folder that is in use or not empty
+/// ends the walk.
+pub fn prune(root_path: &Path, names: &[&str]) {
+    for depth in (1..names.len()).rev() {
+        let Ok(Some(parent)) = folder(root_path, &names[..depth], false) else { return };
+        if unlinkat(&*parent, names[depth], AtFlags::REMOVEDIR).is_err() {
+            return;
+        }
+    }
+}
+
 /// Opens a new file for writing. `O_EXCL` makes an existing name an error.
 pub fn create_new(dir: &Dir, name: &str) -> Result<OwnedFd, Error> {
     let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;

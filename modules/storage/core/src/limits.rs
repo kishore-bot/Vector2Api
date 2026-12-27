@@ -36,6 +36,8 @@ pub const MAX_STREAMS: usize = 512;
 pub const MAX_STREAMS_PER_TENANT: usize = 16;
 /// Files that one listing returns at most.
 pub const MAX_LIST: usize = 10_000;
+/// Files of one tenant that `storage.used/1` counts at most.
+pub const MAX_COUNTED: usize = 1_000_000;
 /// Disk or provider jobs that run at once, per entry.
 pub const JOBS: usize = 16;
 /// The longest link text that is read.

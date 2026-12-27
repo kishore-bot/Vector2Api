@@ -5,6 +5,7 @@
 
 mod about;
 mod access;
+mod body;
 mod call;
 mod info;
 mod paths;
@@ -123,6 +124,9 @@ impl Doors for Engine {
         }
         if service == "engine.pulse/1" {
             return pulse::answer(self.app(), args, done);
+        }
+        if service == "engine.body/1" {
+            return body::answer(self.runtime(), args, switch, done);
         }
         self.call(args, switch, done);
     }

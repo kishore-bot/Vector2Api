@@ -10,6 +10,7 @@ pub use inner::InnerParts;
 mod app;
 pub mod idempotency;
 mod media;
+mod pieces;
 pub mod native;
 mod request;
 mod route;
@@ -18,6 +19,7 @@ mod web;
 
 pub use app::{App, BuildError, valid_path};
 pub use idempotency::{IDEMPOTENCY_KEY, Keyed, MAX_KEY};
+pub use pieces::{BodyFault, BodyPieces, Demand};
 pub use request::{BodyRule, Call, Head, RawRequest};
 pub use route::Route;
 pub use service::{Reply, Service};

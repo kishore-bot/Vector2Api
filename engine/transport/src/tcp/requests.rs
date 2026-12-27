@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::FutureExt;
+use http_body_util::BodyExt;
 use http::header::{ALT_SVC, CONNECTION, CONTENT_TYPE};
 use http::request::Parts as RequestHead;
 use http::{HeaderMap, HeaderName, HeaderValue, Method, Request, Response, StatusCode, Version};
@@ -15,13 +16,14 @@ use hyper::body::{Body, Incoming};
 use tokio::time::{Instant, timeout_at};
 use v2_core::pulse::{Outcome, Pulse, Span, SpanKind, Trace};
 use v2_core::{Error, Response as AppResponse};
-use v2_runtime::{Asked, Call, Head, Reply, Service};
+use v2_runtime::{Asked, BodyFault, BodyPieces, Call, Head, Reply, Service};
 use v2_security::edge::add_missing;
 
 use super::body::{Stream, TcpBody, Trailed};
 use super::finish::{Counters, Finish};
 use super::read::{ReadError, content_length, header_size_fits, read_body};
 use crate::finishing;
+use crate::flowing;
 use crate::protocol::CallProtocol;
 use crate::session::{Claim, Sessions};
 use crate::{Limits, Stats};
@@ -92,7 +94,7 @@ impl TcpRequests {
         {
             return self.speak(&**protocol, head, incoming, peer, asked).await;
         }
-        let deadline = Instant::now() + self.limits.request_deadline;
+        let mut deadline = Instant::now() + self.limits.request_deadline;
         let mut finish = Finish::new(
             self.counters.clone(),
             self.service.pulse().map(Pulse::start),
@@ -108,7 +110,7 @@ impl TcpRequests {
                 &[],
             )
         } else if let Ok(declared) = content_length(head.version, &head.headers) {
-            self.dispatch(&head, &mut incoming, declared, deadline, &mut finish, peer)
+            self.dispatch(&head, &mut incoming, declared, &mut deadline, &mut finish, peer)
                 .await
         } else {
             Error::BadRequest.into()
@@ -129,7 +131,7 @@ impl TcpRequests {
         head: &RequestHead,
         incoming: &mut Incoming,
         declared: Option<u64>,
-        deadline: Instant,
+        deadline: &mut Instant,
         finish: &mut Finish,
         peer: IpAddr,
     ) -> AppResponse {
@@ -137,6 +139,14 @@ impl TcpRequests {
             Ok(call) => call,
             Err(refusal) => return refusal,
         };
+        if call.request.as_ref().is_some_and(|request| request.flow) {
+            // Boxed, so that other requests keep a small future.
+            let response = Box::pin(self.flowing(call, incoming, declared, finish)).await;
+            // The body may have taken long: what is left to do gets its own time.
+            *deadline = Instant::now() + self.limits.request_deadline;
+            return response;
+        }
+        let deadline = *deadline;
         let result = {
             let _span = call
                 .trace
@@ -161,6 +171,36 @@ impl TcpRequests {
             Ok(Ok(body)) => body,
         };
         self.execute(call, body, deadline, finish).await
+    }
+
+    /// Runs a route that reads its body in pieces.
+    async fn flowing(
+        &self,
+        mut call: Call,
+        incoming: &mut Incoming,
+        declared: Option<u64>,
+        finish: &mut Finish,
+    ) -> AppResponse {
+        let (pieces, demands) = BodyPieces::channel();
+        if let Some(request) = call.request.as_mut() {
+            request.pieces = Some(pieces);
+        }
+        let limits = flowing::Limits { max: call.max_body, declared, patience: self.limits.request_deadline };
+        finish.endpoint = call.trace.as_ref().map(|trace| trace.span(SpanKind::Endpoint, None));
+        call.endpoint = finish.endpoint.as_ref().and_then(Span::id);
+        let work = match catch_unwind(AssertUnwindSafe(|| self.service.run(call, Bytes::new()))) {
+            Err(_) => return Error::Internal.into(),
+            Ok(Reply::Now(response)) => return self.claim(response, finish),
+            Ok(Reply::Later(work)) => work,
+        };
+        let work = async { AssertUnwindSafe(work).catch_unwind().await.unwrap_or_else(|_| Error::Internal.into()) };
+        let flowed = flowing::pump(work, &mut TcpSource(incoming), demands, limits).await;
+        match flowed.fault {
+            Some(BodyFault::Slow) => finish.result = Some(Outcome::Deadline),
+            Some(BodyFault::Gone) => finish.result = Some(Outcome::Cancelled),
+            _ => {}
+        }
+        self.claim(flowed.response, finish)
     }
 
     fn admit(
@@ -355,6 +395,11 @@ impl TcpRequests {
                 }
             }
         };
+        self.claim(response, finish)
+    }
+
+    /// The seat of `max_live` for an answer whose body stays open.
+    fn claim(&self, response: AppResponse, finish: &mut Finish) -> AppResponse {
         match finish.live_body.take().filter(|_| response.parts.is_some()).map(Claim::take) {
             None => response,
             Some(Ok(seat)) => {
@@ -452,6 +497,20 @@ impl TcpRequests {
                 .insert(CONNECTION, HeaderValue::from_static("close"));
         }
         response
+    }
+}
+
+/// The body of a TCP request, for a route that reads it in pieces.
+struct TcpSource<'a>(&'a mut Incoming);
+
+impl flowing::Source for TcpSource<'_> {
+    async fn piece(&mut self) -> Result<Option<Bytes>, BodyFault> {
+        match self.0.frame().await {
+            None => Ok(None),
+            Some(Err(_)) => Err(BodyFault::Gone),
+            // Trailers are refused, as for a body that is read whole.
+            Some(Ok(frame)) => frame.into_data().map(Some).map_err(|_| BodyFault::Bad),
+        }
     }
 }
 

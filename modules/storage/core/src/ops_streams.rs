@@ -5,14 +5,15 @@
 use v2_sdk::Error;
 
 use crate::asker::Asker;
-use crate::backend::{Backend, Reader};
+use crate::backend::{Backend, Reader, Stat};
+use crate::error::no_file;
 use crate::limits::{MAX_LINK_BYTES, now_secs};
 use crate::link;
 use crate::path::Key;
 use crate::query;
 use crate::range::Range;
 use crate::share;
-use crate::storage::{Storage, file_key, share_prefix, signing};
+use crate::storage::{Entry, Storage, file_key, share_prefix, signing};
 use crate::table::{Shared, lock};
 
 /// The place of one open read, given back when it is dropped.
@@ -51,10 +52,9 @@ impl<B: Backend> Storage<B> {
         Ok((seat, reader))
     }
 
-    /// Opens the file that a read or share link names. Needs no caller: the
-    /// signature is the permission. A link has no tenant, so its seat counts only
-    /// in the total.
-    pub(crate) async fn read_link(&self, entry: &str, text: &str) -> Result<(Seat, Box<dyn Reader>), Error> {
+    /// The file that a read or share link names, after its signature and time are
+    /// checked. Needs no caller: the signature is the permission.
+    fn linked(&self, entry: &str, text: &str) -> Result<(&Entry<B>, Key), Error> {
         if text.len() > MAX_LINK_BYTES {
             return Err(query::not_valid());
         }
@@ -69,10 +69,29 @@ impl<B: Backend> Storage<B> {
         } else {
             link::read(secret, prefix, text, now)?
         };
-        let key = Key::in_folder(&target.folder, &target.path)?;
+        Ok((named, Key::in_folder(&target.folder, &target.path)?))
+    }
+
+    /// The size and the mark of the file of a link, and its path.
+    pub(crate) async fn link_stat(&self, entry: &str, text: &str) -> Result<(Stat, String), Error> {
+        let (named, key) = self.linked(entry, text)?;
+        let path = key.path();
+        let stat = named.backend.stat(key).await?.ok_or_else(no_file)?;
+        Ok((stat, path))
+    }
+
+    /// Opens the file of a link, whole or a range of it. A link has no tenant, so
+    /// its seat counts only in the total.
+    pub(crate) async fn read_link(
+        &self,
+        entry: &str,
+        text: &str,
+        range: Range,
+    ) -> Result<(Seat, Box<dyn Reader>), Error> {
+        let (named, key) = self.linked(entry, text)?;
         let seat = Seat::take(self.shared(), None)?;
         self.sweep();
-        let reader = named.backend.read(key, None).await?;
+        let reader = named.backend.read(key, range).await?;
         Ok((seat, reader))
     }
 }

@@ -82,7 +82,7 @@ impl Backend for LocalBackend {
         })
     }
 
-    fn list(&self, folder: Key, limit: usize) -> Fut<'_, Vec<Key>> {
+    fn list(&self, folder: Key, limit: usize) -> Fut<'_, Vec<(Key, u64)>> {
         let root = self.root.clone();
         Box::pin(async move { self.jobs.run(move || list::files(&root, &folder, limit)).await })
     }
@@ -100,9 +100,21 @@ fn refs(folders: &[String]) -> Vec<&str> {
 }
 
 fn start(root: &std::path::Path, folders: &[String], name: &str, jobs: Jobs) -> Result<LocalUpload, Error> {
-    let dir: Dir = dirs::folder(root, &refs(folders), true)?.ok_or_else(no_file)?;
     let temp = format!(".upload-{}", random_hex()?);
-    let file = dirs::create_new(&dir, &temp)?;
+    let mut tries = 0;
+    let (dir, file): (Dir, _) = loop {
+        let made = dirs::folder(root, &refs(folders), true).and_then(|dir| {
+            let dir = dir.ok_or_else(no_file)?;
+            let file = dirs::create_new(&dir, &temp)?;
+            Ok((dir, file))
+        });
+        match made {
+            Ok(made) => break made,
+            // A delete removed an emptied folder between two steps.
+            Err(_) if tries < 3 => tries += 1,
+            Err(error) => return Err(error),
+        }
+    };
     Ok(LocalUpload { dir, name: name.to_owned(), temp, file: Some(Arc::new(file)), jobs })
 }
 
@@ -131,7 +143,11 @@ fn stat_of(root: &std::path::Path, folders: &[String], name: &str) -> Result<Opt
 
 fn remove_file(root: &std::path::Path, folders: &[String], name: &str) -> Result<(), Error> {
     let dir = dirs::folder(root, &refs(folders), false)?.ok_or_else(no_file)?;
-    if dirs::remove(&dir, name)? { Ok(()) } else { Err(no_file()) }
+    if !dirs::remove(&dir, name)? {
+        return Err(no_file());
+    }
+    dirs::prune(root, &refs(folders));
+    Ok(())
 }
 
 /// Twelve random bytes in hex: a name no other upload has.

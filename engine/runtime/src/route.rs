@@ -52,6 +52,7 @@ pub struct Route {
     pub(crate) streams: bool,
     /// The answer may be a body that stays open, so it needs a live seat.
     pub(crate) live_body: bool,
+    pub(crate) body_flow: bool,
     pub(crate) request: bool,
     pub(crate) raw_query: bool,
     pub(crate) etag: bool,
@@ -94,6 +95,7 @@ impl Route {
             keyed: false,
             streams: false,
             live_body: false,
+            body_flow: false,
             request: false,
             raw_query: false,
             etag: false,
@@ -150,6 +152,14 @@ impl Route {
     /// the same one as an event stream, with the same share for one client.
     pub fn live_body(mut self) -> Self {
         self.live_body = true;
+        self
+    }
+
+    /// The body is not read before the route runs; it reads it in pieces
+    /// ([`RawRequest::pieces`](crate::RawRequest)). Only the limit of this route
+    /// counts for it, not the one of the server. Needs `request`.
+    pub fn body_flow(mut self, flow: bool) -> Self {
+        self.body_flow = flow;
         self
     }
 

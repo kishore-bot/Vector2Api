@@ -59,6 +59,7 @@ pub(crate) fn routes(
             // A module may answer any of its routes with a flow as the body.
             .live_body()
             .client(spec.client)
+            .body_flow(spec.body_flow)
             .max_body(spec.max_body)
             .tenants(shared.tenants.clone());
         if let Some(limit) = spec.rate {
@@ -157,7 +158,9 @@ fn pairs<'a>(
 }
 
 /// Runs one module route: builds the arguments and calls the service. The arguments
-/// are `[method, path, query, LIST of [name, value], asker, body]`.
+/// are `[method, path, query, LIST of [name, value], asker, body]`, and for a
+/// route with `mount` or a rest one more: `[entry, rest]`. For a route with
+/// `body = "flow"` the body is an INT for `engine.body/1`.
 fn run(
     weak: &Weak<Set>,
     service: u32,
@@ -169,7 +172,7 @@ fn run(
     let Some(set) = weak.upgrade() else {
         return Reply::Now(Error::Busy.into());
     };
-    let Some(raw) = call.request.take() else {
+    let Some(mut raw) = call.request.take() else {
         return Reply::Now(Error::Internal.into());
     };
     if !from_allowed_origin(spec, origins, &raw.method, &raw.headers) {
@@ -183,7 +186,8 @@ fn run(
             let holder = Holder {
                 who: who.clone(),
                 depth: call.depth,
-                until: Some(Instant::now() + deadline),
+                // A body that flows may take long, so its calls get their own time.
+                until: (!spec.body_flow).then(|| Instant::now() + deadline),
             };
             match open_handle(holder) {
                 Some(handle) => Some(Lease(handle)),
@@ -199,6 +203,13 @@ fn run(
         Err(error) => return Reply::Now(error.into()),
     };
     // Every cell borrows something that lives until the call is made.
+    // Only for a mounted route or one with a rest: `[entry, rest]` after the body.
+    let rest = match spec.path.ends_with(":*}") {
+        true => raw.params.last().map_or("", |rest| &**rest),
+        false => "",
+    };
+    let matched = [text(&spec.entry), text(rest)];
+    let matched = (spec.mount.is_some() || !rest.is_empty()).then(|| Cell::list(&matched).unwrap_or(Cell::NULL));
     let pairs: Vec<[Cell<'_>; 2]> = pairs.iter().map(|(name, value)| [text(name), text(value)]).collect();
     let rows: Vec<Cell<'_>> = pairs.iter().map(|pair| Cell::list(pair).unwrap_or(Cell::NULL)).collect();
     let header_list = Cell::list(&rows).unwrap_or(Cell::NULL);
@@ -219,32 +230,50 @@ fn run(
         .as_ref()
         .and_then(|items| Cell::list(items).ok())
         .unwrap_or(Cell::NULL);
+    // In place of the body: the number of `engine.body/1`.
+    let flowing = match spec.body_flow {
+        true => match raw.pieces.take() {
+            Some(pieces) => Some(super::body::register(pieces)),
+            None => return Reply::Now(Error::Internal.into()),
+        },
+        false => None,
+    };
+    let body = match &flowing {
+        Some(registered) => Cell::int(registered.0),
+        None => Cell::bytes(&raw.body).unwrap_or(Cell::NULL),
+    };
+    // On the stack: a route without a rest passes the first six only.
+    let count = 6 + usize::from(matched.is_some());
     let items = [
         text(raw.method.as_str()),
         text(&raw.path),
         text(&raw.query),
         header_list,
         asker,
-        Cell::bytes(&raw.body).unwrap_or(Cell::NULL),
+        body,
+        matched.unwrap_or(Cell::NULL),
     ];
-    let Ok(args) = Cell::list(&items) else {
+    let Ok(args) = Cell::list(&items[..count]) else {
         return Reply::Now(Error::Internal.into());
     };
     let pending = set.call(service, &args);
     let sets_cookies = spec.sets_cookies;
+    // Only an answer to HEAD may say the length of a body that it does not send.
+    let head_only = raw.method == Method::HEAD;
     let tenant = who.as_ref().map(|who| who.tenant().to_owned());
     Reply::Later(Box::pin(async move {
+        let _flowing = flowing;
         let mut lease = lease;
         let answer = match pending.await {
             Ok(answer) => answer,
             Err(error) => return failed(&error),
         };
         if !holds_flow(&answer) {
-            return response_of(answer, sets_cookies);
+            return response_of(answer, sets_cookies, head_only);
         }
         // The head is read from the answer before the flow takes it over.
         // Err: the answer was wrong. A 5xx that the module says is an answer.
-        let head = match head_of(&answer, sets_cookies) {
+        let head = match head_of(&answer, sets_cookies, head_only) {
             Ok(head) => head,
             Err(wrong) => return wrong,
         };
@@ -271,6 +300,10 @@ mod tests {
         WebRoute {
             method: "POST".into(),
             path: "/a".into(),
+            mount: None,
+            body_flow: false,
+            entry: String::new(),
+            module: "a".into(),
             service: "a.web/1".into(),
             headers: vec!["x-shown".into()],
             public: true,

@@ -16,14 +16,15 @@ use tokio::time::{Instant, sleep_until, timeout, timeout_at};
 use v2_core::Error;
 use v2_core::profile::{self, Checkpoint};
 use v2_core::pulse::{Outcome, Pulse, SpanKind};
-use v2_runtime::{Head, Reply};
+use v2_runtime::{BodyFault, BodyPieces, Head, Reply};
 use v2_security::edge::push_missing;
 
-use super::body::{BodyError, read_body};
+use super::body::{BodyError, Source, content_length, read_body};
 use super::quic::{ClientGone, Connection, HEAD_READ, HeadBudget, STREAM_ENDED};
 use super::shared::{End, Shared};
 use super::write::{WriteEnd, send, send_parts};
 use crate::finishing;
+use crate::flowing;
 use crate::session::Sessions;
 
 #[cold]
@@ -46,7 +47,7 @@ pub(super) async fn request(
         sample_request();
     }
     let limits = &shared.limits;
-    let deadline = Instant::now() + limits.request_deadline;
+    let mut deadline = Instant::now() + limits.request_deadline;
     let mut record = shared.pulse.as_ref().map(Pulse::start);
     // On bad or oversized headers h3 has already answered or reset the stream.
     let (head, mut stream) = match timeout_at(deadline, resolver.resolve_request()).await {
@@ -151,6 +152,42 @@ pub(super) async fn request(
         Ok(Ok(call)) if !call.essential && shared.is_tight() => {
             shed = true;
             Error::Busy.into()
+        }
+        Ok(Ok(mut call)) if call.request.as_ref().is_some_and(|request| request.flow) => {
+            permits = std::mem::take(&mut call.permits);
+            adaptive_permit = call.adaptive_permit.take();
+            let (pieces, demands) = BodyPieces::channel();
+            if let Some(request) = call.request.as_mut() {
+                request.pieces = Some(pieces);
+            }
+            endpoint = trace.map(|trace| trace.span(SpanKind::Endpoint, None));
+            call.endpoint = endpoint.as_ref().and_then(|span| span.id());
+            let max = call.max_body;
+            match content_length(head.headers()) {
+                Err(()) => Error::BadRequest.into(),
+                Ok(declared) => match catch_unwind(AssertUnwindSafe(|| shared.service.run(call, Bytes::new()))) {
+                    Err(_) => Error::Internal.into(),
+                    Ok(Reply::Now(response)) => response,
+                    Ok(Reply::Later(work)) => {
+                        let work = async {
+                            AssertUnwindSafe(work).catch_unwind().await.unwrap_or_else(|_| Error::Internal.into())
+                        };
+                        let bounds = flowing::Limits { max, declared, patience: limits.request_deadline };
+                        let mut source = Source::new(&mut stream, head_budget.as_ref());
+                        // Boxed, so that other requests keep a small future.
+                        let pumping = Box::pin(flowing::pump(work, &mut source, demands, bounds));
+                        let flowed = tokio::select! {
+                            biased;
+                            flowed = pumping => flowed,
+                            () = &mut gone => return,
+                        };
+                        timed_out = flowed.fault == Some(BodyFault::Slow);
+                        // The body may have taken long: what is left gets its own time.
+                        deadline = Instant::now() + limits.request_deadline;
+                        flowed.response
+                    }
+                },
+            }
         }
         Ok(Ok(mut call)) => {
             permits = std::mem::take(&mut call.permits);

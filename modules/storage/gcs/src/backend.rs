@@ -100,19 +100,19 @@ impl Backend for GcsBackend {
         })
     }
 
-    fn list(&self, folder: Key, limit: usize) -> Fut<'_, Vec<Key>> {
+    fn list(&self, folder: Key, limit: usize) -> Fut<'_, Vec<(Key, u64)>> {
         let base = format!("{}/", cloud::object_name(&self.prefix, &folder));
         Box::pin(async move {
             let mut listing = Listing::new(&base, &folder, limit);
             let mut token: Option<String> = None;
             loop {
-                // Only the names are asked for: full objects make a page too large.
+                // Only the names and sizes are asked for: full objects make a page too large.
                 let mut url = format!(
                     "{}/storage/v1/b/{}/o?maxResults={}&fields={}&prefix={}",
                     self.remote.endpoint,
                     self.remote.bucket,
                     cloud::PAGE,
-                    uri::encode("items/name,nextPageToken", false),
+                    uri::encode("items(name,size),nextPageToken", false),
                     uri::encode(&base, false)
                 );
                 if let Some(next) = &token {
@@ -122,7 +122,11 @@ impl Backend for GcsBackend {
                 accepted(answer.status)?;
                 let parsed: serde_json::Value = serde_json::from_str(answer.text()?).map_err(|_| failed("the listing is not JSON"))?;
                 let items = parsed.get("items").and_then(|v| v.as_array());
-                listing.page(items.into_iter().flatten().filter_map(|item| item.get("name").and_then(|n| n.as_str())))?;
+                listing.page(items.into_iter().flatten().filter_map(|item| {
+                    // The provider writes a size as a text.
+                    let size = item.get("size").and_then(|v| v.as_str()).and_then(|v| v.parse().ok())?;
+                    Some((item.get("name")?.as_str()?, size))
+                }))?;
                 token = parsed.get("nextPageToken").and_then(|v| v.as_str()).map(str::to_owned);
                 if token.is_none() {
                     return Ok(listing.done());

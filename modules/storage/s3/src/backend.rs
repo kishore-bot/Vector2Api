@@ -97,7 +97,7 @@ impl Backend for S3Backend {
         })
     }
 
-    fn list(&self, folder: Key, limit: usize) -> Fut<'_, Vec<Key>> {
+    fn list(&self, folder: Key, limit: usize) -> Fut<'_, Vec<(Key, u64)>> {
         let base = format!("{}/", cloud::object_name(&self.prefix, &folder));
         Box::pin(async move {
             let path = self.remote.path("");
@@ -115,7 +115,10 @@ impl Backend for S3Backend {
                 let answer = self.remote.call(Step::List, "GET", &path, &query, Bytes::new()).await?;
                 accepted(answer.status)?;
                 let text = answer.text()?;
-                listing.page(xml::all(text, "Key").iter().map(String::as_str))?;
+                let found: Vec<(String, u64)> = xml::all_raw(text, "Contents")
+                    .filter_map(|item| Some((xml::first(item, "Key")?, xml::first(item, "Size")?.parse().ok()?)))
+                    .collect();
+                listing.page(found.iter().map(|(name, size)| (name.as_str(), *size)))?;
                 let more = xml::first(text, "IsTruncated").is_some_and(|flag| flag == "true");
                 token = xml::first(text, "NextContinuationToken");
                 if !more || token.is_none() {

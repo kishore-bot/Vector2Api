@@ -324,6 +324,8 @@ fn raw_request(route: &Route, head: &Head<'_>, params: Vec<Box<str>>) -> Option<
             query: head.query.into(),
             headers: head.headers.clone(),
             body: Bytes::new(),
+            flow: route.body_flow,
+            pieces: None,
             params,
         })
     })

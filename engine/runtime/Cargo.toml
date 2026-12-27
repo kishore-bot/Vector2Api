@@ -11,6 +11,8 @@ http = "1"
 ring = "0.17"
 serde = "1"
 serde_json = "1"
+# The channel of a request body that is read while its route runs.
+tokio = { version = "1", default-features = false, features = ["sync"] }
 v2-core = { path = "../core" }
 v2-router = { path = "../router" }
 v2-schema = { path = "../schema" }

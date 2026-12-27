@@ -241,6 +241,10 @@ mod tests {
         let route = |path: &str| WebRoute {
             method: "GET".into(),
             path: path.into(),
+            mount: None,
+            body_flow: false,
+            entry: String::new(),
+            module: "pulse".into(),
             service: "pulse.http/1".into(),
             headers: Vec::new(),
             public: true,

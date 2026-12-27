@@ -130,7 +130,7 @@ impl Backend for AzureBackend {
         })
     }
 
-    fn list(&self, folder: Key, limit: usize) -> Fut<'_, Vec<Key>> {
+    fn list(&self, folder: Key, limit: usize) -> Fut<'_, Vec<(Key, u64)>> {
         let base = format!("{}/", cloud::object_name(&self.prefix, &folder));
         Box::pin(async move {
             let mut listing = Listing::new(&base, &folder, limit);
@@ -149,7 +149,10 @@ impl Backend for AzureBackend {
                 let answer = self.remote.call(Step::List, "GET", &path, &query, &[], Bytes::new()).await?;
                 accepted(answer.status)?;
                 let text = answer.text()?;
-                listing.page(xml::all(text, "Name").iter().map(String::as_str))?;
+                let found: Vec<(String, u64)> = xml::all_raw(text, "Blob")
+                    .filter_map(|item| Some((xml::first(item, "Name")?, xml::first(item, "Content-Length")?.parse().ok()?)))
+                    .collect();
+                listing.page(found.iter().map(|(name, size)| (name.as_str(), *size)))?;
                 marker = xml::first(text, "NextMarker").filter(|m| !m.is_empty());
                 if marker.is_none() {
                     return Ok(listing.done());

@@ -104,7 +104,7 @@ impl Backend for Fake {
         Box::pin(async { Err(no_file()) })
     }
 
-    fn list(&self, _folder: Key, _limit: usize) -> Fut<'_, Vec<Key>> {
+    fn list(&self, _folder: Key, _limit: usize) -> Fut<'_, Vec<(Key, u64)>> {
         Box::pin(async { Ok(Vec::new()) })
     }
 }

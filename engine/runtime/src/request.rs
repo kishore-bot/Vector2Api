@@ -96,6 +96,10 @@ pub struct RawRequest {
     pub query: Box<str>,
     pub headers: HeaderMap,
     pub body: Bytes,
+    /// The route reads its body in pieces: the transport does not read it first.
+    pub flow: bool,
+    /// The pieces, set by the transport for such a route.
+    pub pieces: Option<crate::BodyPieces>,
     /// The decoded `{name}` and `{name:*}` values, in order. Empty when the route has none.
     pub params: Vec<Box<str>>,
 }
@@ -135,6 +139,8 @@ mod tests {
             query: "code=secret-3".into(),
             headers,
             body: Bytes::from_static(b"secret-4"),
+            flow: false,
+            pieces: None,
             params: Vec::new(),
         };
         let text = format!("{raw:?}");

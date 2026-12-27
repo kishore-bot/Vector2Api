@@ -7,7 +7,7 @@ use v2_sdk::Error;
 use crate::asker::Asker;
 use crate::backend::{Backend, Stat};
 use crate::error::{forbidden, too_large};
-use crate::limits::{MAX_LIST, now_secs};
+use crate::limits::{MAX_COUNTED, MAX_LIST, now_secs};
 use crate::link;
 use crate::owner::Owner;
 use crate::path::Key;
@@ -84,7 +84,24 @@ impl<B: Backend> Storage<B> {
         let named = self.entry(entry)?;
         let tenant = &Asker::tenant(who)?.tenant;
         let keys = named.backend.list(Key::within(tenant, folder)?, MAX_LIST).await?;
-        Ok(keys.iter().map(Key::path).collect())
+        Ok(keys.iter().map(|(key, _)| key.path()).collect())
+    }
+
+    /// Like `list`, with the size of each file.
+    pub(crate) async fn sizes(&self, who: &Option<Asker>, entry: &str, folder: &str) -> Result<Vec<(String, u64)>, Error> {
+        let named = self.entry(entry)?;
+        let tenant = &Asker::tenant(who)?.tenant;
+        let keys = named.backend.list(Key::within(tenant, folder)?, MAX_LIST).await?;
+        Ok(keys.iter().map(|(key, size)| (key.path(), *size)).collect())
+    }
+
+    /// The bytes of all files of the caller's tenant, from one listing. It is not
+    /// capped like `list`, so that a large tenant can still be counted.
+    pub(crate) async fn used(&self, who: &Option<Asker>, entry: &str) -> Result<u64, Error> {
+        let named = self.entry(entry)?;
+        let tenant = &Asker::tenant(who)?.tenant;
+        let keys = named.backend.list(Key::within(tenant, "")?, MAX_COUNTED).await?;
+        Ok(keys.iter().fold(0, |sum, (_, size)| sum.saturating_add(*size)))
     }
 
     /// A link to one file, valid for `seconds`. A share link needs `files:share`.

@@ -19,6 +19,19 @@ pub fn all(xml: &str, tag: &str) -> Vec<String> {
     found
 }
 
+/// The inside of every `<tag>...</tag>`, as it is, for tags that hold others.
+pub fn all_raw<'a>(xml: &'a str, tag: &str) -> impl Iterator<Item = &'a str> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let mut rest = xml;
+    std::iter::from_fn(move || {
+        let after = &rest[rest.find(&open)? + open.len()..];
+        let end = after.find(&close)?;
+        rest = &after[end + close.len()..];
+        Some(&after[..end])
+    })
+}
+
 /// The first text of `<tag>`, if there is one.
 pub fn first(xml: &str, tag: &str) -> Option<String> {
     all(xml, tag).into_iter().next()

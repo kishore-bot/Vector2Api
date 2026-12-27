@@ -1,0 +1,141 @@
+use v2_sdk::Val;
+
+use super::fake::{Memory, Sent};
+use crate::caller::Caller;
+use crate::date;
+use crate::layout;
+use crate::service::{finish, serve};
+use crate::settings::Config;
+use crate::tus::{self, Answer, Asked};
+
+fn caller(user: &str) -> Caller {
+    Caller { asker: Val::Null, folder: layout::user_folder(user), tenant: "acme".into() }
+}
+
+fn asked(method: &str, id: &str) -> Asked {
+    Asked { method: method.into(), id: id.into(), version: Some("1.0.0".into()), ..Asked::default() }
+}
+
+fn header<'a>(answer: &'a Answer, name: &str) -> &'a str {
+    answer.headers.iter().find(|(key, _)| *key == name).map_or("", |(_, value)| value)
+}
+
+fn part(id: &str, offset: u64) -> Asked {
+    let mut asked = asked("PATCH", id);
+    asked.offset = Some(offset.to_string());
+    asked.content_type = Some(tus::PART_TYPE.into());
+    asked
+}
+
+fn body(bytes: &[u8]) -> Sent {
+    Sent(vec![bytes.to_vec()], false)
+}
+
+async fn create(files: &Memory, config: &Config, who: &Caller, length: u64, now: u64) -> Answer {
+    let mut post = asked("POST", "");
+    post.length = Some(length.to_string());
+    // "a.txt" and "text/plain"
+    post.metadata = Some("filename YS50eHQ=,filetype dGV4dC9wbGFpbg==".into());
+    serve(files, config, who, post, &mut body(b""), now).await.expect("answer")
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn parts_go_on_after_a_cut_and_become_one_file() {
+    let (files, config, who) = (Memory::default(), Config::default(), caller("ann"));
+    let made = create(&files, &config, &who, 5, 100).await;
+    assert_eq!(made.status, 201);
+    let id = header(&made, "location").strip_prefix("/uploads?id=").expect("location").to_owned();
+    let send = async |asked, bytes: &[u8]| serve(&files, &config, &who, asked, &mut body(bytes), 200).await;
+    let ask = async |asked| send(asked, b"").await;
+    assert_eq!(send(part(&id, 0), b"he").await.expect("part").status, 204);
+    let head = ask(asked("HEAD", &id)).await.expect("head");
+    assert_eq!((header(&head, "upload-offset"), header(&head, "upload-length")), ("2", "5"));
+    // A part at the wrong place, or past the end, or with another type.
+    assert_eq!(send(part(&id, 0), b"he").await.expect("part").status, 409);
+    assert_eq!(send(part(&id, 2), b"llo!").await.expect("part").status, 413);
+    let mut plain = part(&id, 2);
+    plain.content_type = Some("text/plain".into());
+    assert_eq!(send(plain, b"llo").await.expect("part").status, 415);
+    let early = finish(&files, &who, &id, 200).await.expect_err("not complete");
+    assert_eq!(early.code(), "E_CONFLICT");
+    // Another user does not find it.
+    let other = serve(&files, &config, &caller("bob"), asked("HEAD", &id), &mut body(b""), 200).await.expect("head");
+    assert_eq!(other.status, 404);
+    assert_eq!(finish(&files, &caller("bob"), &id, 200).await.expect_err("hidden").code(), "E_NOT_FOUND");
+
+    assert_eq!(send(part(&id, 2), b"llo").await.expect("part").status, 204);
+    let done = finish(&files, &who, &id, 200).await.expect("finished");
+    assert_eq!((done.name.as_str(), done.kind.as_str(), done.size), ("a.txt", "text/plain", 5));
+    assert_eq!(done.path, format!("uploads/{id}.txt"));
+    assert_eq!(files.files.borrow()[&done.path], b"hello");
+    assert!(files.files.borrow().keys().all(|path| !path.contains("/p")));
+    assert_eq!(finish(&files, &who, &id, 200).await.expect("again"), done);
+    let head = ask(asked("HEAD", &id)).await.expect("head");
+    assert_eq!(header(&head, "upload-offset"), "5");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn sizes_open_uploads_and_age_are_limited() {
+    let config = Config { max_size: 10, max_open: 1, seconds: 60, ..Config::default() };
+    let (files, who) = (Memory::default(), caller("ann"));
+    assert_eq!(create(&files, &config, &who, 11, 0).await.status, 413);
+    let made = create(&files, &config, &who, 3, 0).await;
+    let id = header(&made, "location").rsplit('=').next().expect("id").to_owned();
+    assert_eq!(create(&files, &config, &who, 3, 1).await.status, 429);
+    let gone = serve(&files, &config, &who, asked("HEAD", &id), &mut body(b""), 61).await.expect("head");
+    assert_eq!(gone.status, 410);
+    assert!(files.files.borrow().keys().all(|path| path.starts_with("_index/")));
+    assert_eq!(create(&files, &config, &who, 3, 62).await.status, 201);
+    let mut old = asked("POST", "");
+    old.version = None;
+    assert_eq!(serve(&files, &config, &who, old, &mut body(b""), 0).await.expect("answer").status, 412);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn the_quota_counts_declared_bytes_and_old_uploads_go_by_themselves() {
+    let config = Config { seconds: 60, ..Config::default() };
+    let (mut files, who) = (Memory::default(), caller("ann"));
+    files.quota = Some(1000);
+    assert_eq!(create(&files, &config, &who, 900, 0).await.status, 201);
+    assert_eq!(create(&files, &config, &who, 200, 1).await.status, 507);
+    crate::sweep::run(&files, 30).await.expect("sweep");
+    assert!(files.files.borrow().keys().any(|path| path.starts_with("_uploads/")));
+    crate::sweep::run(&files, 61).await.expect("sweep");
+    assert!(files.files.borrow().is_empty(), "{:?}", files.files.borrow().keys());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_cut_keeps_what_arrived() {
+    let (files, config, who) = (Memory::default(), Config::default(), caller("ann"));
+    let made = create(&files, &config, &who, 6, 0).await;
+    let id = header(&made, "location").rsplit('=').next().expect("id").to_owned();
+    let mut cut = Sent(vec![b"ab".to_vec(), b"cd".to_vec()], true);
+    let failed = serve(&files, &config, &who, part(&id, 0), &mut cut, 1).await;
+    assert_eq!(failed.expect_err("cut").code(), "E_GONE");
+    let head = serve(&files, &config, &who, asked("HEAD", &id), &mut body(b""), 2).await.expect("head");
+    assert_eq!(header(&head, "upload-offset"), "4");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn one_broken_note_does_not_stop_the_clean_up() {
+    let config = Config { seconds: 60, ..Config::default() };
+    let (mut files, who) = (Memory::default(), caller("ann"));
+    create(&files, &config, &who, 3, 0).await;
+    create(&files, &config, &who, 3, 0).await;
+    let notes: Vec<_> = files.files.borrow().keys().filter(|path| path.starts_with("_index/")).cloned().collect();
+    files.broken = Some(notes[0].clone());
+    assert!(crate::sweep::run(&files, 61).await.is_err());
+    assert!(!files.files.borrow().contains_key(&notes[1]));
+}
+
+#[test]
+fn words_of_the_protocol() {
+    assert_eq!(date::http(784_111_777), "Sun, 06 Nov 1994 08:49:37 GMT");
+    assert_eq!(tus::number(Some("12")), Some(12));
+    for wrong in [None, Some(""), Some("-1"), Some("+1"), Some("99999999999999999999")] {
+        assert_eq!(tus::number(wrong), None, "{wrong:?}");
+    }
+    assert_eq!(tus::metadata("junk,name x").1, "application/octet-stream");
+    assert_eq!(tus::ending("A.JPG"), ".jpg");
+    assert_eq!(tus::ending("a./../b"), "");
+}

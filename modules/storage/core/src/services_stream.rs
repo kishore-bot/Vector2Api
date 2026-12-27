@@ -77,14 +77,18 @@ pub fn open<B: Backend>(call: Call<Storage<B>>, out: Out) -> Work {
     }
 }
 
-/// `storage.read_link/1`: `[entry, link]`, a flow of BYTES. No asker: the link
-/// is the permission.
+/// `storage.read_link/1`: `[entry, link, start?, end?]`, a flow of BYTES. No
+/// asker: the link is the permission.
 pub fn read_link<B: Backend>(call: Call<Storage<B>>, out: Out) -> Work {
     let storage = call.instance().clone();
-    let read = call.args().and_then(|args| Ok((args.text(0)?.to_owned(), args.text(1)?.to_owned())));
+    let read = call.args().and_then(|args| {
+        let start = if args.is_null(2) { None } else { Some(args.int(2)?) };
+        let end = if args.is_null(3) { None } else { Some(args.int(3)?) };
+        Ok((args.text(0)?.to_owned(), args.text(1)?.to_owned(), range::from_parts(start, end)?))
+    });
     match read {
-        Ok((entry, text)) => done(async move {
-            let (seat, reader) = storage.read_link(&entry, &text).await?;
+        Ok((entry, text, range)) => done(async move {
+            let (seat, reader) = storage.read_link(&entry, &text, range).await?;
             pieces(seat, reader, out).await
         }),
         Err(error) => refuse(error),
@@ -100,6 +104,25 @@ async fn pieces(seat: Seat, mut reader: Box<dyn Reader>, mut out: Out) -> Result
         out.send(Val::Bytes(Vec::from(piece))).await?;
     }
     Ok(Reply::Nothing)
+}
+
+/// `storage.sizes/1`: `[entry, asker, folder]`, a flow of `[path TEXT, size
+/// INT]`, the sizes from the same listing.
+pub fn sizes<B: Backend>(call: Call<Storage<B>>, mut out: Out) -> Work {
+    let storage = call.instance().clone();
+    let read = call.args().and_then(|args| {
+        let (entry, who) = head(&args)?;
+        Ok((entry, who, args.text(2)?.to_owned()))
+    });
+    match read {
+        Ok((entry, who, folder)) => done(async move {
+            for (name, size) in storage.sizes(&who, &entry, &folder).await? {
+                out.send(Val::List(vec![Val::Text(name), crate::services::int(size)])).await?;
+            }
+            Ok(Reply::Nothing)
+        }),
+        Err(error) => refuse(error),
+    }
 }
 
 /// `storage.list/1`: `[entry, asker, folder]`, a flow of TEXT, one path each.

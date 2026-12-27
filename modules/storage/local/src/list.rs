@@ -14,10 +14,11 @@ use crate::dirs::{self, disk};
 /// How deep the walk goes below the folder.
 const MAX_DEPTH: usize = 32;
 
-/// Every file below `base`, at most `limit`. More than `limit` is `E_VALIDATION`.
-pub fn files(root: &Path, base: &Key, limit: usize) -> Result<Vec<Key>, Error> {
+/// Every file below `base` with its size, at most `limit`. More than `limit` is
+/// `E_VALIDATION`.
+pub fn files(root: &Path, base: &Key, limit: usize) -> Result<Vec<(Key, u64)>, Error> {
     let start: Vec<String> = base.levels().map(str::to_owned).collect();
-    let mut found: Vec<Key> = Vec::new();
+    let mut found: Vec<(Key, u64)> = Vec::new();
     let mut stack: Vec<Vec<String>> = vec![start];
     // Entries looked at, so a folder with a huge number of hidden names cannot stall the walk.
     let mut seen = 0usize;
@@ -57,7 +58,12 @@ pub fn files(root: &Path, base: &Key, limit: usize) -> Result<Vec<Key>, Error> {
                 }
                 let names: Vec<String> = levels[1..].iter().cloned().chain(std::iter::once(name.to_owned())).collect();
                 if let Some(key) = Key::listed(&levels[0], names) {
-                    found.push(key);
+                    // A file removed since it was read has no size and is left out.
+                    match statat(&*dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+                        Ok(stat) => found.push((key, u64::try_from(stat.st_size).unwrap_or(0))),
+                        Err(rustix::io::Errno::NOENT) => {}
+                        Err(error) => return Err(disk(error)),
+                    }
                 }
             }
         }

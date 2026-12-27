@@ -13,29 +13,31 @@ use v2_security::check_set_cookie;
 
 use crate::host::direct::refusal;
 
-/// Headers that a module may not set: the engine frames the answer itself.
+/// Headers that a module may not set: the engine frames the answer itself. A
+/// `content-length` of an answer to HEAD is the one exception.
 const FRAMING: [&str; 4] = ["connection", "transfer-encoding", "content-length", "strict-transport-security"];
 
 /// The response for the answer of a service of a module. A body that is a flow
 /// is left empty here: the caller reads it from the answer.
-pub(super) fn response_of(answer: Answer, sets_cookies: bool) -> Response {
+pub(super) fn response_of(answer: Answer, sets_cookies: bool, head_only: bool) -> Response {
     match answer.shape {
         shape::BYTES => Response::empty(StatusCode::OK)
             .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
             .body(Bytes::from_owner(answer)),
-        shape::CELL => cell_response(answer.cell(), sets_cookies).unwrap_or_else(|wrong| wrong),
+        shape::CELL => cell_response(answer.cell(), sets_cookies, head_only).unwrap_or_else(|wrong| wrong),
         _ => broken("answered nothing"),
     }
 }
 
 /// The status and the headers of an answer that is a list. `Err`: the answer is
 /// wrong, and this is the 500 for it.
-pub(super) fn head_of(answer: &Answer, sets_cookies: bool) -> Result<Response, Response> {
-    cell_response(answer.cell(), sets_cookies)
+pub(super) fn head_of(answer: &Answer, sets_cookies: bool, head_only: bool) -> Result<Response, Response> {
+    cell_response(answer.cell(), sets_cookies, head_only)
 }
 
-/// Reads `[status, [[name, value]...], body]`.
-fn cell_response(value: Value<'_>, sets_cookies: bool) -> Result<Response, Response> {
+/// Reads `[status, [[name, value]...], body]`. With `head_only`, the request is a
+/// HEAD: the module may state the length of the body that is not sent.
+fn cell_response(value: Value<'_>, sets_cookies: bool, head_only: bool) -> Result<Response, Response> {
     let Value::List(items) = value else {
         return Err(broken("answered a value that is not a list"));
     };
@@ -60,7 +62,9 @@ fn cell_response(value: Value<'_>, sets_cookies: bool) -> Result<Response, Respo
         let (Value::Text(name), Value::Text(value)) = (name.get(), value.get()) else {
             return Err(broken("answered a header with a value that is not text"));
         };
-        if FRAMING.contains(&name.to_ascii_lowercase().as_str()) {
+        let lower = name.to_ascii_lowercase();
+        let length = head_only && lower == "content-length" && !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit());
+        if FRAMING.contains(&lower.as_str()) && !length {
             return Err(broken("answered a framing header, which the engine sets itself"));
         }
         let (Ok(name), Ok(value)) = (HeaderName::from_bytes(name.as_bytes()), HeaderValue::from_str(value)) else {
@@ -132,7 +136,7 @@ mod tests {
             .collect();
         let rows: Vec<Cell<'_>> = pairs.iter().map(|pair| Cell::list(pair).unwrap()).collect();
         let items = [Cell::int(200), Cell::list(&rows).unwrap(), Cell::NULL];
-        cell_response(Cell::list(&items).unwrap().get(), sets_cookies).unwrap_or_else(|wrong| wrong)
+        cell_response(Cell::list(&items).unwrap().get(), sets_cookies, false).unwrap_or_else(|wrong| wrong)
     }
 
     #[test]
@@ -140,7 +144,18 @@ mod tests {
         let tag = [Cell::text(v2_abi::FLOW_TAG).unwrap(), Cell::int(7)];
         for (status, good) in [(200, true), (503, true), (204, false)] {
             let items = [Cell::int(status), Cell::list(&[]).unwrap(), Cell::list(&tag).unwrap()];
-            assert_eq!(cell_response(Cell::list(&items).unwrap().get(), false).is_ok(), good, "{status}");
+            assert_eq!(cell_response(Cell::list(&items).unwrap().get(), false, false).is_ok(), good, "{status}");
+        }
+    }
+
+    #[test]
+    fn only_a_head_answer_states_a_length() {
+        let header = [Cell::text("Content-Length").unwrap(), Cell::text("12").unwrap()];
+        let rows = [Cell::list(&header).unwrap()];
+        for head_only in [true, false] {
+            let items = [Cell::int(200), Cell::list(&rows).unwrap(), Cell::NULL];
+            let found = cell_response(Cell::list(&items).unwrap().get(), false, head_only);
+            assert_eq!(found.is_ok(), head_only);
         }
     }
 

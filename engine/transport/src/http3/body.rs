@@ -6,7 +6,7 @@ use bytes::{Buf, Bytes, BytesMut};
 use http::HeaderMap;
 use http::header::CONTENT_LENGTH;
 use v2_core::Error;
-use v2_runtime::BodyRule;
+use v2_runtime::{BodyFault, BodyRule};
 
 use super::Stream;
 use super::quic::{HeadBudget, STREAM_ENDED};
@@ -91,8 +91,48 @@ pub(super) async fn read_body(
     Ok(body)
 }
 
+/// The body of an HTTP/3 request, for a route that reads it in pieces.
+pub(super) struct Source<'a> {
+    stream: &'a mut Stream,
+    state: Option<&'a HeadBudget>,
+    empty: u32,
+    went_on: bool,
+}
+
+impl<'a> Source<'a> {
+    pub(super) fn new(stream: &'a mut Stream, state: Option<&'a HeadBudget>) -> Self {
+        Self { stream, state, empty: 0, went_on: false }
+    }
+}
+
+impl crate::flowing::Source for Source<'_> {
+    async fn piece(&mut self) -> Result<Option<Bytes>, BodyFault> {
+        loop {
+            let Some(mut chunk) = self.stream.recv_data().await.map_err(|_| BodyFault::Gone)? else {
+                // As in `read_body`: only the end of the stream ends the body.
+                if self.state.is_none_or(|state| state.load(Relaxed) == STREAM_ENDED) {
+                    if self.went_on && !matches!(self.stream.recv_trailers().await, Ok(None)) {
+                        return Err(BodyFault::Bad);
+                    }
+                    return Ok(None);
+                }
+                self.empty += 1;
+                if self.empty > MOST_EMPTY_PARTS {
+                    return Err(BodyFault::Bad);
+                }
+                continue;
+            };
+            self.went_on |= self.empty > 0;
+            let size = chunk.remaining();
+            if size > 0 {
+                return Ok(Some(chunk.copy_to_bytes(size)));
+            }
+        }
+    }
+}
+
 /// Refuses repeated or malformed values (RFC 9110, section 8.6).
-fn content_length(headers: &HeaderMap) -> Result<Option<u64>, ()> {
+pub(super) fn content_length(headers: &HeaderMap) -> Result<Option<u64>, ()> {
     let mut values = headers.get_all(CONTENT_LENGTH).iter();
     let Some(value) = values.next() else {
         return Ok(None);

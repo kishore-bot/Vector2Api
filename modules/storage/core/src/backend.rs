@@ -87,8 +87,9 @@ pub trait Backend: Send + Sync + Sized + 'static {
     }
     /// Removes a file. A missing file is `E_NOT_FOUND`.
     fn delete(&self, key: Key) -> Fut<'_, ()>;
-    /// Every file below a folder, at most `limit`. More is `E_VALIDATION`.
-    fn list(&self, folder: Key, limit: usize) -> Fut<'_, Vec<Key>>;
+    /// Every file below a folder with its size, at most `limit`. More is
+    /// `E_VALIDATION`. The sizes come from the listing: no file is asked by itself.
+    fn list(&self, folder: Key, limit: usize) -> Fut<'_, Vec<(Key, u64)>>;
     /// A link the provider signs itself, valid for `ttl` seconds, or `None` when
     /// it has none. Local disk has none: its links are signed by the core.
     fn native_link(&self, key: Key, ttl: u64) -> Fut<'_, Option<String>> {

@@ -1,6 +1,72 @@
 [module]
 name = "uploads"
-about = "Large files in parts"
-state = "planned"
-needs = []
-gives = []
+about = "Large files in parts that go on after a cut (tus 1.0)"
+state = "trial"
+needs = ["storage"]
+gives = ["uploads.http/1", "uploads.finished/1"]
+# Called by the engine only.
+private = ["uploads.http/1"]
+# Whose upload it is comes from the verified caller.
+caller = true
+# The order is fixed: `src/store.rs` reads them by their place.
+uses = [
+    { service = "storage.put/1", entry = "storage" },
+    { service = "storage.get/1", entry = "storage" },
+    { service = "storage.delete/1", entry = "storage" },
+    { service = "storage.stat/1", entry = "storage" },
+    { service = "storage.list/1", entry = "storage" },
+    { service = "storage.begin/1", entry = "storage" },
+    { service = "storage.write/1", entry = "storage" },
+    { service = "storage.end/1", entry = "storage" },
+    { service = "storage.used/1", entry = "storage" },
+    "files.quota/1?",
+    "engine.body/1",
+]
+
+# The class that an app may ask for by type.
+[[provides]]
+type = "vector2.uploads:Uploads"
+
+# tus 1.0 on one path; the upload is `?id=`. `[uploads] path` moves all of them.
+# POST and PATCH read their body in pieces, so a part may be of any size.
+[[routes]]
+method = "OPTIONS"
+path = "/uploads"
+service = "uploads.http/1"
+headers = ["tus-resumable"]
+max_body = 1
+
+[[routes]]
+method = "HEAD"
+path = "/uploads"
+service = "uploads.http/1"
+headers = ["tus-resumable"]
+max_body = 1
+
+[[routes]]
+method = "DELETE"
+path = "/uploads"
+service = "uploads.http/1"
+headers = ["tus-resumable"]
+max_body = 1
+
+[[routes]]
+method = "POST"
+path = "/uploads"
+service = "uploads.http/1"
+headers = [
+    "tus-resumable", "upload-length", "upload-defer-length", "upload-metadata", "upload-offset",
+    "content-type", "x-http-method-override",
+]
+body = "flow"
+# The most that `[uploads] max_size` can be.
+max_body = 8589934592
+
+[[routes]]
+method = "PATCH"
+path = "/uploads"
+service = "uploads.http/1"
+headers = ["tus-resumable", "upload-offset", "content-type"]
+body = "flow"
+# The most that `[uploads] max_size` can be.
+max_body = 8589934592

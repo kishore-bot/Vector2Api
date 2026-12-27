@@ -31,7 +31,7 @@ pub struct Listing<'a> {
     base: &'a str,
     folder: &'a Key,
     limit: usize,
-    found: Vec<Key>,
+    found: Vec<(Key, u64)>,
     rows: usize,
     pages: usize,
 }
@@ -42,13 +42,13 @@ impl<'a> Listing<'a> {
         Self { base, folder, limit, found: Vec::new(), rows: 0, pages: 0 }
     }
 
-    /// Adds the object names of one page.
-    pub fn page<'n>(&mut self, names: impl Iterator<Item = &'n str>) -> Result<(), Error> {
+    /// Adds the object names of one page, each with its size.
+    pub fn page<'n>(&mut self, names: impl Iterator<Item = (&'n str, u64)>) -> Result<(), Error> {
         self.pages += 1;
         if self.pages > MAX_PAGES {
             return Err(failed("the provider gave too many pages for one listing"));
         }
-        for name in names {
+        for (name, size) in names {
             self.rows += 1;
             // Hidden objects count too, so that they cannot make a listing run for ever.
             if self.rows > self.limit.saturating_mul(4).saturating_add(1000) {
@@ -66,13 +66,13 @@ impl<'a> Listing<'a> {
             let mut below: Vec<String> = self.folder.names().to_vec();
             below.extend(rest.split('/').map(str::to_owned));
             if let Some(key) = Key::listed(self.folder.tenant_folder(), below) {
-                self.found.push(key);
+                self.found.push((key, size));
             }
         }
         Ok(())
     }
 
-    pub fn done(self) -> Vec<Key> {
+    pub fn done(self) -> Vec<(Key, u64)> {
         self.found
     }
 }
