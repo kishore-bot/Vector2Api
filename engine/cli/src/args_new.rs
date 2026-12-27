@@ -18,10 +18,12 @@ pub struct NewApp {
     pub no_container: bool,
 }
 
-/// `new feature NAME [--service SERVICE] [--app FILE]`.
+/// `new feature NAME [FIELD:TYPE...] [--service SERVICE] [--app FILE]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewFeature {
     pub name: String,
+    /// `name:type` words. None: the feature has a `title`.
+    pub fields: Vec<String>,
     /// The service of a split app that gets the feature.
     pub service: Option<String>,
     pub target: Target,
@@ -109,8 +111,16 @@ fn target(text: Option<String>) -> Target {
 pub(crate) fn parse_new(rest: &[String]) -> Result<crate::Command, String> {
     if rest.first().is_some_and(|word| word == "feature") {
         let mut found = read("new feature", &rest[1..], &[], &["--service", "--app"])?;
+        let usage = "vector2 new feature orders title:str price:Decimal";
+        let [name, fields @ ..] = found.words.as_slice() else {
+            return Err(format!("give the name of the feature: {usage}"));
+        };
+        if let Some(word) = fields.iter().find(|word| !word.contains(':')) {
+            return Err(format!("{word:?} is no field. Write it as name:type: {usage}"));
+        }
         return Ok(crate::Command::NewFeature(NewFeature {
-            name: one_name(&found.words, "vector2 new feature orders")?,
+            name: name.clone(),
+            fields: fields.to_vec(),
             service: found.take("--service"),
             target: target(found.take("--app")),
         }));
@@ -177,6 +187,13 @@ mod tests {
             panic!("not a feature")
         };
         assert_eq!((feature.name.as_str(), feature.service.as_deref()), ("orders", Some("a")));
+        let Ok(Command::NewFeature(with)) = parse_new(&words("feature a price:Decimal b:int|None"))
+        else {
+            panic!("not a feature")
+        };
+        assert_eq!(with.fields, ["price:Decimal", "b:int|None"]);
+        assert!(parse_new(&words("feature")).is_err());
+        assert!(parse_new(&words("feature a b")).is_err());
         assert!(parse_new(&words("")).is_err());
         assert!(parse_new(&words("a b")).is_err());
         assert!(parse_new(&words("a --shape micro")).is_err());

@@ -13,7 +13,9 @@ def added(client):
 def test_add(client):
     reply = client.post("/{{name}}", json=NEW, caller=ADA)
     assert reply.status == 201, reply.body
-    assert reply.json["{{first}}"] is not None and "tenant_id" not in reply.json
+    assert "tenant_id" not in reply.json
+    one = added(client)
+    assert all(getattr(one, field.name) == getattr(NEW, field.name) for field in fields(NEW))
 
 
 def test_page(client):

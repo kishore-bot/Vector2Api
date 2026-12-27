@@ -37,6 +37,7 @@ The app is the same in every shape; only `vector.toml` differs.
 
 ```bash
 vector2 new feature orders
+vector2 new feature orders title:str price:Decimal paid:bool
 vector2 new feature orders --service billing    # in an app with several services
 ```
 
@@ -63,7 +64,15 @@ features/orders/
 | `PUT /orders/{id}` | `orders:write` | the changed one, or 404 |
 | `DELETE /orders/{id}` | `orders:write` | 204, or 404 |
 
-- The table has `id`, `title` and `created`, and `tenant_id` when another table
+- **Fields** go on the command line: `vector2 new feature orders title:str
+  price:Decimal paid:bool "note:str|None"`. The types are `int`, `float`, `str`,
+  `bool`, `bytes` (at most 64 KiB), `date`, `datetime`, `UUID`, `Decimal`,
+  `list[TYPE]` (not of `bytes`), and each with `|None` for a field that may be
+  left out. They go into `model.py`, `dto.py` and the test; a wrong one is
+  refused and nothing is written. Without fields there is a `title`.
+  `id`, `tenant_id`, `created`, `key`, `now`, words of Python and names of the
+  types cannot be fields.
+- The table has `id`, the fields and `created`, and `tenant_id` when another table
   of the app says `tenant=True`. No answer has `tenant_id`.
 - **Who calls.** Every route asks for a permission. When no module in use says
   who calls, `app.py` also gets `tokens=` with one random token for `dev`, and

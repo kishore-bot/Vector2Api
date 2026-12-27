@@ -109,3 +109,62 @@ pub(super) fn ordered(fields: &[Field]) -> Vec<&Field> {
     let (given, left): (Vec<_>, Vec<_>) = fields.iter().partition(|one| !one.optional);
     given.into_iter().chain(left).collect()
 }
+
+/// Names that the table has already, that the model file calls, and the names of
+/// the types, which a field would hide in its class.
+const TAKEN: [&str; 14] = [
+    "id", "tenant_id", "created", "key", "now", "int", "float", "str", "bool", "bytes", "date",
+    "datetime", "list", "self",
+];
+
+/// Python takes these as names, although they are in `keyword.softkwlist`.
+const SOFT: [&str; 5] = ["case", "lazy", "match", "type", "_"];
+
+const TYPES: &str = "int, float, str, bool, bytes, date, datetime, UUID, Decimal, list[TYPE] \
+                     (not of bytes), and each with |None for a field that may be left out";
+
+/// `price:Decimal`, `tags:list[str]`, `note:str|None`.
+///
+/// # Errors
+/// A name that cannot be a field, a type that a model has not, or a name twice.
+pub(super) fn parse(words: &[String], keywords: &[String]) -> Result<Vec<Field>, String> {
+    let mut found: Vec<Field> = Vec::with_capacity(words.len());
+    for word in words {
+        let one = one(word, keywords)?;
+        if found.iter().any(|before| before.name == one.name) {
+            return Err(format!("the field {} is given twice. Nothing was changed", one.name));
+        }
+        found.push(one);
+    }
+    Ok(found)
+}
+
+fn one(word: &str, keywords: &[String]) -> Result<Field, String> {
+    let Some((name, written)) = word.split_once(':') else {
+        return Err(format!("write a field as name:type, such as price:Decimal, not {word:?}"));
+    };
+    let plain = name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name.len() <= 40
+        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+    let keyword = keywords.iter().any(|one| one == name) && !SOFT.contains(&name);
+    if !plain || keyword || TAKEN.contains(&name) {
+        return Err(format!(
+            "{name:?} cannot be a field. Use small letters, digits and _, start with a letter, \
+             and no word of Python, type name, id, tenant_id, created, key or now. Nothing was \
+             changed"
+        ));
+    }
+    let wrong = || format!("{written:?} is no type of a field. Use {TYPES}. Nothing was changed");
+    let mut rest: String = written.chars().filter(|c| !c.is_whitespace()).collect();
+    let optional = rest.strip_suffix("|None").map(str::to_owned);
+    let is_optional = optional.is_some();
+    rest = optional.unwrap_or(rest);
+    let inner = rest.strip_prefix("list[").and_then(|rest| rest.strip_suffix(']'));
+    let list = inner.is_some();
+    let word = inner.unwrap_or(&rest);
+    let base = Base::ALL.into_iter().find(|base| base.word() == word).ok_or_else(wrong)?;
+    if list && base == Base::Bytes {
+        return Err(wrong());
+    }
+    Ok(Field { name: name.to_owned(), base, list, optional: is_optional, filled: false })
+}

@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use super::fields::Field;
+use super::fields::{self, Field};
 use super::full::{self, Plan};
 use super::look::{self, Has};
 use super::names::{Taken, check_feature};
@@ -45,6 +45,10 @@ pub fn new_feature(
 ) -> Result<Made, String> {
     let name = asked.name.as_str();
     check_feature(name, taken)?;
+    let mut fields = fields::parse(&asked.fields, &taken.keywords)?;
+    if fields.is_empty() {
+        fields.push(Field::title());
+    }
     if !write::is_file(app.file)? {
         return Err(format!(
             "there is no {}. Run it in the folder of the app, or give --app FILE",
@@ -74,7 +78,7 @@ pub fn new_feature(
     if !has_folder {
         files.push(("features/__init__.py".to_owned(), String::new()));
     }
-    files.extend(feature_files(name, &has));
+    files.extend(feature_files(name, &fields, &has));
     if has.testing && !write::is_file(&root.join("conftest.py"))? {
         files.push(("conftest.py".to_owned(), templates::CONFTEST.to_owned()));
     }
@@ -126,11 +130,10 @@ pub fn new_feature(
 }
 
 /// The files with their texts. Without `testing` no test is written.
-fn feature_files(name: &str, has: &Has) -> Vec<(String, String)> {
-    let fields = [Field::title()];
+fn feature_files(name: &str, fields: &[Field], has: &Has) -> Vec<(String, String)> {
     let plan = Plan {
         name,
-        fields: &fields,
+        fields,
         database: has.database,
         tenants: has.database && has.tenants,
     };

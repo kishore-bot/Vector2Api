@@ -117,7 +117,7 @@ fn values(plan: &Plan<'_>, one: &str) -> String {
 }
 
 fn test_imports(fields: &[Field]) -> String {
-    let mut out = String::new();
+    let mut out = "from dataclasses import fields\n".to_owned();
     let mut times = Vec::new();
     if has(fields, Base::Datetime) {
         times.push("UTC");
@@ -137,9 +137,7 @@ fn test_imports(fields: &[Field]) -> String {
     if has(fields, Base::Uuid) {
         out.push_str("from uuid import UUID\n");
     }
-    if !out.is_empty() {
-        out.push('\n');
-    }
+    out.push('\n');
     out
 }
 

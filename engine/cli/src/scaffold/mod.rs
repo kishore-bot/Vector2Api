@@ -9,7 +9,6 @@ mod container_add;
 mod diff;
 mod facts;
 mod feature;
-#[allow(dead_code)]
 mod fields;
 mod full;
 mod look;
