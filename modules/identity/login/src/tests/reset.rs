@@ -11,7 +11,7 @@ fn password(text: &str) -> Secret {
 }
 
 async fn attempt(rig: &Rig, given: &str) -> bool {
-    sign_in::log_in(&rig.state, MAIL, &password(given), "", None).await.is_ok()
+    sign_in::log_in(&rig.state, MAIL, &password(given), "", None, None).await.is_ok()
 }
 
 fn confirming() -> Rig {
@@ -31,7 +31,7 @@ fn a_reset_link_works_once_and_ends_the_sessions() {
         reset::reset(&rig.state, &code, &password("short"), None).await.expect_err("weak");
         reset::reset(&rig.state, &code, &password("a new long password"), None).await.expect("set");
         reset::reset(&rig.state, &code, &password("yet another password"), None).await.expect_err("used");
-        assert!(crate::flows::session::refresh(&rig.state, token.expose()).await.is_err());
+        assert!(crate::flows::session::refresh(&rig.state, token.expose(), None).await.is_err());
         assert!(attempt(&rig, "a new long password").await);
     });
 }
@@ -68,8 +68,8 @@ fn sign_up_by_mail_does_not_say_that_a_name_is_taken() {
     run(async {
         let rig = confirming();
         rig.account(MAIL, &[]).await;
-        let taken = sign_up::sign_up(&rig.state, MAIL, &password(PASSWORD)).await.expect("the same");
-        let free = sign_up::sign_up(&rig.state, "new@example.org", &password(PASSWORD)).await.expect("the same");
+        let taken = sign_up::sign_up(&rig.state, MAIL, &password(PASSWORD), None).await.expect("the same");
+        let free = sign_up::sign_up(&rig.state, "new@example.org", &password(PASSWORD), None).await.expect("the same");
         assert!(taken.is_none() && free.is_none());
         settle().await;
         assert_eq!(rig.mails.all().len(), 2);
@@ -80,7 +80,7 @@ fn sign_up_by_mail_does_not_say_that_a_name_is_taken() {
 fn confirming_needs_the_code_and_the_password() {
     run(async {
         let rig = confirming();
-        sign_up::sign_up(&rig.state, MAIL, &password(PASSWORD)).await.expect("asked");
+        sign_up::sign_up(&rig.state, MAIL, &password(PASSWORD), None).await.expect("asked");
         settle().await;
         assert!(!attempt(&rig, PASSWORD).await, "not confirmed yet");
         let code = rig.mails.code();
@@ -99,7 +99,7 @@ fn a_taken_address_gets_one_notice_a_day() {
         let rig = confirming();
         rig.account(MAIL, &[]).await;
         for _ in 0..4 {
-            sign_up::sign_up(&rig.state, MAIL, &password(PASSWORD)).await.expect("the same");
+            sign_up::sign_up(&rig.state, MAIL, &password(PASSWORD), None).await.expect("the same");
             settle().await;
         }
         assert_eq!(rig.mails.all().len(), 1);
@@ -114,12 +114,12 @@ fn a_reset_opens_the_lock_of_the_address_that_asks() {
         let address = Some("192.0.2.3");
         let wrong = password("not the password");
         for _ in 0..5 {
-            assert!(sign_in::log_in(&rig.state, MAIL, &wrong, "", address).await.is_err());
+            assert!(sign_in::log_in(&rig.state, MAIL, &wrong, "", address, None).await.is_err());
         }
         reset::forgot(&rig.state, MAIL).expect("asked");
         settle().await;
         let new = password("a new long password");
         reset::reset(&rig.state, &rig.mails.code(), &new, address).await.expect("set");
-        assert!(sign_in::log_in(&rig.state, MAIL, &new, "", address).await.is_ok());
+        assert!(sign_in::log_in(&rig.state, MAIL, &new, "", address, None).await.is_ok());
     });
 }

@@ -36,7 +36,7 @@ macro_rules! refuses {
 
 refuses! {
     log_out_all: |rig, key| session::log_out_all(&rig.state, &key);
-    change_password: |rig, key| sign_in::change_password(&rig.state, &key, &password(), &password(), None);
+    change_password: |rig, key| sign_in::change_password(&rig.state, &key, &password(), &password(), None, None);
     create_a_key: |rig, key| api_keys::create(
         &rig.state, &key, &password(), NewKey { name: "k", permissions: &[], expires_in: "" }, None);
     list_keys: |rig, key| api_keys::list(&rig.state, &key);

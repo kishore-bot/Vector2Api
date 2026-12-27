@@ -43,6 +43,7 @@ pub(crate) async fn sign_up(
     state: &std::sync::Arc<State>,
     name: &str,
     password: &Secret,
+    key: Option<&str>,
 ) -> Result<Option<Tokens>, Fault> {
     let (true, Some(tenant)) = (state.config.sign_up, state.config.tenant.clone()) else {
         return Err(Fault::NotFound);
@@ -68,7 +69,7 @@ pub(crate) async fn sign_up(
     if !added {
         return Err(Fault::Conflict("That username is taken."));
     }
-    session::start(state, &account).await.map(Some)
+    session::start(state, &account, key).await.map(Some)
 }
 
 async fn taken_notice(state: &State, name: &str) -> Result<(), Fault> {

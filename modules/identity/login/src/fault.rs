@@ -13,6 +13,8 @@ pub(crate) enum Fault {
     Invalid(String),
     /// 401: no caller, or a token that does not count.
     Unauthorized,
+    /// 400: the DPoP proof that this request needs is not there (RFC 9449).
+    Proof(&'static str),
     /// 403, with a text that names no secret.
     Forbidden(&'static str),
     /// 404.
@@ -36,7 +38,7 @@ impl Fault {
 
     pub(crate) fn status(&self) -> u16 {
         match self {
-            Self::Unreadable(_) => 400,
+            Self::Unreadable(_) | Self::Proof(_) => 400,
             Self::Invalid(_) => 422,
             Self::Unauthorized => 401,
             Self::Forbidden(_) => 403,
@@ -52,6 +54,7 @@ impl Fault {
             Self::Unreadable(_) => "E_BAD_REQUEST",
             Self::Invalid(_) => "E_VALIDATION",
             Self::Unauthorized => "E_UNAUTHENTICATED",
+            Self::Proof(_) => "invalid_dpop_proof",
             Self::Forbidden(_) => "E_FORBIDDEN",
             Self::NotFound => "E_NOT_FOUND",
             Self::Conflict(_) => "E_CONFLICT",
@@ -65,7 +68,7 @@ impl Fault {
         match self {
             Self::Unreadable(text) | Self::Invalid(text) => text,
             Self::Unauthorized => "Log in first.",
-            Self::Forbidden(text) | Self::Conflict(text) | Self::Unavailable(text) => text,
+            Self::Proof(text) | Self::Forbidden(text) | Self::Conflict(text) | Self::Unavailable(text) => text,
             Self::NotFound => "There is nothing here.",
             Self::Internal(_) => "The server could not do this.",
         }

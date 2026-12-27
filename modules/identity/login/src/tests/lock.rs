@@ -6,7 +6,7 @@ use crate::flows::sign_in;
 use crate::secret::Secret;
 
 async fn attempt(rig: &Rig, name: &str, password: &str, address: Option<&str>) -> Result<(), Fault> {
-    sign_in::log_in(&rig.state, name, &Secret::new(password.into()), "", address).await.map(drop)
+    sign_in::log_in(&rig.state, name, &Secret::new(password.into()), "", address, None).await.map(drop)
 }
 
 async fn wrong(rig: &Rig, times: usize, address: Option<&str>) {

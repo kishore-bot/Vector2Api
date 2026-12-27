@@ -8,6 +8,7 @@ mod webauthn_vectors;
 mod admin;
 mod ends;
 mod cleaning;
+mod dpop;
 mod challenges;
 mod races;
 mod tables;

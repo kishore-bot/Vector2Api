@@ -14,6 +14,9 @@ use crate::web::request::Request;
 #[derive(Serialize)]
 struct TokenAnswer<'a> {
     expires_in: i64,
+    /// `DPoP` for bound tokens (RFC 9449, section 5).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    token_type: Option<&'static str>,
     /// Left out when the tokens are in cookies, where no script reads them.
     #[serde(skip_serializing_if = "Option::is_none")]
     access_token: Option<&'a str>,
@@ -28,6 +31,7 @@ struct TokenAnswer<'a> {
 pub(crate) fn tokens_in_body(tokens: &Tokens) -> Result<Web, Fault> {
     let shown = TokenAnswer {
         expires_in: tokens.expires_in,
+        token_type: tokens.bound.then_some("DPoP"),
         access_token: Some(tokens.access.expose()),
         refresh_token: Some(tokens.refresh.expose()),
         api_keys: tokens.api_keys,
@@ -39,11 +43,14 @@ pub(crate) fn tokens_in_body(tokens: &Tokens) -> Result<Web, Fault> {
 /// an `Origin` on every POST, which was checked), else in the body, for an app that
 /// keeps the tokens itself.
 pub(crate) fn tokens(state: &State, request: &Request<'_>, tokens: &Tokens) -> Result<Web, Fault> {
-    if !state.config.cookie || request.origin.is_none() {
+    // A browser that sends a proof keeps its tokens itself: a cookie could not be
+    // sent with a proof.
+    if !state.config.cookie || request.origin.is_none() || tokens.bound {
         return tokens_in_body(tokens);
     }
     let shown = TokenAnswer {
         expires_in: tokens.expires_in,
+        token_type: None,
         access_token: None,
         refresh_token: None,
         api_keys: tokens.api_keys,

@@ -38,7 +38,7 @@ async fn turned_on(rig: &Rig) -> (Account, Vec<u8>, Vec<Secret>) {
 
 async fn attempt(rig: &Rig, given: &str) -> Result<(), Fault> {
     let password = Secret::new(PASSWORD.into());
-    sign_in::log_in(&rig.state, "ann", &password, given, None).await.map(drop)
+    sign_in::log_in(&rig.state, "ann", &password, given, None, None).await.map(drop)
 }
 
 #[test]

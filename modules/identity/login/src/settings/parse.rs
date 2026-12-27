@@ -2,13 +2,13 @@
 
 use v2_sdk::{Args, Error, Settings, Val, settings};
 
-use super::{Config, Keys};
+use super::{Config, Dpop, Keys};
 use crate::secret::Secret;
 
 /// The keys that a developer writes. Secrets come from the vault.
 const KEYS: &[&str] = &[
     "sign_up", "cookie", "api_keys", "totp", "confirm_mail", "tenant", "permissions", "origins", "access", "refresh",
-    "idle", "publish", "issuer",
+    "idle", "publish", "issuer", "dpop",
     "passkeys", "reset_url", "confirm_url", "name", "database", "argon_memory_kib", "argon_rounds", "hashes_at_once",
 ];
 
@@ -59,6 +59,7 @@ impl Config {
             refresh: 30 * 86400,
             idle: None,
             api_keys: false,
+            dpop: Dpop::Off,
             totp: false,
             passkeys: String::new(),
             confirm_mail: false,
@@ -81,6 +82,14 @@ impl Config {
             "sign_up" => self.sign_up = flag(key, &value)?,
             "cookie" => self.cookie = flag(key, &value)?,
             "api_keys" => self.api_keys = flag(key, &value)?,
+            "dpop" => {
+                self.dpop = match text(key, value)?.as_str() {
+                    "off" => Dpop::Off,
+                    "optional" => Dpop::Optional,
+                    "required" => Dpop::Required,
+                    _ => return Err(refuse("[login] dpop is \"off\", \"optional\" or \"required\"")),
+                }
+            }
             "totp" => self.totp = flag(key, &value)?,
             "confirm_mail" => self.confirm_mail = flag(key, &value)?,
             "tenant" => self.tenant = Some(text(key, value)?),

@@ -16,6 +16,7 @@ fn request<'a>(method: &'a str, path: &'a str, body: &'a [u8]) -> Request<'a> {
         content_type: Some("application/json"),
         refresh_cookie: None,
         address: None,
+        proven: None,
         asker: None,
         body,
     }

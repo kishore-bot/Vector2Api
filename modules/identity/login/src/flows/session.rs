@@ -14,6 +14,7 @@ use crate::secret::Secret;
 use crate::state::State;
 use crate::store::{Account, Session};
 
+const UNPROVEN: Fault = Fault::Proof("This refresh token is bound to a key: send a DPoP proof of that key.");
 const REFUSED: Fault = Fault::Forbidden("This refresh token is wrong, expired or used. Log in again.");
 
 #[derive(Debug)]
@@ -26,9 +27,12 @@ pub(crate) struct Tokens {
     pub(crate) refresh_expires_in: i64,
     /// After a password change: how many API keys the account still has.
     pub(crate) api_keys: Option<usize>,
+    /// Both tokens are bound to a key of the client.
+    pub(crate) bound: bool,
 }
 
 /// `left` is what the session still lives; no token outlives it.
+#[allow(clippy::too_many_arguments)] // The parts of one session, each a value of its own.
 fn tokens(
     state: &State,
     account: &Account,
@@ -37,6 +41,7 @@ fn tokens(
     now: i64,
     left: i64,
     authenticated: i64,
+    key: Option<&str>,
 ) -> Result<Tokens, Fault> {
     let seconds = state.config.access.min(left);
     let sid = refresh::public_id(id);
@@ -47,41 +52,50 @@ fn tokens(
         epoch: account.epoch,
         sid: &sid,
         authenticated: (authenticated > 0).then_some(authenticated),
+        key,
     };
     let access = state.signer.sign(&who, now, seconds)?;
-    Ok(Tokens { access, refresh, expires_in: seconds, refresh_expires_in: left, api_keys: None })
+    let bound = key.is_some();
+    Ok(Tokens { access, refresh, expires_in: seconds, refresh_expires_in: left, api_keys: None, bound })
 }
 
 /// A new session after a full login. It is bound to the epoch that was read with
 /// the account, so a password change at the same moment ends it.
-pub(crate) async fn start(state: &State, account: &Account) -> Result<Tokens, Fault> {
-    open(state, account, state.now()).await
+pub(crate) async fn start(state: &State, account: &Account, key: Option<&str>) -> Result<Tokens, Fault> {
+    open(state, account, state.now(), key).await
 }
 
 /// A new session that does not count as a recent login: not every proof that the
 /// account asks for was given.
-pub(crate) async fn start_unproven(state: &State, account: &Account) -> Result<Tokens, Fault> {
-    open(state, account, 0).await
+pub(crate) async fn start_unproven(state: &State, account: &Account, key: Option<&str>) -> Result<Tokens, Fault> {
+    open(state, account, 0, key).await
 }
 
-async fn open(state: &State, account: &Account, authenticated: i64) -> Result<Tokens, Fault> {
+async fn open(state: &State, account: &Account, authenticated: i64, key: Option<&str>) -> Result<Tokens, Fault> {
     let now = state.now();
     state.store.prune_sessions(&account.id, now).await?;
     let id = crypto::random_id::<16>()?;
-    let (token, digest) = refresh::issue(&id)?;
+    let (token, digest) = refresh::issue(&id, key)?;
     let (expires, ends) = (now + state.config.idle(), now + state.config.refresh);
     let user = account.id.clone();
     let session = Session { id: id.clone(), user, digest, epoch: account.epoch, expires, ends, authenticated };
     state.store.add_session(&session).await?;
-    tokens(state, account, &id, token, now, expires.min(ends) - now, authenticated)
+    tokens(state, account, &id, token, now, expires.min(ends) - now, authenticated, key)
 }
 
 /// The next pair for a refresh token, which is then used up. A token that does not
 /// fit its live session was used before or made up: the session ends.
-pub(crate) async fn refresh(state: &State, token: &str) -> Result<Tokens, Fault> {
-    let (id, old) = refresh::read(token).ok_or(REFUSED)?;
+///
+/// `proven`: the key of the DPoP proof of the request. A bound token is taken only
+/// with its own key; without it nothing is used up and no session ends, so that a
+/// thief cannot log the owner out. A session without a key is bound from now on.
+pub(crate) async fn refresh(state: &State, token: &str, proven: Option<&str>) -> Result<Tokens, Fault> {
+    let (id, old, bound) = refresh::read(token).ok_or(REFUSED)?;
+    if bound.is_some() && bound != proven {
+        return Err(UNPROVEN);
+    }
     let now = state.now();
-    let (next, new) = refresh::issue(id)?;
+    let (next, new) = refresh::issue(id, proven)?;
     let idle = now + state.config.idle();
     let Some(found) = state.store.rotate_session(id, &old, &new, now, idle).await? else {
         end(state, id).await?;
@@ -89,7 +103,9 @@ pub(crate) async fn refresh(state: &State, token: &str) -> Result<Tokens, Fault>
     };
     let account = state.store.account(&found.user).await?;
     match account.filter(|a| a.active() && a.epoch == found.epoch) {
-        Some(account) => tokens(state, &account, id, next, now, idle.min(found.ends) - now, found.authenticated),
+        Some(account) => {
+            tokens(state, &account, id, next, now, idle.min(found.ends) - now, found.authenticated, proven)
+        }
         None => {
             end(state, id).await?;
             Err(REFUSED)
@@ -107,9 +123,13 @@ async fn end(state: &State, id: &str) -> Result<(), Fault> {
     Ok(())
 }
 
-/// Ends the session of this token, and with it its access token.
-pub(crate) async fn log_out(state: &State, token: &str) -> Result<(), Fault> {
-    if let Some((id, _)) = refresh::read(token) {
+/// Ends the session of this token, and with it its access token. A bound token
+/// needs the proof of its key, like every use of it.
+pub(crate) async fn log_out(state: &State, token: &str, proven: Option<&str>) -> Result<(), Fault> {
+    if let Some((id, _, bound)) = refresh::read(token) {
+        if bound.is_some() && bound != proven {
+            return Err(UNPROVEN);
+        }
         end(state, id).await?;
     }
     Ok(())

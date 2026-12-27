@@ -35,6 +35,15 @@ pub(crate) struct Claims {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) auth_time: Option<i64>,
     pub(crate) permissions: Vec<String>,
+    /// The key that the token is bound to (RFC 7800, RFC 9449).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) cnf: Option<Confirmation>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct Confirmation {
+    /// The thumbprint of the key (RFC 7638).
+    pub(crate) jkt: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -53,6 +62,7 @@ pub(crate) struct Subject<'a> {
     pub(crate) epoch: i64,
     pub(crate) sid: &'a str,
     pub(crate) authenticated: Option<i64>,
+    pub(crate) key: Option<&'a str>,
 }
 
 /// The keys of the settings, and the ring over them and the changes.
@@ -125,6 +135,7 @@ impl Signer {
             exp: now + seconds,
             auth_time: who.authenticated,
             permissions: who.permissions.to_vec(),
+            cnf: who.key.map(|jkt| Confirmation { jkt: jkt.into() }),
         };
         let part = |bytes: serde_json::Result<Vec<u8>>| {
             bytes.map(|b| crypto::b64(&b)).map_err(|_| Fault::internal("a token could not be written"))

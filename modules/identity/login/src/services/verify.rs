@@ -8,6 +8,7 @@ use std::time::Instant;
 use v2_sdk::{Args, Error, Reply, Val};
 
 use crate::rules::api_key;
+use crate::settings::Dpop;
 use crate::state::State;
 
 /// The most seconds that the engine may keep the answer for an access token.
@@ -56,6 +57,14 @@ pub(crate) fn judge(state: &State, token: &str, at: Instant) -> Result<Reply, Er
         if state.ended.refuses(&claims.sub, claims.epoch) || state.ended.refuses_session(&claims.sid) {
             return Err(refused());
         }
+        // What the engine asks for with this token: see `engine/python` verify.
+        let binding = match (claims.cnf, state.config.dpop) {
+            // Bound while DPoP was on: it is never taken without a proof.
+            (Some(_), Dpop::Off) => return Err(refused()),
+            (Some(cnf), _) => Val::Text(cnf.jkt),
+            (None, Dpop::Required) => Val::Bool(true),
+            (None, _) => Val::Null,
+        };
         Val::list([
             Val::Text(claims.tenant),
             Val::Text(claims.sub),
@@ -63,6 +72,7 @@ pub(crate) fn judge(state: &State, token: &str, at: Instant) -> Result<Reply, Er
             Val::Null,
             Val::Int(claims.exp.min(now + KEPT)),
             claims.auth_time.map_or(Val::Null, Val::Int),
+            binding,
         ])
     };
     Ok(Reply::Value(answer))

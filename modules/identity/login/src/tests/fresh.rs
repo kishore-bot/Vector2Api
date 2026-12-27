@@ -26,7 +26,7 @@ fn a_refresh_keeps_the_time_of_the_login_and_a_new_login_moves_it() {
         let first = rig.log_in("ann").await;
         assert_eq!(login_time(&rig, &first), Val::Int(START));
         rig.pass(600);
-        let next = session::refresh(&rig.state, first.refresh.expose()).await.expect("refreshed");
+        let next = session::refresh(&rig.state, first.refresh.expose(), None).await.expect("refreshed");
         assert_eq!(login_time(&rig, &next), Val::Int(START));
         assert_eq!(login_time(&rig, &rig.log_in("ann").await), Val::Int(START + 600));
     });
@@ -40,14 +40,14 @@ fn a_new_password_counts_as_a_login_only_without_a_second_step() {
         let new = Secret::new("another horse battery".into());
         let old = Secret::new(PASSWORD.into());
         rig.pass(10);
-        let tokens = sign_in::change_password(&rig.state, &caller(&ann), &old, &new, None).await.expect("changed");
+        let tokens = sign_in::change_password(&rig.state, &caller(&ann), &old, &new, None, None).await.expect("changed");
         assert_eq!(login_time(&rig, &tokens), Val::Int(START + 10));
 
         let ben = rig.account("ben", &[]).await;
         let started = two_step::start(&rig.state, &caller(&ben), &old, None).await.expect("started");
         let code = code(&unbase32(started.secret.expose()), &rig);
         two_step::confirm(&rig.state, &caller(&ben), &code, None).await.expect("on");
-        let tokens = sign_in::change_password(&rig.state, &caller(&ben), &old, &new, None).await.expect("changed");
+        let tokens = sign_in::change_password(&rig.state, &caller(&ben), &old, &new, None, None).await.expect("changed");
         assert_eq!(login_time(&rig, &tokens), Val::Null, "the code was not given");
     });
 }

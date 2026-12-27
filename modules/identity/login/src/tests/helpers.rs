@@ -83,7 +83,7 @@ impl Rig {
 
     pub(super) async fn log_in(&self, name: &str) -> Tokens {
         let password = Secret::new(PASSWORD.into());
-        crate::flows::sign_in::log_in(&self.state, name, &password, "", None).await.expect("in")
+        crate::flows::sign_in::log_in(&self.state, name, &password, "", None, None).await.expect("in")
     }
 }
 

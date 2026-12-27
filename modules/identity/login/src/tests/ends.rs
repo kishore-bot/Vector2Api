@@ -50,7 +50,7 @@ fn each_end_refuses_the_older_tokens_here_and_elsewhere() {
                 2 => admin::delete(&rig.state, "acme", &account.id).await.expect("gone"),
                 _ => {
                     let (old, new) = (Secret::new(PASSWORD.into()), Secret::new("another long password".into()));
-                    let fresh = sign_in::change_password(&rig.state, &caller(&account), &old, &new, None)
+                    let fresh = sign_in::change_password(&rig.state, &caller(&account), &old, &new, None, None)
                         .await
                         .expect("changed");
                     assert!(good(&rig, &fresh.access), "the new token counts");
@@ -80,7 +80,7 @@ fn a_failed_read_keeps_what_is_known() {
 #[test]
 fn a_token_without_an_epoch_is_refused() {
     let rig = rig(&[]);
-    let who = Subject { user: "u", tenant: "acme", permissions: &[], epoch: 0, sid: "s", authenticated: None };
+    let who = Subject { user: "u", tenant: "acme", permissions: &[], epoch: 0, sid: "s", authenticated: None, key: None };
     let token = rig.state.signer.sign(&who, START, 60).expect("token");
     let mut parts: Vec<&str> = token.expose().split('.').collect();
     let claims = String::from_utf8(crate::crypto::unb64(parts[1]).expect("b64")).expect("text");
@@ -100,7 +100,7 @@ fn a_change_of_password_says_how_many_keys_stay() {
         let new = api_keys::NewKey { name: "script", permissions: &[], expires_in: "" };
         api_keys::create(&rig.state, &caller(&ann), &password, new, None).await.expect("key");
         let next = Secret::new("another long password".into());
-        let tokens = sign_in::change_password(&rig.state, &caller(&ann), &password, &next, None).await;
+        let tokens = sign_in::change_password(&rig.state, &caller(&ann), &password, &next, None, None).await;
         assert_eq!(tokens.expect("changed").api_keys, Some(1));
         assert_eq!(api_keys::remove_all(&rig.state, &caller(&ann)).await, Ok(1));
         assert!(rig.store.data().keys.is_empty());
@@ -113,7 +113,7 @@ fn logging_out_one_session_ends_its_access_token_and_no_other() {
         let rig = rig(&[]);
         rig.account("ann", &[]).await;
         let (first, second) = (rig.log_in("ann").await, rig.log_in("ann").await);
-        session::log_out(&rig.state, first.refresh.expose()).await.expect("out");
+        session::log_out(&rig.state, first.refresh.expose(), None).await.expect("out");
         assert!(!good(&rig, &first.access), "at once");
         assert!(good(&rig, &second.access));
         other_worker(&rig);
@@ -131,7 +131,7 @@ fn a_later_read_takes_the_new_ones_and_keeps_the_old() {
         let other = EndedTable::default();
         for round in 1..=2 {
             let tokens = rig.log_in("ann").await;
-            session::log_out(&rig.state, tokens.refresh.expose()).await.expect("out");
+            session::log_out(&rig.state, tokens.refresh.expose(), None).await.expect("out");
             assert!(!other.renew(&*rig.state.store, START).await.expect("read"), "nothing is left out");
             let ended: Vec<String> = rig.store.data().ended_sessions.keys().cloned().collect();
             assert_eq!(ended.len(), round);
@@ -146,8 +146,8 @@ fn a_used_refresh_token_ends_the_access_tokens_of_the_session() {
         let rig = rig(&[]);
         rig.account("ann", &[]).await;
         let first = rig.log_in("ann").await;
-        let second = session::refresh(&rig.state, first.refresh.expose()).await.expect("next");
-        assert!(session::refresh(&rig.state, first.refresh.expose()).await.is_err(), "used");
+        let second = session::refresh(&rig.state, first.refresh.expose(), None).await.expect("next");
+        assert!(session::refresh(&rig.state, first.refresh.expose(), None).await.is_err(), "used");
         assert!(!good(&rig, &first.access) && !good(&rig, &second.access));
     });
 }
@@ -157,7 +157,7 @@ fn a_made_up_session_notes_nothing() {
     run(async {
         let rig = rig(&[]);
         let token = format!("{}.secret", "a".repeat(32));
-        session::log_out(&rig.state, &token).await.expect("nothing to do");
+        session::log_out(&rig.state, &token, None).await.expect("nothing to do");
         assert!(rig.store.data().ended_sessions.is_empty());
     });
 }

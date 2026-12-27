@@ -25,6 +25,7 @@ pub(crate) async fn log_in(
     password: &Secret,
     code: &str,
     address: Option<&str>,
+    key: Option<&str>,
 ) -> Result<Tokens, Fault> {
     let stored_name = username::normalize(name);
     let key_name = stored_name.clone().unwrap_or_else(|| name.chars().take(64).collect());
@@ -70,7 +71,7 @@ pub(crate) async fn log_in(
     if let Some(mark) = mark.filter(|_| !known) {
         remember(state, &account, mark).await?;
     }
-    session::start(state, &account).await
+    session::start(state, &account, key).await
 }
 
 async fn remember(state: &State, account: &Account, mark: String) -> Result<(), Fault> {
@@ -117,6 +118,7 @@ pub(crate) async fn change_password(
     old: &Secret,
     new: &Secret,
     address: Option<&str>,
+    key: Option<&str>,
 ) -> Result<Tokens, Fault> {
     full_account(caller)?;
     password::check_policy(new.expose())?;
@@ -129,8 +131,8 @@ pub(crate) async fn change_password(
     ended(state, &account.id, account.epoch);
     // With two-step login the old password alone is not a whole login.
     let mut tokens = match two_step::is_on(state, &account.id).await? {
-        true => session::start_unproven(state, &account).await?,
-        false => session::start(state, &account).await?,
+        true => session::start_unproven(state, &account, key).await?,
+        false => session::start(state, &account, key).await?,
     };
     if state.config.api_keys {
         // The password is changed already: a count that fails is only left out.
