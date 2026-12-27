@@ -37,26 +37,39 @@ pub(crate) async fn open(target: &Target, options: &Options, tls: &Arc<ClientCon
     }
 }
 
-/// The addresses to connect to, in order. With `refuse_private` only public ones remain,
-/// and the connection then uses exactly one of them.
+/// At most this many addresses are kept or tried for one host.
+const MAX_ADDRESSES: usize = 64;
+
+/// The addresses to connect to, in order. A private answer refuses the whole name
+/// when `refuse_private` is set. TCP only sees the addresses that passed this check.
 async fn resolve(target: &Target, options: &Options) -> Result<Vec<SocketAddr>, Error> {
-    let mut addresses: Vec<SocketAddr> = match target.host.parse::<IpAddr>() {
-        Ok(ip) => vec![SocketAddr::new(ip, target.port)],
-        Err(_) => lookup_host((target.host.as_str(), target.port))
-            .await
-            .map_err(|_| Error::new(Kind::Connect, "the host name could not be found"))?
-            .collect(),
-    };
-    if addresses.is_empty() {
-        return Err(Error::new(Kind::Connect, "the host name has no address"));
+    if let Ok(ip) = target.host.parse::<IpAddr>() {
+        return checked_addresses([SocketAddr::new(ip, target.port)], options.refuse_private);
     }
-    if options.refuse_private {
-        addresses.retain(|address| address::is_public(address.ip()));
-        if addresses.is_empty() {
+    let addresses = lookup_host((target.host.as_str(), target.port))
+        .await
+        .map_err(|_| Error::new(Kind::Connect, "the host name could not be found"))?;
+    checked_addresses(addresses, options.refuse_private)
+}
+
+fn checked_addresses(
+    addresses: impl IntoIterator<Item = SocketAddr>,
+    refuse_private: bool,
+) -> Result<Vec<SocketAddr>, Error> {
+    let mut checked = Vec::new();
+    for address in addresses {
+        if checked.len() == MAX_ADDRESSES {
+            return Err(Error::new(Kind::Refused, "the host name has too many addresses"));
+        }
+        if refuse_private && !address::is_public(address.ip()) {
             return Err(Error::new(Kind::Refused, "the address is private, loopback or link-local, and is refused"));
         }
+        checked.push(address);
     }
-    Ok(addresses)
+    if checked.is_empty() {
+        return Err(Error::new(Kind::Connect, "the host name has no address"));
+    }
+    Ok(checked)
 }
 
 /// The first address that accepts the connection.
@@ -93,4 +106,48 @@ where
         let _ = connection.await;
     });
     Ok(Sender::H2(sender))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mixed_dns_answer_is_refused_in_either_order() {
+        let public = "8.8.8.8:443".parse().expect("public address");
+        let private = "[::ffff:127.0.0.1]:443".parse().expect("private address");
+        for addresses in [[public, private], [private, public]] {
+            let error = checked_addresses(addresses, true).expect_err("mixed answer");
+            assert_eq!(error.kind(), Kind::Refused);
+            assert!(!error.may_have_sent());
+            assert_eq!(checked_addresses(addresses, false).expect("private addresses allowed"), addresses);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_private_literal_is_refused_before_dialing() {
+        let target = Target::parse("https://127.0.0.1/").expect("HTTPS target");
+        let options = Options { refuse_private: true, ..Options::default() };
+        let error = resolve(&target, &options).await.expect_err("private address");
+        assert_eq!(error.kind(), Kind::Refused);
+        assert!(!error.may_have_sent());
+    }
+
+    #[test]
+    fn public_answers_keep_the_resolver_order() {
+        let addresses = ["[2606:4700::1111]:443".parse().expect("IPv6 address"), "8.8.8.8:443".parse().expect("IPv4 address")];
+        assert_eq!(checked_addresses(addresses, true).expect("public addresses"), addresses);
+    }
+
+    #[test]
+    fn missing_and_oversized_dns_answers_are_refused() {
+        let address = "8.8.8.8:443".parse().expect("public address");
+        assert_eq!(checked_addresses([], true).expect_err("empty answer").kind(), Kind::Connect);
+        assert_eq!(checked_addresses([address; MAX_ADDRESSES], true).expect("at limit").len(), MAX_ADDRESSES);
+        for refuse_private in [true, false] {
+            let error = checked_addresses([address; MAX_ADDRESSES + 1], refuse_private).expect_err("over limit");
+            assert_eq!(error.kind(), Kind::Refused);
+            assert!(!error.may_have_sent());
+        }
+    }
 }

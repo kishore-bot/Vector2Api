@@ -12,7 +12,7 @@ mod types;
 pub use call_json::{Named, Slot, Split, split as split_input};
 pub use json_schema::{input_schema, schema_of};
 pub use formats::micros;
-pub use read::{parse_json, shorten};
+pub use read::{parse_foreign_json, parse_json, shorten};
 pub use text_rule::TextRule;
 pub use types::{Data, Field, MAX_PROBLEMS, MAX_TEXT_BYTES, Place, Problem, Type, data_kind};
 

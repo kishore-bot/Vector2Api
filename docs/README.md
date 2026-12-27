@@ -39,6 +39,7 @@
 - [grpc.md](grpc.md): your routes over gRPC.
 - [graphql.md](graphql.md): your routes over GraphQL.
 - [mcp_client.md](mcp_client.md), [langchain.md](langchain.md): tools of other servers, and LangChain.
+- [http.md](http.md) covers outgoing HTTP calls with typed JSON answers.
 - [webhooks.md](webhooks.md): `@webhook` for signed calls of Stripe, GitHub and others, and calls to your tenants.
 - [geo.md](geo.md): shapes in PostGIS, search by place, and OGC API Features.
 - [payments.md](payments.md): agents pay for a call (x402 and AP2).

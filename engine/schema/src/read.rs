@@ -18,6 +18,17 @@ const MAX_NAME: usize = 64;
 /// Reads a JSON body. Either it fits the type completely, or all problems
 /// that were found are returned.
 pub fn parse_json(ty: &Type, body: &[u8]) -> Result<Data, Vec<Problem>> {
+    parse(ty, body, false)
+}
+
+/// [`parse_json`] for the answer of another system: it may send more fields than
+/// the type names, and those are skipped at every depth.
+pub fn parse_foreign_json(ty: &Type, body: &[u8]) -> Result<Data, Vec<Problem>> {
+    parse(ty, body, true)
+}
+
+fn parse(ty: &Type, body: &[u8], foreign: bool) -> Result<Data, Vec<Problem>> {
+    let report = Report { foreign, ..Report::default() };
     let whole = |message: String| {
         vec![Problem {
             place: Place::Body,
@@ -28,7 +39,6 @@ pub fn parse_json(ty: &Type, body: &[u8]) -> Result<Data, Vec<Problem>> {
     if body.is_empty() {
         return Err(whole("is required".into()));
     }
-    let report = Report::default();
     let mut json = serde_json::Deserializer::from_slice(body);
     let seed = Seed {
         ty,
@@ -62,6 +72,8 @@ enum Step<'t> {
 struct Report<'t> {
     steps: RefCell<Vec<Step<'t>>>,
     problems: RefCell<Vec<Problem>>,
+    /// Fields that the type does not know are skipped, not reported.
+    foreign: bool,
 }
 
 impl<'t> Report<'t> {
@@ -286,6 +298,10 @@ impl<'de> Visitor<'de> for Seed<'_, '_> {
                     continue;
                 }
                 Key::Unknown(name) => {
+                    if self.report.foreign {
+                        json.next_value::<IgnoredAny>()?;
+                        continue;
+                    }
                     self.report.add(Some(&name), "is not a known field".into());
                     json.next_value::<IgnoredAny>()?;
                     continue;

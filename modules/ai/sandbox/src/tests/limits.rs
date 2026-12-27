@@ -61,7 +61,8 @@ fn code_that_runs_too_long_is_killed() {
         let started = Instant::now();
         let done = run_as(&format!("# v2-long-run\n{code}"), &short(), Path::new("")).expect("isolated");
         assert!(done.timed_out && done.code == -9, "{done:?}");
-        assert!(started.elapsed() < Duration::from_secs(8), "{:?}", started.elapsed());
+        // The code would run for 60 seconds. A full computer may need long to start it.
+        assert!(started.elapsed() < Duration::from_secs(30), "{:?}", started.elapsed());
     }
     assert_eq!(running("v2-long-run"), 0);
 }

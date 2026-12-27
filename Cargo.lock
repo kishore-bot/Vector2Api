@@ -6267,6 +6267,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "v2-http"
+version = "2.0.0-dev"
+dependencies = [
+ "bytes",
+ "http",
+ "tokio",
+ "v2-client",
+ "v2-sdk",
+]
+
+[[package]]
 name = "v2-identity"
 version = "2.0.0-dev"
 dependencies = [

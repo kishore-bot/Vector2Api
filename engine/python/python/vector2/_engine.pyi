@@ -264,6 +264,18 @@ def module_ask(service: str, args: tuple[object, ...], returns: type | None = No
     gives the value, or raises `ModuleError`. Needs a running asyncio loop."""
 
 
+class TypedJson[T]:
+    """Reads JSON of another system as one type. Fields that the type does not have are skipped."""
+
+    def __new__(cls, hint: type[T], /) -> "TypedJson[T]": ...
+    def read(self, json: bytes, /) -> T:
+        """Raises `ValueError` with the name of the field that is wrong, never with its value."""
+
+
+def typed_json(value: object, /) -> bytes:
+    """A typed value as JSON, as a route would answer it."""
+
+
 class Steps: ...
 
 

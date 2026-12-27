@@ -1,0 +1,8 @@
+[module]
+name = "http"
+about = "Bounded outgoing HTTPS calls with typed JSON answers"
+state = "trial"
+needs = []
+gives = ["http.request/1"]
+secrets = ["bearer"]
+entries = true
