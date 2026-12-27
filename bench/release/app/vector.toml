@@ -1,0 +1,29 @@
+# The app that trains the release build. train_in.sh runs a copy of it in the flavor release.
+[app]
+name = "training"
+
+[server]
+host = "127.0.0.1"
+port = 8443
+http_tcp = true                 # HTTP/1.1 and HTTP/2 beside HTTP/3
+cert = "certs/server.pem"       # made for each run
+key = "certs/server.key"
+
+[modules]
+use = ["db", "postgres", "sqlite", "login", "compression"]
+
+[db]
+kind = "postgres"
+host = "/run/postgresql"        # the socket of the database container
+name = "vector"
+user = "vector"
+
+[db.local]
+kind = "sqlite"
+name = "drafts.db"
+
+[login]
+sign_up = true
+access = "2h"                   # a long training must not outlive its token
+tenant = "training"
+permissions = ["orders:read", "orders:write"]
