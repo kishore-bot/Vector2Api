@@ -56,6 +56,12 @@ fn a_reachable_database_is_ok_and_a_closed_port_is_a_fault() {
 }
 
 #[test]
+fn a_shared_cache_that_cannot_be_reached_is_a_fault() {
+    let (report, _folder) = run("[cache]\nkind = \"redis\"\nurl = \"redis://127.0.0.1:1\"\nprefix = \"a\"\n", "dev");
+    assert!(matches!(level(&report, "cache"), Level::Fault));
+}
+
+#[test]
 fn a_port_in_use_is_a_warning_for_udp_and_tcp() {
     let udp = UdpSocket::bind("127.0.0.1:0").expect("udp");
     let port = udp.local_addr().expect("address").port();

@@ -91,6 +91,9 @@ pub struct LimitSettings {
     pub once_answer_bytes: usize,
     /// The longest `Idempotency-Key` that such a route takes, 1 to 255.
     pub once_key: usize,
+    /// `rates = "redis"`: all machines count the rates of routes together, on
+    /// the server of `[cache]`.
+    pub shared_rates: bool,
 }
 
 impl Default for LimitSettings {
@@ -125,6 +128,7 @@ impl Default for LimitSettings {
             once_answer_bytes: 256 * 1024,
             once_key: 255,
             state_readers: 256,
+            shared_rates: false,
         }
     }
 }
@@ -234,6 +238,7 @@ impl Config {
             optional("once_answer_bytes", number(1, 8 * 1024 * 1024), &count(c.once_answer_bytes)),
             optional("once_key", number(1, 255), &count(c.once_key)),
             optional("state_readers", number(1, 65_536), &count(c.state_readers)),
+            optional("rates", choice(["local", "redis"]), if c.shared_rates { "\"redis\"" } else { "\"local\"" }),
         ];
         self.limits_in_code = Some(code.clone());
         let mut v = self.fields("limits", "Limits", fields)?;
@@ -267,6 +272,7 @@ impl Config {
             once_answer_bytes: v.number().unwrap_or(code.once_answer_bytes),
             once_key: v.number().unwrap_or(code.once_key),
             state_readers: v.number().unwrap_or(code.state_readers),
+            shared_rates: v.text().map_or(code.shared_rates, |kind| kind == "redis"),
         })
     }
 

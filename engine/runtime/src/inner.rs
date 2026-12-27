@@ -116,7 +116,7 @@ impl App {
         };
         let (values, refusal) = values_or_refusal(route, &head, parts.path, None, None)?;
         body_type(route, &head)?;
-        let adaptive_permit = pacing(route, None, identity.as_deref(), None)?;
+        let (adaptive_permit, rate_check) = pacing(route, None, identity.as_deref(), None)?;
         let holds = Holds {
             proven: None,
             caller: None,
@@ -124,6 +124,7 @@ impl App {
             access,
             permits,
             adaptive_permit,
+            rate_check,
             client: None,
         };
         let mut call = assemble(index, route, &head, None, holds, values);

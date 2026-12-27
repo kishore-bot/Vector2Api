@@ -101,7 +101,14 @@ impl<D: Driver, P: Pause> Db<D, P> {
         match (tx, ready.keep) {
             (Some(id), _) => self.in_transaction(ready, &variant, id, &ctx, json).await,
             (None, Some(keep)) => self.kept(ready, keep, number, &variant, asked, &ctx, json).await,
-            (None, None) => self.alone_routed(ready, &variant, &ctx, json, replica && !program.writes).await,
+            (None, None) => {
+                let out = self.alone_routed(ready, &variant, &ctx, json, replica && !program.writes).await;
+                // Other machines hear of the write before the caller does.
+                if !ready.tables.writes.is_empty() {
+                    self.cache.send().await;
+                }
+                out
+            }
         }
     }
 
@@ -138,6 +145,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
         // One statement that commits by itself.
         let mut written = self.cache.writing(&ready.tables.writes);
         if writes {
+            self.cache.mark(&mut written).await;
             written.committing();
         }
         let begin = Begin {
@@ -207,6 +215,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
                 {
                     Ok(out) => {
                         if program.writes {
+                            self.cache.mark(&mut written).await;
                             written.committing();
                         }
                         let done = self.driver.commit(tx).await;

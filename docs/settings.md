@@ -179,6 +179,20 @@ A header that a handler sets itself is left as it is.
 Without `http_tcp = true` only HTTP/3 over UDP is served, so `curl` cannot reach
 the server.
 
+## `[cache]`: a server that workers and machines share
+
+```toml
+[cache]
+kind = "redis"
+url = "rediss://cache.internal:6379"
+prefix = "shop"
+```
+
+`@cached` then has a second level on it, and `[limits] rates = "redis"` counts
+the rates of routes there for all machines: [cache.md](cache.md) lists the keys
+and what is promised. The password is the secret `cache.password`. Do not give a
+settings class of your own the name `cache` with `kind = "redis"`.
+
 ## Workers and certificates
 
 `workers = 2` starts two processes on the port. `run` prints

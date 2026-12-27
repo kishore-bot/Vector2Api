@@ -33,8 +33,6 @@ impl Driver for Redis {
     }
 
     async fn connect(config: &Config) -> Result<Self::Link, Fault> {
-        // Two providers in one process would make rustls refuse to choose.
-        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         link::connect(config).await
     }
 }

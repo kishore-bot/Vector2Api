@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
 
 use v2_observe_wire::{Batch, Counts};
-use v2_sdk::{Level, Reply, Val};
+use v2_sdk::{AsyncHost, Level, Reply, Val};
 
 use crate::State;
 use crate::history::History;
@@ -29,6 +29,7 @@ pub(crate) struct Collected {
     latest: Batch,
     seen: BTreeMap<(String, String, u16), Counts>,
     history: History,
+    pub(crate) cache: Option<[u64; 3]>,
     recent: VecDeque<Brief>,
 }
 
@@ -43,6 +44,7 @@ impl Collected {
             latest: Batch::default(),
             seen: BTreeMap::new(),
             history: History::default(),
+            cache: None,
             recent: VecDeque::new(),
         }
     }
@@ -84,6 +86,8 @@ impl Collected {
             lost: self.lost + about.dropped,
             in_flight: self.latest.in_flight,
             memory_bytes: self.latest.memory_bytes,
+            cache: self.cache,
+            rate_fallbacks: self.latest.rate_fallbacks,
             bounds_ns: about.bounds_ns.clone(),
             totals: about.totals.clone(),
             minute: self.history.minute(now_ms / 1000),
@@ -114,7 +118,7 @@ async fn read_once(state: &State) -> Result<bool, Option<String>> {
 }
 
 /// Runs until the module closes, which drops it and with it the file.
-pub(crate) async fn run(state: &State) {
+pub(crate) async fn run(state: &State, call: &AsyncHost) {
     if !state.config.enabled {
         return;
     }
@@ -135,6 +139,11 @@ pub(crate) async fn run(state: &State) {
                 Err(Some(why)) => return state.host.log(Level::Warn, &format!("pulse: nothing is collected: {why}")),
                 Err(None) => break,
             }
+        }
+        let serving = state.collected().serving;
+        if serving {
+            let counts = crate::counts::cache(state, call).await;
+            state.collected().cache = counts;
         }
         let now = now_ms();
         // A command process never serves, so it never writes.

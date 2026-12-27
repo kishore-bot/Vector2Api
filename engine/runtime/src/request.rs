@@ -36,6 +36,15 @@ pub enum BodyRule {
     Allowed,
 }
 
+/// A rate check that is not done yet.
+pub(crate) struct Waiting(pub(crate) v2_security::RateCheck);
+
+impl std::fmt::Debug for Waiting {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Waiting")
+    }
+}
+
 /// A request that passed routing, auth and validation.
 #[derive(Debug)]
 pub struct Call {
@@ -74,6 +83,8 @@ pub struct Call {
     pub permits: [Option<Permit>; 3],
     /// Place in an adaptive route's gate, held until the response has been sent.
     pub adaptive_permit: Option<AdaptivePermit>,
+    /// The count of the rate, when another computer has to say.
+    pub(crate) rate_check: Option<Waiting>,
     /// The `Idempotency-Key` of a route that takes one, when it was sent.
     pub key: Option<Keyed>,
     /// Trace context supplied by the transport when Pulse is enabled.

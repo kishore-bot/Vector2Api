@@ -12,5 +12,5 @@ crate-type = ["cdylib", "rlib"]
 v2-brokers = { path = "../core" }
 v2-sdk = { path = "../../../../engine/sdk", features = ["async"] }
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
-rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "aws_lc_rs"] }
+v2-valkey = { path = "../../../../engine/valkey" }
 redis = { version = "1.8", default-features = false, features = ["tokio-rustls-comp", "streams"] }

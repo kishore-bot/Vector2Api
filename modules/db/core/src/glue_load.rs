@@ -152,6 +152,9 @@ impl<B: Backend> Glue<B> {
             db.set_keys(keys);
         }
         db.has_keys().map_err(|text| Error::refused("bad_settings", text))?;
+        if let Some(shared) = self.inner.shared.get() {
+            db.cache.share_with(Arc::clone(shared), name);
+        }
         Ok(db)
     }
 

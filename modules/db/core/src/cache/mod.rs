@@ -8,15 +8,19 @@
 
 mod key;
 mod refuse;
+mod remote;
 mod run;
+mod send;
 mod sets;
 mod store;
 mod tables;
+mod wire;
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
+pub(crate) use remote::Shared;
 pub(crate) use sets::PlanTables;
 pub(crate) use tables::{Set, Writes};
 
@@ -49,6 +53,8 @@ pub(crate) struct Cache {
     ids: AtomicU64,
     tables: Tables,
     store: Mutex<Store>,
+    /// The second level, `[cache]`. None for an app without it.
+    remote: OnceLock<remote::Remote>,
 }
 
 impl Cache {
@@ -60,6 +66,7 @@ impl Cache {
             ids: AtomicU64::new(0),
             tables: Tables::default(),
             store: Mutex::new(Store::default()),
+            remote: OnceLock::new(),
         })
     }
 

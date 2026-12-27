@@ -21,7 +21,7 @@ use crate::service::Reply;
 use crate::session::SessionRule;
 use crate::web::Version;
 
-pub(crate) type Operation = Box<dyn Fn(Call, Bytes) -> Reply + Send + Sync>;
+pub(crate) type Operation = Arc<dyn Fn(Call, Bytes) -> Reply + Send + Sync>;
 
 /// Makes another answer to a request that was refused with 422, for an app that
 /// words such answers itself. It gets who asks, and the answer of the engine.
@@ -134,7 +134,7 @@ impl Route {
             client: false,
             version: None,
             session: None,
-            operation: Box::new(operation),
+            operation: Arc::new(operation),
             refused: None,
         }
     }

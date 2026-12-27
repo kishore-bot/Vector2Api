@@ -43,6 +43,7 @@ pub mod fixed_text;
 pub mod fill;
 pub mod gate;
 pub mod glue;
+mod glue_cache;
 pub mod glue_command;
 mod glue_fixed;
 mod glue_load;

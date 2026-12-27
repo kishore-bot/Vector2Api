@@ -2,7 +2,8 @@
 //! service `engine.pulse/1` gives modules a copy of it.
 //!
 //! `[after INT, limit INT]` answers `[last, lost, records, about, now]`, with `now`
-//! as `[in_flight INT, memory_bytes INT or NULL]`. A third argument `true` asks
+//! as `[in_flight INT, memory_bytes INT or NULL]`, and last the calls of shared rates
+//! that went on without their server, or NULL. A third argument `true` asks
 //! only for the database entries of the app, `[entry TEXT, ...]`, which answers
 //! also when nothing is recorded: `/readyz` looks at them. A record is
 //! `[sequence, method, route, status, outcome, ended_ns, duration_ns, tenant,
@@ -216,7 +217,14 @@ pub(super) fn answer(app: Option<Arc<Routes>>, args: &Cell<'_>, done: Completer)
     ]);
     done.answer(cell_answer(
         OK,
-        Owned::List(vec![unsigned(batch.last), unsigned(batch.lost), Owned::List(records), about(pulse), now]),
+        Owned::List(vec![
+            unsigned(batch.last),
+            unsigned(batch.lost),
+            Owned::List(records),
+            about(pulse),
+            now,
+            v2_transport::redis_rates::fallbacks().map_or(Owned::Null, unsigned),
+        ]),
     ));
 }
 

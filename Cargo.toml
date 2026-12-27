@@ -15,6 +15,7 @@ members = [
     "engine/flow",
     "engine/sdk",
     "engine/transport",
+    "engine/valkey",
     "engine/server",
     "engine/cli",
     "engine/python",

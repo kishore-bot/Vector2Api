@@ -14,13 +14,13 @@ use v2_core::limits::Permit;
 use v2_core::pulse::{SpanKind, Trace};
 use v2_core::{Error, Response, etag};
 use v2_schema::{Fault, MAX_PROBLEMS, Place, Problem, Value};
-use v2_security::{Access, AdaptivePermit, Caller, Identity, RateRefusal};
+use v2_security::{Access, AdaptivePermit, Caller, Identity, RateCheck, RateRefusal};
 
 use crate::app::App;
 use crate::grant::Grant;
 use crate::idempotency::{Keyed, idempotency_key};
 use crate::media::{accept_query, is_json, wants_events};
-use crate::request::{Call, Head, RawRequest};
+use crate::request::{Call, Head, RawRequest, Waiting};
 use crate::route::{Bearer, Route};
 
 impl App {
@@ -99,7 +99,7 @@ impl App {
         let (values, refusal) = values_or_refusal(route, head, path, trace, admission)?;
         body_type(route, head)?;
         let client = self.client(head);
-        let adaptive_permit = pacing(route, caller, identity.as_deref(), client)?;
+        let (adaptive_permit, rate_check) = pacing(route, caller, identity.as_deref(), client)?;
         // After the rate, so that a flood of proofs cannot fill the replay store.
         let proven = self.asked_proof(route, head, proven)?;
         let holds = Holds {
@@ -109,6 +109,7 @@ impl App {
             access,
             permits,
             adaptive_permit,
+            rate_check,
             client,
         };
         let mut call = assemble(index, route, head, trace, holds, values);
@@ -142,7 +143,7 @@ impl App {
         } = grant;
         let permits = places(route, caller, identity.as_deref())?;
         let client = self.client(head);
-        let adaptive_permit = pacing(route, caller, identity.as_deref(), client)?;
+        let (adaptive_permit, rate_check) = pacing(route, caller, identity.as_deref(), client)?;
         let proven = self.asked_proof(route, head, proven)?;
         let holds = Holds {
             proven,
@@ -151,6 +152,7 @@ impl App {
             access,
             permits,
             adaptive_permit,
+            rate_check,
             client,
         };
         Ok(assemble(
@@ -197,6 +199,7 @@ pub(crate) struct Holds {
     pub(crate) access: Option<Access>,
     pub(crate) permits: [Option<Permit>; 3],
     pub(crate) adaptive_permit: Option<AdaptivePermit>,
+    pub(crate) rate_check: Option<RateCheck>,
     pub(crate) client: Option<IpAddr>,
 }
 
@@ -332,8 +335,9 @@ pub(crate) fn pacing(
     caller: Option<Caller>,
     identity: Option<&Identity>,
     client: Option<IpAddr>,
-) -> Result<Option<AdaptivePermit>, Response> {
+) -> Result<(Option<AdaptivePermit>, Option<RateCheck>), Response> {
     let mut adaptive_permit = None;
+    let mut rate_check = None;
     if let Some(gate) = &route.adaptive {
         adaptive_permit = Some(gate.enter().ok_or_else(|| Response::from(Error::Busy))?);
     }
@@ -342,13 +346,17 @@ pub(crate) fn pacing(
             (Some(Bearer::Fixed(auth)), Some(caller)) => auth.rate_subject(caller),
             _ => None,
         };
-        rate.take(caller, subject, identity, client)
-            .map_err(|reason| match reason {
-                RateRefusal::Wait(wait) => too_many(wait),
-                RateRefusal::Busy => Error::Busy.into(),
-            })?;
+        rate_check = rate.take(caller, subject, identity, client).map_err(rate_refused)?;
     }
-    Ok(adaptive_permit)
+    Ok((adaptive_permit, rate_check))
+}
+
+/// The answer to a request that its rate did not take.
+pub(crate) fn rate_refused(reason: RateRefusal) -> Response {
+    match reason {
+        RateRefusal::Wait(wait) => too_many(wait),
+        RateRefusal::Busy => Error::Busy.into(),
+    }
 }
 
 fn raw_request(route: &Route, head: &Head<'_>, params: Vec<Box<str>>) -> Option<Box<RawRequest>> {
@@ -401,6 +409,7 @@ pub(crate) fn assemble(
         essential: route.essential,
         permits: holds.permits,
         adaptive_permit: holds.adaptive_permit,
+        rate_check: holds.rate_check.map(Waiting),
         key: values.key,
         trace: trace.cloned(),
         endpoint: None,

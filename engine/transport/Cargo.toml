@@ -34,6 +34,7 @@ v2-core = { path = "../core" }
 v2-dpop = { path = "../dpop" }
 v2-runtime = { path = "../runtime" }
 v2-security = { path = "../security" }
+v2-valkey = { path = "../valkey" }
 
 [dev-dependencies]
 rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }

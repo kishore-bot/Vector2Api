@@ -32,7 +32,7 @@ fn number(out: &mut Vec<u8>, tag: u8, value: [u8; 8]) {
     out.extend_from_slice(&value);
 }
 
-fn datum(out: &mut Vec<u8>, value: &Datum) {
+pub(super) fn datum(out: &mut Vec<u8>, value: &Datum) {
     match value {
         Datum::Null => out.push(0),
         Datum::Bool(value) => out.extend_from_slice(&[1, u8::from(*value)]),
