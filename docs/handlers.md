@@ -161,7 +161,9 @@ error: Vault.secret needs a known caller, but the app has no tokens. Pass tokens
 Raise a `VectorError` subclass. Its message goes to the client, with the status:
 `Invalid` 422 `E_VALIDATION`, `Forbidden` 403, `NotFound` 404, `Conflict` 409,
 `Unavailable` 503. Any other exception gives 500 `E_INTERNAL` with the text
-`internal error`; the traceback goes to the log, not to the client.
+`internal error` and an `X-Request-Id`; the traceback goes to the log, not to the
+client, with the same id. A method marked `@on_error` answers an exception of
+your choice instead. See [errors.md](errors.md).
 
 The engine has its own codes: 400 `E_BAD_REQUEST` (the request cannot be read), 401 `E_UNAUTHORIZED`, 404 `E_NOT_FOUND` for a path
 with no route, 405 `E_METHOD`, 413 `E_TOO_LARGE` (body over `max_body_bytes`),
