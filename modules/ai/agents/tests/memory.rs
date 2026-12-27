@@ -153,6 +153,21 @@ fn texts(value: Value<'_>, out: &mut String) {
     }
 }
 
+/// Names the file for `ages_a_note`.
+const AGED: &str = "V2_TEST_AGED_NOTES";
+
+/// Not a test of its own: the test below runs it in ANOTHER process. The module may
+/// still be closing the file, and two copies of SQLite in one process lose the locks
+/// of each other, so the change was sometimes gone.
+#[test]
+fn ages_a_note() {
+    let Some(file) = std::env::var_os(AGED) else { return };
+    let file = Connection::open(file).expect("the file");
+    file.busy_timeout(Duration::from_secs(10)).expect("waits");
+    let sql = "UPDATE v2_agent_notes SET expires = '2000-01-01T00:00:00.000000Z' WHERE text = 'ann two'";
+    assert_eq!(file.execute(sql, []).expect("aged"), 1);
+}
+
 #[test]
 fn notes_stay_with_their_user_and_tenant_and_end() {
     let folder = tempfile::TempDir::new().expect("temp");
@@ -181,10 +196,12 @@ fn notes_stay_with_their_user_and_tenant_and_end() {
 
     // Age: a note that expired is not shown, does not count, and goes.
     drop(set);
-    let file = Connection::open(data.join("notes.db")).expect("the file");
-    let sql = "UPDATE v2_agent_notes SET expires = '2000-01-01T00:00:00.000000Z' WHERE text = 'ann two'";
-    assert_eq!(file.execute(sql, []).expect("aged"), 1);
-    drop(file);
+    let made = std::process::Command::new(std::env::current_exe().expect("this program"))
+        .args(["--exact", "ages_a_note"])
+        .env(AGED, data.join("notes.db"))
+        .status()
+        .expect("runs");
+    assert!(made.success());
     let root = tempfile::TempDir::new().expect("temp");
     let set = open(data, root.path());
     assert_eq!(notes(&set, "acme", "ann"), ["ann three"]);
