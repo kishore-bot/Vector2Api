@@ -95,6 +95,7 @@ mod tests {
             refers,
             encrypted: false,
             searchable: false,
+            max_bytes: 0,
             shape: None,
         };
         Catalog {

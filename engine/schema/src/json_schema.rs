@@ -70,6 +70,10 @@ fn node(ty: &Type) -> Json {
         Type::DateTime => json!({"type": "string", "format": "date-time"}),
         Type::Uuid => json!({"type": "string", "format": "uuid"}),
         Type::Decimal => json!({"type": "string", "pattern": r"^-?[0-9]+(\.[0-9]+)?$"}),
+        Type::Bytes { max_len } => {
+            // The longest text: the padding may be there.
+            json!({"type": "string", "contentEncoding": "base64url", "maxLength": max_len.div_ceil(3) * 4})
+        }
         Type::List { item, min_len, max_len } => {
             json!({"type": "array", "items": node(item), "minItems": min_len, "maxItems": max_len})
         }

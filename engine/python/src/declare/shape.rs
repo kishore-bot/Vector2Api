@@ -2,7 +2,7 @@
 //! builder that makes the Python object.
 
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyNone, PyString, PyType};
+use pyo3::types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyList, PyNone, PyString, PyType};
 use v2_schema::{Field, TextRule, Type, Value};
 
 use super::build::Builder;
@@ -18,8 +18,10 @@ const MAX_EMAIL: usize = 254;
 const MAX_URL: usize = 2048;
 /// The longest `MaxLen` of a text: 4 bytes each is 1 MiB.
 const MAX_TEXT_CHARS: usize = 262_144;
+/// The longest `MaxLen` of `bytes`, the same as of a database field.
+const MAX_BYTES: usize = 8 << 20;
 
-const SUPPORTED: &str = "int, float, str, Secret, bool, date, datetime, UUID, Decimal, an Enum, a \
+const SUPPORTED: &str = "int, float, str, Secret, bool, bytes, date, datetime, UUID, Decimal, an Enum, a \
      Literal, a dataclass, a list of these, one of them with `| None`, or a union of them";
 
 pub(crate) struct Shape {
@@ -175,6 +177,12 @@ impl<'py> Tools<'py> {
         }
         if is_class::<PyString>(hint) {
             return plain(rules.text()?);
+        }
+        if is_class::<PyBytes>(hint) {
+            let max_len = rules.byte_limit()?;
+            // The text of the request is checked first, so this cannot fail.
+            let build = self.fields.getattr("bytes_of_text")?.unbind();
+            return Ok(Shape::of(Type::Bytes { max_len }, Builder::FromText(build)));
         }
         if is_class::<Secret>(hint) {
             return Ok(Shape::of(rules.text()?, Builder::Secret));
@@ -482,6 +490,16 @@ impl<'t, 'py> Rules<'t, 'py> {
             stop!("{}: no value can be between {low} and {high}", self.here);
         }
         Ok((low, high))
+    }
+
+    fn byte_limit(&mut self) -> PyResult<usize> {
+        let Some(rule) = self.take("MaxLen")? else {
+            stop!("{}: bytes need a size limit, such as Annotated[bytes, MaxLen(65536)]", self.here);
+        };
+        match rule.getattr("max")?.extract::<usize>() {
+            Ok(max) if (1..=MAX_BYTES).contains(&max) => Ok(max),
+            _ => stop!("{}: MaxLen of bytes is from 1 to {MAX_BYTES}", self.here),
+        }
     }
 
     fn text(&mut self) -> PyResult<Type> {

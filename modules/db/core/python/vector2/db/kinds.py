@@ -1,6 +1,6 @@
 """The kind of a column, read from its type hint. The kinds are those of `Kind`
-in `modules/db/core/src/model.rs`. Limits such as MaxLen are refused here, because
-the catalog has no place for them yet."""
+in `modules/db/core/src/model.rs`. The one limit of the catalog is the MaxLen of
+`bytes`; `schema.py` refuses the other rules."""
 
 import dataclasses
 import datetime
@@ -22,6 +22,7 @@ KIND_OF: dict[type, str] = {
     datetime.date: "date",
     uuid.UUID: "uuid",
     decimal.Decimal: "decimal",
+    bytes: "bytes",
 }
 
 
@@ -60,7 +61,7 @@ def kind_and_nullable(hint: Any, here: str) -> tuple[str, bool]:
     if isinstance(base, type) and base in KIND_OF:
         return KIND_OF[base], nullable
     raise StartupError(
-        f"{here} has the type {base!r}. Use int, float, str, bool, date, datetime, UUID, Decimal or list[...]."
+        f"{here} has the type {base!r}. Use int, float, str, bool, bytes, date, datetime, UUID, Decimal or list[...]."
     )
 
 
@@ -101,6 +102,8 @@ def _shape(base: Any, here: str, seen: tuple[type, ...]) -> Any:
         if len(kinds) == 1 and None not in kinds:
             return kinds.pop()
         raise StartupError(f"{here}: the values of {base.__name__} need one type, such as all str or all int")
+    if base is bytes:
+        raise StartupError(f"{here}: a JSON field cannot hold bytes. Give the bytes a column of their own")
     if isinstance(base, type) and base in KIND_OF:
         return KIND_OF[base]
     raise StartupError(

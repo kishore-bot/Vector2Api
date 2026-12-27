@@ -50,6 +50,7 @@ pub(crate) fn kind(kind: Kind) -> &'static str {
         Kind::Date => "date",
         Kind::Time => "time",
         Kind::Uuid => "uuid",
+        Kind::Bytes => "bytes",
         Kind::Decimal => "decimal",
         Kind::Json => "json",
     }
@@ -79,8 +80,9 @@ fn field(field: &Field) -> Val {
         }),
         Val::Bool(field.encrypted),
         Val::Bool(field.searchable),
-        // A module table has no JSON field.
+        // A module table has no JSON field and no bytes field.
         Val::Null,
+        Val::Int(i64::from(field.max_bytes)),
     ])
 }
 

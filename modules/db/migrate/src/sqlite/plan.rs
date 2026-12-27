@@ -68,7 +68,7 @@ fn check(name: &str, table: &Table) -> Result<(), Error> {
         ["PRIMARY KEY (", "UNIQUE (", "FOREIGN KEY ("].iter().any(|start| text.starts_with(start))
     };
     let index = |text: &String| (text.starts_with('(') || text.starts_with("UNIQUE (")) && text.ends_with(')');
-    let column = |text: &String| ["INTEGER", "REAL", "TEXT"].iter().any(|kind| text.starts_with(kind));
+    let column = |text: &String| ["INTEGER", "REAL", "TEXT", "BLOB"].iter().any(|kind| text.starts_with(kind));
     let ok = table.rules.values().all(rule)
         && table.indexes.values().all(index)
         && table.columns.values().all(column);

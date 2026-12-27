@@ -40,7 +40,13 @@ class Searchable:
 
 @dataclass(frozen=True, slots=True)
 class Encrypted:
-    """Stores a text sealed (AES-256-GCM). It cannot be searched, sorted or unique."""
+    """Stores a text sealed (AES-256-GCM), bound to its tenant, table, field and row.
+    The key is the secret `db.encryption_key`. It cannot be sorted or unique.
+
+    `search=True` stores a keyed hash beside it, so `==` and `!=` work. Whoever
+    reads the database then sees which rows of a tenant hold the same text."""
+
+    search: bool = False
 
 
 @dataclass(frozen=True, slots=True)

@@ -22,6 +22,7 @@ pub fn field(name: &str, kind: Kind, nullable: bool) -> Field {
         refers: None,
         encrypted: false,
         searchable: false,
+        max_bytes: 0,
         shape: None,
     }
 }

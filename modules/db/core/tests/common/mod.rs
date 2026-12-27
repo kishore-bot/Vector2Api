@@ -29,6 +29,8 @@ pub struct Inner {
     pub values: Mutex<Vec<Vec<Datum>>>,
     /// What every cell of an answer holds; a 1 when None.
     pub cell: Mutex<Option<Datum>>,
+    /// A whole row, in place of `cell` in every column.
+    pub row: Mutex<Option<Vec<Datum>>>,
     pub begins: AtomicUsize,
     pub commits: AtomicUsize,
     pub rollbacks: AtomicUsize,
@@ -133,8 +135,9 @@ impl Fake {
         }
         let count = self.0.read_rows.load(Ordering::SeqCst);
         let cell = self.0.cell.lock().ok().and_then(|cell| cell.clone()).unwrap_or(Datum::Int(1));
+        let row = self.0.row.lock().ok().and_then(|row| row.clone()).unwrap_or_else(|| vec![cell; 4]);
         Ok(FakeRows {
-            rows: (0..count).map(|_| vec![cell.clone(); 4]).collect(),
+            rows: (0..count).map(|_| row.clone()).collect(),
         })
     }
 }
@@ -266,6 +269,7 @@ pub fn field(name: &str, kind: Kind) -> Field {
         refers: None,
         encrypted: false,
         searchable: false,
+        max_bytes: 0,
         shape: None,
     }
 }
@@ -341,8 +345,7 @@ pub fn catalog() -> Catalog {
     }
 }
 
-/// The test catalog, with `secret` encrypted. Only the check of a plan takes it;
-/// opening a database refuses encrypted fields.
+/// The test catalog, with `secret` encrypted.
 pub fn encrypted_catalog() -> Catalog {
     let mut cat = catalog();
     cat.models[0].fields[4].encrypted = true;

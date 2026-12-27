@@ -1,8 +1,22 @@
 //! Which fields of each step are read later: by an answer, or by another step
 //! through `Row`. A step gives back only these, so a read never fetches more.
 
-use crate::model::FieldId;
+use crate::model::{Catalog, FieldId};
 use crate::plan::{Answer, Cond, Plan, Step, Test, Value};
+
+/// A sealed field opens only with the key of its row: a step that gives one
+/// gives the key too.
+pub(crate) fn with_keys(cat: &Catalog, plan: &Plan, need: &mut [Vec<FieldId>]) {
+    for (step, list) in plan.steps.iter().zip(need) {
+        let Some(owner) = crate::compile_step::model_of(step).and_then(|id| cat.models.get(usize::from(id.0))) else {
+            continue;
+        };
+        let sealed = |id: &FieldId| owner.fields.get(usize::from(id.0)).is_some_and(|field| field.encrypted);
+        if list.iter().any(sealed) && !list.contains(&owner.key) {
+            list.push(owner.key);
+        }
+    }
+}
 
 /// One list of fields for each step, without duplicates, in first-seen order.
 #[must_use]

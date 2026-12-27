@@ -51,7 +51,15 @@ pub struct Field {
     /// What a JSON field holds. Set for every field of kind `Json` that Python
     /// declares, and for no other.
     pub shape: Option<Arc<Shape>>,
+    /// The most bytes of a value. Above 0 for a field of kind `Bytes`, else 0.
+    pub max_bytes: u32,
 }
+
+/// The end of the name of the hash column of `Encrypted(search=True)`.
+pub const BLIND: &str = "_blind";
+
+/// The longest limit a `Bytes` field can name. MongoDB stops a row at 16 MiB.
+pub const MAX_FIELD_BYTES: u32 = 8 << 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -64,6 +72,8 @@ pub enum Kind {
     Time,
     Uuid,
     Decimal,
+    /// Raw bytes, base64url in JSON. Only equality filters.
+    Bytes,
     /// A list or an object, stored as JSON and checked by the engine.
     Json,
 }
@@ -107,6 +117,15 @@ impl Catalog {
 }
 
 impl Model {
+    /// The hidden column beside an encrypted field that can be asked with `==`.
+    #[must_use]
+    pub fn blind_of(&self, id: FieldId) -> Option<FieldId> {
+        let field = self.fields.get(usize::from(id.0)).filter(|field| field.encrypted)?;
+        let name = format!("{}{BLIND}", field.name);
+        let found = self.fields.iter().position(|other| *other.name == name)?;
+        u16::try_from(found).ok().map(FieldId)
+    }
+
     /// # Panics
     /// The number is not from this model.
     #[must_use]

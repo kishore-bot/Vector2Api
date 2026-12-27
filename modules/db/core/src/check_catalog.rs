@@ -2,7 +2,7 @@
 //! kinds it needs, and encrypted fields are not used as keys or in rules.
 
 use crate::error::{Error, Res};
-use crate::model::{Catalog, Field, FieldId, Kind, Made, Model, ModelId};
+use crate::model::{Catalog, Field, FieldId, Kind, MAX_FIELD_BYTES, Made, Model, ModelId};
 
 pub const MAX_MODELS: usize = 1_000;
 pub const MAX_FIELDS: usize = 256;
@@ -10,21 +10,6 @@ pub const MAX_FIELDS: usize = 256;
 const AT: &str = "check_catalog";
 
 pub fn check(catalog: &Catalog) -> Res<()> {
-    // Encrypted fields need a seal that is not built yet. Refusing them is better
-    // than storing plain text in a field that promises to be sealed.
-    for model in &catalog.models {
-        for field in &model.fields {
-            if field.encrypted {
-                return Err(Error::new(
-                    format!("model \"{}\"", model.name),
-                    format!(
-                        "the field \"{}\" is encrypted; encrypted fields are not available yet, so make it a plain field",
-                        field.name
-                    ),
-                ));
-            }
-        }
-    }
     if catalog.models.len() > MAX_MODELS {
         return Err(Error::new(
             AT,
@@ -89,6 +74,9 @@ fn check_model(catalog: &Catalog, model: &Model) -> Res<()> {
             return Err(Error::new(&at, "a unique rule needs at least one field"));
         }
         for id in &unique.fields {
+            if field_of(model, *id, &at, "unique")?.kind == Kind::Bytes {
+                return Err(Error::new(&at, "bytes cannot be unique; keep a hash of them as text and make that unique"));
+            }
             if field_of(model, *id, &at, "unique")?.encrypted {
                 return Err(Error::new(&at, "an encrypted field cannot be unique; make a plain field unique"));
             }
@@ -96,6 +84,9 @@ fn check_model(catalog: &Catalog, model: &Model) -> Res<()> {
     }
     for index in &model.index {
         for id in index {
+            if field_of(model, *id, &at, "index")?.kind == Kind::Bytes {
+                return Err(Error::new(&at, "bytes cannot be indexed; index a text field"));
+            }
             if field_of(model, *id, &at, "index")?.encrypted {
                 return Err(Error::new(&at, "an encrypted field cannot be indexed; index a plain field"));
             }
@@ -106,8 +97,24 @@ fn check_model(catalog: &Catalog, model: &Model) -> Res<()> {
 
 fn check_field(catalog: &Catalog, field: &Field, at: &str) -> Res<()> {
     let at = format!("{at}: field \"{}\"", field.name);
-    if field.encrypted && !matches!(field.kind, Kind::Text | Kind::Json) {
-        return Err(Error::new(&at, "an encrypted field must be text or json; the sealed bytes are stored as text"));
+    if field.kind == Kind::Bytes {
+        if field.max_bytes == 0 || field.max_bytes > MAX_FIELD_BYTES {
+            return Err(Error::new(&at, format!("bytes need a size limit from 1 to {MAX_FIELD_BYTES}: write Annotated[bytes, MaxLen(n)]")));
+        }
+        if field.searchable || field.refers.is_some() {
+            return Err(Error::new(&at, "bytes cannot be searched or refer to a model; use a text or a key"));
+        }
+        if field.default.as_ref().is_some_and(|value| !value.is_null()) {
+            return Err(Error::new(&at, "bytes have no default value; write `| None` or give the value in add(...)"));
+        }
+    }
+    if field.encrypted {
+        if field.kind != Kind::Text || field.searchable || field.refers.is_some() || field.made.is_some() {
+            return Err(Error::new(&at, "an encrypted field is a plain text: no search, no reference, not made by the engine"));
+        }
+        if field.default.as_ref().is_some_and(|value| !value.is_null()) {
+            return Err(Error::new(&at, "an encrypted field has no default, which would stand open in a migration file"));
+        }
     }
     if field.made == Some(Made::Key) && !matches!(field.kind, Kind::Int | Kind::Uuid) {
         return Err(Error::new(&at, "a made key must be int (counted) or uuid (made from the time)"));

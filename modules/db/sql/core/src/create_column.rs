@@ -19,9 +19,6 @@ pub(crate) fn column(
     if field.made.is_some() && field.default.is_some() {
         return Err(format!("field {name}: a default and a made= rule cannot both be set"));
     }
-    if field.encrypted {
-        return Err(format!("field {name}: encrypted fields are not available; make it a plain field"));
-    }
     let engine = d.engine();
     let mysql = engine == Engine::MySql;
     let mut kind = d.type_name(field.kind).to_owned();

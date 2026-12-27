@@ -8,6 +8,7 @@ use crate::cursor;
 use crate::datum::Datum;
 use crate::driver::{Fault, Rows};
 use crate::failure::Failure;
+use crate::fill::Ctx;
 use crate::json;
 use crate::program::{Col, Reply};
 
@@ -29,13 +30,13 @@ pub struct Done<R> {
 /// Starts the JSON buffer with room for a typical answer.
 const FIRST_BYTES: usize = 256;
 
-pub fn write<R: Rows>(reply: &Reply, done: &Done<R>, json: bool) -> Result<Out, Failure> {
+pub fn write<R: Rows>(reply: &Reply, done: &Done<R>, ctx: &Ctx<'_>, json: bool) -> Result<Out, Failure> {
     if json {
         let mut out = Vec::with_capacity(FIRST_BYTES);
-        write_json(reply, done, &mut out)?;
+        write_json(reply, done, ctx, &mut out)?;
         Ok(Out::Json(out))
     } else {
-        Ok(Out::Cells(cells(reply, done)?))
+        Ok(Out::Cells(cells(reply, done, ctx)?))
     }
 }
 
@@ -75,7 +76,7 @@ fn comma(out: &mut Vec<u8>, index: usize) {
     }
 }
 
-fn write_json<R: Rows>(reply: &Reply, done: &Done<R>, out: &mut Vec<u8>) -> Result<(), Failure> {
+fn write_json<R: Rows>(reply: &Reply, done: &Done<R>, ctx: &Ctx<'_>, out: &mut Vec<u8>) -> Result<(), Failure> {
     match reply {
         Reply::Nothing => out.extend_from_slice(b"null"),
         Reply::Slot(slot) => json::datum(slot_value(done, *slot)?, out).map_err(fault)?,
@@ -88,7 +89,7 @@ fn write_json<R: Rows>(reply: &Reply, done: &Done<R>, out: &mut Vec<u8>) -> Resu
             if found.is_empty() {
                 out.extend_from_slice(b"null");
             } else {
-                json_object(found, 0, cols, out)?;
+                json_object(found, 0, cols, ctx, out)?;
             }
         }
         Reply::Rows { op, cols } | Reply::Groups { op, cols } => {
@@ -96,7 +97,7 @@ fn write_json<R: Rows>(reply: &Reply, done: &Done<R>, out: &mut Vec<u8>) -> Resu
             out.push(b'[');
             for row in 0..found.len() {
                 comma(out, row);
-                json_object(found, row, cols, out)?;
+                json_object(found, row, cols, ctx, out)?;
             }
             out.push(b']');
         }
@@ -106,7 +107,7 @@ fn write_json<R: Rows>(reply: &Reply, done: &Done<R>, out: &mut Vec<u8>) -> Resu
             out.extend_from_slice(b"{\"items\":[");
             for row in 0..shown {
                 comma(out, row);
-                json_object(found, row, cols, out)?;
+                json_object(found, row, cols, ctx, out)?;
             }
             out.extend_from_slice(b"],\"next\":");
             if found.len() > shown && shown > 0 {
@@ -133,7 +134,7 @@ fn write_json<R: Rows>(reply: &Reply, done: &Done<R>, out: &mut Vec<u8>) -> Resu
             for (index, (name, inner)) in items.iter().enumerate() {
                 comma(out, index);
                 out.extend_from_slice(&name.json);
-                write_json(inner, done, out)?;
+                write_json(inner, done, ctx, out)?;
             }
             out.push(b'}');
         }
@@ -142,12 +143,13 @@ fn write_json<R: Rows>(reply: &Reply, done: &Done<R>, out: &mut Vec<u8>) -> Resu
 }
 
 /// One row as an object: each column under its name.
-fn json_object<R: Rows>(found: &R, row: usize, cols: &[Col], out: &mut Vec<u8>) -> Result<(), Failure> {
+fn json_object<R: Rows>(found: &R, row: usize, cols: &[Col], ctx: &Ctx<'_>, out: &mut Vec<u8>) -> Result<(), Failure> {
     out.push(b'{');
     for (index, col) in cols.iter().enumerate() {
         comma(out, index);
         out.extend_from_slice(&col.name.json);
         match &col.shape {
+            _ if col.sealed.is_some() => json::datum(&opened(found, row, col, ctx)?, out).map_err(fault)?,
             Some(shape) if !found.keeps_documents() => {
                 match found.get(row, usize::from(col.column)).map_err(fault)? {
                     Datum::Null => out.extend_from_slice(b"null"),
@@ -164,7 +166,7 @@ fn json_object<R: Rows>(found: &R, row: usize, cols: &[Col], out: &mut Vec<u8>) 
     Ok(())
 }
 
-fn cells<R: Rows>(reply: &Reply, done: &Done<R>) -> Result<Datum, Failure> {
+fn cells<R: Rows>(reply: &Reply, done: &Done<R>, ctx: &Ctx<'_>) -> Result<Datum, Failure> {
     Ok(match reply {
         Reply::Nothing => Datum::Null,
         Reply::Slot(slot) | Reply::Document { slot, .. } => slot_value(done, *slot)?.clone(),
@@ -173,14 +175,14 @@ fn cells<R: Rows>(reply: &Reply, done: &Done<R>) -> Result<Datum, Failure> {
             if found.is_empty() {
                 Datum::Null
             } else {
-                row_cells(found, 0, cols)?
+                row_cells(found, 0, cols, ctx)?
             }
         }
         Reply::Rows { op, cols } | Reply::Groups { op, cols } => {
             let found = rows(done, *op)?;
             let mut out = Vec::with_capacity(found.len());
             for row in 0..found.len() {
-                out.push(row_cells(found, row, cols)?);
+                out.push(row_cells(found, row, cols, ctx)?);
             }
             Datum::List(out.into())
         }
@@ -189,7 +191,7 @@ fn cells<R: Rows>(reply: &Reply, done: &Done<R>) -> Result<Datum, Failure> {
             let shown = page_size(done, *size)?.min(found.len());
             let mut items = Vec::with_capacity(shown);
             for row in 0..shown {
-                items.push(row_cells(found, row, cols)?);
+                items.push(row_cells(found, row, cols, ctx)?);
             }
             let next = if found.len() > shown && shown > 0 {
                 let mut values = Vec::with_capacity(cursor.len());
@@ -209,7 +211,7 @@ fn cells<R: Rows>(reply: &Reply, done: &Done<R>) -> Result<Datum, Failure> {
         Reply::Object(items) => {
             let mut out = Vec::with_capacity(items.len());
             for (_, inner) in items.iter() {
-                out.push(cells(inner, done)?);
+                out.push(cells(inner, done, ctx)?);
             }
             Datum::List(out.into())
         }
@@ -217,9 +219,13 @@ fn cells<R: Rows>(reply: &Reply, done: &Done<R>) -> Result<Datum, Failure> {
 }
 
 /// One row as a list of its values, in the order of the columns.
-fn row_cells<R: Rows>(found: &R, row: usize, cols: &[Col]) -> Result<Datum, Failure> {
+fn row_cells<R: Rows>(found: &R, row: usize, cols: &[Col], ctx: &Ctx<'_>) -> Result<Datum, Failure> {
     let mut values = Vec::with_capacity(cols.len());
     for col in cols {
+        if col.sealed.is_some() {
+            values.push(opened(found, row, col, ctx)?);
+            continue;
+        }
         let value = found.get(row, usize::from(col.column)).map_err(fault)?;
         values.push(match (&col.shape, value) {
             (Some(shape), Datum::Text(text)) => shape.cells(&text, &col.name.text).map_err(fault)?,
@@ -229,4 +235,13 @@ fn row_cells<R: Rows>(found: &R, row: usize, cols: &[Col]) -> Result<Datum, Fail
         });
     }
     Ok(Datum::List(values.into()))
+}
+
+/// The text of an encrypted column of one row.
+fn opened<R: Rows>(found: &R, row: usize, col: &Col, ctx: &Ctx<'_>) -> Result<Datum, Failure> {
+    let value = found.get(row, usize::from(col.column)).map_err(fault)?;
+    let Some((column, key)) = &col.sealed else { return Ok(value) };
+    let key = found.get(row, usize::from(*key)).map_err(fault)?;
+    let keys = ctx.keys.ok_or_else(|| fault(Fault::Broken("an encrypted field needs encryption_key".into())))?;
+    keys.open(column, ctx.tenant, &key, &value).map_err(fault)
 }

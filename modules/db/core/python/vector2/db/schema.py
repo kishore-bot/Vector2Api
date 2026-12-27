@@ -13,8 +13,11 @@ from vector2.db.kinds import kind_and_nullable, shape_of, unwrap_hint
 from vector2.db.markers import Encrypted, Index, Ref, Searchable, SoftDelete, Unique
 from vector2.db.model import ModelDecl, Model, decl_of
 from vector2.errors import StartupError
+from vector2.fields import MaxLen
 
 _OUR_RULES = (Ref, Unique, Index, Searchable, Encrypted, SoftDelete)
+# The most a `bytes` field may name, as `MAX_FIELD_BYTES` of the core.
+_MOST_BYTES = 8 << 20
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -27,6 +30,8 @@ class FieldSpec:
     refers: type | None
     on_delete: str
     encrypted: bool
+    # An encrypted field with a hash column for `==`.
+    search: bool
     searchable: bool
     unique: bool
     across_tenants: bool
@@ -34,6 +39,8 @@ class FieldSpec:
     soft: bool
     # What a JSON field holds, for the core; None for every other kind.
     shape: object
+    # The most bytes of a `bytes` field, else 0.
+    max_bytes: int
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -93,13 +100,14 @@ def _field(cls: type, found: dataclasses.Field, hint: Any, decl: ModelDecl) -> F
     for rule in rules:
         if isinstance(rule, type) and rule in _OUR_RULES:
             raise StartupError(f"{here}: write {rule.__name__}(...) with brackets")
-        if not isinstance(rule, _OUR_RULES):
+        if not isinstance(rule, (*_OUR_RULES, MaxLen)):
             raise StartupError(
                 f"{here}: {rule!r} is not a column rule in the catalog yet. Check the value in the request class."
             )
     kind, nullable = kind_and_nullable(hint, here)
     made = decl.made.get(name)
     _check_made(here, kind, nullable, made)
+    max_bytes = _byte_limit(here, kind, rules, found.default)
     refs = [rule for rule in rules if isinstance(rule, Ref)]
     if len(refs) > 1:
         raise StartupError(f"{here} has more than one Ref")
@@ -116,10 +124,11 @@ def _field(cls: type, found: dataclasses.Field, hint: Any, decl: ModelDecl) -> F
         raise StartupError(f"{here}: Unique(across_tenants=...) needs True or False")
     indexed = any(isinstance(rule, Index) for rule in rules)
     encrypted = any(isinstance(rule, Encrypted) for rule in rules)
+    search = any(isinstance(rule, Encrypted) and rule.search for rule in rules)
+    if encrypted and found.default is not dataclasses.MISSING and found.default is not None:
+        raise StartupError(f"{here}: an encrypted field has no default, which would stand open in a migration file")
     if encrypted and (kind != "text" or made is not None or refs or searchable or uniques or indexed):
         raise StartupError(f"{here}: Encrypted() suits a plain str: no key, Ref, Unique, Index or Searchable")
-    if encrypted:
-        raise StartupError(f"{here}: encrypted fields are not available yet (nothing seals them). Keep a plain str until sealing exists")
     default = None if found.default is dataclasses.MISSING or made is not None else found.default
     return FieldSpec(
         name=name,
@@ -130,6 +139,7 @@ def _field(cls: type, found: dataclasses.Field, hint: Any, decl: ModelDecl) -> F
         refers=_target(cls, name, refs[0], here) if refs else None,
         on_delete=refs[0].on_delete if refs else "restrict",
         encrypted=encrypted,
+        search=search,
         searchable=searchable,
         unique=bool(uniques),
         across_tenants=bool(uniques) and uniques[-1].across_tenants,
@@ -138,7 +148,21 @@ def _field(cls: type, found: dataclasses.Field, hint: Any, decl: ModelDecl) -> F
         soft=soft,
         # A column that may be empty says so itself; the shape is of what it holds.
         shape=shape_of(unwrap_hint(hint)[0], here) if kind == "json" else None,
+        max_bytes=max_bytes,
     )
+
+
+def _byte_limit(here: str, kind: str, rules: list[Any], default: object) -> int:
+    limits = [rule for rule in rules if isinstance(rule, MaxLen)]
+    if kind != "bytes":
+        if limits:
+            raise StartupError(f"{here}: MaxLen is a column rule for bytes only. Check the value in the request class.")
+        return 0
+    if len(limits) != 1 or type(limits[0].max) is not int or not 1 <= limits[0].max <= _MOST_BYTES:
+        raise StartupError(f"{here}: bytes need one size limit from 1 to {_MOST_BYTES}: Annotated[bytes, MaxLen(65536)]")
+    if default is not dataclasses.MISSING and default is not None:
+        raise StartupError(f"{here}: bytes have no default value. Write `| None`, or give the value in add(...)")
+    return limits[0].max
 
 
 def _check_made(here: str, kind: str, nullable: bool, made: str | None) -> None:
@@ -227,6 +251,9 @@ def _check_encrypted(spec: ModelSpec) -> None:
     sealed = [found.name for found in spec.fields if found.encrypted]
     if not sealed:
         return
+    for found in spec.fields:
+        if found.search and any(other.name == f"{found.name}_blind" for other in spec.fields):
+            raise StartupError(f"{spec.name}.{found.name}_blind: this name is the hash column of {found.name}. Rename the field")
     if spec.tenant in sealed:
         raise StartupError(f"{spec.name}.{spec.tenant}: the tenant cannot be Encrypted()")
     if any(found.made == "key" and found.kind == "int" for found in spec.fields):

@@ -50,6 +50,7 @@ pub(crate) fn datum(kind: Kind, name: &str, raw: Option<RawBsonRef<'_>>) -> Resu
         (Kind::Decimal, RawBsonRef::Int64(number)) => Datum::Text(number.to_string().into()),
         (Kind::Date, RawBsonRef::DateTime(at)) => Datum::Text(date(at.timestamp_millis())?.into()),
         (Kind::Time, RawBsonRef::DateTime(at)) => Datum::Time(micros(at.timestamp_millis())?),
+        (Kind::Bytes, RawBsonRef::Binary(binary)) => Datum::Bytes(binary.bytes.into()),
         _ => return Err(wrong(name)),
     })
 }

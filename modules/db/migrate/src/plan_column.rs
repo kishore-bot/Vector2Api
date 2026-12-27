@@ -45,7 +45,7 @@ impl ColumnSpec {
     }
 }
 
-const KINDS: [v2_db::model::Kind; 9] = [
+const KINDS: [v2_db::model::Kind; 10] = [
     v2_db::model::Kind::Bool,
     v2_db::model::Kind::Int,
     v2_db::model::Kind::Float,
@@ -55,6 +55,7 @@ const KINDS: [v2_db::model::Kind; 9] = [
     v2_db::model::Kind::Uuid,
     v2_db::model::Kind::Decimal,
     v2_db::model::Kind::Json,
+    v2_db::model::Kind::Bytes,
 ];
 
 fn bad(table: &str, column: &str, why: &str) -> Error {

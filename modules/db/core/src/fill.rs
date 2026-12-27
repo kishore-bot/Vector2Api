@@ -10,6 +10,7 @@ use crate::driver::{Fault, Rows};
 use crate::op::Slot;
 use crate::plan::Math;
 use crate::program::Source;
+use crate::seal::Keys;
 use crate::{new_key, search};
 
 static NULL: Datum = Datum::Null;
@@ -19,6 +20,14 @@ pub struct Ctx<'a> {
     pub args: &'a [Datum],
     pub tenant: &'a Datum,
     pub now: i64,
+    /// The keys of the encrypted fields of the entry.
+    pub keys: Option<&'a Keys>,
+}
+
+impl<'a> Ctx<'a> {
+    fn keys(&self) -> Result<&'a Keys, Fault> {
+        self.keys.ok_or_else(|| Fault::Broken("an encrypted field needs encryption_key".into()))
+    }
 }
 
 /// The value at `path` inside `value`. A missing value stays None all the way.
@@ -56,6 +65,52 @@ pub fn eval<R: Rows>(
     match src {
         Source::Const(datum) => Ok(datum.clone()),
         Source::Arg { arg, path } => Ok(walk(ctx.args, *arg, path)?.clone()),
+        Source::Slot(slot) => slots
+            .get(usize::from(slot.0))
+            .cloned()
+            .ok_or_else(|| Fault::Broken("a value reads a slot that is not filled".into())),
+        Source::Seal { of, key, column, many } => {
+            let value = eval(of, ctx, slots, results)?;
+            let row = eval(key, ctx, slots, results)?;
+            let keys = ctx.keys()?;
+            if !*many {
+                return keys.seal(column, ctx.tenant, &row, &value);
+            }
+            match (value, row) {
+                (Datum::List(values), Datum::List(rows)) if values.len() == rows.len() => {
+                    let sealed = values
+                        .iter()
+                        .zip(rows.iter())
+                        .map(|(value, row)| keys.seal(column, ctx.tenant, row, value))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    Ok(Datum::List(sealed.into()))
+                }
+                _ => Err(Fault::Broken("the lists of an add have different lengths".into())),
+            }
+        }
+        Source::Open { of, key, column } => {
+            let value = eval(of, ctx, slots, results)?;
+            let row = eval(key, ctx, slots, results)?;
+            ctx.keys()?.open(column, ctx.tenant, &row, &value)
+        }
+        Source::Blind { of, column, many } => {
+            let value = eval(of, ctx, slots, results)?;
+            let keys = ctx.keys()?;
+            match value {
+                Datum::List(values) if *many => {
+                    let hashes = values
+                        .iter()
+                        .map(|value| keys.blind(column, ctx.tenant, value))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    Ok(Datum::List(hashes.into()))
+                }
+                value => keys.blind(column, ctx.tenant, &value),
+            }
+        }
+        Source::BlindAll { of, column } => {
+            let value = eval(of, ctx, slots, results)?;
+            Ok(Datum::List(ctx.keys()?.blind_all(column, ctx.tenant, &value)?.into()))
+        }
         Source::Now => Ok(Datum::Time(ctx.now)),
         Source::Tenant => Ok(ctx.tenant.clone()),
         Source::Prior { op, column } => {
@@ -198,6 +253,13 @@ pub fn check(checks: &[Check], slots: &[Datum]) -> Result<(), Failure> {
                         "a value does not have the form of a {} field",
                         kind_name(*kind)
                     ))));
+                }
+            }
+            Check::Bytes(slot, max) => {
+                let too_long = |value: &Datum| matches!(value, Datum::Bytes(raw) if raw.len() > *max as usize);
+                let value = slots.get(usize::from(slot.0)).unwrap_or(&NULL);
+                if too_long(value) || matches!(value, Datum::List(items) if items.iter().any(too_long)) {
+                    return Err(Failure::refused("E_VALIDATION", &format!("a value is longer than the {max} bytes its field takes")));
                 }
             }
             Check::Search(slot) => match slots.get(usize::from(slot.0)).unwrap_or(&NULL) {

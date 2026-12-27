@@ -37,6 +37,7 @@ pub fn scalar(datum: &Datum, kind: Kind) -> Result<Value, Fault> {
             Value::Bytes(text.as_bytes().to_vec())
         }
         Datum::Time(micros) => time::to_value(*micros)?,
+        Datum::Bytes(raw) if kind == Kind::Bytes => Value::Bytes(raw.to_vec()),
         Datum::Bytes(_) => return Err(Fault::Form("bytes are not stored in this column".into())),
         Datum::List(_) => return Err(Fault::Broken("a list was given where one value belongs".into())),
     })
@@ -94,6 +95,7 @@ pub fn datum(kind: Kind, value: &Value) -> Result<Datum, Fault> {
             Kind::Float if number.is_finite() => Datum::Float(f64::from(*number)),
             _ => return Err(bad()),
         },
+        Value::Bytes(raw) if kind == Kind::Bytes => Datum::Bytes(raw.as_slice().into()),
         Value::Bytes(raw) => text_datum(kind, raw).ok_or_else(bad)?,
         Value::Date(year, month, day, hour, minute, second, micro) => match kind {
             Kind::Date => Datum::Text(time::date_text(*year, *month, *day).into()),
@@ -123,7 +125,8 @@ fn text_datum(kind: Kind, raw: &[u8]) -> Option<Datum> {
             "1" => true,
             _ => return None,
         }),
-        Kind::Time => return None,
+        // `datum` reads bytes before it looks for a text.
+        Kind::Time | Kind::Bytes => return None,
     })
 }
 
@@ -171,5 +174,18 @@ mod tests {
     #[test]
     fn a_bool_is_a_number_on_the_wire() {
         assert_eq!(scalar(&Datum::Bool(true), Kind::Bool).unwrap(), Value::Int(1));
+    }
+}
+
+#[cfg(test)]
+mod bytes_tests {
+    use super::*;
+
+    #[test]
+    fn bytes_go_and_come_back_unchanged() {
+        let sent = scalar(&Datum::Bytes(vec![0, 255].into()), Kind::Bytes).unwrap();
+        assert_eq!(sent, Value::Bytes(vec![0, 255]));
+        assert_eq!(datum(Kind::Bytes, &sent).unwrap(), Datum::Bytes(vec![0, 255].into()));
+        assert!(scalar(&Datum::Bytes(vec![0].into()), Kind::Text).is_err());
     }
 }

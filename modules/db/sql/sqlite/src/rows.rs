@@ -77,7 +77,6 @@ fn datum(kind: Kind, cell: &Value) -> Result<Datum, String> {
             Datum::Time(time::micros(text).ok_or_else(|| "a time column holds no time".to_owned())?)
         }
         Value::Text(text) => Datum::Text(Arc::from(text.as_str())),
-        // As PostgreSQL reads BYTEA. No kind of field is bytes, and JSON refuses them.
         Value::Blob(bytes) => Datum::Bytes(Arc::from(bytes.as_slice())),
     })
 }

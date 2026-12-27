@@ -27,6 +27,10 @@ impl<B: Backend> Glue<B> {
             .map(|word| text(word, AT).map(str::to_owned))
             .collect::<Result<Vec<String>, crate::error::Error>>()?;
         let flavor = text(&f[3], AT)?.to_owned();
+        // The same for every database, so the core runs it itself.
+        if words.first().is_some_and(|word| word == "turn-key") {
+            return self.turn_keys(&entry).await;
+        }
         let catalog = self.catalog_of(&entry);
         let ddl = self.ddl_of(&entry);
         let settings = Arc::clone(&self.inner.settings);
@@ -52,5 +56,18 @@ impl<B: Backend> Glue<B> {
                 Err(Error::refused(code, &error.shown))
             }
         }
+    }
+
+    /// `vector2 db turn-key`: every owner of the entry seals its values again.
+    async fn turn_keys(&self, entry: &str) -> Result<Reply, Error> {
+        let databases: Vec<_> =
+            self.lock().loads.iter().filter(|load| load.entry == entry && !load.fixed).map(|load| Arc::clone(&load.db)).collect();
+        let mut written = 0;
+        for db in databases {
+            db.has_keys().map_err(|text| Error::refused("E_VALIDATION", text))?;
+            written += db.turn_key().await?;
+        }
+        let out = format!("{written} values sealed again with the current key");
+        Ok(Reply::Value(Val::list([Val::Int(0), Val::Text(out)])))
     }
 }

@@ -2,7 +2,7 @@
 //! chosen by how the value is used (`Enc`): a plain value, a sort key of a decimal,
 //! its words, or a search query.
 
-use neo4rs::{BoltBoolean, BoltFloat, BoltInteger, BoltList, BoltNull, BoltString, BoltType};
+use neo4rs::{BoltBoolean, BoltBytes, BoltFloat, BoltInteger, BoltList, BoltNull, BoltString, BoltType};
 use v2_db::datum::Datum;
 use v2_db::driver::Fault;
 use v2_db::model::Kind;
@@ -104,7 +104,7 @@ fn value(kind: Kind, datum: &Datum) -> Result<BoltType, Fault> {
         // JSON is stored as text, and the core gives it as the text of the document.
         (Kind::Json, Datum::Text(text)) => string(text),
         (Kind::Json, _) => return Err(Fault::Broken("a JSON value must come as the text of its document".into())),
-        (_, Datum::Bytes(_)) => return Err(form("bytes cannot be stored on Neo4j")),
+        (Kind::Bytes, Datum::Bytes(raw)) => BoltType::Bytes(BoltBytes::new(bytes::Bytes::copy_from_slice(raw))),
         _ => return Err(Fault::Form(format!("a value does not have the kind {kind:?}"))),
     })
 }
@@ -134,4 +134,16 @@ fn list(datum: &Datum, each: impl Fn(&Datum) -> Result<BoltType, Fault>) -> Resu
 
 fn form(text: &str) -> Fault {
     Fault::Form(text.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bytes_are_a_byte_array() {
+        let found = encode(Enc::Value(Kind::Bytes), &Datum::Bytes(vec![0, 255].into())).unwrap();
+        assert!(matches!(found, BoltType::Bytes(bytes) if bytes.value.as_ref() == [0, 255]));
+        assert!(encode(Enc::Value(Kind::Text), &Datum::Bytes(vec![0].into())).is_err());
+    }
 }

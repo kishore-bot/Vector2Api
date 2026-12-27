@@ -217,12 +217,14 @@ fn add(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
         let src = b.written(*model, *field, src, is_item)?;
         let kind = b.field(*model, *field)?.kind;
         let slot = b.lift(src, if is_item { None } else { like }, Some(kind));
+        b.byte_limit(*model, *field, slot)?;
         written.push((*field, slot));
     }
     b.item = None;
     let given: Vec<FieldId> = clocks.iter().map(|(field, _)| *field).collect();
     complete_row(b, index, *model, &mut written, like, &given)?;
     let owned = b.owned(&written, *model, many)?;
+    b.seal_new(*model, &mut written, many)?;
     let give = b.needed[index].clone();
     let (op, shape) = if many {
         (
@@ -328,6 +330,10 @@ fn change(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
     let mut puts = b.puts(*model, set)?;
     b.bump(*model, &mut puts)?;
     let owned = b.owned(&slots_of(&puts), *model, false)?;
+    if b.seals(*model, set.iter().map(|(field, _)| *field))? {
+        let row = b.key_of_change(*model, wheres)?;
+        b.seal_puts(*model, &mut puts, row)?;
+    }
     // A change locks its rows first, so two requests lock the same rows in the
     // same order (the lock is the same as the one a read takes).
     b.lock(*model, filter.clone());
@@ -399,6 +405,7 @@ fn save(b: &mut Build<'_>, step: &Step) -> Res<()> {
     let mut puts = b.puts(*model, set)?;
     b.bump(*model, &mut puts)?;
     let owned = b.owned(&slots_of(&puts), *model, false)?;
+    b.seal_puts(*model, &mut puts, key_slot)?;
     let key_name = b.field_name(*model, owner.key)?;
     match version {
         Some(value) => {
@@ -651,9 +658,6 @@ pub fn reply(b: &mut Build<'_>, answer: &Answer) -> Res<Reply> {
     Ok(match answer {
         Answer::Nothing => Reply::Nothing,
         Answer::Value(value) => {
-            if let Value::Const(Datum::Bytes(_)) = value {
-                return Err(b.fail("the answer is bytes; a JSON answer cannot hold bytes, so answer text"));
-            }
             let slot = b.slot_of(value)?;
             match b.sources.get(usize::from(slot.0)) {
                 Some(Source::Cells { shape, field, .. }) => Reply::Document {
@@ -695,6 +699,7 @@ pub fn reply(b: &mut Build<'_>, answer: &Answer) -> Res<Reply> {
                     name: Name::new(name),
                     column: u16::try_from(place).unwrap_or(u16::MAX),
                     shape: None,
+                    sealed: None,
                 })
                 .collect();
             Reply::Groups {
@@ -725,10 +730,20 @@ fn columns(b: &Build<'_>, step: u16, produced: &Produced, fields: &[(Box<str>, F
             let column = crate::program::column_of(&produced.cols, *field).ok_or_else(|| {
                 b.fail(format!("the answer reads field {}, which the step does not give", field.0))
             })?;
+            let found = b.field(model, *field)?;
+            let sealed = if found.encrypted {
+                let owner = b.model(model)?;
+                let key = crate::program::column_of(&produced.cols, owner.key)
+                    .ok_or_else(|| b.fail("internal: a sealed field needs the key of its row"))?;
+                Some((crate::seal::Column::of(owner, *field), key))
+            } else {
+                None
+            };
             Ok(Col {
                 name: Name::new(name),
                 column,
-                shape: b.field(model, *field)?.shape.clone(),
+                shape: found.shape.clone(),
+                sealed,
             })
         })
         .collect()

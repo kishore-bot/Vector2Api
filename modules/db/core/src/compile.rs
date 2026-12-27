@@ -198,9 +198,12 @@ impl<'a> Build<'a> {
             | Source::Repeat { of, .. }
             | Source::Document { of, .. }
             | Source::Cells { of, .. }
+            | Source::Blind { of, .. }
+            | Source::BlindAll { of, .. }
             | Source::NoNulls { of } => self.reads_open(of),
+            Source::Seal { of, key, .. } | Source::Open { of, key, .. } => self.reads_open(of) || self.reads_open(key),
             // `NewKey` reads only slots that are filled before it is.
-            Source::Const(_) | Source::Arg { .. } | Source::Now | Source::Tenant | Source::NewKey { .. } => false,
+            Source::Const(_) | Source::Slot(_) | Source::Arg { .. } | Source::Now | Source::Tenant | Source::NewKey { .. } => false,
         }
     }
 
@@ -262,6 +265,14 @@ impl<'a> Build<'a> {
     /// The value of the slot must have the kind of a field once its trip has filled it.
     pub fn typed(&mut self, slot: Slot, kind: Kind) {
         let check = Check::Kind(slot, kind);
+        if !self.open.checks.contains(&check) {
+            self.open.checks.push(check);
+        }
+    }
+
+    /// The slot, or each item of its list, holds at most `max` bytes.
+    pub fn bytes_slot(&mut self, slot: Slot, max: u32) {
+        let check = Check::Bytes(slot, max);
         if !self.open.checks.contains(&check) {
             self.open.checks.push(check);
         }
@@ -365,6 +376,9 @@ pub fn slots_of(puts: &[(FieldId, Put)]) -> Vec<(FieldId, Slot)> {
 
 /// Compiles one variant of the plan: the `mask` says which `optional(...)` are left out.
 pub fn compile(cat: &Catalog, plan: &Plan, needed: &[Vec<FieldId>], mask: u64) -> Res<Compiled> {
+    let mut needed = needed.to_vec();
+    crate::needed::with_keys(cat, plan, &mut needed);
+    let needed = needed.as_slice();
     let mut build = Build::new(cat, plan, needed, mask);
     for (index, step) in plan.steps.iter().enumerate() {
         crate::compile_step::step(&mut build, index, step)?;

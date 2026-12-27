@@ -71,15 +71,13 @@ const REFUSED: &[(&str, &str)] = &[
     ("replica_max_lag", "read replicas are not in this module; remove it"),
     ("allow_admin_sql", "Neo4j has no SQL; remove allow_admin_sql"),
     ("long_transaction", "long transactions are not logged by this module; remove long_transaction"),
-    ("encryption_key", "encrypted fields are a separate module; remove encryption_key"),
-    ("old_encryption_keys", "encrypted fields are a separate module; remove it"),
     ("cache_entries", "the cache is a separate module; remove cache_entries"),
     ("cache_bytes", "the cache is a separate module; remove cache_bytes"),
     ("cache_max_ttl", "the cache is a separate module; remove cache_max_ttl"),
 ];
 
 const KNOWN: &[&str] = &[
-    "kind", "host", "port", "name", "user", "password", "tls", "ca", "pool", "wait",
+    "kind", "host", "port", "name", "user", "password", "tls", "ca", "pool", "wait", "encryption_key", "old_encryption_keys",
     "statement_timeout", "transaction_timeout", "check", "migrate", "migrate_wait", "migrate_user",
     "migrate_password",
 ];

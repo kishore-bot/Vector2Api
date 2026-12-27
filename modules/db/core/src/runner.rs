@@ -60,6 +60,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
             args,
             tenant: &tenant,
             now,
+            keys: self.keys.as_deref(),
         };
         match tx {
             Some(id) => self.in_transaction(ready, number, id, &ctx, json).await,
@@ -69,7 +70,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
                     limit: self.statement,
                 };
                 let done = self.exec(ready, number, Link::Once(begin), &ctx).await?;
-                reply::write(&program.reply, &done, json).inspect_err(|error| self.log_form(program, error))
+                reply::write(&program.reply, &done, &ctx, json).inspect_err(|error| self.log_form(program, error))
             }
             None if self.takes_alone(ready, number)? => {
                 let begin = Begin {
@@ -77,7 +78,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
                     limit: self.statement,
                 };
                 let done = self.exec(ready, number, Link::Once(begin), &ctx).await?;
-                reply::write(&program.reply, &done, json).inspect_err(|error| self.log_form(program, error))
+                reply::write(&program.reply, &done, &ctx, json).inspect_err(|error| self.log_form(program, error))
             }
             None => self.own(ready, number, &ctx, json).await,
         }
@@ -153,7 +154,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
             let mut tx = self.driver.begin(begin).await.map_err(|fault| self.log_fault(fault))?;
             let result = self.exec(ready, number, Link::Tx(&mut tx), ctx).await;
             let outcome = match result {
-                Ok(done) => match reply::write(&program.reply, &done, json)
+                Ok(done) => match reply::write(&program.reply, &done, ctx, json)
                     .inspect_err(|error| self.log_form(program, error))
                 {
                     Ok(out) => self
@@ -224,7 +225,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
             Err(fault) => Err(Failure::Fault(fault)),
         };
         let outcome = result.and_then(|done| {
-            reply::write(&program.reply, &done, json).inspect_err(|error| self.log_form(program, error))
+            reply::write(&program.reply, &done, ctx, json).inspect_err(|error| self.log_form(program, error))
         });
         let poison = match &outcome {
             Ok(_) => false,

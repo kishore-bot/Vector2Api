@@ -61,6 +61,7 @@ fn filled(model: &Model, columns: &[&str]) -> Result<Option<Document>, String> {
             Kind::Date | Kind::Time => "date",
             Kind::Decimal => "decimal",
             Kind::Json => return Err(format!("{}.{} is JSON and cannot be unique", model.name, field.name)),
+            Kind::Bytes => return Err(format!("{}.{} is bytes and cannot be unique", model.name, field.name)),
         };
         only.insert(&*field.name, doc! { "$type": stored });
     }

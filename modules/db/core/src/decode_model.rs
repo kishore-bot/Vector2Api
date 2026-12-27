@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use v2_sdk::Val;
 
-use crate::cells::{MAX_DEPTH, boolean, datum, fields, id, ids, list, option, parts, text, variant};
+use crate::cells::{MAX_DEPTH, boolean, datum, fields, id, ids, int, list, option, parts, text, variant};
 use crate::error::{Error, Res};
 use crate::model::{
     Catalog, Field, FieldId, Kind, Made, Model, ModelId, OnDelete, Reference, Unique,
@@ -77,11 +77,11 @@ fn model(raw: &Val) -> Res<Model> {
     })
 }
 
-/// Nine fields: name, kind, nullable, made, default, refers, encrypted, searchable,
-/// and the shape of a JSON field.
+/// Ten fields: name, kind, nullable, made, default, refers, encrypted, searchable,
+/// the shape of a JSON field, and the most bytes of a bytes field.
 fn field(raw: &Val) -> Res<Field> {
     const AT: &str = "decode_field";
-    let f = fields(raw, 9, AT)?;
+    let f = fields(raw, 10, AT)?;
     let made = match option(&f[3]) {
         Some(value) => Some(made(text(value, AT)?)?),
         None => None,
@@ -124,6 +124,7 @@ fn field(raw: &Val) -> Res<Field> {
         encrypted: boolean(&f[6], AT)?,
         searchable: boolean(&f[7], AT)?,
         shape,
+        max_bytes: u32::try_from(int(&f[9], AT)?).map_err(|_| Error::new(AT, format!("field \"{name}\": the byte limit is out of range")))?,
     })
 }
 
@@ -211,10 +212,11 @@ pub(crate) fn kind(name: &str) -> Res<Kind> {
         "uuid" => Kind::Uuid,
         "decimal" => Kind::Decimal,
         "json" => Kind::Json,
+        "bytes" => Kind::Bytes,
         other => {
             return Err(Error::new(
                 "decode_field",
-                format!("unknown kind \"{other}\"; write one of bool, int, float, text, date, time, uuid, decimal, json"),
+                format!("unknown kind \"{other}\"; write one of bool, int, float, text, date, time, uuid, decimal, json, bytes"),
             ));
         }
     })

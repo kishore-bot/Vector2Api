@@ -100,6 +100,10 @@ impl v2_db::Backend for PostgresBackend {
         Self::command_with_ddl(settings, entry, catalog, &[], folder, words, flavor).await
     }
 
+    fn encryption_keys(settings: &PostgresSettings, entry: &str) -> Option<(String, Option<String>)> {
+        v2_db::seal::from_pairs(settings.pairs(entry)?)
+    }
+
     fn open(settings: &PostgresSettings, entry: &str) -> Result<PgDriver, Error> {
         let Some((_, pairs)) = settings.entries.iter().find(|(name, _)| name == entry) else {
             return Err(Error::failed(

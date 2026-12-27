@@ -75,6 +75,10 @@ impl v2_db::Backend for Neo4jBackend {
         settings.check()
     }
 
+    fn encryption_keys(settings: &Neo4jSettings, entry: &str) -> Option<(String, Option<String>)> {
+        v2_db::seal::from_pairs(settings.pairs(entry)?)
+    }
+
     fn open(settings: &Neo4jSettings, entry: &str) -> Result<NeoDriver, Error> {
         NeoDriver::new(&settings.entry(entry)?).map_err(|text| refused(&text))
     }

@@ -17,6 +17,7 @@ pub fn field(name: &str, kind: Kind, nullable: bool) -> Field {
         refers: None,
         encrypted: false,
         searchable: false,
+        max_bytes: 0,
         shape: None,
     }
 }
@@ -129,6 +130,7 @@ pub fn prices() -> v2_db::model::Model {
         refers: None,
         encrypted: false,
         searchable: false,
+        max_bytes: 0,
         shape: None,
     };
     let mut id = field("id", Kind::Int);

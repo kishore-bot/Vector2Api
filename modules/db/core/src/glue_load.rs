@@ -14,6 +14,7 @@ use crate::glue::{Glue, Load, TokioPause};
 use crate::model::Catalog;
 use crate::owners;
 use crate::plan::Plan;
+use crate::seal::Keys;
 
 const AT: &str = "db.glue";
 
@@ -60,12 +61,20 @@ impl<B: Backend> Glue<B> {
         plans: &[Plan],
     ) -> Result<Db<B::Driver, TokioPause>, Error> {
         if let Some(other) = shared {
-            return Ok(other.join(catalog, plans)?);
+            let joined = other.join(catalog, plans)?;
+            joined.has_keys().map_err(|text| Error::refused("bad_settings", text))?;
+            return Ok(joined);
         }
         let driver = B::open(&self.inner.settings, name)?;
         let mut db = Db::new(driver, TokioPause, catalog, plans, Limits::default())?;
         let host = self.inner.host;
         db.set_log(Arc::new(move |text: &str| host.log(Level::Error, text)));
+        if let Some((current, old)) = B::encryption_keys(&self.inner.settings, name) {
+            let keys = Keys::parse(&current, old.as_deref())
+                .map_err(|text| Error::refused("bad_settings", format!("the database entry {name:?}: {text}")))?;
+            db.set_keys(keys);
+        }
+        db.has_keys().map_err(|text| Error::refused("bad_settings", text))?;
         Ok(db)
     }
 

@@ -72,7 +72,7 @@ fn program(name: String, text: Text, statement: &Statement) -> Program {
     } else {
         let cols = (0..statement.kinds.len())
             .filter_map(|at| u16::try_from(at).ok())
-            .map(|column| Col { name: Name::new(&format!("c{column}")), column, shape: None })
+            .map(|column| Col { name: Name::new(&format!("c{column}")), column, shape: None, sealed: None })
             .collect();
         Reply::Rows { op: 0, cols }
     };

@@ -51,6 +51,7 @@ pub(crate) fn write(ty: &Type, raw: Option<&[u8]>, out: &mut Vec<u8>) -> Result<
             let text = std::str::from_utf8(raw).map_err(|_| bad())?;
             write_str(out, text);
         }
+        Type::BYTEA => v2_schema::base64url::write_bytes(out, raw),
         _ => return Err(Fault::Form(format!("the type {ty} has no JSON form here"))),
     }
     Ok(())

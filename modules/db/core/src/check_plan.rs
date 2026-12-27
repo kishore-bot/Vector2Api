@@ -125,9 +125,21 @@ fn check_step(ctx: &Ctx<'_>, step: &Step, givens: &mut usize) -> Res<()> {
             check_orders(ctx, *model, order)?;
             check_size(ctx, Some(limit), MAX_ROWS)?;
             cv::value(ctx, limit, Allow::NONE)?;
+            for (field, _) in set {
+                if ctx.field(*model, *field)?.encrypted {
+                    return Err(ctx.fail("take cannot write an encrypted field, because it is bound to one row; use save"));
+                }
+            }
             crate::check_module::change(ctx, *model, set, "take")
         }
-        Step::Put { model, values, on, set } => crate::check_module::put(ctx, *model, values, on, set),
+        Step::Put { model, values, on, set } => {
+            for (field, _) in values.iter().chain(set) {
+                if ctx.field(*model, *field)?.encrypted {
+                    return Err(ctx.fail("put cannot write an encrypted field, because the key of an existing row is not known; use get, then add or save"));
+                }
+            }
+            crate::check_module::put(ctx, *model, values, on, set)
+        }
         Step::Page { model, wheres, order, size, cursor } => {
             ctx.model(*model)?;
             check_wheres(ctx, *model, wheres, givens)?;
@@ -163,10 +175,20 @@ fn check_cond(ctx: &Ctx<'_>, cond: &Cond, model: ModelId, given_ok: bool, givens
     match cond {
         Cond::Compare { field, sign, value } => {
             let owner = ctx.field(model, *field)?;
+            if owner.encrypted && ctx.model(model)?.blind_of(*field).is_some() {
+                if !matches!(sign, crate::plan::Sign::Equal | crate::plan::Sign::NotEqual) {
+                    return Err(ctx.fail(format!("field \"{}\" is encrypted: it is compared with == and != only", owner.name)));
+                }
+                cv::value(ctx, value, Allow::NONE)?;
+                return cv::fits(ctx, owner, value);
+            }
             plain(ctx, owner, "compared")?;
             // Whether it is empty can be asked of any field.
             if !matches!(value, Value::Const(Datum::Null)) {
-                scalar(ctx, owner, "compared")?;
+                let equality = matches!(sign, crate::plan::Sign::Equal | crate::plan::Sign::NotEqual);
+                if !(owner.kind == Kind::Bytes && equality) {
+                    scalar(ctx, owner, "compared")?;
+                }
             }
             if let Value::Clock(plus) = value {
                 return cv::clock(ctx, owner, plus.as_deref());

@@ -11,6 +11,7 @@ use crate::model::Catalog;
 use crate::plan::Plan;
 use crate::ready::{self, Ready};
 use crate::retry::Pause;
+use crate::seal::Keys;
 use crate::tx::Sessions;
 
 /// The limits of one database module. Each one is a number, never unbounded.
@@ -49,6 +50,8 @@ pub struct Db<D: Driver, P: Pause> {
     pub(crate) plans: Vec<Ready<D>>,
     pub(crate) sessions: Arc<Sessions<D::Tx>>,
     pub(crate) statement: Duration,
+    /// The keys of the encrypted fields. None when the entry has no key.
+    pub(crate) keys: Option<Arc<Keys>>,
 }
 
 impl<D: Driver, P: Pause> Db<D, P> {
@@ -65,6 +68,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
             plans: compiled,
             sessions: Arc::new(Sessions::new(limits.max_open, limits.idle)),
             statement: limits.statement,
+            keys: None,
         })
     }
 
@@ -86,6 +90,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
             plans: compiled,
             sessions: Arc::clone(&self.sessions),
             statement: self.statement,
+            keys: self.keys.clone(),
         })
     }
 
@@ -113,6 +118,26 @@ impl<D: Driver, P: Pause> Db<D, P> {
     #[must_use]
     pub fn one_writer(&self) -> bool {
         self.driver.one_writer()
+    }
+
+    /// The keys of the entry, for its encrypted fields.
+    pub fn set_keys(&mut self, keys: Keys) {
+        self.keys = Some(Arc::new(keys));
+    }
+
+    /// Refuses a database with encrypted fields and no key.
+    ///
+    /// # Errors
+    /// The text says which secret to set.
+    pub(crate) fn has_keys(&self) -> Result<(), String> {
+        let sealed = self.catalog.models.iter().find(|model| model.fields.iter().any(|field| field.encrypted));
+        match sealed {
+            Some(model) if self.keys.is_none() => Err(format!(
+                "{} has Encrypted() fields: store a key with `vector2 secrets set db.encryption_key` (db.NAME.encryption_key for another entry)",
+                model.name
+            )),
+            _ => Ok(()),
+        }
     }
 
     /// Sends the database text of every fault to this sink.

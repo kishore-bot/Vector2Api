@@ -50,7 +50,7 @@ impl Config {
         let here = if entry.is_empty() { "[db]".to_owned() } else { format!("[db.{entry}]") };
         let get = |key: &str| pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
         for (key, _) in pairs {
-            let known = matches!(key.as_str(), "kind" | "name" | "readers" | "wait" | "statement_timeout" | "check" | "migrate" | "migrate_wait");
+            let known = matches!(key.as_str(), "encryption_key" | "old_encryption_keys" | "kind" | "name" | "readers" | "wait" | "statement_timeout" | "check" | "migrate" | "migrate_wait");
             if known {
                 continue;
             }

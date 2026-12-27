@@ -254,13 +254,11 @@ fn a_count_after_a_lock_is_its_own_statement() {
     assert_eq!(counts, vec![1, 1], "the second count must not join the first");
 }
 
-// ---- C9: encrypted fields are refused when the database opens
+// ---- C9: encrypted fields open; the key is asked for when the module loads
 
 #[test]
-fn an_encrypted_field_refuses_the_database_at_startup() {
-    let err = Db::new(Fake::default(), NoPause, encrypted_catalog(), &[], Limits::default()).err();
-    let message = err.map(|error| error.message).unwrap_or_default();
-    assert!(message.contains("encrypted fields are not available yet"), "message: {message}");
+fn a_catalog_with_an_encrypted_field_is_accepted() {
+    assert!(Db::new(Fake::default(), NoPause, encrypted_catalog(), &[], Limits::default()).is_ok());
 }
 
 // ---- C10: a change locks its rows before it writes them

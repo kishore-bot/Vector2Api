@@ -50,6 +50,7 @@ impl Dialect for Sqlite {
         match kind {
             Kind::Bool | Kind::Int => "INTEGER",
             Kind::Float => "REAL",
+            Kind::Bytes => "BLOB",
             _ => "TEXT",
         }
     }
@@ -192,12 +193,28 @@ impl ScriptDialect for Sqlite {
         let columns = names
             .iter()
             .enumerate()
-            .map(|(i, (name, _))| format!("json_extract(value, '$[{i}]') AS {}", quote_name(name)))
+            .map(|(i, (name, kind))| {
+                let cell = format!("json_extract(value, '$[{i}]')");
+                // JSON holds no bytes: the driver writes them as hex.
+                let cell = if *kind == Kind::Bytes { format!("unhex({cell})") } else { cell };
+                format!("{cell} AS {}", quote_name(name))
+            })
             .collect::<Vec<_>>()
             .join(", ");
         format!(
             "(SELECT {columns} FROM json_each({json})) AS {}",
             quote_name(alias)
         )
+    }
+}
+
+#[cfg(test)]
+mod bytes_tests {
+    use super::*;
+
+    #[test]
+    fn rows_of_bytes_are_read_from_hex() {
+        let text = Sqlite.json_rows("?", &[("id".into(), Kind::Int), ("data".into(), Kind::Bytes)], "x");
+        assert!(text.contains("unhex(json_extract(value, '$[1]')) AS \"data\""), "{text}");
     }
 }

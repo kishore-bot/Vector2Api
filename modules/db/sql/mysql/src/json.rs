@@ -58,7 +58,9 @@ pub fn write_item(item: &Datum, kind: Kind, out: &mut Vec<u8>) -> Result<(), Fau
             write_str(out, text);
         }
         Datum::Time(micros) => write_str(out, &time::stored_text(*micros)?),
-        Datum::Bytes(_) => return Err(Fault::Form("bytes have no JSON form here".into())),
+        // As hex, which `json_rows` of the dialect reads.
+        Datum::Bytes(raw) if kind == Kind::Bytes => write_str(out, &v2_db::json::hex(raw)),
+        Datum::Bytes(_) => return Err(Fault::Form("bytes are not stored in this column".into())),
         Datum::List(_) => return Err(Fault::Broken("a list was given where one value belongs".into())),
     }
     Ok(())

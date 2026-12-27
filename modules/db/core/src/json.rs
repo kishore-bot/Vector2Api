@@ -8,6 +8,18 @@ use v2_schema::json as schema;
 use crate::datum::Datum;
 use crate::driver::Fault;
 
+/// Bytes as hex digits, for a database that reads them out of a text.
+#[must_use]
+pub fn hex(raw: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(raw.len() * 2);
+    for byte in raw {
+        out.push(char::from(DIGITS[usize::from(byte >> 4)]));
+        out.push(char::from(DIGITS[usize::from(byte & 15)]));
+    }
+    out
+}
+
 /// The key of an object field: `"name":`, escaped once at startup.
 #[must_use]
 pub fn key(name: &str) -> Box<[u8]> {
@@ -17,8 +29,8 @@ pub fn key(name: &str) -> Box<[u8]> {
     out.into_boxed_slice()
 }
 
-/// One value as JSON. A NaN, an infinity, bytes and a time outside the years
-/// 1 to 9999 have no JSON form the engine writes, so they are faults.
+/// One value as JSON. Bytes are base64url. A NaN, an infinity and a time outside
+/// the years 1 to 9999 have no JSON form the engine writes, so they are faults.
 ///
 /// # Errors
 /// The value cannot be written as JSON.
@@ -32,7 +44,7 @@ pub fn datum(value: &Datum, out: &mut Vec<u8>) -> Result<(), Fault> {
         }
         Datum::Float(_) => return Err(Fault::Broken("NaN or infinity has no JSON form".into())),
         Datum::Text(text) => schema::write_str(out, text),
-        Datum::Bytes(_) => return Err(Fault::Broken("bytes have no JSON form in an answer".into())),
+        Datum::Bytes(raw) => v2_schema::base64url::write_bytes(out, raw),
         Datum::Time(micros) => schema::write_str(out, &time_text(*micros)?),
         Datum::List(items) => {
             out.push(b'[');

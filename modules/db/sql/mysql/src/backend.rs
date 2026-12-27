@@ -85,6 +85,10 @@ impl v2_db::Backend for MySqlBackend {
         crate::command::run(settings, entry, catalog, folder, words, flavor).await
     }
 
+    fn encryption_keys(settings: &MySqlSettings, entry: &str) -> Option<(String, Option<String>)> {
+        v2_db::seal::from_pairs(settings.pairs(entry)?)
+    }
+
     fn open(settings: &MySqlSettings, entry: &str) -> Result<MyDriver, Error> {
         let Some(pairs) = settings.pairs(entry) else {
             return Err(Error::failed(

@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple, PyType};
-use v2_schema::json;
+use pyo3::types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple, PyType};
+use v2_schema::{base64url, json};
 
 /// Deeper values are refused. This also stops on values that contain themselves.
 const MAX_DEPTH: usize = 64;
@@ -83,6 +83,10 @@ impl Encoder {
                     out.extend_from_slice(bytes);
                 }
             }
+        } else if let Ok(raw) = value.cast_exact::<PyBytes>() {
+            let raw = raw.as_bytes();
+            check_size::<MAX>(out.len().saturating_add(raw.len().div_ceil(3) * 4))?;
+            base64url::write_bytes(out, raw);
         } else if value.is_none() {
             out.extend_from_slice(b"null");
         } else if let Ok(flag) = value.cast_exact::<PyBool>() {
@@ -238,7 +242,7 @@ fn form_of(py: Python<'_>, ty: &Bound<'_, PyType>) -> PyResult<Form> {
     if !ty.hasattr(intern!(py, "__dataclass_fields__"))? {
         return Err(PyTypeError::new_err(format!(
             "cannot write {} as JSON. Return a dataclass, dict, list, str, int, float, bool, \
-             date, datetime, UUID, Decimal, Enum or None",
+             bytes, date, datetime, UUID, Decimal, Enum or None",
             ty.qualname()?
         )));
     }

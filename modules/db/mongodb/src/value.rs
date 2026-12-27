@@ -2,7 +2,8 @@
 //! a request ever becomes an operator: values only stand under an operator that
 //! we wrote, or under `$literal`.
 
-use mongodb::bson::{Bson, DateTime, Document};
+use mongodb::bson::spec::BinarySubtype;
+use mongodb::bson::{Binary, Bson, DateTime, Document};
 use serde::de::{DeserializeSeed, MapAccess, SeqAccess, Visitor};
 use v2_db::datum::Datum;
 use v2_db::driver::Fault;
@@ -62,6 +63,7 @@ pub(crate) fn bson(kind: Kind, value: &Datum) -> Result<Bson, Fault> {
         (Kind::Uuid, Datum::Text(text)) => Bson::String(text.to_ascii_lowercase()),
         (Kind::Date, Datum::Text(text)) => date(text).ok_or_else(wrong)?,
         (Kind::Time, Datum::Time(micros)) => time(*micros),
+        (Kind::Bytes, Datum::Bytes(raw)) => Bson::Binary(Binary { subtype: BinarySubtype::Generic, bytes: raw.to_vec() }),
         _ => return Err(wrong()),
     })
 }
@@ -166,5 +168,17 @@ mod tests {
     fn only_a_text_is_a_document() {
         assert!(matches!(bson(Kind::Json, &Datum::Int(1)), Err(Fault::Broken(_))));
         assert!(stored("{} {}").is_none());
+    }
+}
+
+#[cfg(test)]
+mod bytes_tests {
+    use super::*;
+
+    #[test]
+    fn bytes_are_stored_as_binary() {
+        let value = bson(Kind::Bytes, &Datum::Bytes(vec![0, 255].into())).unwrap();
+        assert_eq!(value, Bson::Binary(Binary { subtype: BinarySubtype::Generic, bytes: vec![0, 255] }));
+        assert!(bson(Kind::Bytes, &Datum::Text("x".into())).is_err());
     }
 }

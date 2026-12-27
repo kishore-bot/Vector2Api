@@ -43,6 +43,9 @@ pub trait Backend: Send + Sync + 'static {
         Ok(())
     }
 
+    /// `encryption_key` and `old_encryption_keys` of one entry, when it has a key.
+    fn encryption_keys(settings: &Self::Settings, entry: &str) -> Option<(String, Option<String>)>;
+
     /// Makes the driver of one settings entry. `entry` is `""` for the default one.
     /// It must not block: it answers at once, and the connections open later.
     ///

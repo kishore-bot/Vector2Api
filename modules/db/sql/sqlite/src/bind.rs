@@ -33,6 +33,7 @@ pub fn stored(datum: &Datum, kind: Kind) -> Result<Value, Fault> {
         (Kind::Decimal, Datum::Text(text)) => Value::Text(decimal::canonical(text)?),
         (Kind::Text | Kind::Uuid | Kind::Date | Kind::Json, Datum::Text(text)) => Value::Text(text.to_string()),
         (Kind::Time, Datum::Time(micros)) => Value::Text(time::text(*micros)?),
+        (Kind::Bytes, Datum::Bytes(raw)) => Value::Blob(raw.to_vec()),
         (_, Datum::List(_)) => return Err(Fault::Broken("a list is bound as a JSON array, not as one value".into())),
         _ => return Err(Fault::Form(format!("the value does not suit a column of kind {kind:?}"))),
     })
@@ -45,7 +46,8 @@ pub fn write_item(out: &mut Vec<u8>, item: &Value) {
         Value::Integer(number) => write_value(out, &Json::Int(*number)),
         Value::Real(number) => write_value(out, &Json::Float(*number)),
         Value::Text(text) => write_str(out, text),
-        Value::Blob(_) => out.extend_from_slice(b"null"),
+        // Read back with `unhex` by the statement (see the dialect).
+        Value::Blob(raw) => write_str(out, &v2_db::json::hex(raw)),
     }
 }
 
@@ -151,5 +153,18 @@ mod tests {
         let names = [Datum::Text("x".into()), Datum::Null];
         let value = rows(&[(&ids, Kind::Int), (&names, Kind::Text)], 0..2).unwrap();
         assert_eq!(value, Value::Text("[[7,\"x\"],[8,null]]".into()));
+    }
+}
+
+#[cfg(test)]
+mod bytes_tests {
+    use super::*;
+
+    #[test]
+    fn bytes_are_a_blob_alone_and_hex_in_a_json_array() {
+        let value = stored(&Datum::Bytes(vec![0, 255].into()), Kind::Bytes).unwrap();
+        assert_eq!(value, Value::Blob(vec![0, 255]));
+        assert_eq!(array([value].iter()), Value::Text("[\"00ff\"]".into()));
+        assert!(stored(&Datum::Bytes(vec![0].into()), Kind::Text).is_err());
     }
 }

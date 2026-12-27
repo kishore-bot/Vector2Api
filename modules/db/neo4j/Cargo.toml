@@ -9,6 +9,8 @@ publish.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+# The type of a byte array of neo4rs.
+bytes = "1"
 # The Bolt client (neo4rs 0.9 release candidate: the newest). It speaks Bolt 4.4,
 # which Neo4j 5 servers accept. Its TLS uses the process default crypto provider.
 # A search under `or` or `not` needs Neo4j 5.6 or newer (`COLLECT { }`).

@@ -1,6 +1,7 @@
 """Rules for a type, written inside `Annotated`. They only hold the numbers:
 the engine reads them once and does the checks."""
 
+from base64 import urlsafe_b64decode
 from dataclasses import dataclass
 from typing import Annotated, Literal
 
@@ -24,9 +25,16 @@ class MinLen:
 @dataclass(frozen=True, slots=True)
 class MaxLen:
     """Longest `str` in characters, or most items of a list. Without it a `str`
-    may have 4096 characters and a list 1000 items."""
+    may have 4096 characters and a list 1000 items. `bytes` must have it: it is
+    the most bytes."""
 
     max: int
+
+
+def bytes_of_text(text: str) -> bytes:
+    """The `bytes` of a request value. The engine has checked the base64url text
+    and its size before this runs."""
+    return urlsafe_b64decode(text + "=" * (-len(text) % 4))
 
 
 @dataclass(frozen=True, slots=True)

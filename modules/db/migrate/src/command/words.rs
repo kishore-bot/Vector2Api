@@ -15,6 +15,7 @@ vector2 db WORD [options]   the details, for one database
   apply             run the pending migrations
   migrate           dev: generate and apply; uat and release: apply the files
   rollback          undo the last migration, if no stored data is lost
+  turn-key          seal the Encrypted() fields again with the current encryption_key
 
   --approve DIGEST  accept exactly the plan that was shown
   --rename OLD=NEW  a column (table.old=new) or a table (old=new) got a new name; repeat as needed

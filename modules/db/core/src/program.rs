@@ -10,6 +10,7 @@ use crate::datum::Datum;
 use crate::op::{Op, Slot};
 use crate::failure::Failure;
 use crate::json;
+use crate::seal::Column;
 use crate::shape::Shape;
 use crate::model::FieldId;
 use crate::plan::{Math, Refusal, Sign};
@@ -68,6 +69,8 @@ pub struct Trip {
 pub enum Check {
     /// The value has the form of a field of this kind. An empty value always passes.
     Kind(Slot, Kind),
+    /// A bytes value, or each one of a list, is at most this long.
+    Bytes(Slot, u32),
     /// A search text within the limits of [`crate::search`]. An empty value passes.
     Search(Slot),
     /// A whole number from `low` to `high`, for a limit or a page size. `what` names it.
@@ -83,6 +86,33 @@ pub enum Check {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Source {
     Const(Datum),
+    /// A slot that an earlier fill filled.
+    Slot(Slot),
+    /// The value in `of`, sealed for the row whose key is in `key`. With `many`,
+    /// both are lists.
+    Seal {
+        of: Box<Self>,
+        key: Box<Self>,
+        column: Arc<Column>,
+        many: bool,
+    },
+    /// A stored sealed value that a later step reads.
+    Open {
+        of: Box<Self>,
+        key: Box<Self>,
+        column: Arc<Column>,
+    },
+    /// The keyed hash that is stored beside a sealed value.
+    Blind {
+        of: Box<Self>,
+        column: Arc<Column>,
+        many: bool,
+    },
+    /// The hashes of one value with every key, for `==`.
+    BlindAll {
+        of: Box<Self>,
+        column: Arc<Column>,
+    },
     /// An argument, then the fields of it by their places. A missing value is
     /// None.
     Arg {
@@ -202,6 +232,8 @@ pub struct Col {
     pub column: u16,
     /// For the column of a JSON field.
     pub shape: Option<Arc<Shape>>,
+    /// For an encrypted field: what is bound in, and the column of the row key.
+    pub sealed: Option<(Arc<Column>, u16)>,
 }
 
 /// How the answer is written.

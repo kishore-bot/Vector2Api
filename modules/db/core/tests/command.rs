@@ -26,6 +26,10 @@ impl Backend for Bare {
     const NAME: &'static str = "bare";
     const RELEASE: &'static str = "0.0.0";
 
+    fn encryption_keys(_settings: &Plain, _entry: &str) -> Option<(String, Option<String>)> {
+        None
+    }
+
     fn open(_settings: &Plain, _entry: &str) -> Result<Fake, v2_sdk::Error> {
         Ok(Fake::default())
     }

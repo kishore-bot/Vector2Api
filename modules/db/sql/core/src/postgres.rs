@@ -39,6 +39,7 @@ impl Dialect for Postgres {
             Kind::Uuid => "uuid",
             Kind::Decimal => "numeric",
             Kind::Json => "jsonb",
+            Kind::Bytes => "bytea",
         }
     }
 

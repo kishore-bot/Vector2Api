@@ -163,6 +163,12 @@ pub fn fits(ctx: &Ctx<'_>, field: &Field, value: &Value) -> Res<()> {
     let Value::Const(datum) = value else {
         return Ok(());
     };
+    if let Datum::Bytes(raw) = datum
+        && field.kind == Kind::Bytes
+        && raw.len() > field.max_bytes as usize
+    {
+        return Err(ctx.fail(format!("field \"{}\" takes at most {} bytes", field.name, field.max_bytes)));
+    }
     if kind_fits(field.kind, datum) {
         return Ok(());
     }
@@ -185,6 +191,7 @@ pub fn kind_fits(kind: Kind, datum: &Datum) -> bool {
             | (Kind::Decimal, Datum::Float(_) | Datum::Int(_) | Datum::Text(_))
             | (Kind::Text | Kind::Uuid | Kind::Date, Datum::Text(_))
             | (Kind::Time, Datum::Time(_))
+            | (Kind::Bytes, Datum::Bytes(_))
             | (Kind::Json, Datum::Text(_) | Datum::List(_) | Datum::Bool(_) | Datum::Int(_) | Datum::Float(_))
     )
 }
@@ -200,6 +207,7 @@ pub fn kind_name(kind: Kind) -> &'static str {
         Kind::Uuid => "uuid",
         Kind::Decimal => "decimal",
         Kind::Json => "json",
+        Kind::Bytes => "bytes",
     }
 }
 
@@ -222,6 +230,11 @@ pub fn scalar(ctx: &Ctx<'_>, field: &Field, what: &str) -> Res<()> {
     if field.kind == Kind::Json {
         Err(ctx.fail(format!(
             "field \"{}\" is a list stored as JSON, so it cannot be {what}; use a plain field, or a model of its own",
+            field.name
+        )))
+    } else if field.kind == Kind::Bytes {
+        Err(ctx.fail(format!(
+            "field \"{}\" is bytes, so it cannot be {what}; bytes are only compared with equal and not_equal",
             field.name
         )))
     } else {

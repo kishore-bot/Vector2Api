@@ -22,7 +22,9 @@ pub(crate) fn put(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
         let src = b.source(value)?;
         let src = b.written(*model, *field, src, false)?;
         let kind = b.field(*model, *field)?.kind;
-        plain.push((*field, b.slot_for(src, Some(kind))));
+        let slot = b.slot_for(src, Some(kind));
+        b.byte_limit(*model, *field, slot)?;
+        plain.push((*field, slot));
     }
     let given: Vec<FieldId> = clocks.iter().map(|(field, _)| *field).collect();
     complete_row(b, index, *model, &mut plain, None, &given)?;

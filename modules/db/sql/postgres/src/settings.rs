@@ -70,8 +70,6 @@ const LATER: &[(&str, &str)] = &[
     ("replicas", "read replicas are not in this module yet; remove replicas"),
     ("replica_max_lag", "read replicas are not in this module yet; remove it"),
     ("allow_admin_sql", "admin SQL is not in this module; remove allow_admin_sql"),
-    ("encryption_key", "encrypted fields are a separate module; remove encryption_key"),
-    ("old_encryption_keys", "encrypted fields are a separate module; remove it"),
     ("cache_entries", "the cache is a separate module; remove cache_entries"),
     ("cache_bytes", "the cache is a separate module; remove cache_bytes"),
     ("cache_max_ttl", "the cache is a separate module; remove cache_max_ttl"),
@@ -94,7 +92,7 @@ impl Settings {
         for (key, _) in pairs {
             let known = matches!(
                 key.as_str(),
-                "kind" | "host" | "port" | "name" | "user" | "password" | "tls" | "ca"
+                "kind" | "host" | "port" | "name" | "user" | "password" | "tls" | "ca" | "encryption_key" | "old_encryption_keys"
                     | "pool" | "wait" | "statement_timeout" | "transaction_timeout"
                     | "long_transaction"
             );

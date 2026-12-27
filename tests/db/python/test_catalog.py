@@ -20,15 +20,15 @@ def test_task_catalog_entry_matches_the_field_order() -> None:
         "Task",
         "tasks",
         (
-            ("id", "int", False, "key", None, None, False, False),
-            ("project_id", "int", False, None, None, (1, "restrict"), False, False),
-            ("title", "text", False, None, None, None, False, False),
-            ("status", "text", False, None, "open", None, False, False),
-            ("position", "int", False, None, 0, None, False, False),
-            ("due_on", "date", True, None, None, None, False, False),
-            ("created", "time", False, "now", None, None, False, False),
-            ("row_version", "int", False, "version", None, None, False, False),
-            ("tenant_id", "text", False, None, None, None, False, False),
+            ("id", "int", False, "key", None, None, False, False, None, 0),
+            ("project_id", "int", False, None, None, (1, "restrict"), False, False, None, 0),
+            ("title", "text", False, None, None, None, False, False, None, 0),
+            ("status", "text", False, None, "open", None, False, False, None, 0),
+            ("position", "int", False, None, 0, None, False, False, None, 0),
+            ("due_on", "date", True, None, None, None, False, False, None, 0),
+            ("created", "time", False, "now", None, None, False, False, None, 0),
+            ("row_version", "int", False, "version", None, None, False, False, None, 0),
+            ("tenant_id", "text", False, None, None, None, False, False, None, 0),
         ),
         0,
         8,
@@ -48,10 +48,10 @@ def test_catalog_closes_over_references_and_indexes_a_text_column() -> None:
         "Project",
         "projects",
         (
-            ("id", "int", False, "key", None, None, False, False),
-            ("archived", "bool", False, None, False, None, False, False),
-            ("name", "text", False, None, None, None, False, False),
-            ("tenant_id", "text", False, None, None, None, False, False),
+            ("id", "int", False, "key", None, None, False, False, None, 0),
+            ("archived", "bool", False, None, False, None, False, False, None, 0),
+            ("name", "text", False, None, None, None, False, False, None, 0),
+            ("tenant_id", "text", False, None, None, None, False, False, None, 0),
         ),
         0,
         3,
@@ -109,7 +109,7 @@ def test_an_encrypted_field_needs_a_text_key() -> None:
         id: int = key()
         number: Annotated[str, Encrypted()]
 
-    with pytest.raises(StartupError, match="encrypted fields are not available yet"):
+    with pytest.raises(StartupError, match="needs a UUID or str key"):
         spec_of(Sealed)
 
 
@@ -127,3 +127,34 @@ def test_a_ref_to_a_model_of_another_key_kind_is_refused() -> None:
 
 def test_index_marker_on_a_project_column() -> None:
     assert spec_of(Project).index == ((2,),)
+
+
+def test_bytes_need_a_size_limit() -> None:
+    class Open(Model):
+        id: int = key()
+        data: bytes
+
+    with pytest.raises(StartupError, match="bytes need one size limit"):
+        spec_of(Open)
+
+
+def test_a_searchable_encrypted_field_gets_a_hash_column_with_an_index() -> None:
+    class Holder(Model):
+        id: str = key()
+        number: Annotated[str, Encrypted(search=True)]
+
+    ids = encode.Ids()
+    ids.of(Holder)
+    model = ids.catalog()[0][0]
+    assert model[2][-1] == ("number_blind", "text", True, None, None, None, False, False, None, 0)
+    assert model[8] == ((2,),)
+
+
+def test_the_name_of_the_hash_column_is_taken() -> None:
+    class Clash(Model):
+        id: str = key()
+        number: Annotated[str, Encrypted(search=True)]
+        number_blind: str
+
+    with pytest.raises(StartupError, match="is the hash column"):
+        spec_of(Clash)

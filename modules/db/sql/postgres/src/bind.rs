@@ -135,7 +135,8 @@ fn list<'a>(items: &'a [Datum], item: &Type) -> Result<Wire<'a>, String> {
                     .ok_or_else(|| "a time is outside the years 1 to 9999".to_owned())?;
                 quote(&mut out, &text);
             }
-            Wire::Bytes(_) => return Err("a list of bytes is not supported".into()),
+            // The text form of `bytea`; `quote` doubles the backslash for the array.
+            Wire::Bytes(raw) => quote(&mut out, &format!("\\x{}", v2_db::json::hex(raw))),
         }
     }
     out.push('}');
@@ -217,5 +218,19 @@ mod tests {
         let unix = PG_EPOCH_MICROS;
         let datum = Datum::Time(unix);
         assert_eq!(wire(&datum, &Type::TIMESTAMPTZ), Ok(Wire::Micros(0)));
+    }
+}
+
+#[cfg(test)]
+mod bytes_tests {
+    use super::*;
+
+    #[test]
+    fn a_list_of_bytes_is_an_array_of_bytea_texts() {
+        let list = Datum::List(vec![Datum::Bytes(vec![0, 255].into())].into());
+        match wire(&list, &Type::BYTEA_ARRAY) {
+            Ok(Wire::Made(text)) => assert_eq!(text, "{\"\\\\x00ff\"}"),
+            other => panic!("{other:?}"),
+        }
     }
 }

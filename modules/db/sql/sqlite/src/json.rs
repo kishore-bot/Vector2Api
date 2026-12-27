@@ -26,8 +26,10 @@ pub fn write(kind: Kind, cell: &Value, out: &mut Vec<u8>) -> Result<(), Fault> {
         (Value::Text(text), Kind::Time) => time::write_json(text, out)?,
         // A JSON column holds the text the engine wrote: it is copied as it is.
         (Value::Text(text), Kind::Json) => out.extend_from_slice(text.as_bytes()),
+        (Value::Text(_), Kind::Bytes) => return Err(Fault::Form("a bytes column holds a text".into())),
         (Value::Text(text), _) => write_str(out, text),
-        (Value::Blob(_), _) => return Err(Fault::Form("bytes have no JSON form in an answer".into())),
+        (Value::Blob(raw), Kind::Bytes) => v2_schema::base64url::write_bytes(out, raw),
+        (Value::Blob(_), _) => return Err(Fault::Form("a column that is not bytes holds bytes".into())),
     }
     Ok(())
 }

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use neo4rs::Row;
+use neo4rs::{BoltBytes, Row};
 use v2_db::datum::Datum;
 use v2_db::driver::{Fault, Rows};
 use v2_db::json::time_text;
@@ -28,6 +28,7 @@ enum Cell<'a> {
     Int(i64),
     Float(f64),
     Text(&'a str),
+    Bytes(bytes::Bytes),
 }
 
 impl NeoRows {
@@ -65,6 +66,7 @@ impl NeoRows {
             Kind::Text | Kind::Date | Kind::Time | Kind::Uuid | Kind::Decimal | Kind::Json => {
                 row.get::<Option<&str>>(name).map_err(|e| bad(&e))?.map(Cell::Text)
             }
+            Kind::Bytes => row.get::<Option<BoltBytes>>(name).map_err(|e| bad(&e))?.map(|found| Cell::Bytes(found.value)),
         };
         Ok((col.kind, cell.unwrap_or(Cell::Null)))
     }
@@ -87,6 +89,7 @@ impl Rows for NeoRows {
             (_, Cell::Float(number)) => Datum::Float(number),
             (Kind::Time, Cell::Text(text)) => Datum::Time(time::parse(text).map_err(Fault::Form)?),
             (_, Cell::Text(text)) => Datum::Text(text.into()),
+            (_, Cell::Bytes(raw)) => Datum::Bytes(raw.as_ref().into()),
         })
     }
 
@@ -103,6 +106,7 @@ impl Rows for NeoRows {
             }
             (Kind::Json, Cell::Text(text)) => out.extend_from_slice(text.as_bytes()),
             (_, Cell::Text(text)) => write_str(out, text),
+            (_, Cell::Bytes(raw)) => v2_schema::base64url::write_bytes(out, &raw),
         }
         Ok(())
     }

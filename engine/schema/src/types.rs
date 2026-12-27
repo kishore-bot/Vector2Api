@@ -41,6 +41,10 @@ pub enum Type {
     Uuid,
     /// A decimal number written as text, so no digit is lost: `"12.50"`
     Decimal,
+    /// Bytes written as base64url text. `max_len` counts the decoded bytes.
+    Bytes {
+        max_len: usize,
+    },
     List {
         item: Box<Type>,
         min_len: usize,
@@ -121,7 +125,7 @@ impl Type {
             Self::Choice(_) | Self::Text { .. } | Self::Date | Self::DateTime | Self::Uuid => {
                 "text"
             }
-            Self::Decimal => "text",
+            Self::Decimal | Self::Bytes { .. } => "text",
             Self::List { .. } => "list",
             Self::Object(_) => "object",
             Self::Union(_) => "union",
@@ -147,6 +151,7 @@ impl Type {
             Self::DateTime => "must be a time with an offset, like 2026-12-20T10:00:00Z",
             Self::Uuid => "must be a UUID",
             Self::Decimal => "must be a decimal number in quotes, like \"12.50\"",
+            Self::Bytes { .. } => "must be bytes written as base64url text",
             Self::List { .. } => "must be a list",
             Self::Object(_) => "must be an object",
             Self::Union(members) => return union_expected(members),
@@ -223,6 +228,13 @@ impl Type {
             Self::DateTime => is_date_time(text.as_bytes()),
             Self::Uuid => is_uuid(text.as_bytes()),
             Self::Decimal => is_decimal(text.as_bytes()),
+            Self::Bytes { max_len } => match crate::base64url::decoded_len(text) {
+                Some(len) => {
+                    length(len, 0, *max_len, "bytes")?;
+                    true
+                }
+                None => false,
+            },
             _ => false,
         };
         if fits {

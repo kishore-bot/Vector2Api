@@ -12,6 +12,13 @@ from vector2.db.model import Model
 from vector2.db.results import Avg, CountRows, Max, Min, Page, Sum
 from vector2.db.words_read import asc, count, desc, find, get, group, page
 from vector2.db.words_write import add, change, check, optional, remove, save
+from vector2.errors import StartupError
+
+def cached(*args: object, **kwargs: object) -> None:
+    """Not available yet: refused when the app is loaded, so no one thinks that
+    answers are kept."""
+    raise StartupError("vector2: @cached is not available yet: no answer is kept. Remove it")
+
 
 # The engine calls `prepare(units)` at every start and enters `around` for each handler
 # that reaches a module (through its unit, a service or a repo). The engine never imports this package.

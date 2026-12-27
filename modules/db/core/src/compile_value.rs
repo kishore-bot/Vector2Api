@@ -11,6 +11,7 @@ use crate::error::Res;
 use crate::model::{FieldId, Kind, ModelId};
 use crate::plan::{Cond, Math, Sign, Value};
 use crate::program::Source;
+use crate::seal::Column;
 
 impl<'a> Build<'a> {
     /// Where the value of `value` comes from. A `Row` or a `Counted` reads an
@@ -43,6 +44,16 @@ impl<'a> Build<'a> {
                         shape: found.shape.clone().ok_or_else(|| self.fail("internal: a shape"))?,
                         field: found.name.clone(),
                     },
+                    Some(found) if found.encrypted => {
+                        let owner = self.model(from.ok_or_else(|| self.fail("internal: a row reads no model"))?)?;
+                        let key = crate::program::column_of(&produced.cols, owner.key)
+                            .ok_or_else(|| self.fail("internal: a sealed value needs the key of its row"))?;
+                        Source::Open {
+                            of: Box::new(prior),
+                            key: Box::new(Source::Prior { op: produced.op, column: key }),
+                            column: Column::of(owner, *field),
+                        }
+                    }
                     _ => prior,
                 }
             }
@@ -129,7 +140,17 @@ impl<'a> Build<'a> {
         if !document {
             self.typed(slot, kind);
         }
+        self.byte_limit(model, field, slot)?;
         Ok(slot)
+    }
+
+    /// A bytes value is at most as long as its field says.
+    pub fn byte_limit(&mut self, model: ModelId, field: FieldId, slot: Slot) -> Res<()> {
+        let target = self.field(model, field)?;
+        if target.kind == Kind::Bytes {
+            self.bytes_slot(slot, target.max_bytes);
+        }
+        Ok(())
     }
 
     /// The value written into a column: a slot, the column itself, or arithmetic.
@@ -153,6 +174,9 @@ impl<'a> Build<'a> {
                     "\"{to}\" cannot take the value of \"{from}\": a JSON field takes a field of its own type only"
                 )));
             }
+        }
+        if (target.encrypted || source.is_some_and(|source| source.encrypted)) && matches!(value, Value::Column(_)) {
+            return Err(self.fail("an encrypted value cannot be copied between columns: it is bound to its column"));
         }
         if target.shape.is_some() && matches!(value, Value::Math { .. }) {
             let name = target.name.clone();
@@ -260,6 +284,11 @@ impl<'a> Build<'a> {
     pub fn filter(&mut self, cond: &Cond) -> Res<Option<Filter>> {
         Ok(Some(match cond {
             Cond::Compare { field, sign, value } => {
+                if let Some(model) = self.model_now
+                    && self.field(model, *field)?.encrypted
+                {
+                    return Ok(Some(self.blind_filter(model, *field, *sign, value)?));
+                }
                 if let Value::Clock(plus) = value {
                     let plus = self.seconds(plus.as_deref())?;
                     return Ok(Some(Filter::Clock {
@@ -404,6 +433,22 @@ impl<'a> Build<'a> {
                 }
             }
         }))
+    }
+
+    /// `==` and `!=` on an encrypted field ask the hash beside it, with every key.
+    fn blind_filter(&mut self, model: ModelId, field: FieldId, sign: Sign, value: &Value) -> Res<Filter> {
+        let owner = self.model(model)?;
+        let beside = owner.blind_of(field).ok_or_else(|| self.fail("an encrypted field cannot be compared"))?;
+        if let Value::Const(Datum::Null) = value {
+            return Ok(Filter::Null { field: beside, empty: sign == Sign::Equal });
+        }
+        let src = Source::BlindAll { of: Box::new(self.source(value)?), column: Column::of(owner, field) };
+        let found = Filter::In { field: beside, slot: self.slot_for(src, Some(Kind::Text)) };
+        Ok(match sign {
+            Sign::Equal => found,
+            Sign::NotEqual => Filter::Not(Box::new(found)),
+            _ => return Err(self.fail("an encrypted field is compared with == and != only")),
+        })
     }
 
     /// The owned rule: a written link must point to a row of the same tenant. The

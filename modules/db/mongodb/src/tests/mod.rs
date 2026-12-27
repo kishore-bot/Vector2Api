@@ -15,6 +15,7 @@ fn field(name: &str, kind: Kind, nullable: bool, made: Option<Made>) -> Field {
         refers: None,
         encrypted: false,
         searchable: false,
+        max_bytes: 0,
         shape: None,
     }
 }

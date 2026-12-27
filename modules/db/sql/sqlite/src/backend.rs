@@ -77,6 +77,10 @@ impl v2_db::Backend for SqliteBackend {
         settings.check()
     }
 
+    fn encryption_keys(settings: &SqliteSettings, entry: &str) -> Option<(String, Option<String>)> {
+        v2_db::seal::from_pairs(settings.pairs(entry)?)
+    }
+
     fn open(settings: &SqliteSettings, entry: &str) -> Result<SqliteDriver, Error> {
         let Some(pairs) = settings.pairs(entry) else {
             return Err(Error::failed(

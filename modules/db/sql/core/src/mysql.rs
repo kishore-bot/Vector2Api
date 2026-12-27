@@ -35,6 +35,8 @@ fn json_type(kind: Kind) -> &'static str {
         Kind::Decimal => "DECIMAL(38,10)",
         // The stored text travels as a string: a JSON column here would encode it twice.
         Kind::Json => "LONGTEXT",
+        // As hex: `json_rows` turns it back into bytes.
+        Kind::Bytes => "LONGTEXT",
     }
 }
 
@@ -58,6 +60,7 @@ impl Dialect for MySql {
             Kind::Uuid => "CHAR(36)",
             Kind::Decimal => "DECIMAL(38,10)",
             Kind::Json => "JSON",
+            Kind::Bytes => "LONGBLOB",
         }
     }
 
@@ -227,9 +230,29 @@ impl ScriptDialect for MySql {
             })
             .collect::<Vec<_>>()
             .join(", ");
-        format!(
-            "JSON_TABLE({json}, '$[*]' COLUMNS ({columns})) AS {}",
-            quote_name(alias)
-        )
+        let table = format!("JSON_TABLE({json}, '$[*]' COLUMNS ({columns}))");
+        if names.iter().all(|(_, kind)| *kind != Kind::Bytes) {
+            return format!("{table} AS {}", quote_name(alias));
+        }
+        let out = names
+            .iter()
+            .map(|(name, kind)| match kind {
+                Kind::Bytes => format!("UNHEX({0}) AS {0}", quote_name(name)),
+                _ => quote_name(name),
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("(SELECT {out} FROM {table} AS {0}) AS {0}", quote_name(alias))
+    }
+}
+
+#[cfg(test)]
+mod bytes_tests {
+    use super::*;
+
+    #[test]
+    fn rows_of_bytes_are_read_from_hex() {
+        let text = MySql.json_rows("?", &[("data".into(), Kind::Bytes)], "x");
+        assert!(text.starts_with("(SELECT UNHEX(\"data\") AS \"data\" FROM JSON_TABLE("), "{text}");
     }
 }

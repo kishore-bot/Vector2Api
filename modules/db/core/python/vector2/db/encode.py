@@ -67,17 +67,25 @@ class Ids:
             return None if name is None else self.field(spec.cls, name)
 
         fields = tuple(self._field(spec, found) for found in spec.fields)
+        # The hash column of each `Encrypted(search=True)`, after the columns of the
+        # class, so no field number changes: a nullable text with an index.
+        hashes = tuple(f"{found.name}_blind" for found in spec.fields if found.search)
+        beside = tuple(
+            (name, "text", True, None, None, None, False, False, None, 0) for name in hashes
+        )
+        lead = () if spec.tenant is None else (self.field(spec.cls, spec.tenant),)
+        indexed = tuple((*lead, len(fields) + place) for place in range(len(hashes)))
         return (
             spec.name,
             spec.table,
-            fields,
+            fields + beside,
             self.field(spec.cls, spec.key),
             optional(spec.tenant),
             optional(spec.deleted),
             optional(spec.version),
             tuple((tuple(self.field(spec.cls, name) for name in names), across)
                   for names, across in spec.unique),
-            tuple(tuple(self.field(spec.cls, name) for name in names) for names in spec.index),
+            tuple(tuple(self.field(spec.cls, name) for name in names) for names in spec.index) + indexed,
         )
 
     def _field(self, spec: ModelSpec, found: Any) -> tuple[Any, ...]:
@@ -94,6 +102,7 @@ class Ids:
             found.encrypted,
             found.searchable,
             found.shape,
+            found.max_bytes,
         )
 
 
