@@ -6,9 +6,13 @@
 //! that one worker does not use is lost to the others until the window ends.
 //! A refusal is remembered until then.
 //!
+//! While one question for a key is under way, others for it reserve only
+//! their own request, so requests that arrive together hold nothing.
+//!
 //! When the server cannot say, the counters of this machine decide.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -32,6 +36,16 @@ const RESERVE: &str = "local used=tonumber(redis.call('GET',KEYS[1]) or '0') \
     redis.call('SET',KEYS[1],used+give,'PX',left) \
     return {give,left}";
 
+static SHARED: AtomicBool = AtomicBool::new(false);
+static FALLBACKS: AtomicU64 = AtomicU64::new(0);
+
+/// How often this worker counted on its machine because the server could not
+/// say, for `pulse`. None when its rates are not shared.
+#[must_use]
+pub fn fallbacks() -> Option<u64> {
+    SHARED.load(Ordering::Relaxed).then(|| FALLBACKS.load(Ordering::Relaxed))
+}
+
 /// What this worker holds of one key.
 #[derive(Clone, Copy)]
 struct Part {
@@ -48,6 +62,31 @@ struct Inner {
     /// The counters of this machine, for when the server cannot say.
     machine: Arc<dyn RateStore>,
     parts: Mutex<HashMap<RateKey, Part>>,
+    /// The keys that a question for a whole part is under way for.
+    asking: Mutex<HashSet<RateKey>>,
+}
+
+/// One question. The first for a key asks for a part; dropped, also by a
+/// request that goes away, it makes room for the next one.
+struct Question {
+    inner: Arc<Inner>,
+    key: RateKey,
+    first: bool,
+}
+
+impl Question {
+    fn new(inner: Arc<Inner>, key: RateKey) -> Self {
+        let first = inner.asking().insert(key);
+        Self { inner, key, first }
+    }
+}
+
+impl Drop for Question {
+    fn drop(&mut self) {
+        if self.first {
+            self.inner.asking().remove(&self.key);
+        }
+    }
 }
 
 pub struct RedisRates(Arc<Inner>);
@@ -55,6 +94,10 @@ pub struct RedisRates(Arc<Inner>);
 impl Inner {
     fn parts(&self) -> MutexGuard<'_, HashMap<RateKey, Part>> {
         self.parts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn asking(&self) -> MutexGuard<'_, HashSet<RateKey>> {
+        self.asking.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// What the part says without the server; None: ask.
@@ -90,8 +133,8 @@ impl Inner {
         part.left = part.left.saturating_add(give.saturating_sub(1));
     }
 
-    async fn reserve(self: Arc<Self>, key: RateKey, rate: RouteRate) -> Result<(), RateRefusal> {
-        let limit = rate.requests.get();
+    async fn reserve(self: Arc<Self>, question: Question, rate: RouteRate) -> Result<(), RateRefusal> {
+        let (key, limit) = (question.key, rate.requests.get());
         let mut name = format!("{}:rate:", self.prefix);
         for byte in key {
             use std::fmt::Write;
@@ -100,9 +143,10 @@ impl Inner {
         // Another limit of the same route counts on its own: it is part of the key.
         let mut reserve = cmd("EVAL");
         reserve.arg(RESERVE).arg(1).arg(name).arg(limit).arg(u64::from(rate.seconds.get()) * 1000);
-        reserve.arg((limit / PARTS).max(1));
+        reserve.arg(if question.first { (limit / PARTS).max(1) } else { 1 });
         let asked = Instant::now();
         let Some((give, left)) = self.link.run::<(u32, u64)>(&reserve).await else {
+            FALLBACKS.fetch_add(1, Ordering::Relaxed);
             return self.machine.take(key, rate);
         };
         let ends = asked + Duration::from_millis(left);
@@ -117,7 +161,8 @@ impl Inner {
 impl RedisRates {
     #[must_use]
     pub fn new(link: Link, prefix: String, machine: Arc<dyn RateStore>) -> Self {
-        Self(Arc::new(Inner { link, prefix, machine, parts: Mutex::default() }))
+        SHARED.store(true, Ordering::Relaxed);
+        Self(Arc::new(Inner { link, prefix, machine, parts: Mutex::default(), asking: Mutex::default() }))
     }
 }
 
@@ -130,7 +175,10 @@ impl RateStore for RedisRates {
     fn ask(&self, key: RateKey, rate: RouteRate) -> Result<Option<RateCheck>, RateRefusal> {
         match self.0.known(&key, Instant::now()) {
             Some(said) => said.map(|()| None),
-            None => Ok(Some(Box::pin(Arc::clone(&self.0).reserve(key, rate)))),
+            None => {
+                let question = Question::new(Arc::clone(&self.0), key);
+                Ok(Some(Box::pin(Arc::clone(&self.0).reserve(question, rate))))
+            }
         }
     }
 }

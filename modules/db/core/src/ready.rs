@@ -43,6 +43,16 @@ pub struct Variant<D: Driver> {
     print: OnceLock<[u8; 32]>,
 }
 
+/// A program names tables and fields by number, so the models stand in its name
+/// too: a release that renames a column must not be given the old answers.
+fn print_of(catalog: &Catalog, program: &Program) -> [u8; 32] {
+    let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
+    hash.update(env!("CARGO_PKG_VERSION").as_bytes());
+    hash.update(format!("{:?}", catalog.models).as_bytes());
+    hash.update(format!("{program:?}").as_bytes());
+    hash.finish().as_ref().try_into().unwrap_or_default()
+}
+
 /// The variants of one set of rules.
 struct Block {
     mask: u64,
@@ -71,13 +81,8 @@ pub struct Ready<D: Driver> {
 impl<D: Driver> Variant<D> {
     /// The name of the statements and the reply of a variant, the same in every
     /// process of the same release: the shared cache is keyed by it.
-    pub(crate) fn print(&self) -> &[u8; 32] {
-        self.print.get_or_init(|| {
-            let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
-            hash.update(env!("CARGO_PKG_VERSION").as_bytes());
-            hash.update(format!("{:?}", self.program).as_bytes());
-            hash.finish().as_ref().try_into().unwrap_or_default()
-        })
+    pub(crate) fn print(&self, catalog: &Catalog) -> &[u8; 32] {
+        self.print.get_or_init(|| print_of(catalog, &self.program))
     }
 
     pub(crate) fn new(program: Program) -> Self {
@@ -310,5 +315,58 @@ fn describe(op: &Op) -> &'static str {
         Op::Take { .. } => "take",
         Op::Fixed { .. } => "fixed SQL",
         Op::Upsert { .. } => "put",
+    }
+}
+
+#[cfg(test)]
+mod print_tests {
+    use super::*;
+    use crate::model::{Field, FieldId, Kind, Model};
+    use crate::program::Reply;
+
+    fn catalog(table: &str, column: &str) -> Catalog {
+        let field = Field {
+            name: column.into(),
+            kind: Kind::Bool,
+            nullable: false,
+            made: None,
+            default: None,
+            refers: None,
+            encrypted: false,
+            searchable: false,
+            shape: None,
+            max_bytes: 0,
+        };
+        let model = Model {
+            name: "Task".into(),
+            table: table.into(),
+            fields: vec![field],
+            key: FieldId(0),
+            tenant: None,
+            deleted: None,
+            version: None,
+            unique: Vec::new(),
+            index: Vec::new(),
+        };
+        Catalog { models: vec![model] }
+    }
+
+    #[test]
+    fn a_renamed_table_or_column_gives_another_name() {
+        let program = Program {
+            name: "open".into(),
+            ops: Vec::new(),
+            trips: Vec::new(),
+            slots: 0,
+            writes: false,
+            tenant: false,
+            single: true,
+            cursors: Vec::new(),
+            reply: Reply::Nothing,
+        };
+        let one = print_of(&catalog("task", "done"), &program);
+        assert_eq!(one, print_of(&catalog("task", "done"), &program));
+        assert_ne!(one, print_of(&catalog("task", "archived"), &program));
+        assert_ne!(one, print_of(&catalog("chore", "done"), &program));
     }
 }

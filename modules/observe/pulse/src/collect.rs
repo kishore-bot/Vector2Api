@@ -87,6 +87,7 @@ impl Collected {
             in_flight: self.latest.in_flight,
             memory_bytes: self.latest.memory_bytes,
             cache: self.cache,
+            rate_fallbacks: self.latest.rate_fallbacks,
             bounds_ns: about.bounds_ns.clone(),
             totals: about.totals.clone(),
             minute: self.history.minute(now_ms / 1000),

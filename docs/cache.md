@@ -24,7 +24,8 @@ it. Without `[cache]` nothing changes.
 `vector2 check` looks at the settings. `vector2 doctor` connects to the host and
 port (it opens no secret, so it does not log in). `/metrics` of `pulse` shows
 `vector2_cache_hits_total`, `..._misses_total` and `..._fallbacks_total` for each
-worker, and `vector2 pulse` shows their sum.
+worker (and `vector2_rate_fallbacks_total` with shared limits), and
+`vector2 pulse` shows their sum.
 
 **Redis holds data of your app.** The kept answers are readable there. Protect
 the server like the database: its own login, TLS, no public address. Two apps or
@@ -129,7 +130,8 @@ no trip:
   given to another. With W workers in all, a caller can be refused up to
   (W - 1) x (part - 1) requests early, where a part is the limit divided by 20,
   at least 1. A limit below 40 has a part of 1: exact, one trip for each request
-  that passes.
+  that passes. Requests that arrive while a question for the same caller is
+  under way make a trip each and reserve only themselves.
 - **Server away or too slow:** the counters of the machine decide, as without
   `[limits] rates`. In that window a caller can get up to one more full limit on
   each machine. Nothing is ever allowed without a limit, and nobody is refused

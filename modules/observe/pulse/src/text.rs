@@ -49,11 +49,16 @@ pub(crate) fn request(one: &Brief) -> String {
     )
 }
 
-/// The shared cache of `[cache]`, when the app has one.
-fn cache(counts: Option<[u64; 3]>) -> String {
-    counts.map_or_else(String::new, |[hits, misses, fallbacks]| {
-        format!("\nshared cache: {hits} hits, {misses} misses, {fallbacks} without the server")
-    })
+/// The shared cache and the shared rates, when the app has them.
+fn shared(cache: Option<[u64; 3]>, rates: Option<u64>) -> String {
+    let mut text = String::new();
+    if let Some([hits, misses, fallbacks]) = cache {
+        let _ = write!(text, "\nshared cache: {hits} hits, {misses} misses, {fallbacks} without the server");
+    }
+    if let Some(fallbacks) = rates {
+        let _ = write!(text, "\nshared rates: {fallbacks} counted on the machine, without the server");
+    }
+    text
 }
 
 pub(crate) fn report(report: &Report) -> String {
@@ -62,7 +67,7 @@ pub(crate) fn report(report: &Report) -> String {
         report.app,
         report.workers,
         report.slow_ms,
-        live(report.in_flight, report.memory_bytes) + &cache(report.cache),
+        live(report.in_flight, report.memory_bytes) + &shared(report.cache, report.rate_fallbacks),
         numbers(&report.minute),
         report.per_second
     );

@@ -28,6 +28,10 @@ pub(crate) struct Snapshot {
     /// without its server. `None` without `[cache]`.
     #[serde(default)]
     pub cache: Option<[u64; 3]>,
+    /// Calls of shared rates that the machine counted instead. `None` when the
+    /// rates are not shared.
+    #[serde(default)]
+    pub rate_fallbacks: Option<u64>,
     pub bounds_ns: Vec<u64>,
     /// Since the start of the worker, all requests.
     pub totals: Vec<Total>,

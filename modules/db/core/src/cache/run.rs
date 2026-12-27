@@ -77,7 +77,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
         // stands first in the key; its statements name it everywhere.
         let mut server = None;
         if cache.has_server()
-            && let Some(name) = cache.server_name(variant.print(), call.get(size_of::<u64>()..).unwrap_or_default())
+            && let Some(name) = cache.server_name(variant.print(&self.catalog), call.get(size_of::<u64>()..).unwrap_or_default())
         {
             let mut look = cache.look(reads, Some(&name)).await;
             lead.restamp(cache.stamp(reads, v2_sdk::test::instant()));

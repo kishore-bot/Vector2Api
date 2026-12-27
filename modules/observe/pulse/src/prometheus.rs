@@ -35,6 +35,12 @@ pub(crate) fn text(workers: &[Snapshot]) -> String {
             let _ = writeln!(cache, "vector2_cache_{name}_total{{worker=\"{}\"}} {}", worker.pid, counts[place]);
         }
     }
+    for (worker, count) in workers.iter().filter_map(|one| Some((one, one.rate_fallbacks?))) {
+        if !cache.contains("vector2_rate_fallbacks_total counter") {
+            cache.push_str("# TYPE vector2_rate_fallbacks_total counter\n");
+        }
+        let _ = writeln!(cache, "vector2_rate_fallbacks_total{{worker=\"{}\"}} {count}", worker.pid);
+    }
     for worker in workers {
         let pid = worker.pid;
         if let Some(now) = worker.in_flight {

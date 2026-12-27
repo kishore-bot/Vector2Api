@@ -75,3 +75,20 @@ async fn without_a_server_the_machine_counts() {
     }
     assert_eq!(passed, 3);
 }
+
+#[tokio::test]
+async fn requests_that_arrive_together_hold_no_more_than_one_part() {
+    let Ok(at) = std::env::var("VECTOR2_TEST_VALKEY") else { return };
+    let prefix = format!("r-burst-{}", std::process::id());
+    let machines = [machine(&at, &prefix), machine(&at, &prefix)];
+    let rate = RouteRate::new(100, 60).expect("rate");
+    // All 20 are asked before the first answer arrives.
+    let burst: Vec<_> = (0..20).map(|_| machines[0].ask([9; 32], rate).expect("asked").expect("a check")).collect();
+    assert!(futures_util::future::join_all(burst).await.iter().all(Result::is_ok));
+    let mut passed = 0;
+    while one(&machines[1], rate).await.0 {
+        passed += 1;
+    }
+    // 100, less the 20 that passed and the four that the first one holds.
+    assert_eq!(passed, 76);
+}

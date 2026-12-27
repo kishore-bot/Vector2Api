@@ -67,6 +67,9 @@ pub struct Batch {
     /// follow the other values, so they are `None` from an older engine.
     pub in_flight: Option<u64>,
     pub memory_bytes: Option<u64>,
+    /// Rates counted on the machine because the shared server could not say.
+    /// `None` when rates are not shared.
+    pub rate_fallbacks: Option<u64>,
 }
 
 fn unknown() -> Error {
@@ -136,7 +139,12 @@ impl Batch {
             }
             None => (None, None),
         };
+        let rate_fallbacks = match more.next() {
+            Some(count) => maybe(count, number)?,
+            None => None,
+        };
         Ok(Self {
+            rate_fallbacks,
             last: number(last)?,
             lost: number(lost)?,
             records: items(records, record)?,
@@ -242,5 +250,6 @@ mod tests {
         assert_eq!((new.in_flight, new.memory_bytes), (Some(3), Some(4096)));
         let unread = answer(vec![Val::List(vec![Val::Int(3), Val::Null]), Val::Int(1)]);
         assert_eq!((unread.in_flight, unread.memory_bytes), (Some(3), None));
+        assert_eq!((new.rate_fallbacks, unread.rate_fallbacks), (None, Some(1)));
     }
 }
