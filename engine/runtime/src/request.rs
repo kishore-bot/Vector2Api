@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use bytes::Bytes;
 use http::header::{AUTHORIZATION, COOKIE, PROXY_AUTHORIZATION, SET_COOKIE};
-use http::{HeaderMap, Method};
+use http::{HeaderMap, HeaderName, Method};
 use v2_core::Response;
 use v2_core::limits::Permit;
 use v2_core::pulse::Trace;
@@ -92,6 +92,9 @@ pub struct Call {
     pub(crate) refusal: Option<Box<Response>>,
     /// Set by the transport that opened a session: the handler talks through it.
     pub session: Option<Arc<SessionLink>>,
+    /// The thumbprint of the key that the request proved (DPoP, RFC 9449), for
+    /// a module that binds tokens to it.
+    pub proven: Option<Box<str>>,
 }
 
 /// The request as a route with `request` set receives it. `App::run` fills in
@@ -113,7 +116,8 @@ pub struct RawRequest {
 /// Without the headers that carry a credential, the query and the body.
 impl fmt::Debug for RawRequest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let secret = [AUTHORIZATION, COOKIE, PROXY_AUTHORIZATION, SET_COOKIE];
+        let proof = HeaderName::from_static("dpop");
+        let secret = [AUTHORIZATION, COOKIE, PROXY_AUTHORIZATION, SET_COOKIE, proof];
         let headers: Vec<_> = self
             .headers
             .iter()

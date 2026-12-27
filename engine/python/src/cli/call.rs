@@ -2,7 +2,9 @@
 //! engine's own checks of who may enter. The request goes over HTTP/3 to a
 //! server on this computer: the one of `--url`, or one that is started for this
 //! request alone. The token is read from VECTOR_TOKEN and is never printed.
+//! With VECTOR2_DPOP_KEY, the file of a key, each request carries a DPoP proof.
 
+mod dpop;
 mod request;
 
 use std::io::{IsTerminal as _, Read as _};
@@ -88,7 +90,9 @@ fn answer(py: Python<'_>, asked: &Call) -> Result<Answer, Failed> {
         _ => py.detach(input).map_err(Failed::Say)?,
     };
     let ca = certificate(&folder)?;
-    let request = Request { method, path, body, token, ca };
+    let key = std::env::var_os(dpop::KEY).filter(|file| !file.is_empty());
+    let key = key.map(|file| dpop::key(Path::new(&file)).map_err(Failed::Say)).transpose()?;
+    let request = Request { method, path, body, token, ca, key };
     match (&asked.url, app) {
         (Some(url), _) => py.detach(|| send(url, &request)).map_err(Failed::Say),
         (None, Some(app)) => served(py, &app, request),

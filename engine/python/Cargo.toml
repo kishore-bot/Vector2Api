@@ -25,6 +25,7 @@ v2-circles = { path = "../circles" }
 v2-cli = { path = "../cli" }
 v2-config = { path = "../config" }
 v2-core = { path = "../core" }
+v2-dpop = { path = "../dpop" }
 v2-flow = { path = "../flow" }
 v2-abi = { path = "../abi" }
 v2-inject = { path = "../inject" }

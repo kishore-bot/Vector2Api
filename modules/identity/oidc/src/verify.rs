@@ -1,10 +1,12 @@
 //! `identity.verify/1`: `[token BYTES]` to `[tenant, user, permissions, NULL,
-//! until]`. Answers at once and from memory: it runs on the network thread.
+//! until, auth_time, binding]`. Answers at once and from memory: it runs on the
+//! network thread.
 
 use v2_identity::{Refusal, unix_now};
 use v2_sdk::{Args, Error, Reply, Val};
 
 use crate::login::{SESSION_PREFIX, Session};
+use crate::settings::Dpop;
 use crate::state::State;
 
 pub(crate) fn refused(refusal: Refusal) -> Error {
@@ -14,7 +16,7 @@ pub(crate) fn refused(refusal: Refusal) -> Error {
     }
 }
 
-fn answer(tenant: String, user: String, permissions: Vec<String>, until: u64, at: Option<u64>) -> Reply {
+fn answer(tenant: String, user: String, permissions: Vec<String>, until: u64, at: Option<u64>, binding: Val) -> Reply {
     Reply::Value(Val::list([
         Val::from(tenant),
         Val::from(user),
@@ -23,7 +25,19 @@ fn answer(tenant: String, user: String, permissions: Vec<String>, until: u64, at
         Val::from(i64::try_from(until).unwrap_or(i64::MAX)),
         // The time of the login, when the provider says it.
         at.and_then(|at| i64::try_from(at).ok()).map_or(Val::Null, Val::Int),
+        binding,
     ]))
+}
+
+/// What the engine asks for with a token of a provider.
+pub(crate) fn binding(mode: Dpop, key: Option<String>) -> Result<Val, Error> {
+    match (mode, key) {
+        // Without the check of a proof a bound token would be a bearer token.
+        (Dpop::Off, Some(_)) => Err(refused(Refusal::Unauthenticated)),
+        (_, Some(key)) => Ok(Val::from(key)),
+        (Dpop::Required, None) => Ok(Val::Bool(true)),
+        (_, None) => Ok(Val::Null),
+    }
 }
 
 impl State {
@@ -32,11 +46,19 @@ impl State {
         if let Some(sealed) = token.strip_prefix(SESSION_PREFIX) {
             let found: Option<Session> = self.login.as_ref().and_then(|login| login.session(sealed, now));
             let session = found.ok_or_else(|| refused(Refusal::Unauthenticated))?;
-            return Ok(answer(session.tenant, session.user, session.permissions, session.until, None));
+            // A website session is a cookie. Where bound tokens are asked for, it
+            // counts only as one.
+            let required = self.dpop.iter().any(|(_, mode)| *mode == Dpop::Required);
+            let binding = if required { Val::Bool(true) } else { Val::Null };
+            return Ok(answer(session.tenant, session.user, session.permissions, session.until, None, binding));
         }
         let verified = self.api.verify(token, now).map_err(refused)?;
         let identity = verified.identity;
-        Ok(answer(identity.tenant, identity.user, identity.permissions, verified.until, identity.authenticated))
+        let issuer = verified.claims.get("iss").and_then(|iss| iss.as_str());
+        let mode = self.dpop.iter().find(|(known, _)| Some(known.as_str()) == issuer);
+        let binding = binding(mode.map_or(Dpop::Off, |(_, mode)| *mode), identity.key)?;
+        let at = identity.authenticated;
+        Ok(answer(identity.tenant, identity.user, identity.permissions, verified.until, at, binding))
     }
 }
 

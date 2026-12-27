@@ -148,7 +148,7 @@ pub(crate) async fn login_options(state: &State, address: Option<&str>) -> Resul
 
 /// A passkey is the whole login: no password and no code. There is nothing to
 /// guess, so it is not locked with the passwords.
-pub(crate) async fn log_in(state: &State, given: &Assertion<'_>) -> Result<Tokens, Fault> {
+pub(crate) async fn log_in(state: &State, given: &Assertion<'_>, key: Option<&str>) -> Result<Tokens, Fault> {
     on(state)?;
     let client = webauthn::decode(given.client_data).ok_or(REFUSED)?;
     let signed = webauthn::challenge_of(&client).ok_or(REFUSED)?;
@@ -174,5 +174,5 @@ pub(crate) async fn log_in(state: &State, given: &Assertion<'_>) -> Result<Token
         return Err(REFUSED);
     }
     let account = state.store.account(&row.user).await?.filter(|a| a.active()).ok_or(REFUSED)?;
-    session::start(state, &account).await
+    session::start(state, &account, key).await
 }

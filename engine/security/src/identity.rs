@@ -19,6 +19,19 @@ pub fn valid_permission(name: &str) -> bool {
         && !name.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
+/// What a token needs besides itself (DPoP, RFC 9449).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Binding {
+    /// Nothing: a bearer token.
+    #[default]
+    Free,
+    /// A proof of the key with this thumbprint (`cnf.jkt`), with every request.
+    Key(Box<str>),
+    /// Not bound, in an app that asks for bound tokens: it counts only as the
+    /// cookie of a browser, never in a header.
+    CookieOnly,
+}
+
 /// The verified tenant, subject and permissions of one caller. It is shared by all
 /// requests of that caller behind an `Arc`.
 pub struct Identity {
@@ -36,6 +49,7 @@ pub struct Identity {
     /// When the person last proved who they are (`auth_time`), in seconds since
     /// 1970. `None`: not known, so never recent.
     authenticated: Option<i64>,
+    binding: Binding,
     /// `permissions` inside `cap`, worked out once so no request does it.
     counted: Option<Vec<String>>,
     /// Who counts for a rate when the user has no name, such as one fixed token.
@@ -64,10 +78,21 @@ impl Identity {
             full: false,
             work: false,
             authenticated: None,
+            binding: Binding::Free,
             counted,
             account: None,
             kept: OnceLock::new(),
         }
+    }
+
+    /// What the token needs with every request.
+    pub fn with_binding(mut self, binding: Binding) -> Self {
+        self.binding = binding;
+        self
+    }
+
+    pub fn binding(&self) -> &Binding {
+        &self.binding
     }
 
     /// The time of the login that the token stands for.

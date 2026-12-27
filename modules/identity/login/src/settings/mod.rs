@@ -16,6 +16,17 @@ pub(crate) struct Keys {
     pub(crate) previous_data: Option<Secret>,
 }
 
+/// `[login] dpop`: tokens bound to a key of the client (RFC 9449).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Dpop {
+    /// No proof is read; a bound token is refused.
+    Off,
+    /// A client that sends a proof gets bound tokens.
+    Optional,
+    /// Tokens in an answer body are always bound.
+    Required,
+}
+
 /// The checked settings.
 #[derive(Clone)]
 pub struct Config {
@@ -32,6 +43,7 @@ pub struct Config {
     /// As written; [`Config::idle`] is what counts.
     pub(crate) idle: Option<i64>,
     pub(crate) api_keys: bool,
+    pub(crate) dpop: Dpop,
     pub(crate) totp: bool,
     /// The host that passkeys belong to; empty: passkeys are off.
     pub(crate) passkeys: String,

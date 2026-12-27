@@ -11,9 +11,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use pyo3::exceptions::{PyRuntimeError, PySystemExit};
 use pyo3::prelude::*;
 use v2_config::ServerSettings;
+use v2_dpop::Replay;
 use v2_security::RateStore;
 use v2_server::address;
-use v2_server::seats::{self, Given, RATE_FDS, SEAT, take_from_env};
+use v2_server::seats::{self, Given, RATE_FDS, REPLAY_FDS, SEAT, take_from_env};
 use v2_server::workers::{Plan, supervise};
 use v2_transport::Seat;
 
@@ -32,6 +33,7 @@ struct Pending {
     udp: UdpSocket,
     tcp: Option<TcpListener>,
     rates: Vec<OwnedFd>,
+    replay: Vec<OwnedFd>,
 }
 
 /// What a server takes from a `Shared`.
@@ -41,6 +43,8 @@ pub(super) struct Taken {
     pub tcp: Option<TcpListener>,
     /// None when no route has a rate limit.
     pub rates: Option<Arc<dyn RateStore>>,
+    /// The used DPoP proofs of all workers and their nonce key.
+    pub replay: Option<(Replay, [u8; 32])>,
 }
 
 impl Shared {
@@ -50,6 +54,7 @@ impl Shared {
             udp,
             tcp,
             rates,
+            replay,
             ready,
         } = given;
         Self {
@@ -58,6 +63,7 @@ impl Shared {
                 udp,
                 tcp,
                 rates,
+                replay,
             })),
             ready: Mutex::new(Some(ready)),
         }
@@ -71,6 +77,7 @@ impl Shared {
             udp,
             tcp,
             rates,
+            replay,
         } = pending.ok_or_else(|| {
             PyRuntimeError::new_err("this worker's sockets were already given to a server")
         })?;
@@ -78,11 +85,16 @@ impl Shared {
             true => None,
             false => Some(shared_counters(&rates)?),
         };
+        let replay = match replay.is_empty() {
+            true => None,
+            false => Some(shared_proofs(&replay)?),
+        };
         Ok(Taken {
             seat,
             udp,
             tcp,
             rates,
+            replay,
         })
     }
 }
@@ -116,6 +128,17 @@ fn shared_counters(_: &[OwnedFd]) -> io::Result<Arc<dyn RateStore>> {
     ))
 }
 
+#[cfg(target_os = "linux")]
+fn shared_proofs(replay: &[OwnedFd]) -> io::Result<(Replay, [u8; 32])> {
+    let fds: Vec<RawFd> = replay.iter().map(AsRawFd::as_raw_fd).collect();
+    v2_transport::shared_replay::open(&fds)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn shared_proofs(_: &[OwnedFd]) -> io::Result<(Replay, [u8; 32])> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, "several workers with DPoP need Linux"))
+}
+
 /// What `[server] workers` asks for, when it is more than one.
 ///
 /// A worker gets its seat from the environment and serves with it. Any other
@@ -126,6 +149,7 @@ pub(super) fn run_seat(
     count: u16,
     server: &ServerSettings,
     rates: bool,
+    replay: bool,
 ) -> PyResult<Option<Py<Shared>>> {
     if count < 2 {
         return Ok(None);
@@ -133,7 +157,7 @@ pub(super) fn run_seat(
     if let Some(given) = take_from_env()? {
         // Python has a copy of its own, and gives it to programs that it starts.
         let environ = py.import("os")?.getattr("environ")?;
-        for name in [SEAT, RATE_FDS] {
+        for name in [SEAT, RATE_FDS, REPLAY_FDS] {
             environ.call_method1("pop", (name, py.None()))?;
         }
         return Ok(Some(Py::new(py, Shared::new(given))?));
@@ -156,6 +180,7 @@ pub(super) fn run_seat(
         count: usize::from(count),
         tcp: server.http_tcp,
         rates,
+            replay,
         program: PathBuf::from(program),
         args: argv[1..].iter().map(OsString::from).collect(),
     };

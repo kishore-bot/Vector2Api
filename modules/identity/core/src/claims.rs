@@ -77,6 +77,9 @@ pub struct Identity {
     pub expires: u64,
     /// `auth_time`: when the person logged in, when the issuer says it.
     pub authenticated: Option<u64>,
+    /// `cnf.jkt`: the thumbprint of the key that the token is bound to (RFC 9449).
+    /// Who takes the token asks for a proof of that key.
+    pub key: Option<String>,
 }
 
 impl fmt::Debug for Identity {
@@ -135,7 +138,15 @@ impl Policy {
         }
         let authenticated = claims.get("auth_time").and_then(seconds);
         let permissions = permissions(self.permissions.find(claims))?;
-        Some(Identity { tenant, user, permissions, expires, authenticated })
+        // A binding that cannot be read must not become a token without one.
+        let key = match claims.get("cnf") {
+            None => None,
+            Some(cnf) => match cnf.as_object()?.get("jkt") {
+                None => None,
+                Some(jkt) => Some(jkt.as_str().filter(|jkt| v2_dpop::is_thumbprint(jkt))?.to_owned()),
+            },
+        };
+        Some(Identity { tenant, user, permissions, expires, authenticated, key })
     }
 
     /// `aud` and `azp`.

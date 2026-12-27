@@ -9,9 +9,10 @@ use http::header::AUTHORIZATION;
 use v2_core::pulse::{SpanKind, Trace};
 use v2_core::error::login_too_old;
 use v2_core::{Error, Response};
-use v2_security::{Access, Authenticator, Caller, Identity, Refusal, bearer_token};
+use v2_security::{Access, Authenticator, Binding, Caller, Identity, Refusal, bearer_token, dpop_token};
 
 use crate::app::{App, Clock};
+use crate::dpop::{Dpop, Scheme};
 use crate::request::Head;
 use crate::route::{Bearer, Route};
 
@@ -22,6 +23,8 @@ pub(crate) struct Grant {
     pub(crate) caller: Option<Caller>,
     pub(crate) identity: Option<Arc<Identity>>,
     pub(crate) access: Option<Access>,
+    /// The thumbprint of the key that the request proved (DPoP).
+    pub(crate) proven: Option<Box<str>>,
 }
 
 impl App {
@@ -33,6 +36,7 @@ impl App {
         head: &Head<'_>,
         trace: Option<&Arc<Trace>>,
         admission: Option<u16>,
+        opened: bool,
     ) -> Result<Grant, Response> {
         let route = &self.routes[index];
         let security = trace.map(|trace| trace.span(SpanKind::Security, admission));
@@ -41,26 +45,40 @@ impl App {
             caller: None,
             identity: None,
             access: None,
+            proven: None,
+        };
+        let dpop = self.dpop.as_deref();
+        // With DPoP in use, a 401 names both ways to send a token.
+        let offered = |response: Response| match dpop {
+            Some(_) => Dpop::also_offered(response),
+            None => response,
         };
         match &route.auth {
             None => {}
             Some(Bearer::Fixed(auth)) => {
-                let token = token_of(route, head)?;
+                let (token, scheme) = token_of(route, head, dpop.is_some())?;
                 let caller = auth.verify(token).ok_or(Error::UnknownCaller)?;
+                Dpop::bound(dpop, head, token, scheme, &Binding::Free, 0, opened)?;
                 grant.access = allowed(route, &**auth, caller)?;
                 grant.caller = Some(caller);
             }
             Some(Bearer::Identity(auth)) => {
                 // On an optional route a wrong token or cookie gives no caller.
-                let identity = match token_of(route, head) {
-                    Ok(token) => match auth.verify(token) {
-                        Ok(identity) => Some(identity),
+                let identity = match token_of(route, head, dpop.is_some()) {
+                    Ok((token, scheme)) => match auth.verify(token) {
+                        Ok(identity) => {
+                            // A token that is used in the wrong way is refused on every route.
+                            let now = seconds(self.clock);
+                            grant.proven =
+                                Dpop::bound(dpop, head, token, scheme, identity.binding(), now, opened)?;
+                            Some(identity)
+                        }
                         Err(Refusal::Unavailable) => return Err(Error::CallerUnchecked.into()),
                         Err(Refusal::Unknown) if route.optional => None,
-                        Err(Refusal::Unknown) => return Err(Error::UnknownCaller.into()),
+                        Err(Refusal::Unknown) => return Err(offered(Error::UnknownCaller.into())),
                     },
                     Err(_) if route.optional => None,
-                    Err(error) => return Err(error.into()),
+                    Err(error) => return Err(offered(error.into())),
                 };
                 if let Some(identity) = &identity {
                     grant.access = permitted(route, identity, self.clock)?;
@@ -82,14 +100,21 @@ impl App {
     }
 }
 
-/// The token of a request: of the `Authorization` header, which wins also when it
-/// is wrong, else of the cookie of the route.
-fn token_of<'a>(route: &Route, head: &Head<'a>) -> Result<&'a [u8], Error> {
-    match &route.cookie {
-        Some(cookie) if !head.headers.contains_key(AUTHORIZATION) => {
-            cookie.token(head.method, head.headers)
-        }
-        _ => bearer_token(head.headers).ok_or(Error::UnknownCaller),
+/// The token of a request and how it came: of the `Authorization` header, which
+/// wins also when it is wrong, else of the cookie of the route. The scheme `DPoP`
+/// is read only by an app that checks proofs.
+fn token_of<'a>(route: &Route, head: &Head<'a>, proofs: bool) -> Result<(&'a [u8], Scheme), Error> {
+    if let Some(cookie) = &route.cookie
+        && !head.headers.contains_key(AUTHORIZATION)
+    {
+        return Ok((cookie.token(head.method, head.headers)?, Scheme::Cookie));
+    }
+    if let Some(token) = bearer_token(head.headers) {
+        return Ok((token, Scheme::Bearer));
+    }
+    match dpop_token(head.headers) {
+        Some(token) if proofs => Ok((token, Scheme::Dpop)),
+        _ => Err(Error::UnknownCaller),
     }
 }
 
@@ -122,7 +147,7 @@ pub(crate) fn permitted(route: &Route, identity: &Identity, clock: Clock) -> Res
 }
 
 /// Seconds since 1970.
-fn seconds(clock: Clock) -> i64 {
+pub(crate) fn seconds(clock: Clock) -> i64 {
     let since = clock().duration_since(UNIX_EPOCH);
     since.map_or(i64::MAX, |past| i64::try_from(past.as_secs()).unwrap_or(i64::MAX))
 }

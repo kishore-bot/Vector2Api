@@ -8,7 +8,10 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use http::header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue};
 use http::Uri;
+use v2_dpop::ClientKey;
 use v2_studio_format::{Call as Answer, FORMAT, Header};
+
+use super::dpop;
 
 /// How long the whole request may take.
 const LIMIT: Duration = Duration::from_secs(60);
@@ -23,6 +26,8 @@ pub(super) struct Request {
     pub body: Vec<u8>,
     pub token: Option<String>,
     pub ca: PathBuf,
+    /// Set: the request carries a DPoP proof of this key.
+    pub key: Option<ClientKey>,
 }
 
 fn encoded(text: &str, keep_slash: bool) -> String {
@@ -109,16 +114,21 @@ fn address(url: &str, path: &str) -> Result<Uri, String> {
     Ok(uri)
 }
 
-fn build(url: &str, request: &Request) -> Result<http::Request<Bytes>, String> {
-    let mut builder = http::Request::builder()
-        .method(request.method.as_str())
-        .uri(address(url, &request.path)?);
+fn build(url: &str, request: &Request, nonce: Option<&str>) -> Result<http::Request<Bytes>, String> {
+    let uri = address(url, &request.path)?;
+    let mut builder = http::Request::builder().method(request.method.as_str()).uri(uri.clone());
+    if let Some(key) = &request.key {
+        let token = request.token.as_deref();
+        let proof = dpop::proof(key, &request.method, &uri.to_string(), token, nonce)?;
+        builder = builder.header("dpop", proof);
+    }
     if !request.body.is_empty() {
         builder = builder.header(CONTENT_TYPE, "application/json");
     }
     if let Some(token) = &request.token {
         // The error must not hold the token.
-        let mut value = HeaderValue::from_str(&format!("Bearer {token}"))
+        let scheme = if request.key.is_some() { "DPoP" } else { "Bearer" };
+        let mut value = HeaderValue::from_str(&format!("{scheme} {token}"))
             .map_err(|_| "VECTOR_TOKEN has a character that no header can hold".to_owned())?;
         value.set_sensitive(true);
         builder = builder.header(AUTHORIZATION, value);
@@ -154,22 +164,33 @@ pub(super) fn send(url: &str, request: &Request) -> Result<Answer, String> {
             ca.display()
         ));
     }
-    let made = build(url, request)?;
+    let made = build(url, request, None)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|error| error.to_string())?;
     let start = Instant::now();
-    let response = runtime
-        .block_on(v2_transport::call_bounded(made, Some(ca), LIMIT, MOST_READ))
-        .map_err(|error| match error.kind() {
-            ErrorKind::TimedOut => format!(
-                "no whole answer within {} s. Is the server running at {url}? A stream that \
-                 never ends cannot be read by call",
-                LIMIT.as_secs()
-            ),
-            _ => format!("no answer: {error}"),
-        })?;
+    let exchange = |made| {
+        runtime
+            .block_on(v2_transport::call_bounded(made, Some(ca), LIMIT, MOST_READ))
+            .map_err(|error| match error.kind() {
+                ErrorKind::TimedOut => format!(
+                    "no whole answer within {} s. Is the server running at {url}? A stream that \
+                     never ends cannot be read by call",
+                    LIMIT.as_secs()
+                ),
+                _ => format!("no answer: {error}"),
+            })
+    };
+    let mut response = exchange(made)?;
+    // A server that asks for its nonce gets the same request once more (RFC 9449, 8).
+    let refused = matches!(response.status().as_u16(), 400 | 401);
+    if request.key.is_some()
+        && refused
+        && let Some(nonce) = response.headers().get("dpop-nonce").and_then(|value| value.to_str().ok())
+    {
+        response = exchange(build(url, request, Some(nonce))?)?;
+    }
     let time_ms = start.elapsed().as_secs_f64() * 1000.0;
     let token = request.token.as_deref();
     let headers = response.headers().iter().map(|(name, value)| Header {

@@ -29,7 +29,8 @@ pub(crate) async fn answer(state: &Arc<State>, request: &Request<'_>, path: &str
                 return Err(Fault::NotFound);
             }
             let body: bodies::NewAccount = bodies::read(request)?;
-            match sign_up::sign_up(state, &body.username, &body.password).await? {
+            let key = caller::key(&state.config, request)?;
+            match sign_up::sign_up(state, &body.username, &body.password, key).await? {
                 Some(tokens) => answers::tokens(state, request, &tokens),
                 None => Ok(Web::empty(202)),
             }
@@ -41,28 +42,31 @@ pub(crate) async fn answer(state: &Arc<State>, request: &Request<'_>, path: &str
         }
         "login" => {
             let body: bodies::Credentials = bodies::read(request)?;
-            let tokens =
-                sign_in::log_in(state, &body.username, &body.password, body.code.expose(), address).await?;
+            let key = caller::key(&state.config, request)?;
+            let code = body.code.expose();
+            let tokens = sign_in::log_in(state, &body.username, &body.password, code, address, key).await?;
             answers::tokens(state, request, &tokens)
         }
         // With the token in the body: no cookie is read or set, so a client that is
         // no browser can use these.
         "refresh" => {
             let body: bodies::Refresh = bodies::read(request)?;
-            answers::tokens_in_body(&session::refresh(state, body.refresh_token.expose()).await?)
+            let key = caller::body_key(&state.config, request)?;
+            answers::tokens_in_body(&session::refresh(state, body.refresh_token.expose(), key).await?)
         }
         "logout" => {
             let body: bodies::Refresh = bodies::read(request)?;
-            session::log_out(state, body.refresh_token.expose()).await?;
+            let key = caller::proven(&state.config, request);
+            session::log_out(state, body.refresh_token.expose(), key).await?;
             Ok(Web::empty(204))
         }
         "web/refresh" => {
             let token = cookie_token(state, request)?;
-            answers::tokens(state, request, &session::refresh(state, token.expose()).await?)
+            answers::tokens(state, request, &session::refresh(state, token.expose(), None).await?)
         }
         "web/logout" => {
             let token = cookie_token(state, request)?;
-            session::log_out(state, token.expose()).await?;
+            session::log_out(state, token.expose(), None).await?;
             Ok(answers::logged_out(state))
         }
         "logout-all" => {
@@ -73,7 +77,8 @@ pub(crate) async fn answer(state: &Arc<State>, request: &Request<'_>, path: &str
         "password" => {
             let caller = caller::caller(request)?;
             let body: bodies::PasswordChange = bodies::read(request)?;
-            let tokens = sign_in::change_password(state, &caller, &body.old, &body.new, address).await?;
+            let key = caller::key(&state.config, request)?;
+            let tokens = sign_in::change_password(state, &caller, &body.old, &body.new, address, key).await?;
             answers::tokens(state, request, &tokens)
         }
         "password/forgot" => {

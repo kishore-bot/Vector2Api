@@ -24,6 +24,8 @@ pub(crate) struct Request<'a> {
     pub(crate) refresh_cookie: Option<Secret>,
     /// From the engine (`client:address`), never from a header of the client.
     pub(crate) address: Option<String>,
+    /// The thumbprint of the DPoP proof that the engine checked (`dpop:jkt`).
+    pub(crate) proven: Option<&'a str>,
     pub(crate) asker: Option<Asker<'a>>,
     pub(crate) body: &'a [u8],
 }
@@ -55,6 +57,7 @@ impl<'a> Request<'a> {
             content_type: None,
             refresh_cookie: None,
             address: None,
+            proven: None,
             asker: asker(args, 4)?,
             body: if args.is_null(5) { &[] } else { args.bytes(5)? },
         };
@@ -69,6 +72,7 @@ impl<'a> Request<'a> {
                 }
                 "content-type" => request.content_type = Some(value),
                 "cookie:__Host-refresh" => request.refresh_cookie = Some(Secret::new(value.to_owned())),
+                "dpop:jkt" => request.proven = Some(value),
                 "client:address" => request.address = crate::flows::gate::address_key(value),
                 _ => {}
             }

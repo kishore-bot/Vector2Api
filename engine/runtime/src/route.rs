@@ -56,6 +56,8 @@ pub struct Route {
     pub(crate) essential: bool,
     /// The route takes a token when there is one, and answers without a caller otherwise.
     pub(crate) optional: bool,
+    /// A request for tokens: it may bring a DPoP proof without a token.
+    pub(crate) takes_proof: bool,
     /// The most body bytes of this route, never more than the server takes.
     pub(crate) max_body: usize,
     pub(crate) keyed: bool,
@@ -117,6 +119,7 @@ impl Route {
             adaptive: None,
             essential: false,
             optional: false,
+            takes_proof: false,
             max_body: usize::MAX,
             keyed: false,
             max_key: crate::idempotency::MAX_KEY,
@@ -197,6 +200,13 @@ impl Route {
     /// Takes a body of at most `most` bytes. The limit of the server still counts.
     pub fn max_body(mut self, most: usize) -> Self {
         self.max_body = most;
+        self
+    }
+
+    /// The route gives tokens: a DPoP proof that comes with a request is checked
+    /// here, and the thumbprint of its key is in [`Call::proven`].
+    pub fn takes_proof(mut self) -> Self {
+        self.takes_proof = true;
         self
     }
 

@@ -9,7 +9,7 @@ fn signer(key: &Secret, previous: Option<&Secret>) -> Signer {
 
 fn token(signer: &Signer) -> String {
     let permissions = ["orders:read".to_owned()];
-    let who = Subject { user: "user", tenant: "acme", permissions: &permissions, epoch: 0, sid: "s", authenticated: None };
+    let who = Subject { user: "user", tenant: "acme", permissions: &permissions, epoch: 0, sid: "s", authenticated: None, key: None };
     signer.sign(&who, 1000, 60).expect("token").expose().to_owned()
 }
 

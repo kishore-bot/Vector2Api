@@ -206,6 +206,176 @@ Logout, "log out everywhere", a new password, switching an account off and
 deleting it also end its access tokens: every worker refuses them within about
 10 seconds. A password reset removes the API keys too; passkeys stay.
 
+## A stolen token is worthless (DPoP)
+
+A bearer token works for whoever holds it. With DPoP (RFC 9449) a token is
+bound to a key that only the client has, and every request proves that it has
+that key: a short signed text (the *proof*) in the header `DPoP`.
+
+### What is bound, checked and refused
+
+| What | Rule | RFC 9449 |
+| --- | --- | --- |
+| Access token | A login, sign-up, refresh or password change with a proof puts `cnf.jkt`, the thumbprint of the key (RFC 7638), into the token; the answer says `"token_type": "DPoP"` | 5, 6.1 |
+| Refresh token | Its session is bound to the same key. Without a proof of that key a refresh or a logout is refused, and nothing is used up and no session ends | 5 |
+| How it is sent | A bound token only as `Authorization: DPoP <token>`. As `Bearer`, as a cookie or as a WebSocket protocol it is refused. An unbound token with `DPoP` is refused | 7.1, 7.2 |
+| The header | Exactly one `DPoP` header, one signed JWT of at most 4096 bytes | 4.3 (1-3) |
+| `typ`, `alg`, `jwk` | `dpop+jwt`; `ES256` only (no `none`, no HMAC); a public P-256 key without `d`; no `crit`, no `b64` | 4.2, 4.3 (4, 5, 7), 11.6 |
+| Signature | Checked with that key | 4.3 (6) |
+| `htm` | The method of the request | 4.3 (8) |
+| `htu` | A public address of the app and the path, without query and fragment, both in the normal form of RFC 3986. The `Host` header is never trusted | 4.3 (9) |
+| Age | `iat` at most 60 s before or after the server clock; with a nonce, the nonce is at most 300 s old and `iat` does not count | 4.3 (11), 11.1 |
+| `ath` | The SHA-256 of the access token that is sent | 4.2, 4.3 (12) |
+| Key | The thumbprint of `jwk` is the `cnf.jkt` of the token | 4.3 (12), 6.1 |
+| Single use | A `jti` of a key is taken once on a machine, by all its workers | 11.1 |
+| Nonce | Optional. A missing or old one gets `use_dpop_nonce` and the header `DPoP-Nonce` | 8, 9, 11.3 |
+
+All of it is checked in Rust before anything of the route runs. A protected
+route answers 401 with `WWW-Authenticate: DPoP error="...", algs="ES256"`; a
+request for tokens answers 400 with `invalid_dpop_proof` or `use_dpop_nonce`.
+
+### Switch it on
+
+```toml
+[login]
+dpop = "optional"                  # "off" (default), "optional" or "required"
+
+[security]
+dpop_origins = ["https://api.example.com"]   # the addresses that clients use
+dpop_nonce = true                            # optional, see below
+```
+
+| `dpop` | |
+| --- | --- |
+| `off` | No proof is read. A token that was bound before is refused |
+| `optional` | A client that sends a proof gets bound tokens; others work as before |
+| `required` | Tokens in an answer body are given only to a key, and unbound ones are refused in a header. A login from before, without a key, cannot be refreshed: switch on `optional` first |
+
+- `dpop_origins` is what `htu` is compared with, also behind a proxy. Without it
+  the address of `[login] issuer` counts. Outside `dev` the start stops when
+  there is neither. In `dev` any address of this computer counts.
+- With `cookie = true` a browser keeps working with cookies, also with
+  `required`: those tokens are not bound, and count only as cookies. A browser
+  that sends a proof gets bound tokens in the body instead.
+- API keys stay as they are: `Authorization: Bearer vk_...`, never bound.
+- An app with `oidc` takes bound tokens with `dpop = "optional"` or
+  `"required"` in `[oidc]` (or in each `[oidc.NAME]`), and the same
+  `dpop_origins`. With `off` it refuses them.
+- `GET /.well-known/oauth-authorization-server` lists
+  `dpop_signing_alg_values_supported`.
+
+The nonce is made of the time and an HMAC, so every worker checks it without a
+store. It stops a client that makes proofs in advance (RFC 9449, 11.2) and does
+not need the clock of the client. With several machines, give all of them one
+key for it, or a client is asked again at every machine:
+
+```sh
+openssl rand -base64 32 | vector2 secrets set security.dpop_nonce_key --flavor release
+```
+
+### What goes where
+
+| Way in | With a bound token |
+| --- | --- |
+| Routes, module routes, GraphQL, gRPC, MCP over HTTP | The same checks as above |
+| `@session`, WebSocket, WebTransport | A client that can set headers sends `Authorization: DPoP` and a proof with `htm` `GET` and an `https` `htu` when it opens. The later checks of the caller look at the token, not at a proof |
+| A browser page that opens a WebSocket | Refused: a page can give a token only as a protocol, and no proof with it. Use a cookie session there |
+| A token inside a GraphQL `connection_init` | Refused, as every token there |
+| `public=True` routes without a caller | Read no token at all |
+
+### In a browser
+
+The key is made with `extractable: false`: no script can read the private key,
+also not an injected one. Keep the `CryptoKeyPair` in IndexedDB to survive a
+reload.
+
+```js
+const text = new TextEncoder();
+const b64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)))
+  .replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+const part = (value) => b64(text.encode(JSON.stringify(value)));
+
+export function newKey() {
+  return crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+}
+
+export async function proof(key, method, url, { token, nonce } = {}) {
+  const { kty, crv, x, y } = await crypto.subtle.exportKey("jwk", key.publicKey);
+  const header = { typ: "dpop+jwt", alg: "ES256", jwk: { kty, crv, x, y } };
+  const { origin, pathname } = new URL(url);
+  const claims = { jti: crypto.randomUUID(), htm: method, htu: origin + pathname,
+                   iat: Math.floor(Date.now() / 1000) };
+  if (token) claims.ath = b64(await crypto.subtle.digest("SHA-256", text.encode(token)));
+  if (nonce) claims.nonce = nonce;
+  const signed = `${part(header)}.${part(claims)}`;
+  const how = { name: "ECDSA", hash: "SHA-256" };
+  const signature = await crypto.subtle.sign(how, key.privateKey, text.encode(signed));
+  return `${signed}.${b64(signature)}`;
+}
+
+let nonce;
+
+// One request with a new proof. A server that asks for its nonce gets it once more.
+export async function send(key, url, { method = "GET", token, body } = {}) {
+  for (let again = false; ; again = true) {
+    const headers = { DPoP: await proof(key, method, url, { token, nonce }) };
+    if (token) headers.Authorization = `DPoP ${token}`;
+    if (body) headers["Content-Type"] = "application/json";
+    const answer = await fetch(url, { method, headers, body: body && JSON.stringify(body) });
+    const next = answer.headers.get("DPoP-Nonce");
+    if (!next || again || answer.ok) return answer;
+    nonce = next;
+  }
+}
+```
+
+```text
+const key = await newKey();
+const login = await send(key, `${API}/auth/login`, { method: "POST", body: { username, password } });
+const tokens = await login.json();
+await send(key, `${API}/orders/mine`, { token: tokens.access_token });
+await send(key, `${API}/auth/refresh`, { method: "POST", body: { refresh_token: tokens.refresh_token } });
+```
+
+### In tests and with `vector2 call`
+
+`vector2.testing.DpopKey` makes proofs for a test that sends real requests:
+
+```python
+from vector2.testing import DpopKey
+
+key = DpopKey()
+header = key.proof("GET", "https://api.example.com/orders/mine", token="the access token")
+```
+
+`vector2 call` sends proofs when `VECTOR2_DPOP_KEY` names a file: the key is
+made there at the first use, for your user alone. The token in `VECTOR_TOKEN`
+is then sent as `DPoP`, so it must be bound to that key.
+
+### What an attacker can still do
+
+- Run code in the client (XSS, malware): it can use the key while it is there,
+  and can make proofs for later unless `dpop_nonce` is on (RFC 9449, 11.4).
+- **Several machines:** the used proofs are kept on each machine. Somebody who
+  captures a whole request (token and proof, so TLS or a log was broken) can
+  send it once to each other machine: within about a minute, with the nonce
+  within 5 minutes. The same request: its method and address.
+- The same after all processes of a machine were started new, within that time.
+  Without a `dpop_nonce_key` a new start also ends the old nonces.
+- A proof signs the method, address and token, not the body or other headers
+  (11.7). That is the work of TLS.
+- With `optional`, a client that sends no proof has no protection; a refresh
+  token of such a session is bound to whoever refreshes it with a proof first.
+- Cookies and API keys are not bound.
+- Another server that reads your public keys but does not check DPoP takes a
+  bound token as a bearer token (7.2).
+
+The used proofs need up to about 50 MB and hold, per machine, roughly 6000
+requests with a proof per second (about 2500 with the nonce); these two numbers
+are worked out from the size of the table, not measured. When there is no room a
+request gets 503; a proof is never forgotten early. The 401 that asks for a new
+login (`fresh=`) names `Bearer` in its challenge, also for a bound token.
+
 ## Settings
 
 | `[login]` | Default | |
@@ -214,6 +384,7 @@ deleting it also end its access tokens: every worker refuses them within about
 | `name` | `"vector2"` | the `aud` of the tokens |
 | `issuer` | | the public address, such as `"https://login.example.com"`: the `iss` of the tokens |
 | `publish` | `true` | serve the public keys, for other servers ([oidc.md](oidc.md)) |
+| `dpop` | `"off"` | tokens bound to a key of the client, see above |
 | `totp`, `api_keys`, `sign_up`, `cookie`, `confirm_mail` | `false` | |
 | `database` | `[db]` | which database entry |
 

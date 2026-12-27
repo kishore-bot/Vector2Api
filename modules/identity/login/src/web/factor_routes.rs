@@ -72,7 +72,8 @@ pub(crate) async fn answer(state: &State, request: &Request<'_>, path: &str) -> 
                 authenticator_data: &body.authenticator_data,
                 signature: &body.signature,
             };
-            answers::tokens(state, request, &passkeys::log_in(state, &given).await?)
+            let key = caller::key(&state.config, request)?;
+            answers::tokens(state, request, &passkeys::log_in(state, &given, key).await?)
         }
         _ => Err(Fault::NotFound),
     }

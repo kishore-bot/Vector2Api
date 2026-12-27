@@ -19,6 +19,17 @@ pub(crate) enum ClientKey {
     Private { pem: Zeroizing<String>, kid: Option<String> },
 }
 
+/// `dpop` of a provider: tokens bound to a key of the client (RFC 9449).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Dpop {
+    /// No proof is read; a bound token is refused.
+    Off,
+    /// A bound token needs its proof; others stay bearer tokens.
+    Optional,
+    /// Only bound tokens are taken in a header.
+    Required,
+}
+
 pub(crate) struct LoginSettings {
     pub(crate) client_id: String,
     pub(crate) redirect_uri: String,
@@ -43,6 +54,7 @@ pub(crate) struct Provider {
     pub(crate) user: ClaimName,
     pub(crate) permissions: ClaimName,
     pub(crate) login: Option<LoginSettings>,
+    pub(crate) dpop: Dpop,
 }
 
 impl Provider {
@@ -108,6 +120,12 @@ impl Provider {
         let permissions = claim(&mut pairs, "permissions_claim")?.unwrap_or_else(|| ClaimName::flat("permissions"));
 
         let login = Self::login(&mut pairs, &place, dev)?;
+        let dpop = match pairs.text("dpop")?.as_deref() {
+            None | Some("off") => Dpop::Off,
+            Some("optional") => Dpop::Optional,
+            Some("required") => Dpop::Required,
+            Some(_) => return Err(fail("dpop is \"off\", \"optional\" or \"required\"")),
+        };
         match &login {
             None if audiences.is_empty() => {
                 return Err(fail("needs audience (to check tokens of an API) or client_id (to sign users in)"));
@@ -135,13 +153,14 @@ impl Provider {
             user,
             permissions,
             login,
+            dpop,
         };
         match pairs.first_key() {
             None => Ok(provider),
             Some(key) => Err(fail(&format!(
                 "has {key}, which is not a setting. Use issuer, audience, algorithms, jwks_uri, ca, clock_skew, \
                  refresh_interval, max_age, tenant, tenant_claim, tenants, user_claim, permissions_claim, \
-                 authorized_parties, client_id, redirect_uri or scopes; client_secret and client_key are secrets."
+                 authorized_parties, client_id, redirect_uri, scopes or dpop; client_secret and client_key are secrets."
             ))),
         }
     }

@@ -189,7 +189,7 @@ fn a_session_cannot_be_changed_or_made_from_a_pending_login() {
 #[test]
 fn a_session_value_has_the_prefix_and_no_token_in_the_cookie() {
     let login = state();
-    let identity = Identity { tenant: "main".into(), user: "u".into(), permissions: Vec::new(), expires: NOW, authenticated: None };
+    let identity = Identity { tenant: "main".into(), user: "u".into(), permissions: Vec::new(), expires: NOW, authenticated: None, key: None };
     let reply = login.finish(&issuer("good"), identity, "/home".into(), NOW, |_| {}).expect("reply");
     let text = format!("{reply:?}");
     assert!(text.contains("__Host-access=v2o1.") && text.contains("HttpOnly") && text.contains("/home"));

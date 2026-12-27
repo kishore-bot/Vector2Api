@@ -6,7 +6,7 @@ use crate::flows::{session, sign_in};
 use crate::secret::Secret;
 
 async fn attempt(rig: &super::helpers::Rig, name: &str, password: &str) -> Result<(), Fault> {
-    sign_in::log_in(&rig.state, name, &Secret::new(password.into()), "", None).await.map(drop)
+    sign_in::log_in(&rig.state, name, &Secret::new(password.into()), "", None, None).await.map(drop)
 }
 
 #[test]
@@ -15,9 +15,9 @@ fn a_refresh_token_works_once_and_reuse_ends_the_session() {
         let rig = rig(&[]);
         rig.account("ann", &[]).await;
         let first = rig.log_in("ann").await;
-        let second = session::refresh(&rig.state, first.refresh.expose()).await.expect("next");
-        assert!(session::refresh(&rig.state, first.refresh.expose()).await.is_err(), "used");
-        assert!(session::refresh(&rig.state, second.refresh.expose()).await.is_err(), "session ended");
+        let second = session::refresh(&rig.state, first.refresh.expose(), None).await.expect("next");
+        assert!(session::refresh(&rig.state, first.refresh.expose(), None).await.is_err(), "used");
+        assert!(session::refresh(&rig.state, second.refresh.expose(), None).await.is_err(), "session ended");
         assert!(rig.store.data().sessions.is_empty());
     });
 }
@@ -29,8 +29,8 @@ fn two_refreshes_at_once_never_both_win() {
         rig.account("ann", &[]).await;
         let token = rig.log_in("ann").await.refresh;
         let (a, b) = tokio::join!(
-            session::refresh(&rig.state, token.expose()),
-            session::refresh(&rig.state, token.expose())
+            session::refresh(&rig.state, token.expose(), None),
+            session::refresh(&rig.state, token.expose(), None)
         );
         assert!(a.is_ok() != b.is_ok());
     });
@@ -43,15 +43,15 @@ fn an_old_session_and_a_new_password_end_refreshing() {
         let ann = rig.account("ann", &[]).await;
         let token = rig.log_in("ann").await.refresh;
         rig.pass(61);
-        assert!(session::refresh(&rig.state, token.expose()).await.is_err());
+        assert!(session::refresh(&rig.state, token.expose(), None).await.is_err());
         let token = rig.log_in("ann").await.refresh;
         let old = Secret::new(PASSWORD.into());
         let new = Secret::new("another long password".into());
-        let fresh = sign_in::change_password(&rig.state, &super::helpers::caller(&ann), &old, &new, None)
+        let fresh = sign_in::change_password(&rig.state, &super::helpers::caller(&ann), &old, &new, None, None)
             .await
             .expect("changed");
-        assert!(session::refresh(&rig.state, token.expose()).await.is_err(), "the other session ended");
-        assert!(session::refresh(&rig.state, fresh.refresh.expose()).await.is_ok());
+        assert!(session::refresh(&rig.state, token.expose(), None).await.is_err(), "the other session ended");
+        assert!(session::refresh(&rig.state, fresh.refresh.expose(), None).await.is_ok());
     });
 }
 
@@ -105,16 +105,16 @@ fn a_session_ends_when_it_is_idle_and_at_the_latest_after_its_total_time() {
         let idle = rig.log_in("ann").await;
         assert_eq!(idle.refresh_expires_in, 100);
         rig.pass(101);
-        assert!(session::refresh(&rig.state, idle.refresh.expose()).await.is_err(), "not used");
+        assert!(session::refresh(&rig.state, idle.refresh.expose(), None).await.is_err(), "not used");
         let mut tokens = rig.log_in("ann").await;
         for _ in 0..2 {
             rig.pass(90);
-            tokens = session::refresh(&rig.state, tokens.refresh.expose()).await.expect("in use");
+            tokens = session::refresh(&rig.state, tokens.refresh.expose(), None).await.expect("in use");
         }
         // 70 seconds are left of the 250: no token gets more.
         assert_eq!((tokens.expires_in, tokens.refresh_expires_in), (60, 70));
         rig.pass(71);
-        assert!(session::refresh(&rig.state, tokens.refresh.expose()).await.is_err(), "the total time");
+        assert!(session::refresh(&rig.state, tokens.refresh.expose(), None).await.is_err(), "the total time");
     });
 }
 

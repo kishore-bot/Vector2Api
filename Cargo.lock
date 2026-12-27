@@ -6060,6 +6060,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "v2-dpop"
+version = "2.0.0-dev"
+dependencies = [
+ "base64 0.22.1",
+ "ring",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "v2-evals"
 version = "2.0.0-dev"
 
@@ -6323,6 +6333,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "v2-client",
+ "v2-dpop",
  "v2-sdk",
  "zeroize",
 ]
@@ -6757,6 +6768,7 @@ dependencies = [
  "v2-cli",
  "v2-config",
  "v2-core",
+ "v2-dpop",
  "v2-flow",
  "v2-inject",
  "v2-loader",
@@ -6862,6 +6874,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "v2-core",
+ "v2-dpop",
  "v2-router",
  "v2-schema",
  "v2-security",
@@ -7080,6 +7093,7 @@ dependencies = [
  "tokio-tungstenite",
  "tracing",
  "v2-core",
+ "v2-dpop",
  "v2-kit",
  "v2-router",
  "v2-runtime",

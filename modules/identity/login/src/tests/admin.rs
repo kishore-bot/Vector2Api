@@ -25,7 +25,7 @@ fn deleting_ends_sessions_and_keys() {
         let ann = rig.account("ann", &[]).await;
         let token = rig.log_in("ann").await.refresh;
         admin::delete(&rig.state, "acme", &ann.id).await.expect("gone");
-        assert!(session::refresh(&rig.state, token.expose()).await.is_err());
+        assert!(session::refresh(&rig.state, token.expose(), None).await.is_err());
         assert!(rig.store.data().sessions.is_empty());
     });
 }

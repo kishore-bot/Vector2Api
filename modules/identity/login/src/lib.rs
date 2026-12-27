@@ -18,6 +18,7 @@
 //! refresh = "30d"                # the longest a session lives at all
 //! issuer = "https://login.example.com"   # the public address, and the `iss`
 //! publish = true                 # public keys under /.well-known/
+//! dpop = "optional"              # tokens bound to a key of the client (RFC 9449)
 //! ```
 //!
 //! The tables are described in `store/db/tables.rs`.

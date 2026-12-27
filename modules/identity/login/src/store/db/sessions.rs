@@ -6,6 +6,7 @@ use super::tables::*;
 
 pub(super) const ADD_SESSION: Fun = Fun("add_session");
 pub(super) const ROTATE: Fun = Fun("rotate");
+pub(super) const SESSION_DIGEST: Fun = Fun("session_digest");
 pub(super) const END_SESSION: Fun = Fun("end_session");
 pub(super) const PRUNE_SESSIONS: Fun = Fun("prune_sessions");
 pub(super) const ENDED_AFTER: Fun = Fun("ended_after");
@@ -38,6 +39,9 @@ pub(super) fn functions() -> Vec<Function> {
                 .set(ENDS_AT.set(ENDS))
                 .set(AUTH_AT.set(PROVEN)),
         ),
+        Function::new(SESSION_DIGEST, &[SESSION])
+            .then(find(SESSIONS).when(ID.eq(SESSION)).limit(1))
+            .gives(&[DIGEST]),
         Function::new(ROTATE, &[SESSION, OLD, HASH, NOW, IDLE])
             .then(
                 take(SESSIONS, 1)

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use v2_abi::{Answer, Cell, Value, shape};
 use v2_loader::{Kind, Set};
 use v2_security::{
-    Identity, IdentityAuthenticator, MAX_NAME, MAX_PERMISSIONS, Refusal, TokenCache, token_key,
+    Binding, Identity, IdentityAuthenticator, MAX_NAME, MAX_PERMISSIONS, Refusal, TokenCache, token_key,
     valid_permission,
 };
 
@@ -113,8 +113,9 @@ impl IdentityAuthenticator for ModuleAuth {
     }
 }
 
-/// Reads `[tenant, user, permissions, cap or NULL, until]`, and as a sixth value
-/// the time of the login (`auth_time`) or NULL.
+/// Reads `[tenant, user, permissions, cap or NULL, until]`, as a sixth value the
+/// time of the login (`auth_time`) or NULL, and as a seventh what the token needs
+/// (DPoP): NULL, the thumbprint of its key, or `true` for "only as a cookie".
 pub(super) fn read(answer: &Answer, now: SystemTime) -> Result<Found, &'static str> {
     if answer.shape != shape::CELL {
         return Err("the answer is not a list");
@@ -130,14 +131,22 @@ fn read_value(value: Value<'_>, now: SystemTime) -> Result<Found, &'static str> 
     let [tenant, user, permissions, cap, until, more @ ..] = items else {
         return Err(shape);
     };
-    let authenticated = match more {
-        [] => None,
-        [at] => match at.get() {
-            Value::Null => None,
-            Value::Int(at) => Some(at),
-            _ => return Err("the time of the login is not a number of seconds"),
-        },
+    let (at, bound) = match more {
+        [] => (None, None),
+        [at] => (Some(at), None),
+        [at, bound] => (Some(at), Some(bound)),
         _ => return Err(shape),
+    };
+    let authenticated = match at.map(Cell::get) {
+        None | Some(Value::Null) => None,
+        Some(Value::Int(at)) => Some(at),
+        Some(_) => return Err("the time of the login is not a number of seconds"),
+    };
+    let binding = match bound.map(Cell::get) {
+        None | Some(Value::Null) => Binding::Free,
+        Some(Value::Bool(true)) => Binding::CookieOnly,
+        Some(Value::Text(jkt)) if v2_dpop::is_thumbprint(jkt) => Binding::Key(jkt.into()),
+        Some(_) => return Err("the binding of the token is not NULL, a key thumbprint or true"),
     };
     let tenant = name(tenant.get()).ok_or("the tenant is not a text of 1 to 256 bytes")?;
     let user = name(user.get()).ok_or("the user is not a text of 1 to 256 bytes")?;
@@ -155,7 +164,10 @@ fn read_value(value: Value<'_>, now: SystemTime) -> Result<Found, &'static str> 
     let since = now.duration_since(UNIX_EPOCH).map_err(|_| "the clock is before 1970")?;
     let until = Duration::from_secs(u64::try_from(until).unwrap_or(0));
     let left = until.saturating_sub(since);
-    Ok((Identity::new(tenant, user, permissions, cap).with_authenticated(authenticated), left))
+    let identity = Identity::new(tenant, user, permissions, cap)
+        .with_authenticated(authenticated)
+        .with_binding(binding);
+    Ok((identity, left))
 }
 
 fn name(value: Value<'_>) -> Option<String> {

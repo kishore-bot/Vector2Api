@@ -21,6 +21,7 @@ async fn get(rig: &Rig, path: &str) -> (u16, String, Value) {
         content_type: None,
         refresh_cookie: None,
         address: None,
+        proven: None,
         asker: None,
         body: &[],
     };

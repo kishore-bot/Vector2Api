@@ -10,7 +10,7 @@ use v2_identity::TenantRule;
 use v2_sdk::{Args, Error, Settings, Val};
 use zeroize::Zeroizing;
 
-pub(crate) use provider::{ClientKey, Provider};
+pub(crate) use provider::{ClientKey, Dpop, Provider};
 pub(crate) use value::Pairs;
 
 use crate::login::decode_query;

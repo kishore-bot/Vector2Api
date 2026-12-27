@@ -67,6 +67,22 @@ impl Cors {
         })
     }
 
+    /// A page of a listed website may send a DPoP proof and read what the server
+    /// asks of the next one (RFC 9449, sections 7.1 and 8).
+    pub fn for_dpop(&mut self) {
+        if !self.headers.iter().any(|name| name.eq_ignore_ascii_case("dpop")) {
+            self.headers = self.headers.iter().cloned().chain(["dpop".into()]).collect();
+        }
+        let shown = self.expose.as_ref().and_then(|value| value.to_str().ok()).unwrap_or("");
+        let mut shown: Vec<&str> = shown.split(", ").filter(|name| !name.is_empty()).collect();
+        for name in ["DPoP-Nonce", "WWW-Authenticate"] {
+            if !shown.iter().any(|one| one.eq_ignore_ascii_case(name)) {
+                shown.push(name);
+            }
+        }
+        self.expose = HeaderValue::from_str(&shown.join(", ")).ok();
+    }
+
     /// True when `origin` may get CORS headers. `null` never matches a list.
     fn allows(&self, origin: &[u8]) -> bool {
         self.any

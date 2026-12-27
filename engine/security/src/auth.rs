@@ -67,14 +67,20 @@ fn same_bytes(a: &[u8], b: &[u8]) -> bool {
 /// The token of exactly one `Authorization: Bearer` header. Two headers are
 /// refused, even when they are equal.
 pub fn bearer_token(headers: &HeaderMap) -> Option<&[u8]> {
-    const SCHEME: &[u8] = b"bearer ";
+    of_scheme(headers, b"bearer ")
+}
+
+/// The same for `Authorization: DPoP` (RFC 9449, section 7.1).
+pub fn dpop_token(headers: &HeaderMap) -> Option<&[u8]> {
+    of_scheme(headers, b"dpop ")
+}
+
+fn of_scheme<'a>(headers: &'a HeaderMap, expected: &[u8]) -> Option<&'a [u8]> {
     let mut values = headers.get_all(AUTHORIZATION).iter();
     let value = values.next()?.as_bytes();
-    if values.next().is_some()
-        || !(SCHEME.len() + 1..=SCHEME.len() + MAX_BEARER).contains(&value.len())
-    {
+    if values.next().is_some() || !(expected.len() + 1..=expected.len() + MAX_BEARER).contains(&value.len()) {
         return None;
     }
-    let (scheme, token) = value.split_at(SCHEME.len());
-    scheme.eq_ignore_ascii_case(SCHEME).then_some(token)
+    let (scheme, token) = value.split_at(expected.len());
+    scheme.eq_ignore_ascii_case(expected).then_some(token)
 }

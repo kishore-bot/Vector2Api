@@ -182,6 +182,16 @@ impl AccountStore for DbStore {
         })
     }
 
+    fn session_digest<'a>(&'a self, id: &'a str) -> Step<'a, Option<String>> {
+        Box::pin(async move {
+            let found = self.call(s::SESSION_DIGEST, &[id.into()]).await?.rows()?;
+            Ok(match found.first() {
+                Some(row) => Some(row.get(DIGEST)?),
+                None => None,
+            })
+        })
+    }
+
     fn rotate_session<'a>(
         &'a self,
         id: &'a str,

@@ -51,6 +51,9 @@ pub(crate) trait AccountStore {
     ) -> Step<'a, bool>;
 
     fn add_session<'a>(&'a self, session: &'a Session) -> Step<'a, ()>;
+    /// The stored hash of the newest refresh token of a session, and after a point
+    /// the key that the session is bound to (`flows/session.rs`).
+    fn session_digest<'a>(&'a self, id: &'a str) -> Step<'a, Option<String>>;
     /// Puts `new` in place of `old` and moves the idle end to `idle`, if `old` is
     /// still the hash and the session lives. Of two calls with one `old`, one wins.
     fn rotate_session<'a>(

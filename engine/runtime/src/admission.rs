@@ -42,7 +42,7 @@ impl App {
             refusal.refusal = self.routes[index].refusal;
             refusal
         };
-        let grant = self.grant(index, head, trace, admission).map_err(refused)?;
+        let grant = self.grant(index, head, trace, admission, false).map_err(refused)?;
         self.values(grant, path, head, trace, admission).map_err(refused)
     }
 
@@ -92,6 +92,7 @@ impl App {
             caller,
             identity,
             access,
+            proven,
             ..
         } = grant;
         let permits = places(route, caller, identity.as_deref())?;
@@ -99,7 +100,10 @@ impl App {
         body_type(route, head)?;
         let client = self.client(head);
         let adaptive_permit = pacing(route, caller, identity.as_deref(), client)?;
+        // After the rate, so that a flood of proofs cannot fill the replay store.
+        let proven = self.asked_proof(route, head, proven)?;
         let holds = Holds {
+            proven,
             caller,
             identity,
             access,
@@ -121,7 +125,7 @@ impl App {
         admission: Option<u16>,
     ) -> Result<Call, Response> {
         let (index, _) = self.find_route(head, trace)?;
-        let grant = self.grant(index, head, trace, admission)?;
+        let grant = self.grant(index, head, trace, admission, false)?;
         let route = &self.routes[index];
         // A bad key is refused before the message is read.
         if route.keyed
@@ -133,12 +137,15 @@ impl App {
             caller,
             identity,
             access,
+            proven,
             ..
         } = grant;
         let permits = places(route, caller, identity.as_deref())?;
         let client = self.client(head);
         let adaptive_permit = pacing(route, caller, identity.as_deref(), client)?;
+        let proven = self.asked_proof(route, head, proven)?;
         let holds = Holds {
+            proven,
             caller,
             identity,
             access,
@@ -184,6 +191,7 @@ impl App {
 
 /// What admission holds before the values of a request are read.
 pub(crate) struct Holds {
+    pub(crate) proven: Option<Box<str>>,
     pub(crate) caller: Option<Caller>,
     pub(crate) identity: Option<Arc<Identity>>,
     pub(crate) access: Option<Access>,
@@ -402,5 +410,6 @@ pub(crate) fn assemble(
         max_body: route.max_body,
         refusal: None,
         session: None,
+        proven: holds.proven,
     }
 }

@@ -10,13 +10,15 @@ use std::os::fd::{FromRawFd, OwnedFd, RawFd};
 #[cfg(target_os = "linux")]
 use rustix::process::{Signal, getppid, set_parent_process_death_signal};
 #[cfg(target_os = "linux")]
-use v2_transport::shared_rates;
+use v2_transport::{shared_rates, shared_replay};
 use v2_transport::{Seat, open_group, open_tcp_group};
 
 /// `udp,tcp,index,count,supervisor pid,ready`. `tcp` is -1 when TCP is off.
 pub const SEAT: &str = "VECTOR2_SEAT";
 /// The descriptors of the shared rate counters, comma separated.
 pub const RATE_FDS: &str = "VECTOR2_RATE_FDS";
+/// The descriptors of the shared DPoP replay store, comma separated.
+pub const REPLAY_FDS: &str = "VECTOR2_REPLAY_FDS";
 
 /// Tries this many ports when the wanted one is 0 and TCP needs the same port.
 const PORT_TRIES: usize = 8;
@@ -30,6 +32,8 @@ pub struct Group {
     pub tcp: Vec<TcpListener>,
     /// The rate counters, or none when no route has a rate.
     pub rates: Vec<File>,
+    /// The used DPoP proofs, or none when the app takes no bound tokens.
+    pub replay: Vec<File>,
 }
 
 /// Opens the sockets of `count` seats on `wanted`, and the counters when
@@ -38,7 +42,7 @@ pub struct Group {
 /// # Errors
 /// The port is taken, or the system cannot open the sockets. Several seats
 /// need Linux.
-pub fn open(wanted: SocketAddr, count: usize, tcp: bool, rates: bool) -> io::Result<Group> {
+pub fn open(wanted: SocketAddr, count: usize, tcp: bool, rates: bool, replay: bool) -> io::Result<Group> {
     let tries = if tcp && wanted.port() == 0 {
         PORT_TRIES
     } else {
@@ -64,11 +68,16 @@ pub fn open(wanted: SocketAddr, count: usize, tcp: bool, rates: bool) -> io::Res
         true => create_rates()?,
         false => Vec::new(),
     };
+    let replay = match replay {
+        true => create_replay()?,
+        false => Vec::new(),
+    };
     Ok(Group {
         addr,
         udp,
         tcp: tcp_group,
         rates,
+        replay,
     })
 }
 
@@ -83,6 +92,16 @@ fn create_rates() -> io::Result<Vec<File>> {
         io::ErrorKind::Unsupported,
         "shared rate limits need Linux",
     ))
+}
+
+#[cfg(target_os = "linux")]
+fn create_replay() -> io::Result<Vec<File>> {
+    shared_replay::create()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn create_replay() -> io::Result<Vec<File>> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, "several workers with DPoP need Linux"))
 }
 
 /// The value of `SEAT` for one worker.
@@ -106,6 +125,7 @@ pub struct Given {
     pub udp: UdpSocket,
     pub tcp: Option<TcpListener>,
     pub rates: Vec<OwnedFd>,
+    pub replay: Vec<OwnedFd>,
     /// Written to once the worker serves. See `announce`.
     pub ready: File,
 }
@@ -121,11 +141,13 @@ pub fn take_from_env() -> io::Result<Option<Given>> {
         return Ok(None);
     };
     let rates = std::env::var_os(RATE_FDS).unwrap_or_default();
+    let replay = std::env::var_os(REPLAY_FDS).unwrap_or_default();
     // SAFETY: this runs once at the start of a worker, before the app reads
     // its environment. The variables are not read again after this.
     unsafe {
         std::env::remove_var(SEAT);
         std::env::remove_var(RATE_FDS);
+        std::env::remove_var(REPLAY_FDS);
     }
     let fields = numbers(&value.to_string_lossy())?;
     let &[udp, tcp, index, count, supervisor, ready] = fields.as_slice() else {
@@ -140,6 +162,7 @@ pub fn take_from_env() -> io::Result<Option<Given>> {
         .into_iter()
         .map(own)
         .collect::<io::Result<Vec<_>>>()?;
+    let replay = numbers(&replay.to_string_lossy())?.into_iter().map(own).collect::<io::Result<Vec<_>>>()?;
     let udp = UdpSocket::from(own(udp)?);
     let tcp = match tcp {
         -1 => None,
@@ -151,6 +174,7 @@ pub fn take_from_env() -> io::Result<Option<Given>> {
         udp,
         tcp,
         rates,
+        replay,
         ready,
     }))
 }

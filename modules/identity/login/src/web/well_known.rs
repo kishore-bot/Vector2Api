@@ -6,6 +6,7 @@ use serde::Serialize;
 
 use crate::crypto;
 use crate::fault::Fault;
+use crate::settings::Dpop;
 use crate::state::State;
 use crate::web::reply::Web;
 use crate::web::request::Request;
@@ -39,6 +40,9 @@ struct Metadata<'a> {
     /// Required by RFC 8414. There is no authorization endpoint here, so the one
     /// honest value is `none`.
     response_types_supported: [&'static str; 1],
+    /// RFC 9449, section 5.1: only when proofs are taken.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dpop_signing_alg_values_supported: Option<[&'static str; 1]>,
 }
 
 /// `(kid, x || y)` of a key to its JWK. `None`: not an uncompressed point.
@@ -69,7 +73,10 @@ pub(crate) fn answer(state: &State, request: &Request<'_>, name: &str) -> Result
         "oauth-authorization-server" => {
             let issuer = state.config.issuer.as_deref().ok_or(Fault::NotFound)?;
             let jwks_uri = format!("{issuer}/.well-known/jwks.json");
-            Web::public(&Metadata { issuer, jwks_uri, response_types_supported: ["none"] }, MAX_AGE)
+            let dpop_signing_alg_values_supported = (state.config.dpop != Dpop::Off).then_some(["ES256"]);
+            let response_types_supported = ["none"];
+            let metadata = Metadata { issuer, jwks_uri, response_types_supported, dpop_signing_alg_values_supported };
+            Web::public(&metadata, MAX_AGE)
         }
         _ => Err(Fault::NotFound),
     }
