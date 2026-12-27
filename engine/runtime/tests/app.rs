@@ -589,6 +589,11 @@ fn a_fresh_route_asks_for_a_recent_login_from_a_request_and_from_a_module() {
     assert!(app.admit_inner(0, Some(aged(b"10")), parts).is_ok());
     assert_eq!(app.admit_inner(0, Some(aged(b"400")), parts).unwrap_err().status, 401);
 
+    // The clock of the app, which a test of its modules moves, counts.
+    let hour_later = || std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+    let app = App::new(vec![route().identity_bearer(Arc::new(Aged)).fresh(300)]).unwrap().with_clock(hour_later);
+    assert_eq!(send(&app, Method::GET, "/", "", &["Bearer 10"]).status, 401);
+
     // A numbered caller stands for no login.
     let app = App::new(vec![route().bearer(Arc::new(Fixed)).fresh(300)]).unwrap();
     assert_eq!(send(&app, Method::GET, "/", "", &["Bearer x"]).status, 401);

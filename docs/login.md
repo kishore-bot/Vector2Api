@@ -192,7 +192,8 @@ token).
 - After a password change with two-step login on, log in again: the code was
   not given.
 - `@command` and `@query` take `fresh=`; for a stream or a `@session` use the
-  list in `[security]`. A session is closed when its login grows too old.
+  list in `[security]`. A session asks when it opens, and again at each later
+  check of its caller.
 - Work in the background and calls between services of a split app, which do not
   carry the token, never pass.
 - With `oidc`, the provider's `auth_time` claim counts; its website sessions
