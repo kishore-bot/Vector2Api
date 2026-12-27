@@ -66,6 +66,7 @@ impl Module for Jobs {
     const SERVICES: &'static [Service<Arc<Core>>] = &[
         Service::later("jobs.open/1", ask::open),
         Service::later("jobs.add/1", ask::later),
+        Service::later("jobs.check/1", ask::check),
         Service::later("jobs.command/1", command::command),
         Service::later("jobs.load/1", start::load),
         Service::later("jobs.ready/1", start::ready),

@@ -179,14 +179,12 @@ fn limits(p: &Pairs<'_>) -> Result<Limits, String> {
     })
 }
 
-/// `redact` is a TOML array of text, such as `["email", "phone"]`.
+/// `redact` arrives as its names with commas, from a list such as `["email", "phone"]`.
 fn redact_kinds(p: &Pairs<'_>) -> Result<(bool, bool), String> {
     let Some(text) = p.get("redact") else { return Ok((false, false)) };
-    let kinds: Vec<String> = serde_json::from_str(text)
-        .map_err(|_| format!("{}: redact must be a list such as [\"email\", \"phone\"]", p.here))?;
     let (mut email, mut phone) = (false, false);
-    for kind in &kinds {
-        let slot = match kind.as_str() {
+    for kind in text.split(',').filter(|kind| !kind.is_empty()) {
+        let slot = match kind {
             "email" => &mut email,
             "phone" => &mut phone,
             _ => return Err(format!("{}: redact takes email and phone at most once each", p.here)),

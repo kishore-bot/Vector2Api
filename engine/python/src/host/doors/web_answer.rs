@@ -1,5 +1,6 @@
 //! Turns what a module answers to a web path into the response of the engine. A
-//! module answers bytes (200, JSON), or `[status, [[name, value]...], body]`. Every
+//! module answers bytes (200, JSON), or `[status, [[name, value]...], body]`,
+//! where the body is bytes, nothing, or a flow of bytes (`web_body`). Every
 //! header and status the module gives is checked here; a wrong one is a 500 and a log line.
 
 use bytes::Bytes;
@@ -15,60 +16,63 @@ use crate::host::direct::refusal;
 /// Headers that a module may not set: the engine frames the answer itself.
 const FRAMING: [&str; 4] = ["connection", "transfer-encoding", "content-length", "strict-transport-security"];
 
-/// The response for the result of a call to a service of a module.
-pub(super) fn response_of(result: Result<Answer, CallError>, sets_cookies: bool) -> Response {
-    let answer = match result {
-        Ok(answer) => answer,
-        Err(error) => return refusal(&error),
-    };
+/// The response for the answer of a service of a module. A body that is a flow
+/// is left empty here: the caller reads it from the answer.
+pub(super) fn response_of(answer: Answer, sets_cookies: bool) -> Response {
     match answer.shape {
         shape::BYTES => Response::empty(StatusCode::OK)
             .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
             .body(Bytes::from_owner(answer)),
-        shape::CELL => cell_response(answer.cell(), sets_cookies),
+        shape::CELL => cell_response(answer.cell(), sets_cookies).unwrap_or_else(|wrong| wrong),
         _ => broken("answered nothing"),
     }
 }
 
+/// The status and the headers of an answer that is a list. `Err`: the answer is
+/// wrong, and this is the 500 for it.
+pub(super) fn head_of(answer: &Answer, sets_cookies: bool) -> Result<Response, Response> {
+    cell_response(answer.cell(), sets_cookies)
+}
+
 /// Reads `[status, [[name, value]...], body]`.
-fn cell_response(value: Value<'_>, sets_cookies: bool) -> Response {
+fn cell_response(value: Value<'_>, sets_cookies: bool) -> Result<Response, Response> {
     let Value::List(items) = value else {
-        return broken("answered a value that is not a list");
+        return Err(broken("answered a value that is not a list"));
     };
     let [status, headers, body] = items else {
-        return broken("answered a list that is not [status, headers, body]");
+        return Err(broken("answered a list that is not [status, headers, body]"));
     };
     let Value::Int(status) = status.get() else {
-        return broken("answered a status that is not a number");
+        return Err(broken("answered a status that is not a number"));
     };
     let status = match u16::try_from(status).ok().and_then(|code| StatusCode::from_u16(code).ok()) {
         Some(status) if (200..=599).contains(&status.as_u16()) => status,
-        _ => return broken("answered a status outside 200 to 599"),
+        _ => return Err(broken("answered a status outside 200 to 599")),
     };
     let mut response = Response::empty(status);
     let Value::List(pairs) = headers.get() else {
-        return broken("answered headers that are not a list");
+        return Err(broken("answered headers that are not a list"));
     };
     for pair in pairs {
         let Value::List([name, value]) = pair.get() else {
-            return broken("answered a header that is not [name, value]");
+            return Err(broken("answered a header that is not [name, value]"));
         };
         let (Value::Text(name), Value::Text(value)) = (name.get(), value.get()) else {
-            return broken("answered a header with a value that is not text");
+            return Err(broken("answered a header with a value that is not text"));
         };
         if FRAMING.contains(&name.to_ascii_lowercase().as_str()) {
-            return broken("answered a framing header, which the engine sets itself");
+            return Err(broken("answered a framing header, which the engine sets itself"));
         }
         let (Ok(name), Ok(value)) = (HeaderName::from_bytes(name.as_bytes()), HeaderValue::from_str(value)) else {
-            return broken("answered a header that is not valid");
+            return Err(broken("answered a header that is not valid"));
         };
         if name == SET_COOKIE {
             if !sets_cookies {
-                return broken("set a cookie, but its route has no cookies and not sets_cookies = true");
+                return Err(broken("set a cookie, but its route has no cookies and not sets_cookies = true"));
             }
             // The reason names no value of a cookie.
             if let Err(reason) = check_set_cookie(value.to_str().unwrap_or_default()) {
-                return broken(&format!("answered {reason}"));
+                return Err(broken(&format!("answered {reason}")));
             }
         }
         response.headers.push((name, value));
@@ -80,15 +84,33 @@ fn cell_response(value: Value<'_>, sets_cookies: bool) -> Response {
     }
     match body.get() {
         Value::Null => {}
+        Value::List(_) if is_flow(body.get()) => {
+            if matches!(status.as_u16(), 204 | 304) {
+                return Err(broken("answered a body with a status that has none"));
+            }
+        }
         Value::Bytes(bytes) => {
             if matches!(status.as_u16(), 204 | 304) && !bytes.is_empty() {
-                return broken("answered a body with a status that has none");
+                return Err(broken("answered a body with a status that has none"));
             }
             response.body = Bytes::copy_from_slice(bytes);
         }
-        _ => return broken("answered a body that is not bytes, nothing, or a stream"),
+        _ => return Err(broken("answered a body that is not bytes, nothing, or a flow")),
     }
-    response
+    Ok(response)
+}
+
+/// `["flow", number]` or `["given", number]`, as the contract names a flow.
+fn is_flow(value: Value<'_>) -> bool {
+    let Value::List([tag, number]) = value else {
+        return false;
+    };
+    matches!(tag.get(), Value::Text(v2_abi::FLOW_TAG | v2_abi::GIVEN_TAG)) && matches!(number.get(), Value::Int(_))
+}
+
+/// The refusal of a call that failed.
+pub(super) fn failed(error: &CallError) -> Response {
+    refusal(error)
 }
 
 /// A module's wrong answer: the log gets the reason, the client gets a plain 500.
@@ -110,7 +132,16 @@ mod tests {
             .collect();
         let rows: Vec<Cell<'_>> = pairs.iter().map(|pair| Cell::list(pair).unwrap()).collect();
         let items = [Cell::int(200), Cell::list(&rows).unwrap(), Cell::NULL];
-        cell_response(Cell::list(&items).unwrap().get(), sets_cookies)
+        cell_response(Cell::list(&items).unwrap().get(), sets_cookies).unwrap_or_else(|wrong| wrong)
+    }
+
+    #[test]
+    fn a_body_may_be_a_flow_and_only_with_a_status_that_has_one() {
+        let tag = [Cell::text(v2_abi::FLOW_TAG).unwrap(), Cell::int(7)];
+        for (status, good) in [(200, true), (503, true), (204, false)] {
+            let items = [Cell::int(status), Cell::list(&[]).unwrap(), Cell::list(&tag).unwrap()];
+            assert_eq!(cell_response(Cell::list(&items).unwrap().get(), false).is_ok(), good, "{status}");
+        }
     }
 
     #[test]

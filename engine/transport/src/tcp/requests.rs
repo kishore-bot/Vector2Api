@@ -23,7 +23,7 @@ use super::finish::{Counters, Finish};
 use super::read::{ReadError, content_length, header_size_fits, read_body};
 use crate::finishing;
 use crate::protocol::CallProtocol;
-use crate::session::Sessions;
+use crate::session::{Claim, Sessions};
 use crate::{Limits, Stats};
 
 /// A stream of events ends after this time. The client opens a new one.
@@ -295,6 +295,12 @@ impl TcpRequests {
             finish.shed = true;
             return Err(Error::Busy.into());
         }
+        if call.live_body {
+            let sessions = self
+                .events
+                .get_or_init(|| Arc::new(Sessions::of(&self.limits)));
+            finish.live_body = Some(sessions.claim(&call));
+        }
         if call.events {
             let sessions = self
                 .events
@@ -335,7 +341,7 @@ impl TcpRequests {
             finish.result = Some(Outcome::Deadline);
             return Error::Deadline.into();
         }
-        match catch_unwind(AssertUnwindSafe(|| self.service.run(call, body))) {
+        let response = match catch_unwind(AssertUnwindSafe(|| self.service.run(call, body))) {
             Err(_) => Error::Internal.into(),
             Ok(Reply::Now(response)) => response,
             Ok(Reply::Later(work)) => {
@@ -347,6 +353,18 @@ impl TcpRequests {
                         Error::Deadline.into()
                     }
                 }
+            }
+        };
+        match finish.live_body.take().filter(|_| response.parts.is_some()).map(Claim::take) {
+            None => response,
+            Some(Ok(seat)) => {
+                finish.session = Some(seat);
+                response
+            }
+            // The body is dropped with the answer it was in, which closes its source.
+            Some(Err(refusal)) => {
+                finish.refused(refusal.status);
+                refusal
             }
         }
     }

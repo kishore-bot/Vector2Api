@@ -1,0 +1,9 @@
+[module]
+name = "stopper"
+about = "Fixture: work of its own that ends when the app stops, and engine.about"
+state = "trial"
+needs = ["work"]
+gives = ["stopper.prepare/1", "stopper.ready/1", "stopper.about/1"]
+caller = true
+prepare = "stopper.prepare/1"
+ready = "stopper.ready/1"

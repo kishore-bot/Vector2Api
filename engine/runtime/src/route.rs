@@ -50,6 +50,8 @@ pub struct Route {
     pub(crate) max_body: usize,
     pub(crate) keyed: bool,
     pub(crate) streams: bool,
+    /// The answer may be a body that stays open, so it needs a live seat.
+    pub(crate) live_body: bool,
     pub(crate) request: bool,
     pub(crate) raw_query: bool,
     pub(crate) etag: bool,
@@ -91,6 +93,7 @@ impl Route {
             max_body: usize::MAX,
             keyed: false,
             streams: false,
+            live_body: false,
             request: false,
             raw_query: false,
             etag: false,
@@ -140,6 +143,13 @@ impl Route {
     /// a 401. A token that cannot be judged now is still a 503.
     pub fn optional(mut self) -> Self {
         self.optional = true;
+        self
+    }
+
+    /// An answer of this route with a body in parts takes a seat of `max_live`,
+    /// the same one as an event stream, with the same share for one client.
+    pub fn live_body(mut self) -> Self {
+        self.live_body = true;
         self
     }
 

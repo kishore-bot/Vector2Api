@@ -1,10 +1,12 @@
 //! Two loops on the thread of the module: one reads `engine.pulse/1` into the
 //! queue, one sends it. A slow collector holds up only the second one.
 
+use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ring::rand::SystemRandom;
+use tokio::sync::oneshot;
 use v2_client::Request;
 use v2_observe_wire::{About, Batch};
 use v2_sdk::{Error, Level, Reply, Val};
@@ -17,6 +19,8 @@ use crate::{State, names, traces};
 const READ_EVERY: Duration = Duration::from_millis(250);
 const PAGE: usize = 1000;
 const PAGES: usize = 16;
+/// The time of the last export at a stop.
+const LAST: Duration = Duration::from_secs(2);
 /// The longest wait after a failure.
 const LONGEST: Duration = Duration::from_secs(30);
 /// One warning in this time.
@@ -175,7 +179,8 @@ pub(crate) fn backoff(every: Duration, failures: u32) -> Duration {
     doubled.min(LONGEST).max(every)
 }
 
-async fn sender(state: Arc<State>) {
+/// Sends until `stop` is dropped. A send that began is finished.
+async fn sender(state: Arc<State>, mut stop: oneshot::Receiver<()>) {
     let mut failures = 0_u32;
     let mut asked: Option<Duration> = None;
     let mut warned: Option<tokio::time::Instant> = None;
@@ -184,7 +189,10 @@ async fn sender(state: Arc<State>) {
             0 => state.config.every,
             _ => backoff(state.config.every, failures),
         };
-        tokio::time::sleep(wait.max(asked.take().unwrap_or_default())).await;
+        tokio::select! {
+            _ = &mut stop => return,
+            () = tokio::time::sleep(wait.max(asked.take().unwrap_or_default())) => {}
+        }
         let mut results = Vec::with_capacity(2);
         if state.config.traces {
             results.push(send_traces(&state).await);
@@ -239,17 +247,26 @@ async fn read_once(state: &State, random: &SystemRandom) -> Result<bool, Option<
     Ok(more)
 }
 
-/// Runs until the module closes, which drops both loops.
-pub(crate) async fn run(state: Arc<State>) {
+/// Runs until `drained` ends, when the requests of the app are over: then what
+/// they left is read and sent once more. `drop` of the work stops both loops.
+pub(crate) async fn run(state: Arc<State>, drained: impl Future<Output = ()>) {
     let random = SystemRandom::new();
-    let mut sending = None;
+    let (mut sending, mut stop_sending) = (None, None);
+    tokio::pin!(drained);
     loop {
-        tokio::time::sleep(READ_EVERY).await;
+        tokio::select! {
+            () = &mut drained => break,
+            () = tokio::time::sleep(READ_EVERY) => {}
+        }
         for _ in 0..PAGES {
             match read_once(&state, &random).await {
                 Ok(more) => {
                     // Only a process that serves exports; a command process never does.
-                    sending.get_or_insert_with(|| tokio::task::spawn_local(sender(Arc::clone(&state))));
+                    sending.get_or_insert_with(|| {
+                        let (stop, stopped) = oneshot::channel();
+                        stop_sending = Some(stop);
+                        tokio::task::spawn_local(sender(Arc::clone(&state), stopped))
+                    });
                     if !more {
                         break;
                     }
@@ -258,5 +275,25 @@ pub(crate) async fn run(state: Arc<State>) {
                 Err(None) => break,
             }
         }
+    }
+    let Some(sending) = sending else { return };
+    let last = async {
+        for _ in 0..PAGES {
+            if !matches!(read_once(&state, &random).await, Ok(true)) {
+                break;
+            }
+        }
+        // A send that runs is finished, then the last one goes.
+        drop(stop_sending);
+        let _ = sending.await;
+        if state.config.traces {
+            let _ = send_traces(&state).await;
+        }
+        if state.config.metrics {
+            let _ = send_metrics(&state).await;
+        }
+    };
+    if tokio::time::timeout(LAST, last).await.is_err() {
+        state.host.log(Level::Warn, "otel: the last export did not end within 2 s; spans are lost");
     }
 }

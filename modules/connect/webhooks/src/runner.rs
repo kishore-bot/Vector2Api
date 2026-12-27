@@ -1,5 +1,6 @@
 //! Takes the delivery jobs of this process and runs some at once.
 
+use std::future::Future;
 use std::time::{Duration, Instant};
 
 use tokio::task::JoinSet;
@@ -79,11 +80,19 @@ async fn take(core: &Core, many: usize) -> Result<Vec<Taken>, Error> {
     }
 }
 
-/// The runner of this process, until the module closes.
-pub(crate) async fn serve(core: Shared) {
+/// The runner of this process. At a stop of the app it takes no new delivery and
+/// returns when the running ones have stored their end.
+pub(crate) async fn serve(core: Shared, stop: impl Future<Output = ()>) {
+    tokio::pin!(stop);
     let mut running = JoinSet::new();
     let mut cleaned: Option<Instant> = None;
     loop {
+        // Looked at between the takes, never during one.
+        tokio::select! {
+            biased;
+            () = &mut stop => break,
+            () = std::future::ready(()) => {}
+        }
         while running.try_join_next().is_some() {}
         if cleaned.is_none_or(|at| at.elapsed() >= CLEAN_EVERY) {
             cleaned = Some(Instant::now());
@@ -93,11 +102,16 @@ pub(crate) async fn serve(core: Shared) {
         }
         let free = core.settings.workers.saturating_sub(running.len());
         if free == 0 {
-            running.join_next().await;
-            continue;
+            tokio::select! {
+                () = &mut stop => break,
+                _ = running.join_next() => continue,
+            }
         }
         match take(&core, free).await {
-            Ok(found) if found.is_empty() => tokio::time::sleep(IDLE).await,
+            Ok(found) if found.is_empty() => tokio::select! {
+                () = &mut stop => break,
+                () = tokio::time::sleep(IDLE) => {}
+            },
             Ok(found) => {
                 for job in found {
                     running.spawn_local(one(core.clone(), job));
@@ -105,8 +119,12 @@ pub(crate) async fn serve(core: Shared) {
             }
             Err(error) => {
                 core.warn(&format!("webhooks: deliveries cannot be taken ({})", error.code()));
-                tokio::time::sleep(AFTER_FAULT).await;
+                tokio::select! {
+                    () = &mut stop => break,
+                    () = tokio::time::sleep(AFTER_FAULT) => {}
+                }
             }
         }
     }
+    while running.join_next().await.is_some() {}
 }

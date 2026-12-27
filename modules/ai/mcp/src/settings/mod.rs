@@ -4,7 +4,7 @@ mod check;
 
 pub(crate) use check::web_url;
 
-use v2_sdk::{Args, Error, Settings, Val};
+use v2_sdk::{Args, Error, Settings, Val, settings};
 
 /// The most tools that one app may offer.
 pub(crate) const MAX_TOOLS: usize = 128;
@@ -15,6 +15,10 @@ const ANSWER_LIMITS: std::ops::RangeInclusive<i64> = 1024..=4 * 1024 * 1024;
 
 /// The path of the endpoint. It is written in module.toml.
 pub(crate) const PATH: &str = "/mcp";
+
+/// The keys of `[mcp]`.
+const KEYS: &[&str] =
+    &["tools", "writes", "origins", "permission", "resource", "authorization_servers", "max_answer"];
 
 /// The checked settings.
 #[derive(Debug)]
@@ -79,19 +83,14 @@ impl Config {
                         ));
                     }
                 }
-                "tools" => config.tools = list("tools", &value)?,
-                "writes" => config.writes = list("writes", &value)?,
-                "origins" => config.origins = list("origins", &value)?,
-                "authorization_servers" => config.servers = list("authorization_servers", &value)?,
+                "tools" => config.tools = settings::texts("mcp", "tools", value)?,
+                "writes" => config.writes = settings::texts("mcp", "writes", value)?,
+                "origins" => config.origins = settings::texts("mcp", "origins", value)?,
+                "authorization_servers" => config.servers = settings::texts("mcp", "authorization_servers", value)?,
                 "permission" => config.permission = Some(text("permission", value)?),
                 "resource" => config.resource = Some(text("resource", value)?),
                 "max_answer" => config.max_answer = max_answer(&value)?,
-                other => {
-                    return Err(refuse(format!(
-                        "[mcp] has {other}, which is not a setting. Use tools, writes, origins, permission, \
-                         resource, authorization_servers or max_answer."
-                    )));
-                }
+                other => return Err(settings::unknown("mcp", other, KEYS)),
             }
         }
         check::all(&mut config).map_err(refuse)?;
@@ -101,20 +100,6 @@ impl Config {
 
 fn refuse(message: impl Into<String>) -> Error {
     Error::refused("bad_settings", message)
-}
-
-/// A TOML array of texts. The engine sends an array as its TOML text.
-fn list(key: &str, value: &Val) -> Result<Vec<String>, Error> {
-    let wrong = || refuse(format!("[mcp] {key} must be a list of texts, such as {key} = [\"...\"]"));
-    let Val::Text(raw) = value else {
-        return Err(wrong());
-    };
-    let table: toml::Table = format!("v = {raw}").parse().map_err(|_| wrong())?;
-    let items = table.get("v").and_then(toml::Value::as_array).ok_or_else(wrong)?;
-    items
-        .iter()
-        .map(|item| item.as_str().map(str::to_owned).ok_or_else(wrong))
-        .collect()
 }
 
 fn text(key: &str, value: Val) -> Result<String, Error> {

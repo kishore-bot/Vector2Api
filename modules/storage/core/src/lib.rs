@@ -21,6 +21,7 @@ pub mod http;
 pub mod io;
 pub mod limits;
 pub mod link;
+pub mod mime;
 pub mod owner;
 pub mod path;
 pub mod pending;
@@ -50,7 +51,7 @@ mod tests;
 pub use v2_sdk as sdk;
 
 pub use asker::Asker;
-pub use backend::{Backend, Fut, Reader, Upload};
+pub use backend::{Backend, Fut, Reader, Stat, Upload};
 pub use buffer::{Budget, Part, PartBuffer};
 /// Bytes of file data, as uploads and readers pass them.
 pub use bytes::Bytes;
@@ -78,14 +79,15 @@ macro_rules! export_storage {
                 $crate::sdk::Service::later("storage.get/1", $crate::services::get::<$backend>),
                 $crate::sdk::Service::later("storage.size/1", $crate::services::size::<$backend>),
                 $crate::sdk::Service::later("storage.delete/1", $crate::services::delete::<$backend>),
-                $crate::sdk::Service::later("storage.list/1", $crate::services::list::<$backend>),
+                $crate::sdk::Service::later("storage.stat/1", $crate::services::stat::<$backend>),
+                $crate::sdk::Service::flow("storage.list/1", $crate::services_stream::list::<$backend>),
                 $crate::sdk::Service::later("storage.link/1", $crate::services::link::<$backend>),
                 $crate::sdk::Service::later("storage.begin/1", $crate::services_stream::begin::<$backend>),
                 $crate::sdk::Service::later("storage.write/1", $crate::services_stream::write::<$backend>),
                 $crate::sdk::Service::later("storage.end/1", $crate::services_stream::end::<$backend>),
-                $crate::sdk::Service::later("storage.open/1", $crate::services_stream::open::<$backend>),
-                $crate::sdk::Service::later("storage.next/1", $crate::services_stream::next::<$backend>),
-                $crate::sdk::Service::later("storage.read_link/1", $crate::services_stream::read_link::<$backend>),
+                // Flows of BYTES: the file is opened as the flow is, and read as it is asked.
+                $crate::sdk::Service::flow("storage.open/1", $crate::services_stream::open::<$backend>).buffer(4),
+                $crate::sdk::Service::flow("storage.read_link/1", $crate::services_stream::read_link::<$backend>).buffer(4),
             ];
 
             fn check(settings: &Self::Settings) -> Result<(), $crate::sdk::Error> {

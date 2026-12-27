@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use v2_db_use::Time;
-use v2_sdk::{Call, Error, Reply, Val, Work};
+use v2_sdk::{AsyncHost, Call, Error, Reply, Val, Work};
 
 use crate::core::Core;
 use crate::external::texts;
@@ -95,18 +95,30 @@ async fn list(core: &Core, states: &[i32]) -> Result<String, Error> {
 
 /// Until the engine cancels the command, at a signal to stop. A process has one
 /// runner: the one that `jobs.ready/1` started, or else this command's own.
-async fn runs(core: Arc<Core>, asked: Option<usize>) -> Result<(i64, String), Error> {
+async fn runs(core: Arc<Core>, host: AsyncHost, asked: Option<usize>) -> Result<(i64, String), Error> {
     if core.started.get().is_some() {
         if let Some(places) = asked {
             core.places.store(places, Ordering::Relaxed);
         }
+        let stop = host.stopping();
         core.ended.notified().await;
-        return Ok((1, "the runner stopped; the log says why\n".into()));
+        // At a stop of the app the runner ends by itself: that is no fault.
+        let stopped = tokio::select! {
+            biased;
+            () = stop => true,
+            () = std::future::ready(()) => false,
+        };
+        return Ok(match stopped {
+            true => (0, String::new()),
+            false => (1, "the runner stopped; the log says why\n".into()),
+        });
     }
     let jobs = Arc::clone(core.registry().await?);
     core.engine_work()?;
     core.places.store(asked.unwrap_or(OWN_PLACES), Ordering::Relaxed);
-    run::serve(core, jobs).await;
+    // The command is no task of the module's own, so it says that a stop waits for it.
+    let _hold = v2_sdk::hold();
+    run::serve(core, jobs, host).await;
     Ok((0, String::new()))
 }
 
@@ -114,9 +126,9 @@ fn changed(count: i64, done: &str, none: &str) -> (i64, String) {
     if count > 0 { (0, format!("{done}\n")) } else { (1, format!("{none}\n")) }
 }
 
-async fn follow(core: Arc<Core>, order: Order) -> Result<(i64, String), Error> {
+async fn follow(core: Arc<Core>, host: AsyncHost, order: Order) -> Result<(i64, String), Error> {
     Ok(match order {
-        Order::Run(places) => runs(core, places).await?,
+        Order::Run(places) => runs(core, host, places).await?,
         Order::List => (0, list(&core, &[WAITING, READY, RUNNING]).await?),
         Order::Dead => (0, list(&core, &[DEAD]).await?),
         Order::Retry(id) => {
@@ -145,11 +157,12 @@ async fn follow(core: Arc<Core>, order: Order) -> Result<(i64, String), Error> {
 
 pub(crate) fn command(call: Call<Arc<Core>>) -> Work {
     let core = call.instance().clone();
+    let host = call.host().clone();
     let asked = call.args().and_then(|args| Ok((texts(&args, 2)?, args.text(3)?.to_owned())));
     Box::pin(async move {
         let (words, flavor) = asked?;
         let (exit, text) = match parse(&words, &flavor) {
-            Ok(order) => follow(core, order).await?,
+            Ok(order) => follow(core, host, order).await?,
             Err(usage) => (2, usage),
         };
         Ok(Reply::Value(Val::list([Val::Int(exit), Val::Text(text)])))

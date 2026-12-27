@@ -324,6 +324,8 @@ impl Server {
     pub(crate) fn stop(&self, keep_work: bool) {
         // Dropped outside the lock of the inbox: each one answers its module.
         drop(self.inbox.close_work(!keep_work));
+        // After the work is closed, so a module that wakes gets no new run.
+        super::modules::stopping();
         // Readers get what they hold and the end, so live streams do not hold
         // up the drain.
         if let Some(events) = &self.flows {

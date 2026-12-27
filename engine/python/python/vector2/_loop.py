@@ -21,6 +21,8 @@ log = logging.getLogger("vector2")
 _CLEANUP = 5
 # How long a module has to answer its `prepare` or `ready` service.
 _MODULE_START = 30
+# The least time the modules get at a stop to end their own work.
+_STOP_LEAST = 2
 # A stream without an item for so long starts its answer, so the client knows.
 _OPEN_AFTER = 1
 _WINDOWS = sys.platform == "win32"
@@ -230,7 +232,7 @@ async def serving(app, host=None, port=None, shared=None, listen=True):
                     shared.announce()
             yield server
         finally:
-            await _end(server, loop)
+            await _end(app, server, loop)
 
 
 async def _started(app, kind):
@@ -246,7 +248,7 @@ async def _started(app, kind):
             raise StartupError(f"the module {module} cannot start: {error}") from error
 
 
-async def _end(server, loop):
+async def _end(app, server, loop):
     left = None
     try:
         server.stop(True)
@@ -256,16 +258,32 @@ async def _end(server, loop):
             await asyncio.wait(tasks, timeout=_CLEANUP)
         left = server.tasks()
     finally:
-        loop.remove_reader(server.fileno())
         cut = server.tasks() if left is None else []
         for task in cut:
             task.cancel()
-        server.close()
-        if cut:
-            # Providers are still open, so the handlers can end well.
-            _, left = await asyncio.wait(cut, timeout=_CLEANUP)
+        try:
+            if cut:
+                # Providers are still open, so the handlers can end well.
+                _, left = await asyncio.wait(cut, timeout=_CLEANUP)
+            # The answers of cancelled work are with the modules now.
+            await _modules_end(app, server)
+        finally:
+            loop.remove_reader(server.fileno())
+            server.close()
         if left:
             log.error("%d handlers ignored their cancellation", len(left))
+
+
+async def _modules_end(app, server):
+    """Waits until every module has ended its own work, such as storing how a job
+    ended: what is left of `[limits] drain`, and 2 s at least."""
+    loop = asyncio.get_running_loop()
+    until = loop.time() + max(server.work_left(), _STOP_LEAST)
+    while not app._modules_stopped():
+        if loop.time() >= until:
+            app._modules_late()
+            return
+        await asyncio.sleep(0.01)
 
 
 async def _drain_work(server):
@@ -399,10 +417,9 @@ async def _served(app, jobs, folder, flavor):
             if not command.done():
                 # No new work by now. Cancelling the command first would cancel what
                 # runs, so that ends first, and the module gets time to store it.
-                busy = server.work_tasks()
                 await _drain_work(server)
-                # A module that had work running gets longer to store how it ended.
-                await asyncio.wait([command], timeout=_CLEANUP if busy else 1)
+                # The module gets the time of a stop to store how its work ended.
+                await asyncio.wait([command], timeout=max(server.work_left(), _STOP_LEAST))
                 if not command.done():
                     command.cancel()
                     jobs.done(0, "")

@@ -168,6 +168,7 @@ pub fn parse(text: &str, place: &str) -> Result<Manifest, LoadError> {
         )));
     }
     let commands = crate::manifest_commands::parse(&root, &gives, place)?;
+    crate::manifest_programs::check(&root, &commands, place)?;
     let routes = manifest_routes::parse(&root, place, &gives, library)?;
     let provides = manifest_provides::parse(&root, place)?;
     let uses = uses::parse(table.get("uses"), place)?;

@@ -3,6 +3,7 @@
 //! routes and work when its server is made, and the network thread attaches its
 //! runtime when it starts. Until then a call fails.
 
+mod about;
 mod access;
 mod call;
 mod info;
@@ -10,6 +11,7 @@ mod paths;
 mod pulse;
 mod web;
 mod web_answer;
+mod web_body;
 mod work;
 
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, Weak};
@@ -17,9 +19,10 @@ use std::time::Duration;
 
 use v2_core::limits::Gate;
 use v2_loader::{Completer, Doors, Owned, Switch, cell_answer};
-use v2_abi::{Cell, OK};
+use v2_abi::{Answer, Cell, OK};
 use v2_runtime::App as Routes;
 
+pub(crate) use about::About;
 pub(crate) use access::AccessDoor;
 pub(crate) use info::{Info, of as infos_of};
 pub(crate) use paths::{check as check_web, placed as place_web};
@@ -39,6 +42,7 @@ pub(crate) struct Engine {
     runtime: RwLock<Option<tokio::runtime::Handle>>,
     inner: Arc<Gate>,
     work: RwLock<Option<WorkDoor>>,
+    about: RwLock<Option<About>>,
     access: RwLock<Option<AccessDoor>>,
 }
 
@@ -55,6 +59,7 @@ impl Engine {
             runtime: RwLock::new(None),
             inner: Gate::new(INNER_CALLS),
             work: RwLock::new(None),
+            about: RwLock::new(None),
             access: RwLock::new(None),
         }
     }
@@ -64,6 +69,11 @@ impl Engine {
         *self.app.write().unwrap_or_else(PoisonError::into_inner) = Some(app);
         *self.infos.write().unwrap_or_else(PoisonError::into_inner) = infos.into();
         *self.deadline.write().unwrap_or_else(PoisonError::into_inner) = deadline;
+    }
+
+    /// Binds what modules may know of the app. Called when its server is made.
+    pub(crate) fn bind_about(&self, about: About) {
+        *self.about.write().unwrap_or_else(PoisonError::into_inner) = Some(about);
     }
 
     /// Binds the marked methods of the app. Called when its server is made.
@@ -95,6 +105,10 @@ impl Engine {
 }
 
 impl Doors for Engine {
+    fn now(&self, service: &'static str) -> Option<Answer> {
+        (service == "engine.about/1").then(|| about::answer(read(&self.about).as_ref()))
+    }
+
     fn start(&self, asker: &str, service: &'static str, args: &Cell<'_>, switch: &Arc<Switch>, done: Completer) {
         match service {
             "engine.works/1" => return self.works(asker, args, done),

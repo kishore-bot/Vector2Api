@@ -29,6 +29,7 @@ const CHAT: usize = 3;
 const RAG: usize = 4;
 const DB: usize = 5;
 const SOURCES: usize = 9;
+const ABOUT: usize = 10;
 
 /// The database when the app has one, else the memory of this worker.
 pub(crate) enum Books {
@@ -114,6 +115,7 @@ pub struct Core {
     chat: Ask,
     pub(crate) rag: Option<Ask>,
     pub(crate) rag_sources: Option<Ask>,
+    pub(crate) about: Ask,
     /// The clean-up was started.
     pub(crate) cleaning: OnceCell<()>,
     host: Host,
@@ -143,6 +145,7 @@ impl Core {
             chat: uses.ask(CHAT)?,
             rag: uses.maybe_ask(RAG)?,
             rag_sources: uses.maybe_ask(SOURCES)?,
+            about: uses.ask(ABOUT)?,
             cleaning: OnceCell::new(),
             host: *host,
             next: AtomicU64::new(0),

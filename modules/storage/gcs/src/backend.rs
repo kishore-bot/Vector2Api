@@ -8,7 +8,7 @@ use v2_sdk::Error;
 use v2_storage::cloud::{self, Listing};
 use v2_storage::error::{failed, no_file, settings as settings_error};
 use v2_storage::http::{Step, accepted};
-use v2_storage::{Backend, Budget, Bytes, Fut, Jobs, Key, Kind, Range, Reader, Settings, Upload, range, uri};
+use v2_storage::{Backend, Budget, Bytes, Fut, Jobs, Key, Kind, Range, Reader, Settings, Stat, Upload, range, uri};
 
 use crate::remote::{Account, Remote, origin};
 use crate::sign;
@@ -83,6 +83,11 @@ impl Backend for GcsBackend {
         Box::pin(async move { self.size_of(&object).await })
     }
 
+    fn stat(&self, key: Key) -> Fut<'_, Option<Stat>> {
+        let object = cloud::object_name(&self.prefix, &key);
+        Box::pin(async move { self.stat_of(&object).await })
+    }
+
     fn delete(&self, key: Key) -> Fut<'_, ()> {
         let object = cloud::object_name(&self.prefix, &key);
         Box::pin(async move {
@@ -135,7 +140,11 @@ impl Backend for GcsBackend {
 impl GcsBackend {
     /// The size of an object, from its metadata. `None` when it is missing.
     async fn size_of(&self, object: &str) -> Result<Option<u64>, Error> {
-        let url = format!("{}?fields=size", self.remote.object_url(object));
+        Ok(self.stat_of(object).await?.map(|stat| stat.size))
+    }
+
+    async fn stat_of(&self, object: &str) -> Result<Option<Stat>, Error> {
+        let url = format!("{}?fields=size,etag", self.remote.object_url(object));
         let answer = self.remote.call(Step::Read, Method::GET, url, &[], Bytes::new()).await?;
         if answer.status == 404 {
             return Ok(None);
@@ -143,7 +152,9 @@ impl GcsBackend {
         accepted(answer.status)?;
         let parsed: serde_json::Value = serde_json::from_str(answer.text()?).map_err(|_| failed("the metadata is not JSON"))?;
         let size = parsed.get("size").and_then(|v| v.as_str()).and_then(|v| v.parse::<u64>().ok());
-        size.map(Some).ok_or_else(|| failed("the provider gave no size"))
+        // The JSON field has no quotes; HTTP writes an etag with them.
+        let etag = parsed.get("etag").and_then(|v| v.as_str()).map(|etag| format!("\"{etag}\""));
+        size.map(|size| Some(Stat { size, etag })).ok_or_else(|| failed("the provider gave no size"))
     }
 
     /// A V4 signed GET link, valid for `ttl` seconds, signed with the service account key.

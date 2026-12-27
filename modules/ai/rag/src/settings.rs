@@ -1,6 +1,6 @@
 //! The `[rag]` section of vector.toml.
 
-use v2_sdk::{Args, Error, Settings, Val};
+use v2_sdk::{Args, Error, Settings, Val, settings};
 
 use crate::errors::invalid;
 use crate::limits::{CHUNK_BYTES, MAX_INPUT, source_id};
@@ -8,6 +8,10 @@ use crate::limits::{CHUNK_BYTES, MAX_INPUT, source_id};
 /// The sizes of vectors that have a schema step (`store/ddl.rs`).
 pub(crate) const DIMENSIONS: [i64; 8] = [256, 384, 512, 768, 1024, 1536, 2000, 3072];
 const MAX_SOURCES: usize = 128;
+const KEYS: &[&str] = &[
+    "database", "profile", "chat_profile", "model", "dimensions", "sources", "chunk_bytes", "overlap_bytes",
+    "embed_batch_bytes", "embed_parallel", "job_bytes", "max_input",
+];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RagSettings {
@@ -29,15 +33,6 @@ pub struct RagSettings {
     pub(crate) job_bytes: usize,
     /// The `max_input` of the chat profile: the gateway does not tell it.
     pub(crate) max_input: usize,
-}
-
-/// A TOML array of texts. The engine sends an array as its TOML text.
-fn list(value: &Val) -> Result<Vec<String>, Error> {
-    let wrong = || invalid("[rag] sources must be a list of texts, such as sources = [\"manuals\"]");
-    let Val::Text(raw) = value else { return Err(wrong()) };
-    let table: toml::Table = format!("v = {raw}").parse().map_err(|_| wrong())?;
-    let items = table.get("v").and_then(toml::Value::as_array).ok_or_else(wrong)?;
-    items.iter().map(|item| item.as_str().map(str::to_owned).ok_or_else(wrong)).collect()
 }
 
 fn text(key: &str, value: Val) -> Result<String, Error> {
@@ -84,20 +79,14 @@ impl RagSettings {
                 "chat_profile" => made.chat_profile = text(key, value)?,
                 "model" => made.model = text(key, value)?,
                 "dimensions" => made.dimensions = number(key, &value, 1, 4000)?,
-                "sources" => made.sources = list(&value)?,
+                "sources" => made.sources = settings::texts("rag", "sources", value)?,
                 "chunk_bytes" => made.chunk_bytes = number(key, &value, 64, CHUNK_BYTES)?,
                 "overlap_bytes" => made.overlap_bytes = number(key, &value, 0, CHUNK_BYTES / 2)?,
                 "embed_batch_bytes" => made.embed_batch_bytes = number(key, &value, 256, 262_144)?,
                 "embed_parallel" => made.embed_parallel = number(key, &value, 1, 16)?,
                 "job_bytes" => made.job_bytes = number(key, &value, 0, 1024 * 1024)?,
                 "max_input" => made.max_input = number(key, &value, 512, MAX_INPUT)?,
-                _ => {
-                    return Err(invalid(format!(
-                        "[rag] does not know {key}. The keys are database, profile, chat_profile, model, dimensions, \
-                         sources, chunk_bytes, overlap_bytes, embed_batch_bytes, embed_parallel, job_bytes and \
-                         max_input."
-                    )));
-                }
+                _ => return Err(settings::unknown("rag", key, KEYS)),
             }
         }
         made.check()?;
@@ -151,7 +140,7 @@ pub(crate) mod tests {
         let mut all = vec![
             ("model".to_owned(), Val::from("m")),
             ("dimensions".to_owned(), Val::Int(768)),
-            ("sources".to_owned(), Val::from("[\"manuals\"]")),
+            ("sources".to_owned(), Val::list([Val::from("manuals")])),
         ];
         all.extend(more.iter().map(|(key, value)| ((*key).to_owned(), value.clone())));
         all
@@ -163,8 +152,8 @@ pub(crate) mod tests {
         for wrong in [
             ("modle", Val::from("m")),
             ("dimensions", Val::Int(100)),
-            ("sources", Val::from("[\"A\"]")),
-            ("sources", Val::from("[]")),
+            ("sources", Val::list([Val::from("A")])),
+            ("sources", Val::list([])),
             ("overlap_bytes", Val::Int(1500)),
             ("embed_batch_bytes", Val::Int(2000)),
         ] {

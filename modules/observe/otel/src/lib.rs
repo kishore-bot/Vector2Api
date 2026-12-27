@@ -17,7 +17,7 @@
 //! ```
 //!
 //! No request waits for it: it reads copies from `engine.pulse/1` on its own thread.
-//! Spans that still wait when the app stops are lost.
+//! At a stop it sends what waits once more, for 2 s at most; the rest is lost.
 
 mod metrics;
 mod names;
@@ -70,9 +70,9 @@ impl Module for Otel {
         Ok(State { config, engine, client, host: *host, shared: Mutex::new(shared) })
     }
 
-    fn start(state: Arc<State>, _host: AsyncHost) -> Option<Work> {
+    fn start(state: Arc<State>, host: AsyncHost) -> Option<Work> {
         Some(Box::pin(async move {
-            run::run(state).await;
+            run::run(state, host.drained()).await;
             Ok(Reply::Nothing)
         }))
     }

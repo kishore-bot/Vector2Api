@@ -201,3 +201,15 @@ fn many_full_names_do_not_hide_the_one_behind_them() {
         assert_eq!(fake.0.borrow().started, ["E.e0"]);
     });
 }
+
+#[test]
+fn a_stop_takes_nothing_new_and_waits_for_the_running_try() {
+    run(async {
+        let fake = fake(&[("1", "A.a"), ("2", "A.a")], 5);
+        let wake = tokio::sync::Notify::new();
+        let stop = sleep(Duration::from_secs(1));
+        runner(&fake, 1, 30).run(&wake, Duration::from_secs(1), stop).await;
+        assert_eq!(fake.0.borrow().started, ["1"]);
+        assert_eq!(fake.0.borrow().ends, [("1".into(), End::Done)]);
+    });
+}

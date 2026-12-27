@@ -70,6 +70,12 @@ impl Sessions {
     }
 
     pub(crate) fn enter(self: &Arc<Self>, call: &Call) -> Result<Seat, Response> {
+        self.claim(call).take()
+    }
+
+    /// Who `call` counts for. The seat is taken later, when the answer turns out
+    /// to be a live one.
+    pub(crate) fn claim(self: &Arc<Self>, call: &Call) -> Claim {
         let (tenant, caller) = match (call.caller, &call.identity) {
             (Some(caller), _) => (Owner::Fixed(caller.tenant), Owner::Fixed(caller.id)),
             (_, Some(identity)) => (
@@ -88,23 +94,38 @@ impl Sessions {
                 None => (Owner::Public, Owner::Public),
             },
         };
-        let owners = (tenant.clone(), caller);
-        let mut counts = self.counts.lock().unwrap();
-        if counts.total == self.total {
+        Claim {
+            sessions: self.clone(),
+            owners: (tenant, caller),
+        }
+    }
+}
+
+/// A seat that may be taken for one client.
+pub(crate) struct Claim {
+    sessions: Arc<Sessions>,
+    owners: (Owner, Owner),
+}
+
+impl Claim {
+    /// Takes the seat: 503 when all are taken, 429 when the client has its share.
+    pub(crate) fn take(self) -> Result<Seat, Response> {
+        let Claim { sessions, owners } = self;
+        let tenant = &owners.0;
+        let mut counts = sessions.counts.lock().unwrap();
+        if counts.total == sessions.total {
             return Err(Error::Busy.into());
         }
-        if counts.tenants.get(&tenant).copied().unwrap_or(0) == self.tenant
-            || counts.callers.get(&owners).copied().unwrap_or(0) == self.caller
+        if counts.tenants.get(tenant).copied().unwrap_or(0) == sessions.tenant
+            || counts.callers.get(&owners).copied().unwrap_or(0) == sessions.caller
         {
             return Err(Error::TooMany.into());
         }
         counts.total += 1;
-        *counts.tenants.entry(tenant).or_default() += 1;
+        *counts.tenants.entry(tenant.clone()).or_default() += 1;
         *counts.callers.entry(owners.clone()).or_default() += 1;
-        Ok(Seat {
-            sessions: self.clone(),
-            owners,
-        })
+        drop(counts);
+        Ok(Seat { sessions, owners })
     }
 }
 

@@ -16,7 +16,7 @@ use super::app::App;
 use super::auth::{Door, FixedTokens};
 use super::direct;
 use super::hooked;
-use super::doors::{AccessDoor, WebShared, WorkDoor, infos_of, web_routes};
+use super::doors::{About, AccessDoor, WebShared, WorkDoor, infos_of, web_routes};
 use super::modules;
 use super::routes::{routes, tenants};
 use super::net::Net;
@@ -200,6 +200,13 @@ pub(super) fn server<'py>(
             engine.bind_access(AccessDoor { table: table.clone(), code: code.clone() });
         }
         let infos = infos_of(app_of.operations.iter().map(|(operation, _)| &**operation));
+        engine.bind_about(About {
+            flavor: app_of.flavor.clone(),
+            workers: app_of.server.workers,
+            request_deadline: app_of.limits.request_deadline,
+            max_body: app_of.limits.max_body_bytes,
+            drain: app_of.limits.drain,
+        });
         engine.bind(
             Arc::downgrade(&app),
             infos,
@@ -208,7 +215,8 @@ pub(super) fn server<'py>(
     }
     let server = app_of.settings(host, port);
     let (site, routes) = match listen {
-        true => (Some(site(app_of, &server, app, taken)?), None),
+        // The engine services keep the routes too: modules call them while they stop.
+        true => (Some(site(app_of, &server, app.clone(), taken)?), Some(app)),
         false => (None, Some(app)),
     };
     // Its thread and runtime start now, so modules can call into the app in `ready`.

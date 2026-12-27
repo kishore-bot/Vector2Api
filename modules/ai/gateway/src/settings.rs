@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use v2_sdk::{Args, Error, Settings, Val};
+use v2_sdk::{Args, Error, Settings, Val, settings};
 
 use crate::profile::Profile;
 
@@ -20,7 +20,7 @@ impl Settings for GatewaySettings {
             if profiles.iter().any(|(seen, _)| seen == name) {
                 return Err(Error::refused("bad_settings", format!("[ai.{name}] is written twice; keep one")));
             }
-            let items = pairs_of(&inner)?;
+            let items = pairs_of(name, &inner)?;
             let profile = Profile::parse(name, &items).map_err(|text| Error::refused("bad_settings", text))?;
             profiles.push((name.to_owned(), Arc::new(profile)));
         }
@@ -45,8 +45,10 @@ impl GatewaySettings {
 }
 
 /// The pairs of one entry. Text, numbers and booleans become text; a null is left
-/// out, so its default applies. A TOML array or table already comes as its text.
-fn pairs_of(args: &Args<'_>) -> Result<Vec<(String, String)>, Error> {
+/// out, so its default applies. `redact` is the one list: its names are kept with
+/// commas between them. A TOML table already comes as its text.
+fn pairs_of(entry: &str, args: &Args<'_>) -> Result<Vec<(String, String)>, Error> {
+    let place = if entry.is_empty() { "ai".to_owned() } else { format!("ai.{entry}") };
     let Val::List(items) = args.to_val() else {
         return Err(Error::refused("bad_settings", "the entry must be a list of [key, value] pairs"));
     };
@@ -64,12 +66,13 @@ fn pairs_of(args: &Args<'_>) -> Result<Vec<(String, String)>, Error> {
         };
         let text = match value {
             Val::Null => continue,
+            value if key == "redact" => settings::texts(&place, &key, value)?.join(","),
             Val::Text(text) => text,
             Val::Int(number) => number.to_string(),
             Val::Float(number) => number.to_string(),
             Val::Bool(flag) => flag.to_string(),
             Val::Bytes(_) | Val::List(_) => {
-                return Err(Error::refused("bad_settings", format!("{key} must be a number, text or a TOML array")));
+                return Err(Error::refused("bad_settings", format!("[{place}] {key} must be a number or a text, such as {key} = \"...\"")));
             }
         };
         pairs.push((key, text));

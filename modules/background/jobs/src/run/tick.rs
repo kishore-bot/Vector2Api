@@ -3,6 +3,7 @@
 //! safe to run on many workers and machines at once.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -105,8 +106,9 @@ async fn report(core: &Core, jobs: &Registry) -> Result<(), Error> {
     Ok(())
 }
 
-/// Runs until it is dropped.
-pub(crate) async fn tick(core: Arc<Core>, jobs: Arc<Registry>) {
+/// Runs until `stop` ends or it is dropped. A round that began is finished.
+pub(crate) async fn tick(core: Arc<Core>, jobs: Arc<Registry>, stop: impl Future<Output = ()>) {
+    tokio::pin!(stop);
     let said = |step: &'static str, result: Result<(), Error>| {
         if let Err(error) = result {
             core.warn_rarely(step, &format!("jobs: {step} failed ({}), it is tried again", error.code()));
@@ -131,6 +133,9 @@ pub(crate) async fn tick(core: Arc<Core>, jobs: Arc<Registry>) {
             reported = Some(Instant::now());
             said("looking for jobs that nothing takes", report(&core, &jobs).await);
         }
-        sleep(EVERY).await;
+        tokio::select! {
+            () = &mut stop => return,
+            () = sleep(EVERY) => {}
+        }
     }
 }

@@ -1,5 +1,6 @@
 """`Storage`: the files of the current tenant. Declarations only. Every method is a
-service of the storage module (`storage.put/1`, `storage.begin/1`, ...), called
+service of the storage module (`storage.put/1`, `storage.begin/1`, ...; reads are
+flows: `storage.open/1`), called
 with the entry first and the asker of the request second. The engine fills the
 asker in from the verified caller, so a handler never passes a tenant.
 
@@ -20,22 +21,13 @@ from typing import Any
 
 from vector2 import _engine, _loop
 from vector2.errors import Invalid, NotFound
-from vector2.storage.files import FileRef, seconds_of
+from vector2.storage.files import FileInfo, FileRef, seconds_of
 
 
 def _piece(data: object) -> bytes:
     if not isinstance(data, (bytes, bytearray, memoryview)):
         raise Invalid("file data must be bytes")
     return bytes(data)
-
-
-def _tell(service: str, args: tuple[Any, ...], entry: str) -> None:
-    """Starts a service and does not wait. Used to close a stream that was left
-    open. It never raises: the engine ends the stream by its own limits."""
-    with contextlib.suppress(Exception):
-        reply = _engine.module_ask(service, args, None, entry)
-        if inspect.isawaitable(reply):
-            asyncio.ensure_future(reply)
 
 
 class Storage:
@@ -91,22 +83,18 @@ class Storage:
         return self._pieces(ref.path, span)
 
     async def _pieces(self, path: str, span: tuple[int | None, ...]) -> AsyncIterator[bytes]:
-        stream, _size = await self._ask("storage.open/1", path, *span)
-        async for piece in self._read(stream):
+        async for piece in self._flow("storage.open/1", _loop.asker.get(), path, *span):
             yield piece
 
-    async def _read(self, stream: int) -> AsyncIterator[bytes]:
-        done = False
+    async def _flow(self, service: str, *args: object) -> AsyncIterator[Any]:
+        """The items of a flow of the storage module. Leaving early closes it, so the
+        module stops reading."""
+        flow = _engine.module_flow(service, (self._entry, *args), self._entry)
         try:
-            while True:
-                piece = await self._ask("storage.next/1", stream, False)
-                if piece is None:
-                    done = True
-                    return
-                yield piece
+            async for item in flow:
+                yield item
         finally:
-            if not done:
-                _tell("storage.next/1", (self._entry, _loop.asker.get(), stream, True), self._entry)
+            flow.close()
 
     async def exists(self, ref: FileRef) -> bool:
         """Whether the file is there."""
@@ -123,9 +111,18 @@ class Storage:
         """Removes the file. Raises `NotFound` if it is missing."""
         await self._ask("storage.delete/1", ref.path)
 
+    async def info(self, ref: FileRef) -> FileInfo:
+        """The size, the content type (by the end of the name) and the provider's etag of
+        the file, without reading it. Raises `NotFound` if the file is missing. Choose
+        `start` and `end` of `open` from the size."""
+        found = await self._ask("storage.stat/1", ref.path)
+        if found is None:
+            raise NotFound("there is no such file")
+        return FileInfo(*found)
+
     async def list_files(self, folder: str = "") -> list[FileRef]:
         """Every file below `folder` of the tenant ("" for all)."""
-        return [FileRef(path) for path in await self._ask("storage.list/1", folder)]
+        return [FileRef(path) async for path in self._flow("storage.list/1", _loop.asker.get(), folder)]
 
     async def signed_url(self, ref: FileRef, expires: str | int = "10m") -> str:
         """A link to the file that stops working after `expires`, such as "10m"."""
@@ -141,14 +138,6 @@ class Storage:
         return self._link_pieces(link)
 
     async def _link_pieces(self, link: str) -> AsyncIterator[bytes]:
-        stream, _size = await _engine_ask_link(self._entry, link)
-        async for piece in self._read(stream):
+        # No asker: the signature of the link is the permission.
+        async for piece in self._flow("storage.read_link/1", link):
             yield piece
-
-
-async def _engine_ask_link(entry: str, link: str) -> Any:
-    """`storage.read_link/1` takes no asker: the signature of the link is the permission."""
-    reply = _engine.module_ask("storage.read_link/1", (entry, link), None, entry)
-    if inspect.isawaitable(reply):
-        reply = await reply
-    return reply

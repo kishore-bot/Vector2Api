@@ -1,5 +1,5 @@
-//! The uploads and streams that are open, with their owners, their limits and
-//! their idle times. One lock guards the table; it is never held across an await
+//! The uploads that are open, with their owners, their limits and their idle
+//! times, and the count of the open reads. One lock guards the table; it is never held across an await
 //! or a disk job, and nothing that can wait is dropped while it is held.
 
 use std::collections::HashMap;
@@ -10,10 +10,10 @@ use std::time::Duration;
 use tokio::time::Instant;
 use v2_sdk::Error;
 
-use crate::backend::{Reader, Upload};
+use crate::backend::Upload;
 use crate::error::{busy, failed, no_handle};
 use crate::limits::{
-    MAX_STREAMS, MAX_STREAMS_PER_TENANT, MAX_UPLOADS, MAX_UPLOADS_PER_TENANT, STREAM_IDLE_SECONDS, UPLOAD_IDLE_SECONDS,
+    MAX_STREAMS, MAX_STREAMS_PER_TENANT, MAX_UPLOADS, MAX_UPLOADS_PER_TENANT, UPLOAD_IDLE_SECONDS,
 };
 use crate::owner::Owner;
 
@@ -30,7 +30,7 @@ pub fn lock(shared: &Shared) -> MutexGuard<'_, Table> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// One open upload or stream: who owns it, what it is for, and its state.
+/// One open upload: who owns it, what it is for, and its state.
 pub struct Slot<T> {
     pub owner: Owner,
     pub entry: String,
@@ -49,7 +49,9 @@ impl<T> Slot<T> {
 #[derive(Default)]
 pub struct Table {
     uploads: HashMap<i64, Slot<Box<dyn Upload>>>,
-    streams: HashMap<i64, Slot<Box<dyn Reader>>>,
+    /// The open reads, and those of each tenant folder.
+    streams: usize,
+    tenant_streams: HashMap<String, usize>,
     /// Uploads that a cut-short call left behind. The next sweep aborts them.
     discarded: Vec<Box<dyn Upload>>,
 }
@@ -63,7 +65,7 @@ fn per_tenant<'a>(owners: impl Iterator<Item = &'a Owner>, folder: Option<&str>)
     }
 }
 
-/// A number that no open upload or stream has: random, positive, never zero.
+/// A number that no open upload has: random, positive, never zero.
 fn fresh(taken: impl Fn(i64) -> bool) -> Result<i64, Error> {
     loop {
         let mut bytes = [0u8; 8];
@@ -91,7 +93,7 @@ impl Table {
         if self.room_for_upload(&slot.owner).is_err() {
             return Err(slot);
         }
-        let Ok(id) = fresh(|id| self.uploads.contains_key(&id) || self.streams.contains_key(&id)) else {
+        let Ok(id) = fresh(|id| self.uploads.contains_key(&id)) else {
             return Err(slot);
         };
         self.uploads.insert(id, slot);
@@ -111,33 +113,28 @@ impl Table {
         self.uploads.insert(id, slot);
     }
 
-    /// Refuses when the caller would have too many streams open.
-    pub fn room_for_stream(&self, owner: &Owner) -> Result<(), Error> {
-        let tenant = per_tenant(self.streams.values().map(|slot| &slot.owner), owner.folder());
-        if self.streams.len() >= MAX_STREAMS || tenant >= MAX_STREAMS_PER_TENANT {
+    /// Counts one more open read of `folder`, or refuses.
+    pub fn take_stream_seat(&mut self, folder: Option<&str>) -> Result<(), Error> {
+        let of_tenant = folder.and_then(|folder| self.tenant_streams.get(folder)).copied().unwrap_or(0);
+        if self.streams >= MAX_STREAMS || of_tenant >= MAX_STREAMS_PER_TENANT {
             return Err(busy());
+        }
+        self.streams += 1;
+        if let Some(folder) = folder {
+            *self.tenant_streams.entry(folder.to_owned()).or_default() += 1;
         }
         Ok(())
     }
 
-    pub fn insert_stream(&mut self, slot: Slot<Box<dyn Reader>>) -> Result<i64, Error> {
-        self.room_for_stream(&slot.owner)?;
-        let id = fresh(|id| self.uploads.contains_key(&id) || self.streams.contains_key(&id))?;
-        self.streams.insert(id, slot);
-        Ok(id)
-    }
-
-    /// Takes a stream out of the table for one read. Dropping it closes the file.
-    pub fn take_stream(&mut self, id: i64, who: &Option<crate::asker::Asker>, entry: &str) -> Result<Slot<Box<dyn Reader>>, Error> {
-        match self.streams.get(&id) {
-            Some(slot) if slot.owner.admits(who) && slot.entry == entry => {}
-            _ => return Err(no_handle()),
+    pub fn free_stream_seat(&mut self, folder: Option<&str>) {
+        self.streams = self.streams.saturating_sub(1);
+        let Some(folder) = folder else { return };
+        if let Some(count) = self.tenant_streams.get_mut(folder) {
+            *count -= 1;
+            if *count == 0 {
+                self.tenant_streams.remove(folder);
+            }
         }
-        self.streams.remove(&id).ok_or_else(no_handle)
-    }
-
-    pub fn put_stream(&mut self, id: i64, slot: Slot<Box<dyn Reader>>) {
-        self.streams.insert(id, slot);
     }
 
     /// Keeps an upload that a cut-short call must not finish. Its abort runs at the next sweep.
@@ -153,7 +150,6 @@ impl Table {
     }
 
     /// Removes what has gone idle, and returns the uploads whose abort must run.
-    /// Idle streams are closed here: dropping them closes their files.
     pub fn sweep(&mut self, now: Instant) -> Vec<Box<dyn Upload>> {
         let upload_idle = Duration::from_secs(UPLOAD_IDLE_SECONDS);
         let stale: Vec<i64> = self
@@ -166,9 +162,28 @@ impl Table {
             .into_iter()
             .filter_map(|id| self.uploads.remove(&id).map(|slot| slot.body))
             .collect();
-        let stream_idle = Duration::from_secs(STREAM_IDLE_SECONDS);
-        self.streams.retain(|_, slot| now.duration_since(slot.last) < stream_idle);
         aborting.append(&mut self.discarded);
         aborting
+    }
+}
+
+#[cfg(test)]
+mod seat_tests {
+    use super::*;
+
+    #[test]
+    fn open_reads_are_counted_in_total_and_for_each_tenant() {
+        let mut table = Table::default();
+        for _ in 0..MAX_STREAMS_PER_TENANT {
+            table.take_stream_seat(Some("a")).expect("room");
+        }
+        assert!(table.take_stream_seat(Some("a")).is_err(), "the tenant is full");
+        table.take_stream_seat(Some("b")).expect("another tenant");
+        table.free_stream_seat(Some("a"));
+        table.take_stream_seat(Some("a")).expect("the seat came back");
+        while table.streams < MAX_STREAMS {
+            table.take_stream_seat(None).expect("room in total");
+        }
+        assert!(table.take_stream_seat(None).is_err(), "all are taken");
     }
 }

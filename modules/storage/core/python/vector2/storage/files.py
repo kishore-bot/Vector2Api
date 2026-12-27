@@ -18,6 +18,15 @@ class FileRef:
     path: str
 
 
+@dataclass(frozen=True, slots=True)
+class FileInfo:
+    """What `Storage.info` knows of a file without reading it."""
+
+    size: int
+    type: str
+    etag: str | None
+
+
 def seconds_of(expires: str | int) -> int:
     """`"30s"`, `"10m"`, `"2h"`, `"1d"`, or a whole number of seconds. Above 0 and at most a week."""
     if isinstance(expires, bool):

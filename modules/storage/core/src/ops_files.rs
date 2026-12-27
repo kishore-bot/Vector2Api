@@ -5,7 +5,7 @@ use bytes::Bytes;
 use v2_sdk::Error;
 
 use crate::asker::Asker;
-use crate::backend::Backend;
+use crate::backend::{Backend, Stat};
 use crate::error::{forbidden, too_large};
 use crate::limits::{MAX_LIST, now_secs};
 use crate::link;
@@ -65,6 +65,12 @@ impl<B: Backend> Storage<B> {
     pub(crate) async fn size(&self, who: &Option<Asker>, entry: &str, path: &str) -> Result<Option<u64>, Error> {
         let named = self.entry(entry)?;
         named.backend.size(file_key(who, path)?).await
+    }
+
+    /// The size, the type by name and the mark of the version, or `None`.
+    pub(crate) async fn stat(&self, who: &Option<Asker>, entry: &str, path: &str) -> Result<Option<Stat>, Error> {
+        let named = self.entry(entry)?;
+        named.backend.stat(file_key(who, path)?).await
     }
 
     /// Removes a file. A missing file is `E_NOT_FOUND`.

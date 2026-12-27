@@ -13,11 +13,12 @@ use pyo3::PyResult;
 use pyo3::exceptions::PyRuntimeError;
 use v2_abi::Cell;
 use v2_core::{Error, Tenants};
-use v2_loader::{Holder, Set, WebRoute, close_handle, open_handle};
+use v2_loader::{Holder, Set, WebRoute, close_handle, holds_flow, open_handle};
 use v2_runtime::{Call, Reply, Route};
 use v2_security::{Origins, RateStore, RouteRate, Twice, cookie_value, local_rates};
 
-use super::web_answer::response_of;
+use super::web_answer::{failed, head_of, response_of};
+use super::web_body;
 use crate::host::auth::Door;
 use crate::host::modules;
 use crate::host::who::of_call;
@@ -55,6 +56,8 @@ pub(crate) fn routes(
         let mut route = Route::new(method, &spec.path, operation)
             .request(true)
             .raw_query(true)
+            // A module may answer any of its routes with a flow as the body.
+            .live_body()
             .client(spec.client)
             .max_body(spec.max_body)
             .tenants(shared.tenants.clone());
@@ -229,9 +232,32 @@ fn run(
     };
     let pending = set.call(service, &args);
     let sets_cookies = spec.sets_cookies;
+    let tenant = who.as_ref().map(|who| who.tenant().to_owned());
     Reply::Later(Box::pin(async move {
-        let _lease = lease;
-        response_of(pending.await, sets_cookies)
+        let mut lease = lease;
+        let answer = match pending.await {
+            Ok(answer) => answer,
+            Err(error) => return failed(&error),
+        };
+        if !holds_flow(&answer) {
+            return response_of(answer, sets_cookies);
+        }
+        // The head is read from the answer before the flow takes it over.
+        // Err: the answer was wrong. A 5xx that the module says is an answer.
+        let head = match head_of(&answer, sets_cookies) {
+            Ok(head) => head,
+            Err(wrong) => return wrong,
+        };
+        // The flow keeps the caller of the request as long as it runs.
+        let handle = lease.take().map(|lease| {
+            let number = lease.0;
+            std::mem::forget(lease);
+            number
+        });
+        match web_body::open(&set, service, answer, tenant.as_deref(), handle) {
+            Ok(reader) => web_body::send(head, reader).await,
+            Err(refused) => refused,
+        }
     }))
 }
 

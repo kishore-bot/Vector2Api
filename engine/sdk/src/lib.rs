@@ -28,6 +28,7 @@ mod host;
 mod instance;
 mod module;
 mod reply;
+pub mod settings;
 mod table;
 mod value;
 
@@ -42,6 +43,8 @@ mod call;
 mod flow;
 #[cfg(feature = "async")]
 mod local;
+#[cfg(feature = "async")]
+mod stop;
 #[cfg(feature = "async")]
 mod uses;
 #[cfg(feature = "async")]
@@ -63,6 +66,10 @@ pub use call::{Call, Work};
 pub use flow::{Block, Feed, Flow, Out, Reader, Shaped, Step};
 #[cfg(feature = "async")]
 pub use uses::{Ask, Uses};
+#[cfg(feature = "async")]
+pub use stop::hold;
+#[cfg(feature = "async")]
+pub use worker::Hold;
 
 /// The contract types, for the rare module that must break the rules on purpose.
 #[doc(hidden)]

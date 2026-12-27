@@ -3,12 +3,12 @@
 //! through `vector2._engine`.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use v2_config::{Config, EntryKind};
-use v2_loader::{KindEntry, Kinds, Loaded, Section, Set, Value, WebRoute, load_all};
+use v2_loader::{KindEntry, Kinds, Loaded, Section, Set, Stopped, Value, WebRoute, load_all};
 
 use super::delivery;
 use super::doors::{Engine, place_web, switched};
@@ -284,11 +284,39 @@ pub(crate) fn open(py: Python<'_>, plan: Option<&Plan>) -> PyResult<()> {
     Ok(())
 }
 
+/// The modules that have not said yet that they ended their work, once asked.
+static STOPPED: Mutex<Option<Stopped>> = Mutex::new(None);
+
+/// Tells the modules that the stop of the app has begun. It does not wait.
+pub(crate) fn stopping() {
+    if let Ok(set) = current() {
+        set.stopping();
+    }
+}
+
+/// Asks the modules, on the first call, to say when their work has ended. True
+/// when all have. Never waits.
+pub(crate) fn stopped() -> bool {
+    let Ok(set) = current() else {
+        return true;
+    };
+    let mut waiting = STOPPED.lock().unwrap_or_else(PoisonError::into_inner);
+    waiting.get_or_insert_with(|| set.stopped()).done()
+}
+
+/// Gives up on the modules that are late, and names them in the log.
+pub(crate) fn late() {
+    if let Some(mut waiting) = STOPPED.lock().unwrap_or_else(PoisonError::into_inner).take() {
+        waiting.late();
+    }
+}
+
 /// Closes the modules of this worker, in reverse order, and removes the reader of
 /// the loop. Called when the app stops.
 pub(crate) fn close(py: Python<'_>) {
     let set = CURRENT.write().unwrap_or_else(PoisonError::into_inner).take();
     *ENGINE.write().unwrap_or_else(PoisonError::into_inner) = None;
+    drop(STOPPED.lock().unwrap_or_else(PoisonError::into_inner).take());
     // Closing waits for the threads of the modules. They never need Python.
     py.detach(move || drop(set));
     delivery::quiet(py);

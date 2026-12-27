@@ -13,6 +13,5 @@ base64 = "0.22"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 tokio = { version = "1", default-features = false, features = ["sync"] }
-toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
 v2-jsonrpc = { path = "../../protocols/jsonrpc" }
 v2-sdk = { path = "../../../engine/sdk", features = ["async"] }

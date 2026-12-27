@@ -14,7 +14,7 @@ use crate::instance::Started;
 use crate::waiter::SendPtr;
 
 /// The names of the engine services. A number is `BASE` plus the place of the name.
-pub const SERVICES: [&str; 8] = [
+pub const SERVICES: [&str; 9] = [
     "engine.routes/1",
     "engine.call/1",
     "engine.flow_next/1",
@@ -24,6 +24,7 @@ pub const SERVICES: [&str; 8] = [
     "engine.works/1",
     "engine.work/1",
     "engine.access/1",
+    "engine.about/1",
 ];
 
 /// The first number of an engine service. Module services are numbered from zero.
@@ -139,6 +140,13 @@ impl Drop for Completer {
 
 /// The engine services. The app binds one object for the set; it gets each call once.
 pub trait Doors: Send + Sync {
+    /// The answer of a service that answers at once, such as `engine.about/1`.
+    /// `None` for every other one.
+    fn now(&self, _service: &'static str) -> Option<Answer> {
+        None
+    }
+
+
     /// Starts `service` (one of [`SERVICES`]) for the module `asker`, whose name the
     /// engine knows from the instance that asks, never from the arguments. `args` is
     /// the cell of the call: copy what is needed before returning. The answer goes through `done`, once, now or later.
@@ -156,6 +164,9 @@ pub(crate) fn ask(asker: &Core, target: u32, ticket: u64, args: *const Cell<'_>)
             message: format!("no engine service has the number {target}"),
         });
     };
+    if let Some(answer) = asker.registry.doors.get().and_then(|doors| doors.now(name)) {
+        return Ok(Started::Now(answer, None));
+    }
     let owner = asker.owner_wait().ok_or_else(|| CallError {
         kind: Kind::Failed,
         code: "not-open".into(),

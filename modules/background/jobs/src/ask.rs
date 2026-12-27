@@ -14,7 +14,7 @@ use crate::add::{NewJob, add};
 use crate::core::Core;
 use crate::duration::seconds;
 use crate::external::{optional, texts, transaction};
-use crate::registry::Job;
+use crate::registry::{Job, Registry};
 
 struct Asked {
     name: String,
@@ -75,20 +75,31 @@ fn declared(args: &Args<'_>) -> Result<Declared, Error> {
     Ok(Declared { retries, priority, allow })
 }
 
-/// The names in the input against the parameters, so that a wrong call fails
-/// where it was written. The values are checked by the engine when the job runs.
-fn fits(job: &Job, input: &[u8]) -> Result<(), Error> {
-    let name = &job.name;
+/// The names in the input of a job, which is a JSON object.
+fn names_of(name: &str, input: &[u8]) -> Result<Vec<String>, Error> {
     let Ok(serde_json::Value::Object(given)) = serde_json::from_slice(input) else {
         return Err(refused(format!("the input of {name} is a JSON object")));
     };
+    Ok(given.into_iter().map(|(key, _)| key).collect())
+}
+
+/// The job of this name in the list of the app.
+fn known<'a>(registry: &'a Registry, name: &str) -> Result<&'a Job, Error> {
+    let job = registry.get(name).filter(|job| job.name == name);
+    job.ok_or_else(|| refused(format!("{name} is no job of this app. Mark the method with @job")))
+}
+
+/// The names in the input against the parameters, so that a wrong call fails
+/// where it was written. The values are checked by the engine when the job runs.
+fn fits(job: &Job, given: &[String]) -> Result<(), Error> {
+    let name = &job.name;
     let listed = |names: Vec<&str>| names.join(", ");
-    let missing = job.required.iter().filter(|needed| !given.contains_key(*needed));
+    let missing = job.required.iter().filter(|needed| !given.contains(needed));
     let missing = listed(missing.map(String::as_str).collect());
     if !missing.is_empty() {
         return Err(refused(format!("{name}.later needs {missing}. Pass each by its name")));
     }
-    let unknown = given.keys().filter(|key| !job.parameters.contains(key));
+    let unknown = given.iter().filter(|key| !job.parameters.contains(key));
     let unknown = listed(unknown.map(String::as_str).collect());
     if !unknown.is_empty() {
         return Err(refused(format!(
@@ -99,13 +110,43 @@ fn fits(job: &Job, input: &[u8]) -> Result<(), Error> {
     Ok(())
 }
 
+/// Whether a caller with `permissions` may ask for the job.
+fn allowed(name: &str, allow: Option<&str>, permissions: &[String]) -> Result<(), Error> {
+    match allow {
+        Some(needed) if !permissions.iter().any(|have| have == needed) => {
+            Err(Error::refused("E_FORBIDDEN", format!("asking for {name} needs the permission {needed}")))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// `[name, LIST of input names, LIST of permissions]` -> NOTHING, or the refusal
+/// that `jobs.add/1` would give. For a module that stores a job name now and adds
+/// the job later, where a refusal could not be shown to anyone.
+pub(crate) fn check(call: Call<Arc<Core>>) -> Work {
+    let core = call.instance().clone();
+    let asked = call.args().and_then(|args| Ok((args.text(0)?.to_owned(), texts(&args, 1)?, texts(&args, 2)?)));
+    Box::pin(async move {
+        let (name, given, permissions) = asked?;
+        match core.registry().await {
+            Ok(registry) => {
+                let job = known(registry, &name)?;
+                fits(job, &given)?;
+                allowed(&job.name, job.allow.as_deref(), &permissions)?;
+            }
+            // A start hook runs before the engine lists the jobs of the app.
+            Err(error) if error.code() == "unavailable" => {}
+            Err(error) => return Err(error),
+        }
+        Ok(Reply::Nothing)
+    })
+}
+
 async fn added(core: &Core, asked: Asked) -> Result<String, Error> {
     let (name, retries, priority, allow) = match core.registry().await {
         Ok(registry) => {
-            let job = registry.get(&asked.name).filter(|job| job.name == asked.name).ok_or_else(|| {
-                refused(format!("{} is no job of this app. Mark the method with @job", asked.name))
-            })?;
-            fits(job, &asked.input)?;
+            let job = known(registry, &asked.name)?;
+            fits(job, &names_of(&job.name, &asked.input)?)?;
             (job.name.clone(), job.retries, job.priority, job.allow.clone())
         }
         // A start hook runs before the engine lists the jobs of the app.
@@ -115,11 +156,7 @@ async fn added(core: &Core, asked: Asked) -> Result<String, Error> {
         }
         Err(error) => return Err(error),
     };
-    if let Some(needed) = &allow
-        && !asked.permissions.iter().any(|have| have == needed)
-    {
-        return Err(Error::refused("E_FORBIDDEN", format!("asking for {name} needs the permission {needed}")));
-    }
+    allowed(&name, allow.as_deref(), &asked.permissions)?;
     let new = NewJob {
         name,
         tenant: asked.tenant,
@@ -151,4 +188,41 @@ pub(crate) fn open(call: Call<Arc<Core>>) -> Work {
         core.store.load().await?;
         Ok(Reply::Value(Val::Text(core.settings.database.clone())))
     })
+}
+
+#[cfg(test)]
+mod check_tests {
+    use super::*;
+
+    fn registry() -> Registry {
+        let job = Job {
+            number: 0,
+            name: "A.a".into(),
+            retries: 2,
+            deadline: 30,
+            concurrency: 1,
+            priority: 0,
+            allow: None,
+            aliases: vec!["A.old".into()],
+            schedule: None,
+            required: vec!["sender".into()],
+            parameters: vec!["sender".into(), "message_id".into()],
+        };
+        Registry::of(vec![job]).expect("good")
+    }
+
+    #[test]
+    fn the_refusals_of_a_job_that_cannot_be_added() {
+        let registry = registry();
+        let texts = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect::<Vec<_>>();
+        let job = known(&registry, "A.a").expect("known");
+        assert!(known(&registry, "A.b").is_err());
+        assert!(known(&registry, "A.old").is_err(), "an old name takes no new job");
+        assert!(fits(job, &texts(&["sender", "message_id"])).is_ok());
+        assert!(fits(job, &texts(&["message_id"])).is_err(), "one is missing");
+        assert!(fits(job, &texts(&["sender", "more"])).is_err(), "one is unknown");
+        assert!(allowed("A.a", None, &[]).is_ok());
+        assert!(allowed("A.a", Some("x"), &texts(&["x"])).is_ok());
+        assert_eq!(allowed("A.a", Some("x"), &[]).expect_err("no right").code(), "E_FORBIDDEN");
+    }
 }

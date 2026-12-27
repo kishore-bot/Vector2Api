@@ -11,13 +11,16 @@ pub(crate) mod tick;
 use std::sync::Arc;
 use std::time::Duration;
 
+use v2_sdk::AsyncHost;
+
 use crate::core::Core;
 use crate::registry::Registry;
 use crate::run::judge::Rules;
 use crate::run::runner::Runner;
 
-/// Runs the jobs of this process, with `core.places` places, until it is dropped.
-pub(crate) async fn serve(core: Arc<Core>, jobs: Arc<Registry>) {
+/// Runs the jobs of this process, with `core.places` places. At a stop of the app
+/// it takes no new job, and returns when the running ones have stored their end.
+pub(crate) async fn serve(core: Arc<Core>, jobs: Arc<Registry>, host: AsyncHost) {
     for job in jobs.jobs() {
         if job.deadline > core.settings.lease {
             core.warn(&format!(
@@ -35,5 +38,6 @@ pub(crate) async fn serve(core: Arc<Core>, jobs: Arc<Registry>) {
     };
     let longest = Duration::from_millis(core.settings.poll_ms);
     let wake = Arc::clone(&core);
-    tokio::join!(runner.run(&wake.wake, longest), tick::tick(core, jobs));
+    let taken = runner.run(&wake.wake, longest, host.stopping());
+    tokio::join!(taken, tick::tick(core, jobs, host.stopping()));
 }

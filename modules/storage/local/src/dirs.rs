@@ -10,6 +10,7 @@ use rustix::fd::OwnedFd;
 use rustix::io::Errno;
 use v2_sdk::Error;
 use v2_storage::error::{failed, forbidden, invalid, no_file};
+use v2_storage::Stat;
 
 /// A folder that is open. Shared, so a job on the blocking pool can keep it.
 pub type Dir = Arc<OwnedFd>;
@@ -98,8 +99,17 @@ pub fn open_file(dir: &Dir, name: &str) -> Result<Option<OwnedFd>, Error> {
 
 /// The size of a regular file, without opening it. `None` when there is none.
 pub fn file_size(dir: &Dir, name: &str) -> Result<Option<u64>, Error> {
+    Ok(file_stat(dir, name)?.map(|stat| stat.size))
+}
+
+/// The size, and a mark that changes with every write: the time and the size.
+pub fn file_stat(dir: &Dir, name: &str) -> Result<Option<Stat>, Error> {
     match statat(&**dir, name, AtFlags::SYMLINK_NOFOLLOW) {
-        Ok(stat) if FileType::from_raw_mode(stat.st_mode).is_file() => Ok(Some(u64::try_from(stat.st_size).unwrap_or(0))),
+        Ok(stat) if FileType::from_raw_mode(stat.st_mode).is_file() => {
+            let size = u64::try_from(stat.st_size).unwrap_or(0);
+            let etag = format!("\"{:x}-{:x}-{size:x}\"", stat.st_mtime, stat.st_mtime_nsec);
+            Ok(Some(Stat { size, etag: Some(etag) }))
+        }
         Ok(_) | Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) => Ok(None),
         Err(error) => Err(disk(error)),
     }

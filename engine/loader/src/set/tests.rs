@@ -36,6 +36,7 @@ unsafe extern "C" fn start(_: *mut c_void, _: u32, _: *const Cell<'_>, _: u64, _
     LATER
 }
 unsafe extern "C" fn cancel(_: *mut c_void, _: u64) {}
+unsafe extern "C" fn cancel_all(_: *mut c_void) {}
 unsafe extern "C" fn done(_: *mut c_void, _: *mut Done, _: usize) {}
 unsafe extern "C" fn close(instance: *mut c_void, ticket: u64) {
     // SAFETY: `open` gave the table of the engine.
@@ -60,6 +61,8 @@ fn set_of(names: &[&'static str]) -> Set {
             start,
             cancel,
             done,
+            stopping: cancel_all,
+            stopped: close,
             close: if name == "stuck" { never } else { close },
             free,
         }))
@@ -80,7 +83,7 @@ fn set_of(names: &[&'static str]) -> Set {
     });
     let opened = opened.collect();
     let names = names.iter().map(|name| (*name).to_owned()).collect();
-    Set { registry, opened, names }
+    Set { registry, opened, names, told: Default::default(), asked: Default::default() }
 }
 
 /// One test, because the two halves share the count.
@@ -92,4 +95,9 @@ fn what_a_stuck_module_may_still_call_is_not_freed() {
     // before the stuck one, which may call it, so it stays.
     set_of(&["used", "stuck", "user"]).close();
     assert_eq!(FREED.load(Relaxed), 3);
+    // Each module says at once that its work ended, and is asked only once.
+    let mut set = set_of(&["idle"]);
+    assert!(set.stopped().done());
+    assert!(set.stopped().done());
+    set.close();
 }

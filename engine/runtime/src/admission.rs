@@ -351,6 +351,7 @@ pub(crate) fn assemble(
         path: values.path,
         data: None,
         events: route.streams && wants_events(head.headers),
+        live_body: route.live_body,
         essential: route.essential,
         permits: holds.permits,
         adaptive_permit: holds.adaptive_permit,

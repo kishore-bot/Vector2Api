@@ -1,56 +1,60 @@
-//! Reads in pieces: open, next, and the read link. A stream belongs to the caller
-//! that opened it, except a stream from a read link, whose random number is its key.
+//! Reads in pieces. Each one is a flow of the engine, which knows who opened it
+//! and closes it when the reader leaves or goes quiet. What storage keeps is a
+//! seat, so one tenant cannot hold every open file.
 
-use bytes::Bytes;
-use tokio::time::Instant;
 use v2_sdk::Error;
 
 use crate::asker::Asker;
-use crate::backend::Backend;
+use crate::backend::{Backend, Reader};
 use crate::limits::{MAX_LINK_BYTES, now_secs};
 use crate::link;
-use crate::owner::Owner;
 use crate::path::Key;
 use crate::query;
 use crate::range::Range;
 use crate::share;
 use crate::storage::{Storage, file_key, share_prefix, signing};
-use crate::table::{Slot, lock};
+use crate::table::{Shared, lock};
+
+/// The place of one open read, given back when it is dropped.
+pub(crate) struct Seat {
+    shared: Shared,
+    folder: Option<String>,
+}
+
+impl Seat {
+    fn take(shared: Shared, folder: Option<String>) -> Result<Self, Error> {
+        lock(&shared).take_stream_seat(folder.as_deref())?;
+        Ok(Self { shared, folder })
+    }
+}
+
+impl Drop for Seat {
+    fn drop(&mut self) {
+        lock(&self.shared).free_stream_seat(self.folder.as_deref());
+    }
+}
 
 impl<B: Backend> Storage<B> {
-    /// Opens a file for reading in pieces, whole or a range of it. Returns the
-    /// stream number and the size of the whole file.
-    pub(crate) async fn open(&self, who: &Option<Asker>, entry: &str, path: &str, range: Range) -> Result<(i64, u64), Error> {
+    /// Opens a file for reading in pieces, whole or a range of it.
+    pub(crate) async fn open(
+        &self,
+        who: &Option<Asker>,
+        entry: &str,
+        path: &str,
+        range: Range,
+    ) -> Result<(Seat, Box<dyn Reader>), Error> {
         let named = self.entry(entry)?;
         let key = file_key(who, path)?;
-        let owner = Owner::of(who)?;
-        let shared = self.shared();
-        lock(&shared).room_for_stream(&owner)?;
+        let seat = Seat::take(self.shared(), Some(Asker::tenant(who)?.folder()))?;
         self.sweep();
         let reader = named.backend.read(key, range).await?;
-        let size = reader.size();
-        let id = lock(&shared).insert_stream(Slot::new(owner, entry, reader))?;
-        Ok((id, size))
+        Ok((seat, reader))
     }
 
-    /// The next piece of a stream, or `None` at its end. `close` ends it at once.
-    /// A stream that fails or is cut short is closed, so it never looks like a normal end.
-    pub(crate) async fn next(&self, who: &Option<Asker>, entry: &str, id: i64, close: bool) -> Result<Option<Bytes>, Error> {
-        let shared = self.shared();
-        let mut slot = lock(&shared).take_stream(id, who, entry)?;
-        if close {
-            return Ok(None);
-        }
-        let Some(piece) = slot.body.next().await? else {
-            return Ok(None);
-        };
-        slot.last = Instant::now();
-        lock(&shared).put_stream(id, slot);
-        Ok(Some(piece))
-    }
-
-    /// Opens the file that a read or share link names. Needs no caller: the signature is the permission.
-    pub(crate) async fn read_link(&self, entry: &str, text: &str) -> Result<(i64, u64), Error> {
+    /// Opens the file that a read or share link names. Needs no caller: the
+    /// signature is the permission. A link has no tenant, so its seat counts only
+    /// in the total.
+    pub(crate) async fn read_link(&self, entry: &str, text: &str) -> Result<(Seat, Box<dyn Reader>), Error> {
         if text.len() > MAX_LINK_BYTES {
             return Err(query::not_valid());
         }
@@ -66,12 +70,9 @@ impl<B: Backend> Storage<B> {
             link::read(secret, prefix, text, now)?
         };
         let key = Key::in_folder(&target.folder, &target.path)?;
-        let shared = self.shared();
-        lock(&shared).room_for_stream(&Owner::Link)?;
+        let seat = Seat::take(self.shared(), None)?;
         self.sweep();
         let reader = named.backend.read(key, None).await?;
-        let size = reader.size();
-        let id = lock(&shared).insert_stream(Slot::new(Owner::Link, entry, reader))?;
-        Ok((id, size))
+        Ok((seat, reader))
     }
 }

@@ -3,7 +3,7 @@
 
 pub mod model;
 
-pub use model::{Module, ModuleCommand, State};
+pub use model::{Module, ModuleCommand, ModuleProgram, State};
 
 include!(concat!(env!("OUT_DIR"), "/catalog.rs"));
 

@@ -1,6 +1,7 @@
 //! The way "mail": a job of this module, so that a mail goes out only when the
 //! notification is committed.
 
+use std::future::Future;
 use std::time::Duration;
 
 use v2_sdk::{Error, Reply, Val};
@@ -60,11 +61,12 @@ fn message(input: &[u8]) -> Option<Val> {
     Some(Val::list([message, Val::Text(id)]))
 }
 
-/// Only a mail that surely did not reach the relay is tried again.
+/// Only a mail that surely did not reach the relay is tried again. The codes are
+/// those of `mail.send/1` (`Fault::into_error`): `E_UNCERTAIN` may have arrived.
 fn outcome(error: Option<&str>) -> &'static str {
     match error {
         None => "done",
-        Some("relay_unavailable") => "retry",
+        Some("E_UNAVAILABLE") => "retry",
         Some(_) => "dead",
     }
 }
@@ -101,11 +103,21 @@ async fn take(mail: Mail) -> Result<Vec<Val>, Error> {
     }
 }
 
-/// Sends the waiting mails, one after the other, until the module closes.
-pub(crate) async fn serve(core: Shared, mail: Mail) {
+/// Sends the waiting mails, one after the other, until the app stops.
+pub(crate) async fn serve(core: Shared, mail: Mail, stop: impl Future<Output = ()>) {
+    tokio::pin!(stop);
     loop {
+        // Looked at between the takes, never during one.
+        tokio::select! {
+            biased;
+            () = &mut stop => return,
+            () = std::future::ready(()) => {}
+        }
         match take(mail).await {
-            Ok(found) if found.is_empty() => tokio::time::sleep(IDLE).await,
+            Ok(found) if found.is_empty() => tokio::select! {
+                () = &mut stop => return,
+                () = tokio::time::sleep(IDLE) => {}
+            },
             Ok(found) => {
                 for item in found {
                     if let Err(error) = one(&core, mail, item).await {
@@ -115,7 +127,10 @@ pub(crate) async fn serve(core: Shared, mail: Mail) {
             }
             Err(error) => {
                 core.warn(&format!("notify: mail jobs cannot be taken ({})", error.code()));
-                tokio::time::sleep(AFTER_FAULT).await;
+                tokio::select! {
+                    () = &mut stop => return,
+                    () = tokio::time::sleep(AFTER_FAULT) => {}
+                }
             }
         }
     }
@@ -128,8 +143,9 @@ mod tests {
     #[test]
     fn a_mail_that_may_have_gone_is_not_sent_again() {
         assert_eq!(outcome(None), "done");
-        assert_eq!(outcome(Some("relay_unavailable")), "retry");
-        assert_eq!(outcome(Some("relay_unknown")), "dead");
+        assert_eq!(outcome(Some("E_UNAVAILABLE")), "retry");
+        assert_eq!(outcome(Some("E_UNCERTAIN")), "dead");
+        assert_eq!(outcome(Some("E_VALIDATION")), "dead");
         assert!(message(br#"["a@example.com","s","t","id"]"#).is_some());
         assert!(message(b"{}").is_none());
     }

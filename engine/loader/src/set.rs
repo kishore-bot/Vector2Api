@@ -3,6 +3,7 @@
 
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Duration;
 
 use v2_abi::{Answer, Cell, FAILED, NOT_FOUND, Use, service_kind};
@@ -21,6 +22,7 @@ use crate::order::open_order;
 use crate::registry::{FLOW_BASE, Kinds, Provider, Registry};
 use crate::route::{route, unknown};
 use crate::settings::Section;
+use crate::stop::STOP_LEAST;
 use crate::uses;
 use crate::waiter::{Completion, Pending, Waiter};
 
@@ -42,6 +44,10 @@ pub struct Set {
     opened: Vec<Instance>,
     /// The names of those modules, in the same order.
     names: Vec<String>,
+    /// Whether the modules were told that the stop has begun.
+    pub(crate) told: AtomicBool,
+    /// Whether they were asked to say when their work has ended.
+    pub(crate) asked: AtomicBool,
 }
 
 impl Set {
@@ -81,6 +87,8 @@ impl Set {
             registry: registry.clone(),
             opened: Vec::new(),
             names: Vec::new(),
+            told: AtomicBool::new(false),
+            asked: AtomicBool::new(false),
         };
         let empty = Section::empty();
         for index in order {
@@ -300,10 +308,19 @@ impl Set {
         }
     }
 
+    pub(crate) fn opened(&self) -> &[Instance] {
+        &self.opened
+    }
+
     /// Closes the modules in reverse order of their opening, then frees them. A
     /// module that does not answer in time is named in the log and is not freed,
     /// and neither are the ones closed after it, because it may still call them.
     pub fn close(&mut self) {
+        // A start that failed half way, or a run without a server, comes here
+        // without a stop: the modules still get to end their work.
+        if !self.asked.load(Relaxed) {
+            self.stopped().wait(STOP_LEAST);
+        }
         // The watch of idle flows calls modules, so it ends first.
         self.registry.flows.stop();
         while let Some(instance) = self.opened.pop() {

@@ -1,9 +1,15 @@
 //! The `[key, value]` pairs of the section, typed.
 
-use v2_sdk::{Args, Error, Settings, Val};
+use v2_sdk::{Args, Error, Settings, Val, settings};
 
 use super::{Config, Keys};
 use crate::secret::Secret;
+
+/// The keys that a developer writes. Secrets come from the vault.
+const KEYS: &[&str] = &[
+    "sign_up", "cookie", "api_keys", "totp", "confirm_mail", "tenant", "permissions", "origins", "access", "refresh",
+    "passkeys", "reset_url", "confirm_url", "name", "database", "argon_memory_kib", "argon_rounds", "hashes_at_once",
+];
 
 pub(super) fn refuse(text: impl Into<String>) -> Error {
     Error::refused("E_VALIDATION", text)
@@ -74,8 +80,8 @@ impl Config {
             "totp" => self.totp = flag(key, &value)?,
             "confirm_mail" => self.confirm_mail = flag(key, &value)?,
             "tenant" => self.tenant = Some(text(key, value)?),
-            "permissions" => self.permissions = list(key, &value)?,
-            "origins" => self.origins = list(key, &value)?,
+            "permissions" => self.permissions = settings::texts("login", key, value)?,
+            "origins" => self.origins = settings::texts("login", key, value)?,
             "access" => self.access = seconds(key, value, 30, 86400)?,
             "refresh" => self.refresh = seconds(key, value, 60, 366 * 86400)?,
             "passkeys" => self.passkeys = text(key, value)?,
@@ -92,7 +98,7 @@ impl Config {
             "previous" => self.keys.previous = Some(Secret::new(text(key, value)?)),
             "data" => self.keys.data = Some(Secret::new(text(key, value)?)),
             "previous_data" => self.keys.previous_data = Some(Secret::new(text(key, value)?)),
-            _ => return Err(refuse(format!("[login]: unknown key {key}; remove it"))),
+            _ => return Err(settings::unknown("login", key, KEYS)),
         }
         Ok(())
     }
@@ -110,17 +116,6 @@ fn text(key: &str, value: Val) -> Result<String, Error> {
         Val::Text(text) if !text.is_empty() => Ok(text),
         _ => Err(refuse(format!("[login] {key} must be a text"))),
     }
-}
-
-/// A TOML array of texts. The engine sends an array as its TOML text.
-fn list(key: &str, value: &Val) -> Result<Vec<String>, Error> {
-    let wrong = || refuse(format!("[login] {key} must be a list of texts, such as {key} = [\"...\"]"));
-    let Val::Text(raw) = value else {
-        return Err(wrong());
-    };
-    let table: toml::Table = format!("v = {raw}").parse().map_err(|_| wrong())?;
-    let items = table.get("v").and_then(toml::Value::as_array).ok_or_else(wrong)?;
-    items.iter().map(|item| item.as_str().map(str::to_owned).ok_or_else(wrong)).collect()
 }
 
 fn number(key: &str, value: &Val, least: u32, most: u32) -> Result<u32, Error> {

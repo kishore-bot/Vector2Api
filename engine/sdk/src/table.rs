@@ -26,6 +26,8 @@ pub fn table<M: Module>() -> abi::Module {
         start: entry::start::<M>,
         cancel: entry::cancel::<M>,
         done: entry::done::<M>,
+        stopping: entry::stopping::<M>,
+        stopped: entry::stopped::<M>,
         close: entry::close::<M>,
         free: entry::free::<M>,
     }

@@ -3942,6 +3942,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "v2-fixture-body"
+version = "2.0.0-dev"
+dependencies = [
+ "tokio",
+ "v2-sdk",
+]
+
+[[package]]
 name = "v2-fixture-door"
 version = "2.0.0-dev"
 dependencies = [
@@ -4010,6 +4018,14 @@ name = "v2-fixture-silent"
 version = "2.0.0-dev"
 dependencies = [
  "v2-abi",
+]
+
+[[package]]
+name = "v2-fixture-stopper"
+version = "2.0.0-dev"
+dependencies = [
+ "tokio",
+ "v2-sdk",
 ]
 
 [[package]]
@@ -4186,7 +4202,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
- "toml",
  "unicode-normalization",
  "v2-db-use",
  "v2-sdk",
@@ -4215,7 +4230,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
- "toml",
  "v2-jsonrpc",
  "v2-sdk",
 ]
@@ -4283,7 +4297,6 @@ dependencies = [
  "aws-lc-rs",
  "serde_json",
  "tokio",
- "toml",
  "v2-db-use",
  "v2-sdk",
 ]
@@ -4304,7 +4317,6 @@ dependencies = [
  "base64 0.22.1",
  "percent-encoding",
  "serde_json",
- "toml",
  "v2-client",
  "v2-identity",
  "v2-sdk",
@@ -4402,7 +4414,6 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "tokio",
- "toml",
  "v2-db",
  "v2-db-use",
  "v2-sdk",

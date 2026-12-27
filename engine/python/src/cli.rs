@@ -7,6 +7,7 @@ mod commands;
 mod jobs;
 mod load;
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -42,6 +43,10 @@ impl From<PyErr> for Failed {
 /// `vector2._engine.main()`: reads `sys.argv[1:]` and gives the exit code.
 #[pyfunction]
 pub(crate) fn main(py: Python<'_>) -> i32 {
+    // Before anything else, with the arguments as they are.
+    if let Some(code) = program(py) {
+        return code;
+    }
     let argv: PyResult<Vec<String>> = py
         .import("sys")
         .and_then(|sys| sys.getattr("argv")?.extract());
@@ -79,6 +84,22 @@ pub(crate) fn main(py: Python<'_>) -> i32 {
         }
         Err(Failed::Raise(error)) => raised(py, error, folder.as_deref()),
     }
+}
+
+/// `vector2 NAME ARGS` for a program of a module. `None`: the word is no program.
+fn program(py: Python<'_>) -> Option<i32> {
+    let sys = py.import("sys").ok()?;
+    let argv: Vec<OsString> = sys.getattr("argv").ok()?.extract().ok()?;
+    let (module, found) = v2_cli::programs::find(argv.get(1)?.to_str()?)?;
+    let result = sys
+        .getattr("executable")
+        .and_then(|python| python.extract::<PathBuf>())
+        .map_err(|error| error.to_string())
+        .and_then(|python| v2_cli::programs::run(&python, module, found, argv.get(2..).unwrap_or_default()));
+    Some(result.unwrap_or_else(|text| {
+        eprintln!("error: {text}");
+        1
+    }))
 }
 
 /// `vector2 install|remove|list|info`: the Python that runs the command is the

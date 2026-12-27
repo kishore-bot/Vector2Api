@@ -3,7 +3,7 @@
 
 use std::ops::RangeInclusive;
 
-use v2_sdk::{Error, Val};
+use v2_sdk::{Error, Val, settings};
 
 use super::refuse;
 
@@ -79,24 +79,15 @@ impl Pairs {
 
     /// A text, or a list of texts. `None`: not set.
     pub(crate) fn texts(&mut self, key: &str) -> Result<Option<Vec<String>>, Error> {
-        let what = "a text or a list of texts that are not empty";
-        let Some(text) = self.text(key)? else {
-            return Ok(None);
+        let list = match self.take(key) {
+            None => return Ok(None),
+            Some(Val::Text(text)) if !text.is_empty() => vec![text],
+            Some(value) => settings::texts(&self.place, key, value)?,
         };
-        if !text.starts_with('[') {
-            return Ok(Some(vec![text]));
+        if list.is_empty() {
+            return Err(self.wrong(key, "a text or a list of texts that are not empty"));
         }
-        // The engine sends a TOML array as its text.
-        let table: toml::Table = format!("v = {text}").parse().map_err(|_| self.wrong(key, what))?;
-        let items = table.get("v").and_then(toml::Value::as_array).ok_or_else(|| self.wrong(key, what))?;
-        let list: Option<Vec<String>> = items
-            .iter()
-            .map(|item| item.as_str().filter(|text| !text.is_empty()).map(str::to_owned))
-            .collect();
-        match list {
-            Some(list) if !list.is_empty() => Ok(Some(list)),
-            _ => Err(self.wrong(key, what)),
-        }
+        Ok(Some(list))
     }
 
     /// The named entries (`[oidc.NAME]` with a `kind`).

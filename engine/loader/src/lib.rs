@@ -24,6 +24,7 @@ mod manifest_auth;
 mod manifest_provides;
 mod manifest_routes;
 mod manifest_commands;
+mod manifest_programs;
 mod order;
 mod owned;
 mod registry;
@@ -31,6 +32,7 @@ mod route;
 mod set;
 mod settings;
 mod slab;
+mod stop;
 mod uses;
 mod waiter;
 
@@ -52,3 +54,4 @@ pub use manifest_commands::{CommandSpec, RESERVED as ENGINE_WORDS, check_clashes
 pub use registry::{KindEntry, Kinds};
 pub use set::{CLOSE_LIMIT, Set, load_all};
 pub use settings::{Section, Value};
+pub use stop::{STOP_LEAST, Stopped};

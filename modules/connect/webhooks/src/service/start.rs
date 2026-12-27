@@ -25,7 +25,8 @@ pub(crate) fn ready(call: Call<Shared>) -> Work {
         core.store.load().await.map_err(failed)?;
         core.same_database().await.map_err(failed)?;
         if core.started.set(()).is_ok() {
-            call.background(runner::serve(core.clone()))?;
+            let (core, host) = (core.clone(), call.host().clone());
+            call.background(async move { runner::serve(core, host.stopping()).await })?;
         }
         Ok(Reply::Nothing)
     })

@@ -31,6 +31,7 @@ uses = [
     { service = "db.begin/1?", entry = "database" },
     { service = "db.end/1?", entry = "database" },
     "rag.sources/1?",
+    "engine.about/1",
 ]
 
 # The class that an app may ask for by type.

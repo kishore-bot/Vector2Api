@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use v2_sdk::Error;
 use v2_storage::error::{failed, invalid, no_file, settings as settings_error};
-use v2_storage::{Backend, Budget, Fut, Jobs, Key, Kind, Range, Reader, Settings, Upload, range};
+use v2_storage::{Backend, Budget, Fut, Jobs, Key, Kind, Range, Reader, Settings, Stat, Upload, range};
 
 use crate::dirs::{self, Dir, disk};
 use crate::list;
@@ -66,6 +66,14 @@ impl Backend for LocalBackend {
         })
     }
 
+    fn stat(&self, key: Key) -> Fut<'_, Option<Stat>> {
+        let root = self.root.clone();
+        Box::pin(async move {
+            let (folders, name) = split(&key)?;
+            self.jobs.run(move || stat_of(&root, &folders, &name)).await
+        })
+    }
+
     fn delete(&self, key: Key) -> Fut<'_, ()> {
         let root = self.root.clone();
         Box::pin(async move {
@@ -112,6 +120,13 @@ fn size_of(root: &std::path::Path, folders: &[String], name: &str) -> Result<Opt
         return Ok(None);
     };
     dirs::file_size(&dir, name)
+}
+
+fn stat_of(root: &std::path::Path, folders: &[String], name: &str) -> Result<Option<Stat>, Error> {
+    let Some(dir) = dirs::folder(root, &refs(folders), false)? else {
+        return Ok(None);
+    };
+    dirs::file_stat(&dir, name)
 }
 
 fn remove_file(root: &std::path::Path, folders: &[String], name: &str) -> Result<(), Error> {

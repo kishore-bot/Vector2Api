@@ -60,6 +60,15 @@ unsafe extern "C" fn cancel(_instance: *mut c_void, _ticket: u64) {}
 
 unsafe extern "C" fn done(_to: *mut c_void, _items: *mut Done, _len: usize) {}
 
+unsafe extern "C" fn stopping(_instance: *mut c_void) {}
+
+unsafe extern "C" fn stopped(instance: *mut c_void, ticket: u64) {
+    // SAFETY: the engine gives back the pointer of `open`.
+    let silent = unsafe { &*instance.cast::<Silent>() };
+    // SAFETY: the table lives until the instance is freed.
+    unsafe { deliver(silent.host, ticket, 0) };
+}
+
 unsafe extern "C" fn close(instance: *mut c_void, ticket: u64) {
     // SAFETY: the engine gives back the pointer of `open`.
     let silent = unsafe { &*instance.cast::<Silent>() };
@@ -90,6 +99,8 @@ static TABLE: Module = Module {
     start,
     cancel,
     done,
+    stopping,
+    stopped,
     close,
     free,
 };

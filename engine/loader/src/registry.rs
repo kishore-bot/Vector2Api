@@ -263,6 +263,7 @@ mod tests {
         0
     }
     unsafe extern "C" fn cancel(_: *mut c_void, _: u64) {}
+    unsafe extern "C" fn stopping(_: *mut c_void) {}
     unsafe extern "C" fn done(_: *mut c_void, _: *mut Done, _: usize) {}
     unsafe extern "C" fn close(_: *mut c_void, _: u64) {}
     unsafe extern "C" fn free(_: *mut c_void) {}
@@ -279,6 +280,8 @@ mod tests {
             start,
             cancel,
             done,
+            stopping,
+            stopped: close,
             close,
             free,
         }))

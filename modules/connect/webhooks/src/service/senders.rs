@@ -57,6 +57,10 @@ pub(crate) fn add(call: Call<Shared>) -> Work {
         if found.len() >= 100 {
             return Err(invalid("this tenant has 100 senders, the most; remove one"));
         }
+        // A job that can never be added would answer every call with 503 for ever,
+        // so it is asked with what a call gives it: these two inputs and no rights.
+        let inputs = Val::list([Val::from("sender"), Val::from("message_id")]);
+        core.jobs.check.ask(Val::list([Val::from(new.job.as_str()), inputs, Val::list([])])).await?;
         let id = sign::new_id()?;
         let secret = secret_of(new.secret)?;
         let sealed = core.sealer.seal(&secret, &belongs(&new.tenant, &id))?;

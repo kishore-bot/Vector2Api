@@ -130,6 +130,8 @@ pub(crate) struct Has<'a> {
     pub(crate) routes: &'a [Route],
     pub(crate) rag: bool,
     pub(crate) database: bool,
+    /// `[limits] request_deadline`: a run is part of a request.
+    pub(crate) deadline_ms: i64,
 }
 
 /// The agents, or every mistake, each with what to change.
@@ -152,6 +154,13 @@ pub(crate) fn agents(all: Vec<Declared>, has: &Has<'_>) -> Result<Vec<Agent>, St
             if !(least..=most).contains(&value) {
                 wrong.push(format!("{name}: {key} must be from {least} to {most}."));
             }
+        }
+        if one.seconds.saturating_mul(1000) > has.deadline_ms {
+            wrong.push(format!(
+                "{name}: seconds = {} is over [limits] request_deadline ({} ms), so the request ends first. Lower \
+                 seconds or raise request_deadline.",
+                one.seconds, has.deadline_ms
+            ));
         }
         if one.instruct.trim().is_empty() || one.instruct.len() > 16_384 {
             wrong.push(format!("{name}: instruct is the task of the model, 1 to 16384 bytes."));

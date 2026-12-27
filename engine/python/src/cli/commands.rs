@@ -140,6 +140,7 @@ fn entries_of(folder: &Path, flavor: &str) -> PyResult<Vec<EntryKind>> {
 /// It imports no module code, so it stays fast.
 pub(super) fn help_text(py: Python<'_>) -> String {
     let mut text = texts::HELP.to_string();
+    text.push_str(&v2_cli::programs::help());
     let folder = std::env::current_dir().unwrap_or_default();
     let found = commands_in_use(py, &folder, "dev").unwrap_or_default();
     let mut shown: Vec<&str> = Vec::new();

@@ -9,6 +9,7 @@ use v2_sdk::{Args, Call, Error, Reply, Val, Work};
 
 use crate::asker::{self, Asker};
 use crate::backend::Backend;
+use crate::mime;
 use crate::storage::Storage;
 
 /// The entry and the asker: the first two arguments of every service.
@@ -97,17 +98,22 @@ pub fn delete<B: Backend>(call: Call<Storage<B>>) -> Work {
     }
 }
 
-/// `storage.list/1`: `[entry, asker, folder]` -> LIST of TEXT.
-pub fn list<B: Backend>(call: Call<Storage<B>>) -> Work {
+/// `storage.stat/1`: `[entry, asker, path]` -> NULL or `[size INT, type TEXT,
+/// etag TEXT or NULL]`. A range of `storage.open/1` is chosen from the size.
+pub fn stat<B: Backend>(call: Call<Storage<B>>) -> Work {
     let storage = call.instance().clone();
     let read = call.args().and_then(|args| {
         let (entry, who) = head(&args)?;
         Ok((entry, who, args.text(2)?.to_owned()))
     });
     match read {
-        Ok((entry, who, folder)) => done(async move {
-            let names = storage.list(&who, &entry, &folder).await?;
-            Ok(Reply::Value(Val::List(names.into_iter().map(Val::Text).collect())))
+        Ok((entry, who, path)) => done(async move {
+            let Some(found) = storage.stat(&who, &entry, &path).await? else {
+                return Ok(null());
+            };
+            let etag = found.etag.map_or(Val::Null, Val::Text);
+            let kind = Val::Text(mime::of(&path).to_owned());
+            Ok(Reply::Value(Val::List(vec![int(found.size), kind, etag])))
         }),
         Err(error) => refuse(error),
     }

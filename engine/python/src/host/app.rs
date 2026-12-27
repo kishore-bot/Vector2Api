@@ -185,6 +185,17 @@ impl App {
         modules::close(py);
     }
 
+    /// Asks the modules to end their own work, on the first call. True when all
+    /// have. `vector2._loop` calls it until then, or until the time is up.
+    fn _modules_stopped(&self) -> bool {
+        modules::stopped()
+    }
+
+    /// Names the modules that did not end their work in time.
+    fn _modules_late(&self) {
+        modules::late();
+    }
+
     /// Whether `[server] loop` asks for uvloop.
     #[getter]
     fn _wants_uvloop(&self) -> bool {

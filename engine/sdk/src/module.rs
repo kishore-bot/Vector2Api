@@ -15,7 +15,8 @@ use crate::host::Host;
 use crate::reply::Reply;
 
 /// The settings of a module, read from `vector.toml` by the engine. They arrive as
-/// one list of `[key, value]` pairs; a table or array value comes as its TOML text.
+/// one list of `[key, value]` pairs. An array comes as a list, a table as its TOML
+/// text. [`settings`](crate::settings) has the readers.
 pub trait Settings: Sized {
     /// Reads the settings. A wrong value is refused with a message that says what
     /// to change.

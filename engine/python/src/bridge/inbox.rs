@@ -157,6 +157,8 @@ impl Inbox {
     /// Ends a turn and signals its calls. Runs as a task of the network thread, so it
     /// comes after the connections that were ready together.
     pub(crate) async fn announce(self: Arc<Self>) {
+        // A turn that an earlier runtime left open is ended at once.
+        self.arrived.notify_one();
         loop {
             self.arrived.notified().await;
             let mut state = self.lock();

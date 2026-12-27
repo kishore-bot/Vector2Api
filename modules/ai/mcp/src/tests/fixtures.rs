@@ -6,10 +6,14 @@ use crate::catalogue::{Catalogue, rows};
 use crate::http::{Caller, Request};
 use crate::settings::Config;
 
-/// Pairs as the engine sends them: an array as its TOML text.
+/// Pairs as the engine sends them: an array as a list. A value that starts with
+/// `[` is written here as JSON.
 pub(super) fn config(pairs: &[(&str, &str)]) -> Result<Config, v2_sdk::Error> {
-    let pairs = pairs.iter().map(|(key, value)| ((*key).to_owned(), Val::from(*value)));
-    Config::from_pairs(pairs.collect())
+    let value = |text: &str| match serde_json::from_str::<Vec<String>>(text) {
+        Ok(items) if text.starts_with('[') => Val::list(items.into_iter().map(Val::Text)),
+        _ => Val::from(text),
+    };
+    Config::from_pairs(pairs.iter().map(|(key, text)| ((*key).to_owned(), value(text))).collect())
 }
 
 pub(super) struct Route {

@@ -28,12 +28,10 @@ pub const MAX_LINK_SECONDS: u64 = 7 * 24 * 3600;
 pub const DEFAULT_LINK_SECONDS: u64 = 3600;
 /// An upload nobody writes to for this long is thrown away, in seconds.
 pub const UPLOAD_IDLE_SECONDS: u64 = 60;
-/// A stream nobody reads from for this long is closed, in seconds.
-pub const STREAM_IDLE_SECONDS: u64 = 300;
 /// Open uploads, in total and per tenant.
 pub const MAX_UPLOADS: usize = 256;
 pub const MAX_UPLOADS_PER_TENANT: usize = 8;
-/// Open streams, in total and per tenant.
+/// Open reads, in total and per tenant. The engine closes one nobody asks for.
 pub const MAX_STREAMS: usize = 512;
 pub const MAX_STREAMS_PER_TENANT: usize = 16;
 /// Files that one listing returns at most.

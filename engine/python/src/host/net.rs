@@ -138,6 +138,16 @@ fn serve(
     // This drops every request that is left. Each queues its cancel message
     // before the last message.
     drop(runtime);
+    // Modules end their work after this and may still call routes of the app
+    // (`engine.call/1`), so a fresh runtime drives those until `close`.
+    let after = tokio::runtime::Builder::new_current_thread().enable_all().build();
+    if let Ok(after) = &after {
+        super::modules::attach_runtime(after.handle().clone());
+    }
     // Also without a port, or when it could not open: `finished` must end.
     inbox.push(Message::Stopped(cut_off));
+    if let Ok(after) = after {
+        after.spawn(inbox.clone().announce());
+        after.block_on(async { while stops.recv().await.is_some() {} });
+    }
 }

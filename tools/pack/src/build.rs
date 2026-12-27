@@ -34,6 +34,22 @@ pub fn build_library(repo_root: &Path, package: &str) -> Result<(), String> {
     }
 }
 
+/// Builds one binary of a package, as `build_library` does, and gives its bytes.
+pub fn build_program(repo_root: &Path, package: &str, program: &str) -> Result<Vec<u8>, String> {
+    let status = Command::new("cargo")
+        .args(["build", "--profile", "dist", "-p", package, "--bin", program])
+        .current_dir(repo_root)
+        .stdout(Stdio::from(std::io::stderr()))
+        .status()
+        .map_err(|e| format!("cannot run cargo: {e}; is it on PATH?"))?;
+    if !status.success() {
+        return Err(format!("cargo build of the program {program} of {package} failed (see the output above)"));
+    }
+    let file = format!("{program}{}", std::env::consts::EXE_SUFFIX);
+    let path = target_dir(repo_root).join("dist").join(file);
+    fs::read(&path).map_err(|e| format!("cannot read the built program {}: {e}", path.display()))
+}
+
 /// Where cargo puts its output: `CARGO_TARGET_DIR` if set (a relative value is
 /// relative to the repo root, as cargo itself does), else `<repo>/target`.
 pub fn target_dir(repo_root: &Path) -> PathBuf {

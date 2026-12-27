@@ -52,8 +52,9 @@ async fn start(call: &Call<Arc<Core>>) -> Result<(), Error> {
     if core.started.set(()).is_ok() {
         core.places.store(places, Ordering::Relaxed);
         let ended = Ended(Arc::clone(&core));
+        let host = call.host().clone();
         call.background(async move {
-            run::serve(Arc::clone(&ended.0), jobs).await;
+            run::serve(Arc::clone(&ended.0), jobs, host).await;
         })?;
     }
     Ok(())

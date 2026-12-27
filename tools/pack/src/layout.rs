@@ -21,14 +21,19 @@ pub type Files = BTreeMap<String, File>;
 pub fn python_files(module: &Module, name: &str) -> Result<Files, String> {
     let python = module.dir.join("python");
     let own_prefix = format!("vector2/{name}/");
-    if !python.join("vector2").join(name).is_dir() {
+    // A module of programs only has no Python: its wheel holds its module.toml,
+    // which says that it is installed, and the programs.
+    let programs_only = !module.library && !module.programs.is_empty() && !python.is_dir();
+    if !programs_only && !python.join("vector2").join(name).is_dir() {
         return Err(format!(
             "{name} has no Python files: create {}/__init__.py",
             module.dir.join("python").join("vector2").join(name).display()
         ));
     }
     let mut paths = Vec::new();
-    collect(&python, &mut paths)?;
+    if !programs_only {
+        collect(&python, &mut paths)?;
+    }
     let mut files = Files::new();
     for path in paths {
         let rel = portable(&path, &python)?;
@@ -46,7 +51,7 @@ pub fn python_files(module: &Module, name: &str) -> Result<Files, String> {
         let bytes = fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         insert(&mut files, rel, File { bytes, executable: false })?;
     }
-    if files.is_empty() {
+    if files.is_empty() && !programs_only {
         return Err(format!("{name} has no Python files: create {own_prefix}__init__.py"));
     }
     let toml = fs::read(&module.toml_path)

@@ -22,6 +22,7 @@ use crate::host::{Host, Level};
 use crate::local::Local;
 use crate::module::Module;
 use crate::reply::Reply;
+use crate::stop;
 
 /// A call that waits to be started on the thread of its instance.
 pub(crate) struct Queued {
@@ -37,6 +38,10 @@ pub(crate) enum Cmd {
     /// An answer of another module, to an ask of this instance.
     Answer(Done),
     Close(u64),
+    /// The stop of the app has begun.
+    Stopping,
+    /// The engine waits, with this ticket, for the work that asked for the stop.
+    Stopped(u64),
     /// A flow was opened: its work starts.
     FlowOpen { number: u64, index: u32, args: Arena, sender: Sender },
     /// An ask for items that found none ready, with the reader to wait on.
@@ -61,6 +66,8 @@ pub(crate) struct Inbox {
     /// Calls that were admitted and not yet answered.
     calls: AtomicUsize,
     limit: usize,
+    /// Work that a stop of the app waits for.
+    holds: AtomicUsize,
     /// The flows this instance gives.
     pub(crate) flows: Flows,
 }
@@ -69,7 +76,8 @@ impl Inbox {
     pub(crate) fn new(limit: usize) -> Self {
         let queue = Queue { cmds: Vec::new(), stopped: false };
         let calls = AtomicUsize::new(0);
-        Self { queue: Mutex::new(queue), wake: Notify::new(), calls, limit, flows: Flows::default() }
+        let holds = AtomicUsize::new(0);
+        Self { queue: Mutex::new(queue), wake: Notify::new(), calls, limit, holds, flows: Flows::default() }
     }
 
     /// Admits one call, if fewer than `limit` are open. Each admitted call gets one
@@ -82,6 +90,16 @@ impl Inbox {
 
     pub(crate) fn release(&self) {
         self.calls.fetch_sub(1, Ordering::Relaxed);
+    }
+
+    /// Makes the stop of the app wait until the hold is dropped.
+    pub(crate) fn hold(self: &Arc<Self>) -> Hold {
+        self.holds.fetch_add(1, Ordering::Relaxed);
+        Hold(Arc::clone(self))
+    }
+
+    pub(crate) fn held(&self) -> bool {
+        self.holds.load(Ordering::Acquire) > 0
     }
 
     /// Queues one command. After `stop` the command comes back, so that the caller
@@ -141,6 +159,18 @@ impl Inbox {
     }
 }
 
+/// While one lives, the stop of the app waits for this module, up to its limit.
+/// Get it from [`AsyncHost::hold`], around work that must not be cut half way.
+pub struct Hold(Arc<Inbox>);
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        if self.0.holds.fetch_sub(1, Ordering::Release) == 1 {
+            self.0.wake.notify_one();
+        }
+    }
+}
+
 /// Starts the thread of an instance. The first thing it does is answer `open`.
 pub(crate) fn spawn<M: Module>(
     state: Option<Arc<M::Instance>>,
@@ -154,6 +184,7 @@ pub(crate) fn spawn<M: Module>(
         let local = Rc::new(Local::<M>::new(state, host, inbox, open));
         // `Ask` and `Flow` of this thread find the table of asks here.
         ask::enter(Rc::clone(local.asks()));
+        stop::enter(Arc::clone(&local.inbox));
         let tasks = LocalSet::new();
         let ticket = tasks.block_on(&runtime, serve(Rc::clone(&local)));
         // Stopped tasks are dropped only here, and may still call the engine (an
@@ -163,6 +194,7 @@ pub(crate) fn spawn<M: Module>(
         drop(tasks);
         drop(local);
         ask::leave();
+        stop::leave();
         drop(inside);
         drop(runtime);
         host.answer(ticket, Answer::EMPTY);
@@ -183,7 +215,7 @@ fn own_work<M: Module>(state: Arc<M::Instance>, local: &Local<M>) {
     });
     let log = local.host();
     tokio::task::spawn_local(async move {
-        if let Err(error) = Guarded(work).await {
+        if let Err(error) = stop::Tracked::new(Guarded(work)).await {
             let message = format!("{}: its own work ended: {}", M::NAME, error.message());
             log.log(Level::Error, &message);
         }
@@ -201,6 +233,11 @@ async fn serve<M: Module>(local: Rc<Local<M>>) -> u64 {
         local.inbox.wake.notified().await;
         for cmd in local.inbox.take() {
             local.apply(cmd);
+        }
+        if local.waits_for_stop() {
+            // Tasks that were just started get their turn, and say that they wait.
+            tokio::task::yield_now().await;
+            local.check_stopped();
         }
         local.flush();
         if let Some(ticket) = local.last() {

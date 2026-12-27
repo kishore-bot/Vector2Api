@@ -17,6 +17,13 @@ pub enum State {
 #[derive(Debug, Deserialize)]
 struct ModuleToml {
     module: Section,
+    #[serde(default)]
+    programs: Vec<Program>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Program {
+    program: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -52,6 +59,8 @@ pub struct Module {
     pub gives: Vec<String>,
     /// False for Python declarations only: no library is built or packed.
     pub library: bool,
+    /// The binaries of `[[programs]]`, which the wheel puts in `bin`.
+    pub programs: Vec<String>,
 }
 
 /// Every module.toml under `modules_dir`, in a stable order.
@@ -84,9 +93,9 @@ fn visit(dir: &Path, found: &mut Vec<Module>) -> Result<(), String> {
 pub fn read(toml_path: &Path) -> Result<Module, String> {
     let text = fs::read_to_string(toml_path)
         .map_err(|e| format!("cannot read {}: {e}", toml_path.display()))?;
-    let section = toml::from_str::<ModuleToml>(&text)
-        .map_err(|e| format!("{} is not valid: {e}", toml_path.display()))?
-        .module;
+    let read = toml::from_str::<ModuleToml>(&text)
+        .map_err(|e| format!("{} is not valid: {e}", toml_path.display()))?;
+    let (section, programs) = (read.module, read.programs);
     match (&section.name, &section.part) {
         (Some(_), Some(_)) => {
             return Err(format!(
@@ -118,6 +127,7 @@ pub fn read(toml_path: &Path) -> Result<Module, String> {
         needs: section.needs,
         gives: section.gives,
         library: section.library,
+        programs: programs.into_iter().map(|one| one.program).collect(),
     })
 }
 

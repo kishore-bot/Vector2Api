@@ -73,7 +73,7 @@ pub(super) fn caller(account: &Account) -> Caller {
 }
 
 pub(super) fn list(items: &[&str]) -> Val {
-    Val::Text(format!("{items:?}"))
+    Val::list(items.iter().map(|item| Val::from(*item)))
 }
 
 /// Everything switched on; `change` adds or replaces settings.

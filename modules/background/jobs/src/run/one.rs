@@ -6,7 +6,7 @@ use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
 use v2_sdk::Error;
 
 use crate::registry::Job;
-use crate::run::judge::{Judged, Rules, judge};
+use crate::run::judge::{Judged, NotTaken, Rules, judge};
 use crate::run::port::{Claimed, End, Port, WorkCall};
 
 /// How long the engine gets to end a try at its deadline before the runner does.
@@ -70,16 +70,23 @@ pub(crate) async fn one<P: Port>(
         }
     };
     let result = result.unwrap_or_else(|_| Err(Error::failed("timeout", "the deadline passed")));
-    let Judged { end, full } = judge(result, &claimed, rules);
-    if full {
-        port.warn_rarely("full", "jobs: the engine takes no work now ([limits] max_work), so the jobs wait");
+    let Judged { end, held } = judge(result, &claimed, rules);
+    match held {
+        Some(NotTaken::Full) => {
+            port.warn_rarely("full", "jobs: the engine takes no work now ([limits] max_work), so the jobs wait");
+        }
+        Some(NotTaken::Roles) => {
+            let text = "jobs: the roles cannot be read now, so the jobs wait. Check the database of the roles";
+            port.warn_rarely("roles", text);
+        }
+        None => {}
     }
     if let End::Dead { class, .. } = &end {
         let tries = claimed.tries - claimed.left;
         port.warn(&format!("job {} {} is dead after {tries} tries: {class}", claimed.name, claimed.id));
     }
     store(&port, &claimed, &token, &end, lease).await;
-    full
+    held.is_some()
 }
 
 /// Writes how the try ended. A busy database is asked again while the lease

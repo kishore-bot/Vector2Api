@@ -7,6 +7,8 @@ about = "Reviews changes made by coding agents"
 state = "trial"
 needs = []
 gives = []
+# Programs only: nothing to load or open in an app.
+library = false
 
 [[programs]]
 name = "guard"

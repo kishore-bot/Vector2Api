@@ -14,6 +14,7 @@ use crate::arena::Arena;
 use crate::error::Error;
 use crate::host::Level;
 use crate::reply::Reply;
+use crate::stop;
 use crate::value::Val;
 
 /// The most background tasks of one instance that run at once.
@@ -40,10 +41,10 @@ fn start_background(work: impl Future<Output = ()> + 'static) -> Result<(), Erro
     }
     RUNNING.set(RUNNING.get() + 1);
     let place = Place;
-    tokio::task::spawn_local(async move {
+    tokio::task::spawn_local(stop::Tracked::new(async move {
         let _place = place;
         work.await;
-    });
+    }));
     Ok(())
 }
 

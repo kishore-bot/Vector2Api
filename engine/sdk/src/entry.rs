@@ -116,6 +116,28 @@ pub(crate) unsafe extern "C" fn done<M: Module>(to: *mut c_void, items: *mut abi
     }));
 }
 
+/// The stop of the app has begun.
+///
+/// # Safety
+/// `instance` came from `open`.
+pub(crate) unsafe extern "C" fn stopping<M: Module>(instance: *mut c_void) {
+    let _ = panic::catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: the engine gives back the pointer of `open`, until `free`.
+        unsafe { &*instance.cast::<Instance<M>>() }.stopping();
+    }));
+}
+
+/// Answers the ticket when the work that the module wants to end has ended.
+///
+/// # Safety
+/// `instance` came from `open`.
+pub(crate) unsafe extern "C" fn stopped<M: Module>(instance: *mut c_void, ticket: u64) {
+    let _ = panic::catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: the engine gives back the pointer of `open`, until `free`.
+        unsafe { &*instance.cast::<Instance<M>>() }.stopped(ticket);
+    }));
+}
+
 /// No new calls. The running ones end, and the ticket is answered last.
 ///
 /// # Safety

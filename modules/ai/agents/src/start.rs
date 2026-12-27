@@ -58,6 +58,17 @@ async fn value(ask: v2_sdk::Ask, args: Val, service: &str) -> Result<Val, Error>
     }
 }
 
+/// `request_deadline` of the app, from `engine.about/1`.
+pub(crate) fn request_deadline_ms(about: &Val) -> Result<i64, Error> {
+    match about {
+        Val::List(items) => match items.get(2) {
+            Some(Val::Int(deadline)) => Ok(*deadline),
+            _ => Err(odd("engine.about/1")),
+        },
+        _ => Err(odd("engine.about/1")),
+    }
+}
+
 async fn checked(core: &Core) -> Result<(), Error> {
     if let Books::Db(book) = &core.books {
         book.store.load().await?;
@@ -70,7 +81,9 @@ async fn checked(core: &Core) -> Result<(), Error> {
     let declared = declare::declared(&works).ok_or_else(|| odd("engine.works/1"))?;
     let routes = value(core.routes, Val::list([]), "engine.routes/1").await?;
     let routes = declare::routes(&routes).ok_or_else(|| odd("engine.routes/1"))?;
-    let has = Has { routes: &routes, rag: core.rag.is_some(), database: core.durable() };
+    let about = value(core.about, Val::list([]), "engine.about/1").await?;
+    let deadline_ms = request_deadline_ms(&about)?;
+    let has = Has { routes: &routes, rag: core.rag.is_some(), database: core.durable(), deadline_ms };
     let agents = declare::agents(declared, &has).map_err(not_ready)?;
     sources_known(core, &agents).await?;
     let agents: HashMap<_, _> = agents.into_iter().map(|agent| (agent.name.clone(), Arc::new(agent))).collect();

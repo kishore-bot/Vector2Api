@@ -47,6 +47,13 @@ pub trait Reader: Send {
     fn next(&mut self) -> Fut<'_, Option<Bytes>>;
 }
 
+/// What is known of a stored file without reading it.
+pub struct Stat {
+    pub size: u64,
+    /// The provider's mark of this version of the file, quoted as in HTTP.
+    pub etag: Option<String>,
+}
+
 /// A provider. The core makes one for each entry of its kind.
 pub trait Backend: Send + Sync + Sized + 'static {
     /// The install name of the module, such as `local`.
@@ -73,6 +80,11 @@ pub trait Backend: Send + Sync + Sized + 'static {
     fn read(&self, key: Key, range: Range) -> Fut<'_, Box<dyn Reader>>;
     /// The size in bytes, or `None` when there is no file.
     fn size(&self, key: Key) -> Fut<'_, Option<u64>>;
+    /// The size and the mark of the version, or `None` when there is no file.
+    fn stat(&self, key: Key) -> Fut<'_, Option<Stat>> {
+        let size = self.size(key);
+        Box::pin(async move { Ok(size.await?.map(|size| Stat { size, etag: None })) })
+    }
     /// Removes a file. A missing file is `E_NOT_FOUND`.
     fn delete(&self, key: Key) -> Fut<'_, ()>;
     /// Every file below a folder, at most `limit`. More is `E_VALIDATION`.

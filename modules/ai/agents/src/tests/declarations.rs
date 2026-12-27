@@ -30,12 +30,15 @@ fn declared(tools: &[&str]) -> Declared {
 #[test]
 fn wrong_names_and_missing_parts_are_startup_errors() {
     let routes = [route("Orders.get", true), route("Orders.cancel", false), route("Help.ask", false)];
-    let has = Has { routes: &routes, rag: false, database: true };
+    let has = Has { routes: &routes, rag: false, database: true, deadline_ms: 120_000 };
     let made = agents(vec![declared(&["Orders.get", "Orders.cancel"])], &has).expect("good");
     assert_eq!(made[0].tools.iter().map(|tool| tool.ask).collect::<Vec<_>>(), [false, true]);
     for wrong in ["Orders.gett", "rag:manuals", "Help.ask"] {
         assert!(agents(vec![declared(&[wrong])], &has).is_err(), "{wrong}");
     }
+    let short = Has { deadline_ms: 30_000, ..has };
+    let why = agents(vec![declared(&["Orders.get"])], &short).expect_err("over the deadline");
+    assert!(why.contains("request_deadline"), "{why}");
     let none = Has { database: false, ..has };
     let why = agents(vec![declared(&["Orders.cancel"])], &none).expect_err("needs a database");
     assert!(why.contains("database"), "{why}");

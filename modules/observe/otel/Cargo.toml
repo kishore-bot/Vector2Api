@@ -10,7 +10,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 ring = "0.17"
-tokio = { version = "1", default-features = false, features = ["rt", "time"] }
+tokio = { version = "1", default-features = false, features = ["sync", "macros", "rt", "time"] }
 v2-client = { path = "../../connect/client" }
 v2-observe-wire = { path = "../wire" }
 v2-sdk = { path = "../../../engine/sdk", features = ["async"] }

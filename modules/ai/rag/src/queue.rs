@@ -2,6 +2,7 @@
 //! waits in a table of this module, because a job takes only a small input; the
 //! job names the row. One runner in each process takes one job at a time.
 
+use std::future::Future;
 use std::time::Duration;
 
 use v2_db_use::Param;
@@ -185,11 +186,21 @@ async fn take(jobs: Jobs) -> Result<Vec<Taken>, Error> {
     }
 }
 
-/// The runner of this process, until the module closes.
-pub(crate) async fn serve(core: Shared, jobs: Jobs) {
+/// The runner of this process, until the app stops.
+pub(crate) async fn serve(core: Shared, jobs: Jobs, stop: impl Future<Output = ()>) {
+    tokio::pin!(stop);
     loop {
+        // Looked at between the takes, never during one.
+        tokio::select! {
+            biased;
+            () = &mut stop => return,
+            () = std::future::ready(()) => {}
+        }
         match take(jobs).await {
-            Ok(found) if found.is_empty() => tokio::time::sleep(IDLE).await,
+            Ok(found) if found.is_empty() => tokio::select! {
+                () = &mut stop => return,
+                () = tokio::time::sleep(IDLE) => {}
+            },
             Ok(found) => {
                 for job in found {
                     one(&core, jobs, job).await;
@@ -197,7 +208,10 @@ pub(crate) async fn serve(core: Shared, jobs: Jobs) {
             }
             Err(error) => {
                 core.warn(&format!("rag: queued documents cannot be taken ({})", error.code()));
-                tokio::time::sleep(AFTER_FAULT).await;
+                tokio::select! {
+                    () = &mut stop => return,
+                    () = tokio::time::sleep(AFTER_FAULT) => {}
+                }
             }
         }
     }

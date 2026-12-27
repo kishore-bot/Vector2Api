@@ -60,6 +60,8 @@ pub struct Call {
     pub data: Option<Data>,
     /// The client asked for server-sent events.
     pub events: bool,
+    /// A body in parts of this answer takes a seat of `max_live`.
+    pub live_body: bool,
     /// Still served when the server has almost no room left.
     pub essential: bool,
     /// Places of the tenant, of the group and of the route. The transport takes

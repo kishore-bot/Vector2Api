@@ -7,7 +7,7 @@ use v2_sdk::Error;
 use v2_storage::cloud::{self, Listing};
 use v2_storage::error::{failed, no_file};
 use v2_storage::http::{Step, accepted};
-use v2_storage::{Backend, Budget, Bytes, Fut, Jobs, Key, Kind, Range, Reader, Settings, Upload, range};
+use v2_storage::{Backend, Budget, Bytes, Fut, Jobs, Key, Kind, Range, Reader, Settings, Stat, Upload, range};
 
 use crate::remote::Remote;
 use crate::upload::S3Upload;
@@ -78,6 +78,14 @@ impl Backend for S3Backend {
         })
     }
 
+    fn stat(&self, key: Key) -> Fut<'_, Option<Stat>> {
+        let object = cloud::object_name(&self.prefix, &key);
+        Box::pin(async move {
+            let path = self.remote.path(&object);
+            self.stat_of(&path).await
+        })
+    }
+
     fn delete(&self, key: Key) -> Fut<'_, ()> {
         let object = cloud::object_name(&self.prefix, &key);
         Box::pin(async move {
@@ -126,12 +134,17 @@ impl Backend for S3Backend {
 impl S3Backend {
     /// The size of the object at `path` (a HEAD request), or `None` when it is missing.
     async fn size_of(&self, path: &str) -> Result<Option<u64>, Error> {
+        Ok(self.stat_of(path).await?.map(|stat| stat.size))
+    }
+
+    async fn stat_of(&self, path: &str) -> Result<Option<Stat>, Error> {
         let answer = self.remote.call(Step::Read, "HEAD", path, &[], Bytes::new()).await?;
         if answer.status == 404 {
             return Ok(None);
         }
         accepted(answer.status)?;
-        let length = answer.header("content-length").and_then(|value| value.parse::<u64>().ok());
-        length.map(Some).ok_or_else(|| failed("the provider gave no size"))
+        let size = answer.header("content-length").and_then(|value| value.parse::<u64>().ok());
+        let etag = answer.header("etag").map(str::to_owned);
+        size.map(|size| Some(Stat { size, etag })).ok_or_else(|| failed("the provider gave no size"))
     }
 }

@@ -24,6 +24,7 @@ pub(crate) struct Jobs {
     pub(crate) take: Ask,
     pub(crate) finish: Ask,
     pub(crate) add: Ask,
+    pub(crate) check: Ask,
 }
 
 pub struct Core {
@@ -55,6 +56,7 @@ impl Core {
             take: uses.ask(JOBS + 2)?,
             finish: uses.ask(JOBS + 3)?,
             add: uses.ask(JOBS + 4)?,
+            check: uses.ask(JOBS + 5)?,
         };
         Ok(Self {
             store,

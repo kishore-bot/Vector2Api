@@ -114,6 +114,7 @@ pub(super) async fn request(
     let trace = record.as_ref().map(|record| record.trace());
     let mut endpoint = None;
     let mut event_seat = None;
+    let mut live_body = None;
     let admitted = catch_unwind(AssertUnwindSafe(|| match trace {
         None => shared.service.admit(&view),
         Some(trace) => {
@@ -123,6 +124,12 @@ pub(super) async fn request(
     }));
     let admitted = admitted.map(|result| {
         result.and_then(|call| {
+            if call.live_body {
+                let sessions = shared
+                    .event_sessions
+                    .get_or_init(|| Arc::new(Sessions::of(&shared.limits)));
+                live_body = Some(sessions.claim(&call));
+            }
             if call.events {
                 let sessions = shared
                     .event_sessions
@@ -190,6 +197,16 @@ pub(super) async fn request(
             }
         }
     };
+    // The same seat as an event stream, once the answer is known to stay open.
+    if let Some(claim) = live_body.filter(|_| response.parts.is_some()) {
+        match claim.take() {
+            Ok(seat) => event_seat = Some(seat),
+            Err(refusal) => {
+                shed = true;
+                response = refusal;
+            }
+        }
+    }
     if response.status.is_client_error() || response.status.is_server_error() {
         response = shared.service.format_error(response);
     }

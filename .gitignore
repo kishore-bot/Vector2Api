@@ -26,3 +26,5 @@ node_modules/
 *.swp
 .DS_Store
 Thumbs.db
+# What the tests write
+tests/**/.vector/

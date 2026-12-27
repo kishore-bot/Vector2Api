@@ -1,6 +1,7 @@
 //! Takes jobs for the free places of this process and runs them.
 
 use std::collections::HashSet;
+use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -98,9 +99,12 @@ impl<P: Port> Runner<P> {
         started
     }
 
-    /// Runs until it is dropped. Dropping it drops every running try, which
-    /// cancels it; its lease then ends and another worker runs it again.
-    pub(crate) async fn run(&self, wake: &Notify, longest: Duration) {
+    /// Runs until `stop` ends, and then until the running tries have stored their
+    /// end. Dropping it drops every running try, which cancels it; its lease then
+    /// ends and another worker runs it again.
+    pub(crate) async fn run(&self, wake: &Notify, longest: Duration, stop: impl Future<Output = ()>) {
+        tokio::pin!(stop);
+        let mut stopped = false;
         let mut running = JoinSet::new();
         let mut wait = SHORTEST;
         let mut held = Held::default();
@@ -108,13 +112,19 @@ impl<P: Port> Runner<P> {
             while let Some(ended) = running.try_join_next() {
                 held.note(ended.unwrap_or(false));
             }
+            if stopped && running.is_empty() {
+                return;
+            }
             let held_for = held.left();
-            if held_for.is_none() && self.fill(&mut running).await > 0 {
+            // Not inside the select: a take that is dropped half way leaves a row taken.
+            if !stopped && held_for.is_none() && self.fill(&mut running).await > 0 {
                 wait = SHORTEST;
             }
             tokio::select! {
-                () = sleep(held_for.unwrap_or(wait)) => wait = (wait * 2).min(longest),
-                () = wake.notified() => wait = SHORTEST,
+                biased;
+                () = &mut stop, if !stopped => stopped = true,
+                () = sleep(held_for.unwrap_or(wait)), if !stopped => wait = (wait * 2).min(longest),
+                () = wake.notified(), if !stopped => wait = SHORTEST,
                 Some(ended) = running.join_next(), if !running.is_empty() => {
                     held.note(ended.unwrap_or(false));
                     wait = SHORTEST;

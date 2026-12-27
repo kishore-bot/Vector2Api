@@ -218,7 +218,8 @@ pub(crate) fn ready(call: Call<Shared>) -> Work {
                 .await
                 .map_err(|error| Error::failed("not_ready", format!("notify: {}", error.message())))?;
             if core.started.set(()).is_ok() {
-                call.background(mail::serve(core.clone(), mail))?;
+                let (core, host) = (core.clone(), call.host().clone());
+                call.background(async move { mail::serve(core, mail, host.stopping()).await })?;
             }
         }
         Ok(Reply::Nothing)

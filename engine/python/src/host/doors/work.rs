@@ -157,7 +157,8 @@ fn identity_of(
     let kept = match roles {
         None => stored,
         Some(table) => {
-            let unknown = |_| refused("E_UNAVAILABLE", "the roles cannot be read now");
+            // A code of its own: it is no full house, and the log must say so.
+            let unknown = |_| refused("E_ROLES_UNREAD", "the roles cannot be read now");
             table.still(tenant, user, &stored).map_err(unknown)?
         }
     };

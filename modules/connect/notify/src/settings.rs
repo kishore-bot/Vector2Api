@@ -1,6 +1,6 @@
 //! The `[notify]` section. A wrong value is refused at the start with its name.
 
-use v2_sdk::{Args, Error, Settings, Val};
+use v2_sdk::{Args, Error, Settings, Val, settings};
 
 use crate::errors::invalid;
 use crate::send::Ways;
@@ -17,13 +17,10 @@ pub struct NotifySettings {
     pub(crate) keep_days: i64,
 }
 
-/// A list of ways. The engine sends a TOML array as its TOML text.
-fn ways(raw: &str) -> Result<Ways, Error> {
-    let wrong = || invalid("set [notify] ways to a list of texts, such as ways = [\"site\", \"mail\"]");
-    let table: toml::Table = format!("v = {raw}").parse().map_err(|_| wrong())?;
-    let items = table.get("v").and_then(toml::Value::as_array).ok_or_else(wrong)?;
-    let names = items.iter().map(|item| item.as_str().ok_or_else(wrong)).collect::<Result<Vec<_>, _>>()?;
-    Ways::read(&names)
+/// The list of ways, such as `["site", "mail"]`.
+fn ways(value: Val) -> Result<Ways, Error> {
+    let names = settings::texts("notify", "ways", value)?;
+    Ways::read(&names.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
 impl NotifySettings {
@@ -33,15 +30,16 @@ impl NotifySettings {
             match (key.as_str(), value) {
                 (_, Val::Null) | ("folder" | "flavor", _) => {}
                 ("database", Val::Text(text)) => made.database = text,
-                ("ways", Val::Text(raw)) => made.ways = ways(&raw)?,
+                ("ways", value) => made.ways = ways(value)?,
                 ("per_hour", Val::Int(found @ 1..=10_000)) => made.per_hour = found,
                 ("keep_days", Val::Int(found @ 1..=3650)) => made.keep_days = found,
-                (key, _) => {
+                (key @ ("database" | "per_hour" | "keep_days"), _) => {
                     return Err(invalid(format!(
-                        "remove {key} from [notify] or correct it. The keys are database, ways (a list), \
-                         per_hour (1 to 10000) and keep_days (1 to 3650)"
+                        "correct [notify] {key}: database is a text, per_hour is from 1 to 10000 and keep_days \
+                         from 1 to 3650"
                     )));
                 }
+                (key, _) => return Err(settings::unknown("notify", key, &["database", "ways", "per_hour", "keep_days"])),
             }
         }
         Ok(made)
@@ -73,10 +71,11 @@ mod tests {
     }
 
     #[test]
-    fn a_list_comes_as_the_text_of_its_toml() {
-        assert_eq!(read(Val::from("[\"mail\", \"site\"]")), Some(vec!["site", "mail"]));
-        assert_eq!(read(Val::from("[]")), Some(Vec::new()));
-        for wrong in [Val::from("site"), Val::from("[1]"), Val::from("[\"sms\"]"), Val::Int(1)] {
+    fn ways_are_a_list_of_names() {
+        let list = |names: &[&str]| Val::list(names.iter().map(|name| Val::from(*name)));
+        assert_eq!(read(list(&["mail", "site"])), Some(vec!["site", "mail"]));
+        assert_eq!(read(list(&[])), Some(Vec::new()));
+        for wrong in [Val::from("site"), Val::list([Val::Int(1)]), list(&["sms"]), Val::Int(1)] {
             assert_eq!(read(wrong), None);
         }
     }

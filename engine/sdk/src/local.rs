@@ -22,6 +22,7 @@ use crate::flow::Driver;
 use crate::host::Host;
 use crate::module::{Module, Run};
 use crate::reply::{Reply, answer_of};
+use crate::stop;
 use crate::worker::{Cmd, Inbox, Queued};
 
 pub(crate) struct Local<M: Module> {
@@ -39,6 +40,8 @@ pub(crate) struct Local<M: Module> {
     pub(crate) closed: Cell<bool>,
     /// The ticket of `close`. The thread answers it, once nothing is left.
     last: Cell<Option<u64>>,
+    /// The ticket of `stopped`, until the work that asked for the stop has ended.
+    stop: Cell<Option<u64>>,
 }
 
 impl<M: Module> Local<M> {
@@ -54,6 +57,7 @@ impl<M: Module> Local<M> {
             drivers: RefCell::new(HashMap::new()),
             closed: Cell::new(false),
             last: Cell::new(None),
+            stop: Cell::new(None),
         }
     }
 
@@ -83,10 +87,33 @@ impl<M: Module> Local<M> {
             Cmd::Cancel(ticket) => self.cancel(ticket),
             Cmd::Answer(done) => self.asks.deliver(done),
             Cmd::Close(ticket) => self.close(ticket),
+            Cmd::Stopping => stop::begin(),
+            Cmd::Stopped(ticket) => {
+                self.stop.set(Some(ticket));
+                stop::end();
+            }
             Cmd::FlowOpen { number, index, args, sender } => self.flow_open(number, index, args, sender),
             Cmd::FlowNext { ticket, number, max, reader } => self.flow_wait(ticket, number, max, reader),
             Cmd::FlowClose(number) => self.flow_stop(number),
             Cmd::Release(flow) => drop(flow),
+        }
+    }
+
+    /// Whether the engine waits for the answer of `stopped`.
+    pub(crate) fn waits_for_stop(&self) -> bool {
+        self.stop.get().is_some()
+    }
+
+    /// Answers `stopped` once no work holds it up.
+    pub(crate) fn check_stopped(&self) {
+        if !self.inbox.held() {
+            self.answer_stop();
+        }
+    }
+
+    fn answer_stop(&self) {
+        if let Some(ticket) = self.stop.take() {
+            self.reply(ticket, Answer::EMPTY);
         }
     }
 
@@ -210,7 +237,9 @@ impl<M: Module> Local<M> {
                 Cmd::FlowNext { ticket, .. } => self.reply(ticket, cancelled()),
                 // The host may still be called: `close` is not answered yet.
                 Cmd::Release(flow) => drop(flow),
-                Cmd::Cancel(_) | Cmd::Answer(_) | Cmd::Close(_) | Cmd::FlowOpen { .. } | Cmd::FlowClose(_) => {}
+                Cmd::Stopped(ticket) => self.reply(ticket, Answer::EMPTY),
+                Cmd::Stopping
+                | Cmd::Cancel(_) | Cmd::Answer(_) | Cmd::Close(_) | Cmd::FlowOpen { .. } | Cmd::FlowClose(_) => {}
             }
         }
         self.flow_stop_all();
@@ -223,6 +252,8 @@ impl<M: Module> Local<M> {
         for queued in waiting {
             self.answer_call(queued.ticket, cancelled());
         }
+        // Each ticket gets one answer, also when the work did not end in time.
+        self.answer_stop();
         self.last.set(Some(ticket));
     }
 }

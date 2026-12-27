@@ -9,6 +9,7 @@ pub mod catalog;
 pub mod commands;
 mod edit;
 pub mod modules;
+pub mod programs;
 pub mod dev;
 mod link;
 mod supervise;

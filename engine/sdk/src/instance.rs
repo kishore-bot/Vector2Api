@@ -175,6 +175,28 @@ impl<M: Module> Instance<M> {
         let _ = ticket;
     }
 
+    /// The stop of the app has begun: work that waits for it wakes.
+    pub(crate) fn stopping(&self) {
+        #[cfg(feature = "async")]
+        {
+            if let Some(inbox) = &self.inbox {
+                // After the close nothing waits for it any more.
+                let _ = inbox.push(Cmd::Stopping);
+            }
+        }
+    }
+
+    /// Answers `ticket` when the work that asked for the stop has ended.
+    pub(crate) fn stopped(&self, ticket: u64) {
+        #[cfg(feature = "async")]
+        {
+            if let Some(Ok(())) = self.inbox.as_ref().map(|inbox| inbox.push(Cmd::Stopped(ticket))) {
+                return;
+            }
+        }
+        self.host.answer(ticket, Answer::EMPTY);
+    }
+
     /// No new calls. The running ones end, and `ticket` is answered last.
     pub(crate) fn close(&self, ticket: u64) {
         #[cfg(feature = "async")]

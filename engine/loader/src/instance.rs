@@ -150,6 +150,22 @@ impl Instance {
         self.ptr
     }
 
+    /// Tells the module that the stop of the app has begun.
+    pub(crate) fn stopping(&self) {
+        // SAFETY: the instance is open and not yet freed.
+        unsafe { (self.module.stopping)(self.ptr) };
+    }
+
+    /// Asks the module to say when its own work has ended. The answer comes to
+    /// `completion`. Gives the ticket.
+    pub(crate) fn ask_stopped(&self, completion: Arc<Completion>) -> u64 {
+        // Over the limit of calls if need be: a busy module must stop too.
+        let ticket = self.core.insert_over(Pending::Waiting(Waiter::Completion(completion)));
+        // SAFETY: the instance is open and not yet freed.
+        unsafe { (self.module.stopped)(self.ptr, ticket) };
+        ticket
+    }
+
     /// Closes the module, waits up to `CLOSE_LIMIT` for its answer, then waits for
     /// its asks to end, then frees it. One that does not end in time is left in
     /// memory on purpose, and the log names it. So is every module closed after it:

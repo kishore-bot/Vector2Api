@@ -66,7 +66,7 @@ fn profile_tokens_must_cover_input_and_output() {
 #[test]
 fn profile_redact_needs_a_long_key() {
     let mut list = base_pairs();
-    list.push(("redact", "[\"email\"]"));
+    list.push(("redact", "email"));
     list.push(("redact_key", "short"));
     let items = pairs(&list);
     assert!(Profile::parse("", &items).is_err());

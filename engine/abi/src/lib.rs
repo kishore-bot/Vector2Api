@@ -24,6 +24,11 @@
 //!   A library is never unloaded.
 //!   One thing may still happen in `free`: closing a flow that the instance
 //!   kept, through [`Host::start`].
+//! - **The stop.** Before `close` the engine tells every module with `stopping`
+//!   that the stop has begun: it takes no new work of its own. Calls still come
+//!   and are answered. When the requests and the work of the app have ended or
+//!   were cancelled, the engine asks `stopped`, and the module answers once the
+//!   work it wants to end is done. The engine waits a limited time, then closes.
 //!
 //! **Flows** (streams). Items travel in blocks: one ask takes all that is ready.
 //! They run over `start`, `cancel` and `done` like any call.
@@ -57,7 +62,7 @@ use std::ptr;
 use std::slice;
 
 /// Raised by every change of a type here, until the first release.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 /// A module exports one function with this name: [`Entry`].
 pub const ENTRY: &str = "v2_module";
@@ -465,6 +470,13 @@ pub struct Module {
     /// Answers to what the module asked through [`Host::start`]. `to` is the
     /// instance.
     pub done: DoneFn,
+    /// The stop of the app has begun. A hint like `cancel`: nothing is answered,
+    /// and calls are still made. It does not block. Called once at most.
+    pub stopping: unsafe extern "C" fn(instance: *mut c_void),
+    /// Answer `ticket` with `OK` when the work of the module's own that it wants
+    /// to end has ended. Asked once at most, after `stopping`. It is answered
+    /// also when `close` comes first.
+    pub stopped: unsafe extern "C" fn(instance: *mut c_void, ticket: u64),
     /// No new calls. The running ones end within a short time, then `ticket` is
     /// answered as the last thing.
     pub close: unsafe extern "C" fn(instance: *mut c_void, ticket: u64),

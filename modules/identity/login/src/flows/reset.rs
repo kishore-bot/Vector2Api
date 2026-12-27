@@ -36,7 +36,10 @@ where
     };
     let work = work(Arc::clone(state));
     let log = Arc::clone(&state.log);
+    // A stop of the app lets the mail go out.
+    let hold = v2_sdk::hold();
     tokio::task::spawn_local(async move {
+        let _hold = hold;
         let _seat = seat;
         if let Err(fault) = work.await {
             log(Level::Error, &format!("login: a mail was not sent: {}", fault.code()));

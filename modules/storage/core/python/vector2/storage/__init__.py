@@ -4,6 +4,6 @@ done in Rust, by the storage module (`local`, `s3`, `gcs`, `azure`) chosen by th
 
 from vector2.errors import TooLarge
 from vector2.storage.api import Storage
-from vector2.storage.files import FileRef
+from vector2.storage.files import FileInfo, FileRef
 
-__all__ = ["FileRef", "Storage", "TooLarge"]
+__all__ = ["FileInfo", "FileRef", "Storage", "TooLarge"]

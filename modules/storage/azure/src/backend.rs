@@ -8,7 +8,7 @@ use v2_sdk::Error;
 use v2_storage::cloud::{self, Listing};
 use v2_storage::error::{failed, no_file, settings as settings_error};
 use v2_storage::http::{Step, accepted};
-use v2_storage::{Backend, Budget, Bytes, Fut, Jobs, Key, Kind, Range, Reader, Settings, Upload, limits, range, time};
+use v2_storage::{Backend, Budget, Bytes, Fut, Jobs, Key, Kind, Range, Reader, Settings, Stat, Upload, limits, range, time};
 
 use crate::remote::{Auth, Remote};
 use crate::sign::{self, Creds};
@@ -47,14 +47,19 @@ fn auth_of(credential: &str, account: String) -> Result<Auth, Error> {
 impl AzureBackend {
     /// The size of a blob, from its properties. `None` when it is missing.
     async fn size_of(&self, blob: &str) -> Result<Option<u64>, Error> {
+        Ok(self.stat_of(blob).await?.map(|stat| stat.size))
+    }
+
+    async fn stat_of(&self, blob: &str) -> Result<Option<Stat>, Error> {
         let path = self.remote.blob_path(blob);
         let answer = self.remote.call(Step::Read, "HEAD", &path, &[], &[], Bytes::new()).await?;
         if answer.status == 404 {
             return Ok(None);
         }
         accepted(answer.status)?;
-        let size = answer.header("content-length").and_then(|v| v.parse::<u64>().ok());
-        size.map(Some).ok_or_else(|| failed("the provider gave no size"))
+        let size = answer.header("content-length").and_then(|value| value.parse::<u64>().ok());
+        let etag = answer.header("etag").map(str::to_owned);
+        size.map(|size| Some(Stat { size, etag })).ok_or_else(|| failed("the provider gave no size"))
     }
 }
 
@@ -106,6 +111,11 @@ impl Backend for AzureBackend {
     fn size(&self, key: Key) -> Fut<'_, Option<u64>> {
         let blob = cloud::object_name(&self.prefix, &key);
         Box::pin(async move { self.size_of(&blob).await })
+    }
+
+    fn stat(&self, key: Key) -> Fut<'_, Option<Stat>> {
+        let blob = cloud::object_name(&self.prefix, &key);
+        Box::pin(async move { self.stat_of(&blob).await })
     }
 
     fn delete(&self, key: Key) -> Fut<'_, ()> {

@@ -4,6 +4,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::future::Future;
 use std::mem::MaybeUninit;
 use std::rc::Rc;
 
@@ -15,6 +16,7 @@ use crate::error::Error;
 use crate::host::Host;
 use crate::module::Remote;
 use crate::reply::Reply;
+use crate::stop;
 use crate::value::Val;
 
 thread_local! {
@@ -91,6 +93,24 @@ impl AsyncHost {
 
     pub(crate) fn engine(&self) -> Host {
         self.table.host
+    }
+
+    /// A future that ends when the stop of the app begins, at once when it has.
+    ///
+    /// Work of [`Module::start`](crate::Module::start) and background work that
+    /// call this are waited for: the module is closed only after they return, up
+    /// to the rest of `[limits] drain` (2 s at least). So they must return soon
+    /// after this ends. Work that never calls it is dropped at the close. In a
+    /// service call it only resolves.
+    pub fn stopping(&self) -> impl Future<Output = ()> + use<> {
+        stop::stopping()
+    }
+
+    /// Like [`AsyncHost::stopping`], but ends later: when the requests and the
+    /// work of the app are over and nothing new comes from them. For work that
+    /// sends what they left behind.
+    pub fn drained(&self) -> impl Future<Output = ()> + use<> {
+        stop::drained()
     }
 
     /// Asks another module and waits for its answer. An error answer of the other

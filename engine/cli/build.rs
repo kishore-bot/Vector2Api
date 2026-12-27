@@ -15,6 +15,7 @@ fn main() {
     let mut files = Vec::new();
     collect(&root, &root, &mut files);
     files.sort();
+    check_program_names(&files);
     let mut rows: Vec<(String, String)> = Vec::new();
     for (folder, file) in &files {
         let text = fs::read_to_string(file)
@@ -122,7 +123,7 @@ fn row(text: &str, folder: &str, file: &Path) -> String {
         None => "None".to_string(),
     };
     format!(
-        "    Module {{ name: {}, part: {}, about: {:?}, state: {state}, needs: {}, gives: {}, folder: {:?}, commands: {} }},\n",
+        "    Module {{ name: {}, part: {}, about: {:?}, state: {state}, needs: {}, gives: {}, folder: {:?}, commands: {}, programs: {} }},\n",
         option(&name),
         option(&part),
         about,
@@ -130,7 +131,55 @@ fn row(text: &str, folder: &str, file: &Path) -> String {
         quote(&gives),
         folder,
         commands(text, file),
+        programs(text, file),
     )
+}
+
+/// The words of `vector2`, as `RESERVED` of the loader and `args.rs` have them.
+const ENGINE_WORDS: [&str; 10] =
+    ["_child", "check", "dev", "help", "info", "install", "list", "remove", "run", "secrets"];
+
+/// The text of `key` in every table of `list`.
+fn words_of(text: &str, list: &str, key: &str, file: &Path) -> Vec<String> {
+    let root: toml::Table = text
+        .parse()
+        .unwrap_or_else(|error| panic!("{} is not valid TOML: {error}", file.display()));
+    let tables = root.get(list).and_then(|value| value.as_array()).cloned().unwrap_or_default();
+    let word = |table: &toml::Value| table.get(key).and_then(|value| value.as_str()).map(str::to_owned);
+    tables.iter().filter_map(word).collect()
+}
+
+/// A program name must not be a word of `vector2`, of a command or of another program.
+fn check_program_names(files: &[(String, PathBuf)]) {
+    let texts: Vec<(String, &PathBuf)> = files
+        .iter()
+        .map(|(_, file)| (fs::read_to_string(file).unwrap_or_default(), file))
+        .collect();
+    let commands: Vec<String> =
+        texts.iter().flat_map(|(text, file)| words_of(text, "commands", "name", file)).collect();
+    let mut seen: Vec<String> = Vec::new();
+    for (text, file) in &texts {
+        for name in words_of(text, "programs", "name", file) {
+            if ENGINE_WORDS.contains(&name.as_str()) || commands.contains(&name) || seen.contains(&name) {
+                panic!("{}: the program name {name} is taken by vector2, a command or another program", file.display());
+            }
+            seen.push(name);
+        }
+    }
+}
+
+/// The `[[programs]]` of the module, as a list of `ModuleProgram`.
+fn programs(text: &str, file: &Path) -> String {
+    let names = words_of(text, "programs", "name", file);
+    let abouts = words_of(text, "programs", "about", file);
+    let programs = words_of(text, "programs", "program", file);
+    if abouts.len() != names.len() || programs.len() != names.len() {
+        panic!("{}: each [[programs]] needs name, about and program as texts", file.display());
+    }
+    let rows = names.iter().zip(&abouts).zip(&programs).map(|((name, about), program)| {
+        format!("ModuleProgram {{ name: {name:?}, about: {about:?}, program: {program:?} }}, ")
+    });
+    format!("&[{}]", rows.collect::<String>())
 }
 
 /// The `[[commands]]` of the module, as a list of `ModuleCommand`. The engine checks

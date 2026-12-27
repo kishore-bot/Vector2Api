@@ -34,6 +34,17 @@ pub struct Module {
     pub folder: &'static str,
     /// The words that `vector2 NAME` runs in an app, from its `[[commands]]`.
     pub commands: &'static [ModuleCommand],
+    /// The programs that `vector2 NAME ARGS` starts, from its `[[programs]]`.
+    pub programs: &'static [ModuleProgram],
+}
+
+/// One `[[programs]]` table: a word of the command line and the program it starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModuleProgram {
+    pub name: &'static str,
+    pub about: &'static str,
+    /// The file name in the `bin` folder of the environment.
+    pub program: &'static str,
 }
 
 /// One `[[commands]]` table: a word of the command line and the service that runs it.

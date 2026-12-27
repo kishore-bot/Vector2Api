@@ -1,5 +1,6 @@
 //! The settings of one module, as one LIST cell. Each pair is a LIST of two cells:
-//! the key as text, then the value. A table or an array is sent as its TOML text.
+//! the key as text, then the value. An array is a LIST, at any depth; a table
+//! inside a value is sent as its TOML text.
 //! Entries of the module's kind come as one pair `entries`: a LIST of
 //! `[entry name, LIST of pairs]`. Secrets are pairs too, read from the vault.
 //!
@@ -17,6 +18,7 @@ pub enum Value {
     Int(i64),
     Float(f64),
     Text(String),
+    List(Vec<Value>),
     /// The entries of the module's kind, by name. `""` is the section itself.
     Entries(Vec<(String, Section)>),
 }
@@ -35,8 +37,8 @@ impl Section {
         Self::default()
     }
 
-    /// Copies the values of a section. Sub-tables are sent as TOML text; the module
-    /// checks the values.
+    /// Copies the values of a section. Arrays stay lists, sub-tables are sent as
+    /// TOML text; the module checks the values.
     #[must_use]
     pub fn from_table(table: Option<&toml::Table>) -> Self {
         let entries = table
@@ -100,6 +102,7 @@ fn value_of(value: &Toml) -> Value {
         Toml::Integer(number) => Value::Int(*number),
         Toml::Float(number) => Value::Float(*number),
         Toml::String(text) => Value::Text(text.clone()),
+        Toml::Array(items) => Value::List(items.iter().map(value_of).collect()),
         other => Value::Text(other.to_string()),
     }
 }
@@ -125,6 +128,10 @@ fn value_cell<'a>(arena: &'a Arena<Vec<Cell<'a>>>, value: &'a Value) -> Result<C
         Value::Int(number) => Ok(Cell::int(*number)),
         Value::Float(number) => Ok(Cell::float(*number)),
         Value::Text(text) => Cell::text(text),
+        Value::List(items) => {
+            let cells = items.iter().map(|item| value_cell(arena, item)).collect::<Result<Vec<_>, _>>()?;
+            list(arena, cells)
+        }
         Value::Entries(entries) => {
             let mut items = Vec::with_capacity(entries.len());
             for (name, section) in entries {
@@ -152,6 +159,15 @@ mod tests {
             })
             .expect("small");
         assert_eq!(count, 3);
+    }
+
+    #[test]
+    fn an_array_is_a_list_at_any_depth_and_a_table_in_it_is_text() {
+        let table: toml::Table = "a = [[\"x\"], [{ b = 1 }]]\n".parse().expect("toml");
+        let section = Section::from_table(Some(&table));
+        let Some(Value::List(outer)) = section.get("a") else { panic!("a list") };
+        assert!(matches!(&outer[0], Value::List(one) if matches!(&one[..], [Value::Text(x)] if x == "x")));
+        assert!(matches!(&outer[1], Value::List(one) if matches!(&one[..], [Value::Text(t)] if t.contains("b = 1"))));
     }
 
     #[test]

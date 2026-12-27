@@ -159,7 +159,10 @@ impl<B: Backend> Storage<B> {
 /// Makes the file, in a task of the module: a caller who leaves does not stop it
 /// half way. A commit that fails is cancelled at the provider.
 pub(crate) async fn commit(mut pending: Pending, place: OwnedSemaphorePermit) -> Result<(), Error> {
+    // A stop of the app waits for the commit too.
+    let hold = v2_sdk::hold();
     let task = tokio::spawn(async move {
+        let _hold = hold;
         let _place = place;
         let done = pending.slot()?.body.commit().await;
         if done.is_err() {

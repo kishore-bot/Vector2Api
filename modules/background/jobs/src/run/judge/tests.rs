@@ -2,7 +2,7 @@
 
 use v2_sdk::Error;
 
-use super::{Rules, judge, pause};
+use super::{NotTaken, Rules, judge, pause};
 use crate::run::port::{Claimed, End};
 
 const RULES: Rules = Rules { lease: 60, retry_base: 2, retry_max: 100 };
@@ -59,8 +59,11 @@ fn a_database_that_is_down_costs_no_try_but_not_for_ever() {
 #[test]
 fn refusals() {
     let refused = |code| judge(Err(Error::refused(code, "text")), &job(), RULES);
-    let full = refused("E_UNAVAILABLE");
-    assert!(full.full && matches!(full.end, End::Again { back: true, unran: true, error: None, .. }));
+    for (code, why) in [("E_UNAVAILABLE", NotTaken::Full), ("E_ROLES_UNREAD", NotTaken::Roles)] {
+        let held = refused(code);
+        assert_eq!(held.held, Some(why), "{code}");
+        assert!(matches!(held.end, End::Again { back: true, unran: true, error: None, .. }), "{code}");
+    }
     assert!(matches!(refused("E_CANCELLED").end, End::Again { back: true, unran: false, .. }));
     let unfit = refused("E_VALIDATION").end;
     assert_eq!(unfit, End::Dead { class: "E_VALIDATION".into(), text: "text".into() });

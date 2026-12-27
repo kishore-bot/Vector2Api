@@ -8,7 +8,7 @@ use v2_core::limits::Permit;
 use v2_core::pulse::{Outcome, Request as PulseRequest, Span};
 use v2_security::AdaptivePermit;
 
-use crate::session::Seat;
+use crate::session::{Claim, Seat};
 
 #[derive(Default)]
 pub(super) struct Counters {
@@ -32,6 +32,8 @@ pub(super) struct Finish {
     pub(super) permits: [Option<Permit>; 3],
     pub(super) adaptive_permit: Option<AdaptivePermit>,
     pub(super) session: Option<Seat>,
+    /// The live seat that a body in parts will need.
+    pub(super) live_body: Option<Claim>,
     pub(super) authenticated: Option<Seat>,
 }
 
@@ -50,6 +52,7 @@ impl Finish {
             permits: [None, None, None],
             adaptive_permit: None,
             session: None,
+            live_body: None,
             authenticated: None,
         }
     }

@@ -1,5 +1,5 @@
 //! A flow that a module gives (`Service::flow`), as the app reads it or passes it
-//! on. Its items are single values: texts, numbers or booleans. The ask for items
+//! on. Its items are single values: texts, numbers, booleans or bytes. The ask for items
 //! goes on when a read is cancelled, so nothing is lost.
 
 use std::collections::VecDeque;
@@ -10,6 +10,7 @@ use bytes::Bytes;
 use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::{PyRuntimeError, PyStopAsyncIteration};
 use pyo3::prelude::*;
+use pyo3::types::PyBytes;
 use v2_abi::{Cell, Value};
 use v2_loader::{CallError, FlowReader};
 use v2_schema::json;
@@ -25,6 +26,8 @@ pub(crate) enum Piece {
     Text(String),
     Int(i64),
     Bool(bool),
+    /// Such as a piece of a file. It goes to Python only, not to a client as JSON.
+    Data(Vec<u8>),
     /// A list or another value that this reader does not take.
     Other,
 }
@@ -35,6 +38,7 @@ impl Piece {
             Value::Text(text) => Self::Text(text.to_owned()),
             Value::Int(number) => Self::Int(number),
             Value::Bool(flag) => Self::Bool(flag),
+            Value::Bytes(bytes) => Self::Data(bytes.to_vec()),
             _ => Self::Other,
         }
     }
@@ -47,7 +51,7 @@ impl Piece {
             Self::Bool(flag) => {
                 out.extend_from_slice(if *flag { b"true" } else { b"false" })
             }
-            Self::Other => return false,
+            Self::Data(_) | Self::Other => return false,
         }
         true
     }
@@ -57,8 +61,9 @@ impl Piece {
             Self::Text(text) => text.into_bound_py_any(py),
             Self::Int(number) => number.into_bound_py_any(py),
             Self::Bool(flag) => flag.into_bound_py_any(py),
+            Self::Data(bytes) => Ok(PyBytes::new(py, &bytes).into_any()),
             Self::Other => Err(PyRuntimeError::new_err(
-                "this flow of a module gives more than texts, numbers and booleans",
+                "this flow of a module gives more than texts, numbers, booleans and bytes",
             )),
         }
     }

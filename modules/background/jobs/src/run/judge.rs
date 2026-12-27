@@ -33,10 +33,18 @@ impl Rules {
     }
 }
 
+/// Why the engine did not take the work. The runner waits before it asks again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NotTaken {
+    /// Every seat is taken, or the app stops.
+    Full,
+    /// The roles of the app cannot be read now.
+    Roles,
+}
+
 pub(crate) struct Judged {
     pub(crate) end: End,
-    /// The engine took no work: the runner waits before it asks again.
-    pub(crate) full: bool,
+    pub(crate) held: Option<NotTaken>,
 }
 
 /// The seconds before the next try: they double, with a random part so that jobs
@@ -83,7 +91,9 @@ fn given_back(job: &Claimed, rules: Rules, after: i64, class: &str, text: &str) 
 }
 
 pub(crate) fn judge(result: Result<(i64, Vec<u8>), Error>, job: &Claimed, rules: Rules) -> Judged {
-    let ran = |end| Judged { end, full: false };
+    let ran = |end| Judged { end, held: None };
+    // Nothing ran, so the job comes back soon without a try.
+    let waits = |why| Judged { end: End::Again { after: 1, back: true, unran: true, error: None }, held: Some(why) };
     let error = match result {
         Ok((200..=299, _)) => return ran(End::Done),
         Ok((status, body)) => {
@@ -101,9 +111,8 @@ pub(crate) fn judge(result: Result<(i64, Vec<u8>), Error>, job: &Claimed, rules:
         // The app is stopping, or the method cancelled itself.
         "E_CANCELLED" | "cancelled" => ran(given_back(job, rules, 1, "Cancelled", "the run was cancelled")),
         // Every seat is taken, or the app stops: nothing ran, so it is free.
-        "E_UNAVAILABLE" | "unavailable" | "no_answer" => {
-            Judged { end: End::Again { after: 1, back: true, unran: true, error: None }, full: true }
-        }
+        "E_UNAVAILABLE" | "unavailable" | "no_answer" => waits(NotTaken::Full),
+        "E_ROLES_UNREAD" => waits(NotTaken::Roles),
         // It never gets better.
         "E_VALIDATION" | "E_FORBIDDEN" | "E_NOT_FOUND" => {
             ran(End::Dead { class: cut(error.code(), CLASS), text: cut(error.message(), TEXT) })

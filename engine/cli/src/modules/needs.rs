@@ -139,6 +139,7 @@ mod tests {
             gives,
             folder: "test",
             commands: &[],
+            programs: &[],
         }
     }
 
@@ -162,6 +163,7 @@ mod tests {
             gives: &[],
             folder: "test",
             commands: &[],
+            programs: &[],
         },
         module("needs_part", State::Ready, &["db.cache"], &[]),
     ];

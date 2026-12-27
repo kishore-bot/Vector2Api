@@ -28,6 +28,7 @@ uses = [
     "jobs.take/1",
     "jobs.finish/1",
     "jobs.add/1",
+    "jobs.check/1",
 ]
 
 # The class that an app may ask for by type.

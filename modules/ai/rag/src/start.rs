@@ -90,7 +90,8 @@ pub(crate) fn ready(call: Call<Shared>) -> Work {
         if let Some(jobs) = core.jobs
             && core.started.set(()).is_ok()
         {
-            call.background(queue::serve(core.clone(), jobs))?;
+            let (core, host) = (core.clone(), call.host().clone());
+            call.background(async move { queue::serve(core, jobs, host.stopping()).await })?;
         }
         Ok(Reply::Nothing)
     })

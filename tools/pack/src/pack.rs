@@ -53,6 +53,12 @@ pub fn pack(req: &Request) -> Result<PathBuf, String> {
             target.toml_path.display()
         ));
     }
+    if target.library && planned.is_none() && !target.programs.is_empty() {
+        return Err(format!(
+            "{} has programs and builds no library. Set library = false, so no app looks for one.",
+            target.toml_path.display()
+        ));
+    }
     if !target.library && !target.gives.is_empty() {
         return Err(format!(
             "{} sets library = false and gives services. A module without a library gives none; remove gives.",
@@ -60,12 +66,23 @@ pub fn pack(req: &Request) -> Result<PathBuf, String> {
         ));
     }
     let library = if target.library { planned } else { None };
-    let tag = platform::compatibility_tag(library.is_some())?;
+    let tag = platform::compatibility_tag(library.is_some() || !target.programs.is_empty())?;
 
     if let Some(plan) = &library {
         build::build_library(&req.repo_root, &plan.package)?;
         let bytes = build::read_library(&req.repo_root, &plan.lib_name)?;
         layout::add_library(&mut files, &req.name, bytes)?;
+    }
+
+    if !target.programs.is_empty() {
+        let package = package_name(&target.dir)?;
+        // An installer copies this folder of a wheel into the `bin` of the environment.
+        let scripts = format!("vector2api_{}-{version}.data/scripts", req.name.replace('-', "_"));
+        for program in &target.programs {
+            let bytes = build::build_program(&req.repo_root, &package, program)?;
+            let file = format!("{scripts}/{program}{}", std::env::consts::EXE_SUFFIX);
+            layout::insert(&mut files, file, File { bytes, executable: true })?;
+        }
     }
 
     let dist_info = metadata::dist_info_dir(&req.name, &version);
@@ -100,6 +117,15 @@ pub fn pack(req: &Request) -> Result<PathBuf, String> {
     let archive = wheel::zip(&files)?;
     let file_name = wheel::file_name(&req.name, &version, &tag);
     wheel::write_atomic(&req.out_dir, &file_name, &archive)
+}
+
+/// The cargo package of a module that has programs.
+fn package_name(module_dir: &Path) -> Result<String, String> {
+    let manifest_path = module_dir.join("Cargo.toml");
+    let Manifest { package, .. } = manifest::read(&manifest_path)?;
+    package
+        .and_then(|p| p.name)
+        .ok_or_else(|| format!("{} has no [package] name", manifest_path.display()))
 }
 
 /// The cdylib plan of the module, or `None` for a pure Python module.

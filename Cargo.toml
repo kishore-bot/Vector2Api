@@ -71,6 +71,8 @@ members = [
     "tests/modules/who2",
     "tests/modules/wholate",
     "tests/modules/work",
+    "tests/modules/stopper",
+    "tests/modules/body",
     "tools/pack",
     "tools/studio/format",
     "tools/studio/server",
