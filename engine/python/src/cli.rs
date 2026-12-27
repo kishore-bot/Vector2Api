@@ -4,33 +4,35 @@
 
 mod call;
 mod check;
+mod child;
 mod commands;
 mod explain;
 mod jobs;
 mod load;
+mod loaded;
 mod scaffold;
+#[cfg(target_os = "linux")]
+mod template;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
 
 use pyo3::exceptions::{PySyntaxError, PySystemExit};
 use pyo3::prelude::*;
-use pyo3::types::{PyCFunction, PyDict, PyTuple};
-use v2_cli::{Child, Command, Gate, Serve, Target, texts};
+use v2_cli::{Command, Serve, Target, texts};
 use v2_config::FLAVOR_VARIABLE;
 use v2_server::seats::SEAT;
 
 use self::call::call_app;
 use self::check::check_app;
-use self::commands::{before_serving, help_text, named_command, run_dev_commands};
+use self::child::child_process;
+use self::commands::{before_serving, help_text, named_command};
 use self::explain::explain_app;
 use self::load::load;
 use self::scaffold::{container_command, feature_command, new_command, reshape_command};
 use crate::checking;
 use crate::circles::import_circle;
 use crate::errors::StartupError;
-use crate::host::Server;
 
 /// What a command ends with: an exit code, or a failure to print.
 type Outcome = Result<i32, Failed>;
@@ -82,6 +84,10 @@ pub(crate) fn main(py: Python<'_>) -> i32 {
         Command::Explain(asked) => explain_app(py, asked),
         Command::Call(asked) => call_app(py, asked),
         Command::Child(child) => child_process(py, child),
+        #[cfg(target_os = "linux")]
+        Command::Template(child) => template::template_process(py, &child),
+        #[cfg(not(target_os = "linux"))]
+        Command::Template(_) => Err(Failed::Say("this system has no templates".into())),
         Command::New(asked) => new_command(py, &asked),
         Command::NewFeature(asked) => feature_command(py, &asked),
         Command::NewContainer(target) => container_command(&target),
@@ -190,7 +196,7 @@ fn folder_of(command: &Command) -> Option<PathBuf> {
         Command::Check(check) => Some(check.target.folder()),
         Command::Explain(asked) => Some(asked.target.folder()),
         Command::Call(asked) => Some(asked.target.folder()),
-        Command::Child(child) => Some(child.target.folder()),
+        Command::Child(child) | Command::Template(child) => Some(child.target.folder()),
         Command::Named(named) => Some(named.target.folder()),
         Command::NewFeature(asked) => Some(asked.target.folder()),
         Command::NewContainer(target) => Some(target.folder()),
@@ -299,6 +305,8 @@ fn dev(py: Python<'_>, serve: Serve) -> Outcome {
         host: serve.host,
         port: serve.port,
         service: None,
+        features: Vec::new(),
+        full: serve.full,
     };
     Ok(py.detach(move || v2_cli::dev::run(plan)))
 }
@@ -315,80 +323,4 @@ fn say_circle(py: Python<'_>, failed: &Failed, target: &Target) {
     if let Some(circle) = import_circle(py, error, &folder) {
         eprintln!("{}", checking::line_of(&circle));
     }
-}
-
-/// One version of the app, under `vector2 dev`. It says `loaded`, waits for
-/// `go`, serves, and says `ready URL` once its port is open.
-fn child_process(py: Python<'_>, child: Child) -> Outcome {
-    // Read the link at once and remove it from the environment.
-    let environ = py.import("os")?.getattr("environ")?;
-    let value: Option<String> = environ
-        .call_method1("pop", (v2_cli::LINK_VARIABLE, py.None()))?
-        .extract()?;
-    let Some(value) = value else {
-        return Err(Failed::Say(
-            "this is started by vector2 dev, not by hand".into(),
-        ));
-    };
-    let (mut reader, writer) = v2_cli::connect_child(&value)
-        .map_err(|error| Failed::Say(format!("cannot reach vector2 dev: {error}")))?;
-    let writer = Arc::new(Mutex::new(writer));
-    set_flavor(py, "dev")?;
-    let app = load(py, &child.target).inspect_err(|failed| say_circle(py, failed, &child.target))?;
-    // The dev commands run before the switch. A refusal keeps the old version.
-    let code = run_dev_commands(py, &app, &child.target.folder())?;
-    if code != 0 {
-        return Ok(code);
-    }
-    if writer
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .say("loaded")
-        .is_err()
-    {
-        return Ok(1);
-    }
-    let Some(port) = py.detach(|| v2_cli::wait_go(&mut reader)) else {
-        return Ok(0);
-    };
-    let gate: Arc<Gate<Py<Server>>> = Arc::new(Gate::default());
-    let ready = {
-        let (writer, gate) = (writer.clone(), gate.clone());
-        PyCFunction::new_closure(
-            py,
-            None,
-            None,
-            move |args: &Bound<'_, PyTuple>, _: Option<&Bound<'_, PyDict>>| {
-                let Some(server) = args
-                    .get_item(0)
-                    .ok()
-                    .and_then(|found| found.cast_into::<Server>().ok())
-                else {
-                    return;
-                };
-                let Ok(url) = server
-                    .getattr("url")
-                    .and_then(|url| url.extract::<String>())
-                else {
-                    return;
-                };
-                let _ = writer
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .say(&format!("ready {url}"));
-                gate.attach(server.unbind(), stop_server);
-            },
-        )?
-    };
-    let stops = gate.clone();
-    v2_cli::watch_stops(reader, move || stops.request(stop_server));
-    let host = child.host.as_deref();
-    py.import("vector2._loop")?
-        .call_method1("run", (&app, host, port, &ready))?;
-    Ok(0)
-}
-
-/// First stop drains the requests, the second cuts them off.
-fn stop_server(server: &Py<Server>) {
-    server.get().stop(false);
 }

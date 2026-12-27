@@ -40,7 +40,7 @@ mod who;
 mod work;
 mod workers;
 
-pub(crate) use app::{App, seal};
+pub(crate) use app::{App, made, seal};
 pub(crate) use atlas::want as want_atlas;
 pub(crate) use asker::Asker;
 pub(crate) use contract::Contract;

@@ -29,6 +29,13 @@ use crate::values::Caller;
 /// A command that only looks at an application needs no key for its secrets.
 pub(super) static SEALED: AtomicBool = AtomicBool::new(false);
 
+/// Set once an `App` exists. A template of `vector2 dev` must have none.
+static MADE: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn made() -> bool {
+    MADE.load(Relaxed)
+}
+
 pub(crate) fn seal() {
     SEALED.store(true, Relaxed);
 }
@@ -106,6 +113,7 @@ impl App {
         guards: Option<&Bound<'py, PyAny>>,
         around: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Self> {
+        MADE.store(true, Relaxed);
         read::app(units, provide, replace, tokens, config, (guards, around))
     }
 

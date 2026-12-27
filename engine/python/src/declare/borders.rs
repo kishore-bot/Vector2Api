@@ -271,7 +271,7 @@ fn run_at_import<'py>(
 }
 
 /// The module that `from ... import` names, with the dots worked out.
-fn base_of(node: &Bound<'_, PyAny>, module: &str, is_package: bool) -> PyResult<String> {
+pub(crate) fn base_of(node: &Bound<'_, PyAny>, module: &str, is_package: bool) -> PyResult<String> {
     let level: usize = node.getattr("level")?.extract()?;
     let named: Option<String> = node.getattr("module")?.extract()?;
     if level == 0 {

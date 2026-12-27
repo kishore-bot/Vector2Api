@@ -24,6 +24,8 @@ pub struct Serve {
     pub service: Option<String>,
     /// `run --migrate`: apply the safe changes of the databases before serving.
     pub migrate: bool,
+    /// `dev --full`: every change starts a fresh process.
+    pub full: bool,
 }
 
 /// `check`: import the app and look at its settings.
@@ -67,6 +69,8 @@ pub enum Command {
     /// One request to a route of the app, in dev.
     Call(Call),
     Child(Child),
+    /// A process of `dev` that has imported ahead and forks the versions.
+    Template(Child),
     /// A new app in a new folder.
     New(NewApp),
     /// A new feature in the app of this folder.
@@ -93,6 +97,7 @@ struct Options {
     migrate: bool,
     json: bool,
     graph: bool,
+    full: bool,
 }
 
 /// Reads `args` (without the program name). Returns the message to print when
@@ -109,7 +114,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         "-h" | "--help" | "help" => only(Command::Help),
         "-V" | "--version" => only(Command::Version),
         "dev" => {
-            let o = read(word, rest, &["--host", "--port"])?;
+            let o = read(word, rest, &["--host", "--port", "--full"])?;
             let flavor = "dev".to_string();
             Ok(Command::Dev(serve(o, flavor)))
         }
@@ -128,12 +133,16 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
                 graph: o.graph,
             }))
         }
-        "_child" => {
+        "_child" | "_template" => {
             let o = read(word, rest, &["--host"])?;
-            Ok(Command::Child(Child {
+            let child = Child {
                 target: target_of(o.target),
                 host: o.host,
-            }))
+            };
+            Ok(match word.as_str() {
+                "_child" => Command::Child(child),
+                _ => Command::Template(child),
+            })
         }
         "install" | "remove" | "list" | "info" => Ok(Command::Modules(parse_modules(word, rest)?)),
         "secrets" => Ok(Command::Secrets(parse_secrets(rest)?)),
@@ -199,6 +208,7 @@ fn serve(o: Options, flavor: String) -> Serve {
         flavor,
         service: o.service,
         migrate: o.migrate,
+        full: o.full,
     }
 }
 
@@ -227,13 +237,14 @@ fn read(command: &str, rest: &[String], allowed: &[&str]) -> Result<Options, Str
             return Err(texts::unknown_option(name, command));
         }
         // Options without a value: the next word is not their value.
-        if name == "--migrate" || name == "--json" || name == "--graph" {
+        if ["--migrate", "--json", "--graph", "--full"].contains(&name) {
             if inline.is_some() {
                 return Err(format!("{name} takes no value. Write {name}"));
             }
             found.migrate |= name == "--migrate";
             found.json |= name == "--json";
             found.graph |= name == "--graph";
+            found.full |= name == "--full";
             continue;
         }
         let value = match inline {
@@ -283,6 +294,12 @@ mod tests {
         assert_eq!(serve.target.source, "app.py");
         assert_eq!(serve.flavor, "dev");
         assert_eq!(serve.port, None);
+        assert!(!serve.full);
+        let Ok(Command::Dev(full)) = parse(&words("dev --full shop.py")) else {
+            panic!("not dev")
+        };
+        assert!(full.full && full.target.source == "shop.py");
+        assert!(parse(&words("run --full")).is_err());
     }
 
     #[test]

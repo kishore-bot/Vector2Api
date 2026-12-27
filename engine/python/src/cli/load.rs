@@ -55,14 +55,24 @@ fn not_installed(py: Python<'_>, error: PyErr) -> Failed {
     }
 }
 
+/// Puts the folder of the app first in `sys.path`, as the import of the target
+/// needs it. A template does the same before it imports ahead.
+pub(super) fn search_path(py: Python<'_>, target: &Target) -> PyResult<()> {
+    let folder = match target.is_file() {
+        true => target.folder().display().to_string(),
+        false => String::new(),
+    };
+    py.import("sys")?.getattr("path")?.call_method1("insert", (0, folder))?;
+    Ok(())
+}
+
 fn load_file<'py>(py: Python<'py>, target: &Target) -> Result<Bound<'py, PyAny>, Failed> {
     let path = PathBuf::from(&target.source);
     if !path.is_file() {
         return Err(Failed::Say(format!("no such file: {}", target.source)));
     }
     let sys = py.import("sys")?;
-    sys.getattr("path")?
-        .call_method1("insert", (0, target.folder().display().to_string()))?;
+    search_path(py, target)?;
     let stem = path
         .file_stem()
         .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
@@ -103,9 +113,7 @@ fn exec_file(py: Python<'_>, module: &Bound<'_, PyAny>, path: &Path, origin: &st
 }
 
 fn load_module<'py>(py: Python<'py>, target: &Target) -> Result<Bound<'py, PyAny>, Failed> {
-    py.import("sys")?
-        .getattr("path")?
-        .call_method1("insert", (0, ""))?;
+    search_path(py, target)?;
     let importlib = py.import("importlib")?;
     match importlib.call_method1("import_module", (&target.source,)) {
         Ok(module) => Ok(module),

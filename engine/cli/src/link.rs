@@ -1,17 +1,21 @@
 //! The link between `vector2 dev` and the app it starts: one TCP connection on
 //! 127.0.0.1, opened with a random token, so no other program can take it.
 //!
-//! The child says `loaded`, then `ready URL`. The parent says `go [PORT]` and
-//! `stop`. The first `stop` drains the requests, the second cuts them off. When
-//! the parent's end closes, the child stops by itself.
+//! The child says `loaded`, what it has loaded (see `report`), then
+//! `ready URL`. The parent says `go [PORT]` and `stop`. The first `stop` drains
+//! the requests, the second cuts them off. When the parent's end closes, the
+//! child stops by itself.
+//!
+//! A template (see `templates`) has the same link. The parent tells it
+//! `fork VALUE`, and the copy opens a link of its own with that value.
 
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, ErrorKind, Write};
 use std::net::TcpStream;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use ring::rand::{SecureRandom, SystemRandom};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader as AsyncReader, Lines};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader as AsyncReader};
 use tokio::net::{TcpListener, TcpStream as AsyncStream};
 
 /// The environment variable that holds `port:token` for the child.
@@ -20,6 +24,8 @@ const TOKEN_BYTES: usize = 32;
 /// How long a child may take to say its token. The app is imported after it.
 const HELLO_WAIT: Duration = Duration::from_secs(30);
 const LINE_WAIT: Duration = Duration::from_secs(5);
+/// The longest line that a child may send.
+const LINE_LIMIT: usize = 8192;
 
 /// Parent side: a listener and the value the child must send back.
 pub struct Listen {
@@ -54,12 +60,12 @@ impl Listen {
         let wanted = async {
             loop {
                 let (stream, _) = self.listener.accept().await.ok()?;
-                let mut lines = AsyncReader::new(stream).lines();
-                let said = tokio::time::timeout(LINE_WAIT, lines.next_line()).await;
-                if let Ok(Ok(Some(line))) = said
+                let mut peer = Peer::new(stream);
+                let said = tokio::time::timeout(LINE_WAIT, peer.line()).await;
+                if let Ok(Some(line)) = said
                     && line.trim() == self.token
                 {
-                    return Some(Peer { lines });
+                    return Some(peer);
                 }
             }
         };
@@ -72,14 +78,37 @@ impl Listen {
 
 /// Parent side of an open link.
 pub struct Peer {
-    lines: Lines<AsyncReader<AsyncStream>>,
+    stream: AsyncReader<AsyncStream>,
+    /// The part of a line that has come. It stays here when a wait is given up,
+    /// so no byte is lost.
+    part: Vec<u8>,
 }
 
 impl Peer {
+    fn new(stream: AsyncStream) -> Self {
+        Self {
+            stream: AsyncReader::new(stream),
+            part: Vec::new(),
+        }
+    }
+
+    /// The next line without its end. None at the end of the link, or when the
+    /// line is longer than a link may send.
+    pub async fn line(&mut self) -> Option<String> {
+        let room = (LINE_LIMIT + 1).saturating_sub(self.part.len()) as u64;
+        let mut limited = (&mut self.stream).take(room);
+        limited.read_until(b'\n', &mut self.part).await.ok()?;
+        if self.part.pop() != Some(b'\n') {
+            return None;
+        }
+        let line = String::from_utf8(std::mem::take(&mut self.part)).ok()?;
+        Some(line.trim_end_matches('\r').to_string())
+    }
+
     /// The text after `word` when the next line starts with it. None at the end
     /// of the link, or on another line.
     pub async fn says(&mut self, word: &str) -> Option<String> {
-        let line = self.lines.next_line().await.ok()??;
+        let line = self.line().await?;
         let mut parts = line.split_whitespace();
         if parts.next()? != word {
             return None;
@@ -89,20 +118,51 @@ impl Peer {
 
     /// Sends one line. A closed link is not an error here: the child has died.
     pub async fn tell(&mut self, line: &str) {
-        let stream = self.lines.get_mut().get_mut();
+        let stream = self.stream.get_mut();
         let _ = stream.write_all(format!("{line}\n").as_bytes()).await;
     }
 }
 
 /// Child side: the line reader, which stays with the thread that watches for `stop`.
-pub struct Reader(BufReader<TcpStream>);
+pub struct Reader(BufReader<TcpStream>, Vec<u8>);
+
+/// What a wait of a template for a line found.
+pub enum Heard {
+    Line(String),
+    /// Nothing came in this time.
+    Idle,
+    /// The other end is closed.
+    End,
+}
 
 /// Child side: the writer, shared by the thread of the server.
 pub struct Writer(TcpStream);
 
 impl Reader {
+    /// The next line, or `Idle` when none comes in `wait`.
+    pub fn heard(&mut self, wait: Duration) -> Heard {
+        if self.0.get_ref().set_read_timeout(Some(wait)).is_err() {
+            return Heard::End;
+        }
+        let read = self.0.read_until(b'\n', &mut self.1);
+        match read {
+            Ok(_) if self.1.last() == Some(&b'\n') => {
+                let line = String::from_utf8_lossy(&std::mem::take(&mut self.1)).into_owned();
+                Heard::Line(line.trim_end().to_string())
+            }
+            Ok(_) => Heard::End,
+            Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                Heard::Idle
+            }
+            Err(error) if error.kind() == ErrorKind::Interrupted => Heard::Idle,
+            Err(_) => Heard::End,
+        }
+    }
+
     /// The next line without its end, or None at the end of the link.
     pub fn line(&mut self) -> Option<String> {
+        // A version waits without a limit; a template waited with one.
+        let _ = self.0.get_ref().set_read_timeout(None);
         let mut line = String::new();
         match self.0.read_line(&mut line) {
             Ok(0) | Err(_) => None,
@@ -125,7 +185,7 @@ pub fn connect_child(value: &str) -> io::Result<(Reader, Writer)> {
     let mut stream = TcpStream::connect(("127.0.0.1", port))?;
     stream.write_all(format!("{token}\n").as_bytes())?;
     let reader = BufReader::new(stream.try_clone()?);
-    Ok((Reader(reader), Writer(stream)))
+    Ok((Reader(reader, Vec::new()), Writer(stream)))
 }
 
 /// Waits for `go [PORT]`. Gives the port to serve on, or None when the parent

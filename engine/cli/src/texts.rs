@@ -7,9 +7,10 @@ pub const HELP: &str = "\
 vector2: Vector2API, typed Python classes served by a Rust engine.
 
 Usage:
-  vector2 dev [TARGET] [--host HOST] [--port PORT]
-      Serve the app. Start it again after each change of a .py or .toml file.
-      A mistake in the code keeps the old version running.
+  vector2 dev [TARGET] [--host HOST] [--port PORT] [--full]
+      Serve the app. Load it again after each change of a .py or .toml file.
+      A mistake in the code keeps the old version running. --full starts a
+      fresh process for every change.
   vector2 run [TARGET] [--flavor FLAVOR] [--host HOST] [--port PORT] [--migrate]
       Serve the app as vector.toml says. FLAVOR is release (the default), uat or dev.
       Outside dev it first looks at each database and does not start when one is
