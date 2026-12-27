@@ -20,10 +20,10 @@ fn the_rule_is_in_the_text_of_each_database() {
     let step = Step::Find { model: task(), wheres: vec![], order: vec![], limit: None, lock: false };
     let plan = Plan { name: "p".into(), steps: vec![step], answer: Answer::Nothing };
     let ruled = restrict(&catalog(), &plan, &rules, 1, false).unwrap();
-    let (program, _) = compile_linked(&catalog(), &ruled.plan, &fields(&ruled.plan), 0, &ruled.links, None).unwrap();
+    let (program, _) = compile_linked(&catalog(), &ruled.plan, &fields(&ruled.plan), 0, &ruled.links, None, false).unwrap();
     let op = &program.ops[0];
     // Without the rule the statement does not name the column at all.
-    let (plain, _) = compile_linked(&catalog(), &plan, &fields(&plan), 0, &[], None).unwrap();
+    let (plain, _) = compile_linked(&catalog(), &plan, &fields(&plan), 0, &[], None, false).unwrap();
     assert!(!pg(&plain.ops[0]).sql.contains("owner"));
     assert!(pg(op).sql.contains("\"owner\" = $"), "{}", pg(op).sql);
     assert!(format!("{:?}", lite(op).steps).contains("owner"));

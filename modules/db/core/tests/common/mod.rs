@@ -58,6 +58,10 @@ pub struct Inner {
     pub parts: AtomicUsize,
     /// How many joined statements ran.
     pub joined: AtomicUsize,
+    /// Set: the fake locks and reads in one statement, as PostgreSQL does.
+    pub one_lock: AtomicBool,
+    /// How many statements went in each trip, in order.
+    pub sent: Mutex<Vec<usize>>,
 }
 
 /// Records every statement it is given; answers each read with the set number of rows.
@@ -65,6 +69,23 @@ pub struct Inner {
 pub struct Fake(pub Arc<Inner>);
 
 impl Fake {
+    pub fn locks_while_reading(&self) {
+        self.0.one_lock.store(true, Ordering::SeqCst);
+    }
+
+    fn trip(&self, statements: usize) {
+        if let Ok(mut sent) = self.0.sent.lock() {
+            sent.push(statements);
+        }
+    }
+
+    /// The statements of each trip.
+    pub fn trips(&self) -> Vec<Vec<Op>> {
+        let mut statements = self.statements().into_iter();
+        let sent = self.0.sent.lock().map(|sent| sent.clone()).unwrap_or_default();
+        sent.into_iter().map(|count| statements.by_ref().take(count).collect()).collect()
+    }
+
     pub fn reads(&self, rows: usize) {
         self.0.read_rows.store(rows, Ordering::SeqCst);
     }
@@ -196,6 +217,10 @@ impl Driver for Fake {
         Ok(())
     }
 
+    fn locks_while_reading(&self) -> bool {
+        self.0.one_lock.load(Ordering::SeqCst)
+    }
+
     fn prepare(&self, _catalog: &Catalog, op: &Op) -> Result<Prepared, String> {
         Ok(Prepared(op.clone()))
     }
@@ -208,14 +233,22 @@ impl Driver for Fake {
         ops.first().map(|op| Prepared(op.clone()))
     }
 
+    fn split_together(&self, _op: &Prepared, rows: FakeRows) -> Result<Vec<FakeRows>, Fault> {
+        self.0.joined.fetch_add(1, Ordering::SeqCst);
+        let parts = self.0.parts.load(Ordering::SeqCst);
+        Ok((0..parts).map(|_| FakeRows { rows: rows.rows.clone() }).collect())
+    }
+
     async fn run_together(&self, _begin: Begin, op: &Prepared, values: &[Datum]) -> Result<Vec<FakeRows>, Fault> {
         self.record(values);
         self.0.joined.fetch_add(1, Ordering::SeqCst);
+        self.trip(self.0.parts.load(Ordering::SeqCst));
         (0..self.0.parts.load(Ordering::SeqCst)).map(|_| self.statement(op)).collect()
     }
 
     async fn once(&self, _begin: Begin, op: &Prepared, values: &[Datum]) -> Result<FakeRows, Fault> {
         self.record(values);
+        self.trip(1);
         if self.0.hold_once.load(Ordering::SeqCst) {
             YieldOnce(false).await;
         }
@@ -232,6 +265,7 @@ impl Driver for Fake {
 
     async fn run(&self, _tx: &mut (), op: &Prepared, values: &[Datum]) -> Result<FakeRows, Fault> {
         self.record(values);
+        self.trip(1);
         if self.0.hold_run.load(Ordering::SeqCst) {
             YieldOnce(false).await;
         }
@@ -239,6 +273,7 @@ impl Driver for Fake {
     }
 
     async fn run_all(&self, _tx: &mut (), ops: &[(&Prepared, &[Datum])]) -> Result<Vec<FakeRows>, (usize, Fault)> {
+        self.trip(ops.len());
         let mut out = Vec::with_capacity(ops.len());
         for (place, (op, values)) in ops.iter().enumerate() {
             self.record(values);

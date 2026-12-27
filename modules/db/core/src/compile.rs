@@ -90,6 +90,8 @@ pub struct Build<'a> {
     pub model_now: Option<ModelId>,
     /// The cursor arguments of the pages, one for each page.
     pub cursors: Vec<crate::program::CursorSpec>,
+    /// The database can lock and read a row in one statement ([`crate::compile_lock`]).
+    pub one_lock: bool,
 }
 
 impl<'a> Build<'a> {
@@ -117,6 +119,7 @@ impl<'a> Build<'a> {
             odd_not: false,
             model_now: None,
             cursors: Vec::new(),
+            one_lock: false,
         }
     }
 
@@ -248,18 +251,15 @@ impl<'a> Build<'a> {
     /// A lock. The same lock twice in one transaction is one lock, if no write to
     /// its model came in between: the rows it holds are still the same.
     pub fn lock(&mut self, model: ModelId, filter: Filter) {
-        let op = Op::Lock { model, filter };
-        let last = self.last_write.get(usize::from(model.0)).copied().flatten();
-        let held = self
-            .ops
-            .iter()
-            .enumerate()
-            .any(|(index, known)| *known == op && last.is_none_or(|write| write < index));
-        if !held {
-            self.push_op(op, None);
+        if !crate::compile_lock::held(self, model, &filter) {
+            self.push_op(Op::Lock { model, filter }, None);
         }
-        // A count after a lock must not join a count from before it: the lock may
-        // have changed the rows that the older count saw.
+        self.locked(model);
+    }
+
+    /// A count after a lock must not join a count from before it: the lock may
+    /// have changed the rows that the older count saw.
+    pub(crate) fn locked(&mut self, model: ModelId) {
         if let Some(entry) = self.counts.get_mut(usize::from(model.0)) {
             *entry = None;
         }
@@ -325,9 +325,12 @@ impl<'a> Build<'a> {
             )));
         }
         let writes = self.ops.iter().any(is_write);
-        if !writes {
-            self.trips = crate::trips::join(std::mem::take(&mut self.trips));
-        }
+        let trips = std::mem::take(&mut self.trips);
+        self.trips = if writes {
+            crate::trips::join_after_writes(trips, &self.ops)
+        } else {
+            crate::trips::join(trips)
+        };
         let single = self.ops.len() == 1
             && self.trips.len() == 1
             && !writes
@@ -363,6 +366,7 @@ pub fn is_write(op: &Op) -> bool {
             | Op::UpdateMany { .. }
             | Op::Delete { .. }
             | Op::Lock { .. }
+            | Op::Select { lock: true, .. }
             | Op::Take { .. }
             | Op::Upsert { .. }
             | Op::Fixed { writes: true, .. }
@@ -382,10 +386,11 @@ pub fn slots_of(puts: &[(FieldId, Put)]) -> Vec<(FieldId, Slot)> {
 
 /// Compiles one variant of the plan: the `mask` says which `optional(...)` are left out.
 pub fn compile(cat: &Catalog, plan: &Plan, needed: &[Vec<FieldId>], mask: u64) -> Res<Compiled> {
-    compile_linked(cat, plan, needed, mask, &[], None)
+    compile_linked(cat, plan, needed, mask, &[], None, false)
 }
 
 /// [`compile`] with the conditions of `only` on the targets of written links.
+/// `one_lock` is [`crate::driver::Driver::locks_while_reading`].
 pub fn compile_linked(
     cat: &Catalog,
     plan: &Plan,
@@ -393,12 +398,14 @@ pub fn compile_linked(
     mask: u64,
     links: &[(ModelId, Cond)],
     opens: Option<&str>,
+    one_lock: bool,
 ) -> Res<Compiled> {
     let mut needed = needed.to_vec();
     crate::needed::with_keys(cat, plan, &mut needed);
     let needed = needed.as_slice();
     let mut build = Build::new(cat, plan, needed, mask);
     build.links = links;
+    build.one_lock = one_lock;
     if let Some(sql) = opens {
         // In the first trip, so it costs a statement and no trip.
         let actor = build.slot(Source::Actor);

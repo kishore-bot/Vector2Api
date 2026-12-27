@@ -109,6 +109,13 @@ pub trait Driver: Send + Sync + 'static {
     /// changes nothing: whether the database answers now (`db.alive/1`).
     fn alive(&self) -> impl Future<Output = Result<(), Fault>> + Send;
 
+    /// True when one statement can lock rows and read them, and after a wait
+    /// reads their newest version and checks its `WHERE` again: PostgreSQL and
+    /// MySQL at READ COMMITTED.
+    fn locks_while_reading(&self) -> bool {
+        false
+    }
+
     /// Runs at startup, without a connection.
     ///
     /// # Errors
@@ -141,6 +148,16 @@ pub trait Driver: Send + Sync + 'static {
         _values: &[Datum],
     ) -> impl Future<Output = Result<Vec<Self::Rows>, Fault>> + Send {
         std::future::ready(Err(Fault::Broken("this database runs its statements one by one".into())))
+    }
+
+    /// The rows of each statement out of the one answer of what
+    /// [`Driver::prepare_together`] made, when [`Driver::run_all`] ran it behind
+    /// the writes of a transaction.
+    ///
+    /// # Errors
+    /// The answer does not have the form of that statement.
+    fn split_together(&self, _op: &Self::Prepared, _rows: Self::Rows) -> Result<Vec<Self::Rows>, Fault> {
+        Err(Fault::Broken("this database runs its statements one by one".into()))
     }
 
     /// What several reads of a plan run on, when nothing is written or locked.

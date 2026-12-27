@@ -57,6 +57,11 @@ impl Driver for MyDriver {
         answer
     }
 
+    fn locks_while_reading(&self) -> bool {
+        // The transactions are READ COMMITTED.
+        true
+    }
+
     fn prepare(&self, catalog: &Catalog, op: &Op) -> Result<Prepared, String> {
         prepare(catalog, op)
     }

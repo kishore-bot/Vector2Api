@@ -2,6 +2,8 @@
 //! statement. After a failed statement only a rollback is sent: COMMIT is never
 //! sent, and a closed transaction takes no statement.
 
+use std::time::Duration;
+
 use futures_util::future::{join, join_all};
 use v2_db::datum::Datum;
 use v2_db::driver::{Begin, Fault};
@@ -46,15 +48,11 @@ pub struct PgTx {
 }
 
 impl PgTx {
-    pub(crate) fn new(lease: Lease, begin: Begin) -> Self {
-        let access = if begin.writes { "READ WRITE" } else { "READ ONLY" };
-        // SET LOCAL lasts until the end of the transaction: it limits every statement in it.
-        let millis = begin.limit.as_millis().max(1);
+    /// `standing` is the statement limit that every connection is opened with.
+    pub(crate) fn new(lease: Lease, begin: Begin, standing: Duration) -> Self {
         Self {
             lease: Some(lease),
-            begin: Some(format!(
-                "BEGIN ISOLATION LEVEL READ COMMITTED {access}; SET LOCAL statement_timeout = {millis}"
-            )),
+            begin: Some(opening(begin, standing)),
             plain: false,
             state: State::Open,
         }
@@ -101,21 +99,21 @@ impl PgTx {
         answer
     }
 
-    /// Several statements sent without waiting between them. The answer is the
-    /// first fault in the order given, and the transaction is faulted then.
-    /// The error names the statement that failed (0 for `BEGIN`).
-    pub(crate) async fn run_all(
-        &mut self,
-        ops: &[(&Prepared, &[Datum])],
-    ) -> Result<Vec<PgRows>, (usize, Fault)> {
-        self.check_open().map_err(|fault| (0, fault))?;
+    /// Several statements sent without waiting between them. The answers are
+    /// those before the first fault in the order given, and then that fault with
+    /// the statement that had it (0 for `BEGIN`): the caller looks at the earlier
+    /// answers first. After a fault the transaction is faulted.
+    pub(crate) async fn run_all(&mut self, ops: &[(&Prepared, &[Datum])]) -> Answers {
+        if let Err(fault) = self.check_open() {
+            return (Vec::new(), Some((0, fault)));
+        }
         self.state.enter();
         let begin = self.begin.take();
         let answer = match self.lease.as_mut() {
-            None => Err((0, Fault::Closed)),
+            None => (Vec::new(), Some((0, Fault::Closed))),
             Some(lease) => all(lease.conn(), begin, ops).await,
         };
-        if answer.is_ok() {
+        if answer.1.is_none() {
             self.state.leave();
         }
         answer
@@ -173,6 +171,18 @@ impl PgTx {
     }
 }
 
+/// The text that opens a transaction. `SET LOCAL` lasts until its end; it is
+/// only sent for a limit that the connection does not have already.
+fn opening(begin: Begin, standing: Duration) -> String {
+    let access = if begin.writes { "READ WRITE" } else { "READ ONLY" };
+    let mut text = format!("BEGIN ISOLATION LEVEL READ COMMITTED {access}");
+    let millis = begin.limit.as_millis().max(1);
+    if millis != standing.as_millis().max(1) {
+        text.push_str(&format!("; SET LOCAL statement_timeout = {millis}"));
+    }
+    text
+}
+
 /// Sends the end of the transaction. The connection goes back when the answer
 /// is clean; otherwise it is closed and the fault is the answer.
 async fn end(lease: &mut Lease, sql: &str) -> Result<(), Fault> {
@@ -205,15 +215,17 @@ async fn one(
     }
 }
 
+/// The answers before the first fault, and that fault with its statement.
+pub(crate) type Answers = (Vec<PgRows>, Option<(usize, Fault)>);
+
 /// `BEGIN` (when still unsent) and all statements, sent together.
-async fn all(
-    conn: &mut Conn,
-    begin: Option<String>,
-    ops: &[(&Prepared, &[Datum])],
-) -> Result<Vec<PgRows>, (usize, Fault)> {
+async fn all(conn: &mut Conn, begin: Option<String>, ops: &[(&Prepared, &[Datum])]) -> Answers {
     let mut statements = Vec::with_capacity(ops.len());
     for (index, (prepared, _)) in ops.iter().enumerate() {
-        statements.push(conn.prepare(&prepared.sql).await.map_err(|fault| (index, fault))?);
+        match conn.prepare(&prepared.sql).await {
+            Ok(statement) => statements.push(statement),
+            Err(fault) => return (Vec::new(), Some((index, fault))),
+        }
     }
     let conn: &Conn = conn;
     let sent = join_all(
@@ -225,17 +237,33 @@ async fn all(
         Some(begin) => join(conn.batch(&begin), sent).await,
         None => (Ok(()), sent.await),
     };
-    began.map_err(|fault| (0, fault))?;
+    if let Err(fault) = began {
+        return (Vec::new(), Some((0, fault)));
+    }
     let mut out = Vec::with_capacity(answers.len());
     for (index, answer) in answers.into_iter().enumerate() {
-        out.push(answer.map_err(|fault| (index, fault))?);
+        match answer {
+            Ok(rows) => out.push(rows),
+            Err(fault) => return (out, Some((index, fault))),
+        }
     }
-    Ok(out)
+    (out, None)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_limit_is_only_set_when_the_connection_has_another() {
+        let five = Duration::from_secs(5);
+        let begin = |writes, limit| Begin { writes, limit };
+        assert_eq!(opening(begin(true, five), five), "BEGIN ISOLATION LEVEL READ COMMITTED READ WRITE");
+        assert_eq!(
+            opening(begin(false, Duration::from_secs(2)), five),
+            "BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY; SET LOCAL statement_timeout = 2000"
+        );
+    }
 
     #[test]
     fn a_dropped_statement_future_leaves_the_transaction_faulted() {

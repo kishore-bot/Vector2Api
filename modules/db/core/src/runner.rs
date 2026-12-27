@@ -293,16 +293,29 @@ impl<D: Driver, P: Pause> Db<D, P> {
                             "a read without a transaction has more than one statement".into(),
                         )));
                     };
+                    // The reads behind the last write may go as one statement.
+                    let tail = variant
+                        .tails
+                        .iter()
+                        .find(|tail| tail.ops.end == trip.ops.end && tail.ops.start >= trip.ops.start)
+                        .and_then(|tail| Some((tail, tail.prepared(&self.driver, &self.catalog)?)));
+                    let single = trip.ops.start..tail.map_or(trip.ops.end, |(tail, _)| tail.ops.start);
                     let mut values = Vec::with_capacity(trip.ops.len());
-                    for index in trip.ops.clone() {
+                    for index in single.clone() {
                         values.push(values_of(variant, index, &slots)?);
                     }
-                    let mut batch = Vec::with_capacity(trip.ops.len());
-                    for (index, values) in trip.ops.clone().zip(&values) {
+                    if let Some((tail, _)) = tail {
+                        values.push(tail.statement.values(&slots));
+                    }
+                    let mut batch = Vec::with_capacity(values.len());
+                    for (index, values) in single.zip(&values) {
                         let statement = ready.prepared(&self.driver, &self.catalog, variant, index)?;
                         batch.push((statement, values.as_ref()));
                     }
-                    let rows = self
+                    if let (Some((_, statement)), Some(values)) = (tail, values.last()) {
+                        batch.push((statement, values.as_ref()));
+                    }
+                    let mut rows = self
                         .driver
                         .run_all(tx, &batch)
                         .await
@@ -310,6 +323,14 @@ impl<D: Driver, P: Pause> Db<D, P> {
                             let index = trip.ops.start + place.min(trip.ops.len() - 1);
                             self.named(&program.ops[index], fault)
                         })?;
+                    if let Some((tail, statement)) = tail {
+                        let parts = rows
+                            .pop()
+                            .ok_or_else(|| Fault::Broken("the joined read gave no answer".into()))
+                            .and_then(|one| self.driver.split_together(statement, one))
+                            .map_err(|fault| self.named(&program.ops[tail.ops.start], fault))?;
+                        rows.extend(parts);
+                    }
                     for (index, found) in trip.ops.clone().zip(rows) {
                         results[index] = Some(found);
                     }

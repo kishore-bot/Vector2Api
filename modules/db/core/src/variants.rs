@@ -27,6 +27,8 @@ pub(crate) struct Recipe {
     pub links: Vec<(ModelId, Cond)>,
     /// The first statement of the plan, when it writes an audited model.
     pub opens: Option<std::sync::Arc<str>>,
+    /// [`Driver::locks_while_reading`] of the database.
+    pub one_lock: bool,
 }
 
 pub struct Variants<D: Driver> {
@@ -97,7 +99,7 @@ impl<D: Driver> Variants<D> {
             .ok_or_else(|| broken(format!("variant {number} was not made")))?;
         let mask = (number & ((1 << self.optional) - 1)) as u64;
         let (program, _) =
-            crate::compile::compile_linked(cat, &recipe.plan, &recipe.needed, mask, &recipe.links, recipe.opens.as_deref())
+            crate::compile::compile_linked(cat, &recipe.plan, &recipe.needed, mask, &recipe.links, recipe.opens.as_deref(), recipe.one_lock)
                 .map_err(|error| broken(format!("{error:?}")))?;
         let variant = Box::new(Variant::new(program));
         // A call that loses this race may keep one more than the limit.

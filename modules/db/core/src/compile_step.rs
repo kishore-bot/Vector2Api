@@ -63,8 +63,15 @@ fn get(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
     });
     and_wheres(b, &mut parts, wheres)?;
     let filter = Filter::All(parts);
+    // The read takes the lock itself, where nothing but the row decides it.
+    let mut locking = false;
     if *lock {
-        b.lock(*model, filter.clone());
+        if b.one_lock && crate::compile_lock::of_the_row(&filter) {
+            locking = !crate::compile_lock::held(b, *model, &filter);
+            b.locked(*model);
+        } else {
+            b.lock(*model, filter.clone());
+        }
     }
     let cols = b.needed[index].clone();
     let limit = b.constant(Datum::Int(1));
@@ -75,7 +82,7 @@ fn get(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
             filter,
             order: Vec::new(),
             limit,
-            lock: false,
+            lock: locking,
         },
         None,
     );

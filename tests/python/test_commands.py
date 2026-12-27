@@ -13,6 +13,7 @@ from vector2.errors import StartupError
 class FakeApp:
     def __init__(self):
         self.events = []
+        self._once_hours = 24
 
     def _open_modules(self):
         self.events.append("open")

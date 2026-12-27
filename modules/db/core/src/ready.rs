@@ -38,6 +38,8 @@ pub struct Variant<D: Driver> {
     pub prepared: Box<[OnceLock<D::Prepared>]>,
     /// The reads that may go as one statement.
     pub(crate) together: Option<Together<D>>,
+    /// In a program that writes: the reads behind the last write of a trip.
+    pub(crate) tails: Box<[Together<D>]>,
 }
 
 /// The variants of one set of rules.
@@ -70,7 +72,8 @@ impl<D: Driver> Variant<D> {
         let prepared = (0..program.ops.len()).map(|_| OnceLock::new()).collect();
         let statements = program.ops.iter().map(Statement::new).collect();
         let together = Together::of(&program);
-        Self { program, statements, prepared, together }
+        let tails = Together::tails(&program);
+        Self { program, statements, prepared, together, tails }
     }
 }
 
@@ -128,7 +131,7 @@ pub fn build<D: Driver>(
         })?;
         let mut made = Vec::with_capacity(masks.len());
         for optional in masks {
-            let (program, found) = crate::compile::compile_linked(cat, &ruled, &needed, optional as u64, &links, opens.as_deref())?;
+            let (program, found) = crate::compile::compile_linked(cat, &ruled, &needed, optional as u64, &links, opens.as_deref(), driver.locks_while_reading())?;
             if optional == 0 {
                 if found.len() != given_count {
                     return Err(fail("compile_plan", "internal: the number of optional(...) conditions does not match the check".into()));
@@ -142,7 +145,8 @@ pub fn build<D: Driver>(
             }
             made.push((optional, variant));
         }
-        variants.block(made, Recipe { plan: ruled, needed, links, opens: opens.clone() });
+        let one_lock = driver.locks_while_reading();
+        variants.block(made, Recipe { plan: ruled, needed, links, opens: opens.clone(), one_lock });
         Ok(start)
     };
     block(0, false, &mut variants)?;
@@ -166,7 +170,7 @@ pub fn build<D: Driver>(
 
 /// Prepares every statement of a variant now, so a driver refuses at startup.
 fn prepare<D: Driver>(driver: &D, cat: &Catalog, variant: &Variant<D>) -> Result<(), String> {
-    if let Some(together) = &variant.together {
+    for together in variant.together.iter().chain(variant.tails.iter()) {
         let _ = together.prepared(driver, cat);
     }
     for (index, statement) in variant.statements.iter().enumerate() {
@@ -190,7 +194,7 @@ impl<D: Driver> Ready<D> {
         let tables = PlanTables::default();
         let mut variants = Variants::new(0);
         let plan = Plan { name: name.clone(), steps: Vec::new(), answer: crate::plan::Answer::Nothing };
-        variants.block(vec![(0, variant)], Recipe { plan, needed: Vec::new(), links: Vec::new(), opens: None });
+        variants.block(vec![(0, variant)], Recipe { plan, needed: Vec::new(), links: Vec::new(), opens: None, one_lock: false });
         Ok(Self { name, givens: Box::default(), variants, tables, keep: None, relevant: 0, blocks: Box::default() })
     }
 

@@ -20,7 +20,7 @@ fn the_rule_is_in_the_text() {
     // Only the projects: no task cascades from them in this test.
     tables.models.truncate(1);
     let text = |plan: &Plan| {
-        let (program, _) = compile_linked(&tables, plan, &fields(plan), 0, &[], None).expect("compiled");
+        let (program, _) = compile_linked(&tables, plan, &fields(plan), 0, &[], None, false).expect("compiled");
         let op = program.ops.last().expect("a statement");
         format!("{:?}", driver().prepare(&tables, op).expect("prepared"))
     };

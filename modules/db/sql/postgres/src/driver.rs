@@ -86,6 +86,11 @@ impl Driver for PgDriver {
         answer
     }
 
+    fn locks_while_reading(&self) -> bool {
+        // The transactions are READ COMMITTED.
+        true
+    }
+
     fn prepare(&self, catalog: &Catalog, op: &Op) -> Result<Prepared, String> {
         prepare(catalog, op)
     }
@@ -112,7 +117,7 @@ impl Driver for PgDriver {
 
     async fn begin(&self, begin: Begin) -> Result<PgTx, Fault> {
         let lease = self.pool.lease().await?;
-        Ok(PgTx::new(lease, begin))
+        Ok(PgTx::new(lease, begin, self.statement))
     }
 
     fn prepare_together(&self, catalog: &Catalog, ops: &[Op]) -> Option<Prepared> {
@@ -128,6 +133,10 @@ impl Driver for PgDriver {
         .map_err(|fault| fault_for(op, fault));
         finish(lease, &answer).await;
         answer
+    }
+
+    fn split_together(&self, op: &Prepared, rows: PgRows) -> Result<Vec<PgRows>, Fault> {
+        records::split(&rows, &op.widths)
     }
 
     async fn begin_reads(&self, _begin: Begin) -> Result<PgTx, Fault> {
@@ -146,17 +155,9 @@ impl Driver for PgDriver {
         tx: &mut PgTx,
         ops: &[(&Prepared, &[Datum])],
     ) -> Result<Vec<PgRows>, (usize, Fault)> {
-        let answers = match tx.run_all(ops).await {
-            Ok(answers) => answers,
-            Err((index, fault)) => {
-                tx.mark_faulted();
-                let fault = match ops.get(index) {
-                    Some((op, _)) => fault_for(op, fault),
-                    None => fault,
-                };
-                return Err((index, fault));
-            }
-        };
+        let (answers, failed) = tx.run_all(ops).await;
+        // In the order given: an earlier answer may refuse (an owner that is not
+        // there) before the statement that the server refused.
         let mut out = Vec::with_capacity(answers.len());
         for (index, ((op, values), rows)) in ops.iter().zip(answers).enumerate() {
             match settle(op, values, rows).map_err(|fault| fault_for(op, fault)) {
@@ -167,7 +168,17 @@ impl Driver for PgDriver {
                 }
             }
         }
-        Ok(out)
+        match failed {
+            None => Ok(out),
+            Some((index, fault)) => {
+                tx.mark_faulted();
+                let fault = match ops.get(index) {
+                    Some((op, _)) => fault_for(op, fault),
+                    None => fault,
+                };
+                Err((index, fault))
+            }
+        }
     }
 
     async fn commit(&self, tx: PgTx) -> Result<(), Fault> {

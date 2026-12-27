@@ -88,6 +88,16 @@ function that writes and locks nothing sends them as ONE statement, without a
 transaction; `statement_timeout` then limits the whole load. MySQL, SQLite,
 MongoDB and Neo4j run the reads one after another.
 
+## Functions that write
+
+A function that writes sends the reads behind its last write together with that
+write. PostgreSQL gets them as ONE statement, after the writes and in the same
+transaction, so they see them; `statement_timeout` then limits these reads
+together, not each one. `get(..., lock=True)` is one statement on
+PostgreSQL and MySQL: after a wait for the other transaction it reads the newest
+row, and a row that was removed or left the tenant is not found. With a rule of
+`only` that looks into another table, the lock stays a statement of its own.
+
 ## Optional filters
 
 `optional(cond)` is left out when its argument is `None`. The condition uses one
