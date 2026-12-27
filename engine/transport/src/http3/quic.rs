@@ -236,6 +236,16 @@ impl<B: Buf> quic::SendStream<B> for BidiStream<B> {
     }
 }
 
+impl<B: Buf> quic::SendStreamUnframed<B> for BidiStream<B> {
+    fn poll_send<D: Buf>(
+        &mut self,
+        cx: &mut Context<'_>,
+        buf: &mut D,
+    ) -> Poll<Result<usize, StreamErrorIncoming>> {
+        self.send.poll_send(cx, buf)
+    }
+}
+
 pub(crate) struct RecvStream {
     stream: quinn::RecvStream,
     /// Only on request streams.
@@ -308,6 +318,21 @@ impl<B: Buf> SendStream<B> {
             stream,
             writing: None,
         }
+    }
+}
+
+/// Bytes without an HTTP/3 frame, for the stream of a session.
+impl<B: Buf> quic::SendStreamUnframed<B> for SendStream<B> {
+    fn poll_send<D: Buf>(
+        &mut self,
+        cx: &mut Context<'_>,
+        buf: &mut D,
+    ) -> Poll<Result<usize, StreamErrorIncoming>> {
+        ready!(quic::SendStream::<B>::poll_ready(self, cx))?;
+        let written = ready!(Pin::new(&mut self.stream).poll_write(cx, buf.chunk()))
+            .map_err(write_error)?;
+        buf.advance(written);
+        Poll::Ready(Ok(written))
     }
 }
 

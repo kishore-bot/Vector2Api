@@ -21,6 +21,7 @@ async fn start() -> TestServer {
     let rule = SessionRule {
         input: SessionInput::Bytes,
         origins: Arc::new(Origins::new(&["https://a.example".to_owned()])),
+        protocols: Vec::new(),
     };
     let echo = Route::new(Method::GET, "/echo", |call, _| {
         let link = call.session.expect("a session route");

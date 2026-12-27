@@ -1,8 +1,9 @@
 # Live sessions
 
-A `@session` method talks with one client over a WebSocket. WebSocket is built
-into the engine: there is no module to add. It runs over HTTP/1.1, so the app
-needs the TCP listener (`[server] http_tcp = true`).
+A `@session` method talks with one client over a WebSocket or a WebTransport
+session. Both are built into the engine: there is no module to add. The app code
+is the same for both. WebSocket runs over HTTP/1.1, so it needs the TCP listener
+(`[server] http_tcp = true`). WebTransport runs over HTTP/3.
 
 ```python
 from dataclasses import dataclass
@@ -118,3 +119,57 @@ access token connects again after a 4401, with a fresh one.
 A session takes a seat of `[limits] max_live` (64), with a share for each tenant
 (a quarter) and each caller (a sixteenth). `max_inflight` of a unit and of a
 tenant count the opening only.
+
+## WebTransport
+
+A client opens a session with an extended `CONNECT` (`:protocol = webtransport`)
+on the path of the session, then opens one bidirectional stream and sends every
+message on it. Both ways, a message is 4 bytes of length (big endian) and then
+the message. The highest bit of the length says that the message is binary: set
+it for `bytes`, leave it clear for text (JSON). The server sends nothing before
+the client has opened the stream. Other streams and datagrams are not used.
+
+The close codes above come in `CLOSE_WEBTRANSPORT_SESSION`, and the client may
+close with that capsule or by ending its stream. There is no ping: the QUIC
+connection is kept alive, and `[limits] idle_timeout` ends it when the client is
+gone. One connection carries one session, and no other request after it.
+
+A browser sends no `Authorization` header and no cookie with `new
+WebTransport(url)`, so from a browser only a public session opens. `Origin` is
+checked as for WebSocket. A module session with `protocols` is WebSocket only.
+The seats of `max_live` count for each listener.
+
+## Sessions of modules
+
+A module serves sessions with `[[sessions]]` in its `module.toml`:
+
+```toml
+[[sessions]]
+path = "/chat/{room}"
+service = "chat.session/1"
+allow = "chat.use"          # or public = true
+messages = "both"           # "text" (the default), "bytes" or "both"
+max_message = 65536         # not over [limits] max_body_bytes
+protocols = ["chat.v1"]     # Sec-WebSocket-Protocol
+headers = ["x-client"]      # headers that the service gets
+```
+
+The handshake, `Origin`, the caller, the seats, pings, limits, close codes and
+the recheck of rights are those of `@session` above. With `protocols`, the first
+one that the client offers and the module knows is chosen; else the answer is 400.
+`messages` says what the client may send; another kind closes with 1007.
+
+The service is called once for each session and runs as long as it, with
+`[path values, [[header, value], ...], asker or NULL, session INT, protocol or NULL]`.
+Its answer is the close code: nothing is 1000, a number is 1000 or 3000 to 4999,
+and an error closes like an error of `@session`.
+
+| Engine service | Arguments and answer |
+| --- | --- |
+| `engine.session_next/1` | `[session]` to `[BOOL is text, BYTES]`, or NULL when the session is over |
+| `engine.session_send/1` | `[session, BOOL is text, BYTES]`. It waits while the client is slow; `E_SESSION_CLOSED` once over, `E_TOO_LARGE` above `session_send_bytes` |
+| `engine.session_close/1` | `[session, code]` |
+
+Name them in `uses`. A session number works only for the module that serves it,
+and only while its service runs (`E_NOT_FOUND` else). The handle of the asker
+ends with the session. A flow as the answer of the service is not supported.

@@ -1479,16 +1479,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "h3-datagram"
-version = "0.0.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "33506259bf069eb8ea1163917f9712bcb0826a8f347ea8d56eba19a3c6f00640"
-dependencies = [
- "bytes",
- "h3",
-]
-
-[[package]]
 name = "h3-quinn"
 version = "0.0.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1497,7 +1487,6 @@ dependencies = [
  "bytes",
  "futures-util",
  "h3",
- "h3-datagram",
  "quinn",
  "tokio-util",
 ]
@@ -4938,6 +4927,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "v2-fixture-echo"
+version = "2.0.0-dev"
+dependencies = [
+ "v2-sdk",
+]
+
+[[package]]
 name = "v2-fixture-flow"
 version = "2.0.0-dev"
 dependencies = [
@@ -5742,24 +5738,6 @@ dependencies = [
  "v2-client",
  "v2-db-use",
  "v2-sdk",
-]
-
-[[package]]
-name = "v2-webtransport"
-version = "2.0.0-dev"
-dependencies = [
- "bytes",
- "h3",
- "h3-datagram",
- "h3-quinn",
- "http",
- "quinn",
- "tokio",
- "v2-core",
- "v2-kit",
- "v2-runtime",
- "v2-security",
- "v2-transport",
 ]
 
 [[package]]

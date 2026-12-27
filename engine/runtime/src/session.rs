@@ -11,4 +11,4 @@ mod tests;
 
 pub(crate) use open::upgrade_needed;
 pub use link::{Frame, Received, SessionEvent, SessionLimits, SessionLink, Sent};
-pub use rule::{Incoming, SessionInput, SessionRule};
+pub use rule::{Incoming, SessionInput, SessionRule, NoProtocol, choose_protocol};

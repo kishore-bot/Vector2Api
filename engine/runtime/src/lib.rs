@@ -25,6 +25,7 @@ pub use request::{BodyRule, Call, Head, RawRequest};
 pub use route::Route;
 pub use service::{Reply, Service};
 pub use session::{
+    NoProtocol, choose_protocol,
     Frame, Incoming, Received, Sent, SessionEvent, SessionInput, SessionLimits, SessionLink,
     SessionRule,
 };

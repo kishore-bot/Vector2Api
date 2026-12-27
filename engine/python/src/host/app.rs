@@ -296,16 +296,21 @@ impl App {
         found
     }
 
-    /// A session is opened over HTTP/1.1, which only the TCP listener speaks.
+    /// A WebSocket is opened over HTTP/1.1, which only the TCP listener speaks.
     fn session_finding(&self, flavor: &str) -> Option<v2_config::rules::Finding> {
-        let session = self.operations.iter().find(|(one, _)| one.session.is_some())?;
+        let own = self.operations.iter().find(|(one, _)| one.session.is_some());
+        let place = own.map(|session| session.0.name.clone()).or_else(|| {
+            let mut routes = self.modules.as_ref()?.web_routes().iter();
+            let route = routes.find(|route| route.session.is_some())?;
+            Some(format!("{} of {}", route.path, route.module))
+        })?;
         (!self.server.http_tcp).then(|| v2_config::rules::Finding {
             flavor: flavor.into(),
             rule: "sessions",
             refused: false,
             setting: "[server] http_tcp".into(),
-            place: session.0.name.clone(),
-            message: "no client can open the session without the TCP listener. Set http_tcp = true.".into(),
+            place,
+            message: "without the TCP listener only WebTransport (HTTP/3) can open the session, not WebSocket. Set http_tcp = true.".into(),
         })
     }
 

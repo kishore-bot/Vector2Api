@@ -25,7 +25,7 @@ use tokio::time::{sleep, timeout};
 use v2_runtime::Service;
 
 use self::connection::connection;
-use self::quic::BidiStream;
+pub(crate) use self::quic::{BidiStream, ClientGone};
 pub use self::shared::resident_memory;
 use self::shared::{Shared, watch_memory};
 use crate::addresses::OpenAddresses;
@@ -33,6 +33,13 @@ use crate::group::{Seat, SeatIds};
 use crate::{Limits, Phase, Report, Running, Tls, Transport};
 
 type Stream = RequestStream<BidiStream<Bytes>, Bytes>;
+
+/// The stream that the client of a session opened, not yet read.
+pub(crate) struct DataStream {
+    pub(crate) stream: BidiStream<Bytes>,
+    /// Completes when the client has all that was written and finished.
+    pub(crate) delivered: ClientGone,
+}
 
 /// HTTP/3 over QUIC. There is no TCP fallback: when UDP is blocked, clients
 /// get a timeout instead of a silent downgrade.
@@ -60,7 +67,16 @@ impl Transport for Http3 {
         } = self;
         let mut endpoint = EndpointConfig::new(Arc::new(tls.reset_key()));
         let mut config = quinn::ServerConfig::with_crypto(tls.into_quic()?);
-        config.transport_config(Arc::new(quic_settings(&limits)?));
+        let mut transport = quic_settings(&limits)?;
+        // A session has no ping of its own: QUIC keeps a quiet one alive.
+        if service.has_sessions() && !limits.idle_timeout.is_zero() {
+            transport.keep_alive_interval(Some(limits.idle_timeout / 2));
+        }
+        if service.has_sessions() {
+            // WebTransport announces datagrams. Nothing reads them, so little is kept.
+            transport.datagram_receive_buffer_size(Some(16 * 1024));
+        }
+        config.transport_config(Arc::new(transport));
         let socket = match listen {
             Listen::On(addr) => bind(addr, false)?,
             Listen::Shared(socket, seat) => {
@@ -143,7 +159,7 @@ pub fn bind(addr: SocketAddr, shared: bool) -> io::Result<UdpSocket> {
 }
 
 /// Waits until the server is in `wanted` or a later phase.
-async fn reached(phase: &mut watch::Receiver<Phase>, wanted: Phase) {
+pub(crate) async fn reached(phase: &mut watch::Receiver<Phase>, wanted: Phase) {
     if phase.wait_for(|now| *now >= wanted).await.is_err() && wanted == Phase::Stop {
         // `Running` was dropped. That asks for a graceful stop, not a hard one.
         pending::<()>().await;

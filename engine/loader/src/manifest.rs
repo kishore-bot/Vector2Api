@@ -8,6 +8,7 @@ use crate::manifest_auth::{self, AuthSpec};
 use crate::manifest_door::{self, DoorSpec};
 use crate::manifest_provides::{self, Provides};
 use crate::manifest_routes::{self, WebRoute};
+use crate::manifest_sessions;
 use crate::uses::{self, UseSpec};
 
 /// The file that describes an installed module, next to its library.
@@ -174,7 +175,8 @@ pub fn parse(text: &str, place: &str) -> Result<Manifest, LoadError> {
     }
     let commands = crate::manifest_commands::parse(&root, &gives, place)?;
     crate::manifest_programs::check(&root, &commands, place)?;
-    let routes = manifest_routes::parse(&root, place, &gives, library)?;
+    let mut routes = manifest_routes::parse(&root, place, &gives, library)?;
+    routes.extend(manifest_sessions::parse(&root, place, &gives, library)?);
     let provides = manifest_provides::parse(&root, place)?;
     let uses = uses::parse(table.get("uses"), place)?;
     let door = manifest_door::parse(&root, place, &gives)?;

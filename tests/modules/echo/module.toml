@@ -1,0 +1,19 @@
+[module]
+name = "echo"
+about = "Fixture: serves live sessions that send back what they get"
+state = "trial"
+gives = ["echo.session/1"]
+uses = ["engine.session_next/1", "engine.session_send/1", "engine.session_close/1"]
+
+[[sessions]]
+path = "/echo/{room}"
+service = "echo.session/1"
+public = true
+messages = "both"
+headers = ["x-greeting"]
+
+[[sessions]]
+path = "/echo-named"
+service = "echo.session/1"
+allow = "echo.use"
+protocols = ["echo.v1"]

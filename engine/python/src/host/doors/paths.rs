@@ -172,6 +172,7 @@ mod tests {
             sets_cookies: false,
             client: true,
             rate: None,
+            session: None,
         };
         let section: Table = "path = \"/a\"\n[docs]\npath = \"/a/docs\"\n[db]\nkind = \"x\"\npath = \"/no\"\n"
             .parse()

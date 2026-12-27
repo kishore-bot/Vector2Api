@@ -32,10 +32,6 @@ pub trait Service: Send + Sync + 'static {
 
     /// Checks the head. The refusal in `Err` is sent without reading the body.
     fn admit(&self, head: &Head<'_>) -> Result<Call, Response>;
-    /// Checks a session upgrade before individual messages invoke the route.
-    fn check_session(&self, head: &Head<'_>) -> Result<Call, Response> {
-        self.admit(head)
-    }
     /// Whether any route is a live session. Without one, no upgrade is taken.
     fn has_sessions(&self) -> bool {
         false

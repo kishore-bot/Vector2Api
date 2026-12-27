@@ -187,6 +187,7 @@ pub(super) fn server<'py>(
             tenants: &tenants,
             deadline: app_of.limits.request_deadline,
             origins: app_of.web.origins(),
+            patience: app_of.limits.write_timeout,
         };
         let paths = made_paths::all(app_of, plan, &set)?;
         routes.extend(web_routes(&set, &paths, &shared, &mut rates)?);

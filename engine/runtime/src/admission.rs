@@ -28,7 +28,6 @@ impl App {
         head: &Head<'_>,
         trace: Option<&Arc<Trace>>,
         admission: Option<u16>,
-        invoke: bool,
     ) -> Result<Call, Response> {
         // Before routing: a preflight has no token and runs nothing.
         if let Some(answer) = self.preflight(head.method, head.headers) {
@@ -36,7 +35,7 @@ impl App {
         }
         let (index, path) = self.find_route(head, trace)?;
         let grant = self.grant(index, head, trace, admission)?;
-        self.values(grant, path, head, trace, admission, invoke)
+        self.values(grant, path, head, trace, admission)
     }
 
     /// The route of a head, and its path values. A HEAD is answered by the GET route.
@@ -78,7 +77,6 @@ impl App {
         head: &Head<'_>,
         trace: Option<&Arc<Trace>>,
         admission: Option<u16>,
-        invoke: bool,
     ) -> Result<Call, Response> {
         let index = grant.route;
         let route = &self.routes[index];
@@ -92,11 +90,7 @@ impl App {
         let values = values_of(route, head, path, trace, admission)?;
         body_type(route, head)?;
         let client = self.client(head);
-        let adaptive_permit = if invoke {
-            pacing(route, caller, identity.as_deref(), client)?
-        } else {
-            None
-        };
+        let adaptive_permit = pacing(route, caller, identity.as_deref(), client)?;
         let holds = Holds {
             caller,
             identity,
@@ -158,7 +152,7 @@ impl App {
         let (index, path) = self.find_route(head, trace)?;
         if index != call.route {
             drop(call);
-            return self.admit_head(head, trace, admission, true);
+            return self.admit_head(head, trace, admission);
         }
         let route = &self.routes[index];
         let values = values_of(route, head, path, trace, admission)?;

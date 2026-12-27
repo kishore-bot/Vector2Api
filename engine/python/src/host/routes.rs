@@ -132,7 +132,11 @@ pub(super) fn routes<'a>(
             .tenants(tenants.clone());
         if let Some(shape) = &from.session {
             let origins = door.origins.clone();
-            route = route.session(SessionRule { input: shape.input.clone(), origins });
+            route = route.session(SessionRule {
+                input: shape.input.clone(),
+                origins,
+                protocols: Vec::new(),
+            });
         }
         if let Some(version) = &from.version {
             route = route.version(version.clone());

@@ -23,6 +23,7 @@ use super::body::TcpBody;
 use super::io::{WriteDeadline, replay};
 use super::{CONNECTION_LIFETIME, State};
 use crate::h1_head::{read_head, rejection_bytes};
+use crate::live::Opening;
 use crate::websocket;
 
 /// An HTTP/1.1 connection answers this many requests, then says `Connection: close`.
@@ -31,7 +32,7 @@ const MAX_REQUESTS_PER_CONNECTION: u64 = 1_000;
 /// A connection that becomes a session once the 101 answer is out.
 pub(super) struct Leaving {
     io: OnUpgrade,
-    session: websocket::Opening,
+    session: Opening,
 }
 
 pub(super) async fn h1_connection(

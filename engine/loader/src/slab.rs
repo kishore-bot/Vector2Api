@@ -1,8 +1,8 @@
-//! Tickets: one slot for each running call. The number of a ticket holds a
+//! Tickets: one slot for each running call, or for anything else with a number. The number of a ticket holds a
 //! generation, so a late or repeated answer finds no slot and is ignored.
 
 /// A bounded table of slots. `limit` is the most calls that run at once.
-pub(crate) struct Slab<T> {
+pub struct Slab<T> {
     slots: Vec<Slot<T>>,
     free: Vec<u32>,
     used: usize,
@@ -23,7 +23,8 @@ fn unpack(ticket: u64) -> (u32, u32) {
 }
 
 impl<T> Slab<T> {
-    pub(crate) const fn new(limit: usize) -> Self {
+    #[must_use]
+    pub const fn new(limit: usize) -> Self {
         // A ticket number has 32 bits for the slot, so the limit has to fit.
         let limit = if limit > u32::MAX as usize { u32::MAX as usize } else { limit };
         Self {
@@ -35,7 +36,7 @@ impl<T> Slab<T> {
     }
 
     /// Gives a ticket, or `None` when `limit` calls already run.
-    pub(crate) fn insert(&mut self, value: T) -> Option<u64> {
+    pub fn insert(&mut self, value: T) -> Option<u64> {
         if self.used >= self.limit {
             return None;
         }
@@ -61,7 +62,7 @@ impl<T> Slab<T> {
     }
 
     /// Takes the value out. A ticket that is unknown, finished or old gives `None`.
-    pub(crate) fn remove(&mut self, ticket: u64) -> Option<T> {
+    pub fn remove(&mut self, ticket: u64) -> Option<T> {
         let (generation, index) = unpack(ticket);
         let slot = self.slots.get_mut(index as usize)?;
         if slot.generation != generation {
@@ -74,7 +75,8 @@ impl<T> Slab<T> {
         Some(value)
     }
 
-    pub(crate) fn get(&self, ticket: u64) -> Option<&T> {
+    #[must_use]
+    pub fn get(&self, ticket: u64) -> Option<&T> {
         let (generation, index) = unpack(ticket);
         let slot = self.slots.get(index as usize)?;
         if slot.generation != generation {

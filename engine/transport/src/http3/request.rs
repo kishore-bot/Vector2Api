@@ -26,6 +26,7 @@ use super::write::{WriteEnd, send, send_parts};
 use crate::finishing;
 use crate::flowing;
 use crate::session::Sessions;
+use crate::webtransport::{self, Server, Takeover};
 
 #[cold]
 #[inline(never)]
@@ -42,6 +43,7 @@ pub(super) async fn request(
     head_budget: Option<HeadBudget>,
     shared: Arc<Shared>,
     peer: IpAddr,
+    takeover: Option<Takeover>,
 ) {
     if profile::is_sampling() {
         sample_request();
@@ -71,6 +73,23 @@ pub(super) async fn request(
             return;
         }
     };
+    if let Some(takeover) = takeover.filter(|_| webtransport::asks(&head)) {
+        // A session has its own seats and no request deadline.
+        let sessions = shared
+            .event_sessions
+            .get_or_init(|| Arc::new(Sessions::of(&shared.limits)));
+        let server = Server { service: &shared.service, sessions, limits: &shared.limits };
+        let status = webtransport::serve(head, stream, server, peer, takeover).await;
+        if let Some(record) = record {
+            let outcome = match status {
+                StatusCode::OK => Outcome::Completed,
+                StatusCode::SERVICE_UNAVAILABLE | StatusCode::TOO_MANY_REQUESTS => Outcome::Overload,
+                _ => Outcome::Error,
+            };
+            record.finish(Some(status.as_u16()), outcome);
+        }
+        return;
+    }
     let asked = shared.service.asked(head.method(), head.headers());
     let place = shared.enter();
     if let Some(record) = &mut record {

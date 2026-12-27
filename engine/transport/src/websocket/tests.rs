@@ -17,21 +17,31 @@ use tokio_tungstenite::tungstenite::protocol::Role;
 use v2_runtime::{Frame, SessionInput, SessionLimits, SessionLink, SessionRule};
 use v2_security::Origins;
 
-use super::close::code_of;
-use super::drive::{Driven, drive};
+use super::wire::socket;
 use crate::Limits;
+use crate::live::{Driven, code_of, drive as run};
+
+async fn drive(
+    io: DuplexStream,
+    session: Driven,
+    work: impl Future<Output = StatusCode>,
+    allowed: impl FnMut() -> Result<(), StatusCode>,
+    stop: impl Future<Output = ()>,
+) {
+    let wire = socket(io, session.max_message, 1024).await;
+    run(wire, session, work, allowed, stop).await;
+}
 
 fn link() -> Arc<SessionLink> {
     SessionLink::new(SessionLimits { send_messages: 8, send_bytes: 1024 })
 }
 
 fn session(link: &Arc<SessionLink>, limits: Limits) -> Driven {
-    let rule = SessionRule { input: SessionInput::Bytes, origins: Arc::new(Origins::new(&[])) };
+    let rule = SessionRule { input: SessionInput::Bytes, origins: Arc::new(Origins::new(&[])), protocols: Vec::new() };
     Driven {
         link: link.clone(),
         rule: Arc::new(rule),
         max_message: limits.max_body_bytes,
-        send_bytes: 1024,
         limits,
     }
 }

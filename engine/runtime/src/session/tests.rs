@@ -64,6 +64,7 @@ fn the_reason_of_a_wrong_message_names_the_field() {
     let rule = SessionRule {
         input: SessionInput::Json(Type::Object(vec![size()])),
         origins: Arc::new(Origins::new(&[])),
+        protocols: Vec::new(),
     };
     let reason = rule.read(Bytes::from_static(br#"{"size":"big"}"#), true).unwrap_err();
     assert!(reason.starts_with("size: ") && reason.len() <= 123, "{reason}");
@@ -92,7 +93,7 @@ fn a_cookie_opens_a_session_only_with_an_allowed_origin() {
 
     let origins = Arc::new(Origins::new(&["https://a.example".to_owned()]));
     let cookie = CookieLogin { name: "__Host-s".into(), origins: origins.clone() };
-    let rule = SessionRule { input: SessionInput::Bytes, origins };
+    let rule = SessionRule { input: SessionInput::Bytes, origins, protocols: Vec::new() };
     let route = Route::new(Method::GET, "/live", |_, _| panic!("not run"))
         .identity_bearer(Arc::new(One))
         .cookie(Arc::new(cookie))
@@ -138,7 +139,7 @@ fn a_token_that_ends_also_ends_a_public_session() {
     }
 
     let auth = Arc::new(Ends(AtomicBool::new(false)));
-    let rule = SessionRule { input: SessionInput::Bytes, origins: Arc::new(Origins::new(&[])) };
+    let rule = SessionRule { input: SessionInput::Bytes, origins: Arc::new(Origins::new(&[])), protocols: Vec::new() };
     let route = Route::new(Method::GET, "/live", |_, _| panic!("not run"))
         .identity_bearer(auth.clone())
         .optional()
@@ -154,4 +155,31 @@ fn a_token_that_ends_also_ends_a_public_session() {
     auth.0.store(true, Relaxed);
     let refused = app.still_allowed(&head(&headers), true).map_err(|refusal| refusal.status);
     assert_eq!(refused, Err(StatusCode::UNAUTHORIZED));
+}
+
+#[test]
+fn a_module_takes_text_or_bytes_as_they_are() {
+    let origins = Arc::new(Origins::new(&[]));
+    let input = SessionInput::Raw { text: true, binary: false };
+    let rule = SessionRule { input, origins, protocols: Vec::new() };
+    assert!(matches!(rule.read(Bytes::from_static(b"{"), true), Ok(Incoming::Text(_))));
+    assert!(rule.read(Bytes::from_static(b"x"), false).is_err());
+}
+
+#[test]
+fn the_first_offered_protocol_that_is_known_is_chosen() {
+    let known = ["b".to_owned(), "c".to_owned()];
+    let mut headers = http::HeaderMap::new();
+    assert_eq!(super::choose_protocol(&[], &headers), Ok(None));
+    assert_eq!(super::choose_protocol(&known, &headers), Err(super::NoProtocol));
+    headers.insert("sec-websocket-protocol", http::HeaderValue::from_static("a, c, b"));
+    assert_eq!(super::choose_protocol(&known, &headers), Ok(Some("c")));
+}
+
+#[test]
+fn what_was_sent_stays_for_the_network_after_a_close() {
+    let link = SessionLink::new(SessionLimits { send_messages: 4, send_bytes: 16 });
+    link.send(Frame::Text(Bytes::from_static(b"last")));
+    link.close(1000);
+    assert_eq!(link.pop(), Some(Frame::Text(Bytes::from_static(b"last"))));
 }

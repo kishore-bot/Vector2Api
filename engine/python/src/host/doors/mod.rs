@@ -6,11 +6,14 @@
 mod about;
 mod access;
 mod around;
+mod asker;
 mod body;
 mod call;
 mod info;
 mod paths;
 mod pulse;
+mod session;
+mod session_route;
 mod web;
 mod web_answer;
 mod web_body;
@@ -137,6 +140,12 @@ impl Doors for Engine {
         }
         if service == "engine.body/1" {
             return body::answer(self.runtime(), args, switch, done);
+        }
+        match service {
+            "engine.session_next/1" => return session::next(self.runtime(), asker, args, switch, done),
+            "engine.session_send/1" => return session::send(self.runtime(), asker, args, switch, done),
+            "engine.session_close/1" => return session::close(asker, args, done),
+            _ => {}
         }
         self.call(args, switch, done);
     }

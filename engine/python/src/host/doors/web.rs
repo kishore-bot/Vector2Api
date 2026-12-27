@@ -13,10 +13,11 @@ use pyo3::PyResult;
 use pyo3::exceptions::PyRuntimeError;
 use v2_abi::Cell;
 use v2_core::{Error, Tenants};
-use v2_loader::{Holder, Set, WebRoute, close_handle, holds_flow, open_handle};
+use v2_loader::{Set, WebRoute, holds_flow};
 use v2_runtime::{Call, Reply, Route};
 use v2_security::{Origins, RateStore, RouteRate, Twice, cookie_value, local_rates};
 
+use super::asker::{Lease, with_asker};
 use super::web_answer::{failed, head_of, response_of};
 use super::web_body;
 use crate::host::auth::Door;
@@ -32,6 +33,8 @@ pub(crate) struct Shared<'a> {
     pub deadline: Duration,
     /// Who may send a cookie.
     pub origins: Arc<Origins>,
+    /// `write_timeout`: how long a module waits to send to a slow client.
+    pub patience: Duration,
 }
 
 /// The routes of the web paths, for the open set. They keep the set weakly.
@@ -44,6 +47,10 @@ pub(crate) fn routes(
     let mut routes = Vec::with_capacity(specs.len());
     for spec in specs {
         let service = modules::target(set, &spec.service, "")?;
+        if let Some(session) = &spec.session {
+            routes.push(super::session_route::route(set, service, spec, session, shared));
+            continue;
+        }
         let method = method_of(spec)?;
         let spec = Arc::new(spec.clone());
         let weak = Arc::downgrade(set);
@@ -87,20 +94,11 @@ fn method_of(spec: &WebRoute) -> PyResult<Method> {
     })
 }
 
-/// The handle of the caller of one module route. It ends with the answer, or when the call is dropped.
-struct Lease(u64);
-
-impl Drop for Lease {
-    fn drop(&mut self) {
-        close_handle(self.0);
-    }
-}
-
 /// The name a module asks for to learn that a request came from this computer.
 const LOCAL: &str = "vector-local";
 
 /// A text cell; a text too long for a cell is NULL, which the service sees as missing.
-fn text(value: &str) -> Cell<'_> {
+pub(super) fn text(value: &str) -> Cell<'_> {
     Cell::text(value).unwrap_or(Cell::NULL)
 }
 
@@ -120,7 +118,7 @@ fn from_allowed_origin(spec: &WebRoute, origins: &Origins, method: &Method, head
 
 /// The headers that the route names, then its cookies as `cookie:NAME`, then the
 /// client as `client:address`.
-fn pairs<'a>(
+pub(super) fn pairs<'a>(
     spec: &'a WebRoute,
     headers: &'a HeaderMap,
     address: Option<&'a str>,
@@ -179,21 +177,10 @@ fn run(
         return Reply::Now(Error::Forbidden.into());
     }
     let who = of_call(&mut call);
-    // The handle of the caller lasts as long as this call; it is the asker of the service.
-    let lease = match &who {
-        None => None,
-        Some(who) => {
-            let holder = Holder {
-                who: who.clone(),
-                depth: call.depth,
-                // A body that flows may take long, so its calls get their own time.
-                until: (!spec.body_flow).then(|| Instant::now() + deadline),
-            };
-            match open_handle(holder) {
-                Some(handle) => Some(Lease(handle)),
-                None => return Reply::Now(Error::Busy.into()),
-            }
-        }
+    // A body that flows may take long, so its calls get their own time.
+    let until = (!spec.body_flow).then(|| Instant::now() + deadline);
+    let Ok(lease) = Lease::of(who.as_ref(), call.depth, until) else {
+        return Reply::Now(Error::Busy.into());
     };
     let address = call.client.as_ref().map(ToString::to_string);
     let asks = spec.headers.iter().any(|name| name == LOCAL);
@@ -213,23 +200,6 @@ fn run(
     let pairs: Vec<[Cell<'_>; 2]> = pairs.iter().map(|(name, value)| [text(name), text(value)]).collect();
     let rows: Vec<Cell<'_>> = pairs.iter().map(|pair| Cell::list(pair).unwrap_or(Cell::NULL)).collect();
     let header_list = Cell::list(&rows).unwrap_or(Cell::NULL);
-    let permissions: Vec<Cell<'_>> = who.as_ref().map_or_else(Vec::new, |who| who.permissions().map(text).collect());
-    let permission_list = Cell::list(&permissions).unwrap_or(Cell::NULL);
-    let asker_items = match (&lease, &who) {
-        (Some(lease), Some(who)) => Some([
-            // A bit pattern, as `engine.call/1` reads it back: the top bit may be set.
-            Cell::int(lease.0 as i64),
-            text(who.tenant()),
-            text(who.user()),
-            permission_list,
-            Cell::bool(who.limited()),
-        ]),
-        _ => None,
-    };
-    let asker = asker_items
-        .as_ref()
-        .and_then(|items| Cell::list(items).ok())
-        .unwrap_or(Cell::NULL);
     // In place of the body: the number of `engine.body/1`.
     let flowing = match spec.body_flow {
         true => match raw.pieces.take() {
@@ -244,19 +214,21 @@ fn run(
     };
     // On the stack: a route without a rest passes the first six only.
     let count = 6 + usize::from(matched.is_some());
-    let items = [
-        text(raw.method.as_str()),
-        text(&raw.path),
-        text(&raw.query),
-        header_list,
-        asker,
-        body,
-        matched.unwrap_or(Cell::NULL),
-    ];
-    let Ok(args) = Cell::list(&items[..count]) else {
+    let pending = with_asker(lease.as_ref(), who.as_ref(), |asker| {
+        let items = [
+            text(raw.method.as_str()),
+            text(&raw.path),
+            text(&raw.query),
+            header_list,
+            asker,
+            body,
+            matched.unwrap_or(Cell::NULL),
+        ];
+        Cell::list(&items[..count]).map(|args| set.call(service, &args))
+    });
+    let Ok(pending) = pending else {
         return Reply::Now(Error::Internal.into());
     };
-    let pending = set.call(service, &args);
     let sets_cookies = spec.sets_cookies;
     let trailers = spec.trailers;
     // Only an answer to HEAD may say the length of a body that it does not send.
@@ -279,11 +251,7 @@ fn run(
             Err(wrong) => return wrong,
         };
         // The flow keeps the caller of the request as long as it runs.
-        let handle = lease.take().map(|lease| {
-            let number = lease.0;
-            std::mem::forget(lease);
-            number
-        });
+        let handle = lease.take().map(Lease::keep);
         match web_body::open(&set, service, answer, tenant.as_deref(), handle) {
             Ok(reader) => web_body::send(head, reader, trailers).await,
             Err(refused) => refused,
@@ -314,6 +282,7 @@ mod tests {
             sets_cookies,
             client: true,
             rate: None,
+            session: None,
         }
     }
 

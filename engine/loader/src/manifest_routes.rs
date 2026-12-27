@@ -6,6 +6,7 @@ use toml::{Table, Value};
 use v2_security::guarded_name;
 
 use crate::error::LoadError;
+use crate::manifest_sessions::SessionSpec;
 
 /// The most body bytes a module route takes when it says nothing else.
 pub const DEFAULT_MAX_BODY: usize = 1 << 20;
@@ -54,6 +55,8 @@ pub struct WebRoute {
     /// The service gets the address of the client.
     pub client: bool,
     pub rate: Option<RouteLimit>,
+    /// Set for a `[[sessions]]` table: a `GET` that only opens a live session.
+    pub session: Option<SessionSpec>,
 }
 
 const KEYS: [&str; 13] = [
@@ -199,6 +202,7 @@ fn one(item: &Value, number: usize, gives: &[String], fail: &impl Fn(String) -> 
         sets_cookies,
         client,
         rate,
+        session: None,
     })
 }
 

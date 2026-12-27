@@ -226,6 +226,16 @@ pub(super) fn app<'py>(
             .map(|(one, _)| (&one.method, one.path.as_str(), one.name.as_str()))
             .collect();
         check_web(plan.web_routes(), &paths, !has_callers)?;
+        for route in plan.web_routes() {
+            let most = route.session.as_ref().and_then(|session| session.max_message);
+            if most.is_some_and(|most| most > limits.max_body_bytes) {
+                stop!(
+                    "the session {} of {} has max_message over [limits] max_body_bytes. Lower it, or raise the limit.",
+                    route.path,
+                    route.module
+                );
+            }
+        }
     }
     let closed = compiled.iter().find(|(operation, _)| !operation.public);
     if let Some((closed, _)) = closed

@@ -103,7 +103,7 @@ impl Session {
     /// `(True, message)`, or `(False, a future to wait for)`.
     fn _take<'py>(&self, py: Python<'py>) -> PyResult<(bool, Bound<'py, PyAny>)> {
         match self.link.receive() {
-            Received::Message(Incoming::Bytes(bytes)) => {
+            Received::Message(Incoming::Bytes(bytes) | Incoming::Text(bytes)) => {
                 Ok((true, PyBytes::new(py, &bytes).into_any()))
             }
             Received::Message(Incoming::Data(data)) => {

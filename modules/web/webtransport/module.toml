@@ -1,6 +1,0 @@
-[module]
-name = "webtransport"
-about = "WebTransport over HTTP/3"
-state = "planned"
-needs = []
-gives = []

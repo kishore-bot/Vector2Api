@@ -85,6 +85,7 @@ type Wake = Box<dyn Fn() + Send + Sync>;
 pub struct SessionLink {
     state: Mutex<State>,
     wake: OnceLock<Wake>,
+    over: OnceLock<Wake>,
     limits: SessionLimits,
 }
 
@@ -97,7 +98,7 @@ impl fmt::Debug for SessionLink {
 impl SessionLink {
     #[must_use]
     pub fn new(limits: SessionLimits) -> Arc<Self> {
-        Arc::new(Self { state: Mutex::default(), wake: OnceLock::new(), limits })
+        Arc::new(Self { state: Mutex::default(), wake: OnceLock::new(), over: OnceLock::new(), limits })
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -124,6 +125,21 @@ impl SessionLink {
     /// How the app is told that it may go on. Set once, before the handler runs.
     pub fn on_change(&self, wake: impl Fn() + Send + Sync + 'static) {
         let _ = self.wake.set(Box::new(wake));
+    }
+
+    /// Runs once the network side is over: nothing of the session goes any more.
+    /// It may run twice, when the session is over already.
+    pub fn on_end(&self, over: impl Fn() + Send + Sync + 'static) {
+        let _ = self.over.set(Box::new(over));
+        if self.lock().ended {
+            self.run_over();
+        }
+    }
+
+    fn run_over(&self) {
+        if let Some(over) = self.over.get() {
+            over();
+        }
     }
 
     pub fn receive(&self) -> Received {
@@ -257,6 +273,7 @@ impl SessionLink {
         let waits = std::mem::take(&mut state.app_waits);
         drop(state);
         drop(flow);
+        self.run_over();
         self.wake_app(waits);
     }
 }

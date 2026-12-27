@@ -41,7 +41,7 @@ impl App {
         } else if cookie {
             return Err(Error::Forbidden.into());
         }
-        let call = self.admit_head(head, None, None, true)?;
+        let call = self.admit_head(head, None, None)?;
         Ok((call, rule))
     }
 

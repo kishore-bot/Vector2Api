@@ -254,6 +254,7 @@ mod tests {
             sets_cookies: false,
             client: false,
             rate: None,
+            session: None,
         };
         let all = || vec![route("/metrics"), route("/healthz"), route("/readyz")];
         let paths = |text: &str, module: &str| {

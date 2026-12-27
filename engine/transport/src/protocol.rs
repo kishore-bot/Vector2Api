@@ -12,13 +12,12 @@ use http::{HeaderMap, StatusCode};
 use v2_core::Response;
 use v2_core::pulse::Outcome;
 
-pub use crate::session::{Session, SessionReply};
 pub use crate::tcp::Exchange;
 
 pub type Work<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// The protocols of one listener, chosen at startup. Without any, a request
-/// pays for one look at an empty list. WebSocket is built in.
+/// pays for one look at an empty list. Sessions are built in.
 #[derive(Clone, Default)]
 pub struct Protocols {
     pub calls: Vec<Arc<dyn CallProtocol>>,

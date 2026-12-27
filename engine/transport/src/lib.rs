@@ -10,6 +10,7 @@ mod flowing;
 mod group;
 mod h1_head;
 mod http3;
+mod live;
 pub mod protocol;
 mod session;
 #[cfg(target_os = "linux")]
@@ -17,6 +18,7 @@ pub mod shared_rates;
 mod tcp;
 mod tls;
 mod websocket;
+mod webtransport;
 
 use std::fmt;
 use std::io;
@@ -32,7 +34,7 @@ pub use both::{TcpPort, serve_both};
 pub use client::{call, call_bounded};
 pub use group::{MAX_SEATS, Seat, open_group, open_tcp_group};
 pub use http3::{Http3, Listen, bind, quic_settings, resident_memory};
-pub use session::{Sessions, frame};
+pub use session::Sessions;
 pub use tcp::{Listeners, TcpOptions, TcpServer};
 pub use tls::Tls;
 

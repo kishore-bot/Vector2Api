@@ -192,11 +192,7 @@ impl Service for App {
     /// (429) and the unit (503), path and query values (400), body type (415, or 400 for a
     /// QUERY that names none).
     fn admit(&self, head: &Head<'_>) -> Result<Call, Response> {
-        self.admit_head(head, None, None, true)
-    }
-
-    fn check_session(&self, head: &Head<'_>) -> Result<Call, Response> {
-        self.admit_head(head, None, None, false)
+        self.admit_head(head, None, None)
     }
 
     fn has_sessions(&self) -> bool {
@@ -217,7 +213,7 @@ impl Service for App {
         trace: &Arc<Trace>,
         admission: Option<u16>,
     ) -> Result<Call, Response> {
-        self.admit_head(head, Some(trace), admission, true)
+        self.admit_head(head, Some(trace), admission)
     }
 
     fn pulse(&self) -> Option<&Arc<Pulse>> {
