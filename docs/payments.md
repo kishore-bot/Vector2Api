@@ -1,0 +1,116 @@
+# Payments (x402 and AP2)
+
+An agent pays for one call. It gets HTTP `402` with the price, signs a payment,
+and sends the call again with it. The module `payments` checks the payment,
+stores it, runs your method, and only then asks the facilitator to move the money.
+
+```sh
+vector2 install payments
+```
+
+```toml
+[modules]
+use = ["postgres", "payments"]
+
+[payments]
+network = "eip155:84532"          # a test network; release takes main networks only
+asset = "0x1111111111111111111111111111111111111111"    # your token contract
+pay_to = "0x2222222222222222222222222222222222222222"   # where the money goes
+token_name = "USDC"               # EIP-712 domain of the token
+token_version = "2"
+decimals = 6
+facilitator = "https://facilitator.example"
+```
+
+```python
+from vector2 import unit
+from vector2.payments import paid
+
+
+@unit
+class Answers:
+    @paid("0.01")                     # units of the token
+    async def create(self, question: str) -> str:
+        return "an answer"
+```
+
+A `@paid` method has no route of its own, so there is no free way to it. Do not
+add `@query` or `@command`: the app refuses to start. The client calls:
+
+```text
+POST /paid?call=Answers.create
+{"question": "..."}
+```
+
+| Header | Direction | Holds |
+| --- | --- | --- |
+| `PAYMENT-REQUIRED` | 402 answer | base64 JSON `PaymentRequired` |
+| `PAYMENT-SIGNATURE` | request | base64 JSON `PaymentPayload` |
+| `PAYMENT-RESPONSE` | paid answer | base64 JSON with the transaction |
+| `AP2-MANDATE` | request | the AP2 mandate, when `ap2_key` is set |
+| `IDEMPOTENCY-KEY` | request | a random text of 16 to 200 characters, sent with the first try and with each repeat |
+
+`@paid("0.01", allow="answers.ask")` also asks for a permission of a token. With
+a token the method sees its caller; without one there is none.
+
+## Versions followed
+
+x402 version 2 (`specs/x402-specification-v2.md`, `specs/transports-v2/http.md`,
+`specs/schemes/exact/scheme_exact_evm.md`, read on 27 December 2026). Only the
+`exact` scheme with an EIP-3009 authorization on `eip155` networks. Permit2,
+Solana, `/supported` and streams are not served.
+
+AP2 0.2, as a narrow profile: a compact ES256 token with `vct` =
+`mandate.payment.1`, `exp`, `transaction_id` and `payment_amount.amount` (atomic
+units). `transaction_id` is the base64url SHA-256 of
+`{"amount","asset","network","operation","payTo"}` of this call; the 402 names it
+in `extensions.ap2`. SD-JWT, key binding, the checkout mandate and receipts are
+not implemented. The specification page itself gives both `mandate.payment` and
+`mandate.payment.1`; we take the second.
+
+## Nothing is paid twice
+
+A stored payment is answered from its row before today's price, time or settings are
+looked at, so a late repeat is never asked to pay again.
+
+A payment (network, token, payer, nonce) is a unique row, written before the
+method runs. It belongs to one method, caller and body. Send the same one again:
+
+| State of the payment | Answer |
+| --- | --- |
+| settled | the same answer and `PAYMENT-RESPONSE` again (only with a token or the same `Idempotency-Key`, else 409) |
+| in use, or cut off by a crash | 409: do not pay again |
+| settlement not confirmed | 503: do not pay again, check it on the network |
+| method failed, or settlement refused | 402: sign a new payment |
+| used for another call, another body or another signature | 409: do not pay again |
+
+After settlement anybody can read the payment and its signature on the chain, so
+a repeat without a token must prove that it is yours: send a new random
+`Idempotency-Key` with each payment, and the same one when you repeat it. Without
+it a lost answer cannot be asked for again.
+
+The method's answer (up to 64 KiB) is stored before settlement. A method that
+answers 400 or more is not settled. Its database writes are committed before the
+money is settled, so a refused settlement does not take them back.
+
+Rows in `v2_payments` with state `unknown` or `settling` (older than some
+minutes) need a look on the network. There are no automatic refunds. Do not
+delete rows: they are what stops a second use, and your record of charges.
+
+## Other settings
+
+`database` (entry of the table), `facilitator_token` (in `secrets.toml`, sent as
+a bearer token), `max_seconds` (10 to 3600, default 60), `timeout` (1 to 30,
+default 10), `work_seconds` (default 20; keep it under
+`[limits] request_deadline`), `ap2_key` (PEM public key, P-256).
+
+A payment must still be valid for `2 * timeout + work_seconds + 6` seconds when
+it arrives (46 with the defaults), and `max_seconds` must be 10 more than that.
+
+`release` takes `eip155:1`, `10`, `56`, `137`, `8453`, `42161` and `43114`, and
+an `https` facilitator. No private key of a wallet is ever needed.
+
+A browser client also needs CORS to allow `PAYMENT-SIGNATURE` and to expose
+`PAYMENT-REQUIRED` and `PAYMENT-RESPONSE`.
+
+Back to [start.md](start.md).
