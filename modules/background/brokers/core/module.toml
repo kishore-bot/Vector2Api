@@ -1,0 +1,6 @@
+[module]
+part = "background.brokers"
+about = "The shared core of the brokers: send stored events, receive each message once"
+state = "trial"
+needs = []
+gives = []

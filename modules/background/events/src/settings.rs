@@ -21,6 +21,9 @@ pub struct EventSettings {
     pub keep_dead: i64,
     /// The most waiting events and deliveries of one tenant.
     pub max_waiting: i64,
+    /// The most deliveries of one tenant that wait for the brokers of `forward`. Of
+    /// its own, so that a broker that is down does not soon stop the app.
+    pub max_forward: i64,
     /// `module/name` of brokers that take every stored event.
     pub forward: Vec<String>,
     /// The `source` of the CloudEvents form.
@@ -39,6 +42,7 @@ impl Default for EventSettings {
             keep: 86400,
             keep_dead: 30 * 86400,
             max_waiting: 10_000,
+            max_forward: 100_000,
             forward: Vec::new(),
             source: "vector2".into(),
         }
@@ -111,11 +115,12 @@ impl EventSettings {
                 ("keep", _) => made.keep = time(key, &value, 60.0, 3650.0 * 86400.0)?,
                 ("keep_dead", _) => made.keep_dead = time(key, &value, 60.0, 3650.0 * 86400.0)?,
                 ("max_waiting", _) => made.max_waiting = number(key, &value, 1, 1_000_000)?,
+                ("max_forward", _) => made.max_forward = number(key, &value, 1, 10_000_000)?,
                 ("forward", _) => made.forward = forward(&value)?,
                 _ => {
                     return Err(wrong(format!(
                         "[events] does not know {key}, or it has the wrong type. The keys are database, workers, \
-                         poll, lease, retry_base, retry_max, keep, keep_dead, max_waiting, forward and source."
+                         poll, lease, retry_base, retry_max, keep, keep_dead, max_waiting, max_forward, forward and source."
                     )));
                 }
             }

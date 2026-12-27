@@ -4,7 +4,9 @@
 //! - `events.take/1` `[names LIST, many]` -> for each `[id, token, attempt,
 //!   tenant or NULL, type, key or NULL, data BYTES, cloudevent TEXT, media type]`.
 //!   The lease is `[events] lease`; finish before it ends, or it is given again.
-//! - `events.finish/1` `[id, token, "done" | "retry" | "dead", class, text]` -> BOOL
+//! - `events.finish/1` `[id, token, "done" | "retry" | "wait" | "dead", class, text]`
+//!   -> BOOL. "wait": the broker cannot be reached; no try is used and the pause
+//!   grows to `retry_max`.
 
 use std::sync::Arc;
 
@@ -99,21 +101,27 @@ async fn finished(core: &Core, finish: Finish) -> Result<bool, Error> {
     let end = match finish.outcome.as_str() {
         "done" => End::Done,
         "dead" => End::Dead { class, text },
-        "retry" => {
+        "wait" | "retry" => {
             let rows = core.run(ONE_TRIES, &[finish.id.as_str().into()]).await?.rows()?;
             let Some(row) = rows.first() else { return Ok(false) };
-            let (attempt, left): (i64, i64) = (row.get(ATTEMPT)?, row.get(LEFT)?);
-            if left > 0 {
-                let after = pause(core.settings.retry_base, core.settings.retry_max, attempt - 1);
-                End::Again { after, back: false, unran: false, class, text }
-            } else {
-                End::Dead { class, text }
-            }
+            let tried = (row.get(ATTEMPT)?, row.get(LEFT)?);
+            let pauses = (core.settings.retry_base, core.settings.retry_max);
+            unsent(finish.outcome == "wait", tried, pauses, class, text)
         }
-        _ => return Err(refused("the outcome is done, retry or dead")),
+        _ => return Err(refused("the outcome is done, retry, wait or dead")),
     };
     let keyed = (!key.is_empty()).then_some((listener.as_str(), tenant.as_str(), key.as_str()));
     end_try(core, &finish.id, &finish.token, &end, keyed).await
+}
+
+/// What a delivery that was not sent becomes. `wait`: the try is given back, and
+/// the attempt still counts, so the pause grows.
+fn unsent(wait: bool, (attempt, left): (i64, i64), (base, most): (i64, i64), class: String, text: String) -> End {
+    if !wait && left == 0 {
+        return End::Dead { class, text };
+    }
+    let after = pause(base, most, attempt - 1);
+    End::Again { after, back: wait, unran: false, class, text }
 }
 
 pub(crate) fn finish(call: Call<Arc<Core>>) -> Work {
@@ -128,4 +136,21 @@ pub(crate) fn finish(call: Call<Arc<Core>>) -> Work {
         })
     });
     Box::pin(async move { Ok(Reply::Value(Val::Bool(finished(&core, asked?).await?))) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{End, unsent};
+
+    #[test]
+    fn a_broker_that_is_down_kills_no_event_and_is_asked_less_often() {
+        let after = |wait, attempt| match unsent(wait, (attempt, 0), (1, 300), String::new(), String::new()) {
+            End::Again { after, back, .. } => Some((after, back)),
+            _ => None,
+        };
+        assert_eq!(after(false, 21), None);
+        let (first, back) = after(true, 1).expect("again");
+        let (later, _) = after(true, 40).expect("again");
+        assert!(back && first == 1 && later > 200);
+    }
 }

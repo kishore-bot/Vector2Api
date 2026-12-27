@@ -102,6 +102,7 @@ retry_max = "5m"
 keep = "1d"         # how long a reader can go on after an id
 keep_dead = "30d"
 max_waiting = 10000 # unfinished events and deliveries of one tenant
+max_forward = 100000 # deliveries of one tenant that wait for brokers
 forward = []        # brokers that take every event, such as "kafka/out"
 source = "vector2"  # the CloudEvents source
 ```
@@ -123,9 +124,10 @@ No command shows the data of an event.
 
 Private services for other modules: `events.publish/1`
 `[type, data, key, tenant, transaction]`, `events.take/1` `[names, many]` and
-`events.finish/1` `[id, token, "done" | "retry" | "dead", class, text]`. Every
-name in `forward` gets every event; `take` gives the CloudEvents 1.0 form with
-it. There is no broker module that uses this yet.
+`events.finish/1` `[id, token, "done" | "retry" | "wait" | "dead", class, text]`.
+Every name in `forward` gets every event; `take` gives the CloudEvents 1.0 form
+with it. "wait" says that the broker cannot be reached: it uses no try, and the
+pause grows to `retry_max`. The [brokers](brokers.md) use these.
 
 ## Not there yet
 

@@ -1,0 +1,17 @@
+[package]
+name = "v2-rabbitmq"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+v2-brokers = { path = "../core" }
+v2-sdk = { path = "../../../../engine/sdk", features = ["async"] }
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "aws_lc_rs"] }
+lapin = { version = "4.13", default-features = false, features = ["tokio", "rustls--aws_lc_rs", "rustls-native-certs"] }
+futures-util = "0.3"
