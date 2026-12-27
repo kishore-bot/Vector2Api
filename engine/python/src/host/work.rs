@@ -124,7 +124,7 @@ impl Server {
         let fatal = error.is_instance_of::<PyKeyboardInterrupt>(py)
             || error.is_instance_of::<PySystemExit>(py);
         let known = error.is_instance(py, self.event_loop.public_error.bind(py));
-        let response = match known.then(|| public(&error, py)) {
+        let response = match known.then(|| public(&error, py, &self.encoder)) {
             Some(Ok(response)) => response,
             _ => {
                 let class = error.get_type(py).name()?.to_string();
@@ -181,7 +181,7 @@ fn arguments<'py>(
             Some(Some(data)) => builder.data(py, data).map(|value| Some(value.unbind())),
             _ => Ok(None),
         },
-        WorkArg::Caller | WorkArg::Injected(_) | WorkArg::Handed(_) => Ok(None),
+        WorkArg::Caller | WorkArg::Injected(_) | WorkArg::Handed(_) | WorkArg::Passed(_) => Ok(None),
     };
     method.args.iter().map(|given| one(&given.from)).collect()
 }

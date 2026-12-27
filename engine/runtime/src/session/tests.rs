@@ -183,3 +183,29 @@ fn what_was_sent_stays_for_the_network_after_a_close() {
     link.close(1000);
     assert_eq!(link.pop(), Some(Frame::Text(Bytes::from_static(b"last"))));
 }
+
+/// `@on_error(Invalid)` words what the engine refuses, but a session is refused
+/// by the engine itself: its handler must never start without its values.
+#[test]
+fn a_refused_upgrade_is_not_opened() {
+    use http::{HeaderMap, Method, StatusCode};
+    use v2_router::Param;
+
+    let rule = SessionRule {
+        input: SessionInput::Bytes,
+        origins: Arc::new(Origins::new(&[])),
+        protocols: Vec::new(),
+    };
+    let route = Route::new(Method::GET, "/live/{id}", |_, _| panic!("not run"))
+        .path_params(vec![Param::int("id", 1, 9)])
+        .session(rule)
+        .on_refused(Arc::new(|_, _, _| panic!("not asked")));
+    let app = App::new(vec![route]).unwrap();
+    let headers = HeaderMap::new();
+    let open = |path: &str| {
+        let head = Head { method: &Method::GET, path, query: "", headers: &headers, peer: None };
+        app.open_session(&head).map(drop).map_err(|refusal| refusal.status)
+    };
+    assert_eq!(open("/live/abc"), Err(StatusCode::UNPROCESSABLE_ENTITY));
+    assert_eq!(open("/live/3"), Ok(()));
+}

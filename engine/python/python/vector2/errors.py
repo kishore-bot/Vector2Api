@@ -1,17 +1,44 @@
 """Errors. A `VectorError` raised in a handler becomes the response."""
 
-from vector2._engine import StartupError
+import dataclasses
+
+from vector2._engine import StartupError, error_extras
 
 __all__ = [
-    "Conflict", "DeadlineExceeded", "Forbidden", "Invalid", "KeyReused", "NotFound", "RateLimited", "SessionClosed", "StartupError", "TooLarge", "Unauthorized", "Unavailable", "Uncertain", "VectorError",
+    "Conflict", "DeadlineExceeded", "Forbidden", "Invalid", "KeyReused", "NotFound", "Problem", "RateLimited", "SessionClosed",
+    "StartupError", "TooLarge", "Unauthorized", "Unavailable", "Uncertain", "VectorError",
 ]
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class Problem:
+    """One entry of `fields`: a value that was refused."""
+
+    place: str
+    """`body`, `path`, `query` or `header`; `in` in the answer."""
+    field: str
+    rule: str
+    """A short fixed name, such as `min_length`."""
+    message: str
+    limit: int | float | None = None
+
+
 class VectorError(Exception):
-    """An error whose message the client may see."""
+    """An error whose message the client may see.
+
+    `headers` go with the answer. `details` is a dataclass of your own: it stands
+    in the answer as the object `details`.
+    """
 
     status = 500
     code = "E_INTERNAL"
+    headers = None
+    details = None
+
+    def __init__(self, *args, headers=None, details=None):
+        super().__init__(*args)
+        # Checked in Rust: what could not be sent is refused here.
+        error_extras(self, headers, details)
 
 
 class Invalid(VectorError):
@@ -19,6 +46,11 @@ class Invalid(VectorError):
 
     status = 422
     code = "E_VALIDATION"
+    fields: tuple[Problem, ...] = ()
+
+    def __init__(self, *args, fields=(), **rest):
+        super().__init__(*args, **rest)
+        self.fields = tuple(fields) or self.fields
 
 
 class Forbidden(VectorError):
@@ -97,3 +129,4 @@ class SessionClosed(VectorError):
 
     status = 499
     code = "E_SESSION_CLOSED"
+

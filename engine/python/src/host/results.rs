@@ -1,15 +1,18 @@
 //! Ends a call: its answer or stream, and its errors.
 
-use http::StatusCode;
+use http::{HeaderName, HeaderValue, StatusCode};
 use pyo3::exceptions::{PyKeyboardInterrupt, PySystemExit, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::PyTypeMethods;
 use tokio::sync::oneshot;
-use v2_core::error::error_response;
-use v2_core::{Error, Response};
+use v2_core::error::{detailed_response, fault_response};
+use v2_schema::{Fault, MAX_PROBLEMS, Place, Problem};
+use v2_core::Response;
 use v2_security::Verified;
 
+use crate::bridge::encode::Encoder;
+use crate::declare::check_header;
 use super::once::Stored;
 use super::server::{Handler, Output, Server};
 use crate::bridge::inbox::Answer;
@@ -45,7 +48,7 @@ impl Server {
         handler: &Handler,
         result: PyResult<Bound<'_, PyAny>>,
         output: Output,
-        // Kept only for a route with `@on_success`.
+        // Kept only for a route with `@on_error` or `@on_success`.
         who: Option<&Verified>,
     ) -> PyResult<()> {
         match (result, output) {
@@ -65,9 +68,9 @@ impl Server {
                         },
                     }
                 }
-                Err(error) => self.fail(py, handler, error, reply),
+                Err(error) => self.fail(py, handler, error, reply, who),
             },
-            (Err(error), Output::Once(reply)) => self.fail(py, handler, error, reply),
+            (Err(error), Output::Once(reply)) => self.fail(py, handler, error, reply, who),
             (Ok(_), Output::Stream(sink)) => {
                 sink.get().finish();
                 Ok(())
@@ -76,7 +79,7 @@ impl Server {
                 let sink = sink.get();
                 // Before the first item a failure is an ordinary answer.
                 if let Some(reply) = sink.unopened() {
-                    return self.fail(py, handler, error, reply);
+                    return self.fail(py, handler, error, reply, who);
                 }
                 sink.break_off();
                 if self.is_cancelled(py, &error) {
@@ -93,25 +96,33 @@ impl Server {
         handler: &Handler,
         error: PyErr,
         reply: oneshot::Sender<Answer>,
+        who: Option<&Verified>,
     ) -> PyResult<()> {
         if reply.is_closed() && self.is_cancelled(py, &error) {
             // The client left, so the cancelled task is the expected end.
             return Ok(());
         }
+        let Some((error, reply)) = self.catch(py, handler, error, reply, who)? else {
+            return Ok(());
+        };
         if error.is_instance(py, self.event_loop.public_error.bind(py)) {
             self.say_unnamed(py, handler, &error);
             // A broken status or code must not leave the client without an answer.
-            let response = public(&error, py);
+            let response = public(&error, py, &self.encoder);
             let (response, broken) = match response {
                 Ok(response) => (response, None),
-                Err(broken) => (Error::Internal.into(), Some(broken)),
+                Err(broken) => {
+                    let (id, response) = fault_response();
+                    (response, Some((id, broken)))
+                }
             };
             let _ = reply.send(Answer::Full(response));
             let name = &handler.operation.name;
-            return broken.map_or(Ok(()), |broken| self.report(py, name, broken));
+            return broken.map_or(Ok(()), |(id, broken)| self.report_as(py, name, Some(&id), broken));
         }
-        let _ = reply.send(Answer::Full(Error::Internal.into()));
-        self.report(py, &handler.operation.name, error)
+        let (id, response) = fault_response();
+        let _ = reply.send(Answer::Full(response));
+        self.report_as(py, &handler.operation.name, Some(&id), error)
     }
 
     /// In dev: an own error class that the route raises without naming it in
@@ -152,6 +163,11 @@ impl Server {
 
     /// Something for the log, not for the client.
     pub(super) fn report(&self, py: Python<'_>, name: &str, error: PyErr) -> PyResult<()> {
+        self.report_as(py, name, None, error)
+    }
+
+    /// [`Self::report`] with the id of the request that got a 500.
+    fn report_as(&self, py: Python<'_>, name: &str, id: Option<&str>, error: PyErr) -> PyResult<()> {
         if error.is_instance_of::<PyKeyboardInterrupt>(py)
             || error.is_instance_of::<PySystemExit>(py)
         {
@@ -159,7 +175,7 @@ impl Server {
         }
         self.event_loop
             .failed
-            .call1(py, (name, error.into_value(py)))?;
+            .call1(py, (name, error.into_value(py), id))?;
         Ok(())
     }
 
@@ -192,17 +208,75 @@ impl Server {
     }
 }
 
-/// The answer that a `VectorError` describes.
-pub(super) fn public(error: &PyErr, py: Python<'_>) -> PyResult<Response> {
+/// The answer that a `VectorError` describes, with its `fields`, `details` and
+/// headers.
+pub(super) fn public(error: &PyErr, py: Python<'_>, encoder: &Encoder) -> PyResult<Response> {
     let value = error.value(py);
     let status: u16 = value.getattr(intern!(py, "status"))?.extract()?;
     let code: String = value.getattr(intern!(py, "code"))?.extract()?;
     let status = StatusCode::from_u16(status).map_err(|e| PyValueError::new_err(e.to_string()))?;
     let message = value.str()?;
-    Ok(error_response(
+    let fields = match value.getattr_opt(intern!(py, "fields"))? {
+        Some(found) if code == "E_VALIDATION" => problems(&found)?,
+        _ => Vec::new(),
+    };
+    let details = value.getattr(intern!(py, "details"))?;
+    let details = match details.is_none() {
+        true => None,
+        false => Some(encoder.encode(&details)?),
+    };
+    let mut response = detailed_response(
         status,
         &code,
         &message.to_string_lossy(),
-        &[],
-    ))
+        &fields,
+        details.as_deref(),
+    );
+    let headers = value.getattr(intern!(py, "headers"))?;
+    if !headers.is_none() {
+        for pair in headers.call_method0(intern!(py, "items"))?.try_iter()? {
+            // Checked by `VectorError`; a wrong one is still never sent.
+            let (name, value): (String, String) = pair?.extract()?;
+            // Again: the dict may have changed since the error was made.
+            check_header(&name, &value)?;
+            let wrong = |_| PyValueError::new_err(format!("the header {name:?} cannot be sent"));
+            let name = HeaderName::from_bytes(name.as_bytes()).map_err(|e| wrong(e.to_string()))?;
+            let value = HeaderValue::from_str(&value).map_err(|e| wrong(e.to_string()))?;
+            response = response.header(name, value);
+        }
+    }
+    Ok(response)
+}
+
+/// The `fields` that a handler gave to `Invalid`.
+fn problems(fields: &Bound<'_, PyAny>) -> PyResult<Vec<Problem>> {
+    let py = fields.py();
+    fields
+        .try_iter()?
+        .take(MAX_PROBLEMS)
+        .map(|one| {
+            let one = one?;
+            let text = |name| one.getattr(name)?.extract::<String>();
+            let place = match &*text("place")? {
+                "path" => Place::Path,
+                "query" => Place::Query,
+                "header" => Place::Header,
+                _ => Place::Body,
+            };
+            let limit = one.getattr(intern!(py, "limit"))?;
+            let number = |limit: &Bound<'_, PyAny>| -> PyResult<Box<str>> {
+                let number: f64 = limit.extract()?;
+                match number.is_finite() {
+                    true => Ok(number.to_string().into()),
+                    false => Err(PyValueError::new_err("a limit is a finite number")),
+                }
+            };
+            let fault = Fault {
+                rule: text("rule")?.into(),
+                limit: (!limit.is_none()).then(|| number(&limit)).transpose()?,
+                message: text("message")?,
+            };
+            Ok(Problem::new(place, text("field")?, fault))
+        })
+        .collect()
 }

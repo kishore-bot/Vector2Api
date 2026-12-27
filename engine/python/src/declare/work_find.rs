@@ -6,7 +6,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyType;
 use v2_inject::{Kind, Provider};
 
-use super::marks::{DOOR, OPERATION, UNIT, WORK};
+use super::marks::{DOOR, ON_ERROR, OPERATION, UNIT, WORK};
 use super::tools::own;
 use super::units::Wiring;
 use crate::errors::stop;
@@ -23,12 +23,17 @@ pub(super) fn class_of<'py>(graph: &mut Wiring<'_, '_, 'py>, provider: &Provider
     }
 }
 
-/// `(name, member, mark)` of each marked method, as the class and its bases write
-/// them. No property runs.
-#[allow(clippy::type_complexity)] // Read once, by `collect`.
-pub(super) fn marked<'py>(
-    class: &Bound<'py, PyAny>,
-) -> PyResult<Vec<(String, Bound<'py, PyAny>, Bound<'py, PyAny>)>> {
+/// One marked method of a class.
+pub(super) struct Marked<'py> {
+    pub name: String,
+    pub member: Bound<'py, PyAny>,
+    pub mark: Bound<'py, PyAny>,
+    /// The mark is `@on_error`, not work of a module.
+    pub fault: bool,
+}
+
+/// Each marked method, as the class and its bases write them. No property runs.
+pub(super) fn marked<'py>(class: &Bound<'py, PyAny>) -> PyResult<Vec<Marked<'py>>> {
     let mut seen = HashSet::new();
     let mut found = Vec::new();
     for one in class.cast::<PyType>()?.mro() {
@@ -52,18 +57,27 @@ pub(super) fn marked<'py>(
                     class.getattr("__name__")?
                 );
             }
-            let mark = match member.getattr_opt(WORK)? {
-                Some(mark) => Some(mark),
-                None => match &inner {
-                    Some(inner) => inner.getattr_opt(WORK)?,
-                    None => None,
-                },
+            let read = |mark: &str| -> PyResult<Option<Bound<'py, PyAny>>> {
+                let found = match member.getattr_opt(mark)? {
+                    Some(found) => Some(found),
+                    None => match &inner {
+                        Some(inner) => inner.getattr_opt(mark)?,
+                        None => None,
+                    },
+                };
+                Ok(found.filter(|found| !found.is_none()))
             };
-            if let Some(mark) = mark.filter(|mark| !mark.is_none()) {
-                found.push((name, member, mark));
+            match (read(WORK)?, read(ON_ERROR)?) {
+                (Some(_), Some(_)) => stop!(
+                    "{}.{name} is work of a module and @on_error at once. Make two methods.",
+                    class.getattr("__name__")?
+                ),
+                (Some(mark), None) => found.push(Marked { name, member, mark, fault: false }),
+                (None, Some(mark)) => found.push(Marked { name, member, mark, fault: true }),
+                (None, None) => {}
             }
         }
     }
-    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(found)
 }

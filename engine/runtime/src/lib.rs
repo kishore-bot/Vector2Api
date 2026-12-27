@@ -24,7 +24,7 @@ pub use form::{AnswerForm, Frame as AnswerFrame, Piece};
 pub use idempotency::{IDEMPOTENCY_KEY, Keyed, MAX_KEY};
 pub use pieces::{BodyFault, BodyPieces, Demand};
 pub use request::{BodyRule, Call, Head, RawRequest};
-pub use route::Route;
+pub use route::{Route, Refused};
 pub use service::{Reply, Service};
 pub use session::{
     NoProtocol, choose_protocol,

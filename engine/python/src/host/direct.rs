@@ -19,7 +19,7 @@ use http::{HeaderValue, StatusCode};
 use pyo3::prelude::*;
 use pyo3::types::{PyTuple, PyType};
 use v2_abi::Cell;
-use v2_core::error::error_response;
+use v2_core::error::{error_response, fault_response};
 use v2_core::{Error, Response};
 use v2_loader::{CallError, Kind, Set};
 use v2_runtime::{Call, Reply};
@@ -225,8 +225,10 @@ impl Direct {
             return Reply::Now(error_response(status, "E_FORBIDDEN", NO_TENANT, &[]));
         }
         let keep = Keep::default();
-        let Ok(answer) = self.start::<REPLICA>(&set, call, tenant, &keep) else {
-            return Reply::Now(Error::Internal.into());
+        let answer = match self.start::<REPLICA>(&set, call, tenant, &keep) {
+            Ok(answer) => answer,
+            // Only a value that is too long for a cell.
+            Err(Misfit) => return Reply::Now(fault("module call not started: a value is too long")),
         };
         Reply::Later(Box::pin(async move {
             match answer.await {
@@ -301,6 +303,13 @@ impl Direct {
     }
 }
 
+/// A 500 of a route without Python. The log line and the answer have one id.
+fn fault(said: &str) -> Response {
+    let (id, response) = fault_response();
+    v2_loader::write_log(v2_abi::level::ERROR, &format!("{said}, request {id}"));
+    response
+}
+
 /// The operation behind a direct route.
 pub(super) fn operation(direct: Direct) -> impl Fn(Call, Bytes) -> Reply + Send + Sync + 'static {
     let run = if direct.replica { Direct::run::<true> } else { Direct::run::<false> };
@@ -310,11 +319,7 @@ pub(super) fn operation(direct: Direct) -> impl Fn(Call, Bytes) -> Reply + Send 
 /// The answer that Python would give for the same error. See `bridge::answers`.
 pub(crate) fn refusal(error: &CallError) -> Response {
     if error.kind != Kind::Refused {
-        v2_loader::write_log(
-            v2_abi::level::ERROR,
-            &format!("module call failed: {error}"),
-        );
-        return Error::Internal.into();
+        return fault(&format!("module call failed: {error}"));
     }
     let (status, code) = match &*error.code {
         "E_NOT_FOUND" => (StatusCode::NOT_FOUND, "E_NOT_FOUND"),

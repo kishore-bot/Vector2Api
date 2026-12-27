@@ -105,8 +105,8 @@ impl Server {
             Output::Once(job.reply)
         };
         let launched = this.launch(py, handler, at, &input, sink);
-        // Moved, not copied: only a route with `@on_success` keeps the caller.
-        let who = input.who.filter(|_| !handler.after.is_empty());
+        // Moved, not copied: only a route with `@on_error` or `@on_success` keeps the caller.
+        let who = input.who.filter(|_| handler.catches.is_some() || !handler.after.is_empty());
         match launched {
             Err(error) => this.end(py, handler, Err(error), output, who.as_ref()),
             Ok(Started::Value(value)) => this.end(py, handler, Ok(value), output, who.as_ref()),
@@ -236,6 +236,10 @@ impl Server {
             Source::Query(at, arg) => arg.build(py, &input.args[*at]),
             Source::Body(builder) => match &input.data {
                 Some(data) => builder.data(py, data),
+                None => Err(PyRuntimeError::new_err("this route has no body")),
+            },
+            Source::CheckedBody(builder) => match &input.data {
+                Some(data) => builder.checked_data(py, data),
                 None => Err(PyRuntimeError::new_err("this route has no body")),
             },
             Source::Session => match &input.session {

@@ -5,6 +5,7 @@ use std::net::IpAddr;
 use std::sync::Arc;
 
 use bytes::Bytes;
+use http::StatusCode;
 use http::{HeaderMap, HeaderName, HeaderValue, Method};
 use v2_core::error::{invalid, problem_details};
 use v2_core::parent::Parent;
@@ -330,7 +331,11 @@ impl Service for App {
         };
         let reply = match &route.version {
             Some(version) if version.retired() => Reply::Now(gone_version()),
-            _ => run_route(route, call, body),
+            _ => match (call.refusal.take(), &route.refused) {
+                // Refused at admission; the answer is the app's.
+                (Some(refusal), Some(refused)) => refused(call.identity.take(), call.access.take(), *refusal),
+                _ => run_route(route, call, body),
+            },
         };
         let json_query = route.json_query();
         let version = route.version.as_deref().cloned();
@@ -379,7 +384,15 @@ fn run_route(route: &Route, mut call: Call, body: Bytes) -> Reply {
             .map(|trace| trace.span(SpanKind::Validation, call.endpoint));
         match parse_json(ty, &body) {
             Ok(data) => call.data = Some(data),
-            Err(problems) => return Reply::Now(invalid(&problems)),
+            Err(problems) => {
+                let response = invalid(&problems);
+                return match &route.refused {
+                    Some(refused) if response.status == StatusCode::UNPROCESSABLE_ENTITY => {
+                        refused(call.identity.take(), call.access.take(), response)
+                    }
+                    _ => Reply::Now(response),
+                };
+            }
         }
     }
     if let Some(raw) = call.request.as_deref_mut() {

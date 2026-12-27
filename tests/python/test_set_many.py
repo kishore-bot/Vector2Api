@@ -16,18 +16,18 @@ from typing import Annotated
 
 import pytest
 
-from conftest import make_tables
+from conftest import make_tables, own_database
 from vector2 import App, Caller, command, query, unit
 
 if not os.environ.get("VECTOR2_TEST_ONLY_DB"):
     pytest.skip("VECTOR2_TEST_ONLY_DB is not set", allow_module_level=True)
 
 from vector2.db import (  # noqa: E402
-    Deleted, Encrypted, Model, Ref, add, cached, count, db, find, get, key, remove, set_many, version,
+    Deleted, Encrypted, Model, Ref, add, cached, change, count, db, find, get, key, remove, save, set_many, version,
 )
 from vector2.roles import Access, Can, rule  # noqa: E402
 
-ADDRESS = os.environ.get("VECTOR2_TEST_DB")
+ADDRESS, LINES = own_database("v2_set_many_test")
 BACKENDS = ["sqlite", *(["postgres"] if ADDRESS else [])]
 SECRET = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
 # Row security needs a role that is no superuser: the policies count for it.
@@ -180,6 +180,14 @@ class Cards:
         return get(Board, card.board_id)
 
     @db
+    def keep(self, id: str, secret: str) -> None:
+        save(Card, id, secret=secret)
+
+    @db
+    def rewrite(self, id: str, secret: str) -> None:
+        change(Card, where=[Card.id == id], secret=secret)
+
+    @db
     def odd(self, k: str) -> Odd:
         return add(Odd(k=k, val=k, v0=0, v1=0))
 
@@ -226,6 +234,14 @@ class Cards:
     @query(path="/holding/{secret}", allow=CardCan.ALL)
     async def held(self, secret: str) -> list[str]:
         return [card.title for card in await self.holding(secret)]
+
+    @command(path="/keep/{id}/{secret}", allow=CardCan.ALL)
+    async def kept_secret(self, id: str, secret: str) -> None:
+        await self.keep(id, secret)
+
+    @command(path="/rewrite/{id}/{secret}", allow=CardCan.ALL)
+    async def rewritten(self, id: str, secret: str) -> None:
+        await self.rewrite(id, secret)
 
     @command(path="/drop/{id}", allow=CardCan.ALL)
     async def dropped(self, id: str) -> None:
@@ -302,7 +318,7 @@ def shop(request, serving, tmp_path, monkeypatch):
     if request.param == "sqlite":
         module, lines = "sqlite", f'kind = "sqlite"\nname = "{tmp_path.as_posix()}/set_many_test.db"'
     else:
-        module, lines = "postgres", os.environ["VECTOR2_TEST_DB_CONFIG"] + "\nrow_security = true"
+        module, lines = "postgres", LINES + "\nrow_security = true"
         sql("drop schema public cascade")
         sql("create schema public")
         sql(f"drop role if exists {ROLE}")
@@ -439,6 +455,28 @@ async def test_keys_given_as_text(shop):
         reply = await app.post("/cards/text", {"moves": [{"id": a, "position": 7}, {"id": b, "position": 8}]})
         assert reply.status in (200, 204), reply.text
         assert await app.seen() == {a: (7, "a", 2), b: (8, "b", 2)}
+
+
+async def test_save_and_change_seal_for_every_spelling_of_the_key(shop):
+    async with shop as app:
+        a = await app.make("a", 1)
+        spellings = {"capitals": a.upper(), "bare": a.replace("-", ""), "braces": "{%s}" % a}
+        kept, written = None, 0
+        for name, spelled in spellings.items():
+            for path in ("keep", "rewrite"):
+                secret = f"{path}-{name}"
+                reply = await app.post(f"/cards/{path}/{spelled}/{secret}")
+                assert reply.status in (200, 204, 404), (spelled, reply.text)
+                # It opens again, and its search finds it.
+                (row,) = await app.get("/cards")
+                # A database that keeps a UUID as text does not know the other spelling.
+                if row["secret"] == kept:
+                    continue
+                assert row["secret"] == secret, (spelled, path)
+                assert await app.get(f"/cards/holding/{secret}") == ["a"]
+                kept, written = secret, written + 1
+        # PostgreSQL finds the row by every spelling, SQLite by none of these.
+        assert written in (0, 2 * len(spellings)), written
 
 
 async def test_two_requests_with_the_same_rows_in_opposite_order_both_pass(shop):

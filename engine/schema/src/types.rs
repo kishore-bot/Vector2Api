@@ -1,5 +1,6 @@
 //! Types of request data, compiled once at startup, and the check of one value.
 
+use std::borrow::Cow;
 use std::fmt::{Display, Write};
 use std::sync::Arc;
 
@@ -107,7 +108,7 @@ pub struct Problem {
     pub field: String,
     /// A short fixed name of the rule, such as `min_length`. A website shows
     /// its own words for it.
-    pub rule: &'static str,
+    pub rule: Cow<'static, str>,
     /// The number of the rule, written as JSON, when a number belongs to it.
     pub limit: Option<Box<str>>,
     pub message: String,
@@ -122,27 +123,27 @@ impl Problem {
     /// Whether the request could not be read at all, which is a 400. Any other
     /// problem is a value that was read and breaks a rule, which is a 422.
     pub fn unreadable(&self) -> bool {
-        matches!(self.rule, "json" | "form" | "head")
+        matches!(&*self.rule, "json" | "form" | "head")
     }
 }
 
 /// Why a value does not fit, before its place is known.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fault {
-    pub rule: &'static str,
+    pub rule: Cow<'static, str>,
     pub limit: Option<Box<str>>,
     pub message: String,
 }
 
 impl Fault {
     pub fn new(rule: &'static str, message: impl Into<String>) -> Self {
-        Self { rule, limit: None, message: message.into() }
+        Self { rule: rule.into(), limit: None, message: message.into() }
     }
 
     /// A rule with a number, such as the least length of a text.
     pub fn with(rule: &'static str, limit: impl Display, message: impl Into<String>) -> Self {
         let limit = Some(limit.to_string().into_boxed_str());
-        Self { rule, limit, message: message.into() }
+        Self { rule: rule.into(), limit, message: message.into() }
     }
 }
 

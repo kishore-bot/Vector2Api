@@ -17,8 +17,8 @@ from vector2 import (
     App, Caller, Created, Feature, IsSuccess, MaxLen, MessageText, NoContent, Ok, Plain, Wrapped, command, query,
     stream, unit,
 )
-from vector2 import Rate
-from vector2.errors import NotFound, StartupError
+from vector2 import Rate, on_error, service
+from vector2.errors import Invalid, NotFound, StartupError, Unavailable, VectorError
 
 if not os.environ.get("VECTOR2_TEST_ONLY_DB"):
     pytest.skip("VECTOR2_TEST_ONLY_DB is not set", allow_module_level=True)
@@ -271,6 +271,44 @@ async def test_429_500_422_and_the_routes_of_modules(tmp_path, serving):
     # A module keeps the form that its clients know.
     assert "success" not in graphql.json and "errors" in graphql.json, graphql.text
     assert "success" not in graphql_get.text, graphql_get.text
+
+
+class Jammed(Exception):
+    pass
+
+
+@unit
+class Mended:
+    @query(public=True)
+    async def jam(self) -> int:
+        raise Jammed
+
+    @command(path="/", public=True)
+    async def add(self, new: NewTask) -> str:
+        return new.title
+
+
+@service
+class Mending:
+    @on_error(Jammed)
+    async def jammed(self, error: Jammed) -> VectorError:
+        return Unavailable("Try later.", headers={"Retry-After": "30"})
+
+    @on_error(Invalid)
+    async def invalid(self, error: Invalid) -> VectorError:
+        return Invalid("Look at your input.", fields=error.fields)
+
+
+async def test_the_answers_of_on_error_are_wrapped_too(tmp_path, serving, caplog):
+    app = await _app(tmp_path, Mended, provide=[Mending], answer=Wrapped)
+    async with serving(app) as (client, _):
+        jammed = await client.call("GET", "/mended/jam")
+        rule = await client.call("POST", "/mended", {"title": "x" * 30})
+    assert _refused(jammed, 503, "E_UNAVAILABLE")["message"] == "Try later."
+    assert jammed.headers["retry-after"] == "30"
+    body = _refused(rule, 422, "E_VALIDATION")
+    assert body["message"] == "Look at your input." and body["error"]["fields"][0]["rule"] == "max_length"
+    assert not [record for record in caplog.records if "errors=" in record.message]
 
 
 @dataclass

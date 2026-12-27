@@ -24,7 +24,7 @@ impl PyWorld<'_, '_> {
         }
         let shape = self.tools.shape(&class, &name)?;
         let secrets = match (&shape.ty, &shape.builder) {
-            (Type::Object(fields), Builder::Object(_, builders)) => {
+            (Type::Object(fields), Builder::Object(_, builders, _)) => {
                 let fields = fields.iter().zip(builders);
                 let secret = fields.filter(|(_, (_, build))| matches!(build, Builder::Secret));
                 secret.map(|(field, _)| field.name.clone()).collect()

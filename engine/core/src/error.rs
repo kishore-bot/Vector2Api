@@ -8,6 +8,9 @@
 //! "message":"must be at least 1"}`. 422 says that the request was read and
 //! breaks a rule, 400 that it could not be read.
 
+use std::hash::{BuildHasher, RandomState};
+use std::sync::LazyLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use http::StatusCode;
@@ -175,6 +178,32 @@ pub fn error_response(
     message: &str,
     problems: &[Problem],
 ) -> Response {
+    detailed_response(status, code, message, problems, None)
+}
+
+/// The header that ties a 500 to its line in the log.
+pub const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
+
+/// The answer to a fault of the app, with an id of its own for the log line.
+pub fn fault_response() -> (String, Response) {
+    static SEED: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+    static MADE: AtomicU64 = AtomicU64::new(0);
+    let id = format!("{:016x}", SEED.hash_one(MADE.fetch_add(1, Ordering::Relaxed)));
+    let mut response = Response::from(Error::Internal);
+    if let Ok(value) = HeaderValue::from_str(&id) {
+        response = response.header(REQUEST_ID, value);
+    }
+    (id, response)
+}
+
+/// [`error_response`] with the object `details`, which is JSON already.
+pub fn detailed_response(
+    status: StatusCode,
+    code: &str,
+    message: &str,
+    problems: &[Problem],
+    details: Option<&[u8]>,
+) -> Response {
     let mut out = b"{\"error\":{\"code\":".to_vec();
     json::write_str(&mut out, code);
     out.extend_from_slice(b",\"message\":");
@@ -186,7 +215,7 @@ pub fn error_response(
         out.extend_from_slice(b",\"field\":");
         json::write_str(&mut out, &problem.field);
         out.extend_from_slice(b",\"rule\":");
-        json::write_str(&mut out, problem.rule);
+        json::write_str(&mut out, &problem.rule);
         if let Some(limit) = &problem.limit {
             out.extend_from_slice(b",\"limit\":");
             out.extend_from_slice(limit.as_bytes());
@@ -197,6 +226,10 @@ pub fn error_response(
     }
     if !problems.is_empty() {
         out.push(b']');
+    }
+    if let Some(details) = details {
+        out.extend_from_slice(b",\"details\":");
+        out.extend_from_slice(details);
     }
     out.extend_from_slice(b"}}");
     Response::empty(status)
@@ -231,8 +264,10 @@ pub fn problem_details(mut response: Response) -> Response {
         "detail": detail,
         "code": code,
     });
-    if let Some(fields) = error.get("fields") {
-        problem["fields"] = fields.clone();
+    for extra in ["fields", "details"] {
+        if let Some(found) = error.get(extra) {
+            problem[extra] = found.clone();
+        }
     }
     if let Ok(body) = serde_json::to_vec(&problem) {
         response.body = body.into();

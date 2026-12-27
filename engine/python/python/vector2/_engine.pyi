@@ -36,6 +36,10 @@ __all__ = [
 ]
 
 
+def error_extras(error: BaseException, headers: object, details: object) -> None:
+    """Takes `headers=` and `details=` of a `VectorError`, and checks them."""
+
+
 class StartupError(Exception):
     """The application is wired wrongly. Raised before it serves anything. The
     message says what to change."""

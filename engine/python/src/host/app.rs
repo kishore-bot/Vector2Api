@@ -19,6 +19,7 @@ use super::remote::{self, Part};
 use super::server::Server;
 use super::web::Web;
 use super::work::Runnable;
+use crate::declare::Takes;
 use super::workers::{Shared, run_seat};
 use super::{read, start, starts};
 use crate::declare::{Hook, Operation};
@@ -85,6 +86,11 @@ pub(crate) struct App {
     /// The `@on_success` methods.
     pub(super) afters: Vec<Runnable>,
     pub(super) works: Vec<Runnable>,
+    /// What each `@on_error` method takes, and the method, in the same order.
+    pub(super) takes: Vec<Takes>,
+    pub(super) faults: Vec<Runnable>,
+    /// The feature of each unit.
+    pub(super) unit_features: Vec<Option<u32>>,
     /// What `vector2 explain` answers; made only for `explain` and `check`.
     pub(crate) atlas: Option<Box<v2_studio_format::Explain>>,
     /// Every event of the app. Empty when nobody asks for the list.

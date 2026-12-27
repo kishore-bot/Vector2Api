@@ -8,16 +8,16 @@ from vector2.declare import (
     Inject, command, event, on_start, on_stop, provider, query, repo, service, session, settings, state, stream, unit, versioned,
 )
 from vector2.errors import (
-    Conflict, DeadlineExceeded, Forbidden, Invalid, NotFound, RateLimited, SessionClosed, StartupError, TooLarge, Unauthorized,
+    Conflict, DeadlineExceeded, Forbidden, Invalid, NotFound, Problem, RateLimited, SessionClosed, StartupError, TooLarge, Unauthorized,
     Unavailable, Uncertain, VectorError,
 )
-from vector2.hooks import Call, around, guard
+from vector2.hooks import Call, around, guard, on_error
 from vector2.fields import AdaptiveLimit, Email, MaxLen, MinLen, Named, Pattern, Range, Rate, Schemes, Url
 
 __all__ = [
     "on_success", "Accepted", "Created", "Header", "IsSuccess", "MessageText", "NoContent", "Ok", "Plain", "Wrapped",
     "AdaptiveLimit", "App", "Call", "Caller", "ClientAddress", "Conflict", "DeadlineExceeded", "Email", "Feature", "Flow", "Forbidden", "Inject", "Invalid", "LastEventId",
-    "MaxLen", "MinLen", "Named", "NotFound", "Pattern", "Range", "Rate", "RateLimited", "Schemes", "Secret", "Send", "Server", "Session", "SessionClosed",
-    "StartupError", "Stats", "TooLarge", "Unauthorized", "Unavailable", "Uncertain", "Url", "VectorError", "around", "command", "contract", "event", "guard", "on_start", "on_stop", "provider",
+    "MaxLen", "MinLen", "Named", "NotFound", "Pattern", "Problem", "Range", "Rate", "RateLimited", "Schemes", "Secret", "Send", "Server", "Session", "SessionClosed",
+    "StartupError", "Stats", "TooLarge", "Unauthorized", "Unavailable", "Uncertain", "Url", "VectorError", "around", "command", "contract", "event", "guard", "on_error", "on_start", "on_stop", "provider",
     "query", "repo", "service", "session", "settings", "state", "stream", "together", "unit", "versioned",
 ]
