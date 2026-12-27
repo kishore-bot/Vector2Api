@@ -66,6 +66,17 @@ pub trait Backend: Send + Sync + 'static {
         Self::open(settings, entry)
     }
 
+    /// Makes (`step` = `create`) or drops (`drop`) the database `name` for one
+    /// test of the entry. Only the module `testing` asks.
+    ///
+    /// # Errors
+    /// The database has no such thing, or the server refuses.
+    fn test_database(
+        _settings: &Self::Settings, _step: &str, _entry: &str, _name: &str, _flavor: &str,
+    ) -> impl Future<Output = Result<(), v2_sdk::Error>> {
+        std::future::ready(Err(v2_sdk::Error::failed("not_here", "this database has no database for each test")))
+    }
+
     /// Entries whose runtime role and schema must be checked before serving.
     fn ready_entries(_settings: &Self::Settings) -> Vec<String> {
         Vec::new()
@@ -139,7 +150,7 @@ pub trait Backend: Send + Sync + 'static {
 /// ```
 #[macro_export]
 macro_rules! export_db {
-    ($module:ident, $backend:ty $(, $ready:literal)?) => {
+    ($module:ident, $backend:ty $(, $ready:literal $(, $test:literal)?)?) => {
         /// The module, as the SDK sees it.
         pub struct $module;
 
@@ -155,7 +166,8 @@ macro_rules! export_db {
                 $crate::sdk::Service::later("db.begin/1", $crate::services::begin::<$backend>),
                 $crate::sdk::Service::later("db.end/1", $crate::services::end::<$backend>),
                 $crate::sdk::Service::later("db.alive/1", $crate::services::alive::<$backend>),
-                $($crate::sdk::Service::later($ready, $crate::services::ready::<$backend>),)?
+                $($crate::sdk::Service::later($ready, $crate::services::ready::<$backend>),
+                    $($crate::sdk::Service::later($test, $crate::services::test_database::<$backend>),)?)?
                 $crate::sdk::Service::later("db.command/1", $crate::services::command::<$backend>),
                 $crate::sdk::Service::later("db.person_export/1", $crate::services::person_export::<$backend>),
                 $crate::sdk::Service::later("db.person_erase/1", $crate::services::person_erase::<$backend>),

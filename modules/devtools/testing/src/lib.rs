@@ -41,6 +41,7 @@ impl Module for Testing {
         Service::later("testing.sent/1", sent::sent),
         Service::later("testing.answer/1", sent::answer),
         Service::later("testing.run_jobs/1", sent::run_jobs),
+        Service::later("testing.database/1", sent::database),
     ];
 
     fn open(settings: Settings, host: &Host) -> Result<State, Error> {

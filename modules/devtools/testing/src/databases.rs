@@ -87,6 +87,22 @@ fn with_beside(file: &File) -> impl Iterator<Item = PathBuf> {
     beside.into_iter().chain([file.path.clone()])
 }
 
+/// The PostgreSQL entries of the app with the database each names, for which a
+/// fresh run makes one of its own.
+///
+/// # Errors
+/// The settings cannot be read.
+pub fn servers(folder: &Path, flavor: &str) -> Result<Vec<(String, String)>, Error> {
+    let mut config = Config::open(folder, flavor, true).map_err(|error| refused(error.to_string()))?;
+    let entries = config.entry_kinds();
+    let servers = entries.iter().filter(|one| one.kind == "postgres");
+    let named = servers.map(|one| {
+        let name = one.table.get("name").and_then(|value| value.as_str()).unwrap_or_default();
+        (one.entry.clone(), name.to_owned())
+    });
+    Ok(named.collect())
+}
+
 /// Every database of the app. Gives the SQLite files among them.
 ///
 /// # Errors

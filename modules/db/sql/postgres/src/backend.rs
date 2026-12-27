@@ -33,7 +33,8 @@ impl Settings for PostgresSettings {
                     format!("[db.{name}] is written twice; keep one"),
                 ));
             }
-            entries.push((name.to_owned(), pairs_of(&inner)?));
+            // In a test the entry may have a database of its own.
+            entries.push((name.to_owned(), crate::command::applied(name, pairs_of(&inner)?)));
         }
         // Every entry is read here, so a wrong one is refused before the server starts.
         let checked = PgSettings::from_entries(&entries)
@@ -70,6 +71,13 @@ impl v2_db::Backend for PostgresBackend {
     fn check(settings: &PostgresSettings) -> Result<(), Error> {
         PgSettings::from_entries(&settings.entries).map_err(|text| refused(&text))?;
         Ok(())
+    }
+
+    async fn test_database(
+        settings: &PostgresSettings, step: &str, entry: &str, name: &str, flavor: &str,
+    ) -> Result<(), Error> {
+        let pairs = settings.pairs(entry).ok_or_else(|| Error::failed("unknown_entry", "no such PostgreSQL entry"))?;
+        crate::command::test_database(entry, pairs, step, name, flavor).await
     }
 
     fn ready_entries(settings: &PostgresSettings) -> Vec<String> {

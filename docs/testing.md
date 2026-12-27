@@ -73,10 +73,21 @@ Every database of the app must be marked for tests: the word `test` in the name
 start the app. An app made with `config=` is refused, because its databases
 cannot be checked.
 
-SQLite files are removed and made again at each start of the client, with the
-tables of the models and modules (`vector2 db create`), not by running your
-migrations. Give `fresh=False` to keep them. PostgreSQL, MySQL, MongoDB and Neo4j databases are checked, but not made
-new: what one test writes, the next one sees.
+With `fresh=True`, the default, each client starts with empty databases:
+
+- **SQLite**: the files are removed and made again, with the tables of the models
+  and modules. Your migrations are not run.
+- **PostgreSQL**: for each entry a database `NAME_v2t_<random>` is made on the
+  same server, with the tables, and dropped at the end, also when the test fails
+  or is cancelled. Tests that run side by side (in their own processes) do not
+  see each other. The user needs the right to create databases
+  (`ALTER ROLE app CREATEDB`); `migrate_user` is used when the entry has one. A
+  leftover of a killed run is dropped by a later run after a day. Read copies
+  (`replicas`) are not used. Making one takes about a tenth of a second.
+- **MySQL, MongoDB, Neo4j** are checked but not made new: what one test writes,
+  the next one sees.
+
+`fresh=False` keeps the files and uses the database of your settings.
 
 ## What was sent
 
@@ -154,7 +165,8 @@ It does not move:
 
 - `datetime.now()` and `time.time()` in your own code: read `Clock`;
 - `now()` and the database clock **inside PostgreSQL and MySQL**. There a delayed
-  job, a retry and a lock lease do not end by `client.clock`;
+  job, a retry and a lock lease do not end by `client.clock` (schedules and
+  `now()` fields that the app writes do);
 - time limits and waiting: sockets, timeouts, rates, leases of running jobs;
 - how old loaded roles and sign-in keys may be.
 

@@ -8,7 +8,6 @@ import dataclasses
 import enum
 import inspect
 import json
-import os
 import sys
 from collections.abc import Callable, Iterable
 from datetime import date, time
@@ -18,15 +17,11 @@ from uuid import UUID
 from vector2 import _engine, _loop, errors
 from vector2._engine import App, Caller, Secret
 from vector2.testing._clock import MovedClock
+from vector2.testing._databases import Databases, marked, whole
 from vector2.testing._jobs import JobFailed, JobRun
 from vector2.testing._reply import Reply
 from vector2.testing._sent import Sent
 from vector2.testing._typed import returned
-
-# The module reads it when it opens: "open" guards the databases, "fresh" also
-# removes the SQLite files.
-_RUN = "V2_TESTING"
-
 
 def caller(user: str = "", *, tenant: str = "test", allow: Iterable[str] = ()) -> Caller:
     """A caller made by hand. It may do what `allow` names, and nothing more: the
@@ -92,27 +87,16 @@ def _json(value) -> bytes:
     return json.dumps(value, default=_plain, allow_nan=False, separators=(",", ":")).encode()
 
 
-@contextlib.contextmanager
-def _marked(run: str):
-    before = os.environ.get(_RUN)
-    os.environ[_RUN] = run
-    try:
-        yield
-    finally:
-        if before is None:
-            del os.environ[_RUN]
-        else:
-            os.environ[_RUN] = before
-
-
 class Client:
     """Runs an app without a port for the block `async with`.
 
     `app` is the App, or a function that makes it. With `replace=[Fake]` it must
     be a function that passes it on: `def make(**more): return App(Orders, **more)`.
-    With `fresh` (the default) every SQLite file of the app is removed and its
-    tables are made again, so the block starts with an empty database; `:memory:`
-    is always new. A server database keeps what is in it."""
+    With `fresh` (the default) the block starts with empty databases: every SQLite
+    file of the app is removed and its tables are made again, `:memory:` is
+    always new, and for each PostgreSQL database `NAME` a database `NAME_v2t_...`
+    is made on the same server and dropped at the end. MySQL, MongoDB and Neo4j
+    databases keep what is in them."""
 
     def __init__(self, app: App | Callable[..., App], *, replace: list | None = None, fresh: bool = True):
         if not isinstance(app, App):
@@ -122,7 +106,7 @@ class Client:
                 "replace= needs a function that makes the app: def make(**more): return App(..., **more)"
             )
         self.app = app
-        self._fresh = fresh
+        self._databases = Databases(app=self.app, fresh=fresh)
         self._serving = None
         self.sent = Sent()
         self.clock = MovedClock()
@@ -135,12 +119,16 @@ class Client:
         # client, also when the start fails.
         _engine.test_run(True)
         try:
-            await self._prepare()
+            await self._databases.prepare()
             serving = _loop.serving(self.app, listen=False)
-            with _marked("open"):
+            with marked("open"):
                 await serving.__aenter__()
         except BaseException:
-            _engine.test_run(False)
+            try:
+                await self._end()
+            except Exception:
+                # The reason of the failed start matters more.
+                _loop.log.exception("the test database could not be dropped")
             raise
         self._serving = serving
         try:
@@ -154,6 +142,13 @@ class Client:
         serving, self._serving = self._serving, None
         try:
             return await serving.__aexit__(*error)
+        finally:
+            await self._end()
+
+    async def _end(self):
+        """Drops what was made and ends the test, also when it was cancelled."""
+        try:
+            await whole(self._databases.drop())
         finally:
             _engine.test_run(False)
 
@@ -174,32 +169,6 @@ class Client:
         if any(one.outcome != "done" for one in runs):
             raise JobFailed(runs)
         return runs
-
-    async def _prepare(self):
-        """Before the app starts: the module has checked the databases when it
-        opened, and the tables of the new files are made. Nothing of the app has
-        run by then. An app without the module stops here."""
-        app = self.app
-        async with contextlib.AsyncExitStack() as stack:
-            with _marked("fresh" if self._fresh else "open"):
-                app._open_modules()
-            stack.callback(app._close_modules)
-            try:
-                folder, rows = _engine.module_call("testing.plan/1", (), None)
-            except Exception as error:
-                raise errors.StartupError(
-                    f'the test client needs the module testing: add "testing" to [modules] use ({error})'
-                ) from error
-            if not self._fresh or not rows:
-                return
-            await _loop._started(app, "prepare")
-            app._use_rules()
-            _loop.open_app(app)
-            for entry in rows:
-                values = (entry, folder, ["create"], app.flavor)
-                code, text = await _engine.module_ask("db.command/1", values, None, entry)
-                if code:
-                    raise errors.StartupError(f"the tables of the test database could not be made: {text}")
 
     async def _send(self, service: str, values: tuple, caller: Caller | None) -> Response:
         if self._serving is None:

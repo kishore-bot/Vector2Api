@@ -62,6 +62,10 @@ impl State {
         Ok(Self { settings, files, fuzz, routes, call, listed: OnceLock::new(), keepers })
     }
 
+    pub(crate) fn flavor(&self) -> &str {
+        &self.settings.flavor
+    }
+
     pub(crate) fn files(&self) -> Result<&[File], Error> {
         self.files.as_deref().ok_or_else(|| {
             Error::refused("E_FORBIDDEN", "only the test client may use this: vector2.testing.Client")
@@ -92,12 +96,15 @@ impl State {
     }
 }
 
-/// `testing.plan/1`: `[folder, [entry, ...]]`, the entries whose SQLite files
-/// are new and need their tables.
+/// `testing.plan/1`: `[folder, [entry, ...], [[entry, database], ...]]`: the
+/// entries whose SQLite files are new and need their tables, and those on a
+/// PostgreSQL server.
 pub(crate) fn plan(state: &State, _: Args<'_>) -> Result<Reply, Error> {
     let entries = Val::list(state.files()?.iter().map(|file| Val::from(file.entry.as_str())));
     let folder = state.settings.folder.display().to_string();
-    Ok(Reply::Value(Val::list([Val::from(folder.as_str()), entries])))
+    let servers = databases::servers(&state.settings.folder, &state.settings.flavor)?;
+    let servers = Val::list(servers.iter().map(|(entry, name)| Val::list([Val::from(entry.as_str()), Val::from(name.as_str())])));
+    Ok(Reply::Value(Val::list([Val::from(folder.as_str()), entries, servers])))
 }
 
 /// The handle of an asker, which arrives as `[handle, tenant, user, ...]`.

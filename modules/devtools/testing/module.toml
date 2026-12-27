@@ -5,7 +5,7 @@ name = "testing"
 about = "Tests an app in the process, without a port: typed client, chosen caller, fresh SQLite"
 state = "trial"
 needs = []
-gives = ["testing.plan/1", "testing.call/1", "testing.request/1", "testing.fuzz_routes/1", "testing.fuzz_run/1", "testing.sent/1", "testing.answer/1", "testing.run_jobs/1"]
+gives = ["testing.plan/1", "testing.call/1", "testing.request/1", "testing.fuzz_routes/1", "testing.fuzz_run/1", "testing.sent/1", "testing.answer/1", "testing.run_jobs/1", "testing.database/1"]
 # The order is fixed: `src/sent.rs` reads them by their place.
 uses = [
     "engine.routes/1",
@@ -16,6 +16,7 @@ uses = [
     "jobs.test_list/1?",
     "jobs.test_run/1?",
     "notify.sent/1?",
+    "db.test_database/1?",
 ]
 # It checks in vector.toml that every database is one for tests. An app made with
 # config= has none, so it is refused.

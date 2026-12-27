@@ -4,6 +4,7 @@
 //! limit of a request: the statement limit is `COMMAND_STATEMENT`.
 
 mod login;
+mod scratch;
 mod sql;
 
 use std::time::Duration;
@@ -18,6 +19,7 @@ use crate::rls;
 use crate::settings::Settings;
 
 pub use login::KEYS;
+pub(crate) use scratch::{applied, test_database};
 pub use sql::CommandSql;
 
 /// A migration may take minutes; one statement may run this long.
@@ -35,8 +37,19 @@ pub async fn run_command(
     entry: &str,
     catalog: &Catalog,
     ddl: &[DdlStep],
-    call: CommandCall,
+    mut call: CommandCall,
 ) -> Result<(i64, String), Error> {
+    // The word of the test client, which only a database of a test takes.
+    let _fresh = match call.words.as_slice() {
+        [word] if word == "create" => {
+            let fresh = scratch::Fresh::new(entry).map_err(|why| Error::Usage(why.message().to_owned()))?;
+            call.folder = fresh.folder().to_path_buf();
+            call.words = vec!["migrate".into()];
+            call.flavor = "dev".into();
+            Some(fresh)
+        }
+        _ => None,
+    };
     if let Some(help) = v2_migrate::precheck(&call.words)? {
         return Ok((0, help.into()));
     }
