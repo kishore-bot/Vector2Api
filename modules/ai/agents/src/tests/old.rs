@@ -55,7 +55,8 @@ fn every_function_but_the_clean_up_names_the_tenant() {
     let names: Vec<String> = clean.iter().map(|fun| format!("{:?}", fun.0)).collect();
     for function in tables::functions() {
         let text = format!("{function:?}");
-        let cleans = names.iter().any(|name| text.contains(&format!("Fun({name})")));
+        // The ids of these two come from a page that names the tenant and the user.
+        let cleans = names.iter().any(|name| text.contains(&format!("Fun({name})"))) || text.contains("Fun(\"drop_");
         assert!(cleans != text.contains("tenant"), "{text}");
     }
 }

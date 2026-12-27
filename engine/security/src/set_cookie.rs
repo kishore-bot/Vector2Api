@@ -36,7 +36,10 @@ pub fn check_set_cookie(value: &str) -> Result<(), &'static str> {
                     .iter()
                     .any(|known| mode.eq_ignore_ascii_case(known));
             }
-            ("max-age" | "expires", Some(_)) | ("partitioned", None) => {}
+            // Only digits: what stands behind a comma could be read as one more cookie.
+            ("max-age", Some(age)) if !age.is_empty() && age.bytes().all(|byte| byte.is_ascii_digit()) => {}
+            ("max-age", _) => return Err("a set-cookie whose Max-Age is not a whole number"),
+            ("expires", Some(_)) | ("partitioned", None) => {}
             ("domain", Some(_)) if name.starts_with("__Secure-") => {}
             _ => return Err("a set-cookie with an attribute that is not allowed"),
         }

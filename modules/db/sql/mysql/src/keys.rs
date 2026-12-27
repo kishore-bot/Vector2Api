@@ -66,7 +66,7 @@ mod tests {
         let keys = vec![Datum::Int(7), Datum::Int(3), Datum::Int(5)];
         let rows = [Datum::Int(3), Datum::Int(5), Datum::Int(7)];
         let order = order(&keys, rows.len(), Kind::Int, |row| Ok(rows[row].clone())).unwrap();
-        assert_eq!(order, vec![2, 1, 0]);
+        assert_eq!(order, vec![2, 0, 1]);
     }
 
     #[test]

@@ -102,6 +102,6 @@ fn a_renamed_column_is_renamed_and_not_copied() {
 fn a_dropped_table_is_destructive_and_a_bad_file_is_refused() {
     let steps = plan(&one(base()), &Snapshot::new(), &[]);
     assert_eq!(texts(&steps), [(Risk::Destructive, "DROP TABLE \"t\"")]);
-    let bad = table(&[("id", "BLOB")], &[], &[]);
+    let bad = table(&[("id", "VARCHAR(9)")], &[], &[]);
     assert!(Sqlite.plan(&Snapshot::new(), &one(bad), &BTreeMap::new()).is_err());
 }

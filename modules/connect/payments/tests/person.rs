@@ -1,8 +1,7 @@
 //! Payments of a person on SQLite, before and after `keep_days`: an erase notes
 //! only the rows of this tenant and user, and only old noted rows lose their
 //! names; the amounts and the transaction stay.
-//! Build the libraries first (`cargo build -p v2-payments -p v2-sqlite`). Not run
-//! yet: tests run after all coding.
+//! Build the libraries first (`cargo build -p v2-payments -p v2-sqlite`).
 
 use std::fs;
 use std::future::Future;
@@ -119,44 +118,70 @@ fn row(file: &Connection, id: &str) -> (String, String, String, bool) {
     file.query_row(sql, [id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))).expect("there")
 }
 
+/// Runs `work` with the file open here. The module must be closed meanwhile: it
+/// has an SQLite of its own, and two of them in one process break each other's
+/// locks on the same file.
+fn with_file<T>(data: &Path, work: impl FnOnce(&Connection) -> T) -> T {
+    work(&Connection::open(data.join("pay.db")).expect("the file"))
+}
+
+/// Runs `work` with the module open on the file.
+fn with_module<T>(data: &Path, work: impl FnOnce(&Arc<Set>) -> T) -> T {
+    // A new folder each time: a library that was loaded is never written over.
+    let root = tempfile::TempDir::new().expect("temp");
+    work(&open(data, root.path()))
+}
+
 #[test]
 fn only_old_noted_rows_forget_who_paid() {
-    let data = tempfile::TempDir::new().expect("temp");
-    let root = tempfile::TempDir::new().expect("temp");
-    let set = open(data.path(), root.path());
-    let file = Connection::open(data.path().join("pay.db")).expect("the file");
-    insert(&file, "old", "acme", "ann", 31);
-    insert(&file, "new", "acme", "ann", 29);
-    insert(&file, "other", "other", "ann", 31);
-    insert(&file, "case", "acme", "ANN", 31);
-    insert(&file, "bob", "acme", "bob", 31);
-
-    // Before the erase nothing is noted. The erase notes, and removes nothing.
-    assert!(!row(&file, "old").3);
-    for _ in 0..2 {
-        call(&set, "payments.person_erase/1", &[text("acme"), text("ann"), Cell::NULL]).expect("a block");
-    }
-    assert_eq!((row(&file, "old").3, row(&file, "new").3), (true, true));
-    for id in ["other", "case", "bob"] {
-        assert!(!row(&file, id).3, "{id}");
-    }
+    let folder = tempfile::TempDir::new().expect("temp");
+    let data = folder.path();
+    with_module(data, |_| {});
+    with_file(data, |file| {
+        insert(file, "old", "acme", "ann", 31);
+        insert(file, "new", "acme", "ann", 29);
+        insert(file, "other", "other", "ann", 31);
+        insert(file, "case", "acme", "ANN", 31);
+        insert(file, "bob", "acme", "bob", 31);
+        // Before the erase nothing is noted.
+        assert!(!row(file, "old").3);
+    });
+    // The erase notes, and removes nothing.
+    with_module(data, |set| {
+        for _ in 0..2 {
+            call(set, "payments.person_erase/1", &[text("acme"), text("ann"), Cell::NULL]).expect("a block");
+        }
+    });
+    with_file(data, |file| {
+        assert_eq!((row(file, "old").3, row(file, "new").3), (true, true));
+        assert_eq!(row(file, "old").0, "ann");
+        for id in ["other", "case", "bob"] {
+            assert!(!row(file, id).3, "{id}");
+        }
+    });
 
     // The clean-up runs at once when the app is ready. `ready` also asks the
     // engine for the paid routes, which is not there: only the clean-up counts.
-    let _ = call(&set, "payments.ready/1", &[]);
     let began = Instant::now();
-    while !row(&file, "old").0.is_empty() {
+    while !with_file(data, |file| row(file, "old").0).is_empty() {
         assert!(began.elapsed() < Duration::from_secs(20), "the clean-up does not run");
-        std::thread::sleep(Duration::from_millis(50));
+        with_module(data, |set| {
+            let _ = call(set, "payments.ready/1", &[]);
+            std::thread::sleep(Duration::from_millis(300));
+        });
     }
-    let empty = String::new();
-    assert_eq!(row(&file, "old"), (empty.clone(), empty, "10".into(), true));
-    assert_eq!(row(&file, "new"), ("ann".into(), "0x33".into(), "10".into(), true));
-    assert_eq!(row(&file, "other"), ("ann".into(), "0x33".into(), "10".into(), false));
-    let answer = call(&set, "payments.person_export/1", &[text("acme"), text("ann"), Cell::NULL]).expect("rows");
-    let Value::List(cells) = answer.cell() else { panic!("no list") };
-    let Value::List(tables) = cells[0].get() else { panic!("no tables") };
-    let Value::List(parts) = tables[0].get() else { panic!("no table") };
-    let Value::Text(kept) = parts[1].get() else { panic!("no reason") };
-    assert!(kept.contains("kept until "), "{kept}");
+    with_file(data, |file| {
+        let empty = String::new();
+        assert_eq!(row(file, "old"), (empty.clone(), empty, "10".into(), true));
+        assert_eq!(row(file, "new"), ("ann".into(), "0x33".into(), "10".into(), true));
+        assert_eq!(row(file, "other"), ("ann".into(), "0x33".into(), "10".into(), false));
+    });
+    with_module(data, |set| {
+        let answer = call(set, "payments.person_export/1", &[text("acme"), text("ann"), Cell::NULL]).expect("rows");
+        let Value::List(cells) = answer.cell() else { panic!("no list") };
+        let Value::List(tables) = cells[0].get() else { panic!("no tables") };
+        let Value::List(parts) = tables[0].get() else { panic!("no table") };
+        let Value::Text(kept) = parts[1].get() else { panic!("no reason") };
+        assert!(kept.contains("kept until "), "{kept}");
+    });
 }

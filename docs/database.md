@@ -51,6 +51,10 @@ In a `@command` the calls of one database share one transaction.
 `[db]` is the first database, `[db.NAME]` is another one. `@db("NAME")` uses it.
 `kind` says which database it is. No transaction spans two databases.
 
+**SQLite: never open the same file with Python's `sqlite3` inside the app.** The
+engine has an SQLite of its own, and two of them in one process break each
+other's locks: rows can get lost. Another program may read the file.
+
 ## Rows a user may see: `only`
 
 A rule of a permission can say which rows of a model it sees. It counts for the

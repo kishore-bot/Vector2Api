@@ -136,13 +136,13 @@ fn update_one_row_with_math_and_returning() {
 fn update_with_owner_reads_the_owner_first_and_marks_changes() {
     let op = Op::Update {
         model: task(),
-        filter: eq(0, 1),
+        filter: eq(0, 2),
         set: vec![(FieldId(5), Put::Slot(Slot(0)))],
         owned: vec![owned_by_tenant()],
         give: vec![],
     };
     let c = pg(&op);
-    assert!(c.sql.starts_with("WITH \"s"), "{}", c.sql);
+    assert!(c.sql.starts_with("WITH s"), "{}", c.sql);
     assert!(c.sql.contains("AS MATERIALIZED (SELECT EXISTS (SELECT 1 FROM \"owners\""), "{}", c.sql);
     assert!(c.sql.contains("RETURNING 1 AS \"c0\""), "{}", c.sql);
     assert!(c.sql.contains("LEFT JOIN"), "{}", c.sql);

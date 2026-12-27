@@ -88,7 +88,7 @@ fn the_hook_refuses_what_only_a_person_does() {
 #[test]
 fn a_file_of_the_user_is_never_replaced() {
     assert_eq!(step("a.md", None, "x", "m"), Step::Create("x".into()));
-    assert_eq!(step("a.md", Some("mine\n"), "x", "m"), Step::Append("\nx".into()));
+    assert_eq!(step("a.md", Some("ours\n"), "x", "m"), Step::Append("\nx".into()));
     assert_eq!(step("a.json", Some("{}"), "x", "m"), Step::ByHand("x".into()));
     assert_eq!(step("a.json", Some("{m}"), "x", "m"), Step::Done);
 }

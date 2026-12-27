@@ -341,7 +341,7 @@ pub(crate) fn check_add(ctx: &Ctx<'_>, model: ModelId, values: &[(FieldId, Value
         let field = ctx.field(model, *id)?;
         reject_engine_field(ctx, model, *id, false)?;
         if let Value::Clock(plus) = value {
-            cv::clock(ctx, field, plus.as_deref())?;
+            cv::new_clock(ctx, field, plus.as_deref())?;
             continue;
         }
         cv::value(ctx, value, Allow { column: None, item: each })?;
@@ -379,7 +379,7 @@ pub(crate) fn check_set(ctx: &Ctx<'_>, model: ModelId, set: &[(FieldId, Value)])
         let field = ctx.field(model, *id)?;
         reject_engine_field(ctx, model, *id, true)?;
         if let Value::Clock(plus) = value {
-            cv::clock(ctx, field, plus.as_deref())?;
+            cv::new_clock(ctx, field, plus.as_deref())?;
             continue;
         }
         cv::value(ctx, value, Allow { column: Some(model), item: false })?;
@@ -420,7 +420,8 @@ fn check_test(ctx: &Ctx<'_>, test: &Test) -> Res<()> {
     match test {
         Test::Compare { left, right, .. } => {
             cv::value(ctx, left, Allow::NONE)?;
-            cv::value(ctx, right, Allow::NONE)
+            cv::value(ctx, right, Allow::NONE)?;
+            cv::comparable(ctx, left, right)
         }
         Test::All(items) | Test::Any(items) => items.iter().try_for_each(|item| check_test(ctx, item)),
         Test::Not(inner) => check_test(ctx, inner),

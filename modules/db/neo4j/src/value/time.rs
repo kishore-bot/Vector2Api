@@ -86,7 +86,7 @@ mod tests {
 
     #[test]
     fn writes_six_digits_and_reads_them_back() {
-        let micros = 1_767_348_245_000_600; // 2026-01-02T03:04:05.000600
+        let micros = 1_767_323_045_000_600; // 2026-01-02T03:04:05.000600
         let written = text(micros).unwrap();
         assert_eq!(written, "2026-01-02T03:04:05.000600+00:00");
         assert_eq!(parse(&written).unwrap(), micros);

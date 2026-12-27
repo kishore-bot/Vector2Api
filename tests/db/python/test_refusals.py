@@ -8,6 +8,7 @@ import pytest
 from helpers import refused
 from models import Project, Task
 from vector2.db import CountRows, Model, Sum, add, check, find, get, group, key
+from vector2.db.lower import order
 from vector2.db.schema import spec_of
 from vector2.errors import Conflict, StartupError
 
@@ -37,10 +38,6 @@ _BAD_IDS = [1, 2]
 
 def returns_condition(self, id: int) -> bool:
     return Task.id == id
-
-
-def bare_order(self) -> list[Task]:
-    return find(Task, order=Task.id)
 
 
 def column_limit_in_sub_find(self) -> list[Task]:
@@ -82,8 +79,8 @@ def test_a_condition_is_not_a_result() -> None:
     assert "a condition or a column" in refused(returns_condition)
 
 
-def test_a_bare_column_in_order_is_refused() -> None:
-    assert ".asc() or .desc()" in refused(bare_order)
+def test_a_column_by_itself_sorts_upwards() -> None:
+    assert order("find", Task, Task.id) == order("find", Task, [Task.id.asc()])
 
 
 def test_find_of_a_column_refuses_limit() -> None:

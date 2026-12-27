@@ -763,7 +763,10 @@ mod traces {
         let request = pulse.start();
         let one = request.trace().context().expect("context");
         assert_eq!((one.flags, request.trace().context()), (0, Some(one)));
-        assert_ne!(one.trace_id, pulse.start().trace().context().expect("context").trace_id);
+        let other = pulse.start();
+        assert_ne!(one.trace_id, other.trace().context().expect("context").trace_id);
+        // Ended, not dropped: a call that was cut off is always kept.
+        other.finish(Some(200), Outcome::Completed);
         // A header of a client never turns the sampling on.
         request.trace().parent(Parent::parse(FROM.as_bytes()).expect("valid"));
         request.finish(Some(200), Outcome::Completed);

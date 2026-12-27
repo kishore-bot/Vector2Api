@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use rcgen::{
     BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
-    KeyUsagePurpose,
+    KeyUsagePurpose, PKCS_ECDSA_P256_SHA256,
 };
 use v2_config::private::{private_folder, replace};
 
@@ -50,7 +50,7 @@ pub fn make_service_certificates(project: &Path, flavor: &str, names: &[String])
             ca_key.display()
         )));
     } else {
-        let key = KeyPair::generate().map_err(io::Error::other)?;
+        let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).map_err(io::Error::other)?;
         let cert = params.self_signed(&key).map_err(io::Error::other)?;
         replace(&ca_key, &key.serialize_pem(), 0o600)?;
         replace(&ca_cert, &cert.pem(), 0o644)?;
@@ -64,7 +64,7 @@ pub fn make_service_certificates(project: &Path, flavor: &str, names: &[String])
             ExtendedKeyUsagePurpose::ServerAuth,
             ExtendedKeyUsagePurpose::ClientAuth,
         ];
-        let key = KeyPair::generate().map_err(io::Error::other)?;
+        let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).map_err(io::Error::other)?;
         let cert = leaf.signed_by(&key, &issuer).map_err(io::Error::other)?;
         replace(&folder.join(format!("{name}.key")), &key.serialize_pem(), 0o600)?;
         replace(&folder.join(format!("{name}.crt")), &cert.pem(), 0o644)?;

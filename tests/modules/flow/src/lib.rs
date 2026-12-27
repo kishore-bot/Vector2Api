@@ -96,8 +96,10 @@ fn forever(call: Call<State>, mut out: Out) -> Work {
 
 /// Never an item and never an end.
 fn quiet(call: Call<State>, _out: Out) -> Work {
+    // Made here, not in the work: a reader may leave before the work ever ran.
+    let stopped = Stopped(Arc::clone(&call.instance().dropped));
     Box::pin(async move {
-        let _stopped = Stopped(Arc::clone(&call.instance().dropped));
+        let _stopped = stopped;
         pending().await
     })
 }

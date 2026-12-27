@@ -40,7 +40,7 @@ fn the_decoder_reads_what_the_encoder_writes() {
         .then(count(ITEMS).named("count").when(NAME.contains(WHO)))
         .then(check(counted("count"), Sign::Greater, 0, "E_NOT_FOUND", "nothing there"))
         .then(add(ITEMS).set(NAME.set(WHO)))
-        .then(page(ITEMS, 10, none()).by(ID.asc()))
+        .then(page(ITEMS, 10, WHO).by(ID.asc()))
         .gives(&[ID, NAME]);
     let other = Function::new(Fun("new"), &[WHO])
         .then(put(ITEMS, &[NAME]).named("put").set(NAME.set(WHO)))
@@ -67,7 +67,7 @@ fn mistakes_are_named_at_open() {
     assert!(refused(&[items()], one().then(find(ITEMS).when(other.eq(WHO)))).contains("no column nothing"));
     assert!(refused(&[items()], one().then(find("v2_no"))).contains("v2_no"));
     assert!(refused(&[items()], one().then(find(ITEMS).set(NAME.set(WHO)))).contains("no .set"));
-    assert!(refused(&[items()], one().then(find(ITEMS).when(NAME.eq(MANY)))).contains("many is not in the list"));
+    assert!(refused(&[items()], one().then(find(ITEMS).when(HITS.eq(MANY)))).contains("many is not in the list"));
     // A value of another kind is refused with the table and the column.
     let number = |step| Function::new(RUN, &[MANY]).then(step);
     assert!(refused(&[items()], number(find(ITEMS).when(NAME.eq(MANY)))).contains("v2_items.name is text"));

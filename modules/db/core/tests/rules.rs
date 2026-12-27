@@ -29,7 +29,7 @@ fn get(model: u16, key: Value, lock: bool) -> Step {
 fn add_note(text: Value) -> Step {
     Step::Add {
         model: ModelId(2),
-        values: vec![(FieldId(1), text)],
+        values: vec![(FieldId(1), text), (FieldId(2), Value::Const(Datum::Text("1".into())))],
         each: None,
     }
 }

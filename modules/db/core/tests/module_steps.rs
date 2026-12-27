@@ -127,7 +127,7 @@ fn startup_refuses_a_wrong_take_or_put() {
 }
 
 #[test]
-fn a_read_cannot_use_the_database_clock() {
+fn a_read_compares_with_the_database_clock() {
     let find = Step::Find {
         model: ModelId(0),
         wheres: vec![Cond::Compare { field: FieldId(5), sign: Sign::Less, value: Value::Clock(None) }],
@@ -135,7 +135,7 @@ fn a_read_cannot_use_the_database_clock() {
         limit: None,
         lock: false,
     };
-    assert!(open_jobs(vec![find], Answer::Nothing).is_err());
+    assert!(open_jobs(vec![find], Answer::Nothing).is_ok());
 }
 
 #[test]

@@ -111,7 +111,7 @@ pub fn value(ctx: &Ctx<'_>, v: &Value, allow: Allow) -> Res<()> {
         Value::Counted(step) => ctx.producer(step.0, Producer::Count).map(|_| ()),
         Value::Inserted(step) => ctx.producer(step.0, Producer::Put).map(|_| ()),
         Value::Clock(_) => Err(ctx.fail(
-            "the database clock is only a whole new value of add, change, take or put, or one side of a condition of change, take or put",
+            "the database clock is only a whole new value of add, change, take or put, or one side of a condition",
         )),
         Value::Column(field) => match allow.column {
             Some(model) => ctx.field(model, *field).map(|_| ()),
@@ -140,16 +140,19 @@ pub fn value(ctx: &Ctx<'_>, v: &Value, allow: Allow) -> Res<()> {
     }
 }
 
-/// The database clock where it may stand: against a time field, with seconds
-/// that are a whole number.
-pub fn clock(ctx: &Ctx<'_>, field: &Field, plus: Option<&Value>) -> Res<()> {
-    let may = matches!(
-        ctx.steps.get(ctx.index),
-        Some(Step::Change { .. } | Step::Take { .. } | Step::Put { .. } | Step::Add { each: None, .. })
-    );
-    if !may {
-        return Err(ctx.fail("the database clock is only for add without each=, change, take and put; use now here"));
+/// The database clock as a new value: every row of the statement gets the same
+/// one, so not where each row brings its own values.
+pub fn new_clock(ctx: &Ctx<'_>, field: &Field, plus: Option<&Value>) -> Res<()> {
+    if matches!(ctx.steps.get(ctx.index), Some(Step::Add { each: Some(_), .. })) {
+        return Err(ctx.fail("the database clock is not for add with each=; use now here"));
     }
+    clock(ctx, field, plus)
+}
+
+/// The database clock against a time field, with seconds that are a whole
+/// number. A condition of any step may use it: a lease is read by the clock that
+/// wrote it.
+pub fn clock(ctx: &Ctx<'_>, field: &Field, plus: Option<&Value>) -> Res<()> {
     if field.kind != Kind::Time {
         return Err(ctx.fail(format!("field \"{}\" is not a time, so it cannot take the database clock", field.name)));
     }
@@ -226,6 +229,47 @@ fn datum_name(datum: &Datum) -> &'static str {
         Datum::Time(_) => "a time",
         Datum::List(_) => "a list",
     }
+}
+
+/// The kinds that can be compared with each other. `None`: only known when run.
+fn group(ctx: &Ctx<'_>, value: &Value) -> Option<(&'static str, bool)> {
+    let of_kind = |kind: Kind| match kind {
+        // A decimal is stored as a text, and compared with every number.
+        Kind::Decimal => Some(("a number", true)),
+        Kind::Int | Kind::Float => Some(("a number", false)),
+        Kind::Text | Kind::Uuid | Kind::Date => Some(("a text", false)),
+        Kind::Bool => Some(("a bool", false)),
+        Kind::Time => Some(("a time", false)),
+        Kind::Bytes => Some(("bytes", false)),
+        Kind::Json => None,
+    };
+    match value {
+        Value::Const(datum) => match datum {
+            Datum::Null | Datum::List(_) => None,
+            Datum::Int(_) | Datum::Float(_) => Some(("a number", false)),
+            _ => Some((datum_name(datum), false)),
+        },
+        Value::Row { step, field } => {
+            let model = ctx.producer(step.0, Producer::Row).ok()?;
+            of_kind(ctx.field(model, *field).ok()?.kind)
+        }
+        Value::Counted(_) => Some(("a number", false)),
+        Value::Inserted(_) => Some(("a bool", false)),
+        _ => None,
+    }
+}
+
+/// Two values of a check whose kinds are known must be comparable, or every call
+/// would fail when it runs.
+pub fn comparable(ctx: &Ctx<'_>, left: &Value, right: &Value) -> Res<()> {
+    let (Some((a, a_decimal)), Some((b, b_decimal))) = (group(ctx, left), group(ctx, right)) else {
+        return Ok(());
+    };
+    let decimal_text = (a_decimal && b == "a text") || (b_decimal && a == "a text");
+    if a == b || decimal_text {
+        return Ok(());
+    }
+    Err(ctx.fail(format!("a check compares {a} with {b}, which are never equal or in an order; compare values of one kind")))
 }
 
 /// A JSON field holds a whole document. The databases do not compare or sort

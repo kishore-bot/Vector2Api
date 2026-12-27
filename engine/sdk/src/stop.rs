@@ -62,6 +62,8 @@ fn waiting(of: fn(&Here) -> &watch::Sender<bool>) -> impl Future<Output = ()> + 
     ASKED.set(true);
     let receiver = HERE.with_borrow(|here| here.as_ref().map(|here| of(here).subscribe()));
     async move {
+        // Also here: the call may have been made outside of the task that waits.
+        ASKED.set(true);
         match receiver {
             // An error means that the thread ends, which is a stop too.
             Some(mut receiver) => drop(receiver.wait_for(|begun| *begun).await),

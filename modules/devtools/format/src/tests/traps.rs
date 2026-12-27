@@ -29,6 +29,7 @@ fn a_package_that_only_this_file_loads_stays() {
 #[test]
 fn a_double_that_decides_which_name_counts_stays() {
     stays(UNIT, "import os
+
 os = None
 import os
 

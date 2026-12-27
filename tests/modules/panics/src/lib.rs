@@ -1,5 +1,5 @@
 //! Fixture `panics`: panics in `check`, in `open`, in a sync service and in an async
-//! service. The settings text picks the place: "check" or "open". The services
+//! service. The settings text picks the place: "check", "open" or none. The services
 //! always panic. The SDK must turn each panic into an answer.
 
 use v2_sdk::{Args, Call, Error, Host, Module, Reply, Service, Settings, Work};
@@ -14,6 +14,7 @@ impl Settings for Place {
     fn parse(args: Args<'_>) -> Result<Self, Error> {
         match args.pair("place") {
             Some(Value::Text(place)) => Ok(Self(place.to_owned())),
+            None => Ok(Self(String::new())),
             _ => Err(Error::refused("bad_settings", "the setting place must be text")),
         }
     }

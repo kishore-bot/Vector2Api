@@ -133,7 +133,7 @@ fn a_text_for_a_time_column_is_refused_before_any_write() {
         vec![Step::Save { wheres: Vec::new(),
             model: ModelId(0),
             key: arg(0),
-            set: vec![(FieldId(7), arg(1))],
+            set: vec![(FieldId(8), arg(1))],
             version: None,
         }],
     )];
@@ -289,13 +289,13 @@ fn a_change_locks_its_rows_before_the_update() {
     }
 }
 
-// ---- C11: bytes cannot be the answer of a JSON call
+// ---- C11: bytes in a JSON answer are base64url
 
 #[test]
-fn a_bytes_answer_is_refused_at_startup() {
+fn a_bytes_answer_is_allowed_and_travels_as_a_text() {
     let bytes = Datum::Bytes(Arc::from(&b"raw"[..]));
     let plan = plan("bytes", Vec::new(), Answer::Value(Value::Const(bytes)));
-    assert!(open(Fake::default(), &[plan]).is_err());
+    assert!(open(Fake::default(), &[plan]).is_ok());
 }
 
 // ---- C7: a page size out of range is refused

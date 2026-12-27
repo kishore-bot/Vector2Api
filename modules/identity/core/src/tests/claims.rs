@@ -64,8 +64,14 @@ fn wrong_or_missing_claims_are_refused() {
 fn leeway_covers_a_small_difference_of_clocks() {
     let mut relaxed = policy();
     relaxed.leeway = 30;
-    assert!(check(&relaxed, &with("exp", json!(NOW - 29))).is_some());
-    assert!(check(&relaxed, &with("exp", json!(NOW - 30))).is_none());
+    let ended = |ago: u64| {
+        let mut claims = with("exp", json!(NOW - ago));
+        // It was valid before it ended.
+        claims["nbf"] = json!(NOW - 60);
+        claims
+    };
+    assert!(check(&relaxed, &ended(29)).is_some());
+    assert!(check(&relaxed, &ended(30)).is_none());
     assert!(check(&relaxed, &with("nbf", json!(NOW + 30))).is_some());
     assert!(check(&relaxed, &with("iat", json!(NOW + 31))).is_none());
 }

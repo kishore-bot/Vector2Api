@@ -9,7 +9,7 @@ use crate::kind::Kind;
 use crate::plan::{Answered, Call, Item, Plan, Role};
 use crate::profile::{Limits, Profile};
 use crate::provider::{self, stream::Parser, sse::Lines, Event, Usage};
-use crate::quota::Ledger;
+use crate::quota::{Key, Ledger};
 use crate::redact::{Redaction, Restorer};
 use crate::secret::Secret;
 use crate::speech::Speech;
@@ -188,9 +188,9 @@ fn path_segment_escapes_slashes() {
 fn quota_refuses_the_second_request_over_a_per_minute_limit() {
     let ledger = Arc::new(Ledger::default());
     let limits = Limits { per_minute: 1, tokens: 1_000_000, parallel: 10, daily_cost: u64::MAX, monthly_cost: u64::MAX };
-    let first = ledger.clone().admit(Vec::new(), limits, 10, 0);
+    let first = ledger.admit(vec![Key::Job], limits, 10, 0);
     assert!(first.is_ok());
-    let second = ledger.clone().admit(Vec::new(), limits, 10, 0);
+    let second = ledger.admit(vec![Key::Job], limits, 10, 0);
     assert!(second.is_err());
 }
 

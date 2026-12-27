@@ -232,7 +232,7 @@ pub(crate) fn update_many(
         cx.register(*slot, f.kind, true)?;
         pairs.push((slot.0, f.kind));
         names.push((format!("n{}", i + 1), f.kind));
-        assigns.push(format!("{table}.{} = {}.n{}", d.quote(&f.name), d.quote("jt"), i + 1));
+        assigns.push(format!("{table}.{} = {}.{}", d.quote(&f.name), d.quote("jt"), d.quote(&format!("n{}", i + 1))));
     }
     let tenant = tenant_suffix(cx, model, &alias, filter)?;
     let mut extras = Vec::new();

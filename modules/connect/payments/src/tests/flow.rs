@@ -153,7 +153,7 @@ fn a_late_repeat_is_never_asked_to_pay_again() {
         let header = payment_until("10000", PAY_TO, 1, "1000");
         let payload = wire::decode(&header).expect("base64");
         let paid = payment::identify(&payload).expect("a payment");
-        let binding = wire::hex_digest(&[b"A.make", b"", b"", paid.signature.as_bytes(), b"{}", KEY.as_bytes()]);
+        let binding = wire::hex_digest(&[b"A.make", b"", b"", b"", paid.signature.as_bytes(), b"{}", KEY.as_bytes()]);
         let stored = Stored {
             binding,
             state: State::Settled,

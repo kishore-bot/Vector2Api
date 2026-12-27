@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rcgen::{CertificateParams, DnType, KeyPair, date_time_ymd};
+use rcgen::{CertificateParams, DnType, KeyPair, PKCS_ECDSA_P256_SHA256, date_time_ymd};
 use v2_config::private::{private_folder, replace};
 
 const DAY: u64 = 24 * 60 * 60;
@@ -64,7 +64,7 @@ fn make(
     params
         .distinguished_name
         .push(DnType::CommonName, "vector2 dev");
-    let key = KeyPair::generate().map_err(io::Error::other)?;
+    let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).map_err(io::Error::other)?;
     let cert = params.self_signed(&key).map_err(io::Error::other)?;
     Ok((cert.pem(), key.serialize_pem()))
 }

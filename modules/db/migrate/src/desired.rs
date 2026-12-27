@@ -38,7 +38,7 @@ fn table(catalog: &Catalog, model: &Model, d: &dyn Dialect) -> Result<Table, Str
     }
     let table = &*model.table;
     let key = field_name(model, model.key.0);
-    out.rules.insert(names::constraint(table, &[key], "pkey"), ddl::primary_key(d, key));
+    out.rules.insert(names::constraint(table, &[], "pkey"), ddl::primary_key(d, key));
 
     let mut unique_lists: Vec<Vec<&str>> = Vec::new();
     for unique in &model.unique {

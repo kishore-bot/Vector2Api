@@ -298,9 +298,9 @@ pub fn field(name: &str, kind: Kind) -> Field {
 ///
 /// - model 0 `Task` (tenant field 1, deleted field 7, version field 6):
 ///   0 id, 1 tenant_id, 2 title, 3 position (nullable), 4 secret (encrypted),
-///   5 project_id (refers to Project), 6 version, 7 deleted_at.
+///   5 project_id (refers to Project), 6 version, 7 deleted_at, 8 due_at (nullable).
 /// - model 1 `Project` (tenant field 1): 0 id, 1 tenant_id, 2 name.
-/// - model 2 `Note` (no tenant): 0 id, 1 text.
+/// - model 2 `Note` (no tenant): 0 id, 1 text, 2 amount.
 pub fn catalog() -> Catalog {
     let id = Field {
         made: Some(Made::Key),
@@ -329,6 +329,10 @@ pub fn catalog() -> Catalog {
             Field {
                 nullable: true,
                 ..field("deleted_at", Kind::Time)
+            },
+            Field {
+                nullable: true,
+                ..field("due_at", Kind::Time)
             },
         ],
         key: FieldId(0),

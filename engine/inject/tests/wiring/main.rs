@@ -259,10 +259,13 @@ fn a_request_value_cannot_reach_an_app_value() {
 fn circles_show_the_path() {
     let mut app = app();
     let (a, b) = (app.ty("A", &[]), app.ty("B", &[]));
-    let first = app.source("A", Kind::Unit, a, &[want("b", b)]);
-    let second = app.source("B", Kind::Unit, b, &[want("a", a)]);
+    let first = app.source("A", Kind::Class, a, &[want("b", b)]);
+    let second = app.source("B", Kind::Class, b, &[want("a", a)]);
+    app.mark("app", first);
+    app.mark("app", second);
+    let start = app.unit("Start", &[want("a", a)]);
     assert_eq!(
-        app.error(&[first, second]),
+        app.error(&[start]),
         "these need each other in a circle: A -> B -> A. Move the shared part into a third one."
     );
     let part = app.ty("Part", &[]);

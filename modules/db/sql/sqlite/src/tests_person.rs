@@ -117,7 +117,9 @@ fn plans() -> Vec<Plan> {
         .zip(catalog().models)
         .map(|(at, model)| {
             let key = (at == PAPERS).then_some(0);
-            let places = key.into_iter().chain(2..model.fields.len());
+            // The mark of a deleted row belongs to the engine.
+            let mark = model.deleted.map(|field| usize::from(field.0));
+            let places = key.into_iter().chain((2..model.fields.len()).filter(move |place| Some(*place) != mark));
             let values = places
                 .enumerate()
                 .filter_map(|(arg, place)| Some((u16::try_from(arg).ok()?, u16::try_from(place).ok()?)))
@@ -272,7 +274,7 @@ fn marks_that_cannot_work_are_refused() {
     round.models[usize::from(ORDERS)].fields[2] = link("owner", LINES);
     let driver = SqliteDriver::new(&config());
     let round = Db::new(driver, TokioPause, round, &[], Limits::default()).expect("database");
-    let both = Val::list([mark(ORDERS, 2, "person", "delete", ""), mark(LINES, 2, "person", "delete", "")]);
+    let both = Val::list([ORDERS, LINES, PARTS].map(|model| mark(model, 2, "person", "delete", "")));
     assert!(Person::build(&round, "", &both).err().expect("refused").message().contains("circle"));
     // A link to a model that names no person.
     assert!(refused(vec![mark(LINES, 2, "person", "delete", "")]).contains("names no person"));

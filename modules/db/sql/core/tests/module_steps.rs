@@ -127,7 +127,11 @@ fn each_database_reads_its_own_clock() {
 fn an_add_writes_the_database_clock_and_gives_it_back() {
     let add = Op::Insert {
         model: task(),
-        values: vec![(FieldId(1), Put::Slot(Slot(0))), (FieldId(4), Put::Clock(Some(Slot(1))))],
+        values: vec![
+            (FieldId(1), Put::Slot(Slot(0))),
+            (FieldId(4), Put::Clock(Some(Slot(1)))),
+            (FieldId(0), Put::Slot(Slot(2))),
+        ],
         owned: Vec::new(),
         give: vec![FieldId(4)],
     };
@@ -140,5 +144,5 @@ fn an_add_writes_the_database_clock_and_gives_it_back() {
     assert!(sqlite.steps[0].sql.contains("RETURNING \"deleted_at\""), "{}", sqlite.steps[0].sql);
     let mysql = my(&add);
     let read = &mysql.steps.last().expect("a read").sql;
-    assert!(read.starts_with("SELECT") && read.contains("`deleted_at`"), "{read}");
+    assert!(read.starts_with("SELECT") && read.contains("\"deleted_at\""), "{read}");
 }

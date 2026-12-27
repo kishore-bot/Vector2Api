@@ -110,22 +110,19 @@ def holds(word: str, condition: Any) -> s.Test:
 
 
 def order(word: str, model: type, items: Any) -> tuple[s.Order, ...]:
-    """`order=Task.id.desc()` or a list of them: columns of `model` only. A bare column is refused,
-    because it would sort by nothing."""
-    if isinstance(items, Column):
-        raise TypeError(
-            f"{word}(order=...) takes {model.__name__}.{items.name}.asc() or .desc(), not the column itself"
-        )
-    if isinstance(items, Sort):
+    """`order=Task.id`, `Task.id.desc()` or a list of them: columns of `model` only. A column by itself
+    sorts upwards."""
+    if isinstance(items, Column | Sort):
         found: Iterable[Any] = [items]
     elif isinstance(items, list | tuple):
         found = items
     else:
-        raise TypeError(f"{word}(order=...) takes Column.desc() or Column.asc() of {model.__name__}, or a list of them")
+        raise TypeError(f"{word}(order=...) takes a column of {model.__name__}, Column.desc(), or a list of them")
     result = []
-    for sort in found:
+    for one in found:
+        sort = one.asc() if isinstance(one, Column) else one
         if not isinstance(sort, Sort) or sort.column is None:
-            raise TypeError(f"{word}(order=...) takes Column.desc() or Column.asc() of {model.__name__}")
+            raise TypeError(f"{word}(order=...) takes a column of {model.__name__} or Column.desc()")
         result.append(s.Order(_own(word, model, sort.column).name, sort.down))
     return tuple(result)
 
