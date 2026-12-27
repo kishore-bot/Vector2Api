@@ -45,7 +45,7 @@ pub fn datum(value: &Datum, out: &mut Vec<u8>) -> Result<(), Fault> {
         Datum::Float(_) => return Err(Fault::Broken("NaN or infinity has no JSON form".into())),
         Datum::Text(text) => schema::write_str(out, text),
         Datum::Bytes(raw) => v2_schema::base64url::write_bytes(out, raw),
-        Datum::Time(micros) => schema::write_str(out, &time_text(*micros)?),
+        Datum::Time(micros) => write_time(out, *micros)?,
         Datum::List(items) => {
             out.push(b'[');
             for (index, item) in items.iter().enumerate() {
@@ -66,22 +66,70 @@ pub fn datum(value: &Datum, out: &mut Vec<u8>) -> Result<(), Fault> {
 /// # Errors
 /// The time is outside the years 1 to 9999, which Python cannot show.
 pub fn time_text(micros: i64) -> Result<String, Fault> {
+    let mut out = Vec::with_capacity(TIME_MOST);
+    push_time(&mut out, micros)?;
+    Ok(String::from_utf8(out).unwrap_or_default())
+}
+
+/// The longest text of a time: `2026-12-27T18:30:00.123456+00:00`.
+const TIME_MOST: usize = 32;
+
+/// A time as a JSON string, straight into the answer. It holds nothing to escape.
+///
+/// # Errors
+/// As [`time_text`].
+pub fn write_time(out: &mut Vec<u8>, micros: i64) -> Result<(), Fault> {
+    out.reserve(TIME_MOST + 2);
+    out.push(b'"');
+    push_time(out, micros)?;
+    out.push(b'"');
+    Ok(())
+}
+
+/// Writes nothing when it is refused.
+fn push_time(out: &mut Vec<u8>, micros: i64) -> Result<(), Fault> {
     const DAY: i64 = 86_400_000_000;
-    let days = micros.div_euclid(DAY);
+    push_day(out, micros.div_euclid(DAY))?;
     let rest = micros.rem_euclid(DAY);
+    let (seconds, fraction) = (rest / 1_000_000, rest % 1_000_000);
+    out.push(b'T');
+    pair(out, seconds / 3600);
+    out.push(b':');
+    pair(out, seconds / 60 % 60);
+    out.push(b':');
+    pair(out, seconds % 60);
+    if fraction != 0 {
+        out.push(b'.');
+        pair(out, fraction / 10_000);
+        pair(out, fraction / 100 % 100);
+        pair(out, fraction % 100);
+    }
+    out.extend_from_slice(b"+00:00");
+    Ok(())
+}
+
+/// `2026-12-27` of a day count since 1970-01-01.
+///
+/// # Errors
+/// The day is outside the years 1 to 9999, which Python cannot show.
+pub fn push_day(out: &mut Vec<u8>, days: i64) -> Result<(), Fault> {
     let (year, month, day) = civil(days);
     if !(1..=9999).contains(&year) {
         return Err(Fault::Form(format!("the year {year} is outside 1 to 9999")));
     }
-    let seconds = rest / 1_000_000;
-    let fraction = rest % 1_000_000;
-    let (hour, minute, second) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
-    let mut text = format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}");
-    if fraction != 0 {
-        text.push_str(&format!(".{fraction:06}"));
-    }
-    text.push_str("+00:00");
-    Ok(text)
+    pair(out, year / 100);
+    pair(out, year % 100);
+    out.push(b'-');
+    pair(out, month);
+    out.push(b'-');
+    pair(out, day);
+    Ok(())
+}
+
+/// Two digits of a number from 0 to 99.
+fn pair(out: &mut Vec<u8>, number: i64) {
+    let digit = |one: i64| b'0' + u8::try_from(one % 10).unwrap_or(0);
+    out.extend_from_slice(&[digit(number / 10), digit(number)]);
 }
 
 /// The civil date of a day count since 1970-01-01 (proleptic Gregorian).
@@ -96,4 +144,47 @@ fn civil(days: i64) -> (i64, i64, i64) {
     let month = if shifted_month < 10 { shifted_month + 3 } else { shifted_month - 9 };
     let year = year_of_era + era * 400 + i64::from(month <= 2);
     (year, month, day)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The plain way with `format!`, which the fast one must equal.
+    fn plain(micros: i64) -> Option<String> {
+        const DAY: i64 = 86_400_000_000;
+        let (year, month, day) = civil(micros.div_euclid(DAY));
+        let rest = micros.rem_euclid(DAY);
+        let (seconds, fraction) = (rest / 1_000_000, rest % 1_000_000);
+        let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+        let mut text = format!("{year:04}-{month:02}-{day:02}T{h:02}:{m:02}:{s:02}");
+        if fraction != 0 {
+            text.push_str(&format!(".{fraction:06}"));
+        }
+        (1..=9999).contains(&year).then_some(text + "+00:00")
+    }
+
+    #[test]
+    fn a_time_is_written_as_format_writes_it() {
+        // The first and the last moment, their neighbours, and moments all over the years.
+        let edges = [-62_135_596_800_000_000, 253_402_300_799_999_999, 0, -1, 1, 999_999, 951_782_400_000_000];
+        let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+        let spread = (0..200_000).map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 1).cast_signed() % 260_000_000_000_000_000 * if seed & 1 == 0 { 1 } else { -1 }
+        });
+        let near = edges.into_iter().flat_map(|edge| [edge - 1, edge, edge + 1]);
+        let mut shown = 0;
+        for micros in near.chain(spread).chain([i64::MIN, i64::MAX]) {
+            let wanted = plain(micros);
+            shown += u32::from(wanted.is_some());
+            assert_eq!(time_text(micros).ok(), wanted, "{micros}");
+            let mut out = Vec::new();
+            let written = write_time(&mut out, micros).ok().and_then(|()| String::from_utf8(out).ok());
+            assert_eq!(written, wanted.map(|text| format!("\"{text}\"")), "{micros}");
+        }
+        assert!(shown > 100_000, "most moments are inside the years: {shown}");
+    }
 }

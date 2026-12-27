@@ -9,15 +9,22 @@ const EPOCH: i64 = 730_425;
 
 /// 16 bytes.
 pub(crate) fn uuid(raw: &[u8]) -> Option<String> {
+    let mut out = Vec::with_capacity(36);
+    push_uuid(&mut out, raw)?;
+    String::from_utf8(out).ok()
+}
+
+/// The same text, straight into an answer.
+pub(crate) fn push_uuid(out: &mut Vec<u8>, raw: &[u8]) -> Option<()> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let raw: &[u8; 16] = raw.try_into().ok()?;
-    let mut out = String::with_capacity(36);
     for (i, byte) in raw.iter().enumerate() {
         if matches!(i, 4 | 6 | 8 | 10) {
-            out.push('-');
+            out.push(b'-');
         }
-        let _ = write!(out, "{byte:02x}");
+        out.extend_from_slice(&[HEX[usize::from(byte >> 4)], HEX[usize::from(byte & 15)]]);
     }
-    Some(out)
+    Some(())
 }
 
 /// Days since 2000-01-01.
