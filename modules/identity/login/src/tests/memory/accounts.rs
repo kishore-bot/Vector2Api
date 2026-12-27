@@ -180,6 +180,10 @@ impl AccountStore for Memory {
         })
     }
 
+    fn session_digest<'a>(&'a self, id: &'a str) -> Step<'a, Option<String>> {
+        self.step(move |d| d.sessions.get(id).map(|session| session.digest.clone()))
+    }
+
     fn rotate_session<'a>(
         &'a self,
         id: &'a str,

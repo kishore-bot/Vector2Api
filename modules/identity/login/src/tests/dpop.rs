@@ -62,7 +62,7 @@ fn a_token_of_a_login_with_a_key_is_bound_to_it() {
         rig.account("ann", &[]).await;
         let bound = log_in(&rig, Some(KEY)).await;
         assert_eq!(binding(&rig, &bound), Some(Val::from(KEY)));
-        assert!(bound.bound && bound.refresh.expose().ends_with(&format!(".{KEY}")));
+        assert!(bound.bound);
         let plain = log_in(&rig, None).await;
         assert_eq!(binding(&rig, &plain), Some(Val::Null));
     });
@@ -107,17 +107,23 @@ fn a_bound_refresh_token_is_of_no_use_without_the_key() {
 }
 
 #[test]
-fn the_key_cannot_be_changed_or_taken_out_of_a_refresh_token() {
+fn a_thief_with_the_refresh_token_cannot_end_the_session_however_he_tries() {
     run(async {
         let rig = mode("optional");
         rig.account("ann", &[]).await;
-        for change in [OTHER, ""] {
-            let token = log_in(&rig, Some(KEY)).await.refresh;
-            let token = token.expose().replace(&format!(".{KEY}"), &format!(".{change}"));
-            let token = token.trim_end_matches('.');
-            let proven = (!change.is_empty()).then_some(change);
-            assert!(session::refresh(&rig.state, token, proven).await.is_err(), "{change}");
+        let token = log_in(&rig, Some(KEY)).await.refresh;
+        // All that he can do with it: cut it, add to it, send his own proof or none.
+        let (head, _) = token.expose().rsplit_once('.').expect("two parts");
+        let cut = format!("{head}.x");
+        let longer = format!("{}.{OTHER}", token.expose());
+        for changed in [token.expose(), &cut, &longer] {
+            for thief in [None, Some(OTHER)] {
+                assert!(session::refresh(&rig.state, changed, thief).await.is_err(), "{changed}");
+                // A logout of the real token is refused; nothing else ends the session.
+                assert!(session::log_out(&rig.state, changed, thief).await.is_err(), "{changed}");
+            }
         }
+        session::refresh(&rig.state, token.expose(), Some(KEY)).await.expect("the session of the owner lives");
     });
 }
 
@@ -163,6 +169,12 @@ fn required_gives_tokens_in_a_body_only_to_a_key() {
         // The refresh token of a cookie session is no key to tokens in a body.
         let unbound = log_in(&rig, None).await;
         let body = format!("{{\"refresh_token\":\"{}\"}}", unbound.refresh.expose()).into_bytes();
-        assert_eq!(send(&rig, &request("/auth/refresh", &body)).await.0.status, 400);
+        let mut call = request("/auth/refresh", &body);
+        assert_eq!(send(&rig, &call).await.0.status, 400);
+        // Also not with the proof of somebody: it would make header tokens of a cookie.
+        call.proven = Some(OTHER);
+        assert_eq!(send(&rig, &call).await.0.status, 400);
+        // The browser keeps its session.
+        assert!(session::refresh(&rig.state, unbound.refresh.expose(), None).await.is_ok());
     });
 }

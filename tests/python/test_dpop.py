@@ -139,7 +139,7 @@ async def test_a_stolen_token_is_of_no_use(tmp_path, serving):
         challenge = (await call({})).headers["www-authenticate"]
         assert challenge == 'Bearer, DPoP algs="ES256"', challenge
 
-        # The refresh token is bound too, and a thief cannot end the session.
+        # The session is bound too: a thief can neither refresh it nor end it.
         body = {"refresh_token": tokens["refresh_token"]}
         for headers in ({}, proof(thief, "POST", "/auth/refresh")):
             answer = await client.call("POST", "/auth/refresh", body, headers)

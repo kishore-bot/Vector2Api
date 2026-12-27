@@ -217,7 +217,7 @@ that key: a short signed text (the *proof*) in the header `DPoP`.
 | What | Rule | RFC 9449 |
 | --- | --- | --- |
 | Access token | A login, sign-up, refresh or password change with a proof puts `cnf.jkt`, the thumbprint of the key (RFC 7638), into the token; the answer says `"token_type": "DPoP"` | 5, 6.1 |
-| Refresh token | Bound to the same key. Without a proof of that key it is refused, and nothing is used up and no session ends | 5 |
+| Refresh token | Its session is bound to the same key. Without a proof of that key a refresh or a logout is refused, and nothing is used up and no session ends | 5 |
 | How it is sent | A bound token only as `Authorization: DPoP <token>`. As `Bearer`, as a cookie or as a WebSocket protocol it is refused. An unbound token with `DPoP` is refused | 7.1, 7.2 |
 | The header | Exactly one `DPoP` header, one signed JWT of at most 4096 bytes | 4.3 (1-3) |
 | `typ`, `alg`, `jwk` | `dpop+jwt`; `ES256` only (no `none`, no HMAC); a public P-256 key without `d`; no `crit`, no `b64` | 4.2, 4.3 (4, 5, 7), 11.6 |
@@ -249,7 +249,7 @@ dpop_nonce = true                            # optional, see below
 | --- | --- |
 | `off` | No proof is read. A token that was bound before is refused |
 | `optional` | A client that sends a proof gets bound tokens; others work as before |
-| `required` | Tokens in an answer body are given only to a key, and unbound ones are refused in a header |
+| `required` | Tokens in an answer body are given only to a key, and unbound ones are refused in a header. A login from before, without a key, cannot be refreshed: switch on `optional` first |
 
 - `dpop_origins` is what `htu` is compared with, also behind a proxy. Without it
   the address of `[login] issuer` counts. Outside `dev` the start stops when

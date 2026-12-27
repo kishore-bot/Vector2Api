@@ -114,6 +114,7 @@ headers = ["origin", "content-type"]
 public = true
 max_body = 4096
 client = true
+rate = "60/minute"
 
 [[routes]]
 method = "POST"
