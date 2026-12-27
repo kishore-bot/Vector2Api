@@ -49,7 +49,7 @@ pub fn parse_modules(word: &str, rest: &[String]) -> Result<Job, String> {
 /// `secrets set|list|remove [NAME] [--flavor F]`. The default flavor is dev.
 pub fn parse_secrets(rest: &[String]) -> Result<Action, String> {
     let Some((action, rest)) = rest.split_first() else {
-        return Err("name a secrets action: set, list or remove. Example: vector2 secrets set mail.password --flavor dev".into());
+        return Err("name a secrets action: set, list, remove or services. Example: vector2 secrets set mail.password --flavor dev".into());
     };
     let mut name = None;
     let mut flavor = "dev".to_string();
@@ -72,9 +72,10 @@ pub fn parse_secrets(rest: &[String]) -> Result<Action, String> {
         ("set", Some(name)) => Ok(Action::Set { name, flavor }),
         ("remove", Some(name)) => Ok(Action::Remove { name, flavor }),
         ("list", None) => Ok(Action::List { flavor }),
+        ("services", None) => Ok(Action::Services { flavor }),
         ("set" | "remove", None) => Err(format!("secrets {action} needs a NAME, for example: vector2 secrets {action} mail.password")),
         ("list", Some(_)) => Err("secrets list takes no NAME".into()),
-        _ => Err(format!("unknown secrets action {action}. Use set, list or remove")),
+        _ => Err(format!("unknown secrets action {action}. Use set, list, remove or services")),
     }
 }
 

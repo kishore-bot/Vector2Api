@@ -17,6 +17,9 @@ pub enum Action {
     Set { name: String, flavor: String },
     List { flavor: String },
     Remove { name: String, flavor: String },
+    /// The certificates of `[services.NAME]`. The caller of `run` makes them:
+    /// this crate has no certificate library.
+    Services { flavor: String },
 }
 
 /// Runs one action in `folder`, the app folder. Gives the text to print on
@@ -26,6 +29,7 @@ pub fn run(action: &Action, folder: &Path) -> Result<String, String> {
         Action::Set { name, flavor } => set(folder, name, flavor),
         Action::List { flavor } => list(folder, flavor),
         Action::Remove { name, flavor } => remove(folder, name, flavor),
+        Action::Services { .. } => Err("secrets services is run by vector2 itself".into()),
     }
 }
 

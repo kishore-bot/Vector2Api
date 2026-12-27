@@ -24,7 +24,7 @@ pub use rows::{Row, RowSource};
 pub use pulse::PulseSettings;
 pub use settings::{AppSettings, ErrorShape, EventLoop, LimitSettings, ServerSettings};
 pub use security::SecuritySettings;
-pub use shape::Shape;
+pub use shape::{SERVICE_VARIABLE, ServiceSettings, Shape};
 pub use vault::{FILE as SECRETS_FILE, KEY_FILE_VARIABLE, Vault};
 pub use web::{CODINGS, CompressionSettings, CorsSettings};
 

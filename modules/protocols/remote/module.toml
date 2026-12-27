@@ -1,0 +1,8 @@
+# Calls between the services of one app (`[shape] kind = "services"`). Own
+# listener for services only, with certificates on both sides.
+[module]
+name = "remote"
+about = "Calls between the services of an app: certificates on both sides, signed caller"
+state = "trial"
+needs = []
+gives = ["remote.start/1", "remote.next/1", "remote.done/1", "remote.call/1"]

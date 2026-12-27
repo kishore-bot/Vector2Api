@@ -116,6 +116,15 @@ pub(super) fn behind(world: &PyWorld<'_, '_>, start: &[Step], contract: usize) -
     classes.map(Bound::unbind).collect()
 }
 
+/// The classes that the service made at `step` of the start reaches.
+pub(super) fn reached(world: &PyWorld<'_, '_>, start: &[Step], step: usize) -> Vec<Py<PyAny>> {
+    let (made, _) = walk(start, vec![step]);
+    let classes = made
+        .iter()
+        .filter_map(|&step| class_of(world, &start[step].provider));
+    classes.map(Bound::unbind).collect()
+}
+
 /// The class whose methods the value of a provider has. A function is known by
 /// what it says it gives.
 pub(super) fn class_of<'py>(world: &PyWorld<'_, 'py>, provider: &Provider) -> Option<Bound<'py, PyAny>> {

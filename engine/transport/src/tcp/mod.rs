@@ -84,11 +84,18 @@ impl TcpServer {
         options: TcpOptions,
     ) -> Result<Self> {
         let addr = listener.local_addr()?;
+        // Only HTTP/2 names the peer on each request, so nothing else is taken.
+        let peers_only = tls.takes_peers_only();
+        if peers_only && !options.http {
+            return Err(std::io::Error::other("a listener for services needs HTTP/2"));
+        }
         let mut alpn = Vec::with_capacity(2);
         if options.http {
             alpn.push(b"h2".to_vec());
         }
-        alpn.push(b"http/1.1".to_vec());
+        if !peers_only {
+            alpn.push(b"http/1.1".to_vec());
+        }
         let tls = TlsAcceptor::from(Arc::new(tls.into_rustls(alpn)?));
         let requests = options.http.then(|| {
             TcpRequests::new(
@@ -101,6 +108,7 @@ impl TcpServer {
         let (closing, stop) = watch::channel(());
         let state = Arc::new(State {
             tls,
+            peers_only,
             limits,
             service,
             sessions,
@@ -203,6 +211,7 @@ impl Listeners {
 
 struct State {
     tls: TlsAcceptor,
+    peers_only: bool,
     limits: Limits,
     service: Arc<dyn Service>,
     sessions: Arc<Sessions>,
@@ -328,6 +337,8 @@ async fn connection(socket: TcpStream, state: Arc<State>, peer: IpAddr) {
     let leaving = timeout(CONNECTION_LIFETIME, async {
         if tls.get_ref().1.alpn_protocol() == Some(b"h2") {
             http2::h2_connection(tls, state.clone(), peer).await;
+            None
+        } else if state.peers_only {
             None
         } else {
             http1::h1_connection(tls, state.clone(), peer).await

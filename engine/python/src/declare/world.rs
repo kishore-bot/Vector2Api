@@ -164,6 +164,10 @@ impl<'t, 'py> PyWorld<'t, 'py> {
         let source = self.sources[provider.source as usize].object.clone();
         let name = &provider.name;
         if provider.kind == Kind::Contract {
+            // Another service gives it: nothing of it is made here.
+            if self.remote_contract(provider.source).is_some() {
+                return Ok(Vec::new());
+            }
             return Ok(vec![self.contract_want(provider)]);
         }
         if provider.kind == Kind::Function {

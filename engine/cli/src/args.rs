@@ -18,6 +18,8 @@ pub struct Serve {
     pub host: Option<String>,
     pub port: Option<u16>,
     pub flavor: String,
+    /// `run --service NAME`: start only the features of `[services.NAME]`.
+    pub service: Option<String>,
     /// `run --migrate`: apply the safe changes of the databases before serving.
     pub migrate: bool,
 }
@@ -71,6 +73,7 @@ struct Options {
     host: Option<String>,
     port: Option<u16>,
     flavor: Option<String>,
+    service: Option<String>,
     migrate: bool,
     json: bool,
 }
@@ -94,7 +97,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             Ok(Command::Dev(serve(o, flavor)))
         }
         "run" => {
-            let o = read(word, rest, &["--host", "--port", "--flavor", "--migrate"])?;
+            let o = read(word, rest, &["--host", "--port", "--flavor", "--migrate", "--service"])?;
             let flavor = o.flavor.clone().unwrap_or_else(|| "release".into());
             Ok(Command::Run(serve(o, flavor)))
         }
@@ -172,6 +175,7 @@ fn serve(o: Options, flavor: String) -> Serve {
         host: o.host,
         port: o.port,
         flavor,
+        service: o.service,
         migrate: o.migrate,
     }
 }
@@ -219,6 +223,8 @@ fn read(command: &str, rest: &[String], allowed: &[&str]) -> Result<Options, Str
         match name {
             "--host" if value.is_empty() => return Err(texts::needs_value(name)),
             "--host" => found.host = Some(value),
+            "--service" if value.is_empty() => return Err(texts::needs_value(name)),
+            "--service" => found.service = Some(value),
             "--port" => found.port = Some(value.parse().map_err(|_| texts::bad_port(&value))?),
             _ => {
                 if !FLAVORS.contains(&value.as_str()) {

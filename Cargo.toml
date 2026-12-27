@@ -56,6 +56,7 @@ members = [
     "modules/protocols/graphql",
     "modules/protocols/grpc",
     "modules/protocols/jsonrpc",
+    "modules/protocols/remote",
     "modules/storage/core",
     "modules/storage/files",
     "modules/storage/local",

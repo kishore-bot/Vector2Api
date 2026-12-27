@@ -3,8 +3,8 @@
 
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
-use pyo3::types::{PyNone, PyType};
-use v2_schema::{Type, parse_json};
+use pyo3::types::{PyDict, PyNone, PyTuple, PyType};
+use v2_schema::{Type, parse_json, schema_of};
 
 use super::build::Builder;
 use super::marks::{CONTRACT, OPERATION, OperationMark};
@@ -21,6 +21,8 @@ pub(crate) struct Value {
     pub name: String,
     /// It may be passed without its name.
     pub positional: bool,
+    /// It has a default, so a caller may leave it out.
+    optional: bool,
     travel: Travel,
 }
 
@@ -151,6 +153,7 @@ impl ContractSpec {
                 };
                 values.push(Value {
                     travel: travel(tools, &hint, &here)?,
+                    optional: parameter.default.is_some(),
                     positional: parameter.kind == Parameter::PLAIN,
                     name: parameter.name,
                 });
@@ -223,23 +226,165 @@ impl ContractSpec {
     /// Writes the value as JSON, checks it, and builds it again.
     fn copy<'py>(
         &self,
-        (ty, builder): &Travel,
+        travel: &Travel,
         given: &Bound<'py, PyAny>,
         place: impl Fn() -> String,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let py = given.py();
-        let wrong = |why: String| PyTypeError::new_err(format!("{}: {why}", place()));
-        let json = self.encoder.encode(given);
-        let json = json.map_err(|error| wrong(error.value(py).to_string()))?;
-        let data = parse_json(ty, &json).map_err(|problems| {
-            let lines = problems.iter().map(|one| match &*one.field {
-                "" => one.message.clone(),
-                field => format!("{field}: {}", one.message),
-            });
-            wrong(lines.collect::<Vec<_>>().join("; "))
-        })?;
-        builder.data(py, &data)
+        let json = self.write(given, &place)?;
+        read(given.py(), travel, &json, &place)
     }
+
+    /// The value as it travels.
+    fn write(&self, given: &Bound<'_, PyAny>, place: impl Fn() -> String) -> PyResult<Vec<u8>> {
+        let json = self.encoder.encode(given);
+        json.map_err(|error| {
+            let why = error.value(given.py()).to_string();
+            PyTypeError::new_err(format!("{}: {why}", place()))
+        })
+    }
+
+    pub fn method(&self, name: &str) -> PyResult<&Method> {
+        let found = self.methods.iter().find(|one| one.name == name);
+        found.ok_or_else(|| PyTypeError::new_err(format!("{} has no {name}", self.name)))
+    }
+
+    /// The arguments of one call as a JSON object, by name. Each one is checked
+    /// here, so a wrong one fails at the caller.
+    pub fn outgoing<'py>(
+        &self,
+        method: &Method,
+        args: &Bound<'py, PyTuple>,
+        kwargs: Option<&Bound<'py, PyDict>>,
+    ) -> PyResult<Vec<u8>> {
+        let place = |name: &str| format!("{}.{}({name})", self.name, method.name);
+        let named = |name: &str| match kwargs {
+            Some(kwargs) => kwargs.get_item(name),
+            None => Ok(None),
+        };
+        let positional = method.values.iter().filter(|one| one.positional).count();
+        if args.len() > positional {
+            return Err(PyTypeError::new_err(place("too many arguments")));
+        }
+        let mut body = vec![b'{'];
+        let (mut taken, mut by_name) = (args.iter(), 0);
+        for value in &method.values {
+            let name = value.name.as_str();
+            let given = match value.positional.then(|| taken.next()).flatten() {
+                Some(_) if named(name)?.is_some() => {
+                    return Err(PyTypeError::new_err(place("given twice")));
+                }
+                Some(given) => given,
+                None => match named(name)? {
+                    Some(given) => {
+                        by_name += 1;
+                        given
+                    }
+                    None if value.optional => continue,
+                    None => return Err(PyTypeError::new_err(place("is missing"))),
+                },
+            };
+            let json = self.write(&given, || place(name))?;
+            read(given.py(), &value.travel, &json, || place(name))?;
+            if body.len() > 1 {
+                body.push(b',');
+            }
+            body.extend(serde_json::to_vec(name).expect("a text is JSON"));
+            body.push(b':');
+            body.extend(json);
+        }
+        if kwargs.is_some_and(|kwargs| kwargs.len() != by_name) {
+            return Err(PyTypeError::new_err(place("an argument that the contract does not have")));
+        }
+        body.push(b'}');
+        Ok(body)
+    }
+
+    /// The arguments that another service sent, checked and built.
+    pub fn incoming<'py>(&self, py: Python<'py>, method: &Method, body: &[u8]) -> PyResult<Bound<'py, PyDict>> {
+        let wrong = |why: String| PyTypeError::new_err(format!("{}.{}: {why}", self.name, method.name));
+        let given: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_slice(body).map_err(|error| wrong(error.to_string()))?;
+        let found = PyDict::new(py);
+        let mut used = 0;
+        for value in &method.values {
+            let Some(json) = given.get(&value.name) else {
+                match value.optional {
+                    true => continue,
+                    false => return Err(wrong(format!("{} is missing", value.name))),
+                }
+            };
+            used += 1;
+            let json = serde_json::to_vec(json).map_err(|error| wrong(error.to_string()))?;
+            let built = read(py, &value.travel, &json, || value.name.clone());
+            found.set_item(&value.name, built.map_err(|error| wrong(error.value(py).to_string()))?)?;
+        }
+        if used != given.len() {
+            return Err(wrong("an argument that the contract does not have".into()));
+        }
+        Ok(found)
+    }
+
+    /// The answer of a method as it travels back.
+    pub fn outgoing_answer(&self, method: &Method, given: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
+        let place = || format!("{}.{} answers", self.name, method.name);
+        match &method.answer {
+            Some(travel) => {
+                let json = self.write(given, place)?;
+                read(given.py(), travel, &json, place)?;
+                Ok(json)
+            }
+            None if given.is_none() => Ok(b"null".to_vec()),
+            None => Err(PyTypeError::new_err(format!("{}: the contract says None", place()))),
+        }
+    }
+
+    /// The answer that came from another service.
+    pub fn incoming_answer<'py>(&self, py: Python<'py>, method: &Method, body: &[u8]) -> PyResult<Bound<'py, PyAny>> {
+        let place = || format!("{}.{} answers", self.name, method.name);
+        match &method.answer {
+            Some(travel) => read(py, travel, body, place),
+            None => Ok(py.None().into_bound(py)),
+        }
+    }
+
+    /// What both sides of a split app must agree on.
+    pub fn describe(&self) -> serde_json::Value {
+        let schema = |travel: &Travel| {
+            serde_json::from_str::<serde_json::Value>(&schema_of(&travel.0)).unwrap_or_default()
+        };
+        let methods = self.methods.iter().map(|method| {
+            let values = method.values.iter();
+            let fields: serde_json::Map<_, _> =
+                values.map(|one| (one.name.clone(), schema(&one.travel))).collect();
+            let needed = method.values.iter().filter(|one| !one.optional);
+            let needed: Vec<&str> = needed.map(|one| one.name.as_str()).collect();
+            let described = serde_json::json!({
+                "writes": method.writes,
+                "args": {"type": "object", "properties": fields, "required": needed},
+                "answer": method.answer.as_ref().map(schema),
+            });
+            (method.name.clone(), described)
+        });
+        serde_json::Value::Object(methods.collect())
+    }
+}
+
+/// Reads JSON as the value of one type.
+fn read<'py>(
+    py: Python<'py>,
+    (ty, builder): &Travel,
+    json: &[u8],
+    place: impl Fn() -> String,
+) -> PyResult<Bound<'py, PyAny>> {
+    let data = parse_json(ty, json).map_err(|problems| {
+        let lines = problems.iter().map(|one| match &*one.field {
+            "" => one.message.clone(),
+            field => format!("{field}: {}", one.message),
+        });
+        let lines = lines.collect::<Vec<_>>().join("; ");
+        PyTypeError::new_err(format!("{}: {lines}", place()))
+    })?;
+    builder.data(py, &data)
 }
 
 pub(crate) fn travel<'py>(tools: &Tools<'py>, hint: &Bound<'py, PyAny>, here: &str) -> PyResult<Travel> {

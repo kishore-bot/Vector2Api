@@ -126,13 +126,32 @@ fn module_env(py: Python<'_>) -> PyResult<v2_cli::ModuleEnv> {
 fn secrets_command(action: &v2_config::vault_cli::Action) -> i32 {
     let result = std::env::current_dir()
         .map_err(|error| error.to_string())
-        .and_then(|folder| v2_config::vault_cli::run(action, &folder))
+        .and_then(|folder| match action {
+            v2_config::vault_cli::Action::Services { flavor } => service_certificates(&folder, flavor),
+            _ => v2_config::vault_cli::run(action, &folder),
+        })
         .map(|text| {
             if !text.is_empty() {
                 println!("{text}");
             }
         });
     finish_text(result)
+}
+
+/// `vector2 secrets services`: the authority and one certificate per service.
+fn service_certificates(folder: &Path, flavor: &str) -> Result<String, String> {
+    let mut config = v2_config::Config::open(folder, flavor, true).map_err(|e| e.to_string())?;
+    let services = config.services().map_err(|error| error.to_string())?;
+    if services.is_empty() {
+        return Err("vector.toml has no [services.NAME] section".into());
+    }
+    let names: Vec<String> = services.into_iter().map(|one| one.name).collect();
+    let made = v2_server::make_service_certificates(folder, flavor, &names).map_err(|e| e.to_string())?;
+    Ok(format!(
+        "certificates are in {}. Give each service ca.crt and its own NAME.crt and NAME.key; \
+         ca.key stays with you",
+        made.display()
+    ))
 }
 
 /// Prints the error of a command as `error: ...` and gives the exit code.
@@ -229,6 +248,11 @@ fn set_flavor(py: Python<'_>, flavor: &str) -> PyResult<()> {
 
 fn run(py: Python<'_>, serve: Serve) -> Outcome {
     set_flavor(py, &serve.flavor)?;
+    if let Some(service) = &serve.service {
+        // Read when the app is made, and by every worker.
+        let environ = py.import("os")?.getattr("environ")?;
+        environ.set_item(v2_config::SERVICE_VARIABLE, service)?;
+    }
     let app = load(py, &serve.target)?;
     // With several workers, each one runs this again with its seat in the
     // environment. The databases are looked at once, by the process that starts.
@@ -251,6 +275,7 @@ fn dev(py: Python<'_>, serve: Serve) -> Outcome {
         folder: serve.target.folder(),
         host: serve.host,
         port: serve.port,
+        service: None,
     };
     Ok(py.detach(move || v2_cli::dev::run(plan)))
 }

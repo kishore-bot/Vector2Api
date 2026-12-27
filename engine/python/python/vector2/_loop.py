@@ -46,6 +46,9 @@ asker = contextvars.ContextVar("vector2_asker", default=None)
 # A list with the tenant of the running request, for the contracts that it calls.
 # It is emptied when the request ends, so a task left behind has no tenant.
 running = contextvars.ContextVar("vector2_running", default=(None,))
+# In a service of a split app: a list with what a call to another service says,
+# `(tag, tenant, user, permissions, until, depth)`, emptied when the request ends.
+carried = contextvars.ContextVar("vector2_carried", default=None)
 # What the module calls the work that runs here, the same over all its tries.
 work_id = contextvars.ContextVar("vector2_work_id", default=None)
 
@@ -76,6 +79,13 @@ async def scoped(steps, sink):
     lost = []
     tenant = [steps.tenant] if steps.calls else None
     before = None if tenant is None else running.set(tenant)
+    onward = None
+    if tenant is not None and (carry := steps.carry) is not None:
+        tag, its_tenant, user, permissions, left, depth = carry
+        # Negative: the time of each call, for a stream or a session.
+        until = left if left < 0 else asyncio.get_running_loop().time() + left
+        onward = [(tag, its_tenant, user, permissions, until, depth)]
+        carried.set(onward)
     # The events: their tenant, and what a command holds until it has committed.
     box = steps.sending
     outer = None if box is None else sending.set(box)
@@ -134,6 +144,8 @@ async def scoped(steps, sink):
         if tenant is not None:
             release(tenant)
             running.reset(before)
+        if onward is not None:
+            onward[0] = None
         if ruled is not None:
             box_of_rights[0] = None
             _rights.current.reset(ruled)
@@ -268,7 +280,10 @@ async def serving(app, host=None, port=None, shared=None, listen=True):
             raise
         stack.callback(own.begin)
         await stack.enter_async_context(_hooks(app._hooks(steps)))
+        # Before the server takes the values of the app.
+        part = app._part(steps) if listen else None
         server = app._server(steps, loop, loop.create_future(), host, port, shared, listen)
+        remote = None
         try:
             # Before `ready`, so a module can run work and call routes from there.
             loop.add_reader(server.fileno(), server.drain)
@@ -276,12 +291,21 @@ async def serving(app, host=None, port=None, shared=None, listen=True):
             for begin in on_serve:
                 begin()
             if listen:
+                # First, so no public port opens when a service cannot start.
+                if part is not None:
+                    from vector2 import _remote
+
+                    remote = await _remote.start(app, part)
                 server.start()
                 if shared is not None:
                     shared.announce()
             yield server
         finally:
-            await _end(app, server, loop)
+            try:
+                await _end(app, server, loop)
+            finally:
+                if remote is not None:
+                    remote.cancel()
 
 
 async def _started(app, kind):

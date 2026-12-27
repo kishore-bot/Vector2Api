@@ -24,6 +24,9 @@ __all__ = [
     "module_ask",
     "module_call",
     "module_flow",
+    "remote_asker",
+    "remote_asker_end",
+    "remote_scope",
     "redact",
 ]
 
@@ -323,3 +326,11 @@ def redact(text: str) -> str:
 
 def main() -> int:
     """The `vector2` command line. Gives the exit code."""
+
+def remote_scope(tenant: str, user: str) -> object:
+    """The events of a call of another service, for `vector2._remote`."""
+
+def remote_asker(tenant: str, user: str, permissions: list[str], seconds: float, depth: int) -> Asker:
+    """The asker of a call of another service."""
+
+def remote_asker_end(asker: Asker) -> None: ...

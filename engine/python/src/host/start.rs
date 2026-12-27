@@ -22,6 +22,7 @@ use super::made_paths;
 use super::gated;
 use super::doors::{About, AccessDoor, Rights, WebShared, WorkDoor, infos_of, web_routes};
 use super::modules;
+use super::remote::Carry;
 use super::routes::{routes, tenants};
 use super::states;
 use super::net::Net;
@@ -139,6 +140,12 @@ pub(super) fn server<'py>(
     // The rule sets of `only` of a permission, looked up once, here. None in an
     // app without such rules, which then pays nothing.
     let sets_of = |permission: Option<&str>| row_sets(py, app_of, permission);
+    // What a call to another service says about whose rules count. Only in a
+    // service of a split app.
+    let carry = |tag: String| {
+        let deadline = app_of.limits.request_deadline;
+        app_of.part.as_ref().map(|_| Arc::new(Carry { tag, deadline }))
+    };
     let mut handlers = Vec::with_capacity(app_of.operations.len());
     let mut directs = Vec::with_capacity(app_of.operations.len());
     let operations = app_of.operations.iter().zip(&wraps).zip(&app_of.reach);
@@ -175,6 +182,7 @@ pub(super) fn server<'py>(
             early: scope && reads && operation.needs.waits,
             hooks,
             sets,
+            carry: carry(format!("route:{}", operation.allow.as_deref().unwrap_or_default())),
             call: call.unbind(),
         });
     }
@@ -240,6 +248,7 @@ pub(super) fn server<'py>(
                 makers: one.makers.clone(),
                 calls: one.calls,
                 sets: sets_of(allow)?,
+                carry: carry(allow.map_or_else(|| "own".into(), |one| format!("route:{one}"))),
             })
         })
         .collect::<PyResult<_>>()?;

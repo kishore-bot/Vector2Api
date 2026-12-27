@@ -61,6 +61,12 @@ impl<'py> PyWorld<'_, 'py> {
         self.contracts[&(contract.as_ptr() as usize)].spec.clone()
     }
 
+    /// The service that has the contract, when it is not this one.
+    pub(crate) fn remote_contract(&self, source: SourceId) -> Option<&str> {
+        let contract = &self.sources[source as usize].object;
+        self.contracts.get(&(contract.as_ptr() as usize))?.remote.as_deref()
+    }
+
     pub(super) fn contract_names(&self, provider: &Provider) -> Vec<String> {
         let class = &self.sources[provider.source as usize].object;
         let found = contracts_in(class).unwrap_or_default();

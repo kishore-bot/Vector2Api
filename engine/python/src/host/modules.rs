@@ -134,6 +134,35 @@ impl Plan {
         self.loaded.iter().any(|one| one.manifest.name == name)
     }
 
+    /// What is missing for stored events to leave this service (`sends`), or to
+    /// come in (`receives`). A broker is a module that takes them.
+    pub(crate) fn broker_missing(&self, config: &mut Config, sends: bool, receives: bool) -> Option<&'static str> {
+        let events = config.module_section("events");
+        let forward = events.as_ref().and_then(|section| section.get("forward")?.as_array());
+        let forwarded: Vec<&str> = forward
+            .into_iter()
+            .flatten()
+            .filter_map(|name| name.as_str()?.split('/').next())
+            .collect();
+        let (mut out, mut into) = (false, false);
+        for one in &self.loaded {
+            let manifest = &one.manifest;
+            if !manifest.uses.iter().any(|used| used.service == "events.take/1") {
+                continue;
+            }
+            let Some(section) = config.module_section(&manifest.name) else {
+                continue;
+            };
+            out |= section.contains_key("send") && forwarded.contains(&manifest.name.as_str());
+            into |= section.contains_key("receive");
+        }
+        match () {
+            () if sends && !out => Some("[events] forward = [\"nats/out\"] and send in the section of that broker"),
+            () if !sends && receives && !into => Some("receive in the section of a broker"),
+            () => None,
+        }
+    }
+
     /// Whether a module in use wants the caller of each request.
     pub(crate) fn wants_caller(&self) -> bool {
         self.caller

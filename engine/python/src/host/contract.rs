@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use pyo3::exceptions::{PyAttributeError, PyRuntimeError};
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyTuple};
+use pyo3::types::{PyBytes, PyDict, PyTuple};
 
 use super::direct;
 use crate::declare::ContractSpec;
@@ -44,6 +44,17 @@ impl Contract {
 
     fn __repr__(&self) -> String {
         format!("contract {}", self.spec.name)
+    }
+
+    /// The arguments that another service sent for `method`.
+    fn _incoming<'py>(&self, py: Python<'py>, method: &str, body: &[u8]) -> PyResult<Bound<'py, PyDict>> {
+        self.spec.incoming(py, self.spec.method(method)?, body)
+    }
+
+    /// What `method` answered, for the service that asked.
+    fn _outgoing<'py>(&self, method: &str, value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyBytes>> {
+        let json = self.spec.outgoing_answer(self.spec.method(method)?, value)?;
+        Ok(PyBytes::new(value.py(), &json))
     }
 }
 
@@ -131,6 +142,14 @@ impl Answer {
     }
 }
 
+/// An object with no methods yet.
+pub(super) fn empty<'py>(py: Python<'py>, spec: &Arc<ContractSpec>) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyDict>)> {
+    let object = Bound::new(py, Contract { spec: spec.clone() })?.into_any();
+    let methods = object.getattr("__dict__")?.cast_into::<PyDict>();
+    let methods = methods.map_err(|_| PyRuntimeError::new_err("a contract has no __dict__"))?;
+    Ok((object, methods))
+}
+
 /// The object for one contract. `reached` are the classes that the service
 /// reaches; `on_open` has loaded their `@db` functions by now.
 pub(super) fn make<'py>(
@@ -146,9 +165,7 @@ pub(super) fn make<'py>(
         enter |= direct::calls_modules(class.bind(py))?;
     }
     let nested = py.import("vector2._loop")?.getattr("nested")?;
-    let object = Bound::new(py, Contract { spec: spec.clone() })?.into_any();
-    let methods = object.getattr("__dict__")?.cast_into::<PyDict>();
-    let methods = methods.map_err(|_| PyRuntimeError::new_err("a contract has no __dict__"))?;
+    let (object, methods) = empty(py, spec)?;
     for (at, method) in spec.methods.iter().enumerate() {
         let answer = Answer {
             spec: spec.clone(),

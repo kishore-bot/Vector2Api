@@ -8,7 +8,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyList, PyString, PyTuple};
 use v2_inject::{From, Kind, Plan, Step};
 
-use super::{contract, reach};
+use super::{contract, reach, remote};
 use crate::bridge::invoke;
 use crate::declare::{ContractSpec, How, PyWorld, type_name};
 
@@ -104,6 +104,11 @@ pub(crate) fn makers(
                     Promise::Class(gives.clone().unbind())
                 };
                 Origin::Function(function, how, promise)
+            }
+            // Another service has it: the object that sends to it.
+            Kind::Contract if let Some(service) = world.remote_contract(provider.source) => {
+                let spec = world.contract_spec(provider.source);
+                Origin::Ready(remote::object(py, &spec, service)?)
             }
             // Only the start has them: a contract is one for the whole app.
             Kind::Contract => Origin::Contract {

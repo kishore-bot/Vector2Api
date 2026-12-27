@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use tokio::process::{Child, Command};
-use v2_config::FLAVOR_VARIABLE;
+use v2_config::{FLAVOR_VARIABLE, SERVICE_VARIABLE};
 
 use crate::dev::Plan;
 use crate::link::{Listen, Peer, VARIABLE};
@@ -36,6 +36,9 @@ impl Version {
             .env(VARIABLE, value)
             .env(FLAVOR_VARIABLE, "dev")
             .kill_on_drop(true);
+        if let Some(service) = &plan.service {
+            command.env(SERVICE_VARIABLE, service);
+        }
         let mut child = command
             .spawn()
             .map_err(|error| format!("cannot start {}: {error}", plan.python))?;

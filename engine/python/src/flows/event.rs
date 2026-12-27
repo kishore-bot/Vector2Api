@@ -145,6 +145,14 @@ impl Events {
         self.0.iter().for_each(|event| event.close());
     }
 
+    /// Whether the app sends one that is stored (`durable=True`), and whether
+    /// it reads one.
+    pub fn stored(&self) -> (bool, bool) {
+        let stored = || self.0.iter().filter(|event| event.durable.is_some());
+        let sends = stored().any(|event| event.sent.load(Relaxed));
+        (sends, stored().any(|event| event.read.load(Relaxed)))
+    }
+
     /// A type that somebody sends and nobody reads, or the other way round.
     pub fn unused(&self) -> impl Iterator<Item = String> {
         let inside = self.0.iter().filter(|event| event.durable.is_none());

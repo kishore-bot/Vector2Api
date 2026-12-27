@@ -7,6 +7,7 @@ use std::sync::{Arc, Once};
 use quinn::crypto::rustls::QuicServerConfig;
 use ring::hmac;
 use rustls::pki_types::pem::PemObject;
+use rustls::server::WebPkiClientVerifier;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
 /// The library collects its first random numbers from the timing of the
@@ -31,16 +32,26 @@ fn warm_up() {
 pub struct Tls {
     chain: Vec<CertificateDer<'static>>,
     key: PrivateKeyDer<'static>,
+    /// When set, a client must show a certificate that one of these signed.
+    peers: Option<Arc<rustls::RootCertStore>>,
 }
 
 impl Tls {
     pub fn new(chain: Vec<CertificateDer<'static>>, key: PrivateKeyDer<'static>) -> Self {
-        Self { chain, key }
+        Self {
+            chain,
+            key,
+            peers: None,
+        }
     }
 
     /// Copy the identity when multiple listeners use the same certificate.
     pub fn clone_identity(&self) -> Self {
-        Self::new(self.chain.clone(), self.key.clone_key())
+        Self {
+            chain: self.chain.clone(),
+            key: self.key.clone_key(),
+            peers: self.peers.clone(),
+        }
     }
 
     pub fn from_pem_files(cert: &Path, key: &Path) -> io::Result<Self> {
@@ -54,7 +65,25 @@ impl Tls {
             return Err(bad(cert, &"no certificate in the file"));
         }
         let key = PrivateKeyDer::from_pem_file(key).map_err(|e| bad(key, &e))?;
-        Ok(Self { chain, key })
+        Ok(Self::new(chain, key))
+    }
+
+    /// For a listener of services only: no handshake without a client
+    /// certificate that `authorities` signed.
+    ///
+    /// # Errors
+    /// One of the certificates cannot be an authority.
+    pub fn require_peers(mut self, authorities: Vec<CertificateDer<'static>>) -> io::Result<Self> {
+        let mut roots = rustls::RootCertStore::empty();
+        for one in authorities {
+            roots.add(one).map_err(io::Error::other)?;
+        }
+        self.peers = Some(Arc::new(roots));
+        Ok(self)
+    }
+
+    pub(crate) fn takes_peers_only(&self) -> bool {
+        self.peers.is_some()
     }
 
     /// Signs the message "I do not know this connection". It comes from the
@@ -79,10 +108,19 @@ impl Tls {
     ) -> io::Result<rustls::ServerConfig> {
         let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         warm_up();
-        let mut config = rustls::ServerConfig::builder_with_provider(provider)
+        let versions = rustls::ServerConfig::builder_with_provider(provider.clone())
             .with_protocol_versions(&[&rustls::version::TLS13])
-            .map_err(io::Error::other)?
-            .with_no_client_auth()
+            .map_err(io::Error::other)?;
+        let builder = match self.peers {
+            Some(roots) => {
+                let verifier = WebPkiClientVerifier::builder_with_provider(roots, provider)
+                    .build()
+                    .map_err(io::Error::other)?;
+                versions.with_client_cert_verifier(verifier)
+            }
+            None => versions.with_no_client_auth(),
+        };
+        let mut config = builder
             .with_single_cert(self.chain, self.key)
             .map_err(io::Error::other)?;
         config.alpn_protocols = alpn_protocols;

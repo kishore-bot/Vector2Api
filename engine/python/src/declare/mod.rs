@@ -46,7 +46,7 @@ pub(crate) use hooks::{Hook, hooks_of};
 pub(crate) use provided::Provided;
 pub(crate) use session::SessionShape;
 pub(crate) use states::{StateMethod, states_of};
-pub(crate) use tools::{Tools, own, type_name};
+pub(crate) use tools::{Tools, module_of, own, type_name};
 pub(crate) use units::{Operation, Source, compile};
 pub(crate) use work::{WorkArg, WorkInfo, WorkMethod, collect as collect_work};
 pub(crate) use world::{How, PyWorld};

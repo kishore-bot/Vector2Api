@@ -15,6 +15,7 @@ use super::make::Maker;
 use super::steps::Steps;
 use super::modules;
 use super::reach::Reach;
+use super::remote::{self, Part};
 use super::server::Server;
 use super::web::Web;
 use super::work::Runnable;
@@ -83,6 +84,8 @@ pub(crate) struct App {
     pub(super) access: Option<Py<PyAny>>,
     /// Whether it has one: then every call of the database is told for whom it runs.
     pub(super) row_rules: bool,
+    /// The service that this process is, in a split app.
+    pub(super) part: Option<Arc<Part>>,
 }
 
 #[pymethods]
@@ -142,6 +145,10 @@ impl App {
             && let Some(why) = events.refused_with(app.server.workers.into())
         {
             stop!("{why}");
+        }
+        let split = app.shape == Shape::Services && app.part.is_none();
+        if split && app.flavor != "dev" {
+            stop!("say which service to run: vector2 run --service NAME");
         }
         // With several workers this process is either a worker or the supervisor.
         let shared = run_seat(py, app.server.workers, &server, rates)?;
@@ -252,6 +259,20 @@ impl App {
             format!("{}: {} ({})", one.setting, one.message, one.place)
         };
         Ok(warnings.into_iter().map(line).collect())
+    }
+
+    /// What `vector2._remote.start` needs, or None when the whole app runs here.
+    fn _part<'py>(&self, py: Python<'py>, steps: &Bound<'py, Steps>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        let Some(part) = &self.part else {
+            return Ok(None);
+        };
+        remote::told(py, part, steps).map(Some)
+    }
+
+    /// The `Access` of the app, and whether it has rules with `only`.
+    #[getter]
+    fn _access<'py>(&self, py: Python<'py>) -> (Option<Py<PyAny>>, bool) {
+        (self.access.as_ref().map(|one| one.clone_ref(py)), self.row_rules)
     }
 
     /// The values that are made before the application serves.

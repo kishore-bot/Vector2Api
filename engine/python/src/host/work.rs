@@ -15,6 +15,7 @@ use v2_schema::Data;
 use super::calls::Started;
 use super::results::public;
 use super::make::Maker;
+use super::remote::Carry;
 use super::server::Server;
 use super::steps::Steps;
 use super::who::caller_object;
@@ -32,6 +33,8 @@ pub(super) struct Runnable {
     pub calls: bool,
     /// The rule sets of `only` of its `allow=`; None in an app without such rules.
     pub sets: Option<Py<PyTuple>>,
+    /// Set in a service of a split app.
+    pub carry: Option<Arc<Carry>>,
 }
 
 /// A run that is waiting for something.
@@ -60,6 +63,7 @@ impl Server {
             steps.who = who.clone();
             steps.sets = runnable.sets.as_ref().map(|sets| sets.clone_ref(py));
             steps.flows = this.flows.is_some();
+            steps.carry = runnable.carry.clone();
             let until = Instant::now() + Duration::from_secs(seconds);
             steps.lineage = (0, Some(until));
             let steps = Bound::new(py, steps)?.into_any();

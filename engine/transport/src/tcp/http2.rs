@@ -1,5 +1,7 @@
 //! HTTP/2, with an eye on peers that do not take their answers.
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use http::HeaderValue;
 use std::convert::Infallible;
 use std::net::IpAddr;
 use std::pin::Pin;
@@ -37,6 +39,14 @@ const H2_TABLE: u32 = 1024;
 
 pub(super) async fn h2_connection(mut tls: TlsStream<TcpStream>, state: Arc<State>, peer: IpAddr) {
     let limits = &state.limits;
+    // Read once for the connection. None on a public listener.
+    let certificate = match state.peers_only {
+        true => match peer_certificate(&tls) {
+            Some(value) => Some(value),
+            None => return,
+        },
+        false => None,
+    };
     // Replay the fixed-size HTTP/2 connection preface for Hyper's validation.
     // Before the HTTP/2 keep-alive starts, the peer must send the preface in time.
     let mut prefix = [0; 24];
@@ -69,7 +79,12 @@ pub(super) async fn h2_connection(mut tls: TlsStream<TcpStream>, state: Arc<Stat
     let service = service_fn({
         let watch = watch.clone();
         let state = state.clone();
-        move |request: Request<Incoming>| {
+        move |mut request: Request<Incoming>| {
+            if let Some(certificate) = &certificate {
+                // `insert` replaces whatever the client wrote under this name.
+                let headers = request.headers_mut();
+                headers.insert(crate::PEER_CERTIFICATE, certificate.clone());
+            }
             let state = state.clone();
             let watch = watch.clone();
             async move {
@@ -122,6 +137,12 @@ pub(super) async fn h2_connection(mut tls: TlsStream<TcpStream>, state: Arc<Stat
             },
         }
     }
+}
+
+/// The certificate that the peer proved it owns in this handshake, as base64.
+fn peer_certificate(tls: &TlsStream<TcpStream>) -> Option<HeaderValue> {
+    let leaf = tls.get_ref().1.peer_certificates()?.first()?;
+    HeaderValue::from_str(&STANDARD.encode(leaf)).ok()
 }
 
 enum Activity {

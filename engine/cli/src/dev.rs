@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use tokio::runtime::Builder;
-use v2_config::Config;
+use v2_config::{Config, Shape};
 use v2_server::Signals;
 
 use crate::supervise::{Events, supervise};
@@ -21,6 +21,8 @@ pub struct Plan {
     pub folder: PathBuf,
     pub host: Option<String>,
     pub port: Option<u16>,
+    /// The service of a split app that the children of this plan are.
+    pub service: Option<String>,
 }
 
 /// Serves until Ctrl+C or SIGTERM. Gives the exit code.
@@ -32,6 +34,51 @@ pub fn run(plan: Plan) -> i32 {
         );
         return 1;
     }
+    let split = services(&plan);
+    if split.is_empty() {
+        return one(&plan);
+    }
+    // Each service is an app of its own: its own children, reloads and port.
+    let codes: Vec<i32> = std::thread::scope(|scope| {
+        let running: Vec<_> = split.iter().map(|plan| scope.spawn(move || one(plan))).collect();
+        running.into_iter().map(|one| one.join().unwrap_or(1)).collect()
+    });
+    codes.into_iter().max().unwrap_or(0)
+}
+
+/// A plan for each `[services.NAME]` of a split app, with public ports one after
+/// the other from `[server] port`. Empty for every other app. A file that cannot
+/// be read gives none too: the child reports that error itself.
+fn services(plan: &Plan) -> Vec<Plan> {
+    let Ok(mut config) = Config::open(&plan.folder, "dev", true) else {
+        return Vec::new();
+    };
+    if !matches!(config.shape(), Ok(Some(Shape::Services))) {
+        return Vec::new();
+    }
+    let base = plan.port.or_else(|| config.server().ok().map(|server| server.port));
+    let base = base.unwrap_or(8443);
+    let services = config.services().unwrap_or_default().into_iter();
+    services
+        .zip(0u16..)
+        .map(|(service, at)| {
+            // Port 0 picks a free one for each.
+            let port = if base == 0 { 0 } else { base.saturating_add(at) };
+            println!("service {} on port {port}", service.name);
+            Plan {
+                python: plan.python.clone(),
+                target: plan.target.clone(),
+                folder: plan.folder.clone(),
+                host: plan.host.clone(),
+                port: Some(port),
+                service: Some(service.name),
+            }
+        })
+        .collect()
+}
+
+/// The supervisor of one app, or of one service.
+fn one(plan: &Plan) -> i32 {
     let runtime = match Builder::new_current_thread().enable_all().build() {
         Ok(runtime) => runtime,
         Err(error) => {
@@ -39,7 +86,7 @@ pub fn run(plan: Plan) -> i32 {
             return 1;
         }
     };
-    runtime.block_on(session(&plan))
+    runtime.block_on(session(plan))
 }
 
 async fn session(plan: &Plan) -> i32 {

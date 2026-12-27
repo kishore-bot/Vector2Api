@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
 use v2_config::{Config, FLAVOR_VARIABLE, LimitSettings, Shape};
-use v2_inject::{From, Graph, Provider};
+use v2_inject::{From, Graph, Kind, Provider, Step};
 
 use super::app::{App, SEALED};
 use super::checks::{check_borders, feature_chains, refuse_hooked_contracts};
@@ -16,12 +16,13 @@ use super::doors::check_web;
 use super::make::makers;
 use super::modules;
 use super::reach::{self, Reach};
+use super::remote::{self, Part};
 use super::states;
 use super::web::Web;
 use super::work::Runnable;
 use crate::declare::{
     Access, Chain, Features, PyWorld, Tools, UNIT, UnitMark, caller_globals, collect_work, compile,
-    find_givers, hooks_of, own, type_name,
+    find_givers, hooks_of, module_of, own, type_name,
 };
 use crate::errors::{from_core, stop};
 use crate::values::Caller;
@@ -56,7 +57,6 @@ pub(super) fn app<'py>(
     let has_callers = !tokens.is_empty() || auth_module.is_some();
 
     let (features, units, services) = Features::read(arguments)?;
-    check_needs(&features, &mut config)?;
     // Read before the graph, which keeps the rules between features.
     let shape = config.shape().map_err(from_core)?;
     let shape = shape.unwrap_or(match features.list.is_empty() {
@@ -64,6 +64,11 @@ pub(super) fn app<'py>(
         false => Shape::Modular,
     });
 
+    let mut part = remote::part(&mut config, shape, &features)?;
+    if part.is_some() && !modules.as_ref().is_some_and(|plan| plan.uses("remote")) {
+        stop!("a split app needs the module remote. Run: vector2 install remote");
+    }
+    check_needs(&features, &mut config, part.as_ref())?;
     let apart = shape != Shape::Monolith;
     check_borders(py, &features, &folder_of_caller(py)?, &flavor, apart)?;
 
@@ -84,6 +89,33 @@ pub(super) fn app<'py>(
         &mut replace,
     )?;
     refuse_hooked_contracts(&contracts, &features, &by_feature)?;
+    // A service makes the units and services of its own features, and of none else.
+    let mut contracts = contracts;
+    let (mut units, mut services) = (units, services);
+    if let Some(part) = &part {
+        let here = |class: &Bound<'py, PyAny>| {
+            let feature = features.of(class, &module_of(class));
+            feature.is_none_or(|at| part.has(&features.list[at as usize].get().name))
+        };
+        units.retain(here);
+        services.retain(here);
+        for given in contracts.values_mut() {
+            let Some(at) = given.giver.feature else {
+                continue;
+            };
+            let feature = &features.list[at as usize].get().name;
+            match part.has(feature) {
+                // Listed or not, it is made: other services ask it.
+                true => {
+                    let class = &given.giver.class;
+                    if !services.iter().any(|one| one.is(class)) {
+                        services.push(class.clone());
+                    }
+                }
+                false => given.remote = part.service_of(feature).map(String::from),
+            }
+        }
+    }
     let mut world = PyWorld::new(&tools, config, provided, features);
     world.contracts = contracts;
     world.flows.stored = installed("events");
@@ -154,6 +186,9 @@ pub(super) fn app<'py>(
         let operations = finished.collect::<PyResult<Vec<_>>>()?;
         (plan, operations, work)
     };
+    if let Some(part) = &mut part {
+        split_contracts(&world, &plan.start, part)?;
+    }
     let start = makers(&world, &plan.start, Some(&plan))?;
     let mut compiled = Vec::with_capacity(operations.len());
     for operation in operations {
@@ -184,7 +219,10 @@ pub(super) fn app<'py>(
             access.work(allow.bind(py))?;
         }
     }
-    access.finish()?;
+    // In a service, another one may be the one that asks a rule.
+    if part.is_none() {
+        access.finish()?;
+    }
     let (access_object, row_rules) = access.row_rules()?;
     let mut works = Vec::with_capacity(drafts_of_work.len());
     for draft in drafts_of_work {
@@ -200,6 +238,7 @@ pub(super) fn app<'py>(
             makers,
             calls,
             sets: None,
+            carry: None,
         });
     }
     let requests = compiled.iter().map(|(one, _)| &one.needs);
@@ -225,7 +264,10 @@ pub(super) fn app<'py>(
     let limits = config.limits(LimitSettings::default()).map_err(from_core)?;
     let security = config.security().map_err(from_core)?;
     let web = Web::read(&mut config, modules.as_ref(), security.session_cookie)?;
-    config.refuse_unused().map_err(from_core)?;
+    // Settings of features of other services are not read here.
+    if part.is_none() {
+        config.refuse_unused().map_err(from_core)?;
+    }
     if v2_config::redact::active() {
         clean_logs(py)?;
     }
@@ -256,9 +298,27 @@ pub(super) fn app<'py>(
             closed.name
         );
     }
+    if let Some(part) = &mut part {
+        part.events = flows.is_some();
+        // A stored event stays in the database of its service. Only a broker
+        // brings it to another one.
+        let (sends, reads) = flows.as_ref().map_or((false, false), |flows| flows.stored());
+        let listens = works.iter().any(|one| one.method.info.module == "events");
+        let missing = match (&modules, sends || reads || listens) {
+            (Some(plan), true) => plan.broker_missing(&mut config, sends, reads || listens),
+            _ => None,
+        };
+        if let Some(missing) = missing {
+            stop!(
+                "stored events (@event(durable=True)) of a split app go through a broker: add {missing}. \
+                 See the page of brokers"
+            );
+        }
+    }
     let roles = access.table().map(Arc::new);
     let stored = access.stored_code().map(Arc::new);
     Ok(App {
+        part: part.map(Arc::new),
         access: access_object,
         row_rules,
         roles,
@@ -303,12 +363,63 @@ fn described<'py>(
         .collect()
 }
 
-/// Every module that a feature needs is in `[modules] use`.
-fn check_needs(features: &Features<'_>, config: &mut Config) -> PyResult<()> {
+/// Notes which contracts this service gives and asks, and who may call them.
+fn split_contracts(world: &PyWorld<'_, '_>, start: &[Step], part: &mut Part) -> PyResult<()> {
+    let name_of = |at: u32| world.features.list[at as usize].get().name.clone();
+    for given in world.contracts.values() {
+        let Some(feature) = given.giver.feature.map(name_of) else {
+            continue;
+        };
+        let spec = given.spec.clone();
+        let asked = start.iter().any(|step| {
+            step.provider.kind == Kind::Contract
+                && world.contract_spec(step.provider.source).name == spec.name
+        });
+        if given.remote.is_some() {
+            if !asked {
+                continue;
+            }
+            let mine = world.features.list.iter().map(|one| one.get());
+            let named = mine.filter(|one| part.has(&one.name)).any(|one| one.needs.contains(&feature));
+            if !named {
+                stop!(
+                    "{} is given by the feature {feature} of another service. Name it in the \
+                     feature that asks: needs=(\"{feature}\",)",
+                    spec.name
+                );
+            }
+            part.asked.push(spec);
+            continue;
+        }
+        let found = start.iter().position(|step| {
+            step.provider.kind != Kind::Contract
+                && world.sources[step.provider.source as usize].object.is(&given.giver.class)
+        });
+        let Some(step) = found else {
+            continue;
+        };
+        part.allow(&world.features, &feature, &spec.name);
+        part.served.push((spec, step, reach::reached(world, start, step)));
+    }
+    let names = part.served.iter().map(|one| &one.0.name).chain(part.asked.iter().map(|one| &one.name));
+    let mut seen = std::collections::HashSet::new();
+    if let Some(twice) = names.into_iter().find(|name| !seen.insert(*name)) {
+        stop!("two contracts are named {twice}. Services find a contract by its name: rename one");
+    }
+    Ok(())
+}
+
+/// Every module that a feature needs is in `[modules] use`. A feature may also
+/// name a feature whose contract it asks, which a split app requires.
+fn check_needs(features: &Features<'_>, config: &mut Config, part: Option<&Part>) -> PyResult<()> {
     let used = config.module_names().map_err(from_core)?;
     for feature in &features.list {
         let feature = feature.get();
-        if let Some(need) = feature.needs.iter().find(|need| !used.contains(need)) {
+        if part.is_some_and(|part| !part.has(&feature.name)) {
+            continue;
+        }
+        let other = |need: &String| features.list.iter().any(|one| one.get().name == *need);
+        if let Some(need) = feature.needs.iter().find(|need| !used.contains(need) && !other(need)) {
             stop!(
                 "the feature {} needs the module {need}, which is not in use. Run: vector2 \
                  install {need}",

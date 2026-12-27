@@ -38,6 +38,10 @@ pub use session::Sessions;
 pub use tcp::{Listeners, TcpOptions, TcpServer};
 pub use tls::Tls;
 
+/// On a listener of services only, each request carries the certificate of the
+/// peer under this name, as base64 of its DER form. The server writes it.
+pub const PEER_CERTIFICATE: &str = "v2-peer-certificate";
+
 /// A protocol that can serve an application.
 pub trait Transport {
     /// Starts serving. Must be called inside a Tokio runtime.

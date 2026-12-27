@@ -14,6 +14,7 @@ use v2_security::Verified;
 use super::asker::Asker;
 use super::hooked::Hooks;
 use super::make::{Made, Maker, Parts};
+use super::remote::Carry;
 use crate::bridge::invoke;
 use crate::declare::{How, Operation, Source, WorkArg, WorkMethod};
 use crate::flows::Scope;
@@ -69,6 +70,8 @@ pub(crate) struct Steps {
     /// How many module calls lead to this request, and its end.
     pub(crate) lineage: (u8, Option<Instant>),
     target: Option<Target>,
+    /// Set in a service of a split app.
+    pub(super) carry: Option<Arc<Carry>>,
     /// The app sends or reads events, so the request gets a `Scope`.
     pub(crate) flows: bool,
     /// Made at the first ask, when a module wants it. Ended with the request.
@@ -86,6 +89,7 @@ impl Steps {
             sets: None,
             lineage: (0, None),
             target: None,
+            carry: None,
             flows: false,
             asker: OnceLock::new(),
         }
@@ -116,6 +120,7 @@ impl Steps {
                 early: scopes.early,
                 hooks: scopes.hooks,
             }),
+            carry: None,
             flows: false,
             asker: OnceLock::new(),
         }
@@ -146,6 +151,7 @@ impl Steps {
                 early: false,
                 hooks: None,
             }),
+            carry: None,
             flows: false,
             asker: OnceLock::new(),
         }
@@ -289,6 +295,34 @@ impl Steps {
         RIGHTS
             .import(py, "vector2._rights", "Rights")?
             .call1((sets.clone_ref(py), user, PyTuple::new(py, permissions)?))
+            .map(Some)
+    }
+
+    /// `(tag, tenant, user, permissions, seconds left, depth)`, for the calls to other
+    /// services. None when the whole app runs here.
+    #[getter]
+    fn carry<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        let Some(carry) = &self.carry else {
+            return Ok(None);
+        };
+        let who = self.who.as_ref();
+        let permissions: Vec<&str> = who.map_or_else(Vec::new, |who| who.permissions().collect());
+        // A stream or a session has no end of its own: each of its calls gets the
+        // whole time, which a negative number says.
+        let left = match self.lineage.1 {
+            Some(until) => until.saturating_duration_since(Instant::now()).as_secs_f64(),
+            None if self.writes().is_none() => -carry.deadline.as_secs_f64(),
+            None => carry.deadline.as_secs_f64(),
+        };
+        (
+            &*carry.tag,
+            who.map_or("", Verified::tenant),
+            who.map_or("", Verified::user),
+            PyTuple::new(py, permissions)?,
+            left,
+            self.lineage.0,
+        )
+            .into_pyobject(py)
             .map(Some)
     }
 

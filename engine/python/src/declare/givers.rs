@@ -22,6 +22,8 @@ pub(crate) struct Giver<'py> {
 pub(crate) struct Given<'py> {
     pub spec: Arc<ContractSpec>,
     pub giver: Giver<'py>,
+    /// The service that has it, when it is not this one.
+    pub remote: Option<String>,
 }
 
 /// By the address of the contract class, which the graph keeps alive.
@@ -236,5 +238,9 @@ fn given<'py>(
     let giver = list.pop().expect("one was added");
     check_service(tools, &contract, &giver.class)?;
     let spec = Arc::new(ContractSpec::read(tools, &contract)?);
-    Ok(Given { spec, giver })
+    Ok(Given {
+        spec,
+        giver,
+        remote: None,
+    })
 }
