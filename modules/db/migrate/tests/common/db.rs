@@ -27,6 +27,8 @@ pub struct Db {
     pub changes: Vec<(String, Snapshot)>,
     /// How often the migration lock is refused before it is given.
     pub busy: u32,
+    /// `(table, name)` that a takeover kept.
+    pub kept: Vec<(String, String)>,
     /// `(needle, error, times)`: statements that fail.
     pub faults: Vec<(String, String, u32)>,
     pub seen: Vec<String>,
@@ -60,6 +62,13 @@ impl Db {
             flag(free)
         } else if sql.contains("to_regclass('public.vector2_migrations')") {
             flag(!self.history.is_empty())
+        } else if sql.contains("to_regclass('public.vector2_kept')") {
+            flag(!self.kept.is_empty())
+        } else if sql.starts_with("SELECT table_name, name FROM public.vector2_kept") {
+            self.kept.iter().map(|(table, name)| vec![table.clone(), name.clone()]).collect()
+        } else if sql.starts_with("INSERT INTO public.vector2_kept") {
+            self.kept.push((args[0].clone(), args[1].clone()));
+            Vec::new()
         } else if sql.contains("to_regclass('public.vector2_open_indexes')") {
             flag(!self.open.is_empty())
         } else if sql.contains("to_regclass('public.vector2_module_steps')") {

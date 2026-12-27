@@ -173,6 +173,10 @@ impl Driver for Fake {
     type Rows = FakeRows;
     type Tx = ();
 
+    async fn alive(&self) -> Result<(), Fault> {
+        Ok(())
+    }
+
     fn prepare(&self, _catalog: &Catalog, op: &Op) -> Result<Prepared, String> {
         Ok(Prepared(op.clone()))
     }

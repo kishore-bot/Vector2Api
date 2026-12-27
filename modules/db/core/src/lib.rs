@@ -8,6 +8,7 @@
 //! 3. A [`driver::Driver`] prepares each `Op` (SQL text, a MongoDB filter, ...).
 //! 4. A request only fills in values and runs what was prepared.
 
+mod alive;
 pub mod backend;
 pub mod cells;
 pub mod cursor;

@@ -1,5 +1,7 @@
 //! `Driver` for one entry: prepare, once, begin, run, commit, rollback.
 
+use std::time::Duration;
+
 use v2_db::datum::Datum;
 use v2_db::driver::{Begin, Driver, Fault};
 use v2_db::model::Catalog;
@@ -12,6 +14,9 @@ use crate::session::PgSession;
 use crate::settings::Settings;
 use crate::statement::{Prepared, fault_for, prepare, settle};
 use crate::tx::PgTx;
+
+/// A dead network must not hold a pooled connection of `db.alive/1` for ever.
+const ALIVE_LIMIT: Duration = Duration::from_secs(10);
 
 /// The PostgreSQL driver of one `[db]` entry, with its own pool.
 pub struct PgDriver {
@@ -63,6 +68,16 @@ impl Driver for PgDriver {
     type Prepared = Prepared;
     type Rows = PgRows;
     type Tx = PgTx;
+
+    async fn alive(&self) -> Result<(), Fault> {
+        let mut lease = self.pool.lease().await?;
+        let Ok(answer) = tokio::time::timeout(ALIVE_LIMIT, lease.conn().batch("SELECT 1")).await else {
+            lease.discard().await;
+            return Err(Fault::TooSlow);
+        };
+        finish(lease, &answer).await;
+        answer
+    }
 
     fn prepare(&self, catalog: &Catalog, op: &Op) -> Result<Prepared, String> {
         prepare(catalog, op)

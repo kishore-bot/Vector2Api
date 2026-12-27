@@ -119,6 +119,13 @@ impl Driver for MongoDriver {
     type Rows = MongoRows;
     type Tx = MongoTx;
 
+    async fn alive(&self) -> Result<(), Fault> {
+        let _permit = self.permit().await?;
+        let db = self.database()?;
+        let asked = tokio::time::timeout(self.settings.wait, db.run_command(mongodb::bson::doc! { "ping": 1 }));
+        asked.await.map_err(|_| silent())?.map(drop).map_err(|e| fault(&e))
+    }
+
     fn prepare(&self, catalog: &Catalog, op: &Op) -> Result<Statement, String> {
         prepare::prepare(catalog, op)
     }

@@ -100,6 +100,10 @@ pub trait Driver: Send + Sync + 'static {
         Ok(())
     }
 
+    /// One trip on a connection of the request pool, that reads no schema and
+    /// changes nothing: whether the database answers now (`db.alive/1`).
+    fn alive(&self) -> impl Future<Output = Result<(), Fault>> + Send;
+
     /// Runs at startup, without a connection.
     ///
     /// # Errors

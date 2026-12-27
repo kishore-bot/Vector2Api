@@ -5,6 +5,7 @@ use v2_sdk::{Args, Call, Error, Reply, Val, Work};
 
 use crate::State;
 use crate::command::snapshots;
+use crate::ready::Found;
 use crate::{prometheus, ready};
 
 fn answer(status: i64, kind: &str, body: String, more: Option<(&str, &str)>) -> Reply {
@@ -57,20 +58,21 @@ fn metrics(state: &State, args: Args<'_>) -> Result<Reply, Error> {
 
 /// The answer of `/readyz`. The names of the databases are for a caller who may
 /// see the numbers; anybody else reads one word.
-pub(crate) fn readiness(down: Option<&[String]>, may_see: bool) -> (i64, String) {
-    match down {
-        None => (503, "not ready\n".to_owned()),
-        Some([]) => (200, "ready\n".to_owned()),
-        Some(down) => {
-            let mut body = "not ready\n".to_owned();
-            if may_see {
-                for entry in down {
-                    body.push_str(&format!("no answer: {}\n", ready::name(entry)));
-                }
-            }
-            (503, body)
+pub(crate) fn readiness(found: Option<&Found>, may_see: bool) -> (i64, String) {
+    let Some(found) = found else {
+        return (503, "not ready\n".to_owned());
+    };
+    let (status, first) = if found.down.is_empty() { (200, "ready\n") } else { (503, "not ready\n") };
+    let mut body = first.to_owned();
+    if may_see {
+        for entry in &found.down {
+            body.push_str(&format!("no answer: {}\n", ready::name(entry)));
+        }
+        for entry in &found.slow {
+            body.push_str(&format!("slow: {}\n", ready::name(entry)));
         }
     }
+    (status, body)
 }
 
 pub(crate) fn service(call: Call<State>) -> Work {
@@ -89,8 +91,8 @@ pub(crate) fn service(call: Call<State>) -> Work {
         if path.is_empty() {
             return Ok(plain(404, "not found\n"));
         }
-        let down = ready::down(&call).await;
-        let (status, body) = readiness(down.as_deref(), may_see);
+        let found = ready::look(&call).await;
+        let (status, body) = readiness(found.as_ref(), may_see);
         Ok(plain(status, &body))
     })
 }

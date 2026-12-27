@@ -111,7 +111,7 @@ fn generate<D: Database>(job: &Job<'_, D>, seen: &Seen) -> Result<String, Error>
         return Err(refused(job, &steps));
     }
     // No file is written for a change that would delete on a database without history.
-    takeover::refuse(job.d.takes_over(), seen.recorded, &seen.live, &job.target, steps.iter())?;
+    takeover::refuse(seen.recorded, &seen.live, &job.target, steps.iter())?;
     let name = if job.words.name.is_empty() { "models" } else { job.words.name.as_str() };
     let folder = job.call.migrations();
     let revision =

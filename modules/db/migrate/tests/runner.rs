@@ -193,3 +193,36 @@ fn the_keys_of_the_entry_are_read_and_checked() {
         assert!(read(key, value).is_err(), "{key} = {value}");
     }
 }
+
+/// PostgreSQL with the tables of the models and an index made by hand, no history.
+#[test]
+fn postgres_takes_over_and_keeps_what_was_made_by_hand() {
+    let app = App::new();
+    let mut schema = desired(&catalog(), &Postgres).expect("valid");
+    let hand = " USING btree (status)".to_owned();
+    schema.get_mut("orders").expect("table").indexes.insert("by_hand".into(), hand);
+    let mut db = Db { schema, ..Db::default() };
+    let call = |db: &mut Db, words: &[&str]| app.run(db, &catalog(), words, "dev", &Options::default());
+    let (code, text) = call(&mut db, &["migrate"]).expect("taken over");
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("by_hand"), "{text}");
+    assert_eq!(db.kept, [("orders".to_owned(), "by_hand".to_owned())]);
+    assert_eq!((db.history.len(), db.ran("DROP INDEX")), (1, 0));
+    let (code, text) = call(&mut db, &["generate"]).expect("quiet");
+    assert!(code == 0 && !text.contains("Generated"), "{text}");
+}
+
+#[test]
+fn postgres_refuses_a_takeover_that_would_delete_or_convert() {
+    for (column, text) in [("by_hand", "text"), ("status", "bytea")] {
+        let app = App::new();
+        let mut schema = desired(&catalog(), &Postgres).expect("valid");
+        schema.get_mut("orders").expect("table").columns.insert(column.into(), text.into());
+        let mut db = Db { schema, ..Db::default() };
+        for words in [&["migrate"][..], &["migrate", "--approve", "anything"]] {
+            let answer = app.run(&mut db, &catalog(), words, "dev", &Options::default());
+            assert!(matches!(answer, Err(Error::Plan(_))), "{column}: {answer:?}");
+        }
+        assert!(db.history.is_empty() && db.ran("ALTER") == 0);
+    }
+}

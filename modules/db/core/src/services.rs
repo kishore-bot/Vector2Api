@@ -46,6 +46,13 @@ pub fn begin<B: Backend>(call: Call<Glue<B>>) -> Work {
     Box::pin(async move { glue.begin(&items?).await })
 }
 
+/// `db.alive/1`: `[entry]`. Answers when the database of the entry answers.
+pub fn alive<B: Backend>(call: Call<Glue<B>>) -> Work {
+    let glue = call.instance().clone();
+    let items = owned(&call);
+    Box::pin(async move { glue.alive(&items?).await })
+}
+
 /// `db.command/1`: `[entry, folder, words, flavor]`. Answers `[exit, text]`.
 pub fn command<B: Backend>(call: Call<Glue<B>>) -> Work {
     let glue = call.instance().clone();

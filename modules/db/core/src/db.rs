@@ -98,6 +98,11 @@ impl<D: Driver, P: Pause> Db<D, P> {
         Ok(())
     }
 
+    /// The driver, for a look whether the database answers.
+    pub(crate) fn driver(&self) -> Arc<D> {
+        Arc::clone(&self.driver)
+    }
+
     /// Whether both serve the same database, so one transaction works with both.
     #[must_use]
     pub fn same_database(&self, other: &Self) -> bool {

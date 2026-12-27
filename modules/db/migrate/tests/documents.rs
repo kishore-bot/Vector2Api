@@ -79,6 +79,7 @@ struct Server {
     indexes: BTreeMap<String, Vec<String>>,
     history: Vec<(String, String)>,
     marks: BTreeSet<String>,
+    kept: BTreeSet<(String, String)>,
     /// The token of the lock that is held.
     lock: Option<String>,
     /// The statement with this text fails once, with this answer.
@@ -121,7 +122,13 @@ impl Server {
             }
             return Ok(Vec::new());
         }
-        Ok(if sql.starts_with("{\"find\":\"vector2_migrations\"") {
+        Ok(if sql.starts_with("{\"find\":\"vector2_kept\"") {
+            self.kept.iter().map(|(table, name)| row(&[table, name])).collect()
+        } else if sql.starts_with("{\"update\":\"vector2_kept\"") {
+            let one = (between(sql, "\"table\":\"", '"').to_owned(), between(sql, "\"name\":\"", '"').to_owned());
+            self.kept.insert(one);
+            Vec::new()
+        } else if sql.starts_with("{\"find\":\"vector2_migrations\"") {
             self.history.iter().map(|(v, c)| row(&[v, c])).collect()
         } else if sql.starts_with("{\"update\":\"vector2_migrations\"") {
             self.history.push((between(sql, "\"_id\":", '}').to_owned(), between(sql, "\"checksum\":\"", '"').to_owned()));
@@ -277,6 +284,7 @@ fn double_values_are_named_by_how_to_find_them_and_never_shown() {
 /// A Neo4j that keeps the unique rules of one label.
 #[derive(Default)]
 struct Graph {
+    kept: BTreeSet<(String, String)>,
     /// `name -> property`.
     rules: BTreeMap<String, String>,
     history: Vec<(String, String)>,
@@ -302,6 +310,9 @@ impl Graph {
             self.lock = Some("thief".into());
         }
         let token = between(sql, "l.token = '", '\'').to_owned();
+        if sql.starts_with("MATCH (k:Vector2Kept)") {
+            return Ok(self.kept.iter().map(|(table, name)| row(&[table, name])).collect());
+        }
         Ok(if sql.starts_with("MERGE (l:Vector2MigrationLock") {
             if self.lock.is_some() {
                 return Ok(Vec::new());
@@ -371,7 +382,10 @@ impl Sql for Graph {
         std::future::ready(self.answer(statement))
     }
 
-    fn rows(&mut self, sql: &str, _args: &[String]) -> impl Future<Output = Result<Vec<Vec<String>>, String>> + Send {
+    fn rows(&mut self, sql: &str, args: &[String]) -> impl Future<Output = Result<Vec<Vec<String>>, String>> + Send {
+        if sql.starts_with("MERGE (:Vector2Kept") {
+            self.kept.insert((args[0].clone(), args[1].clone()));
+        }
         std::future::ready(self.answer(sql))
     }
 
@@ -524,4 +538,66 @@ fn a_start_applies_with_the_flag_and_with_the_key() {
         let (code, text) = with(&app, &mut server, database(), words, "release", &options).expect("applied");
         assert_eq!((code, server.history.len(), server.rules.len()), (0, 1, 2), "{text}");
     }
+}
+
+/// The indexes of the models, and one made by hand.
+fn with_hand(fields: &str, unique: &str) -> Server {
+    let mut server = Server { collection: true, ..Server::default() };
+    let made = [("orders_id_pkey", "id:1", "true"), ("orders_tenant_code_key", "tenant:1,code:1", "true")];
+    for (name, fields, unique) in made.into_iter().chain([("by_hand", fields, unique)]) {
+        let row = [name, fields, unique, "", ""].map(str::to_owned).into();
+        server.indexes.insert(name.to_owned(), row);
+    }
+    server
+}
+
+#[test]
+fn a_takeover_keeps_what_was_made_by_hand_and_the_next_run_is_quiet() {
+    let app = App::new();
+    let mut server = with_hand("code:1", "true");
+    let (code, text) = migrate(&app, &mut server).expect("taken over");
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("Made by hand") && text.contains("orders: code:1"), "{text}");
+    // A history exists now: the kept rule is not drift and is never planned.
+    let (code, text) = words(&app, &mut server, &["generate"]).expect("quiet");
+    assert!(code == 0 && !text.contains("Generated"), "{text}");
+    let (code, text) = migrate(&app, &mut server).expect("quiet");
+    assert_eq!(code, 0, "{text}");
+    assert!(server.indexes.contains_key("by_hand"));
+}
+
+#[test]
+fn a_hand_made_index_under_a_name_of_the_models_is_never_replaced() {
+    // The same keys as the rule of the models, but not unique.
+    let mut server = with_hand("tenant:1,code:1", "false");
+    server.indexes.remove("orders_tenant_code_key");
+    let answer = migrate(&App::new(), &mut server);
+    assert!(matches!(answer, Err(Error::Plan(_))), "{answer:?}");
+    assert!(server.history.is_empty() && server.indexes.contains_key("by_hand"));
+}
+
+#[test]
+fn a_kept_index_that_the_models_get_later_is_named_and_not_called_drift() {
+    let app = App::new();
+    let mut server = with_hand("status:1", "false");
+    migrate(&app, &mut server).expect("kept");
+    let answer = with(&app, &mut server, mongo(mongo_with_status()), &["generate"], "dev", &Options::default());
+    assert!(matches!(&answer, Err(Error::Plan(text)) if text.contains("by hand")), "{answer:?}");
+}
+
+#[test]
+fn neo4j_keeps_the_index_of_a_label_without_drift() {
+    let app = App::new();
+    let mut server = Graph::default();
+    server.rules.insert("orders_id_unique".into(), "id".into());
+    server.rules.insert("orders_code_unique".into(), "code".into());
+    server.indexes.insert("by_hand".into(), "status".into());
+    graph(&app, &mut server).expect("kept");
+    assert_eq!(server.kept, BTreeSet::from([("orders".to_owned(), "index:status".to_owned())]));
+    graph(&app, &mut server).expect("quiet");
+    // No model has the label any more: only the kept index is left of it.
+    let gone = neo4j(Snapshot::new());
+    let (code, text) = with(&app, &mut server, gone, &["generate"], "dev", &Options::default()).unwrap_or_default();
+    assert!(!text.contains("drift"), "{code} {text}");
+    assert!(server.indexes.contains_key("by_hand"));
 }

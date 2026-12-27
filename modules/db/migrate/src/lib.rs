@@ -22,6 +22,7 @@ mod history;
 mod index;
 mod indexed;
 mod introspect;
+mod kept;
 mod lock;
 mod module_steps;
 mod mongo;

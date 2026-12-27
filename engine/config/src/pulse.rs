@@ -44,6 +44,8 @@ impl Config {
             optional("metrics", Type::Bool, "false"),
             optional("health", Type::Bool, "false"),
             optional("permission", TEXT, "\"pulse.read\""),
+            // The module `pulse` reads this one too.
+            optional("ready_timeout", number(1, 60), "2"),
         ];
         let mut values = self.fields("pulse", "PulseSettings", fields)?;
         let settings = PulseSettings {
@@ -77,6 +79,7 @@ mod tests {
         assert_eq!((usual.sample_every, usual.slow_ms, usual.keep), (0, 100, 1024));
         assert!(read("[pulse]\nmetrics = true\n").is_err());
         assert!(read("[pulse]\nenabled = true\nkeep = 0\n").is_err());
+        assert!(read("[pulse]\nready_timeout = 0\n").is_err() && read("[pulse]\nready_timeout = 5\n").is_ok());
         assert!(read("[pulse]\nenabled = true\nmetrics = true\ntrust = [\"10.0.0.0/8\"]\n").is_ok());
     }
 }

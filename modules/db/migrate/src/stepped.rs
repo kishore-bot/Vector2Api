@@ -7,6 +7,7 @@ use crate::apply::{Report, as_pairs, changes, gate, named_as, review, token};
 use crate::database::{Database, Work};
 use crate::error::Error;
 use crate::history::Revision;
+use crate::kept;
 use crate::snapshot::{Snapshot, difference, same};
 use crate::sql::Sql;
 use crate::state::{names_of, recorded, schema_after};
@@ -55,8 +56,9 @@ pub(crate) async fn apply<D: Stepped, S: Sql>(d: &D, sql: &mut S, work: Work<'_>
     let count = recorded(d, sql, revisions).await?;
     let names = names_of(revisions, target);
     let live = d.live(sql, &names).await?;
+    let (live, kept) = kept::hide(d, sql, revisions, target, count, live).await?;
     let unfinished = d.unfinished(sql).await?;
-    let place = takeover::place(d.takes_over() && !unfinished, revisions, count, &live);
+    let place = takeover::place(!unfinished, revisions, count, &live);
     if !unfinished && !same(&live, &place.base) {
         return Err(Error::Drift(format!(
             "schema drift, the database differs from its history:\n{}",
@@ -71,7 +73,7 @@ pub(crate) async fn apply<D: Stepped, S: Sql>(d: &D, sql: &mut S, work: Work<'_>
     let changes = changes(d, revisions, place.count, &place.base, &live, unfinished)?;
     // Before the approval: no digest makes this run.
     let steps = changes.iter().flat_map(|(_, steps)| steps);
-    takeover::refuse(d.takes_over(), count, &live, &schema_after(revisions, revisions.len()), steps)?;
+    takeover::refuse(count, &live, &schema_after(revisions, revisions.len()), steps)?;
     let pairs = as_pairs(&changes);
     let text = review(&pairs, options);
     let needed = changes.iter().flat_map(|(_, steps)| steps).any(|step| step.risk != Risk::Safe);
@@ -80,6 +82,10 @@ pub(crate) async fn apply<D: Stepped, S: Sql>(d: &D, sql: &mut S, work: Work<'_>
     let mut applied = Vec::new();
     if adopted > 0 || !changes.is_empty() {
         d.create_history(sql).await?;
+        // Before anything else: a run that stops half way still finds them.
+        if count == 0 && !kept.is_empty() {
+            d.keep(sql, &kept).await?;
+        }
         for revision in &revisions[count..place.count] {
             d.record(sql, revision).await?;
         }
@@ -118,6 +124,8 @@ pub(crate) async fn rollback<D: Stepped, S: Sql>(d: &D, sql: &mut S, work: Work<
     }
     let names = names_of(revisions, current);
     let live = d.live(sql, &names).await?;
+    let kept = kept::stored(d, sql, revisions, current, count, &live).await?;
+    let live = kept::strip(live, &kept, d.empty_is_absent());
     if !same(&live, current) {
         return Err(Error::Drift(format!(
             "schema drift, the database differs from its history:\n{}",

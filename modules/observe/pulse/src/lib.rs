@@ -37,6 +37,7 @@ mod text;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use v2_sdk::{Args, Ask, AsyncHost, Call, Error, Host, Module, Reply, Service, Settings, Val, Work};
 
@@ -47,6 +48,8 @@ pub struct Config {
     folder: PathBuf,
     enabled: bool,
     permission: String,
+    /// How long `/readyz` waits for one database.
+    ready_timeout: Duration,
 }
 
 impl Settings for Config {
@@ -56,7 +59,12 @@ impl Settings for Config {
             Some(v2_sdk::abi::Value::Text(text)) => text.to_owned(),
             _ => "pulse.read".to_owned(),
         };
-        Ok(Self { folder: args.folder()?.into(), enabled: flag("enabled"), permission })
+        let ready_timeout = match args.pair("ready_timeout") {
+            None => Duration::from_secs(2),
+            Some(v2_sdk::abi::Value::Int(seconds)) if (1..=60).contains(&seconds) => Duration::from_secs(seconds.unsigned_abs()),
+            Some(_) => return Err(Error::refused("E_VALIDATION", "vector.toml [pulse] ready_timeout must be whole seconds, 1 to 60")),
+        };
+        Ok(Self { folder: args.folder()?.into(), enabled: flag("enabled"), permission, ready_timeout })
     }
 }
 

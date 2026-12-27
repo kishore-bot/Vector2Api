@@ -17,6 +17,7 @@ use crate::step::Step;
 use crate::database::Database;
 use crate::error::Error;
 use crate::history::{self, Revision};
+use crate::kept::{self, Kept};
 use crate::options::Options;
 use crate::snapshot::{Snapshot, difference, same};
 use crate::sql::Sql;
@@ -133,6 +134,8 @@ struct Seen {
     live: Snapshot,
     /// A revision stopped half way.
     unfinished: bool,
+    /// Made by hand, and left out of `live`.
+    kept: Kept,
 }
 
 impl<D: Database> Job<'_, D> {
@@ -146,12 +149,14 @@ impl<D: Database> Job<'_, D> {
         let open = self.d.open_indexes(sql).await?;
         let names = names_of(&revisions, &self.target);
         let waiting = |snapshot| without(snapshot, open.iter().map(|one| &one.index));
-        let live = waiting(self.d.live(sql, &names).await?);
-        let place = takeover::place(self.d.takes_over(), &revisions, recorded, &live);
+        let live = self.d.live(sql, &names).await?;
+        let (live, kept) = kept::hide(self.d, sql, &revisions, &self.target, recorded, live).await?;
+        let live = waiting(live);
+        let place = takeover::place(true, &revisions, recorded, &live);
         // Between two revisions is where the next `migrate` goes on, not drift.
         let unfinished = self.d.unfinished(sql).await?;
         let current = if unfinished { live.clone() } else { waiting(place.base.clone()) };
-        Ok(Seen { revisions, recorded, count: place.count, base: place.base, open, current, live, unfinished })
+        Ok(Seen { revisions, recorded, count: place.count, base: place.base, open, current, live, unfinished, kept })
     }
 }
 
@@ -161,7 +166,7 @@ impl Seen {
         let changes = apply::changes(d, &self.revisions, self.count, &self.base, &self.live, self.unfinished)?;
         let steps = changes.iter().flat_map(|(_, steps)| steps);
         let wanted = schema_after(&self.revisions, self.revisions.len());
-        takeover::refuse(d.takes_over(), self.recorded, &self.live, &wanted, steps)?;
+        takeover::refuse(self.recorded, &self.live, &wanted, steps)?;
         Ok(changes)
     }
 
@@ -178,6 +183,7 @@ The database has the schema of revision {}: it is recorded, and nothing of it ru
             text.push_str("
 The database has tables without a history: the plan starts from what they are");
         }
+        text.push_str(&kept::text(&self.kept, &self.live));
         text
     }
 

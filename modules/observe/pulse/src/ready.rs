@@ -1,12 +1,11 @@
 //! `/readyz`: whether the databases of the app answer.
 //!
-//! No agreement for a health service exists between modules, so each database
-//! of `[db]` is asked for the word `status` of its `db.command/1`: it opens a
-//! connection of its own, only reads, and every database module has it. A load
-//! balancer asks often and anybody may ask, so only one look runs at a time,
-//! beside the requests: a caller who leaves does not end it, and the database
-//! module could not be stopped half way anyway. Its result is kept for a few
-//! seconds.
+//! Each database of `[db]` is asked for `db.alive/1`: one trip on a pooled
+//! connection. A database that does not answer within `[pulse] ready_timeout` is
+//! asked a second time; only two misses in a row make the app not ready. One miss,
+//! or a late answer, is "slow" and the app stays ready. A load balancer asks often
+//! and anybody may ask, so only one look runs at a time, beside the requests: a
+//! caller who leaves does not end it. Its result is kept for a few seconds.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -16,36 +15,40 @@ use v2_sdk::{Ask, AsyncHost, Call, Host, Level, Reply, Val};
 
 use crate::State;
 
-/// What one database has to answer.
-const LIMIT: Duration = Duration::from_secs(2);
+/// Between the two tries: a refused connection answers at once.
+const PAUSE: Duration = Duration::from_millis(200);
 const KEPT: Duration = Duration::from_secs(5);
 /// How long a caller waits for a look. Load balancers often give up after 1 s.
 const WAIT: Duration = Duration::from_millis(800);
 
-/// The entries of the databases that did not answer.
-type Down = Vec<String>;
+/// What a look found: the entries that did not answer, and the slow ones.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Found {
+    pub(crate) down: Vec<String>,
+    pub(crate) slow: Vec<String>,
+}
 
 #[derive(Default)]
 pub(crate) struct Readiness {
-    last: Option<(Instant, Down)>,
+    last: Option<(Instant, Found)>,
     looking: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Known {
     /// The result that is kept.
-    Fresh(Down),
+    Fresh(Found),
     /// Nothing fresh: the caller looks now.
     Look,
     /// Another caller looks. The result before, when there is one.
-    Busy(Option<Down>),
+    Busy(Option<Found>),
 }
 
 impl Readiness {
     pub(crate) fn ask(&mut self, now: Instant) -> Known {
         match &self.last {
-            Some((at, down)) if now.saturating_duration_since(*at) < KEPT => Known::Fresh(down.clone()),
-            last if self.looking => Known::Busy(last.as_ref().map(|(_, down)| down.clone())),
+            Some((at, found)) if now.saturating_duration_since(*at) < KEPT => Known::Fresh(found.clone()),
+            last if self.looking => Known::Busy(last.as_ref().map(|(_, found)| found.clone())),
             _ => {
                 self.looking = true;
                 Known::Look
@@ -54,14 +57,15 @@ impl Readiness {
     }
 
     /// The result of the last look, however old.
-    pub(crate) fn before(&self) -> Option<Down> {
-        self.last.as_ref().map(|(_, down)| down.clone())
+    pub(crate) fn before(&self) -> Option<Found> {
+        self.last.as_ref().map(|(_, found)| found.clone())
     }
 
     /// Keeps a result. Says whether it differs from the one before.
-    pub(crate) fn keep(&mut self, now: Instant, down: Down) -> bool {
-        let changed = self.last.as_ref().map_or(!down.is_empty(), |(_, before)| *before != down);
-        self.last = Some((now, down));
+    pub(crate) fn keep(&mut self, now: Instant, found: Found) -> bool {
+        let fine = Found::default();
+        let changed = *self.last.as_ref().map_or(&fine, |(_, before)| before) != found;
+        self.last = Some((now, found));
         self.looking = false;
         changed
     }
@@ -90,17 +94,17 @@ struct Look {
     host: Host,
     modules: AsyncHost,
     engine: Ask,
-    folder: String,
+    /// How long one database may take to answer.
+    limit: Duration,
 }
 
-/// The databases that do not answer. `None`: not known yet, or the app does not
-/// serve yet.
-pub(crate) async fn down(call: &Call<State>) -> Option<Down> {
+/// What the databases answer. `None`: not known yet, or the app does not serve yet.
+pub(crate) async fn look(call: &Call<State>) -> Option<Found> {
     let state = call.instance();
     // The guard of the lock ends before anything waits.
     let known = locked(&state.readiness).ask(Instant::now());
     match known {
-        Known::Fresh(down) => return Some(down),
+        Known::Fresh(found) => return Some(found),
         Known::Busy(before) => return before,
         Known::Look => {}
     }
@@ -109,42 +113,67 @@ pub(crate) async fn down(call: &Call<State>) -> Option<Down> {
         host: state.host,
         modules: call.host().clone(),
         engine: state.engine,
-        folder: state.config.folder.to_string_lossy().into_owned(),
+        limit: state.config.ready_timeout,
     };
-    let (found, wait) = oneshot::channel();
+    let (done, wait) = oneshot::channel();
     let started = call.background(async move {
-        let down = look.run().await;
-        if let Some(down) = &down {
-            look.keep(&looking.0, down.clone());
+        let found = look.run().await;
+        if let Some(found) = &found {
+            look.keep(&looking.0, found.clone());
         }
         drop(looking);
         // Nobody may wait any more.
-        let _ = found.send(down);
+        let _ = done.send(found);
     });
     if let Err(error) = started {
         state.host.log(Level::Warn, &format!("pulse: /readyz cannot look: {}", error.message()));
     }
     match tokio::time::timeout(WAIT, wait).await {
-        Ok(Ok(down)) => down,
+        Ok(Ok(found)) => found,
         // Too slow for this caller: what the last look found.
         _ => locked(&state.readiness).before(),
     }
 }
 
-impl Look {
-    fn keep(&self, readiness: &Mutex<Readiness>, down: Down) {
-        let changed = locked(readiness).keep(Instant::now(), down.clone());
-        if changed && down.is_empty() {
-            self.host.log(Level::Info, "pulse: /readyz: every database answers again");
-        } else if changed {
-            let names: Vec<String> = down.iter().map(|entry| name(entry)).collect();
-            let message = format!("pulse: /readyz: not ready, no answer from [{}]", names.join("], ["));
-            self.host.log(Level::Warn, &message);
-        }
+/// How one database did in a look.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Answer {
+    Up,
+    Slow,
+    Down,
+}
+
+/// The verdict after the tries: `took` of the one that answered, and whether an
+/// earlier one missed. Late is more than half of the limit.
+pub(crate) fn verdict(took: Option<Duration>, missed: bool, limit: Duration) -> Answer {
+    match took {
+        None => Answer::Down,
+        Some(took) if missed || took > limit / 2 => Answer::Slow,
+        Some(_) => Answer::Up,
     }
 }
 
+fn names(entries: &[String]) -> String {
+    entries.iter().map(|entry| name(entry)).collect::<Vec<_>>().join("], [")
+}
+
 impl Look {
+    fn keep(&self, readiness: &Mutex<Readiness>, found: Found) {
+        let changed = locked(readiness).keep(Instant::now(), found.clone());
+        if !changed {
+            return;
+        }
+        if !found.down.is_empty() {
+            let message = format!("pulse: /readyz: not ready, no answer from [{}]", names(&found.down));
+            self.host.log(Level::Warn, &message);
+        } else if !found.slow.is_empty() {
+            let message = format!("pulse: /readyz: ready, but [{}] answers slowly", names(&found.slow));
+            self.host.log(Level::Warn, &message);
+        } else {
+            self.host.log(Level::Info, "pulse: /readyz: every database answers again");
+        }
+    }
+
     /// The entries that the engine names, or `None` before the server runs.
     async fn entries(&self) -> Option<Vec<String>> {
         let asked = Val::list([Val::from(0_i64), Val::from(0_i64), Val::Bool(true)]);
@@ -162,7 +191,22 @@ impl Look {
         }
     }
 
-    async fn run(&self) -> Option<Down> {
+    /// Two tries at most; the second only after a miss.
+    async fn answer(&self, database: v2_sdk::Remote, entry: &str) -> Answer {
+        for attempt in 0..2 {
+            if attempt > 0 {
+                tokio::time::sleep(PAUSE).await;
+            }
+            let began = Instant::now();
+            let args = Val::list([Val::from(entry.to_owned())]);
+            if let Ok(Ok(_)) = tokio::time::timeout(self.limit, self.modules.ask(database, args)).await {
+                return verdict(Some(began.elapsed()), attempt > 0, self.limit);
+            }
+        }
+        verdict(None, true, self.limit)
+    }
+
+    async fn run(&self) -> Option<Found> {
         let mut entries = self.entries().await?;
         // A `[db]` without a kind is not named: ask for it, and an app without a
         // database has no such service.
@@ -170,32 +214,21 @@ impl Look {
         if unnamed {
             entries.push(String::new());
         }
-        let mut down = Vec::new();
+        let mut found = Found::default();
         for entry in entries {
             // Found now and not in `open`: the database may open after this module.
-            let Some(database) = self.host.find("db.command/1", &entry) else {
+            let Some(database) = self.host.find("db.alive/1", &entry) else {
                 if !unnamed {
-                    down.push(entry);
+                    found.down.push(entry);
                 }
                 continue;
             };
-            let args = Val::list([
-                Val::from(entry.clone()),
-                Val::from(self.folder.clone()),
-                Val::list([Val::from("status".to_owned())]),
-                Val::from("release".to_owned()),
-            ]);
-            let answered = match tokio::time::timeout(LIMIT, self.modules.ask(database, args)).await {
-                Ok(Ok(_)) => true,
-                // Every module gives a failed connection another code. This one
-                // is for words, settings and files: the database is not the fault.
-                Ok(Err(error)) => error.code() == "E_VALIDATION",
-                Err(_) => false,
-            };
-            if !answered {
-                down.push(entry);
+            match self.answer(database, &entry).await {
+                Answer::Up => {}
+                Answer::Slow => found.slow.push(entry),
+                Answer::Down => found.down.push(entry),
             }
         }
-        Some(down)
+        Some(found)
     }
 }

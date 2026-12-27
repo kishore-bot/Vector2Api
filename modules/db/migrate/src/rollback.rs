@@ -8,6 +8,7 @@ use crate::ddl::table_ref;
 use crate::error::Error;
 use crate::history::Revision;
 use crate::introspect;
+use crate::kept;
 use crate::lock;
 use crate::module_steps;
 use crate::options::Options;
@@ -69,6 +70,8 @@ pub(crate) async fn locked<S: Sql>(
     }
     let names = names_of(revisions, current);
     let live = introspect::read(sql, &names).await?;
+    let kept = kept::stored(&Postgres, sql, revisions, current, count, &live).await?;
+    let live = kept::strip(live, &kept, false);
     if !same(&live, current) {
         return Err(Error::Drift(format!(
             "schema drift, the database differs from its history:\n{}",
@@ -101,7 +104,7 @@ pub(crate) async fn locked<S: Sql>(
             exec(sql, &step.sql, &[]).await?;
         }
         module_steps::follow(sql, previous, &last.reverse()).await?;
-        verify(sql, &names, previous, &[]).await?;
+        verify(sql, &names, previous, &[], &kept).await?;
         exec(sql, pg::DELETE_HISTORY, &[version.to_string()]).await.map(|_| ())
     })
     .await?;

@@ -116,6 +116,7 @@ macro_rules! export_db {
                 $crate::sdk::Service::later("db.run/1", $crate::services::run::<$backend>),
                 $crate::sdk::Service::later("db.begin/1", $crate::services::begin::<$backend>),
                 $crate::sdk::Service::later("db.end/1", $crate::services::end::<$backend>),
+                $crate::sdk::Service::later("db.alive/1", $crate::services::alive::<$backend>),
                 $crate::sdk::Service::later("db.command/1", $crate::services::command::<$backend>),
             ];
 

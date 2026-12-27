@@ -138,27 +138,45 @@ fn live_numbers_are_summed_over_workers_and_shown_as_gauges() {
 fn a_look_at_the_databases_is_one_at_a_time_and_kept() {
     use std::time::{Duration, Instant};
 
-    use crate::ready::{Known, Readiness};
+    use crate::ready::{Found, Known, Readiness};
 
+    let logs = || Found { down: vec!["logs".into()], slow: Vec::new() };
     let (mut readiness, start) = (Readiness::default(), Instant::now());
     assert_eq!(readiness.ask(start), Known::Look);
     assert_eq!(readiness.ask(start), Known::Busy(None));
-    assert!(readiness.keep(start, vec!["logs".into()]));
-    assert_eq!(readiness.ask(start + Duration::from_secs(1)), Known::Fresh(vec!["logs".into()]));
+    assert!(readiness.keep(start, logs()));
+    assert_eq!(readiness.ask(start + Duration::from_secs(1)), Known::Fresh(logs()));
     let later = start + Duration::from_secs(6);
     assert_eq!(readiness.ask(later), Known::Look);
-    assert_eq!(readiness.ask(later), Known::Busy(Some(vec!["logs".into()])));
-    assert!(!readiness.keep(later, vec!["logs".into()]), "nothing changed");
-    assert!(readiness.keep(later, Vec::new()));
+    assert_eq!(readiness.ask(later), Known::Busy(Some(logs())));
+    assert!(!readiness.keep(later, logs()), "nothing changed");
+    assert!(readiness.keep(later, Found::default()));
+}
+
+#[test]
+fn only_two_misses_make_a_database_down() {
+    use std::time::Duration;
+
+    use crate::ready::{Answer, verdict};
+
+    let limit = Duration::from_secs(2);
+    let quick = Some(Duration::from_millis(10));
+    assert_eq!(verdict(quick, false, limit), Answer::Up);
+    assert_eq!(verdict(quick, true, limit), Answer::Slow);
+    assert_eq!(verdict(Some(Duration::from_millis(1500)), false, limit), Answer::Slow);
+    assert_eq!(verdict(None, true, limit), Answer::Down);
 }
 
 #[test]
 fn only_a_caller_with_rights_reads_which_database_is_down() {
+    use crate::ready::Found;
+
     let readiness = crate::http::readiness;
-    let down = [String::new(), "logs".to_owned()];
+    let down = Found { down: vec![String::new()], slow: vec!["logs".into()] };
     assert_eq!(readiness(Some(&down), false), (503, "not ready\n".to_owned()));
-    assert_eq!(readiness(Some(&down), true).1, "not ready\nno answer: db\nno answer: db.logs\n");
-    assert_eq!(readiness(Some(&[]), false).0, 200);
+    assert_eq!(readiness(Some(&down), true).1, "not ready\nno answer: db\nslow: db.logs\n");
+    let slow = Found { down: Vec::new(), slow: vec!["logs".into()] };
+    assert_eq!(readiness(Some(&slow), true), (200, "ready\nslow: db.logs\n".to_owned()));
     assert_eq!(readiness(None, true).0, 503);
 }
 

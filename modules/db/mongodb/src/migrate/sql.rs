@@ -85,6 +85,13 @@ impl Sql for CommandSql {
                 let history = command.get_str("history").map_err(|error| error.to_string())?;
                 Ok(vec![vec![self.marked(running, history).await?.to_string()]])
             }
+            // What a takeover kept: its own two words.
+            "find" if matches!(command.get_str("find"), Ok("vector2_kept")) => Ok(self
+                .documents(command)
+                .await?
+                .iter()
+                .map(|found| vec![text(found.get("table")), text(found.get("name"))])
+                .collect()),
             "find" => Ok(self
                 .documents(command)
                 .await?

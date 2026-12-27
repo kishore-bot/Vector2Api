@@ -66,6 +66,26 @@ impl Driver for SqliteDriver {
         true
     }
 
+    /// `PRAGMA schema_version` reads the header of the file; `SELECT 1` would not
+    /// touch the file at all.
+    async fn alive(&self) -> Result<(), Fault> {
+        let lease = self.readers.lease().await?;
+        let limit = self.statement;
+        let answer = lease
+            .worker()
+            .call(move |conn| {
+                conn.arm(limit);
+                let out = conn
+                    .db
+                    .query_row("PRAGMA schema_version", [], |_| Ok(()))
+                    .map_err(|error| Fault::Unavailable(error.to_string()));
+                conn.disarm();
+                out
+            })
+            .await;
+        flatten(answer)
+    }
+
     /// A memory database gets the tables of every owner: of the app and of modules.
     fn joined(&self, catalog: &Catalog) -> Result<(), String> {
         let Some(schema) = &self.schema else {

@@ -61,6 +61,8 @@ pub(crate) struct Inner<B: Backend> {
 pub(crate) struct State<D: Driver> {
     /// In the order of the loads, so `first` rises.
     pub(crate) loads: Vec<Load<D>>,
+    /// Drivers that only answer `db.alive/1`: entries with no load.
+    pub(crate) probes: Vec<(String, Arc<D>)>,
     /// Transaction number -> (a load of its entry, the number in that database).
     txs: HashMap<u64, (usize, u64)>,
     next_tx: u64,
@@ -93,6 +95,7 @@ impl<B: Backend> Glue<B> {
     pub fn new(settings: B::Settings, host: Host) -> Self {
         let state = State {
             loads: Vec::new(),
+            probes: Vec::new(),
             txs: HashMap::new(),
             next_tx: 0,
             plans: 0,

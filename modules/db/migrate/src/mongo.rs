@@ -17,6 +17,8 @@ use crate::step::{Breaks, Loss, Risk, Step};
 const HISTORY: &str = "vector2_migrations";
 const RUNNING: &str = "vector2_migration_running";
 const LOCK: &str = "vector2_migration_lock";
+/// Read by the driver as `[table, name]`.
+const KEPT: &str = "vector2_kept";
 
 /// One entry of a snapshot: its fields (`a:1,b:1`, or `name:text`) and its text,
 /// and whether it is a unique rule.
@@ -163,6 +165,17 @@ impl Store for Mongo {
             out.insert(name.clone(), table);
         }
         Ok(out)
+    }
+
+    fn read_kept(&self) -> String {
+        format!("{{\"find\":\"{KEPT}\",\"batchSize\":10001}}")
+    }
+
+    fn write_kept(&self, table: &str, name: &str) -> (String, Vec<String>) {
+        let (table, name) = (quoted(table), quoted(name));
+        let row = format!("{{\"table\":{table},\"name\":{name}}}");
+        let command = format!("{{\"update\":\"{KEPT}\",\"updates\":[{{\"q\":{row},\"u\":{row},\"upsert\":true}}]}}");
+        (command, Vec::new())
     }
 
     fn new_table(&self, table: &str) -> Option<Step> {

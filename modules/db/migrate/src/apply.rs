@@ -13,6 +13,8 @@ use crate::error::Error;
 use crate::history::{Revision, digest_parts};
 use crate::index;
 use crate::introspect;
+use crate::kept::{self, Kept};
+use crate::takeover;
 use crate::lock;
 use crate::module_steps;
 use crate::options::Options;
@@ -70,10 +72,12 @@ pub(crate) async fn locked<S: Sql>(
     let count = recorded(&Postgres, sql, revisions).await?;
     let open = open_indexes(sql).await?;
     let names = names_of(revisions, target);
-    let current = schema_after(revisions, count);
     let live = introspect::read(sql, &names).await?;
+    let (live, kept) = kept::hide(&Postgres, sql, revisions, target, count, live).await?;
+    // A database without a history is taken over, as the other databases are.
+    let place = takeover::place(true, revisions, count, &live);
     let waiting = |snapshot: Snapshot| without(snapshot, open.iter().map(|one| &one.index));
-    let (current_seen, live_seen) = (waiting(current), waiting(live));
+    let (current_seen, live_seen) = (waiting(place.base.clone()), waiting(live.clone()));
     if !same(&live_seen, &current_seen) {
         return Err(Error::Drift(format!(
             "schema drift, the database differs from its history:\n{}",
@@ -85,20 +89,34 @@ pub(crate) async fn locked<S: Sql>(
             "the models have changes that no revision records: generate a new revision first".into(),
         ));
     }
-    let changes = pending(&Postgres, revisions, count, &schema_after(revisions, count))?;
+    let changes = pending(&Postgres, revisions, place.count, &place.base)?;
+    // Before the approval: no digest makes this run.
+    let lossy = changes.iter().flat_map(|(_, steps)| steps);
+    takeover::refuse(count, &live, &schema_after(revisions, revisions.len()), lossy)?;
+    let adopted = place.count - count;
     let pairs = as_pairs(&changes);
     let steps = module_steps::pending(sql, &options.module_steps).await?;
     let review = review_all(&pairs, &steps, options);
     let needed = changes.iter().flat_map(|(_, steps)| steps).any(|step| step.risk != Risk::Safe)
         || (!steps.is_empty() && !options.steps_without_yes);
     gate(approve, &plan_token(&pairs, &steps), needed, &review)?;
-    if changes.is_empty() && open.is_empty() && steps.is_empty() {
+    if adopted == 0 && changes.is_empty() && open.is_empty() && steps.is_empty() {
         return Ok(Report { applied: Vec::new(), adopted: 0, built: Vec::new(), steps: Vec::new(), review });
     }
     // The history is made in a transaction of its own, before the first revision.
     lock::transaction(sql, options, async |sql| {
         exec(sql, pg::CREATE_HISTORY, &[]).await?;
         exec(sql, pg::CREATE_OPEN, &[]).await?;
+        if count == 0 && !kept.is_empty() {
+            Postgres.keep(sql, &kept).await?;
+            if let Some(role) = &options.grant_to {
+                exec(sql, &pg::grant_read_kept(&d.quote(role)), &[]).await?;
+            }
+        }
+        for revision in &revisions[count..place.count] {
+            let args = [revision.body.version.to_string(), revision.checksum.clone()];
+            exec(sql, pg::INSERT_HISTORY, &args).await?;
+        }
         // So the app's user can do the look before a start.
         if let Some(role) = &options.grant_to {
             exec(sql, &pg::grant_read(&d.quote(role)), &[]).await?;
@@ -115,7 +133,7 @@ pub(crate) async fn locked<S: Sql>(
     // What an earlier run left open comes first: the next plan builds on it.
     index::finish(sql, d, revisions, &open).await?;
     let mut applied = Vec::new();
-    let mut before = schema_after(revisions, count);
+    let mut before = place.base.clone();
     for (revision, steps) in &changes {
         let new: Vec<Open> = steps
             .iter()
@@ -134,7 +152,7 @@ pub(crate) async fn locked<S: Sql>(
             }
             module_steps::follow(sql, &revision.body.schema, &revision.body.renames).await?;
             let expected = without(revision.body.schema.clone(), new.iter().map(|one| &one.index));
-            verify(sql, &names, &expected, &new).await?;
+            verify(sql, &names, &expected, &new, &kept).await?;
             let args = [revision.body.version.to_string(), revision.checksum.clone()];
             exec(sql, pg::INSERT_HISTORY, &args).await?;
             for one in &new {
@@ -155,7 +173,7 @@ pub(crate) async fn locked<S: Sql>(
         ran.push(module_steps::describe(&[*step]));
     }
     let built = open.into_iter().map(|one| one.index.name).collect();
-    Ok(Report { applied, adopted: 0, built, steps: ran, review })
+    Ok(Report { applied, adopted, built, steps: ran, review })
 }
 
 /// The pending revisions with their steps, planned from the schema of the applied ones.
@@ -239,8 +257,10 @@ pub(crate) async fn verify<S: Sql>(
     names: &BTreeSet<String>,
     expected: &Snapshot,
     open: &[Open],
+    kept: &Kept,
 ) -> Result<(), Error> {
-    let live = without(introspect::read(sql, names).await?, open.iter().map(|one| &one.index));
+    let live = kept::strip(introspect::read(sql, names).await?, kept, false);
+    let live = without(live, open.iter().map(|one| &one.index));
     if same(&live, expected) {
         return Ok(());
     }

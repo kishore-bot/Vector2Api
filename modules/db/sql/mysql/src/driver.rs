@@ -42,6 +42,15 @@ impl Driver for MyDriver {
     type Rows = MyRows;
     type Tx = MyTx;
 
+    async fn alive(&self) -> Result<(), Fault> {
+        let mut conn = self.pool.lease().await?;
+        let answer = conn.batch("SELECT 1").await;
+        if answer.as_ref().is_err_and(lost) {
+            conn.poison();
+        }
+        answer
+    }
+
     fn prepare(&self, catalog: &Catalog, op: &Op) -> Result<Prepared, String> {
         prepare(catalog, op)
     }

@@ -26,6 +26,22 @@ pub const INSERT_HISTORY: &str =
     "INSERT INTO public.vector2_migrations (version, checksum) VALUES ($1::text::bigint, $2::text)";
 pub const DELETE_HISTORY: &str = "DELETE FROM public.vector2_migrations WHERE version = $1::text::bigint";
 
+/// Hand-made indexes and rules that a takeover left in place.
+pub const CREATE_KEPT: &str = "CREATE TABLE IF NOT EXISTS public.vector2_kept (\
+    table_name text NOT NULL, \
+    name text NOT NULL, \
+    PRIMARY KEY (table_name, name))";
+pub const KEPT_PRESENT: &str = "SELECT to_regclass('public.vector2_kept') IS NOT NULL";
+pub const READ_KEPT: &str = "SELECT table_name, name FROM public.vector2_kept ORDER BY table_name, name LIMIT 10001";
+pub const INSERT_KEPT: &str = "INSERT INTO public.vector2_kept (table_name, name) \
+    VALUES ($1::text, $2::text) ON CONFLICT DO NOTHING";
+
+/// The app's user looks at what is kept.
+#[must_use]
+pub fn grant_read_kept(role: &str) -> String {
+    format!("GRANT SELECT ON public.vector2_kept TO {role}")
+}
+
 /// Indexes of applied revisions that are not built yet. A table of its own, so the
 /// history table stays as 1.0.0 has it.
 pub const CREATE_OPEN: &str = "CREATE TABLE IF NOT EXISTS public.vector2_open_indexes (\

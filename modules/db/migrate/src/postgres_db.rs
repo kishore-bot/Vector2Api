@@ -11,6 +11,7 @@ use v2_sql::Postgres;
 use crate::apply::{self, Report};
 use crate::database::{Database, Work};
 use crate::error::Error;
+use crate::kept::Kept;
 use crate::snapshot::Snapshot;
 use crate::sql::Sql;
 use crate::state::{Open, exec, yes};
@@ -61,9 +62,30 @@ impl Database for Postgres {
         module_steps::pending(sql, steps).await
     }
 
-    /// PostgreSQL has no `create`, so tables without a history are drift.
-    fn takes_over(&self) -> bool {
-        false
+    fn keeps(&self) -> bool {
+        true
+    }
+
+    async fn kept<S: Sql>(&self, sql: &mut S) -> Result<Kept, Error> {
+        if !yes(&exec(sql, pg::KEPT_PRESENT, &[]).await?) {
+            return Ok(Kept::new());
+        }
+        exec(sql, pg::READ_KEPT, &[])
+            .await?
+            .into_iter()
+            .map(|row| {
+                let bad = || Error::History("the table vector2_kept has a row that is not ours".into());
+                <[String; 2]>::try_from(row).map(|[table, name]| (table, name)).map_err(|_| bad())
+            })
+            .collect()
+    }
+
+    async fn keep<S: Sql>(&self, sql: &mut S, kept: &Kept) -> Result<(), Error> {
+        exec(sql, pg::CREATE_KEPT, &[]).await?;
+        for (table, name) in kept {
+            exec(sql, pg::INSERT_KEPT, &[table.clone(), name.clone()]).await?;
+        }
+        Ok(())
     }
 
     async fn lock<S: Sql>(&self, sql: &mut S, wait: Duration) -> Result<(), Error> {

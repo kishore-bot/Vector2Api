@@ -149,6 +149,14 @@ impl Store for Neo4j {
         Ok(out)
     }
 
+    fn read_kept(&self) -> String {
+        "MATCH (k:Vector2Kept) RETURN k.table AS c0, k.name AS c1 ORDER BY c0, c1 LIMIT 10001".into()
+    }
+
+    fn write_kept(&self, table: &str, name: &str) -> (String, Vec<String>) {
+        ("MERGE (:Vector2Kept {table: $p1, name: $p2})".into(), vec![table.to_owned(), name.to_owned()])
+    }
+
     fn new_table(&self, _table: &str) -> Option<Step> {
         None
     }

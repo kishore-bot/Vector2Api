@@ -16,6 +16,7 @@ use crate::apply::Report;
 use crate::database::{Database, Work};
 use crate::error::Error;
 use crate::history::Revision;
+use crate::kept::{self, Kept};
 use crate::snapshot::{Snapshot, Table, difference, differs, same};
 use crate::sql::Sql;
 use crate::state::exec;
@@ -71,6 +72,10 @@ pub(crate) trait Store: Send + Sync {
     fn find_double(&self, table: &str, fields: &str) -> String;
     /// True when `error` says that two rows have the same values.
     fn is_double(&self, error: &str) -> bool;
+    /// The rows `[table, name]` of what a takeover kept.
+    fn read_kept(&self) -> String;
+    /// Writes one, with the values for the statement's places.
+    fn write_kept(&self, table: &str, name: &str) -> (String, Vec<String>);
     /// Waits until what was made is ready.
     fn ready(&self) -> Option<String> {
         None
@@ -116,6 +121,35 @@ impl<T: Store> Database for Indexed<T> {
 
     async fn unfinished<S: Sql>(&self, sql: &mut S) -> Result<bool, Error> {
         Ok(yes_row(&exec(sql, &self.0.marked(), &[]).await?))
+    }
+
+    fn keeps(&self) -> bool {
+        true
+    }
+
+    fn empty_is_absent(&self) -> bool {
+        // No statement makes a table there.
+        self.0.new_table("").is_none()
+    }
+
+    async fn kept<S: Sql>(&self, sql: &mut S) -> Result<Kept, Error> {
+        exec(sql, &self.0.read_kept(), &[])
+            .await?
+            .into_iter()
+            .map(|row| {
+                let bad = || Error::History("a row of vector2_kept is not ours".into());
+                <[String; 2]>::try_from(row).map(|[table, name]| (table, name)).map_err(|_| bad())
+            })
+            .collect()
+    }
+
+    async fn keep<S: Sql>(&self, sql: &mut S, kept: &Kept) -> Result<(), Error> {
+        for (table, name) in kept {
+            self.held(sql).await?;
+            let (statement, args) = self.0.write_kept(table, name);
+            exec(sql, &statement, &args).await?;
+        }
+        Ok(())
     }
 
     async fn lock<S: Sql>(&self, sql: &mut S, wait: Duration) -> Result<(), Error> {
@@ -235,6 +269,12 @@ impl<T: Store> Indexed<T> {
             sql.rows_held(&wait, &self.0.renew(), BEAT).await.map_err(Error::Database)?;
         }
         let found = self.0.live(sql, names).await?;
+        // What a takeover kept is beside what the revision names.
+        let mut kept = self.kept(sql).await?;
+        kept.retain(|(table, name)| {
+            !expected.get(table).is_some_and(|spec| spec.rules.contains_key(name) || spec.indexes.contains_key(name))
+        });
+        let found = kept::strip(found, &kept, self.empty_is_absent());
         if same(&found, expected) {
             return Ok(());
         }

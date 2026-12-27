@@ -13,6 +13,7 @@ use v2_db::model::Catalog;
 use crate::apply::Report;
 use crate::error::Error;
 use crate::history::Revision;
+use crate::kept::Kept;
 use crate::options::Options;
 use crate::snapshot::Snapshot;
 use crate::sql::Sql;
@@ -81,10 +82,26 @@ pub trait Database: Send + Sync {
         async { Ok(Vec::new()) }
     }
 
-    /// True when tables can exist without a history (`create` made them), so
-    /// `migrate` takes them over.
-    fn takes_over(&self) -> bool {
-        true
+    /// True when a takeover leaves hand-made indexes and rules in place.
+    fn keeps(&self) -> bool {
+        false
+    }
+
+    /// True when a table without an index or a rule is no table at all (Neo4j).
+    fn empty_is_absent(&self) -> bool {
+        false
+    }
+
+    /// The hand-made entries that a takeover kept, as `kept.rs` says. Only reads.
+    fn kept<S: Sql>(&self, sql: &mut S) -> impl Future<Output = Result<Kept, Error>> {
+        let _ = sql;
+        async { Ok(Kept::new()) }
+    }
+
+    /// Writes them into the database. Twice the same is one.
+    fn keep<S: Sql>(&self, sql: &mut S, kept: &Kept) -> impl Future<Output = Result<(), Error>> {
+        let _ = (sql, kept);
+        async { Ok(()) }
     }
 
     /// Lets only one migration run. Waits up to `wait`.
