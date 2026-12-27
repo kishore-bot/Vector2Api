@@ -97,6 +97,8 @@ impl<D: Driver, P: Pause> Db<D, P> {
         let mut last: Option<Datum> = None;
         let mut written = 0;
         loop {
+            // Any model may be sealed again, so every kept answer goes.
+            let mut writes = self.cache.writing_all();
             let mut tx = self.driver.begin(begin).await.map_err(|fault| self.log_fault(fault))?;
             let block = async {
                 let rows = match &last {
@@ -133,7 +135,10 @@ impl<D: Driver, P: Pause> Db<D, P> {
             .await;
             match block {
                 Ok((read_rows, next, changed)) => {
-                    self.driver.commit(tx).await.map_err(|fault| self.log_fault(fault))?;
+                    writes.committing();
+                    let done = self.driver.commit(tx).await;
+                    writes.ended(&done);
+                    done.map_err(|fault| self.log_fault(fault))?;
                     written += changed;
                     if i64::try_from(read_rows).unwrap_or(BLOCK) < BLOCK {
                         return Ok(written);

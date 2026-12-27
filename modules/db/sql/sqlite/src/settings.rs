@@ -50,7 +50,7 @@ impl Config {
         let here = if entry.is_empty() { "[db]".to_owned() } else { format!("[db.{entry}]") };
         let get = |key: &str| pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
         for (key, _) in pairs {
-            let known = matches!(key.as_str(), "encryption_key" | "old_encryption_keys" | "kind" | "name" | "readers" | "wait" | "statement_timeout" | "check" | "migrate" | "migrate_wait");
+            let known = matches!(key.as_str(), "encryption_key" | "old_encryption_keys" | "cache_bytes" | "kind" | "name" | "readers" | "wait" | "statement_timeout" | "check" | "migrate" | "migrate_wait");
             if known {
                 continue;
             }
@@ -59,6 +59,7 @@ impl Config {
             }
             return Err(format!("{here}: unknown key {key}; remove it"));
         }
+        v2_db::cache::budget(get("cache_bytes")).map_err(|why| format!("{here}: {why}"))?;
         match get("kind") {
             Some("sqlite") => {}
             Some(other) => return Err(format!("{here}: kind = \"{other}\" is not SQLite; this module takes only sqlite")),

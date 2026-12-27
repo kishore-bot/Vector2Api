@@ -161,5 +161,65 @@ refused; write `None` itself, or `optional(...)`.
 
 ## The cache
 
-`@cached` is not available yet. An app that uses it does not start. Every read
-asks the database.
+`@cached` keeps the answers of a `@db` function in the memory of the worker. A
+later call with the same input is answered without the database, and a route
+that the engine answers directly also without Python.
+
+```python
+from vector2.db import cached, db, find
+
+@cached(seconds=60)
+@db
+def open_tasks(self, project: int) -> list[TaskOut]:
+    return find(Task, where=[Task.project_id == project, Task.done == False])
+```
+
+`@cached` stands above `@db`. `seconds` is from 1 to 86400 and has no default.
+
+**What an answer belongs to.** The function, its arguments and the tenant. For a
+model with a rule of `only`, also the rule sets, the user and the permissions of
+the caller. Another tenant, or another user under `only`, never gets it.
+
+**What clears it.** Every write of this app to a table that the function reads:
+`add`, `change`, `save`, `remove`, `put`, `take`, the writes of modules, and the
+rows that `on_delete` changes in the database. Fixed SQL of a module that names
+such a table clears it too, even when it only reads. A call inside a
+`@command` that has its own transaction neither reads the cache nor fills it.
+
+When the end of a commit is not known (the connection was lost, or the request
+was cancelled), nothing of its tables is kept for the statement time limit of 30
+seconds.
+
+**How old an answer can be.**
+
+- A write of the same worker shows at once.
+- A write of **another worker** shows after at most `seconds`: each worker has
+  its own memory.
+- The same holds for writes of **another program** (also `vector2 migrate`,
+  `vector2 db ...` and `turn-key`, which run in a process of their own), of a
+  trigger or a view in the database, and of **another `[db.NAME]` entry** that points to the same
+  database.
+- A function that compares with the time (`now`), or answers it, keeps what was
+  true when it ran, for at most `seconds`.
+
+Choose `seconds` as the oldest answer that your users may see.
+
+**Refused at the start**, with the name of the function: `@cached` on a function
+that writes or locks rows (`lock=True`), that answers an `Encrypted()` field, or
+that is no `@db` function; `@cached` below `@db`; no `seconds`.
+
+**Limits.**
+
+```toml
+[db]
+cache_bytes = 67108864   # the default, 64 MiB; 0 switches the cache off
+```
+
+- The room is for one entry in one worker. Keys count too.
+- One answer takes at most 1 MiB; a larger one is not kept.
+- One tenant takes at most a quarter of the room.
+- What was not used longest goes first.
+- Errors and refusals are never kept.
+
+Equal calls that miss at the same moment ask the database once. When that one
+fails or is cancelled, each of the others asks for itself.

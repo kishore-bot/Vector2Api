@@ -72,9 +72,8 @@ const LATER: &[(&str, &str)] = &[
     ("replica_max_lag", "read replicas are not in this module yet; remove it"),
     ("allow_admin_sql", "admin SQL is not in MongoDB; remove allow_admin_sql"),
     ("migrate_lock_timeout", "a migration here locks no tables: remove migrate_lock_timeout"),
-    ("cache_entries", "the cache is a separate module; remove cache_entries"),
-    ("cache_bytes", "the cache is a separate module; remove cache_bytes"),
-    ("cache_max_ttl", "the cache is a separate module; remove cache_max_ttl"),
+    ("cache_entries", "the cache is limited by its bytes: remove cache_entries, set cache_bytes"),
+    ("cache_max_ttl", "each @cached names its own seconds: remove cache_max_ttl"),
 ];
 
 impl Settings {
@@ -94,7 +93,7 @@ impl Settings {
         for (key, _) in pairs {
             let known = matches!(
                 key.as_str(),
-                "kind" | "host" | "port" | "name" | "user" | "password" | "tls" | "ca" | "encryption_key" | "old_encryption_keys"
+                "kind" | "host" | "port" | "name" | "user" | "password" | "tls" | "ca" | "encryption_key" | "old_encryption_keys" | "cache_bytes"
                     | "pool" | "wait" | "statement_timeout" | "transaction_timeout"
                     | "long_transaction"
                     | "check" | "migrate" | "migrate_wait" | "migrate_user" | "migrate_password"
@@ -106,6 +105,7 @@ impl Settings {
                 return Err(format!("{here}: unknown key {key}; remove it"));
             }
         }
+        v2_db::cache::budget(get("cache_bytes")).map_err(|why| format!("{here}: {why}"))?;
         let kind = get("kind").unwrap_or("mongodb");
         if kind != "mongodb" {
             return Err(format!("{here}: kind = \"{kind}\" is not MongoDB; this module takes only mongodb"));

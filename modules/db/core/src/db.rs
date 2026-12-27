@@ -4,6 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::cache::{self, Cache};
 use crate::check_catalog;
 use crate::driver::Driver;
 use crate::error::{Error, Res};
@@ -13,7 +14,7 @@ use crate::ready::{self, Ready};
 use crate::retry::Pause;
 use crate::rules::Rules;
 use crate::seal::Keys;
-use crate::tx::Sessions;
+use crate::tx::{Open, Sessions};
 
 /// The limits of one database module. Each one is a number, never unbounded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,7 +50,9 @@ pub struct Db<D: Driver, P: Pause> {
     pub(crate) catalog: Catalog,
     /// Index = the plan number that `db.load/1` gave.
     pub(crate) plans: Vec<Ready<D>>,
-    pub(crate) sessions: Arc<Sessions<D::Tx>>,
+    pub(crate) sessions: Arc<Sessions<Open<D::Tx>>>,
+    /// The answers of `@cached` and the numbers of the tables.
+    pub(crate) cache: Arc<Cache>,
     /// The mask of each rule set of `only`; its number is its place.
     pub(crate) rule_sets: Vec<u64>,
     pub(crate) statement: Duration,
@@ -70,8 +73,10 @@ impl<D: Driver, P: Pause> Db<D, P> {
     /// As [`Db::new`], and when a plan cannot carry a rule.
     pub fn new_ruled(driver: D, pause: P, catalog: Catalog, plans: &[Plan], rules: &Rules, limits: Limits) -> Res<Self> {
         let driver = Arc::new(driver);
-        let compiled = compiled(&*driver, &catalog, plans, rules)?;
+        let cache = Cache::new(cache::DEFAULT_BYTES, limits.statement);
+        let compiled = compiled(&*driver, &catalog, plans, rules, &cache)?;
         Ok(Self {
+            cache,
             driver,
             log: None,
             pause,
@@ -104,8 +109,9 @@ impl<D: Driver, P: Pause> Db<D, P> {
     where
         P: Clone,
     {
-        let compiled = compiled(&*self.driver, &catalog, plans, rules)?;
+        let compiled = compiled(&*self.driver, &catalog, plans, rules, &self.cache)?;
         Ok(Self {
+            cache: Arc::clone(&self.cache),
             driver: Arc::clone(&self.driver),
             log: self.log.clone(),
             pause: self.pause.clone(),
@@ -123,7 +129,9 @@ impl<D: Driver, P: Pause> Db<D, P> {
     /// # Errors
     /// A text is refused, or this database runs no fixed SQL.
     pub(crate) fn add_fixed(&mut self, owner: &str, statements: &[crate::fixed::Statement]) -> Res<()> {
-        self.plans.extend(crate::fixed::ready(&*self.driver, owner, statements)?);
+        let mut ready = crate::fixed::ready(&*self.driver, owner, statements)?;
+        note_tables(&self.cache, &Catalog::default(), &mut ready);
+        self.plans.extend(ready);
         Ok(())
     }
 
@@ -164,6 +172,13 @@ impl<D: Driver, P: Pause> Db<D, P> {
         }
     }
 
+    /// `[db] cache_bytes`: the room for the answers of `@cached`. Call it before
+    /// another owner joins and before the first run.
+    pub fn set_cache_bytes(&mut self, bytes: usize) {
+        self.cache = Cache::new(bytes, self.statement);
+        note_tables(&self.cache, &self.catalog, &mut self.plans);
+    }
+
     /// Sends the database text of every fault to this sink.
     pub fn set_log(&mut self, sink: Sink) {
         self.log = Some(sink);
@@ -194,10 +209,25 @@ impl<D: Driver, P: Pause> Db<D, P> {
 }
 
 /// Checks the catalog, then checks, compiles and prepares every plan.
-fn compiled<D: Driver>(driver: &D, catalog: &Catalog, plans: &[Plan], rules: &Rules) -> Res<Vec<Ready<D>>> {
+fn compiled<D: Driver>(
+    driver: &D,
+    catalog: &Catalog,
+    plans: &[Plan],
+    rules: &Rules,
+    cache: &Cache,
+) -> Res<Vec<Ready<D>>> {
     check_catalog::check(catalog)?;
     driver.joined(catalog).map_err(|why| Error::new("database", why))?;
     rules.check(catalog)?;
     let mut room = ready::MAX_PROGRAMS;
-    plans.iter().map(|plan| ready::build(driver, catalog, plan, rules, &mut room)).collect()
+    let built = plans.iter().map(|plan| ready::build(driver, catalog, plan, rules, &mut room));
+    let mut built = built.collect::<Res<Vec<_>>>()?;
+    note_tables(cache, catalog, &mut built);
+    Ok(built)
+}
+
+fn note_tables<D: Driver>(cache: &Cache, catalog: &Catalog, plans: &mut [Ready<D>]) {
+    for ready in plans {
+        ready.tables = cache.tables_of(catalog, ready.variants.iter().map(|variant| &variant.program));
+    }
 }

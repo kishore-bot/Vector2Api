@@ -6,7 +6,8 @@ use std::sync::{Arc, PoisonError};
 use v2_sdk::{Error, Level, Reply, Val};
 
 use crate::backend::Backend;
-use crate::cells::{option, parts, text};
+use crate::cache::{self, Cache};
+use crate::cells::{fields, int, list, option, parts, text};
 use crate::db::{Db, Limits};
 use crate::decode;
 use crate::fixed::DdlStep;
@@ -22,12 +23,14 @@ const AT: &str = "db.glue";
 impl<B: Backend> Glue<B> {
     /// `db.load/1`: `[entry, catalog, plans, owner]`, with `""` as the owner for the
     /// app, and for the app as a fifth value the rules of `only`
-    /// ([`crate::rules::decode`]). Gives the plan numbers. It runs at startup only.
+    /// ([`crate::rules::decode`]) or NULL, and as a sixth `[[plan, seconds], ...]`
+    /// for `@cached`, each plan by its place in `plans`. Gives the plan numbers.
+    /// It runs at startup only.
     ///
     /// # Errors
     /// The owner is loaded already, a table name is not allowed, or a plan is wrong.
     pub fn load(&self, items: &[Val]) -> Result<Reply, Error> {
-        let f = parts(items, if items.len() == 5 { 5 } else { 4 }, AT)?;
+        let f = parts(items, items.len().clamp(4, 6), AT)?;
         let name = text(&f[0], AT)?;
         let owner = text(&f[3], AT)?;
         if !owner.is_empty() {
@@ -60,7 +63,15 @@ impl<B: Backend> Glue<B> {
             shared
         };
         owners::names_fit(owner, &catalog)?;
-        let db = self.open_or_join(name, shared, catalog, &plans, &rules)?;
+        let mut db = self.open_or_join(name, shared, catalog, &plans, &rules)?;
+        if let Some(kept) = f.get(5) {
+            for pair in list(kept, AT)? {
+                let pair = fields(pair, 2, AT)?;
+                let plan = usize::try_from(int(&pair[0], AT)?).unwrap_or(usize::MAX);
+                db.keep_answers(plan, int(&pair[1], AT)?)
+                    .map_err(|error| Error::refused("E_VALIDATION", error.to_string()))?;
+            }
+        }
         Ok(self.keep(name, owner, db, None, (ruled, Vec::new())))
     }
 
@@ -80,7 +91,10 @@ impl<B: Backend> Glue<B> {
             return Ok(joined);
         }
         let driver = B::open(&self.inner.settings, name)?;
+        let bytes = cache::budget(B::cache_bytes(&self.inner.settings, name).as_deref())
+            .map_err(|text| Error::refused("bad_settings", format!("the database entry {name:?}: {text}")))?;
         let mut db = Db::new_ruled(driver, TokioPause, catalog, plans, rules, Limits::default())?;
+        db.set_cache_bytes(bytes);
         let host = self.inner.host;
         db.set_log(Arc::new(move |text: &str| host.log(Level::Error, text)));
         if let Some((current, old)) = B::encryption_keys(&self.inner.settings, name) {
@@ -118,6 +132,12 @@ impl<B: Backend> Glue<B> {
         });
         let numbers = (first..first + count).map(|number| Val::Int(i64::try_from(number).unwrap_or(i64::MAX)));
         Reply::Value(Val::list(numbers))
+    }
+
+    /// The caches of the entry; its owners share one.
+    pub(crate) fn caches_of(&self, name: &str) -> Vec<Arc<Cache>> {
+        let state = self.lock();
+        state.loads.iter().filter(|load| load.entry == name).map(|load| Arc::clone(&load.db.cache)).collect()
     }
 
     /// The models of every owner of an entry together, for the `db` command. An entry

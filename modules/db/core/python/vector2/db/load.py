@@ -55,6 +55,10 @@ def _load_entry(entry: str, group: list[Declared]) -> None:
         # "" says that these are the models of the app; a module gives its own name.
         ruled = rules.arguments(ids)
         arguments = (entry, ids.catalog(), tuple(plans), "", *ruled)
+        # `[place in plans, seconds]` for each `@cached`; the rules stand before it.
+        kept = tuple((place, item.seconds) for place, item in enumerate(group) if item.seconds is not None)
+        if kept:
+            arguments = (*arguments[:4], ruled[0] if ruled else None, kept)
         numbers = _engine.module_call("db.load/1", arguments, None, entry)
     except Exception as error:
         names = ", ".join(item.function.__qualname__ for item in group)

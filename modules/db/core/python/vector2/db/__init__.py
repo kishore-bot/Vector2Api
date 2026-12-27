@@ -5,6 +5,7 @@ engine runs. Its Python body never runs for a request."""
 
 from vector2 import _loop
 from vector2.db import context
+from vector2.db.cached import cached
 from vector2.db.decorator import db
 from vector2.db.load import prepare
 from vector2.db.markers import Deleted, Encrypted, Index, Ref, Searchable, Unique, key, now, version
@@ -12,13 +13,6 @@ from vector2.db.model import Model
 from vector2.db.results import Avg, CountRows, Max, Min, Page, Sum
 from vector2.db.words_read import asc, count, desc, find, get, group, page
 from vector2.db.words_write import add, change, check, optional, remove, save
-from vector2.errors import StartupError
-
-def cached(*args: object, **kwargs: object) -> None:
-    """Not available yet: refused when the app is loaded, so no one thinks that
-    answers are kept."""
-    raise StartupError("vector2: @cached is not available yet: no answer is kept. Remove it")
-
 
 # The engine calls `prepare(units)` at every start and enters `around` for each handler
 # that reaches a module (through its unit, a service or a repo). The engine never imports this package.
@@ -27,6 +21,6 @@ _loop.around.append(context.around)
 
 __all__ = [
     "Avg", "CountRows", "Deleted", "Encrypted", "Index", "Max", "Min", "Model", "Page", "Ref", "Searchable",
-    "Sum", "Unique", "add", "asc", "change", "check", "count", "db", "desc", "find", "get", "group", "key",
+    "Sum", "Unique", "add", "asc", "cached", "change", "check", "count", "db", "desc", "find", "get", "group", "key",
     "now", "optional", "page", "prepare", "remove", "save", "version",
 ]

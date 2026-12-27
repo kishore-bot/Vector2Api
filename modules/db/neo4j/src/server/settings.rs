@@ -71,13 +71,13 @@ const REFUSED: &[(&str, &str)] = &[
     ("replica_max_lag", "read replicas are not in this module; remove it"),
     ("allow_admin_sql", "Neo4j has no SQL; remove allow_admin_sql"),
     ("long_transaction", "long transactions are not logged by this module; remove long_transaction"),
-    ("cache_entries", "the cache is a separate module; remove cache_entries"),
-    ("cache_bytes", "the cache is a separate module; remove cache_bytes"),
-    ("cache_max_ttl", "the cache is a separate module; remove cache_max_ttl"),
+    ("cache_entries", "the cache is limited by its bytes: remove cache_entries, set cache_bytes"),
+    ("cache_max_ttl", "each @cached names its own seconds: remove cache_max_ttl"),
 ];
 
 const KNOWN: &[&str] = &[
     "kind", "host", "port", "name", "user", "password", "tls", "ca", "pool", "wait", "encryption_key", "old_encryption_keys",
+    "cache_bytes",
     "statement_timeout", "transaction_timeout", "check", "migrate", "migrate_wait", "migrate_user",
     "migrate_password",
 ];
@@ -99,6 +99,7 @@ impl Settings {
                 });
             }
         }
+        v2_db::cache::budget(get("cache_bytes")).map_err(|why| format!("{here}: {why}"))?;
         let kind = get("kind").unwrap_or("neo4j");
         if kind != "neo4j" {
             return Err(format!("{here}: kind = \"{kind}\" is not Neo4j; this module takes only neo4j"));

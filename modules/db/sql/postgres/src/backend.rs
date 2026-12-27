@@ -104,6 +104,10 @@ impl v2_db::Backend for PostgresBackend {
         v2_db::seal::from_pairs(settings.pairs(entry)?)
     }
 
+    fn cache_bytes(settings: &PostgresSettings, entry: &str) -> Option<String> {
+        v2_db::cache::setting(settings.pairs(entry)?)
+    }
+
     fn open(settings: &PostgresSettings, entry: &str) -> Result<PgDriver, Error> {
         let Some((_, pairs)) = settings.entries.iter().find(|(name, _)| name == entry) else {
             return Err(Error::failed(

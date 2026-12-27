@@ -70,13 +70,13 @@ const LATER: &[(&str, &str)] = &[
     ("replicas", "read replicas are not in this module yet; remove replicas"),
     ("replica_max_lag", "read replicas are not in this module yet; remove it"),
     ("allow_admin_sql", "admin SQL is not in this module; remove allow_admin_sql"),
-    ("cache_entries", "the cache is a separate module; remove cache_entries"),
-    ("cache_bytes", "the cache is a separate module; remove cache_bytes"),
-    ("cache_max_ttl", "the cache is a separate module; remove cache_max_ttl"),
+    ("cache_entries", "the cache is limited by its bytes: remove cache_entries, set cache_bytes"),
+    ("cache_max_ttl", "each @cached names its own seconds: remove cache_max_ttl"),
 ];
 
 const KNOWN: &[&str] = &[
     "kind", "host", "port", "name", "user", "password", "tls", "ca", "pool", "wait", "encryption_key", "old_encryption_keys",
+    "cache_bytes",
     "statement_timeout", "transaction_timeout",
 ];
 
@@ -100,6 +100,7 @@ impl Settings {
             }
             return Err(format!("{here}: unknown key {key}; remove it"));
         }
+        v2_db::cache::budget(get("cache_bytes")).map_err(|why| format!("{here}: {why}"))?;
         let kind = get("kind").unwrap_or("mysql");
         if kind != "mysql" {
             return Err(format!("{here}: kind = \"{kind}\" is not MySQL; this module takes only mysql"));

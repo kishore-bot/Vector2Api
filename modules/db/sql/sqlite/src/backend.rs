@@ -81,6 +81,10 @@ impl v2_db::Backend for SqliteBackend {
         v2_db::seal::from_pairs(settings.pairs(entry)?)
     }
 
+    fn cache_bytes(settings: &SqliteSettings, entry: &str) -> Option<String> {
+        v2_db::cache::setting(settings.pairs(entry)?)
+    }
+
     fn open(settings: &SqliteSettings, entry: &str) -> Result<SqliteDriver, Error> {
         let Some(pairs) = settings.pairs(entry) else {
             return Err(Error::failed(

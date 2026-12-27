@@ -37,6 +37,8 @@ class Declared:
     needs_tenant: bool = False
     # The name of the function when its plan writes, else None.
     writer: str | None = None
+    # What `@cached` says, else None.
+    seconds: int | None = None
 
 
 def db(first: Any = None, /) -> Any:

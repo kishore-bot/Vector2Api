@@ -7,7 +7,15 @@ use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::cache::Writes;
 use crate::driver::Fault;
+
+/// A transaction with the tables that it wrote. Wherever it ends (a commit, a
+/// rollback, a drop), the cache is told by the drop of `writes`.
+pub(crate) struct Open<T> {
+    pub tx: T,
+    pub writes: Writes,
+}
 
 /// The open transactions. Each one has a number, a limit, and an idle time after
 /// which it is rolled back.

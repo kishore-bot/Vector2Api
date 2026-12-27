@@ -46,6 +46,12 @@ pub struct Inner {
     pub hold_begin: AtomicBool,
     /// Each statement waits once before it answers, so a test can cancel it.
     pub hold_run: AtomicBool,
+    /// Each statement without a transaction waits once before it answers.
+    pub hold_once: AtomicBool,
+    /// Each commit waits once before it answers.
+    pub hold_commit: AtomicBool,
+    /// The next commit fails with this fault, once.
+    pub fail_commit: Mutex<Option<Fault>>,
 }
 
 /// Records every statement it is given; answers each read with the set number of rows.
@@ -186,6 +192,9 @@ impl Driver for Fake {
 
     async fn once(&self, _begin: Begin, op: &Prepared, values: &[Datum]) -> Result<FakeRows, Fault> {
         self.record(values);
+        if self.0.hold_once.load(Ordering::SeqCst) {
+            YieldOnce(false).await;
+        }
         self.statement(op)
     }
 
@@ -216,7 +225,13 @@ impl Driver for Fake {
 
     async fn commit(&self, _tx: ()) -> Result<(), Fault> {
         self.0.commits.fetch_add(1, Ordering::SeqCst);
-        Ok(())
+        if self.0.hold_commit.load(Ordering::SeqCst) {
+            YieldOnce(false).await;
+        }
+        match self.0.fail_commit.lock().ok().and_then(|mut fail| fail.take()) {
+            Some(fault) => Err(fault),
+            None => Ok(()),
+        }
     }
 
     async fn rollback(&self, _tx: ()) -> Result<(), Fault> {

@@ -206,7 +206,7 @@ pub fn decode(raw: &Val) -> Res<Rules> {
 }
 
 /// The words of a text, for a look at which tables a statement names.
-fn words(text: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|word| !word.is_empty())
 }
 

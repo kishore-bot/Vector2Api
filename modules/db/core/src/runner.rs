@@ -4,7 +4,6 @@
 //! run again: the caller decides.
 
 use std::borrow::Cow;
-use std::time::Instant;
 
 use crate::cursor;
 use crate::datum::Datum;
@@ -65,6 +64,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
         let program = &ready.variant(number)?.program;
         // A page's cursor text is read back into its values before anything runs.
         let decoded = cursor::apply(&program.cursors, args)?;
+        let asked = args;
         let args = decoded.as_deref().unwrap_or(args);
         if program.tenant && tenant.is_null() {
             return Err(Failure::refused(
@@ -82,78 +82,41 @@ impl<D: Driver, P: Pause> Db<D, P> {
                 Rights::Absent | Rights::Unruled => None,
             },
         };
-        match tx {
-            Some(id) => self.in_transaction(ready, number, id, &ctx, json).await,
-            None if program.single => {
-                let begin = Begin {
-                    writes: false,
-                    limit: self.statement,
-                };
-                let done = self.exec(ready, number, Link::Once(begin), &ctx).await?;
-                reply::write(&program.reply, &done, &ctx, json).inspect_err(|error| self.log_form(program, error))
-            }
-            None if self.takes_alone(ready, number)? => {
-                let begin = Begin {
-                    writes: true,
-                    limit: self.statement,
-                };
-                let done = self.exec(ready, number, Link::Once(begin), &ctx).await?;
-                reply::write(&program.reply, &done, &ctx, json).inspect_err(|error| self.log_form(program, error))
-            }
-            None => self.own(ready, number, &ctx, json).await,
+        match (tx, ready.keep) {
+            (Some(id), _) => self.in_transaction(ready, number, id, &ctx, json).await,
+            (None, Some(keep)) => self.kept(ready, keep, number, asked, &ctx, json).await,
+            (None, None) => self.alone(ready, number, &ctx, json).await,
         }
     }
 
-    /// `db.begin/1`: a new transaction, for `async def` code. Idle ones are rolled back first.
-    pub async fn begin(&self, writes: bool) -> Result<u64, Failure> {
-        self.sweep().await;
-        let reserved = self.sessions.reserve()?;
-        let id = reserved.id();
-        match self
-            .driver
-            .begin(Begin {
-                writes,
-                limit: self.statement,
-            })
-            .await
-        {
-            Ok(tx) => {
-                reserved.opened(writes, tx);
-                Ok(id)
-            }
-            Err(fault) => {
-                reserved.failed();
-                Err(self.log_fault(fault))
-            }
-        }
-    }
-
-    /// `db.end/1`. After it the number refuses every statement. A commit after a
-    /// failed statement is a fault: the transaction is rolled back.
-    pub async fn end(&self, id: u64, commit: bool) -> Result<(), Failure> {
-        // A statement still runs: the end is marked, and the transaction is rolled
-        // back when that statement gives it back.
-        let Some((tx, poisoned)) = self.sessions.end(id, commit)? else {
-            return Ok(());
-        };
-        if commit && !poisoned {
-            return self.driver.commit(tx).await.map_err(|fault| self.log_fault(fault));
-        }
-        let _ = self.driver.rollback(tx).await;
-        if commit {
-            Err(Failure::Fault(Fault::Broken(
-                "a statement failed in this transaction, so it was rolled back; nothing was saved".into(),
-            )))
+    /// A run without an open transaction of the caller.
+    pub(crate) async fn alone(
+        &self,
+        ready: &Ready<D>,
+        number: usize,
+        ctx: &Ctx<'_>,
+        json: bool,
+    ) -> Result<Out, Failure> {
+        let program = &ready.variant(number)?.program;
+        let writes = if program.single {
+            false
+        } else if self.takes_alone(ready, number)? {
+            true
         } else {
-            Ok(())
+            return self.own(ready, number, ctx, json).await;
+        };
+        // One statement that commits by itself.
+        let mut written = self.cache.writing(&ready.tables.writes);
+        if writes {
+            written.committing();
         }
-    }
-
-    /// Rolls back the transactions that were left idle too long.
-    pub async fn sweep(&self) {
-        for tx in self.sessions.expired(Instant::now()) {
-            let _ = self.driver.rollback(tx).await;
-        }
+        let begin = Begin {
+            writes,
+            limit: self.statement,
+        };
+        let done = self.exec(ready, number, Link::Once(begin), ctx).await;
+        written.ran(&done);
+        reply::write(&program.reply, &done?, ctx, json).inspect_err(|error| self.log_form(program, error))
     }
 
     /// A run with its own transaction. Contended runs start again, from the begin.
@@ -171,18 +134,22 @@ impl<D: Driver, P: Pause> Db<D, P> {
         };
         let mut attempt = 0;
         loop {
+            // Dropped at the end of each attempt, after its commit or rollback.
+            let mut written = self.cache.writing(&ready.tables.writes);
             let mut tx = self.driver.begin(begin).await.map_err(|fault| self.log_fault(fault))?;
             let result = self.exec(ready, number, Link::Tx(&mut tx), ctx).await;
             let outcome = match result {
                 Ok(done) => match reply::write(&program.reply, &done, ctx, json)
                     .inspect_err(|error| self.log_form(program, error))
                 {
-                    Ok(out) => self
-                        .driver
-                        .commit(tx)
-                        .await
-                        .map(|()| out)
-                        .map_err(|fault| self.log_fault(fault)),
+                    Ok(out) => {
+                        if program.writes {
+                            written.committing();
+                        }
+                        let done = self.driver.commit(tx).await;
+                        written.ended(&done);
+                        done.map(|()| out).map_err(|fault| self.log_fault(fault))
+                    }
                     Err(error) => {
                         let _ = self.driver.rollback(tx).await;
                         Err(error)
@@ -193,6 +160,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
                     Err(error)
                 }
             };
+            drop(written);
             match outcome {
                 Ok(out) => return Ok(out),
                 Err(error) if attempt + 1 < ATTEMPTS && is_contended(&error) => {
@@ -241,7 +209,11 @@ impl<D: Driver, P: Pause> Db<D, P> {
         let program = &ready.variant(number)?.program;
         let mut lease = self.sessions.take(id, program.writes)?;
         let result = match lease.tx() {
-            Ok(tx) => self.exec(ready, number, Link::Tx(tx), ctx).await,
+            Ok(open) => {
+                // Before the statement: a failed or cancelled one may have written.
+                open.writes.add(&ready.tables.writes);
+                self.exec(ready, number, Link::Tx(&mut open.tx), ctx).await
+            }
             Err(fault) => Err(Failure::Fault(fault)),
         };
         let outcome = result.and_then(|done| {
@@ -251,8 +223,8 @@ impl<D: Driver, P: Pause> Db<D, P> {
             Ok(_) => false,
             Err(error) => program.writes || matches!(error, Failure::Fault(_)),
         };
-        if let Some(tx) = lease.give_back(poison) {
-            let _ = self.driver.rollback(tx).await;
+        if let Some(open) = lease.give_back(poison) {
+            let _ = self.driver.rollback(open.tx).await;
         }
         outcome
     }

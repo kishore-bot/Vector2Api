@@ -30,6 +30,10 @@ impl Backend for Bare {
         None
     }
 
+    fn cache_bytes(_settings: &Plain, _entry: &str) -> Option<String> {
+        None
+    }
+
     fn open(_settings: &Plain, _entry: &str) -> Result<Fake, v2_sdk::Error> {
         Ok(Fake::default())
     }

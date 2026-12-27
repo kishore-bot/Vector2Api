@@ -33,9 +33,13 @@ impl<B: Backend> Glue<B> {
         }
         let catalog = self.catalog_of(&entry);
         let ddl = self.ddl_of(&entry);
+        let caches = self.caches_of(&entry);
         let settings = Arc::clone(&self.inner.settings);
         let host = self.inner.host;
         let job = tokio::task::spawn_blocking(move || {
+            // A command may change anything. Inside the job, which outlives a
+            // cancelled call: the answers go when the command is really over.
+            let _writes: Vec<_> = caches.iter().map(|cache| cache.writing_all()).collect();
             let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();
             match runtime {
                 Ok(runtime) => runtime.block_on(B::command_with_ddl(

@@ -8,6 +8,7 @@
 
 use std::sync::OnceLock;
 
+use crate::cache::{Keep, PlanTables};
 use crate::datum::Datum;
 use crate::driver::{Driver, Fault};
 use crate::error::{Error, Res};
@@ -50,6 +51,10 @@ pub struct Ready<D: Driver> {
     /// variant number is set when the k-th of them is None.
     pub givens: Box<[(u16, Box<[u16]>)]>,
     pub variants: Box<[Variant<D>]>,
+    /// What the plan reads and writes, for the cache.
+    pub(crate) tables: PlanTables,
+    /// Set by `@cached`.
+    pub(crate) keep: Option<Keep>,
     /// The rules that touch the plan; 0 for a plan that no rule changes.
     relevant: u64,
     blocks: Box<[Block]>,
@@ -131,6 +136,8 @@ pub fn build<D: Driver>(driver: &D, cat: &Catalog, plan: &Plan, rules: &Rules, r
         name: plan.name.clone(),
         givens: givens.into_boxed_slice(),
         variants: variants.into_boxed_slice(),
+        tables: PlanTables::default(),
+        keep: None,
         relevant,
         blocks: blocks.into_boxed_slice(),
     })
@@ -156,7 +163,9 @@ impl<D: Driver> Ready<D> {
         let variant = Variant::new(program);
         // A fixed statement reads no table of a catalog.
         prepare(driver, &Catalog::default(), &variant)?;
-        Ok(Self { name, givens: Box::default(), variants: Box::new([variant]), relevant: 0, blocks: Box::default() })
+        let tables = PlanTables::default();
+        let variants = Box::new([variant]);
+        Ok(Self { name, givens: Box::default(), variants, tables, keep: None, relevant: 0, blocks: Box::default() })
     }
 
     /// The place in a block for these arguments: which optional arguments are None.

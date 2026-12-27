@@ -79,6 +79,10 @@ impl v2_db::Backend for Neo4jBackend {
         v2_db::seal::from_pairs(settings.pairs(entry)?)
     }
 
+    fn cache_bytes(settings: &Neo4jSettings, entry: &str) -> Option<String> {
+        v2_db::cache::setting(settings.pairs(entry)?)
+    }
+
     fn open(settings: &Neo4jSettings, entry: &str) -> Result<NeoDriver, Error> {
         NeoDriver::new(&settings.entry(entry)?).map_err(|text| refused(&text))
     }

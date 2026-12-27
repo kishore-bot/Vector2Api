@@ -89,6 +89,10 @@ impl v2_db::Backend for MySqlBackend {
         v2_db::seal::from_pairs(settings.pairs(entry)?)
     }
 
+    fn cache_bytes(settings: &MySqlSettings, entry: &str) -> Option<String> {
+        v2_db::cache::setting(settings.pairs(entry)?)
+    }
+
     fn open(settings: &MySqlSettings, entry: &str) -> Result<MyDriver, Error> {
         let Some(pairs) = settings.pairs(entry) else {
             return Err(Error::failed(

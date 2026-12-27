@@ -10,6 +10,7 @@
 
 mod alive;
 pub mod backend;
+pub mod cache;
 pub mod cells;
 pub mod cursor;
 pub mod check_catalog;
@@ -30,6 +31,7 @@ pub mod decode_expr;
 pub mod decode_model;
 pub mod decode_step;
 pub mod driver;
+mod ends;
 pub mod error;
 pub mod fault_name;
 pub mod failure;

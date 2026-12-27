@@ -78,6 +78,10 @@ impl v2_db::Backend for MongoBackend {
         v2_db::seal::from_pairs(settings.pairs(entry)?)
     }
 
+    fn cache_bytes(settings: &MongoSettings, entry: &str) -> Option<String> {
+        v2_db::cache::setting(settings.pairs(entry)?)
+    }
+
     fn open(settings: &MongoSettings, entry: &str) -> Result<MongoDriver, Error> {
         let config = settings.entry(entry).map_err(|text| refused(&text))?;
         // A wrong `ca` stops the start, and not the first request.
