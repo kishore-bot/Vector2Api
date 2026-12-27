@@ -39,8 +39,14 @@ async with Client(app) as client:
   `vector2.errors`.
 - `client.get`, `post`, `put`, `patch`, `delete` call by path and give a
   `Response`: `status`, `body`, `json`, `error`. A refusal is not raised. The
-  body goes to the one required object or list parameter of the route. When that
-  is not certain, use `client.call`.
+  body is `json=`, an object of the class or plain data, and goes to the one
+  required object or list parameter of the route. When that is not certain, use
+  `client.call`.
+
+  ```python
+  reply = client.post("/orders", json=NewOrder("tea"), caller=ada)
+  assert reply.status == 201 and reply.json["item"] == "tea"
+  ```
 - `caller(user, tenant="test", allow=[...])` is a caller made by hand. Without
   `caller=` the call is anonymous. It may do only what `allow` names: in an app
   with roles, list the role and the permissions that it should give. Modules see
