@@ -70,8 +70,8 @@ features/orders/
   `list[TYPE]` (not of `bytes`), and each with `|None` for a field that may be
   left out. They go into `model.py`, `dto.py` and the test; a wrong one is
   refused and nothing is written. Without fields there is a `title`.
-  `id`, `tenant_id`, `created`, `key`, `now`, words of Python and names of the
-  types cannot be fields.
+  `id`, `tenant_id`, `created`, `key`, `now`, `model`, `version`, words of Python
+  and names of the types cannot be fields.
 - The table has `id`, the fields and `created`, and `tenant_id` when another table
   of the app says `tenant=True`. No answer has `tenant_id`.
 - **Who calls.** Every route asks for a permission. When no module in use says

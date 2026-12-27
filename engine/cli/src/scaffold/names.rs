@@ -140,7 +140,10 @@ impl Names {
 fn singular(name: &str) -> String {
     let cut = |count: usize| name[..name.len() - count].to_owned();
     let ends = |all: &[&str]| all.iter().any(|end| name.ends_with(end));
-    if name.len() < 3 || ends(&["ss", "us", "is", "news"]) {
+    // Their `ies` is no `y`, and `series` is one and many.
+    if ends(&["movies", "cookies"]) {
+        cut(1)
+    } else if name.len() < 3 || ends(&["ss", "us", "is", "news", "series"]) {
         name.to_owned()
     } else if name.len() > 4 && name.ends_with("ies") {
         format!("{}y", cut(3))

@@ -63,7 +63,15 @@ pub fn wire(text: &str, spots: &Spots, name: &str, token: Option<&str>) -> Resul
         let between = separator(called.get(..end).ok_or_else(wrong)?, end, eol);
         called.insert_str(end, &format!("{between}{tokens}"));
     }
-    let import = format!("from features.{name} import {name}");
+    // `Caller` joins the line that imports `App` alone. Else it gets a line beside
+    // the feature's: never above a docstring or `from __future__`.
+    let mut import = format!("from features.{name} import {name}");
+    let app_line = format!("from vector2 import App{eol}");
+    let joins = called.starts_with(&app_line) || called.contains(&format!("\n{app_line}"));
+    let caller = token.is_some() && !spots.imports_caller;
+    if caller && !joins {
+        import = format!("from vector2 import Caller{eol}{import}");
+    }
     let mut out = match spots.after_imports {
         // The import stands above the call, so its place did not move.
         Some(end) if end <= at => {
@@ -77,12 +85,11 @@ pub fn wire(text: &str, spots: &Spots, name: &str, token: Option<&str>) -> Resul
         None => format!("{import}{eol}{called}"),
     };
     // Last, because it moves the places that were read from `text`.
-    if token.is_some() && !spots.imports_caller {
-        let line = format!("from vector2 import App{eol}");
-        match out.find(&line) {
-            Some(found) => out.insert_str(found + line.len() - eol.len(), ", Caller"),
-            None => out.insert_str(0, &format!("from vector2 import Caller{eol}")),
-        }
+    if caller
+        && joins
+        && let Some(found) = out.find(&app_line)
+    {
+        out.insert_str(found + app_line.len() - eol.len(), ", Caller");
     }
     Ok(out)
 }

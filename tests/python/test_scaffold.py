@@ -81,7 +81,9 @@ def test_nothing_is_overwritten_and_no_bad_name_passes(tmp_path):
 FULL = all((PACKAGE / name / "module.toml").is_file() for name in ["db", "sqlite", "testing"])
 EVERY_TYPE = (
     "title:str count:int ratio:float paid:bool data:bytes day:date at:datetime ref:UUID price:Decimal "
-    "tags:list[str] days:list[date] note:str|None price_old:Decimal|None names:list[str]|None"
+    "tags:list[str] days:list[date] note:str|None price_old:Decimal|None names:list[str]|None "
+    # Words of SQL and names that a class or a table may use itself.
+    "order:int group:str table:str index:int user:str select:str"
 ).split()
 DATABASE = """
 [modules]
@@ -138,6 +140,20 @@ def test_a_made_feature_without_a_database_passes_check_and_its_tests(tmp_path):
     clean(app)
     if (PACKAGE / "testing" / "module.toml").is_file():
         made_tests_pass(app)
+
+
+def test_a_wired_app_py_still_compiles_with_its_docstring_and_future_import(tmp_path):
+    vector(tmp_path, "new", "shop", "--no-install")
+    app = tmp_path / "shop"
+    (app / "app.py").write_text(
+        '"""The app."""\n\nfrom __future__ import annotations\n\nfrom vector2 import App, Wrapped\n\n'
+        "from features.greetings import greetings\n\napp = App(greetings, answer=Wrapped)\n"
+    )
+    vector(app, "new", "feature", "orders")
+    text = (app / "app.py").read_text()
+    compile(text, "app.py", "exec")
+    assert text.startswith('"""The app."""')
+    clean(app)
 
 
 def found(app):

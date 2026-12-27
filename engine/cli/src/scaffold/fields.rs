@@ -110,11 +110,11 @@ pub(super) fn ordered(fields: &[Field]) -> Vec<&Field> {
     given.into_iter().chain(left).collect()
 }
 
-/// Names that the table has already, that the model file calls, and the names of
-/// the types, which a field would hide in its class.
-const TAKEN: [&str; 14] = [
+/// Names that the table has already, that the model file calls, the names of the
+/// types, which a field would hide in its class, and what `save` takes itself.
+const TAKEN: [&str; 16] = [
     "id", "tenant_id", "created", "key", "now", "int", "float", "str", "bool", "bytes", "date",
-    "datetime", "list", "self",
+    "datetime", "list", "self", "model", "version",
 ];
 
 /// Python takes these as names, although they are in `keyword.softkwlist`.
@@ -150,8 +150,8 @@ fn one(word: &str, keywords: &[String]) -> Result<Field, String> {
     if !plain || keyword || TAKEN.contains(&name) {
         return Err(format!(
             "{name:?} cannot be a field. Use small letters, digits and _, start with a letter, \
-             and no word of Python, type name, id, tenant_id, created, key or now. Nothing was \
-             changed"
+             and no word of Python, type name, id, tenant_id, created, key, now, model or \
+             version. Nothing was changed"
         ));
     }
     let wrong = || format!("{written:?} is no type of a field. Use {TYPES}. Nothing was changed");

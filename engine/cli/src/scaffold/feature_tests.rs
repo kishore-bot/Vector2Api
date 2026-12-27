@@ -73,6 +73,8 @@ fn a_class_name_is_never_another_one_of_the_feature() {
     assert_eq!(of("billing"), three("Billing", "Billing", "BillingRow"));
     assert_eq!(of("status"), three("Status", "Status", "StatusRow"));
     assert_eq!(of("boxes"), three("Boxes", "Box", "Box"));
+    assert_eq!(of("movies"), three("Movies", "Movie", "Movie"));
+    assert_eq!(of("series"), three("Series", "Series", "SeriesRow"));
     assert_eq!((plural("Order"), plural("Category"), plural("Box"), plural("Day")),
         ("orders".into(), "categories".into(), "boxes".into(), "days".into()));
     assert_eq!(plural("OrderItem"), "order_items");
@@ -93,8 +95,26 @@ fn every_type_of_a_field_is_read_and_a_wrong_one_is_refused_with_the_list() {
         let error = parse(&words(&[wrong]), &keywords).expect_err(wrong);
         assert!(wrong == "a" || error.contains("int, float, str"), "{error}");
     }
-    for wrong in ["id:int", "tenant_id:str", "created:str", "class:str", "date:date", "A:str", "a b:str", "x\":str", "key:int"] {
+    for wrong in ["id:int", "tenant_id:str", "created:str", "class:str", "date:date", "A:str", "a b:str", "x\":str", "key:int", "model:str", "version:int"] {
         assert!(parse(&words(&[wrong]), &keywords).is_err(), "{wrong}");
     }
     assert!(parse(&words(&["a:int", "a:str"]), &keywords).is_err());
+}
+
+#[test]
+fn the_import_of_caller_stays_below_a_docstring_and_the_future() {
+    let text = "\"\"\"The app.\"\"\"\n\nfrom __future__ import annotations\n\nfrom vector2 import App, Wrapped\n\napp = App(a, answer=Wrapped)\n";
+    let after = |needle: &str| text.find(needle).expect("there") + needle.len();
+    let spots = Spots {
+        after_arguments: Some(after("App(a")),
+        first_keyword: Some(after("App(a, ")),
+        after_last: Some(after("answer=Wrapped")),
+        after_imports: Some(after("App, Wrapped")),
+        ..Spots::of(after("answer=Wrapped"))
+    };
+    let out = wire(text, &spots, "b", Some("dev-1")).expect("wired");
+    assert!(out.starts_with("\"\"\"The app.\"\"\"\n\nfrom __future__ import annotations\n"), "{out}");
+    assert!(out.contains("App, Wrapped\nfrom vector2 import Caller\nfrom features.b import b\n"), "{out}");
+    assert!(out.contains("App(a, b, answer=Wrapped, tokens={"), "{out}");
+    parses("app.py", &out);
 }
