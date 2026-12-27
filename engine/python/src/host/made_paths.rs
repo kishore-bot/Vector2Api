@@ -59,9 +59,8 @@ fn made(set: &Arc<Set>, module: &str, service: &str, gives: &[String]) -> PyResu
     }
     let mut routes = made_routes(tables, module, gives).map_err(|error| failed(error.to_string()))?;
     for route in &mut routes {
-        // The workers agree on shared counters before the first one asks.
-        if route.rate.is_some() || route.mount.is_some() {
-            stop!("the paths of {module}: a made path has no rate and no mount. Put it in module.toml.");
+        if route.mount.is_some() {
+            stop!("the paths of {module}: a made path has no mount. Put it in module.toml.");
         }
         route.module = module.to_owned();
     }

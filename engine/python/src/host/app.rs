@@ -123,7 +123,10 @@ impl App {
         let module_rates = app
             .modules
             .as_ref()
-            .is_some_and(|plan| plan.web_routes().iter().any(|route| route.rate.is_some()));
+            // A path that a module makes at the start may have one, and nobody knows it yet.
+            .is_some_and(|plan| {
+                plan.web_routes().iter().any(|route| route.rate.is_some()) || plan.path_services().next().is_some()
+            });
         // A step of a module around a route may bring a rate of its own.
         let step_rate = |module: &str| {
             let door = app.modules.as_ref().and_then(|plan| plan.door(module));
@@ -168,6 +171,7 @@ impl App {
         modules::open(py, self.modules.as_ref())?;
         if let Some(engine) = modules::engine() {
             engine.bind_infos(infos_of(self.operations.iter().map(|(operation, _)| &**operation)));
+            engine.bind_works(self.works.iter().map(|one| one.method.info.clone()).collect());
         }
         Ok(())
     }

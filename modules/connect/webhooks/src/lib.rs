@@ -1,5 +1,6 @@
-//! The module `webhooks`: signed calls out and in, after the Standard Webhooks
-//! specification. Python only declares it (`vector2.webhooks`).
+//! The module `webhooks`: signed calls out (Standard Webhooks) and in (`@webhook`
+//! for Stripe, GitHub, Standard Webhooks and senders of the app's own). Python
+//! only declares (`vector2.webhooks`).
 //!
 //! What holds:
 //! - an event and the jobs that deliver it are stored in one transaction, the one
@@ -10,14 +11,15 @@
 //!   client at every delivery: HTTPS, public addresses only, no redirect;
 //! - a secret is shown once, stored sealed and never written to a log;
 //! - an incoming call is checked over its raw bytes before anything reads them,
-//!   every refusal gives the same answer, and a message is taken once.
+//!   every refusal of a signature gives the same answer, an event is stored once
+//!   with its job, and its method runs at least once.
 
 mod address;
 mod core;
 mod db;
 mod deliver;
 mod errors;
-mod inbound;
+mod incoming;
 /// The address rule of the outgoing client, from its own source file, so that
 /// the check at `add` cannot differ from the check at delivery.
 #[path = "../../client/src/address.rs"]
@@ -66,8 +68,8 @@ impl Module for Webhooks {
         Service::later("webhooks.senders/1", senders::list),
         Service::later("webhooks.remove_sender/1", senders::remove),
         Service::later("webhooks.rotate_sender/1", senders::rotate),
-        Service::later("webhooks.message/1", senders::message),
         Service::later("webhooks.http/1", inbox::http),
+        Service::now("webhooks.paths/1", inbox::paths),
         Service::later("webhooks.load/1", start::load),
         Service::later("webhooks.ready/1", start::ready),
     ];

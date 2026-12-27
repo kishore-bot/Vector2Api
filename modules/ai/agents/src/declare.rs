@@ -95,13 +95,13 @@ pub(crate) fn routes(answer: &Val) -> Option<Vec<Route>> {
     items.iter().map(route).collect()
 }
 
-/// `[number, name, options, schema, about]` of `engine.works/1`; an option is
+/// `[number, name, options, schema, about, needs caller]` of `engine.works/1`; an option is
 /// `[name, value]`.
 pub(crate) fn declared(answer: &Val) -> Option<Vec<Declared>> {
     let Val::List(items) = answer else { return None };
     let one = |item: &Val| {
         let Val::List(fields) = item else { return None };
-        let [_, _, Val::List(options), _, _] = fields.as_slice() else { return None };
+        let [_, _, Val::List(options), ..] = fields.as_slice() else { return None };
         let mut made = Declared::default();
         for option in options {
             let Val::List(pair) = option else { return None };

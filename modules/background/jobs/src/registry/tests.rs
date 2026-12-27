@@ -31,7 +31,7 @@ fn options(changed: &[(&str, Val)]) -> Val {
 }
 
 fn item(name: &str, changed: &[(&str, Val)], schema: &str) -> Val {
-    Val::list([Val::Int(0), Val::from(name), options(changed), Val::from(schema), Val::from("")])
+    Val::list([Val::Int(0), Val::from(name), options(changed), Val::from(schema), Val::from(""), Val::Bool(false)])
 }
 
 #[test]

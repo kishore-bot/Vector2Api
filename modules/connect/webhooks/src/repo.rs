@@ -31,17 +31,29 @@ pub(crate) struct Delivery {
     pub(crate) made: Time,
 }
 
-/// A named sender of incoming calls.
+/// A stored sender of incoming calls (`sender=Stored`).
 #[derive(Clone)]
 pub(crate) struct Sender {
     pub(crate) id: String,
     pub(crate) tenant: String,
     pub(crate) name: String,
-    /// The job of the app, as "Class.method".
-    pub(crate) job: String,
     pub(crate) secret: String,
     pub(crate) old_secret: Option<String>,
     pub(crate) old_until: Option<Time>,
+}
+
+/// A good incoming call, ready to be stored.
+pub(crate) struct Taken<'a> {
+    /// "" for none.
+    pub(crate) tenant: &'a str,
+    pub(crate) scope: &'a str,
+    /// Hashes: the call is new only when every one of them is.
+    pub(crate) keys: &'a [String],
+    pub(crate) body: &'a str,
+    /// The path of the webhook, and what `Delivery` gets.
+    pub(crate) path: &'a str,
+    pub(crate) id: &'a str,
+    pub(crate) kind: &'a str,
 }
 
 /// Why a try did not work, and what follows.
@@ -69,6 +81,8 @@ pub(crate) trait Repo {
     async fn dropped(&self, tenant: &str, delivery: &Delivery, why: &str) -> Result<(), Error>;
 
     async fn sender(&self, id: &str) -> Result<Option<Sender>, Error>;
-    /// Stores the message and the job of the app together. False: it was there.
-    async fn take_once(&self, sender: &Sender, message: &str, body: &str) -> Result<bool, Error>;
+    /// Stores the call and its job together, or neither. False: it was there.
+    async fn take_once(&self, taken: &Taken<'_>) -> Result<bool, Error>;
+    /// The body of a stored call, byte for byte.
+    async fn received(&self, tenant: &str, id: &str) -> Result<Option<String>, Error>;
 }

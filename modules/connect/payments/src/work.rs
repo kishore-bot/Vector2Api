@@ -23,7 +23,7 @@ impl Method {
     }
 }
 
-/// Reads the answer of `engine.works/1`: `[number, name, options, schema, about]`.
+/// Reads the answer of `engine.works/1`: `[number, name, options, schema, about, needs caller]`.
 pub(crate) fn methods(value: &Val, decimals: u32) -> Result<HashMap<String, Method>, Error> {
     let bad = || odd("engine.works/1");
     let Val::List(items) = value else { return Err(bad()) };

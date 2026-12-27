@@ -1,6 +1,6 @@
 //! The instance of the module.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use tokio::sync::OnceCell;
 use v2_db_use::{Answer, Fun, Param, Store};
@@ -8,6 +8,8 @@ use v2_sdk::{Ask, Error, Host, Level, Reply, Val};
 
 use crate::deliver::Running;
 use crate::errors::{invalid, odd};
+use crate::incoming::declare::{self, Declared};
+use crate::incoming::plan::Plan;
 use crate::net::Https;
 use crate::seal::Sealer;
 use crate::settings::HookSettings;
@@ -15,6 +17,10 @@ use crate::store::{self, tables};
 
 /// The places in `uses` of module.toml.
 const JOBS: usize = 4;
+const WORKS: usize = 8;
+const WORK: usize = 9;
+
+const OLD_ENGINE: &str = "this engine does not run marked methods. Update vector2api";
 
 /// The services of the module `jobs`.
 #[derive(Clone, Copy)]
@@ -23,8 +29,6 @@ pub(crate) struct Jobs {
     pub(crate) put: Ask,
     pub(crate) take: Ask,
     pub(crate) finish: Ask,
-    pub(crate) add: Ask,
-    pub(crate) check: Ask,
 }
 
 pub struct Core {
@@ -34,6 +38,10 @@ pub struct Core {
     pub(crate) net: Https,
     pub(crate) jobs: Jobs,
     pub(crate) running: Running,
+    works: Option<Ask>,
+    work: Option<Ask>,
+    /// The `@webhook` methods, once they were read.
+    planned: OnceLock<Result<Plan, String>>,
     host: Host,
     /// The runner of deliveries was started.
     pub(crate) started: OnceCell<()>,
@@ -55,8 +63,6 @@ impl Core {
             put: uses.ask(JOBS + 1)?,
             take: uses.ask(JOBS + 2)?,
             finish: uses.ask(JOBS + 3)?,
-            add: uses.ask(JOBS + 4)?,
-            check: uses.ask(JOBS + 5)?,
         };
         Ok(Self {
             store,
@@ -64,6 +70,9 @@ impl Core {
             net,
             jobs,
             running: Running::default(),
+            works: uses.maybe_ask(WORKS)?,
+            work: uses.maybe_ask(WORK)?,
+            planned: OnceLock::new(),
             settings,
             host: *host,
             started: OnceCell::new(),
@@ -73,6 +82,40 @@ impl Core {
     /// A function over a table without the tenant filter of the database module.
     pub(crate) async fn run(&self, fun: Fun, transaction: Option<i64>, args: &[Param]) -> Result<Answer, Error> {
         self.store.run(fun, transaction, None, args).await
+    }
+
+    /// The methods marked `@webhook`. The outer error: the engine cannot say. The
+    /// inner one: a method is declared wrongly.
+    pub(crate) async fn declared(&self) -> Result<Result<Vec<Declared>, String>, Error> {
+        let works = self.works.ok_or_else(|| Error::refused("unavailable", OLD_ENGINE))?;
+        match works.ask(Val::list([Val::from("webhooks")])).await? {
+            Reply::Value(value) => Ok(declare::read(value)),
+            _ => Err(odd("engine.works/1")),
+        }
+    }
+
+    pub(crate) fn plan(&self, declared: Result<Vec<Declared>, String>) {
+        let made = declared.and_then(|declared| Plan::build(declared, &self.settings));
+        let _ = self.planned.set(made);
+    }
+
+    /// The plan, if the methods were read. An error says what to change.
+    pub(crate) fn planned(&self) -> Result<Option<&Plan>, Error> {
+        match self.planned.get() {
+            Some(Ok(plan)) => Ok(Some(plan)),
+            Some(Err(why)) => Err(Error::refused("E_VALIDATION", why.clone())),
+            None => Ok(None),
+        }
+    }
+
+    /// The webhooks that are served.
+    pub(crate) fn hooks(&self) -> Option<&Plan> {
+        self.planned.get().and_then(|made| made.as_ref().ok())
+    }
+
+    /// The service that runs a marked method.
+    pub(crate) fn work(&self) -> Result<Ask, Error> {
+        self.work.ok_or_else(|| Error::refused("unavailable", OLD_ENGINE))
     }
 
     /// The jobs and the events must be in one database, or "both or neither" is false.

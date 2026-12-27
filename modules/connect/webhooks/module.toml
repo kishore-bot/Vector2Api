@@ -1,22 +1,26 @@
 [module]
 name = "webhooks"
-about = "Signed calls in and out (Standard Webhooks), each handled once"
+about = "Signed calls out, and @webhook for calls in (Stripe, GitHub, Standard, own)"
 state = "trial"
 needs = ["db.run/1", "jobs.put/1"]
 gives = [
     "webhooks.open/1", "webhooks.send/1", "webhooks.add/1", "webhooks.list/1", "webhooks.change/1",
     "webhooks.remove/1", "webhooks.test/1", "webhooks.rotate/1", "webhooks.dead/1", "webhooks.retry/1",
     "webhooks.add_sender/1", "webhooks.senders/1", "webhooks.remove_sender/1", "webhooks.rotate_sender/1",
-    "webhooks.message/1", "webhooks.http/1", "webhooks.load/1", "webhooks.ready/1",
+    "webhooks.http/1", "webhooks.paths/1", "webhooks.load/1", "webhooks.ready/1",
 ]
 # Called by the engine only.
-private = ["webhooks.http/1", "webhooks.load/1", "webhooks.ready/1"]
+private = ["webhooks.http/1", "webhooks.paths/1", "webhooks.load/1", "webhooks.ready/1"]
 # The tenant of an endpoint comes from the verified caller.
 caller = true
-# `data` seals the stored secrets: 32 random bytes in base64.
-secrets = ["data", "previous_data"]
+# `data` seals the stored secrets: 32 random bytes in base64. `secret` and
+# `old_secret` belong to a sender, [webhooks.NAME].
+secrets = ["data", "previous_data", "secret", "old_secret"]
 prepare = "webhooks.load/1"
 ready = "webhooks.ready/1"
+# One public path for each `@webhook`. The signature over the raw body is the
+# only credential.
+paths = "webhooks.paths/1"
 # The order is fixed: `src/core.rs` reads them by their place.
 uses = [
     { service = "db.load/1", entry = "database" },
@@ -27,21 +31,10 @@ uses = [
     "jobs.put/1",
     "jobs.take/1",
     "jobs.finish/1",
-    "jobs.add/1",
-    "jobs.check/1",
+    "engine.works/1?",
+    "engine.work/1?",
 ]
 
 # The class that an app may ask for by type.
 [[provides]]
 type = "vector2.webhooks:Webhooks"
-
-# A sender of another system calls this with `?sender=ID`. The signature over the
-# raw body is the only credential.
-[[routes]]
-method = "POST"
-path = "/webhooks/in"
-service = "webhooks.http/1"
-headers = ["webhook-id", "webhook-timestamp", "webhook-signature"]
-public = true
-max_body = 65536
-rate = "1200/minute"

@@ -7,7 +7,7 @@ use v2_db_use::Time;
 use v2_sdk::Error;
 
 use crate::net::{Lost, Net, Post};
-use crate::repo::{Delivery, Endpoint, Failure, Repo, Sender};
+use crate::repo::{Delivery, Endpoint, Failure, Repo, Sender, Taken};
 use crate::seal::Sealer;
 
 pub(crate) const NOW: Time = Time(1_800_000_000_000_000);
@@ -19,6 +19,12 @@ pub(crate) fn sealer() -> Sealer {
 /// (status, why, seconds to the next try, switch off).
 pub(crate) type Failed = (i64, String, Option<i64>, bool);
 
+/// A stored call.
+pub(crate) struct Call {
+    pub(crate) tenant: String,
+    keys: Vec<String>,
+}
+
 /// The delivery and the endpoint belong to the tenant "acme".
 #[derive(Default)]
 pub(crate) struct Fake {
@@ -29,7 +35,7 @@ pub(crate) struct Fake {
     pub(crate) jobs: RefCell<Vec<(i64, i64)>>,
     pub(crate) failures: RefCell<Vec<Failed>>,
     pub(crate) dropped: RefCell<Vec<String>>,
-    pub(crate) taken: RefCell<Vec<String>>,
+    pub(crate) taken: RefCell<Vec<Call>>,
     /// The next record is lost, as in a crash after the send.
     pub(crate) crash: Cell<bool>,
 }
@@ -80,13 +86,17 @@ impl Repo for Fake {
         Ok(self.sender.borrow().clone().filter(|sender| sender.id == id))
     }
 
-    async fn take_once(&self, _sender: &Sender, message: &str, _body: &str) -> Result<bool, Error> {
+    async fn take_once(&self, call: &Taken<'_>) -> Result<bool, Error> {
         let mut taken = self.taken.borrow_mut();
-        if taken.iter().any(|have| have == message) {
+        if call.keys.iter().any(|key| taken.iter().any(|have| have.keys.contains(key))) {
             return Ok(false);
         }
-        taken.push(message.to_owned());
+        taken.push(Call { tenant: call.tenant.to_owned(), keys: call.keys.to_vec() });
         Ok(true)
+    }
+
+    async fn received(&self, _tenant: &str, _id: &str) -> Result<Option<String>, Error> {
+        Ok(None)
     }
 }
 

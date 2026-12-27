@@ -97,7 +97,7 @@ async fn store(core: &Core, transaction: i64, event: &Event<'_>) -> Result<(), E
     let args: [Param; 3] = [event.tenant.into(), event.id.into(), rows.into()];
     core.run(outbox::ADD, at, &args).await?;
     for delivery in deliveries {
-        core.put_job(event.tenant, &delivery, 0, 0, at).await?;
+        core.put_delivery(event.tenant, &delivery, 0, 0, at).await?;
     }
     Ok(())
 }
@@ -193,7 +193,7 @@ pub(crate) fn retry(call: Call<Shared>) -> Work {
                 if core.run(outbox::REVIVE, at, &args).await?.count()? == 0 {
                     return Ok(false);
                 }
-                core.put_job(&tenant, &id, 0, 0, at).await?;
+                core.put_delivery(&tenant, &id, 0, 0, at).await?;
                 Ok(true)
             })
             .await?;

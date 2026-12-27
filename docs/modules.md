@@ -54,7 +54,7 @@ In `module.toml`:
   instead; `after` is told how it ended.
 - `paths = "NAME.paths/1"`: asked once when the server is made. It answers at once,
   with a list of `[method, path, service, [[key, value], ...]]`, checked like
-  `[[routes]]`, without `rate` and `mount`. It may read `engine.routes/1` in `prepare`.
+  `[[routes]]`, without `mount`. It may read `engine.routes/1` and `engine.works/1` in `prepare`.
 - `[[sessions]]`: a live session (WebSocket) that a service of the module serves.
   See [sessions_live.md](sessions_live.md#sessions-of-modules).
 - `trailers = true` on a route: the last item of its body flow may be

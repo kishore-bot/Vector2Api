@@ -6,13 +6,14 @@ done in Rust, by the module `webhooks`.
 In a `@command` the event is stored in its transaction: with the data, or not at
 all. Delivery is at least once, with the same `webhook-id` over all tries.
 
-To take calls of another system, add a sender and give it the address
-`/webhooks/in?sender=<id>` and the secret. Each accepted message runs the job of
-the app that the sender names, once:
+To take calls of another system, mark a method of a unit:
 
-    @job
-    async def on_shop(self, sender: str, message_id: str) -> None:
-        received = await self.hooks.message(message_id)
+    @webhook("/stripe", sender=Stripe)
+    async def paid(self, event: PaymentEvent, delivery: Delivery) -> None: ...
+
+The module checks the signature, stores the call and answers 200; then the method
+runs as a job. The secret comes from the vault
+(`vector2 secrets set webhooks.stripe.secret`). See docs/webhooks.md.
 
 The settings are `[webhooks]` of vector.toml; the key that seals stored secrets
 comes from the vault (`vector2 secrets set webhooks.data`, 32 bytes in base64).
@@ -29,8 +30,13 @@ from uuid import UUID
 from vector2 import _loop
 from vector2._engine import module_ask
 from vector2.db import context
+from vector2.webhooks._mark import webhook
+from vector2.webhooks._senders import Delivery, GitHub, Hmac, Sender, Standard, Stored, Stripe
 
-__all__ = ["AddedEndpoint", "DeadDelivery", "Endpoint", "Received", "Sender", "Webhooks"]
+__all__ = [
+    "AddedEndpoint", "DeadDelivery", "Delivery", "Endpoint", "GitHub", "Hmac", "Sender", "Standard", "Stored",
+    "StoredSender", "Stripe", "Webhooks", "webhook",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,19 +73,11 @@ class DeadDelivery:
 
 
 @dataclass(frozen=True, slots=True)
-class Sender:
+class StoredSender:
+    """A sender of `sender=Stored`, with a secret of its own."""
+
     id: str
     name: str
-    job: str
-
-
-@dataclass(frozen=True, slots=True)
-class Received:
-    """A message of a sender. `body` is exactly what was signed."""
-
-    sender: str
-    webhook_id: str
-    body: bytes
 
 
 def _plain(value):
@@ -154,16 +152,13 @@ class Webhooks:
     async def retry(self, delivery_id: str, *, tenant: str | None = None) -> bool:
         return await self._ask("retry", tenant, delivery_id)
 
-    async def add_sender(
-        self, name: str, job: str, *, secret: str | None = None, tenant: str | None = None
-    ) -> AddedEndpoint:
-        """A sender of incoming calls. `job` is "Class.method" of a `@job` with
-        the parameters `sender` and `message_id`. Give `secret` (whsec_...) when
-        the other system made it."""
-        return AddedEndpoint(*await self._ask("add_sender", tenant, name, job, secret))
+    async def add_sender(self, name: str, *, secret: str | None = None, tenant: str | None = None) -> AddedEndpoint:
+        """A sender of `@webhook(..., sender=Stored)`: it calls that path with
+        `?sender=<id>`. Give `secret` (whsec_...) when the other system made it."""
+        return AddedEndpoint(*await self._ask("add_sender", tenant, name, secret))
 
-    async def senders(self, *, tenant: str | None = None) -> list[Sender]:
-        return [Sender(*row) for row in await self._ask("senders", tenant)]
+    async def senders(self, *, tenant: str | None = None) -> list[StoredSender]:
+        return [StoredSender(*row) for row in await self._ask("senders", tenant)]
 
     async def remove_sender(self, id: str, *, tenant: str | None = None) -> bool:
         return await self._ask("remove_sender", tenant, id)
@@ -172,6 +167,3 @@ class Webhooks:
         self, id: str, *, secret: str | None = None, overlap: int = 86400, tenant: str | None = None
     ) -> str:
         return await self._ask("rotate_sender", tenant, id, secret, overlap)
-
-    async def message(self, message_id: str, *, tenant: str | None = None) -> Received:
-        return Received(*await self._ask("message", tenant, message_id))

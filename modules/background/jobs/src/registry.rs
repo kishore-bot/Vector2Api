@@ -106,10 +106,10 @@ fn well_named(name: &str) -> bool {
     name.len() <= 160 && name.split_once('.').is_some_and(|(class, method)| part(class) && part(method))
 }
 
-/// `[number, name, options, input schema, about]`.
+/// `[number, name, options, input schema, about, needs caller]`.
 pub(crate) fn job(item: Val) -> Result<Job, Error> {
     let Val::List(parts) = item else { return Err(odd()) };
-    let Ok([Val::Int(number), Val::Text(name), Val::List(options), Val::Text(input), _]) = <[Val; 5]>::try_from(parts)
+    let Ok([Val::Int(number), Val::Text(name), Val::List(options), Val::Text(input), ..]) = <[Val; 6]>::try_from(parts)
     else {
         return Err(odd());
     };

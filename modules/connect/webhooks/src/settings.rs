@@ -4,6 +4,25 @@ use v2_sdk::{Args, Error, Settings, Val};
 
 use crate::errors::invalid;
 
+/// Seconds that the timestamp of an incoming call may differ, both ways.
+pub(crate) const TOLERANCE: i64 = 300;
+/// The body of an incoming call, when a sender says nothing else.
+pub(crate) const MAX_BODY: usize = 1 << 20;
+
+/// `[webhooks.NAME]` with `kind = "webhooks"`: one sender of incoming calls.
+/// No `Debug`: it holds secrets.
+#[derive(Clone)]
+pub struct SenderSettings {
+    pub(crate) name: String,
+    pub(crate) secret: Option<String>,
+    /// The secret before, while a new one is put in place.
+    pub(crate) old_secret: Option<String>,
+    /// "" for none.
+    pub(crate) tenant: String,
+    pub(crate) tolerance: i64,
+    pub(crate) max_bytes: usize,
+}
+
 #[derive(Clone)]
 pub struct HookSettings {
     /// The database entry of the tables; "" is `[db]`. The same as of `[jobs]`.
@@ -23,6 +42,9 @@ pub struct HookSettings {
     pub(crate) keep_days: i64,
     /// Endpoints of one tenant.
     pub(crate) max_endpoints: i64,
+    /// For the command that a message names.
+    pub(crate) flavor: String,
+    pub(crate) senders: Vec<SenderSettings>,
 }
 
 impl Default for HookSettings {
@@ -38,6 +60,8 @@ impl Default for HookSettings {
             pause: 3600,
             keep_days: 30,
             max_endpoints: 20,
+            flavor: "dev".into(),
+            senders: Vec::new(),
         }
     }
 }
@@ -49,13 +73,79 @@ fn number(key: &str, value: &Val, low: i64, high: i64) -> Result<i64, Error> {
     }
 }
 
+fn pairs(value: Val) -> Option<Vec<(String, Val)>> {
+    let Val::List(items) = value else { return None };
+    let pair = |item: Val| {
+        let Val::List(pair) = item else { return None };
+        match <[Val; 2]>::try_from(pair) {
+            Ok([Val::Text(key), value]) => Some((key, value)),
+            _ => None,
+        }
+    };
+    items.into_iter().map(pair).collect()
+}
+
+fn sender(name: String, given: Vec<(String, Val)>) -> Result<SenderSettings, Error> {
+    let mut made = SenderSettings {
+        name,
+        secret: None,
+        old_secret: None,
+        tenant: String::new(),
+        tolerance: TOLERANCE,
+        max_bytes: MAX_BODY,
+    };
+    let place = format!("webhooks.{}", made.name);
+    for (key, value) in given {
+        let number = |low: i64, high: i64| match value {
+            Val::Int(found) if (low..=high).contains(&found) => Ok(found),
+            _ => Err(invalid(format!("set [{place}] {key} to a whole number from {low} to {high}"))),
+        };
+        match (key.as_str(), &value) {
+            ("kind", _) => {}
+            ("secret", Val::Text(text)) => made.secret = Some(text.clone()),
+            ("old_secret", Val::Text(text)) => made.old_secret = Some(text.clone()),
+            ("tenant", Val::Text(text)) if !text.is_empty() && text.len() <= 255 => made.tenant = text.clone(),
+            ("tolerance", _) => made.tolerance = number(1, 3600)?,
+            ("max_bytes", _) => made.max_bytes = number(1024, 25 * 1024 * 1024)? as usize,
+            _ => {
+                return Err(invalid(format!(
+                    "remove {key} from [{place}] or give it the right type. The keys are tenant, tolerance and \
+                     max_bytes; secret and old_secret are set with `vector2 secrets set`"
+                )));
+            }
+        }
+    }
+    Ok(made)
+}
+
+fn unknown(key: &str) -> Error {
+    invalid(format!(
+        "remove {key} from [webhooks] or give it the right type. The keys are database, timeout, workers, \
+         per_endpoint, pause_after, pause, keep_days and max_endpoints; a sender is [webhooks.NAME] with \
+         kind = \"webhooks\""
+    ))
+}
+
 impl HookSettings {
+    pub(crate) fn sender(&self, name: &str) -> Option<&SenderSettings> {
+        self.senders.iter().find(|one| one.name == name)
+    }
+
     pub(crate) fn from_pairs(pairs: Vec<(String, Val)>) -> Result<Self, Error> {
         let mut made = Self::default();
+        // The engine also sends each [webhooks.NAME] as the key NAME of the section.
+        let mut others = Vec::new();
         for (key, value) in pairs {
             let key = key.as_str();
             match (key, &value) {
-                (_, Val::Null) | ("folder" | "flavor", _) => {}
+                (_, Val::Null) | ("folder", _) => {}
+                ("flavor", Val::Text(text)) => made.flavor = text.clone(),
+                ("entries", _) => {
+                    let wrong = || invalid("make each [webhooks.NAME] a table of keys and values");
+                    for (name, given) in self::pairs(value).ok_or_else(wrong)? {
+                        made.senders.push(sender(name, self::pairs(given).ok_or_else(wrong)?)?);
+                    }
+                }
                 ("database", Val::Text(text)) => made.database = text.clone(),
                 ("data", Val::Text(text)) => made.data = text.clone(),
                 ("previous_data", Val::Text(text)) => made.previous_data = text.clone(),
@@ -67,13 +157,12 @@ impl HookSettings {
                 // More than the seven days a delivery may take.
                 ("keep_days", _) => made.keep_days = number(key, &value, 8, 3650)?,
                 ("max_endpoints", _) => made.max_endpoints = number(key, &value, 1, 100)?,
-                _ => {
-                    return Err(invalid(format!(
-                        "remove {key} from [webhooks] or give it the right type. The keys are database, timeout, \
-                         workers, per_endpoint, pause_after, pause, keep_days and max_endpoints"
-                    )));
-                }
+                (_, Val::Text(_)) => others.push(key.to_owned()),
+                _ => return Err(unknown(key)),
             }
+        }
+        if let Some(key) = others.iter().find(|key| made.sender(key).is_none()) {
+            return Err(unknown(key));
         }
         Ok(made)
     }

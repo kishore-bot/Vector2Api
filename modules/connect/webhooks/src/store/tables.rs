@@ -30,7 +30,6 @@ pub(crate) const TRIES: Col = Col::int("tries");
 pub(crate) const STATE: Col = Col::text("state");
 pub(crate) const STATUS: Col = Col::int("status");
 pub(crate) const NAME: Col = Col::text("name");
-pub(crate) const JOB: Col = Col::text("job");
 pub(crate) const SENDER: Col = Col::text("sender");
 pub(crate) const MESSAGE: Col = Col::text("message");
 
@@ -74,7 +73,6 @@ pub(crate) fn tables() -> [Table; 5] {
         .key(ID)
         .column(TENANT)
         .column(NAME)
-        .column(JOB)
         .column(SECRET)
         .column(OLD_SECRET)
         .column(OLD_UNTIL)

@@ -30,6 +30,8 @@ use v2_loader::{Completer, DoorFlow, Doors, Owned, Switch, cell_answer};
 use v2_abi::{Answer, Cell, OK};
 use v2_runtime::App as Routes;
 
+use crate::declare::WorkInfo;
+
 pub(crate) use about::About;
 pub(crate) use access::AccessDoor;
 pub(crate) use around::{Around, Opened, seats as around_seats};
@@ -57,6 +59,8 @@ pub(crate) struct Engine {
     /// Streams of `engine.open/1`: apart, so they never starve `engine.call/1`.
     streams: Arc<Gate>,
     work: RwLock<Option<WorkDoor>>,
+    /// The marked methods, known before `prepare`; they run once `work` is bound.
+    listed: RwLock<Option<Arc<[Arc<WorkInfo>]>>>,
     about: RwLock<Option<About>>,
     access: RwLock<Option<AccessDoor>>,
 }
@@ -75,6 +79,7 @@ impl Engine {
             inner: Gate::new(INNER_CALLS),
             streams: Gate::new(INNER_STREAMS),
             work: RwLock::new(None),
+            listed: RwLock::new(None),
             about: RwLock::new(None),
             access: RwLock::new(None),
         }
@@ -91,6 +96,12 @@ impl Engine {
     /// can read the routes while it prepares.
     pub(crate) fn bind_infos(&self, infos: Vec<Info>) {
         *self.infos.write().unwrap_or_else(PoisonError::into_inner) = infos.into();
+    }
+
+    /// Binds what `engine.works/1` lists, before the server is made, so a module can
+    /// make its paths from the methods that are marked for it.
+    pub(crate) fn bind_works(&self, works: Arc<[Arc<WorkInfo>]>) {
+        *self.listed.write().unwrap_or_else(PoisonError::into_inner) = Some(works);
     }
 
     /// Binds what modules may know of the app. Called when its server is made.

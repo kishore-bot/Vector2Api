@@ -51,7 +51,9 @@ async fn while_a_secret_is_changed_both_sign() {
     let (id, stamp, signature, body) = &sent[0];
     for secret in [SECRET, OLD] {
         let key = [sign::key_of(secret).unwrap()];
-        assert!(sign::verify(&key, id, &stamp.to_string(), signature, body.as_bytes(), *stamp));
+        // One of the `v1` values is the one of this secret.
+        let alone = sign::header(&key, id, *stamp, body.as_bytes());
+        assert!(signature.split(' ').any(|value| value == alone));
     }
 }
 

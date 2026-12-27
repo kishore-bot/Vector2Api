@@ -92,6 +92,7 @@ fn declared(number: usize, def: &Def) -> Owned {
         Owned::List(options),
         Owned::Text(schema),
         Owned::Text(String::new()),
+        Owned::Bool(false),
     ])
 }
 

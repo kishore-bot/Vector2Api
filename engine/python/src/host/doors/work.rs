@@ -83,7 +83,9 @@ fn permissions(cell: &Cell<'_>, most: usize) -> Result<Vec<String>, Refused> {
 }
 
 impl Engine {
-    /// `[module TEXT]`: the methods marked for this module.
+    /// `[module TEXT]`: the methods marked for this module, as `[number, name,
+    /// options, input schema, about, needs_caller]`. While a module prepares, the
+    /// marked routes (number -1) are not in it yet.
     pub(super) fn works(&self, asker: &str, args: &Cell<'_>, done: Completer) {
         let module = match args.get() {
             Value::List([one]) => match one.get() {
@@ -100,10 +102,14 @@ impl Engine {
             return done.answer(failure(REFUSED, "E_FORBIDDEN", message));
         }
         let door = read(&self.work);
-        let Some(door) = door.as_ref() else {
+        let listed = match door.as_ref() {
+            Some(door) => Some(door.list.clone()),
+            None => read(&self.listed).clone(),
+        };
+        let Some(listed) = listed else {
             return done.answer(failure(FAILED, "unavailable", "the app is not running"));
         };
-        let list = door.list.iter().enumerate().filter(|(_, one)| one.module == asker);
+        let list = listed.iter().enumerate().filter(|(_, one)| one.module == asker);
         let list = list.map(|(number, info)| {
             let options = info.options.iter().map(|(name, value)| {
                 Owned::List(vec![Owned::Text(name.clone()), value.clone()])
@@ -114,9 +120,11 @@ impl Engine {
                 Owned::List(options.collect()),
                 Owned::Text(info.schema.clone()),
                 Owned::Text(info.about.clone()),
+                Owned::Bool(info.needs_caller),
             ])
         });
-        let gated = door.gated.iter().filter(|(module, ..)| module == asker);
+        let gated = door.as_ref().map_or(&[][..], |door| &door.gated);
+        let gated = gated.iter().filter(|(module, ..)| module == asker);
         // No work has the number -1: these can be read and never run.
         let gated = gated.map(|(_, name, options)| {
             let options = options.iter().map(|(name, value)| {
@@ -128,6 +136,7 @@ impl Engine {
                 Owned::List(options.collect()),
                 Owned::Text(String::new()),
                 Owned::Text(String::new()),
+                Owned::Bool(false),
             ])
         });
         done.answer(cell_answer(OK, Owned::List(list.chain(gated).collect())));

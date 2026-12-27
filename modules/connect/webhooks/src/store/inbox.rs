@@ -1,4 +1,5 @@
-//! The functions on senders and received messages.
+//! The functions on stored senders and received calls. `sender` of a received
+//! call is its path or its stored sender, `message` a hash of its id or body.
 
 use v2_db_use::{Arg, Fun, Function, add, change, find, none, put, remove};
 
@@ -16,7 +17,6 @@ pub(crate) const CLEAN: Fun = Fun("received_clean");
 const A_TENANT: Arg = Arg::of("tenant", TENANT);
 const A_ID: Arg = Arg::of("id", ID);
 const A_NAME: Arg = Arg::of("name", NAME);
-const A_JOB: Arg = Arg::of("job", JOB);
 const A_SECRET: Arg = Arg::of("secret", SECRET);
 const A_OLD: Arg = Arg::of("old_secret", OLD_SECRET);
 const A_UNTIL: Arg = Arg::of("old_until", OLD_UNTIL);
@@ -25,17 +25,16 @@ const A_MESSAGE: Arg = Arg::of("message", MESSAGE);
 const A_BODY: Arg = Arg::of("body", BODY);
 const A_TIME: Arg = Arg::of("time", MADE);
 
-const ROW: [v2_db_use::Col; 7] = [ID, TENANT, NAME, JOB, SECRET, OLD_SECRET, OLD_UNTIL];
+const ROW: [v2_db_use::Col; 6] = [ID, TENANT, NAME, SECRET, OLD_SECRET, OLD_UNTIL];
 
 pub(crate) fn functions() -> Vec<Function> {
     vec![
-        Function::new(SENDER_ADD, &[A_TENANT, A_ID, A_NAME, A_JOB, A_SECRET])
+        Function::new(SENDER_ADD, &[A_TENANT, A_ID, A_NAME, A_SECRET])
             .then(
                 add(SENDERS)
                     .set(TENANT.set(A_TENANT))
                     .set(ID.set(A_ID))
                     .set(NAME.set(A_NAME))
-                    .set(JOB.set(A_JOB))
                     .set(SECRET.set(A_SECRET))
                     .set(OLD_SECRET.set(none()))
                     .set(OLD_UNTIL.set(none())),
@@ -72,7 +71,7 @@ pub(crate) fn functions() -> Vec<Function> {
             .gives(&[ID]),
         Function::new(RECEIVED_ONE, &[A_TENANT, A_ID])
             .then(find(RECEIVED).when(TENANT.eq(A_TENANT)).when(ID.eq(A_ID)).limit(1))
-            .gives(&[SENDER, MESSAGE, BODY]),
+            .gives(&[BODY]),
         Function::new(CLEAN, &[A_TIME]).then(remove(RECEIVED).when(MADE.lt(A_TIME))).gives_count(),
     ]
 }

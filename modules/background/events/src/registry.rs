@@ -69,10 +69,10 @@ impl Registry {
     }
 }
 
-/// `[number, name, options, input schema, about]`.
+/// `[number, name, options, input schema, about, needs caller]`.
 fn listener(item: Val) -> Result<Listener, Error> {
     let Val::List(parts) = item else { return Err(odd()) };
-    let Ok([Val::Int(number), Val::Text(name), Val::List(options), _, _]) = <[Val; 5]>::try_from(parts) else {
+    let Ok([Val::Int(number), Val::Text(name), Val::List(options), _, _, _]) = <[Val; 6]>::try_from(parts) else {
         return Err(odd());
     };
     let mut given = HashMap::with_capacity(options.len());

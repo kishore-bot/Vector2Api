@@ -1,5 +1,6 @@
-//! Delivery and the inbox with a fake client, a fake store and fake jobs.
+//! Tests that need neither a database nor a network.
 
 mod deliver;
 mod fake;
-mod inbound;
+mod incoming;
+mod start;
