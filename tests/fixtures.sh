@@ -104,13 +104,15 @@ import json, pathlib, shutil, sys, tomllib
 root, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 site = out / "site" / "vector2"
 shutil.copytree(root / "engine/python/python/vector2", site, ignore=shutil.ignore_patterns("*.so", "__pycache__"))
-built = {}
+built, programs = {}, {}
 for line in (out / "artifacts.json").read_text().splitlines():
     one = json.loads(line)
     if one.get("reason") == "compiler-artifact" and "cdylib" in one["target"]["kind"]:
         for name in one["filenames"]:
             if name.endswith((".so", ".dylib")):
                 built[pathlib.Path(one["manifest_path"]).parent] = name
+    if one.get("reason") == "compiler-artifact" and "bin" in one["target"]["kind"] and one.get("executable"):
+        programs[one["target"]["name"]] = one["executable"]
 shutil.copy(built[root / "engine/python"], site / "_engine.so")
 # The Python of every module and part, then each module with its library.
 for python in sorted(root.glob("modules/**/python/vector2")):
@@ -125,6 +127,12 @@ for toml in sorted(root.glob("modules/**/module.toml")) + sorted(root.glob("test
     shutil.copy(toml, site / name / "module.toml")
     if library:
         shutil.copy(built[toml.parent], site / name / "module.so")
+    # Programs go beside the interpreter, as a wheel puts them, but only into our own.
+    beside = pathlib.Path(sys.executable).parent
+    if beside.is_relative_to(out):
+        for one in tomllib.loads(toml.read_text()).get("programs", []):
+            if one["program"] in programs:
+                shutil.copy(programs[one["program"]], beside / one["program"])
 EOF
 export PYTHONPATH="$OUT/site${PYTHONPATH:+:$PYTHONPATH}"
 export PYTHONDONTWRITEBYTECODE=1
