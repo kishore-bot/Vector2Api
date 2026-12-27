@@ -5,10 +5,12 @@ use std::sync::{Arc, OnceLock};
 
 use v2_sdk::{Args, Ask, Call, Error, Host, Reply, Val, Work};
 
+use serde_json::json;
+
 use crate::databases::{self, File};
 use crate::input;
 use crate::routes::Routes;
-use crate::settings::{RUN, Settings};
+use crate::settings::{FUZZ, OUTER_NET, RUN, Settings, closed_network};
 
 const ROUTES: usize = 0;
 const CALL: usize = 1;
@@ -17,6 +19,8 @@ const CALL: usize = 1;
 pub struct State {
     settings: Settings,
     files: Option<Vec<File>>,
+    /// A fuzz run started the app, so its two services answer.
+    fuzz: bool,
     routes: Ask,
     call: Ask,
     listed: OnceLock<Arc<Routes>>,
@@ -29,7 +33,17 @@ impl State {
     /// run the SQLite files are removed, before any statement, wherever `testing`
     /// stands in `use`.
     pub(crate) fn open(settings: Settings, host: &Host) -> Result<Self, Error> {
+        let fuzz = std::env::var(FUZZ).ok();
         let files = match std::env::var(RUN) {
+            Ok(run) if fuzz.is_some() => {
+                closed_network(std::env::var(OUTER_NET).ok().as_deref())?;
+                let new = run == "fresh" && fuzz.as_deref() == Some("new");
+                let files = databases::guard_fuzz(&settings.folder, &settings.flavor, new)?;
+                if run == "fresh" {
+                    databases::remove(&files)?;
+                }
+                Some(files)
+            }
             Ok(run) => {
                 let files = databases::guard(&settings.folder, &settings.flavor)?;
                 if run == "fresh" {
@@ -40,7 +54,8 @@ impl State {
             Err(_) => None,
         };
         let uses = host.uses();
-        Ok(Self { settings, files, routes: uses.ask(ROUTES)?, call: uses.ask(CALL)?, listed: OnceLock::new() })
+        let fuzz = fuzz.is_some() && files.is_some();
+        Ok(Self { settings, files, fuzz, routes: uses.ask(ROUTES)?, call: uses.ask(CALL)?, listed: OnceLock::new() })
     }
 
     fn files(&self) -> Result<&[File], Error> {
@@ -59,6 +74,13 @@ impl State {
         };
         let routes = Arc::new(Routes::read(answer)?);
         Ok(self.listed.get_or_init(|| routes).clone())
+    }
+
+    fn fuzzing(&self) -> Result<&[File], Error> {
+        match self.fuzz {
+            true => self.files(),
+            false => Err(Error::refused("E_FORBIDDEN", "only vector2 test --fuzz may use this")),
+        }
     }
 
     async fn run(&self, number: i64, handle: Val, input: Vec<u8>) -> Result<Reply, Error> {
@@ -111,5 +133,39 @@ pub(crate) fn request(call: Call<State>) -> Work {
         let body = (!args.is_null(2)).then(|| args.bytes(2)).transpose()?;
         let input = input::of_path(&route.input, values, query, body)?;
         state.run(route.number, handle(&args, 3)?, input).await
+    })
+}
+
+/// `testing.fuzz_routes/1`: `[status, body]` with the database files of this run
+/// and every listed route.
+pub(crate) fn fuzz_routes(call: Call<State>) -> Work {
+    Box::pin(async move {
+        let state = call.instance();
+        let files: Vec<String> = state.fuzzing()?.iter().map(|file| file.path.display().to_string()).collect();
+        let routes = state.routes().await?;
+        let routes: Vec<_> = routes
+            .all()
+            .iter()
+            .map(|one| {
+                json!({
+                    "number": one.number, "name": one.name, "method": one.method, "path": one.path,
+                    "stream": one.stream, "public": one.public, "allow": one.allow,
+                    "input": one.input, "output": one.output,
+                })
+            })
+            .collect();
+        let body = json!({ "files": files, "routes": routes }).to_string().into_bytes();
+        Ok(Reply::Value(Val::list([Val::Int(200), Val::Bytes(body)])))
+    })
+}
+
+/// `testing.fuzz_run/1`: `[number, input JSON, asker or NULL]`. Runs the route of
+/// that number, so two handlers of one name stay apart. Answers `[status, body]`.
+pub(crate) fn fuzz_run(call: Call<State>) -> Work {
+    Box::pin(async move {
+        let args = call.args()?;
+        let state = call.instance();
+        state.fuzzing()?;
+        state.run(args.int(0)?, handle(&args, 2)?, args.bytes(1)?.to_vec()).await
     })
 }

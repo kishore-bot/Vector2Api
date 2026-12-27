@@ -11,6 +11,33 @@ use v2_sdk::{Args, Error};
 /// the run that makes the database files new.
 pub const RUN: &str = "V2_TESTING";
 
+/// Set by the fuzz run for the process of the app: `new` for the first start,
+/// which makes the database files, then `again`.
+pub const FUZZ: &str = "V2_FUZZ";
+
+/// The network namespace of the fuzz run, which the process of the app must
+/// have left.
+pub const OUTER_NET: &str = "V2_FUZZ_NET";
+
+/// Where Linux says in which network namespace a process is.
+pub const NET_NAMESPACE: &str = "/proc/self/ns/net";
+
+/// Whether this process has a network of its own, with no way out. `outer` is
+/// the namespace of the fuzz run.
+///
+/// # Errors
+/// It is the same namespace, or it cannot be told.
+pub fn closed_network(outer: Option<&str>) -> Result<(), Error> {
+    let own = std::fs::read_link(NET_NAMESPACE).ok();
+    match (own, outer) {
+        (Some(own), Some(outer)) if !outer.is_empty() && own != std::path::Path::new(outer) => Ok(()),
+        _ => Err(Error::refused(
+            "network_open",
+            "the network of the app is not closed, so nothing is fuzzed. Start it with vector2 test --fuzz",
+        )),
+    }
+}
+
 /// The engine's two settings.
 pub struct Settings {
     /// Empty for an app that was made with `config=`.
@@ -44,5 +71,18 @@ impl v2_sdk::Settings for Settings {
         let flavor = text("flavor")?;
         allowed(&flavor)?;
         Ok(Self { folder: PathBuf::from(text("folder")?), flavor })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::closed_network;
+
+    #[test]
+    fn a_process_in_the_network_of_the_run_is_not_closed() {
+        let own = std::fs::read_link(super::NET_NAMESPACE).map(|link| link.display().to_string());
+        assert!(closed_network(None).is_err());
+        assert!(closed_network(Some("")).is_err());
+        assert!(closed_network(own.ok().as_deref()).is_err());
     }
 }

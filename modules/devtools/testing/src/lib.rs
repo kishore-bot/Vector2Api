@@ -7,10 +7,15 @@
 //! marked for tests, or the module does not open.
 
 mod databases;
+pub mod fuzz;
 mod input;
+pub mod judge;
+pub mod maker;
 mod routes;
+pub mod runner;
 mod serve;
 pub mod settings;
+mod values;
 
 use v2_sdk::{Error, Host, Module, Service};
 
@@ -30,6 +35,8 @@ impl Module for Testing {
         Service::now("testing.plan/1", serve::plan),
         Service::later("testing.call/1", serve::call),
         Service::later("testing.request/1", serve::request),
+        Service::later("testing.fuzz_routes/1", serve::fuzz_routes),
+        Service::later("testing.fuzz_run/1", serve::fuzz_run),
     ];
 
     fn open(settings: Settings, host: &Host) -> Result<State, Error> {

@@ -196,3 +196,23 @@ fn file_of_another_package_is_refused() {
     let error = pack::pack(&request(root.path(), "csv", out.path())).expect_err("stray file is refused");
     assert!(error.contains("vector2/other/x.py"), "unexpected message: {error}");
 }
+
+#[test]
+fn the_testing_wheel_registers_its_pytest_plugin_in_record() {
+    let root = repo("ready");
+    let module = root.path().join("modules/devtools/testing");
+    write(
+        &module.join("module.toml"),
+        "[module]\nname = \"testing\"\nabout = \"Fixtures\"\nstate = \"ready\"\nneeds = []\ngives = []\nlibrary = false\n",
+    );
+    write(&module.join("python/vector2/testing/plugin.py"), "def fixture():\n    return None\n");
+    let out = tempfile::tempdir().expect("out");
+    let wheel = pack::pack(&request(root.path(), "testing", out.path())).expect("testing wheel");
+    let entries = read_wheel(&wheel);
+    let entry_points = "vector2api_testing-2.0.0.dev0.dist-info/entry_points.txt";
+    assert_eq!(text_entry(&entries, entry_points), "[pytest11]\nvector2.testing.plugin = vector2.testing.plugin\n");
+    let record = text_entry(&entries, "vector2api_testing-2.0.0.dev0.dist-info/RECORD");
+    assert!(record.lines().any(|line| line.starts_with(&format!("{entry_points},sha256="))));
+    let (_root, _out, csv) = pack_csv();
+    assert!(!read_wheel(&csv).iter().any(|(name, _)| name.ends_with("/entry_points.txt")));
+}

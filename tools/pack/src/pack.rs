@@ -106,6 +106,16 @@ pub fn pack(req: &Request) -> Result<PathBuf, String> {
             File { bytes, executable: false },
         )?;
     }
+    if req.name == "testing" {
+        layout::insert(
+            &mut files,
+            format!("{dist_info}/entry_points.txt"),
+            File {
+                bytes: b"[pytest11]\nvector2.testing.plugin = vector2.testing.plugin\n".to_vec(),
+                executable: false,
+            },
+        )?;
+    }
     let record_path = format!("{dist_info}/RECORD");
     let record_text = record::render(&files, &record_path);
     layout::insert(

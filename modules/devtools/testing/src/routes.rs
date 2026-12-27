@@ -15,6 +15,12 @@ pub struct Route {
     pub path: String,
     /// JSON Schema text: one property for each parameter.
     pub input: String,
+    /// The answer goes item by item, so `engine.call/1` does not give it.
+    pub stream: bool,
+    pub public: bool,
+    pub allow: Option<String>,
+    /// JSON Schema text of the answer, when its type can be described.
+    pub output: Option<String>,
 }
 
 /// The path values of a call, by the names of the pattern.
@@ -35,8 +41,15 @@ fn route(row: Val) -> Option<Route> {
     let Val::List(cells) = row else { return None };
     let cells: [Val; 11] = cells.try_into().ok()?;
     match cells {
-        [Val::Int(number), Val::Text(name), Val::Text(method), Val::Text(path), _, _, _, _, _, Val::Text(input), _] => {
-            Some(Route { number, name, method, path, input })
+        [Val::Int(number), Val::Text(name), Val::Text(method), Val::Text(path), _, stream, public, allow, _, Val::Text(input), output] => {
+            let text = |value| match value {
+                Val::Text(text) => Some(text),
+                _ => None,
+            };
+            let yes = |value| matches!(value, Val::Bool(true));
+            let (stream, public) = (yes(stream), yes(public));
+            let (allow, output) = (text(allow), text(output));
+            Some(Route { number, name, method, path, input, stream, public, allow, output })
         }
         _ => None,
     }
@@ -63,6 +76,11 @@ impl Routes {
             }
         }
         Self { list, router }
+    }
+
+    #[must_use]
+    pub fn all(&self) -> &[Route] {
+        &self.list
     }
 
     /// The route of a handler, `Unit.method`.

@@ -94,10 +94,7 @@ Mails, jobs and calls to other servers cannot be read back.
 
 ## pytest
 
-```python
-# conftest.py
-pytest_plugins = ["vector2.testing.plugin"]
-```
+Pytest discovers the plugin from the installed testing wheel.
 
 ```toml
 # pyproject.toml

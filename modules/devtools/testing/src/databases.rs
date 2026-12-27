@@ -35,6 +35,58 @@ fn stem_marked(path: &Path) -> bool {
     path.file_stem().and_then(|stem| stem.to_str()).is_some_and(marked)
 }
 
+/// The database kind whose data is in a folder of this computer.
+const LOCAL_STORE: &str = "local";
+
+/// The stricter guard of a fuzz run, which calls routes with made-up input.
+/// Every database is SQLite, in memory or in a file that only this run made:
+/// with `new`, no such file is there yet. A database on a server is refused
+/// whatever its name says.
+///
+/// # Errors
+/// The flavor is not `dev`, or the app has data that a fuzz run could harm.
+pub fn guard_fuzz(folder: &Path, flavor: &str, new: bool) -> Result<Vec<File>, Error> {
+    if flavor != "dev" {
+        return Err(refused(format!("fuzz runs only in the flavor dev, and this app uses {flavor}")));
+    }
+    let files = guard(folder, flavor)?;
+    let mut config = Config::open(folder, flavor, true).map_err(|error| refused(error.to_string()))?;
+    for one in config.entry_kinds() {
+        let here = one.path();
+        if one.kind == LOCAL_STORE {
+            return Err(refused(format!(
+                "[{here}] kind = \"local\" keeps files in a folder of this computer, and a fuzz run could change \
+                 or delete them. Take it out for the dev flavor"
+            )));
+        }
+        if KINDS.contains(&one.kind.as_str()) && one.kind != "sqlite" {
+            return Err(refused(format!(
+                "[{here}] kind = \"{}\" is a database on a server. A fuzz run works only on SQLite files that it \
+                 makes itself. Use [flavors.dev.{here}] kind = \"sqlite\"",
+                one.kind
+            )));
+        }
+    }
+    if new && let Some(there) = files.iter().flat_map(with_beside).find(|path| path.exists()) {
+        return Err(refused(format!(
+            "{} is there already. A fuzz run works only on a database that it makes itself, and removes it at \
+             the end. Delete the file or name another with [flavors.dev.db]",
+            there.display()
+        )));
+    }
+    Ok(files)
+}
+
+/// The file of a database and those that SQLite keeps beside it.
+fn with_beside(file: &File) -> impl Iterator<Item = PathBuf> {
+    let beside = BESIDE.map(|end| {
+        let mut name = file.path.clone().into_os_string();
+        name.push(end);
+        PathBuf::from(name)
+    });
+    beside.into_iter().chain([file.path.clone()])
+}
+
 /// Every database of the app. Gives the SQLite files among them.
 ///
 /// # Errors
@@ -100,19 +152,12 @@ fn file(folder: &Path, here: &str, entry: &str, name: &str) -> Result<File, Erro
 /// # Errors
 /// A file is there and cannot be removed.
 pub fn remove(files: &[File]) -> Result<(), Error> {
-    for one in files {
-        let beside = BESIDE.map(|end| {
-            let mut name = one.path.clone().into_os_string();
-            name.push(end);
-            PathBuf::from(name)
-        });
-        for path in beside.iter().chain([&one.path]) {
-            match fs::remove_file(path) {
-                Err(error) if error.kind() != io::ErrorKind::NotFound => {
-                    return Err(Error::failed("test_database", format!("{}: {error}", path.display())));
-                }
-                _ => {}
+    for path in files.iter().flat_map(with_beside) {
+        match fs::remove_file(&path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                return Err(Error::failed("test_database", format!("{}: {error}", path.display())));
             }
+            _ => {}
         }
     }
     Ok(())
@@ -122,7 +167,7 @@ pub fn remove(files: &[File]) -> Result<(), Error> {
 mod tests {
     use std::fs;
 
-    use super::{guard, marked, remove};
+    use super::{guard, guard_fuzz, marked, remove};
 
     #[test]
     fn test_is_a_word_and_not_a_part_of_one() {
@@ -163,6 +208,25 @@ mod tests {
         assert!(!folder.path().join("app_test.db").exists());
         assert!(folder.path().join("app.db").exists());
         assert!(guard(folder.path(), "uat").is_err());
+    }
+
+    #[test]
+    fn a_fuzz_run_takes_only_a_sqlite_file_that_it_makes() {
+        let sqlite = "[db]\nkind = \"sqlite\"\nname = \"app_test.db\"\n";
+        let folder = app(sqlite);
+        assert_eq!(guard_fuzz(folder.path(), "dev", true).expect("nothing is there").len(), 1);
+        fs::write(folder.path().join("app_test.db"), "kept").expect("written");
+        assert!(guard_fuzz(folder.path(), "dev", true).is_err());
+        assert!(guard_fuzz(folder.path(), "dev", false).is_ok());
+        assert_eq!(fs::read(folder.path().join("app_test.db")).expect("there"), b"kept");
+        for settings in [
+            "[db]\nkind = \"postgres\"\nname = \"app_test\"\n",
+            "[db]\nkind = \"mongodb\"\nname = \"app_test\"\n",
+            "[storage]\nkind = \"local\"\n",
+        ] {
+            assert!(guard_fuzz(app(settings).path(), "dev", true).is_err(), "{settings}");
+        }
+        assert!(guard_fuzz(app(sqlite).path(), "uat", true).is_err());
     }
 
     #[cfg(unix)]
