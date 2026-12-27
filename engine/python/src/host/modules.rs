@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use v2_config::{Config, EntryKind};
-use v2_loader::{KindEntry, Kinds, Loaded, Section, Set, Stopped, Value, WebRoute, load_all};
+use v2_loader::{DoorSpec, KindEntry, Kinds, Loaded, Section, Set, Stopped, Value, WebRoute, load_all};
 
 use super::delivery;
 use super::doors::{Engine, place_web, switched};
@@ -180,6 +180,21 @@ impl Plan {
                 Some((manifest.name.clone(), service.clone()?))
             })
             .collect()
+    }
+
+    /// The `[door]` of the module of this name, if it is in use and has one.
+    pub(crate) fn door(&self, module: &str) -> Option<&DoorSpec> {
+        let found = self.loaded.iter().find(|one| one.manifest.name == module)?;
+        found.manifest.door.as_ref()
+    }
+
+    /// `(module, service, gives)` of each module that makes paths at the start.
+    pub(super) fn path_services(&self) -> impl Iterator<Item = (&str, &str, &[String])> {
+        self.loaded.iter().filter_map(|one| {
+            let manifest = &one.manifest;
+            let service = manifest.paths.as_deref()?;
+            Some((manifest.name.as_str(), service, manifest.gives.as_slice()))
+        })
     }
 
     /// The web paths that the modules in use answer (`[[routes]]`).

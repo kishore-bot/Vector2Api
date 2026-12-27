@@ -1,6 +1,6 @@
 [module]
 name = "graphql"
 about = "GraphQL"
-state = "trial"
+state = "planned"
 needs = []
 gives = []

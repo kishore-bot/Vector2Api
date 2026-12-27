@@ -16,6 +16,8 @@ use super::app::App;
 use super::auth::{Door, FixedTokens};
 use super::direct;
 use super::hooked;
+use super::made_paths;
+use super::gated;
 use super::doors::{About, AccessDoor, Rights, WebShared, WorkDoor, infos_of, web_routes};
 use super::modules;
 use super::routes::{routes, tenants};
@@ -163,9 +165,12 @@ pub(super) fn server<'py>(
     let operations = app_of.operations.iter().map(|(operation, _)| &**operation);
     // Made at the first route with a rate, unless the workers share counters.
     let mut rates = taken.as_ref().and_then(|taken| taken.rates.clone());
+    // Before the routes: a marked route without its module stops the start.
+    let (steps, gated) = gated::steps(app_of)?;
     let mut routes = routes(
         operations,
         directs,
+        steps,
         &inbox,
         &door,
         &tenants,
@@ -181,7 +186,8 @@ pub(super) fn server<'py>(
             deadline: app_of.limits.request_deadline,
             origins: app_of.web.origins(),
         };
-        routes.extend(web_routes(&set, plan.web_routes(), &shared, &mut rates)?);
+        let paths = made_paths::all(app_of, plan, &set)?;
+        routes.extend(web_routes(&set, &paths, &shared, &mut rates)?);
     }
     let mut headers = Vec::new();
     for (name, value) in &app_of.headers {
@@ -216,6 +222,7 @@ pub(super) fn server<'py>(
             seats: Gate::new(app_of.limits.max_work),
             roles: app_of.roles.clone(),
             rights: rights(app_of)?,
+            gated,
         });
         if let (Some(code), Some(table)) = (&app_of.stored, &app_of.roles) {
             engine.bind_access(AccessDoor { table: table.clone(), code: code.clone() });

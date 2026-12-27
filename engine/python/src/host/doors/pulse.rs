@@ -243,6 +243,7 @@ mod tests {
             path: path.into(),
             mount: None,
             body_flow: false,
+            trailers: false,
             entry: String::new(),
             module: "pulse".into(),
             service: "pulse.http/1".into(),

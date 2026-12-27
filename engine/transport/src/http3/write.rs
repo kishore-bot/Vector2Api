@@ -96,6 +96,12 @@ pub(super) async fn send_parts(
             Ok(Some(Ok(part))) if part.is_empty() => {}
             Ok(Some(Ok(part))) => sent = timeout(limit, stream.send_data(part)).await,
             Ok(None) => {
+                if let Some(end) = parts.trailers() {
+                    sent = timeout(limit, stream.send_trailers(end)).await;
+                    if !matches!(sent, Ok(Ok(()))) {
+                        break;
+                    }
+                }
                 return WriteEnd::sent(matches!(timeout(limit, stream.finish()).await, Ok(Ok(()))));
             }
             Ok(Some(Err(_))) | Err(_) => {

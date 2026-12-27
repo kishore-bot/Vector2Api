@@ -38,7 +38,7 @@ fn prices_are_exact_and_above_zero() {
         let options = Val::list([option("price", price), option("allow", "")]);
         Val::list([Val::list([Val::Int(3), Val::from("A.make"), options, Val::from("{}"), Val::from("")])])
     };
-    assert_eq!(methods(&work("1"), 6).expect("good")["A.make"].number, 3);
+    assert_eq!(methods(&work("1"), 6).expect("good")["A.make"].units, 1_000_000);
     assert!(methods(&work("free"), 6).is_err());
 }
 

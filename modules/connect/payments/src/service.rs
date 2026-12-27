@@ -1,4 +1,8 @@
-//! The services of the engine: the route, and the two steps of the start.
+//! The services of the engine: the two steps around a paid handler, and the two
+//! steps of the start.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use tokio::sync::oneshot;
 use v2_sdk::{Call, Error, Reply, Val, Work};
@@ -8,54 +12,95 @@ use crate::core::{Core, Shared};
 use crate::errors::{invalid, odd};
 use crate::flow;
 use crate::request::Request;
-use crate::work::{self, Engine};
+use crate::tickets::{First, Gate};
+use crate::work::{self, Method};
 
+fn header(name: &str, value: &str) -> Val {
+    Val::list([Val::from(name), Val::from(value)])
+}
+
+/// `[status, headers, body]`: an answer of the module.
 fn answer(reply: flow::Reply) -> Reply {
-    let header = |name: &str, value: &str| Val::list([Val::from(name), Val::from(value)]);
     let mut headers = vec![header("cache-control", "no-store"), header("content-type", "application/json")];
     headers.extend(reply.headers.iter().map(|(name, value)| header(name, value)));
     Reply::Value(Val::list([Val::Int(reply.status), Val::list(headers), Val::Bytes(reply.body)]))
 }
 
-async fn handle(core: &Core, request: Request) -> flow::Reply {
-    let (Some(methods), Some(net)) = (core.methods.get(), core.net.as_ref()) else {
-        return flow::Reply::error(404, "E_NOT_FOUND", "there is no paid call");
-    };
-    let Some(method) = methods.get(&request.call) else {
-        return flow::Reply::error(404, "E_NOT_FOUND", "there is no paid call of this name");
-    };
-    if let Err(refusal) = call::allowed(method, &request) {
-        return refusal;
-    }
-    let runner = Engine {
-        work: core.work,
-        number: method.number,
-        caller: request.caller.as_ref(),
-        seconds: core.settings.work_seconds,
-    };
-    let rules = Rules { settings: &core.settings, mandates: core.mandates.as_ref() };
-    let log = |message: &str| core.warn(message);
-    call::pay(&rules, &core.store, net, &runner, method, &request, &log).await
+/// `[headers]`: the answer of the handler stays, with the receipt.
+fn added(reply: &flow::Reply) -> Reply {
+    let mut headers = vec![header("cache-control", "no-store")];
+    headers.extend(reply.headers.iter().map(|(name, value)| header(name, value)));
+    Reply::Value(Val::list([Val::list(headers)]))
 }
 
-/// `payments.http/1`. The call runs as a task of its own: a client that leaves
-/// must not stop it between the payment and its record.
-pub(crate) fn http(call: Call<Shared>) -> Work {
+async fn pay(core: &Core, gate: &Gate, request: &Request, method: &Method) -> flow::Reply {
+    let Some(net) = core.net.as_ref() else {
+        return flow::Reply::error(503, "E_UNAVAILABLE", "paid calls are not set up");
+    };
+    if let Err(refusal) = call::allowed(method, request) {
+        return refusal;
+    }
+    let rules = Rules { settings: &core.settings, mandates: core.mandates.as_ref() };
+    let log = |message: &str| core.warn(message);
+    call::pay(&rules, &core.store, net, gate, method, request, &log).await
+}
+
+/// `payments.before/1`. The payment runs as a task of its own, which lives until
+/// the handler has ended and the money is settled.
+pub(crate) fn before(call: Call<Shared>) -> Work {
     let core = call.instance().clone();
-    let request = call.args().and_then(Request::read);
-    let (send, receive) = oneshot::channel();
+    let request = call.args().and_then(|args| Request::read(args, core.settings.decimals));
+    let (first, started) = oneshot::channel();
+    let (last, ended) = oneshot::channel();
     // The outer error is a request that cannot be read, the inner one a full house.
-    let started = request.map(|request| {
+    let running = request.map(|(request, method)| {
         call.background(async move {
             // A stop of the app waits for the payment to be recorded.
             let _hold = v2_sdk::hold();
-            drop(send.send(handle(&core, request).await));
+            let gate = Gate {
+                tickets: Arc::clone(&core.tickets),
+                first: Mutex::new(Some(first)),
+                last: Mutex::new(Some(ended)),
+                limit: Duration::from_secs(core.settings.work_seconds.unsigned_abs()),
+            };
+            let reply = pay(&core, &gate, &request, &method).await;
+            match gate.first.into_inner().ok().flatten() {
+                // The handler never ran: this is the whole answer.
+                Some(first) => drop(first.send(First::Answer(reply))),
+                None => drop(last.send(reply)),
+            }
         })
     });
     Box::pin(async move {
-        match started? {
-            Ok(()) => receive.await.map(answer).map_err(|_| Error::failed("internal", "payments: the call was lost")),
+        match running? {
+            Ok(()) => match started.await {
+                Ok(First::Run(ticket)) => Ok(Reply::Value(Val::Int(ticket))),
+                Ok(First::Answer(reply)) => Ok(answer(reply)),
+                Err(_) => Err(Error::failed("internal", "payments: the call was lost")),
+            },
             Err(_) => Ok(answer(flow::Reply::error(503, "E_UNAVAILABLE", "too many paid calls at once"))),
+        }
+    })
+}
+
+/// `payments.after/1`: `[ticket, status, body or NULL]`.
+pub(crate) fn after(call: Call<Shared>) -> Work {
+    let core = call.instance().clone();
+    let read = call.args().and_then(|args| {
+        let body = if args.is_null(2) { Vec::new() } else { args.bytes(2)?.to_vec() };
+        Ok((args.int(0)?, args.int(1)?, body))
+    });
+    Box::pin(async move {
+        let (ticket, status, body) = read?;
+        let lost = || Error::failed("internal", "payments: the call took too long, or its ticket is unknown");
+        let waiting = core.tickets.take(ticket).ok_or_else(lost)?;
+        let same = body.clone();
+        waiting.ended.send((status, body)).map_err(|_| lost())?;
+        let reply = waiting.last.await.map_err(|_| lost())?;
+        if reply.status == status && reply.body == same {
+            Ok(added(&reply))
+        } else {
+            Ok(answer(reply))
         }
     })
 }
@@ -71,22 +116,20 @@ pub(crate) fn load(call: Call<Shared>) -> Work {
     })
 }
 
-/// `payments.ready/1`: every `@paid` method and its price are checked, so a
-/// mistake stops the start and not a paid call.
+/// `payments.ready/1`: the price of every `@paid` route is checked, so a mistake
+/// stops the start and not a paid call.
 pub(crate) fn ready(call: Call<Shared>) -> Work {
     let core = call.instance().clone();
     Box::pin(async move {
         let asked = Val::list([Val::from("payments")]);
         let Reply::Value(found) = core.works.ask(asked).await? else { return Err(odd("engine.works/1")) };
-        let methods = work::methods(&found, core.settings.decimals)?;
-        if methods.is_empty() {
+        if work::methods(&found, core.settings.decimals)?.is_empty() {
             return Ok(Reply::Nothing);
         }
         if !core.settings.on() {
-            return Err(invalid("set [payments] network, asset, pay_to and facilitator: the app has @paid methods"));
+            return Err(invalid("set [payments] network, asset, pay_to and facilitator: the app has @paid routes"));
         }
         core.store.load().await?;
-        core.methods.set(methods).map_err(|_| Error::failed("internal", "payments: started twice"))?;
         Ok(Reply::Nothing)
     })
 }

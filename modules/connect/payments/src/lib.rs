@@ -24,6 +24,7 @@ mod request;
 mod service;
 mod settings;
 mod store;
+mod tickets;
 mod wire;
 mod work;
 
@@ -47,7 +48,8 @@ impl Module for Payments {
     const NAME: &'static str = "payments";
     const RELEASE: &'static str = env!("CARGO_PKG_VERSION");
     const SERVICES: &'static [Service<Arc<Core>>] = &[
-        Service::later("payments.http/1", service::http),
+        Service::later("payments.before/1", service::before),
+        Service::later("payments.after/1", service::after),
         Service::later("payments.load/1", service::load),
         Service::later("payments.ready/1", service::ready),
     ];

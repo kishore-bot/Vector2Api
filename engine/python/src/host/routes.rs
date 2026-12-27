@@ -10,9 +10,10 @@ use v2_core::limits::Gate;
 use v2_core::{TenantLimits, Tenants};
 use v2_router::QuerySchema;
 use v2_runtime::{Call, Reply, Route};
-use v2_security::{RateStore, local_rates};
+use v2_security::{RateStore, RouteRate, local_rates};
 
 use super::auth::Door;
+use super::doors::Around;
 use super::direct::{self, Direct};
 use super::share::{self, Sharing};
 use crate::bridge::inbox::{Inbox, operation};
@@ -37,11 +38,19 @@ struct At<'a> {
     from: &'a Operation,
 }
 
+/// The step of a module around one route, and the limits it brings.
+pub(super) struct Step {
+    pub around: Around,
+    pub max_body: Option<usize>,
+    pub rate: Option<RouteRate>,
+}
+
 impl At<'_> {
     fn route(
         self,
         sharing: &Option<Arc<Sharing>>,
         run: impl Fn(Call, Bytes) -> Reply + Send + Sync + 'static,
+        step: Option<Around>,
     ) -> Route {
         let Self {
             method,
@@ -50,14 +59,29 @@ impl At<'_> {
             from,
         } = self;
         let Some(sharing) = sharing else {
-            return Route::new(method, path, run);
+            return stepped(method, path, run, step);
         };
         let reads = matches!(from.method.as_str(), "GET" | "QUERY") && !from.streams;
+        // Outside the sharing: a shared read is paid by each client that gets it.
         match (from.share, reads) {
-            (true, _) => Route::new(method, path, share::read(sharing.clone(), number, run)),
-            (false, true) => Route::new(method, path, run),
-            (false, false) => Route::new(method, path, share::write(sharing.clone(), run)),
+            (true, _) => stepped(method, path, share::read(sharing.clone(), number, run), step),
+            (false, true) => stepped(method, path, run, step),
+            (false, false) => stepped(method, path, share::write(sharing.clone(), run), step),
         }
+    }
+}
+
+/// The route, with the step of a module around it when the handler is marked.
+fn stepped(
+    method: Method,
+    path: &str,
+    run: impl Fn(Call, Bytes) -> Reply + Send + Sync + 'static,
+    step: Option<Around>,
+) -> Route {
+    match step {
+        None => Route::new(method, path, run),
+        // The step reads the headers of the request.
+        Some(step) => Route::new(method, path, step.around(Box::new(run))).request(true),
     }
 }
 
@@ -66,9 +90,11 @@ impl At<'_> {
 /// `directs` has the module call of each operation that needs no Python.
 /// `counters` are the rate counters that the workers share. Without them each
 /// process counts its own callers.
+#[allow(clippy::too_many_arguments)] // Read once, at the start.
 pub(super) fn routes<'a>(
     operations: impl Iterator<Item = &'a Operation>,
     directs: Vec<Option<Direct>>,
+    steps: Vec<Option<Step>>,
     inbox: &Arc<Inbox>,
     door: &Door,
     tenants: &Arc<Tenants>,
@@ -81,12 +107,19 @@ pub(super) fn routes<'a>(
     let operations: Vec<_> = operations.collect();
     // Only an app with `share=True` counts its writes.
     let sharing = operations.iter().any(|one| one.share).then(Arc::<Sharing>::default);
-    for ((number, from), direct) in operations.into_iter().enumerate().zip(directs) {
+    for (((number, from), direct), step) in
+        operations.into_iter().enumerate().zip(directs).zip(steps)
+    {
         let (method, path) = (from.method.clone(), &from.path);
         let at = |method| At { method, path, number, from };
+        let gated = step.is_some();
+        let (around, max_body, rate) = match step {
+            Some(step) => (Some(step.around), step.max_body, step.rate),
+            None => (None, None, None),
+        };
         let route = match direct {
-            Some(direct) => at(method).route(&sharing, direct::operation(direct)),
-            None => at(method).route(&sharing, operation(inbox.clone(), number)),
+            Some(direct) => at(method).route(&sharing, direct::operation(direct), around),
+            None => at(method).route(&sharing, operation(inbox.clone(), number), around),
         };
         let mut route = route
             .path_params(from.path_params.clone())
@@ -110,11 +143,19 @@ pub(super) fn routes<'a>(
         }
         if !from.public {
             route = door.guard(route);
+        } else if gated {
+            // The step takes a token when there is one: `allow=` of the module, and
+            // who paid.
+            route = door.guard(route).optional();
         }
         if let Some(permission) = &from.allow {
             route = route.allow(permission);
         }
-        if let Some(rate) = from.rate {
+        if let Some(most) = max_body {
+            route = route.max_body(most);
+        }
+        // The rate of the handler wins over the one of the module's step.
+        if let Some(rate) = from.rate.or(rate) {
             route = route.caller_rate(rate, rates.get_or_insert_with(local_rates).clone());
         }
         if let Some(limit) = from.adaptive {

@@ -217,7 +217,7 @@ struct Method<'a, 'py> {
 impl<'py> Method<'_, 'py> {
     fn compile(self, graph: &mut Wiring<'_, '_, 'py>, this: This) -> PyResult<WorkDraft> {
         let (tools, place) = (self.tools, &self.place);
-        let (module, mut options) = read_mark(tools, &self.mark, place)?;
+        let (module, mut options) = read_mark(tools, &self.mark, place, super::marks::WORK)?;
         if !(self.installed)(&module) {
             stop!(
                 "{place} is marked for the module {module}, which is not in use. Run: vector2 \

@@ -31,6 +31,9 @@ struct Admitted {
     asker: Option<(String, String, Vec<String>, bool)>,
 }
 
+/// `(module, handler, options)` of one marked route.
+pub(crate) type Marked = (String, String, Vec<(String, Owned)>);
+
 /// What the app binds for these services, when its server is made.
 pub(crate) struct WorkDoor {
     /// The place of a method is its number.
@@ -42,6 +45,9 @@ pub(crate) struct WorkDoor {
     pub roles: Option<Arc<AccessTable>>,
     /// The rights of today, when an auth module can say them.
     pub rights: Option<Arc<Rights>>,
+    /// The routes with a step of a module: `(module, handler, options)`. The
+    /// module reads them with `engine.works/1`, to check them at the start.
+    pub gated: Vec<Marked>,
 }
 
 /// Why a run does not start.
@@ -110,7 +116,21 @@ impl Engine {
                 Owned::Text(info.about.clone()),
             ])
         });
-        done.answer(cell_answer(OK, Owned::List(list.collect())));
+        let gated = door.gated.iter().filter(|(module, ..)| module == asker);
+        // No work has the number -1: these can be read and never run.
+        let gated = gated.map(|(_, name, options)| {
+            let options = options.iter().map(|(name, value)| {
+                Owned::List(vec![Owned::Text(name.clone()), value.clone()])
+            });
+            Owned::List(vec![
+                Owned::Int(-1),
+                Owned::Text(name.clone()),
+                Owned::List(options.collect()),
+                Owned::Text(String::new()),
+                Owned::Text(String::new()),
+            ])
+        });
+        done.answer(cell_answer(OK, Owned::List(list.chain(gated).collect())));
     }
 
     /// `[number, tenant, user, permissions, input, seconds, id, limited]`. `limited`

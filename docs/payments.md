@@ -23,24 +23,31 @@ facilitator = "https://facilitator.example"
 ```
 
 ```python
-from vector2 import unit
+from vector2 import command, unit
 from vector2.payments import paid
 
 
 @unit
 class Answers:
+    @command(path="/answers")
     @paid("0.01")                     # units of the token
     async def create(self, question: str) -> str:
         return "an answer"
 ```
 
-A `@paid` method has no route of its own, so there is no free way to it. Do not
-add `@query` or `@command`: the app refuses to start. The client calls:
+`@paid` goes on a route (`@query` or `@command`), and the client calls its own path:
 
 ```text
-POST /paid?call=Answers.create
+POST /answers
 {"question": "..."}
 ```
+
+The engine asks the module before the handler and tells it after. A request is checked
+first, so a wrong one costs nothing. Every way to the route passes this step: a call of
+a module, such as a tool of an agent, has no payment header and is answered with 402.
+A `@paid` route cannot be a stream or have `etag=True`. Without `rate=` of its own it
+takes 600 requests a minute from one caller, and a body of at most 64 KiB. The handler
+has `work_seconds` to end; a slower one is not settled.
 
 | Header | Direction | Holds |
 | --- | --- | --- |
@@ -50,8 +57,9 @@ POST /paid?call=Answers.create
 | `AP2-MANDATE` | request | the AP2 mandate, when `ap2_key` is set |
 | `IDEMPOTENCY-KEY` | request | a random text of 16 to 200 characters, sent with the first try and with each repeat |
 
-`@paid("0.01", allow="answers.ask")` also asks for a permission of a token. With
-a token the method sees its caller; without one there is none.
+`@paid("0.01", allow="answers.ask")` also asks for a permission of a token. A
+`public=True` route takes a token when there is one, for `allow=` and to know who
+paid; its handler has no `Caller`.
 
 ## Versions followed
 

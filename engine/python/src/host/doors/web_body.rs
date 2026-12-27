@@ -10,9 +10,10 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use v2_abi::{Answer, Cell, Value};
-use v2_core::{Broken, Parts, Response};
+use v2_core::{Broken, Parts, Response, Trailers};
 use v2_loader::{Block, CallError, FlowReader, Set, write_log};
 
+use super::web_answer::headers_of;
 use crate::host::direct::refusal;
 
 /// A flow without a piece for so long starts its answer all the same, so the
@@ -45,7 +46,7 @@ pub(super) fn open(
 
 /// `head` with the flow as its body. A flow that fails before its first piece is
 /// an ordinary answer with its status.
-pub(super) async fn send(head: Response, mut reader: FlowReader) -> Response {
+pub(super) async fn send(head: Response, mut reader: FlowReader, trailers: bool) -> Response {
     let first = poll_fn(|cx| reader.poll_block(cx, BLOCK));
     let first = match tokio::time::timeout(OPEN_AFTER, first).await {
         Ok(Err(error)) => return refusal(&error),
@@ -53,8 +54,13 @@ pub(super) async fn send(head: Response, mut reader: FlowReader) -> Response {
         // Too slow: the head goes out, and the flow is read on from there.
         Err(_) => None,
     };
-    let mut body = Body { reader, first, unsent: false, failed: false };
-    head.parts(Parts::new(Bytes::new(), move |cx| body.poll(cx)))
+    let end = trailers.then(Trailers::default);
+    let mut body = Body { reader, first, unsent: false, failed: false, end: end.clone() };
+    let parts = Parts::new(Bytes::new(), move |cx| body.poll(cx));
+    head.parts(match end {
+        Some(end) => parts.with_trailers(end),
+        None => parts,
+    })
 }
 
 struct Body {
@@ -63,6 +69,8 @@ struct Body {
     /// The last part may not be on the wire yet.
     unsent: bool,
     failed: bool,
+    /// For a route with `trailers = true`.
+    end: Option<Trailers>,
 }
 
 impl Body {
@@ -77,7 +85,7 @@ impl Body {
             };
             match got {
                 Ok(None) => return Poll::Ready(None),
-                Ok(Some(block)) => match joined(block.items()) {
+                Ok(Some(block)) => match joined(block.items(), self.end.as_ref()) {
                     Some(bytes) if bytes.is_empty() => {}
                     Some(bytes) => {
                         self.unsent = true;
@@ -85,7 +93,7 @@ impl Body {
                     }
                     None => {
                         self.failed = true;
-                        let text = "a module route gave a body flow with an item that is not bytes";
+                        let text = "a module route gave a body flow with an item that is not bytes, or one after its trailers";
                         write_log(v2_abi::level::ERROR, text);
                     }
                 },
@@ -104,14 +112,23 @@ impl Body {
     }
 }
 
-/// The bytes of a block as one part. `None`: an item is something else.
-fn joined(items: &[Cell<'_>]) -> Option<Bytes> {
+/// The bytes of a block as one part. With `end`, the last item of the flow may
+/// be a list of trailers. `None`: an item is something else, or comes after them.
+fn joined(items: &[Cell<'_>], end: Option<&Trailers>) -> Option<Bytes> {
     let mut out = Vec::new();
     for item in items {
-        let Value::Bytes(bytes) = item.get() else {
+        if end.is_some_and(|end| end.get().is_some()) {
             return None;
-        };
-        out.extend_from_slice(bytes);
+        }
+        match (item.get(), end) {
+            (Value::Bytes(bytes), _) => out.extend_from_slice(bytes),
+            (list @ Value::List(_), Some(end)) => {
+                // The same names are refused as in the head of the answer.
+                let trailers = headers_of(list).ok()?;
+                drop(end.set(trailers.into_iter().collect()));
+            }
+            _ => return None,
+        }
     }
     Some(out.into())
 }
@@ -123,7 +140,16 @@ mod tests {
     #[test]
     fn only_bytes_are_a_body() {
         let pieces = [Cell::bytes(b"ab").unwrap(), Cell::bytes(b"c").unwrap()];
-        assert_eq!(joined(&pieces).as_deref(), Some(&b"abc"[..]));
-        assert!(joined(&[Cell::bytes(b"a").unwrap(), Cell::int(1)]).is_none());
+        assert_eq!(joined(&pieces, None).as_deref(), Some(&b"abc"[..]));
+        assert!(joined(&[Cell::bytes(b"a").unwrap(), Cell::int(1)], None).is_none());
+        let pair = [Cell::text("x-sum").unwrap(), Cell::text("3").unwrap()];
+        let rows = [Cell::list(&pair).unwrap()];
+        let last = [Cell::list(&rows).unwrap()];
+        let end = Trailers::default();
+        assert!(joined(&last, None).is_none());
+        assert!(joined(&last, Some(&end)).is_some());
+        assert_eq!(end.get().map(|map| map.len()), Some(1));
+        // Nothing comes after the trailers.
+        assert!(joined(&pieces, Some(&end)).is_none());
     }
 }

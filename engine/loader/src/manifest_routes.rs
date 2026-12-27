@@ -11,7 +11,7 @@ use crate::error::LoadError;
 pub const DEFAULT_MAX_BODY: usize = 1 << 20;
 
 /// Headers that a module never sees: the engine owns the credentials.
-const REFUSED_HEADERS: [&str; 2] = ["authorization", "cookie"];
+pub(crate) const REFUSED_HEADERS: [&str; 2] = ["authorization", "cookie"];
 
 /// The most cookies that one route may name.
 const MAX_COOKIES: usize = 4;
@@ -34,6 +34,8 @@ pub struct WebRoute {
     pub mount: Option<String>,
     /// `body = "flow"`: the service reads the body in pieces with `engine.body/1`.
     pub body_flow: bool,
+    /// `trailers = true`: a body flow may end with one item `[[name, value]...]`.
+    pub trailers: bool,
     /// The name of that `[module.NAME]`; "" for the section. Set at startup.
     pub entry: String,
     /// The module of the route. Set at startup.
@@ -54,10 +56,20 @@ pub struct WebRoute {
     pub rate: Option<RouteLimit>,
 }
 
-const KEYS: [&str; 12] = [
+const KEYS: [&str; 13] = [
     "method", "path", "service", "headers", "public", "max_body", "cookies", "sets_cookies", "client", "rate",
-    "mount", "body",
+    "mount", "body", "trailers",
 ];
+
+/// Reads route tables that a module made at the start, by the same rules.
+///
+/// # Errors
+/// A table is wrong, or names a service that the module does not give.
+pub fn made(items: Vec<Value>, module: &str, gives: &[String]) -> Result<Vec<WebRoute>, LoadError> {
+    let mut root = Table::new();
+    root.insert("routes".into(), Value::Array(items));
+    parse(&root, module, gives, true)
+}
 
 /// Reads every `[[routes]]` table of `root`. A module that gives no service and
 /// has a library may not have routes that name a service it does not give.
@@ -94,7 +106,7 @@ fn one(item: &Value, number: usize, gives: &[String], fail: &impl Fn(String) -> 
         .ok_or_else(|| fail(format!("routes {number} must be a [[routes]] table")))?;
     if let Some(key) = table.keys().find(|key| !KEYS.contains(&key.as_str())) {
         return Err(fail(format!(
-            "routes {number} has {key}, which is not a route setting. Use method, path, service, headers, public, max_body, cookies, sets_cookies, client, rate, mount or body."
+            "routes {number} has {key}, which is not a route setting. Use method, path, service, headers, public, max_body, cookies, sets_cookies, client, rate, mount, body or trailers."
         )));
     }
     let text = |key: &str| -> Result<String, LoadError> {
@@ -176,6 +188,7 @@ fn one(item: &Value, number: usize, gives: &[String], fail: &impl Fn(String) -> 
         path,
         mount,
         body_flow,
+        trailers: flag("trailers")?,
         entry: String::new(),
         module: String::new(),
         service,
@@ -225,7 +238,7 @@ fn cookies(table: &Table, number: usize, fail: &impl Fn(String) -> LoadError) ->
     Ok(names)
 }
 
-fn limit(text: &str) -> Option<RouteLimit> {
+pub(crate) fn limit(text: &str) -> Option<RouteLimit> {
     let (requests, unit) = text.split_once('/')?;
     let seconds = match unit {
         "second" => 1,
@@ -243,6 +256,19 @@ mod tests {
 
     fn table(text: &str) -> toml::Table {
         text.parse().expect("valid TOML")
+    }
+
+    #[test]
+    fn a_made_route_is_checked_like_a_written_one() {
+        let gives = ["a.web/1".to_owned()];
+        let made = |text: &str| {
+            let route = toml::Value::Table(table(text));
+            super::made(vec![route], "a", &gives)
+        };
+        let good = "method = \"POST\"\npath = \"/a\"\nservice = \"a.web/1\"\ntrailers = true\n";
+        assert!(made(good).expect("valid")[0].trailers);
+        assert!(made("method = \"POST\"\npath = \"/a/{id}\"\nservice = \"a.web/1\"\n").is_err());
+        assert!(made("method = \"POST\"\npath = \"/a\"\nservice = \"b.web/1\"\n").is_err());
     }
 
     #[test]

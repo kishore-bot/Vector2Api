@@ -1,9 +1,7 @@
 //! The instance of the module.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
-use tokio::sync::OnceCell;
 use v2_db_use::Store;
 use v2_sdk::{Ask, Error, Host, Level};
 
@@ -11,7 +9,7 @@ use crate::ap2::Key;
 use crate::facilitator::Https;
 use crate::settings::PaySettings;
 use crate::store;
-use crate::work::Method;
+use crate::tickets::Tickets;
 
 pub struct Core {
     pub(crate) store: Store,
@@ -19,9 +17,8 @@ pub struct Core {
     pub(crate) net: Option<Https>,
     pub(crate) mandates: Option<Key>,
     pub(crate) works: Ask,
-    pub(crate) work: Ask,
-    /// Filled by `payments.ready/1`; before that every paid call is refused.
-    pub(crate) methods: OnceCell<HashMap<String, Method>>,
+    /// The paid calls whose handler runs now.
+    pub(crate) tickets: Arc<Tickets>,
     host: Host,
 }
 
@@ -43,8 +40,7 @@ impl Core {
             net,
             mandates,
             works: uses.ask(4)?,
-            work: uses.ask(5)?,
-            methods: OnceCell::new(),
+            tickets: Arc::default(),
             settings,
             host: *host,
         })

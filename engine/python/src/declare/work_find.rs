@@ -6,8 +6,10 @@ use pyo3::prelude::*;
 use pyo3::types::PyType;
 use v2_inject::{Kind, Provider};
 
-use super::marks::WORK;
+use super::marks::{DOOR, OPERATION, UNIT, WORK};
+use super::tools::own;
 use super::units::Wiring;
+use crate::errors::stop;
 
 /// The class whose methods the value of a provider has.
 pub(super) fn class_of<'py>(graph: &mut Wiring<'_, '_, 'py>, provider: &Provider) -> Option<Bound<'py, PyAny>> {
@@ -38,6 +40,18 @@ pub(super) fn marked<'py>(
             }
             // `@staticmethod` and `@classmethod` keep the mark inside.
             let inner = member.getattr_opt("__func__")?;
+            // Only a route of a unit has a step of a module around it. A mark
+            // anywhere else would be silently without effect, such as no payment.
+            let plain = inner.as_ref().unwrap_or(&member);
+            if plain.getattr_opt(DOOR)?.is_some()
+                && (plain.getattr_opt(OPERATION)?.is_none() || own(class, UNIT)?.is_none())
+            {
+                stop!(
+                    "{}.{name} is marked for a step around a route, but it is no route of a unit. \
+                     Add @query or @command in a @unit, or remove the mark.",
+                    class.getattr("__name__")?
+                );
+            }
             let mark = match member.getattr_opt(WORK)? {
                 Some(mark) => Some(mark),
                 None => match &inner {

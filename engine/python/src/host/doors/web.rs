@@ -258,6 +258,7 @@ fn run(
     };
     let pending = set.call(service, &args);
     let sets_cookies = spec.sets_cookies;
+    let trailers = spec.trailers;
     // Only an answer to HEAD may say the length of a body that it does not send.
     let head_only = raw.method == Method::HEAD;
     let tenant = who.as_ref().map(|who| who.tenant().to_owned());
@@ -284,7 +285,7 @@ fn run(
             number
         });
         match web_body::open(&set, service, answer, tenant.as_deref(), handle) {
-            Ok(reader) => web_body::send(head, reader).await,
+            Ok(reader) => web_body::send(head, reader, trailers).await,
             Err(refused) => refused,
         }
     }))
@@ -302,6 +303,7 @@ mod tests {
             path: "/a".into(),
             mount: None,
             body_flow: false,
+            trailers: false,
             entry: String::new(),
             module: "a".into(),
             service: "a.web/1".into(),

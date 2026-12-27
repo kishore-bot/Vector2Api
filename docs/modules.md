@@ -44,4 +44,18 @@ project still imports the module or another module needs it.
 A module reads the section with its own name in `vector.toml`. A wrong key stops
 the app before it serves, and `vector2 check` finds it too.
 
+## For the author of a module
+
+In `module.toml`:
+
+- `[door]` with `before`, `after`, `headers`, and if wanted `max_body` and `rate`: a
+  step around each route of the app that is marked with
+  `__vector_door__ = ("NAME", options)`. `before` lets the handler run or answers
+  instead; `after` is told how it ended.
+- `paths = "NAME.paths/1"`: asked once when the server is made. It answers at once,
+  with a list of `[method, path, service, [[key, value], ...]]`, checked like
+  `[[routes]]`, without `rate` and `mount`. It may read `engine.routes/1` in `prepare`.
+- `trailers = true` on a route: the last item of its body flow may be
+  `[[name, value], ...]`, sent as trailers over HTTP/2 and HTTP/3.
+
 Back to [start.md](start.md).

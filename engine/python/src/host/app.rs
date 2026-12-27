@@ -10,6 +10,7 @@ use v2_security::AccessTable;
 
 use crate::declare::{StateMethod, StoredCode};
 
+use super::doors::infos_of;
 use super::make::Maker;
 use super::steps::Steps;
 use super::modules;
@@ -119,7 +120,15 @@ impl App {
             .modules
             .as_ref()
             .is_some_and(|plan| plan.web_routes().iter().any(|route| route.rate.is_some()));
-        let rates = module_rates || app.operations.iter().any(|(one, _)| one.rate.is_some());
+        // A step of a module around a route may bring a rate of its own.
+        let step_rate = |module: &str| {
+            let door = app.modules.as_ref().and_then(|plan| plan.door(module));
+            door.is_some_and(|door| door.rate.is_some())
+        };
+        let rates = module_rates
+            || app.operations.iter().any(|(one, _)| {
+                one.rate.is_some() || one.door.as_ref().is_some_and(|gated| step_rate(&gated.module))
+            });
         let server = app.settings(host.map(str::to_owned), port);
         // Before a worker starts, so the supervisor says it.
         if let Some(events) = &app.flows
@@ -152,7 +161,11 @@ impl App {
         if let Some(events) = &self.flows {
             events.open();
         }
-        modules::open(py, self.modules.as_ref())
+        modules::open(py, self.modules.as_ref())?;
+        if let Some(engine) = modules::engine() {
+            engine.bind_infos(infos_of(self.operations.iter().map(|(operation, _)| &**operation)));
+        }
+        Ok(())
     }
 
     /// The classes of the units, services, repos and other providers, for what

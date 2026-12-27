@@ -52,7 +52,8 @@ impl Stream {
                 self.quiet.as_mut().reset(Instant::now() + self.heartbeat);
                 Poll::Ready(Some(Ok(Frame::data(bytes))))
             }
-            Ok(Poll::Ready(None)) => Poll::Ready(None),
+            // The trailers are taken once, so the next poll is the end.
+            Ok(Poll::Ready(None)) => Poll::Ready(self.parts.trailers().map(|end| Ok(Frame::trailers(end)))),
             Ok(Poll::Ready(Some(Err(_)))) | Err(_) => Poll::Ready(Some(Err(BodyFailure::Source))),
             Ok(Poll::Pending)
                 if !self.parts.quiet.is_empty() && self.quiet.as_mut().poll(cx).is_ready() =>
@@ -154,7 +155,15 @@ impl Body for TcpBody {
             return Poll::Ready(None);
         };
         let frame = stream.poll(cx);
+        let trailers = matches!(&frame, Poll::Ready(Some(Ok(frame))) if frame.is_trailers());
         match frame {
+            // Trailers are the last frame: the source is not polled again.
+            _ if trailers => {
+                this.stream = None;
+                if let Some(finish) = &mut this.finish {
+                    finish.handled();
+                }
+            }
             Poll::Ready(None) => {
                 this.stream = None;
                 if let Some(finish) = &mut this.finish {

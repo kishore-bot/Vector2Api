@@ -161,6 +161,7 @@ mod tests {
             path: path.into(),
             mount: Some("path".into()),
             body_flow: false,
+            trailers: false,
             entry: String::new(),
             module: String::new(),
             service: "a.web/1".into(),

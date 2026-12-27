@@ -10,6 +10,7 @@ use pyo3::types::{PyBool, PyInt, PyList, PyString, PyTuple, PyType};
 use v2_inject::{From, Graph, NodeId, Plan, Provider, Request};
 use v2_router::Param;
 use v2_runtime::Version;
+use v2_loader::Owned;
 use v2_schema::{Named, Slot, Type, Value};
 use v2_security::{AdaptiveLimit, RouteRate};
 
@@ -18,7 +19,8 @@ use super::build::Builder;
 use super::guards::Chain;
 use super::contract::is_contract;
 use super::describe;
-use super::marks::{OPERATION, OperationMark, UNIT, UnitMark};
+use super::marks::{DOOR, OPERATION, OperationMark, UNIT, UnitMark};
+use super::work_mark::read_mark;
 use super::shape::{Shape, keeps_rules};
 use super::tools::{Parameter, Tools, module_of, own, type_name};
 use super::version::{self, Versioned};
@@ -103,6 +105,14 @@ pub(crate) struct Operation {
     pub hooks: Option<Chained>,
     /// `@query(share=True)`.
     pub share: bool,
+    /// The module with a step before and after the handler, and its options.
+    pub door: Option<Gated>,
+}
+
+/// What `__vector_door__` says.
+pub(crate) struct Gated {
+    pub module: String,
+    pub options: Vec<(String, Owned)>,
 }
 
 /// The rules of one route, as `vector2.roles._guard` asks them.
@@ -218,6 +228,14 @@ pub(crate) fn compile<'py>(
                 .getattr_opt("__func__")?
                 .unwrap_or_else(|| member.clone());
             let Some(mark) = plain.getattr_opt(OPERATION)? else {
+                if plain.getattr_opt(DOOR)?.is_some() {
+                    let error = StartupError::new_err(format!(
+                        "{}.{name} is not a route, so nothing comes before or after it. Add \
+                         @query or @command, or remove the mark.",
+                        type_name(class)
+                    ));
+                    checking::keep(&mut failed, error, &plain)?;
+                }
                 continue;
             };
             let handler = Handler {
@@ -452,6 +470,7 @@ impl<'py> Handler<'_, 'py> {
             None => None,
         };
         let hooks = self.chained(graph, &mut asked)?;
+        let door = self.door()?;
         Ok(Draft {
             operation: Operation {
                 name: place.clone(),
@@ -489,9 +508,32 @@ impl<'py> Handler<'_, 'py> {
                 rules,
                 hooks,
                 share: mark.share,
+                door,
             },
             asked,
         })
+    }
+
+    /// The mark of a module with a step around the handler.
+    fn door(&self) -> PyResult<Option<Gated>> {
+        let plain = self.function.getattr_opt("__func__")?;
+        let plain = plain.as_ref().unwrap_or(&self.function);
+        let Some(mark) = plain.getattr_opt(DOOR)? else { return Ok(None) };
+        let (module, options) = read_mark(self.tools, &mark, &self.place, DOOR)?;
+        if self.mark.streams || self.mark.etag {
+            stop!(
+                "{}: a route with a step of the module {module} cannot be a stream or have \
+                 etag=True. Remove one of them.",
+                self.place
+            );
+        }
+        let plain = |value: &Owned| {
+            matches!(value, Owned::Null | Owned::Bool(_) | Owned::Int(_) | Owned::Text(_))
+        };
+        if options.iter().any(|(_, value)| !plain(value)) {
+            stop!("{}: an option of {module} around a route is None, a bool, int or str", self.place);
+        }
+        Ok(Some(Gated { module, options }))
     }
 
     /// The rules of the permission: their objects are asked of the graph, and

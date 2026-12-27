@@ -3,13 +3,14 @@ work is done in Rust, by the module `payments`.
 
     @unit
     class Answers:
+        @command(path="/answers")
         @paid("0.01")
-        async def create(self, question: str) -> Answer: ...
+        async def create(self, question: Question) -> Answer: ...
 
-A `@paid` method is not a route of its own, so there is no free way to it. A client
-calls `POST /paid?call=Answers.create` with the arguments as a JSON object. Without
-payment the answer is 402 with the price; with a `PAYMENT-SIGNATURE` header the
-payment is checked, stored, the method runs, and then the money is settled.
+A client calls the route as usual. Without payment the answer is 402 with the price;
+with a `PAYMENT-SIGNATURE` header the payment is checked and stored, the handler runs,
+and then the money is settled. A call of a module, such as a tool of an agent, has no
+such header and gets the 402 too.
 
 The settings are `[payments]` of vector.toml. See docs/payments.md.
 """
@@ -31,31 +32,8 @@ class PaidOptions:
     allow: str
 
 
-def _route_of(member: object, where: str) -> None:
-    if hasattr(member, "__vector_operation__"):
-        raise StartupError(f"{where}: a @paid method is no route. Remove @query or @command: "
-                           "it would give the method away for free.")
-
-
-class _Paid:
-    """Leaves the plain function on the class, with the mark of the module. The check
-    for a route runs when the class is finished, so the order of the decorators does
-    not matter."""
-
-    def __init__(self, fn: Callable, options: PaidOptions):
-        self._fn = fn
-        self._options = options
-
-    def __set_name__(self, owner: type, name: str) -> None:
-        where = f"{owner.__qualname__}.{name}"
-        _route_of(self, where)
-        _route_of(self._fn, where)
-        self._fn.__vector_work__ = ("payments", self._options)
-        setattr(owner, name, self._fn)
-
-
 def paid[F: Callable](price: str, *, allow: str | None = None) -> Callable[[F], F]:
-    """Charges `price` for one call, in units of the token of `[payments]`
+    """Charges `price` for one call of a route, in units of the token of `[payments]`
     (`"0.01"`). `allow` also asks a permission of the caller's token."""
     if not isinstance(price, str):
         raise StartupError('@paid takes the price as a text, such as @paid("0.01")')
@@ -63,7 +41,7 @@ def paid[F: Callable](price: str, *, allow: str | None = None) -> Callable[[F], 
     def decorate(fn: F) -> F:
         if not inspect.iscoroutinefunction(fn):
             raise StartupError(f"{fn.__qualname__}: a @paid method is `async def`")
-        _route_of(fn, fn.__qualname__)
-        return _Paid(fn, PaidOptions(price, allow or ""))
+        fn.__vector_door__ = ("payments", PaidOptions(price, allow or ""))
+        return fn
 
     return decorate

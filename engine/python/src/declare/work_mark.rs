@@ -1,11 +1,10 @@
-//! Reads one mark `__vector_work__ = (module, options)`: the module's name, and
+//! Reads one mark `(module, options)`, of `__vector_work__` or `__vector_door__`: the module's name, and
 //! the fields of its options dataclass as cells.
 
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyBytes, PyFloat, PyInt, PyList, PyString, PyTuple, PyType};
 use v2_loader::Owned;
 
-use super::marks::WORK;
 use super::tools::{Tools, type_name};
 use crate::errors::stop;
 
@@ -17,8 +16,10 @@ pub(super) fn read_mark<'py>(
     tools: &Tools<'py>,
     mark: &Bound<'py, PyAny>,
     place: &str,
+    // The attribute that was read, for the message.
+    name: &str,
 ) -> PyResult<(String, Vec<(String, Owned)>)> {
-    let wrong = || format!("{place}: the mark {WORK} is (module name, options dataclass)");
+    let wrong = || format!("{place}: the mark {name} is (module name, options dataclass)");
     let Ok(mark) = mark.cast::<PyTuple>() else {
         stop!("{}", wrong());
     };

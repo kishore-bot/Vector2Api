@@ -1,6 +1,6 @@
 [module]
 name = "websocket"
 about = "WebSocket"
-state = "trial"
+state = "planned"
 needs = []
 gives = []

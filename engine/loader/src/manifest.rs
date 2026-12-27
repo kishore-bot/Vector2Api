@@ -5,6 +5,7 @@ use std::path::Path;
 
 use crate::error::LoadError;
 use crate::manifest_auth::{self, AuthSpec};
+use crate::manifest_door::{self, DoorSpec};
 use crate::manifest_provides::{self, Provides};
 use crate::manifest_routes::{self, WebRoute};
 use crate::uses::{self, UseSpec};
@@ -38,6 +39,8 @@ pub struct Manifest {
     pub commands: Vec<crate::manifest_commands::CommandSpec>,
     /// `[[routes]]`: web paths that a service of this module answers.
     pub routes: Vec<WebRoute>,
+    /// `[door]`: a step before and after a marked handler of the app.
+    pub door: Option<DoorSpec>,
     /// `[[provides]]`: classes whose objects the engine gives to who asks.
     pub provides: Vec<Provides>,
     /// `[auth]`: the module says who the caller of a request is.
@@ -47,6 +50,8 @@ pub struct Manifest {
     /// A service that the engine calls once before the `on_open` hooks, for the
     /// server and for a command.
     pub prepare: Option<String>,
+    /// A service that gives more `[[routes]]` when the server is made.
+    pub paths: Option<String>,
     /// `uses`: the services of other modules that this one asks. The library gets
     /// them in this order.
     pub uses: Vec<UseSpec>,
@@ -172,10 +177,13 @@ pub fn parse(text: &str, place: &str) -> Result<Manifest, LoadError> {
     let routes = manifest_routes::parse(&root, place, &gives, library)?;
     let provides = manifest_provides::parse(&root, place)?;
     let uses = uses::parse(table.get("uses"), place)?;
+    let door = manifest_door::parse(&root, place, &gives)?;
     Ok(Manifest {
         auth: manifest_auth::auth(&root, place, &gives)?,
         ready: manifest_auth::start_service(&root, table, "ready", place, &gives)?,
         prepare: manifest_auth::start_service(&root, table, "prepare", place, &gives)?,
+        door,
+        paths: manifest_auth::start_service(&root, table, "paths", place, &gives)?,
         uses,
         provides,
         routes,

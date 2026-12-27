@@ -5,6 +5,7 @@
 
 mod about;
 mod access;
+mod around;
 mod body;
 mod call;
 mod info;
@@ -26,11 +27,12 @@ use v2_runtime::App as Routes;
 
 pub(crate) use about::About;
 pub(crate) use access::AccessDoor;
+pub(crate) use around::{Around, Opened, seats as around_seats};
 pub(crate) use info::{Info, of as infos_of};
 pub(crate) use paths::{check as check_web, placed as place_web};
 pub(crate) use pulse::{Recording, switched};
 pub(crate) use web::{Shared as WebShared, routes as web_routes};
-pub(crate) use work::WorkDoor;
+pub(crate) use work::{Marked, WorkDoor};
 pub(crate) use work_rights::Rights;
 
 /// Calls from modules that run at once in one worker. A call past it is refused
@@ -72,6 +74,12 @@ impl Engine {
         *self.app.write().unwrap_or_else(PoisonError::into_inner) = Some(app);
         *self.infos.write().unwrap_or_else(PoisonError::into_inner) = infos.into();
         *self.deadline.write().unwrap_or_else(PoisonError::into_inner) = deadline;
+    }
+
+    /// Binds what `engine.routes/1` lists, before the server is made, so a module
+    /// can read the routes while it prepares.
+    pub(crate) fn bind_infos(&self, infos: Vec<Info>) {
+        *self.infos.write().unwrap_or_else(PoisonError::into_inner) = infos.into();
     }
 
     /// Binds what modules may know of the app. Called when its server is made.

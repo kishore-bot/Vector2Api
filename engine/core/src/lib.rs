@@ -11,7 +11,7 @@ pub mod pulse;
 mod startup;
 pub mod tally;
 
-pub use answer::{Broken, Parts, Response, response_header};
+pub use answer::{Broken, Parts, Response, response_header, Trailers};
 pub use error::Error;
 pub use limits::{Gate, TenantLimits, Tenants};
 pub use startup::StartupError;

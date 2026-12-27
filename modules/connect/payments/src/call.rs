@@ -1,4 +1,4 @@
-//! One request of `POST /paid`: the checks against the own settings, then the flow.
+//! One request of a `@paid` route: the checks against the own settings, then the flow.
 
 use v2_db_use::Time;
 
@@ -46,9 +46,9 @@ pub(crate) async fn pay<L: Ledger, F: Facilitator, R: Runner>(
 ) -> Reply {
     let settings = rules.settings;
     let terms = wire::terms(settings, method.units);
-    let url = format!("/paid?call={}", request.call);
+    let url = request.url();
     let checkout = rules.mandates.map(|_| ap2::checkout_id(settings, &request.call, method.units));
-    let required = |why: &str| wire::required(&terms, &url, why, checkout.clone());
+    let required = |why: &str| wire::required(&terms, url, why, checkout.clone());
     let Some(header) = &request.signature else {
         return Reply::pay(402, &required("send a payment"));
     };
@@ -75,6 +75,7 @@ pub(crate) async fn pay<L: Ledger, F: Facilitator, R: Runner>(
     let caller = request.caller.clone().unwrap_or_default();
     let binding = hex_digest(&[
         request.call.as_bytes(),
+        request.target.as_bytes(),
         caller.tenant.as_bytes(),
         caller.user.as_bytes(),
         payment.signature.as_bytes(),

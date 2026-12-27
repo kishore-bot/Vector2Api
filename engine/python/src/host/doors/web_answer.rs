@@ -52,7 +52,42 @@ fn cell_response(value: Value<'_>, sets_cookies: bool, head_only: bool) -> Resul
         _ => return Err(broken("answered a status outside 200 to 599")),
     };
     let mut response = Response::empty(status);
-    let Value::List(pairs) = headers.get() else {
+    response.headers = read_headers(headers.get(), sets_cookies, head_only)?;
+    // An answer that sets a cookie is for one browser: no cache may keep it.
+    if response.headers.iter().any(|(name, _)| name == SET_COOKIE) {
+        response.headers.retain(|(name, _)| name != CACHE_CONTROL);
+        response.headers.push((CACHE_CONTROL, HeaderValue::from_static("no-store")));
+    }
+    match body.get() {
+        Value::Null => {}
+        Value::List(_) if is_flow(body.get()) => {
+            if matches!(status.as_u16(), 204 | 304) {
+                return Err(broken("answered a body with a status that has none"));
+            }
+        }
+        Value::Bytes(bytes) => {
+            if matches!(status.as_u16(), 204 | 304) && !bytes.is_empty() {
+                return Err(broken("answered a body with a status that has none"));
+            }
+            response.body = Bytes::copy_from_slice(bytes);
+        }
+        _ => return Err(broken("answered a body that is not bytes, nothing, or a flow")),
+    }
+    Ok(response)
+}
+
+/// The headers of a list `[[name, value]...]` that sets no cookie.
+pub(super) fn headers_of(headers: Value<'_>) -> Result<Vec<(HeaderName, HeaderValue)>, Response> {
+    read_headers(headers, false, false)
+}
+
+fn read_headers(
+    headers: Value<'_>,
+    sets_cookies: bool,
+    head_only: bool,
+) -> Result<Vec<(HeaderName, HeaderValue)>, Response> {
+    let mut found = Vec::new();
+    let Value::List(pairs) = headers else {
         return Err(broken("answered headers that are not a list"));
     };
     for pair in pairs {
@@ -79,29 +114,9 @@ fn cell_response(value: Value<'_>, sets_cookies: bool, head_only: bool) -> Resul
                 return Err(broken(&format!("answered {reason}")));
             }
         }
-        response.headers.push((name, value));
+        found.push((name, value));
     }
-    // An answer that sets a cookie is for one browser: no cache may keep it.
-    if response.headers.iter().any(|(name, _)| name == SET_COOKIE) {
-        response.headers.retain(|(name, _)| name != CACHE_CONTROL);
-        response.headers.push((CACHE_CONTROL, HeaderValue::from_static("no-store")));
-    }
-    match body.get() {
-        Value::Null => {}
-        Value::List(_) if is_flow(body.get()) => {
-            if matches!(status.as_u16(), 204 | 304) {
-                return Err(broken("answered a body with a status that has none"));
-            }
-        }
-        Value::Bytes(bytes) => {
-            if matches!(status.as_u16(), 204 | 304) && !bytes.is_empty() {
-                return Err(broken("answered a body with a status that has none"));
-            }
-            response.body = Bytes::copy_from_slice(bytes);
-        }
-        _ => return Err(broken("answered a body that is not bytes, nothing, or a flow")),
-    }
-    Ok(response)
+    Ok(found)
 }
 
 /// `["flow", number]` or `["given", number]`, as the contract names a flow.

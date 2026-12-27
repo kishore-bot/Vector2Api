@@ -42,7 +42,7 @@ pub(crate) fn settings() -> PaySettings {
 }
 
 pub(crate) fn method() -> Method {
-    Method { number: 0, units: 10_000, allow: String::new() }
+    Method { units: 10_000, allow: String::new() }
 }
 
 pub(crate) fn payment(value: &str, to: &str, nonce: u8) -> String {

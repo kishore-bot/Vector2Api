@@ -12,6 +12,8 @@ pub(crate) const ROLE: &str = "__vector_role__";
 pub(crate) const CONTRACT: &str = "__vector_contract__";
 /// `(module, options)` on a method that a module runs ("work").
 pub(crate) const WORK: &str = "__vector_work__";
+/// `(module, options)`: the module has a step before and after this handler.
+pub(crate) const DOOR: &str = "__vector_door__";
 
 #[derive(FromPyObject)]
 pub(crate) struct UnitMark<'py> {

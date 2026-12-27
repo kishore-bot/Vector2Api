@@ -3,15 +3,20 @@
 use std::fmt;
 use std::task::{Context, Poll};
 
+use std::sync::{Arc, OnceLock};
+
 use bytes::Bytes;
 use http::header::CONTENT_TYPE;
-use http::{HeaderName, HeaderValue, StatusCode};
+use http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 
 /// The source of a stream failed after the response had started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Broken;
 
 type Source = Box<dyn FnMut(&mut Context<'_>) -> Poll<Option<Result<Bytes, Broken>>> + Send>;
+
+/// Where a source puts the trailers of its answer, before it returns `None`.
+pub type Trailers = Arc<OnceLock<HeaderMap>>;
 
 /// A response body that arrives in parts. Dropping it is how a transport stops
 /// the source.
@@ -20,6 +25,8 @@ pub struct Parts {
     /// Sent when nothing happened for a while. It keeps the connection alive
     /// and means nothing to the client.
     pub quiet: Bytes,
+    /// Set for an answer that may end with trailers.
+    end: Option<Trailers>,
 }
 
 impl Parts {
@@ -32,7 +39,20 @@ impl Parts {
         Self {
             source: Box::new(source),
             quiet,
+            end: None,
         }
+    }
+
+    /// The source fills `end` to close the answer with trailers.
+    #[must_use]
+    pub fn with_trailers(mut self, end: Trailers) -> Self {
+        self.end = Some(end);
+        self
+    }
+
+    /// The trailers, once the source has ended. HTTP/2 and 3 carry them.
+    pub fn trailers(&mut self) -> Option<HeaderMap> {
+        self.end.take()?.get().cloned()
     }
 
     pub fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Bytes, Broken>>> {
