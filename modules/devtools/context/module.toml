@@ -1,6 +1,13 @@
+# The MCP server over stdio for coding agents. It runs no code of the app and
+# writes nothing but docs/decisions/ (the tool `decide`).
 [module]
 name = "context"
 about = "Tells coding agents what exists in your app"
-state = "planned"
+state = "trial"
 needs = []
 gives = []
+
+[[programs]]
+name = "context"
+about = "MCP server for coding agents, over standard input and output"
+program = "v2-context"
