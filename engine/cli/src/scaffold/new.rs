@@ -6,6 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use super::names::{Taken, check_project};
+use super::container::{self, Setup};
 use super::{Shape, templates, venv, write};
 use crate::NewApp;
 use crate::modules::Env;
@@ -19,6 +20,8 @@ pub struct Made {
     pub left: Vec<String>,
     /// The wheels are in `.venv`, so its `vector2` is the one to run.
     pub in_venv: bool,
+    /// What the container file was made for; `None`: there is none.
+    pub container: Option<Setup>,
 }
 
 /// The wheel of a module for this app: `Some(version)` when it can be had. With
@@ -93,15 +96,23 @@ pub fn new_app(env: &Env, asked: &NewApp, taken: &Taken) -> Result<Made, String>
         files.push(templates::test_file(templates::FIRST));
         files.push(("conftest.py".to_owned(), templates::CONFTEST.to_owned()));
     }
+    let container = (!asked.no_container).then(|| Setup::new_app(&asked.name, services));
+    if let Some(setup) = &container {
+        files.extend(container::files(setup));
+    }
     let existed = write::is_folder(&root)?;
     if !existed {
         fs::create_dir(&root).map_err(|error| format!("cannot make {}: {error}", root.display()))?;
     }
     let mut made = Made {
         files: write::create(&root, &files)?,
+        container,
         ..Made::default()
     };
     environment(env, asked, &root, testing.is_some(), remote.is_some(), &mut made);
+    if made.container.is_some() {
+        made.left.push(container::NO_CERTIFICATE.into());
+    }
     if testing.is_none() {
         made.left.push(
             "no test was written: the module testing is not installed. vector2 install testing \

@@ -6,10 +6,14 @@
 vector2 new shop                          # shape modular
 vector2 new shop --shape services --from dist
 vector2 new shop --no-install             # only the files, no network
+vector2 new shop --no-container           # without Containerfile
+vector2 new container                     # adds it to the app of this folder
 ```
 
 The folder `shop` must not be there, or be empty. It gets `vector.toml`,
-`app.py`, `features/greetings/`, `pyproject.toml`, `.gitignore` and `AGENTS.md`.
+`app.py`, `features/greetings/`, `pyproject.toml`, `.gitignore`, `AGENTS.md`,
+`Containerfile` and `.dockerignore` (with shape `services` also `compose.yaml`).
+See [container.md](container.md).
 The app is the same in every shape; only `vector.toml` differs.
 
 - **The name** is a plain name of small letters, digits, `_` and `-`: no path,
@@ -27,7 +31,7 @@ The app is the same in every shape; only `vector.toml` differs.
 - **After `--from`** the wheels are in `.venv`: run `.venv/bin/vector2`
   (`.venv\Scripts\vector2` on Windows), not the `vector2` that made the app.
 - `vector.toml` names no flavor but `dev`. `uat` and `release` need certificates
-  first ([settings](settings.md)).
+  first ([settings](settings.md)); the container needs the one of `release`.
 
 ## new feature
 

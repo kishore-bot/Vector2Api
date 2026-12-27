@@ -26,7 +26,7 @@ use self::check::check_app;
 use self::commands::{before_serving, help_text, named_command, run_dev_commands};
 use self::explain::explain_app;
 use self::load::load;
-use self::scaffold::{feature_command, new_command, reshape_command};
+use self::scaffold::{container_command, feature_command, new_command, reshape_command};
 use crate::checking;
 use crate::circles::import_circle;
 use crate::errors::StartupError;
@@ -84,6 +84,7 @@ pub(crate) fn main(py: Python<'_>) -> i32 {
         Command::Child(child) => child_process(py, child),
         Command::New(asked) => new_command(py, &asked),
         Command::NewFeature(asked) => feature_command(py, &asked),
+        Command::NewContainer(target) => container_command(&target),
         Command::Reshape(asked) => reshape_command(py, &asked),
         Command::Modules(job) => return modules_command(py, &job),
         Command::Secrets(action) => return secrets_command(&action),
@@ -192,6 +193,7 @@ fn folder_of(command: &Command) -> Option<PathBuf> {
         Command::Child(child) => Some(child.target.folder()),
         Command::Named(named) => Some(named.target.folder()),
         Command::NewFeature(asked) => Some(asked.target.folder()),
+        Command::NewContainer(target) => Some(target.folder()),
         Command::Reshape(asked) => Some(asked.target.folder()),
         Command::Help
         | Command::Version

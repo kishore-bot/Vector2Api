@@ -6,7 +6,7 @@ use crate::scaffold::Shape;
 use crate::target::Target;
 use crate::texts;
 
-/// `new NAME [--shape S] [--from FOLDER] [--no-install]`.
+/// `new NAME [--shape S] [--from FOLDER] [--no-install] [--no-container]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewApp {
     pub name: String,
@@ -14,6 +14,8 @@ pub struct NewApp {
     /// The folder with the wheels. The index is never asked.
     pub from: Option<PathBuf>,
     pub no_install: bool,
+    /// No `Containerfile` and no `.dockerignore`.
+    pub no_container: bool,
 }
 
 /// `new feature NAME [--service SERVICE] [--app FILE]`.
@@ -113,7 +115,15 @@ pub(crate) fn parse_new(rest: &[String]) -> Result<crate::Command, String> {
             target: target(found.take("--app")),
         }));
     }
-    let mut found = read("new", rest, &["--no-install"], &["--shape", "--from"])?;
+    if rest.first().is_some_and(|word| word == "container") {
+        let mut found = read("new container", &rest[1..], &[], &["--app"])?;
+        if !found.words.is_empty() {
+            return Err("write vector2 new container, with no name".into());
+        }
+        return Ok(crate::Command::NewContainer(target(found.take("--app"))));
+    }
+    let flags = ["--no-install", "--no-container"];
+    let mut found = read("new", rest, &flags, &["--shape", "--from"])?;
     let shape = match found.take("--shape") {
         None => Shape::Modular,
         Some(word) => Shape::parse(&word)
@@ -124,6 +134,7 @@ pub(crate) fn parse_new(rest: &[String]) -> Result<crate::Command, String> {
         shape,
         from: found.take("--from").map(PathBuf::from),
         no_install: found.flags.contains(&"--no-install"),
+        no_container: found.flags.contains(&"--no-container"),
     }))
 }
 
@@ -171,6 +182,21 @@ mod tests {
         assert!(parse_new(&words("a --shape micro")).is_err());
         assert!(parse_new(&words("a --from x --from y")).is_err());
         assert!(parse_new(&words("feature a --shape modular")).is_err());
+    }
+
+    #[test]
+    fn new_reads_the_container_words() {
+        let Ok(Command::New(app)) = parse_new(&words("shop --no-container")) else {
+            panic!("not new")
+        };
+        assert!(app.no_container && !app.no_install);
+        let Ok(Command::NewContainer(target)) = parse_new(&words("container --app a/main.py")) else {
+            panic!("not a container")
+        };
+        assert_eq!(target.source, "a/main.py");
+        assert!(matches!(parse_new(&words("container")), Ok(Command::NewContainer(_))));
+        assert!(parse_new(&words("container shop")).is_err());
+        assert!(parse_new(&words("container --no-install")).is_err());
     }
 
     #[test]

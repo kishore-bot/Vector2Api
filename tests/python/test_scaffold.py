@@ -46,6 +46,27 @@ def test_a_new_app_and_a_new_feature_pass_check(tmp_path, shape):
     clean(app)
 
 
+@pytest.mark.parametrize("shape", ["modular", "services"])
+def test_the_container_file_is_made_and_can_be_left_out(tmp_path, shape):
+    said = vector(tmp_path, "new", "shop", "--shape", shape, "--no-install")
+    assert "[flavors.release.server]" in said
+    app = tmp_path / "shop"
+    assert "flavors.release" not in (app / "vector.toml").read_text()
+    text = (app / "Containerfile").read_text()
+    assert "USER 10001:10001" in text and "--no-index --find-links wheels" in text
+    assert 'ENTRYPOINT ["/opt/venv/bin/vector2", "run", "--flavor", "release"' in text
+    assert "**/*.key" in (app / ".dockerignore").read_text()
+    assert (app / "compose.yaml").is_file() == (shape == "services")
+    said = vector(app, "new", "container")
+    assert "already there" in said and (app / "Containerfile").read_text() == text
+
+    vector(tmp_path, "new", "bare", "--shape", shape, "--no-install", "--no-container")
+    bare = tmp_path / "bare"
+    assert not (bare / "Containerfile").exists() and not (bare / ".dockerignore").exists()
+    said = vector(bare, "new", "container")
+    assert (bare / "Containerfile").is_file() and "[flavors.release.server]" in said
+
+
 def test_nothing_is_overwritten_and_no_bad_name_passes(tmp_path):
     (tmp_path / "shop").mkdir()
     (tmp_path / "shop" / "mine.txt").write_text("mine")

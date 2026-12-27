@@ -41,7 +41,7 @@ fn env(folder: &Path) -> Env {
 }
 
 fn asked(name: &str, shape: Shape) -> NewApp {
-    NewApp { name: name.into(), shape, from: None, no_install: true }
+    NewApp { name: name.into(), shape, from: None, no_install: true, no_container: true }
 }
 
 fn parses(path: &str, text: &str) {

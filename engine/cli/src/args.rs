@@ -71,6 +71,8 @@ pub enum Command {
     New(NewApp),
     /// A new feature in the app of this folder.
     NewFeature(NewFeature),
+    /// The container file for the app of this folder.
+    NewContainer(Target),
     /// `split` and `join`: another shape for one feature.
     Reshape(Reshape),
     /// `install`, `remove`, `list`, `info`: the modules of the app.

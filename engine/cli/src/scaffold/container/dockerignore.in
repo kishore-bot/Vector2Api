@@ -1,0 +1,25 @@
+# What never goes into the image. Podman and Docker both read this file.
+# wheels/ and secrets.toml stay: the build needs the first, and the values of
+# the second are sealed (its key is mounted at run time).
+.git
+**/.venv
+**/.vector
+**/__pycache__
+**/*.pyc
+certs
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.retired
+**/.env
+**/.env.*
+**/*.env
+**/*.db
+**/*.db-*
+**/*.sqlite
+**/*.sqlite3
+**/tests
+**/test_*.py
+**/*_test.py
+**/conftest.py

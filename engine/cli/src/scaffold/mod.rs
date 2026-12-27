@@ -1,9 +1,11 @@
-//! `vector2 new`, `new feature`, `split` and `join`. It lives in the engine's
+//! `vector2 new`, `new feature`, `new container`, `split` and `join`. It lives in the engine's
 //! command line, not in a module: `new` runs where there is no app and no module
 //! yet. What needs Python (the names of its library, the syntax of `app.py`, the
 //! app as the engine read it) comes in as plain data from the `python` crate.
 
 mod app_py;
+mod container;
+mod container_add;
 mod diff;
 mod facts;
 mod feature;
@@ -17,9 +19,13 @@ mod venv;
 mod write;
 
 #[cfg(test)]
+mod container_tests;
+#[cfg(test)]
 mod tests;
 
 pub use app_py::{Spots, wire};
+pub use container::{Program, Setup, commands, installed_program};
+pub use container_add::{Added, new_container};
 pub use facts::{Facts, FeatureFacts, Link};
 pub use feature::{AppSource, new_feature};
 pub use names::{Taken, check_feature, check_project};

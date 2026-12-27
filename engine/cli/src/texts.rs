@@ -29,8 +29,11 @@ Usage:
       standard input, the token in VECTOR_TOKEN. Without --url the app is
       started for this one request.
   vector2 new NAME [--shape monolith|modular|services] [--from FOLDER] [--no-install]
+              [--no-container]
       A new app in the folder NAME, with one feature and .venv. FOLDER holds the
-      wheels; the public index is never asked.
+      wheels; the public index is never asked. It also gets a Containerfile.
+  vector2 new container [--app FILE]
+      Containerfile and .dockerignore for an app that is there.
   vector2 new feature NAME [--service SERVICE] [--app FILE]
       A new feature in features/NAME, given to App(...).
   vector2 split NAME [--dry-run] [--app FILE]

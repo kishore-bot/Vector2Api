@@ -1,4 +1,4 @@
-//! The Python side of `new`, `new feature`, `split` and `join`: the names that
+//! The Python side of `new`, `new feature`, `new container`, `split` and `join`: the names that
 //! Python has taken, the syntax of `app.py`, and the app as the engine reads it.
 //! The work is in `v2_cli::scaffold`.
 
@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-use v2_cli::scaffold::{self, AppSource, Facts, Made, Spots, Taken};
-use v2_cli::{NewApp, NewFeature, Reshape};
+use v2_cli::scaffold::{self, AppSource, Facts, Made, Setup, Spots, Taken};
+use v2_cli::{NewApp, NewFeature, Reshape, Target};
 
 use super::load::load;
 use super::{Failed, Outcome, module_env, set_flavor};
@@ -35,6 +35,9 @@ pub(super) fn new_command(py: Python<'_>, asked: &NewApp) -> Outcome {
         (true, false) => ".venv/bin/vector2",
     };
     println!("next:\n  cd {}\n  {run} check\n  {run} dev", asked.name);
+    if let Some(setup) = &made.container {
+        container_lines(setup);
+    }
     Ok(0)
 }
 
@@ -54,6 +57,29 @@ pub(super) fn feature_command(py: Python<'_>, asked: &NewFeature) -> Outcome {
     tell(&made);
     println!("next: vector2 check");
     Ok(0)
+}
+
+pub(super) fn container_command(target: &Target) -> Outcome {
+    let root = target.folder();
+    let root = std::path::absolute(&root).unwrap_or(root);
+    let added = scaffold::new_container(&root, target).map_err(Failed::Say)?;
+    println!("made the container file:");
+    for file in &added.files {
+        println!("  {file}");
+    }
+    for left in &added.left {
+        println!("left to do: {left}");
+    }
+    container_lines(&added.setup);
+    Ok(0)
+}
+
+/// Build and run with Podman or Docker, whichever is there.
+fn container_lines(setup: &Setup) {
+    println!("container:");
+    for line in scaffold::commands(scaffold::installed_program(), setup) {
+        println!("  {line}");
+    }
 }
 
 fn tell(made: &Made) {
