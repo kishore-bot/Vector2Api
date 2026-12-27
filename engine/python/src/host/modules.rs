@@ -33,6 +33,8 @@ pub(crate) struct Plan {
     /// The modules that say who a caller is (`[auth]`), in the order of use, each
     /// with its service.
     auth: Vec<(String, String)>,
+    /// The `rights` services of those modules, each with its module.
+    rights: Vec<(String, String)>,
     /// The cookie of `[auth]`, when one of them names it.
     cookie: Option<String>,
 }
@@ -109,7 +111,13 @@ impl Plan {
         }
         let caller = loaded.iter().any(|module| module.manifest.caller);
         let (auth, cookie) = auth_of(&loaded)?;
+        let rights = loaded.iter().filter_map(|one| {
+            let service = one.manifest.auth.as_ref()?.rights.clone()?;
+            Some((one.manifest.name.clone(), service))
+        });
+        let rights = rights.collect();
         Ok(Some(Self {
+            rights,
             auth,
             cookie,
             loaded,
@@ -145,6 +153,11 @@ impl Plan {
     /// The modules that say who a caller is, each with its service.
     pub(crate) fn auth(&self) -> &[(String, String)] {
         &self.auth
+    }
+
+    /// The services that say what an account may do today.
+    pub(crate) fn rights(&self) -> &[(String, String)] {
+        &self.rights
     }
 
     /// The cookie that holds the token too.

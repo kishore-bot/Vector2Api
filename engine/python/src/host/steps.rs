@@ -248,7 +248,11 @@ impl Steps {
         let tenant = self.who.as_ref().map(|who| who.tenant().into());
         let writes = self.writes();
         let wrapped = self.wraps() || self.target.as_ref().is_some_and(|one| one.hooks.is_some());
-        Some(Scope::new(tenant, writes == Some(false), writes == Some(true) && wrapped))
+        let scope = Scope::new(tenant, writes == Some(false), writes == Some(true) && wrapped);
+        Some(match &self.who {
+            Some(who) => scope.of(who.user().into(), who.identity.account().copied()),
+            None => scope,
+        })
     }
 
     /// Whether the handler returns a `Flow` that becomes the answer.

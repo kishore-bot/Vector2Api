@@ -43,7 +43,9 @@ pub(crate) struct Durable {
 
 /// None is the one channel of a `shared=True` type.
 pub(crate) type Key = Option<Arc<str>>;
-pub(crate) type Channels = Hub<Key, Item, String>;
+pub(crate) type Channels = Hub<Key, Item, Why>;
+/// Why a flow failed: the exception of a `@state` run. Events never fail.
+pub(crate) type Why = Py<PyAny>;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Settings {

@@ -2,11 +2,13 @@
 engine reads the marks once, when the app is made, and reports every mistake."""
 
 import dataclasses
-from collections.abc import Callable
+import functools
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date
-from typing import Annotated, Literal, dataclass_transform, overload
+from typing import Annotated, Any, Concatenate, Literal, Protocol, dataclass_transform, overload
 
+from vector2._engine import Flow
 from vector2.fields import AdaptiveLimit, Rate
 
 
@@ -220,6 +222,64 @@ def stream(fn=None, /, *, path=None, public=False, allow=None, rate=None):
     """
     mark = OperationMark("GET", path, public, allow, streams=True, rate=rate)
     return _marking("__vector_operation__", mark, fn)
+
+
+@dataclass(frozen=True, slots=True)
+class StateMark:
+    on: type | tuple[type, ...] | None
+    shared: bool
+    at_most: float
+
+
+class Live[**P, T](Protocol):
+    """A `@state` method of an object of the app."""
+
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Awaitable[T]: ...
+    def flow(self, *args: P.args, **kwargs: P.kwargs) -> Flow[T]:
+        """The value now, and a new one after each event of `on`."""
+        ...
+
+
+class State[**P, T]:
+    """A `@state` method. Called, it is the method itself. The engine gives each
+    object of the app its own `.flow`, at the start."""
+
+    def __init__(self, function: Callable[Concatenate[Any, P], Awaitable[T]], mark: StateMark) -> None:
+        functools.update_wrapper(self, function)
+        self.__vector2_state__ = mark
+
+    def __get__(self, instance, owner=None) -> Live[P, T]:
+        return self if instance is None else self.__wrapped__.__get__(instance, owner)
+
+    def __getattr__(self, name):
+        # What the method is marked with stays visible on the class.
+        return getattr(self.__dict__["__wrapped__"], name)
+
+
+class Marks(Protocol):
+    """What `@state(on=...)` gives."""
+
+    def __call__[**P, T](self, method: Callable[Concatenate[Any, P], Awaitable[T]], /) -> State[P, T]: ...
+
+
+@overload
+def state[**P, T](function: Callable[Concatenate[Any, P], Awaitable[T]], /) -> State[P, T]: ...
+@overload
+def state(*, on: type | tuple[type, ...] | None = None, shared: bool = False, at_most: float = 0.05) -> Marks: ...
+def state(function=None, /, *, on=None, shared=False, at_most=0.05):
+    """Makes an `async def` method live data:
+
+        @state(on=OrderPlaced)
+        async def open_orders(self, region: str) -> Board: ...
+
+    Called, it computes once, as without `@state`. `.flow(region)` gives the value
+    now, and a new one after each event of `on` (one event type or a tuple). All
+    readers of the same tenant, user and arguments share one computation.
+    `shared=True`: all users of a tenant share it, for an answer that does not
+    depend on the user. `at_most`: the least seconds between two runs.
+    """
+    mark = StateMark(on, shared, at_most)
+    return (lambda method: State(method, mark)) if function is None else State(function, mark)
 
 
 def versioned[T](

@@ -118,7 +118,7 @@ pub(super) fn behind(world: &PyWorld<'_, '_>, start: &[Step], contract: usize) -
 
 /// The class whose methods the value of a provider has. A function is known by
 /// what it says it gives.
-fn class_of<'py>(world: &PyWorld<'_, 'py>, provider: &Provider) -> Option<Bound<'py, PyAny>> {
+pub(super) fn class_of<'py>(world: &PyWorld<'_, 'py>, provider: &Provider) -> Option<Bound<'py, PyAny>> {
     let source = || world.sources[provider.source as usize].object.clone();
     match provider.kind {
         Kind::Unit | Kind::Class => Some(source()),

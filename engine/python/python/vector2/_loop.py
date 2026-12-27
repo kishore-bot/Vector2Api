@@ -10,6 +10,7 @@ import os
 import signal
 import sys
 
+from vector2._engine import Flow, FlowReading, ModuleFlow
 from vector2._flows import scope as sending
 from vector2._scopes import allowed, gathering, surrounded
 from vector2.errors import DeadlineExceeded, StartupError, VectorError
@@ -125,7 +126,7 @@ async def scoped(steps, sink):
             asker.reset(token)
             steps.close_asker()
         if tenant is not None:
-            tenant[0] = None
+            release(tenant)
             running.reset(before)
 
 
@@ -133,6 +134,15 @@ async def _enter(stack, tenant, writes):
     """Enters what the modules put around a handler."""
     for enter in around:
         await stack.enter_async_context(enter(tenant, writes))
+
+
+def release(held):
+    """Ends what a list of `running` holds: the tenant, and the flows that
+    contracts answered. A flow passed on to a client has given up its reader."""
+    for flow in held[1:]:
+        flow.close()
+    del held[1:]
+    held[0] = None
 
 
 async def working(steps, name, seconds):
@@ -151,9 +161,11 @@ async def working(steps, name, seconds):
         work_id.reset(token)
 
 
-async def nested(call, enter, writes, check):
+async def nested(call, enter, writes, check, flows=False):
     """A call of a contract. With `enter`, what `call` does has a scope of its own
-    for the tenant of the request. `check` copies the answer, in dev."""
+    for the tenant of the request. `check` copies the answer, in dev. With `flows`
+    the answer is a flow: the scope is that of a stream (`writes` is None), and
+    the flow ends with the caller."""
     if writes and gathering.get():
         call.close()
         raise VectorError(
@@ -175,6 +187,8 @@ async def nested(call, enter, writes, check):
                 for one in around:
                     await stack.enter_async_context(one(tenant, writes))
             result = await call
+            if flows:
+                result = _reading(result)
             if box is not None:
                 box.returned()
     finally:
@@ -184,6 +198,17 @@ async def nested(call, enter, writes, check):
             box.end()
             sending.reset(outer)
     return result if check is None else check(result)
+
+
+def _reading(flow):
+    """One reader of what a method of a contract answered, kept by the caller."""
+    if not isinstance(flow, (Flow, FlowReading, ModuleFlow)):
+        raise VectorError(f"a method of a contract that answers Flow[T] must return a flow, not {type(flow).__name__}")
+    reading = aiter(flow)
+    held = running.get()
+    if type(held) is list:
+        held.append(reading)
+    return reading
 
 
 async def pump(items, sink):
@@ -254,6 +279,9 @@ async def _started(app, kind):
 
 
 async def _end(app, server, loop):
+    # Imported here: `_state` uses what this file holds.
+    from vector2 import _state
+
     left = None
     try:
         server.stop(True)
@@ -270,6 +298,8 @@ async def _end(app, server, loop):
             if cut:
                 # Providers are still open, so the handlers can end well.
                 _, left = await asyncio.wait(cut, timeout=_CLEANUP)
+            # Before the providers and modules that a computation may use close.
+            await _state.stop()
             # The answers of cancelled work are with the modules now.
             await _modules_end(app, server)
         finally:

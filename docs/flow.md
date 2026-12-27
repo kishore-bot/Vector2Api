@@ -97,8 +97,12 @@ worker that lives for the whole app from a request: start it in `@on_start`.
   the tenant that had no reader for the longest time loses them first.
 - Between features, write the event in the `api.py` of the feature that sends it.
 - When the app stops, readers get what they hold and then the end.
+- A value that follows events: [state](state.md).
 - `vector2 check` warns about a type that nothing sends or nothing reads.
-- A contract cannot answer a `Flow`.
+- A `@query` of a contract may answer `Flow[T]`: the method returns a flow, the
+  caller reads it with `async for` or passes it on in a `@stream`. It runs with
+  the scope of a stream and ends with its caller. The items are not copied in
+  the flavor `dev`.
 
 ## A flow of a module
 

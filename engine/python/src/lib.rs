@@ -20,7 +20,7 @@ mod _engine {
     #[pymodule_export]
     use crate::declare::{Feature, mark_contract};
     #[pymodule_export]
-    use crate::flows::{Flow, FlowReading, ModuleFlow, Scope, Sender};
+    use crate::flows::{BoundState, Flow, FlowReading, ModuleFlow, Scope, Sender, StateRun};
     #[pymodule_export]
     use crate::host::Contract;
     #[pymodule_export]

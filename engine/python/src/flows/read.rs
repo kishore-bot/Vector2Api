@@ -13,7 +13,7 @@ use v2_flow::{Reader, Refused};
 use v2_schema::parse_json;
 
 use super::answer::Taken;
-use super::event::{Event, Item};
+use super::event::{Event, Item, Why};
 use super::module::ModuleFlow;
 use super::reading::FlowReading;
 use super::scope;
@@ -35,7 +35,7 @@ impl Flow {
     }
 
     /// A new reader for the tenant here. None: the app stops.
-    fn join(&self, py: Python<'_>) -> PyResult<Option<Reader<Item, String>>> {
+    pub(super) fn join(&self, py: Python<'_>) -> PyResult<Option<Reader<Item, Why>>> {
         let scope = scope::current(py)?;
         let key = key(&self.event, scope.as_ref(), "Flow")?;
         match self.event.channels().join(&key) {

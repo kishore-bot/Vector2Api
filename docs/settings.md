@@ -111,6 +111,8 @@ request_deadline = 30
 write_timeout = 10
 drain = 10
 max_work = 64               # runs of work of modules (jobs, events) at once in one worker
+max_states = 1024           # keys of @state at once in one worker
+state_readers = 256         # readers of one key of @state
 slow_step = 0.1              # calls that block longer are logged; 0 turns this off
 ```
 

@@ -27,6 +27,9 @@ pub(crate) struct FlowTypes<'py> {
     values: HashMap<usize, Bound<'py, PyAny>>,
     /// The module `events` is in use.
     pub stored: bool,
+    /// Where a `@stream` passes a `Flow` of a dataclass that is no event, so it
+    /// must be what a `@state` answers: the place and the class.
+    pub passed: Vec<(String, Py<PyAny>)>,
     /// The class of each durable event by its name: the name is what is stored.
     names: HashMap<String, usize>,
 }

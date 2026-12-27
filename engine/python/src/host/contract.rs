@@ -101,6 +101,11 @@ impl Call {
                 target.call(PyTuple::new(py, copies)?, Some(&named))?
             }
         };
+        // A flow has the scope of a stream, and ends with the caller.
+        if method.flows {
+            let arguments = (call, self.enter, py.None(), py.None(), true);
+            return self.nested.bind(py).call1(arguments);
+        }
         // A command always goes through `nested`, which refuses it in `together`.
         if !self.enter && !self.events && self.check.is_none() && !method.writes {
             return Ok(call);
@@ -156,7 +161,8 @@ pub(super) fn make<'py>(
             nested: nested.clone().unbind(),
             enter,
             events,
-            check: dev.then(|| Py::new(py, answer)).transpose()?,
+            // The items of a flow are not copied.
+            check: (dev && !method.flows).then(|| Py::new(py, answer)).transpose()?,
         };
         methods.set_item(&method.name, Bound::new(py, call)?)?;
     }

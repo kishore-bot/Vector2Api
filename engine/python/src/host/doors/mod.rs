@@ -14,6 +14,7 @@ mod web;
 mod web_answer;
 mod web_body;
 mod work;
+mod work_rights;
 
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, Weak};
 use std::time::Duration;
@@ -30,6 +31,7 @@ pub(crate) use paths::{check as check_web, placed as place_web};
 pub(crate) use pulse::{Recording, switched};
 pub(crate) use web::{Shared as WebShared, routes as web_routes};
 pub(crate) use work::WorkDoor;
+pub(crate) use work_rights::Rights;
 
 /// Calls from modules that run at once in one worker. A call past it is refused
 /// at once, never waited for, so a circle of calls cannot hold the worker.

@@ -26,9 +26,9 @@ ready = "login.ready/1"
 [auth]
 verify = "identity.verify/1"
 cookie = "__Host-access"
-# The engine does not read this key yet (it refuses one it does not know). Until it
-# asks `auth.rights/1`, work that runs later keeps only what roles give, and in an
-# app without roles all that was stored with it. To add: rights = "auth.rights/1"
+# Work that runs later than its request keeps a direct permission only while the
+# account still has it, and nothing for an account that is gone.
+rights = "auth.rights/1"
 
 [[provides]]
 type = "vector2.login:Accounts"

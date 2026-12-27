@@ -312,7 +312,12 @@ impl<'py> Handler<'_, 'py> {
         match &passed {
             Some(item) => {
                 let value = item.is_instance_of::<PyType>() && is_value(item);
-                if passes && !value && own(item, "__vector2_event__")?.is_none() {
+                let event = own(item, "__vector2_event__")?.is_some();
+                if passes && !value && !event && tools.is_dataclass(item)? {
+                    // Checked against the `@state` methods once all are read.
+                    let passed = (place.to_string(), item.clone().unbind());
+                    graph.world().flows.passed.push(passed);
+                } else if passes && !value && !event {
                     stop!(
                         "{place} returns Flow[{0}]. A flow that is passed on holds an @event of the \
                          app, or str, int or bool from a module. Loop over it and yield.",

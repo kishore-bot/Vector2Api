@@ -8,14 +8,16 @@ use std::task::{Context, Poll, Wake, Waker};
 
 use pyo3::exceptions::{PyRuntimeError, PyStopAsyncIteration};
 use pyo3::prelude::*;
-use v2_flow::{Got, Reader};
+use v2_flow::{Fault, Got, Reader};
 
-use super::event::Item;
+use super::event::{Item, Why};
 use super::read::{BLOCK, Flow, stored};
 
 pub(super) struct State {
-    pub(super) reader: Option<Reader<Item, String>>,
+    pub(super) reader: Option<Reader<Item, Why>>,
     pub(super) ready: VecDeque<Arc<Item>>,
+    /// Why the flow failed, told once after its last item.
+    failed: Option<Fault<Arc<Why>>>,
     /// The future that the read waits for.
     waiting: Option<Py<PyAny>>,
     missed: u64,
@@ -33,11 +35,12 @@ pub(crate) struct FlowReading {
 }
 
 impl FlowReading {
-    pub(super) fn new(reader: Option<Reader<Item, String>>, durable: bool) -> Self {
+    pub(super) fn new(reader: Option<Reader<Item, Why>>, durable: bool) -> Self {
         Self {
             state: Mutex::new(State {
                 reader,
                 ready: VecDeque::new(),
+                failed: None,
                 waiting: None,
                 missed: 0,
                 past: 0,
@@ -82,7 +85,7 @@ impl State {
             self.missed = reader.missed();
             match got {
                 Poll::Pending => return Poll::Pending,
-                // A channel of events is closed, never failed.
+                // A channel of events is closed; a `@state` may fail.
                 Poll::Ready(got) => {
                     // Nothing after a gap is handed over: the caller would go
                     // on after it, and lose the gap in silence.
@@ -92,6 +95,9 @@ impl State {
                     }
                     if !matches!(got, Ok(Got::More)) {
                         self.reader = None;
+                    }
+                    if let Err(fault) = got {
+                        self.failed = Some(fault);
                     }
                     // What came from the table already is not given twice.
                     block.retain(|item| item.place == 0 || item.place > self.past);
@@ -120,6 +126,25 @@ impl Wake for Woken {
                 .call_method1(py, "call_soon_threadsafe", arguments);
         });
     }
+}
+
+/// A new future of the running loop, and the waker that resolves it.
+pub(super) fn waiter(py: Python<'_>) -> PyResult<(Bound<'_, PyAny>, Waker)> {
+    let running = py.import("asyncio")?.call_method0("get_running_loop")?;
+    let future = running.call_method0("create_future")?;
+    let wake = py.import("vector2._flows")?.getattr("wake")?;
+    let waker = calling(running, wake, future.clone());
+    Ok((future, waker))
+}
+
+/// A waker that has `event_loop` call `function(value)`, from any thread.
+pub(super) fn calling(event_loop: Bound<'_, PyAny>, function: Bound<'_, PyAny>, value: Bound<'_, PyAny>) -> Waker {
+    let woken = Woken {
+        event_loop: event_loop.unbind(),
+        resolve: function.unbind(),
+        future: value.unbind(),
+    };
+    Waker::from(Arc::new(woken))
 }
 
 #[pymethods]
@@ -154,14 +179,8 @@ impl FlowReading {
         let found = match found {
             Poll::Ready(found) => found,
             Poll::Pending => {
-                let running = py.import("asyncio")?.call_method0("get_running_loop")?;
-                let future = running.call_method0("create_future")?;
-                let woken = Woken {
-                    event_loop: running.unbind(),
-                    resolve: py.import("vector2._flows")?.getattr("wake")?.unbind(),
-                    future: future.clone().unbind(),
-                };
-                let waker = Waker::from(Arc::new(woken));
+                let (future, waker) = waiter(py)?;
+
                 let mut state = self.lock();
                 // Looked at again with the real waker, so no send falls between.
                 match state.next(&waker) {
@@ -186,7 +205,11 @@ impl FlowReading {
                 // Came between the two looks: the next read goes on after it.
                 None => self._take(py),
             },
-            None => Err(PyStopAsyncIteration::new_err(())),
+            None => match self.lock().failed.take() {
+                Some(Fault::Failed(error)) => Err(PyErr::from_value(error.bind(py).clone())),
+                Some(Fault::Dropped) => Err(PyRuntimeError::new_err("the computation of this flow is gone")),
+                None => Err(PyStopAsyncIteration::new_err(())),
+            },
         }
     }
 
@@ -264,7 +287,7 @@ mod tests {
     /// What came from the table is not given twice, and nothing after a gap.
     #[test]
     fn a_stored_event_is_given_once_and_never_after_a_gap() {
-        let hub: Hub<u8, Item, String> = Hub::new(Setting::default().buffer(2), 1);
+        let hub: Hub<u8, Item, super::Why> = Hub::new(Setting::default().buffer(2), 1);
         let reading = FlowReading::new(Some(hub.join(&0).expect("room")), true);
         reading.lock().past = 1;
         for place in 1..=2 {

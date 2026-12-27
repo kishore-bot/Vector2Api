@@ -129,6 +129,6 @@ Every name in `forward` gets every event; `take` gives the CloudEvents 1.0 form
 with it. "wait" says that the broker cannot be reached: it uses no try, and the
 pause grows to `retry_max`. The [brokers](brokers.md) use these.
 
-## Not there yet
+## Live data
 
-A contract cannot answer a `Flow`, and there is no `@state`.
+A value that is computed again after each event: [state](state.md).

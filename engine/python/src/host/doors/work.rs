@@ -5,11 +5,12 @@
 use std::sync::{Arc, Weak};
 
 use v2_abi::{Cell, FAILED, OK, REFUSED, Value};
-use v2_core::limits::Gate;
+use v2_core::limits::{Gate, Permit};
 use v2_loader::{Completer, Owned, Switch, cell_answer, failure};
 use v2_schema::parse_json;
-use v2_security::{AccessTable, Identity, MAX_NAME, MAX_PERMISSIONS, Verified, valid_permission};
+use v2_security::{AccessTable, MAX_NAME, MAX_PERMISSIONS, valid_permission};
 
+use super::work_rights::{Direct, Rights, identity_of};
 use super::{Engine, read};
 use crate::bridge::inbox::Inbox;
 use crate::bridge::work_queue::{WorkJob, WorkReply};
@@ -22,6 +23,14 @@ const MOST_TEXT: usize = 500;
 /// The most permission names of a run when the app has roles.
 const MAX_WITH_ROLES: usize = 1024 + MAX_PERMISSIONS;
 
+/// A run that may start, once the rights of its user are known.
+struct Admitted {
+    job: WorkJob,
+    seat: Permit,
+    /// The tenant, the user ("" without one), the stored names and `limited`.
+    asker: Option<(String, String, Vec<String>, bool)>,
+}
+
 /// What the app binds for these services, when its server is made.
 pub(crate) struct WorkDoor {
     /// The place of a method is its number.
@@ -31,6 +40,8 @@ pub(crate) struct WorkDoor {
     pub seats: Arc<Gate>,
     /// The roles of the app, which count for work too.
     pub roles: Option<Arc<AccessTable>>,
+    /// The rights of today, when an auth module can say them.
+    pub rights: Option<Arc<Rights>>,
 }
 
 /// Why a run does not start.
@@ -111,7 +122,7 @@ impl Engine {
         let Some(door) = door.as_ref() else {
             return done.answer(failure(FAILED, "unavailable", "the app is not running"));
         };
-        let (mut job, seat) = match admit(door, asker, args) {
+        let Admitted { mut job, seat, asker: who } = match admit(door, asker, args) {
             Ok(admitted) => admitted,
             Err(Refused(code, message)) => {
                 let message: String = message.chars().take(MOST_TEXT).collect();
@@ -119,58 +130,76 @@ impl Engine {
             }
         };
         job.reply = WorkReply::new(done, seat);
-        let stopping = |job: WorkJob| {
-            job.reply.refuse("E_UNAVAILABLE", "the app is stopping and takes no new work");
+        let roles = door.roles.clone();
+        let inbox = door.inbox.clone();
+        // Work without a user, such as a listener or a schedule, asks nothing.
+        let ask = door.rights.clone().filter(|_| who.as_ref().is_some_and(|who| !who.1.is_empty()));
+        let Some(rights) = ask else {
+            return start(job, who, roles.as_deref(), Direct::NotAsked, &inbox, switch);
         };
-        let Some(inbox) = door.inbox.upgrade() else {
-            return stopping(job);
+        let Some(runtime) = self.runtime() else {
+            return job.reply.refuse("E_UNAVAILABLE", "the app is not running");
         };
-        match inbox.push_work(job) {
-            Ok(id) => {
-                let inbox = door.inbox.clone();
-                switch.arm(move || {
-                    if let Some(inbox) = inbox.upgrade() {
-                        inbox.cancel_work(id);
-                    }
-                });
+        let limit = self.deadline();
+        let cancel = Arc::clone(switch);
+        // Dropping the job (an abort) answers that the work was cancelled.
+        // The task waits until its abort is armed: else it could arm `cancel_work`
+        // first, and the arm below would take that away.
+        let (armed, ready) = tokio::sync::oneshot::channel::<()>();
+        let task = runtime.spawn(async move {
+            if ready.await.is_err() {
+                return;
             }
-            Err(job) => stopping(job),
-        }
+            let (tenant, user) = who.as_ref().map_or(("", ""), |who| (&*who.0, &*who.1));
+            match rights.ask(tenant, user, limit).await {
+                Ok(today) => start(job, who, roles.as_deref(), today, &inbox, &cancel),
+                // The run costs no try: the module asks again later.
+                Err(()) => {
+                    let message = "the rights of the account cannot be read now";
+                    // Not `E_UNAVAILABLE`, which means that every seat is taken.
+                    job.reply.refuse("E_ROLES_UNREAD", message);
+                }
+            }
+        });
+        switch.arm(move || task.abort());
+        // Fails only when the arm has just aborted the task.
+        let _ = armed.send(());
     }
 }
 
-/// Who a run of work acts for. The permissions were stored with the job.
-///
-/// With roles only what today's roles still give counts, and never more than was
-/// stored: the list is also the cap of the identity, so a later `engine.call/1`
-/// cannot get more. That cap alone does not make the caller limited: `limited()`
-/// is what was asked with the job, so login's checks for a full account still let a
-/// full account through. Without roles a limited run is capped to the stored list,
-/// and a run that is not limited has no cap.
-fn identity_of(
+/// Says who the run is for, and gives it to the Python thread.
+fn start(
+    mut job: WorkJob,
+    who: Option<(String, String, Vec<String>, bool)>,
     roles: Option<&AccessTable>,
-    tenant: &str,
-    user: &str,
-    stored: Vec<String>,
-    limited: bool,
-) -> Result<Verified, Refused> {
-    let kept = match roles {
-        None => stored,
-        Some(table) => {
+    today: Direct,
+    inbox: &Weak<Inbox>,
+    switch: &Switch,
+) {
+    if let Some((tenant, user, stored, limited)) = who {
+        match identity_of(roles, &tenant, &user, stored, limited, today) {
+            Ok(identity) => job.who = Some(identity),
             // A code of its own: it is no full house, and the log must say so.
-            let unknown = |_| refused("E_ROLES_UNREAD", "the roles cannot be read now");
-            table.still(tenant, user, &stored).map_err(unknown)?
+            Err(()) => return job.reply.refuse("E_ROLES_UNREAD", "the roles cannot be read now"),
         }
+    }
+    let stopping = |job: WorkJob| {
+        job.reply.refuse("E_UNAVAILABLE", "the app is stopping and takes no new work");
     };
-    let cap = (limited || roles.is_some()).then(|| kept.clone());
-    let mut identity = Identity::new(tenant.to_owned(), user.to_owned(), kept, cap);
-    if !limited {
-        identity = identity.of_full_account();
+    let Some(strong) = inbox.upgrade() else {
+        return stopping(job);
+    };
+    match strong.push_work(job) {
+        Ok(id) => {
+            let inbox = inbox.clone();
+            switch.arm(move || {
+                if let Some(inbox) = inbox.upgrade() {
+                    inbox.cancel_work(id);
+                }
+            });
+        }
+        Err(job) => stopping(job),
     }
-    if roles.is_some() {
-        identity = identity.of_work();
-    }
-    Ok(Verified::new(Arc::new(identity)))
 }
 
 /// Checks the arguments and takes a seat. The reply of the job is not set yet.
@@ -178,7 +207,7 @@ fn admit(
     door: &WorkDoor,
     asker: &str,
     args: &Cell<'_>,
-) -> Result<(WorkJob, v2_core::limits::Permit), Refused> {
+) -> Result<Admitted, Refused> {
     let shape = || {
         refused(
             "E_VALIDATION",
@@ -229,80 +258,16 @@ fn admit(
         let message = "all seats for work are taken ([limits] max_work)";
         return Err(refused("E_UNAVAILABLE", message));
     };
-    let who = tenant
-        .map(|tenant| {
-            let user = user.unwrap_or_default();
-            identity_of(door.roles.as_deref(), tenant, user, permissions, limited)
-        })
-        .transpose()?;
+    let user = user.unwrap_or_default();
+    let who = tenant.map(|tenant| (tenant.to_owned(), user.to_owned(), permissions, limited));
     let job = WorkJob {
         id: 0,
         work,
-        who,
+        who: None,
         input,
         seconds: seconds.unsigned_abs(),
         name,
         reply: WorkReply::empty(),
     };
-    Ok((job, seat))
-}
-
-#[cfg(test)]
-mod tests {
-    use std::time::Duration;
-
-    use v2_security::Roles;
-
-    use super::*;
-
-    fn text(names: &[&str]) -> Vec<String> {
-        names.iter().map(|&name| name.into()).collect()
-    }
-
-    fn who(table: Option<&AccessTable>, stored: &[&str]) -> Option<Verified> {
-        identity_of(table, "acme", "ann", text(stored), false).ok()
-    }
-
-    #[test]
-    fn a_run_of_a_limited_credential_is_limited_with_and_without_roles() {
-        let table = AccessTable::default();
-        table.replace(Roles::default(), None);
-        for roles in [None, Some(&table)] {
-            let run = identity_of(roles, "acme", "ann", text(&["a"]), true).ok().expect("known");
-            assert!(run.limited());
-            assert_eq!(run.identity.cap().map(<[String]>::len), Some(run.identity.counted().len()));
-        }
-    }
-
-    #[test]
-    fn a_run_with_roles_claims_nothing_and_loses_a_role_that_was_taken_away() {
-        let table = AccessTable::default();
-        let mut roles = Roles::default();
-        roles.stored();
-        roles.name("staff", &text(&["orders:read"]));
-        table.replace(roles, None);
-        let run = who(Some(&table), &["staff", "orders:read"]).expect("known");
-        assert!(run.identity.from_work() && run.identity.claims().is_empty());
-        // Ann holds no stored role any more, so neither the name nor its permission stays.
-        assert_eq!(run.identity.cap(), Some(&text(&[])[..]));
-        assert!(!who(None, &["a"]).expect("no roles").identity.from_work());
-    }
-
-    #[test]
-    fn work_never_gets_more_than_today_and_than_was_stored() {
-        let table = AccessTable::default();
-        assert!(who(Some(&table), &["orders:read"]).is_none(), "a table never loaded");
-        let mut roles = Roles::default();
-        roles.name("staff", &text(&["orders:read", "orders:write"]));
-        table.replace(roles, None);
-        let run = who(Some(&table), &["staff", "orders:read", "orders:refund"]).expect("known");
-        let names: Vec<&str> = run.permissions().collect();
-        assert_eq!(names, ["staff", "orders:read"]);
-        // Capped to that, and still a full account.
-        assert!(!run.limited());
-        assert_eq!(run.identity.cap(), Some(&text(&["staff", "orders:read"])[..]));
-        table.replace(Roles::default(), Some(Duration::ZERO));
-        assert!(who(Some(&table), &["orders:read"]).is_none(), "a table too old");
-        assert!(!who(None, &["a"]).expect("no roles").limited());
-    }
+    Ok(Admitted { job, seat, asker: who })
 }

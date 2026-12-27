@@ -13,6 +13,9 @@ pub struct AuthSpec {
     pub verify: String,
     /// The cookie that also holds the token, such as `__Host-access`.
     pub cookie: Option<String>,
+    /// The service that says what an account may do today, such as
+    /// `auth.rights/1`. Work that runs later keeps no more than that.
+    pub rights: Option<String>,
 }
 
 pub(crate) fn auth(root: &Table, place: &str, gives: &[String]) -> Result<Option<AuthSpec>, LoadError> {
@@ -26,8 +29,10 @@ pub(crate) fn auth(root: &Table, place: &str, gives: &[String]) -> Result<Option
     let table = value
         .as_table()
         .ok_or_else(|| fail("auth must be an [auth] table".into()))?;
-    if let Some(key) = table.keys().find(|key| !matches!(key.as_str(), "verify" | "cookie")) {
-        return Err(fail(format!("[auth] has {key}, which is not a setting of it. Use verify and cookie.")));
+    let known = |key: &str| matches!(key, "verify" | "cookie" | "rights");
+    if let Some(key) = table.keys().find(|key| !known(key)) {
+        let message = format!("[auth] has {key}, which is not a setting of it. Use verify, cookie and rights.");
+        return Err(fail(message));
     }
     let verify = table
         .get("verify")
@@ -46,7 +51,18 @@ pub(crate) fn auth(root: &Table, place: &str, gives: &[String]) -> Result<Option
                 .to_owned(),
         ),
     };
+    let rights = match table.get("rights") {
+        None => None,
+        Some(value) => {
+            let name = value
+                .as_str()
+                .ok_or_else(|| fail("[auth] rights must be the name of a service, as a text".into()))?;
+            given(name, "[auth] rights", gives, &fail)?;
+            Some(name.to_owned())
+        }
+    };
     Ok(Some(AuthSpec {
+        rights,
         verify: verify.to_owned(),
         cookie,
     }))
@@ -99,10 +115,11 @@ mod tests {
 
     #[test]
     fn reads_auth_ready_and_prepare() {
-        let text = format!("prepare = \"r/1\"\n{HEAD}ready = \"r/1\"\n[auth]\nverify = \"v/1\"\ncookie = \"__Host-access\"\n");
+        let text = format!("prepare = \"r/1\"\n{HEAD}ready = \"r/1\"\n[auth]\nverify = \"v/1\"\ncookie = \"__Host-access\"\nrights = \"r/1\"\n");
         let found = parse(&text, "module.toml").expect("valid");
         let auth = found.auth.expect("auth");
         assert_eq!((&*auth.verify, auth.cookie.as_deref()), ("v/1", Some("__Host-access")));
+        assert_eq!(auth.rights.as_deref(), Some("r/1"));
         assert_eq!(found.ready.as_deref(), Some("r/1"));
         assert_eq!(found.prepare.as_deref(), Some("r/1"));
     }
@@ -114,6 +131,8 @@ mod tests {
             "[auth]\ncookie = \"__Host-a\"\n",
             "[auth]\nverify = \"v/1\"\ncookie = \"access\"\n",
             "[auth]\nverify = \"v/1\"\nmore = 1\n",
+            "[auth]\nverify = \"v/1\"\nrights = \"other/1\"\n",
+            "[auth]\nverify = \"v/1\"\nrights = 1\n",
             "ready = \"other/1\"\n",
             "prepare = 1\n",
         ] {

@@ -79,6 +79,9 @@ pub struct LimitSettings {
     /// Runs of work (jobs, events, schedules) at once in one worker. Work never
     /// takes the places of requests.
     pub max_work: usize,
+    /// Keys of `@state` at once in one worker, and readers of one key.
+    pub max_states: usize,
+    pub state_readers: usize,
 }
 
 impl Default for LimitSettings {
@@ -106,6 +109,8 @@ impl Default for LimitSettings {
             drain: seconds(10),
             slow_step: Duration::from_millis(100),
             max_work: 64,
+            max_states: 1_024,
+            state_readers: 256,
         }
     }
 }
@@ -207,6 +212,8 @@ impl Config {
             optional("drain", SECONDS, &time(c.drain)),
             optional("slow_step", SECONDS, &time(c.slow_step)),
             optional("max_work", COUNT, &count(c.max_work)),
+            optional("max_states", number(1, 1_000_000), &count(c.max_states)),
+            optional("state_readers", number(1, 65_536), &count(c.state_readers)),
         ];
         self.limits_in_code = Some(code.clone());
         let mut v = self.fields("limits", "Limits", fields)?;
@@ -233,6 +240,8 @@ impl Config {
             drain: v.seconds().unwrap_or(code.drain),
             slow_step: v.seconds().unwrap_or(code.slow_step),
             max_work: v.number().unwrap_or(code.max_work),
+            max_states: v.number().unwrap_or(code.max_states),
+            state_readers: v.number().unwrap_or(code.state_readers),
         })
     }
 

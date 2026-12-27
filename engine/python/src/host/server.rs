@@ -24,7 +24,7 @@ use crate::bridge::encode::Encoder;
 use crate::bridge::inbox::{Answer, Inbox, Message};
 use crate::bridge::pipe::Sink;
 use crate::declare::Operation;
-use crate::flows::Events;
+use crate::flows::{Events, States};
 
 /// Requests started in one turn of the asyncio loop.
 const BATCH: usize = 32;
@@ -137,6 +137,8 @@ pub(super) struct WorkSetup {
     pub routes: Option<Arc<Routes>>,
     /// The events of the app, when it injects `Send` or `Flow`.
     pub flows: Option<Arc<Events>>,
+    /// The computations of `@state`.
+    pub states: Option<Arc<States>>,
 }
 
 /// A running server. Comes from `App.serve`.
@@ -163,6 +165,7 @@ pub(crate) struct Server {
     pub(super) problem: bool,
     /// Set: each handler gets a scope with its tenant.
     pub(super) flows: Option<Arc<Events>>,
+    states: Option<Arc<States>>,
     drain: Duration,
     /// Kept only, for `engine.call` without a port.
     _routes: Option<Arc<Routes>>,
@@ -211,6 +214,7 @@ impl Server {
             asks_work: work.asks,
             problem: work.problem,
             flows: work.flows,
+            states: work.states,
             drain: work.drain,
             _routes: work.routes,
             running: Mutex::default(),
@@ -330,6 +334,10 @@ impl Server {
         // up the drain.
         if let Some(events) = &self.flows {
             events.close();
+        }
+        // Ends the readers of each `@state`, which cancels its computation.
+        if let Some(states) = &self.states {
+            states.close();
         }
         if let Some(net) = &*lock(&self.net) {
             net.stop();

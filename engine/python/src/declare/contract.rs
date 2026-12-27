@@ -11,6 +11,7 @@ use super::marks::{CONTRACT, OPERATION, OperationMark};
 use super::tools::{Parameter, Tools, own, type_name};
 use crate::bridge::encode::Encoder;
 use crate::errors::stop;
+use crate::flows::passed_type;
 use crate::values::is_class;
 
 /// One value of a method: how it is checked, and how it is built again.
@@ -28,8 +29,10 @@ pub(crate) struct Method {
     /// A `@command`, so the call may change data.
     pub writes: bool,
     pub values: Vec<Value>,
-    /// None: it answers nothing.
+    /// None: it answers nothing, or a flow.
     answer: Option<Travel>,
+    /// It answers `Flow[T]`, which the caller reads.
+    pub flows: bool,
 }
 
 /// A contract, read once.
@@ -151,13 +154,30 @@ impl ContractSpec {
                     name: parameter.name,
                 });
             }
-            tools.check_answer(&hints, &place)?;
-            let answer = hints.get_item("return")?.expect("checked");
-            let answer = match answer.is_none() || is_class::<PyNone>(&answer) {
-                true => None,
-                false => Some(travel(tools, &answer, &format!("{place} answers"))?),
+            let flows = match hints.get_item("return")? {
+                Some(hint) => passed_type(tools, &hint)?,
+                None => None,
+            };
+            let answer = match &flows {
+                Some(item) => {
+                    if mark.method != "GET" {
+                        stop!("{place}: a method that answers a Flow only reads. Mark it @query.");
+                    }
+                    // The items are written by who sends them; only their type is checked.
+                    tools.check_value(item, &place)?;
+                    None
+                }
+                None => {
+                    tools.check_answer(&hints, &place)?;
+                    let answer = hints.get_item("return")?.expect("checked");
+                    match answer.is_none() || is_class::<PyNone>(&answer) {
+                        true => None,
+                        false => Some(travel(tools, &answer, &format!("{place} answers"))?),
+                    }
+                }
             };
             methods.push(Method {
+                flows: flows.is_some(),
                 writes: mark.method != "GET",
                 name: member,
                 values,

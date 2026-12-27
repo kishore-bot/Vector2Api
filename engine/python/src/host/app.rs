@@ -8,7 +8,7 @@ use pyo3::types::{PyDict, PyTuple};
 use v2_config::{Config, EventLoop, LimitSettings, ServerSettings, Shape};
 use v2_security::AccessTable;
 
-use crate::declare::StoredCode;
+use crate::declare::{StateMethod, StoredCode};
 
 use super::make::Maker;
 use super::steps::Steps;
@@ -72,6 +72,8 @@ pub(crate) struct App {
     pub(super) works: Vec<Runnable>,
     /// The events of `Send` and `Flow`. None when the app injects neither.
     pub(super) flows: Option<Arc<Events>>,
+    /// The `@state` methods, by the step of the start that makes their object.
+    pub(super) states: Vec<(usize, Vec<Arc<StateMethod>>)>,
     /// What the roles of the code allow. None without roles and rules.
     pub(super) roles: Option<Arc<AccessTable>>,
     /// With `Access(stored=...)`: what the code says, for the module `roles`.

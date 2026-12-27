@@ -16,6 +16,7 @@ use super::doors::check_web;
 use super::make::makers;
 use super::modules;
 use super::reach::{self, Reach};
+use super::states;
 use super::web::Web;
 use super::work::Runnable;
 use crate::declare::{
@@ -153,7 +154,6 @@ pub(super) fn app<'py>(
         let operations = finished.collect::<PyResult<Vec<_>>>()?;
         (plan, operations, work)
     };
-    let flows = world.flows.finish();
     let start = makers(&world, &plan.start, Some(&plan))?;
     let mut compiled = Vec::with_capacity(operations.len());
     for operation in operations {
@@ -196,6 +196,9 @@ pub(super) fn app<'py>(
     let requests = compiled.iter().map(|(one, _)| &one.needs);
     let requests = requests.chain(works.iter().map(|one| &one.method.needs));
     let loaded = reach::classes(&world, &units, &plan.start, requests)?;
+    // Before `finish`: the events of `@state` are events of the app.
+    let states = states::read(&mut world, &tools, &plan.start, &loaded)?;
+    let flows = world.flows.finish();
     let classes = PyTuple::new(py, loaded)?.unbind();
     let unit_gates: Vec<_> = units
         .iter()
@@ -258,6 +261,7 @@ pub(super) fn app<'py>(
         reach,
         works,
         flows,
+        states,
     })
 }
 

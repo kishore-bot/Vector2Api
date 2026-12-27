@@ -15,7 +15,7 @@ use v2_core::{Broken, Parts, Response};
 use v2_flow::{Got, Reader};
 use v2_loader::CallError;
 
-use super::event::Item;
+use super::event::{Item, Why};
 use super::module::{BLOCK, Source};
 use crate::bridge::inbox::Ticket;
 use crate::bridge::pipe::{EVENT_END, EVENT_MAX, EVENT_PREFIX};
@@ -29,7 +29,7 @@ pub(crate) enum Taken {
     /// Events of the app, with what was already taken. No reader: it is over.
     Events {
         ready: VecDeque<Arc<Item>>,
-        reader: Option<Reader<Item, String>>,
+        reader: Option<Reader<Item, Why>>,
         /// Stored events up to this place were read from the table.
         past: i64,
         /// Stored events: a reader that fell behind is cut, never skipped.
@@ -47,7 +47,7 @@ pub(crate) enum Taken {
 impl Taken {
     pub(super) fn new(
         ready: VecDeque<Arc<Item>>,
-        reader: Option<Reader<Item, String>>,
+        reader: Option<Reader<Item, Why>>,
         past: i64,
         durable: bool,
     ) -> Self {
@@ -94,6 +94,11 @@ impl Taken {
                     match open.poll_block(cx, BLOCK, &mut block) {
                         Poll::Pending => return Poll::Pending,
                         Poll::Ready(got) => {
+                            // A failed `@state` run cuts the body, never ends it.
+                            if got.is_err() {
+                                *reader = None;
+                                return Poll::Ready(Some(Err(Broken)));
+                            }
                             // The client connects again with its last id.
                             if *durable && open.missed() > 0 {
                                 *reader = None;

@@ -16,9 +16,10 @@ use super::app::App;
 use super::auth::{Door, FixedTokens};
 use super::direct;
 use super::hooked;
-use super::doors::{About, AccessDoor, WebShared, WorkDoor, infos_of, web_routes};
+use super::doors::{About, AccessDoor, Rights, WebShared, WorkDoor, infos_of, web_routes};
 use super::modules;
 use super::routes::{routes, tenants};
+use super::states;
 use super::net::Net;
 use super::server::{Handler, Loop, Server, WorkSetup};
 use super::steps::Steps;
@@ -41,6 +42,22 @@ fn feature_gates(units: &[Option<(u32, usize)>]) -> Vec<Option<Arc<Gate>>> {
         })
     };
     units.iter().map(one).collect()
+}
+
+/// The services of the auth modules that say what an account may do today.
+fn rights(app_of: &App) -> PyResult<Option<Arc<Rights>>> {
+    let Some(plan) = app_of.modules.as_ref() else {
+        return Ok(None);
+    };
+    let set = modules::current()?;
+    let mut targets = Vec::new();
+    for (module, service) in plan.rights() {
+        match set.target_of(module, service) {
+            Ok(target) => targets.push(target),
+            Err(error) => stop!("{error}"),
+        }
+    }
+    Ok(Rights::new(Arc::downgrade(&set), targets, plan.auth().len()).map(Arc::new))
 }
 
 /// The auth modules of the app, or else its fixed tokens.
@@ -93,6 +110,11 @@ pub(super) fn server<'py>(
         .is_some()
         .then(|| Tools::new(py))
         .transpose()?;
+    // Stored roles are changed by the caller, so their module needs the asker too.
+    let asks = app_of.stored.is_some()
+        || app_of.modules.as_ref().is_some_and(modules::Plan::wants_caller);
+    // Before the handlers are looked up: `.flow` goes on the objects.
+    let states = states::bind(py, app_of, &values, asks)?;
     // Which handlers run in the scope of the modules. Decided here, after `on_open`
     // has loaded the `@db` functions, so no request looks at it again.
     let mut known = vec![None; values.len()];
@@ -100,9 +122,6 @@ pub(super) fn server<'py>(
     for reach in &app_of.reach {
         wraps.push(tools.is_some() && reach.calls_modules(py, &values, &mut known)?);
     }
-    // Stored roles are changed by the caller, so their module needs the asker too.
-    let asks = app_of.stored.is_some()
-        || app_of.modules.as_ref().is_some_and(modules::Plan::wants_caller);
     let mut handlers = Vec::with_capacity(app_of.operations.len());
     let mut directs = Vec::with_capacity(app_of.operations.len());
     let operations = app_of.operations.iter().zip(&wraps).zip(&app_of.reach);
@@ -129,7 +148,8 @@ pub(super) fn server<'py>(
             makers: makers.clone(),
             // The rules run inside what modules put around a handler.
             wraps: ruled || scope && (waits || hooked),
-            calls: tools.is_some() && reach.contract && (waits || hooked),
+            // Also for the flows that a contract answers, which end with the request.
+            calls: (tools.is_some() || app_of.flows.is_some()) && reach.contract && (waits || hooked),
             // A fresh permission is asked for the asker, also before a sync handler.
             asks: asks && (waits || hooked) || operation.rules.as_ref().is_some_and(|rules| rules.fresh),
             early: scope && reads && operation.needs.waits,
@@ -195,6 +215,7 @@ pub(super) fn server<'py>(
             inbox: Arc::downgrade(&inbox),
             seats: Gate::new(app_of.limits.max_work),
             roles: app_of.roles.clone(),
+            rights: rights(app_of)?,
         });
         if let (Some(code), Some(table)) = (&app_of.stored, &app_of.roles) {
             engine.bind_access(AccessDoor { table: table.clone(), code: code.clone() });
@@ -229,6 +250,7 @@ pub(super) fn server<'py>(
         drain: app_of.limits.drain,
         routes,
         flows: app_of.flows.clone(),
+        states,
     };
     Ok(Server::new(
         inbox,

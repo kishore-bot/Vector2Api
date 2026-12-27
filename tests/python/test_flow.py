@@ -375,3 +375,78 @@ class Asker:
 async def test_a_query_of_a_contract_cannot_send(serving):
     async with serving(App(Asker, tokens=TOKENS, config=TCP)) as (client, _):
         assert (await client.call("POST", "/asker/run", None, client.bearer("a"))).status == 500
+
+
+@contract
+class Feed(Protocol):
+    @query
+    async def placed(self) -> Flow[Placed]: ...
+
+
+@service
+class FeedService(Feed):
+    events: Flow[Placed]
+
+    async def placed(self) -> Flow[Placed]:
+        return self.events
+
+
+KEPT: list = []
+
+
+@unit
+class Watcher:
+    feed: Feed
+
+    @stream
+    async def live(self) -> Flow[Placed]:
+        return await self.feed.placed()
+
+    @query
+    async def left(self) -> int:
+        KEPT.append(await self.feed.placed())
+        return 0
+
+
+def watching() -> App:
+    return App(Orders, Watcher, tokens=TOKENS, config=TCP)
+
+
+async def test_a_flow_of_a_contract_goes_to_the_client_for_its_tenant(serving):
+    async with serving(watching()) as (client, _):
+        async def act():
+            await client.call("POST", "/orders/place?order=1", None, client.bearer("g"))
+            await client.call("POST", "/orders/place?order=2", None, client.bearer("a"))
+
+        assert await first_line(client, "/watcher/live", "a", act) == {"order": 2}
+
+
+async def test_a_flow_of_a_contract_ends_with_its_caller(serving):
+    async with serving(watching()) as (client, _):
+        await client.call("GET", "/watcher/left", None, client.bearer("a"))
+        with pytest.raises(StopAsyncIteration):
+            await asyncio.wait_for(anext(KEPT.pop()), 1)
+
+
+@contract
+class Writing(Protocol):
+    @command
+    async def placed(self) -> Flow[Placed]: ...
+
+
+@service
+class WritingService(Writing):
+    events: Flow[Placed]
+
+    async def placed(self) -> Flow[Placed]:
+        return self.events
+
+
+@unit
+class Writes:
+    feed: Writing
+
+
+def test_a_command_of_a_contract_answers_no_flow():
+    with pytest.raises(StartupError, match="only reads"):
+        App(Writes, config=TCP)

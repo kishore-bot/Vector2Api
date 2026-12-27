@@ -16,6 +16,9 @@ use super::event::{Event, Item, Key};
 /// The most events of one request that wait for its commit.
 const HELD: usize = 1024;
 
+/// The tenant, user and account of a caller.
+pub(super) type Who = (Arc<str>, Arc<str>, Option<[u8; 32]>);
+
 struct Held {
     event: Arc<Event>,
     key: Key,
@@ -32,6 +35,8 @@ struct State {
 #[pyclass(frozen, module = "vector2._engine")]
 pub(crate) struct Scope {
     pub(super) tenant: Option<Arc<str>>,
+    /// The user and account of the caller, for the key of a `@state`.
+    user: (Arc<str>, Option<[u8; 32]>),
     /// A query: it may not send.
     pub(super) reads_only: bool,
     state: Mutex<State>,
@@ -42,12 +47,25 @@ impl Scope {
         let held = holds.then(Vec::new);
         Self {
             tenant,
+            user: (Arc::from(""), None),
             reads_only,
             state: Mutex::new(State {
                 held,
                 returned: false,
             }),
         }
+    }
+
+    /// Who the request is of, besides its tenant.
+    pub(crate) fn of(mut self, user: Arc<str>, account: Option<[u8; 32]>) -> Self {
+        self.user = (user, account);
+        self
+    }
+
+    /// The tenant, user and account. None without a tenant.
+    pub(super) fn who(&self) -> Option<Who> {
+        let tenant = self.tenant.clone()?;
+        Some((tenant, self.user.0.clone(), self.user.1))
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -113,7 +131,7 @@ impl Scope {
     fn inner_scope(&self, writes: bool) -> Self {
         // A command that a query calls still cannot send.
         let reads_only = self.reads_only || !writes;
-        Self::new(self.tenant.clone(), reads_only, !reads_only)
+        Self::new(self.tenant.clone(), reads_only, !reads_only).of(self.user.0.clone(), self.user.1)
     }
 
     fn __enter__(slf: Py<Self>) -> Py<Self> {

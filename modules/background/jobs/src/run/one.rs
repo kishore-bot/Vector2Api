@@ -76,7 +76,7 @@ pub(crate) async fn one<P: Port>(
             port.warn_rarely("full", "jobs: the engine takes no work now ([limits] max_work), so the jobs wait");
         }
         Some(NotTaken::Roles) => {
-            let text = "jobs: the roles cannot be read now, so the jobs wait. Check the database of the roles";
+            let text = "jobs: the roles or the rights of a user cannot be read now, so the jobs wait. Check their database";
             port.warn_rarely("roles", text);
         }
         None => {}
