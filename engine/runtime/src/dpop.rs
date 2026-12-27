@@ -11,7 +11,7 @@ use http::header::WWW_AUTHENTICATE;
 use http::{HeaderName, HeaderValue, StatusCode};
 use v2_core::error::refusal;
 use v2_core::{Error, Response};
-use v2_dpop::{Class, Expect, Fault, NonceKey, Replay, Seen, check};
+use v2_dpop::{Address, Class, Expect, Fault, NonceKey, Replay, Seen, check};
 use v2_security::Binding;
 
 use crate::request::Head;
@@ -21,7 +21,7 @@ const NONCE: HeaderName = HeaderName::from_static("dpop-nonce");
 
 /// What the app checks proofs with.
 pub struct Dpop {
-    origins: Vec<String>,
+    origins: Option<Vec<String>>,
     nonce: Option<NonceKey>,
     replay: Replay,
 }
@@ -43,9 +43,10 @@ enum No {
 
 impl Dpop {
     /// `origins`: the public addresses of the server in normal form
-    /// ([`v2_dpop::normal_origin`]), where clients send their requests. A nonce key
-    /// makes every proof hold a nonce of this server (section 8).
-    pub fn new(origins: Vec<String>, nonce: Option<NonceKey>, replay: Replay) -> Self {
+    /// ([`v2_dpop::normal_origin`]), where clients send their requests; `None`, for
+    /// dev only: any address of this computer. A nonce key makes every proof hold a
+    /// nonce of this server (section 8).
+    pub fn new(origins: Option<Vec<String>>, nonce: Option<NonceKey>, replay: Replay) -> Self {
         Self { origins, nonce, replay }
     }
 
@@ -62,7 +63,7 @@ impl Dpop {
         };
         let expect = Expect {
             method: head.method.as_str(),
-            origins: &self.origins,
+            address: self.origins.as_deref().map_or(Address::ThisComputer, Address::Public),
             path: head.path,
             token,
             bound,

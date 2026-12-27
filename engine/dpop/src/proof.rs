@@ -17,12 +17,20 @@ pub const MAX_PROOF: usize = 4096;
 pub const WINDOW: i64 = 60;
 const MAX_JTI: usize = 256;
 
+/// Where clients of this server send their requests.
+#[derive(Clone, Copy)]
+pub enum Address<'a> {
+    /// The public addresses, each in normal form ([`crate::normal_origin`]).
+    Public(&'a [String]),
+    /// Dev only: an address of this computer, with any port.
+    ThisComputer,
+}
+
 /// What the request is, as the server sees it.
 pub struct Expect<'a> {
     /// The method of the request.
     pub method: &'a str,
-    /// The public addresses of the server, each in normal form ([`crate::normal_origin`]).
-    pub origins: &'a [String],
+    pub address: Address<'a>,
     /// The path of the request as received, without the query.
     pub path: &'a str,
     /// The access token of the request. `None` for a request that asks for tokens.
@@ -198,10 +206,24 @@ pub fn check(proof: &[u8], expect: &Expect<'_>) -> Result<Accepted, Fault> {
 /// `htu` without query and fragment is one of the public addresses and the path.
 fn address(htu: &str, expect: &Expect<'_>) -> Result<(), Fault> {
     let sent = normal_url(htu).ok_or(Fault::Address)?;
-    let fits = expect.origins.iter().any(|origin| {
-        normal_url(&format!("{origin}{}", expect.path)).is_some_and(|here| here == sent)
-    });
+    let at = |origin: &str| normal_url(&format!("{origin}{}", expect.path)).is_some_and(|here| here == sent);
+    let fits = match expect.address {
+        Address::Public(origins) => origins.iter().any(|origin| at(origin)),
+        Address::ThisComputer => this_computer(&sent).is_some_and(at),
+    };
     fits.then_some(()).ok_or(Fault::Address)
+}
+
+/// The origin of an address in normal form, when its host is this computer.
+fn this_computer(url: &str) -> Option<&str> {
+    let start = url.find("://")? + 3;
+    let origin = &url[..start + url[start..].find('/')?];
+    let authority = &origin[start..];
+    let host = match authority.rfind(':') {
+        Some(at) if !authority[at..].contains(']') => &authority[..at],
+        _ => authority,
+    };
+    matches!(host, "localhost" | "127.0.0.1" | "[::1]").then_some(origin)
 }
 
 /// With a nonce its time counts and `iat` does not, so the clock of the client

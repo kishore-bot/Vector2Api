@@ -1,6 +1,6 @@
 //! The examples of RFC 9449 (figures 2, 9, 13 and 14).
 
-use crate::{Expect, Fault, check, normal_url, token_hash};
+use crate::{Address, Expect, Fault, check, normal_url, token_hash};
 
 /// Figure 2: a proof for a token request.
 const TOKEN_PROOF: &str = concat!(
@@ -27,7 +27,7 @@ fn the_token_request_of_the_rfc_passes() {
     let origins = ["https://server.example.com".to_owned()];
     let expect = Expect {
         method: "POST",
-        origins: &origins,
+        address: Address::Public(&origins),
         path: "/token",
         token: None,
         bound: None,
@@ -44,7 +44,7 @@ fn the_protected_request_of_the_rfc_passes() {
     let origins = ["https://resource.example.org".to_owned()];
     let expect = |token| Expect {
         method: "GET",
-        origins: &origins,
+        address: Address::Public(&origins),
         path: "/protectedresource",
         token: Some(token),
         bound: Some(JKT),

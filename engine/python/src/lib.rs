@@ -31,6 +31,8 @@ mod _engine {
     #[pymodule_export]
     use crate::host::{test_clock, test_clock_offset, test_run, time_micros};
     #[pymodule_export]
+    use crate::host::DpopKey;
+    #[pymodule_export]
     use crate::host::{remote_asker, remote_asker_end, remote_scope, remote_served};
     #[pymodule_export]
     use crate::host::{App, Asker, Server, Stats, Steps};

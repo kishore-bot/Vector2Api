@@ -1,6 +1,8 @@
 //! The side of the client: a key and proofs, for tests (`vector2.testing`) and
 //! for `vector2 call`. A server never needs this.
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ring::rand::{SecureRandom, SystemRandom};
 use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
 use serde::Serialize;
@@ -55,10 +57,16 @@ impl ClientKey {
         Some(Self { pair, x, y, pkcs8: pkcs8.to_vec() })
     }
 
-    /// The private key, to keep between runs.
+    /// The private key as a text, to keep between runs.
     #[must_use]
-    pub fn pkcs8(&self) -> &[u8] {
-        &self.pkcs8
+    pub fn to_text(&self) -> String {
+        b64(&self.pkcs8)
+    }
+
+    /// A key that [`ClientKey::to_text`] made.
+    #[must_use]
+    pub fn from_text(text: &str) -> Option<Self> {
+        Self::from_pkcs8(&URL_SAFE_NO_PAD.decode(text.trim()).ok()?)
     }
 
     #[must_use]

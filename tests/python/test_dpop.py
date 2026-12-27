@@ -1,0 +1,235 @@
+"""DPoP (RFC 9449) with a real server: bound tokens of the module `login`, a
+stolen token in the hands of another client, one proof on two workers, and the
+nonce. Needs `sqlite`, `login` and `testing`."""
+
+import asyncio
+import os
+import signal
+import subprocess
+import sys
+
+import pytest
+
+from conftest import Client, file_app, make_tables
+from test_login_guide import free_port, wait_for
+
+pytest.importorskip("vector2.login")
+testing = pytest.importorskip("vector2.testing")
+
+PASSWORD = "correct horse battery"
+PUBLIC = "https://api.test"
+ORDERS = """from vector2 import App, query, unit
+
+
+@unit
+class Orders:
+    @query(allow="orders:read")
+    async def mine(self) -> str:
+        return "mine"
+
+    @query(public=True)
+    async def up(self) -> bool:
+        return True
+
+
+app = App(Orders)
+"""
+
+
+def config(folder, dpop: str, server: str = "", security: str = "") -> str:
+    return f"""[server]
+http_tcp = true
+{server}
+[modules]
+use = ["db", "sqlite", "login"]
+
+[db]
+kind = "sqlite"
+name = "{(folder / 'shop.db').as_posix()}"
+
+[security]
+dpop_origins = ["{PUBLIC}"]
+{security}
+[cors]
+origins = ["https://shop.test"]
+
+[login]
+sign_up = true
+tenant = "acme"
+permissions = ["orders:read"]
+api_keys = true
+cookie = true
+origins = ["https://shop.test"]
+dpop = "{dpop}"
+"""
+
+
+async def made(folder, text: str):
+    (folder / "shop_app.py").write_text(ORDERS, encoding="utf-8")
+    namespace: dict = {}
+    exec(ORDERS.replace("app = App(Orders)\n", ""), namespace)
+    app = file_app(folder, text, namespace["Orders"])
+    await make_tables(app, folder)
+    return app
+
+
+def proof(key, method: str, path: str, **more) -> dict:
+    return {"dpop": key.proof(method, PUBLIC + path.split("?")[0], **more)}
+
+
+def with_token(key, token: str, method: str, path: str, **more) -> dict:
+    return {"authorization": f"DPoP {token}", **proof(key, method, path, token=token, **more)}
+
+
+async def sign_up(client: Client, key, name: str = "ann") -> dict:
+    headers = proof(key, "POST", "/auth/sign-up") if key else {}
+    answer = await client.call("POST", "/auth/sign-up", {"username": name, "password": PASSWORD}, headers)
+    assert answer.status == 200, answer.text
+    return answer.json
+
+
+def refused(answer, code: str) -> None:
+    assert answer.status == 401, answer.text
+    challenge = answer.headers["www-authenticate"]
+    assert challenge.startswith("DPoP ") and f'error="{code}"' in challenge and 'algs="ES256"' in challenge, challenge
+
+
+async def test_a_stolen_token_is_of_no_use(tmp_path, serving):
+    app = await made(tmp_path, config(tmp_path, "optional"))
+    owner, thief = testing.DpopKey(), testing.DpopKey()
+    async with serving(app) as (client, _):
+        tokens = await sign_up(client, owner)
+        assert tokens["token_type"] == "DPoP"
+        token = tokens["access_token"]
+        mine = "/orders/mine"
+
+        async def call(headers, path=mine, method="GET"):
+            return await client.call(method, path, None, headers)
+
+        good = with_token(owner, token, "GET", mine)
+        assert (await call(good)).status == 200
+        refused(await call(good), "invalid_dpop_proof")  # the same proof again
+        assert (await call(with_token(owner, token, "GET", mine))).status == 200
+        refused(await call(client.bearer(token)), "invalid_token")
+        refused(await call({**client.bearer(token), **proof(owner, "GET", mine, token=token)}), "invalid_token")
+        refused(await call({"cookie": f"__Host-access={token}", "origin": "https://shop.test"}), "invalid_token")
+        refused(await call({"authorization": f"DPoP {token}"}), "invalid_dpop_proof")
+        refused(await call(with_token(thief, token, "GET", mine)), "invalid_token")
+        refused(await call(with_token(owner, token, "POST", mine)), "invalid_dpop_proof")
+        refused(await call(with_token(owner, token, "GET", "/orders/up")), "invalid_dpop_proof")
+        refused(await call({"authorization": f"DPoP {token}", **proof(owner, "GET", mine)}), "invalid_dpop_proof")
+        refused(await call({"authorization": f"DPoP {token}", **proof(owner, "GET", mine, token="other")}),
+                "invalid_dpop_proof")
+        for seconds in (-90, 90):
+            refused(await call(with_token(owner, token, "GET", mine, seconds=seconds)), "invalid_dpop_proof")
+        assert (await call(with_token(owner, token, "GET", mine, seconds=-45))).status == 200
+        # The query is not part of htu.
+        assert (await call(with_token(owner, token, "GET", "/auth/me"), "/auth/me?x=1")).status == 200
+
+        # A public route reads no token, so it gives nothing to who holds one. The
+        # routes of the module check the same as those of the app.
+        assert (await call(client.bearer(token), "/orders/up")).status == 200
+        refused(await call(client.bearer(token), "/auth/me"), "invalid_token")
+        assert (await call(with_token(owner, token, "GET", "/auth/me"), "/auth/me")).status == 200
+        challenge = (await call({})).headers["www-authenticate"]
+        assert challenge == 'Bearer, DPoP algs="ES256"', challenge
+
+        # The refresh token is bound too, and a thief cannot end the session.
+        body = {"refresh_token": tokens["refresh_token"]}
+        for headers in ({}, proof(thief, "POST", "/auth/refresh")):
+            answer = await client.call("POST", "/auth/refresh", body, headers)
+            assert answer.status == 400 and answer.error == "invalid_dpop_proof", answer.text
+            answer = await client.call("POST", "/auth/logout", body, headers)
+            assert answer.status == 400, answer.text
+        headers = proof(owner, "POST", "/auth/refresh")
+        again = await client.call("POST", "/auth/refresh", body, headers)
+        assert again.status == 200 and again.json["token_type"] == "DPoP", again.text
+        broken = await client.call("POST", "/auth/refresh", body, headers)  # the same proof
+        assert broken.status == 400 and broken.json["error"] == "invalid_dpop_proof", broken.text
+
+        # Without a proof tokens stay bearer tokens, and are not taken as bound ones.
+        plain = await sign_up(client, None, "ben")
+        assert "token_type" not in plain
+        assert (await call(client.bearer(plain["access_token"]))).status == 200
+        refused(await call(with_token(owner, plain["access_token"], "GET", mine)), "invalid_token")
+
+
+async def test_required_gives_and_takes_only_bound_tokens(tmp_path, serving):
+    app = await made(tmp_path, config(tmp_path, "required"))
+    key = testing.DpopKey()
+    async with serving(app) as (client, _):
+        account = {"username": "ann", "password": PASSWORD}
+        answer = await client.call("POST", "/auth/sign-up", account)
+        assert answer.status == 400 and answer.error == "invalid_dpop_proof", answer.text
+        token = (await sign_up(client, key))["access_token"]
+        assert (await client.call("GET", "/orders/mine", None, with_token(key, token, "GET", "/orders/mine"))).status == 200
+        # A browser keeps its cookies; their token does not count in a header.
+        web = await client.call("POST", "/auth/login", account, {"origin": "https://shop.test"})
+        assert web.status == 200, web.text
+        headers = {"origin": "https://shop.test", "content-type": "application/json"}
+        conn = client.open("POST", "/auth/login", account, headers)
+        response = await asyncio.to_thread(conn.getresponse)
+        cookie = next(value for name, value in response.getheaders()
+                      if name.lower() == "set-cookie" and value.startswith("__Host-access="))
+        conn.close()
+        stolen = cookie.split(";")[0].removeprefix("__Host-access=")
+        assert (await client.call("GET", "/orders/mine", None, {"cookie": f"__Host-access={stolen}"})).status == 200
+        refused(await client.call("GET", "/orders/mine", None, client.bearer(stolen)), "invalid_token")
+
+
+async def test_the_nonce_of_the_server_is_asked_for(tmp_path, serving):
+    app = await made(tmp_path, config(tmp_path, "optional", security="dpop_nonce = true"))
+    key = testing.DpopKey()
+    async with serving(app) as (client, _):
+        account = {"username": "ann", "password": PASSWORD}
+        path = "/auth/sign-up"
+        answer = await client.call("POST", path, account, proof(key, "POST", path))
+        assert answer.status == 400 and answer.json["error"] == "use_dpop_nonce", answer.text
+        nonce = answer.headers["dpop-nonce"]
+        # The clock of the client is an hour wrong: the nonce counts, not iat.
+        answer = await client.call("POST", path, account, proof(key, "POST", path, nonce=nonce, seconds=-3600))
+        assert answer.status == 200, answer.text
+        token = answer.json["access_token"]
+        answer = await client.call("GET", "/orders/mine", None, with_token(key, token, "GET", "/orders/mine"))
+        refused(answer, "use_dpop_nonce")
+        headers = with_token(key, token, "GET", "/orders/mine", nonce=answer.headers["dpop-nonce"])
+        assert (await client.call("GET", "/orders/mine", None, headers)).status == 200
+        headers = with_token(key, token, "GET", "/orders/mine", nonce="made-up")
+        refused(await client.call("GET", "/orders/mine", None, headers), "use_dpop_nonce")
+
+
+async def test_off_reads_no_proof(tmp_path, serving):
+    app = await made(tmp_path, config(tmp_path, "off"))
+    key = testing.DpopKey()
+    async with serving(app) as (client, _):
+        tokens = await sign_up(client, key)
+        assert "token_type" not in tokens
+        token = tokens["access_token"]
+        assert (await client.call("GET", "/orders/mine", None, client.bearer(token))).status == 200
+        answer = await client.call("GET", "/orders/mine", None, with_token(key, token, "GET", "/orders/mine"))
+        assert answer.status == 401 and answer.headers["www-authenticate"] == "Bearer"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="several workers need Linux")
+async def test_two_workers_take_one_proof_once(tmp_path):
+    port = free_port()
+    text = config(tmp_path, "optional", server=f"port = {port}\nworkers = 2")
+    await made(tmp_path, text.replace("workers = 2", "workers = 1"))
+    (tmp_path / "vector.toml").write_text(text, encoding="utf-8")
+    (tmp_path / "app.py").write_text(ORDERS + "\nif __name__ == \"__main__\":\n    app.run()\n", encoding="utf-8")
+    log = tmp_path / "server.log"
+    with log.open("w") as out:
+        server = subprocess.Popen([sys.executable, "app.py"], cwd=tmp_path, stdout=out,
+                                  stderr=subprocess.STDOUT, start_new_session=True)
+    try:
+        await asyncio.to_thread(wait_for, port, server, log)
+        await asyncio.sleep(1)
+        client, key = Client(port), testing.DpopKey()
+        token = (await sign_up(client, key))["access_token"]
+        for _ in range(10):
+            headers = with_token(key, token, "GET", "/orders/mine")
+            answers = await asyncio.gather(*[client.call("GET", "/orders/mine", None, headers) for _ in range(12)])
+            assert sorted(one.status for one in answers) == [200] + [401] * 11, log.read_text()
+    finally:
+        os.killpg(server.pid, signal.SIGTERM)
+        server.wait(timeout=30)

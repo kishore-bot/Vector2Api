@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use pyo3::prelude::*;
-use v2_config::{Config, SecuritySettings, ServerSettings};
+use v2_config::{Config, SecuritySettings};
 use v2_dpop::{LocalReplay, NonceKey, Replay, normal_origin, normal_url};
 use v2_runtime::Dpop;
 
@@ -59,22 +59,9 @@ fn origin_of(url: &str) -> Option<String> {
     normal_origin(&url[..end])
 }
 
-/// In dev without an address: this computer, on the port of the app.
-fn loopback(server: &ServerSettings) -> Vec<String> {
-    let port = server.port;
-    let mut schemes = vec!["https"];
-    if server.http_tcp {
-        schemes.push("http");
-    }
-    let hosts = ["localhost", "127.0.0.1", "[::1]"];
-    let all = schemes.iter().flat_map(|scheme| hosts.iter().map(move |host| format!("{scheme}://{host}:{port}")));
-    all.filter_map(|one| normal_origin(&one)).collect()
-}
-
 /// The check of one worker. `shared`: the store and the nonce key of all workers.
 pub(super) fn build(
     asked: &Asked,
-    server: &ServerSettings,
     shared: Option<(Replay, [u8; 32])>,
 ) -> PyResult<Arc<Dpop>> {
     let (replay, random) = match shared {
@@ -84,10 +71,8 @@ pub(super) fn build(
             (Arc::new(LocalReplay::default()) as Replay, key)
         }
     };
-    let origins = match asked.origins.is_empty() {
-        true => loopback(server),
-        false => asked.origins.clone(),
-    };
+    // Only dev may have none: see `asked`.
+    let origins = (!asked.origins.is_empty()).then(|| asked.origins.clone());
     let key = asked.secret.as_ref().map_or(&random[..], |secret| secret.as_bytes());
     let nonce = asked.nonce.then(|| NonceKey::from_secret(key));
     Ok(Arc::new(Dpop::new(origins, nonce, replay)))

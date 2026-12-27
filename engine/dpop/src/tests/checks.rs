@@ -1,6 +1,6 @@
 //! Each check broken once.
 
-use crate::{Accepted, ClientKey, Claims, Expect, Fault, MAX_PROOF, NONCE_LIFE, NonceKey, b64, check, token_hash};
+use crate::{Accepted, Address, ClientKey, Claims, Expect, Fault, MAX_PROOF, NONCE_LIFE, NonceKey, b64, check, token_hash};
 
 const NOW: i64 = 1_800_000_000;
 const TOKEN: &[u8] = b"an.access.token";
@@ -25,7 +25,7 @@ impl Case {
     fn expect<'a>(&'a self, now: i64, nonce: Option<&'a NonceKey>) -> Expect<'a> {
         Expect {
             method: "GET",
-            origins: &self.origins,
+            address: Address::Public(&self.origins),
             path: "/orders",
             token: Some(TOKEN),
             bound: Some(&self.jkt),
@@ -156,5 +156,20 @@ fn a_nonce_takes_the_place_of_the_clock_of_the_client() {
         (Some(key.make(i64::MAX)), NOW),
     ] {
         assert_eq!(run(&proof(nonce.as_deref(), NOW), now).unwrap_err(), Fault::Nonce, "{now}");
+    }
+}
+
+#[test]
+fn in_dev_only_an_address_of_this_computer_counts() {
+    let case = Case::new();
+    let run = |url: &'static str| {
+        let proof = case.key.proof(&claims(url)).unwrap();
+        check(proof.as_bytes(), &Expect { address: Address::ThisComputer, ..case.expect(NOW, None) }).map(drop)
+    };
+    run("https://localhost:8443/orders").unwrap();
+    run("http://127.0.0.1/orders").unwrap();
+    run("https://[::1]:9/orders").unwrap();
+    for other in ["https://api.example.com/orders", "https://localhost.evil.example/orders", "https://localhost/other"] {
+        assert_eq!(run(other).unwrap_err(), Fault::Address, "{other}");
     }
 }

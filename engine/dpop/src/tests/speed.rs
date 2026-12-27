@@ -4,7 +4,7 @@
 use std::time::Instant;
 
 use super::checks::claims;
-use crate::{Class, ClientKey, Expect, LocalReplay, ReplayStore, check};
+use crate::{Address, Class, ClientKey, Expect, LocalReplay, ReplayStore, check};
 
 #[test]
 #[ignore = "a measurement, not a check"]
@@ -18,7 +18,7 @@ fn time_of_one_check() {
     let store = LocalReplay::default();
     let expect = Expect {
         method: "GET",
-        origins: &origins,
+        address: Address::Public(&origins),
         path: "/orders",
         token: request.token,
         bound: Some(&jkt),

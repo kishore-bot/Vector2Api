@@ -11,6 +11,7 @@ validation and the response model. Add `testing` to `[modules] use` for the dev
 flavor. The module never opens in `release`, and refuses an app with a database
 that is not marked for tests."""
 
+from vector2 import _engine
 from vector2.testing._blocking import Blocking
 from vector2.testing._client import Client, Response, caller
 from vector2.testing._clock import MovedClock
@@ -21,6 +22,7 @@ from vector2.testing._sent import Sent, SentAttachment, SentCall, SentEvent, Sen
 __all__ = [
     "Blocking",
     "Client",
+    "DpopKey",
     "JobFailed",
     "JobRun",
     "MovedClock",
@@ -35,3 +37,6 @@ __all__ = [
     "SentMessage",
     "caller",
 ]
+
+# For a test of bound tokens (`dpop` of the login): a key of a client and its proofs.
+DpopKey = _engine.DpopKey

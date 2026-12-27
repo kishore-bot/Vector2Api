@@ -18,7 +18,7 @@ use ring::digest::{SHA256, digest};
 
 pub use make::{ClientKey, Claims};
 pub use nonce::{NONCE_LIFE, NonceKey};
-pub use proof::{Accepted, Expect, Fault, MAX_PROOF, WINDOW, check};
+pub use proof::{Accepted, Address, Expect, Fault, MAX_PROOF, WINDOW, check};
 pub use replay::{BUCKET, Class, LocalReplay, REPLAY_SHARDS, Replay, ReplayStore, SHARD_BYTES, SLOT, Seen, bucket_of, take};
 pub use uri::{normal_origin, normal_url};
 

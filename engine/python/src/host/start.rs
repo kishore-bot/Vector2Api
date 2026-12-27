@@ -301,8 +301,7 @@ pub(super) fn server<'py>(
     let mut app = app_of.web.apply(app, languages)?;
     if let Some(asked) = &app_of.dpop {
         let shared = taken.as_ref().and_then(|taken| taken.replay.clone());
-        let server = app_of.settings(host.clone(), port);
-        app = app.with_dpop(dpop::build(asked, &server, shared)?);
+        app = app.with_dpop(dpop::build(asked, shared)?);
     }
     let app = app
         .with_clock(v2_loader::test_now)
