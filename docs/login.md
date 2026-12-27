@@ -149,6 +149,53 @@ class Team:
 
 Add `Team` to your app: `app = App(Orders, Team)`.
 
+## A fresh login for dangerous routes
+
+A token lives on through refreshes for up to 30 days. A route that moves money
+should ask more: that the person typed the password, or used the passkey, a
+moment ago (step-up, RFC 9470).
+
+```python
+from vector2 import command, unit
+
+
+@unit
+class Money:
+    @command(fresh="5m")
+    async def close_account(self) -> str:
+        return "closed"
+
+    @command(allow="money:send")
+    async def send(self) -> str:
+        return "sent"
+```
+
+A permission can ask for it too, for every route that has it in `allow=` (of
+the app and of modules):
+
+```toml
+[security]
+fresh = ["money:send=5m"]
+```
+
+An older login gets 401 with the header
+`WWW-Authenticate: Bearer error="insufficient_user_authentication", ..., max_age="300"`.
+The client asks for the password or passkey again, sends it to `/auth/login`
+(or `/auth/passkeys/login`), and repeats the request with the new token. A
+refresh does not help: it keeps the time of the login (`auth_time` in the
+token).
+
+- API keys and the fixed `tokens=` of dev stand for no login: they never pass.
+- After a password change with two-step login on, log in again: the code was
+  not given.
+- `@command` and `@query` take `fresh=`; for a stream or a `@session` use the
+  list in `[security]`. A session is closed when its login grows too old.
+- Work in the background and calls between services of a split app, which do not
+  carry the token, never pass.
+- With `oidc`, the provider's `auth_time` claim counts; its website sessions
+  never pass.
+- A website on another host reads the header only if `[cors]` exposes it.
+
 ## When a session ends
 
 Logout, "log out everywhere", a new password, switching an account off and

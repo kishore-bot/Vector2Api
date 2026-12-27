@@ -170,6 +170,7 @@ hsts_seconds = 31536000      # 0 in dev, one year otherwise
 hsts_subdomains = false
 referrer_policy = "no-referrer"
 frame_options = "DENY"       # or "SAMEORIGIN"
+# fresh = ["money:send=5m"]  # these permissions need a recent login (login.md)
 # content_security_policy = "default-src 'self'"   # one line, ASCII
 ```
 

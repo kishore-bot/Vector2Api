@@ -16,7 +16,7 @@ goes out as it is.
 | Status | `code` | Who answers it, and when |
 | --- | --- | --- |
 | 400 | `E_BAD_REQUEST` | The request cannot be read: not JSON, not UTF-8, a broken head or query string, a bad `Idempotency-Key`. |
-| 401 | `E_UNAUTHORIZED` | No caller, or a token that does not count. `Unauthorized`. |
+| 401 | `E_UNAUTHORIZED` | No caller, or a token that does not count. `Unauthorized`. A login too old for `fresh=` says `insufficient_user_authentication` ([login.md](login.md)). |
 | 403 | `E_FORBIDDEN` | The caller may not do this. `Forbidden`. |
 | 404 | `E_NOT_FOUND` | No route, or `NotFound`. |
 | 405 | `E_METHOD` | The path does not support the method. |

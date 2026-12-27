@@ -62,6 +62,8 @@ pub(crate) struct OperationMark<'py> {
     pub share: bool,
     pub session: bool,
     pub once: bool,
+    /// `fresh="5m"`: the most seconds since the login, as text.
+    pub fresh: Option<String>,
 }
 
 #[derive(FromPyObject)]

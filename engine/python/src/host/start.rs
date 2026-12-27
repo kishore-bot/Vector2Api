@@ -255,6 +255,17 @@ pub(super) fn server<'py>(
             Err(why) => stop!("vector.toml [security]: {name} {why}"),
         }
     }
+    // `[security] fresh`: every route with that permission, also one of a module.
+    for (name, seconds) in &app_of.fresh {
+        let mut found = false;
+        for route in &mut routes {
+            found |= route.fresh_for(name, *seconds);
+        }
+        // A service of a split app has only its own routes.
+        if !found && app_of.part.is_none() {
+            stop!("vector.toml [security]: fresh names {name:?}, which no route asks for with allow=");
+        }
+    }
     let app = match Routes::new(routes) {
         Ok(app) => app,
         Err(error) => stop!("{error}"),

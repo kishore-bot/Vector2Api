@@ -17,6 +17,24 @@ pub struct SecuritySettings {
     /// A request that writes with this cookie needs an `Origin` of this server
     /// or of `[cors] origins`.
     pub session_cookie: Option<String>,
+    /// Permissions that need a recent login: `(name, seconds)`.
+    pub fresh: Vec<(String, u32)>,
+}
+
+/// `"30s"`, `"5m"`, `"12h"` or `"7d"` as seconds, for the age of a login.
+pub fn login_age(text: &str) -> Option<u32> {
+    let unit = match text.as_bytes().last()? {
+        b's' => 1,
+        b'm' => 60,
+        b'h' => 3600,
+        b'd' => 86_400,
+        _ => return None,
+    };
+    let digits = &text[..text.len() - 1];
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<u32>().ok()?.checked_mul(unit).filter(|s| (1..=30 * 86_400).contains(s))
 }
 
 impl Config {
@@ -36,6 +54,7 @@ impl Config {
             optional("frame_options", choice(["DENY", "SAMEORIGIN"]), "\"DENY\""),
             optional("content_security_policy", TEXT, "null"),
             optional("session_cookie", TEXT, "null"),
+            optional("fresh", Type::List { item: Box::new(TEXT), min_len: 0, max_len: 64 }, "[]"),
         ];
         let mut values = self.fields("security", "SecuritySettings", fields)?;
         let send = values.flag().unwrap_or(true);
@@ -81,9 +100,18 @@ impl Config {
         if !send {
             headers.clear();
         }
+        let mut fresh = Vec::new();
+        for line in values.texts().unwrap_or_default() {
+            let found = line.split_once('=').and_then(|(name, age)| Some((name.trim(), login_age(age.trim())?)));
+            let Some((name, seconds)) = found.filter(|(name, _)| !name.is_empty()) else {
+                refuse!("vector.toml [security]: fresh has lines such as \"money:send=5m\" (s, m, h or d, at most 30d)");
+            };
+            fresh.push((name.to_owned(), seconds));
+        }
         Ok(SecuritySettings {
             headers,
             session_cookie,
+            fresh,
         })
     }
 }
@@ -107,6 +135,17 @@ mod tests {
         let hsts = ("strict-transport-security", "max-age=31536000".to_owned());
         assert_eq!(found.headers.last(), Some(&hsts));
         assert_eq!(found.session_cookie, None);
+    }
+
+    #[test]
+    fn fresh_is_a_list_of_permissions_with_an_age() {
+        let text = "[security]\nfresh = [\"money:send=5m\", \"keys:make = 1h\"]\n";
+        let found = Config::of_text(text, "dev").unwrap().security().unwrap();
+        assert_eq!(found.fresh, [("money:send".to_owned(), 300), ("keys:make".to_owned(), 3600)]);
+        for bad in ["money:send", "money:send=", "money:send=0s", "money:send=5", "=5m", "a=31d", "a=-1s"] {
+            let text = format!("[security]\nfresh = [\"{bad}\"]\n");
+            assert!(Config::of_text(&text, "dev").unwrap().security().is_err(), "{bad}");
+        }
     }
 
     #[test]

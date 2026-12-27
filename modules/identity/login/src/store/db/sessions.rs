@@ -18,6 +18,7 @@ const AT: Arg = Arg::int("epoch");
 const SESSION: Arg = Arg::text("session");
 const IDLE: Arg = Arg::int("expires");
 const ENDS: Arg = Arg::int("ends");
+const PROVEN: Arg = Arg::int("authenticated");
 const NAMED: Arg = Arg::text("sid");
 const KEPT: Arg = Arg::int("until");
 const NOW: Arg = Arg::int("now");
@@ -27,14 +28,15 @@ const MOST: Arg = Arg::int("most");
 pub(super) fn functions() -> Vec<Function> {
     let one = |fun, args: &[Arg], step| Function::new(fun, args).then(step).gives_count();
     vec![
-        Function::new(ADD_SESSION, &[SESSION, WHO, HASH, AT, IDLE, ENDS]).then(
+        Function::new(ADD_SESSION, &[SESSION, WHO, HASH, AT, IDLE, ENDS, PROVEN]).then(
             add(SESSIONS)
                 .set(ID.set(SESSION))
                 .set(USER_ID.set(WHO))
                 .set(DIGEST.set(HASH))
                 .set(EPOCH.set(AT))
                 .set(EXPIRES.set(IDLE))
-                .set(ENDS_AT.set(ENDS)),
+                .set(ENDS_AT.set(ENDS))
+                .set(AUTH_AT.set(PROVEN)),
         ),
         Function::new(ROTATE, &[SESSION, OLD, HASH, NOW, IDLE])
             .then(
@@ -46,7 +48,7 @@ pub(super) fn functions() -> Vec<Function> {
                     .set(DIGEST.set(HASH))
                     .set(EXPIRES.set(IDLE)),
             )
-            .gives(&[USER_ID, EPOCH, ENDS_AT]),
+            .gives(&[USER_ID, EPOCH, ENDS_AT, AUTH_AT]),
         // Both or nothing: a session that is gone notes nothing, so a stranger who
         // sends made-up ids cannot fill the table.
         Function::new(END_SESSION, &[SESSION, NAMED, KEPT])

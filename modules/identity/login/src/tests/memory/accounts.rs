@@ -192,7 +192,7 @@ impl AccountStore for Memory {
             let session = d.sessions.get_mut(id).filter(|s| s.digest == old && s.expires > now && s.ends > now)?;
             session.digest = new.to_owned();
             session.expires = idle;
-            Some(Rotated { user: session.user.clone(), epoch: session.epoch, ends: session.ends })
+            Some(Rotated { user: session.user.clone(), epoch: session.epoch, ends: session.ends, authenticated: session.authenticated })
         })
     }
 

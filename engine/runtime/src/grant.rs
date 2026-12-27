@@ -1,10 +1,13 @@
 //! Who sends a request, and whether it may use the route: the credentials (401),
-//! the permission (403) and the write rule of the session cookie (403).
+//! the permission (403), the age of the login (401) and the write rule of the
+//! session cookie (403).
 
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use http::header::AUTHORIZATION;
 use v2_core::pulse::{SpanKind, Trace};
+use v2_core::error::login_too_old;
 use v2_core::{Error, Response};
 use v2_security::{Access, Authenticator, Caller, Identity, Refusal, bearer_token};
 
@@ -109,7 +112,18 @@ pub(crate) fn permitted(route: &Route, identity: &Identity) -> Result<Option<Acc
     }) {
         return Err(Response::from(Error::Forbidden));
     }
+    // Last, so that a caller who may never use the route is not asked to log in again.
+    if let Some(max_age) = route.login_age
+        && !identity.logged_in_within(max_age, unix_now())
+    {
+        return Err(login_too_old(max_age));
+    }
     Ok(access)
+}
+
+fn unix_now() -> i64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map_or(i64::MAX, |past| i64::try_from(past.as_secs()).unwrap_or(i64::MAX))
 }
 
 /// The same for a numbered caller.
@@ -126,6 +140,10 @@ fn allowed(route: &Route, auth: &dyn Authenticator, caller: Caller) -> Result<Op
         None => !auth.permits(caller, name),
     }) {
         return Err(Response::from(Error::Forbidden));
+    }
+    // A fixed token stands for no login, so it is never a recent one.
+    if let Some(max_age) = route.login_age {
+        return Err(login_too_old(max_age));
     }
     Ok(access)
 }

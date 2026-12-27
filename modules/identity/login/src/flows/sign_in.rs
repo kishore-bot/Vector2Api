@@ -127,7 +127,11 @@ pub(crate) async fn change_password(
     }
     account.epoch += 1;
     ended(state, &account.id, account.epoch);
-    let mut tokens = session::start(state, &account).await?;
+    // With two-step login the old password alone is not a whole login.
+    let mut tokens = match two_step::is_on(state, &account.id).await? {
+        true => session::start_unproven(state, &account).await?,
+        false => session::start(state, &account).await?,
+    };
     if state.config.api_keys {
         // The password is changed already: a count that fails is only left out.
         match state.store.keys_of(&account.id).await {

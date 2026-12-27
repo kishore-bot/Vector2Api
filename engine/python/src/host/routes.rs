@@ -219,6 +219,9 @@ pub(super) fn routes<'a>(
         if let Some(permission) = &from.allow {
             route = route.allow(permission);
         }
+        if let Some(seconds) = from.fresh {
+            route = route.fresh(seconds);
+        }
         if let Some(most) = max_body {
             route = route.max_body(most);
         }

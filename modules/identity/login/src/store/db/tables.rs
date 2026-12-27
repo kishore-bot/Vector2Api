@@ -7,7 +7,7 @@
 //! | Table | Key | Fields | Unique | Index |
 //! | --- | --- | --- | --- | --- |
 //! | `v2_users` | id | tenant, username, password, epoch, permissions, enabled, confirmed, known | username | |
-//! | `v2_sessions` | id | user_id (cascade), digest, epoch, expires, ends | | user_id; expires |
+//! | `v2_sessions` | id | user_id (cascade), digest, epoch, expires, ends, authenticated | | user_id; expires |
 //! | `v2_keys` | id | user_id (cascade), digest, tenant, name, cap, expires | digest | user_id |
 //! | `v2_totp` | id (the user's) | user_id (cascade), sealed, enabled, last_step, epoch | | |
 //! | `v2_recovery` | id (hash) | user_id (cascade) | | user_id |
@@ -67,6 +67,7 @@ pub(super) const ADDED: Col = Col::int("added");
 pub(super) const LAST_USED: Col = Col::int("last_used");
 pub(super) const ADDRESS: Col = Col::text("address");
 pub(super) const UNTIL: Col = Col::int("until");
+pub(super) const AUTH_AT: Col = Col::int("authenticated");
 pub(super) const STARTS: Col = Col::int("starts");
 pub(super) const ALONE: Col = Col::bool("alone");
 
@@ -90,6 +91,8 @@ pub(super) fn tables() -> [Table; 11] {
             .column(EXPIRES)
             // A session of before this column has ended: its next refresh is refused.
             .column_or(ENDS_AT, 0)
+            // A session of before this column never counts as a recent login.
+            .column_or(AUTH_AT, 0)
             .index(&[USER_ID])
             .index(&[EXPIRES]),
         owned(KEYS)

@@ -80,6 +80,8 @@ pub(crate) struct Operation {
     pub path: String,
     pub public: bool,
     pub allow: Option<String>,
+    /// `fresh=`, in seconds.
+    pub fresh: Option<u32>,
     pub essential: bool,
     pub streams: bool,
     /// A `@stream` that returns a `Flow` instead of yielding.
@@ -555,6 +557,7 @@ impl<'py> Handler<'_, 'py> {
                 path,
                 public: mark.public,
                 allow: said.permission,
+                fresh: self.fresh()?,
                 essential: mark.essential,
                 streams,
                 passes,
@@ -760,6 +763,18 @@ impl<'py> Handler<'_, 'py> {
             );
         }
         Ok(())
+    }
+
+    fn fresh(&self) -> PyResult<Option<u32>> {
+        let (mark, place) = (&self.mark, &self.place);
+        let Some(text) = &mark.fresh else { return Ok(None) };
+        if mark.public {
+            stop!("{place}: use either public=True or fresh, because a login needs a caller");
+        }
+        match v2_config::login_age(text) {
+            Some(seconds) => Ok(Some(seconds)),
+            None => stop!("{place}: fresh is a time such as \"5m\" or \"1h\" (s, m, h or d, at most 30d)"),
+        }
     }
 
     fn rate(&self) -> PyResult<Option<RouteRate>> {

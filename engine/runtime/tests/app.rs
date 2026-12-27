@@ -545,3 +545,51 @@ fn a_stream_is_opened_only_as_a_stream_and_under_the_checks_of_a_call() {
     assert_eq!(app.admit_inner_stream(0, who(&["write"]), parts).unwrap_err().status, 422);
     assert_eq!(app.admit_inner(1, who(&["write"]), parts).unwrap_err().status, 422);
 }
+
+#[test]
+fn a_fresh_route_asks_for_a_recent_login_from_a_request_and_from_a_module() {
+    /// The token is the age of the login in seconds, `none` for an unknown one.
+    struct Aged;
+    impl IdentityAuthenticator for Aged {
+        fn verify(&self, token: &[u8]) -> Result<Arc<Identity>, Refusal> {
+            let text = std::str::from_utf8(token).map_err(|_| Refusal::Unknown)?;
+            let now = std::time::UNIX_EPOCH.elapsed().map_err(|_| Refusal::Unknown)?.as_secs() as i64;
+            let at = text.parse::<i64>().ok().map(|age| now - age);
+            let identity = Identity::new("t".into(), "u".into(), vec!["send".into()], None);
+            Ok(Arc::new(identity.with_authenticated(at)))
+        }
+    }
+
+    struct Fixed;
+    impl Authenticator for Fixed {
+        fn verify(&self, _: &[u8]) -> Option<Caller> {
+            Some(Caller { id: 0, tenant: 0 })
+        }
+    }
+
+    let route = || Route::new(Method::GET, "/", |_, _| Reply::Now(Response::empty(http::StatusCode::OK)));
+    assert!(matches!(App::new(vec![route().fresh(300)]), Err(BuildError::BadPermission(..))));
+
+    let app = App::new(vec![route().identity_bearer(Arc::new(Aged)).fresh(900).fresh(300)]).unwrap();
+    assert_eq!(send(&app, Method::GET, "/", "", &["Bearer 10"]).status, 200);
+    for old in ["Bearer 301", "Bearer none"] {
+        let refused = send(&app, Method::GET, "/", "", &[old]);
+        assert_eq!(refused.status, 401, "{old}");
+        let challenge = refused.headers.iter().find(|(name, _)| *name == WWW_AUTHENTICATE).unwrap();
+        assert_eq!(
+            challenge.1,
+            "Bearer error=\"insufficient_user_authentication\", \
+             error_description=\"More recent authentication is required\", max_age=\"300\""
+        );
+    }
+    assert_eq!(send(&app, Method::GET, "/", "", &[]).status, 401);
+
+    let parts = || Ok(InnerParts { path: Vec::new(), query: String::new(), body: Vec::new() });
+    let aged = |token: &[u8]| Aged.verify(token).unwrap();
+    assert!(app.admit_inner(0, Some(aged(b"10")), parts).is_ok());
+    assert_eq!(app.admit_inner(0, Some(aged(b"400")), parts).unwrap_err().status, 401);
+
+    // A numbered caller stands for no login.
+    let app = App::new(vec![route().bearer(Arc::new(Fixed)).fresh(300)]).unwrap();
+    assert_eq!(send(&app, Method::GET, "/", "", &["Bearer x"]).status, 401);
+}

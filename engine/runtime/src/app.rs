@@ -84,6 +84,7 @@ impl App {
                 .permission
                 .as_deref()
                 .is_some_and(|permission| route.auth.is_none() || !valid_permission(permission))
+                || (route.login_age.is_some() && route.auth.is_none())
             {
                 return Err(BuildError::BadPermission(
                     route.method.clone(),

@@ -39,6 +39,8 @@ pub struct Route {
     pub(crate) auth: Option<Bearer>,
     pub(crate) cookie: Option<Arc<CookieLogin>>,
     pub(crate) permission: Option<Box<str>>,
+    /// Seconds: the login of the caller is at most this old.
+    pub(crate) login_age: Option<u32>,
     pub(crate) access: Option<Arc<AccessTable>>,
     pub(crate) path_params: Vec<Param>,
     pub(crate) query: QuerySchema,
@@ -97,6 +99,7 @@ impl Route {
             auth: None,
             cookie: None,
             permission: None,
+            login_age: None,
             access: None,
             path_params: Vec::new(),
             query: QuerySchema::default(),
@@ -200,6 +203,23 @@ impl Route {
     pub fn cookie(mut self, login: Arc<CookieLogin>) -> Self {
         self.cookie = Some(login);
         self
+    }
+
+    /// The login of the caller is at most `seconds` old, or the answer is 401
+    /// with `insufficient_user_authentication`. A numbered caller never passes.
+    pub fn fresh(mut self, seconds: u32) -> Self {
+        // Two places may ask: the stricter one counts.
+        self.login_age = Some(self.login_age.map_or(seconds, |other| other.min(seconds)));
+        self
+    }
+
+    /// The same, only for a route whose `allow` is this permission. `true`: it was.
+    pub fn fresh_for(&mut self, permission: &str, seconds: u32) -> bool {
+        let asked = self.permission.as_deref() == Some(permission);
+        if asked {
+            self.login_age = Some(self.login_age.map_or(seconds, |other| other.min(seconds)));
+        }
+        asked
     }
 
     /// Requires the verified caller to hold this permission before dispatch.

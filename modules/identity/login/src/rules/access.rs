@@ -31,6 +31,9 @@ pub(crate) struct Claims {
     pub(crate) sid: String,
     pub(crate) iat: i64,
     pub(crate) exp: i64,
+    /// When the person logged in. A refresh keeps it (step-up, RFC 9470).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) auth_time: Option<i64>,
     pub(crate) permissions: Vec<String>,
 }
 
@@ -49,6 +52,7 @@ pub(crate) struct Subject<'a> {
     pub(crate) permissions: &'a [String],
     pub(crate) epoch: i64,
     pub(crate) sid: &'a str,
+    pub(crate) authenticated: Option<i64>,
 }
 
 /// The keys of the settings, and the ring over them and the changes.
@@ -119,6 +123,7 @@ impl Signer {
             sid: who.sid.into(),
             iat: now,
             exp: now + seconds,
+            auth_time: who.authenticated,
             permissions: who.permissions.to_vec(),
         };
         let part = |bytes: serde_json::Result<Vec<u8>>| {

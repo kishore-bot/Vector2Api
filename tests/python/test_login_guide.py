@@ -120,3 +120,32 @@ def test_the_commands_for_the_signing_key_run(tmp_path):
     ran = subprocess.run(["bash", "-c", "set -euo pipefail\n" + again], cwd=tmp_path, capture_output=True,
                          text=True, timeout=180)
     assert ran.returncode == 0 and "signs in 330 seconds" in ran.stdout, (ran.stdout, ran.stderr)
+
+
+def test_the_example_with_a_fresh_login_runs(tmp_path):
+    """The third Python block and the `[security]` list, with a login and an API key."""
+    toml = blocks("toml", PAGE)[0].replace('["orders:read"]', '["orders:read", "money:send"]')
+    (tmp_path / "vector.toml").write_text(toml + "\n" + blocks("toml", PAGE)[1], encoding="utf-8")
+    money = blocks("python", PAGE)[2]
+    code = blocks("python", PAGE)[0].replace("app = App(Orders)\n", money[money.index("@unit"):] + "\n\napp = App(Orders, Money)\n")
+    (tmp_path / "app.py").write_text(code, encoding="utf-8")
+    port = free_port()
+    log = tmp_path / "server.log"
+    with log.open("w") as out:
+        server = subprocess.Popen([sys.executable, "-m", "vector2", "dev", "--port", str(port)], cwd=tmp_path,
+                                  stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+    try:
+        wait_for(port, server, log)
+        url = f"https://localhost:{port}"
+        body = '{"username": "boss", "password": "correct horse battery"}'
+        script = (
+            f"set -eu\ncurl -sk -X POST {url}/auth/sign-up -H 'content-type: application/json' -d '{body}' > t\n"
+            f"A=$({sys.executable} -c 'import json; print(json.load(open(\"t\"))[\"access_token\"])')\n"
+            f"for p in close-account send; do curl -sk -o /dev/null -w '%{{http_code}}\\n' -X POST {url}/money/$p "
+            f"-H \"authorization: Bearer $A\"; done\n"
+        )
+        ran = subprocess.run(["bash", "-c", script], cwd=tmp_path, capture_output=True, text=True, timeout=120)
+        assert ran.returncode == 0 and ran.stdout.split() == ["200", "200"], (ran.stdout, ran.stderr, log.read_text())
+    finally:
+        os.killpg(server.pid, 15)
+        server.wait(timeout=30)

@@ -1,4 +1,5 @@
-//! `identity.verify/1`: `[token BYTES]` -> `[tenant, user, permissions, cap, until]`.
+//! `identity.verify/1`: `[token BYTES]` -> `[tenant, user, permissions, cap, until]`,
+//! and for an access token the time of its login.
 //! It answers at once, from memory: no database, no file, no slow lock.
 
 use std::sync::Arc;
@@ -61,6 +62,7 @@ pub(crate) fn judge(state: &State, token: &str, at: Instant) -> Result<Reply, Er
             texts(&claims.permissions),
             Val::Null,
             Val::Int(claims.exp.min(now + KEPT)),
+            claims.auth_time.map_or(Val::Null, Val::Int),
         ])
     };
     Ok(Reply::Value(answer))

@@ -57,6 +57,7 @@ class OperationMark:
     share: bool = False
     session: bool = False
     once: bool = False
+    fresh: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,10 +164,11 @@ def query[F: Callable](fn: F, /) -> F: ...
 def query[F: Callable](
     *, path: str | None = None, public: bool = False, allow: str | None = None, essential: bool = False,
     etag: bool = False, rate: Rate | None = None, adaptive: AdaptiveLimit | None = None, share: bool = False,
+    fresh: str | None = None,
 ) -> Callable[[F], F]: ...
 def query(
     fn=None, /, *, path=None, public=False, allow=None, essential=False, etag=False, rate=None, adaptive=None,
-    share=False,
+    share=False, fresh=None,
 ):
     """Marks a method as a read, served with GET.
 
@@ -184,7 +186,8 @@ def query(
     kept after that.
     """
     mark = OperationMark(
-        "GET", path, public, allow, essential=essential, etag=etag, rate=rate, adaptive=adaptive, share=share
+        "GET", path, public, allow, essential=essential, etag=etag, rate=rate, adaptive=adaptive, share=share,
+        fresh=fresh,
     )
     return _marking("__vector_operation__", mark, fn)
 
@@ -195,10 +198,10 @@ def command[F: Callable](fn: F, /) -> F: ...
 def command[F: Callable](
     *, method: Literal["POST", "PUT", "PATCH", "DELETE"] = "POST", path: str | None = None, public: bool = False,
     allow: str | None = None, essential: bool = False, rate: Rate | None = None,
-    adaptive: AdaptiveLimit | None = None, once: bool = False,
+    adaptive: AdaptiveLimit | None = None, once: bool = False, fresh: str | None = None,
 ) -> Callable[[F], F]: ...
 def command(fn=None, /, *, method="POST", path=None, public=False, allow=None, essential=False, rate=None,
-            adaptive=None, once=False):
+            adaptive=None, once=False, fresh=None):
     """Marks a method as a write, served with POST, PUT, PATCH or DELETE.
 
     One parameter may be a dataclass or a list. It is read from the JSON body,
@@ -208,8 +211,13 @@ def command(fn=None, /, *, method="POST", path=None, public=False, allow=None, e
     `once=True`: a request with an `Idempotency-Key` header runs once. The same
     key from the same caller with the same request gets the first answer again,
     and another request with it gets 422. It needs exactly one database.
+
+    `fresh="5m"`: the caller logged in at most that long ago, else 401
+    `insufficient_user_authentication` and the client logs in again.
     """
-    mark = OperationMark(method, path, public, allow, essential=essential, rate=rate, adaptive=adaptive, once=once)
+    mark = OperationMark(
+        method, path, public, allow, essential=essential, rate=rate, adaptive=adaptive, once=once, fresh=fresh
+    )
     return _marking("__vector_operation__", mark, fn)
 
 

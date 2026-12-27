@@ -75,6 +75,8 @@ pub struct Identity {
     pub permissions: Vec<String>,
     /// `exp` of the token, in seconds since 1970.
     pub expires: u64,
+    /// `auth_time`: when the person logged in, when the issuer says it.
+    pub authenticated: Option<u64>,
 }
 
 impl fmt::Debug for Identity {
@@ -131,7 +133,9 @@ impl Policy {
         if !valid_identifier(&user) {
             return None;
         }
-        Some(Identity { tenant, user, permissions: permissions(self.permissions.find(claims))?, expires })
+        let authenticated = claims.get("auth_time").and_then(seconds);
+        let permissions = permissions(self.permissions.find(claims))?;
+        Some(Identity { tenant, user, permissions, expires, authenticated })
     }
 
     /// `aud` and `azp`.

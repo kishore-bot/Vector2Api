@@ -175,6 +175,7 @@ impl AccountStore for DbStore {
                 session.epoch.into(),
                 session.expires.into(),
                 session.ends.into(),
+                session.authenticated.into(),
             ];
             self.call(s::ADD_SESSION, &args).await?;
             Ok(())
@@ -193,7 +194,7 @@ impl AccountStore for DbStore {
             let args = [id.into(), old.into(), new.into(), now.into(), idle.into()];
             let found = self.call(s::ROTATE, &args).await?.rows()?;
             match found.first() {
-                Some(row) => Ok(Some(Rotated { user: row.get(USER_ID)?, epoch: row.get(EPOCH)?, ends: row.get(ENDS_AT)? })),
+                Some(row) => Ok(Some(Rotated { user: row.get(USER_ID)?, epoch: row.get(EPOCH)?, ends: row.get(ENDS_AT)?, authenticated: row.get(AUTH_AT)? })),
                 None => Ok(None),
             }
         })

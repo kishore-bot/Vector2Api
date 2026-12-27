@@ -14,13 +14,15 @@ pub(crate) fn refused(refusal: Refusal) -> Error {
     }
 }
 
-fn answer(tenant: String, user: String, permissions: Vec<String>, until: u64) -> Reply {
+fn answer(tenant: String, user: String, permissions: Vec<String>, until: u64, at: Option<u64>) -> Reply {
     Reply::Value(Val::list([
         Val::from(tenant),
         Val::from(user),
         Val::list(permissions.into_iter().map(Val::from)),
         Val::Null,
         Val::from(i64::try_from(until).unwrap_or(i64::MAX)),
+        // The time of the login, when the provider says it.
+        at.and_then(|at| i64::try_from(at).ok()).map_or(Val::Null, Val::Int),
     ]))
 }
 
@@ -30,11 +32,11 @@ impl State {
         if let Some(sealed) = token.strip_prefix(SESSION_PREFIX) {
             let found: Option<Session> = self.login.as_ref().and_then(|login| login.session(sealed, now));
             let session = found.ok_or_else(|| refused(Refusal::Unauthenticated))?;
-            return Ok(answer(session.tenant, session.user, session.permissions, session.until));
+            return Ok(answer(session.tenant, session.user, session.permissions, session.until, None));
         }
         let verified = self.api.verify(token, now).map_err(refused)?;
         let identity = verified.identity;
-        Ok(answer(identity.tenant, identity.user, identity.permissions, verified.until))
+        Ok(answer(identity.tenant, identity.user, identity.permissions, verified.until, identity.authenticated))
     }
 }
 

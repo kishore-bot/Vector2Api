@@ -7,7 +7,7 @@ use crate::rules::totp;
 use crate::secret::Secret;
 use crate::store::Account;
 
-fn unbase32(text: &str) -> Vec<u8> {
+pub(super) fn unbase32(text: &str) -> Vec<u8> {
     let (mut out, mut buffer, mut bits) = (Vec::new(), 0u32, 0);
     for letter in text.bytes() {
         let value = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".iter().position(|l| *l == letter).expect("letter");
@@ -21,7 +21,7 @@ fn unbase32(text: &str) -> Vec<u8> {
     out
 }
 
-fn code(secret: &[u8], rig: &Rig) -> String {
+pub(super) fn code(secret: &[u8], rig: &Rig) -> String {
     format!("{:06}", totp::code_at(secret, rig.state.now() / totp::PERIOD, 6))
 }
 

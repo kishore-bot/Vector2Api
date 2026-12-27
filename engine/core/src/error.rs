@@ -154,6 +154,21 @@ pub fn too_many(wait: Duration) -> Response {
     Response::from(Error::TooMany).header(RETRY_AFTER, seconds.max(1).into())
 }
 
+/// The answer to a caller whose login is too old for this route (step-up,
+/// RFC 9470). The client logs in again and repeats the request.
+pub fn login_too_old(max_age: u32) -> Response {
+    let message = format!("insufficient_user_authentication: log in again, this needs a login of the last {max_age} seconds");
+    let challenge = format!(
+        "Bearer error=\"insufficient_user_authentication\", \
+         error_description=\"More recent authentication is required\", max_age=\"{max_age}\""
+    );
+    let response = refusal(Error::UnknownCaller, &message);
+    match HeaderValue::from_str(&challenge) {
+        Ok(value) => response.header(WWW_AUTHENTICATE, value),
+        Err(_) => response,
+    }
+}
+
 /// The answer to a request that does not fit.
 pub fn invalid(problems: &[Problem]) -> Response {
     let error = match problems.iter().any(Problem::unreadable) {
