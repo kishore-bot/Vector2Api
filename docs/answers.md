@@ -115,8 +115,8 @@ at the start. Headers that the engine writes itself, such as `Content-Type`,
 `ETag` or `Set-Cookie`, are refused.
 
 `HEAD`, `ETag`, `once=True` (a repeated request gets the same status and
-`Location`), compression, `share=True` and `@paid` work as before. A call by a
-module (MCP, A2A, GraphQL, gRPC) gets the data alone; there is no status there.
+`Location`), compression and `share=True` work as before. A call by a module,
+such as GraphQL, gets the data alone; there is no status there.
 In a test, `client.get(...).status` and `client.post(...)` show what a client
 sees; `client.call` gives the data.
 
@@ -150,7 +150,9 @@ class Followers:
   so it cannot change the answer and the client does not wait for it. It has a
   scope and a transaction of its own.
 - Nothing runs for an error, a refused request, a stream or a session, and a
-  repeated `once=True` request. With `share=True` it runs once for the requests
+  repeated `once=True` request. A route with a step of a module around it, such
+  as `@paid`, cannot have it: the step may still refuse the answer, so the start
+  stops. With `share=True` it runs once for the requests
   that shared one run.
 - An error in it is logged and nothing else: no `@on_error`, no retry. It has
   the time of `[limits] request_deadline`, at most 1000 run at once (more are

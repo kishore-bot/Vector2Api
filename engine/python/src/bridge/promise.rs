@@ -62,7 +62,7 @@ impl Encoder {
             return Ok(());
         }
         match promise {
-            Promise::Bare => self.bare::<MAX>(out, value, depth)?,
+            Promise::Bare => self.write_bare::<MAX>(out, value, depth)?,
             Promise::Class(class) => self.object::<MAX>(out, value, class, depth)?,
             Promise::List(item) => {
                 self.sequence::<MAX>(out, value, depth, |_| Some(Some(&**item)))?;
@@ -101,26 +101,6 @@ impl Encoder {
             return Err(PyValueError::new_err("an event exceeds the stream frame limit"));
         }
         Ok(())
-    }
-
-    /// A place that promises no object: a row that stands here would send all
-    /// of its fields.
-    fn bare<const MAX: usize>(&self, out: &mut Vec<u8>, value: &Bound<'_, PyAny>, depth: usize) -> PyResult<()> {
-        if depth > 64 {
-            return Err(PyValueError::new_err("the result is nested deeper than 64 levels"));
-        }
-        if let Ok(list) = value.cast::<PyList>() {
-            self.items::<MAX>(out, list.iter(), depth, |_| Some(Some(&Promise::Bare)))
-        } else if let Ok(tuple) = value.cast::<PyTuple>() {
-            self.items::<MAX>(out, tuple.iter(), depth, |_| Some(Some(&Promise::Bare)))
-        } else if is_object(value)? {
-            Err(PyValueError::new_err(format!(
-                "the route promises no object here, and the method returned a {}",
-                value.get_type().name()?
-            )))
-        } else {
-            self.write_value::<MAX>(out, value, depth)
-        }
     }
 
     fn sequence<'p, const MAX: usize>(

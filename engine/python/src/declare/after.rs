@@ -138,6 +138,15 @@ impl<'py> Method<'_, 'py> {
             if !function.is_some_and(|function| function.is(route)) {
                 continue;
             }
+            // The step of a module may still refuse after the method has returned.
+            if operation.door.is_some() {
+                stop!(
+                    "{place}: {} has a step of a module around it, such as @paid, which can still \
+                     refuse the answer. @on_success cannot hear of it; do the work in the route, \
+                     or in a @job that it starts.",
+                    operation.name
+                );
+            }
             if operation.streams || operation.session.is_some() {
                 stop!("{place}: {} is a stream or a session, which has no one answer", operation.name);
             }

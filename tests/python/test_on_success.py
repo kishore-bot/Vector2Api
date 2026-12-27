@@ -296,3 +296,31 @@ def test_a_method_of_a_feature_hears_only_of_its_feature(tmp_path):
         sys.modules.pop("shop", None)
         sys.modules.pop("shop.api", None)
         sys.modules.pop("bill", None)
+
+
+def test_a_route_with_a_step_of_a_module_cannot_be_heard():
+    if not os.environ.get("VECTOR2_TEST_DOOR"):
+        pytest.skip("VECTOR2_TEST_DOOR is not set")
+
+    @dataclass(frozen=True)
+    class Options:
+        allow: str | None = None
+
+    def held(route):
+        setattr(route, "__vector_door__", ("door", Options()))
+        return route
+
+    @unit
+    class Paid:
+        @held
+        @query(public=True)
+        async def one(self) -> int:
+            return 1
+
+    @service
+    class Hears:
+        @on_success(Paid.one)
+        async def go(self, answer: int) -> None: ...
+
+    with pytest.raises(StartupError, match="step of a module"):
+        App(Paid, provide=[Hears], config='[server]\nhttp_tcp = true\n[modules]\nuse = ["door"]\n')
